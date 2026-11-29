@@ -12,6 +12,7 @@ for seamless tiling, cut out cleanly against flat slate ground, and packed as
 | `catacomb_wall` | `walls/catacomb.png` | 512 × 128 (`wall`, `door`, `floor`, `ceiling`, 128 × 128 each) |
 | `knight_portrait`, `priest_portrait`, `mage_portrait`, `rogue_portrait` | `portraits/*.png` | 96 × 96 portraits |
 | `bone_guard`, `gargoyle`, `cultist`, `dread_knight`, `ghoul` | `puppets/*.clm`, `sprites/*.png` (`puppets.json`) | Catchlight puppets with `idle`, `attack` and `recoil` clips, and the 48-frame sheets (192 px tall frames) baked from them as picture and fallback; see below |
+| `adventurer_m`, `adventurer_f` | `puppets/*.clm`, `sprites/*.png` (`puppets.json`) | Wardrobe puppets for the party: a man and a woman with four outfits (`leather`, `plate`, `vestments`, `robe`) and three heads each, with the same clips and 192 px sheets (the sheets show the leather outfit) |
 | `skull_icon` | `icons/skull.png` | 32 × 32 encounter icon |
 | `sanctum` | `backdrops/sanctum.png` | 320 × 200 gothic battle backdrop |
 | `shrine` | `pictures/shrine.png` | 1280 × 200 animated 4-frame oracle shrine (320 × 200 frames, 4 fps) |
@@ -26,3 +27,13 @@ with Krea 2 Turbo and the `Retro_Dark_Fantasy_Illustration` LoRA (strength
 `0.75`, img2img at denoise `0.8` over puppet-studio template mannequins:
 `humanoid-armsclear` and `beast-crouched-winged`). Their prompts, seeds,
 picks and regeneration steps are in [`source/`](source/README.md).
+
+## Party wardrobes
+
+The adventurers are two plain base bodies (`body_m`, `body_f`) painted the same
+way on the `humanoid-armsclear` template, each dressed by a puppet-studio
+wardrobe. Every outfit and head is an original Qwen-Image-2.1 edit of its base
+painting on the same GPU lab: each outfit was painted on both bodies in one
+side-by-side edit so they share one design, then cut into a layer with a second
+edit that marks bare skin. Prompts, seeds and steps are in
+[`source/`](source/README.md).

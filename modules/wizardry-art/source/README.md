@@ -21,7 +21,9 @@ rig checks.
 | `gargoyle` | `beast-crouched-winged` | 9401 | `r_shoulder` at RTMW's 2.89-score point, checked on the painting (PS11) |
 | `ghoul` | `humanoid-armsclear` | 9802, bare-handed | none |
 
-All five pass every rig audit. The ghoul was painted before the template asked
+| `body_m`, `body_f` | `humanoid-armsclear` | 1103, 1203, bare-handed | none |
+
+All seven pass every rig audit. The ghoul was painted before the template asked
 unarmed figures for open hands, so its claws are clenched into fists; a
 repaint with `--from-record` composes the current prompt and asks for claws.
 
@@ -34,6 +36,33 @@ dotnet run --project src/RustyTales.Cli -- puppet generate modules/wizardry-art/
 dotnet run --project src/RustyTales.Cli -- puppet pick modules/wizardry-art/source/puppets/bone_guard --score --weapon-seed 9501
 dotnet run --project src/RustyTales.Cli -- puppet pick modules/wizardry-art/source/puppets/bone_guard --seed 9103 --weapon-seed 9501 --prune
 ```
+
+## `puppets/adventurer_m`, `adventurer_f`: the party's wardrobes
+
+Each is a puppet-studio wardrobe (`wardrobe.json`) over a plain base body
+(`body_m`, `body_f`): one puppet with `outfit` and `head` params, exported to
+`puppets/adventurer_*.clm` and a sheet whose `"wardrobe"` names the choices.
+`outfits/<id>.png` is the base painting dressed by a Qwen-Image-2.1 edit (head
+kept by mask), `skin/<id>.png` that painting with bare skin recoloured magenta
+(the layer cutter's matte), and `heads/<id>.png` the base painting with a new
+head; each has the edit's record (`.json`: prompt, seed, inputs) beside it.
+Every outfit was painted on both bodies in one side-by-side edit
+(`"paired"`), so the man's and the woman's plate are one design.
+
+```bash
+# Re-cut and recompile both wardrobes from the paintings and re-export them (no GPU; also done by `puppet rebuild` above).
+dotnet run --project src/RustyTales.Cli -- puppet wardrobe build modules/wizardry-art/source/puppets/adventurer_m
+
+# A new outfit for both bodies, then a new head (needs a ComfyUI host with Qwen-Image-2.1 and ../asset-pipeline):
+dotnet run --project src/RustyTales.Cli -- puppet wardrobe outfit modules/wizardry-art/source/puppets/adventurer_m modules/wizardry-art/source/puppets/adventurer_f \
+  --id chain --describe "a long shirt of riveted mail to the knees over a padded gambeson, ..." --comfy 192.168.1.20:8188
+dotnet run --project src/RustyTales.Cli -- puppet wardrobe head modules/wizardry-art/source/puppets/adventurer_f --id scarred --describe "..." --comfy 192.168.1.20:8188
+dotnet run --project src/RustyTales.Cli -- puppet export-sheet modules/wizardry-art/source/puppets/adventurer_m \
+  --module modules/wizardry-art --defs puppets.json --height 192 --world-height 0.98 --wear outfit=leather
+```
+
+Characters choose a body and head with a `look`, and the campaign's item
+figures (`wizardry-delve/campaign.json`) say which outfit each armour puts on.
 
 These need `../puppet-studio` (or `PUPPET_STUDIO`) with its core built and
 `bin/puppet-studio setup-measure` run once. Each `tales-export.json` records

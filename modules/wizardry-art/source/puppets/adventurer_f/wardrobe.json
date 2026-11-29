@@ -1,0 +1,49 @@
+{
+  "spec": "puppet-wardrobe/1",
+  "base": "../body_f",
+  "body": "woman",
+  "outfits": {
+    "leather": {
+      "description": "a fitted brown leather jerkin with a high collar and laced front, studded leather bracers on the forearms, dark wool trousers and knee-high brown leather boots, a wide belt with a small pouch",
+      "seed": 4600,
+      "paired": [
+        "../adventurer_m"
+      ]
+    },
+    "plate": {
+      "description": "a suit of dark blued steel plate armour with breastplate, rounded pauldrons on both shoulders, steel vambraces on the forearms, a mail skirt over the thighs, steel greaves and sabatons",
+      "seed": 4600,
+      "paired": [
+        "../adventurer_m"
+      ]
+    },
+    "vestments": {
+      "description": "long ivory linen priest's vestments to the shins with sleeves to the wrists, a deep crimson tabard over them embroidered with a golden lantern, a braided rope belt, and soft brown leather shoes",
+      "seed": 4600,
+      "paired": [
+        "../adventurer_m"
+      ]
+    },
+    "robe": {
+      "description": "a long dark blue wool wizard's robe reaching the ankles with close-fitting sleeves to the wrists, a rope belt, embroidered silver trim at the hem and cuffs, soft grey leather shoes",
+      "seed": 4600,
+      "paired": [
+        "../adventurer_m"
+      ]
+    }
+  },
+  "heads": {
+    "raven": {
+      "description": "a woman with long straight black hair falling past her shoulders",
+      "seed": 4400
+    },
+    "blonde": {
+      "description": "a young woman with blonde hair in a thick braid over one shoulder",
+      "seed": 4400
+    },
+    "elder": {
+      "description": "an old woman with silver-grey hair pulled back in a bun and a lined, kindly face",
+      "seed": 4400
+    }
+  }
+}

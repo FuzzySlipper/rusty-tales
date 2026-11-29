@@ -103,6 +103,11 @@ public static class CharacterFile
         new("conditions", new Definitions.ListKind(new Definitions.ReferenceKind("condition")), true, "Held conditions."),
         new("condition_expiry", new Definitions.MapKind(new Definitions.ReferenceKind("condition"), new Definitions.NumberKind()), false, "Absolute fictional campaign days when held durable conditions end; every key must also be in conditions."),
         new("portrait", new Definitions.ReferenceKind("asset", "picture"), false, "Portrait art (a picture slot; use the portrait tag to mark chooser art)."),
+        new("look", new Definitions.ObjectKind(
+        [
+            new("sprite", new Definitions.ReferenceKind("asset", "figure"), false, "The sheet the character's figure is drawn with instead of its class figure's, such as a body type (a figure slot)."),
+            new("choices", new Definitions.MapKind(new Definitions.TextKind(), new Definitions.TextKind()), false, "Wardrobe choices the figure wears by param, for example { \"head\": \"braided\" }, from that sheet's \"wardrobe\". Equipped items' figure wears take their place."),
+        ]), false, "How the character's figure looks; see `tales schema figure` for item wears."),
         new("perception", new Definitions.ObjectKind(
         [
             new("scope", new Definitions.TextKind(), true, "The module-authored expedition scope."),
@@ -368,6 +373,28 @@ public static class CharacterFile
                 writer.WriteString("portrait", portrait.QualifiedId);
             }
 
+            if (character.Look is CharacterLook look)
+            {
+                writer.WriteStartObject("look");
+                if (look.Sprite is Definition sprite)
+                {
+                    writer.WriteString("sprite", sprite.QualifiedId);
+                }
+
+                if (look.Choices.Count > 0)
+                {
+                    writer.WriteStartObject("choices");
+                    foreach ((string param, string choice) in look.Choices.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+                    {
+                        writer.WriteString(param, choice);
+                    }
+
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndObject();
+            }
+
             if (character.CombatControlPreference is CombatControlMode preference)
             {
                 writer.WriteString("combat_control", preference == CombatControlMode.Manual ? "manual" : "automatic");
@@ -583,6 +610,7 @@ public static class CharacterFile
                 character.Portrait = asset;
             }
 
+            ReadLook(root, character);
             ReadPerception(root, character);
 
             List<ModuleDiagnostic> stagedProblems = [];
@@ -1343,6 +1371,47 @@ public static class CharacterFile
             }
 
             return Resolve(value, $"{at}.{name}", type);
+        }
+
+        /// <summary>The character's look: a figure sheet and wardrobe choices that sheet declares.</summary>
+        private void ReadLook(JsonElement root, Character character)
+        {
+            if (!root.TryGetProperty("look", out JsonElement look))
+            {
+                return;
+            }
+
+            Definition? sprite = null;
+            if (look.TryGetProperty("sprite", out JsonElement reference))
+            {
+                if (Resolve(reference, "$.look.sprite", DefinitionTypes.Asset) is not Definition asset)
+                {
+                    return;
+                }
+
+                sprite = asset;
+            }
+
+            Dictionary<string, string> choices = [];
+            if (look.TryGetProperty("choices", out JsonElement chosen))
+            {
+                foreach (JsonProperty choice in chosen.EnumerateObject())
+                {
+                    choices[choice.Name] = choice.Value.GetString()!;
+                }
+            }
+
+            CharacterLook read = new(sprite, choices);
+            List<(string Path, string Message)> wrong = CharacterFigure.LookProblems(_rules, character, read);
+            foreach ((string path, string message) in wrong)
+            {
+                Error(path, message);
+            }
+
+            if (wrong.Count == 0)
+            {
+                character.Look = read;
+            }
         }
 
         private Definition? Resolve(JsonElement value, string at, DefinitionType type)

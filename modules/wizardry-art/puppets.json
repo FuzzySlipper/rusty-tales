@@ -438,5 +438,207 @@
         "clip": "recoil"
       }
     }
+  },
+  {
+    "type": "asset",
+    "id": "adventurer_m",
+    "media": "sheet",
+    "sampling": "linear",
+    "file": "sprites/adventurer_m.png",
+    "puppet": "puppets/adventurer_m.clm",
+    "frame_size": [
+      190,
+      192
+    ],
+    "frame_count": 48,
+    "faces": "right",
+    "anchor": [
+      100,
+      191
+    ],
+    "height": 0.98,
+    "animations": {
+      "idle": {
+        "frames": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17
+        ],
+        "fps": 12,
+        "loop": true
+      },
+      "attack": {
+        "frames": [
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31
+        ],
+        "fps": 12,
+        "loop": false
+      },
+      "hit": {
+        "frames": [
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          45,
+          46,
+          47
+        ],
+        "fps": 12,
+        "loop": false,
+        "clip": "recoil"
+      }
+    },
+    "wardrobe": {
+      "outfit": [
+        "leather",
+        "plate",
+        "vestments",
+        "robe"
+      ],
+      "head": [
+        "elder",
+        "redhair",
+        "braided"
+      ]
+    }
+  },
+  {
+    "type": "asset",
+    "id": "adventurer_f",
+    "media": "sheet",
+    "sampling": "linear",
+    "file": "sprites/adventurer_f.png",
+    "puppet": "puppets/adventurer_f.clm",
+    "frame_size": [
+      179,
+      192
+    ],
+    "frame_count": 48,
+    "faces": "right",
+    "anchor": [
+      101,
+      191
+    ],
+    "height": 0.98,
+    "animations": {
+      "idle": {
+        "frames": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17
+        ],
+        "fps": 12,
+        "loop": true
+      },
+      "attack": {
+        "frames": [
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31
+        ],
+        "fps": 12,
+        "loop": false
+      },
+      "hit": {
+        "frames": [
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          45,
+          46,
+          47
+        ],
+        "fps": 12,
+        "loop": false,
+        "clip": "recoil"
+      }
+    },
+    "wardrobe": {
+      "outfit": [
+        "leather",
+        "plate",
+        "vestments",
+        "robe"
+      ],
+      "head": [
+        "raven",
+        "blonde",
+        "elder"
+      ]
+    }
   }
 ]

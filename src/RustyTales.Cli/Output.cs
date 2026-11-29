@@ -1134,6 +1134,14 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
         {
             writer.WriteLine($"  portrait {portrait.QualifiedId}");
         }
+
+        if (Core.Characters.CharacterFigure.Dress(rules, character) is { } dress && (character.Look is not null || dress.Worn.Count > 0))
+        {
+            string worn = dress.Worn.Count == 0
+                ? ""
+                : " wearing " + string.Join(", ", dress.Worn.Select(choice => $"{choice.Param} {choice.Choice}{(choice.Item is null ? "" : $" ({choice.Item.Name})")}"));
+            writer.WriteLine($"  figure {dress.Sheet.QualifiedId}{worn}");
+        }
         foreach ((Core.Definitions.Definition spellClass, IReadOnlyList<int> slots) in character.SpellSlots())
         {
             string whose = multiclass ? $"{spellClass.Name} " : "";

@@ -1,0 +1,191 @@
+using System.Text.Json;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Modules;
+using RustyTales.Core.Rules;
+
+namespace RustyTales.Core.Characters;
+
+/// <summary>
+/// What a character's figure wears: the sheet it is drawn with, each wardrobe
+/// choice by param with what chose it, and the puppet param values those
+/// choices set on that sheet's puppet.
+/// </summary>
+public sealed record FigureDress(Definition Sheet, IReadOnlyList<WornChoice> Worn, IReadOnlyDictionary<string, int> Params);
+
+/// <summary>One wardrobe choice on a figure: the param, the choice, and the item that put it on (null for the character's own look).</summary>
+public sealed record WornChoice(string Param, string Choice, Definition? Item);
+
+/// <summary>
+/// Dresses character figures. A character is drawn with its look's sheet, or
+/// else its class figure's; it wears its look's choices, and each equipped
+/// item with a figure's "wears" puts its choices on in their place (the first
+/// such item in the equipment wins a param). Choices become puppet params
+/// through the sheet's "wardrobe": the nth choice sets its param to n.
+/// </summary>
+public static class CharacterFigure
+{
+    /// <summary>The sheet <paramref name="character"/>'s figure is drawn with, or null when nothing draws it.</summary>
+    public static Definition? SheetOf(RuleSet rules, Character character)
+    {
+        if (character.Look?.Sprite is Definition own)
+        {
+            return own;
+        }
+
+        return character.Class is Definition characterClass && rules.Figures.TryGetValue(characterClass, out Definition? sprite) ? sprite : null;
+    }
+
+    /// <summary>The figure <paramref name="character"/> is drawn as, or null when nothing draws it.</summary>
+    public static FigureDress? Dress(RuleSet rules, Character character)
+    {
+        if (SheetOf(rules, character) is not Definition sheet)
+        {
+            return null;
+        }
+
+        Dictionary<string, WornChoice> worn = [];
+        foreach ((string param, string choice) in character.Look?.Choices ?? new Dictionary<string, string>())
+        {
+            worn[param] = new WornChoice(param, choice, null);
+        }
+
+        HashSet<string> byItem = [];
+        foreach (Definition item in character.Equipment)
+        {
+            if (!rules.Wears.TryGetValue(item, out IReadOnlyDictionary<string, string>? wears))
+            {
+                continue;
+            }
+
+            foreach ((string param, string choice) in wears)
+            {
+                if (byItem.Add(param))
+                {
+                    worn[param] = new WornChoice(param, choice, item);
+                }
+            }
+        }
+
+        Dictionary<string, IReadOnlyList<string>> wardrobe = Wardrobe(sheet);
+        Dictionary<string, int> values = [];
+        List<WornChoice> shown = [];
+        foreach (WornChoice choice in worn.Values.OrderBy(choice => choice.Param, StringComparer.Ordinal))
+        {
+            int index = wardrobe.TryGetValue(choice.Param, out IReadOnlyList<string>? names) ? IndexOf(names, choice.Choice) : -1;
+            if (index >= 0)
+            {
+                values[choice.Param] = index + 1;
+                shown.Add(choice);
+            }
+        }
+
+        return new FigureDress(sheet, shown, values);
+    }
+
+    /// <summary>A sheet's wardrobe: each param's choices in order (empty when it has none).</summary>
+    public static Dictionary<string, IReadOnlyList<string>> Wardrobe(Definition sheet)
+    {
+        Dictionary<string, IReadOnlyList<string>> wardrobe = [];
+        if (sheet.Json.TryGetProperty("wardrobe", out JsonElement declared))
+        {
+            foreach (JsonProperty param in declared.EnumerateObject())
+            {
+                wardrobe[param.Name] = param.Value.EnumerateArray().Select(choice => choice.GetString()!).ToList();
+            }
+        }
+
+        return wardrobe;
+    }
+
+    /// <summary>
+    /// Gives a character a look: <paramref name="sprite"/> (a figure sheet, or
+    /// null to keep the class figure's) wearing <paramref name="choices"/>.
+    /// Problems name what doesn't fit.
+    /// </summary>
+    public static bool SetLook(RuleSet rules, Character character, string? sprite, IReadOnlyDictionary<string, string> choices, List<ModuleDiagnostic> problems)
+    {
+        Definition? sheet = null;
+        if (sprite is not null)
+        {
+            if (rules.Find(DefinitionTypes.Asset, sprite, out string? missing) is not Definition found)
+            {
+                problems.Add(new ModuleDiagnostic("character.look", missing!));
+                return false;
+            }
+
+            sheet = found;
+        }
+
+        CharacterLook look = new(sheet, new Dictionary<string, string>(choices));
+        List<(string Path, string Message)> wrong = LookProblems(rules, character, look);
+        foreach ((string path, string message) in wrong)
+        {
+            problems.Add(new ModuleDiagnostic("character.look", message, JsonPath: path));
+        }
+
+        if (wrong.Count > 0)
+        {
+            return false;
+        }
+
+        character.Look = look;
+        return true;
+    }
+
+    /// <summary>
+    /// What is wrong with <paramref name="look"/> for <paramref name="character"/>,
+    /// by JSON path under the character: its sprite must fill a figure slot,
+    /// and each choice must be in the wardrobe of the sheet it will be drawn with.
+    /// </summary>
+    public static List<(string Path, string Message)> LookProblems(RuleSet rules, Character character, CharacterLook look)
+    {
+        List<(string Path, string Message)> problems = [];
+        if (look.Sprite is Definition sprite && Media.Problem("figure", sprite) is string notFigure)
+        {
+            problems.Add(("$.look.sprite", notFigure));
+            return problems;
+        }
+
+        if (look.Choices.Count == 0)
+        {
+            return problems;
+        }
+
+        Definition? sheet = look.Sprite
+            ?? (character.Class is Definition characterClass && rules.Figures.TryGetValue(characterClass, out Definition? drawn) ? drawn : null);
+        if (sheet is null)
+        {
+            problems.Add(("$.look.choices", "Wardrobe choices need a sheet to wear them: give the look a \"sprite\", or give the character's class a figure."));
+            return problems;
+        }
+
+        Dictionary<string, IReadOnlyList<string>> wardrobe = Wardrobe(sheet);
+        foreach ((string param, string choice) in look.Choices)
+        {
+            if (!wardrobe.TryGetValue(param, out IReadOnlyList<string>? names))
+            {
+                string parameters = wardrobe.Count == 0 ? $"{sheet.QualifiedId} has no \"wardrobe\"." : $"Its wardrobe params: {string.Join(", ", wardrobe.Keys)}.";
+                problems.Add(($"$.look.choices.{param}", $"'{param}' is not a wardrobe param of {sheet.QualifiedId}. {parameters}"));
+            }
+            else if (IndexOf(names, choice) < 0)
+            {
+                problems.Add(($"$.look.choices.{param}", $"{sheet.QualifiedId} has no {param} '{choice}'. Its {param} choices: {string.Join(", ", names)}."));
+            }
+        }
+
+        return problems;
+    }
+
+    private static int IndexOf(IReadOnlyList<string> names, string choice)
+    {
+        for (int index = 0; index < names.Count; index++)
+        {
+            if (names[index] == choice)
+            {
+                return index;
+            }
+        }
+
+        return -1;
+    }
+}

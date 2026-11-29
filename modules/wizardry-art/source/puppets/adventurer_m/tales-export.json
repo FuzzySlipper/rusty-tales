@@ -1,0 +1,19 @@
+{
+  "spec": "tales-puppet-export/1",
+  "module": "../../..",
+  "id": "adventurer_m",
+  "clips": [
+    "idle:idle",
+    "attack:attack",
+    "recoil:hit"
+  ],
+  "height": 192,
+  "world_height": 0.98,
+  "faces": "right",
+  "sampling": "linear",
+  "file": null,
+  "defs": "puppets.json",
+  "wear": {
+    "outfit": "leather"
+  }
+}

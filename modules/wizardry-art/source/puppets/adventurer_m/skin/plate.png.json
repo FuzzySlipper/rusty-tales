@@ -1,0 +1,20 @@
+{
+ "prompt": "Recolour every area of bare skin on the body (neck, arms, hands, fingers, legs, feet) to flat solid magenta (#FF00FF). Keep all clothing, armour, footwear, the head and the green background exactly unchanged in shape and colour.",
+ "negative": "",
+ "seed": 4300,
+ "steps": 25,
+ "resolution": 1024,
+ "inputs": [
+  {
+   "path": "/home/agent/dev/rusty-tales/modules/wizardry-art/source/puppets/adventurer_m/outfits/plate.png",
+   "sha256": "6a75eb643891d0c706f186ca745c35882f346dbd1f8428a7b2fb210b617b72f2"
+  }
+ ],
+ "output_sha256": "4e0f395fc539b75968db169547b7d9fba27eb94f9766d3a4f5bb255d6f2d53f3",
+ "prompt_id": "da9cc8a5-815e-44e8-a874-91faf96597e1",
+ "comfy": "http://192.168.1.20:8188",
+ "model": "qwen_image_2.1_int8_convrot",
+ "text_encoder": "qwen3vl_8b_int8_convrot",
+ "host": "http://192.168.1.20:8188",
+ "wall_seconds": 8.3
+}

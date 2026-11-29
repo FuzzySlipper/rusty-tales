@@ -139,8 +139,7 @@ internal sealed class SceneView : IDisposable
                     pending.Continuation.RandomScope!,
                     presentation,
                     live,
-                    id => LiveKind(rules, pending, id),
-                    kind => SpriteFor(rules, session.Set, kind),
+                    id => LiveLook(rules, session.Set, state, pending, id),
                     key => field is not null && rules.TerrainFigures.TryGetValue((field.Combat, key), out Definition? sprite) ? SpriteArtOf(rules, session.Set, sprite!) : null,
                     field,
                     Floor(rules, session.Set, state.Area),
@@ -192,6 +191,11 @@ internal sealed class SceneView : IDisposable
                     StopPicture();
                 }
             }
+        }
+
+        if (!_showingCombat)
+        {
+            _combat.Leave();
         }
 
         if (!_showingArea)
@@ -410,10 +414,10 @@ internal sealed class SceneView : IDisposable
 
     private void ShowPartyLeader(RuleSet rules, ModuleSet set, CampaignState state, List<AppearanceFact> facts)
     {
-        Definition? leaderClass = state.Party.FirstOrDefault()?.Levels.FirstOrDefault()?.Class;
+        Definition? sheet = state.Party.FirstOrDefault() is Character leader ? CharacterFigure.SheetOf(rules, leader) : null;
 
-        SpriteArt? art = leaderClass is not null ? SpriteFor(rules, set, leaderClass) : null;
-        string key = art is not null ? $"sprite:{leaderClass!.QualifiedId}" : "fallback:party_leader";
+        SpriteArt? art = sheet is not null ? SpriteArtOf(rules, set, sheet) : null;
+        string key = art is not null ? $"sprite:{sheet!.QualifiedId}" : "fallback:party_leader";
         if (_partyLeaderKey != key)
         {
             RetirePartyLeader();
@@ -812,6 +816,26 @@ internal sealed class SceneView : IDisposable
     private SpriteArt? SpriteFor(RuleSet rules, ModuleSet set, Definition kind)
     {
         return rules.Figures.TryGetValue(kind, out Definition? sprite) ? SpriteArtOf(rules, set, sprite) : null;
+    }
+
+    /// <summary>
+    /// How a combatant is drawn: a party member as its character's figure
+    /// dresses it (its look and what it has equipped), anyone else by its
+    /// monster's or class's figure.
+    /// </summary>
+    private CombatLook? LiveLook(RuleSet rules, ModuleSet set, CampaignState state, PendingCombatState pending, string id)
+    {
+        PendingCombatantSource? source = pending.Participants.FirstOrDefault(participant => participant.Id == id);
+        if (source?.PartyIndex is int partyIndex && partyIndex < state.Party.Count)
+        {
+            return CharacterFigure.Dress(rules, state.Party[partyIndex]) is FigureDress dress && SpriteArtOf(rules, set, dress.Sheet) is SpriteArt dressed
+                ? new CombatLook(dressed, dress.Params)
+                : null;
+        }
+
+        return LiveKind(rules, pending, id) is Definition kind && SpriteFor(rules, set, kind) is SpriteArt art
+            ? new CombatLook(art, new Dictionary<string, int>())
+            : null;
     }
 
     private static Definition? LiveKind(RuleSet rules, PendingCombatState pending, string id)

@@ -1,0 +1,28 @@
+{
+ "prompt": "Change only the head into a woman with long straight black hair falling past her shoulders. Same head size, position and angle, facing three-quarters right, same neck. Keep the body, pose, clothing, hands and the flat bright green background exactly the same. Same painted illustration style, crisp dark ink outlines.",
+ "negative": "",
+ "seed": 4400,
+ "steps": 25,
+ "resolution": 1024,
+ "inputs": [
+  {
+   "path": "/home/agent/dev/rusty-tales/modules/wizardry-art/source/puppets/body_f/source.png",
+   "sha256": "ca40471f22a6566c3b204b9a78113bd57e6af6e8beb1cdc5e719e79271938d9b"
+  }
+ ],
+ "output_sha256": "89a01d41363f7916a6f2b4f29cb4998e8fc8c3a4c228f4159a147f980a604317",
+ "prompt_id": "c7c46c35-e026-4a2b-8251-a885ed57d74b",
+ "comfy": "http://192.168.1.20:8188",
+ "model": "qwen_image_2.1_int8_convrot",
+ "text_encoder": "qwen3vl_8b_int8_convrot",
+ "host": "http://192.168.1.20:8188",
+ "wall_seconds": 8.6,
+ "crop": null,
+ "requested_crop": null,
+ "mask": {
+  "path": "/home/agent/dev/rusty-tales/modules/wizardry-art/source/puppets/adventurer_f/build/paint/head_region.png",
+  "sha256": "db6186d3198c04d5e6db5fd2cd5cb920fbe0d470b2727728b9685608ef596f2b"
+ },
+ "edit_patch": "/home/agent/dev/rusty-tales/modules/wizardry-art/source/puppets/adventurer_f/heads/raven.png.edit.png",
+ "mask_preview": "/home/agent/dev/rusty-tales/modules/wizardry-art/source/puppets/adventurer_f/heads/raven.png.mask.png"
+}

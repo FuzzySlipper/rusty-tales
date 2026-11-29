@@ -1,0 +1,49 @@
+{
+  "spec": "puppet-wardrobe/1",
+  "base": "../body_m",
+  "body": "man",
+  "outfits": {
+    "leather": {
+      "description": "a fitted brown leather jerkin with a high collar and laced front, studded leather bracers on the forearms, dark wool trousers and knee-high brown leather boots, a wide belt with a small pouch",
+      "seed": 4600,
+      "paired": [
+        "../adventurer_f"
+      ]
+    },
+    "plate": {
+      "description": "a suit of dark blued steel plate armour with breastplate, rounded pauldrons on both shoulders, steel vambraces on the forearms, a mail skirt over the thighs, steel greaves and sabatons",
+      "seed": 4600,
+      "paired": [
+        "../adventurer_f"
+      ]
+    },
+    "vestments": {
+      "description": "long ivory linen priest's vestments to the shins with sleeves to the wrists, a deep crimson tabard over them embroidered with a golden lantern, a braided rope belt, and soft brown leather shoes",
+      "seed": 4600,
+      "paired": [
+        "../adventurer_f"
+      ]
+    },
+    "robe": {
+      "description": "a long dark blue wool wizard's robe reaching the ankles with close-fitting sleeves to the wrists, a rope belt, embroidered silver trim at the hem and cuffs, soft grey leather shoes",
+      "seed": 4600,
+      "paired": [
+        "../adventurer_f"
+      ]
+    }
+  },
+  "heads": {
+    "elder": {
+      "description": "a weathered old man with a long white beard and receding white hair",
+      "seed": 4400
+    },
+    "redhair": {
+      "description": "a young man with shaggy copper-red hair and a short red beard",
+      "seed": 4400
+    },
+    "braided": {
+      "description": "a stern warrior with a shaved scalp and a long dark braided beard",
+      "seed": 4400
+    }
+  }
+}

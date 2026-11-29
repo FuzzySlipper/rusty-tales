@@ -13,7 +13,8 @@
       "balances": { "gold": 40 },
       "equipment": ["wizardry-rules:broadsword", "wizardry-rules:scale_mail"],
       "conditions": [],
-      "portrait": "wizardry-art:knight_portrait"
+      "portrait": "wizardry-art:knight_portrait",
+      "look": { "sprite": "wizardry-art:adventurer_m", "choices": { "head": "braided" } }
     }
   },
   {
@@ -28,10 +29,11 @@
       "attributes": { "might": 12, "mind": 15, "grit": 13, "agility": 10 },
       "tracks": { "hp": { "current": 14, "max": 14 }, "mp": { "current": 8 } },
       "balances": { "gold": 30 },
-      "equipment": ["wizardry-rules:war_mace"],
+      "equipment": ["wizardry-rules:war_mace", "wizardry-rules:lantern_vestments"],
       "spells": ["wizardry-rules:mend", "wizardry-rules:smite"],
       "conditions": [],
-      "portrait": "wizardry-art:priest_portrait"
+      "portrait": "wizardry-art:priest_portrait",
+      "look": { "sprite": "wizardry-art:adventurer_f", "choices": { "head": "raven" } }
     }
   },
   {
@@ -46,10 +48,11 @@
       "attributes": { "might": 10, "mind": 15, "grit": 12, "agility": 13 },
       "tracks": { "hp": { "current": 11, "max": 11 }, "mp": { "current": 8 } },
       "balances": { "gold": 25 },
-      "equipment": ["wizardry-rules:oak_staff"],
+      "equipment": ["wizardry-rules:oak_staff", "wizardry-rules:starwoven_robe"],
       "spells": ["wizardry-rules:firebolt"],
       "conditions": [],
-      "portrait": "wizardry-art:mage_portrait"
+      "portrait": "wizardry-art:mage_portrait",
+      "look": { "sprite": "wizardry-art:adventurer_m", "choices": { "head": "elder" } }
     }
   },
   {
@@ -64,9 +67,10 @@
       "attributes": { "might": 13, "mind": 10, "grit": 12, "agility": 15 },
       "tracks": { "hp": { "current": 13, "max": 13 }, "mp": { "current": 0 } },
       "balances": { "gold": 35 },
-      "equipment": ["wizardry-rules:iron_dagger"],
+      "equipment": ["wizardry-rules:iron_dagger", "wizardry-rules:studded_jerkin"],
       "conditions": [],
-      "portrait": "wizardry-art:rogue_portrait"
+      "portrait": "wizardry-art:rogue_portrait",
+      "look": { "sprite": "wizardry-art:adventurer_m", "choices": { "head": "redhair" } }
     }
   }
 ]

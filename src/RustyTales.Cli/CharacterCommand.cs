@@ -12,7 +12,7 @@ internal static class CharacterCommand
     private const string RandomScope = "tales.character";
 
     private const string Usage =
-        "Usage: tales character new --module <path> [--class <id>] [--race <id>] [--name <name>] [--attributes <id>=<n>,...] [--priority <id>,...] [--creation <id>] [--feature <id>,...] [--skill <id>=profession:<n>+personal:<n>,...] [--boosts <id>,...] [--spells <id>,...] [--equipment <id>,...] [--portrait <asset>] [--lifepath <id> --career <id>[,<id>...] [--terms <n>] [--skill-table <id>,...] [--benefit cash|material,...]] [--seed <n>] [--out <file>]\n"
+        "Usage: tales character new --module <path> [--class <id>] [--race <id>] [--name <name>] [--attributes <id>=<n>,...] [--priority <id>,...] [--creation <id>] [--feature <id>,...] [--skill <id>=profession:<n>+personal:<n>,...] [--boosts <id>,...] [--spells <id>,...] [--equipment <id>,...] [--portrait <asset>] [--look <sheet>] [--choices <param>=<choice>,...] [--lifepath <id> --career <id>[,<id>...] [--terms <n>] [--skill-table <id>,...] [--benefit cash|material,...]] [--seed <n>] [--out <file>]\n"
         + "       tales character skills <file> --module <path> --skill <id>=profession:<n>+personal:<n>,... [--lifepath <id> --career <id>[,<id>...] [--terms <n>] [--skill-table <id>,...] [--benefit cash|material,...]] [--seed <n>]\n"
         + "       tales character level <file> --module <path> --xp <n> [--trained] [--class <id>] [--feature <id>,...] [--boosts <id>,...] [--seed <n>]\n"
         + "       tales character spells <file> --module <path> [--set <id>,...] [--memorise <id>,...]\n"
@@ -220,7 +220,7 @@ internal static class CharacterCommand
 
     private static int New(IEnumerable<string> args, Output output, string workingDirectory)
     {
-        (Arguments parsed, string? error) = Arguments.Parse(args, ["--module", "--modules", "--extension", "--class", "--race", "--name", "--attributes", "--priority", "--creation", "--feature", "--skill", "--boosts", "--spells", "--equipment", "--portrait", "--lifepath", "--career", "--terms", "--skill-table", "--benefit", "--seed", "--out"], []);
+        (Arguments parsed, string? error) = Arguments.Parse(args, ["--module", "--modules", "--extension", "--class", "--race", "--name", "--attributes", "--priority", "--creation", "--feature", "--skill", "--boosts", "--spells", "--equipment", "--portrait", "--look", "--choices", "--lifepath", "--career", "--terms", "--skill-table", "--benefit", "--seed", "--out"], []);
         if (error is null && (parsed.Positionals.Count != 0 || parsed.Single("--module") is null))
         {
             error = Usage;
@@ -267,6 +267,8 @@ internal static class CharacterCommand
             CharacterRules.Create(set.Rules, Character.StampsOf(set), request, dice, problems));
         if (character is null
             || (parsed.Single("--portrait") is string portrait && !CharacterRules.SetPortrait(set.Rules, character, portrait, problems))
+            || ((parsed.Single("--look") is not null || parsed.Single("--choices") is not null)
+                && !CharacterFigure.SetLook(set.Rules, character, parsed.Single("--look"), Choices(parsed.Single("--choices")), problems))
             || (parsed.Single("--spells") is string spells && !CharacterRules.SetSpells(set.Rules, character, List(spells), problems)))
         {
             return output.Problems(problems);
@@ -700,5 +702,18 @@ internal static class CharacterCommand
         }
 
         return null;
+    }
+
+    /// <summary>"head=braided,outfit=robe" as wardrobe choices by param.</summary>
+    private static Dictionary<string, string> Choices(string? text)
+    {
+        Dictionary<string, string> choices = [];
+        foreach (string pair in List(text ?? ""))
+        {
+            int equals = pair.IndexOf('=', StringComparison.Ordinal);
+            choices[equals < 0 ? pair : pair[..equals]] = equals < 0 ? "" : pair[(equals + 1)..];
+        }
+
+        return choices;
     }
 }

@@ -18,6 +18,10 @@
   { "type": "figure", "id": "cultist_fig", "monster": "wizardry-rules:shadow_cultist", "sprite": "wizardry-art:cultist", "icon": "wizardry-art:skull_icon" },
   { "type": "figure", "id": "ghoul_fig", "monster": "wizardry-rules:ghoul", "sprite": "wizardry-art:ghoul", "icon": "wizardry-art:skull_icon" },
   { "type": "figure", "id": "dread_knight_fig", "monster": "wizardry-rules:dread_knight", "sprite": "wizardry-art:dread_knight", "icon": "wizardry-art:skull_icon" },
+  { "type": "figure", "id": "plate_worn", "item": "wizardry-rules:scale_mail", "wears": { "outfit": "plate" } },
+  { "type": "figure", "id": "jerkin_worn", "item": "wizardry-rules:studded_jerkin", "wears": { "outfit": "leather" } },
+  { "type": "figure", "id": "vestments_worn", "item": "wizardry-rules:lantern_vestments", "wears": { "outfit": "vestments" } },
+  { "type": "figure", "id": "robe_worn", "item": "wizardry-rules:starwoven_robe", "wears": { "outfit": "robe" } },
   {
     "type": "encounter",
     "id": "catacomb_patrol",

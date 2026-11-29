@@ -196,6 +196,20 @@ class needs no patch to the ruleset's character creation.
   campaign or extension, since rulesets carry no art) says which sheet draws a
   monster or a class, and optionally the picture that lists it. A character
   may have a portrait, chosen at creation and kept in its file and saves.
+- **Wardrobes.** A figure sheet whose puppet is a puppet-studio wardrobe (one
+  base body rig holding swappable outfit and head layers) declares its
+  choices: `"wardrobe": { "outfit": [...], "head": [...] }`, where wearing a
+  param's nth choice sets that puppet param to n and 0 is the puppet's own.
+  A character's `look` names the sheet it is drawn with instead of its class
+  figure's (a body type) and its own choices (a head). An item `figure` gives
+  `wears` instead of a sprite: the choices the item puts on whoever has it
+  equipped, in place of the look's (the first such item in the equipment wins
+  a param). Choices are names, so one item dresses every body type that
+  declares the choice. Core resolves this (`CharacterFigure`); the Game holds
+  the resulting params on each party member's combat puppet, and equipping
+  something else changes the figure at the next fight. Bodies don't share
+  pieces: each body type has its own wardrobe, painted alongside the others
+  so an item looks the same on all of them.
 - Visual assets may declare `sampling: "linear"` for smoothly scaled
   illustrations; omitted sampling or `"nearest"` preserves pixel-art edges.
   The same policy follows the asset through Engine textures and DOM pictures,

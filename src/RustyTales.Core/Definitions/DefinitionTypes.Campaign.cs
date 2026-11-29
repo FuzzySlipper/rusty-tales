@@ -6,16 +6,21 @@ public static partial class DefinitionTypes
 {
     public static DefinitionType Figure { get; } = new(
         "figure",
-        "How a monster, a class or a kind of combat terrain looks: the sprite drawn for it in combat and in the 3D view. Rulesets carry no art, so "
-        + "figures live in a campaign or extension that requires both the ruleset and an assets module. Give exactly one of "
-        + "monster, class and terrain (with its combat); a module set has at most one figure for each.",
+        "How a monster, a class, an item or a kind of combat terrain looks: the sprite drawn for it in combat and in the 3D view, or for an item what it puts on "
+        + "the figure of a character who has it equipped. Rulesets carry no art, so figures live in a campaign or extension that requires both the ruleset and an assets module. "
+        + "Give exactly one of monster, class, item and terrain (with its combat); a module set has at most one figure for each.",
         [
             new("monster", new ReferenceKind("monster"), false, "The monster it draws."),
-            new("class", new ReferenceKind("class"), false, "The class it draws (for every character of the class)."),
+            new("class", new ReferenceKind("class"), false, "The class it draws (for every character of the class, unless the character's look names its own sheet)."),
+            new("item", new ReferenceKind("item"), false, "With wears: the item it dresses its wearer in. An item figure has no sprite or icon."),
             new("combat", new ReferenceKind("combat"), false, "With terrain: the combat definition whose field declares it."),
             new("terrain", new TextKind(), false, "A terrain key the combat's field declares, for example \"#\": the sprite stands on every cell of it."),
-            new("sprite", new ReferenceKind("asset", "figure"), true, "The sheet that draws it (a figure slot)."),
+            new("sprite", new ReferenceKind("asset", "figure"), false, "The sheet that draws it (a figure slot). Monster, class and terrain figures need it."),
             new("icon", new ReferenceKind("asset", "picture"), false, "A small picture for lists, such as the combat roster (a picture slot)."),
+            new("wears", new MapKind(new TextKind(), new TextKind()), false,
+                "With item: the wardrobe choices a character's figure wears while the item is equipped, for example { \"outfit\": \"plate\" }: "
+                + "params and choices of the figure sheets' \"wardrobe\". They take the place of the character's own look choices for those params; "
+                + "when two equipped items set one param, the one listed first in the character's equipment wins. A sheet without that choice draws its own."),
         ],
         """
         { "type": "figure", "id": "skeleton", "monster": "classic:skeleton", "sprite": "placeholder-art:skeleton", "icon": "placeholder-art:skull" }
@@ -64,6 +69,10 @@ public static partial class DefinitionTypes
                 "sheet only: path of a Catchlight .clm puppet inside this module (from puppet-studio) that animates this figure in the game's combat view. "
                 + "Each animation plays the puppet clip of the same name (or its \"clip\"); everything the clips draw stands \"height\" cells tall on its lowest point at puppet x = 0; "
                 + "the sheet's frames stay the picture, the icon and the fallback where puppets aren't drawn. Bake the sheet from the same puppet with `tales puppet export-sheet`."),
+            new("wardrobe", new MapKind(new TextKind(), new ListKind(new TextKind())), false,
+                "sheet only, with a \"puppet\": the puppet's wardrobe params and their choices in order, for example { \"outfit\": [\"leather\", \"plate\", \"robe\"], \"head\": [\"elder\", \"braided\"] }. "
+                + "Wearing a param's nth choice sets the puppet param to n; 0 is the puppet's own (no outfit, the base head). "
+                + "A character's look and the item figures' wears name choices from it. `tales puppet export-sheet` writes it from a puppet-studio wardrobe."),
             new("tags", new ListKind(new TextKind()), false, "Words that say what the art is meant for, so pickers can offer it: \"portrait\" puts it in the portrait chooser. They don't limit where it can be used."),
         ],
         """

@@ -12,7 +12,10 @@
     "text": "The Warden unlocks a battered iron coffer of provisions.",
     "items": [
       { "item": "wizardry-rules:tonic" },
-      { "item": "wizardry-rules:scale_mail" }
+      { "item": "wizardry-rules:scale_mail" },
+      { "item": "wizardry-rules:studded_jerkin" },
+      { "item": "wizardry-rules:lantern_vestments" },
+      { "item": "wizardry-rules:starwoven_robe" }
     ],
     "next": "warden_scene"
   },

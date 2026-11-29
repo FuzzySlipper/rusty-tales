@@ -273,7 +273,7 @@ internal sealed class CombatScene : IDisposable
     /// from the observation; it never infers an actor from its display name.
     /// </summary>
     /// <param name="presentation">Combat framing mode: <c>tactical</c>, <c>first_person</c> or <c>side_view</c>.</param>
-    /// <param name="spriteFor">The sprite a monster or class is drawn with, or null.</param>
+    /// <param name="lookFor">The sheet a combatant is drawn with and the puppet params its figure wears, or null.</param>
     /// <param name="terrainFor">The sprite a terrain key of the fight's field is drawn with, or null.</param>
     /// <param name="floor">The floor material and frame (the area's wall set floor), or null for plain.</param>
     /// <param name="backdrop">Optional stage backdrop material, UV frame and tiling flag for first-person and side-view modes.</param>
@@ -282,8 +282,7 @@ internal sealed class CombatScene : IDisposable
         string fightKey,
         string presentation,
         CombatObservation observation,
-        Func<string, Definition?> kindFor,
-        Func<Definition, SpriteArt?> spriteFor,
+        Func<string, CombatLook?> lookFor,
         Func<char, SpriteArt?> terrainFor,
         CombatField? field,
         (Material Material, UvRect Frame)? floor,
@@ -295,7 +294,7 @@ internal sealed class CombatScene : IDisposable
         string sceneKey = $"{fightKey}@{presentation}";
         if (sceneKey != _fightKey)
         {
-            Build(sceneKey, presentation, observation, kindFor, spriteFor, terrainFor, field, floor, backdrop, roomWalls, tiledFloor);
+            Build(sceneKey, presentation, observation, lookFor, terrainFor, field, floor, backdrop, roomWalls, tiledFloor);
         }
 
         facts.Add(new AppearanceFact(FloorObject, false, 0, _floorPlacement, _floor!, true, RenderLayer.Scene));
@@ -405,6 +404,19 @@ internal sealed class CombatScene : IDisposable
         _retired.Clear();
     }
 
+    /// <summary>
+    /// Takes the scene out of use when combat isn't on screen, so the next
+    /// fight is built afresh even when it has the same key (the same fight
+    /// replayed from a restart or a save) and its party has changed since.
+    /// </summary>
+    public void Leave()
+    {
+        if (_fightKey is not null)
+        {
+            Retire();
+        }
+    }
+
     public void Dispose()
     {
         Retire();
@@ -415,8 +427,7 @@ internal sealed class CombatScene : IDisposable
         string sceneKey,
         string presentation,
         CombatObservation observation,
-        Func<string, Definition?> kindFor,
-        Func<Definition, SpriteArt?> spriteFor,
+        Func<string, CombatLook?> lookFor,
         Func<char, SpriteArt?> terrainFor,
         CombatField? field,
         (Material Material, UvRect Frame)? floor,
@@ -509,15 +520,15 @@ internal sealed class CombatScene : IDisposable
 
         if (presentation == "first_person")
         {
-            BuildFirstPersonFigures(observation, kindFor, spriteFor);
+            BuildFirstPersonFigures(observation, lookFor);
         }
         else if (presentation == "side_view")
         {
-            BuildSideViewFigures(observation, kindFor, spriteFor);
+            BuildSideViewFigures(observation, lookFor);
         }
         else
         {
-            BuildTacticalFigures(observation, kindFor, spriteFor, terrainFor, field, wallMeshCells);
+            BuildTacticalFigures(observation, lookFor, terrainFor, field, wallMeshCells);
         }
 
         foreach (Figure figure in _figures.Values)
@@ -526,7 +537,7 @@ internal sealed class CombatScene : IDisposable
         }
     }
 
-    private void BuildFirstPersonFigures(CombatObservation observation, Func<string, Definition?> kindFor, Func<Definition, SpriteArt?> spriteFor)
+    private void BuildFirstPersonFigures(CombatObservation observation, Func<string, CombatLook?> lookFor)
     {
         // Only foes stand in front of the camera; the party is represented by the UI roster cards.
         List<CombatantObservation> foes = observation.Combatants.Where(member => member.Side != 0).ToList();
@@ -545,18 +556,18 @@ internal sealed class CombatScene : IDisposable
             float z = back ? 1.95f : 2.65f;
             Vector3 spot = new(x, 0, z);
             _stageSpots[member.Id] = spot;
-            AddFigure(member, spot, faceRight: false, kindFor, spriteFor);
+            AddFigure(member, spot, faceRight: false, lookFor);
         }
     }
 
-    private void BuildSideViewFigures(CombatObservation observation, Func<string, Definition?> kindFor, Func<Definition, SpriteArt?> spriteFor)
+    private void BuildSideViewFigures(CombatObservation observation, Func<string, CombatLook?> lookFor)
     {
         // Classic JRPG staging: foes on the left facing right, party in a staggered diagonal column on the right facing left.
         List<CombatantObservation> party = observation.Combatants.Where(member => member.Side == 0).ToList();
         List<CombatantObservation> foes = observation.Combatants.Where(member => member.Side != 0).ToList();
 
-        PlaceSideColumn(party, leftSide: false, baseX: 3.12f, rankStep: 0.56f, staggerX: 0.24f, kindFor, spriteFor);
-        PlaceSideColumn(foes, leftSide: true, baseX: 1.72f, rankStep: -0.56f, staggerX: -0.22f, kindFor, spriteFor);
+        PlaceSideColumn(party, leftSide: false, baseX: 3.12f, rankStep: 0.56f, staggerX: 0.24f, lookFor);
+        PlaceSideColumn(foes, leftSide: true, baseX: 1.72f, rankStep: -0.56f, staggerX: -0.22f, lookFor);
     }
 
     private void PlaceSideColumn(
@@ -565,8 +576,7 @@ internal sealed class CombatScene : IDisposable
         float baseX,
         float rankStep,
         float staggerX,
-        Func<string, Definition?> kindFor,
-        Func<Definition, SpriteArt?> spriteFor)
+        Func<string, CombatLook?> lookFor)
     {
         int perRank = Math.Max(1, Math.Min(4, members.Count));
         for (int index = 0; index < members.Count; index++)
@@ -580,14 +590,13 @@ internal sealed class CombatScene : IDisposable
             float x = baseX + (rank * rankStep) + (slot * staggerX);
             Vector3 spot = new(x, 0, z);
             _stageSpots[member.Id] = spot;
-            AddFigure(member, spot, faceRight: leftSide, kindFor, spriteFor);
+            AddFigure(member, spot, faceRight: leftSide, lookFor);
         }
     }
 
     private void BuildTacticalFigures(
         CombatObservation observation,
-        Func<string, Definition?> kindFor,
-        Func<Definition, SpriteArt?> spriteFor,
+        Func<string, CombatLook?> lookFor,
         Func<char, SpriteArt?> terrainFor,
         CombatField? field,
         HashSet<Cell> wallMeshCells)
@@ -613,7 +622,7 @@ internal sealed class CombatScene : IDisposable
                     z = cell.Y + 0.5f;
                 }
 
-                AddFigure(member, new Vector3(x, 0, z), faceRight: left, kindFor, spriteFor);
+                AddFigure(member, new Vector3(x, 0, z), faceRight: left, lookFor);
             }
         }
 
@@ -634,12 +643,12 @@ internal sealed class CombatScene : IDisposable
         }
     }
 
-    private void AddFigure(CombatantObservation member, Vector3 spot, bool faceRight, Func<string, Definition?> kindFor, Func<Definition, SpriteArt?> spriteFor)
+    private void AddFigure(CombatantObservation member, Vector3 spot, bool faceRight, Func<string, CombatLook?> lookFor)
     {
-        Definition? kind = kindFor(member.Id);
-        SpriteArt? art = kind is null ? null : spriteFor(kind);
+        CombatLook? drawn = lookFor(member.Id);
+        SpriteArt? art = drawn?.Art;
         Appearance? look = art?.Puppet is PuppetArt puppet
-            ? puppet.CreateFigure(art.Height, BillboardMode.Spherical)
+            ? puppet.CreateFigure(art.Height, BillboardMode.Spherical, drawn!.Params)
             : art?.CreateFigure(BillboardMode.Spherical);
         _figures[member.Id] = art is null
             ? Figure.Block(_graphics, spot, SideColours[Math.Min(member.Side, 1)])
@@ -764,3 +773,6 @@ internal sealed class CombatScene : IDisposable
         }
     }
 }
+
+/// <summary>What a combatant is drawn with: its sheet, and the puppet params (a wardrobe's choices) its puppet figure wears.</summary>
+internal sealed record CombatLook(SpriteArt Art, IReadOnlyDictionary<string, int> Params);

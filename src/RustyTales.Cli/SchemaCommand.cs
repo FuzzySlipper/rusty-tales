@@ -135,6 +135,10 @@ internal static class SchemaCommand
             "Read audit.json and build/audit/sheet.png: ship status ok. Each PS07-PS11 warning names its fix; record a checked joint with pick --pivot JOINT=X,Y (kept in generation.json).",
             "tales puppet export-sheet <char-dir> --module <module-dir> --defs puppets.json --puppet --height <px> --world-height <cells> writes puppets/<id>.clm, its fallback sheet and definition, and records its settings in tales-export.json. Match --height and --world-height to the module's other figures (their tales-export.json): same frame height, and a world height in cells that sizes the body beside them.",
             "tales puppet rebuild <module-dir>/source/puppets rebuilds every character from its record, re-exports it and removes rig build output. tales puppet generate <char-dir> --from-record --comfy HOST:PORT repaints recorded seeds.",
+            "Wardrobes (people who change clothes): pick a plain base body per body type (same template, so the same joints), then tales puppet wardrobe new <module-dir>/source/puppets/<id> --base <char-dir> --body man|woman|....",
+            "Paint outfits on every body at once so they share one design: tales puppet wardrobe outfit <wardrobe-dir> <other-wardrobe-dir> --id plate --describe \"...\" --comfy HOST:PORT (one side-by-side Qwen-Image edit, then a skin matte for each). Heads: tales puppet wardrobe head <wardrobe-dir> --id braided --describe \"...\" --comfy HOST:PORT.",
+            "tales puppet wardrobe build <wardrobe-dir> cuts every layer and compiles one puppet with params outfit and head; export-sheet <wardrobe-dir> --module ... [--wear outfit=plate,head=braided] ships it with the sheet's \"wardrobe\" (the choices; --wear picks the fallback frames).",
+            "Dress characters with data: a character's \"look\" names the sheet and its own choices ({ \"sprite\": \"art:adventurer_m\", \"choices\": { \"head\": \"braided\" } }; tales character new --look --choices), and an item figure ({ \"type\": \"figure\", \"item\": \"rules:plate\", \"wears\": { \"outfit\": \"plate\" } }) puts its choices on whoever has the item equipped.",
             "Post the audit sheet and an in-game clip (scripts/playtest-clip.sh) to the Workbench feed (AGENTS.md).",
         ];
         if (output.Json)
@@ -142,7 +146,7 @@ internal static class SchemaCommand
             output.WriteJson(new
             {
                 topic = "puppets",
-                summary = "puppet-studio rigs become Catchlight .clm puppets on figure sheets: rigs live in a module's source/ folder, joints and weapon grips are measured on the painting (RTMW), and export-sheet --puppet ships the .clm with a baked fallback sheet.",
+                summary = "puppet-studio rigs become Catchlight .clm puppets on figure sheets: rigs live in a module's source/ folder, joints and weapon grips are measured on the painting (RTMW), and export-sheet --puppet ships the .clm with a baked fallback sheet. A wardrobe is one base rig with swappable outfit and head layers, chosen per character by its look and its equipped items.",
                 workflow,
                 discovery = new
                 {
@@ -161,7 +165,12 @@ internal static class SchemaCommand
                     "tales puppet build <char-dir> [--bake] [--animation <clip>] [--json]",
                     "tales puppet bake <char-dir> [--animation <clip>] [--scale <n>] [--pot] [--json]",
                     "tales puppet heal <char-dir> [--no-bake] [--json]",
-                    "tales puppet export-sheet <char-dir> --module <module-dir> [--id <asset-id>] [--clips idle,attack,recoil:hit] [--height 160] [--world-height 1.0] [--faces right] [--sampling linear] [--defs puppets.json] [--puppet] [--rebake] [--json]",
+                    "tales puppet export-sheet <char-dir | wardrobe-dir> --module <module-dir> [--id <asset-id>] [--clips idle,attack,recoil:hit] [--height 160] [--world-height 1.0] [--faces right] [--sampling linear] [--defs puppets.json] [--puppet] [--wear outfit=<choice>,head=<choice>] [--rebake] [--json]",
+                    "tales puppet wardrobe new <wardrobe-dir> --base <char-dir> --body <word>",
+                    "tales puppet wardrobe outfit <wardrobe-dir> [<wardrobe-dir>...] --id <id> --describe \"...\" [--seed N] --comfy HOST:PORT",
+                    "tales puppet wardrobe head <wardrobe-dir> --id <id> --describe \"...\" [--seed N] --comfy HOST:PORT",
+                    "tales puppet wardrobe build <wardrobe-dir>",
+                    "tales puppet wardrobe bake <wardrobe-dir> --animation <clip> [--wear outfit=<choice>]... [--frames]",
                 },
                 defaultClips = new[]
                 {
@@ -169,7 +178,7 @@ internal static class SchemaCommand
                     new { source = "attack", animation = "attack", loop = false },
                     new { source = "recoil", animation = "hit", loop = false },
                 },
-                example = "modules/wizardry-art/source/ (README.md, puppets/<id>/generation.json, tales-export.json)",
+                example = "modules/wizardry-art/source/ (README.md, puppets/<id>/generation.json, tales-export.json; wardrobes puppets/adventurer_m and adventurer_f)",
             });
             return TalesCli.Ok;
         }

@@ -58,7 +58,8 @@ internal static class PuppetBridge
         string DefinitionsFileRelative = "puppets.json",
         bool Rebake = false,
         int MarginPx = 2,
-        bool Puppet = false);
+        bool Puppet = false,
+        IReadOnlyDictionary<string, string>? Wear = null);
 
     internal sealed record ExportClipSummary(string SourceClip, string AnimationName, int StartFrame, int FrameCount, double Fps, bool Loop);
 
@@ -101,6 +102,17 @@ internal static class PuppetBridge
             ["file"] = options.OutputPngRelative,
             ["defs"] = options.DefinitionsFileRelative,
         };
+        if (options.Wear is { Count: > 0 } wear)
+        {
+            JsonObject worn = [];
+            foreach ((string param, string choice) in wear)
+            {
+                worn[param] = choice;
+            }
+
+            record["wear"] = worn;
+        }
+
         File.WriteAllText(Path.Combine(charDir, ExportRecordFile), record.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
     }
 
@@ -126,7 +138,8 @@ internal static class PuppetBridge
             Sampling: record["sampling"]!.GetValue<string>(),
             OutputPngRelative: record["file"]?.GetValue<string>(),
             DefinitionsFileRelative: record["defs"]!.GetValue<string>(),
-            Puppet: true);
+            Puppet: true,
+            Wear: record["wear"] is JsonObject worn ? worn.ToDictionary(pair => pair.Key, pair => pair.Value!.GetValue<string>()) : null);
     }
 
     /// <summary>
@@ -293,6 +306,10 @@ internal static class PuppetBridge
 
     public static bool IsCharacterDir(string path) =>
         Directory.Exists(path) && File.Exists(Path.Combine(path, "character.json"));
+
+    /// <summary>A puppet-studio wardrobe: one base character's rig with swappable outfit and head layers.</summary>
+    public static bool IsWardrobeDir(string path) =>
+        Directory.Exists(path) && File.Exists(Path.Combine(path, "wardrobe.json"));
 
     public static List<string> ListCharacterDirs(string workspaceOrCharDir)
     {
@@ -560,10 +577,14 @@ internal static class PuppetBridge
     {
         string charDir = Path.GetFullPath(options.CharacterDir);
         string moduleDir = Path.GetFullPath(options.ModuleDir);
-        if (!IsCharacterDir(charDir))
+        bool wardrobe = IsWardrobeDir(charDir);
+        if (!IsCharacterDir(charDir) && !wardrobe)
         {
-            throw new InvalidOperationException($"'{charDir}' is not a puppet-studio character directory (missing character.json).");
+            throw new InvalidOperationException($"'{charDir}' is not a puppet-studio character directory (character.json) or wardrobe (wardrobe.json).");
         }
+
+        // A wardrobe always ships its puppet: the sheet's frames show one combination, the puppet every one.
+        options = wardrobe ? options with { Puppet = true } : options;
 
         if (!File.Exists(Path.Combine(moduleDir, "module.json")))
         {
@@ -588,7 +609,10 @@ internal static class PuppetBridge
                         throw new InvalidOperationException($"Clip '{clip.SourceClip}' is not baked at '{manifestPath}' and puppet-studio executable was not found. Set PUPPET_STUDIO (its checkout) or PUPPET_STUDIO_BIN, or clone it beside this repository.");
                     }
 
-                    PuppetToolResult bake = RunTool(tool, ["bake", charDir, "--animation", clip.SourceClip], charDir);
+                    List<string> bakeArgs = wardrobe
+                        ? ["wardrobe", "bake", charDir, "--animation", clip.SourceClip, .. (options.Wear ?? new Dictionary<string, string>()).SelectMany(pair => new[] { "--wear", $"{pair.Key}={pair.Value}" })]
+                        : ["bake", charDir, "--animation", clip.SourceClip];
+                    PuppetToolResult bake = RunTool(tool, bakeArgs, charDir);
                     if (!bake.Ok || !File.Exists(manifestPath))
                     {
                         throw new InvalidOperationException($"Failed to bake clip '{clip.SourceClip}' (exit {bake.ExitCode}): {bake.Stderr.Trim()} {bake.Stdout.Trim()}".Trim());
@@ -759,10 +783,12 @@ internal static class PuppetBridge
             string? relPuppet = null;
             if (options.Puppet)
             {
-                string clm = Path.Combine(charDir, "build", "puppet.clm");
+                string clm = Path.Combine(charDir, "build", wardrobe ? "wardrobe.clm" : "puppet.clm");
                 if (!File.Exists(clm))
                 {
-                    throw new InvalidOperationException($"--puppet needs '{clm}'; run `tales puppet build {charDir}` first.");
+                    throw new InvalidOperationException(wardrobe
+                        ? $"'{clm}' is missing; run `tales puppet wardrobe build {charDir}` first."
+                        : $"--puppet needs '{clm}'; run `tales puppet build {charDir}` first.");
                 }
 
                 relPuppet = $"puppets/{assetId}.clm";
@@ -790,7 +816,8 @@ internal static class PuppetBridge
                 options.WorldHeight,
                 options.Sampling,
                 clipSummaries,
-                relPuppet);
+                relPuppet,
+                wardrobe ? JsonNode.Parse(File.ReadAllText(Path.Combine(charDir, "build", "choices.json"))) as JsonObject : null);
 
             return new ExportSheetResult(
                 assetId,
@@ -833,7 +860,8 @@ internal static class PuppetBridge
         double worldHeight,
         string sampling,
         IReadOnlyList<ExportClipSummary> clips,
-        string? relPuppet)
+        string? relPuppet,
+        JsonObject? wardrobe)
     {
         JsonArray entries;
         if (File.Exists(defsPath))
@@ -893,6 +921,11 @@ internal static class PuppetBridge
         if (relPuppet is null)
         {
             assetDef.Remove("puppet");
+        }
+
+        if (wardrobe is not null)
+        {
+            assetDef["wardrobe"] = wardrobe;
         }
 
         bool replaced = false;

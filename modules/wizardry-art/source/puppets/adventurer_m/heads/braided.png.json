@@ -1,0 +1,28 @@
+{
+ "prompt": "Change only the head into a stern warrior with a shaved scalp and a long dark braided beard. Same head size, position and angle, facing three-quarters right, same neck. Keep the body, pose, clothing, hands and the flat bright green background exactly the same. Same painted illustration style, crisp dark ink outlines.",
+ "negative": "",
+ "seed": 4400,
+ "steps": 25,
+ "resolution": 1024,
+ "inputs": [
+  {
+   "path": "/home/agent/dev/rusty-tales/modules/wizardry-art/source/puppets/body_m/source.png",
+   "sha256": "6a55e7befd8bec2ff5041cca1f8f6e423b71b28b072589e12f44d64509b5e798"
+  }
+ ],
+ "output_sha256": "954ab1ea2258a06904c5add294892e22f33e8d99fc70ff0f335a6e47bdafa2e7",
+ "prompt_id": "22a5de63-0aae-47c0-ba01-94105863c468",
+ "comfy": "http://192.168.1.20:8188",
+ "model": "qwen_image_2.1_int8_convrot",
+ "text_encoder": "qwen3vl_8b_int8_convrot",
+ "host": "http://192.168.1.20:8188",
+ "wall_seconds": 8.5,
+ "crop": null,
+ "requested_crop": null,
+ "mask": {
+  "path": "/home/agent/dev/rusty-tales/modules/wizardry-art/source/puppets/adventurer_m/build/paint/head_region.png",
+  "sha256": "7bff040fb3efff188ba15cd43e0630b0d65a71763ab66cddbf6ac7af088c5398"
+ },
+ "edit_patch": "/home/agent/dev/rusty-tales/modules/wizardry-art/source/puppets/adventurer_m/heads/braided.png.edit.png",
+ "mask_preview": "/home/agent/dev/rusty-tales/modules/wizardry-art/source/puppets/adventurer_m/heads/braided.png.mask.png"
+}

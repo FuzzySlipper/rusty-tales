@@ -1,6 +1,6 @@
 ---
 name: puppet-pipeline
-description: Make, fix, regenerate or rebuild a Rusty Tales puppet figure (a monster or character drawn as a Catchlight .clm puppet in combat) with puppet-studio. Use when asked for a new animated enemy or character, a weapon floating beside a hand, a limb dragging cloth or wings, a puppet audit warning PS07-PS11, or anything under a module's source/puppets/.
+description: Make, fix, regenerate or rebuild a Rusty Tales puppet figure (a monster or character drawn as a Catchlight .clm puppet in combat) with puppet-studio, including wardrobes (party bodies whose outfit and head swap with equipment and looks). Use when asked for a new animated enemy or character, a new outfit, armour look or head for the party, a weapon floating beside a hand, a limb dragging cloth or wings, a puppet audit warning PS07-PS11, or anything under a module's source/puppets/.
 ---
 
 # Puppet pipeline (Rusty Tales)
@@ -24,5 +24,14 @@ Rusty Tales specifics:
 - `tales puppet rebuild <module-dir>/source/puppets` rebuilds every character,
   re-exports it and removes rig build output (the Engine stages every file
   under `modules/`). Commit the module and its `source/`.
+- People who change clothes are wardrobes, not separate rigs: a plain base body per body type
+  (picked like any character, bare-handed), then `tales puppet wardrobe new <module-dir>/source/puppets/<id> --base <body-dir> --body man`.
+  Paint each outfit on every body in one call so they share a design:
+  `tales puppet wardrobe outfit <wardrobe-dir> <other-wardrobe-dir> --id <id> --describe "..." --comfy HOST:PORT`;
+  heads per body with `tales puppet wardrobe head`. `export-sheet <wardrobe-dir> --wear outfit=<id>` ships the puppet
+  with the sheet's `"wardrobe"`. Look at the dressed paintings before building; repaint with another `--seed` if one drifts.
+- Dress characters with data, never per-character art: a character's `look` (`sprite` and `choices`),
+  and an item `figure` with `wears` for each piece of armour or clothing. `tales schema figure` and
+  `tales schema puppets` give the fields; `tales character show` prints what a character's figure wears.
 - Show it in game (AGENTS.md): `scripts/playtest-clip.sh` and the Workbench feed.
 - Worked example: `modules/wizardry-art/source/puppets/` and its `../README.md`.

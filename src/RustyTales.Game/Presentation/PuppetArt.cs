@@ -39,9 +39,10 @@ internal sealed class PuppetArt : IDisposable
     /// <paramref name="height"/> cells tall, the same size as the sheet baked
     /// from it, standing on the lowest point they draw at puppet x = 0 (where
     /// the baked sheet's anchor lands; puppet-studio's y = 0 is the bottom of
-    /// the source canvas, below the feet).
+    /// the source canvas, below the feet). It holds <paramref name="held"/>
+    /// puppet params, such as a wardrobe's outfit and head; the clips don't key them.
     /// </summary>
-    public Appearance CreateFigure(float height, BillboardMode billboard)
+    public Appearance CreateFigure(float height, BillboardMode billboard, IReadOnlyDictionary<string, int> held)
     {
         float width = _bounds.Z;
         float tall = _bounds.W;
@@ -49,9 +50,15 @@ internal sealed class PuppetArt : IDisposable
         (uint textureWidth, uint textureHeight) = width >= tall
             ? (TextureSide, Math.Max(1, (uint)MathF.Round(TextureSide * tall / width)))
             : (Math.Max(1, (uint)MathF.Round(TextureSide * width / tall)), TextureSide);
-        return _puppets.CreatePuppetAppearance(new PuppetAppearanceRequest(
+        Appearance figure = _puppets.CreatePuppetAppearance(new PuppetAppearanceRequest(
             _resource, new Vector2(0, _bounds.Y), new Vector2(perUnit, perUnit), billboard, SpriteSizeMode.World,
             SpriteDepthPolicy.Default, new Color(1, 1, 1, 1), textureWidth, textureHeight));
+        foreach ((string param, int value) in held)
+        {
+            _puppets.SetPuppetParameter(new PuppetParameterRequest(figure, param, value));
+        }
+
+        return figure;
     }
 
     /// <summary>

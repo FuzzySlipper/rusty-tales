@@ -36,7 +36,17 @@ internal static class PuppetCommand
         + "      [--height <px>] [--world-height <cells>] [--faces left|right] [--sampling linear|nearest]\n"
         + "      [--file <rel.png>] [--defs <rel.json>] [--rebake] [--puppet] [--json]\n"
         + "      --puppet also copies build/puppet.clm to puppets/<id>.clm and names it as the sheet's \"puppet\",\n"
-        + "      so the Game's combat view animates the figure with the Catchlight puppet (the sheet stays the fallback).";
+        + "      so the Game's combat view animates the figure with the Catchlight puppet (the sheet stays the fallback).\n"
+        + "      Given a wardrobe folder it always ships the puppet (build/wardrobe.clm) and writes the sheet's \"wardrobe\";\n"
+        + "      --wear outfit=<choice>,head=<choice> picks what the fallback frames show.\n"
+        + "  tales puppet wardrobe new <wardrobe-dir> --base <char-dir> --body man|woman|...\n"
+        + "  tales puppet wardrobe outfit <wardrobe-dir> [<wardrobe-dir>...] --id <id> --describe \"...\" [--seed N] --comfy HOST:PORT\n"
+        + "      Paints an outfit on each base (several bases: one side-by-side edit, so they wear one design) and its skin matte.\n"
+        + "  tales puppet wardrobe head <wardrobe-dir> --id <id> --describe \"...\" [--seed N] --comfy HOST:PORT\n"
+        + "  tales puppet wardrobe build <wardrobe-dir>\n"
+        + "      Cuts every layer from its paintings and compiles build/wardrobe.clm (no GPU; reproducible).\n"
+        + "  tales puppet wardrobe bake <wardrobe-dir> --animation <clip> [--wear outfit=<choice>]... [--frames]\n"
+        + "      All of these are puppet-studio `wardrobe` commands; see `tales schema puppets`.";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -62,11 +72,12 @@ internal static class PuppetCommand
             "heal" => Heal(rest, output, workingDirectory),
             "measure" => Measure(rest, output, workingDirectory),
             "export-sheet" => ExportSheet(rest, output, workingDirectory),
-            "new" => New(rest.ToList(), output, workingDirectory),
-            "pick" => PassThrough("pick", rest.ToList(), output, workingDirectory, BuildTimeoutMs),
-            "generate" => PassThrough("generate", rest.ToList(), output, workingDirectory, GenerateTimeoutMs),
+            "new" => New(ToolArgs(rest), output, workingDirectory),
+            "pick" => PassThrough("pick", ToolArgs(rest), output, workingDirectory, BuildTimeoutMs),
+            "generate" => PassThrough("generate", ToolArgs(rest), output, workingDirectory, GenerateTimeoutMs),
             "rebuild" => Rebuild(rest, output, workingDirectory),
-            _ => output.UsageError($"Unknown puppet command '{args[0]}'. Puppet commands are new, generate, pick, rebuild, status, flags, measure, build, bake, heal and export-sheet.\n{Usage}"),
+            "wardrobe" => Wardrobe(ToolArgs(rest), output, workingDirectory),
+            _ => output.UsageError($"Unknown puppet command '{args[0]}'. Puppet commands are new, generate, pick, rebuild, status, flags, measure, build, bake, heal, export-sheet and wardrobe.\n{Usage}"),
         };
     }
 
@@ -382,6 +393,35 @@ internal static class PuppetCommand
         return EmitToolResult(command, charDir, PuppetBridge.RunTool(exe!, toolArgs, charDir, timeoutMs), output);
     }
 
+    /// <summary>Arguments for a puppet-studio command: tales' own --json chooses how the result is printed and isn't passed on.</summary>
+    private static List<string> ToolArgs(IEnumerable<string> args) => args.Where(arg => arg != "--json").ToList();
+
+    /// <summary>Runs a puppet-studio wardrobe command (new, outfit, head, build, bake), passing its options through.</summary>
+    private static int Wardrobe(List<string> args, Output output, string workingDirectory)
+    {
+        if (args.Count < 2 || args[0] is not ("new" or "outfit" or "head" or "build" or "bake") || args[1].StartsWith("--", StringComparison.Ordinal))
+        {
+            return output.UsageError("Usage: tales puppet wardrobe new|outfit|head|build|bake <wardrobe-dir> [options]; see `tales puppet --help`.");
+        }
+
+        string wardrobeDir = Path.GetFullPath(args[1], workingDirectory);
+        if (!TryRequireExecutable(workingDirectory, output, out string? exe))
+        {
+            return TalesCli.Invalid;
+        }
+
+        // Folder arguments (the wardrobe, paired wardrobes, --base) are resolved here, so the tool can run anywhere.
+        List<string> toolArgs = ["wardrobe", args[0]];
+        for (int index = 1; index < args.Count; index++)
+        {
+            bool folder = !args[index].StartsWith("--", StringComparison.Ordinal) && (index == 1 || args[index - 1] == "--base" || !args[index - 1].StartsWith("--", StringComparison.Ordinal));
+            toolArgs.Add(folder ? Path.GetFullPath(args[index], workingDirectory) : args[index]);
+        }
+
+        int timeout = args[0] is "outfit" or "head" ? GenerateTimeoutMs : BuildTimeoutMs;
+        return EmitToolResult($"wardrobe {args[0]}", wardrobeDir, PuppetBridge.RunTool(exe!, toolArgs, workingDirectory, timeout), output);
+    }
+
     private static int Rebuild(IEnumerable<string> args, Output output, string workingDirectory)
     {
         (Arguments parsed, string? error) = Arguments.Parse(args, [], []);
@@ -396,14 +436,18 @@ internal static class PuppetCommand
         }
 
         string target = Path.GetFullPath(parsed.Positionals[0], workingDirectory);
-        List<string> characters = File.Exists(Path.Combine(target, "generation.json"))
+        bool Rebuildable(string dir) => File.Exists(Path.Combine(dir, "generation.json")) || PuppetBridge.IsWardrobeDir(dir);
+
+        // Characters first: a wardrobe is cut from its base character's painting and labels.
+        List<string> characters = Rebuildable(target)
             ? [target]
             : Directory.Exists(target)
-                ? Directory.GetDirectories(target).Where(dir => File.Exists(Path.Combine(dir, "generation.json"))).Order(StringComparer.Ordinal).ToList()
+                ? Directory.GetDirectories(target).Where(Rebuildable)
+                    .OrderBy(dir => PuppetBridge.IsWardrobeDir(dir)).ThenBy(dir => dir, StringComparer.Ordinal).ToList()
                 : [];
         if (characters.Count == 0)
         {
-            return output.UsageError($"'{target}' is not a generated character (generation.json) or a folder of them.");
+            return output.UsageError($"'{target}' is not a generated character (generation.json), a wardrobe (wardrobe.json) or a folder of them.");
         }
 
         if (!TryRequireExecutable(target, output, out string? exe))
@@ -414,7 +458,8 @@ internal static class PuppetCommand
         List<RebuildRow> results = [];
         foreach (string charDir in characters)
         {
-            PuppetBridge.PuppetToolResult built = PuppetBridge.RunTool(exe!, ["rebuild", charDir], charDir, BuildTimeoutMs);
+            List<string> rebuild = PuppetBridge.IsWardrobeDir(charDir) ? ["wardrobe", "build", charDir] : ["rebuild", charDir];
+            PuppetBridge.PuppetToolResult built = PuppetBridge.RunTool(exe!, rebuild, charDir, BuildTimeoutMs);
             string? status = built.Json?["status"]?.GetValue<string>();
             string[] warnings = built.Json?["assertions"]?["warnings"] is JsonArray found
                 ? found.Select(w => w!.GetValue<string>().Split(':')[0]).ToArray()
@@ -466,11 +511,11 @@ internal static class PuppetCommand
     {
         (Arguments parsed, string? error) = Arguments.Parse(
             args,
-            ["--module", "--id", "--clips", "--height", "--world-height", "--faces", "--sampling", "--file", "--defs"],
+            ["--module", "--id", "--clips", "--height", "--world-height", "--faces", "--sampling", "--file", "--defs", "--wear"],
             ["--rebake", "--puppet"]);
         if (error is null && parsed.Positionals.Count != 1)
         {
-            error = "Usage: tales puppet export-sheet <char-dir> --module <module-dir> [--id <asset-id>] [--clips idle,attack,recoil:hit] [--height <px>] [--world-height <cells>] [--faces left|right] [--sampling linear|nearest] [--file <rel.png>] [--defs <rel.json>] [--rebake] [--puppet] [--json]";
+            error = "Usage: tales puppet export-sheet <char-dir> --module <module-dir> [--id <asset-id>] [--clips idle,attack,recoil:hit] [--height <px>] [--world-height <cells>] [--faces left|right] [--sampling linear|nearest] [--file <rel.png>] [--defs <rel.json>] [--rebake] [--puppet] [--wear outfit=<choice>,head=<choice>] [--json]";
         }
 
         string? moduleArg = parsed.Single("--module");
@@ -540,7 +585,8 @@ internal static class PuppetCommand
                 OutputPngRelative: parsed.Single("--file"),
                 DefinitionsFileRelative: parsed.Single("--defs") ?? "puppets.json",
                 Rebake: parsed.Has("--rebake"),
-                Puppet: parsed.Has("--puppet")));
+                Puppet: parsed.Has("--puppet"),
+                Wear: Wear(parsed.Single("--wear"))));
 
             if (output.Json)
             {
@@ -577,6 +623,24 @@ internal static class PuppetCommand
 
             return TalesCli.Invalid;
         }
+    }
+
+    /// <summary>"outfit=plate,head=braided" as wardrobe choices, or null.</summary>
+    private static Dictionary<string, string>? Wear(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        Dictionary<string, string> wear = [];
+        foreach (string pair in text.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            int equals = pair.IndexOf('=', StringComparison.Ordinal);
+            wear[equals < 0 ? pair : pair[..equals]] = equals < 0 ? "" : pair[(equals + 1)..];
+        }
+
+        return wear;
     }
 
     private static bool TryRequireExecutable(string startDir, Output output, out string? exe)

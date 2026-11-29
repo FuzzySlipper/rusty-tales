@@ -689,15 +689,33 @@ public sealed partial class RuleSetBuilder
         }
     }
 
-    /// <summary>A figure draws exactly one monster, class or terrain key, and nothing has two figures.</summary>
+    /// <summary>A figure draws exactly one monster, class, item or terrain key, and nothing has two figures.</summary>
     private void CheckFigure(Definition figure)
     {
         bool monster = figure.Json.TryGetProperty("monster", out _);
         bool characterClass = figure.Json.TryGetProperty("class", out _);
+        bool item = figure.Json.TryGetProperty("item", out _);
         bool terrain = figure.Json.TryGetProperty("terrain", out _);
-        if ((monster ? 1 : 0) + (characterClass ? 1 : 0) + (terrain ? 1 : 0) != 1)
+        if ((monster ? 1 : 0) + (characterClass ? 1 : 0) + (item ? 1 : 0) + (terrain ? 1 : 0) != 1)
         {
-            Error(figure, "figure.subject", "$", "A figure draws exactly one thing: give \"monster\", \"class\" or \"terrain\" (with \"combat\"), not several or none.");
+            Error(figure, "figure.subject", "$", "A figure draws exactly one thing: give \"monster\", \"class\", \"item\" or \"terrain\" (with \"combat\"), not several or none.");
+            return;
+        }
+
+        if (item)
+        {
+            CheckItemFigure(figure);
+            return;
+        }
+
+        if (figure.Json.TryGetProperty("wears", out _))
+        {
+            Error(figure, "figure.wears", "$.wears", "Only an item figure has \"wears\": what equipping the item puts on its wearer.");
+        }
+
+        if (!figure.Json.TryGetProperty("sprite", out _))
+        {
+            Error(figure, "figure.sprite", "$.sprite", "A monster, class or terrain figure needs the \"sprite\" that draws it.");
             return;
         }
 
@@ -727,6 +745,75 @@ public sealed partial class RuleSetBuilder
         {
             _rules.Icons[subject] = icon;
         }
+    }
+
+    /// <summary>
+    /// An item figure says which wardrobe choices the item puts on, each one a
+    /// choice some figure sheet's wardrobe declares; it draws nothing itself.
+    /// </summary>
+    private void CheckItemFigure(Definition figure)
+    {
+        foreach (string field in new[] { "sprite", "icon" }.Where(field => figure.Json.TryGetProperty(field, out _)))
+        {
+            Error(figure, "figure.item", $"$.{field}", $"An item figure dresses its wearer and draws nothing itself; remove \"{field}\".");
+        }
+
+        if (!figure.Json.TryGetProperty("wears", out JsonElement wears) || !wears.EnumerateObject().Any())
+        {
+            Error(figure, "figure.item", "$.wears", "An item figure needs \"wears\": the wardrobe choices the item puts on, for example { \"outfit\": \"plate\" }.");
+            return;
+        }
+
+        if (!_rules.References.TryGetValue((figure, "$.item"), out Definition? item))
+        {
+            return;
+        }
+
+        // Every sheet's choices for each param, in the order the sheets declare them.
+        Dictionary<string, List<string>> known = [];
+        foreach (Definition sheet in _rules.OfType(DefinitionTypes.Asset).Where(asset => asset.Json.TryGetProperty("wardrobe", out _)))
+        {
+            foreach (JsonProperty param in sheet.Json.GetProperty("wardrobe").EnumerateObject())
+            {
+                if (!known.TryGetValue(param.Name, out List<string>? names))
+                {
+                    known[param.Name] = names = [];
+                }
+
+                names.AddRange(param.Value.EnumerateArray().Select(choice => choice.GetString()!).Where(choice => !names.Contains(choice)));
+            }
+        }
+
+        Dictionary<string, string> chosen = [];
+        foreach (JsonProperty wear in wears.EnumerateObject())
+        {
+            string choice = wear.Value.GetString()!;
+            if (!known.TryGetValue(wear.Name, out List<string>? names))
+            {
+                string parameters = known.Count == 0 ? "No sheet in the module set has a \"wardrobe\"." : $"Wardrobe params: {string.Join(", ", known.Keys.Order(StringComparer.Ordinal))}.";
+                Error(figure, "figure.wears", $"$.wears.{wear.Name}", $"'{wear.Name}' is not a param any figure sheet's wardrobe declares. {parameters}");
+                continue;
+            }
+
+            if (!names.Contains(choice))
+            {
+                Error(figure, "figure.wears", $"$.wears.{wear.Name}", $"No figure sheet's wardrobe has the {wear.Name} '{choice}'. Its choices: {string.Join(", ", names)}.");
+                continue;
+            }
+
+            chosen[wear.Name] = choice;
+        }
+
+        Definition? earlier = _rules.OfType(DefinitionTypes.Figure)
+            .TakeWhile(other => other != figure)
+            .FirstOrDefault(other => _rules.References.TryGetValue((other, "$.item"), out Definition? dressed) && dressed == item);
+        if (earlier is not null)
+        {
+            Error(figure, "figure.duplicate", "$.item", $"{item.QualifiedId} already has a figure ({earlier.QualifiedId}); a module set has one figure for each item.");
+            return;
+        }
+
+        _rules.Wears[item] = chosen;
     }
 
     /// <summary>A terrain figure names a key its combat's field declares, once in the module set.</summary>
@@ -768,9 +855,43 @@ public sealed partial class RuleSetBuilder
             + "Export the runtime file outside it (for example sprites/ or puppets/) and point here.";
     }
 
+    /// <summary>A wardrobe belongs to a puppet and names each param's choices once.</summary>
+    private void CheckWardrobe(Definition asset)
+    {
+        if (!asset.Json.TryGetProperty("wardrobe", out JsonElement wardrobe))
+        {
+            return;
+        }
+
+        if (!asset.Json.TryGetProperty("puppet", out _))
+        {
+            Error(asset, "asset.wardrobe", "$.wardrobe", "A wardrobe's choices are puppet params, but this sheet has no \"puppet\".");
+            return;
+        }
+
+        foreach (JsonProperty param in wardrobe.EnumerateObject())
+        {
+            HashSet<string> seen = [];
+            int index = 0;
+            foreach (JsonElement choice in param.Value.EnumerateArray())
+            {
+                string name = choice.GetString()!;
+                if (name.Length == 0 || !seen.Add(name))
+                {
+                    Error(asset, "asset.wardrobe", $"$.wardrobe.{param.Name}[{index}]", name.Length == 0
+                        ? "A wardrobe choice needs a name."
+                        : $"'{name}' is already a {param.Name} choice; each choice is named once, since its place sets the param.");
+                }
+
+                index++;
+            }
+        }
+    }
+
     /// <summary>A sheet's puppet is a Catchlight model file in the same module.</summary>
     private void CheckPuppet(Definition asset, ModuleSource source)
     {
+        CheckWardrobe(asset);
         if (!asset.Json.TryGetProperty("puppet", out JsonElement puppet))
         {
             if (asset.Json.TryGetProperty("animations", out JsonElement animations))

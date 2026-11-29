@@ -9,6 +9,13 @@ namespace RustyTales.Core.Characters;
 public sealed record ModuleStamp(string Id, ModuleVersion Version);
 
 /// <summary>
+/// How a character's figure looks: the sheet drawn instead of its class
+/// figure's (a body type), when it names one, and the wardrobe choices it
+/// wears by param, such as head "braided".
+/// </summary>
+public sealed record CharacterLook(Definition? Sprite, IReadOnlyDictionary<string, string> Choices);
+
+/// <summary>
 /// One character level: the class it was taken in, what the level track
 /// gained then from the level's hp (its hp_bonus, if any, is added as the
 /// character is now), and the features and boosts chosen at it.
@@ -209,7 +216,7 @@ public sealed class Character
         {
             Name = Name, Modules = Modules, Race = Race, Creation = Creation,
             Lifepath = Lifepath, Age = Age, LifepathEnded = LifepathEnded,
-            Experience = Experience, Portrait = Portrait, Npc = Npc,
+            Experience = Experience, Portrait = Portrait, Look = Look, Npc = Npc,
             Perception = Perception,
             UsesFormerClasses = UsesFormerClasses, ForfeitsExperience = ForfeitsExperience,
             CombatControlPreference = CombatControlPreference,
@@ -272,6 +279,9 @@ public sealed class Character
 
     /// <summary>The portrait asset the character is shown with, when one was chosen.</summary>
     public Definition? Portrait { get; set; }
+
+    /// <summary>The character's own figure look, when one was chosen; see <see cref="CharacterFigure"/>.</summary>
+    public CharacterLook? Look { get; set; }
 
     /// <summary>The character as a creature expressions can read.</summary>
     public Creature ToCreature(string label = "self")
