@@ -16,8 +16,11 @@ Rusty Tales specifics:
   `tales puppet new <module-dir> <id> --template ... --style ... --subject ... --seeds ... --comfy HOST:PORT`.
 - Rank and pick: `tales puppet pick <char-dir> --score`, then
   `tales puppet pick <char-dir> --seed N [--weapon-seed M] --prune`.
-- Export once with `tales puppet export-sheet <char-dir> --module <module-dir> --defs puppets.json --puppet --world-height <cells>`;
-  it records its settings in `tales-export.json`. Point the monster's figure at the asset.
+- Export once with `tales puppet export-sheet <char-dir> --module <module-dir> --defs puppets.json --puppet --height <px> --world-height <cells>`,
+  matching the module's other figures (read their `tales-export.json`); it records its settings in
+  `tales-export.json`. Point the monster's figure at the asset.
+- puppet-studio is found as `PUPPET_STUDIO` (its checkout), `PUPPET_STUDIO_BIN`, PATH, or a
+  `puppet-studio` checkout beside any folder above the working directory (worktrees included).
 - `tales puppet rebuild <module-dir>/source/puppets` rebuilds every character,
   re-exports it and removes rig build output (the Engine stages every file
   under `modules/`). Commit the module and its `source/`.

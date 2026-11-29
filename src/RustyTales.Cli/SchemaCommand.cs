@@ -133,7 +133,7 @@ internal static class SchemaCommand
             "Paint candidates from a template: tales puppet new <module-dir> <id> --template humanoid-armsclear|beast-crouched-winged --style <style> --subject \"...\" --seeds 1,2,3 [--colour REGION=#RRGGBB]... [--weapon-kind sword --weapon-subject \"...\" --weapon-seeds 4,5] --comfy HOST:PORT. Own pose-locked art instead: puppet-studio init <char-dir> --source <png> --pose <pose.json> --measure.",
             "Rank by the rig audits: tales puppet pick <char-dir> --score [--weapon-seed N]; then build the choice: tales puppet pick <char-dir> --seed N [--weapon-seed M] --prune. Joints and the weapon grip are measured on the painting; never hand-tune them.",
             "Read audit.json and build/audit/sheet.png: ship status ok. Each PS07-PS11 warning names its fix; record a checked joint with pick --pivot JOINT=X,Y (kept in generation.json).",
-            "tales puppet export-sheet <char-dir> --module <module-dir> --defs puppets.json --puppet --world-height <cells> writes puppets/<id>.clm, its fallback sheet and definition, and records its settings in tales-export.json.",
+            "tales puppet export-sheet <char-dir> --module <module-dir> --defs puppets.json --puppet --height <px> --world-height <cells> writes puppets/<id>.clm, its fallback sheet and definition, and records its settings in tales-export.json. Match --height and --world-height to the module's other figures (their tales-export.json): same frame height, and a world height in cells that sizes the body beside them.",
             "tales puppet rebuild <module-dir>/source/puppets rebuilds every character from its record, re-exports it and removes rig build output. tales puppet generate <char-dir> --from-record --comfy HOST:PORT repaints recorded seeds.",
             "Post the audit sheet and an in-game clip (scripts/playtest-clip.sh) to the Workbench feed (AGENTS.md).",
         ];
@@ -146,7 +146,7 @@ internal static class SchemaCommand
                 workflow,
                 discovery = new
                 {
-                    executable = new[] { "$PUPPET_STUDIO_BIN", "puppet-studio on PATH", "../puppet-studio/bin/puppet-studio" },
+                    executable = new[] { "$PUPPET_STUDIO_BIN", "$PUPPET_STUDIO/bin/puppet-studio", "puppet-studio on PATH", "a puppet-studio checkout beside any folder above the working directory" },
                     workspaces = new[] { "--puppets <dir>", "$TALES_PUPPETS_DIR", "tales.json authoring.puppets", "puppets/", "art-src/puppets/" },
                 },
                 commands = new[]

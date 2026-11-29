@@ -89,7 +89,7 @@ internal sealed class PuppetStudioSession : IDisposable
         string? executable = PuppetBridge.FindExecutable(_modulePath);
         if (executable is null)
         {
-            return (false, "puppet-studio executable was not found. Install puppet-studio on PATH or set PUPPET_STUDIO_BIN.", GetStatus());
+            return (false, "puppet-studio executable was not found. Clone it beside this repository (../puppet-studio), set PUPPET_STUDIO to its checkout (or PUPPET_STUDIO_BIN to bin/puppet-studio), or put it on PATH.", GetStatus());
         }
 
         string? workspace = !string.IsNullOrWhiteSpace(requestedWorkspace)

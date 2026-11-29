@@ -34,8 +34,10 @@ dotnet run --project src/RustyTales.Cli -- puppet pick modules/wizardry-art/sour
 
 These need `../puppet-studio` (or `PUPPET_STUDIO`) with its core built and
 `bin/puppet-studio setup-measure` run once. Each `tales-export.json` records
-the export (heights 0.8, 1.15, 0.98 and 0.69 cells keep each body the size
-the original sprites had). The full workflow is in
+the export: 192 px frames, and world heights of 0.8, 1.15, 0.98 and 0.69
+cells that keep each body the size the original sprites had. Export a new
+enemy the same way: `--height 192`, and a world height that sizes it beside
+these. The full workflow is in
 `.claude/skills/puppet-pipeline/SKILL.md` and `tales schema puppets`.
 
 The earlier art in this module (walls, portraits, backdrop, shrine, skin) was

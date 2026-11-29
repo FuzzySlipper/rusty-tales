@@ -163,6 +163,13 @@ internal static class PuppetBridge
             return Path.GetFullPath(fromEnv);
         }
 
+        // PUPPET_STUDIO names a checkout, as the docs and puppet-studio's own scripts use it.
+        string? checkout = Environment.GetEnvironmentVariable("PUPPET_STUDIO");
+        if (!string.IsNullOrWhiteSpace(checkout) && File.Exists(Path.Combine(checkout, "bin", "puppet-studio")))
+        {
+            return Path.GetFullPath(Path.Combine(checkout, "bin", "puppet-studio"));
+        }
+
         string pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
         foreach (string dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
@@ -173,9 +180,10 @@ internal static class PuppetBridge
             }
         }
 
-        // Check sibling checkouts relative to working/module directory (never a build-time dependency).
+        // A sibling checkout beside any folder above the working/module directory (never a build-time
+        // dependency). Walk to the root: a rig in a worktree of this repository sits many levels down.
         DirectoryInfo? cursor = new(Path.GetFullPath(startDirectory ?? Directory.GetCurrentDirectory()));
-        for (int depth = 0; depth < 6 && cursor is not null; depth++)
+        while (cursor is not null)
         {
             string sibling = Path.Combine(cursor.FullName, "puppet-studio", "bin", "puppet-studio");
             if (File.Exists(sibling))
@@ -577,7 +585,7 @@ internal static class PuppetBridge
                 {
                     if (tool is null)
                     {
-                        throw new InvalidOperationException($"Clip '{clip.SourceClip}' is not baked at '{manifestPath}' and puppet-studio executable was not found. Set PUPPET_STUDIO_BIN or install puppet-studio.");
+                        throw new InvalidOperationException($"Clip '{clip.SourceClip}' is not baked at '{manifestPath}' and puppet-studio executable was not found. Set PUPPET_STUDIO (its checkout) or PUPPET_STUDIO_BIN, or clone it beside this repository.");
                     }
 
                     PuppetToolResult bake = RunTool(tool, ["bake", charDir, "--animation", clip.SourceClip], charDir);

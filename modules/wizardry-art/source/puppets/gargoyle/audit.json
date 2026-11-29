@@ -8,7 +8,7 @@
     "kept_template": [
       "r_shoulder"
     ],
-    "grip": "measured"
+    "grip": "no weapon"
   },
   "checks": {
     "contact": {

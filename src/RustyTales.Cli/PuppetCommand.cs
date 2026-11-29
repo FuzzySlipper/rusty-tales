@@ -114,7 +114,7 @@ internal static class PuppetCommand
             return TalesCli.Ok;
         }
 
-        output.Line($"puppet-studio CLI: {(exe ?? "(not found — set PUPPET_STUDIO_BIN or place puppet-studio on PATH)")}");
+        output.Line($"puppet-studio CLI: {(exe ?? "(not found: clone it beside this repository, or set PUPPET_STUDIO to its checkout)")}");
         output.Line($"Workspaces: {(workspaces.Count == 0 ? "(none discovered)" : string.Join(", ", workspaces))}");
         if (characters.Count == 0)
         {
@@ -587,7 +587,7 @@ internal static class PuppetCommand
             return true;
         }
 
-        const string msg = "puppet-studio executable was not found. Install puppet-studio on PATH or set PUPPET_STUDIO_BIN.";
+        const string msg = "puppet-studio was not found. Clone it beside this repository (../puppet-studio), set PUPPET_STUDIO to its checkout (or PUPPET_STUDIO_BIN to bin/puppet-studio), or put it on PATH.";
         if (output.Json)
         {
             output.Line(JsonSerializer.Serialize(new { ok = false, available = false, error = msg }, JsonOptions));

@@ -11,7 +11,7 @@ for seamless tiling, cut out cleanly against flat slate ground, and packed as
 | --- | --- | --- |
 | `catacomb_wall` | `walls/catacomb.png` | 512 × 128 (`wall`, `door`, `floor`, `ceiling`, 128 × 128 each) |
 | `knight_portrait`, `priest_portrait`, `mage_portrait`, `rogue_portrait` | `portraits/*.png` | 96 × 96 portraits |
-| `bone_guard`, `gargoyle`, `cultist`, `dread_knight` | `puppets/*.clm`, `sprites/*.png` (`puppets.json`) | Catchlight puppets with `idle`, `attack` and `recoil` clips, and the 48-frame sheets (≈ 195 × 192 frames) baked from them as picture and fallback; see below |
+| `bone_guard`, `gargoyle`, `cultist`, `dread_knight` | `puppets/*.clm`, `sprites/*.png` (`puppets.json`) | Catchlight puppets with `idle`, `attack` and `recoil` clips, and the 48-frame sheets (192 px tall frames) baked from them as picture and fallback; see below |
 | `skull_icon` | `icons/skull.png` | 32 × 32 encounter icon |
 | `sanctum` | `backdrops/sanctum.png` | 320 × 200 gothic battle backdrop |
 | `shrine` | `pictures/shrine.png` | 1280 × 200 animated 4-frame oracle shrine (320 × 200 frames, 4 fps) |
