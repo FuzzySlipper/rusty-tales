@@ -1,0 +1,79 @@
+{
+  "spec": "puppet-generation/1",
+  "name": "Wizardry Delve: Bone Guard",
+  "template": {
+    "id": "humanoid-armsclear",
+    "template_sha": "8cc753b4a853c0cf",
+    "pose_sha": "0a6039ccc07c9658"
+  },
+  "style": {
+    "id": "retro-dark-fantasy",
+    "description": "1990s dark-fantasy CRPG pen-and-ink and gouache (the poselock-trio and Rusty Tales Wizardry Delve look). Krea 2 Turbo img2img over a template mannequin.",
+    "unet": "krea2_turbo_fp8_scaled.safetensors",
+    "clip": "qwen3vl_4b_fp8_scaled.safetensors",
+    "clip_type": "krea2",
+    "vae": "qwen_image_vae.safetensors",
+    "loras": [
+      [
+        "Retro_Dark_Fantasy_Illustration_krea2_3352765_epoch_8.safetensors",
+        0.75
+      ]
+    ],
+    "steps": 8,
+    "cfg": 1.0,
+    "sampler": "euler",
+    "scheduler": "simple",
+    "denoise": 0.8,
+    "weapon_denoise": 0.78,
+    "prefix": "dark_fantasy_illustration, 1990s VGA CRPG sprite art in the style of Baldur's Gate and Darklands,",
+    "suffix": "crisp dark ink outlines, rich matte gouache shading"
+  },
+  "subject": "undead skeleton warrior, yellowed cracked bones and grinning skull with hollow dark eye sockets, bony ribcage under a rotted blackened chainmail shirt, rusted iron shoulder plates, tattered dark crimson tabard, bony arms and bony legs, skeletal bony hands",
+  "colours": {
+    "head": "#d8ceb0",
+    "skin": "#cec4a6",
+    "torso": "#363840",
+    "belt": "#3e2a1c",
+    "tabard": "#601e20",
+    "thigh": "#beb496",
+    "shin": "#c4ba9c",
+    "upperarm": "#c0b698",
+    "forearm": "#c8bea0",
+    "pauldron": "#625242"
+  },
+  "prompt": "dark_fantasy_illustration, 1990s VGA CRPG sprite art in the style of Baldur's Gate and Darklands, undead skeleton warrior, yellowed cracked bones and grinning skull with hollow dark eye sockets, bony ribcage under a rotted blackened chainmail shirt, rusted iron shoulder plates, tattered dark crimson tabard, bony arms and bony legs, skeletal bony hands full-body figure facing three-quarters right, standing with both arms held out away from the body and clear empty space between each arm and the torso and hips, legs apart, both hands clenched into tight closed fists with curled fingers ready to hold a weapon handle, isolated on a plain flat solid pure bright green background (#00FF00), no floor shadow, no text, no border, empty hands holding nothing crisp dark ink outlines, rich matte gouache shading",
+  "host": "192.168.1.20:8188",
+  "candidates": {
+    "9103": "candidates/seed-9103.png"
+  },
+  "weapon": {
+    "kind": "sword",
+    "subject": "notched rusty iron longsword with a pitted blade, a corroded crossguard and a grip wrapped in rotting black leather",
+    "colours": {
+      "blade": "#786858",
+      "handle": "#3c2e24",
+      "guard": "#605040"
+    },
+    "prompt": "dark_fantasy_illustration, 1990s VGA CRPG sprite art in the style of Baldur's Gate and Darklands, a single notched rusty iron longsword with a pitted blade, a corroded crossguard and a grip wrapped in rotting black leather, standing perfectly vertical and upright with the point at the top and the handle at the bottom, centred, the whole weapon in frame, isolated on a plain flat solid pure bright green background (#00FF00), no hand, no text, no border, no shadow crisp dark ink outlines, rich matte gouache shading",
+    "grip_canvas": [
+      256,
+      833.0
+    ],
+    "candidates": {
+      "9501": "candidates/weapon-seed-9501.png"
+    }
+  },
+  "picked": {
+    "seed": 9103,
+    "weapon_seed": 9501
+  },
+  "pruned": {
+    "figure": [
+      9101,
+      9102
+    ],
+    "weapon": [
+      9502
+    ]
+  }
+}

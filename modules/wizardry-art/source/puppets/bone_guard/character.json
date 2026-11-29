@@ -9,19 +9,20 @@
     1.0
   ],
   "viewport": [
-    -560.0,
+    -700.0,
     -90.0,
-    1160.0,
-    1260.0
+    1460.0,
+    1640.0
   ],
   "bake_scale": 0.376471,
   "weapon": {
-    "file": "assets/weapon_bone_sword.png",
-    "grip_x": 0.5,
-    "grip_y": 0.8,
+    "file": "assets/weapon_sword.png",
+    "grip_x": 0.4981,
+    "grip_y": 0.8308,
     "scale": 0.95
   },
   "head_override": null,
   "pivot_overrides": {},
-  "z_order": {}
+  "z_order": {},
+  "template": "humanoid-armsclear"
 }

@@ -1,0 +1,56 @@
+{
+  "spec": "puppet-generation/1",
+  "name": "Wizardry Delve: Crypt Gargoyle",
+  "template": {
+    "id": "beast-crouched-winged",
+    "template_sha": "a46520bf4a8d7c5f",
+    "pose_sha": "5628ee380bba4443"
+  },
+  "style": {
+    "id": "retro-dark-fantasy",
+    "description": "1990s dark-fantasy CRPG pen-and-ink and gouache (the poselock-trio and Rusty Tales Wizardry Delve look). Krea 2 Turbo img2img over a template mannequin.",
+    "unet": "krea2_turbo_fp8_scaled.safetensors",
+    "clip": "qwen3vl_4b_fp8_scaled.safetensors",
+    "clip_type": "krea2",
+    "vae": "qwen_image_vae.safetensors",
+    "loras": [
+      [
+        "Retro_Dark_Fantasy_Illustration_krea2_3352765_epoch_8.safetensors",
+        0.75
+      ]
+    ],
+    "steps": 8,
+    "cfg": 1.0,
+    "sampler": "euler",
+    "scheduler": "simple",
+    "denoise": 0.8,
+    "weapon_denoise": 0.78,
+    "prefix": "dark_fantasy_illustration, 1990s VGA CRPG sprite art in the style of Baldur's Gate and Darklands,",
+    "suffix": "crisp dark ink outlines, rich matte gouache shading"
+  },
+  "subject": "stone gargoyle demon, cracked grey granite skin, horned snarling demonic head with glowing amber eyes, bat wings, muscular stone arms, clawed stone feet, mossy weathered stone",
+  "colours": {},
+  "prompt": "dark_fantasy_illustration, 1990s VGA CRPG sprite art in the style of Baldur's Gate and Darklands, stone gargoyle demon, cracked grey granite skin, horned snarling demonic head with glowing amber eyes, bat wings, muscular stone arms, clawed stone feet, mossy weathered stone full-body crouched figure facing three-quarters right, both arms held out wide away from the body with clear empty space between each arm and the torso, two wings raised high behind the shoulders and head spreading upward and not overlapping the arms, both hands clenched into tight fists, isolated on a plain flat solid pure bright green background (#00FF00), no floor shadow, no text, no border, empty hands holding nothing crisp dark ink outlines, rich matte gouache shading",
+  "host": "192.168.1.20:8188",
+  "candidates": {
+    "9401": "candidates/seed-9401.png"
+  },
+  "fixes": {
+    "pivot_overrides": {
+      "r_shoulder": [
+        316.0,
+        469.0
+      ]
+    }
+  },
+  "picked": {
+    "seed": 9401,
+    "weapon_seed": null
+  },
+  "pruned": {
+    "figure": [
+      9402,
+      9403
+    ]
+  }
+}

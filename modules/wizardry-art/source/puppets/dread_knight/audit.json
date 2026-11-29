@@ -4,33 +4,33 @@
   "id": "dread_knight",
   "status": "ok",
   "measurement": {
-    "max_drift_px": 47.7,
+    "max_drift_px": 68.0,
     "kept_template": [],
     "grip": "measured"
   },
   "checks": {
     "contact": {
       "upperarm_r": {
-        "px": 132,
-        "ratio": 0.82
+        "px": 136,
+        "ratio": 0.95
       },
       "upperarm_l": {
-        "px": 77,
-        "ratio": 0.61
+        "px": 89,
+        "ratio": 0.74
       },
       "forearm_r": {
         "px": 0,
         "ratio": 0.0
       },
       "forearm_l": {
-        "px": 86,
-        "ratio": 1.0
+        "px": 31,
+        "ratio": 0.36
       }
     },
     "bleed": {
       "upperarm_r": {
-        "px": 99,
-        "share": 0.006
+        "px": 361,
+        "share": 0.024
       },
       "upperarm_l": {
         "px": 0,
@@ -41,22 +41,22 @@
         "share": 0.0
       },
       "forearm_l": {
-        "px": 34,
-        "share": 0.003
+        "px": 103,
+        "share": 0.009
       }
     },
     "grip": {
       "source": "measured",
       "point": [
-        613.7,
-        459.8
+        655.2,
+        443.6
       ],
       "painted": 1.0,
-      "reach": 0.49,
+      "reach": 0.59,
       "handle_solid": 1.0
     },
     "drift": {
-      "max_px": 47.7,
+      "max_px": 68.0,
       "kept_template": []
     }
   },
@@ -83,7 +83,7 @@
     "attack",
     "recoil"
   ],
-  "clm_sha256": "22d433bc7b9f2cb9786927b89caba90800e01588f9dc6dcef0c472241d6e1f57",
+  "clm_sha256": "6620b3395e35598bfa98b8ae9a1a683802ffa534f0dbc5ab248fe85c7636598c",
   "bake": {
     "folds": 0,
     "frames": 48,

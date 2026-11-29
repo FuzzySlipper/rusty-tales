@@ -9,14 +9,20 @@
     1.0
   ],
   "viewport": [
-    -560.0,
+    -700.0,
     -90.0,
-    1160.0,
-    1260.0
+    1460.0,
+    1640.0
   ],
   "bake_scale": 0.376471,
   "weapon": null,
   "head_override": null,
-  "pivot_overrides": {},
-  "z_order": {}
+  "pivot_overrides": {
+    "r_shoulder": [
+      316.0,
+      469.0
+    ]
+  },
+  "z_order": {},
+  "template": "beast-crouched-winged"
 }

@@ -2,61 +2,61 @@
   "spec": "puppet-audit/1",
   "character": "Wizardry Delve: Shadow Cultist",
   "id": "cultist",
-  "status": "warn",
+  "status": "ok",
   "measurement": {
-    "max_drift_px": 49.5,
+    "max_drift_px": 55.6,
     "kept_template": [],
     "grip": "measured"
   },
   "checks": {
     "contact": {
       "upperarm_r": {
-        "px": 108,
-        "ratio": 0.78
+        "px": 104,
+        "ratio": 0.83
       },
       "upperarm_l": {
-        "px": 86,
-        "ratio": 0.65
+        "px": 89,
+        "ratio": 0.82
       },
       "forearm_r": {
-        "px": 39,
-        "ratio": 0.31
+        "px": 53,
+        "ratio": 0.39
       },
       "forearm_l": {
-        "px": 284,
-        "ratio": 2.3
+        "px": 70,
+        "ratio": 0.6
       }
     },
     "bleed": {
       "upperarm_r": {
-        "px": 0,
-        "share": 0.0
+        "px": 84,
+        "share": 0.008
       },
       "upperarm_l": {
+        "px": 180,
+        "share": 0.026
+      },
+      "forearm_r": {
         "px": 0,
         "share": 0.0
       },
-      "forearm_r": {
-        "px": 220,
-        "share": 0.009
-      },
       "forearm_l": {
-        "px": 330,
-        "share": 0.017
+        "px": 71,
+        "share": 0.006
       }
     },
     "grip": {
       "source": "measured",
       "point": [
-        641.1,
-        479.3
+        661.8,
+        435.9
       ],
-      "painted": 1.0,
-      "reach": 0.4,
+      "painted": 0.96,
+      "reach": 0.42,
       "handle_solid": 1.0
     },
     "drift": {
-      "max_px": 49.5,
+      "max_px": 55.6,
       "kept_template": []
     }
   },
@@ -70,9 +70,7 @@
       "PS06_DETERMINISTIC_EMIT"
     ],
     "failed": [],
-    "warnings": [
-      "PS08_LIMB_CONTACT: forearm_l lies along the body for 284 px (2.3x its length; limit 1.5) at [449, 380, 560, 552], so moving it shows body that was never painted. Fix: brush the pixels that belong to the body (cloth, fringe) to body_legs in `puppet-studio serve`, or regenerate with the limb clear of the body."
-    ]
+    "warnings": []
   },
   "orphan_islands": [],
   "folds": [],
@@ -85,7 +83,7 @@
     "attack",
     "recoil"
   ],
-  "clm_sha256": "bdbdd4556b15bdeae270853ac4b12f49de0e511ae54a456541111c3b55747ced",
+  "clm_sha256": "c6d962f5a7e36d7fa913db6c89e6161ee6e60d3cb931e81fc6f6c41bfecda51c",
   "bake": {
     "folds": 0,
     "frames": 48,

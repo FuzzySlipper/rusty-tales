@@ -130,8 +130,8 @@ internal static class SchemaCommand
         [
             "Keep each rig in its module's source/ folder, e.g. modules/<id>/source/puppets/<character>/, with a README.md (prompts, seeds, picks) and the scripts that made it.",
             "Once per machine: puppet-studio setup-measure (the pinned RTMW venv; ../puppet-studio/bin/puppet-studio).",
-            "Start from a pose-locked painting and a template pose: puppet-studio init <char-dir> --source <png> --pose <pose.json> --measure, or tales puppet measure <char-dir> on an existing rig.",
-            "Measure, don't tune: measured joints cut the parts and the weapon pivots in the measured fist along its knuckle line. Leave rest_rot out of character.json unless a measurement is wrong.",
+            "Generate from a puppet-studio template (arms held clear of the body, wings zoned to the body): puppet-studio generate <char-dir> --template humanoid-armsclear --style <style> --subject \"...\" --seeds 1,2,3 [--weapon-kind sword ...] --comfy HOST:PORT; rank with puppet-studio pick <char-dir> --score, then pick --seed N [--weapon-seed M] --prune. For your own pose-locked art: puppet-studio init <char-dir> --source <png> --pose <pose.json> --measure, or tales puppet measure <char-dir>.",
+            "Measure, don't tune: measured joints cut the parts and the weapon pivots in the measured fist along its knuckle line; generated weapons know their grip point. When an audit says a joint is unsure (PS11), check the sheet and record it with pick --pivot JOINT=X,Y.",
             "tales puppet build <char-dir> --bake, then read audit.json and build/audit/sheet.png: status ok, or each PS07-PS11 rig warning (unmeasured grip, limb on body = tear risk, limb bleed, grip off the fist, unmeasured joint) names its fix. Ship a known warning only with a note in the module's source/README.md.",
             "tales puppet export-sheet <char-dir> --module <module-dir> --defs puppets.json --puppet --world-height <cells> writes puppets/<id>.clm, its fallback sheet and definition.",
             "Delete build/, baked/, parts/ and label_overlay.png from source/ before running the Game (the Engine stages every file under modules/), and post in-game examples to the Workbench feed (AGENTS.md).",
@@ -164,7 +164,7 @@ internal static class SchemaCommand
                     new { source = "attack", animation = "attack", loop = false },
                     new { source = "recoil", animation = "hit", loop = false },
                 },
-                example = "modules/wizardry-art/source/puppets/ (README.md, generate.py, assemble.py)",
+                example = "modules/wizardry-art/source/puppets/ (README.md, regenerate.sh, rebuild.sh)",
             });
             return TalesCli.Ok;
         }
@@ -177,7 +177,7 @@ internal static class SchemaCommand
         }
 
         output.Line("  Review pins: tales puppet flags [<workspace>] --open-only --json; tales review list <module-dir> [--puppets <dir>] --json");
-        output.Line("  Worked example: modules/wizardry-art/source/puppets/ (README.md, generate.py, assemble.py).");
+        output.Line("  Worked example: modules/wizardry-art/source/puppets/ (README.md, regenerate.sh, rebuild.sh).");
         return TalesCli.Ok;
     }
 

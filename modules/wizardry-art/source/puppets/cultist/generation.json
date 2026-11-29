@@ -1,0 +1,78 @@
+{
+  "spec": "puppet-generation/1",
+  "name": "Wizardry Delve: Shadow Cultist",
+  "template": {
+    "id": "humanoid-armsclear",
+    "template_sha": "8cc753b4a853c0cf",
+    "pose_sha": "0a6039ccc07c9658"
+  },
+  "style": {
+    "id": "retro-dark-fantasy",
+    "description": "1990s dark-fantasy CRPG pen-and-ink and gouache (the poselock-trio and Rusty Tales Wizardry Delve look). Krea 2 Turbo img2img over a template mannequin.",
+    "unet": "krea2_turbo_fp8_scaled.safetensors",
+    "clip": "qwen3vl_4b_fp8_scaled.safetensors",
+    "clip_type": "krea2",
+    "vae": "qwen_image_vae.safetensors",
+    "loras": [
+      [
+        "Retro_Dark_Fantasy_Illustration_krea2_3352765_epoch_8.safetensors",
+        0.75
+      ]
+    ],
+    "steps": 8,
+    "cfg": 1.0,
+    "sampler": "euler",
+    "scheduler": "simple",
+    "denoise": 0.8,
+    "weapon_denoise": 0.78,
+    "prefix": "dark_fantasy_illustration, 1990s VGA CRPG sprite art in the style of Baldur's Gate and Darklands,",
+    "suffix": "crisp dark ink outlines, rich matte gouache shading"
+  },
+  "subject": "hooded dark cultist priest in long tattered blood-red robes with close-fitting sleeves, deep hood over a gaunt pale face with sunken eyes, black sash with a tarnished brass skull amulet, pale bony hands",
+  "colours": {
+    "head": "#541216",
+    "skin": "#b8a490",
+    "torso": "#761a1e",
+    "belt": "#20181c",
+    "tabard": "#6c181c",
+    "thigh": "#6c181c",
+    "shin": "#361416",
+    "upperarm": "#741a1e",
+    "forearm": "#661618",
+    "pauldron": "#801e22"
+  },
+  "prompt": "dark_fantasy_illustration, 1990s VGA CRPG sprite art in the style of Baldur's Gate and Darklands, hooded dark cultist priest in long tattered blood-red robes with close-fitting sleeves, deep hood over a gaunt pale face with sunken eyes, black sash with a tarnished brass skull amulet, pale bony hands full-body figure facing three-quarters right, standing with both arms held out away from the body and clear empty space between each arm and the torso and hips, legs apart, both hands clenched into tight closed fists with curled fingers ready to hold a weapon handle, isolated on a plain flat solid pure bright green background (#00FF00), no floor shadow, no text, no border, empty hands holding nothing crisp dark ink outlines, rich matte gouache shading",
+  "host": "192.168.1.20:8188",
+  "candidates": {
+    "9301": "candidates/seed-9301.png"
+  },
+  "weapon": {
+    "kind": "staff",
+    "subject": "gnarled black wooden ritual staff topped with a yellowed human skull bound in rusty wire, with a red cloth ribbon",
+    "colours": {
+      "handle": "#2c2420",
+      "head": "#c8be96"
+    },
+    "prompt": "dark_fantasy_illustration, 1990s VGA CRPG sprite art in the style of Baldur's Gate and Darklands, a single gnarled black wooden ritual staff topped with a yellowed human skull bound in rusty wire, with a red cloth ribbon, standing perfectly vertical and upright with the point at the top and the handle at the bottom, centred, the whole weapon in frame, isolated on a plain flat solid pure bright green background (#00FF00), no hand, no text, no border, no shadow crisp dark ink outlines, rich matte gouache shading",
+    "grip_canvas": [
+      256,
+      642.5
+    ],
+    "candidates": {
+      "9701": "candidates/weapon-seed-9701.png"
+    }
+  },
+  "picked": {
+    "seed": 9301,
+    "weapon_seed": 9701
+  },
+  "pruned": {
+    "figure": [
+      9302,
+      9303
+    ],
+    "weapon": [
+      9702
+    ]
+  }
+}

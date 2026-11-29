@@ -21,8 +21,8 @@ for seamless tiling, cut out cleanly against flat slate ground, and packed as
 
 The four enemies are Catchlight puppets built with
 [puppet-studio](https://github.com/FuzzySlipper/puppet-studio) (MIT OR
-Apache-2.0) from original paintings generated on den-nimo's ComfyUI with
-Krea 2 Turbo and the `Retro_Dark_Fantasy_Illustration` LoRA (strength
-`0.75`, img2img at denoise `0.8` over recoloured poselock-trio mannequins).
-Their prompts, seeds, rig folders and regeneration steps are in
-[`source/`](source/README.md). The gargoyle fights bare-handed.
+Apache-2.0) from original paintings generated on the 5090 GPU lab's ComfyUI
+with Krea 2 Turbo and the `Retro_Dark_Fantasy_Illustration` LoRA (strength
+`0.75`, img2img at denoise `0.8` over puppet-studio template mannequins:
+`humanoid-armsclear` and `beast-crouched-winged`). Their prompts, seeds,
+picks and regeneration steps are in [`source/`](source/README.md).

@@ -17,11 +17,12 @@
   "bake_scale": 0.376471,
   "weapon": {
     "file": "assets/weapon_greatsword.png",
-    "grip_x": 0.5,
-    "grip_y": 0.82,
+    "grip_x": 0.4978,
+    "grip_y": 0.8209,
     "scale": 0.95
   },
   "head_override": null,
   "pivot_overrides": {},
-  "z_order": {}
+  "z_order": {},
+  "template": "humanoid-armsclear"
 }

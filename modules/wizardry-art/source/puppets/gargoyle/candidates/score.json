@@ -1,0 +1,32 @@
+[
+  {
+    "seed": 9403,
+    "status": "warn",
+    "warnings": [
+      "PS11_JOINT_UNMEASURED"
+    ],
+    "max_bleed_share": 0.0,
+    "max_contact_ratio": 1.26,
+    "grip": null
+  },
+  {
+    "seed": 9402,
+    "status": "warn",
+    "warnings": [
+      "PS11_JOINT_UNMEASURED"
+    ],
+    "max_bleed_share": 0.011,
+    "max_contact_ratio": 1.08,
+    "grip": null
+  },
+  {
+    "seed": 9401,
+    "status": "warn",
+    "warnings": [
+      "PS11_JOINT_UNMEASURED"
+    ],
+    "max_bleed_share": 0.03,
+    "max_contact_ratio": 1.18,
+    "grip": null
+  }
+]

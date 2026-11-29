@@ -1,0 +1,26 @@
+[
+  {
+    "seed": 9103,
+    "status": "ok",
+    "warnings": [],
+    "max_bleed_share": 0.0,
+    "max_contact_ratio": 0.8,
+    "grip": "measured"
+  },
+  {
+    "seed": 9101,
+    "status": "ok",
+    "warnings": [],
+    "max_bleed_share": 0.012,
+    "max_contact_ratio": 0.94,
+    "grip": "measured"
+  },
+  {
+    "seed": 9102,
+    "status": "ok",
+    "warnings": [],
+    "max_bleed_share": 0.017,
+    "max_contact_ratio": 0.89,
+    "grip": "measured"
+  }
+]
