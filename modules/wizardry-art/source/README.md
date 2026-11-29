@@ -75,3 +75,18 @@ these. The full workflow is in
 The earlier art in this module (walls, portraits, backdrop, shrine, skin) was
 made before this folder existed; its recipe is the paragraph at the top of
 `../PROVENANCE.md`.
+
+## `icons/`: the item icons
+
+`icons.json` records the style (the same Krea 2 Turbo and Retro Dark Fantasy
+LoRA as the puppets), each item's description, the seeds painted and the
+pick; `paintings/` keeps the picked 512 px painting of each. The mace was
+repainted with a stricter description after both first seeds came out as axes.
+
+```bash
+# Re-export icons/<item>.png from the picked paintings (no GPU).
+python3 modules/wizardry-art/source/icons/make_icons.py export
+
+# Paint every item at the recorded seeds (or --only war_mace,...), then set "picks" in icons.json and export.
+python3 modules/wizardry-art/source/icons/make_icons.py paint --comfy 192.168.1.20:8188
+```

@@ -128,6 +128,11 @@ export function createInventory(send, viewport) {
   };
 
   const tileFace = (item) => {
+    const icon = picture(item.icon, item.name, 'fill');
+    if (icon.length) {
+      return element('span', { class: 'gb-tile-icon' }, ...icon);
+    }
+
     const words = item.name.split(/\s+/);
     const short = words.length > 1 ? words.slice(0, 2).map((word) => word[0]).join('').toUpperCase() : item.name.slice(0, 2);
     return element('span', { class: 'gb-tile-face' },

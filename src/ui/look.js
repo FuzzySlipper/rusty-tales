@@ -361,6 +361,9 @@ img.gb-picture { object-fit: contain; }
 .gb-tile-face { display: flex; flex-direction: column; align-items: center; gap: .05em; min-width: 0; max-width: 100%; text-align: center; line-height: 1; }
 .gb-tile-face b { font-size: 1.05em; color: var(--gb-accent); letter-spacing: .04em; }
 .gb-tile-face small { font-size: .56em; color: var(--gb-text); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 .15em; }
+.gb-tile-icon { position: absolute; inset: 0; display: grid; place-items: center; }
+.gb-tile-icon > .gb-picture { width: 100%; height: 100%; object-fit: contain; }
+.gb-drag-ghost > .gb-tile-icon { inset: 2px; }
 .gb-tile.gb-picked { outline: 2px solid var(--gb-accent); outline-offset: -2px; }
 .gb-drag-ghost { position: absolute; z-index: 10; width: 3.2em; height: 3.2em; transform: translate(-50%, -50%); pointer-events: none; display: grid; place-items: center; opacity: .9;
   border: 1px solid var(--gb-accent); border-radius: 3px; background: var(--gb-button); box-shadow: 0 .3em .9em color-mix(in srgb, #000 60%, transparent); }

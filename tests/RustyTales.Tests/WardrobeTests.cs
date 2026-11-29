@@ -82,6 +82,8 @@ public sealed class WardrobeTests
         modules.Write("house/plate.json", """{ "type": "figure", "id": "plate", "item": "classic:plate_mail", "wears": { "outfit": "chain" } }""");
         modules.Write("house/dagger.json", """{ "type": "figure", "id": "dagger", "item": "classic:dagger", "wears": { "cloak": "red" }, "sprite": "art:body" }""");
         modules.Write("house/bare.json", """{ "type": "figure", "id": "bare", "monster": "classic:giant_rat" }""");
+        modules.Write("art/pic.json", """{ "type": "asset", "id": "pic", "media": "image", "file": "a.png" }""");
+        modules.Write("house/mace.json", """{ "type": "figure", "id": "mace", "item": "classic:heavy_mace", "icon": "art:pic" }""");
         modules.Write("art/still.json", """{ "type": "asset", "id": "still", "media": "sheet", "file": "a.png", "frame_size": [32, 48], "wardrobe": { "outfit": ["tunic", "tunic"] } }""");
         ModuleSet set = ModuleLoader.Load(house, search);
         Assert.Equal(
@@ -102,6 +104,11 @@ public sealed class WardrobeTests
         modules.Write("house/plate.json", """{ "type": "figure", "id": "plate", "item": "classic:plate_mail", "wears": { "outfit": "plate" } }""");
         set = ModuleLoader.Load(house, search);
         Assert.Empty(set.Diagnostics);
+
+        // An item figure may only give the item an icon.
+        Definition mace = set.Rules!.Find(DefinitionTypes.Item, "classic:heavy_mace", out _)!;
+        Assert.Equal("art:pic", set.Rules.ItemIcons[mace].QualifiedId);
+        Assert.False(set.Rules.Wears.ContainsKey(mace));
         List<ModuleDiagnostic> problems = [];
         Assert.False(CharacterFigure.SetLook(set.Rules!, Someone(set, "Elf"), "art:body", new Dictionary<string, string> { ["head"] = "pointy" }, problems));
         ModuleDiagnostic problem = Assert.Single(problems);

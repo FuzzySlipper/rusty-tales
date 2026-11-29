@@ -220,7 +220,9 @@ class needs no patch to the ruleset's character creation.
   takes its kind with room, in list order, so moving an item to a later slot
   of its kind while an earlier one is free isn't possible. A set without
   slots equips any number of items, as before. The Game's inventory panel
-  draws the open member's dressed figure (the paperdoll) between the slots.
+  draws the open member's dressed figure (the paperdoll) between the slots,
+  and each item with its figure's `icon` (an item figure gives `wears`, an
+  `icon` or both; items without one show their initials).
 - Visual assets may declare `sampling: "linear"` for smoothly scaled
   illustrations; omitted sampling or `"nearest"` preserves pixel-art edges.
   The same policy follows the asset through Engine textures and DOM pictures,

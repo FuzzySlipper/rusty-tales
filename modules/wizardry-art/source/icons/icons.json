@@ -1,0 +1,70 @@
+{
+  "style": {
+    "unet": "krea2_turbo_fp8_scaled.safetensors",
+    "clip": "qwen3vl_4b_fp8_scaled.safetensors",
+    "clip_type": "krea2",
+    "vae": "qwen_image_vae.safetensors",
+    "loras": [
+      [
+        "Retro_Dark_Fantasy_Illustration_krea2_3352765_epoch_8.safetensors",
+        0.75
+      ]
+    ],
+    "steps": 8,
+    "cfg": 1.0,
+    "sampler": "euler",
+    "scheduler": "simple",
+    "size": 512,
+    "prefix": "dark_fantasy_illustration, 1990s VGA CRPG inventory icon in the style of Baldur's Gate and Darklands, a single",
+    "suffix": "alone in the centre of the frame, fully visible with a margin around it, on a plain flat charcoal-black background, no hands, no text, no frame, crisp dark ink outlines, rich matte gouache shading"
+  },
+  "export": 96,
+  "seeds": [
+    5101,
+    5102
+  ],
+  "items": {
+    "broadsword": {
+      "describe": "gothic broadsword lying diagonally, long straight steel blade, black leather grip, iron crossguard and round pommel"
+    },
+    "war_mace": {
+      "describe": "flanged mace held upright: a short leather-wrapped wooden haft topped by a round steel ball head ringed with six vertical flanges, a small gold sun on the head, a blunt club, not an axe, no blade"
+    },
+    "oak_staff": {
+      "describe": "tall wooden wizard's staff lying diagonally, dark oak carved with faintly glowing blue runes, a knotted head"
+    },
+    "iron_dagger": {
+      "describe": "slender stiletto dagger lying diagonally, thin needle steel blade, plain iron crossguard, dark grip"
+    },
+    "scale_mail": {
+      "describe": "suit of blued steel plate armour displayed upright, breastplate, pauldrons and a mail skirt, no wearer"
+    },
+    "studded_jerkin": {
+      "describe": "brown leather jerkin displayed flat, studded with iron rivets, buckled straps, no wearer"
+    },
+    "lantern_vestments": {
+      "describe": "folded priest's vestments of ivory linen with a crimson stole embroidered with a small golden lantern, no wearer"
+    },
+    "starwoven_robe": {
+      "describe": "folded deep midnight-blue mage's robe embroidered with tiny silver stars, a rope belt, no wearer"
+    },
+    "tonic": {
+      "describe": "small round glass potion flask stoppered with cork, glowing red liquid inside"
+    },
+    "catacomb_sigil": {
+      "describe": "bronze medallion sigil on a short chain, embossed with a lantern, worn and tarnished"
+    }
+  },
+  "picks": {
+    "broadsword": 5101,
+    "war_mace": 5101,
+    "oak_staff": 5101,
+    "iron_dagger": 5101,
+    "scale_mail": 5101,
+    "studded_jerkin": 5101,
+    "lantern_vestments": 5101,
+    "starwoven_robe": 5101,
+    "tonic": 5101,
+    "catacomb_sigil": 5102
+  }
+}

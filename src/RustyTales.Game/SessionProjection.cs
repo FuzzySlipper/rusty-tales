@@ -168,7 +168,7 @@ internal static partial class SessionProjection
                 ["shared"] = runner.Packs.Shared,
                 ["spaces"] = runner.Packs.Spaces,
                 ["columns"] = runner.Packs.Columns,
-                ["cells"] = Cells(state.Inventory),
+                ["cells"] = Cells(session.Set!.Rules!, state.Inventory, imageUrl),
                 ["open"] = session.InventoryMember,
             };
             projection["ended"] = state.Ended;
@@ -1217,7 +1217,7 @@ internal static partial class SessionProjection
         };
         if (runner is not null)
         {
-            Gear(rules, character, runner, member);
+            Gear(rules, character, runner, member, imageUrl);
         }
 
         return member;
@@ -1228,7 +1228,7 @@ internal static partial class SessionProjection
     /// places, items worn in no slot, their own pack when packs aren't shared,
     /// the weight of it all, and which carried items their classes refuse.
     /// </summary>
-    private static void Gear(RuleSet rules, Character character, CampaignRunner runner, JsonObject member)
+    private static void Gear(RuleSet rules, Character character, CampaignRunner runner, JsonObject member, Func<Definition, string?> imageUrl)
     {
         SlotPlacement?[] placed = EquipmentSlots.Place(rules, character.Equipment);
         member["slots"] = new JsonArray(rules.Slots.Select(slot => (JsonNode)new JsonObject
@@ -1239,14 +1239,14 @@ internal static partial class SessionProjection
             ["items"] = new JsonArray(Enumerable.Range(0, EquipmentSlots.CountOf(slot)).Select(position =>
             {
                 int index = Array.FindIndex(placed, place => place?.Slot == slot && place.Position == position);
-                return index < 0 ? null : (JsonNode)Item(character.Equipment[index]);
+                return index < 0 ? null : (JsonNode)Item(rules, character.Equipment[index], imageUrl);
             }).ToArray()),
         }).ToArray());
         member["worn"] = new JsonArray(Enumerable.Range(0, placed.Length)
             .Where(index => placed[index] is null)
-            .Select(index => (JsonNode)Item(character.Equipment[index]))
+            .Select(index => (JsonNode)Item(rules, character.Equipment[index], imageUrl))
             .ToArray());
-        member["pack"] = runner.Packs.Shared ? null : Cells(character.Pack);
+        member["pack"] = runner.Packs.Shared ? null : Cells(rules, character.Pack, imageUrl);
         member["figure"] = CharacterFigure.SheetOf(rules, character)?.QualifiedId;
         Pack carried = runner.Packs.PackOf(runner.State, character);
         decimal weight = character.Equipment.Concat(runner.Packs.Shared ? [] : character.Pack)
@@ -1260,10 +1260,10 @@ internal static partial class SessionProjection
     }
 
     /// <summary>A pack's cells up to its last filled one: an item, or null for an empty cell.</summary>
-    private static JsonArray Cells(Pack pack) => new(pack.Cells.Select(item => item is null ? null : (JsonNode)Item(item)).ToArray());
+    private static JsonArray Cells(RuleSet rules, Pack pack, Func<Definition, string?> imageUrl) => new(pack.Cells.Select(item => item is null ? null : (JsonNode)Item(rules, item, imageUrl)).ToArray());
 
-    /// <summary>An item as the inventory panel shows it, with what it does in a line.</summary>
-    private static JsonObject Item(Definition item)
+    /// <summary>An item as the inventory panel shows it: its icon, when its figure gives one, and what it does in a line.</summary>
+    private static JsonObject Item(RuleSet rules, Definition item, Func<Definition, string?> imageUrl)
     {
         List<string> effects = [];
         if (item.Json.TryGetProperty("modifiers", out JsonElement modifiers))
@@ -1288,6 +1288,7 @@ internal static partial class SessionProjection
             ["weight"] = item.Json.GetProperty("weight").GetDecimal(),
             ["usable"] = item.Json.TryGetProperty("use", out _),
             ["effects"] = Strings(effects),
+            ["icon"] = rules.ItemIcons.TryGetValue(item, out Definition? icon) ? Picture(rules, icon, imageUrl) : null,
         };
     }
 

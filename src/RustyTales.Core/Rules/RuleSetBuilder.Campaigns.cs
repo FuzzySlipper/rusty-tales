@@ -761,14 +761,16 @@ public sealed partial class RuleSetBuilder
     /// </summary>
     private void CheckItemFigure(Definition figure)
     {
-        foreach (string field in new[] { "sprite", "icon" }.Where(field => figure.Json.TryGetProperty(field, out _)))
+        if (figure.Json.TryGetProperty("sprite", out _))
         {
-            Error(figure, "figure.item", $"$.{field}", $"An item figure dresses its wearer and draws nothing itself; remove \"{field}\".");
+            Error(figure, "figure.item", "$.sprite", "An item figure dresses its wearer or gives the item an icon; it draws no sprite itself. Remove \"sprite\".");
         }
 
-        if (!figure.Json.TryGetProperty("wears", out JsonElement wears) || !wears.EnumerateObject().Any())
+        bool icon = figure.Json.TryGetProperty("icon", out _);
+        bool dresses = figure.Json.TryGetProperty("wears", out JsonElement wears) && wears.EnumerateObject().Any();
+        if (!icon && !dresses)
         {
-            Error(figure, "figure.item", "$.wears", "An item figure needs \"wears\": the wardrobe choices the item puts on, for example { \"outfit\": \"plate\" }.");
+            Error(figure, "figure.item", "$.wears", "An item figure needs \"wears\" (the wardrobe choices the item puts on, for example { \"outfit\": \"plate\" }), an \"icon\" for inventories, or both.");
             return;
         }
 
@@ -793,7 +795,8 @@ public sealed partial class RuleSetBuilder
         }
 
         Dictionary<string, string> chosen = [];
-        foreach (JsonProperty wear in wears.EnumerateObject())
+        List<JsonProperty> worn = dresses ? [.. wears.EnumerateObject()] : [];
+        foreach (JsonProperty wear in worn)
         {
             string choice = wear.Value.GetString()!;
             if (!known.TryGetValue(wear.Name, out List<string>? names))
@@ -821,7 +824,15 @@ public sealed partial class RuleSetBuilder
             return;
         }
 
-        _rules.Wears[item] = chosen;
+        if (dresses)
+        {
+            _rules.Wears[item] = chosen;
+        }
+
+        if (icon && _rules.References.TryGetValue((figure, "$.icon"), out Definition? picture))
+        {
+            _rules.ItemIcons[item] = picture;
+        }
     }
 
     /// <summary>A terrain figure names a key its combat's field declares, once in the module set.</summary>

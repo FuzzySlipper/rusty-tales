@@ -14,9 +14,18 @@ for seamless tiling, cut out cleanly against flat slate ground, and packed as
 | `bone_guard`, `gargoyle`, `cultist`, `dread_knight`, `ghoul` | `puppets/*.clm`, `sprites/*.png` (`puppets.json`) | Catchlight puppets with `idle`, `attack` and `recoil` clips, and the 48-frame sheets (192 px tall frames) baked from them as picture and fallback; see below |
 | `adventurer_m`, `adventurer_f` | `puppets/*.clm`, `sprites/*.png` (`puppets.json`) | Wardrobe puppets for the party: a man and a woman with four outfits (`leather`, `plate`, `vestments`, `robe`) and three heads each, with the same clips and 192 px sheets (the sheets show the leather outfit) |
 | `skull_icon` | `icons/skull.png` | 32 × 32 encounter icon |
+| `<item>_icon` (ten, one per Wizardry Delve item) | `icons/<item>.png` | 96 × 96 inventory icons, `sampling: "linear"`; see below |
 | `sanctum` | `backdrops/sanctum.png` | 320 × 200 gothic battle backdrop |
 | `shrine` | `pictures/shrine.png` | 1280 × 200 animated 4-frame oracle shrine (320 × 200 frames, 4 fps) |
 | `grimoire_*` | `skins/grimoire_*.png` | Gothic iron & candlelit parchment UI skin (`grimoire`) |
+
+## Item icons
+
+The ten item icons are original paintings generated on the 5090 GPU lab's
+ComfyUI with Krea 2 Turbo and the `Retro_Dark_Fantasy_Illustration` LoRA
+(strength `0.75`, 8 steps, 512 × 512), one prompt per item over a flat
+charcoal canvas, then downscaled to 96 × 96. The prompts, seeds and picks are
+in [`source/icons/icons.json`](source/icons/icons.json).
 
 ## Enemy puppets
 

@@ -13,11 +13,11 @@ public static partial class DefinitionTypes
         [
             new("monster", new ReferenceKind("monster"), false, "The monster it draws."),
             new("class", new ReferenceKind("class"), false, "The class it draws (for every character of the class, unless the character's look names its own sheet)."),
-            new("item", new ReferenceKind("item"), false, "With wears: the item it dresses its wearer in. An item figure has no sprite or icon."),
+            new("item", new ReferenceKind("item"), false, "The item it shows: with wears, what it dresses its wearer in; with icon, how inventories draw it. An item figure has no sprite."),
             new("combat", new ReferenceKind("combat"), false, "With terrain: the combat definition whose field declares it."),
             new("terrain", new TextKind(), false, "A terrain key the combat's field declares, for example \"#\": the sprite stands on every cell of it."),
             new("sprite", new ReferenceKind("asset", "figure"), false, "The sheet that draws it (a figure slot). Monster, class and terrain figures need it."),
-            new("icon", new ReferenceKind("asset", "picture"), false, "A small picture for lists, such as the combat roster (a picture slot)."),
+            new("icon", new ReferenceKind("asset", "picture"), false, "A small picture for lists, such as the combat roster or, for an item, its inventory tile (a picture slot)."),
             new("wears", new MapKind(new TextKind(), new TextKind()), false,
                 "With item: the wardrobe choices a character's figure wears while the item is equipped, for example { \"outfit\": \"plate\" }: "
                 + "params and choices of the figure sheets' \"wardrobe\". They take the place of the character's own look choices for those params; "

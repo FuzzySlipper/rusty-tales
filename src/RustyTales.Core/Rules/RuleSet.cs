@@ -47,6 +47,9 @@ public sealed class RuleSet
     /// <summary>The wardrobe choices each item puts on its wearer's figure, from item figures' wears.</summary>
     public Dictionary<Definition, IReadOnlyDictionary<string, string>> Wears { get; } = [];
 
+    /// <summary>Each item's icon, from its figure's "icon": the picture inventories draw it with.</summary>
+    public Dictionary<Definition, Definition> ItemIcons { get; } = [];
+
     internal Dictionary<Definition, Characters.Character> Npcs { get; } = [];
 
     /// <summary>The sprite each combat field's terrain key is drawn with, by combat definition and key.</summary>

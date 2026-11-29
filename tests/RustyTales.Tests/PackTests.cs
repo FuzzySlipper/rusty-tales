@@ -169,6 +169,7 @@ public sealed class PackTests
         CampaignState state = CampaignRunner.NewState(set.Rules, campaign, CampaignRunner.StartingParty(set.Rules, campaign)!, 1);
         CampaignRunner runner = new(set.Rules, state);
         Assert.Equal(new PackRules(false, 12, 6), runner.Packs);
+        Assert.All(set.Rules.OfType(DefinitionTypes.Item), item => Assert.Equal($"wizardry-art:{item.Id}_icon", set.Rules.ItemIcons[item].QualifiedId));
         Assert.Empty(state.Inventory);
 
         Character corvus = state.Party.Single(member => member.Name == "Corvus");
