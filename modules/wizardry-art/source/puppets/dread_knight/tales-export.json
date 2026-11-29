@@ -1,0 +1,16 @@
+{
+  "spec": "tales-puppet-export/1",
+  "module": "../../..",
+  "id": "dread_knight",
+  "clips": [
+    "idle:idle",
+    "attack:attack",
+    "recoil:hit"
+  ],
+  "height": 192,
+  "world_height": 1.15,
+  "faces": "right",
+  "sampling": "linear",
+  "file": null,
+  "defs": "puppets.json"
+}

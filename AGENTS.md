@@ -78,6 +78,11 @@ desktop Game and any future web client produce identical seeded rolls and saves.
   build output there and delete it before running the Game: the Engine
   stages every file under `modules/`. Cross-module canon and reference
   material stays outside the modules.
+- Animated figures are puppet-studio puppets made in a module's
+  `source/puppets/`: follow `.claude/skills/puppet-pipeline/SKILL.md` and
+  `tales schema puppets` (`tales puppet new`, `pick`, `export-sheet --puppet`,
+  `rebuild`). Ship rigs whose audit is `ok`; record fixes with `pick --pivot`
+  instead of editing measured numbers.
 - Rules belong in ruleset data, not in C#. If Core code mentions a specific
   class, spell, stat name or edition, that's a bug unless it's a fixture.
 - First-party modules may adapt content released under an open licence that

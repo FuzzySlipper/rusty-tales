@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace RustyTales.Cli;
 
@@ -17,6 +18,16 @@ internal static class PuppetCommand
         + "  tales puppet flags [<workspace-or-char>] [--open-only] [--puppets <dir>] [--json]\n"
         + "  tales puppet build <char-dir> [--bake] [--animation <clip>] [--json]\n"
         + "  tales puppet bake <char-dir> [--animation <clip>] [--scale <n>] [--pot] [--json]\n"
+        + "  tales puppet new <module-dir> <id> --template <id> --style <id> --subject \"...\" --seeds 1,2,3 [--colour REGION=#RRGGBB]...\n"
+        + "      [--weapon-kind sword|greatsword|staff|axe --weapon-subject \"...\" --weapon-seeds 4,5] --comfy HOST:PORT [--json]\n"
+        + "      Paints candidates into <module-dir>/source/puppets/<id>/ (puppet-studio generate; `puppet-studio templates` lists templates).\n"
+        + "  tales puppet pick <char-dir> (--score [--weapon-seed N] | --seed N [--weapon-seed N] [--pivot JOINT=X,Y]... [--prune]) [--json]\n"
+        + "      Ranks candidates by the rig audits, or builds the chosen one (puppet-studio pick).\n"
+        + "  tales puppet generate <char-dir> --from-record --comfy HOST:PORT [--json]\n"
+        + "      Repaints every seed a character's generation.json records (puppet-studio generate options pass through).\n"
+        + "  tales puppet rebuild <char-dir | folder of char-dirs> [--json]\n"
+        + "      Rebuilds each picked character from its generation.json and re-exports it with the settings\n"
+        + "      its last export-sheet --puppet recorded (tales-export.json), then removes rig build output.\n"
         + "  tales puppet heal <char-dir> [--no-bake] [--json]\n"
         + "  tales puppet measure <char-dir> [--floor <score>] [--keep-labels] [--json]\n"
         + "      Replaces pose.json's template joints with joints and the weapon grip measured on the painting (RTMW);\n"
@@ -51,7 +62,11 @@ internal static class PuppetCommand
             "heal" => Heal(rest, output, workingDirectory),
             "measure" => Measure(rest, output, workingDirectory),
             "export-sheet" => ExportSheet(rest, output, workingDirectory),
-            _ => output.UsageError($"Unknown puppet command '{args[0]}'. Puppet commands are status, flags, measure, build, bake, heal and export-sheet.\n{Usage}"),
+            "new" => New(rest.ToList(), output, workingDirectory),
+            "pick" => PassThrough("pick", rest.ToList(), output, workingDirectory, BuildTimeoutMs),
+            "generate" => PassThrough("generate", rest.ToList(), output, workingDirectory, GenerateTimeoutMs),
+            "rebuild" => Rebuild(rest, output, workingDirectory),
+            _ => output.UsageError($"Unknown puppet command '{args[0]}'. Puppet commands are new, generate, pick, rebuild, status, flags, measure, build, bake, heal and export-sheet.\n{Usage}"),
         };
     }
 
@@ -326,6 +341,126 @@ internal static class PuppetCommand
 
         return EmitToolResult("measure", charDir, PuppetBridge.RunTool(exe!, toolArgs, charDir), output);
     }
+
+    // Generation talks to a GPU host and builds rigs: allow it far longer than a single bake.
+    private const int GenerateTimeoutMs = 3_600_000;
+    private const int BuildTimeoutMs = 900_000;
+
+    private static int New(List<string> args, Output output, string workingDirectory)
+    {
+        List<string> positionals = args.TakeWhile(arg => !arg.StartsWith("--", StringComparison.Ordinal)).ToList();
+        if (positionals.Count != 2 || !File.Exists(Path.Combine(Path.GetFullPath(positionals[0], workingDirectory), "module.json")))
+        {
+            return output.UsageError("Usage: tales puppet new <module-dir> <id> --template <id> --style <id> --subject \"...\" --seeds 1,2,3 [...] --comfy HOST:PORT (<module-dir> holds module.json)");
+        }
+
+        string charDir = Path.Combine(Path.GetFullPath(positionals[0], workingDirectory), "source", "puppets", positionals[1]);
+        if (!TryRequireExecutable(workingDirectory, output, out string? exe))
+        {
+            return TalesCli.Invalid;
+        }
+
+        List<string> toolArgs = ["generate", charDir, .. args.Skip(2)];
+        return EmitToolResult("new", charDir, PuppetBridge.RunTool(exe!, toolArgs, workingDirectory, GenerateTimeoutMs), output);
+    }
+
+    /// <summary>Runs a puppet-studio command on one character folder, passing its options through.</summary>
+    private static int PassThrough(string command, List<string> args, Output output, string workingDirectory, int timeoutMs)
+    {
+        if (args.Count == 0 || args[0].StartsWith("--", StringComparison.Ordinal))
+        {
+            return output.UsageError($"Usage: tales puppet {command} <char-dir> [puppet-studio {command} options]; see `tales puppet --help`.");
+        }
+
+        string charDir = Path.GetFullPath(args[0], workingDirectory);
+        if (!TryRequireExecutable(charDir, output, out string? exe))
+        {
+            return TalesCli.Invalid;
+        }
+
+        List<string> toolArgs = [command, charDir, .. args.Skip(1)];
+        return EmitToolResult(command, charDir, PuppetBridge.RunTool(exe!, toolArgs, charDir, timeoutMs), output);
+    }
+
+    private static int Rebuild(IEnumerable<string> args, Output output, string workingDirectory)
+    {
+        (Arguments parsed, string? error) = Arguments.Parse(args, [], []);
+        if (error is null && parsed.Positionals.Count != 1)
+        {
+            error = "Usage: tales puppet rebuild <char-dir | folder of char-dirs> [--json]";
+        }
+
+        if (error is not null)
+        {
+            return output.UsageError(error);
+        }
+
+        string target = Path.GetFullPath(parsed.Positionals[0], workingDirectory);
+        List<string> characters = File.Exists(Path.Combine(target, "generation.json"))
+            ? [target]
+            : Directory.Exists(target)
+                ? Directory.GetDirectories(target).Where(dir => File.Exists(Path.Combine(dir, "generation.json"))).Order(StringComparer.Ordinal).ToList()
+                : [];
+        if (characters.Count == 0)
+        {
+            return output.UsageError($"'{target}' is not a generated character (generation.json) or a folder of them.");
+        }
+
+        if (!TryRequireExecutable(target, output, out string? exe))
+        {
+            return TalesCli.Invalid;
+        }
+
+        List<RebuildRow> results = [];
+        foreach (string charDir in characters)
+        {
+            PuppetBridge.PuppetToolResult built = PuppetBridge.RunTool(exe!, ["rebuild", charDir], charDir, BuildTimeoutMs);
+            string? status = built.Json?["status"]?.GetValue<string>();
+            string[] warnings = built.Json?["assertions"]?["warnings"] is JsonArray found
+                ? found.Select(w => w!.GetValue<string>().Split(':')[0]).ToArray()
+                : [];
+            string? exported = null;
+            string? failure = built.Ok ? null : (built.Stderr.Trim() is { Length: > 0 } err ? err : "puppet-studio rebuild failed");
+            if (built.Ok && PuppetBridge.LoadExportRecord(charDir) is PuppetBridge.ExportSheetOptions recorded)
+            {
+                try
+                {
+                    exported = PuppetBridge.ExportSheet(recorded with { Rebake = true }).AssetId;
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or IOException)
+                {
+                    failure = ex.Message;
+                }
+            }
+
+            PuppetBridge.RemoveBuildOutput(charDir);
+            results.Add(new RebuildRow(Path.GetFileName(charDir), status, warnings, exported, failure));
+        }
+
+        bool ok = results.All(row => row.Error is null);
+        if (output.Json)
+        {
+            output.Line(JsonSerializer.Serialize(new { ok, characters = results }, JsonOptions));
+        }
+        else
+        {
+            foreach (RebuildRow row in results)
+            {
+                string line = $"{row.Character}: audit {row.Status ?? "?"}";
+                if (row.Warnings.Length > 0)
+                {
+                    line += $" ({string.Join(", ", row.Warnings)})";
+                }
+
+                line += row.Exported is null ? ", not exported (no tales-export.json)" : $", exported {row.Exported}";
+                output.Line(row.Error is null ? line : $"{line}; error: {row.Error}");
+            }
+        }
+
+        return ok ? TalesCli.Ok : TalesCli.Invalid;
+    }
+
+    private sealed record RebuildRow(string Character, string? Status, string[] Warnings, string? Exported, string? Error);
 
     private static int ExportSheet(IEnumerable<string> args, Output output, string workingDirectory)
     {

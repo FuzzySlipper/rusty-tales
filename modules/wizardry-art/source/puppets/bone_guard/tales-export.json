@@ -1,0 +1,16 @@
+{
+  "spec": "tales-puppet-export/1",
+  "module": "../../..",
+  "id": "bone_guard",
+  "clips": [
+    "idle:idle",
+    "attack:attack",
+    "recoil:hit"
+  ],
+  "height": 192,
+  "world_height": 0.8,
+  "faces": "right",
+  "sampling": "linear",
+  "file": null,
+  "defs": "puppets.json"
+}

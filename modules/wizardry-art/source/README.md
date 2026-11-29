@@ -23,19 +23,20 @@ rig checks.
 All four pass every rig audit.
 
 ```bash
-# Rebuild the rigs from the recorded picks and export them (no GPU; byte-reproducible).
-modules/wizardry-art/source/puppets/rebuild.sh
+# Rebuild every rig from its record and re-export it (no GPU; byte-reproducible).
+dotnet run --project src/RustyTales.Cli -- puppet rebuild modules/wizardry-art/source/puppets
 
-# Paint new candidates (needs a ComfyUI host; check `art-tools status`), then rank and pick:
-modules/wizardry-art/source/puppets/regenerate.sh 192.168.1.20:8188
-../puppet-studio/bin/puppet-studio pick modules/wizardry-art/source/puppets/bone_guard --score --weapon-seed 9501
-../puppet-studio/bin/puppet-studio pick modules/wizardry-art/source/puppets/bone_guard --seed 9103 --weapon-seed 9501 --prune
-# then update the seeds in rebuild.sh and run it.
+# Repaint a character's recorded seeds (needs a ComfyUI host; check `art-tools status`), then rank and pick:
+dotnet run --project src/RustyTales.Cli -- puppet generate modules/wizardry-art/source/puppets/bone_guard --from-record --comfy 192.168.1.20:8188
+dotnet run --project src/RustyTales.Cli -- puppet pick modules/wizardry-art/source/puppets/bone_guard --score --weapon-seed 9501
+dotnet run --project src/RustyTales.Cli -- puppet pick modules/wizardry-art/source/puppets/bone_guard --seed 9103 --weapon-seed 9501 --prune
 ```
 
-Both scripts expect `../puppet-studio` (or `PUPPET_STUDIO`) with its core built
-and `bin/puppet-studio setup-measure` run once. Export heights (0.8, 1.15,
-0.98 and 0.69 cells) keep each body the size the original sprites had.
+These need `../puppet-studio` (or `PUPPET_STUDIO`) with its core built and
+`bin/puppet-studio setup-measure` run once. Each `tales-export.json` records
+the export (heights 0.8, 1.15, 0.98 and 0.69 cells keep each body the size
+the original sprites had). The full workflow is in
+`.claude/skills/puppet-pipeline/SKILL.md` and `tales schema puppets`.
 
 The earlier art in this module (walls, portraits, backdrop, shrine, skin) was
 made before this folder existed; its recipe is the paragraph at the top of

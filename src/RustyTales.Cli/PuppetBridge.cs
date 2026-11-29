@@ -81,6 +81,72 @@ internal static class PuppetBridge
         IReadOnlyList<ExportClipSummary> Clips,
         string? RelativePuppetPath);
 
+    /// <summary>The file beside a character that records how `export-sheet --puppet` exported it, for `tales puppet rebuild`.</summary>
+    public const string ExportRecordFile = "tales-export.json";
+
+    /// <summary>Records the export of <paramref name="options"/> beside its character, with paths relative to it.</summary>
+    public static void SaveExportRecord(ExportSheetOptions options)
+    {
+        string charDir = Path.GetFullPath(options.CharacterDir);
+        JsonObject record = new()
+        {
+            ["spec"] = "tales-puppet-export/1",
+            ["module"] = Path.GetRelativePath(charDir, Path.GetFullPath(options.ModuleDir)).Replace('\\', '/'),
+            ["id"] = options.AssetId,
+            ["clips"] = new JsonArray((options.Clips ?? DefaultClips).Select(c => (JsonNode)$"{c.SourceClip}:{c.AnimationName}").ToArray()),
+            ["height"] = options.TargetHeight,
+            ["world_height"] = options.WorldHeight,
+            ["faces"] = options.Faces,
+            ["sampling"] = options.Sampling,
+            ["file"] = options.OutputPngRelative,
+            ["defs"] = options.DefinitionsFileRelative,
+        };
+        File.WriteAllText(Path.Combine(charDir, ExportRecordFile), record.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
+    }
+
+    /// <summary>The export a character last recorded, or null when it has none.</summary>
+    public static ExportSheetOptions? LoadExportRecord(string charDir)
+    {
+        string path = Path.Combine(charDir, ExportRecordFile);
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        JsonNode record = JsonNode.Parse(File.ReadAllText(path))!;
+        string? clips = record["clips"] is JsonArray list ? string.Join(",", list.Select(c => c!.GetValue<string>())) : null;
+        return new ExportSheetOptions(
+            CharacterDir: charDir,
+            ModuleDir: Path.GetFullPath(Path.Combine(charDir, record["module"]!.GetValue<string>())),
+            AssetId: record["id"]?.GetValue<string>(),
+            Clips: ParseClipSpecs(clips),
+            TargetHeight: record["height"]?.GetValue<int?>(),
+            WorldHeight: record["world_height"]!.GetValue<double>(),
+            Faces: record["faces"]!.GetValue<string>(),
+            Sampling: record["sampling"]!.GetValue<string>(),
+            OutputPngRelative: record["file"]?.GetValue<string>(),
+            DefinitionsFileRelative: record["defs"]!.GetValue<string>(),
+            Puppet: true);
+    }
+
+    /// <summary>
+    /// Deletes a rig's regenerable build output (build/, baked/, parts/, label_overlay.png): the
+    /// Engine stages every file under modules/, and none of these are sources.
+    /// </summary>
+    public static void RemoveBuildOutput(string charDir)
+    {
+        foreach (string dir in new[] { "build", "baked", "parts" })
+        {
+            string path = Path.Combine(charDir, dir);
+            if (Directory.Exists(path))
+            {
+                Directory.Delete(path, recursive: true);
+            }
+        }
+
+        File.Delete(Path.Combine(charDir, "label_overlay.png"));
+    }
+
     public static readonly IReadOnlyList<ClipSpec> DefaultClips =
     [
         new("idle", "idle", Loop: true),
@@ -695,6 +761,11 @@ internal static class PuppetBridge
                 string puppetPath = Path.GetFullPath(Path.Combine(moduleDir, relPuppet));
                 Directory.CreateDirectory(Path.GetDirectoryName(puppetPath)!);
                 File.Copy(clm, puppetPath, overwrite: true);
+            }
+
+            if (options.Puppet)
+            {
+                SaveExportRecord(options with { AssetId = assetId });
             }
 
             string defsPath = Path.GetFullPath(Path.Combine(moduleDir, options.DefinitionsFileRelative));

@@ -8,6 +8,36 @@ namespace RustyTales.Tests;
 public sealed class PuppetIntegrationTests
 {
     [Fact]
+    public void ARecordedExportReloadsWithPathsRelativeToItsCharacter()
+    {
+        using TempModules temp = new();
+        string charDir = Path.Combine(temp.Root, "art", "source", "puppets", "ghoul");
+        string moduleDir = Path.Combine(temp.Root, "art");
+        Directory.CreateDirectory(charDir);
+        PuppetBridge.ExportSheetOptions options = new(
+            charDir, moduleDir, AssetId: "ghoul", Clips: PuppetBridge.ParseClipSpecs("idle,recoil:hit"),
+            TargetHeight: 192, WorldHeight: 0.85, Faces: "left", DefinitionsFileRelative: "puppets.json", Puppet: true);
+
+        PuppetBridge.SaveExportRecord(options);
+        JsonDocument written = JsonDocument.Parse(File.ReadAllText(Path.Combine(charDir, PuppetBridge.ExportRecordFile)));
+        Assert.Equal("../../..", written.RootElement.GetProperty("module").GetString());
+
+        // Moving the module with its source keeps the record valid.
+        string moved = Path.Combine(temp.Root, "moved");
+        Directory.Move(moduleDir, moved);
+        string movedChar = Path.Combine(moved, "source", "puppets", "ghoul");
+        PuppetBridge.ExportSheetOptions loaded = PuppetBridge.LoadExportRecord(movedChar)!;
+        Assert.Equal(Path.GetFullPath(moved), loaded.ModuleDir);
+        Assert.Equal("ghoul", loaded.AssetId);
+        Assert.Equal(192, loaded.TargetHeight);
+        Assert.Equal(0.85, loaded.WorldHeight);
+        Assert.Equal("left", loaded.Faces);
+        Assert.True(loaded.Puppet);
+        Assert.Equal(["idle:idle", "recoil:hit"], loaded.Clips!.Select(c => $"{c.SourceClip}:{c.AnimationName}"));
+        Assert.Null(PuppetBridge.LoadExportRecord(Path.Combine(temp.Root, "nowhere")));
+    }
+
+    [Fact]
     public void PngRgbaRoundTripsAndPassesCorePngImageValidation()
     {
         PngRgba img = new(16, 12);

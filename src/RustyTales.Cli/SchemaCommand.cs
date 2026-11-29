@@ -128,13 +128,14 @@ internal static class SchemaCommand
     {
         string[] workflow =
         [
-            "Keep each rig in its module's source/ folder, e.g. modules/<id>/source/puppets/<character>/, with a README.md (prompts, seeds, picks) and the scripts that made it.",
-            "Once per machine: puppet-studio setup-measure (the pinned RTMW venv; ../puppet-studio/bin/puppet-studio).",
-            "Generate from a puppet-studio template (arms held clear of the body, wings zoned to the body): puppet-studio generate <char-dir> --template humanoid-armsclear --style <style> --subject \"...\" --seeds 1,2,3 [--weapon-kind sword ...] --comfy HOST:PORT; rank with puppet-studio pick <char-dir> --score, then pick --seed N [--weapon-seed M] --prune. For your own pose-locked art: puppet-studio init <char-dir> --source <png> --pose <pose.json> --measure, or tales puppet measure <char-dir>.",
-            "Measure, don't tune: measured joints cut the parts and the weapon pivots in the measured fist along its knuckle line; generated weapons know their grip point. When an audit says a joint is unsure (PS11), check the sheet and record it with pick --pivot JOINT=X,Y.",
-            "tales puppet build <char-dir> --bake, then read audit.json and build/audit/sheet.png: status ok, or each PS07-PS11 rig warning (unmeasured grip, limb on body = tear risk, limb bleed, grip off the fist, unmeasured joint) names its fix. Ship a known warning only with a note in the module's source/README.md.",
-            "tales puppet export-sheet <char-dir> --module <module-dir> --defs puppets.json --puppet --world-height <cells> writes puppets/<id>.clm, its fallback sheet and definition.",
-            "Delete build/, baked/, parts/ and label_overlay.png from source/ before running the Game (the Engine stages every file under modules/), and post in-game examples to the Workbench feed (AGENTS.md).",
+            "Follow .claude/skills/puppet-pipeline/SKILL.md (and puppet-studio's). Rigs live in their module's source/puppets/<id>/ beside a README that says what they are.",
+            "Once per machine: ../puppet-studio/bin/puppet-studio setup-measure (the pinned RTMW venv); pick an idle ComfyUI host with `art-tools status`.",
+            "Paint candidates from a template: tales puppet new <module-dir> <id> --template humanoid-armsclear|beast-crouched-winged --style <style> --subject \"...\" --seeds 1,2,3 [--colour REGION=#RRGGBB]... [--weapon-kind sword --weapon-subject \"...\" --weapon-seeds 4,5] --comfy HOST:PORT. Own pose-locked art instead: puppet-studio init <char-dir> --source <png> --pose <pose.json> --measure.",
+            "Rank by the rig audits: tales puppet pick <char-dir> --score [--weapon-seed N]; then build the choice: tales puppet pick <char-dir> --seed N [--weapon-seed M] --prune. Joints and the weapon grip are measured on the painting; never hand-tune them.",
+            "Read audit.json and build/audit/sheet.png: ship status ok. Each PS07-PS11 warning names its fix; record a checked joint with pick --pivot JOINT=X,Y (kept in generation.json).",
+            "tales puppet export-sheet <char-dir> --module <module-dir> --defs puppets.json --puppet --world-height <cells> writes puppets/<id>.clm, its fallback sheet and definition, and records its settings in tales-export.json.",
+            "tales puppet rebuild <module-dir>/source/puppets rebuilds every character from its record, re-exports it and removes rig build output. tales puppet generate <char-dir> --from-record --comfy HOST:PORT repaints recorded seeds.",
+            "Post the audit sheet and an in-game clip (scripts/playtest-clip.sh) to the Workbench feed (AGENTS.md).",
         ];
         if (output.Json)
         {
@@ -150,6 +151,10 @@ internal static class SchemaCommand
                 },
                 commands = new[]
                 {
+                    "tales puppet new <module-dir> <id> --template <id> --style <id> --subject \"...\" --seeds 1,2,3 [...] --comfy HOST:PORT [--json]",
+                    "tales puppet pick <char-dir> (--score [--weapon-seed N] | --seed N [--weapon-seed N] [--pivot JOINT=X,Y]... [--prune]) [--json]",
+                    "tales puppet generate <char-dir> --from-record --comfy HOST:PORT [--json]",
+                    "tales puppet rebuild <char-dir | folder of char-dirs> [--json]",
                     "tales puppet status [<workspace-or-char>] [--puppets <dir>] [--json]",
                     "tales puppet flags [<workspace-or-char>] [--open-only] [--puppets <dir>] [--json]",
                     "tales puppet measure <char-dir> [--floor <score>] [--keep-labels] [--json]",
@@ -164,7 +169,7 @@ internal static class SchemaCommand
                     new { source = "attack", animation = "attack", loop = false },
                     new { source = "recoil", animation = "hit", loop = false },
                 },
-                example = "modules/wizardry-art/source/puppets/ (README.md, regenerate.sh, rebuild.sh)",
+                example = "modules/wizardry-art/source/ (README.md, puppets/<id>/generation.json, tales-export.json)",
             });
             return TalesCli.Ok;
         }
@@ -177,7 +182,7 @@ internal static class SchemaCommand
         }
 
         output.Line("  Review pins: tales puppet flags [<workspace>] --open-only --json; tales review list <module-dir> [--puppets <dir>] --json");
-        output.Line("  Worked example: modules/wizardry-art/source/puppets/ (README.md, regenerate.sh, rebuild.sh).");
+        output.Line("  Worked example: modules/wizardry-art/source/ (README.md, puppets/<id>/generation.json, tales-export.json).");
         return TalesCli.Ok;
     }
 
