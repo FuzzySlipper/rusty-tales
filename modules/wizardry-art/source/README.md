@@ -22,7 +22,7 @@ python3 -I modules/wizardry-art/source/puppets/generate.py 192.168.1.23:8188 /tm
 #    (needs ../puppet-studio, or PUPPET_STUDIO=<path>, with `cargo build --release -p puppet-studio-cli`
 #    and, once per machine, `bin/puppet-studio setup-measure`). Re-running it is byte-reproducible.
 python3 modules/wizardry-art/source/puppets/assemble.py picks.json
-#    Check each <enemy>/audit.json: status "ok" and measurement.grip "measured".
+#    Check each <enemy>/audit.json and build/audit/sheet.png: status "ok", or a PS07-PS11 warning naming its fix.
 
 # 3. Export the runtime puppet, its fallback sheet and definition.
 dotnet run --project src/RustyTales.Cli -- puppet export-sheet modules/wizardry-art/source/puppets/bone_guard \
@@ -36,6 +36,12 @@ Picked seeds: bone guard `9101`, dread knight `9203`, shadow cultist `9302`,
 crypt gargoyle `9401`; notched sword `9501`, spiked greatsword `9601`, skull
 staff `9701`. World heights: 0.75, 1.09, 0.91 and 0.69 cells, which keep each
 body the size the earlier sprites had.
+
+Known rig warnings (puppet-studio audits; Den task 11239 tracks the fix):
+the shadow cultist's left sleeve fringe lies along its robe (`PS08_LIMB_CONTACT`,
+so the fringe swings out with the arm), and the crypt gargoyle's wing is
+labelled as arm (`PS08`/`PS09`) with its right shoulder hidden by it (`PS11`).
+The bone guard and dread knight pass.
 
 The earlier art in this module (walls, portraits, backdrop, shrine, skin) was
 made before this folder existed; its recipe is the paragraph at the top of

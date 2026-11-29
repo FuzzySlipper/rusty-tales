@@ -34,7 +34,8 @@
     "hand_scores": {
       "l": 5.18,
       "r": 4.75
-    }
+    },
+    "overridden": []
   },
   "rtmw": {
     "found": true,

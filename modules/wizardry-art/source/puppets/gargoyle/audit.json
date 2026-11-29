@@ -2,7 +2,7 @@
   "spec": "puppet-audit/1",
   "character": "Wizardry Delve: Crypt Gargoyle",
   "id": "gargoyle",
-  "status": "ok",
+  "status": "warn",
   "measurement": {
     "max_drift_px": 123.8,
     "kept_template": [
@@ -10,6 +10,51 @@
       "r_shoulder"
     ],
     "grip": "measured"
+  },
+  "checks": {
+    "contact": {
+      "upperarm_r": {
+        "px": 252,
+        "ratio": 2.07
+      },
+      "upperarm_l": {
+        "px": 88,
+        "ratio": 0.96
+      },
+      "forearm_r": {
+        "px": 0,
+        "ratio": 0.0
+      },
+      "forearm_l": {
+        "px": 11,
+        "ratio": 0.14
+      }
+    },
+    "bleed": {
+      "upperarm_r": {
+        "px": 5999,
+        "share": 0.332
+      },
+      "upperarm_l": {
+        "px": 777,
+        "share": 0.129
+      },
+      "forearm_r": {
+        "px": 13811,
+        "share": 0.541
+      },
+      "forearm_l": {
+        "px": 2342,
+        "share": 0.154
+      }
+    },
+    "drift": {
+      "max_px": 123.8,
+      "kept_template": [
+        "r_ear",
+        "r_shoulder"
+      ]
+    }
   },
   "assertions": {
     "passed": [
@@ -21,7 +66,14 @@
       "PS06_DETERMINISTIC_EMIT"
     ],
     "failed": [],
-    "warnings": []
+    "warnings": [
+      "PS08_LIMB_CONTACT: upperarm_r lies along the body for 252 px (2.1x its length; limit 1.5) at [151, 350, 292, 570], so moving it shows body that was never painted. Fix: brush the pixels that belong to the body (cloth, fringe) to body_legs in `puppet-studio serve`, or regenerate with the limb clear of the body.",
+      "PS09_LIMB_BLEED: 33% of upperarm_r (5999 px at [138, 350, 287, 570]) is more than 0.5 bone lengths from its bone and will swing with it (limit 5%): a wing, cape or sleeve labelled as limb, or a misplaced joint. Fix: brush those pixels to body_legs in `puppet-studio serve`, or correct the joint (`pivot_overrides` in character.json, then `puppet-studio measure <char>`).",
+      "PS09_LIMB_BLEED: 13% of upperarm_l (777 px at [460, 530, 488, 572]) is more than 0.5 bone lengths from its bone and will swing with it (limit 5%): a wing, cape or sleeve labelled as limb, or a misplaced joint. Fix: brush those pixels to body_legs in `puppet-studio serve`, or correct the joint (`pivot_overrides` in character.json, then `puppet-studio measure <char>`).",
+      "PS09_LIMB_BLEED: 54% of forearm_r (13811 px at [68, 379, 234, 691]) is more than 0.5 bone lengths from its bone and will swing with it (limit 5%): a wing, cape or sleeve labelled as limb, or a misplaced joint. Fix: brush those pixels to body_legs in `puppet-studio serve`, or correct the joint (`pivot_overrides` in character.json, then `puppet-studio measure <char>`).",
+      "PS09_LIMB_BLEED: 15% of forearm_l (2342 px at [463, 521, 701, 640]) is more than 0.5 bone lengths from its bone and will swing with it (limit 5%): a wing, cape or sleeve labelled as limb, or a misplaced joint. Fix: brush those pixels to body_legs in `puppet-studio serve`, or correct the joint (`pivot_overrides` in character.json, then `puppet-studio measure <char>`).",
+      "PS11_JOINT_UNMEASURED: RTMW was unsure of r_shoulder (score < 3.0); the template's position is used. Check build/audit/sheet.png; if one is wrong set it in character.json `pivot_overrides` and run `puppet-studio measure <char>`."
+    ]
   },
   "orphan_islands": [],
   "folds": [],

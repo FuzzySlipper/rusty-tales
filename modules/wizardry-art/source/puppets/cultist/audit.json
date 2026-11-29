@@ -2,11 +2,63 @@
   "spec": "puppet-audit/1",
   "character": "Wizardry Delve: Shadow Cultist",
   "id": "cultist",
-  "status": "ok",
+  "status": "warn",
   "measurement": {
     "max_drift_px": 49.5,
     "kept_template": [],
     "grip": "measured"
+  },
+  "checks": {
+    "contact": {
+      "upperarm_r": {
+        "px": 108,
+        "ratio": 0.78
+      },
+      "upperarm_l": {
+        "px": 86,
+        "ratio": 0.65
+      },
+      "forearm_r": {
+        "px": 39,
+        "ratio": 0.31
+      },
+      "forearm_l": {
+        "px": 284,
+        "ratio": 2.3
+      }
+    },
+    "bleed": {
+      "upperarm_r": {
+        "px": 0,
+        "share": 0.0
+      },
+      "upperarm_l": {
+        "px": 0,
+        "share": 0.0
+      },
+      "forearm_r": {
+        "px": 220,
+        "share": 0.009
+      },
+      "forearm_l": {
+        "px": 330,
+        "share": 0.017
+      }
+    },
+    "grip": {
+      "source": "measured",
+      "point": [
+        641.1,
+        479.3
+      ],
+      "painted": 1.0,
+      "reach": 0.4,
+      "handle_solid": 1.0
+    },
+    "drift": {
+      "max_px": 49.5,
+      "kept_template": []
+    }
   },
   "assertions": {
     "passed": [
@@ -18,7 +70,9 @@
       "PS06_DETERMINISTIC_EMIT"
     ],
     "failed": [],
-    "warnings": []
+    "warnings": [
+      "PS08_LIMB_CONTACT: forearm_l lies along the body for 284 px (2.3x its length; limit 1.5) at [449, 380, 560, 552], so moving it shows body that was never painted. Fix: brush the pixels that belong to the body (cloth, fringe) to body_legs in `puppet-studio serve`, or regenerate with the limb clear of the body."
+    ]
   },
   "orphan_islands": [],
   "folds": [],

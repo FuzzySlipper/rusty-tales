@@ -8,6 +8,58 @@
     "kept_template": [],
     "grip": "measured"
   },
+  "checks": {
+    "contact": {
+      "upperarm_r": {
+        "px": 141,
+        "ratio": 0.79
+      },
+      "upperarm_l": {
+        "px": 79,
+        "ratio": 0.57
+      },
+      "forearm_r": {
+        "px": 0,
+        "ratio": 0.0
+      },
+      "forearm_l": {
+        "px": 65,
+        "ratio": 0.61
+      }
+    },
+    "bleed": {
+      "upperarm_r": {
+        "px": 0,
+        "share": 0.0
+      },
+      "upperarm_l": {
+        "px": 0,
+        "share": 0.0
+      },
+      "forearm_r": {
+        "px": 55,
+        "share": 0.004
+      },
+      "forearm_l": {
+        "px": 0,
+        "share": 0.0
+      }
+    },
+    "grip": {
+      "source": "measured",
+      "point": [
+        641.0,
+        443.1
+      ],
+      "painted": 1.0,
+      "reach": 0.42,
+      "handle_solid": 1.0
+    },
+    "drift": {
+      "max_px": 74.7,
+      "kept_template": []
+    }
+  },
   "assertions": {
     "passed": [
       "PS01_MODEL_VALID",
