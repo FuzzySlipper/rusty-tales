@@ -631,6 +631,7 @@ public sealed partial class RuleSetBuilder
         if (sheet)
         {
             CheckSheet(asset, width, height);
+            CheckPuppet(asset, source);
         }
         else
         {
@@ -754,6 +755,46 @@ public sealed partial class RuleSetBuilder
     }
 
     private static bool Inside(int value, int size) => value >= 0 && value < size;
+
+    /// <summary>A sheet's puppet is a Catchlight model file in the same module.</summary>
+    private void CheckPuppet(Definition asset, ModuleSource source)
+    {
+        if (!asset.Json.TryGetProperty("puppet", out JsonElement puppet))
+        {
+            if (asset.Json.TryGetProperty("animations", out JsonElement animations))
+            {
+                foreach (JsonProperty animation in animations.EnumerateObject().Where(animation => animation.Value.TryGetProperty("clip", out _)))
+                {
+                    Error(asset, "asset.puppet", $"$.animations.{animation.Name}.clip", "\"clip\" names a puppet clip, but this sheet has no \"puppet\".");
+                }
+            }
+
+            return;
+        }
+
+        string file = puppet.GetString()!;
+        if (file.Split('/').Any(part => part is "" or "." or "..") || file.Contains('\\', StringComparison.Ordinal) || file.Contains(':', StringComparison.Ordinal))
+        {
+            Error(asset, "asset.puppet", "$.puppet", $"'{file}' must be a relative path inside the module, with forward slashes.");
+            return;
+        }
+
+        if (!source.Contains(file))
+        {
+            Error(asset, "asset.puppet", "$.puppet", $"There is no file '{file}' in module '{asset.Module}' ({source.PathOf(file)}).");
+            return;
+        }
+
+        if (!Starts(source.Read(file), "NYANPASU"))
+        {
+            Error(asset, "asset.puppet", "$.puppet", $"'{file}' is not a Catchlight .clm model; build one with puppet-studio (build/puppet.clm).");
+        }
+
+        if (!asset.Json.TryGetProperty("faces", out _) || !asset.Json.TryGetProperty("height", out _))
+        {
+            Error(asset, "asset.puppet", "$.puppet", "A puppet stands in the world like a figure, so its sheet needs \"faces\" and \"height\".");
+        }
+    }
 
     /// <summary>A sprite sheet is a whole grid of equal frames; its animations play frames it has.</summary>
     private void CheckSheet(Definition asset, int width, int height)

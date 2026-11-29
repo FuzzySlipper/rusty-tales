@@ -55,10 +55,15 @@ public static partial class DefinitionTypes
                 new("frames", new ListKind(new IntegerKind()), true, "Frame numbers in play order, counting from 0."),
                 new("fps", new NumberKind(), true, "Frames per second."),
                 new("loop", new BooleanKind(), false, "Repeat (true, the default) or play once and hold the last frame."),
+                new("clip", new TextKind(), false, "With a \"puppet\": the puppet clip this animation plays, when its name differs (a \"hit\" animation baked from the clip \"recoil\")."),
             ])), false, "sheet only: named animations such as idle, walk, attack, hit or die. A picture plays the first; a figure picks by name. Without any, it shows frame 0."),
             new("faces", new EnumKind(["left", "right"]), false, "sheet only: which way the art faces; the renderer flips it to face the other way. A figure needs it."),
             new("anchor", new ListKind(new IntegerKind(), 2), false, "sheet only: the pixel [x, y] in a frame that stands on the floor. Defaults to the bottom centre."),
             new("height", new NumberKind(), false, "sheet only: how tall a frame stands, in cells (a cell is 1 x 1 x 1); the width follows the frame's shape. A figure needs it."),
+            new("puppet", new TextKind(), false,
+                "sheet only: path of a Catchlight .clm puppet inside this module (from puppet-studio) that animates this figure in the game's combat view. "
+                + "Each animation plays the puppet clip of the same name (or its \"clip\"); everything the clips draw stands \"height\" cells tall on its lowest point at puppet x = 0; "
+                + "the sheet's frames stay the picture, the icon and the fallback where puppets aren't drawn. Bake the sheet from the same puppet with `tales puppet export-sheet`."),
             new("tags", new ListKind(new TextKind()), false, "Words that say what the art is meant for, so pickers can offer it: \"portrait\" puts it in the portrait chooser. They don't limit where it can be used."),
         ],
         """

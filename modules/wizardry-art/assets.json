@@ -25,58 +25,6 @@
     "frame_size": [320, 200],
     "animations": { "glow": { "frames": [0, 1, 2, 3], "fps": 4 } }
   },
-  {
-    "type": "asset",
-    "id": "bone_guard",
-    "media": "sheet",
-    "file": "sprites/bone_guard.png",
-    "frame_size": [96, 112],
-    "faces": "right",
-    "height": 0.92,
-    "animations": {
-      "idle": { "frames": [0, 1], "fps": 2 },
-      "attack": { "frames": [2, 3], "fps": 6, "loop": false }
-    }
-  },
-  {
-    "type": "asset",
-    "id": "gargoyle",
-    "media": "sheet",
-    "file": "sprites/gargoyle.png",
-    "frame_size": [96, 112],
-    "faces": "right",
-    "height": 0.96,
-    "animations": {
-      "idle": { "frames": [0, 1], "fps": 2 },
-      "attack": { "frames": [2, 3], "fps": 6, "loop": false }
-    }
-  },
-  {
-    "type": "asset",
-    "id": "cultist",
-    "media": "sheet",
-    "file": "sprites/cultist.png",
-    "frame_size": [96, 112],
-    "faces": "right",
-    "height": 0.94,
-    "animations": {
-      "idle": { "frames": [0, 1], "fps": 2 },
-      "attack": { "frames": [2, 3], "fps": 6, "loop": false }
-    }
-  },
-  {
-    "type": "asset",
-    "id": "dread_knight",
-    "media": "sheet",
-    "file": "sprites/dread_knight.png",
-    "frame_size": [96, 112],
-    "faces": "right",
-    "height": 1.22,
-    "animations": {
-      "idle": { "frames": [0, 1], "fps": 2 },
-      "attack": { "frames": [2, 3], "fps": 6, "loop": false }
-    }
-  },
   { "type": "asset", "id": "grimoire_tile", "media": "image", "file": "skins/grimoire_tile.png" },
   { "type": "asset", "id": "grimoire_frame", "media": "image", "file": "skins/grimoire_frame.png" },
   { "type": "asset", "id": "grimoire_button", "media": "image", "file": "skins/grimoire_button.png" },

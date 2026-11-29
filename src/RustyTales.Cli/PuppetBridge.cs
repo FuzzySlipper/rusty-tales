@@ -57,7 +57,8 @@ internal static class PuppetBridge
         string? OutputPngRelative = null,
         string DefinitionsFileRelative = "puppets.json",
         bool Rebake = false,
-        int MarginPx = 2);
+        int MarginPx = 2,
+        bool Puppet = false);
 
     internal sealed record ExportClipSummary(string SourceClip, string AnimationName, int StartFrame, int FrameCount, double Fps, bool Loop);
 
@@ -77,7 +78,8 @@ internal static class PuppetBridge
         string Faces,
         double WorldHeight,
         string Sampling,
-        IReadOnlyList<ExportClipSummary> Clips);
+        IReadOnlyList<ExportClipSummary> Clips,
+        string? RelativePuppetPath);
 
     public static readonly IReadOnlyList<ClipSpec> DefaultClips =
     [
@@ -679,6 +681,22 @@ internal static class PuppetBridge
             atlas.Save(pngPath);
 
             // 5. Upsert the standard Rusty Tales `media: "sheet"` definition into the module.
+            // 5. With --puppet, ship the runtime model beside the sheet so the Game animates the figure with it.
+            string? relPuppet = null;
+            if (options.Puppet)
+            {
+                string clm = Path.Combine(charDir, "build", "puppet.clm");
+                if (!File.Exists(clm))
+                {
+                    throw new InvalidOperationException($"--puppet needs '{clm}'; run `tales puppet build {charDir}` first.");
+                }
+
+                relPuppet = $"puppets/{assetId}.clm";
+                string puppetPath = Path.GetFullPath(Path.Combine(moduleDir, relPuppet));
+                Directory.CreateDirectory(Path.GetDirectoryName(puppetPath)!);
+                File.Copy(clm, puppetPath, overwrite: true);
+            }
+
             string defsPath = Path.GetFullPath(Path.Combine(moduleDir, options.DefinitionsFileRelative));
             UpsertSheetDefinition(
                 defsPath,
@@ -692,7 +710,8 @@ internal static class PuppetBridge
                 options.Faces,
                 options.WorldHeight,
                 options.Sampling,
-                clipSummaries);
+                clipSummaries,
+                relPuppet);
 
             return new ExportSheetResult(
                 assetId,
@@ -710,7 +729,8 @@ internal static class PuppetBridge
                 options.Faces,
                 options.WorldHeight,
                 options.Sampling,
-                clipSummaries);
+                clipSummaries,
+                relPuppet);
         }
         finally
         {
@@ -733,7 +753,8 @@ internal static class PuppetBridge
         string faces,
         double worldHeight,
         string sampling,
-        IReadOnlyList<ExportClipSummary> clips)
+        IReadOnlyList<ExportClipSummary> clips,
+        string? relPuppet)
     {
         JsonArray entries;
         if (File.Exists(defsPath))
@@ -760,12 +781,18 @@ internal static class PuppetBridge
                 frameIndices.Add(clip.StartFrame + f);
             }
 
-            animsObj[clip.AnimationName] = new JsonObject
+            JsonObject anim = new()
             {
                 ["frames"] = frameIndices,
                 ["fps"] = clip.Fps,
                 ["loop"] = clip.Loop,
             };
+            if (relPuppet is not null && clip.SourceClip != clip.AnimationName)
+            {
+                anim["clip"] = clip.SourceClip;
+            }
+
+            animsObj[clip.AnimationName] = anim;
         }
 
         JsonObject assetDef = new()
@@ -775,6 +802,7 @@ internal static class PuppetBridge
             ["media"] = "sheet",
             ["sampling"] = sampling,
             ["file"] = relPng,
+            ["puppet"] = relPuppet,
             ["frame_size"] = new JsonArray(cellW, cellH),
             ["frame_count"] = frameCount,
             ["faces"] = faces,
@@ -782,6 +810,11 @@ internal static class PuppetBridge
             ["height"] = Math.Round(worldHeight, 3),
             ["animations"] = animsObj,
         };
+
+        if (relPuppet is null)
+        {
+            assetDef.Remove("puppet");
+        }
 
         bool replaced = false;
         for (int i = 0; i < entries.Count; i++)

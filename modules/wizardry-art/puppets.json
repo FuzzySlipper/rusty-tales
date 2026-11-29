@@ -1,0 +1,354 @@
+[
+  {
+    "type": "asset",
+    "id": "bone_guard",
+    "media": "sheet",
+    "sampling": "linear",
+    "file": "sprites/bone_guard.png",
+    "puppet": "puppets/bone_guard.clm",
+    "frame_size": [
+      197,
+      192
+    ],
+    "frame_count": 48,
+    "faces": "right",
+    "anchor": [
+      89,
+      191
+    ],
+    "height": 0.75,
+    "animations": {
+      "idle": {
+        "frames": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17
+        ],
+        "fps": 12,
+        "loop": true
+      },
+      "attack": {
+        "frames": [
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31
+        ],
+        "fps": 12,
+        "loop": false
+      },
+      "hit": {
+        "frames": [
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          45,
+          46,
+          47
+        ],
+        "fps": 12,
+        "loop": false,
+        "clip": "recoil"
+      }
+    }
+  },
+  {
+    "type": "asset",
+    "id": "gargoyle",
+    "media": "sheet",
+    "sampling": "linear",
+    "file": "sprites/gargoyle.png",
+    "puppet": "puppets/gargoyle.clm",
+    "frame_size": [
+      201,
+      192
+    ],
+    "frame_count": 48,
+    "faces": "right",
+    "anchor": [
+      110,
+      191
+    ],
+    "height": 0.69,
+    "animations": {
+      "idle": {
+        "frames": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17
+        ],
+        "fps": 12,
+        "loop": true
+      },
+      "attack": {
+        "frames": [
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31
+        ],
+        "fps": 12,
+        "loop": false
+      },
+      "hit": {
+        "frames": [
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          45,
+          46,
+          47
+        ],
+        "fps": 12,
+        "loop": false,
+        "clip": "recoil"
+      }
+    }
+  },
+  {
+    "type": "asset",
+    "id": "cultist",
+    "media": "sheet",
+    "sampling": "linear",
+    "file": "sprites/cultist.png",
+    "puppet": "puppets/cultist.clm",
+    "frame_size": [
+      192,
+      192
+    ],
+    "frame_count": 48,
+    "faces": "right",
+    "anchor": [
+      96,
+      191
+    ],
+    "height": 0.91,
+    "animations": {
+      "idle": {
+        "frames": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17
+        ],
+        "fps": 12,
+        "loop": true
+      },
+      "attack": {
+        "frames": [
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31
+        ],
+        "fps": 12,
+        "loop": false
+      },
+      "hit": {
+        "frames": [
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          45,
+          46,
+          47
+        ],
+        "fps": 12,
+        "loop": false,
+        "clip": "recoil"
+      }
+    }
+  },
+  {
+    "type": "asset",
+    "id": "dread_knight",
+    "media": "sheet",
+    "sampling": "linear",
+    "file": "sprites/dread_knight.png",
+    "puppet": "puppets/dread_knight.clm",
+    "frame_size": [
+      190,
+      192
+    ],
+    "frame_count": 48,
+    "faces": "right",
+    "anchor": [
+      74,
+      191
+    ],
+    "height": 1.09,
+    "animations": {
+      "idle": {
+        "frames": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17
+        ],
+        "fps": 12,
+        "loop": true
+      },
+      "attack": {
+        "frames": [
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30,
+          31
+        ],
+        "fps": 12,
+        "loop": false
+      },
+      "hit": {
+        "frames": [
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39,
+          40,
+          41,
+          42,
+          43,
+          44,
+          45,
+          46,
+          47
+        ],
+        "fps": 12,
+        "loop": false,
+        "clip": "recoil"
+      }
+    }
+  }
+]

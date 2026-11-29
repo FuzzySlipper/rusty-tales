@@ -847,7 +847,17 @@ internal sealed class SceneView : IDisposable
             return null;
         }
 
-        art.Figures ??= SpriteArt.Admit(_engine.Graphics, art.Texture, sprite, rules.ImageSizes[sprite]);
+        if (art.Figures is null)
+        {
+            art.Figures = SpriteArt.Admit(_engine.Graphics, art.Texture, sprite, rules.ImageSizes[sprite]);
+            if (sprite.Json.TryGetProperty("puppet", out JsonElement puppet))
+            {
+                ModuleSource source = set.LoadOrder.First(loaded => loaded.Manifest.Id == sprite.Module).Manifest.Source;
+                byte[]? clm = _library.ReadModule(source.Location, bundle => bundle.ReadBytes(puppet.GetString()!).ToArray());
+                art.Figures.Puppet = clm is null ? null : PuppetArt.Load(_engine.Puppets, clm);
+            }
+        }
+
         return art.Figures;
     }
 

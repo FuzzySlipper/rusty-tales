@@ -57,6 +57,39 @@ public sealed class AssetTests
     }
 
     [Fact]
+    public void AFigureSheetsPuppetIsACatchlightModelInItsModule()
+    {
+        using TempModules modules = new();
+        string art = modules.Module("art", "assets");
+        File.Copy(Image("rgba-32x96.png"), Path.Combine(art, "a.png"));
+        Directory.CreateDirectory(Path.Combine(art, "puppets"));
+        File.WriteAllBytes(Path.Combine(art, "puppets", "guard.clm"), [.. "NYANPASU"u8, 5, 0, 3, 0]);
+        File.WriteAllText(Path.Combine(art, "puppets", "fake.clm"), "not a model");
+        modules.Write("art/guard.json", """
+            { "type": "asset", "id": "guard", "media": "sheet", "file": "a.png", "puppet": "puppets/guard.clm", "frame_size": [32, 48], "faces": "right", "height": 1,
+              "animations": { "idle": { "frames": [0], "fps": 2 }, "hit": { "frames": [1], "fps": 2, "loop": false, "clip": "recoil" } } }
+            """);
+        Assert.Empty(ModuleLoader.Load(art, []).Diagnostics);
+
+        // Each problem names the field to fix: a missing file, a file that isn't a model,
+        // a puppet that can't stand (no faces or height), a puppet on an image, a clip without a puppet.
+        modules.Write("art/gone.json", """{ "type": "asset", "id": "gone", "media": "sheet", "file": "a.png", "puppet": "puppets/gone.clm", "frame_size": [32, 48], "faces": "right", "height": 1 }""");
+        modules.Write("art/fake.json", """{ "type": "asset", "id": "fake", "media": "sheet", "file": "a.png", "puppet": "puppets/fake.clm", "frame_size": [32, 48], "faces": "right", "height": 1 }""");
+        modules.Write("art/flat.json", """{ "type": "asset", "id": "flat", "media": "sheet", "file": "a.png", "puppet": "puppets/guard.clm", "frame_size": [32, 48] }""");
+        modules.Write("art/still.json", """{ "type": "asset", "id": "still", "media": "image", "file": "a.png", "puppet": "puppets/guard.clm" }""");
+        modules.Write("art/loose.json", """{ "type": "asset", "id": "loose", "media": "sheet", "file": "a.png", "frame_size": [32, 48], "animations": { "hit": { "frames": [1], "fps": 2, "clip": "recoil" } } }""");
+        Assert.Equal(
+            [
+                ("asset.puppet", "fake.json", "$.puppet"),
+                ("asset.puppet", "flat.json", "$.puppet"),
+                ("asset.puppet", "gone.json", "$.puppet"),
+                ("asset.puppet", "loose.json", "$.animations.hit.clip"),
+                ("asset.sheet", "still.json", "$.puppet"),
+            ],
+            ModuleLoader.Load(art, []).Diagnostics.Select(diagnostic => (diagnostic.Rule, Path.GetFileName(diagnostic.File!), diagnostic.JsonPath!)).Order());
+    }
+
+    [Fact]
     public void VisualAssetsDeclareSamplingAndDefaultToNearest()
     {
         using TempModules modules = new();

@@ -133,6 +133,10 @@ dotnet run --project src/RustyTales.Cli -- review list modules/ultima-vale --jso
 dotnet run --project src/RustyTales.Cli -- puppet export-sheet ../puppet-studio/examples/poselock-trio/hero_sword \
   --module modules/ultima-vale --clips idle,attack,recoil:hit --height 160 --json
 
+# Also ship its Catchlight .clm so combat animates the live puppet (sheet stays the fallback)
+dotnet run --project src/RustyTales.Cli -- puppet export-sheet ../puppet-studio/examples/wizardry-delve/bone_guard \
+  --module modules/wizardry-art --defs assets.json --puppet --world-height 1.1 --json
+
 # Run a seeded headless playtest (fails on any refused command)
 dotnet run --project src/RustyTales.Cli -- play \
   --campaign my-tale/modules/my-tale \

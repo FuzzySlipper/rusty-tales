@@ -76,7 +76,7 @@ modules/<id>/ staged as Engine content bundles (or packed as containers)
 | `src/RustyTales.Core/Definitions/EventTypes.cs` | The event kind vocabulary and its fields (the `schema events` source), including `spell_reward`, finite shop stock and optional buying policy, plus combat placement, surprise and flee branches |
 | `src/RustyTales.Core/Modules/ModuleLoader.cs` | Entry point: load a module and everything it requires into a `ModuleSet` |
 | `src/RustyTales.Core/Modules/ModuleScaffold.cs` | Writing a new module's starting manifest |
-| `src/RustyTales.Cli/` | `tales` argument parsing (`TalesCli`, `SchemaCommand`, `EvalCommand`, `InspectCommand`, `GraphCommand`, `ReviewCommand`, `PuppetCommand` + `PuppetBridge` + `PngRgba` for standalone `puppet-studio` audits/flags and tight-union baked sheet export, `WorkbenchCommand` + `WorkbenchServer` + `PlaytestSession` + `PuppetStudioSession` serving the embedded `Workbench/` diagnostic & review SPA, `/api/reviews`, `/api/live-state`, `/api/playtest/*` browser-streamed `rusty dev --output stream --live-debug` playtest lifecycle, and `/api/puppets/*` embedded Puppet Studio lifecycle, `CharacterCommand`, `SimCommand`, `MapCommand`, `PlayCommand` with `LiveCombatCli` for its `combat ...` script lines, `PackCommand`, `DistributionCommand` for `module release` and `module get` over `gh` and .NET HTTP), checked arguments (`Arguments`), pure deterministic dice (`EngineDice`), thin Engine bridge for `.rpak`/`--store` (`EngineBridge`, `ModuleSets`), and text/JSON output (`Output`) |
+| `src/RustyTales.Cli/` | `tales` argument parsing (`TalesCli`, `SchemaCommand`, `EvalCommand`, `InspectCommand`, `GraphCommand`, `ReviewCommand`, `PuppetCommand` + `PuppetBridge` + `PngRgba` for standalone `puppet-studio` audits/flags, tight-union baked sheet export and `--puppet` `.clm` shipping, `WorkbenchCommand` + `WorkbenchServer` + `PlaytestSession` + `PuppetStudioSession` serving the embedded `Workbench/` diagnostic & review SPA, `/api/reviews`, `/api/live-state`, `/api/playtest/*` browser-streamed `rusty dev --output stream --live-debug` playtest lifecycle, and `/api/puppets/*` embedded Puppet Studio lifecycle, `CharacterCommand`, `SimCommand`, `MapCommand`, `PlayCommand` with `LiveCombatCli` for its `combat ...` script lines, `PackCommand`, `DistributionCommand` for `module release` and `module get` over `gh` and .NET HTTP), checked arguments (`Arguments`), pure deterministic dice (`EngineDice`), thin Engine bridge for `.rpak`/`--store` (`EngineBridge`, `ModuleSets`), and text/JSON output (`Output`) |
 | `src/RustyTales.Game/EngineAdapters.cs` | Thin Engine adapters implementing Core's host seams (`BundleModuleSource`, `EngineContainerOpener`, `EngineStateStore`, `EngineRandom`) |
 | `src/RustyTales.Game/RustyTalesProduct.cs` | Lifecycle callbacks, opening the module bundles, registering `TalesDebugModule` with the Engine debug catalog, and publishing the projection |
 | `src/RustyTales.Game/TalesDebugModule.cs` | Compiled `IDebugCommandModule` dev console shortcuts (`tales.help`, `tales.state`, `tales.campaigns`, `tales.start`, `tales.play`, `tales.goto`, `tales.tp`, `tales.event`, `tales.heal`, `tales.workbench`, `tales.quit`) over `rusty-live-debug` |
@@ -99,6 +99,7 @@ modules/<id>/ staged as Engine content bundles (or packed as containers)
 | `src/RustyTales.Game/Presentation/PictureArt.cs` | Any picture-slot asset over the view window: a pixel-sized atlas sprite fitted to the window, playing a sheet's first animation |
 | `src/RustyTales.Game/Presentation/PlaybackFrames.cs` | Advancing sprite playbacks and noticing frame changes, so the scene republishes its snapshot to show them |
 | `src/RustyTales.Game/Presentation/SpriteArt.cs` | A sheet used as a figure, as an Engine sprite atlas (frames sized in cells, pivot on its anchor), figures billboarded around the vertical axis, animation playbacks, and the mirror scale that faces a figure the other way |
+| `src/RustyTales.Game/Presentation/PuppetArt.cs` | A figure sheet's Catchlight `.clm` puppet over the Engine's trial `Puppets` service (the only caller): resource load, world-sized puppet appearances on the ground anchor, clip playback and per-update advance for combat figures |
 | `src/RustyTales.Game/Presentation/TextureSampling.cs` | Maps authored nearest/linear sampling to the pinned Engine resource request and isolates cropped atlas UVs by half a source pixel |
 | `src/RustyTales.Game/RustyTales.Game.csproj` | Product entry, UI root, the module bundles, input intents and key mappings, projection identity |
 | `src/ui/main.js` | Mounts the panel frame, subscribes to the session projection, claims `tales.command` intents and keeps which overlay the player opened; panels keep only their own presentation choices and unsent drafts |
@@ -435,7 +436,18 @@ animated sprites need the `realtime` lifecycle. The renderer shows a
 playback's frame as of the latest published snapshot, so each update
 `PlaybackFrames` advances the playbacks showing (picture, props, combat
 figures) and the scene publishes the same snapshot again when a frame changed. Figures
-are unpublished before their atlas and texture are released. Textures are admitted from the module's bundle or
+are unpublished before their atlas and texture are released.
+
+A figure sheet with a `"puppet"` gets a `PuppetArt` (`SpriteArt.Puppet`), the
+one adapter over the Engine's trial `Puppets` service: it loads the `.clm`
+bytes from the module's bundle once per asset content, and `CombatScene`
+draws that combatant as a puppet appearance (standing on its clip bounds'
+lowest point at puppet x = 0, scaled so those bounds stand `height` cells) and switches its one
+playback between the clips the sheet's animations name. `CombatScene.Tick`
+advances it every update and republishes when its clip time moved. Puppet
+playbacks are disposed before their appearance, and appearances before the
+puppet resource. Dropping the trial means deleting `PuppetArt` and that
+property; the sheet frames take over unchanged. Textures are admitted from the module's bundle or
 container once per asset content. The Engine's default lights light the
 scene.
 

@@ -388,10 +388,7 @@ internal sealed class CombatScene : IDisposable
         bool changed = false;
         foreach (Figure figure in _figures.Values)
         {
-            if (figure.Playback is SpritePlayback playback)
-            {
-                changed |= frames.Advance(playback);
-            }
+            changed |= figure.Advance(frames);
         }
 
         return changed;
@@ -641,9 +638,12 @@ internal sealed class CombatScene : IDisposable
     {
         Definition? kind = kindFor(member.Id);
         SpriteArt? art = kind is null ? null : spriteFor(kind);
+        Appearance? look = art?.Puppet is PuppetArt puppet
+            ? puppet.CreateFigure(art.Height, BillboardMode.Spherical)
+            : art?.CreateFigure(BillboardMode.Spherical);
         _figures[member.Id] = art is null
             ? Figure.Block(_graphics, spot, SideColours[Math.Min(member.Side, 1)])
-            : new Figure(art, art.CreateFigure(BillboardMode.Spherical), new Transform(spot, Quaternion.Identity, art.Scale(faceRight)));
+            : new Figure(art, look!, new Transform(spot, Quaternion.Identity, art.Scale(faceRight)));
     }
 
     /// <summary>Takes the current fight's scene out of use; it is released after the next publish.</summary>
@@ -699,6 +699,11 @@ internal sealed class CombatScene : IDisposable
 
         public SpritePlayback? Playback { get; private set; }
 
+        /// <summary>The puppet's playback, when the figure is drawn with its sheet's puppet.</summary>
+        public PuppetPlayback? PuppetPlayback { get; private set; }
+
+        private double _puppetTime = double.NaN;
+
         public static Figure Block(IGraphicsService graphics, Vector3 at, Color colour) => Box(graphics, at, colour, new Vector3(0.35f, 0.7f, 0.35f));
 
         /// <summary>A plain cube of <paramref name="size"/> standing on <paramref name="at"/>.</summary>
@@ -708,11 +713,19 @@ internal sealed class CombatScene : IDisposable
             return new Figure(null, block, new Transform(at + new Vector3(0, size.Y / 2, 0), Quaternion.Identity, size));
         }
 
-        public bool HasAnimation(string animation) => art?.Animations.Contains(animation) == true;
+        public bool HasAnimation(string animation) => art?.Puppet is PuppetArt puppet
+            ? puppet.HasClip(art.ClipOf(animation))
+            : art?.Animations.Contains(animation) == true;
 
-        /// <summary>Switches to <paramref name="animation"/> when the sprite has it.</summary>
+        /// <summary>Switches to <paramref name="animation"/> when the sprite (or its puppet) has it.</summary>
         public void Play(string animation)
         {
+            if (art?.Puppet is PuppetArt puppet)
+            {
+                PuppetPlayback = puppet.Play(Appearance, PuppetPlayback, art.ClipOf(animation), art.Loops(animation)) ?? PuppetPlayback;
+                return;
+            }
+
             if (art?.Play(Appearance, animation) is SpritePlayback next)
             {
                 Playback?.Dispose();
@@ -720,8 +733,28 @@ internal sealed class CombatScene : IDisposable
             }
         }
 
+        /// <summary>Advances the figure's animation; true when what it shows changed.</summary>
+        public bool Advance(PlaybackFrames frames)
+        {
+            if (art?.Puppet is PuppetArt puppet && PuppetPlayback is PuppetPlayback playback)
+            {
+                double time = puppet.Advance(playback);
+                bool moved = time != _puppetTime;
+                _puppetTime = time;
+                return moved;
+            }
+
+            return Playback is SpritePlayback sprite && frames.Advance(sprite);
+        }
+
+        /// <summary>What the figure owns, playbacks before the appearance they play on.</summary>
         public IEnumerable<IDisposable> Owned()
         {
+            if (PuppetPlayback is not null)
+            {
+                yield return PuppetPlayback;
+            }
+
             if (Playback is not null)
             {
                 yield return Playback;

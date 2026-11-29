@@ -20,7 +20,9 @@ internal static class PuppetCommand
         + "  tales puppet heal <char-dir> [--no-bake] [--json]\n"
         + "  tales puppet export-sheet <char-dir> --module <module-dir> [--id <asset-id>] [--clips idle,attack,recoil:hit]\n"
         + "      [--height <px>] [--world-height <cells>] [--faces left|right] [--sampling linear|nearest]\n"
-        + "      [--file <rel.png>] [--defs <rel.json>] [--rebake] [--json]";
+        + "      [--file <rel.png>] [--defs <rel.json>] [--rebake] [--puppet] [--json]\n"
+        + "      --puppet also copies build/puppet.clm to puppets/<id>.clm and names it as the sheet's \"puppet\",\n"
+        + "      so the Game's combat view animates the figure with the Catchlight puppet (the sheet stays the fallback).";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -293,10 +295,10 @@ internal static class PuppetCommand
         (Arguments parsed, string? error) = Arguments.Parse(
             args,
             ["--module", "--id", "--clips", "--height", "--world-height", "--faces", "--sampling", "--file", "--defs"],
-            ["--rebake"]);
+            ["--rebake", "--puppet"]);
         if (error is null && parsed.Positionals.Count != 1)
         {
-            error = "Usage: tales puppet export-sheet <char-dir> --module <module-dir> [--id <asset-id>] [--clips idle,attack,recoil:hit] [--height <px>] [--world-height <cells>] [--faces left|right] [--sampling linear|nearest] [--file <rel.png>] [--defs <rel.json>] [--rebake] [--json]";
+            error = "Usage: tales puppet export-sheet <char-dir> --module <module-dir> [--id <asset-id>] [--clips idle,attack,recoil:hit] [--height <px>] [--world-height <cells>] [--faces left|right] [--sampling linear|nearest] [--file <rel.png>] [--defs <rel.json>] [--rebake] [--puppet] [--json]";
         }
 
         string? moduleArg = parsed.Single("--module");
@@ -365,7 +367,8 @@ internal static class PuppetCommand
                 Sampling: sampling,
                 OutputPngRelative: parsed.Single("--file"),
                 DefinitionsFileRelative: parsed.Single("--defs") ?? "puppets.json",
-                Rebake: parsed.Has("--rebake")));
+                Rebake: parsed.Has("--rebake"),
+                Puppet: parsed.Has("--puppet")));
 
             if (output.Json)
             {
@@ -381,6 +384,11 @@ internal static class PuppetCommand
             output.Line($"  Grid: {exported.Columns}x{exported.Rows} ({exported.FrameCount} frames @ {exported.FrameWidth}x{exported.FrameHeight}px, {exported.Sampling})");
             output.Line($"  Anchor: [{exported.AnchorX}, {exported.AnchorY}] · faces {exported.Faces} · height {exported.WorldHeight} cells");
             output.Line($"  Clips: {string.Join(", ", exported.Clips.Select(c => $"{c.AnimationName}({c.FrameCount}f @ {c.Fps}fps{(c.Loop ? ", loop" : "")})"))}");
+            if (exported.RelativePuppetPath is string puppet)
+            {
+                output.Line($"  Puppet: {puppet}");
+            }
+
             output.Line($"  Definition upserted in: {exported.DefinitionsPath}");
             return TalesCli.Ok;
         }

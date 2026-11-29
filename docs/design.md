@@ -779,8 +779,14 @@ regression checks for module and rules behavior.
   - Sprites are drawn facing one way and flipped horizontally for the other.
     A sprite sheet carries named animations (`idle`, `attack`, `hit`, etc.)
     and may be authored directly or exported from standalone `puppet-studio`
-    rigs; native runtime `.clm` puppet rendering is tracked upstream in
-    `rusty-engine` `#11213`.
+    rigs. A figure sheet may also name a Catchlight `.clm` **puppet** in its
+    module (`"puppet"`, with an animation's `"clip"` when the puppet's clip is
+    named differently). Combat figures are then drawn with the puppet through
+    the Engine's trial `Puppets` service, while the sheet's frames remain the
+    picture, the icon and the fallback (the CLI, the DOM, and any host without
+    puppets). Everything its clips draw stands `height` cells tall, on the
+    lowest point they draw at puppet x = 0 (where the baked sheet's anchor
+    lands).
   - Event sounds and music play through Engine audio on its Sfx and Music
     buses, with player volumes for each.
   - The DOM draws text, menus and panels around the view. A **skin** (an

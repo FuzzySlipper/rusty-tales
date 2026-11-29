@@ -16,13 +16,15 @@ internal sealed class SpriteArt : IDisposable
 {
     private readonly IGraphicsService _graphics;
     private readonly Dictionary<string, (SpritePlaybackFrame[] Frames, bool Loop)> _animations = [];
+    private readonly Dictionary<string, string> _clips = [];
 
-    private SpriteArt(IGraphicsService graphics, SpriteAtlas atlas, Vector2 pivot, bool facesRight)
+    private SpriteArt(IGraphicsService graphics, SpriteAtlas atlas, Vector2 pivot, bool facesRight, float height)
     {
         _graphics = graphics;
         Atlas = atlas;
         Pivot = pivot;
         FacesRight = facesRight;
+        Height = height;
     }
 
     public SpriteAtlas Atlas { get; }
@@ -31,6 +33,12 @@ internal sealed class SpriteArt : IDisposable
     public Vector2 Pivot { get; }
 
     public bool FacesRight { get; }
+
+    /// <summary>How tall a frame stands, in cells.</summary>
+    public float Height { get; }
+
+    /// <summary>The sheet's Catchlight puppet, when it names one; combat figures are drawn with it instead of the frames.</summary>
+    public PuppetArt? Puppet { get; set; }
 
     public IReadOnlyCollection<string> Animations => _animations.Keys;
 
@@ -57,7 +65,7 @@ internal sealed class SpriteArt : IDisposable
         Vector2 pivot = json.TryGetProperty("anchor", out JsonElement anchor)
             ? new Vector2((anchor[0].GetInt32() + 0.5f) / frameWidth, 1 - ((anchor[1].GetInt32() + 1f) / frameHeight))
             : new Vector2(0.5f, 0);
-        SpriteArt art = new(graphics, graphics.CreateSpriteAtlas(new SpriteAtlasCreateRequest(texture, frames)), pivot, json.GetProperty("faces").GetString() == "right");
+        SpriteArt art = new(graphics, graphics.CreateSpriteAtlas(new SpriteAtlasCreateRequest(texture, frames)), pivot, json.GetProperty("faces").GetString() == "right", height);
         if (json.TryGetProperty("animations", out JsonElement animations))
         {
             foreach (JsonProperty animation in animations.EnumerateObject())
@@ -68,6 +76,7 @@ internal sealed class SpriteArt : IDisposable
                     .ToArray();
                 bool loop = !animation.Value.TryGetProperty("loop", out JsonElement repeat) || repeat.GetBoolean();
                 art._animations[animation.Name] = (played, loop);
+                art._clips[animation.Name] = animation.Value.TryGetProperty("clip", out JsonElement clip) ? clip.GetString()! : animation.Name;
             }
         }
 
@@ -105,8 +114,18 @@ internal sealed class SpriteArt : IDisposable
         return playback;
     }
 
+    /// <summary>The puppet clip <paramref name="animation"/> plays: its "clip", or a clip of the same name.</summary>
+    public string ClipOf(string animation) => _clips.GetValueOrDefault(animation, animation);
+
+    /// <summary>Whether <paramref name="animation"/> repeats; an animation the sheet doesn't have loops.</summary>
+    public bool Loops(string animation) => !_animations.TryGetValue(animation, out (SpritePlaybackFrame[] Frames, bool Loop) played) || played.Loop;
+
     /// <summary>The transform scale that faces a figure right or left: a negative X scale mirrors it.</summary>
     public Vector3 Scale(bool faceRight) => new(faceRight == FacesRight ? 1 : -1, 1, 1);
 
-    public void Dispose() => Atlas.Dispose();
+    public void Dispose()
+    {
+        Puppet?.Dispose();
+        Atlas.Dispose();
+    }
 }
