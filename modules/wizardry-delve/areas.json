@@ -21,6 +21,7 @@
       { "at": [1, 0], "event": "patrol_fight", "once": true },
       { "at": [1, 2], "event": "oracle_shrine" },
       { "at": [2, 0], "event": "gargoyle_fight", "once": true },
+      { "at": [2, 1], "event": "ghoul_lair", "once": true },
       { "at": [3, 0], "backdrop": "wizardry-art:sanctum", "event": "boss_fight", "once": true }
     ],
     "entries": {

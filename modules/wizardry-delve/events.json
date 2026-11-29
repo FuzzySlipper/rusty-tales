@@ -68,6 +68,24 @@
   { "type": "event", "id": "gargoyle_won", "kind": "text", "text": "Shattered stone wings litter the threshold before the sealed vault door." },
   {
     "type": "event",
+    "id": "ghoul_lair",
+    "kind": "text",
+    "text": "Gnawed bones carpet a low side chamber. Two grey shapes look up from their meal, yellow eyes catching the torchlight.",
+    "next": "ghoul_fight"
+  },
+  {
+    "type": "event",
+    "id": "ghoul_fight",
+    "kind": "combat",
+    "picture": "wizardry-art:sanctum",
+    "encounter": "ghoul_warren",
+    "combat": "wizardry-rules:catacomb_battle",
+    "on_win": "ghoul_won",
+    "on_lose": "party_fallen"
+  },
+  { "type": "event", "id": "ghoul_won", "kind": "text", "text": "The ghouls sprawl among the bones they were gnawing. Nothing else stirs in the warren." },
+  {
+    "type": "event",
     "id": "boss_fight",
     "kind": "combat",
     "picture": "wizardry-art:sanctum",

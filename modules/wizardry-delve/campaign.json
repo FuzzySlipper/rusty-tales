@@ -16,6 +16,7 @@
   { "type": "figure", "id": "bone_guard_fig", "monster": "wizardry-rules:bone_guard", "sprite": "wizardry-art:bone_guard", "icon": "wizardry-art:skull_icon" },
   { "type": "figure", "id": "gargoyle_fig", "monster": "wizardry-rules:crypt_gargoyle", "sprite": "wizardry-art:gargoyle", "icon": "wizardry-art:skull_icon" },
   { "type": "figure", "id": "cultist_fig", "monster": "wizardry-rules:shadow_cultist", "sprite": "wizardry-art:cultist", "icon": "wizardry-art:skull_icon" },
+  { "type": "figure", "id": "ghoul_fig", "monster": "wizardry-rules:ghoul", "sprite": "wizardry-art:ghoul", "icon": "wizardry-art:skull_icon" },
   { "type": "figure", "id": "dread_knight_fig", "monster": "wizardry-rules:dread_knight", "sprite": "wizardry-art:dread_knight", "icon": "wizardry-art:skull_icon" },
   {
     "type": "encounter",
@@ -32,6 +33,14 @@
     "name": "Stone Gargoyles",
     "monsters": [
       { "monster": "wizardry-rules:crypt_gargoyle", "count": "2" }
+    ]
+  },
+  {
+    "type": "encounter",
+    "id": "ghoul_warren",
+    "name": "Ghoul Warren",
+    "monsters": [
+      { "monster": "wizardry-rules:ghoul", "count": "2" }
     ]
   },
   {

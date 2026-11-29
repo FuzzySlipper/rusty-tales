@@ -90,6 +90,17 @@
   },
   {
     "type": "monster",
+    "id": "ghoul",
+    "name": "Ghoul",
+    "class": "knight",
+    "level": 1,
+    "tracks": { "hp": "10" },
+    "stats": { "ac": "10", "power": "1" },
+    "actions": [ { "action": "strike", "name": "raking claws", "damage": "1d4 + 1" } ],
+    "xp": 30
+  },
+  {
+    "type": "monster",
     "id": "dread_knight",
     "extends": "bone_guard",
     "name": "The Dread Knight",

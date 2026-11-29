@@ -39,7 +39,7 @@ public sealed class ShowcaseDemoTests
             .Where(figure => figure.Json.TryGetProperty("monster", out _))
             .Select(figure => set.Rules.Reference(figure, "$.sprite"))
             .ToList();
-        Assert.Equal(4, enemies.Count);
+        Assert.Equal(5, enemies.Count);
 
         using EngineTestHost host = EngineTestHost.Create();
         foreach (Definition sheet in enemies)
