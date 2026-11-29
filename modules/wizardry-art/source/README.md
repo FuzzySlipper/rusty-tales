@@ -9,8 +9,8 @@ by the module; see `tales schema` and "Modules" in `docs/design.md`.
 | --- | --- |
 | `generate.py` | Every prompt, seed and model setting for the enemy paintings and weapons (Krea 2 Turbo + `Retro_Dark_Fantasy_Illustration` LoRA 0.75, img2img at denoise 0.8 over a recoloured mannequin, on `#00FF00`). |
 | `mannequins/` | The flat-colour body templates from puppet-studio's poselock-trio; their poses match `pose.json`. |
-| `assemble.py` | Cuts out weapons, keys green, applies joint fixes and builds each character with puppet-studio. |
-| `<enemy>/` | puppet-studio character folders: `source.png` (the picked painting), `source_rgba.png`, `pose.json`, `part_labels.png`, `character.json`, `assets/` (weapon), `audit.json`. |
+| `assemble.py` | Cuts out weapons, keys green, measures each painting (`puppet-studio measure`) and builds each character. Nothing in it tunes joints or weapon angles by hand. |
+| `<enemy>/` | puppet-studio character folders: `source.png` (the picked painting), `source_rgba.png`, `pose.json` (measured), `pose.template.json` (the mannequin's), `measurement.json` (RTMW keypoints and drift), `part_labels.png`, `character.json`, `assets/` (weapon), `audit.json`. |
 
 Regenerate or add an enemy:
 
@@ -19,8 +19,10 @@ Regenerate or add an enemy:
 python3 -I modules/wizardry-art/source/puppets/generate.py 192.168.1.23:8188 /tmp/wiz modules/wizardry-art/source/puppets/mannequins bone_guard weapon_bone_sword
 
 # 2. Pick seeds in a picks.json ({"bone_guard": "/tmp/wiz/bone_guard_s9101.png", ...}) and build the rigs
-#    (needs ../puppet-studio with `cargo build --release -p puppet-studio-cli`, or PUPPET_STUDIO=<path>).
+#    (needs ../puppet-studio, or PUPPET_STUDIO=<path>, with `cargo build --release -p puppet-studio-cli`
+#    and, once per machine, `bin/puppet-studio setup-measure`). Re-running it is byte-reproducible.
 python3 modules/wizardry-art/source/puppets/assemble.py picks.json
+#    Check each <enemy>/audit.json: status "ok" and measurement.grip "measured".
 
 # 3. Export the runtime puppet, its fallback sheet and definition.
 dotnet run --project src/RustyTales.Cli -- puppet export-sheet modules/wizardry-art/source/puppets/bone_guard \

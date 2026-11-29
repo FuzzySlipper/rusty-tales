@@ -18,6 +18,9 @@ internal static class PuppetCommand
         + "  tales puppet build <char-dir> [--bake] [--animation <clip>] [--json]\n"
         + "  tales puppet bake <char-dir> [--animation <clip>] [--scale <n>] [--pot] [--json]\n"
         + "  tales puppet heal <char-dir> [--no-bake] [--json]\n"
+        + "  tales puppet measure <char-dir> [--floor <score>] [--keep-labels] [--json]\n"
+        + "      Replaces pose.json's template joints with joints and the weapon grip measured on the painting (RTMW);\n"
+        + "      needs `puppet-studio setup-measure` once. Re-cuts part_labels.png unless --keep-labels.\n"
         + "  tales puppet export-sheet <char-dir> --module <module-dir> [--id <asset-id>] [--clips idle,attack,recoil:hit]\n"
         + "      [--height <px>] [--world-height <cells>] [--faces left|right] [--sampling linear|nearest]\n"
         + "      [--file <rel.png>] [--defs <rel.json>] [--rebake] [--puppet] [--json]\n"
@@ -46,8 +49,9 @@ internal static class PuppetCommand
             "build" => Build(rest, output, workingDirectory),
             "bake" => Bake(rest, output, workingDirectory),
             "heal" => Heal(rest, output, workingDirectory),
+            "measure" => Measure(rest, output, workingDirectory),
             "export-sheet" => ExportSheet(rest, output, workingDirectory),
-            _ => output.UsageError($"Unknown puppet command '{args[0]}'. Puppet commands are status, flags, build, bake, heal and export-sheet.\n{Usage}"),
+            _ => output.UsageError($"Unknown puppet command '{args[0]}'. Puppet commands are status, flags, measure, build, bake, heal and export-sheet.\n{Usage}"),
         };
     }
 
@@ -288,6 +292,39 @@ internal static class PuppetCommand
         }
 
         return EmitToolResult("heal", charDir, PuppetBridge.RunTool(exe!, toolArgs, charDir), output);
+    }
+
+    private static int Measure(IEnumerable<string> args, Output output, string workingDirectory)
+    {
+        (Arguments parsed, string? error) = Arguments.Parse(args, ["--floor"], ["--keep-labels"]);
+        if (error is null && parsed.Positionals.Count != 1)
+        {
+            error = "Usage: tales puppet measure <char-dir> [--floor <score>] [--keep-labels] [--json]";
+        }
+
+        if (error is not null)
+        {
+            return output.UsageError(error);
+        }
+
+        string charDir = Path.GetFullPath(parsed.Positionals[0], workingDirectory);
+        if (!TryRequireExecutable(charDir, output, out string? exe))
+        {
+            return TalesCli.Invalid;
+        }
+
+        List<string> toolArgs = ["measure", charDir];
+        if (parsed.Single("--floor") is string floor)
+        {
+            toolArgs.AddRange(["--floor", floor]);
+        }
+
+        if (parsed.Has("--keep-labels"))
+        {
+            toolArgs.Add("--keep-labels");
+        }
+
+        return EmitToolResult("measure", charDir, PuppetBridge.RunTool(exe!, toolArgs, charDir), output);
     }
 
     private static int ExportSheet(IEnumerable<string> args, Output output, string workingDirectory)

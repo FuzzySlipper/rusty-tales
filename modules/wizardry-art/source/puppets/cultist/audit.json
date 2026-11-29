@@ -3,11 +3,10 @@
   "character": "Wizardry Delve: Shadow Cultist",
   "id": "cultist",
   "status": "ok",
-  "timings_s": {
-    "total": 0.849,
-    "compile": 0.006,
-    "inspect": 0.083,
-    "bake": 0.187
+  "measurement": {
+    "max_drift_px": 49.5,
+    "kept_template": [],
+    "grip": "measured"
   },
   "assertions": {
     "passed": [
@@ -32,11 +31,11 @@
     "attack",
     "recoil"
   ],
-  "clm_sha256": "7d2f1dedabd784c7410cabfddaeb2db871a3c97ccc3f92b45fa3ca1212275adf",
+  "clm_sha256": "bdbdd4556b15bdeae270853ac4b12f49de0e511ae54a456541111c3b55747ced",
   "bake": {
     "folds": 0,
     "frames": 48,
-    "out_dir": "/home/agent/dev/rusty-tales/modules/wizardry-art/source/puppets/cultist/baked/combat_reel",
+    "out_dir": "baked/combat_reel",
     "outside": [],
     "pages": 2
   }

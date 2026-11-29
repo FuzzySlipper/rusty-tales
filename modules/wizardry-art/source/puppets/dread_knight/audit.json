@@ -3,11 +3,10 @@
   "character": "Wizardry Delve: Dread Knight",
   "id": "dread_knight",
   "status": "ok",
-  "timings_s": {
-    "total": 0.862,
-    "compile": 0.006,
-    "inspect": 0.079,
-    "bake": 0.204
+  "measurement": {
+    "max_drift_px": 47.7,
+    "kept_template": [],
+    "grip": "measured"
   },
   "assertions": {
     "passed": [
@@ -32,11 +31,11 @@
     "attack",
     "recoil"
   ],
-  "clm_sha256": "b24f104cb4eb9ecd0b88692e78db89dbda34179451875d58e9cbb73f202e0329",
+  "clm_sha256": "22d433bc7b9f2cb9786927b89caba90800e01588f9dc6dcef0c472241d6e1f57",
   "bake": {
     "folds": 0,
     "frames": 48,
-    "out_dir": "/home/agent/dev/rusty-tales/modules/wizardry-art/source/puppets/dread_knight/baked/combat_reel",
+    "out_dir": "baked/combat_reel",
     "outside": [],
     "pages": 2
   }

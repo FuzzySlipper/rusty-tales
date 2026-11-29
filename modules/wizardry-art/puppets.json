@@ -7,13 +7,13 @@
     "file": "sprites/bone_guard.png",
     "puppet": "puppets/bone_guard.clm",
     "frame_size": [
-      197,
+      199,
       192
     ],
     "frame_count": 48,
     "faces": "right",
     "anchor": [
-      89,
+      88,
       191
     ],
     "height": 0.75,
@@ -95,13 +95,13 @@
     "file": "sprites/gargoyle.png",
     "puppet": "puppets/gargoyle.clm",
     "frame_size": [
-      201,
+      208,
       192
     ],
     "frame_count": 48,
     "faces": "right",
     "anchor": [
-      110,
+      116,
       191
     ],
     "height": 0.69,
@@ -183,13 +183,13 @@
     "file": "sprites/cultist.png",
     "puppet": "puppets/cultist.clm",
     "frame_size": [
-      192,
+      194,
       192
     ],
     "frame_count": 48,
     "faces": "right",
     "anchor": [
-      96,
+      92,
       191
     ],
     "height": 0.91,
@@ -271,13 +271,13 @@
     "file": "sprites/dread_knight.png",
     "puppet": "puppets/dread_knight.clm",
     "frame_size": [
-      190,
+      191,
       192
     ],
     "frame_count": 48,
     "faces": "right",
     "anchor": [
-      74,
+      75,
       191
     ],
     "height": 1.09,

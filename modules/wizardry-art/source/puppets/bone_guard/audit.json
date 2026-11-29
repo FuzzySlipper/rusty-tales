@@ -3,11 +3,10 @@
   "character": "Wizardry Delve: Bone Guard",
   "id": "bone_guard",
   "status": "ok",
-  "timings_s": {
-    "total": 0.785,
-    "compile": 0.005,
-    "inspect": 0.077,
-    "bake": 0.185
+  "measurement": {
+    "max_drift_px": 74.7,
+    "kept_template": [],
+    "grip": "measured"
   },
   "assertions": {
     "passed": [
@@ -32,11 +31,11 @@
     "attack",
     "recoil"
   ],
-  "clm_sha256": "afb4defe1f055c00e4f3b509dbceabecc0d47685eb38fb1fa9d92ab682fc060f",
+  "clm_sha256": "9eb66dfa82b92772998e885371009c6550e576d693aed965d16afc2cf46930d4",
   "bake": {
     "folds": 0,
     "frames": 48,
-    "out_dir": "/home/agent/dev/rusty-tales/modules/wizardry-art/source/puppets/bone_guard/baked/combat_reel",
+    "out_dir": "baked/combat_reel",
     "outside": [],
     "pages": 2
   }

@@ -19,8 +19,7 @@
     "file": "assets/weapon_bone_sword.png",
     "grip_x": 0.5,
     "grip_y": 0.8,
-    "scale": 0.95,
-    "rest_rot": -0.48
+    "scale": 0.95
   },
   "head_override": null,
   "pivot_overrides": {},

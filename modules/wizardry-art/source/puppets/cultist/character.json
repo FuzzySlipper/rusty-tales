@@ -19,8 +19,7 @@
     "file": "assets/weapon_skull_staff.png",
     "grip_x": 0.5,
     "grip_y": 0.62,
-    "scale": 0.98,
-    "rest_rot": -0.26
+    "scale": 0.98
   },
   "head_override": null,
   "pivot_overrides": {},

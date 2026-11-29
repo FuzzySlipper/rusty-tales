@@ -3,11 +3,13 @@
   "character": "Wizardry Delve: Crypt Gargoyle",
   "id": "gargoyle",
   "status": "ok",
-  "timings_s": {
-    "total": 0.8,
-    "compile": 0.005,
-    "inspect": 0.077,
-    "bake": 0.176
+  "measurement": {
+    "max_drift_px": 123.8,
+    "kept_template": [
+      "r_ear",
+      "r_shoulder"
+    ],
+    "grip": "measured"
   },
   "assertions": {
     "passed": [
@@ -32,11 +34,11 @@
     "attack",
     "recoil"
   ],
-  "clm_sha256": "20090285607b2854e76b61d428959e06fb29f7f9ccb452ff95743c890d2aa78f",
+  "clm_sha256": "55fd644015af2ac9ea055caac8ca29b4cb407b06cba00eac2fe4c54b12a9edc9",
   "bake": {
     "folds": 0,
     "frames": 48,
-    "out_dir": "/home/agent/dev/rusty-tales/modules/wizardry-art/source/puppets/gargoyle/baked/combat_reel",
+    "out_dir": "baked/combat_reel",
     "outside": [],
     "pages": 1
   }

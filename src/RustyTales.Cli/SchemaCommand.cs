@@ -126,12 +126,23 @@ internal static class SchemaCommand
 
     private static int PuppetsTopic(Output output)
     {
+        string[] workflow =
+        [
+            "Keep each rig in its module's source/ folder, e.g. modules/<id>/source/puppets/<character>/, with a README.md (prompts, seeds, picks) and the scripts that made it.",
+            "Once per machine: puppet-studio setup-measure (the pinned RTMW venv; ../puppet-studio/bin/puppet-studio).",
+            "Start from a pose-locked painting and a template pose: puppet-studio init <char-dir> --source <png> --pose <pose.json> --measure, or tales puppet measure <char-dir> on an existing rig.",
+            "Measure, don't tune: measured joints cut the parts and the weapon pivots in the measured fist along its knuckle line. Leave rest_rot out of character.json unless a measurement is wrong.",
+            "tales puppet build <char-dir> --bake, then check audit.json: status ok, measurement.grip \"measured\", and look at baked/combat_reel/frames.",
+            "tales puppet export-sheet <char-dir> --module <module-dir> --defs puppets.json --puppet --world-height <cells> writes puppets/<id>.clm, its fallback sheet and definition.",
+            "Delete build/, baked/, parts/ and label_overlay.png from source/ before running the Game (the Engine stages every file under modules/), and post in-game examples to the Workbench feed (AGENTS.md).",
+        ];
         if (output.Json)
         {
             output.WriteJson(new
             {
                 topic = "puppets",
-                summary = "Standalone puppet-studio integration: keeps rigging/segmentation sources outside shipped modules (e.g. puppets/), embeds puppet-studio serve in Tales Workbench, bridges review-flags.json into tales review/puppet, and exports tight-union uniform sprite sheets into Rusty Tales media: \"sheet\" assets.",
+                summary = "puppet-studio rigs become Catchlight .clm puppets on figure sheets: rigs live in a module's source/ folder, joints and weapon grips are measured on the painting (RTMW), and export-sheet --puppet ships the .clm with a baked fallback sheet.",
+                workflow,
                 discovery = new
                 {
                     executable = new[] { "$PUPPET_STUDIO_BIN", "puppet-studio on PATH", "../puppet-studio/bin/puppet-studio" },
@@ -141,10 +152,11 @@ internal static class SchemaCommand
                 {
                     "tales puppet status [<workspace-or-char>] [--puppets <dir>] [--json]",
                     "tales puppet flags [<workspace-or-char>] [--open-only] [--puppets <dir>] [--json]",
+                    "tales puppet measure <char-dir> [--floor <score>] [--keep-labels] [--json]",
                     "tales puppet build <char-dir> [--bake] [--animation <clip>] [--json]",
                     "tales puppet bake <char-dir> [--animation <clip>] [--scale <n>] [--pot] [--json]",
                     "tales puppet heal <char-dir> [--no-bake] [--json]",
-                    "tales puppet export-sheet <char-dir> --module <module-dir> [--id <asset-id>] [--clips idle,attack,recoil:hit] [--height 160] [--world-height 1.0] [--faces right] [--sampling linear] [--defs puppets.json] [--rebake] [--json]",
+                    "tales puppet export-sheet <char-dir> --module <module-dir> [--id <asset-id>] [--clips idle,attack,recoil:hit] [--height 160] [--world-height 1.0] [--faces right] [--sampling linear] [--defs puppets.json] [--puppet] [--rebake] [--json]",
                 },
                 defaultClips = new[]
                 {
@@ -152,19 +164,20 @@ internal static class SchemaCommand
                     new { source = "attack", animation = "attack", loop = false },
                     new { source = "recoil", animation = "hit", loop = false },
                 },
-                runtimeClmRoadmap = "Native runtime .clm rendering via catchlight-core + catchlight-wgpu is tracked upstream in rusty-engine #11213.",
+                example = "modules/wizardry-art/source/puppets/ (README.md, generate.py, assemble.py)",
             });
             return TalesCli.Ok;
         }
 
-        output.Line("Puppets (puppet-studio integration):");
-        output.Line("  Keep puppet authoring folders (source.png, part_labels.png, character.json, build/, baked/) outside shipped modules (e.g. puppets/).");
-        output.Line("  Export baked clips into standard Rusty Tales media: \"sheet\" assets with:");
-        output.Line("    tales puppet export-sheet <char-dir> --module <module-dir> [--clips idle,attack,recoil:hit] [--height 160] [--json]");
-        output.Line("  Inspect human-flagged spatial pins via:");
-        output.Line("    tales puppet flags [<workspace>] --open-only --json");
-        output.Line("    tales review list <module-dir> [--puppets <dir>] --json");
-        output.Line("  Native runtime .clm rendering is tracked upstream in rusty-engine #11213.");
+        output.Line("Puppets (puppet-studio rigs as Catchlight .clm figures):");
+        int step = 1;
+        foreach (string line in workflow)
+        {
+            output.Line($"  {step++}. {line}");
+        }
+
+        output.Line("  Review pins: tales puppet flags [<workspace>] --open-only --json; tales review list <module-dir> [--puppets <dir>] --json");
+        output.Line("  Worked example: modules/wizardry-art/source/puppets/ (README.md, generate.py, assemble.py).");
         return TalesCli.Ok;
     }
 
