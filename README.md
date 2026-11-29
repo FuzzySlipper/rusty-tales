@@ -133,9 +133,16 @@ dotnet run --project src/RustyTales.Cli -- review list modules/ultima-vale --jso
 dotnet run --project src/RustyTales.Cli -- puppet export-sheet ../puppet-studio/examples/poselock-trio/hero_sword \
   --module modules/ultima-vale --clips idle,attack,recoil:hit --height 160 --json
 
-# Also ship its Catchlight .clm so combat animates the live puppet (sheet stays the fallback)
-dotnet run --project src/RustyTales.Cli -- puppet export-sheet ../puppet-studio/examples/wizardry-delve/bone_guard \
-  --module modules/wizardry-art --defs assets.json --puppet --world-height 1.1 --json
+# Make an animated puppet enemy in a module's source/ (see .claude/skills/puppet-pipeline/SKILL.md)
+dotnet run --project src/RustyTales.Cli -- puppet new modules/wizardry-art ghoul --template humanoid-armsclear \
+  --style retro-dark-fantasy --subject "a gaunt grey ghoul in rags" --seeds 1,2,3 --comfy HOST:PORT
+dotnet run --project src/RustyTales.Cli -- puppet pick modules/wizardry-art/source/puppets/ghoul --score
+dotnet run --project src/RustyTales.Cli -- puppet pick modules/wizardry-art/source/puppets/ghoul --seed 2 --prune
+dotnet run --project src/RustyTales.Cli -- puppet export-sheet modules/wizardry-art/source/puppets/ghoul \
+  --module modules/wizardry-art --defs puppets.json --puppet --world-height 0.9
+
+# Rebuild every puppet of a module from its records (no GPU; byte-reproducible)
+dotnet run --project src/RustyTales.Cli -- puppet rebuild modules/wizardry-art/source/puppets
 
 # Run a seeded headless playtest (fails on any refused command)
 dotnet run --project src/RustyTales.Cli -- play \
