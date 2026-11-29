@@ -101,6 +101,18 @@ single JSON object or a JSON array of definition objects, each with a `type`
 field naming its definition type. Other files (media, `PROVENANCE.md`) are not
 read as definitions.
 
+A module's `source/` folder holds what made it but isn't part of what runs:
+generation prompts and scripts, source paintings, rig workspaces, reference
+sheets, with a `README.md` saying how to regenerate the runtime files from
+them. Nothing under `source/` is read as a definition, and an asset may not
+point into it (`asset.file`, `asset.puppet`); runtime files are exported
+beside it (`sprites/`, `puppets/`). Build outputs that tools write inside it
+are git-ignored. It still travels with the module's files and content
+identity: the Engine stages every file of a content bundle, so leaving it out
+of the identity would split the CLI's directory identity from the Game's
+bundle identity, and saves record it. Keep it to sources worth keeping, not
+intermediates.
+
 ### Kinds
 
 | Kind | Contains | May require |

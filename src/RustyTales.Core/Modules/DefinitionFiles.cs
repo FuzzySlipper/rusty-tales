@@ -8,7 +8,8 @@ internal sealed record RawDefinition(DefinitionType Type, string Module, string 
 
 /// <summary>
 /// Reads a module's definition files: every <c>.json</c> file other than
-/// <c>module.json</c>, outside hidden directories, each holding either one
+/// <c>module.json</c>, outside hidden directories and the module's
+/// <c>source/</c> authoring folder, each holding either one
 /// definition object or a JSON array of definition objects whose <c>type</c>
 /// field names their definition type.
 /// </summary>
@@ -91,6 +92,7 @@ internal static class DefinitionFiles
         string[] parts = file.Split('/');
         return file.EndsWith(".json", StringComparison.Ordinal)
             && file != ManifestReader.FileName
+            && parts[0] != ManifestReader.SourceDirectory
             && !parts[..^1].Any(part => part.StartsWith('.'));
     }
 }

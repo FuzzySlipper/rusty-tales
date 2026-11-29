@@ -90,6 +90,29 @@ public sealed class AssetTests
     }
 
     [Fact]
+    public void AModulesSourceFolderIsNeverLoadedOrReferenced()
+    {
+        using TempModules modules = new();
+        string art = modules.Module("art", "assets");
+        File.Copy(Image("rgba-32x96.png"), Path.Combine(art, "a.png"));
+        Directory.CreateDirectory(Path.Combine(art, "source", "rig"));
+        File.Copy(Image("rgba-32x96.png"), Path.Combine(art, "source", "rig", "painting.png"));
+
+        // Tool files that look like JSON definitions (a rig's character.json) are not read.
+        File.WriteAllText(Path.Combine(art, "source", "rig", "character.json"), """{ "spec": "puppet-character/1", "name": "Guard" }""");
+        modules.Write("art/a.json", """{ "type": "asset", "id": "a", "media": "image", "file": "a.png" }""");
+        ModuleSet set = ModuleLoader.Load(art, []);
+        Assert.Empty(set.Diagnostics);
+        Assert.Single(set.Rules!.OfType(DefinitionTypes.Asset));
+
+        // Runtime files live outside it.
+        modules.Write("art/raw.json", """{ "type": "asset", "id": "raw", "media": "image", "file": "source/rig/painting.png" }""");
+        ModuleDiagnostic diagnostic = Assert.Single(ModuleLoader.Load(art, []).Diagnostics);
+        Assert.Equal(("asset.file", "$.file"), (diagnostic.Rule, diagnostic.JsonPath));
+        Assert.Contains("source/", diagnostic.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void VisualAssetsDeclareSamplingAndDefaultToNearest()
     {
         using TempModules modules = new();

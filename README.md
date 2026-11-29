@@ -253,6 +253,8 @@ rusty build --project src/RustyTales.Game/RustyTales.Game.csproj
 | `src/ui/` | DOM companion panels (`main.js`, `panels/`, `screens/`, `layout.js`, `look.js`, `combatOverlay.js`, `workbench.js`) |
 | `modules/` | First-party rulesets (`classic`, `fifth-srd`, `three-action`, `fate-condensed`, `scifi-2d6`, `universal-d100`, `wizardry-rules`, `jrpg-rules`), art packs (`placeholder-art`, `tactical-bestiaire`, `wizardry-art`, `jrpg-art`), and playable showcases (`sample-crypt`, `tactical-expedition`, `wizardry-delve`, `crystal-keep`, `ultima-vale`) |
 | `tales.json` | Workspace module search directories |
+| `modules/<id>/source/` | Per-module authoring sources (prompts, generators, source art, rig workspaces); never loaded or referenced |
+| `scripts/` | Agent helpers such as `playtest-clip.sh` (in-game video for the Workbench feed) |
 | `tests/RustyTales.Tests/` | Core, grid/tilemap, puppet, Workbench, CLI, kit, scene, and golden transcript tests (`Golden/`, `Fixtures/`) |
 | `Directory.Build.props` | Pinned Rusty Engine SDK/runtime version |
 | `docs/` | [design.md](docs/design.md), [architecture.md](docs/architecture.md), [ui.md](docs/ui.md), [authoring-workspaces.md](docs/authoring-workspaces.md), [combat-authoring.md](docs/combat-authoring.md), [agent-review/](docs/agent-review/README.md) |

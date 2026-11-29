@@ -62,7 +62,7 @@ public static class WorkspaceInspector
                 {
                     diagnostics.Add(new ModuleDiagnostic(
                         "workspace.authoring.module",
-                        $"Authored module path {module.FullPath} has no {ManifestReader.FileName}. Point authoring.modules at each runtime module directory; keep canon, prompts and source art outside it.",
+                        $"Authored module path {module.FullPath} has no {ManifestReader.FileName}. Point authoring.modules at each runtime module directory; a module's own prompts and source art go in its source/ folder, cross-module canon outside the modules.",
                         File: workspace.ManifestPath,
                         JsonPath: module.JsonPath));
                     authored.Add(new WorkspaceModule(module.Entry, module.FullPath, null));

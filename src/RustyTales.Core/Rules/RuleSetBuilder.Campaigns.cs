@@ -29,6 +29,10 @@ public sealed partial class RuleSetBuilder
                 {
                     Error(definition, "asset.file", "$.file", $"'{file}' must be a relative path inside the module, with forward slashes.");
                 }
+                else if (InSource(file))
+                {
+                    Error(definition, "asset.file", "$.file", SourceProblem(file));
+                }
                 else if (!source.Contains(file))
                 {
                     Error(definition, "asset.file", "$.file", $"There is no file '{file}' in module '{definition.Module}' ({source.PathOf(file)}).");
@@ -756,6 +760,14 @@ public sealed partial class RuleSetBuilder
 
     private static bool Inside(int value, int size) => value >= 0 && value < size;
 
+    private static bool InSource(string file) => file.Split('/')[0] == ManifestReader.SourceDirectory;
+
+    private static string SourceProblem(string file)
+    {
+        return $"'{file}' is in the module's {ManifestReader.SourceDirectory}/ folder, which holds what made the module (prompts, generators, source art) and is never loaded. "
+            + "Export the runtime file outside it (for example sprites/ or puppets/) and point here.";
+    }
+
     /// <summary>A sheet's puppet is a Catchlight model file in the same module.</summary>
     private void CheckPuppet(Definition asset, ModuleSource source)
     {
@@ -776,6 +788,12 @@ public sealed partial class RuleSetBuilder
         if (file.Split('/').Any(part => part is "" or "." or "..") || file.Contains('\\', StringComparison.Ordinal) || file.Contains(':', StringComparison.Ordinal))
         {
             Error(asset, "asset.puppet", "$.puppet", $"'{file}' must be a relative path inside the module, with forward slashes.");
+            return;
+        }
+
+        if (InSource(file))
+        {
+            Error(asset, "asset.puppet", "$.puppet", SourceProblem(file));
             return;
         }
 

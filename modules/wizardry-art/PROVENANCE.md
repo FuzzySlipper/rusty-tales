@@ -21,20 +21,8 @@ for seamless tiling, cut out cleanly against flat slate ground, and packed as
 
 The four enemies are Catchlight puppets built with
 [puppet-studio](https://github.com/FuzzySlipper/puppet-studio) (MIT OR
-Apache-2.0) in its `examples/wizardry-delve/` folder, which holds the
-character folders, `generate.py` (every prompt, seed and model setting) and
-`assemble.py` (cut-out, joint fixes and build). The source art is original:
-generated on den-nimo's ComfyUI with Krea 2 Turbo and the
-`Retro_Dark_Fantasy_Illustration` LoRA at strength `0.75`, img2img at denoise
-`0.8` over the poselock-trio mannequins recoloured per enemy, so each painting
-fits a known `pose.json`. Picked seeds: bone guard `9101`, dread knight
-`9203`, shadow cultist `9302`, crypt gargoyle `9401`; weapons: notched sword
-`9501`, spiked greatsword `9601`, skull staff `9701`. The gargoyle fights
-bare-handed.
-
-`tales puppet export-sheet <char> --module modules/wizardry-art --defs puppets.json --puppet --height 192 --world-height <cells>`
-writes each `.clm`, its baked sheet and its definition; the heights (0.75,
-0.69, 0.91 and 1.09 cells) keep each body the size the earlier
-sprites had. To add an enemy, add it to `generate.py`, pick a seed, run
-`assemble.py`, then export it the same way.
-
+Apache-2.0) from original paintings generated on den-nimo's ComfyUI with
+Krea 2 Turbo and the `Retro_Dark_Fantasy_Illustration` LoRA (strength
+`0.75`, img2img at denoise `0.8` over recoloured poselock-trio mannequins).
+Their prompts, seeds, rig folders and regeneration steps are in
+[`source/`](source/README.md). The gargoyle fights bare-handed.

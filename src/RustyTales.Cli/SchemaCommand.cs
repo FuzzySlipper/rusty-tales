@@ -182,6 +182,7 @@ internal static class SchemaCommand
         }
 
         output.Line("A module is a directory with module.json and .json definition files.");
+        output.Line($"Its {ManifestReader.SourceDirectory}/ folder holds what made the module (prompts, generator scripts, source paintings, rig workspaces): nothing there is loaded or referenced.");
         output.Line("Each definition file holds one definition object or an array of definitions, each with \"type\" (below) and \"id\".");
         output.Line("Definitions may inherit top-level fields with \"extends\", and extension/campaign modules may override required modules' definitions with \"type\": \"patch\".");
         output.Line("Run `tales schema <topic>` for details, or `tales schema --module <path>` for a scoped summary of one ruleset or campaign.");
@@ -537,7 +538,7 @@ internal static class SchemaCommand
                         description = "Optional authoring source and generated-output locations. Its modules are explicit runtime module directories, not extra dependency search paths.",
                         fields = new object[]
                         {
-                            new { name = "modules", required = true, kind = "array of directory paths", description = "Authored module source directories; keep canon, prompts and reference art outside these directories." },
+                            new { name = "modules", required = true, kind = "array of directory paths", description = "Authored module directories. Keep each module's own prompts, generators and source art in its source/ folder; keep cross-module canon and reference art outside the modules." },
                             new { name = "staging", required = true, kind = "directory path", description = "Generated clean module staging root." },
                             new { name = "exports", required = true, kind = "directory path", description = "Generated exported content root." },
                         },

@@ -48,7 +48,9 @@ using the CLI**, not someone working in a visual editor. So:
 | `src/RustyTales.Game/` | The Engine product: thin Engine adapters (`EngineAdapters.cs`), module bundles, Engine update/input, persistence and projections over Core. |
 | `src/ui/` | DOM companion. Observes projections and submits intents; it owns no game state. |
 | `modules/<id>/` | First-party module sources, each with `module.json`, provenance and, for adapted content, its licence. |
+| `modules/<id>/source/` | What made that module but doesn't run: generation prompts and scripts, source paintings, rig workspaces, with a `README.md` on regenerating the runtime files. Never loaded or referenced. |
 | `tests/` | Focused checks and golden transcripts. |
+| `scripts/` | Small agent helpers that drive external tools, such as `playtest-clip.sh` for in-game video. |
 
 `Rusty.Engine` owns lifecycle and update admission, input, rendering and
 resources, spatial queries, deterministic random, content bundles and
@@ -69,6 +71,13 @@ desktop Game and any future web client produce identical seeded rolls and saves.
 - A module references only the modules listed in its own `requires`, using
   `module:id`. Changing another module's definition takes an explicit `patch`.
   Asset references are logical IDs, never file paths.
+- Keep everything used to make a module's files in its `source/` folder:
+  prompts, generator scripts and seeds, source art, rig or tool workspaces,
+  and a `README.md` with the steps from them to the runtime files. Export
+  runtime files outside it (`sprites/`, `puppets/`, ...). Git-ignore tool
+  build output there and delete it before running the Game: the Engine
+  stages every file under `modules/`. Cross-module canon and reference
+  material stays outside the modules.
 - Rules belong in ruleset data, not in C#. If Core code mentions a specific
   class, spell, stat name or edition, that's a bug unless it's a fixture.
 - First-party modules may adapt content released under an open licence that
@@ -179,13 +188,29 @@ a validated module, a passing transcript and a visible interaction each prove
 something different. Add a check for a specific new behavior. Don't add broad
 coverage gates.
 
+Visual work (art, animation, rendering, UI look) isn't finished until examples
+are on the shared Asset Workbench feed. Post stills, and for anything that
+moves, an in-game video: drive the Game in a crew playtest session
+(`rusty-tales-hosted`, the `product-playtest` skill; live-debug `tales.start`
+and `tales.event` jump to a scene), record with
+`scripts/playtest-clip.sh SESSION out.mp4 FRAMES`, and send them with the
+art-proof-viewer `send_media` MCP tool, with a title and a note saying what
+changed and how it was captured.
+
 ## Review and work hygiene
 
 Use [docs/agent-review/README.md](docs/agent-review/README.md). Every change
 gets an Engine-reuse and an existing-product-reuse check. The runtime-trust
 lane is the place to push back on ceremony.
 
+This is Patch's solo repository, so skip git ceremony: no feature branches,
+pull requests or approval rounds. Commit and push to `main` at the end of
+every turn that changed something, once its checks pass, without asking. If
+the push is rejected, fetch and rebase onto `origin/main` (the engine-pair
+workflow commits pin bumps there), re-run the checks, and push; never
+force-push.
+
 Preserve unrelated edits. Keep generated output and installed artifacts
-ignored. Don't reset, force-push or change adjacent repositories. Commit or
-push only when asked or when the active task authorizes it. Report what
-changed, the checks you ran and any concrete limitations.
+ignored. Don't reset or force-push, and change adjacent repositories only
+when the task calls for it. Report what changed, the checks you ran and any
+concrete limitations.

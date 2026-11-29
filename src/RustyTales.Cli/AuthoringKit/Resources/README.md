@@ -49,9 +49,11 @@ is automatically tested.
    same-session work independent.
 4. Start discovery with global `tales --help`, then use
    `tales schema <topic> --json` for the current format. Author runtime JSON
-   under the workspace's explicit module directories; keep canon, prompts,
-   source art, accepted art, and reports in their editable roots. Do not
-   maintain a second schema in these notes.
+   under the workspace's explicit module directories. Keep a module's own
+   prompts, generator scripts and source art in that module's `source/`
+   folder (never loaded or referenced); keep cross-module canon, accepted
+   art and reports in their editable roots. Do not maintain a second schema
+   in these notes.
 5. Validate, inspect, play, and simulate with the CLI. Keep the first failing
    diagnostic, every repair receipt, changed-file rationale, command, seed,
    and result. State when a checkpoint ends a headless run.

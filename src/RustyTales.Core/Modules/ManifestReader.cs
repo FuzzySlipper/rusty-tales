@@ -6,6 +6,13 @@ namespace RustyTales.Core.Modules;
 public static class ManifestReader
 {
     public const string FileName = "module.json";
+
+    /// <summary>
+    /// The module's authoring folder: what made the module (prompts, generator
+    /// scripts, source paintings, rig workspaces) but that no definition loads
+    /// and no asset points at.
+    /// </summary>
+    public const string SourceDirectory = "source";
     public const int CurrentFormat = 1;
 
     /// <summary>Every manifest field and what it accepts, in file order.</summary>

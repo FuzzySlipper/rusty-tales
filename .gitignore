@@ -24,3 +24,11 @@ __pycache__/
 
 # Windows Explorer generated thumbnail caches.
 Thumbs.db
+
+# Regenerable tool output inside a module's source/ authoring folder
+# (puppet-studio rig builds, bakes, part crops and staging).
+modules/*/source/**/build/
+modules/*/source/**/baked/
+modules/*/source/**/parts/
+modules/*/source/**/label_overlay.png
+modules/*/source/**/_staging/
