@@ -16,22 +16,23 @@ public sealed partial class CampaignRunner
             return;
         }
 
+        Pack pack = Packs.PackOf(_state, character);
         if (_rules.Find(DefinitionTypes.Item, itemId, out string? problem) is not Definition item)
         {
-            facts.Add(new RefusedFact($"{problem ?? $"There is no item '{itemId}'."} Use use <member> <item-id> with a usable carried item. Carried: {ItemChoices(_state.Inventory)}"));
+            facts.Add(new RefusedFact($"{problem ?? $"There is no item '{itemId}'."} Use use <member> <item-id> with a usable carried item. Carried: {ItemChoices(pack)}"));
             return;
         }
 
-        int inventoryIndex = _state.Inventory.IndexOf(item);
+        int inventoryIndex = pack.IndexOf(item);
         if (inventoryIndex < 0)
         {
-            facts.Add(new RefusedFact($"{item.Name} is not in party inventory. Use use <member> <item-id> with a usable carried item. Carried: {ItemChoices(_state.Inventory)}"));
+            facts.Add(new RefusedFact($"{item.Name} is not in {PackLabel(character)}. Use use <member> <item-id> with a usable carried item. Carried: {ItemChoices(pack)}"));
             return;
         }
 
         if (!item.Json.TryGetProperty("use", out JsonElement use))
         {
-            facts.Add(new RefusedFact($"{item.Name} has no use. Use equip <member> <item-id> for carried gear, or choose a usable item. Carried: {ItemChoices(_state.Inventory)}"));
+            facts.Add(new RefusedFact($"{item.Name} has no use. Use equip <member> <item-id> for carried gear, or choose a usable item. Carried: {ItemChoices(pack)}"));
             return;
         }
 
@@ -55,7 +56,7 @@ public sealed partial class CampaignRunner
             });
         }
 
-        _state.Inventory.RemoveAt(inventoryIndex);
+        pack.RemoveAt(inventoryIndex);
         facts.Add(new ItemUseFact(member, character.Name, item));
         ApplySceneOperations(item, "$.use.operations", operations, character, member, dice, facts, durationDays);
     }

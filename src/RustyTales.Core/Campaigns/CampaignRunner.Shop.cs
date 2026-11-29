@@ -110,7 +110,7 @@ public sealed partial class CampaignRunner
             "$.cost"));
     }
 
-    private List<(ShopOffer Offer, List<Definition> Items, int Index)> Carried()
+    private List<(ShopOffer Offer, Action Take)> Carried()
     {
         Definition shop = _state.PendingShop!;
         Definition economy = _rules.Economy!;
@@ -131,23 +131,15 @@ public sealed partial class CampaignRunner
             }
         }
 
-        List<(ShopOffer, List<Definition>, int)> carried = [];
-        void Add(List<Definition> items, string? holder)
+        List<(ShopOffer, Action)> carried = [];
+        foreach (Held held in Holdings())
         {
-            for (int index = 0; index < items.Count; index++)
-            {
-                Definition item = items[index];
-                decimal price = Located(priceOwner, pricePath, () => checked(ItemCost(item) * fraction));
-                Definition currency = _rules.Reference(item, "$.currency");
-                ShopOffer offer = new(carried.Count + 1, item, price, currency, holder);
-                string? refusal = SellRefusal(offer, buyingCurrency, buyingBalance, maximum);
-                carried.Add((offer with { Sellable = refusal is null, RefusalReason = refusal }, items, index));
-            }
-        }
-
-        foreach ((List<Definition> items, string? holder) in ItemStores())
-        {
-            Add(items, holder);
+            Definition item = held.Item;
+            decimal price = Located(priceOwner, pricePath, () => checked(ItemCost(item) * fraction));
+            Definition currency = _rules.Reference(item, "$.currency");
+            ShopOffer offer = new(carried.Count + 1, item, price, currency, held.Holder);
+            string? refusal = SellRefusal(offer, buyingCurrency, buyingBalance, maximum);
+            carried.Add((offer with { Sellable = refusal is null, RefusalReason = refusal }, held.Take));
         }
 
         return carried;
@@ -175,13 +167,19 @@ public sealed partial class CampaignRunner
             return;
         }
 
+        if (!HasRoom())
+        {
+            facts.Add(new RefusedFact($"there is no room for {offer.Item.Name}: {RoomGuidance()}"));
+            return;
+        }
+
         if (!CanPay(shop, offer.Item.Name, offer.Currency, offer.Price, facts))
         {
             return;
         }
 
         CurrencyLedger.Pay(_state.Party, offer.Currency.Id, offer.Price);
-        _state.Inventory.Add(offer.Item);
+        Packs.Stow(_state, offer.Item);
         if (stockVariable is Definition variable && offer.Remaining is decimal remaining)
         {
             DecrementStock(variable, remaining);
@@ -199,14 +197,14 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        List<(ShopOffer Offer, List<Definition> Items, int Index)> carried = Carried();
+        List<(ShopOffer Offer, Action Take)> carried = Carried();
         if (number < 1 || number > carried.Count || _state.Party.Count == 0)
         {
             facts.Add(new RefusedFact($"{number} is not a carried item; use status to see sell numbers."));
             return;
         }
 
-        (ShopOffer offer, List<Definition> items, int index) = carried[number - 1];
+        (ShopOffer offer, Action take) = carried[number - 1];
         if (shop.Json.TryGetProperty("buying", out _))
         {
             if (!offer.Sellable)
@@ -251,7 +249,7 @@ public sealed partial class CampaignRunner
             });
         }
 
-        items.RemoveAt(index);
+        take();
         facts.Add(new TradeFact(false, offer.Item.Name, offer.Currency, offer.Price));
         facts.Add(Shop()!);
     }

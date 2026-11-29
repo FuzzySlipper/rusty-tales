@@ -96,7 +96,8 @@ public static class CharacterFile
             new("max", new Definitions.NumberKind(), false, "Own maximum for the level track; other maxima come from data."),
         ])), true, "All track values by their shared stat IDs."),
         new("balances", new Definitions.MapKind(new Definitions.TextKind(), new Definitions.NumberKind()), true, "Money carried, by declared currency ID; an empty object is valid when the ruleset has no currencies."),
-        new("equipment", new Definitions.ListKind(new Definitions.ReferenceKind("item")), true, "Carried equipment."),
+        new("equipment", new Definitions.ListKind(new Definitions.ReferenceKind("item")), true, "Equipped items. With the ruleset's slots, each sits in the first slot that takes its kind and has room, in this order."),
+        new("pack", new Definitions.ListKind(new Definitions.OrNullKind(new Definitions.ReferenceKind("item"))), false, "What the character carries in their own pack, by grid cell from the first; null marks an empty cell. A campaign with a shared pack moves these into it."),
         new("spells", new Definitions.ListKind(new Definitions.ReferenceKind("spell")), false, "Known spells."),
         new("memorised", new Definitions.ListKind(new Definitions.ReferenceKind("spell")), false, "Memorised copies."),
         new("prepared", new Definitions.ListKind(new Definitions.ReferenceKind("spell")), false, "Unspent prepared copies; omit for the full plan."),
@@ -331,6 +332,24 @@ public static class CharacterFile
 
             writer.WriteEndObject();
             WriteReferences(writer, "equipment", character.Equipment);
+            if (character.Pack.Count > 0)
+            {
+                writer.WriteStartArray("pack");
+                foreach (Definition? item in character.Pack.Cells)
+                {
+                    if (item is null)
+                    {
+                        writer.WriteNullValue();
+                    }
+                    else
+                    {
+                        writer.WriteStringValue(item.QualifiedId);
+                    }
+                }
+
+                writer.WriteEndArray();
+            }
+
             if (character.Spells.Count > 0)
             {
                 WriteReferences(writer, "spells", character.Spells);
@@ -550,6 +569,7 @@ public static class CharacterFile
             }
 
             ReadList(root, "equipment", DefinitionTypes.Item, character.Equipment);
+            ReadPack(root, "pack", character.Pack);
             for (int index = 0; index < character.Equipment.Count; index++)
             {
                 if (CharacterRules.EquipmentProblem(_rules, character, character.Equipment[index]) is string refused)
@@ -1359,6 +1379,32 @@ public static class CharacterFile
                 }
 
                 index++;
+            }
+        }
+
+        /// <summary>Reads a pack's cells: item IDs, with null for an empty cell.</summary>
+        private void ReadPack(JsonElement root, string name, Pack into)
+        {
+            if (!root.TryGetProperty(name, out JsonElement list))
+            {
+                return;
+            }
+
+            if (list.ValueKind != JsonValueKind.Array)
+            {
+                Error($"$.{name}", $"\"{name}\" must be an array of item IDs, with null for an empty cell.");
+                return;
+            }
+
+            int cell = 0;
+            foreach (JsonElement entry in list.EnumerateArray())
+            {
+                if (entry.ValueKind != JsonValueKind.Null && Resolve(entry, $"$.{name}[{cell}]", DefinitionTypes.Item) is Definition item)
+                {
+                    into.Put(cell, item);
+                }
+
+                cell++;
             }
         }
 

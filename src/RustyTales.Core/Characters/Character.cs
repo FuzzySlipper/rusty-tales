@@ -187,6 +187,9 @@ public sealed class Character
 
     public List<Definition> Equipment { get; } = [];
 
+    /// <summary>What the character carries but isn't wearing, when the campaign gives each member their own pack.</summary>
+    public Pack Pack { get; } = new();
+
     /// <summary>The spells the character knows, cast in combat while it can pay for them (and, for a class that prepares spells, has a copy prepared).</summary>
     public List<Definition> Spells { get; } = [];
 
@@ -230,6 +233,11 @@ public sealed class Character
         copy.CareerTerms.AddRange(CareerTerms);
         copy.LeftClasses.AddRange(LeftClasses);
         copy.Equipment.AddRange(Equipment);
+        for (int cell = 0; cell < Pack.Cells.Count; cell++)
+        {
+            copy.Pack.Put(cell, Pack[cell]);
+        }
+
         copy.Spells.AddRange(Spells);
         copy.Memorised.AddRange(Memorised);
         copy.Conditions.AddRange(Conditions);

@@ -163,6 +163,12 @@ public sealed record StatKind(bool AttributesOnly) : FieldKind
     public override string Describe() => AttributesOnly ? "attribute ID" : "stat ID (an attribute or derived value)";
 }
 
+/// <summary>A value of <paramref name="Inner"/>'s kind, or null; for example an empty cell in a pack.</summary>
+public sealed record OrNullKind(FieldKind Inner) : FieldKind
+{
+    public override string Describe() => $"{Inner.Describe()} or null";
+}
+
 public sealed record ListKind(FieldKind Item, int? Count = null) : FieldKind
 {
     public override string Describe()

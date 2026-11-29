@@ -53,12 +53,17 @@ internal sealed class PuppetArt : IDisposable
         Appearance figure = _puppets.CreatePuppetAppearance(new PuppetAppearanceRequest(
             _resource, new Vector2(0, _bounds.Y), new Vector2(perUnit, perUnit), billboard, SpriteSizeMode.World,
             SpriteDepthPolicy.Default, new Color(1, 1, 1, 1), textureWidth, textureHeight));
+        Hold(figure, held);
+        return figure;
+    }
+
+    /// <summary>Sets <paramref name="held"/> puppet params on a figure made from this puppet.</summary>
+    public void Hold(Appearance figure, IReadOnlyDictionary<string, int> held)
+    {
         foreach ((string param, int value) in held)
         {
             _puppets.SetPuppetParameter(new PuppetParameterRequest(figure, param, value));
         }
-
-        return figure;
     }
 
     /// <summary>

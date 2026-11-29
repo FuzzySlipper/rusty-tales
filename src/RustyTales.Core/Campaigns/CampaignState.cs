@@ -28,10 +28,11 @@ public sealed class CampaignState
     /// <summary>NPCs currently outside the party; the same character moves between these two lists.</summary>
     public List<Character> AbsentNpcs { get; } = [];
 
-    public List<Definition> Inventory { get; } = [];
+    /// <summary>The party's shared pack; empty when the campaign gives each member their own (<see cref="Character.Pack"/>).</summary>
+    public Pack Inventory { get; } = new();
 
-    /// <summary>All items currently owned by the party, including equipped copies.</summary>
-    public IEnumerable<Definition> CarriedItems => Inventory.Concat(Party.SelectMany(character => character.Equipment));
+    /// <summary>All items currently owned by the party: in packs and equipped.</summary>
+    public IEnumerable<Definition> CarriedItems => Inventory.Concat(Party.SelectMany(character => character.Pack.Concat(character.Equipment)));
 
     public Dictionary<string, Value> Variables { get; } = [];
 

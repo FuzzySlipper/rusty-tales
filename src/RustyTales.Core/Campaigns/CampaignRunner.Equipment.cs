@@ -3,9 +3,31 @@ using RustyTales.Core.Definitions;
 
 namespace RustyTales.Core.Campaigns;
 
+/// <summary>
+/// Moving items between packs and what members wear. Every move names two
+/// places: a pack cell (<c>pack/3</c> for the shared pack, <c>2/pack/3</c> for a
+/// member's own, without the cell for its first free one), or a member's
+/// equipment (<c>2/armour</c> for a slot, <c>2/ring/2</c> for its second place,
+/// <c>2/worn</c> for whichever slot takes the item). An item moved onto
+/// another swaps with it when each can go where the other was.
+/// </summary>
 public sealed partial class CampaignRunner
 {
-    /// <summary>Moves one existing carried copy to a party member's equipment.</summary>
+    private const string PlaceForms = "pack[/<cell>], <member>/pack[/<cell>], <member>/<slot>[/<n>] or <member>/worn";
+
+    /// <summary>A place an item can be: a cell of a pack (null for the first free one) or a member's equipment.</summary>
+    private abstract record ItemPlace(string Label);
+
+    private sealed record CellPlace(Pack Pack, int? Cell, string Label) : ItemPlace(Label);
+
+    /// <summary>
+    /// A member's slot and its place in it, or, with no slot, their equipment
+    /// as a whole: as a destination, whichever slot takes the item; as a
+    /// source, the <paramref name="Position"/>th item worn in no slot.
+    /// </summary>
+    private sealed record WornPlace(int Member, Character Character, Definition? Slot, int Position, string Label) : ItemPlace(Label);
+
+    /// <summary>Moves one existing carried copy from the member's pack to whichever slot takes it.</summary>
     private void Equip(int member, string itemId, List<PlayFact> facts)
     {
         if (!TryPartyMember(member, "equip", out Character character, facts))
@@ -15,29 +37,28 @@ public sealed partial class CampaignRunner
 
         if (_rules.Find(DefinitionTypes.Item, itemId, out string? problem) is not Definition item)
         {
-            facts.Add(new RefusedFact($"{problem ?? $"There is no item '{itemId}'."} {CarriedGuidance()}"));
+            facts.Add(new RefusedFact($"{problem ?? $"There is no item '{itemId}'."} {CarriedGuidance(character)}"));
             return;
         }
 
-        int inventoryIndex = _state.Inventory.IndexOf(item);
-        if (inventoryIndex < 0)
+        Pack pack = Packs.PackOf(_state, character);
+        int cell = pack.IndexOf(item);
+        if (cell < 0)
         {
-            facts.Add(new RefusedFact($"{item.Name} is not in party inventory. {CarriedGuidance()}"));
+            facts.Add(new RefusedFact($"{item.Name} is not in {PackLabel(character)}. {CarriedGuidance(character)}"));
             return;
         }
 
-        if (CharacterRules.EquipmentProblem(_rules, character, item) is string restriction)
+        if ((CharacterRules.EquipmentProblem(_rules, character, item) ?? EquipmentSlots.SlotProblem(_rules, item)) is string restriction)
         {
-            facts.Add(new RefusedFact($"{restriction} {CarriedGuidance()}"));
+            facts.Add(new RefusedFact($"{restriction} {CarriedGuidance(character)}"));
             return;
         }
 
-        _state.Inventory.RemoveAt(inventoryIndex);
-        character.Equipment.Add(item);
-        facts.Add(new EquipmentFact(true, member, character.Name, item));
+        Move(new CellPlace(pack, cell, PackLabel(character)), new WornPlace(member, character, null, -1, character.Name), item, facts);
     }
 
-    /// <summary>Moves one existing equipped copy back to party inventory.</summary>
+    /// <summary>Moves one existing equipped copy to the first free space of the member's pack.</summary>
     private void Unequip(int member, string itemId, List<PlayFact> facts)
     {
         if (!TryPartyMember(member, "unequip", out Character character, facts))
@@ -51,16 +72,430 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        int equipmentIndex = character.Equipment.IndexOf(item);
-        if (equipmentIndex < 0)
+        int index = character.Equipment.IndexOf(item);
+        if (index < 0)
         {
             facts.Add(new RefusedFact($"{character.Name} does not have {item.Name} equipped. {EquippedGuidance(character)}"));
             return;
         }
 
-        character.Equipment.RemoveAt(equipmentIndex);
-        _state.Inventory.Add(item);
-        facts.Add(new EquipmentFact(false, member, character.Name, item));
+        SlotPlacement? placed = EquipmentSlots.Place(_rules, character.Equipment)[index];
+        WornPlace from = placed is null
+            ? new WornPlace(member, character, null, Unslotted(character).IndexOf(index), character.Name)
+            : new WornPlace(member, character, placed.Slot, placed.Position, $"{character.Name}'s {placed.Slot.Name}");
+        Move(from, new CellPlace(Packs.PackOf(_state, character), null, PackLabel(character)), item, facts);
+    }
+
+    /// <summary>The move command: one item from one place to another.</summary>
+    private void MoveItem(string fromText, string toText, List<PlayFact> facts)
+    {
+        if (ParsePlace(fromText, facts) is not ItemPlace from || ParsePlace(toText, facts) is not ItemPlace to)
+        {
+            return;
+        }
+
+        if (from is CellPlace { Cell: null } || from is WornPlace { Slot: null, Position: < 0 })
+        {
+            facts.Add(new RefusedFact($"'{fromText}' doesn't say which item; name a cell (pack/3, 2/pack/3), a slot (2/armour) or a worn item (2/worn/1)."));
+            return;
+        }
+
+        if (ItemAt(from) is not Definition item)
+        {
+            facts.Add(new RefusedFact($"There is nothing at {fromText} ({from.Label}). Places: {PlaceForms}."));
+            return;
+        }
+
+        Move(from, to, item, facts);
+    }
+
+    /// <summary>Takes a carried item out of the game for good, freeing its space.</summary>
+    private void Discard(string placeText, List<PlayFact> facts)
+    {
+        if (ParsePlace(placeText, facts) is not ItemPlace place)
+        {
+            return;
+        }
+
+        if (place is CellPlace { Cell: null } || place is WornPlace { Slot: null, Position: < 0 } || ItemAt(place) is not Definition item)
+        {
+            facts.Add(new RefusedFact($"There is nothing at {placeText} to discard; name a cell (pack/3, 2/pack/3), a slot (2/armour) or a worn item (2/worn/1)."));
+            return;
+        }
+
+        if (place is CellPlace cell)
+        {
+            cell.Pack.RemoveAt(cell.Cell!.Value);
+        }
+        else
+        {
+            WornPlace worn = (WornPlace)place;
+            worn.Character.Equipment.RemoveAt(EquipmentIndex(worn));
+        }
+
+        facts.Add(new DiscardedFact(item, place.Label));
+    }
+
+    private void Move(ItemPlace from, ItemPlace to, Definition item, List<PlayFact> facts)
+    {
+        if (to is CellPlace cell)
+        {
+            MoveToPack(from, cell, item, facts);
+        }
+        else
+        {
+            MoveToWorn(from, (WornPlace)to, item, facts);
+        }
+    }
+
+    private void MoveToPack(ItemPlace from, CellPlace to, Definition item, List<PlayFact> facts)
+    {
+        int cell;
+        if (to.Cell is int named)
+        {
+            int limit = Math.Max(Packs.Spaces, to.Pack.Cells.Count);
+            if (named >= limit)
+            {
+                facts.Add(new RefusedFact($"{Capital(to.Label)} has {Packs.Spaces} spaces; {named + 1} is past them."));
+                return;
+            }
+
+            cell = named;
+        }
+        else if (from is CellPlace source && source.Pack == to.Pack)
+        {
+            facts.Add(new RefusedFact($"{item.Name} is already in {to.Label}; name a cell to move it to, for example {to.Label}/3."));
+            return;
+        }
+        else
+        {
+            cell = to.Pack.FreeCell(Packs.Spaces);
+            if (cell < 0)
+            {
+                facts.Add(new RefusedFact($"{Capital(to.Label)} is full ({Packs.Spaces} spaces). Move, sell or discard something first, or name a cell to swap with."));
+                return;
+            }
+        }
+
+        Definition? occupant = to.Pack[cell];
+        if (from is CellPlace pack)
+        {
+            if (pack.Pack == to.Pack && pack.Cell == cell)
+            {
+                facts.Add(new RefusedFact($"{item.Name} is already there."));
+                return;
+            }
+
+            pack.Pack.Put(pack.Cell!.Value, occupant);
+            to.Pack.Put(cell, item);
+            facts.Add(new StowedFact(item, to.Label));
+            if (occupant is not null && pack.Pack != to.Pack)
+            {
+                facts.Add(new StowedFact(occupant, pack.Label));
+            }
+
+            return;
+        }
+
+        WornPlace worn = (WornPlace)from;
+        int index = EquipmentIndex(worn);
+        if (occupant is not null)
+        {
+            if (WearProblem(worn.Character, occupant, EquipmentSlots.Place(_rules, worn.Character.Equipment)[index]?.Slot) is string problem)
+            {
+                facts.Add(new RefusedFact($"{occupant.Name} can't take {item.Name}'s place: {problem} Move {item.Name} to a free cell instead."));
+                return;
+            }
+
+            worn.Character.Equipment[index] = occupant;
+        }
+        else
+        {
+            worn.Character.Equipment.RemoveAt(index);
+        }
+
+        to.Pack.Put(cell, item);
+        facts.Add(new EquipmentFact(false, worn.Member, worn.Character.Name, item));
+        if (occupant is not null)
+        {
+            facts.Add(new EquipmentFact(true, worn.Member, worn.Character.Name, occupant));
+        }
+    }
+
+    private void MoveToWorn(ItemPlace from, WornPlace to, Definition item, List<PlayFact> facts)
+    {
+        Character wearer = to.Character;
+        if (WearProblem(wearer, item, to.Slot) is string problem)
+        {
+            facts.Add(new RefusedFact(problem));
+            return;
+        }
+
+        // The slot the item goes to and what is there now.
+        Definition? slot = to.Slot;
+        int occupied = -1;
+        if (slot is not null)
+        {
+            occupied = EquipmentSlots.IndexAt(_rules, wearer.Equipment, slot, to.Position);
+        }
+        else if (_rules.Slots.Count > 0)
+        {
+            // Whichever slot takes it: the first with room, else the first, swapping with what is there.
+            slot = FreeSlot(wearer, item);
+            if (slot is null)
+            {
+                slot = _rules.Slots.First(each => EquipmentSlots.Takes(each, item));
+                occupied = EquipmentSlots.IndexAt(_rules, wearer.Equipment, slot, 0);
+            }
+        }
+
+        WornPlace? source = from as WornPlace;
+        int sourceIndex = source is null ? -1 : EquipmentIndex(source);
+        bool sameWearer = source is not null && source.Character == wearer;
+        if (sameWearer && sourceIndex == occupied)
+        {
+            facts.Add(new RefusedFact($"{item.Name} is already there."));
+            return;
+        }
+
+        // The wearer's equipment after the move, checked before anything changes.
+        List<Definition> worn = [.. wearer.Equipment];
+        Definition? occupant = occupied >= 0 ? worn[occupied] : null;
+        if (sameWearer)
+        {
+            if (occupied >= 0)
+            {
+                (worn[sourceIndex], worn[occupied]) = (worn[occupied], worn[sourceIndex]);
+            }
+            else
+            {
+                worn.RemoveAt(sourceIndex);
+                worn.Add(item);
+            }
+        }
+        else if (occupied >= 0)
+        {
+            worn[occupied] = item;
+        }
+        else
+        {
+            worn.Add(item);
+        }
+
+        if (slot is not null && EquipmentSlots.Place(_rules, worn)[worn.IndexOf(item)]?.Slot != slot)
+        {
+            facts.Add(new RefusedFact($"{item.Name} would sit in {FreeSlot(wearer, item)?.Name ?? "another slot"}, the first that takes it with room."));
+            return;
+        }
+
+        if (!sameWearer && occupant is not null && source is not null
+            && WearProblem(source.Character, occupant, EquipmentSlots.Place(_rules, source.Character.Equipment)[sourceIndex]?.Slot) is string swap)
+        {
+            facts.Add(new RefusedFact($"{occupant.Name} can't take {item.Name}'s place: {swap}"));
+            return;
+        }
+
+        // Apply: the source gives up the item (and takes the occupant, if any), then the wearer wears the new list.
+        if (from is CellPlace pack)
+        {
+            pack.Pack.Put(pack.Cell!.Value, occupant);
+        }
+        else if (!sameWearer)
+        {
+            if (occupant is not null)
+            {
+                source!.Character.Equipment[sourceIndex] = occupant;
+            }
+            else
+            {
+                source!.Character.Equipment.RemoveAt(sourceIndex);
+            }
+        }
+
+        wearer.Equipment.Clear();
+        wearer.Equipment.AddRange(worn);
+        if (source is not null && !sameWearer)
+        {
+            facts.Add(new EquipmentFact(false, source.Member, source.Character.Name, item));
+        }
+
+        if (!sameWearer || occupant is null)
+        {
+            facts.Add(new EquipmentFact(true, to.Member, wearer.Name, item));
+        }
+        else
+        {
+            facts.Add(new StowedFact(item, $"{wearer.Name}'s {slot?.Name ?? "equipment"}"));
+        }
+
+        if (occupant is not null && !sameWearer)
+        {
+            facts.Add(new EquipmentFact(false, to.Member, wearer.Name, occupant));
+            if (source is not null)
+            {
+                facts.Add(new EquipmentFact(true, source.Member, source.Character.Name, occupant));
+            }
+            else
+            {
+                facts.Add(new StowedFact(occupant, from.Label));
+            }
+        }
+    }
+
+    /// <summary>Why <paramref name="wearer"/> can't wear <paramref name="item"/> (in <paramref name="slot"/>, when named), or null.</summary>
+    private string? WearProblem(Character wearer, Definition item, Definition? slot)
+    {
+        if (CharacterRules.EquipmentProblem(_rules, wearer, item) is string refused)
+        {
+            return refused;
+        }
+
+        if (slot is not null && !EquipmentSlots.Takes(slot, item))
+        {
+            return $"{slot.Name} takes {string.Join(" or ", slot.Json.GetProperty("kinds").EnumerateArray().Select(kind => kind.GetString()))} items, and {item.Name} is {item.Json.GetProperty("kind").GetString()}.";
+        }
+
+        return EquipmentSlots.SlotProblem(_rules, item);
+    }
+
+    /// <summary>The first slot that takes <paramref name="item"/> and has room on <paramref name="wearer"/>, or null.</summary>
+    private Definition? FreeSlot(Character wearer, Definition item)
+    {
+        SlotPlacement?[] placed = EquipmentSlots.Place(_rules, wearer.Equipment);
+        return _rules.Slots.FirstOrDefault(slot => EquipmentSlots.Takes(slot, item)
+            && placed.Count(place => place?.Slot == slot) < EquipmentSlots.CountOf(slot));
+    }
+
+    private Definition? ItemAt(ItemPlace place)
+    {
+        if (place is CellPlace cell)
+        {
+            return cell.Cell is int at ? cell.Pack[at] : null;
+        }
+
+        int index = EquipmentIndex((WornPlace)place);
+        return index >= 0 ? ((WornPlace)place).Character.Equipment[index] : null;
+    }
+
+    /// <summary>Where the item at a worn place is in its wearer's equipment list, or -1.</summary>
+    private int EquipmentIndex(WornPlace place)
+    {
+        if (place.Slot is Definition slot)
+        {
+            return EquipmentSlots.IndexAt(_rules, place.Character.Equipment, slot, place.Position);
+        }
+
+        List<int> unslotted = Unslotted(place.Character);
+        return place.Position >= 0 && place.Position < unslotted.Count ? unslotted[place.Position] : -1;
+    }
+
+    /// <summary>Equipment indexes of the items worn in no slot (every item, in a set without slots).</summary>
+    private List<int> Unslotted(Character character)
+    {
+        SlotPlacement?[] placed = EquipmentSlots.Place(_rules, character.Equipment);
+        return Enumerable.Range(0, placed.Length).Where(index => placed[index] is null).ToList();
+    }
+
+    /// <summary>Reads one place, or adds a refusal saying what places look like and returns null.</summary>
+    private ItemPlace? ParsePlace(string text, List<PlayFact> facts)
+    {
+        string[] parts = text.Split('/');
+        int? Number(int index, int max)
+        {
+            return index < parts.Length && int.TryParse(parts[index], out int value) && value >= 1 && value <= max ? value - 1 : null;
+        }
+
+        string? refusal = null;
+        if (parts[0] == EquipmentSlots.PackWord)
+        {
+            if (!Packs.Shared)
+            {
+                refusal = "each member carries their own pack here; name whose: <member>/pack[/<cell>].";
+            }
+            else if (parts.Length > 2 || (parts.Length == 2 && Number(1, int.MaxValue) is null))
+            {
+                refusal = $"'{text}' isn't a pack cell; use pack or pack/<cell> with a cell from 1.";
+            }
+            else
+            {
+                return new CellPlace(_state.Inventory, parts.Length == 2 ? Number(1, int.MaxValue) : null, "party inventory");
+            }
+        }
+        else if (parts.Length >= 2 && int.TryParse(parts[0], out int member))
+        {
+            if (member < 1 || member > _state.Party.Count)
+            {
+                refusal = $"{member} is not a party member. Members: {MemberChoices()}.";
+            }
+            else
+            {
+                Character character = _state.Party[member - 1];
+                string word = parts[1];
+                if (word == EquipmentSlots.PackWord && parts.Length <= 3)
+                {
+                    int? cell = parts.Length == 3 ? Number(2, int.MaxValue) : null;
+                    if (parts.Length == 3 && cell is null)
+                    {
+                        refusal = $"'{text}' isn't a pack cell; cells count from 1.";
+                    }
+                    else
+                    {
+                        return new CellPlace(Packs.PackOf(_state, character), cell, PackLabel(character));
+                    }
+                }
+                else if (word == EquipmentSlots.WornWord && parts.Length <= 3)
+                {
+                    int? position = parts.Length == 3 ? Number(2, int.MaxValue) : null;
+                    if (parts.Length == 3 && position is null)
+                    {
+                        refusal = $"'{text}' isn't a worn item; they count from 1.";
+                    }
+                    else
+                    {
+                        return new WornPlace(member, character, null, position ?? -1, character.Name);
+                    }
+                }
+                else if (_rules.Slots.FirstOrDefault(slot => slot.Id == word || slot.QualifiedId == word) is Definition slot && parts.Length <= 3)
+                {
+                    int count = EquipmentSlots.CountOf(slot);
+                    int? position = parts.Length == 3 ? Number(2, count) : 0;
+                    if (position is null)
+                    {
+                        refusal = $"{slot.Name} holds {count}; '{text}' names place {parts[2]}.";
+                    }
+                    else
+                    {
+                        return new WornPlace(member, character, slot, position.Value, $"{character.Name}'s {slot.Name}");
+                    }
+                }
+                else
+                {
+                    refusal = $"'{word}' is not a pack, worn or a slot. Slots: {EquipmentSlots.Describe(_rules)}.";
+                }
+            }
+        }
+
+        facts.Add(new RefusedFact($"{refusal ?? $"'{text}' is not a place."} Places: {PlaceForms}."));
+        return null;
+    }
+
+    private string PackLabel(Character character) => Packs.Shared ? "party inventory" : $"{character.Name}'s pack";
+
+    private static string Capital(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
+
+    /// <summary>Whether a found or bought item has a free space to go to.</summary>
+    private bool HasRoom()
+    {
+        return Packs.Shared || _state.Party.Count == 0
+            ? _state.Inventory.FreeCell(Packs.Spaces) >= 0
+            : _state.Party.Any(member => member.Pack.FreeCell(Packs.Spaces) >= 0);
+    }
+
+    private string RoomGuidance()
+    {
+        return Packs.Shared
+            ? $"the party's pack is full ({Packs.Spaces} spaces). Sell, move or discard something first."
+            : $"every member's pack is full ({Packs.Spaces} spaces each). Sell, move or discard something first.";
     }
 
     private bool TryPartyMember(int member, string command, out Character character, List<PlayFact> facts)
@@ -76,7 +511,7 @@ public sealed partial class CampaignRunner
         return true;
     }
 
-    private string CarriedGuidance() => $"Use equip <member> <item-id> with a carried item. Carried: {ItemChoices(_state.Inventory)}";
+    private string CarriedGuidance(Character character) => $"Use equip <member> <item-id> with a carried item. Carried: {ItemChoices(Packs.PackOf(_state, character))}";
 
     private string EquippedGuidance(Character character) => $"Use unequip <member> <item-id> with one of {character.Name}'s equipped items: {ItemChoices(character.Equipment)}";
 
@@ -97,10 +532,26 @@ public sealed partial class CampaignRunner
     }
 }
 
-/// <summary>A single existing item copy moved between party inventory and a member.</summary>
+/// <summary>A single existing item copy put on or taken off by a member.</summary>
 public sealed record EquipmentFact(bool Equipped, int Member, string Who, Definition Item) : PlayFact
 {
     public override string Kind => Equipped ? "equipped" : "unequipped";
 
     public override string Describe() => $"{Who} {(Equipped ? "equips" : "unequips")} {Item.Name}.";
+}
+
+/// <summary>An item moved to another pack cell or slot.</summary>
+public sealed record StowedFact(Definition Item, string To) : PlayFact
+{
+    public override string Kind => "stowed";
+
+    public override string Describe() => $"{Item.Name} goes to {To}.";
+}
+
+/// <summary>An item taken out of the game to free its space.</summary>
+public sealed record DiscardedFact(Definition Item, string From) : PlayFact
+{
+    public override string Kind => "discarded";
+
+    public override string Describe() => $"{Item.Name} is discarded from {From}.";
 }

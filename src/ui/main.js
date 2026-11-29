@@ -19,6 +19,7 @@ import { createMap } from './panels/map.js';
 import { createControls } from './panels/controls.js';
 import { createCombatOverlay } from './panels/combatOverlay.js';
 import { createOverlay } from './panels/overlays.js';
+import { createInventory } from './panels/inventory.js';
 import { createWorkbench } from './panels/workbench.js';
 import { createTitle } from './screens/title.js';
 import { createParty } from './screens/party.js';
@@ -80,6 +81,7 @@ export function mountProductUi(root, context) {
   const controls = createControls(send, ui);
   const map = createMap((targetId) => controls.pickTarget(targetId));
   const overlay = createOverlay(send, ui);
+  const inventory = createInventory(send, context?.viewport);
   // The view panel is left clear: the Engine draws the world inside it.
   // In combat, combatOverlay projects an interactive tactical grid, unit hitboxes, and floating text over it.
   const viewSurface = element('div', { class: 'gb-view-surface' });
@@ -92,7 +94,7 @@ export function mountProductUi(root, context) {
   const unsubSelection = controls.onSelectionChange(() => combatOverlay.refresh());
   const view = element('section', { class: 'gb-panel gb-view', 'aria-label': 'View' }, viewSurface);
   const side = element('div', { class: 'gb-side' }, portraits.node, map.node, controls.node);
-  const playPanels = [status.node, view, log.node, side, overlay.node];
+  const playPanels = [status.node, view, log.node, side, overlay.node, inventory.node];
 
   // Title and party screens: one sheet, its notes, and a collapsible settings drawer (made once, never moved).
   // Notes (a campaign's load errors can run to dozens) scroll inside their own box, so the sheet below stays put.
@@ -181,6 +183,7 @@ export function mountProductUi(root, context) {
       controls.render(projection);
       combatOverlay.render(projection);
       overlay.render(projection, open);
+      inventory.render(projection);
       return;
     }
 
@@ -231,6 +234,7 @@ export function mountProductUi(root, context) {
       map.dispose();
       unsubSelection();
       combatOverlay.dispose();
+      inventory.dispose();
       workbench.dispose();
       panel.remove();
       skinStyle.remove();

@@ -143,8 +143,7 @@ public sealed partial class CampaignRunner
         }
 
         Definition key = _rules.Reference(_state.Area, $"$.doors[{door.Index}].key");
-        return _state.Inventory.Any(item => item == key)
-            || _state.Party.Any(character => character.Equipment.Any(item => item == key));
+        return _state.CarriedItems.Contains(key);
     }
 
     private bool Locked(DoorInfo door)

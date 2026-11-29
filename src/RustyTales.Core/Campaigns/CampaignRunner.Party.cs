@@ -34,6 +34,7 @@ public sealed partial class CampaignRunner
 
             _state.AbsentNpcs.Remove(character);
             _state.Party.Add(character);
+            Packs.Settle(_state);
         }
         else
         {

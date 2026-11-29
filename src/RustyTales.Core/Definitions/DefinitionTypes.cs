@@ -10,7 +10,7 @@ public static partial class DefinitionTypes
         IReadOnlyList<DefinitionType> targetTypes =
         [
             Attribute, Track, Currency, Derived, Table, Race, Class, Resting, Advancement, Npc, CombatBehavior,
-            Feature, Reaction, Check, Condition, Item, Economy, Spell, Monster, Action, Encounter, Combat,
+            Feature, Reaction, Check, Condition, Item, Slot, Economy, Spell, Monster, Action, Encounter, Combat,
             CharacterCreation, Variable, Asset, Tileset, Area, Event, Scene, Campaign, Figure, Skin, Lifepath,
         ];
         Patch = new DefinitionType(

@@ -210,6 +210,17 @@ class needs no patch to the ruleset's character creation.
   something else changes the figure at the next fight. Bodies don't share
   pieces: each body type has its own wardrobe, painted alongside the others
   so an item looks the same on all of them.
+- **Packs and slots.** A campaign's `inventory` says whether the party
+  carries one shared pack or one each, and how many grid spaces a pack has
+  (24 by default, in rows of 6); player moves and purchases need a free space,
+  while items an event gives are never lost (they fill spaces past the last).
+  A ruleset's `slot` definitions name where equipped items go and the item
+  kinds each takes (two rings are one slot with `count: 2`). The equipment
+  list stays the record of what is worn: each item sits in the first slot that
+  takes its kind with room, in list order, so moving an item to a later slot
+  of its kind while an earlier one is free isn't possible. A set without
+  slots equips any number of items, as before. The Game's inventory panel
+  draws the open member's dressed figure (the paperdoll) between the slots.
 - Visual assets may declare `sampling: "linear"` for smoothly scaled
   illustrations; omitted sampling or `"nearest"` preserves pixel-art edges.
   The same policy follows the asset through Engine textures and DOM pictures,
@@ -703,15 +714,19 @@ definition whose `kind` picks its fields (`tales schema events`).
 
 Core holds one mutable owner per domain: party and characters, the campaign
 position and variables, the active event, and the active combat. Commands in
-(move, turn, choose option, equip or unequip one item, use one item, combat
+(move, turn, choose option, equip, unequip, move or discard one item, use one item, combat
 action) produce state changes and an observation record. The CLI and the Game
 product drive the same command surface. The CLI prints observations; the Game
 publishes them as projections and, later, presentation. `equip <member>
 <item-id>`, `unequip <member> <item-id>` and `use <member> <item-id>` use
 one-based party members and local or qualified item IDs. Gear transfers one
-existing occurrence between party inventory and the selected character's
-equipment; `use` consumes one carried occurrence and applies the item's
-existing scene operations to that member. All three are refused while a live
+existing occurrence between the member's pack and their equipment; `use`
+consumes one carried occurrence and applies the item's existing scene
+operations to that member. `move <from> <to>` and `discard <place>` name
+places: `pack/<cell>` in a shared pack, `<member>/pack[/<cell>]` (no cell: the
+first free one), `<member>/<slot>[/<n>]`, or `<member>/worn` for whichever
+slot takes the item; an item moved onto another swaps with it when each can go
+where the other was. These commands are refused while a live
 combat or another pending menu, shop, temple or training interaction owns
 commands. `use` also refuses an ended adventure or an item without a `use`
 definition.

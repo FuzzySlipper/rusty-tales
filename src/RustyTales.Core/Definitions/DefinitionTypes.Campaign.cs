@@ -1,3 +1,4 @@
+using RustyTales.Core.Campaigns;
 using RustyTales.Core.Expressions;
 
 namespace RustyTales.Core.Definitions;
@@ -210,6 +211,12 @@ public static partial class DefinitionTypes
                 new("min", new IntegerKind(), true, "Fewest characters."),
                 new("max", new IntegerKind(), true, "Most characters."),
             ]), true, "Party size."),
+            new("inventory", new ObjectKind(
+            [
+                new("shared", new BooleanKind(), false, "If true (the default), the party carries one pack between them; if false, each character carries their own, and what the party finds or buys goes to the first member with room."),
+                new("spaces", new IntegerKind(), false, $"Grid spaces in a pack, a whole number of rows; without it, {PackRules.DefaultSpaces}. Equipping, unequipping, buying and moving refuse when the pack they fill has no free space; items an event gives are never lost, they fill new spaces past the last."),
+                new("columns", new IntegerKind(), false, $"Spaces in a grid row; without it, {PackRules.DefaultColumns}. spaces must be a multiple of it."),
+            ]), false, "How the party carries what it isn't wearing: one shared pack or one each, and how many grid spaces a pack has."),
             new("intro", new ReferenceKind("event"), false, "An event that runs before the first command."),
             new("skin", new ReferenceKind("skin"), false, "How the Game's panels look while this campaign plays, unless the player picks another skin."),
             new("starting_party", new ListKind(new ReferenceKind("npc")), false, "Pre-authored NPC characters who start the campaign as the party. When present, single-player play in the Game skips party creation and `tales play` needs no `--party` files."),

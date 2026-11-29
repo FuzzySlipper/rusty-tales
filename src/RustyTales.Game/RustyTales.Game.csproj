@@ -53,6 +53,8 @@
     <RustyEngineProductInputMapping Include="party.right.key-d" Intent="party.right" Trigger="key:key-d:pressed" />
     <RustyEngineProductInputMapping Include="party.around.key-x" Intent="party.around" Trigger="key:key-x:pressed" />
     <RustyEngineProductInputMapping Include="party.look.key-l" Intent="party.look" Trigger="key:key-l:pressed" />
+    <RustyEngineProductInputIntent Include="party.inventory" Value="digital" />
+    <RustyEngineProductInputMapping Include="party.inventory.key-i" Intent="party.inventory" Trigger="key:key-i:pressed" />
     <RustyEngineProductInputIntent Include="combat.continue" Value="digital" />
     <RustyEngineProductInputMapping Include="combat.continue.enter" Intent="combat.continue" Trigger="key:enter:pressed" />
     <RustyEngineProductInputMapping Include="combat.continue.space" Intent="combat.continue" Trigger="key:space:pressed" />

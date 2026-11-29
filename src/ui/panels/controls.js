@@ -402,6 +402,7 @@ export function createControls(send, ui) {
       button('Status', play('status')),
       ...(busy || choosing ? [] : [button('Search', play('search'))]),
       ...(view.party?.length ? [button('Party', () => ui.toggle({ kind: 'member', index: 0 }))] : []),
+      ...(view.party?.length ? [button('Inventory', () => send({ action: 'inventory', member: typeof view.packs?.open === 'number' ? null : 0 }), { title: 'Gear and pack (I)' })] : []),
       ...(busy ? [button('Leave', play('leave'))] : []));
   };
 

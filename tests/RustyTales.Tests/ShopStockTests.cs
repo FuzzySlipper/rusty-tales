@@ -115,8 +115,7 @@ public sealed class ShopStockTests
             Assert.Equal(0m, party.Sum(member => member.Balances.GetValueOrDefault("silver")));
 
             runner.Execute("sell 1", new EngineRandom(engine.Random));
-            Assert.Single(state.Inventory);
-            Assert.Equal(expensive, state.Inventory[0]);
+            Assert.Equal(expensive, Assert.Single(state.Inventory));
             Assert.Equal(0.75m, party.Sum(member => member.Balances["silver"]));
         });
     }

@@ -80,6 +80,24 @@ internal sealed class GameSession(ModuleLibrary library)
     /// <summary>True when the open campaign declares a pre-authored <c>starting_party</c>.</summary>
     public bool HasFixedStartingParty => Campaign is Definition campaign && campaign.Json.TryGetProperty("starting_party", out _);
 
+    /// <summary>
+    /// The party member (from 0) whose inventory covers the view, or null.
+    /// Presentation only: it is never saved, and leaving play closes it.
+    /// </summary>
+    public int? InventoryMember => Screen == Screen.Play && Runner is CampaignRunner runner && _inventoryMember < runner.State.Party.Count
+        ? _inventoryMember
+        : null;
+
+    private int? _inventoryMember;
+
+    /// <summary>Opens the inventory on a party member, or closes it with null.</summary>
+    public void ShowInventory(int? member)
+    {
+        _inventoryMember = Screen == Screen.Play && Runner is CampaignRunner runner && member is int index && index >= 0 && index < runner.State.Party.Count
+            ? index
+            : null;
+    }
+
     /// <summary>Optional dev-console override for combat framing ("tactical", "first_person" or "side_view").</summary>
     public string? CombatPresentationOverride { get; set; }
 
@@ -935,6 +953,7 @@ internal sealed class GameSession(ModuleLibrary library)
             _shownCombatFacts = 0;
             _shownCombatKey = null;
             Log.Clear();
+            _inventoryMember = null;
             Screen = Screen.Play;
             Record(null, Runner.Begin(DeterministicRandom.Shared));
             SyncCombat(engine);
@@ -1175,6 +1194,7 @@ internal sealed class GameSession(ModuleLibrary library)
             Hosting.Reseat(engine);
         }
         Screen = state.PendingCombat is null ? Screen.Play : Screen.Combat;
+        _inventoryMember = null;
         _completedCombat = null;
         _completedCombatMetadata = null;
         _shownCombatFacts = 0;
@@ -1365,6 +1385,7 @@ internal sealed class GameSession(ModuleLibrary library)
         _completedCombatMetadata = null;
         _shownCombatFacts = 0;
         _shownCombatKey = null;
+        _inventoryMember = null;
         Screen = Screen.Title;
         Runner = null;
         Set = null;

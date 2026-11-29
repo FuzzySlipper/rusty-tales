@@ -1,4 +1,6 @@
 using System.Text.Json;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Expressions;
@@ -20,6 +22,10 @@ public sealed partial class RuleSetBuilder
             if (definition.Type == DefinitionTypes.Item)
             {
                 CheckItem(definition);
+            }
+            else if (definition.Type == DefinitionTypes.Slot)
+            {
+                CheckSlot(definition);
             }
             else if (definition.Type == DefinitionTypes.Asset)
             {
@@ -60,6 +66,8 @@ public sealed partial class RuleSetBuilder
                 {
                     Error(definition, "campaign.party", "$.party", $"Party size needs 1 <= min <= max, but min is {min} and max is {max}.");
                 }
+
+                CheckInventory(definition);
 
                 if (definition.Json.TryGetProperty("starting_party", out JsonElement startingParty))
                 {
@@ -1247,6 +1255,51 @@ public sealed partial class RuleSetBuilder
 
                 CheckDurableCondition(definition, "event.effect", $"{path}.condition", "campaign effects");
             }
+        }
+    }
+
+    private void CheckInventory(Definition campaign)
+    {
+        if (!campaign.Json.TryGetProperty("inventory", out _))
+        {
+            return;
+        }
+
+        PackRules packs = PackRules.Of(campaign);
+        if (packs.Spaces < 1)
+        {
+            Error(campaign, "campaign.inventory", "$.inventory.spaces", $"A pack needs at least 1 space; spaces is {packs.Spaces}.");
+        }
+
+        if (packs.Columns < 1)
+        {
+            Error(campaign, "campaign.inventory", "$.inventory.columns", $"A grid row needs at least 1 space; columns is {packs.Columns}.");
+        }
+        else if (packs.Spaces % packs.Columns != 0)
+        {
+            int below = packs.Spaces / packs.Columns * packs.Columns;
+            int above = below + packs.Columns;
+            Error(campaign, "campaign.inventory", "$.inventory.spaces",
+                $"spaces must fill whole rows of {packs.Columns} columns; {packs.Spaces} doesn't. Use {(below > 0 ? $"{below} or " : "")}{above}, or change columns.");
+        }
+    }
+
+    private void CheckSlot(Definition slot)
+    {
+        _rules.Slots.Add(slot);
+        if (slot.Id is EquipmentSlots.PackWord or EquipmentSlots.WornWord)
+        {
+            Error(slot, "slot.id", "$.id", $"'{slot.Id}' names a pack or the whole of a character's equipment in move commands; give the slot another ID.");
+        }
+
+        if (slot.Json.GetProperty("kinds").GetArrayLength() == 0)
+        {
+            Error(slot, "slot.kinds", "$.kinds", "A slot takes at least one item kind, for example [\"armour\"].");
+        }
+
+        if (slot.Json.TryGetProperty("count", out JsonElement count) && count.GetInt32() < 1)
+        {
+            Error(slot, "slot.count", "$.count", $"A slot holds at least 1 item; count is {count.GetInt32()}. Leave it out for 1.");
         }
     }
 

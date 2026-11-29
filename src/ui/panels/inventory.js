@@ -1,0 +1,335 @@
+import { element, button, picture, trackText, formatBalances } from '../dom.js';
+
+/**
+ * The inventory: covers the view with one party member's gear. On the left
+ * their paperdoll (the Engine draws the dressed figure into the box anchored
+ * as "paperdoll") between their equipment slots; in the middle their stats;
+ * on the right the pack grid in its own scrolling box (the party's when
+ * packs are shared, else the member's own). The Game owns which member is
+ * shown (the projection's packs.open); clicking a portrait switches it.
+ *
+ * Items move by drag and drop, or by clicking an item and then where it goes;
+ * double-clicking puts an item on (or uses it) and takes it off again. Every
+ * move is one `move <from> <to>` play command, so it means the same here as
+ * in `tales play`; with packs of their own, dropping on a portrait passes an
+ * item to that member. It owns no game state: only the drag in progress and
+ * the item picked up by a click.
+ */
+export function createInventory(send, viewport) {
+  const play = (command) => send({ action: 'play', command });
+  const show = (member) => send({ action: 'inventory', member });
+
+  // The figure box is made once and anchored once; the Engine draws the paperdoll inside it.
+  const dollBox = element('div', { class: 'gb-doll-box', 'data-drop-role': 'doll' });
+  const dollFallback = element('div', { class: 'gb-doll-fallback' });
+  dollBox.append(dollFallback);
+  const removeAnchor = viewport?.anchor?.('paperdoll', dollBox);
+
+  const heading = element('h2', {});
+  const body = element('div', { class: 'gb-inv-body' });
+  const node = element('section', { class: 'gb-panel gb-inventory', 'aria-label': 'Inventory', 'data-rusty-ui-interactive': '' }, heading, body);
+  node.hidden = true;
+
+  let lastView = null;
+  let picked = null; // { from, item }: an item picked up by a click
+  let drag = null; // { from, item, x, y, started, ghost }
+  let pendingView = null; // a projection that arrived mid-drag, shown after the drop
+  let confirm = null; // { from, item }: a discard waiting for its confirmation
+  let scrollTop = 0;
+  let shownMember = null;
+  let lastTap = null; // { from, at }: tiles re-render on every click, so a double click is two taps found here
+
+  const move = (from, to, item) => {
+    picked = null;
+    if (to === 'discard') {
+      confirm = { from, item };
+      rerender();
+      return;
+    }
+
+    if (from !== to) {
+      play(`move ${from} ${to}`);
+    }
+  };
+
+  const rerender = () => {
+    if (lastView) {
+      render(lastView);
+    }
+  };
+
+  // Drag and drop, by pointer: a ghost of the item follows it, and wherever it is let go names the place.
+  const targetAt = (x, y) => document.elementFromPoint(x, y)?.closest('[data-drop]') ?? null;
+  const onMove = (event) => {
+    if (!drag) {
+      return;
+    }
+
+    if (!drag.started && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) > 5) {
+      drag.started = true;
+      picked = null;
+      drag.ghost = element('div', { class: 'gb-drag-ghost' }, tileFace(drag.item));
+      node.append(drag.ghost);
+      node.dataset.dragging = drag.item.kind ?? '';
+      markTargets(drag.item);
+    }
+
+    if (drag.started) {
+      const box = node.getBoundingClientRect();
+      drag.ghost.style.left = `${event.clientX - box.left}px`;
+      drag.ghost.style.top = `${event.clientY - box.top}px`;
+      for (const hovered of document.querySelectorAll('.gb-drop-hover')) {
+        hovered.classList.remove('gb-drop-hover');
+      }
+      targetAt(event.clientX, event.clientY)?.classList.add('gb-drop-hover');
+    }
+  };
+  const onUp = (event) => {
+    if (!drag) {
+      return;
+    }
+
+    const ended = drag;
+    drag = null;
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('pointercancel', onUp);
+    ended.ghost?.remove();
+    delete node.dataset.dragging;
+    if (ended.started) {
+      const target = targetAt(event.clientX, event.clientY);
+      if (target) {
+        move(ended.from, target.dataset.drop, ended.item);
+      }
+    } else if (lastTap?.from === ended.from && performance.now() - lastTap.at < 400) {
+      lastTap = null;
+      picked = null;
+      ended.quick();
+    } else if (picked && picked.from !== ended.from) {
+      move(picked.from, ended.from, picked.item);
+    } else {
+      lastTap = { from: ended.from, at: performance.now() };
+      picked = picked?.from === ended.from ? null : { from: ended.from, item: ended.item };
+    }
+
+    const next = pendingView ?? lastView;
+    pendingView = null;
+    if (next) {
+      render(next);
+    }
+  };
+
+  /** Marks the slots an item could go in while it is dragged or picked. */
+  const markTargets = (item) => {
+    for (const slot of body.querySelectorAll('[data-kinds]')) {
+      const kinds = slot.dataset.kinds.split(' ');
+      slot.classList.toggle('gb-drop-fits', kinds.includes(item.kind) && !slot.dataset.forbids?.split(' ').includes(item.id));
+    }
+  };
+
+  const tileFace = (item) => {
+    const words = item.name.split(/\s+/);
+    const short = words.length > 1 ? words.slice(0, 2).map((word) => word[0]).join('').toUpperCase() : item.name.slice(0, 2);
+    return element('span', { class: 'gb-tile-face' },
+      element('b', {}, short),
+      element('small', {}, item.name));
+  };
+
+  const describe = (item) => [item.name, item.kind, `weight ${item.weight}`, ...(item.effects ?? [])].filter(Boolean).join(' · ');
+
+  /** An item at a place, which can be picked up, dragged and double-clicked. */
+  const tile = (item, place, quick, enabled) => {
+    const node = element('div', {
+      class: `gb-tile${picked?.from === place ? ' gb-picked' : ''}`,
+      'data-kind': item.kind ?? '',
+      title: describe(item),
+      'aria-label': describe(item),
+      role: 'button',
+      tabindex: '0',
+    }, tileFace(item));
+    if (!enabled) {
+      node.setAttribute('aria-disabled', 'true');
+      return node;
+    }
+
+    node.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) {
+        return;
+      }
+
+      event.preventDefault();
+      drag = { from: place, item, quick, x: event.clientX, y: event.clientY, started: false, ghost: null };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    });
+    node.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        quick();
+      }
+    });
+    return node;
+  };
+
+  /** Somewhere an item can be put; clicking it puts the picked item there. */
+  const place = (attributes, drop, ...children) => {
+    const node = element('div', { ...attributes, 'data-drop': drop }, ...children);
+    node.addEventListener('click', (event) => {
+      if (picked && event.target === node) {
+        move(picked.from, drop, picked.item);
+      }
+    });
+    return node;
+  };
+
+  const slotBox = (member, slot, position, item, enabled, forbidden) => {
+    const at = `${member + 1}/${slot.id}/${position + 1}`;
+    const count = slot.items.length;
+    return element('div', { class: 'gb-slot' },
+      place({ class: 'gb-slot-box', 'data-kinds': (slot.kinds ?? []).join(' '), 'data-forbids': forbidden.join(' ') }, at,
+        ...(item ? [tile(item, at, () => play(`move ${at} ${member + 1}/pack`), enabled)] : [])),
+      element('span', { class: 'gb-slot-name' }, count > 1 ? `${slot.name} ${position + 1}` : slot.name));
+  };
+
+  const doll = (view, member, who, enabled) => {
+    const slots = (who.slots ?? []).flatMap((slot) => slot.items.map((item, position) => slotBox(member, slot, position, item, enabled, who.forbidden ?? [])));
+    const half = Math.ceil(slots.length / 2);
+    dollBox.dataset.drop = `${member + 1}/worn`;
+    dollBox.title = 'Drop an item on the figure to put it on';
+    dollFallback.replaceChildren(...(who.figure ? [] : picture(who.portraitPicture, `${who.name}'s portrait`, 'fill')));
+    dollBox.classList.toggle('gb-doll-drawn', Boolean(who.figure));
+    const worn = who.worn ?? [];
+    const plain = (who.slots ?? []).length === 0;
+    return element('div', { class: 'gb-inv-doll' },
+      element('div', { class: 'gb-doll' },
+        element('div', { class: 'gb-slot-column' }, ...slots.slice(0, half)),
+        dollBox,
+        element('div', { class: 'gb-slot-column' }, ...slots.slice(half))),
+      ...(plain || worn.length
+        ? [element('h3', {}, plain ? 'Worn' : 'Also worn'),
+          place({ class: 'gb-worn' }, `${member + 1}/worn`,
+            ...worn.map((item, index) => {
+              const at = `${member + 1}/worn/${index + 1}`;
+              return element('div', { class: 'gb-cell', 'data-drop': at }, tile(item, at, () => play(`move ${at} ${member + 1}/pack`), enabled));
+            }))]
+        : []));
+  };
+
+  const stats = (who) => {
+    const kind = [who.race, who.class && `${who.class} ${who.level}`].filter(Boolean).join(' ');
+    const derived = (who.derived ?? []).map((stat) => element('div', { class: 'gb-inv-stat' }, element('span', {}, stat.name), element('b', {}, String(stat.value))));
+    return element('div', { class: 'gb-inv-stats' },
+      element('div', { class: 'gb-inv-who' }, element('b', {}, who.name), element('span', { class: 'gb-muted' }, `${kind} · ${who.experience} xp`)),
+      element('h3', {}, 'Condition'),
+      ...(who.tracks ?? []).map((track) => element('div', { class: 'gb-inv-line' }, trackText(track))),
+      ...(who.conditions?.length ? [element('div', { class: 'gb-inv-line gb-warn-text' }, who.conditions.join(', '))] : []),
+      ...(derived.length ? [element('h3', {}, 'Ratings'), element('div', { class: 'gb-inv-grid' }, ...derived)] : []),
+      element('h3', {}, 'Attributes'),
+      element('div', { class: 'gb-inv-grid' }, ...(who.attributes ?? []).map((attribute) => {
+        const split = attribute.lastIndexOf(' ');
+        return element('div', { class: 'gb-inv-stat' }, element('span', {}, attribute.slice(0, split)), element('b', {}, attribute.slice(split + 1)));
+      })),
+      element('h3', {}, 'Carrying'),
+      element('div', { class: 'gb-inv-line' }, `weight ${who.weight ?? 0}`),
+      element('div', { class: 'gb-inv-line' }, formatBalances(who.balances)));
+  };
+
+  const pack = (view, member, who, enabled) => {
+    const packs = view.packs;
+    const shared = packs.shared;
+    const cells = (shared ? packs.cells : who.pack) ?? [];
+    const columns = Math.max(1, packs.columns);
+    const count = Math.max(packs.spaces, Math.ceil(cells.length / columns) * columns);
+    const prefix = shared ? 'pack' : `${member + 1}/pack`;
+    const used = cells.filter(Boolean).length;
+    const grid = element('div', { class: 'gb-pack-grid' });
+    grid.style.setProperty('--gb-pack-columns', String(columns));
+    for (let index = 0; index < count; index++) {
+      const item = cells[index] ?? null;
+      const at = `${prefix}/${index + 1}`;
+      const quick = () => item?.usable ? play(`use ${member + 1} ${item.id}`) : play(`move ${at} ${member + 1}/worn`);
+      grid.append(place({ class: `gb-cell${index >= packs.spaces ? ' gb-cell-over' : ''}` }, at, ...(item ? [tile(item, at, quick, enabled)] : [])));
+    }
+
+    const scroller = element('div', { class: 'gb-pack-scroll', tabindex: '0', role: 'region', 'aria-label': shared ? 'Party pack' : `${who.name}'s pack` }, grid);
+    scroller.addEventListener('scroll', () => {
+      scrollTop = scroller.scrollTop;
+    });
+    queueMicrotask(() => {
+      scroller.scrollTop = scrollTop;
+    });
+    const bin = place({ class: 'gb-bin', title: 'Drop an item here to discard it' }, 'discard', '🗑 Discard');
+    const confirmRow = confirm
+      ? [element('div', { class: 'gb-inv-confirm' },
+        element('span', {}, `Discard ${confirm.item?.name ?? 'this item'} for good?`),
+        button('Discard', () => {
+          play(`discard ${confirm.from}`);
+          confirm = null;
+          rerender();
+        }, { 'data-focus-key': 'inventory:discard' }),
+        button('Keep', () => {
+          confirm = null;
+          rerender();
+        }))]
+      : [];
+    return element('div', { class: 'gb-inv-pack' },
+      element('h3', {}, shared ? 'Party pack' : `${who.name}'s pack`, element('small', {}, ` ${used}/${packs.spaces}`)),
+      scroller,
+      ...confirmRow,
+      element('div', { class: 'gb-inv-foot' },
+        bin,
+        element('span', { class: 'gb-muted' }, enabled
+          ? (shared ? 'Drag or click to move; double-click to wear or use.' : 'Drag to a portrait to pass an item.')
+          : 'Finish what the party is doing to change gear.')));
+  };
+
+  const render = (view) => {
+    if (drag?.started) {
+      pendingView = view;
+      return;
+    }
+
+    lastView = view;
+    const member = view.packs?.open;
+    const who = typeof member === 'number' ? view.party?.[member] : null;
+    if (view.screen !== 'play' || !who) {
+      node.hidden = true;
+      picked = null;
+      confirm = null;
+      shownMember = null;
+      return;
+    }
+
+    node.hidden = false;
+    if (member !== shownMember) {
+      // A pick or a discard waiting for confirmation belongs to the member it was made on.
+      shownMember = member;
+      picked = null;
+      confirm = null;
+      scrollTop = 0;
+    }
+
+    const party = view.party;
+    const enabled = !(view.ended || view.menu?.length || view.shop || view.temple || view.training);
+    const step = (by) => () => show((member + by + party.length) % party.length);
+    heading.replaceChildren(
+      element('span', {}, `${who.name} · Gear`),
+      element('small', {},
+        ...(party.length > 1 ? [button('◀', step(-1), { 'aria-label': 'Previous member', 'data-focus-key': 'inventory:previous' }), ' ', button('▶', step(1), { 'aria-label': 'Next member', 'data-focus-key': 'inventory:next' }), ' '] : []),
+        button('✕', () => show(null), { class: 'gb-close', 'aria-label': 'Close inventory', 'data-focus-key': 'inventory:close' })));
+    body.replaceChildren(doll(view, member, who, enabled), stats(who), pack(view, member, who, enabled));
+    if (picked) {
+      markTargets(picked.item);
+    }
+  };
+
+  /** Whether portraits pass items: packs are each member's own and the inventory is open. */
+  const passing = (view) => view.screen === 'play' && typeof view.packs?.open === 'number' && view.packs?.shared === false;
+
+  return {
+    node,
+    render,
+    passing,
+    dispose: () => removeAnchor?.(),
+  };
+}

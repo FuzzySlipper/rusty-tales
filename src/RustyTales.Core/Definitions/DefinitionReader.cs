@@ -224,6 +224,13 @@ public static class DefinitionReader
                     }
 
                     break;
+                case OrNullKind orNull:
+                    if (value.ValueKind != JsonValueKind.Null)
+                    {
+                        ReadValue(value, orNull.Inner, path);
+                    }
+
+                    break;
                 case ListKind list:
                     ReadList(value, list, path);
                     break;

@@ -336,6 +336,18 @@ public static partial class DefinitionTypes
         { "type": "item", "id": "healing_draught", "name": "Healing draught", "kind": "consumable", "cost": 5, "currency": "gold", "weight": 1, "use": { "operations": [ { "op": "heal", "track": "hit_points", "amount": "1d8 + 1" } ] } }
         """);
 
+    public static DefinitionType Slot { get; } = new(
+        "slot",
+        "A place on the body where an equipped item goes, such as a weapon hand or the body's armour, shown as one box on the Game's paperdoll. An item goes in a slot that takes its kind; with slots declared, an item no slot takes can't be equipped, and equipping into a full slot swaps the item already there back to where the new one came from. A module set without slots equips any number of items, as a plain list. Slots are shown in declaration order, the first half left of the figure and the rest right of it.",
+        [
+            new("name", new TextKind(), true, "Display name, for example \"Weapon\" or \"Ring\"."),
+            new("kinds", new ListKind(new TextKind()), true, "The item kinds this slot takes (an item's \"kind\"), for example [\"weapon\"] or [\"weapon\", \"shield\"]. When several slots take a kind, an item goes in the first of them with room."),
+            new("count", new IntegerKind(), false, "How many items the slot holds, at least 1; without it, 1. Two ring fingers are one slot with count 2."),
+        ],
+        """
+        { "type": "slot", "id": "armour", "name": "Armour", "kinds": ["armour"] }
+        """);
+
     public static DefinitionType Economy { get; } = new(
         "economy",
         "The ruleset's shop resale policy. A module set has at most one; shop events need one. Purchases use each item's declared currency and pooled character balances; proceeds are shared evenly, with the remainder to the first character.",

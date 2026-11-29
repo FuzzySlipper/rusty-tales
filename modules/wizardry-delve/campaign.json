@@ -5,6 +5,7 @@
     "name": "Wizardry Delve: Catacombs of Ash",
     "start": { "area": "catacombs", "entry": "gate" },
     "party": { "min": 1, "max": 6 },
+    "inventory": { "shared": false, "spaces": 12 },
     "intro": "intro",
     "skin": "wizardry-art:grimoire",
     "combat_presentation": "first_person",

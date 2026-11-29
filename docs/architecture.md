@@ -47,6 +47,8 @@ modules/<id>/ staged as Engine content bundles (or packed as containers)
 | `src/RustyTales.Core/Characters/CharacterRules.cs` and `LifepathRules.cs` | Creating characters (attributes, race, class checks, level-1 hit points, declared currency balances, staged profession/personal skill choices, starting equipment and data-driven term careers), giving them a portrait asset, applying milestones and skill improvements, and gaining levels in one class or several, from character-creation, lifepath, advancement, race and class data; lifepath throws use the caller's Engine-backed dice and apply table choices to the existing attributes, stat bonuses, balances and equipment |
 | `src/RustyTales.Core/Characters/CharacterFile.cs` | The character JSON file, including staged skill-choice progress, lifepath age, choices, rolls and results, saved `condition_expiry` values and refusing one made under a different module set |
 | `src/RustyTales.Core/Characters/CharacterImport.cs`, `CharacterRoster.cs` and `CharacterStableStore.cs` | Best-effort fail-open ruleset-bound character importer (honouring campaign `import` level policy and logging every item, spell, stat, feature and portrait adjustment), portable JSON codec for the player's persistent character stable, and `IStateStore`-backed stable persistence |
+| `src/RustyTales.Core/Characters/Pack.cs` and `EquipmentSlots.cs` | A grid pack (cells holding one item or nothing; adding fills the first empty one) and a character's equipment laid on the ruleset's `slot` definitions (each item in the first slot that takes its kind with room, in equipment order) |
+| `src/RustyTales.Core/Campaigns/PackRules.cs` and `CampaignRunner.Equipment.cs` | The campaign's `inventory` rules (one shared pack or one each, spaces, columns; where found items go; settling packs when a party forms, a member joins or a save loads) and the `equip`, `unequip`, `move <from> <to>` and `discard <place>` commands over pack cells and slots, with swaps and space checks |
 | `src/RustyTales.Core/Characters/CharacterFigure.cs` | Dressing character figures: the sheet a character is drawn with (its `look`, else its class figure), the wardrobe choices its look and equipped items' figure `wears` put on, and the puppet param values those choices set through the sheet's `wardrobe` |
 | `src/RustyTales.Core/Characters/CharacterSheet.cs` | A character's computed stats |
 | `src/RustyTales.Core/Definitions/OperationTypes.cs` | The operation vocabulary and its fields (the `schema operations` source) |
@@ -100,13 +102,14 @@ modules/<id>/ staged as Engine content bundles (or packed as containers)
 | `src/RustyTales.Game/Presentation/PictureArt.cs` | Any picture-slot asset over the view window: a pixel-sized atlas sprite fitted to the window, playing a sheet's first animation |
 | `src/RustyTales.Game/Presentation/PlaybackFrames.cs` | Advancing sprite playbacks and noticing frame changes, so the scene republishes its snapshot to show them |
 | `src/RustyTales.Game/Presentation/SpriteArt.cs` | A sheet used as a figure, as an Engine sprite atlas (frames sized in cells, pivot on its anchor), figures billboarded around the vertical axis, animation playbacks, and the mirror scale that faces a figure the other way |
+| `src/RustyTales.Game/Presentation/Paperdoll.cs` | The inventory's paperdoll: a second camera anchored to the panel's `paperdoll` box, drawing the open member's dressed figure (puppet params set in place on a swap) on a stage below the world; `SceneView` makes it the active camera while the inventory is open |
 | `src/RustyTales.Game/Presentation/PuppetArt.cs` | A figure sheet's Catchlight `.clm` puppet over the Engine's trial `Puppets` service (the only caller): resource load, world-sized puppet appearances on the ground anchor holding wardrobe params (a party member's `CharacterFigure` dress, passed by `CombatScene` as a `CombatLook`), clip playback and per-update advance for combat figures |
 | `src/RustyTales.Game/Presentation/TextureSampling.cs` | Maps authored nearest/linear sampling to the pinned Engine resource request and isolates cropped atlas UVs by half a source pixel |
 | `src/RustyTales.Game/RustyTales.Game.csproj` | Product entry, UI root, the module bundles, input intents and key mappings, projection identity |
 | `src/ui/main.js` | Mounts the panel frame, subscribes to the session projection, claims `tales.command` intents and keeps which overlay the player opened; panels keep only their own presentation choices and unsent drafts |
 | `src/ui/layout.js` and `look.js` | The arrangement for the window's shape and its ratios as CSS variables; the stylesheet and a skin's overrides |
 | `src/ui/dom.js` | DOM helpers, theme-matched custom `selectBox` dropdowns (preventing CEF UI-scale offset bugs), and image presentation over Engine image URLs including authored sampling and isolated sheet-frame cropping |
-| `src/ui/panels/` | One renderer per play panel: status line (with `⚙ Workbench` toggle), log, portraits (with persistent combat floating-text layer), map (foes in combat), controls (with tactical Move-first actions and unavailable-action inspection), interactive `combatOverlay.js` (projected tactical pathfinding grid with click-to-preview / click-to-confirm movement, click-to-target reticles with click-site error messages, and sprite floating combat text across all 3 combat modes), overlays (game menu, member sheet with Use/Equip/Gear actions and derived values, shop with stock counts and disabled sold-out buys, temple, trainer), and optional in-game Workbench debug surface (`workbench.js`, `F9`) bridging live state, click-to-jump commands, and gameplay quick bug-pinning |
+| `src/ui/panels/` | One renderer per play panel: status line (with `⚙ Workbench` toggle), log, portraits (with persistent combat floating-text layer), map (foes in combat), controls (with tactical Move-first actions and unavailable-action inspection), interactive `combatOverlay.js` (projected tactical pathfinding grid with click-to-preview / click-to-confirm movement, click-to-target reticles with click-site error messages, and sprite floating combat text across all 3 combat modes), inventory (`inventory.js`: paperdoll between equipment slots, stats, and a scrolling pack grid; pointer drag and drop, click-to-place and double-tap all send `move`, dropping on a portrait passes an item when members carry their own packs, and a discard box confirms first), overlays (game menu, member sheet with derived values and an Inventory button, shop with stock counts and disabled sold-out buys, temple, trainer), and optional in-game Workbench debug surface (`workbench.js`, `F9`) bridging live state, click-to-jump commands, and gameplay quick bug-pinning |
 | `src/ui/screens/` | The title and party-creation screens (showing live rolled stats, racial modifiers, class eligibility and re-roll controls across roll, array, point-buy and boost systems) |
 | `modules/` | First-party module sources; `tales.json` makes it the workspace search directory |
 | `modules/<id>/source/` | What made a module but doesn't run (prompts, generator scripts, source art, rig workspaces, a `README.md` on regenerating): skipped by `DefinitionFiles`, refused as an asset or puppet path by `RuleSetBuilder`, but still part of the bundle and its identity |
@@ -256,7 +259,8 @@ and runs the fight inside the Engine tool host; run k uses random scope
 `CampaignRunner` owns play: it takes one command at a time (`forward`,
 `back`, `left`, `right`, `around`, `search [direction]`, `choose <n>`,
 `buy <n>`, `sell <n>`, `equip <member> <item-id>`,
-`unequip <member> <item-id>`, `use <member> <item-id>`, `look`, `status`,
+`unequip <member> <item-id>`, `move <from> <to>`, `discard <place>`,
+`use <member> <item-id>`, `look`, `status`,
 `level <member>`, `former <member> on|off`) and returns `PlayFact`s. Moving checks the edge on that side; entering a cell
 runs its event if the facing and once-only rules allow. An event chain runs
 until a menu or live combat waits for a choice, the chain ends, or the
@@ -495,11 +499,13 @@ After each update that changed something, and on `Start` and `Restart`, the
 product shows the scene and publishes `rusty.tales.session`: the screen, status, notes,
 campaigns, the party, and in play the position, the player-view map, the
 waiting menu, the latest log lines, the event picture (a media object), the
-music playing, grouped inventory with its `usable` flag, and shop offers with
-`remaining` and buying limits. `SessionProjection` builds member `derived`
+music playing, grouped inventory with its `usable` flag, the packs (shared or
+not, spaces, columns, the shared pack's cells and which member's inventory is
+open), each member's slots, worn items, own pack, weight and the carried items
+their classes refuse, and shop offers with `remaining` and buying limits. `SessionProjection` builds member `derived`
 values from the existing evaluator only for definitions with
-`show_on_sheet: true`. The member and shop overlays send the same play command
-strings (`use`, `equip`, `unequip`, `buy`, `sell`, `leave`); they disable gear
+`show_on_sheet: true`. The member and shop overlays and the inventory panel send the same play command
+strings (`use`, `move`, `discard`, `buy`, `sell`, `leave`); they disable gear
 while a pending interaction owns commands and disable a buy at zero remaining
 stock. The DOM renders the projection and holds no game state.
 

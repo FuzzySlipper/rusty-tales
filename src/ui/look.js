@@ -312,6 +312,66 @@ img.gb-picture { object-fit: contain; }
 .gb-status .gb-spacer { flex: 1; }
 .gb-compass { display: inline-grid; place-items: center; width: 1.5em; height: 1.5em; border: 1px solid var(--gb-border); border-radius: 50%; color: var(--gb-accent); font-size: .8em; flex: none; }
 
+/* The inventory covers the view. Its paperdoll box is clear, where the Engine draws the figure; the box's
+   shadow paints the rest of the panel, under everything else in it. */
+.gb-inventory { grid-area: view; z-index: 3; background: transparent; overflow: hidden; isolation: isolate; container-type: size; }
+.gb-frame[data-arrangement="tall"] .gb-inventory { grid-area: 2 / 1 / 4 / 2; }
+.gb-inventory > h2 { position: relative; z-index: 2; background: var(--gb-background); }
+.gb-inventory > h2 small { display: flex; gap: .2em; align-items: center; }
+.gb-inv-body { position: relative; z-index: 1; flex: 1; min-height: 0; display: grid; gap: .7em; padding: .55em .7em;
+  grid-template-columns: minmax(0, 1.25fr) minmax(9em, .75fr) minmax(0, 1.3fr); }
+@container (max-width: 640px) { .gb-inv-body { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); overflow: auto; } .gb-inv-stats { grid-column: 1 / -1; order: 3; } }
+.gb-inv-body h3 { margin: .45em 0 .2em; font-size: .78em; letter-spacing: .08em; text-transform: uppercase; color: var(--gb-muted); }
+.gb-inv-body h3 small { letter-spacing: 0; text-transform: none; }
+.gb-inv-doll, .gb-inv-stats, .gb-inv-pack { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.gb-doll { flex: 1; min-height: 9em; display: grid; grid-template-columns: auto minmax(4em, 1fr) auto; gap: .5em; align-items: stretch; }
+.gb-slot-column { display: flex; flex-direction: column; justify-content: center; gap: .55em; }
+.gb-slot { display: flex; flex-direction: column; align-items: center; gap: .15em; }
+.gb-slot-name { font-size: .72em; color: var(--gb-muted); letter-spacing: .04em; text-transform: uppercase; }
+.gb-slot-box { width: 3.6em; height: 3.6em; display: grid; place-items: stretch; border: 1px solid var(--gb-border); border-radius: 3px;
+  background: color-mix(in srgb, var(--gb-inset) 85%, transparent); box-shadow: inset 0 0 0 1px var(--gb-inset), inset 0 0 .8em color-mix(in srgb, #000 55%, transparent); }
+.gb-doll-box { position: relative; z-index: -1; min-height: 8em; border: 1px solid color-mix(in srgb, var(--gb-border) 70%, transparent); border-radius: 4px;
+  background: transparent; box-shadow: 0 0 0 100vmax var(--gb-background); }
+.gb-doll-box::after { content: ''; position: absolute; left: 12%; right: 12%; bottom: 4%; height: 5%; border-radius: 50%; background: radial-gradient(color-mix(in srgb, #000 55%, transparent), transparent 70%); pointer-events: none; }
+.gb-doll-box.gb-doll-drawn::after { display: none; }
+.gb-doll-fallback { position: absolute; inset: 0; display: grid; place-items: center; padding: 10%; background: var(--gb-inset); }
+.gb-doll-drawn .gb-doll-fallback { display: none; }
+.gb-worn { display: flex; flex-wrap: wrap; gap: .3em; min-height: 3.2em; padding: .25em; border: 1px dashed color-mix(in srgb, var(--gb-border) 60%, transparent); border-radius: 3px; }
+.gb-worn > .gb-cell { width: 3em; }
+.gb-inv-stats { overflow: auto; font-size: .9em; }
+.gb-inv-who { display: flex; flex-direction: column; gap: .1em; }
+.gb-inv-who b { color: var(--gb-accent); font-size: 1.1em; }
+.gb-inv-line { padding: .05em 0; }
+.gb-warn-text { color: var(--gb-warn); }
+.gb-inv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(5.5em, 1fr)); gap: .25em; }
+.gb-inv-stat { display: flex; justify-content: space-between; gap: .4em; padding: .12em .35em; border-radius: 2px; background: color-mix(in srgb, var(--gb-inset) 70%, transparent); }
+.gb-inv-stat b { color: var(--gb-text); }
+.gb-pack-scroll { flex: 1; min-height: 4em; overflow: auto; padding: .3em; border: 1px solid var(--gb-border); border-radius: 3px; background: var(--gb-inset); }
+.gb-pack-grid { display: grid; grid-template-columns: repeat(var(--gb-pack-columns), minmax(2.4em, 1fr)); gap: .25em; }
+.gb-cell { aspect-ratio: 1; display: grid; place-items: stretch; border: 1px solid color-mix(in srgb, var(--gb-border) 55%, transparent); border-radius: 2px;
+  background: color-mix(in srgb, var(--gb-background) 55%, var(--gb-inset)); box-shadow: inset 0 0 .5em color-mix(in srgb, #000 50%, transparent); }
+.gb-cell-over { border-style: dashed; border-color: var(--gb-bad); }
+.gb-tile { position: relative; display: grid; place-items: center; margin: 2px; border-radius: 2px; cursor: grab; user-select: none; touch-action: none; overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--gb-accent) 45%, var(--gb-border)); background: linear-gradient(160deg, color-mix(in srgb, var(--gb-button) 80%, #fff 8%), var(--gb-button)); }
+.gb-tile[aria-disabled="true"] { cursor: default; opacity: .75; }
+.gb-tile[data-kind="weapon"] { border-color: color-mix(in srgb, var(--gb-bad) 60%, var(--gb-border)); }
+.gb-tile[data-kind="armour"] { border-color: color-mix(in srgb, #8ab4e8 60%, var(--gb-border)); }
+.gb-tile[data-kind="consumable"] { border-color: color-mix(in srgb, var(--gb-good) 60%, var(--gb-border)); }
+.gb-tile[data-kind="key"] { border-color: var(--gb-accent); }
+.gb-tile-face { display: flex; flex-direction: column; align-items: center; gap: .05em; min-width: 0; max-width: 100%; text-align: center; line-height: 1; }
+.gb-tile-face b { font-size: 1.05em; color: var(--gb-accent); letter-spacing: .04em; }
+.gb-tile-face small { font-size: .56em; color: var(--gb-text); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 .15em; }
+.gb-tile.gb-picked { outline: 2px solid var(--gb-accent); outline-offset: -2px; }
+.gb-drag-ghost { position: absolute; z-index: 10; width: 3.2em; height: 3.2em; transform: translate(-50%, -50%); pointer-events: none; display: grid; place-items: center; opacity: .9;
+  border: 1px solid var(--gb-accent); border-radius: 3px; background: var(--gb-button); box-shadow: 0 .3em .9em color-mix(in srgb, #000 60%, transparent); }
+.gb-inventory[data-dragging] .gb-drop-fits, .gb-inventory .gb-slot-box.gb-drop-fits { border-color: var(--gb-good); box-shadow: inset 0 0 .7em color-mix(in srgb, var(--gb-good) 45%, transparent); }
+.gb-drop-hover { outline: 2px solid var(--gb-accent); outline-offset: -1px; }
+.gb-card.gb-drop-hover { outline-offset: -3px; }
+.gb-card.gb-current { outline: 2px solid var(--gb-accent); outline-offset: -2px; }
+.gb-inv-foot { display: flex; align-items: center; gap: .6em; margin-top: .4em; font-size: .82em; }
+.gb-bin { flex: none; padding: .3em .6em; border: 1px dashed var(--gb-bad); border-radius: 3px; color: var(--gb-bad); }
+.gb-inv-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: .4em; margin-top: .4em; padding: .3em .5em; border: 1px solid var(--gb-bad); border-radius: 3px; background: color-mix(in srgb, var(--gb-bad) 12%, var(--gb-inset)); font-size: .88em; }
+
 /* The view: the Engine draws here, so the panel is clear; its shadow paints the gaps around the other panels. */
 .gb-view { grid-area: view; background: transparent; box-shadow: 0 0 0 100vmax var(--gb-inset); }
 .gb-view-surface { position: absolute; inset: 0; }
@@ -512,7 +572,7 @@ export function skinLook(skin) {
   const colors = Object.entries(skin.colors ?? {}).map(([name, value]) => `--gb-${name.replace('_', '-')}:${value};`).join('');
   let css = `[data-tales-panel]{${colors}}`;
   if (skin.panel?.url) {
-    css += '[data-tales-panel] .gb-panel:not(.gb-view){background:linear-gradient(var(--gb-background),var(--gb-background)),'
+    css += '[data-tales-panel] .gb-panel:not(.gb-view):not(.gb-inventory){background:linear-gradient(var(--gb-background),var(--gb-background)),'
       + `url("${skin.panel.url}") 0 0 / ${skin.panel.width * 2}px ${skin.panel.height * 2}px repeat;image-rendering:${imageRendering(skin.panel)}}`;
   }
 

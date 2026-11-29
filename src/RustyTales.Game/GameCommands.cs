@@ -45,6 +45,9 @@ internal static class GameCommands
         ["menu.choose-9"] = "choose 9",
     };
 
+    /// <summary>The key intent that opens the inventory on the first member, or closes it.</summary>
+    public const string InventoryIntent = "party.inventory";
+
     /// <summary>The key intent that continues past a fight on the combat screen.</summary>
     public const string ContinueIntent = "combat.continue";
 
@@ -63,9 +66,21 @@ internal static class GameCommands
             return false;
         }
 
-        if (input.ValueKind == InputValueKind.Digital && KeyCommands.TryGetValue(intent, out string? command))
+        if (input.ValueKind == InputValueKind.Digital && intent == InventoryIntent)
         {
             if (IsPress(input) && session.Screen == Screen.Play)
+            {
+                session.ShowInventory(session.InventoryMember is null ? 0 : null);
+                return true;
+            }
+
+            return false;
+        }
+
+        // While the inventory covers the view, keys don't walk the party around unseen.
+        if (input.ValueKind == InputValueKind.Digital && KeyCommands.TryGetValue(intent, out string? command))
+        {
+            if (IsPress(input) && session.Screen == Screen.Play && session.InventoryMember is null)
             {
                 if (session.Runner is CampaignRunner runner && AutoTiler.ViewOf(runner.State.Area) == "overhead")
                 {
@@ -342,6 +357,9 @@ internal static class GameCommands
                     break;
                 case "play":
                     session.Execute(engine, Text(payload, "command"));
+                    break;
+                case "inventory":
+                    session.ShowInventory(payload.TryGetProperty("member", out JsonElement shown) && shown.ValueKind == JsonValueKind.Number ? shown.GetInt32() : null);
                     break;
                 case "save":
                     session.Save(engine, Slot(payload));

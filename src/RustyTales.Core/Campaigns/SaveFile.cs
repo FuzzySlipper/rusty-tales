@@ -132,9 +132,16 @@ public static class SaveFile
             writer.WriteString("music", state.Music?.QualifiedId);
             writer.WriteString("view_event", state.ViewEvent?.QualifiedId);
             writer.WriteStartArray("inventory");
-            foreach (Definition item in state.Inventory)
+            foreach (Definition? item in state.Inventory.Cells)
             {
-                writer.WriteStringValue(item.QualifiedId);
+                if (item is null)
+                {
+                    writer.WriteNullValue();
+                }
+                else
+                {
+                    writer.WriteStringValue(item.QualifiedId);
+                }
             }
 
             writer.WriteEndArray();
@@ -642,9 +649,9 @@ public static class SaveFile
                 int index = 0;
                 foreach (JsonElement item in inventory.EnumerateArray())
                 {
-                    if (Resolve(item, $"$.inventory[{index}]", DefinitionTypes.Item) is Definition found)
+                    if (item.ValueKind != JsonValueKind.Null && Resolve(item, $"$.inventory[{index}]", DefinitionTypes.Item) is Definition found)
                     {
-                        state.Inventory.Add(found);
+                        state.Inventory.Put(index, found);
                     }
 
                     index++;
@@ -723,6 +730,8 @@ public static class SaveFile
             {
                 Error("$.party", $"{state.Campaign.Name} takes a party of {min} to {max}; the save has {member}.");
             }
+
+            PackRules.Of(state.Campaign).Settle(state);
         }
 
         private void ReadViewEvent(JsonElement root, CampaignState state)

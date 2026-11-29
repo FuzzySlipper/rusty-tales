@@ -76,6 +76,9 @@ public sealed class RuleSet
     /// <summary>The ruleset's shop resale policy, when it declares one.</summary>
     public Definition? Economy { get; internal set; }
 
+    /// <summary>The set's equipment slots in declaration order; none means characters equip a plain list.</summary>
+    public List<Definition> Slots { get; } = [];
+
     /// <summary>The selected advancement procedure, or experience when the legacy field is used.</summary>
     public string AdvancementKind => Advancement?.Json.TryGetProperty("kind", out System.Text.Json.JsonElement kind) == true
         ? kind.GetString()!

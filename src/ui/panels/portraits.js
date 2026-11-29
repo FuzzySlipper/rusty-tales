@@ -96,7 +96,8 @@ export function createPortraits(send, ui) {
     // enemy cards are never rendered in this party roster.
     const item = element(onClick ? 'button' : 'div', {
       ...(onClick ? { type: 'button' } : {}),
-      class: `gb-card${flags.acting ? ' gb-acting' : ''}${flags.down ? ' gb-down' : ''}`,
+      ...(flags.drop ? { 'data-drop': flags.drop } : {}),
+      class: `gb-card${flags.acting ? ' gb-acting' : ''}${flags.down ? ' gb-down' : ''}${flags.current ? ' gb-current' : ''}`,
       'data-roster-index': index,
       ...(id ? { 'data-combat-id': id } : {}),
       title: fullLabel,
@@ -168,6 +169,9 @@ export function createPortraits(send, ui) {
     }
 
     const party = view.party ?? [];
+    // With the inventory open a card switches whose gear it shows, and, when each member has a pack, takes items dropped on it.
+    const shown = view.packs?.open;
+    const inventory = typeof shown === 'number';
     showPage(party.length);
     title.replaceChildren('Party ', element('small', {}, String(party.length)));
     list.replaceChildren(...party.slice(page * pageSize, (page + 1) * pageSize).map((member, index) => {
@@ -178,8 +182,15 @@ export function createPortraits(send, ui) {
         picture(member.portraitPicture, `${member.name}'s portrait`, 'fill'),
         vital?.current,
         vital?.max,
-        { ready: member.levelReady, down: vital ? (vital.current ?? 0) <= 0 && vital.max > 0 : false, track: vital?.name, mark: ownerMark(view, rosterIndex) },
-        () => ui.toggle({ kind: 'member', index: rosterIndex }),
+        {
+          ready: member.levelReady,
+          down: vital ? (vital.current ?? 0) <= 0 && vital.max > 0 : false,
+          track: vital?.name,
+          mark: ownerMark(view, rosterIndex),
+          current: inventory && shown === rosterIndex,
+          drop: inventory && view.packs.shared === false ? `${rosterIndex + 1}/pack` : null,
+        },
+        inventory ? () => send({ action: 'inventory', member: rosterIndex }) : () => ui.toggle({ kind: 'member', index: rosterIndex }),
         rosterIndex);
     }));
     restoreRoster(scrollTop, focused);

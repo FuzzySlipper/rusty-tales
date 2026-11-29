@@ -1,0 +1,4 @@
+[
+  { "type": "slot", "id": "weapon", "name": "Weapon", "kinds": ["weapon"] },
+  { "type": "slot", "id": "armour", "name": "Armour", "kinds": ["armour"] }
+]

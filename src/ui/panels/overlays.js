@@ -149,17 +149,6 @@ export function createOverlay(send, ui) {
       ? [button('Call on former class', play(`former ${index + 1} on`), { 'data-focus-key': `member:${index}:former:on` })]
       : who.formerClasses === 'called' ? [button('Set former class aside', play(`former ${index + 1} off`), { 'data-focus-key': `member:${index}:former:off` })] : [];
     const viewButton = who.view ? [button(`View as ${who.name}`, play(`view ${index + 1}`), { 'data-focus-key': `member:${index}:view` })] : [];
-    const gearWaiting = Boolean(view.ended || view.menu?.length || view.shop || view.temple || view.training);
-    const gearChoice = (verb, item) => {
-      const action = verb.toLowerCase();
-      const node = button(verb, play(`${action} ${index + 1} ${item.id}`), { 'data-focus-key': `member:${index}:${action}:${item.id}` });
-      node.disabled = gearWaiting;
-      return { node };
-    };
-    const equipment = [
-      ...(who.equipment ?? []).map((item) => [item.name, 'Equipped', gearChoice('Unequip', item)]),
-      ...(view.inventory ?? []).map((item) => [`${item.name}${item.count > 1 ? ` × ${item.count}` : ''}`, 'Carried', gearChoice(item.usable ? 'Use' : 'Equip', item)]),
-    ];
     return frame(who.name, `${kind} · ${who.experience} xp`,
       row(...(party.length > 1 ? [button('◀ Previous', step(-1), { 'data-focus-key': `member:${index}:previous` }), button('Next ▶', step(1), { 'data-focus-key': `member:${index}:next` })] : []),
         ...viewButton,
@@ -178,7 +167,12 @@ export function createOverlay(send, ui) {
           ...(who.derived?.length ? [table(who.derived.map((stat) => [stat.name, stat.value]))] : []),
           ...(who.features?.length ? [element('h3', {}, 'Features'), element('div', {}, who.features.join(', '))] : [])),
         element('div', {},
-          element('h3', {}, 'Equipment'), table(equipment),
+          element('h3', {}, 'Equipment'),
+          element('div', {}, (who.equipment ?? []).map((item) => item.name).join(', ') || 'Nothing worn'),
+          row(button('Inventory', () => {
+            ui.close();
+            send({ action: 'inventory', member: index });
+          }, { 'data-focus-key': `member:${index}:inventory` })),
           ...((who.castable?.length || who.memorisable?.length) ? [element('h3', {}, 'Spells')] : []),
           ...renderSpells(send, who, index),
           ...renderMemorised(send, who, index))));

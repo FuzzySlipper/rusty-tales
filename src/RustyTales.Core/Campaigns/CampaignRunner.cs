@@ -22,7 +22,7 @@ namespace RustyTales.Core.Campaigns;
 public sealed partial class CampaignRunner
 {
     /// <summary>The commands play understands, for help text and errors.</summary>
-    public const string CommandList = "forward, back, left, right, around, north, east, south, west, search [direction], open [direction], pick [direction], force [direction], choose <n>, buy <n>, sell <n>, equip <member> <item-id>, unequip <member> <item-id>, use <member> <item-id>, serve <service> <member>, train <member> [level choices], leave, look, view <member>, status, level <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], milestone <member> [--raise <id>,...] [--swap <from=to>,...] [--feature <id>,...], improve <member>, former <member> on|off";
+    public const string CommandList = "forward, back, left, right, around, north, east, south, west, search [direction], open [direction], pick [direction], force [direction], choose <n>, buy <n>, sell <n>, equip <member> <item-id>, unequip <member> <item-id>, move <from> <to>, discard <place>, use <member> <item-id>, serve <service> <member>, train <member> [level choices], leave, look, view <member>, status, level <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], milestone <member> [--raise <id>,...] [--swap <from=to>,...] [--feature <id>,...], improve <member>, former <member> on|off";
 
     private const int MaxChainLength = 10_000;
 
@@ -46,9 +46,13 @@ public sealed partial class CampaignRunner
     {
         _rules = rules;
         _state = state;
+        Packs = PackRules.Of(state.Campaign);
     }
 
     public CampaignState State => _state;
+
+    /// <summary>How this campaign's party carries what it isn't wearing.</summary>
+    public PackRules Packs { get; }
 
     /// <summary>The current live combat view, or null while campaign events run.</summary>
     public CombatObservation? Combat => _combat?.Observe();
@@ -203,6 +207,8 @@ public sealed partial class CampaignRunner
             // A new adventure: only a character already calling on a former class forfeits its experience.
             character.ForfeitsExperience = character.UsesFormerClasses;
         }
+
+        PackRules.Of(campaign).Settle(state);
 
         Evaluator evaluator = new(rules, null);
         foreach (Definition variable in rules.Variables.Values)
@@ -461,6 +467,12 @@ public sealed partial class CampaignRunner
                 break;
             case "unequip" when words.Length == 3 && int.TryParse(words[1], out int unequipMember):
                 Unequip(unequipMember, words[2], facts);
+                break;
+            case "move" when words.Length == 3:
+                MoveItem(words[1], words[2], facts);
+                break;
+            case "discard" when words.Length == 2:
+                Discard(words[1], facts);
                 break;
             case "use" when words.Length == 3 && int.TryParse(words[1], out int useMember):
                 Use(useMember, words[2], dice, facts);
@@ -922,7 +934,11 @@ public sealed partial class CampaignRunner
             CurrencyLedger.CreditSplit(_state.Party, currency.Id, amount);
         }
 
-        _state.Inventory.AddRange(items);
+        foreach (Definition item in items)
+        {
+            Packs.Stow(_state, item);
+        }
+
         facts.Add(new TreasureFact(currency, amount, items.Select(item => item.Name).ToList()) { Rolls = dice.Rolls.Skip(before).ToList() });
         return Next(evt, "$.next");
     }
@@ -1488,6 +1504,11 @@ public sealed partial class CampaignRunner
         if (_state.Inventory.Count > 0)
         {
             lines.Add($"carrying {string.Join(", ", _state.Inventory.Select(item => item.Name))}");
+        }
+
+        foreach (Character character in _state.Party.Where(character => character.Pack.Count > 0))
+        {
+            lines.Add($"{character.Name} carrying {string.Join(", ", character.Pack.Select(item => item.Name))}");
         }
 
         return new StatusFact(lines);

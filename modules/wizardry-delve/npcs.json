@@ -12,6 +12,7 @@
       "tracks": { "hp": { "current": 18, "max": 18 }, "mp": { "current": 0 } },
       "balances": { "gold": 40 },
       "equipment": ["wizardry-rules:broadsword", "wizardry-rules:scale_mail"],
+      "pack": ["wizardry-rules:tonic", "wizardry-rules:tonic"],
       "conditions": [],
       "portrait": "wizardry-art:knight_portrait",
       "look": { "sprite": "wizardry-art:adventurer_m", "choices": { "head": "braided" } }
@@ -30,6 +31,7 @@
       "tracks": { "hp": { "current": 14, "max": 14 }, "mp": { "current": 8 } },
       "balances": { "gold": 30 },
       "equipment": ["wizardry-rules:war_mace", "wizardry-rules:lantern_vestments"],
+      "pack": ["wizardry-rules:tonic"],
       "spells": ["wizardry-rules:mend", "wizardry-rules:smite"],
       "conditions": [],
       "portrait": "wizardry-art:priest_portrait",
@@ -49,6 +51,7 @@
       "tracks": { "hp": { "current": 11, "max": 11 }, "mp": { "current": 8 } },
       "balances": { "gold": 25 },
       "equipment": ["wizardry-rules:oak_staff", "wizardry-rules:starwoven_robe"],
+      "pack": ["wizardry-rules:tonic"],
       "spells": ["wizardry-rules:firebolt"],
       "conditions": [],
       "portrait": "wizardry-art:mage_portrait",
@@ -68,6 +71,7 @@
       "tracks": { "hp": { "current": 13, "max": 13 }, "mp": { "current": 0 } },
       "balances": { "gold": 35 },
       "equipment": ["wizardry-rules:iron_dagger", "wizardry-rules:studded_jerkin"],
+      "pack": ["wizardry-rules:tonic", null, "wizardry-rules:iron_dagger"],
       "conditions": [],
       "portrait": "wizardry-art:rogue_portrait",
       "look": { "sprite": "wizardry-art:adventurer_m", "choices": { "head": "redhair" } }

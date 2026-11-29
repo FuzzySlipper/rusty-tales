@@ -46,6 +46,8 @@ internal sealed class SceneView : IDisposable
     private readonly Light _torchLight;
     private readonly Dictionary<string, Art> _art = [];
     private readonly CombatScene _combat;
+    private readonly Paperdoll _paperdoll;
+    private bool _showingPaperdoll;
     private readonly List<IDisposable> _retired = [];
     private readonly List<Prop> _props = [];
     private bool _showingCombat;
@@ -107,6 +109,7 @@ internal sealed class SceneView : IDisposable
                 new Vector3(0.76f, 0.68f, 0.60f))));
         _torchLight = engine.Graphics.CreateLight(TorchRequest(false, Vector3.Zero));
         _combat = new CombatScene(engine.Graphics, _plain);
+        _paperdoll = new Paperdoll(engine);
         _frames = new PlaybackFrames(engine.Graphics);
     }
 
@@ -114,6 +117,7 @@ internal sealed class SceneView : IDisposable
     public void Show(GameSession session)
     {
         List<AppearanceFact> facts = [];
+        bool paperdoll = false;
         _showingCombat = false;
         _showingArea = false;
         _showingOverhead = false;
@@ -173,8 +177,19 @@ internal sealed class SceneView : IDisposable
                     SetFirstPersonCamera(state.Area.QualifiedId, new Vector3(state.X + 0.5f, (float)EyeHeight, state.Y + 0.5f), (int)state.Facing * 90);
                 }
 
+                // The inventory covers the view with the member's paperdoll; the picture would draw over it.
+                if (session.InventoryMember is int member)
+                {
+                    paperdoll = true;
+                    Character character = state.Party[member];
+                    CombatLook? look = CharacterFigure.Dress(rules, character) is FigureDress dress && SpriteArtOf(rules, session.Set, dress.Sheet) is SpriteArt dressed
+                        ? new CombatLook(dressed, dress.Params)
+                        : null;
+                    _paperdoll.Show(look, facts);
+                }
+
                 // An event's picture covers the view until the party moves; otherwise the cell's backdrop shows.
-                Definition? shown = state.Picture ?? Backdrop(rules, state);
+                Definition? shown = paperdoll ? null : state.Picture ?? Backdrop(rules, state);
                 if (shown is not null && PictureOf(rules, session.Set, shown) is PictureArt picture)
                 {
                     if (shown != _shownPicture)
@@ -198,6 +213,17 @@ internal sealed class SceneView : IDisposable
             _combat.Leave();
         }
 
+        // One camera draws at a time: the paperdoll's while the inventory is open, else the view's.
+        if (paperdoll != _showingPaperdoll)
+        {
+            _showingPaperdoll = paperdoll;
+            _engine.CameraView.SetActiveCamera(paperdoll ? _paperdoll.Camera : _camera);
+            if (!paperdoll)
+            {
+                _paperdoll.Hide();
+            }
+        }
+
         if (!_showingArea)
         {
             StopPicture();
@@ -211,6 +237,7 @@ internal sealed class SceneView : IDisposable
         _engine.Graphics.PublishSnapshot(_published);
         _frames.Published();
         _combat.ReleaseRetired();
+        _paperdoll.ReleaseRetired();
         ReleaseRetired();
     }
 
@@ -226,6 +253,11 @@ internal sealed class SceneView : IDisposable
         {
             changed |= FitCombatCamera();
             changed |= _combat.Tick(_frames);
+        }
+
+        if (_showingPaperdoll)
+        {
+            changed |= _paperdoll.Tick(_frames);
         }
 
         if (_showingArea)
@@ -559,6 +591,7 @@ internal sealed class SceneView : IDisposable
         // Nothing may still be published when it is released.
         _engine.Graphics.PublishSnapshot(Array.Empty<AppearanceFact>());
         _combat.Dispose();
+        _paperdoll.Dispose();
         StopPicture();
         RetirePartyLeader();
         RetireArea();

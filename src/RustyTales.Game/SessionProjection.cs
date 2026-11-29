@@ -163,6 +163,14 @@ internal static partial class SessionProjection
                     ["count"] = items.Count(),
                     ["usable"] = items.First().Json.TryGetProperty("use", out _),
                 }).ToArray());
+            projection["packs"] = new JsonObject
+            {
+                ["shared"] = runner.Packs.Shared,
+                ["spaces"] = runner.Packs.Spaces,
+                ["columns"] = runner.Packs.Columns,
+                ["cells"] = Cells(state.Inventory),
+                ["open"] = session.InventoryMember,
+            };
             projection["ended"] = state.Ended;
             projection["log"] = Strings(session.Log);
             projection["picture"] = state.Picture is Definition shown ? Picture(session.Set!.Rules!, shown, imageUrl) : null;
@@ -1130,7 +1138,7 @@ internal static partial class SessionProjection
         List<ModuleDiagnostic> skillProblems = [];
         SkillPointOptions? skillPoints = CharacterRules.GetSkillPointOptions(rules, character, skillProblems);
         ViewPresentation? view = runner?.ViewFor(character);
-        return new JsonObject
+        JsonObject member = new()
         {
             ["name"] = character.Name,
             ["npc"] = character.Npc?.QualifiedId,
@@ -1206,6 +1214,80 @@ internal static partial class SessionProjection
                 ["choices"] = new JsonArray(term.Choices.Select(choice => (JsonNode)choice).ToArray()),
                 ["results"] = new JsonArray(term.Results.Select(result => (JsonNode)result).ToArray()),
             }).ToArray()),
+        };
+        if (runner is not null)
+        {
+            Gear(rules, character, runner, member);
+        }
+
+        return member;
+    }
+
+    /// <summary>
+    /// What a member wears and carries, for the inventory panel: each slot's
+    /// places, items worn in no slot, their own pack when packs aren't shared,
+    /// the weight of it all, and which carried items their classes refuse.
+    /// </summary>
+    private static void Gear(RuleSet rules, Character character, CampaignRunner runner, JsonObject member)
+    {
+        SlotPlacement?[] placed = EquipmentSlots.Place(rules, character.Equipment);
+        member["slots"] = new JsonArray(rules.Slots.Select(slot => (JsonNode)new JsonObject
+        {
+            ["id"] = slot.Id,
+            ["name"] = slot.Name,
+            ["kinds"] = new JsonArray(slot.Json.GetProperty("kinds").EnumerateArray().Select(kind => (JsonNode)kind.GetString()!).ToArray()),
+            ["items"] = new JsonArray(Enumerable.Range(0, EquipmentSlots.CountOf(slot)).Select(position =>
+            {
+                int index = Array.FindIndex(placed, place => place?.Slot == slot && place.Position == position);
+                return index < 0 ? null : (JsonNode)Item(character.Equipment[index]);
+            }).ToArray()),
+        }).ToArray());
+        member["worn"] = new JsonArray(Enumerable.Range(0, placed.Length)
+            .Where(index => placed[index] is null)
+            .Select(index => (JsonNode)Item(character.Equipment[index]))
+            .ToArray());
+        member["pack"] = runner.Packs.Shared ? null : Cells(character.Pack);
+        member["figure"] = CharacterFigure.SheetOf(rules, character)?.QualifiedId;
+        Pack carried = runner.Packs.PackOf(runner.State, character);
+        decimal weight = character.Equipment.Concat(runner.Packs.Shared ? [] : character.Pack)
+            .Sum(item => item.Json.GetProperty("weight").GetDecimal());
+        member["weight"] = weight;
+        member["forbidden"] = new JsonArray(carried.Concat(character.Equipment)
+            .Distinct()
+            .Where(item => CharacterRules.EquipmentProblem(rules, character, item) is not null)
+            .Select(item => (JsonNode)item.QualifiedId)
+            .ToArray());
+    }
+
+    /// <summary>A pack's cells up to its last filled one: an item, or null for an empty cell.</summary>
+    private static JsonArray Cells(Pack pack) => new(pack.Cells.Select(item => item is null ? null : (JsonNode)Item(item)).ToArray());
+
+    /// <summary>An item as the inventory panel shows it, with what it does in a line.</summary>
+    private static JsonObject Item(Definition item)
+    {
+        List<string> effects = [];
+        if (item.Json.TryGetProperty("modifiers", out JsonElement modifiers))
+        {
+            foreach (JsonElement modifier in modifiers.EnumerateArray())
+            {
+                string target = modifier.TryGetProperty("stat", out JsonElement stat) ? stat.GetString()! : modifier.GetProperty("check").GetString()!;
+                effects.Add($"{target} {modifier.GetProperty("value").GetString()}");
+            }
+        }
+
+        if (item.Json.TryGetProperty("parameters", out JsonElement parameters))
+        {
+            effects.AddRange(parameters.EnumerateObject().Select(parameter => $"{parameter.Name} {parameter.Value.GetString()}"));
+        }
+
+        return new JsonObject
+        {
+            ["id"] = item.QualifiedId,
+            ["name"] = item.Name,
+            ["kind"] = item.Json.GetProperty("kind").GetString(),
+            ["weight"] = item.Json.GetProperty("weight").GetDecimal(),
+            ["usable"] = item.Json.TryGetProperty("use", out _),
+            ["effects"] = Strings(effects),
         };
     }
 

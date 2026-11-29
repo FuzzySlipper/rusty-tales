@@ -169,7 +169,10 @@ internal static class TalesCli
               a comment. Commands: forward, back, left, right, around, search [direction], open [direction], pick [direction], force [direction], choose <n>, look, view <member>, status.
               Commands include equip <member> <item-id>, unequip <member> <item-id>, and use <member> <item-id>
               (one-based party members; item IDs can be local or module:id). Gear changes transfer one existing carried
-              copy; use consumes one existing carried item with a declared use on the selected member. These commands are
+              copy; use consumes one existing carried item with a declared use on the selected member.
+              move <from> <to> and discard <place> name places: pack/<cell> (a shared pack), <member>/pack[/<cell>]
+              (no cell: the first free one), <member>/<slot>[/<n>], <member>/worn (whichever slot takes it) or
+              <member>/worn/<n>; moving onto an item swaps the two when each fits. These commands are
               refused during live combat or while a pending interaction owns the command.
               Add --combat-control manual to suspend the party at a fight. Combat commands include
               combat inspect, combat control <actor-id> auto|manual, combat action <actor-id> <action-id>
