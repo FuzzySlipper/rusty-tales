@@ -1,0 +1,59 @@
+{
+  "spec": "puppet-generation/1",
+  "name": "ghoul",
+  "template": {
+    "id": "humanoid-armsclear",
+    "template_sha": "756d09d4b2bb203e",
+    "pose_sha": "0a6039ccc07c9658"
+  },
+  "style": {
+    "id": "retro-dark-fantasy",
+    "description": "1990s dark-fantasy CRPG pen-and-ink and gouache (the poselock-trio and Rusty Tales Wizardry Delve look). Krea 2 Turbo img2img over a template mannequin.",
+    "unet": "krea2_turbo_fp8_scaled.safetensors",
+    "clip": "qwen3vl_4b_fp8_scaled.safetensors",
+    "clip_type": "krea2",
+    "vae": "qwen_image_vae.safetensors",
+    "loras": [
+      [
+        "Retro_Dark_Fantasy_Illustration_krea2_3352765_epoch_8.safetensors",
+        0.75
+      ]
+    ],
+    "steps": 8,
+    "cfg": 1.0,
+    "sampler": "euler",
+    "scheduler": "simple",
+    "denoise": 0.8,
+    "weapon_denoise": 0.78,
+    "prefix": "dark_fantasy_illustration, 1990s VGA CRPG sprite art in the style of Baldur's Gate and Darklands,",
+    "suffix": "crisp dark ink outlines, rich matte gouache shading"
+  },
+  "subject": "gaunt emaciated ghoul, grey-skinned undead ghoul with ashen grey skin stretched over a skeletal frame and visible ribs, bald head with sunken glowing yellow eyes, hollow cheeks and a lipless mouth of jagged teeth, bare bony grey arms ending in long curved black claws, tattered filthy grey-brown rags and a ragged loincloth hanging close to the body, bare clawed feet",
+  "colours": {
+    "head": "#8a8c84",
+    "skin": "#9a9a90",
+    "torso": "#7c7e76",
+    "belt": "#3a3228",
+    "tabard": "#5a4e40",
+    "thigh": "#6e7068",
+    "shin": "#62645c",
+    "upperarm": "#8c8e86",
+    "forearm": "#82847c",
+    "pauldron": "#6a6c64"
+  },
+  "prompt": "dark_fantasy_illustration, 1990s VGA CRPG sprite art in the style of Baldur's Gate and Darklands, gaunt emaciated ghoul, grey-skinned undead ghoul with ashen grey skin stretched over a skeletal frame and visible ribs, bald head with sunken glowing yellow eyes, hollow cheeks and a lipless mouth of jagged teeth, bare bony grey arms ending in long curved black claws, tattered filthy grey-brown rags and a ragged loincloth hanging close to the body, bare clawed feet full-body figure facing three-quarters right, standing with both arms held out away from the body and clear empty space between each arm and the torso and hips, legs apart, both hands clenched into tight closed fists with curled fingers ready to hold a weapon handle, isolated on a plain flat solid pure bright green background (#00FF00), no floor shadow, no text, no border, empty hands holding nothing crisp dark ink outlines, rich matte gouache shading",
+  "host": "192.168.1.20:8188",
+  "candidates": {
+    "9802": "candidates/seed-9802.png"
+  },
+  "picked": {
+    "seed": 9802,
+    "weapon_seed": null
+  },
+  "pruned": {
+    "figure": [
+      9801,
+      9803
+    ]
+  }
+}

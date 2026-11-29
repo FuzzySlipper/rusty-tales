@@ -1,0 +1,29 @@
+[
+  {
+    "seed": 9802,
+    "status": "ok",
+    "warnings": [],
+    "orphan_islands": 0,
+    "max_bleed_share": 0.009,
+    "max_contact_ratio": 0.76,
+    "grip": null
+  },
+  {
+    "seed": 9803,
+    "status": "ok",
+    "warnings": [],
+    "orphan_islands": 0,
+    "max_bleed_share": 0.04,
+    "max_contact_ratio": 1.05,
+    "grip": null
+  },
+  {
+    "seed": 9801,
+    "status": "ok",
+    "warnings": [],
+    "orphan_islands": 0,
+    "max_bleed_share": 0.042,
+    "max_contact_ratio": 0.76,
+    "grip": null
+  }
+]

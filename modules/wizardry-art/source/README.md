@@ -3,7 +3,7 @@
 What made this module's runtime files. Nothing here is loaded or referenced
 by the module; see `tales schema` and "Modules" in `docs/design.md`.
 
-## `puppets/`: the four enemy puppets
+## `puppets/`: the enemy puppets
 
 Each enemy folder is a puppet-studio character made with its generation
 commands. `generation.json` records the template, style (models, LoRA,
@@ -19,8 +19,11 @@ rig checks.
 | `dread_knight` | `humanoid-armsclear` | 9202, greatsword 9601 | none |
 | `cultist` | `humanoid-armsclear` | 9301, staff 9701 | none |
 | `gargoyle` | `beast-crouched-winged` | 9401 | `r_shoulder` at RTMW's 2.89-score point, checked on the painting (PS11) |
+| `ghoul` | `humanoid-armsclear` | 9802, bare-handed | none |
 
-All four pass every rig audit.
+All five pass every rig audit. The ghoul was painted before the template asked
+unarmed figures for open hands, so its claws are clenched into fists; a
+repaint with `--from-record` composes the current prompt and asks for claws.
 
 ```bash
 # Rebuild every rig from its record and re-export it (no GPU; byte-reproducible).
@@ -35,8 +38,8 @@ dotnet run --project src/RustyTales.Cli -- puppet pick modules/wizardry-art/sour
 These need `../puppet-studio` (or `PUPPET_STUDIO`) with its core built and
 `bin/puppet-studio setup-measure` run once. Each `tales-export.json` records
 the export: 192 px frames, and world heights of 0.8, 1.15, 0.98 and 0.69
-cells that keep each body the size the original sprites had. Export a new
-enemy the same way: `--height 192`, and a world height that sizes it beside
+cells that keep the first four the size their original sprites had (the
+ghoul, added later, stands 0.95). Export a new enemy the same way: `--height 192`, and a world height that sizes it beside
 these. The full workflow is in
 `.claude/skills/puppet-pipeline/SKILL.md` and `tales schema puppets`.
 

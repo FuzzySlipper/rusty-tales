@@ -1,0 +1,84 @@
+{
+  "spec": "puppet-audit/1",
+  "character": "ghoul",
+  "id": "ghoul",
+  "status": "ok",
+  "measurement": {
+    "max_drift_px": 76.0,
+    "kept_template": [],
+    "grip": "no weapon"
+  },
+  "checks": {
+    "contact": {
+      "upperarm_r": {
+        "px": 94,
+        "ratio": 0.66
+      },
+      "upperarm_l": {
+        "px": 97,
+        "ratio": 0.76
+      },
+      "forearm_r": {
+        "px": 0,
+        "ratio": 0.0
+      },
+      "forearm_l": {
+        "px": 26,
+        "ratio": 0.24
+      }
+    },
+    "bleed": {
+      "upperarm_r": {
+        "px": 99,
+        "share": 0.009
+      },
+      "upperarm_l": {
+        "px": 0,
+        "share": 0.0
+      },
+      "forearm_r": {
+        "px": 0,
+        "share": 0.0
+      },
+      "forearm_l": {
+        "px": 2,
+        "share": 0.0
+      }
+    },
+    "drift": {
+      "max_px": 76.0,
+      "kept_template": []
+    }
+  },
+  "assertions": {
+    "passed": [
+      "PS01_MODEL_VALID",
+      "PS02_MESH_UVS_UNIT",
+      "PS03_NO_NAN_ON_STEP",
+      "PS04_ZERO_TRIANGLE_FOLDS",
+      "PS05_VIEWPORT_BOUNDS",
+      "PS06_DETERMINISTIC_EMIT"
+    ],
+    "failed": [],
+    "warnings": []
+  },
+  "orphan_islands": [],
+  "folds": [],
+  "viewport_outside": [],
+  "open_flags": 0,
+  "total_flags": 0,
+  "clips": [
+    "combat_reel",
+    "idle",
+    "attack",
+    "recoil"
+  ],
+  "clm_sha256": "cc45d2f629b20264ef0ea2d68162bd5416090aecb4695447de7611bbdd492a0f",
+  "bake": {
+    "folds": 0,
+    "frames": 48,
+    "out_dir": "baked/combat_reel",
+    "outside": [],
+    "pages": 2
+  }
+}
