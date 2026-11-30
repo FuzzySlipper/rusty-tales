@@ -165,6 +165,9 @@ html, body {
   align-items: center;
   gap: 10px;
 }
+.module-switch { display: flex; align-items: center; gap: 6px; }
+.module-switch-select { width: auto; min-width: 180px; max-width: 260px; }
+body.embed-mode .module-switch { display: none; }
 .reload-status {
   font-size: 11px;
   color: var(--text-muted);

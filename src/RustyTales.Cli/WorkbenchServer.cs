@@ -4,38 +4,42 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using RustyTales.Core.Authoring;
-using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
-using RustyTales.Core.Rules;
 
 namespace RustyTales.Cli;
 
 /// <summary>
 /// Lightweight local HTTP server backing <c>tales workbench</c>: serves the
-/// embedded diagnostic SPA and live JSON/asset endpoints directly from
-/// <see cref="RustyTales.Core"/>, with on-demand disk reload.
+/// embedded Studio SPA for every module in its search directories, each at
+/// <c>/m/&lt;id&gt;/</c> with its own API under <c>/m/&lt;id&gt;/api/</c>
+/// (<see cref="WorkbenchModule"/>, opened on first use). <c>/api/modules</c>
+/// lists them; <c>/</c> and <c>/api/...</c> stand for the default module,
+/// the one given on the command line or else the first campaign.
 /// </summary>
 internal sealed class WorkbenchServer : IDisposable
 {
+    private const string ModulePrefix = "/m/";
     private static readonly object PortBindLock = new();
 
-    private readonly string _modulePath;
+    private readonly string? _defaultPath;
     private readonly IReadOnlyList<string> _searchDirectories;
     private readonly IReadOnlyList<string> _extensions;
+    private readonly string? _reviewsPath;
+    private readonly string? _gameProject;
+    private readonly string? _puppetsDir;
     private readonly HttpListener _listener;
     private readonly CancellationTokenSource _cts = new();
-    private readonly object _stateLock = new();
-    private readonly ReviewStore _reviews;
-    private readonly PlaytestSession _playtest;
-    private readonly PuppetStudioSession _puppets;
+    private readonly object _modulesLock = new();
+    private readonly Dictionary<string, WorkbenchModule> _open = [];
+    private readonly WorkbenchModule _default;
     private Task? _loop;
 
-    private ModuleSet _set;
-    private ModuleGraph _graph;
-    private string? _liveStateJson;
-
+    /// <param name="modulePath">The default module, or null for the first campaign found in <paramref name="searchDirectories"/>.</param>
+    /// <param name="searchDirectories">Where to find the modules the Studio lists and opens, and their requirements.</param>
+    /// <param name="reviewsPath">The review store for the default module (others use their own default).</param>
+    /// <param name="puppetsDir">The puppet-studio workspace for the default module (others look in their own <c>source/puppets</c>).</param>
     public WorkbenchServer(
-        string modulePath,
+        string? modulePath,
         IReadOnlyList<string> searchDirectories,
         IReadOnlyList<string> extensions,
         string host = "127.0.0.1",
@@ -44,22 +48,116 @@ internal sealed class WorkbenchServer : IDisposable
         string? gameProject = null,
         string? puppetsDir = null)
     {
-        _modulePath = Path.GetFullPath(modulePath);
+        _defaultPath = modulePath is null ? null : Path.GetFullPath(modulePath);
         _searchDirectories = searchDirectories.ToList();
         _extensions = extensions.ToList();
+        _reviewsPath = reviewsPath;
+        _gameProject = gameProject;
+        _puppetsDir = puppetsDir;
 
-        (_set, _graph) = LoadNow();
-        _reviews = new ReviewStore(
-            reviewsPath ?? ReviewStore.DefaultPathFor(_modulePath, _graph.Module.Id),
-            _graph.Module.Id);
+        string defaultPath = _defaultPath
+            ?? FirstCampaign()
+            ?? throw new InvalidOperationException($"No modules were found in {string.Join(", ", _searchDirectories)}. Give a module path or a --modules directory that holds module folders.");
 
         string prefixHost = host is "0.0.0.0" or "*" ? "+" : host;
         string displayHost = host is "0.0.0.0" or "*" or "+" ? "127.0.0.1" : host;
-
         (_listener, Port) = BindListener(prefixHost, port);
         Url = $"http://{displayHost}:{Port}/";
-        _playtest = new PlaytestSession(_modulePath, _graph.Module.Id, _graph.Module.Kind, Url, Port, gameProject);
-        _puppets = new PuppetStudioSession(_modulePath, puppetsDir);
+
+        _default = Open(defaultPath, isDefault: true);
+        _open[_default.Id] = _default;
+    }
+
+    public int Port { get; }
+
+    /// <summary>The server's root; the default module's Studio redirects from here.</summary>
+    public string Url { get; }
+
+    /// <summary>The default module's graph.</summary>
+    public ModuleGraph CurrentGraph => _default.CurrentGraph;
+
+    /// <summary>The Studio URL of module <paramref name="id"/>.</summary>
+    public string ModuleUrl(string id) => $"{Url}m/{Uri.EscapeDataString(id)}/";
+
+    public void Start()
+    {
+        _loop ??= Task.Run(() => ServeLoopAsync(_cts.Token));
+    }
+
+    /// <summary>Reloads the default module from disk.</summary>
+    public ModuleGraph Reload() => _default.Reload();
+
+    /// <summary>
+    /// Every module the Studio can open, by ID: the default module's own
+    /// directory first, then each search directory's module folders in
+    /// name order. Read fresh each time, so modules added since start show up.
+    /// </summary>
+    public List<(ModuleManifest Manifest, string Path)> Catalogue()
+    {
+        List<string> roots = [.. _searchDirectories];
+        if (_defaultPath is not null && Path.GetDirectoryName(_defaultPath) is string parent && !roots.Contains(parent))
+        {
+            roots.Insert(0, parent);
+        }
+
+        List<(ModuleManifest, string)> found = [];
+        HashSet<string> ids = [];
+        if (_defaultPath is not null && Directory.Exists(_defaultPath) && ManifestReader.Read(_defaultPath, []) is ModuleManifest own && ids.Add(own.Id))
+        {
+            found.Add((own, _defaultPath));
+        }
+
+        foreach (string root in roots.Where(Directory.Exists))
+        {
+            foreach (string directory in Directory.EnumerateDirectories(root).Order(StringComparer.Ordinal))
+            {
+                if (File.Exists(Path.Combine(directory, "module.json"))
+                    && ManifestReader.Read(directory, []) is ModuleManifest manifest
+                    && ids.Add(manifest.Id))
+                {
+                    found.Add((manifest, directory));
+                }
+            }
+        }
+
+        return found;
+    }
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        try
+        {
+            if (_listener.IsListening)
+            {
+                _listener.Stop();
+            }
+
+            _listener.Close();
+        }
+        catch (Exception exception) when (exception is ObjectDisposedException or HttpListenerException)
+        {
+        }
+
+        try
+        {
+            _loop?.Wait(TimeSpan.FromSeconds(2));
+        }
+        catch (AggregateException)
+        {
+        }
+
+        lock (_modulesLock)
+        {
+            foreach (WorkbenchModule module in _open.Values)
+            {
+                module.Dispose();
+            }
+
+            _open.Clear();
+        }
+
+        _cts.Dispose();
     }
 
     private static (HttpListener Listener, int Port) BindListener(string prefixHost, int requestedPort)
@@ -102,71 +200,45 @@ internal sealed class WorkbenchServer : IDisposable
         }
     }
 
-    public int Port { get; }
-
-    public string Url { get; }
-
-    public ModuleGraph CurrentGraph
+    private string? FirstCampaign()
     {
-        get
+        List<(ModuleManifest Manifest, string Path)> catalogue = Catalogue();
+        return catalogue.FirstOrDefault(entry => entry.Manifest.Kind == ModuleKind.Campaign).Path
+            ?? catalogue.FirstOrDefault().Path;
+    }
+
+    private WorkbenchModule Open(string path, bool isDefault)
+    {
+        return new WorkbenchModule(
+            path,
+            _searchDirectories,
+            _extensions,
+            ModuleUrl,
+            Port,
+            isDefault ? _reviewsPath : null,
+            _gameProject,
+            isDefault ? _puppetsDir : null);
+    }
+
+    /// <summary>The open module <paramref name="id"/>, opening it from the catalogue on first use; null when no module has that ID.</summary>
+    private WorkbenchModule? Module(string id)
+    {
+        lock (_modulesLock)
         {
-            lock (_stateLock)
+            if (_open.TryGetValue(id, out WorkbenchModule? open))
             {
-                return _graph;
-            }
-        }
-    }
-
-    public void Start()
-    {
-        _loop ??= Task.Run(() => ServeLoopAsync(_cts.Token));
-    }
-
-    public ModuleGraph Reload()
-    {
-        (ModuleSet set, ModuleGraph graph) = LoadNow();
-        lock (_stateLock)
-        {
-            _set = set;
-            _graph = graph;
-        }
-
-        return graph;
-    }
-
-    public void Dispose()
-    {
-        _cts.Cancel();
-        try
-        {
-            if (_listener.IsListening)
-            {
-                _listener.Stop();
+                return open;
             }
 
-            _listener.Close();
-        }
-        catch (Exception exception) when (exception is ObjectDisposedException or HttpListenerException)
-        {
-        }
+            if (Catalogue().FirstOrDefault(entry => entry.Manifest.Id == id).Path is not string path)
+            {
+                return null;
+            }
 
-        try
-        {
-            _loop?.Wait(TimeSpan.FromSeconds(2));
+            WorkbenchModule module = Open(path, isDefault: false);
+            _open[module.Id] = module;
+            return module;
         }
-        catch (AggregateException)
-        {
-        }
-
-        _playtest.Dispose();
-        _puppets.Dispose();
-        _cts.Dispose();
-    }
-
-    private (ModuleSet Set, ModuleGraph Graph) LoadNow()
-    {
-        ModuleSet set = ModuleSets.Load(_modulePath, _searchDirectories, _extensions);
-        return (set, ModuleGraphBuilder.Build(set));
     }
 
     private async Task ServeLoopAsync(CancellationToken token)
@@ -194,6 +266,33 @@ internal sealed class WorkbenchServer : IDisposable
         try
         {
             string path = request.Url?.AbsolutePath ?? "/";
+            WorkbenchModule module = _default;
+            if (path.StartsWith(ModulePrefix, StringComparison.Ordinal))
+            {
+                string rest = path[ModulePrefix.Length..];
+                int slash = rest.IndexOf('/');
+                string id = Uri.UnescapeDataString(slash < 0 ? rest : rest[..slash]);
+                if (slash < 0)
+                {
+                    Redirect(response, $"{ModulePrefix}{Uri.EscapeDataString(id)}/{request.Url?.Query}");
+                    return;
+                }
+
+                if (Module(id) is not WorkbenchModule found)
+                {
+                    WriteJson(response, 404, new { ok = false, error = $"No module '{id}' in {string.Join(", ", _searchDirectories)}; /api/modules lists the modules this Workbench can open." });
+                    return;
+                }
+
+                module = found;
+                path = rest[slash..];
+            }
+            else if (path is "/" or "/index.html")
+            {
+                Redirect(response, $"{ModulePrefix}{Uri.EscapeDataString(_default.Id)}/{request.Url?.Query}");
+                return;
+            }
+
             if (path.StartsWith("/api/", StringComparison.Ordinal))
             {
                 response.Headers["Access-Control-Allow-Origin"] = "*";
@@ -202,99 +301,29 @@ internal sealed class WorkbenchServer : IDisposable
                 if (request.HttpMethod.Equals("OPTIONS", StringComparison.OrdinalIgnoreCase))
                 {
                     response.StatusCode = 204;
-                    response.Close();
                     return;
                 }
             }
 
-            if (path is "/" or "/index.html")
+            switch (path)
             {
-                WriteEmbedded(response, "index.html", "text/html; charset=utf-8");
-                return;
+                case "/" or "/index.html":
+                    WriteEmbedded(response, "index.html", "text/html; charset=utf-8");
+                    return;
+                case "/workbench.css":
+                    WriteEmbedded(response, "workbench.css", "text/css; charset=utf-8");
+                    return;
+                case "/workbench.js":
+                    WriteEmbedded(response, "workbench.js", "application/javascript; charset=utf-8");
+                    return;
+                case "/api/modules":
+                    WriteModules(response);
+                    return;
             }
 
-            if (path == "/workbench.css")
+            if (path.StartsWith("/api/", StringComparison.Ordinal))
             {
-                WriteEmbedded(response, "workbench.css", "text/css; charset=utf-8");
-                return;
-            }
-
-            if (path == "/workbench.js")
-            {
-                WriteEmbedded(response, "workbench.js", "application/javascript; charset=utf-8");
-                return;
-            }
-
-            if (path == "/api/health")
-            {
-                (ModuleSet set, ModuleGraph graph) = Snapshot();
-                ReviewCounts reviewCounts = ReviewResolver.Summarize(ReviewResolver.ResolveAll(_reviews.List(), set, graph));
-                WriteJson(response, 200, new
-                {
-                    ok = true,
-                    module = graph.Module.Id,
-                    version = graph.Module.Version,
-                    kind = graph.Module.Kind,
-                    title = graph.Module.Title,
-                    isValid = graph.Module.IsValid,
-                    areas = graph.Counts.Areas,
-                    events = graph.Counts.Events,
-                    scenes = graph.Counts.Scenes,
-                    issues = graph.Counts.Issues,
-                    reviews = reviewCounts,
-                });
-                return;
-            }
-
-            if (path == "/api/reviews" || path.StartsWith("/api/reviews/", StringComparison.Ordinal))
-            {
-                HandleReviews(request, response, path);
-                return;
-            }
-
-            if (path == "/api/live-state")
-            {
-                HandleLiveState(request, response);
-                return;
-            }
-
-            if (path.StartsWith("/api/playtest/", StringComparison.Ordinal))
-            {
-                HandlePlaytest(request, response, path);
-                return;
-            }
-
-            if (path.StartsWith("/api/puppets/", StringComparison.Ordinal))
-            {
-                HandlePuppets(request, response, path);
-                return;
-            }
-
-            if (path == "/api/graph")
-            {
-                bool reload = string.Equals(request.QueryString["reload"], "1", StringComparison.Ordinal)
-                    || string.Equals(request.QueryString["reload"], "true", StringComparison.OrdinalIgnoreCase);
-                ModuleGraph graph = reload ? Reload() : CurrentGraph;
-                WriteRawJson(response, 200, JsonSerializer.Serialize(graph, ModuleGraphBuilder.JsonOptions));
-                return;
-            }
-
-            if (path == "/api/reload" && request.HttpMethod.Equals("POST", StringComparison.OrdinalIgnoreCase))
-            {
-                ModuleGraph graph = Reload();
-                WriteRawJson(response, 200, JsonSerializer.Serialize(graph, ModuleGraphBuilder.JsonOptions));
-                return;
-            }
-
-            if (path == "/api/definition")
-            {
-                HandleDefinition(request, response);
-                return;
-            }
-
-            if (path.StartsWith("/api/asset/", StringComparison.Ordinal))
-            {
-                HandleAsset(path["/api/asset/".Length..], response);
+                module.Handle(request, response, path);
                 return;
             }
 
@@ -322,649 +351,36 @@ internal sealed class WorkbenchServer : IDisposable
         }
     }
 
-    private (ModuleSet Set, ModuleGraph Graph) Snapshot()
+    private void WriteModules(HttpListenerResponse response)
     {
-        lock (_stateLock)
+        HashSet<string> open;
+        lock (_modulesLock)
         {
-            return (_set, _graph);
+            open = [.. _open.Keys];
         }
-    }
-
-    private void HandleReviews(HttpListenerRequest request, HttpListenerResponse response, string path)
-    {
-        (ModuleSet set, ModuleGraph graph) = Snapshot();
-        string method = request.HttpMethod.ToUpperInvariant();
-
-        if (path == "/api/reviews" && method == "GET")
-        {
-            List<ResolvedReviewPin> all = ReviewResolver.ResolveAll(_reviews.List(), set, graph);
-            List<ResolvedReviewPin> filtered = ReviewCommand.FilterPins(all, request.QueryString["status"], request.QueryString["kind"]);
-            ReviewCounts counts = ReviewResolver.Summarize(all);
-            WriteRawJson(response, 200, JsonSerializer.Serialize(new
-            {
-                ok = true,
-                module = graph.Module.Id,
-                storePath = _reviews.FilePath,
-                counts,
-                pins = filtered,
-            }, ReviewStore.JsonOptions));
-            return;
-        }
-
-        if (path == "/api/reviews" && method == "POST")
-        {
-            using StreamReader reader = new(request.InputStream, request.ContentEncoding);
-            string body = reader.ReadToEnd();
-            JsonDocument doc;
-            try
-            {
-                doc = JsonDocument.Parse(body);
-            }
-            catch (JsonException exception)
-            {
-                WriteJson(response, 400, new { ok = false, error = $"Invalid JSON: {exception.Message}" });
-                return;
-            }
-
-            using (doc)
-            {
-                JsonElement root = doc.RootElement;
-                string? kind = root.TryGetProperty("targetKind", out JsonElement kEl) && kEl.ValueKind == JsonValueKind.String ? kEl.GetString() : null;
-                string? target = root.TryGetProperty("target", out JsonElement tEl) && tEl.ValueKind == JsonValueKind.String ? tEl.GetString() : null;
-                string? status = root.TryGetProperty("status", out JsonElement sEl) && sEl.ValueKind == JsonValueKind.String ? sEl.GetString() : null;
-                string note = root.TryGetProperty("note", out JsonElement nEl) && nEl.ValueKind == JsonValueKind.String ? nEl.GetString() ?? "" : "";
-                string author = root.TryGetProperty("author", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.String ? aEl.GetString() ?? "human" : "human";
-
-                if (!ReviewTargetKinds.IsValid(kind) || string.IsNullOrWhiteSpace(target) || !ReviewStatuses.IsValid(status))
-                {
-                    WriteJson(response, 400, new { ok = false, error = "targetKind, target, and valid status (needs-fix, approved, question, resolved) are required." });
-                    return;
-                }
-
-                ReviewResolver.TargetMeta meta = ReviewResolver.DescribeTarget(kind!, target!, set, graph);
-                ReviewPin saved = _reviews.Upsert(kind!, target!, status!, note, author, meta.Revision, meta.AreaId, meta.Cell, meta.DoorId, meta.EventId);
-                ResolvedReviewPin resolved = ReviewResolver.Resolve(saved, set, graph);
-                ReviewCounts counts = ReviewResolver.Summarize(ReviewResolver.ResolveAll(_reviews.List(), set, graph));
-                WriteRawJson(response, 200, JsonSerializer.Serialize(new { ok = true, pin = resolved, counts }, ReviewStore.JsonOptions));
-                return;
-            }
-        }
-
-        if (path == "/api/reviews/clear" && method == "POST")
-        {
-            string statusFilter = ReviewStatuses.Resolved;
-            using (StreamReader reader = new(request.InputStream, request.ContentEncoding))
-            {
-                string body = reader.ReadToEnd();
-                if (!string.IsNullOrWhiteSpace(body))
-                {
-                    try
-                    {
-                        using JsonDocument doc = JsonDocument.Parse(body);
-                        if (doc.RootElement.TryGetProperty("status", out JsonElement stEl) && stEl.ValueKind == JsonValueKind.String)
-                        {
-                            statusFilter = stEl.GetString()!;
-                        }
-                    }
-                    catch (JsonException)
-                    {
-                    }
-                }
-            }
-
-            int cleared = _reviews.Clear(statusFilter);
-            ReviewCounts counts = ReviewResolver.Summarize(ReviewResolver.ResolveAll(_reviews.List(), set, graph));
-            WriteRawJson(response, 200, JsonSerializer.Serialize(new { ok = true, cleared, counts }, ReviewStore.JsonOptions));
-            return;
-        }
-
-        string tail = path["/api/reviews/".Length..];
-        if (tail.EndsWith("/resolve", StringComparison.Ordinal) && method == "POST")
-        {
-            string id = Uri.UnescapeDataString(tail[..^"/resolve".Length]);
-            string? resolution = null;
-            using (StreamReader reader = new(request.InputStream, request.ContentEncoding))
-            {
-                string body = reader.ReadToEnd();
-                if (!string.IsNullOrWhiteSpace(body))
-                {
-                    try
-                    {
-                        using JsonDocument doc = JsonDocument.Parse(body);
-                        if (doc.RootElement.TryGetProperty("resolution", out JsonElement rEl) && rEl.ValueKind == JsonValueKind.String)
-                        {
-                            resolution = rEl.GetString();
-                        }
-                    }
-                    catch (JsonException)
-                    {
-                    }
-                }
-            }
-
-            ReviewPin? existing = _reviews.Find(id);
-            if (existing is null)
-            {
-                WriteJson(response, 404, new { ok = false, error = $"Review pin '{id}' was not found." });
-                return;
-            }
-
-            ReviewResolver.TargetMeta meta = ReviewResolver.DescribeTarget(existing.TargetKind, existing.Target, set, graph);
-            ReviewPin resolvedRaw = _reviews.Resolve(id, resolution, meta.Revision)!;
-            ResolvedReviewPin pin = ReviewResolver.Resolve(resolvedRaw, set, graph);
-            ReviewCounts counts = ReviewResolver.Summarize(ReviewResolver.ResolveAll(_reviews.List(), set, graph));
-            WriteRawJson(response, 200, JsonSerializer.Serialize(new { ok = true, pin, counts }, ReviewStore.JsonOptions));
-            return;
-        }
-
-        if (method == "DELETE" && !tail.Contains('/'))
-        {
-            string id = Uri.UnescapeDataString(tail);
-            bool deleted = _reviews.Delete(id);
-            if (!deleted)
-            {
-                WriteJson(response, 404, new { ok = false, error = $"Review pin '{id}' was not found." });
-                return;
-            }
-
-            ReviewCounts counts = ReviewResolver.Summarize(ReviewResolver.ResolveAll(_reviews.List(), set, graph));
-            WriteRawJson(response, 200, JsonSerializer.Serialize(new { ok = true, deleted = true, counts }, ReviewStore.JsonOptions));
-            return;
-        }
-
-        WriteJson(response, 405, new { ok = false, error = $"Unsupported review request {method} {path}." });
-    }
-
-    private void HandleLiveState(HttpListenerRequest request, HttpListenerResponse response)
-    {
-        string method = request.HttpMethod.ToUpperInvariant();
-        if (method == "GET")
-        {
-            string? snapshot;
-            lock (_stateLock)
-            {
-                snapshot = _liveStateJson;
-            }
-
-            if (snapshot is null)
-            {
-                WriteJson(response, 200, new { ok = true, connected = false });
-                return;
-            }
-
-            WriteRawJson(response, 200, snapshot);
-            return;
-        }
-
-        if (method == "POST")
-        {
-            using StreamReader reader = new(request.InputStream, request.ContentEncoding);
-            string body = reader.ReadToEnd();
-            try
-            {
-                using JsonDocument parsed = JsonDocument.Parse(body);
-                if (parsed.RootElement.ValueKind != JsonValueKind.Object)
-                {
-                    WriteJson(response, 400, new { ok = false, error = "Live state payload must be a JSON object." });
-                    return;
-                }
-            }
-            catch (JsonException exception)
-            {
-                WriteJson(response, 400, new { ok = false, error = $"Invalid JSON: {exception.Message}" });
-                return;
-            }
-
-            lock (_stateLock)
-            {
-                _liveStateJson = body;
-            }
-
-            WriteJson(response, 200, new { ok = true });
-            return;
-        }
-
-        WriteJson(response, 405, new { ok = false, error = $"Unsupported method {method} for /api/live-state." });
-    }
-
-    private void HandlePuppets(HttpListenerRequest request, HttpListenerResponse response, string path)
-    {
-        string method = request.HttpMethod.ToUpperInvariant();
-        if (path == "/api/puppets/status" && method == "GET")
-        {
-            WriteJson(response, 200, _puppets.GetStatus());
-            return;
-        }
-
-        if (path == "/api/puppets/start" && method == "POST")
-        {
-            string? workspace = null;
-            using (StreamReader reader = new(request.InputStream, request.ContentEncoding))
-            {
-                string body = reader.ReadToEnd();
-                if (!string.IsNullOrWhiteSpace(body))
-                {
-                    try
-                    {
-                        using JsonDocument parsed = JsonDocument.Parse(body);
-                        if (parsed.RootElement.ValueKind == JsonValueKind.Object
-                            && parsed.RootElement.TryGetProperty("workspace", out JsonElement wsEl)
-                            && wsEl.ValueKind == JsonValueKind.String
-                            && !string.IsNullOrWhiteSpace(wsEl.GetString()))
-                        {
-                            workspace = wsEl.GetString();
-                        }
-                    }
-                    catch (JsonException exception)
-                    {
-                        WriteJson(response, 400, new { ok = false, error = $"Invalid JSON: {exception.Message}" });
-                        return;
-                    }
-                }
-            }
-
-            (bool ok, string? error, object status) = _puppets.Start(workspace);
-            if (!ok)
-            {
-                WriteJson(response, 400, new { ok = false, error, status });
-                return;
-            }
-
-            WriteJson(response, 200, status);
-            return;
-        }
-
-        if (path == "/api/puppets/stop" && method == "POST")
-        {
-            object status = _puppets.Stop();
-            WriteJson(response, 200, status);
-            return;
-        }
-
-        if (path == "/api/puppets/export" && method == "POST")
-        {
-            string? characterId = null;
-            string? workspace = null;
-            string? clips = null;
-            int? height = 160;
-            double worldHeight = 1.0;
-            string faces = "right";
-            string sampling = "linear";
-            bool rebake = false;
-
-            using (StreamReader reader = new(request.InputStream, request.ContentEncoding))
-            {
-                string body = reader.ReadToEnd();
-                if (!string.IsNullOrWhiteSpace(body))
-                {
-                    try
-                    {
-                        using JsonDocument parsed = JsonDocument.Parse(body);
-                        JsonElement root = parsed.RootElement;
-                        if (root.TryGetProperty("characterId", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String)
-                        {
-                            characterId = idEl.GetString();
-                        }
-
-                        if (root.TryGetProperty("workspace", out JsonElement wsEl) && wsEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(wsEl.GetString()))
-                        {
-                            workspace = wsEl.GetString();
-                        }
-
-                        if (root.TryGetProperty("clips", out JsonElement clipsEl) && clipsEl.ValueKind == JsonValueKind.String)
-                        {
-                            clips = clipsEl.GetString();
-                        }
-
-                        if (root.TryGetProperty("height", out JsonElement hEl) && hEl.TryGetInt32(out int hVal))
-                        {
-                            height = hVal <= 0 ? null : hVal;
-                        }
-
-                        if (root.TryGetProperty("worldHeight", out JsonElement whEl) && whEl.TryGetDouble(out double whVal) && whVal > 0)
-                        {
-                            worldHeight = whVal;
-                        }
-
-                        if (root.TryGetProperty("faces", out JsonElement fEl) && fEl.ValueKind == JsonValueKind.String && fEl.GetString() is "left" or "right")
-                        {
-                            faces = fEl.GetString()!;
-                        }
-
-                        if (root.TryGetProperty("sampling", out JsonElement sEl) && sEl.ValueKind == JsonValueKind.String && sEl.GetString() is "linear" or "nearest")
-                        {
-                            sampling = sEl.GetString()!;
-                        }
-
-                        if (root.TryGetProperty("rebake", out JsonElement rbEl) && rbEl.ValueKind == JsonValueKind.True)
-                        {
-                            rebake = true;
-                        }
-                    }
-                    catch (JsonException exception)
-                    {
-                        WriteJson(response, 400, new { ok = false, error = $"Invalid JSON: {exception.Message}" });
-                        return;
-                    }
-                }
-            }
-
-            if (string.IsNullOrWhiteSpace(characterId))
-            {
-                WriteJson(response, 400, new { ok = false, error = "characterId is required." });
-                return;
-            }
-
-            try
-            {
-                PuppetBridge.ExportSheetResult exported = _puppets.ExportCharacter(characterId, workspace, clips, height, worldHeight, faces, sampling, rebake);
-                ModuleGraph reloaded = Reload();
-                WriteJson(response, 200, new
-                {
-                    ok = true,
-                    exported,
-                    moduleValid = reloaded.Module.IsValid,
-                    issues = reloaded.Counts.Issues,
-                });
-            }
-            catch (Exception ex)
-            {
-                WriteJson(response, 400, new { ok = false, error = ex.Message });
-            }
-
-            return;
-        }
-
-        WriteJson(response, 404, new { ok = false, error = $"Unknown puppets endpoint '{path}'." });
-    }
-
-    private void HandlePlaytest(HttpListenerRequest request, HttpListenerResponse response, string path)
-    {
-        string method = request.HttpMethod.ToUpperInvariant();
-        if (path == "/api/playtest/status" && method == "GET")
-        {
-            bool probe = string.Equals(request.QueryString["probe"], "1", StringComparison.Ordinal)
-                || string.Equals(request.QueryString["probe"], "true", StringComparison.OrdinalIgnoreCase);
-            object status = _playtest.GetStatus(probe, out string? liveJson);
-            if (liveJson is not null)
-            {
-                lock (_stateLock)
-                {
-                    _liveStateJson = liveJson;
-                }
-            }
-
-            WriteJson(response, 200, status);
-            return;
-        }
-
-        if (path == "/api/playtest/start" && method == "POST")
-        {
-            string? bindHost = null;
-            int? port = null;
-            string? instance = null;
-            bool autoStart = string.Equals(CurrentGraph.Module.Kind, "campaign", StringComparison.OrdinalIgnoreCase);
-            ulong seed = 1;
-            string? attachUrl = null;
-
-            using (StreamReader reader = new(request.InputStream, request.ContentEncoding))
-            {
-                string body = reader.ReadToEnd();
-                if (!string.IsNullOrWhiteSpace(body))
-                {
-                    JsonDocument doc;
-                    try
-                    {
-                        doc = JsonDocument.Parse(body);
-                    }
-                    catch (JsonException exception)
-                    {
-                        WriteJson(response, 400, new { ok = false, error = $"Invalid JSON: {exception.Message}" });
-                        return;
-                    }
-
-                    using (doc)
-                    {
-                        JsonElement root = doc.RootElement;
-                        if (root.ValueKind == JsonValueKind.Object)
-                        {
-                            if (root.TryGetProperty("bindHost", out JsonElement bh) && bh.ValueKind == JsonValueKind.String)
-                            {
-                                bindHost = bh.GetString();
-                            }
-
-                            if (root.TryGetProperty("port", out JsonElement p) && p.ValueKind == JsonValueKind.Number && p.TryGetInt32(out int parsedPort))
-                            {
-                                port = parsedPort;
-                            }
-
-                            if (root.TryGetProperty("instance", out JsonElement inst) && inst.ValueKind == JsonValueKind.String)
-                            {
-                                instance = inst.GetString();
-                            }
-
-                            if (root.TryGetProperty("autoStartCampaign", out JsonElement auto) && auto.ValueKind is JsonValueKind.True or JsonValueKind.False)
-                            {
-                                autoStart = auto.GetBoolean();
-                            }
-
-                            if (root.TryGetProperty("seed", out JsonElement sEl))
-                            {
-                                if (sEl.ValueKind == JsonValueKind.Number && sEl.TryGetUInt64(out ulong numericSeed))
-                                {
-                                    seed = numericSeed;
-                                }
-                                else if (sEl.ValueKind == JsonValueKind.String && ulong.TryParse(sEl.GetString(), out ulong parsedSeed))
-                                {
-                                    seed = parsedSeed;
-                                }
-                            }
-
-                            if (root.TryGetProperty("attachUrl", out JsonElement att) && att.ValueKind == JsonValueKind.String)
-                            {
-                                attachUrl = att.GetString();
-                            }
-                        }
-                    }
-                }
-            }
-
-            (bool ok, object payload, string? liveJson) = _playtest.Start(
-                new PlaytestSession.StartOptions(bindHost, port, instance, autoStart, seed, attachUrl));
-            if (liveJson is not null)
-            {
-                lock (_stateLock)
-                {
-                    _liveStateJson = liveJson;
-                }
-            }
-
-            WriteJson(response, ok ? 200 : 500, payload);
-            return;
-        }
-
-        if (path == "/api/playtest/stop" && method == "POST")
-        {
-            object stopped = _playtest.Stop();
-            lock (_stateLock)
-            {
-                _liveStateJson = null;
-            }
-
-            WriteJson(response, 200, stopped);
-            return;
-        }
-
-        if (path == "/api/playtest/command" && method == "POST")
-        {
-            using StreamReader reader = new(request.InputStream, request.ContentEncoding);
-            string body = reader.ReadToEnd();
-            string? commandLine = null;
-            try
-            {
-                using JsonDocument doc = JsonDocument.Parse(body);
-                if (doc.RootElement.ValueKind == JsonValueKind.Object
-                    && doc.RootElement.TryGetProperty("command", out JsonElement cmdEl)
-                    && cmdEl.ValueKind == JsonValueKind.String)
-                {
-                    commandLine = cmdEl.GetString();
-                }
-            }
-            catch (JsonException exception)
-            {
-                WriteJson(response, 400, new { ok = false, error = $"Invalid JSON: {exception.Message}" });
-                return;
-            }
-
-            if (string.IsNullOrWhiteSpace(commandLine))
-            {
-                WriteJson(response, 400, new { ok = false, error = "JSON body with string 'command' is required." });
-                return;
-            }
-
-            PlaytestSession.CommandResult result = _playtest.ExecuteCommand(commandLine);
-            if (result.LiveStateJson is not null)
-            {
-                lock (_stateLock)
-                {
-                    _liveStateJson = result.LiveStateJson;
-                }
-            }
-
-            WriteJson(response, result.Ok ? 200 : 400, new
-            {
-                ok = result.Ok,
-                output = result.Output,
-                error = result.Error,
-                state = result.State,
-            });
-            return;
-        }
-
-        WriteJson(response, 404, new { ok = false, error = $"Unknown playtest endpoint {method} {path}." });
-    }
-
-    private void HandleDefinition(HttpListenerRequest request, HttpListenerResponse response)
-    {
-        string? id = request.QueryString["id"];
-        string? type = request.QueryString["type"];
-        if (string.IsNullOrWhiteSpace(id))
-        {
-            WriteJson(response, 400, new { ok = false, error = "Query parameter 'id' is required." });
-            return;
-        }
-
-        ModuleSet set;
-        lock (_stateLock)
-        {
-            set = _set;
-        }
-
-        if (set.Rules is not RuleSet rules)
-        {
-            WriteJson(response, 404, new { ok = false, error = "Module set has no loaded rules due to validation errors." });
-            return;
-        }
-
-        Definition? found = rules.Definitions.FirstOrDefault(def =>
-            (def.QualifiedId == id || def.Id == id)
-            && (string.IsNullOrWhiteSpace(type) || def.Type.Name == type));
-        if (found is null)
-        {
-            WriteJson(response, 404, new { ok = false, error = $"Definition '{id}' was not found." });
-            return;
-        }
-
-        (string module, string file, string jsonPath) = found.DiagnosticLocation("$");
-        var expressions = InspectCommand.Expressions(rules, found)
-            .Select(entry => new { path = entry.Path, text = entry.Text, type = entry.Type })
-            .ToList();
-        var references = found.References
-            .Select(site => new { path = site.JsonPath, text = site.Text })
-            .ToList();
 
         WriteJson(response, 200, new
         {
             ok = true,
-            id = found.QualifiedId,
-            localId = found.Id,
-            type = found.Type.Name,
-            name = found.Name,
-            module,
-            file,
-            jsonPath,
-            json = found.Json,
-            expressions,
-            references,
+            defaultModule = _default.Id,
+            modules = Catalogue().Select(entry => new
+            {
+                id = entry.Manifest.Id,
+                kind = entry.Manifest.Kind.ToString().ToLowerInvariant(),
+                title = entry.Manifest.Title,
+                version = entry.Manifest.Version.ToString(),
+                path = entry.Path,
+                url = ModuleUrl(entry.Manifest.Id),
+                open = open.Contains(entry.Manifest.Id),
+            }),
         });
     }
 
-    private void HandleAsset(string tail, HttpListenerResponse response)
+    private static void Redirect(HttpListenerResponse response, string location)
     {
-        string[] parts = tail.Split('/', 2, StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length != 2)
-        {
-            WriteJson(response, 400, new { ok = false, error = "Expected /api/asset/<module>/<asset-id>." });
-            return;
-        }
-
-        string moduleId = Uri.UnescapeDataString(parts[0]);
-        string assetId = Uri.UnescapeDataString(parts[1]);
-
-        ModuleSet set;
-        lock (_stateLock)
-        {
-            set = _set;
-        }
-
-        if (set.Rules is not RuleSet rules)
-        {
-            WriteJson(response, 404, new { ok = false, error = "Module set has no loaded rules." });
-            return;
-        }
-
-        Definition? asset = rules.Find(DefinitionTypes.Asset, $"{moduleId}:{assetId}", out _);
-        if (asset is null)
-        {
-            WriteJson(response, 404, new { ok = false, error = $"Asset '{moduleId}:{assetId}' was not found." });
-            return;
-        }
-
-        ModuleManifest? manifest = set.LoadOrder.Select(m => m.Manifest).FirstOrDefault(m => m.Id == asset.Module);
-        if (manifest is null)
-        {
-            WriteJson(response, 404, new { ok = false, error = $"Module '{asset.Module}' was not found." });
-            return;
-        }
-
-        string relativeFile = asset.Json.GetProperty("file").GetString()!;
-        byte[] bytes;
-        try
-        {
-            bytes = manifest.Source.Read(relativeFile);
-        }
-        catch (Exception exception) when (exception is IOException or FileNotFoundException)
-        {
-            WriteJson(response, 404, new { ok = false, error = exception.Message });
-            return;
-        }
-
-        response.StatusCode = 200;
-        response.ContentType = ContentTypeFor(relativeFile);
-        response.Headers["Cache-Control"] = "no-cache";
-        response.ContentLength64 = bytes.Length;
-        response.OutputStream.Write(bytes, 0, bytes.Length);
+        response.StatusCode = 302;
+        response.Headers["Location"] = location;
     }
-
-    private static string ContentTypeFor(string path) => Path.GetExtension(path).ToLowerInvariant() switch
-    {
-        ".png" => "image/png",
-        ".ogg" or ".oga" or ".opus" => "audio/ogg",
-        ".wav" => "audio/wav",
-        ".flac" => "audio/flac",
-        ".json" => "application/json; charset=utf-8",
-        _ => "application/octet-stream",
-    };
 
     private static void WriteEmbedded(HttpListenerResponse response, string fileName, string contentType)
     {
@@ -987,12 +403,12 @@ internal sealed class WorkbenchServer : IDisposable
         response.OutputStream.Write(bytes, 0, bytes.Length);
     }
 
-    private static void WriteJson(HttpListenerResponse response, int statusCode, object payload)
+    internal static void WriteJson(HttpListenerResponse response, int statusCode, object payload)
     {
         WriteRawJson(response, statusCode, JsonSerializer.Serialize(payload, ModuleGraphBuilder.JsonOptions));
     }
 
-    private static void WriteRawJson(HttpListenerResponse response, int statusCode, string json)
+    internal static void WriteRawJson(HttpListenerResponse response, int statusCode, string json)
     {
         byte[] bytes = Encoding.UTF8.GetBytes(json);
         response.StatusCode = statusCode;

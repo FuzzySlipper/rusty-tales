@@ -28,7 +28,8 @@ or host them in the desktop/browser runtime.
   (tileset 3×3 auto-tile seam tester, animated sprites, wall sets, audio, UI
   skins), agent-readable review pins (`tales review`), an embedded **Puppets**
   tab (`puppet-studio`), and a browser-streamed **Playtest** tab with deep-jump
-  and quick-pinning.
+  and quick-pinning. One server holds every module, switched from its module
+  menu, and `scripts/workbench-service.sh` keeps it running as a user service.
 - **Modular genre starter kits & first-party showcases:** scaffold a validated
   workspace in one command (`tactical-dungeon`, `first-person-crawler`,
   `classic-jrpg`), or explore bundled showcases (`sample-crypt`,
@@ -96,6 +97,13 @@ The `tales` CLI is self-describing and every command supports `--json`.
 ```bash
 # Inspect any campaign or asset module in the local Studio UI (default http://127.0.0.1:4173/)
 dotnet run --project src/RustyTales.Cli -- workbench modules/ultima-vale
+
+# Or serve every module in modules/: the header's Module menu switches between them (each at /m/<id>/)
+dotnet run --project src/RustyTales.Cli -- workbench --modules modules
+
+# Keep that running as a systemd user service on http://<host>:4173/ (restart after Workbench or Core code changes)
+scripts/workbench-service.sh install
+scripts/workbench-service.sh restart
 
 # Optional: pass a puppet-studio character workspace for the embedded Puppets tab
 dotnet run --project src/RustyTales.Cli -- workbench modules/ultima-vale --puppets ../puppet-studio/examples/poselock-trio
@@ -261,7 +269,7 @@ rusty build --project src/RustyTales.Game/RustyTales.Game.csproj
 | `modules/` | First-party rulesets (`classic`, `fifth-srd`, `three-action`, `fate-condensed`, `scifi-2d6`, `universal-d100`, `wizardry-rules`, `jrpg-rules`), art packs (`placeholder-art`, `tactical-bestiaire`, `wizardry-art`, `jrpg-art`), and playable showcases (`sample-crypt`, `tactical-expedition`, `wizardry-delve`, `crystal-keep`, `ultima-vale`) |
 | `tales.json` | Workspace module search directories |
 | `modules/<id>/source/` | Per-module authoring sources (prompts, generators, source art, rig workspaces); never loaded or referenced |
-| `scripts/` | Agent helpers such as `playtest-clip.sh` (in-game video for the Workbench feed) |
+| `scripts/` | Agent helpers such as `playtest-clip.sh` (in-game video for the Workbench feed) and `workbench-service.sh` (the Workbench as a user service) |
 | `tests/RustyTales.Tests/` | Core, grid/tilemap, puppet, Workbench, CLI, kit, scene, and golden transcript tests (`Golden/`, `Fixtures/`) |
 | `Directory.Build.props` | Pinned Rusty Engine SDK/runtime version |
 | `docs/` | [design.md](docs/design.md), [architecture.md](docs/architecture.md), [ui.md](docs/ui.md), [authoring-workspaces.md](docs/authoring-workspaces.md), [combat-authoring.md](docs/combat-authoring.md), [agent-review/](docs/agent-review/README.md) |

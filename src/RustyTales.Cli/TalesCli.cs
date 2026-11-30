@@ -25,9 +25,11 @@ internal static class TalesCli
           tales module graph <path> [--modules <dir>]... [--extension <id>]...
               Builds the campaign navigation graph, 2D area topology, event/scene flow, asset
               usage, and reachability/dead-end diagnostics (identical JSON to the Workbench API).
-          tales workbench <path> [--port <n>] [--host <addr>] [--reviews <file>] [--modules <dir>]... [--extension <id>]...
+          tales workbench [<path>] [--port <n>] [--host <addr>] [--reviews <file>] [--modules <dir>]... [--extension <id>]...
               Serves the local diagnostic & review Workbench web UI directly from Core
-              (default http://127.0.0.1:4173/). Use --once to print startup info and exit.
+              (default http://127.0.0.1:4173/). One server holds every module beside <path> and in each
+              --modules directory, each at /m/<id>/ with a module menu to switch; without <path> it opens
+              the first campaign. Use --once to print startup info and exit.
           tales review list|show|set|resolve|clear <module-path> [...] [--reviews <file>] [--puppets <dir>] [--json]
               Reads and updates Workbench review pins (needs-fix, approved, question, resolved)
               with exact module, file, JSON path, stale-approval detection, and discovered puppet

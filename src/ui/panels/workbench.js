@@ -93,13 +93,19 @@ export function createWorkbench(send) {
     );
   };
 
+  // A bare server root opens the module being played: one Workbench serves every module at /m/<id>.
+  const scoped = (url, module) => {
+    const clean = (url || '').trim().replace(/\/+$/, '');
+    return module && !/\/m\/[^/]+$/.test(clean) ? `${clean}/m/${encodeURIComponent(module)}` : clean;
+  };
+
   const connect = async (rawUrl) => {
     const clean = (rawUrl || '').trim().replace(/\/+$/, '');
     if (!/^https?:\/\//i.test(clean)) {
       renderOffline(`'${clean}' is not a valid http:// or https:// URL.`);
       return;
     }
-    currentUrl = clean;
+    currentUrl = scoped(clean, lastLive?.module);
     urlInput.value = clean;
     statusChip.textContent = 'Connecting…';
     statusChip.dataset.state = 'connecting';
@@ -295,8 +301,8 @@ export function createWorkbench(send) {
   const render = (projection) => {
     const wb = projection?.workbench;
     if (!wb) return;
-    if (wb.url && wb.url !== currentUrl && document.activeElement !== urlInput) {
-      currentUrl = wb.url;
+    if (wb.url && scoped(wb.url, wb.module) !== currentUrl && document.activeElement !== urlInput) {
+      currentUrl = scoped(wb.url, wb.module);
       urlInput.value = wb.url;
     }
     const prevKey = JSON.stringify(lastLive);

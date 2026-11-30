@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Rusty Tales Workbench</title>
-  <link rel="stylesheet" href="/workbench.css" />
+  <link rel="stylesheet" href="workbench.css" />
 </head>
 <body>
   <div class="app">
@@ -34,6 +34,10 @@
       </nav>
 
       <div class="topbar-actions">
+        <label class="module-switch" title="Open another module in this Workbench">
+          <span class="toolbar-label">Module</span>
+          <select id="module-switch" class="select-input module-switch-select" aria-label="Module"></select>
+        </label>
         <span id="reload-status" class="reload-status"></span>
         <button id="btn-reload" class="btn btn-primary" title="Reload module files from disk">↻ Reload</button>
       </div>
@@ -409,6 +413,6 @@
       </aside>
     </div>
   </div>
-  <script src="/workbench.js"></script>
+  <script src="workbench.js"></script>
 </body>
 </html>

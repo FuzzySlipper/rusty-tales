@@ -193,7 +193,7 @@ internal sealed class PlaytestSession : IDisposable
         }
 
         string instance = string.IsNullOrWhiteSpace(options.Instance)
-            ? $"workbench-{_workbenchPort}"
+            ? $"workbench-{_workbenchPort}-{_moduleId}"
             : options.Instance.Trim();
         List<string> args =
         [

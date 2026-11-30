@@ -4,22 +4,23 @@ using RustyTales.Core.Authoring;
 namespace RustyTales.Cli;
 
 /// <summary>
-/// <c>tales workbench</c>: starts the local HTTP diagnostic workbench server for
-/// a module directory (or container), visualizing navigation flow graphs, 2D
-/// area maps, events/scenes, and structural reachability diagnostics.
+/// <c>tales workbench</c>: starts the local HTTP Studio server for a module
+/// directory (or container) and every module beside it or in <c>--modules</c>
+/// directories, visualizing navigation flow graphs, 2D area maps,
+/// events/scenes, and structural reachability diagnostics.
 /// </summary>
 internal static class WorkbenchCommand
 {
     public const string Usage =
-        "Usage: tales workbench <path> [--port <n>] [--host <addr>] [--reviews <file>] [--game-project <csproj>] [--puppets <dir>] [--modules <dir>]... [--extension <id>]... [--once]";
+        "Usage: tales workbench [<path>] [--port <n>] [--host <addr>] [--reviews <file>] [--game-project <csproj>] [--puppets <dir>] [--modules <dir>]... [--extension <id>]... [--once]";
 
     public static int Run(IEnumerable<string> args, Output output, string workingDirectory)
     {
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--module", "--port", "--host", "--reviews", "--game-project", "--puppets", "--modules", "--extension"], ["--once", "--no-open"]);
         string? target = parsed.Single("--module") ?? (parsed.Positionals.Count == 1 ? parsed.Positionals[0] : null);
-        if (error is null && (target is null || (parsed.Single("--module") is not null && parsed.Positionals.Count > 0) || parsed.Positionals.Count > 1))
+        if (error is null && ((target is null && parsed.All("--modules").Count == 0) || (parsed.Single("--module") is not null && parsed.Positionals.Count > 0) || parsed.Positionals.Count > 1))
         {
-            error = Usage;
+            error = $"{Usage}\nGive a module to open, or --modules <dir> to serve every module in that directory.";
         }
 
         int port = 4173;
@@ -37,7 +38,7 @@ internal static class WorkbenchCommand
             return output.UsageError(error);
         }
 
-        string path = Path.GetFullPath(target!, workingDirectory);
+        string? path = target is null ? null : Path.GetFullPath(target, workingDirectory);
         string? reviewsPath = parsed.Single("--reviews") is string customReviews
             ? Path.GetFullPath(customReviews, workingDirectory)
             : null;
@@ -66,6 +67,8 @@ internal static class WorkbenchCommand
         {
             server.Start();
             ModuleGraph graph = server.CurrentGraph;
+            int modules = server.Catalogue().Count;
+            string studio = server.ModuleUrl(graph.Module.Id);
 
             if (output.Json)
             {
@@ -73,7 +76,9 @@ internal static class WorkbenchCommand
                 {
                     ok = true,
                     url = server.Url,
+                    studio,
                     port = server.Port,
+                    modules,
                     module = graph.Module.Id,
                     version = graph.Module.Version,
                     title = graph.Module.Title,
@@ -87,7 +92,8 @@ internal static class WorkbenchCommand
             else
             {
                 output.Line($"Rusty Tales Workbench — {graph.Module.Title} ({graph.Module.Id} {graph.Module.Version})");
-                output.Line($"  URL:     {server.Url}");
+                output.Line($"  URL:     {studio}");
+                output.Line($"  Modules: {modules} in the Studio's module menu ({server.Url}api/modules)");
                 output.Line($"  Summary: {graph.Counts.Areas} areas, {graph.Counts.Events} events ({graph.Counts.Scenes} scenes), {graph.Counts.Assets} assets, {graph.Counts.Issues} issues");
                 if (!parsed.Has("--once"))
                 {

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text;
 using System.Text.Json;
 using RustyTales.Cli;
 using RustyTales.Core.Authoring;
@@ -192,7 +193,7 @@ public sealed class WorkbenchGraphTests
         string css = await http.GetStringAsync("/workbench.css");
         Assert.Contains(".topbar", css, StringComparison.Ordinal);
         string js = await http.GetStringAsync("/workbench.js");
-        Assert.Contains("/api/graph", js, StringComparison.Ordinal);
+        Assert.Contains("\"api/graph\"", js, StringComparison.Ordinal);
 
         // 2. Health & Graph JSON
         using JsonDocument health = JsonDocument.Parse(await http.GetStringAsync("/api/health"));
@@ -327,6 +328,53 @@ public sealed class WorkbenchGraphTests
     }
 
     [Fact]
+    public async Task OneWorkbenchServesEveryModuleInItsSearchDirectoriesEachWithItsOwnState()
+    {
+        using WorkbenchServer server = new(null, [Path.Combine(Rules.RepositoryRoot, "modules")], [], "127.0.0.1", port: 0);
+        server.Start();
+        using HttpClient http = new(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = new Uri(server.Url) };
+
+        // With no module named, the first campaign by folder name is the default, and / opens its Studio.
+        using JsonDocument listing = JsonDocument.Parse(await http.GetStringAsync("/api/modules"));
+        Assert.Equal("crystal-keep", listing.RootElement.GetProperty("defaultModule").GetString());
+        List<string?> ids = [.. listing.RootElement.GetProperty("modules").EnumerateArray().Select(module => module.GetProperty("id").GetString())];
+        Assert.Contains("wizardry-delve", ids);
+        Assert.Contains("classic", ids);
+        using HttpResponseMessage root = await http.GetAsync("/?embed=1");
+        Assert.Equal(HttpStatusCode.Redirect, root.StatusCode);
+        Assert.Equal("/m/crystal-keep/?embed=1", root.Headers.Location?.OriginalString);
+        using HttpResponseMessage bare = await http.GetAsync("/m/wizardry-delve");
+        Assert.Equal("/m/wizardry-delve/", bare.Headers.Location?.OriginalString);
+
+        // Another module opens on first use, under its own prefix, with the same SPA and the module menu.
+        string html = await http.GetStringAsync("/m/wizardry-delve/");
+        Assert.Contains("id=\"module-switch\"", html, StringComparison.Ordinal);
+        Assert.Contains("src=\"workbench.js\"", html, StringComparison.Ordinal);
+        using JsonDocument health = JsonDocument.Parse(await http.GetStringAsync("/m/wizardry-delve/api/health"));
+        Assert.Equal("wizardry-delve", health.RootElement.GetProperty("module").GetString());
+        using JsonDocument asset = JsonDocument.Parse(await http.GetStringAsync("/m/wizardry-delve/api/definition?id=wizardry-art:tonic_icon&type=asset"));
+        Assert.Equal("wizardry-art", asset.RootElement.GetProperty("module").GetString());
+
+        // Live state belongs to one module: a post to Sample Crypt leaves Wizardry's untouched.
+        using StringContent live = new("""{ "connected": true, "area": "sample-crypt:entry_hall" }""", Encoding.UTF8, "application/json");
+        using HttpResponseMessage posted = await http.PostAsync("/m/sample-crypt/api/live-state", live);
+        posted.EnsureSuccessStatusCode();
+        using JsonDocument crypt = JsonDocument.Parse(await http.GetStringAsync("/m/sample-crypt/api/live-state"));
+        using JsonDocument wizardry = JsonDocument.Parse(await http.GetStringAsync("/m/wizardry-delve/api/live-state"));
+        Assert.True(crypt.RootElement.GetProperty("connected").GetBoolean());
+        Assert.False(wizardry.RootElement.GetProperty("connected").GetBoolean());
+        using JsonDocument opened = JsonDocument.Parse(await http.GetStringAsync("/api/modules"));
+        Assert.Equal(
+            ["crystal-keep", "sample-crypt", "wizardry-delve"],
+            opened.RootElement.GetProperty("modules").EnumerateArray().Where(module => module.GetProperty("open").GetBoolean()).Select(module => module.GetProperty("id").GetString()).Order());
+
+        // An unknown ID says where to look.
+        using HttpResponseMessage missing = await http.GetAsync("/m/no-such-module/api/health");
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.Contains("/api/modules", await missing.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task WorkbenchPlaytestEndpointsExposeStatusSpaTabAndValidateInactiveCommands()
     {
         using TempModules scratch = new();
@@ -348,8 +396,8 @@ public sealed class WorkbenchGraphTests
         Assert.Contains("id=\"map-tile-canvas\"", html, StringComparison.Ordinal);
         Assert.Contains("data-asset-cat=\"tileset\"", html, StringComparison.Ordinal);
         string js = await http.GetStringAsync("/workbench.js");
-        Assert.Contains("/api/playtest/status", js, StringComparison.Ordinal);
-        Assert.Contains("/api/playtest/start", js, StringComparison.Ordinal);
+        Assert.Contains("api/playtest/status", js, StringComparison.Ordinal);
+        Assert.Contains("\"api/playtest/start\"", js, StringComparison.Ordinal);
         Assert.Contains("inspectTileset", js, StringComparison.Ordinal);
         Assert.Contains("drawTilemapToCanvas", js, StringComparison.Ordinal);
 

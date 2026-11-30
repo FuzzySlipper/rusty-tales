@@ -197,7 +197,7 @@
   function assetUrl(qualifiedId) {
     if (!qualifiedId || !qualifiedId.includes(":")) return null;
     const [mod, id] = qualifiedId.split(":", 2);
-    return `/api/asset/${encodeURIComponent(mod)}/${encodeURIComponent(id)}`;
+    return `api/asset/${encodeURIComponent(mod)}/${encodeURIComponent(id)}`;
   }
 
   function findAsset(qualifiedId) {
@@ -325,7 +325,7 @@
 
   async function loadReviews() {
     try {
-      const res = await fetch("/api/reviews");
+      const res = await fetch("api/reviews");
       if (!res.ok) return;
       const data = await res.json();
       state.reviews = data.pins || [];
@@ -337,7 +337,7 @@
   }
 
   async function savePin(targetKind, target, status, note) {
-    const res = await fetch("/api/reviews", {
+    const res = await fetch("api/reviews", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ targetKind, target, status, note: note || "", author: "human" }),
@@ -349,7 +349,7 @@
   }
 
   async function resolvePin(id, resolution = "") {
-    const res = await fetch(`/api/reviews/${encodeURIComponent(id)}/resolve`, {
+    const res = await fetch(`api/reviews/${encodeURIComponent(id)}/resolve`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ resolution }),
@@ -361,7 +361,7 @@
   }
 
   async function deletePin(id) {
-    const res = await fetch(`/api/reviews/${encodeURIComponent(id)}`, { method: "DELETE" });
+    const res = await fetch(`api/reviews/${encodeURIComponent(id)}`, { method: "DELETE" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     await loadReviews();
     renderAll();
@@ -369,7 +369,7 @@
   }
 
   async function clearResolvedPins() {
-    const res = await fetch("/api/reviews/clear", {
+    const res = await fetch("api/reviews/clear", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status: "resolved" }),
@@ -384,7 +384,7 @@
     const status = document.getElementById("reload-status");
     status.textContent = reload ? "reloading…" : "loading…";
     try {
-      const res = await fetch(reload ? "/api/reload" : "/api/graph", {
+      const res = await fetch(reload ? "api/reload" : "api/graph", {
         method: reload ? "POST" : "GET",
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -392,7 +392,7 @@
       await loadReviews();
       if (!state.embedMode) {
         try {
-          const liveRes = await fetch("/api/live-state");
+          const liveRes = await fetch("api/live-state");
           if (liveRes.ok) {
             const live = await liveRes.json();
             if (live && live.connected && live.area) applyLiveState(live);
@@ -2473,7 +2473,7 @@
     sec.appendChild(el("h4", {}, "Definition JSON"));
     const pre = el("pre", { class: "json-block" }, "Loading…");
     sec.appendChild(pre);
-    fetch(`/api/definition?id=${encodeURIComponent(qualifiedId)}${defType ? `&type=${encodeURIComponent(defType)}` : ""}`)
+    fetch(`api/definition?id=${encodeURIComponent(qualifiedId)}${defType ? `&type=${encodeURIComponent(defType)}` : ""}`)
       .then((r) => r.json())
       .then((data) => {
         if (!data.ok) {
@@ -3060,7 +3060,7 @@
   async function refreshPlaytestStatus(probe = false) {
     if (state.embedMode) return null;
     try {
-      const res = await fetch(`/api/playtest/status${probe ? "?probe=1" : ""}`);
+      const res = await fetch(`api/playtest/status${probe ? "?probe=1" : ""}`);
       if (!res.ok) return null;
       const data = await res.json();
       state.playtest.status = data;
@@ -3087,7 +3087,7 @@
           seed: Number(seedEl?.value || 1) || 1,
           ...(lanEl?.checked ? { bindHost: "0.0.0.0" } : {}),
         };
-      const res = await fetch("/api/playtest/start", {
+      const res = await fetch("api/playtest/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -3117,7 +3117,7 @@
     state.playtest.busy = true;
     renderPlaytest();
     try {
-      const res = await fetch("/api/playtest/stop", { method: "POST" });
+      const res = await fetch("api/playtest/stop", { method: "POST" });
       const data = await res.json();
       setPlaytestMsg(data.message || "Stopped.", !data.ok);
       state.liveState = null;
@@ -3135,7 +3135,7 @@
     const cmdOut = document.getElementById("playtest-cmd-out");
     if (cmdOut) cmdOut.textContent = `Running: ${command}…`;
     try {
-      const res = await fetch("/api/playtest/command", {
+      const res = await fetch("api/playtest/command", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ command }),
@@ -3328,7 +3328,7 @@
   async function refreshPuppetsStatus() {
     if (state.embedMode) return null;
     try {
-      const res = await fetch("/api/puppets/status");
+      const res = await fetch("api/puppets/status");
       if (!res.ok) return null;
       state.puppets.status = await res.json();
       renderPuppets();
@@ -3346,7 +3346,7 @@
     try {
       const wsInput = document.getElementById("puppets-ws-input");
       const workspace = wsInput?.value?.trim() || undefined;
-      const res = await fetch("/api/puppets/start", {
+      const res = await fetch("api/puppets/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(workspace ? { workspace } : {}),
@@ -3372,7 +3372,7 @@
     state.puppets.busy = true;
     renderPuppets();
     try {
-      const res = await fetch("/api/puppets/stop", { method: "POST" });
+      const res = await fetch("api/puppets/stop", { method: "POST" });
       if (res.ok) state.puppets.status = await res.json();
       setPuppetsMsg("Puppet Studio stopped.");
     } catch (err) {
@@ -3391,7 +3391,7 @@
     try {
       const wsInput = document.getElementById("puppets-ws-input");
       const workspace = state.puppets.status?.workspace || wsInput?.value?.trim() || undefined;
-      const res = await fetch("/api/puppets/export", {
+      const res = await fetch("api/puppets/export", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ characterId, workspace }),
@@ -3424,8 +3424,49 @@
     if (iframe && state.puppets.iframeUrl) iframe.src = state.puppets.iframeUrl;
   });
 
+  // The module menu: every module this server can open, grouped by kind.
+  // Switching keeps the open tab, which rides along in the hash.
+  async function loadModuleMenu() {
+    const select = document.getElementById("module-switch");
+    try {
+      const res = await fetch("/api/modules");
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const listing = await res.json();
+      const current = state.graph?.module?.id;
+      select.replaceChildren();
+      for (const kind of ["campaign", "ruleset", "extension", "assets"]) {
+        const modules = listing.modules.filter((m) => m.kind === kind);
+        if (modules.length === 0) continue;
+        const group = document.createElement("optgroup");
+        group.label = kind === "assets" ? "Assets" : `${kind[0].toUpperCase()}${kind.slice(1)}s`;
+        for (const m of modules) {
+          const option = document.createElement("option");
+          option.value = m.id;
+          option.textContent = `${m.title} (${m.id})`;
+          option.selected = m.id === current;
+          group.append(option);
+        }
+        select.append(group);
+      }
+    } catch (err) {
+      select.replaceChildren(new Option(state.graph?.module?.id || "—"));
+      select.disabled = true;
+      select.title = `Could not list modules: ${err.message}`;
+    }
+  }
+
+  document.getElementById("module-switch").addEventListener("change", (event) => {
+    location.href = `/m/${encodeURIComponent(event.target.value)}/#${state.activeTab}`;
+  });
+
+
   loadGraph(false).then(() => {
+    const openingTab = location.hash.slice(1);
+    if (openingTab && document.querySelector(`.tab[data-tab="${CSS.escape(openingTab)}"]`)) {
+      switchTab(openingTab);
+    }
     if (!state.embedMode) {
+      loadModuleMenu();
       refreshPlaytestStatus(false);
       refreshPuppetsStatus();
     }
