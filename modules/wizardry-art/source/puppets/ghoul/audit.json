@@ -11,20 +11,20 @@
   "checks": {
     "contact": {
       "upperarm_r": {
-        "px": 16,
-        "ratio": 0.11
+        "px": 0,
+        "ratio": 0.0
       },
       "upperarm_l": {
-        "px": 135,
-        "ratio": 1.06
+        "px": 0,
+        "ratio": 0.0
       },
       "forearm_r": {
         "px": 0,
         "ratio": 0.0
       },
       "forearm_l": {
-        "px": 10,
-        "ratio": 0.09
+        "px": 0,
+        "ratio": 0.0
       }
     },
     "bleed": {
@@ -33,15 +33,15 @@
         "share": 0.0
       },
       "upperarm_l": {
-        "px": 0,
-        "share": 0.0
+        "px": 6,
+        "share": 0.001
       },
       "forearm_r": {
         "px": 0,
         "share": 0.0
       },
       "forearm_l": {
-        "px": 2,
+        "px": 0,
         "share": 0.0
       }
     },
@@ -73,7 +73,7 @@
     "attack",
     "recoil"
   ],
-  "clm_sha256": "74565adb0475526cb34e89823d4eee3f383e0b8ee491a1232d2103214ed15147",
+  "clm_sha256": "99422f16e35d2a8208bf4cfc28e8ab79df713701d7830cf18d2302146aeadd9d",
   "bake": {
     "folds": 0,
     "frames": 48,
@@ -122,10 +122,7 @@
     "smeared": [],
     "body_garments": {
       "upperarm_r": {
-        "topwear": 2640
-      },
-      "forearm_l": {
-        "topwear": 739
+        "topwear": 117
       }
     }
   }

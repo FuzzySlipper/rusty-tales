@@ -271,7 +271,7 @@
     "file": "sprites/dread_knight.png",
     "puppet": "puppets/dread_knight.clm",
     "frame_size": [
-      204,
+      203,
       192
     ],
     "frame_count": 48,

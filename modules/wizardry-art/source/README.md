@@ -29,8 +29,11 @@ The bone guard, dread knight, cultist and ghoul fill what their limbs cover from
 See-through layers (`<id>/seethrough/`, made by `tales puppet seethrough <id>
 --comfy 192.168.1.20:8188`: 1280 px, 30 steps, seed 42, on the GPU lab). A
 part with no layer keeps the smear: the dread knight's near arm and the
-cultist's upper arms (`audit.json` `backfill.smeared`). The layers also give
-the body back the clothing the joint cut put in an arm, so it no longer swings
+cultist's upper arms (`audit.json` `backfill.smeared`). Their arms are cut
+along the layers' outlines rather than the joint capsules' straight lines (an arm
+part the layers miss, such as the dread knight's near arm, keeps the capsules'
+cut; see puppet-studio's experiments/segmentation-bakeoff/). The layers also give
+the body back the clothing a cut put in an arm, so it no longer swings
 with it: the dread knight's and bone guard's tabard edges, the ghoul's shirt
 (`backfill.body_garments`). A new pick needs the layers made again. The gargoyle and the bodies use the smear. The ghoul was painted before the template asked
 unarmed figures for open hands, so its claws are clenched into fists; a
