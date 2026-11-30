@@ -83,7 +83,7 @@
     "attack",
     "recoil"
   ],
-  "clm_sha256": "576c4d23d52058d85064b977e4d20be65fdb34882bc8655cb4ad8fde09631733",
+  "clm_sha256": "1dbf239f6956fa8e99670a56c77abb951416674b4fa70e17a50bc7cc9938f5bf",
   "bake": {
     "folds": 0,
     "frames": 48,
@@ -123,6 +123,7 @@
     "smeared": [
       "upperarm_r",
       "upperarm_l"
-    ]
+    ],
+    "body_garments": {}
   }
 }
