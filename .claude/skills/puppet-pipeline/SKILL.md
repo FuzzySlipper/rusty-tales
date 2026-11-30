@@ -27,6 +27,11 @@ Rusty Tales specifics:
   previews are one per outfit and head, `puppet-studio wardrobe looks`)
   (the module's `.rusty-exclude` keeps `source/` out of the Game). Commit the
   module and its `source/`; build output is git-ignored.
+- Where a moving limb reveals smear (PS08, or a smear wedge under a raised arm), try
+  `tales puppet seethrough <char-dir> --comfy HOST:PORT` (a ComfyUI host with the See-through
+  nodes: the GPU lab or a Strix Halo; wrap it in `art-tools usage run`). Commit the
+  `seethrough/` layers it keeps, re-export with `tales puppet rebuild <char-dir>`, and switch
+  back with `tales puppet backfill <char-dir> smear`.
 - People who change clothes are wardrobes, not separate rigs: a plain base body per body type
   (picked like any character, bare-handed), then `tales puppet wardrobe new <module-dir>/source/puppets/<id> --base <body-dir> --body man`.
   Paint each outfit on every body in one call so they share a design:

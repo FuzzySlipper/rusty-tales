@@ -28,6 +28,11 @@ internal static class PuppetCommand
         + "  tales puppet rebuild <char-dir | folder of char-dirs> [--json]\n"
         + "      Rebuilds each picked character from its generation.json and re-exports it with the settings\n"
         + "      its last export-sheet --puppet recorded (tales-export.json); its build output stays for the Workbench.\n"
+        + "  tales puppet seethrough <char-dir> --comfy HOST:PORT [--seed N] [--json]\n"
+        + "      Splits the painting into See-through layers on a ComfyUI host with the nodes (kept in <char-dir>/seethrough/),\n"
+        + "      then backfills covered pixels from them and rebuilds; `tales puppet rebuild <char-dir>` re-exports it.\n"
+        + "  tales puppet backfill <char-dir> smear|seethrough [--json]\n"
+        + "      Chooses what fills behind each part (kept in generation.json fixes) and rebuilds.\n"
         + "  tales puppet heal <char-dir> [--no-bake] [--json]\n"
         + "  tales puppet measure <char-dir> [--floor <score>] [--keep-labels] [--json]\n"
         + "      Replaces pose.json's template joints with joints and the weapon grip measured on the painting (RTMW);\n"
@@ -76,8 +81,10 @@ internal static class PuppetCommand
             "pick" => PassThrough("pick", ToolArgs(rest), output, workingDirectory, BuildTimeoutMs),
             "generate" => PassThrough("generate", ToolArgs(rest), output, workingDirectory, GenerateTimeoutMs),
             "rebuild" => Rebuild(rest, output, workingDirectory),
+            "seethrough" => PassThrough("seethrough", ToolArgs(rest), output, workingDirectory, GenerateTimeoutMs),
+            "backfill" => PassThrough("backfill", ToolArgs(rest), output, workingDirectory, BuildTimeoutMs),
             "wardrobe" => Wardrobe(ToolArgs(rest), output, workingDirectory),
-            _ => output.UsageError($"Unknown puppet command '{args[0]}'. Puppet commands are new, generate, pick, rebuild, status, flags, measure, build, bake, heal, export-sheet and wardrobe.\n{Usage}"),
+            _ => output.UsageError($"Unknown puppet command '{args[0]}'. Puppet commands are new, generate, pick, rebuild, seethrough, backfill, status, flags, measure, build, bake, heal, export-sheet and wardrobe.\n{Usage}"),
         };
     }
 
