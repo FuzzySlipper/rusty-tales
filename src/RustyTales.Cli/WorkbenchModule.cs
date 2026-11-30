@@ -422,6 +422,42 @@ internal sealed class WorkbenchModule : IDisposable
             return;
         }
 
+        if (path == "/api/puppets/bake" && method == "POST")
+        {
+            bool missingOnly = false;
+            string? workspace = null;
+            using (StreamReader reader = new(request.InputStream, request.ContentEncoding))
+            {
+                string body = reader.ReadToEnd();
+                if (!string.IsNullOrWhiteSpace(body))
+                {
+                    try
+                    {
+                        using JsonDocument parsed = JsonDocument.Parse(body);
+                        JsonElement root = parsed.RootElement;
+                        if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("missing", out JsonElement missing) && missing.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                        {
+                            missingOnly = missing.GetBoolean();
+                        }
+
+                        if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("workspace", out JsonElement wsEl) && wsEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(wsEl.GetString()))
+                        {
+                            workspace = wsEl.GetString();
+                        }
+                    }
+                    catch (JsonException exception)
+                    {
+                        WriteJson(response, 400, new { ok = false, error = $"Invalid JSON: {exception.Message}" });
+                        return;
+                    }
+                }
+            }
+
+            (bool ok, string? error, object status) = _puppets.BakePreviews(missingOnly, workspace);
+            WriteJson(response, ok ? 202 : 400, ok ? status : new { ok = false, error, status });
+            return;
+        }
+
         if (path == "/api/puppets/stop" && method == "POST")
         {
             object status = _puppets.Stop();

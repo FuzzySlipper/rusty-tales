@@ -7,7 +7,7 @@ namespace RustyTales.Cli;
 /// <summary>
 /// Manages an on-demand embedded <c>puppet-studio serve</c> HTTP process for
 /// <see cref="WorkbenchServer"/>, exposing workspace discovery, start/stop lifecycle,
-/// one-click tight-union sheet export into the active module, and guaranteed teardown.
+/// one-click tight-union sheet export into the active module, preview bakes, and guaranteed teardown.
 /// </summary>
 internal sealed class PuppetStudioSession : IDisposable
 {
@@ -22,6 +22,37 @@ internal sealed class PuppetStudioSession : IDisposable
     private string? _activeUrl;
     private int _activePort;
     private bool _disposed;
+    private PreviewBake? _bake;
+
+    /// <summary>The Triage Wall draws each rig from this clip's bake.</summary>
+    public const string PreviewClip = "combat_reel";
+
+    private const int BakeTimeoutMs = 300_000;
+
+    /// <summary>One background run of <c>puppet-studio build --bake --frames</c> over a workspace's rigs; read and changed under the session lock.</summary>
+    private sealed class PreviewBake
+    {
+        public required string Workspace { get; init; }
+        public required bool MissingOnly { get; init; }
+        public required List<string> Pending { get; init; }
+        public int Total { get; init; }
+        public string? Current { get; set; }
+        public List<string> Baked { get; } = [];
+        public List<object> Failed { get; } = [];
+        public bool Running { get; set; } = true;
+
+        public object Report() => new
+        {
+            running = Running,
+            workspace = Workspace,
+            missingOnly = MissingOnly,
+            total = Total,
+            done = Baked.Count + Failed.Count,
+            current = Current,
+            baked = Baked.ToList(),
+            failed = Failed.ToList(),
+        };
+    }
 
     /// <param name="bindHost">Where puppet-studio listens: loopback, or 0.0.0.0 when the Workbench serves the LAN so its iframe loads from there too.</param>
     public PuppetStudioSession(string modulePath, string? explicitWorkspace = null, string bindHost = "127.0.0.1")
@@ -53,6 +84,7 @@ internal sealed class PuppetStudioSession : IDisposable
         string? url;
         int port;
         string? workspace;
+        object? bake;
         lock (_lock)
         {
             if (_process is not null && _process.HasExited)
@@ -64,6 +96,7 @@ internal sealed class PuppetStudioSession : IDisposable
             url = _activeUrl;
             port = _activePort;
             workspace = _activeWorkspace;
+            bake = _bake?.Report();
         }
 
         string? inspectWs = workspace ?? workspaces.FirstOrDefault();
@@ -83,8 +116,102 @@ internal sealed class PuppetStudioSession : IDisposable
             workspaces,
             moduleDir = Directory.Exists(_modulePath) ? _modulePath : null,
             openFlagCount = characters.Sum(c => c.OpenFlags),
+            missingPreviews = characters.Where(c => !c.BakedClips.Contains(PreviewClip)).Select(c => c.Id).ToList(),
             characters,
+            bake,
         };
+    }
+
+    /// <summary>
+    /// Starts baking previews in the background: every rig in the workspace, or with
+    /// <paramref name="missingOnly"/> only those without a <see cref="PreviewClip"/> bake.
+    /// A bake already running is left to finish; the status reports either one.
+    /// </summary>
+    public (bool Ok, string? Error, object Status) BakePreviews(bool missingOnly, string? requestedWorkspace = null)
+    {
+        string? executable = PuppetBridge.FindExecutable(_modulePath);
+        if (executable is null)
+        {
+            return (false, "puppet-studio executable was not found, so there is nothing to bake previews with. Clone it beside this repository (../puppet-studio), set PUPPET_STUDIO, or put it on PATH.", GetStatus());
+        }
+
+        string? workspace;
+        lock (_lock)
+        {
+            workspace = !string.IsNullOrWhiteSpace(requestedWorkspace)
+                ? Path.GetFullPath(requestedWorkspace)
+                : _activeWorkspace ?? _explicitWorkspace ?? PuppetBridge.DiscoverWorkspaces(_modulePath, null).FirstOrDefault();
+        }
+
+        if (workspace is null || !Directory.Exists(workspace))
+        {
+            return (false, "No puppet workspace to bake: this module has no source/puppets/ folder of rigs.", GetStatus());
+        }
+
+        List<string> rigs = PuppetBridge.ListCharacterDirs(workspace)
+            .Where(dir => !missingOnly || !PuppetBridge.ReadCharacterSummary(dir).BakedClips.Contains(PreviewClip))
+            .ToList();
+        PreviewBake run = new() { Workspace = workspace, MissingOnly = missingOnly, Pending = rigs, Total = rigs.Count };
+        lock (_lock)
+        {
+            if (_disposed)
+            {
+                return (false, "Workbench is shutting down.", GetStatus());
+            }
+
+            if (_bake is { Running: true })
+            {
+                return (true, null, GetStatus());
+            }
+
+            _bake = run;
+            run.Running = rigs.Count > 0;
+        }
+
+        if (rigs.Count > 0)
+        {
+            Thread worker = new(() => RunBake(executable, run)) { IsBackground = true, Name = "puppet preview bake" };
+            worker.Start();
+        }
+
+        return (true, null, GetStatus());
+    }
+
+    private void RunBake(string executable, PreviewBake run)
+    {
+        foreach (string rig in run.Pending)
+        {
+            string id = Path.GetFileName(rig);
+            lock (_lock)
+            {
+                if (_disposed)
+                {
+                    break;
+                }
+
+                run.Current = id;
+            }
+
+            PuppetBridge.PuppetToolResult built = PuppetBridge.RunTool(executable, ["build", rig, "--bake", "--frames", "--animation", PreviewClip], rig, BakeTimeoutMs);
+            lock (_lock)
+            {
+                if (built.Ok)
+                {
+                    run.Baked.Add(id);
+                }
+                else
+                {
+                    string error = built.Stderr.Trim() is { Length: > 0 } stderr ? stderr.Split('\n')[^1] : $"puppet-studio build exited with {built.ExitCode}";
+                    run.Failed.Add(new { id, error });
+                }
+            }
+        }
+
+        lock (_lock)
+        {
+            run.Current = null;
+            run.Running = false;
+        }
     }
 
     public (bool Ok, string? Error, object Status) Start(string? requestedWorkspace = null)
@@ -126,7 +253,7 @@ internal sealed class PuppetStudioSession : IDisposable
 
             if (_process is not null && !_process.HasExited && string.Equals(_activeWorkspace, workspace, StringComparison.Ordinal))
             {
-                return (true, null, GetStatusLocked(executable, workspace));
+                return (true, null, GetStatus());
             }
 
             StopLocked();
@@ -284,20 +411,6 @@ internal sealed class PuppetStudioSession : IDisposable
             StopLocked();
         }
     }
-
-    private object GetStatusLocked(string executable, string workspace) => new
-    {
-        ok = true,
-        available = true,
-        executable,
-        running = _process is not null && !_process.HasExited,
-        url = _activeUrl,
-        port = _activePort,
-        workspace,
-        workspaces = PuppetBridge.DiscoverWorkspaces(_modulePath, _explicitWorkspace),
-        moduleDir = Directory.Exists(_modulePath) ? _modulePath : null,
-        characters = PuppetBridge.ListCharacterDirs(workspace).Select(PuppetBridge.ReadCharacterSummary).ToList(),
-    };
 
     private void StopLocked()
     {

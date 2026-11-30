@@ -21,6 +21,79 @@ public sealed class PuppetIntegrationTests
     }
 
     [Fact]
+    public void TheWorkbenchBakesMissingPreviewsOrEveryRigAndReportsFailures()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using TempModules temp = new();
+        string moduleDir = Path.Combine(temp.Root, "art");
+        string workspace = Path.Combine(moduleDir, "source", "puppets");
+        foreach (string rig in new[] { "ghoul", "guard", "broken" })
+        {
+            Directory.CreateDirectory(Path.Combine(workspace, rig));
+            File.WriteAllText(Path.Combine(workspace, rig, "character.json"), "{}");
+        }
+
+        // The guard already has its preview.
+        Directory.CreateDirectory(Path.Combine(workspace, "guard", "baked", "combat_reel"));
+        File.WriteAllText(Path.Combine(workspace, "guard", "baked", "combat_reel", "sheet-manifest.json"), "{}");
+
+        // A stand-in puppet-studio: `build <rig> --bake ...` writes the preview's manifest, and fails for 'broken'.
+        string fake = Path.Combine(temp.Root, "puppet-studio");
+        File.WriteAllText(fake, """
+            #!/bin/sh
+            [ "$1" = build ] || exit 2
+            case "$2" in */broken) echo "PS02: no parts" >&2; exit 1 ;; esac
+            mkdir -p "$2/baked/combat_reel" && echo '{}' > "$2/baked/combat_reel/sheet-manifest.json" && echo "$2" >> "$2/../calls"
+            """);
+        File.SetUnixFileMode(fake, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        string? previous = Environment.GetEnvironmentVariable("PUPPET_STUDIO_BIN");
+        Environment.SetEnvironmentVariable("PUPPET_STUDIO_BIN", fake);
+        try
+        {
+            using PuppetStudioSession session = new(moduleDir);
+            JsonElement Status() => JsonSerializer.SerializeToElement(session.GetStatus());
+            JsonElement Finished()
+            {
+                for (int tries = 0; tries < 200; tries++)
+                {
+                    JsonElement status = Status();
+                    if (!status.GetProperty("bake").GetProperty("running").GetBoolean())
+                    {
+                        return status;
+                    }
+
+                    Thread.Sleep(25);
+                }
+
+                throw new TimeoutException("The preview bake never finished.");
+            }
+
+            Assert.Equal(["broken", "ghoul"], Status().GetProperty("missingPreviews").EnumerateArray().Select(id => id.GetString()).Order());
+
+            // Missing only: the guard is left alone, the broken rig's error is reported.
+            Assert.True(session.BakePreviews(missingOnly: true).Ok);
+            JsonElement missing = Finished();
+            Assert.Equal(["ghoul"], missing.GetProperty("bake").GetProperty("baked").EnumerateArray().Select(id => id.GetString()));
+            JsonElement failure = Assert.Single(missing.GetProperty("bake").GetProperty("failed").EnumerateArray());
+            Assert.Equal(("broken", "PS02: no parts"), (failure.GetProperty("id").GetString(), failure.GetProperty("error").GetString()));
+            Assert.Equal(["broken"], missing.GetProperty("missingPreviews").EnumerateArray().Select(id => id.GetString()));
+
+            // On demand: every rig again.
+            Assert.True(session.BakePreviews(missingOnly: false).Ok);
+            Assert.Equal(2, Finished().GetProperty("bake").GetProperty("baked").GetArrayLength());
+            Assert.Equal(3, File.ReadAllLines(Path.Combine(workspace, "calls")).Length);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PUPPET_STUDIO_BIN", previous);
+        }
+    }
+
+    [Fact]
     public void ARecordedExportReloadsWithPathsRelativeToItsCharacter()
     {
         using TempModules temp = new();

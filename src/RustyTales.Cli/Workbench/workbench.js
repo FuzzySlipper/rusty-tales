@@ -43,6 +43,10 @@
       status: null,
       busy: false,
       iframeUrl: null,
+      // Workspaces whose missing previews this page already asked to bake, so a rig
+      // that fails to bake isn't retried on every visit to the tab.
+      autoBaked: new Set(),
+      bakeTimer: null,
     },
   };
 
@@ -445,7 +449,7 @@
     if (tab === "reviews") renderReviews();
     if (tab === "issues") renderIssues();
     if (tab === "playtest") refreshPlaytestStatus(true);
-    if (tab === "puppets") refreshPuppetsStatus();
+    if (tab === "puppets") refreshPuppetsStatus(true);
   }
 
   function populateFilters() {
@@ -3339,19 +3343,97 @@
       const b = document.getElementById(id);
       if (b) b.disabled = state.puppets.busy || (!available && id === "btn-pup-launch");
     }
+
+    const bake = st?.bake;
+    for (const b of document.querySelectorAll(".pup-bake")) {
+      b.disabled = !available || chars.length === 0 || Boolean(bake?.running);
+      b.textContent = bake?.running ? `Baking ${bake.done}/${bake.total}…` : "Bake previews";
+      const missing = st?.missingPreviews?.length ?? 0;
+      b.title = missing > 0
+        ? `Rebake every rig's Triage Wall preview (${missing} missing)`
+        : "Rebake every rig's Triage Wall preview after editing it";
+    }
   }
 
-  async function refreshPuppetsStatus() {
+  async function refreshPuppetsStatus(bakeMissing = false) {
     if (state.embedMode) return null;
     try {
       const res = await fetch("api/puppets/status");
       if (!res.ok) return null;
-      state.puppets.status = await res.json();
+      const st = await res.json();
+      state.puppets.status = st;
       renderPuppets();
-      return state.puppets.status;
+      if (st.bake?.running) {
+        watchBake();
+      } else if (bakeMissing && st.available && st.workspace && st.missingPreviews?.length > 0 && !state.puppets.autoBaked.has(st.workspace)) {
+        // Opening the tab bakes the rigs the Triage Wall has nothing to draw for.
+        state.puppets.autoBaked.add(st.workspace);
+        bakePuppets(true);
+      }
+      return st;
     } catch {
       return null;
     }
+  }
+
+  // Bakes previews in the background: only rigs without one, or every rig.
+  async function bakePuppets(missingOnly) {
+    if (state.puppets.status?.bake?.running) return;
+    try {
+      const res = await fetch("api/puppets/bake", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ missing: missingOnly, workspace: state.puppets.status?.workspace || undefined }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.ok === false) {
+        setPuppetsMsg(data.error || `Bake failed (HTTP ${res.status})`, true);
+        if (data.status) state.puppets.status = data.status;
+        renderPuppets();
+        return;
+      }
+      state.puppets.status = data;
+      renderPuppets();
+      if (data.bake?.running) watchBake();
+    } catch (err) {
+      setPuppetsMsg(`Bake failed: ${err.message}`, true);
+    }
+  }
+
+  function bakeProgress(bake) {
+    const doing = bake.current ? ` (${bake.current})` : "";
+    return `Baking ${bake.missingOnly ? "missing " : ""}previews: ${bake.done}/${bake.total}${doing}…`;
+  }
+
+  // Polls a running bake, then reloads the Triage Wall so it draws the new bakes.
+  function watchBake() {
+    if (state.puppets.bakeTimer) return;
+    setPuppetsMsg(bakeProgress(state.puppets.status.bake));
+    state.puppets.bakeTimer = setInterval(async () => {
+      let st;
+      try {
+        const res = await fetch("api/puppets/status");
+        if (!res.ok) return;
+        st = await res.json();
+      } catch {
+        return;
+      }
+      state.puppets.status = st;
+      const bake = st.bake;
+      if (bake?.running) {
+        setPuppetsMsg(bakeProgress(bake));
+        renderPuppets();
+        return;
+      }
+      clearInterval(state.puppets.bakeTimer);
+      state.puppets.bakeTimer = null;
+      const failed = bake?.failed || [];
+      const done = `Baked ${bake?.baked?.length ?? 0} preview${bake?.baked?.length === 1 ? "" : "s"}`;
+      setPuppetsMsg(failed.length === 0 ? `${done}.` : `${done}; ${failed.map((f) => `${f.id}: ${f.error}`).join("; ")}`, failed.length > 0);
+      const iframe = document.getElementById("puppets-iframe");
+      if (iframe && state.puppets.iframeUrl) iframe.src = state.puppets.iframeUrl;
+      renderPuppets();
+    }, 1000);
   }
 
   async function startPuppets() {
@@ -3431,6 +3513,7 @@
   document.getElementById("btn-pup-launch")?.addEventListener("click", () => startPuppets());
   document.getElementById("btn-pup-refresh")?.addEventListener("click", () => refreshPuppetsStatus());
   document.getElementById("btn-pup-stop")?.addEventListener("click", () => stopPuppets());
+  for (const b of document.querySelectorAll(".pup-bake")) b.addEventListener("click", () => bakePuppets(false));
   document.getElementById("btn-pup-export")?.addEventListener("click", () => {
     const sel = document.getElementById("puppets-export-char");
     if (sel?.value) exportPuppet(sel.value);

@@ -22,7 +22,8 @@ Rusty Tales specifics:
 - puppet-studio is found as `PUPPET_STUDIO` (its checkout), `PUPPET_STUDIO_BIN`, PATH, or a
   `puppet-studio` checkout beside any folder above the working directory (worktrees included).
 - `tales puppet rebuild <module-dir>/source/puppets` rebuilds every character,
-  re-exports it, leaving its build and bakes for the Workbench's Puppets tab
+  re-exports it, leaving its build and bakes for the Workbench's Puppets tab (which also bakes
+  missing previews itself when opened, and every rig's on **Bake previews**)
   (the module's `.rusty-exclude` keeps `source/` out of the Game). Commit the
   module and its `source/`; build output is git-ignored.
 - People who change clothes are wardrobes, not separate rigs: a plain base body per body type
