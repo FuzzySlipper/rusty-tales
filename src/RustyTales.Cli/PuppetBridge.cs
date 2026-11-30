@@ -293,6 +293,50 @@ internal static class PuppetBridge
     public static bool IsWardrobeDir(string path) =>
         Directory.Exists(path) && File.Exists(Path.Combine(path, "wardrobe.json"));
 
+    /// <summary>The wardrobes directly inside a workspace, in ordinal order.</summary>
+    public static List<string> ListWardrobeDirs(string workspace)
+    {
+        string full = Path.GetFullPath(workspace);
+        if (!Directory.Exists(full))
+        {
+            return [];
+        }
+
+        return Directory.EnumerateDirectories(full)
+            .Where(IsWardrobeDir)
+            .OrderBy(Path.GetFileName, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    /// <summary>
+    /// True when a look (each outfit or none, with each head or the base's) has no Triage Wall
+    /// preview: puppet-studio's <c>wardrobe looks</c> bakes each into
+    /// <c>baked/looks/&lt;outfit&gt;/&lt;head&gt;/</c> and records it in <c>bake.json</c> there.
+    /// </summary>
+    public static bool WardrobeLacksLookPreviews(string wardrobeDir)
+    {
+        List<string> outfits = ["none"];
+        List<string> heads = ["base"];
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(wardrobeDir, "wardrobe.json")));
+            foreach ((string key, List<string> names) in new[] { ("outfits", outfits), ("heads", heads) })
+            {
+                if (doc.RootElement.TryGetProperty(key, out JsonElement entries) && entries.ValueKind == JsonValueKind.Object)
+                {
+                    names.AddRange(entries.EnumerateObject().Select(entry => entry.Name));
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            // An unreadable record: bake it, and puppet-studio reports what is wrong with it.
+            return true;
+        }
+
+        return outfits.Any(outfit => heads.Any(head => !File.Exists(Path.Combine(wardrobeDir, "baked", "looks", outfit, head, "bake.json"))));
+    }
+
     public static List<string> ListCharacterDirs(string workspaceOrCharDir)
     {
         string full = Path.GetFullPath(workspaceOrCharDir);

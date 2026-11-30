@@ -41,13 +41,24 @@ public sealed class PuppetIntegrationTests
         Directory.CreateDirectory(Path.Combine(workspace, "guard", "baked", "combat_reel"));
         File.WriteAllText(Path.Combine(workspace, "guard", "baked", "combat_reel", "sheet-manifest.json"), "{}");
 
-        // A stand-in puppet-studio: `build <rig> --bake ...` writes the preview's manifest, and fails for 'broken'.
+        // A wardrobe with one outfit and no heads has two looks; only the bare one has its preview.
+        string wardrobe = Path.Combine(workspace, "adventurer");
+        Directory.CreateDirectory(Path.Combine(wardrobe, "baked", "looks", "none", "base"));
+        File.WriteAllText(Path.Combine(wardrobe, "wardrobe.json"), """{ "spec": "puppet-wardrobe/1", "base": "../guard", "outfits": { "plate": {} }, "heads": {} }""");
+        File.WriteAllText(Path.Combine(wardrobe, "baked", "looks", "none", "base", "bake.json"), "{}");
+
+        // A stand-in puppet-studio: `build <rig> --bake ...` writes the preview's manifest, and fails for 'broken';
+        // `wardrobe looks <dir>` writes the plate look's record. Each call is logged with its arguments.
         string fake = Path.Combine(temp.Root, "puppet-studio");
         File.WriteAllText(fake, """
             #!/bin/sh
+            if [ "$1" = wardrobe ]; then
+              mkdir -p "$3/baked/looks/plate/base" && echo '{}' > "$3/baked/looks/plate/base/bake.json" && echo "$*" >> "$3/../calls"
+              exit 0
+            fi
             [ "$1" = build ] || exit 2
             case "$2" in */broken) echo "PS02: no parts" >&2; exit 1 ;; esac
-            mkdir -p "$2/baked/combat_reel" && echo '{}' > "$2/baked/combat_reel/sheet-manifest.json" && echo "$2" >> "$2/../calls"
+            mkdir -p "$2/baked/combat_reel" && echo '{}' > "$2/baked/combat_reel/sheet-manifest.json" && echo "$*" >> "$2/../calls"
             """);
         File.SetUnixFileMode(fake, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         string? previous = Environment.GetEnvironmentVariable("PUPPET_STUDIO_BIN");
@@ -72,20 +83,23 @@ public sealed class PuppetIntegrationTests
                 throw new TimeoutException("The preview bake never finished.");
             }
 
-            Assert.Equal(["broken", "ghoul"], Status().GetProperty("missingPreviews").EnumerateArray().Select(id => id.GetString()).Order());
+            Assert.Equal(["adventurer", "broken", "ghoul"], Status().GetProperty("missingPreviews").EnumerateArray().Select(id => id.GetString()).Order());
 
-            // Missing only: the guard is left alone, the broken rig's error is reported.
+            // Missing only: the guard is left alone, the wardrobe bakes just its missing looks, the broken rig's error is reported.
             Assert.True(session.BakePreviews(missingOnly: true).Ok);
             JsonElement missing = Finished();
-            Assert.Equal(["ghoul"], missing.GetProperty("bake").GetProperty("baked").EnumerateArray().Select(id => id.GetString()));
+            Assert.Equal(["adventurer", "ghoul"], missing.GetProperty("bake").GetProperty("baked").EnumerateArray().Select(id => id.GetString()).Order());
+            Assert.Contains($"wardrobe looks {wardrobe} --missing", File.ReadAllLines(Path.Combine(workspace, "calls")));
             JsonElement failure = Assert.Single(missing.GetProperty("bake").GetProperty("failed").EnumerateArray());
             Assert.Equal(("broken", "PS02: no parts"), (failure.GetProperty("id").GetString(), failure.GetProperty("error").GetString()));
             Assert.Equal(["broken"], missing.GetProperty("missingPreviews").EnumerateArray().Select(id => id.GetString()));
 
-            // On demand: every rig again.
+            // On demand: every rig and every look again.
             Assert.True(session.BakePreviews(missingOnly: false).Ok);
-            Assert.Equal(2, Finished().GetProperty("bake").GetProperty("baked").GetArrayLength());
-            Assert.Equal(3, File.ReadAllLines(Path.Combine(workspace, "calls")).Length);
+            Assert.Equal(3, Finished().GetProperty("bake").GetProperty("baked").GetArrayLength());
+            string[] calls = File.ReadAllLines(Path.Combine(workspace, "calls"));
+            Assert.Equal(5, calls.Length);
+            Assert.Equal($"wardrobe looks {wardrobe}", calls[^3..].Single(call => call.StartsWith("wardrobe", StringComparison.Ordinal)));
         }
         finally
         {

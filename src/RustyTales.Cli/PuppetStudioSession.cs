@@ -24,12 +24,15 @@ internal sealed class PuppetStudioSession : IDisposable
     private bool _disposed;
     private PreviewBake? _bake;
 
-    /// <summary>The Triage Wall draws each rig from this clip's bake.</summary>
+    /// <summary>The Triage Wall draws each rig from this clip's bake, and each wardrobe look from its own.</summary>
     public const string PreviewClip = "combat_reel";
 
     private const int BakeTimeoutMs = 300_000;
 
-    /// <summary>One background run of <c>puppet-studio build --bake --frames</c> over a workspace's rigs; read and changed under the session lock.</summary>
+    /// <summary>
+    /// One background run over a workspace's rigs (<c>puppet-studio build --bake --frames</c>) and
+    /// wardrobes (<c>puppet-studio wardrobe looks</c>); read and changed under the session lock.
+    /// </summary>
     private sealed class PreviewBake
     {
         public required string Workspace { get; init; }
@@ -103,6 +106,7 @@ internal sealed class PuppetStudioSession : IDisposable
         List<PuppetBridge.PuppetCharacterSummary> characters = inspectWs is not null
             ? PuppetBridge.ListCharacterDirs(inspectWs).Select(PuppetBridge.ReadCharacterSummary).ToList()
             : [];
+        List<string> wardrobes = inspectWs is not null ? PuppetBridge.ListWardrobeDirs(inspectWs) : [];
 
         return new
         {
@@ -116,15 +120,18 @@ internal sealed class PuppetStudioSession : IDisposable
             workspaces,
             moduleDir = Directory.Exists(_modulePath) ? _modulePath : null,
             openFlagCount = characters.Sum(c => c.OpenFlags),
-            missingPreviews = characters.Where(c => !c.BakedClips.Contains(PreviewClip)).Select(c => c.Id).ToList(),
+            missingPreviews = characters.Where(c => !c.BakedClips.Contains(PreviewClip)).Select(c => c.Id)
+                .Concat(wardrobes.Where(PuppetBridge.WardrobeLacksLookPreviews).Select(Path.GetFileName))
+                .ToList(),
             characters,
             bake,
         };
     }
 
     /// <summary>
-    /// Starts baking previews in the background: every rig in the workspace, or with
-    /// <paramref name="missingOnly"/> only those without a <see cref="PreviewClip"/> bake.
+    /// Starts baking previews in the background: every rig and wardrobe look in the workspace, or
+    /// with <paramref name="missingOnly"/> only rigs without a <see cref="PreviewClip"/> bake and
+    /// wardrobes' looks without a preview.
     /// A bake already running is left to finish; the status reports either one.
     /// </summary>
     public (bool Ok, string? Error, object Status) BakePreviews(bool missingOnly, string? requestedWorkspace = null)
@@ -150,6 +157,7 @@ internal sealed class PuppetStudioSession : IDisposable
 
         List<string> rigs = PuppetBridge.ListCharacterDirs(workspace)
             .Where(dir => !missingOnly || !PuppetBridge.ReadCharacterSummary(dir).BakedClips.Contains(PreviewClip))
+            .Concat(PuppetBridge.ListWardrobeDirs(workspace).Where(dir => !missingOnly || PuppetBridge.WardrobeLacksLookPreviews(dir)))
             .ToList();
         PreviewBake run = new() { Workspace = workspace, MissingOnly = missingOnly, Pending = rigs, Total = rigs.Count };
         lock (_lock)
@@ -192,7 +200,10 @@ internal sealed class PuppetStudioSession : IDisposable
                 run.Current = id;
             }
 
-            PuppetBridge.PuppetToolResult built = PuppetBridge.RunTool(executable, ["build", rig, "--bake", "--frames", "--animation", PreviewClip], rig, BakeTimeoutMs);
+            string[] args = PuppetBridge.IsWardrobeDir(rig)
+                ? ["wardrobe", "looks", rig, .. run.MissingOnly ? new[] { "--missing" } : []]
+                : ["build", rig, "--bake", "--frames", "--animation", PreviewClip];
+            PuppetBridge.PuppetToolResult built = PuppetBridge.RunTool(executable, args, rig, BakeTimeoutMs);
             lock (_lock)
             {
                 if (built.Ok)
@@ -201,7 +212,9 @@ internal sealed class PuppetStudioSession : IDisposable
                 }
                 else
                 {
-                    string error = built.Stderr.Trim() is { Length: > 0 } stderr ? stderr.Split('\n')[^1] : $"puppet-studio build exited with {built.ExitCode}";
+                    // Wardrobe commands report as JSON on stdout; builds on stderr.
+                    string error = built.Json?["error"]?.GetValue<string>()
+                        ?? (built.Stderr.Trim() is { Length: > 0 } stderr ? stderr.Split('\n')[^1] : $"puppet-studio {args[0]} exited with {built.ExitCode}");
                     run.Failed.Add(new { id, error });
                 }
             }

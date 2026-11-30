@@ -112,7 +112,7 @@ dotnet run --project src/RustyTales.Cli -- workbench modules/ultima-vale --puppe
 Workbench includes **Flow Overview**, **2D Area Maps** (auto-tiled canvas +
 reachability), **Events & Scenes**, **Art & Assets** (including the Tileset
 3×3 auto-tile seam tester), **Puppets** (embedded `puppet-studio serve`, which bakes
-missing rig previews when the tab opens and on **Bake previews**, plus
+missing rig and wardrobe-look previews when the tab opens and on **Bake previews**, plus
 one-click sheet export), **Review Queue**, **Diagnostics**, and a live
 browser-streamed **Playtest** tab (`rusty dev --output stream --live-debug`).
 
