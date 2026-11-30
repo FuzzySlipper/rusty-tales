@@ -4,7 +4,8 @@
 #
 #   scripts/workbench-service.sh install [--port N] [--host ADDR]
 #       Writes ~/.config/systemd/user/rusty-tales-workbench.service and starts it
-#       (default port 4173, host 0.0.0.0 so the LAN can open it).
+#       (default port 4173, host 0.0.0.0 so the LAN can open it; the playtest
+#       games and puppet-studio it starts then listen on the LAN too).
 #   scripts/workbench-service.sh restart    Rebuilds the CLI and restarts; run after Workbench or Core changes.
 #   scripts/workbench-service.sh status     Shows the unit and its last log lines.
 #   scripts/workbench-service.sh run ...    What the unit runs: publish the CLI, then serve.
@@ -65,7 +66,7 @@ EOF
     exec dotnet "$out/tales.dll" workbench --no-open "$@"
     ;;
   *)
-    sed -n '2,14p' "$0"
+    sed -n '2,15p' "$0"
     exit 2
     ;;
 esac

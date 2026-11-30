@@ -8,6 +8,19 @@ namespace RustyTales.Tests;
 public sealed class PuppetIntegrationTests
 {
     [Fact]
+    public void AModulesSourcePuppetsAreItsPuppetStudioWorkspace()
+    {
+        using TempModules temp = new();
+        string moduleDir = Path.Combine(temp.Root, "art");
+        string workspace = Path.Combine(moduleDir, "source", "puppets");
+        Directory.CreateDirectory(Path.Combine(workspace, "ghoul"));
+        File.WriteAllText(Path.Combine(workspace, "ghoul", "character.json"), "{}");
+        Directory.CreateDirectory(Path.Combine(moduleDir, "puppets"));
+
+        Assert.Equal(workspace, PuppetBridge.DiscoverWorkspaces(moduleDir).First());
+    }
+
+    [Fact]
     public void ARecordedExportReloadsWithPathsRelativeToItsCharacter()
     {
         using TempModules temp = new();

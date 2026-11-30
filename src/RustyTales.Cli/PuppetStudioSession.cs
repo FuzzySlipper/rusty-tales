@@ -18,13 +18,16 @@ internal sealed class PuppetStudioSession : IDisposable
 
     private Process? _process;
     private string? _activeWorkspace;
+    private readonly string _bindHost;
     private string? _activeUrl;
     private int _activePort;
     private bool _disposed;
 
-    public PuppetStudioSession(string modulePath, string? explicitWorkspace = null)
+    /// <param name="bindHost">Where puppet-studio listens: loopback, or 0.0.0.0 when the Workbench serves the LAN so its iframe loads from there too.</param>
+    public PuppetStudioSession(string modulePath, string? explicitWorkspace = null, string bindHost = "127.0.0.1")
     {
         _modulePath = Path.GetFullPath(modulePath);
+        _bindHost = bindHost;
         _explicitWorkspace = string.IsNullOrWhiteSpace(explicitWorkspace) ? null : Path.GetFullPath(explicitWorkspace);
     }
 
@@ -144,7 +147,7 @@ internal sealed class PuppetStudioSession : IDisposable
         psi.ArgumentList.Add("serve");
         psi.ArgumentList.Add(workspace);
         psi.ArgumentList.Add("--host");
-        psi.ArgumentList.Add("127.0.0.1");
+        psi.ArgumentList.Add(_bindHost);
         psi.ArgumentList.Add("--port");
         psi.ArgumentList.Add(port.ToString(System.Globalization.CultureInfo.InvariantCulture));
 

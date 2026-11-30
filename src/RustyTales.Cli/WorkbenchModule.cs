@@ -28,6 +28,7 @@ internal sealed class WorkbenchModule : IDisposable
     private ModuleGraph _graph;
     private string? _liveStateJson;
 
+    /// <param name="childBindHost">Where the playtest game and puppet-studio listen (0.0.0.0 when the Workbench serves the LAN), or null for loopback.</param>
     /// <param name="urlFor">A module's Studio URL by ID; a playtest posts this module's live state back to it.</param>
     public WorkbenchModule(
         string modulePath,
@@ -37,7 +38,8 @@ internal sealed class WorkbenchModule : IDisposable
         int port,
         string? reviewsPath,
         string? gameProject,
-        string? puppetsDir)
+        string? puppetsDir,
+        string? childBindHost)
     {
         _modulePath = Path.GetFullPath(modulePath);
         _searchDirectories = searchDirectories;
@@ -46,8 +48,8 @@ internal sealed class WorkbenchModule : IDisposable
         Id = _graph.Module.Id;
         Url = urlFor(Id);
         _reviews = new ReviewStore(reviewsPath ?? ReviewStore.DefaultPathFor(_modulePath, Id), Id);
-        _playtest = new PlaytestSession(_modulePath, Id, _graph.Module.Kind, Url, port, gameProject);
-        _puppets = new PuppetStudioSession(_modulePath, puppetsDir);
+        _playtest = new PlaytestSession(_modulePath, Id, _graph.Module.Kind, Url, port, gameProject, childBindHost);
+        _puppets = new PuppetStudioSession(_modulePath, puppetsDir, childBindHost ?? "127.0.0.1");
     }
 
     public string Id { get; }

@@ -380,6 +380,20 @@
     if (state.lastInspector) state.lastInspector();
   }
 
+  // The Workbench starts the playtest game and puppet-studio on its own machine and
+  // reports them on 127.0.0.1; a browser that reached it from elsewhere uses its address.
+  function reachable(url) {
+    try {
+      const target = new URL(url);
+      const loopback = (host) => host === "127.0.0.1" || host === "localhost" || host === "[::1]";
+      if (loopback(target.hostname) && !loopback(location.hostname)) {
+        target.hostname = location.hostname;
+        return target.toString();
+      }
+    } catch {}
+    return url;
+  }
+
   async function loadGraph(reload = false) {
     const status = document.getElementById("reload-status");
     status.textContent = reload ? "reloading…" : "loading…";
@@ -2990,7 +3004,7 @@
     if (btnQuickstart) btnQuickstart.hidden = !isCampaign;
 
     if (running) {
-      const url = st.session.url;
+      const url = reachable(st.session.url);
       if (pill) { pill.textContent = st.managedByWorkbench ? "streaming" : "attached"; pill.className = "pill pill-ok"; }
       if (urlLabel) urlLabel.textContent = `${url}${st.session.instance ? ` (${st.session.instance})` : ""}`;
       if (liveControls) liveControls.hidden = false;
@@ -3288,10 +3302,11 @@
     if (frameWrap) frameWrap.hidden = !running;
 
     if (running) {
-      if (popout) popout.href = st.url;
-      if (iframe && state.puppets.iframeUrl !== st.url) {
-        state.puppets.iframeUrl = st.url;
-        iframe.src = st.url;
+      const url = reachable(st.url);
+      if (popout) popout.href = url;
+      if (iframe && state.puppets.iframeUrl !== url) {
+        state.puppets.iframeUrl = url;
+        iframe.src = url;
       }
     } else {
       state.puppets.iframeUrl = null;

@@ -43,6 +43,7 @@ internal sealed class PlaytestSession : IDisposable
     private readonly string _workbenchUrl;
     private readonly int _workbenchPort;
     private readonly string? _gameProject;
+    private readonly string? _defaultBindHost;
     private readonly string? _workspaceRoot;
     private readonly object _lock = new();
 
@@ -55,8 +56,10 @@ internal sealed class PlaytestSession : IDisposable
         string moduleKind,
         string workbenchUrl,
         int workbenchPort,
-        string? gameProject = null)
+        string? gameProject = null,
+        string? defaultBindHost = null)
     {
+        _defaultBindHost = defaultBindHost;
         _modulePath = Path.GetFullPath(modulePath);
         _moduleId = moduleId;
         _moduleKind = moduleKind;
@@ -205,10 +208,11 @@ internal sealed class PlaytestSession : IDisposable
             "--instance", instance,
             "--label", $"workbench:{_moduleId}",
         ];
-        if (!string.IsNullOrWhiteSpace(options.BindHost))
+        // A Workbench serving the LAN starts its games there too, so the browser that opened it can show the stream.
+        if ((string.IsNullOrWhiteSpace(options.BindHost) ? _defaultBindHost : options.BindHost.Trim()) is string bindHost)
         {
             args.Add("--bind-host");
-            args.Add(options.BindHost.Trim());
+            args.Add(bindHost);
         }
 
         if (options.Port is int requestedPort and > 0)

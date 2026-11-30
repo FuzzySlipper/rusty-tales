@@ -289,7 +289,7 @@ internal static class PuppetBridge
                 }
             }
 
-            foreach (string rel in new[] { "puppets", Path.Combine("art-src", "puppets"), Path.Combine("art", "puppets") })
+            foreach (string rel in new[] { Path.Combine("source", "puppets"), "puppets", Path.Combine("art-src", "puppets"), Path.Combine("art", "puppets") })
             {
                 string candidate = Path.Combine(cursor.FullName, rel);
                 if (Directory.Exists(candidate) && ListCharacterDirs(candidate).Count > 0)

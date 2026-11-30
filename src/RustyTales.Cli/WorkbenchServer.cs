@@ -27,6 +27,7 @@ internal sealed class WorkbenchServer : IDisposable
     private readonly string? _reviewsPath;
     private readonly string? _gameProject;
     private readonly string? _puppetsDir;
+    private readonly string? _childBindHost;
     private readonly HttpListener _listener;
     private readonly CancellationTokenSource _cts = new();
     private readonly object _modulesLock = new();
@@ -59,6 +60,8 @@ internal sealed class WorkbenchServer : IDisposable
             ?? FirstCampaign()
             ?? throw new InvalidOperationException($"No modules were found in {string.Join(", ", _searchDirectories)}. Give a module path or a --modules directory that holds module folders.");
 
+        // Off loopback, the playtest game and puppet-studio listen on every interface so the browser can load them.
+        _childBindHost = host is "127.0.0.1" or "localhost" or "::1" ? null : "0.0.0.0";
         string prefixHost = host is "0.0.0.0" or "*" ? "+" : host;
         string displayHost = host is "0.0.0.0" or "*" or "+" ? "127.0.0.1" : host;
         (_listener, Port) = BindListener(prefixHost, port);
@@ -217,7 +220,8 @@ internal sealed class WorkbenchServer : IDisposable
             Port,
             isDefault ? _reviewsPath : null,
             _gameProject,
-            isDefault ? _puppetsDir : null);
+            isDefault ? _puppetsDir : null,
+            _childBindHost);
     }
 
     /// <summary>The open module <paramref name="id"/>, opening it from the catalogue on first use; null when no module has that ID.</summary>
