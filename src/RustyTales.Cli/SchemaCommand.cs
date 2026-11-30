@@ -130,7 +130,7 @@ internal static class SchemaCommand
         [
             "Follow .claude/skills/puppet-pipeline/SKILL.md (and puppet-studio's). Rigs live in their module's source/puppets/<id>/ beside a README that says what they are.",
             "Once per machine: ../puppet-studio/bin/puppet-studio setup-measure (the pinned RTMW venv); pick an idle ComfyUI host with `art-tools status`.",
-            "Paint candidates from a template: tales puppet new <module-dir> <id> --template humanoid-armsclear|beast-crouched-winged --style <style> --subject \"...\" --seeds 1,2,3 [--colour REGION=#RRGGBB]... [--weapon-kind sword --weapon-subject \"...\" --weapon-seeds 4,5] --comfy HOST:PORT. Own pose-locked art instead: puppet-studio init <char-dir> --source <png> --pose <pose.json> --measure.",
+            "Paint candidates from a template: tales puppet new <module-dir> <id> --template humanoid-armsclear|beast-crouched-winged --style <style> --subject \"...\" --seeds 1,2,3 [--colour REGION=#RRGGBB]... [--weapon-kind sword --weapon-subject \"...\" --weapon-seeds 4,5] --comfy HOST:PORT. Own pose-locked art instead: tales puppet init <char-dir> --source <png> --pose <pose.json> --measure; on a busy background add --cutout alphaanything --describe \"the whole figure\" --comfy HOST:PORT (a host with the AlphaAnything nodes, den-m5), which keeps the painting's pixels under AlphaAnything's alpha; compare cutout/alphaanything.png with source_rgba.png.",
             "Rank by the rig audits: tales puppet pick <char-dir> --score [--weapon-seed N]; then build the choice: tales puppet pick <char-dir> --seed N [--weapon-seed M] --prune. Joints and the weapon grip are measured on the painting; never hand-tune them.",
             "Read audit.json and build/audit/sheet.png: ship status ok. Each PS07-PS11 warning names its fix; record a checked joint with pick --pivot JOINT=X,Y (kept in generation.json).",
             "tales puppet export-sheet <char-dir> --module <module-dir> --defs puppets.json --puppet --height <px> --world-height <cells> writes puppets/<id>.clm, its fallback sheet and definition, and records its settings in tales-export.json. Match --height and --world-height to the module's other figures (their tales-export.json): same frame height, and a world height in cells that sizes the body beside them.",
@@ -159,6 +159,7 @@ internal static class SchemaCommand
                     "tales puppet new <module-dir> <id> --template <id> --style <id> --subject \"...\" --seeds 1,2,3 [...] --comfy HOST:PORT [--json]",
                     "tales puppet pick <char-dir> (--score [--weapon-seed N] | --seed N [--weapon-seed N] [--pivot JOINT=X,Y]... [--prune]) [--json]",
                     "tales puppet generate <char-dir> --from-record --comfy HOST:PORT [--json]",
+                    "tales puppet init <char-dir> --source <painting.png> --pose <pose.json> [--measure] [--cutout key|alphaanything --describe \"...\" --comfy HOST:PORT [--cutout-model klein|qwen]] [--json]",
                     "tales puppet rebuild <char-dir | folder of char-dirs> [--json]",
                     "tales puppet seethrough <char-dir> --comfy HOST:PORT [--seed N] [--json]",
                     "tales puppet backfill <char-dir> smear|seethrough [--json]",

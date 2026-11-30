@@ -108,6 +108,44 @@ public sealed class PuppetIntegrationTests
     }
 
     [Fact]
+    public void InitHandsPuppetStudioThePaintingAndPoseFromWhereTalesRuns()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using TempModules temp = new();
+        string fake = Path.Combine(temp.Root, "puppet-studio");
+        File.WriteAllText(fake, """
+            #!/bin/sh
+            echo "$*" > "$(dirname "$0")/calls"
+            echo '{"status": "ok"}'
+            """);
+        File.SetUnixFileMode(fake, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        string? previous = Environment.GetEnvironmentVariable("PUPPET_STUDIO_BIN");
+        Environment.SetEnvironmentVariable("PUPPET_STUDIO_BIN", fake);
+        try
+        {
+            using StringWriter output = new();
+            int code = TalesCli.Run(
+                ["puppet", "init", "art/ghoul", "--source", "paint/ghoul.png", "--pose", "paint/pose.json",
+                 "--cutout", "alphaanything", "--describe", "the ghoul", "--comfy", "m5:8188", "--json"],
+                output, temp.Root);
+
+            Assert.Equal(0, code);
+            string root = temp.Root;
+            Assert.Equal(
+                $"init {root}/art/ghoul --source {root}/paint/ghoul.png --pose {root}/paint/pose.json --cutout alphaanything --describe the ghoul --comfy m5:8188",
+                File.ReadAllText(Path.Combine(root, "calls")).Trim());
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PUPPET_STUDIO_BIN", previous);
+        }
+    }
+
+    [Fact]
     public void ARecordedExportReloadsWithPathsRelativeToItsCharacter()
     {
         using TempModules temp = new();

@@ -33,6 +33,11 @@ internal static class PuppetCommand
         + "      then backfills covered pixels from them and rebuilds; `tales puppet rebuild <char-dir>` re-exports it.\n"
         + "  tales puppet backfill <char-dir> smear|seethrough [--json]\n"
         + "      Chooses what fills behind each part (kept in generation.json fixes) and rebuilds.\n"
+        + "  tales puppet init <char-dir> --source <painting.png> --pose <pose.json> [--measure]\n"
+        + "      [--cutout key|alphaanything --describe \"the whole figure\" --comfy HOST:PORT [--cutout-model klein|qwen]] [--json]\n"
+        + "      Starts a character from art not made from a template (hand-drawn, imported). key removes a flat background;\n"
+        + "      alphaanything cuts the described figure out of a busy one on ComfyUI (den-m5), keeping the painting's pixels\n"
+        + "      (kept in <char-dir>/cutout/; look at cutout/alphaanything.png beside source_rgba.png).\n"
         + "  tales puppet heal <char-dir> [--no-bake] [--json]\n"
         + "  tales puppet measure <char-dir> [--floor <score>] [--keep-labels] [--json]\n"
         + "      Replaces pose.json's template joints with joints and the weapon grip measured on the painting (RTMW);\n"
@@ -78,13 +83,14 @@ internal static class PuppetCommand
             "measure" => Measure(rest, output, workingDirectory),
             "export-sheet" => ExportSheet(rest, output, workingDirectory),
             "new" => New(ToolArgs(rest), output, workingDirectory),
+            "init" => Init(ToolArgs(rest), output, workingDirectory),
             "pick" => PassThrough("pick", ToolArgs(rest), output, workingDirectory, BuildTimeoutMs),
             "generate" => PassThrough("generate", ToolArgs(rest), output, workingDirectory, GenerateTimeoutMs),
             "rebuild" => Rebuild(rest, output, workingDirectory),
             "seethrough" => PassThrough("seethrough", ToolArgs(rest), output, workingDirectory, GenerateTimeoutMs),
             "backfill" => PassThrough("backfill", ToolArgs(rest), output, workingDirectory, BuildTimeoutMs),
             "wardrobe" => Wardrobe(ToolArgs(rest), output, workingDirectory),
-            _ => output.UsageError($"Unknown puppet command '{args[0]}'. Puppet commands are new, generate, pick, rebuild, seethrough, backfill, status, flags, measure, build, bake, heal, export-sheet and wardrobe.\n{Usage}"),
+            _ => output.UsageError($"Unknown puppet command '{args[0]}'. Puppet commands are new, generate, pick, init, rebuild, seethrough, backfill, status, flags, measure, build, bake, heal, export-sheet and wardrobe.\n{Usage}"),
         };
     }
 
@@ -380,6 +386,30 @@ internal static class PuppetCommand
 
         List<string> toolArgs = ["generate", charDir, .. args.Skip(2)];
         return EmitToolResult("new", charDir, PuppetBridge.RunTool(exe!, toolArgs, workingDirectory, GenerateTimeoutMs), output);
+    }
+
+    /// <summary>Starts a character from non-template art (puppet-studio init); --source and --pose are resolved here.</summary>
+    private static int Init(List<string> args, Output output, string workingDirectory)
+    {
+        if (args.Count == 0 || args[0].StartsWith("--", StringComparison.Ordinal))
+        {
+            return output.UsageError("Usage: tales puppet init <char-dir> --source <painting.png> --pose <pose.json> [puppet-studio init options]; see `tales puppet --help`.");
+        }
+
+        string charDir = Path.GetFullPath(args[0], workingDirectory);
+        if (!TryRequireExecutable(workingDirectory, output, out string? exe))
+        {
+            return TalesCli.Invalid;
+        }
+
+        List<string> toolArgs = ["init", charDir];
+        for (int index = 1; index < args.Count; index++)
+        {
+            bool path = args[index - 1] is "--source" or "--pose";
+            toolArgs.Add(path ? Path.GetFullPath(args[index], workingDirectory) : args[index]);
+        }
+
+        return EmitToolResult("init", charDir, PuppetBridge.RunTool(exe!, toolArgs, workingDirectory, GenerateTimeoutMs), output);
     }
 
     /// <summary>Runs a puppet-studio command on one character folder, passing its options through.</summary>

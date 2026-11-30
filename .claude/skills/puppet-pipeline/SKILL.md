@@ -33,6 +33,9 @@ Rusty Tales specifics:
   nodes: the GPU lab or a Strix Halo; wrap it in `art-tools usage run`). Commit the
   `seethrough/` layers it keeps, re-export with `tales puppet rebuild <char-dir>`, and switch
   back with `tales puppet backfill <char-dir> smear`.
+- Art not made from a template starts with `tales puppet init <char-dir> --source <png> --pose <pose.json> --measure`;
+  on a busy background add `--cutout alphaanything --describe "the whole figure" --comfy HOST:PORT` (den-m5)
+  and compare `cutout/alphaanything.png` with `source_rgba.png` before rigging on.
 - People who change clothes are wardrobes, not separate rigs: a plain base body per body type
   (picked like any character, bare-handed), then `tales puppet wardrobe new <module-dir>/source/puppets/<id> --base <body-dir> --body man`.
   Paint each outfit on every body in one call so they share a design:
