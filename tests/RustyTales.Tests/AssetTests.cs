@@ -8,7 +8,7 @@ namespace RustyTales.Tests;
 /// <summary>Presentation assets: RGBA PNG images, wall-set frames and kind-checked references.</summary>
 public sealed class AssetTests
 {
-    private static string Image(string name) => Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures", "images", name);
+    internal static string Image(string name) => Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures", "images", name);
 
     [Fact]
     public void TheImageCheckAgreesWithTheEngineRenderer()

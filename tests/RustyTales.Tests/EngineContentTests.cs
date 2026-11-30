@@ -34,6 +34,48 @@ public sealed class EngineContentTests
     }
 
     [Fact]
+    public void WhatAModulesRustyExcludeLeavesOutIsOutOfItsFilesContainerAndIdentity()
+    {
+        using TempModules scratch = new();
+        string art = scratch.Module("art", "assets");
+        string bare = scratch.Module("art", "assets", directory: "bare");
+        foreach (string module in new[] { art, bare })
+        {
+            Directory.CreateDirectory(Path.Combine(module, "sprites"));
+            File.Copy(AssetTests.Image("rgba-32x96.png"), Path.Combine(module, "sprites", "y.png"));
+        }
+
+        File.WriteAllText(Path.Combine(art, BundleExclusions.FileName), BundleExclusions.Standard + "drafts/*.png\n");
+        scratch.Write("art/source/x.png", "a painting");
+        scratch.Write("art/source/puppets/guard/build/puppet.clm", "tool output");
+        scratch.Write("art/sprites/Thumbs.db", "Explorer");
+        scratch.Write("art/drafts/a.png", "a draft");
+        scratch.Write("art/drafts/keep/b.png", "kept: * matches one segment");
+        scratch.Write("bare/drafts/keep/b.png", "kept: * matches one segment");
+
+        DirectoryModuleSource source = new(art);
+        Assert.Equal(["drafts/keep/b.png", "module.json", "sprites/y.png"], source.ListFiles("art", []));
+        Assert.False(source.Contains("source/x.png"));
+        Assert.Equal(new DirectoryModuleSource(bare).Identity, source.Identity);
+
+        // The Engine packs the same files, so the container has the directory's identity.
+        string container = Pack(art, scratch);
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            using ProductContentBundle bundle = ProductContentBundle.OpenContainer(engine.Content, container);
+            Assert.Equal(source.Identity, new BundleModuleSource(bundle).Identity);
+            Assert.DoesNotContain(bundle.Entries.ToArray(), entry => entry.Path.StartsWith("source/", StringComparison.Ordinal));
+        });
+
+        // An asset can't point at a file the module leaves out.
+        scratch.Write("art/a.json", """{ "type": "asset", "id": "a", "media": "image", "file": "drafts/a.png" }""");
+        ModuleDiagnostic diagnostic = Assert.Single(ModuleLoader.Load(art, []).Diagnostics);
+        Assert.Equal(("asset.file", "$.file"), (diagnostic.Rule, diagnostic.JsonPath));
+        Assert.Contains(BundleExclusions.FileName, diagnostic.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void CampaignFromContainersPlaysAndSavesLikeDirectories()
     {
         using TempModules scratch = new();

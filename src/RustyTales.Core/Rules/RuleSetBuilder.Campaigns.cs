@@ -39,6 +39,10 @@ public sealed partial class RuleSetBuilder
                 {
                     Error(definition, "asset.file", "$.file", SourceProblem(file));
                 }
+                else if (source.Excludes(file))
+                {
+                    Error(definition, "asset.file", "$.file", ExcludedProblem(file));
+                }
                 else if (!source.Contains(file))
                 {
                     Error(definition, "asset.file", "$.file", $"There is no file '{file}' in module '{definition.Module}' ({source.PathOf(file)}).");
@@ -874,6 +878,12 @@ public sealed partial class RuleSetBuilder
             + "Export the runtime file outside it (for example sprites/ or puppets/) and point here.";
     }
 
+    private static string ExcludedProblem(string file)
+    {
+        return $"'{file}' is left out of the module by its {BundleExclusions.FileName}, so the Game never has it. "
+            + $"Point at a file the module ships, or remove the pattern that matches it from {BundleExclusions.FileName}.";
+    }
+
     /// <summary>A wardrobe belongs to a puppet and names each param's choices once.</summary>
     private void CheckWardrobe(Definition asset)
     {
@@ -934,6 +944,12 @@ public sealed partial class RuleSetBuilder
         if (InSource(file))
         {
             Error(asset, "asset.puppet", "$.puppet", SourceProblem(file));
+            return;
+        }
+
+        if (source.Excludes(file))
+        {
+            Error(asset, "asset.puppet", "$.puppet", ExcludedProblem(file));
             return;
         }
 

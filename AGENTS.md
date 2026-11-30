@@ -74,9 +74,10 @@ desktop Game and any future web client produce identical seeded rolls and saves.
 - Keep everything used to make a module's files in its `source/` folder:
   prompts, generator scripts and seeds, source art, rig or tool workspaces,
   and a `README.md` with the steps from them to the runtime files. Export
-  runtime files outside it (`sprites/`, `puppets/`, ...). Git-ignore tool
-  build output there and delete it before running the Game: the Engine
-  stages every file under `modules/`. Cross-module canon and reference
+  runtime files outside it (`sprites/`, `puppets/`, ...). Each module's
+  `.rusty-exclude` (`source/**`, `**/Thumbs.db`) leaves that folder out of
+  its staged bundle, `rusty dev` reloads, packed containers and identity, so
+  tool output may stay there; git-ignore it. Cross-module canon and reference
   material stays outside the modules.
 - Animated figures are puppet-studio puppets made in a module's
   `source/puppets/`: follow `.claude/skills/puppet-pipeline/SKILL.md` and

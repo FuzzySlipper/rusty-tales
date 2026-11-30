@@ -29,6 +29,13 @@ public abstract class ModuleSource
 
     public abstract bool Contains(string relativePath);
 
+    /// <summary>
+    /// True when the module's <c>.rusty-exclude</c> leaves the file out of its
+    /// bundle (<see cref="BundleExclusions"/>). Only a directory has excluded
+    /// files: a bundle or container never had them.
+    /// </summary>
+    public virtual bool Excludes(string relativePath) => false;
+
     /// <exception cref="IOException">The file can't be read.</exception>
     /// <exception cref="UnauthorizedAccessException">The file can't be read.</exception>
     public abstract byte[] Read(string relativePath);
@@ -56,30 +63,37 @@ public abstract class ModuleSource
 /// <summary>A module directory on disk.</summary>
 public sealed class DirectoryModuleSource : ModuleSource
 {
+    private readonly BundleExclusions _exclusions;
     private string? _identity;
 
     public DirectoryModuleSource(string directory)
     {
         Directory = System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(directory));
+        _exclusions = BundleExclusions.Read(Directory);
     }
 
     public string Directory { get; }
 
     public override string Location => Directory;
 
-    /// <summary>Hashes every file under the directory the first time it is asked for.</summary>
+    /// <summary>Hashes every file the bundle keeps the first time it is asked for, as the Engine does.</summary>
     public override string Identity => _identity ??= IdentityOf(
         System.IO.Directory.EnumerateFiles(Directory, "*", SearchOption.AllDirectories)
-            .Select(file => (Relative(file), SHA256.HashData(File.ReadAllBytes(file)))));
+            .Select(Relative)
+            .Where(file => !_exclusions.Excludes(file))
+            .Select(file => (file, SHA256.HashData(File.ReadAllBytes(PathOf(file))))));
 
+    /// <summary>The files the bundle keeps: <c>.rusty-exclude</c> leaves the rest out.</summary>
     public override IReadOnlyList<string> ListFiles(string? module, List<ModuleDiagnostic> diagnostics)
     {
         List<string> files = [];
         List(Directory, files, module, diagnostics);
-        return files.Order(StringComparer.Ordinal).ToList();
+        return files.Where(file => !_exclusions.Excludes(file)).Order(StringComparer.Ordinal).ToList();
     }
 
-    public override bool Contains(string relativePath) => File.Exists(PathOf(relativePath));
+    public override bool Contains(string relativePath) => !Excludes(relativePath) && File.Exists(PathOf(relativePath));
+
+    public override bool Excludes(string relativePath) => _exclusions.Excludes(relativePath);
 
     public override byte[] Read(string relativePath) => File.ReadAllBytes(PathOf(relativePath));
 

@@ -27,7 +27,7 @@ internal static class PuppetCommand
         + "      Repaints every seed a character's generation.json records (puppet-studio generate options pass through).\n"
         + "  tales puppet rebuild <char-dir | folder of char-dirs> [--json]\n"
         + "      Rebuilds each picked character from its generation.json and re-exports it with the settings\n"
-        + "      its last export-sheet --puppet recorded (tales-export.json), then removes rig build output.\n"
+        + "      its last export-sheet --puppet recorded (tales-export.json); its build output stays for the Workbench.\n"
         + "  tales puppet heal <char-dir> [--no-bake] [--json]\n"
         + "  tales puppet measure <char-dir> [--floor <score>] [--keep-labels] [--json]\n"
         + "      Replaces pose.json's template joints with joints and the weapon grip measured on the painting (RTMW);\n"
@@ -478,7 +478,6 @@ internal static class PuppetCommand
                 }
             }
 
-            PuppetBridge.RemoveBuildOutput(charDir);
             results.Add(new RebuildRow(Path.GetFileName(charDir), status, warnings, exported, failure));
         }
 

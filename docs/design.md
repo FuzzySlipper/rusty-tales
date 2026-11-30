@@ -107,11 +107,18 @@ sheets, with a `README.md` saying how to regenerate the runtime files from
 them. Nothing under `source/` is read as a definition, and an asset may not
 point into it (`asset.file`, `asset.puppet`); runtime files are exported
 beside it (`sprites/`, `puppets/`). Build outputs that tools write inside it
-are git-ignored. It still travels with the module's files and content
-identity: the Engine stages every file of a content bundle, so leaving it out
-of the identity would split the CLI's directory identity from the Game's
-bundle identity, and saves record it. Keep it to sources worth keeping, not
-intermediates.
+are git-ignored.
+
+Every module directory has a `.rusty-exclude` that leaves `source/**` and
+`**/Thumbs.db` out of the module. It is the Engine's rule for a content
+bundle: excluded files are not staged, don't trigger a `rusty dev` reload,
+aren't packed into the module's container, and aren't part of its content
+identity. Core applies the same rule (`BundleExclusions`) when it lists and
+hashes a module directory and when `workspace build` stages it, so the CLI's
+directory identity, the Game's bundle identity and a release's container
+identity agree, and intermediates and tool output (puppet builds and bakes)
+can stay under `source/` while the Game runs. An asset may not point at an
+excluded file.
 
 ### Kinds
 

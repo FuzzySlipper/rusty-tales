@@ -256,17 +256,24 @@ public static class WorkspaceBuilder
         }
     }
 
+    /// <summary>Copies the files the module's bundle keeps; its <c>.rusty-exclude</c> leaves the rest behind.</summary>
     private static IReadOnlyList<string> CopyModule(string source, string destination)
     {
         Directory.CreateDirectory(destination);
+        BundleExclusions exclusions = BundleExclusions.Read(source);
         List<string> included = [];
         foreach (string file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
         {
-            string relative = Path.GetRelativePath(source, file);
+            string relative = Path.GetRelativePath(source, file).Replace(Path.DirectorySeparatorChar, '/');
+            if (exclusions.Excludes(relative))
+            {
+                continue;
+            }
+
             string target = Path.Combine(destination, relative);
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             File.Copy(file, target, overwrite: true);
-            included.Add(relative.Replace(Path.DirectorySeparatorChar, '/'));
+            included.Add(relative);
         }
 
         return included;

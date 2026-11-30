@@ -30,6 +30,7 @@ modules/<id>/ staged as Engine content bundles (or packed as containers)
 | `src/RustyTales.Core/Modules/ModuleSearchPaths.cs` | Search directories from `--modules` and `tales.json` |
 | `src/RustyTales.Core/Modules/ModuleResolver.cs` | Version selection, load order, cycles and kind rules |
 | `src/RustyTales.Core/Modules/ModuleSource.cs` | Where a module's files come from (`DirectoryModuleSource` on disk), and its content identity |
+| `src/RustyTales.Core/Modules/BundleExclusions.cs` | A module's `.rusty-exclude`, read with the Engine's matching rule, so a directory lists and hashes only what its bundle and container keep; `Standard` is what every module and genre kit writes |
 | `src/RustyTales.Core/Modules/ModuleContainers.cs` | Core's `IModuleContainerOpener` / `OpenedModuleContainer` seam for reading packaged `.rpak` containers without depending on `Rusty.Engine` |
 | `src/RustyTales.Core/Modules/ModuleCatalog.cs` | The candidate modules a load picks requirements from: module directories and installed containers in the search directories |
 | `src/RustyTales.Core/Modules/PngImage.cs` | Checking an asset image is a PNG the renderer admits (8-bit RGBA) and reading its size |
@@ -112,7 +113,7 @@ modules/<id>/ staged as Engine content bundles (or packed as containers)
 | `src/ui/panels/` | One renderer per play panel: status line (with `⚙ Workbench` toggle), log, portraits (with persistent combat floating-text layer), map (foes in combat), controls (with tactical Move-first actions and unavailable-action inspection), interactive `combatOverlay.js` (projected tactical pathfinding grid with click-to-preview / click-to-confirm movement, click-to-target reticles with click-site error messages, and sprite floating combat text across all 3 combat modes), inventory (`inventory.js`: paperdoll between equipment slots, stats, and a scrolling pack grid; pointer drag and drop, click-to-place and double-tap all send `move`, dropping on a portrait passes an item when members carry their own packs, and a discard box confirms first), overlays (game menu, member sheet with derived values and an Inventory button, shop with stock counts and disabled sold-out buys, temple, trainer), and optional in-game Workbench debug surface (`workbench.js`, `F9`) bridging live state, click-to-jump commands, and gameplay quick bug-pinning |
 | `src/ui/screens/` | The title and party-creation screens (showing live rolled stats, racial modifiers, class eligibility and re-roll controls across roll, array, point-buy and boost systems) |
 | `modules/` | First-party module sources; `tales.json` makes it the workspace search directory |
-| `modules/<id>/source/` | What made a module but doesn't run (prompts, generator scripts, source art, rig workspaces, a `README.md` on regenerating): skipped by `DefinitionFiles`, refused as an asset or puppet path by `RuleSetBuilder`, but still part of the bundle and its identity |
+| `modules/<id>/source/` | What made a module but doesn't run (prompts, generator scripts, source art, rig workspaces, a `README.md` on regenerating): skipped by `DefinitionFiles`, refused as an asset or puppet path by `RuleSetBuilder`, and left out of the bundle, container and identity by the module's `.rusty-exclude` |
 | `modules/classic/` | The first ruleset: first-edition rules from OGL content, with `PROVENANCE.md` and `LICENSE-OGL.txt` |
 | `modules/fate-condensed/` | Fate Condensed's conflict rules from the CC BY SRD, with `PROVENANCE.md` and `LICENSE-CC-BY-3.0.txt`: skills, stress and consequences, no races or classes |
 | `modules/universal-d100/` | Basic Roleplaying's d100 rules from Chaosium's ORC Content Document, with `PROVENANCE.md` (ORC notices) and `LICENSE-ORC.txt`: rolled characteristics, skills by profession, dodge and shield parry, armour, major wounds |
@@ -154,8 +155,8 @@ are ambiguous only when their content identities differ. Files are
 read in path order either way, so both see definitions in the same order.
 
 A module's content identity is the Engine's bundle identity: SHA-256 over each
-file's relative path, a zero byte and that file's SHA-256, in path order. A
-directory computes it on first use; a bundle or container already carries it
+file's relative path, a zero byte and that file's SHA-256, in path order,
+over the files its `.rusty-exclude` keeps. A directory computes it on first use; a bundle or container already carries it
 (`ProductContentBundle.Identity`). The same files give the same identity
 however they are stored, so a save made from source directories loads in the
 Game and the other way round. Every problem becomes a `ModuleDiagnostic` with a rule

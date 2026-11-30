@@ -108,6 +108,14 @@ public static partial class GenreKits
         {
             throw new InvalidOperationException($"Unhandled genre kit '{kit.Id}'.");
         }
+
+        foreach (string moduleDir in new[] { rulesDir, artDir, campaignDir })
+        {
+            if (Directory.Exists(moduleDir))
+            {
+                WriteText(moduleDir, BundleExclusions.FileName, BundleExclusions.Standard);
+            }
+        }
     }
 
     private static void WriteText(string root, string relativePath, string content)

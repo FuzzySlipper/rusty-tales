@@ -142,24 +142,6 @@ internal static class PuppetBridge
             Wear: record["wear"] is JsonObject worn ? worn.ToDictionary(pair => pair.Key, pair => pair.Value!.GetValue<string>()) : null);
     }
 
-    /// <summary>
-    /// Deletes a rig's regenerable build output (build/, baked/, parts/, label_overlay.png): the
-    /// Engine stages every file under modules/, and none of these are sources.
-    /// </summary>
-    public static void RemoveBuildOutput(string charDir)
-    {
-        foreach (string dir in new[] { "build", "baked", "parts" })
-        {
-            string path = Path.Combine(charDir, dir);
-            if (Directory.Exists(path))
-            {
-                Directory.Delete(path, recursive: true);
-            }
-        }
-
-        File.Delete(Path.Combine(charDir, "label_overlay.png"));
-    }
-
     public static readonly IReadOnlyList<ClipSpec> DefaultClips =
     [
         new("idle", "idle", Loop: true),
