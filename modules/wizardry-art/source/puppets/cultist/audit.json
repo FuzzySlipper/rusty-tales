@@ -83,7 +83,7 @@
     "attack",
     "recoil"
   ],
-  "clm_sha256": "c6d962f5a7e36d7fa913db6c89e6161ee6e60d3cb931e81fc6f6c41bfecda51c",
+  "clm_sha256": "2c23546bfff19c61abeecd65b42c0de555240170eff57a5b441bd61c98d96bfd",
   "bake": {
     "folds": 0,
     "frames": 48,
