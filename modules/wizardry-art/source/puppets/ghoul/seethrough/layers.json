@@ -1,0 +1,102 @@
+{
+  "painting_sha256": "a1c2d9d366e8d8a34428d69ec8995cbe8acbc2b504db8eeb7145b1b21f7eb8d8",
+  "frame": [
+    1280,
+    1280
+  ],
+  "models": {
+    "layers": "layerdifforg/seethroughv0.0.2_layerdiff3d",
+    "depth": "layerdifforg/seethroughv0.0.1_marigold"
+  },
+  "seed": 42,
+  "resolution": 1280,
+  "steps": 30,
+  "depth_resolution": 720,
+  "seconds": 136,
+  "layers": [
+    {
+      "name": "face",
+      "file": "face.png",
+      "left": 595,
+      "top": 88,
+      "depth": 0.216983
+    },
+    {
+      "name": "eyewhite",
+      "file": "eyewhite.png",
+      "left": 698,
+      "top": 146,
+      "depth": 0.217112
+    },
+    {
+      "name": "ears",
+      "file": "ears.png",
+      "left": 603,
+      "top": 178,
+      "depth": 0.217983
+    },
+    {
+      "name": "irides-l",
+      "file": "irides-l.png",
+      "left": 696,
+      "top": 143,
+      "depth": 0.226063
+    },
+    {
+      "name": "irides-r",
+      "file": "irides-r.png",
+      "left": 646,
+      "top": 140,
+      "depth": 0.227951
+    },
+    {
+      "name": "back-hair",
+      "file": "back-hair.png",
+      "left": 581,
+      "top": 189,
+      "depth": 0.521317
+    },
+    {
+      "name": "handwear-r",
+      "file": "handwear-r.png",
+      "left": 242,
+      "top": 285,
+      "depth": 0.658047
+    },
+    {
+      "name": "neck",
+      "file": "neck.png",
+      "left": 605,
+      "top": 183,
+      "depth": 0.71106
+    },
+    {
+      "name": "topwear",
+      "file": "topwear.png",
+      "left": 456,
+      "top": 227,
+      "depth": 0.773438
+    },
+    {
+      "name": "legwear",
+      "file": "legwear.png",
+      "left": 417,
+      "top": 637,
+      "depth": 0.82748
+    },
+    {
+      "name": "footwear",
+      "file": "footwear.png",
+      "left": 355,
+      "top": 1046,
+      "depth": 0.841423
+    },
+    {
+      "name": "handwear-l",
+      "file": "handwear-l.png",
+      "left": 716,
+      "top": 301,
+      "depth": 0.902344
+    }
+  ]
+}

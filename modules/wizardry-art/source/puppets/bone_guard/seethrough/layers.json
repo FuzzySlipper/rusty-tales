@@ -1,0 +1,60 @@
+{
+  "painting_sha256": "9c4162e9b349ed4e13b764779438e236430d4178bae6f32dd8a71c336a1939a8",
+  "frame": [
+    1280,
+    1280
+  ],
+  "models": {
+    "layers": "layerdifforg/seethroughv0.0.2_layerdiff3d",
+    "depth": "layerdifforg/seethroughv0.0.1_marigold"
+  },
+  "seed": 42,
+  "resolution": 1280,
+  "steps": 30,
+  "depth_resolution": 720,
+  "seconds": 102,
+  "layers": [
+    {
+      "name": "face",
+      "file": "face.png",
+      "left": 645,
+      "top": 96,
+      "depth": 0.228046
+    },
+    {
+      "name": "handwear-r",
+      "file": "handwear-r.png",
+      "left": 237,
+      "top": 226,
+      "depth": 0.403013
+    },
+    {
+      "name": "topwear",
+      "file": "topwear.png",
+      "left": 420,
+      "top": 195,
+      "depth": 0.578125
+    },
+    {
+      "name": "neck",
+      "file": "neck.png",
+      "left": 611,
+      "top": 170,
+      "depth": 0.615845
+    },
+    {
+      "name": "footwear",
+      "file": "footwear.png",
+      "left": 402,
+      "top": 1033,
+      "depth": 0.765625
+    },
+    {
+      "name": "handwear-l",
+      "file": "handwear-l.png",
+      "left": 713,
+      "top": 342,
+      "depth": 0.858173
+    }
+  ]
+}

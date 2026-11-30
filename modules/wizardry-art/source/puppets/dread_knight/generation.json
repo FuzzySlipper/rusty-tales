@@ -75,5 +75,8 @@
     "weapon": [
       9602
     ]
+  },
+  "fixes": {
+    "backfill": "seethrough"
   }
 }

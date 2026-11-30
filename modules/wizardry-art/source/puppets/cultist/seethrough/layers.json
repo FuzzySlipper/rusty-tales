@@ -1,0 +1,102 @@
+{
+  "painting_sha256": "4a9564a6a1f59e2ce135879f4555ac2cb015568fd59a3af118d700e0874a01c1",
+  "frame": [
+    1280,
+    1280
+  ],
+  "models": {
+    "layers": "layerdifforg/seethroughv0.0.2_layerdiff3d",
+    "depth": "layerdifforg/seethroughv0.0.1_marigold"
+  },
+  "seed": 42,
+  "resolution": 1280,
+  "steps": 30,
+  "depth_resolution": 720,
+  "seconds": 102,
+  "layers": [
+    {
+      "name": "eyewhite-r",
+      "file": "eyewhite-r.png",
+      "left": 648,
+      "top": 170,
+      "depth": 0.337278
+    },
+    {
+      "name": "nose",
+      "file": "nose.png",
+      "left": 686,
+      "top": 201,
+      "depth": 0.35261
+    },
+    {
+      "name": "eyewhite-l",
+      "file": "eyewhite-l.png",
+      "left": 693,
+      "top": 173,
+      "depth": 0.383354
+    },
+    {
+      "name": "eyebrow-r",
+      "file": "eyebrow-r.png",
+      "left": 634,
+      "top": 167,
+      "depth": 0.385544
+    },
+    {
+      "name": "mouth",
+      "file": "mouth.png",
+      "left": 683,
+      "top": 244,
+      "depth": 0.402578
+    },
+    {
+      "name": "face",
+      "file": "face.png",
+      "left": 632,
+      "top": 133,
+      "depth": 0.403578
+    },
+    {
+      "name": "ears",
+      "file": "ears.png",
+      "left": 684,
+      "top": 163,
+      "depth": 0.404578
+    },
+    {
+      "name": "eyebrow-l",
+      "file": "eyebrow-l.png",
+      "left": 693,
+      "top": 166,
+      "depth": 0.482407
+    },
+    {
+      "name": "neck",
+      "file": "neck.png",
+      "left": 603,
+      "top": 171,
+      "depth": 0.65625
+    },
+    {
+      "name": "topwear",
+      "file": "topwear.png",
+      "left": 392,
+      "top": 100,
+      "depth": 0.68215
+    },
+    {
+      "name": "handwear-r",
+      "file": "handwear-r.png",
+      "left": 279,
+      "top": 417,
+      "depth": 0.71072
+    },
+    {
+      "name": "handwear-l",
+      "file": "handwear-l.png",
+      "left": 807,
+      "top": 399,
+      "depth": 0.820312
+    }
+  ]
+}

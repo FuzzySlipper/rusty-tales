@@ -1,0 +1,102 @@
+{
+  "painting_sha256": "aeb9d7fa8f50233a6dfe0a3afa4588f553d410b2004f7e63bb1f3719c26f1bbf",
+  "frame": [
+    1280,
+    1280
+  ],
+  "models": {
+    "layers": "layerdifforg/seethroughv0.0.2_layerdiff3d",
+    "depth": "layerdifforg/seethroughv0.0.1_marigold"
+  },
+  "seed": 42,
+  "resolution": 1280,
+  "steps": 30,
+  "depth_resolution": 720,
+  "seconds": 102,
+  "layers": [
+    {
+      "name": "eyewhite-r",
+      "file": "eyewhite-r.png",
+      "left": 660,
+      "top": 222,
+      "depth": 0.308018
+    },
+    {
+      "name": "mouth",
+      "file": "mouth.png",
+      "left": 653,
+      "top": 218,
+      "depth": 0.382946
+    },
+    {
+      "name": "eyewhite-l",
+      "file": "eyewhite-l.png",
+      "left": 692,
+      "top": 228,
+      "depth": 0.508795
+    },
+    {
+      "name": "back-hair",
+      "file": "back-hair.png",
+      "left": 591,
+      "top": 163,
+      "depth": 0.642712
+    },
+    {
+      "name": "front-hair",
+      "file": "front-hair.png",
+      "left": 624,
+      "top": 168,
+      "depth": 0.654663
+    },
+    {
+      "name": "nose",
+      "file": "nose.png",
+      "left": 684,
+      "top": 254,
+      "depth": 0.690761
+    },
+    {
+      "name": "face",
+      "file": "face.png",
+      "left": 596,
+      "top": 122,
+      "depth": 0.691761
+    },
+    {
+      "name": "handwear-r",
+      "file": "handwear-r.png",
+      "left": 262,
+      "top": 250,
+      "depth": 0.696194
+    },
+    {
+      "name": "topwear",
+      "file": "topwear.png",
+      "left": 495,
+      "top": 264,
+      "depth": 0.734375
+    },
+    {
+      "name": "bottomwear",
+      "file": "bottomwear.png",
+      "left": 464,
+      "top": 554,
+      "depth": 0.801147
+    },
+    {
+      "name": "neck",
+      "file": "neck.png",
+      "left": 606,
+      "top": 194,
+      "depth": 0.807856
+    },
+    {
+      "name": "handwear-l",
+      "file": "handwear-l.png",
+      "left": 661,
+      "top": 650,
+      "depth": 0.835938
+    }
+  ]
+}

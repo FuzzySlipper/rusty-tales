@@ -19,5 +19,6 @@
   "head_override": null,
   "pivot_overrides": {},
   "z_order": {},
-  "template": "humanoid-armsclear"
+  "template": "humanoid-armsclear",
+  "backfill": "seethrough"
 }

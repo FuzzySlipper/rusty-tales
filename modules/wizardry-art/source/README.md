@@ -15,15 +15,22 @@ rig checks.
 
 | Enemy | Template | Picked painting, weapon | Fixes |
 | --- | --- | --- | --- |
-| `bone_guard` | `humanoid-armsclear` | 9103, sword 9501 | none |
-| `dread_knight` | `humanoid-armsclear` | 9202, greatsword 9601 | none |
-| `cultist` | `humanoid-armsclear` | 9301, staff 9701 | none |
+| `bone_guard` | `humanoid-armsclear` | 9103, sword 9501 | `backfill: seethrough` |
+| `dread_knight` | `humanoid-armsclear` | 9202, greatsword 9601 | `backfill: seethrough` |
+| `cultist` | `humanoid-armsclear` | 9301, staff 9701 | `backfill: seethrough` |
 | `gargoyle` | `beast-crouched-winged` | 9401 | `r_shoulder` at RTMW's 2.89-score point, checked on the painting (PS11) |
-| `ghoul` | `humanoid-armsclear` | 9802, bare-handed | none |
+| `ghoul` | `humanoid-armsclear` | 9802, bare-handed | `backfill: seethrough` |
 
 | `body_m`, `body_f` | `humanoid-armsclear` | 1103, 1203, bare-handed | none |
 
-All seven pass every rig audit. The ghoul was painted before the template asked
+All seven pass every rig audit.
+
+The bone guard, dread knight, cultist and ghoul fill what their limbs cover from
+See-through layers (`<id>/seethrough/`, made by `tales puppet seethrough <id>
+--comfy 192.168.1.20:8188`: 1280 px, 30 steps, seed 42, on the GPU lab). A
+part with no layer keeps the smear: the dread knight's near arm and the
+cultist's upper arms (`audit.json` `backfill.smeared`). A new pick needs the
+layers made again. The gargoyle and the bodies use the smear. The ghoul was painted before the template asked
 unarmed figures for open hands, so its claws are clenched into fists; a
 repaint with `--from-record` composes the current prompt and asks for claws.
 

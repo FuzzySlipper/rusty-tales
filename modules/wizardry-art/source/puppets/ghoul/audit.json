@@ -73,12 +73,52 @@
     "attack",
     "recoil"
   ],
-  "clm_sha256": "4e4f4f6c4d0ebc350b91a311618054ca41d08575f2ad01ae3a4fdf515ffa4d13",
+  "clm_sha256": "d6181a3f4eedb563d8d38ed321347a47308c57eea7d8a52067268a52962d3b91",
   "bake": {
     "folds": 0,
     "frames": 48,
     "out_dir": "baked/combat_reel",
     "outside": [],
     "pages": 2
+  },
+  "backfill": {
+    "from": "seethrough",
+    "layers": {
+      "face": [
+        "head"
+      ],
+      "eyewhite": [],
+      "ears": [
+        "head"
+      ],
+      "irides-l": [],
+      "irides-r": [],
+      "back-hair": [
+        "body_legs",
+        "head"
+      ],
+      "handwear-r": [
+        "upperarm_r",
+        "forearm_r"
+      ],
+      "neck": [
+        "body_legs",
+        "head"
+      ],
+      "topwear": [
+        "body_legs"
+      ],
+      "legwear": [
+        "body_legs"
+      ],
+      "footwear": [
+        "body_legs"
+      ],
+      "handwear-l": [
+        "upperarm_l",
+        "forearm_l"
+      ]
+    },
+    "smeared": []
   }
 }
