@@ -381,12 +381,13 @@
   }
 
   // The Workbench starts the playtest game and puppet-studio on its own machine and
-  // reports them on 127.0.0.1; a browser that reached it from elsewhere uses its address.
+  // reports them on 127.0.0.1 (or the 0.0.0.0 they listen on); a browser that
+  // reached the Workbench from elsewhere uses the Workbench's address.
   function reachable(url) {
     try {
       const target = new URL(url);
       const loopback = (host) => host === "127.0.0.1" || host === "localhost" || host === "[::1]";
-      if (loopback(target.hostname) && !loopback(location.hostname)) {
+      if (target.hostname === "0.0.0.0" || (loopback(target.hostname) && !loopback(location.hostname))) {
         target.hostname = location.hostname;
         return target.toString();
       }
