@@ -32,3 +32,5 @@ modules/*/source/**/baked/
 modules/*/source/**/parts/
 modules/*/source/**/label_overlay.png
 modules/*/source/**/_staging/
+# Draft previews (rough rigs animated for the review page); `puppet-studio drafts --preview` remakes them.
+modules/*/source/**/candidates/previews/

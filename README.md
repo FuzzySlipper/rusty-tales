@@ -142,11 +142,15 @@ dotnet run --project src/RustyTales.Cli -- review list modules/ultima-vale --jso
 dotnet run --project src/RustyTales.Cli -- puppet export-sheet ../puppet-studio/examples/poselock-trio/hero_sword \
   --module modules/ultima-vale --clips idle,attack,recoil:hit --height 160 --json
 
-# Make an animated puppet enemy in a module's source/ (see .claude/skills/puppet-pipeline/SKILL.md)
+# Make an animated puppet enemy in a module's source/ (see .claude/skills/puppet-pipeline/SKILL.md):
+# paint a round of drafts, have them reviewed in the Workbench (Puppets tab > Drafts), paint the
+# next round over the pick, and build the final pick.
 dotnet run --project src/RustyTales.Cli -- puppet new modules/wizardry-art ghoul --template humanoid-armsclear \
-  --style retro-dark-fantasy --subject "a gaunt grey ghoul in rags" --seeds 1,2,3 --comfy HOST:PORT
-dotnet run --project src/RustyTales.Cli -- puppet pick modules/wizardry-art/source/puppets/ghoul --score
-dotnet run --project src/RustyTales.Cli -- puppet pick modules/wizardry-art/source/puppets/ghoul --seed 2 --prune
+  --style retro-dark-fantasy --subject "a gaunt grey ghoul in rags" --count 4 --note "first look" --comfy HOST:PORT
+dotnet run --project src/RustyTales.Cli -- puppet drafts modules/wizardry-art/source/puppets/ghoul --json
+dotnet run --project src/RustyTales.Cli -- puppet generate modules/wizardry-art/source/puppets/ghoul \
+  --from chosen --strength 0.5 --count 4 --note "longer claws, per the note" --comfy HOST:PORT
+dotnet run --project src/RustyTales.Cli -- puppet pick modules/wizardry-art/source/puppets/ghoul --prune
 dotnet run --project src/RustyTales.Cli -- puppet export-sheet modules/wizardry-art/source/puppets/ghoul \
   --module modules/wizardry-art --defs puppets.json --puppet --world-height 0.9
 

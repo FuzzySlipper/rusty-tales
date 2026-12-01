@@ -18,13 +18,19 @@ internal static class PuppetCommand
         + "  tales puppet flags [<workspace-or-char>] [--open-only] [--puppets <dir>] [--json]\n"
         + "  tales puppet build <char-dir> [--bake] [--animation <clip>] [--json]\n"
         + "  tales puppet bake <char-dir> [--animation <clip>] [--scale <n>] [--pot] [--json]\n"
-        + "  tales puppet new <module-dir> <id> --template <id> --style <id> --subject \"...\" --seeds 1,2,3 [--colour REGION=#RRGGBB]...\n"
-        + "      [--weapon-kind sword|greatsword|staff|axe --weapon-subject \"...\" --weapon-seeds 4,5] --comfy HOST:PORT [--json]\n"
-        + "      Paints candidates into <module-dir>/source/puppets/<id>/ (puppet-studio generate; `puppet-studio templates` lists templates).\n"
-        + "  tales puppet pick <char-dir> (--score [--weapon-seed N] | --seed N [--weapon-seed N] [--pivot JOINT=X,Y]... [--prune]) [--json]\n"
-        + "      Ranks candidates by the rig audits, or builds the chosen one (puppet-studio pick).\n"
+        + "  tales puppet new <module-dir> <id> --template <id> --style <id> --subject \"...\" (--seeds 1,2,3 | --count N) [--note \"...\"]\n"
+        + "      [--colour REGION=#RRGGBB]... [--weapon-kind sword|greatsword|staff|axe --weapon-subject \"...\" --weapon-seeds 4,5] --comfy HOST:PORT [--json]\n"
+        + "      Paints a first round of drafts into <module-dir>/source/puppets/<id>/ and rigs each roughly for the review page\n"
+        + "      (puppet-studio generate; `puppet-studio templates` lists templates).\n"
+        + "  tales puppet generate <char-dir> --from chosen|<seed> [--strength 0.5] --count N [--subject \"...\"] [--note \"...\"] --comfy HOST:PORT [--json]\n"
+        + "      Paints the next round over the draft Patch picked on the review page (or a given one): --strength 0.3 stays close,\n"
+        + "      0.7 moves freely; --note says what the round tries. Without --from, a new round paints over the template mannequin.\n"
         + "  tales puppet generate <char-dir> --from-record --comfy HOST:PORT [--json]\n"
-        + "      Repaints every seed a character's generation.json records (puppet-studio generate options pass through).\n"
+        + "      Repaints every draft a character's generation.json records, round by round.\n"
+        + "  tales puppet drafts <char-dir> [--preview] [--json]\n"
+        + "      Each round of drafts with Patch's marks (good/maybe/bad), notes and pick from the Workbench's Puppets tab > Drafts.\n"
+        + "  tales puppet pick <char-dir> (--score [--weapon-seed N] | [--seed N] [--weapon-seed N] [--pivot JOINT=X,Y]... [--prune]) [--json]\n"
+        + "      Ranks drafts by the rig audits, or builds one: --seed N, or without it the draft Patch picked (puppet-studio pick).\n"
         + "  tales puppet rebuild <char-dir | folder of char-dirs> [--json]\n"
         + "      Rebuilds each picked character from its generation.json and re-exports it with the settings\n"
         + "      its last export-sheet --puppet recorded (tales-export.json); its build output stays for the Workbench.\n"
@@ -36,7 +42,7 @@ internal static class PuppetCommand
         + "  tales puppet init <char-dir> --source <painting.png> --pose <pose.json> [--measure]\n"
         + "      [--cutout key|alphaanything --describe \"the whole figure\" --comfy HOST:PORT [--cutout-model klein|qwen]] [--json]\n"
         + "      Starts a character from art not made from a template (hand-drawn, imported). key removes a flat background;\n"
-        + "      alphaanything cuts the described figure out of a busy one on ComfyUI (den-m5), keeping the painting's pixels\n"
+        + "      alphaanything cuts the described figure out of a busy one on ComfyUI (den-m5 or the GPU lab), keeping the painting's pixels\n"
         + "      (kept in <char-dir>/cutout/; look at cutout/alphaanything.png beside source_rgba.png).\n"
         + "  tales puppet heal <char-dir> [--no-bake] [--json]\n"
         + "  tales puppet measure <char-dir> [--floor <score>] [--keep-labels] [--json]\n"
@@ -86,11 +92,12 @@ internal static class PuppetCommand
             "init" => Init(ToolArgs(rest), output, workingDirectory),
             "pick" => PassThrough("pick", ToolArgs(rest), output, workingDirectory, BuildTimeoutMs),
             "generate" => PassThrough("generate", ToolArgs(rest), output, workingDirectory, GenerateTimeoutMs),
+            "drafts" => PassThrough("drafts", ToolArgs(rest), output, workingDirectory, BuildTimeoutMs),
             "rebuild" => Rebuild(rest, output, workingDirectory),
             "seethrough" => PassThrough("seethrough", ToolArgs(rest), output, workingDirectory, GenerateTimeoutMs),
             "backfill" => PassThrough("backfill", ToolArgs(rest), output, workingDirectory, BuildTimeoutMs),
             "wardrobe" => Wardrobe(ToolArgs(rest), output, workingDirectory),
-            _ => output.UsageError($"Unknown puppet command '{args[0]}'. Puppet commands are new, generate, pick, init, rebuild, seethrough, backfill, status, flags, measure, build, bake, heal, export-sheet and wardrobe.\n{Usage}"),
+            _ => output.UsageError($"Unknown puppet command '{args[0]}'. Puppet commands are new, generate, drafts, pick, init, rebuild, seethrough, backfill, status, flags, measure, build, bake, heal, export-sheet and wardrobe.\n{Usage}"),
         };
     }
 
@@ -375,7 +382,7 @@ internal static class PuppetCommand
         List<string> positionals = args.TakeWhile(arg => !arg.StartsWith("--", StringComparison.Ordinal)).ToList();
         if (positionals.Count != 2 || !File.Exists(Path.Combine(Path.GetFullPath(positionals[0], workingDirectory), "module.json")))
         {
-            return output.UsageError("Usage: tales puppet new <module-dir> <id> --template <id> --style <id> --subject \"...\" --seeds 1,2,3 [...] --comfy HOST:PORT (<module-dir> holds module.json)");
+            return output.UsageError("Usage: tales puppet new <module-dir> <id> --template <id> --style <id> --subject \"...\" (--seeds 1,2,3 | --count N) [...] --comfy HOST:PORT (<module-dir> holds module.json)");
         }
 
         string charDir = Path.Combine(Path.GetFullPath(positionals[0], workingDirectory), "source", "puppets", positionals[1]);

@@ -13,9 +13,15 @@ commands, and `tales puppet --help` lists them.
 Rusty Tales specifics:
 
 - A character lives in its module's `source/puppets/<id>/`:
-  `tales puppet new <module-dir> <id> --template ... --style ... --subject ... --seeds ... --comfy HOST:PORT`.
-- Rank and pick: `tales puppet pick <char-dir> --score`, then
-  `tales puppet pick <char-dir> --seed N [--weapon-seed M] --prune`.
+  `tales puppet new <module-dir> <id> --template ... --style ... --subject ... --count 6 --note "..." --comfy HOST:PORT`
+  paints round 1 of drafts and rigs each roughly for review.
+- Patch picks: he opens the Tales Workbench (`http://<host>:4173/m/<module>/`, Puppets tab > Drafts), marks
+  drafts, leaves notes and picks one. `tales puppet drafts <char-dir> --json` reads it back;
+  `tales puppet generate <char-dir> --from chosen --strength 0.5 --count 4 --note "..." --comfy HOST:PORT`
+  paints the next round over his pick. When he is happy, `tales puppet pick <char-dir> [--weapon-seed M] --prune`
+  builds his pick. With nobody reviewing, `tales puppet pick <char-dir> --score` ranks drafts by the rig audits.
+  Drafts are tool output under `source/` and never reach the module; commit `generation.json` (the rounds and
+  verdicts) and, after the pick, the kept painting.
 - Export once with `tales puppet export-sheet <char-dir> --module <module-dir> --defs puppets.json --puppet --height <px> --world-height <cells>`,
   matching the module's other figures (read their `tales-export.json`); it records its settings in
   `tales-export.json`. Point the monster's figure at the asset.
@@ -34,7 +40,7 @@ Rusty Tales specifics:
   `seethrough/` layers it keeps, re-export with `tales puppet rebuild <char-dir>`, and switch
   back with `tales puppet backfill <char-dir> smear`.
 - Art not made from a template starts with `tales puppet init <char-dir> --source <png> --pose <pose.json> --measure`;
-  on a busy background add `--cutout alphaanything --describe "the whole figure" --comfy HOST:PORT` (den-m5)
+  on a busy background add `--cutout alphaanything --describe "the whole figure" --comfy HOST:PORT` (den-m5 or the GPU lab)
   and compare `cutout/alphaanything.png` with `source_rgba.png` before rigging on.
 - People who change clothes are wardrobes, not separate rigs: a plain base body per body type
   (picked like any character, bare-handed), then `tales puppet wardrobe new <module-dir>/source/puppets/<id> --base <body-dir> --body man`.

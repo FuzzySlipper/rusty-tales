@@ -3,7 +3,7 @@
   "name": "ghoul",
   "template": {
     "id": "humanoid-armsclear",
-    "template_sha": "756d09d4b2bb203e",
+    "template_sha": "79803ad58ba77338",
     "pose_sha": "0a6039ccc07c9658"
   },
   "style": {
@@ -41,10 +41,14 @@
     "forearm": "#82847c",
     "pauldron": "#6a6c64"
   },
-  "prompt": "dark_fantasy_illustration, 1990s VGA CRPG sprite art in the style of Baldur's Gate and Darklands, gaunt emaciated ghoul, grey-skinned undead ghoul with ashen grey skin stretched over a skeletal frame and visible ribs, bald head with sunken glowing yellow eyes, hollow cheeks and a lipless mouth of jagged teeth, bare bony grey arms ending in long curved black claws, tattered filthy grey-brown rags and a ragged loincloth hanging close to the body, bare clawed feet full-body figure facing three-quarters right, standing with both arms held out away from the body and clear empty space between each arm and the torso and hips, legs apart, both hands clenched into tight closed fists with curled fingers ready to hold a weapon handle, isolated on a plain flat solid pure bright green background (#00FF00), no floor shadow, no text, no border, empty hands holding nothing crisp dark ink outlines, rich matte gouache shading",
+  "prompt": "dark_fantasy_illustration, 1990s VGA CRPG sprite art in the style of Baldur's Gate and Darklands, gaunt emaciated ghoul, grey-skinned undead ghoul with ashen grey skin stretched over a skeletal frame and visible ribs, bald head with sunken glowing yellow eyes, hollow cheeks and a lipless mouth of jagged teeth, bare bony grey arms ending in long curved black claws, tattered filthy grey-brown rags and a ragged loincloth hanging close to the body, bare clawed feet full-body figure facing three-quarters right, standing with both arms held out away from the body and clear empty space between each arm and the torso and hips, legs apart, both hands open with long fingers or claws spread, empty hands holding nothing, isolated on a plain flat solid pure bright green background (#00FF00), no floor shadow, no text, no border crisp dark ink outlines, rich matte gouache shading",
   "host": "192.168.1.20:8188",
   "candidates": {
-    "9802": "candidates/seed-9802.png"
+    "9802": "candidates/seed-9802.png",
+    "9804": "candidates/seed-9804.png",
+    "9805": "candidates/seed-9805.png",
+    "9806": "candidates/seed-9806.png",
+    "9807": "candidates/seed-9807.png"
   },
   "picked": {
     "seed": 9802,
@@ -58,5 +62,58 @@
   },
   "fixes": {
     "backfill": "seethrough"
-  }
+  },
+  "rounds": [
+    {
+      "round": 1,
+      "from": null,
+      "strength": null,
+      "subject": "gaunt emaciated ghoul, grey-skinned undead ghoul with ashen grey skin stretched over a skeletal frame and visible ribs, bald head with sunken glowing yellow eyes, hollow cheeks and a lipless mouth of jagged teeth, bare bony grey arms ending in long curved black claws, tattered filthy grey-brown rags and a ragged loincloth hanging close to the body, bare clawed feet",
+      "prompt": "dark_fantasy_illustration, 1990s VGA CRPG sprite art in the style of Baldur's Gate and Darklands, gaunt emaciated ghoul, grey-skinned undead ghoul with ashen grey skin stretched over a skeletal frame and visible ribs, bald head with sunken glowing yellow eyes, hollow cheeks and a lipless mouth of jagged teeth, bare bony grey arms ending in long curved black claws, tattered filthy grey-brown rags and a ragged loincloth hanging close to the body, bare clawed feet full-body figure facing three-quarters right, standing with both arms held out away from the body and clear empty space between each arm and the torso and hips, legs apart, both hands clenched into tight closed fists with curled fingers ready to hold a weapon handle, isolated on a plain flat solid pure bright green background (#00FF00), no floor shadow, no text, no border, empty hands holding nothing crisp dark ink outlines, rich matte gouache shading",
+      "seeds": [
+        9801,
+        9802,
+        9803
+      ],
+      "note": ""
+    },
+    {
+      "round": 2,
+      "from": 9802,
+      "strength": 0.55,
+      "subject": "gaunt emaciated ghoul, grey-skinned undead ghoul with ashen grey skin stretched over a skeletal frame and visible ribs, bald head with sunken glowing yellow eyes, hollow cheeks and a lipless mouth of jagged teeth, bare bony grey arms ending in long curved black claws, tattered filthy grey-brown rags and a ragged loincloth hanging close to the body, bare clawed feet",
+      "prompt": "dark_fantasy_illustration, 1990s VGA CRPG sprite art in the style of Baldur's Gate and Darklands, gaunt emaciated ghoul, grey-skinned undead ghoul with ashen grey skin stretched over a skeletal frame and visible ribs, bald head with sunken glowing yellow eyes, hollow cheeks and a lipless mouth of jagged teeth, bare bony grey arms ending in long curved black claws, tattered filthy grey-brown rags and a ragged loincloth hanging close to the body, bare clawed feet full-body figure facing three-quarters right, standing with both arms held out away from the body and clear empty space between each arm and the torso and hips, legs apart, both hands open with long fingers or claws spread, empty hands holding nothing, isolated on a plain flat solid pure bright green background (#00FF00), no floor shadow, no text, no border crisp dark ink outlines, rich matte gouache shading",
+      "seeds": [
+        9804,
+        9805,
+        9806,
+        9807
+      ],
+      "note": "Open claws instead of fists, which the template now asks unarmed figures for; same ghoul otherwise.",
+      "audits": {
+        "9804": {
+          "status": "ok",
+          "warnings": [],
+          "orphan_islands": 0
+        },
+        "9805": {
+          "status": "warn",
+          "warnings": [
+            "PS09_LIMB_BLEED"
+          ],
+          "orphan_islands": 0
+        },
+        "9806": {
+          "status": "ok",
+          "warnings": [],
+          "orphan_islands": 0
+        },
+        "9807": {
+          "status": "warn",
+          "warnings": [],
+          "orphan_islands": 1
+        }
+      }
+    }
+  ]
 }
