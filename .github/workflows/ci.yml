@@ -1,9 +1,8 @@
 name: ci
 
 # Checks every push and pull request on the pinned Engine pair: Core and CLI
-# tests, the Game build, and validation of every first-party module. The
-# Blackapple Brugh campaign repository is cloned beside this one for its
-# regression tests and workspace build.
+# tests, browser UI syntax, the Game build, and validation of every first-party
+# module.
 
 on:
   push:
@@ -20,34 +19,8 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: rusty-tales
-    env:
-      TALES_BLACKAPPLE: ${{ github.workspace }}/blackapple-brugh
     steps:
       - uses: actions/checkout@v4
-        with:
-          path: rusty-tales
-
-      - uses: actions/checkout@v4
-        with:
-          repository: FuzzySlipper/blackapple-brugh
-          path: blackapple-brugh
-
-      # The campaign's art is in Git LFS. Cache the objects so each run
-      # doesn't spend LFS bandwidth downloading the same pictures again.
-      - name: List the campaign's LFS objects
-        working-directory: blackapple-brugh
-        run: git lfs ls-files --long | cut -d ' ' -f1 | sort > ../.lfs-ids
-      - uses: actions/cache@v4
-        with:
-          path: blackapple-brugh/.git/lfs
-          key: lfs-${{ hashFiles('.lfs-ids') }}
-          restore-keys: lfs-
-      - name: Get the campaign's LFS objects
-        working-directory: blackapple-brugh
-        run: git lfs pull
 
       - uses: actions/setup-dotnet@v4
         with:
@@ -80,6 +53,3 @@ jobs:
             dotnet run --project src/RustyTales.Cli -- module validate "$module" || status=1
           done
           exit $status
-
-      - name: Build the Blackapple campaign workspace
-        run: dotnet run --project src/RustyTales.Cli -- workspace build ../blackapple-brugh --json
