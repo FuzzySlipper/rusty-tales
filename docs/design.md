@@ -804,7 +804,16 @@ slot takes the item; an item moved onto another swaps with it when each can go
 where the other was. These commands are refused while a live
 combat or another pending menu, shop, temple or training interaction owns
 commands. `use` also refuses an ended adventure or an item without a `use`
-definition.
+definition. `reorder <from> <to>` swaps two 1-based party positions (or
+`reorder <1> <2> ...` sets a complete permutation), persisted in saves and
+driving formation ranks when a `combat` sets `front_row_size` (`self.row` /
+`target.row` = 1 front, 2 back; back rows advance automatically if the front
+row collapses). Encounters preserve per-group identity (`self.group` /
+`target.group`), support optional `chance`, `group`, `row`, `identified`, and
+chained `monster.partner` spawns, and pair with `enemy_group` / `ally_group`
+targeting, mid-combat `summon` reinforcements, and `unknown_name` /
+`unknown_sprite` / `unknown_icon` enemy presentation revealed via
+`identify_enemies`.
 
 Every random draw goes through Core's `ITalesRandom` (`DeterministicRandom.Shared`)
 with an explicit seed, so the CLI, desktop Game and any future web host produce

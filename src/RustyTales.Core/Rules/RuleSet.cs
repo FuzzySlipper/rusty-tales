@@ -27,6 +27,8 @@ public sealed class RuleSet
         ["race"] = ExprType.Text,
         ["classes"] = ExprType.Number,
         ["former_level"] = ExprType.Number,
+        ["row"] = ExprType.Number,
+        ["group"] = ExprType.Number,
     };
 
     /// <summary>Campaign variables by ID.</summary>
@@ -44,6 +46,9 @@ public sealed class RuleSet
     /// <summary>The sprite asset each monster or class is drawn with, from figure definitions.</summary>
     public Dictionary<Definition, Definition> Figures { get; } = [];
 
+    /// <summary>Optional unidentified sprite asset for monsters before their group is identified.</summary>
+    public Dictionary<Definition, Definition> UnknownFigures { get; } = [];
+
     /// <summary>The wardrobe choices each item puts on its wearer's figure, from item figures' wears.</summary>
     public Dictionary<Definition, IReadOnlyDictionary<string, string>> Wears { get; } = [];
 
@@ -57,6 +62,9 @@ public sealed class RuleSet
 
     /// <summary>The icon asset each monster or class is listed with, from figure definitions that give one.</summary>
     public Dictionary<Definition, Definition> Icons { get; } = [];
+
+    /// <summary>Optional unidentified icon asset for monsters before their group is identified.</summary>
+    public Dictionary<Definition, Definition> UnknownIcons { get; } = [];
 
     /// <summary>Checked, reusable combat policies keyed by their module definition.</summary>
     public Dictionary<Definition, CombatBehaviorProfile> CombatBehaviors { get; } = [];

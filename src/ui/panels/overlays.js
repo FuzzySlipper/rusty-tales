@@ -149,8 +149,21 @@ export function createOverlay(send, ui) {
       ? [button('Call on former class', play(`former ${index + 1} on`), { 'data-focus-key': `member:${index}:former:on` })]
       : who.formerClasses === 'called' ? [button('Set former class aside', play(`former ${index + 1} off`), { 'data-focus-key': `member:${index}:former:off` })] : [];
     const viewButton = who.view ? [button(`View as ${who.name}`, play(`view ${index + 1}`), { 'data-focus-key': `member:${index}:view` })] : [];
+    const reorderButtons = view.screen === 'play' && party.length > 1
+      ? [
+        ...(index > 0 ? [button('↑ Earlier', () => {
+          send({ action: 'reorder', from: index, to: index - 1 });
+          ui.open({ kind: 'member', index: index - 1 });
+        }, { 'data-focus-key': `member:${index}:reorder:up` })] : []),
+        ...(index < party.length - 1 ? [button('↓ Later', () => {
+          send({ action: 'reorder', from: index, to: index + 1 });
+          ui.open({ kind: 'member', index: index + 1 });
+        }, { 'data-focus-key': `member:${index}:reorder:down` })] : []),
+      ]
+      : [];
     return frame(who.name, `${kind} · ${who.experience} xp`,
       row(...(party.length > 1 ? [button('◀ Previous', step(-1), { 'data-focus-key': `member:${index}:previous` }), button('Next ▶', step(1), { 'data-focus-key': `member:${index}:next` })] : []),
+        ...reorderButtons,
         ...viewButton,
         // A level that needs choices is taken by typing them: level <n> --feature <id> (the refusal lists what's open).
         ...(who.levelReady ? [button('Level up', play(`level ${index + 1}`), { 'data-focus-key': `member:${index}:level` })] : []),

@@ -180,6 +180,29 @@ internal sealed class PartyTable
         }
     }
 
+    public void Swapped(int from, int to)
+    {
+        if (from == to)
+        {
+            return;
+        }
+
+        foreach (Seat seat in Seats)
+        {
+            for (int index = 0; index < seat.Characters.Count; index++)
+            {
+                if (seat.Characters[index] == from)
+                {
+                    seat.Characters[index] = to;
+                }
+                else if (seat.Characters[index] == to)
+                {
+                    seat.Characters[index] = from;
+                }
+            }
+        }
+    }
+
     /// <summary>
     /// Notes the host sequence a view went out with, so a choice made against
     /// an earlier menu or decision can be told apart from one made against
@@ -219,6 +242,8 @@ internal sealed class PartyTable
                 return session.Screen == Screen.Party ? null : "Characters are made before the adventure begins.";
             case "drop" or "equip" or "skills" or "spells" or "memorise":
                 return Owns(member, Index(action, "member")) || host ? null : "That character isn't yours.";
+            case "reorder":
+                return leader || host ? null : "Only the leader can reorder the party.";
             case "continue":
                 return leader || host ? null : "The leader moves the party on after a fight.";
             case "play":

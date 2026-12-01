@@ -100,8 +100,9 @@ export function createControls(send, ui) {
           : 1);
     const commitsTargetCount = targetMode === 'maximum' && !targetPhase;
     const requiresAllTargets = targetMode === 'all';
+    const isGroupTarget = targetMode === 'group';
     const fixedPortions = targetMode === 'portions' && action?.portionCount > 1;
-    const autoSubmitSingle = maximumTargets <= 1
+    const autoSubmitSingle = (maximumTargets <= 1 || isGroupTarget)
       && !commitsTargetCount
       && !requiresAllTargets
       && !fixedPortions
@@ -189,15 +190,26 @@ export function createControls(send, ui) {
       ]
       : [];
 
+    const distinctGroups = new Set(targets.map((target) => target.group ?? 0)).size;
     const targetButtons = action && targets.length > 0
       ? [element('span', { class: 'gb-combat-label' },
           `${fixedPortions
             ? 'Portion targets'
-            : targetMode === 'all' ? 'All legal targets' : targetMode === 'maximum' && commitsTargetCount ? 'Potential targets' : 'Targets'}${maximumTargets ? ` (${selectedTargets.length}/${maximumTargets}${fixedPortions ? '' : ' max'})` : ''}`),
+            : isGroupTarget ? 'Target group' : targetMode === 'all' ? 'All legal targets' : targetMode === 'maximum' && commitsTargetCount ? 'Potential targets' : 'Targets'}${!isGroupTarget && maximumTargets ? ` (${selectedTargets.length}/${maximumTargets}${fixedPortions ? '' : ' max'})` : ''}`),
         ...targets.map((target) => button(
-          `${target.name}${target.track === null || target.track === undefined ? '' : ` · ${target.track}`}${fixedPortions && selectedTargets.filter((id) => id === target.id).length > 0 ? ` ×${selectedTargets.filter((id) => id === target.id).length}` : ''}`,
+          `${distinctGroups > 1 ? `[G${(target.group ?? 0) + 1}] ` : ''}${target.name}${target.track === null || target.track === undefined ? '' : ` · ${target.track}`}${fixedPortions && selectedTargets.filter((id) => id === target.id).length > 0 ? ` ×${selectedTargets.filter((id) => id === target.id).length}` : ''}`,
           () => {
             selectedMoveKey = null;
+            if (isGroupTarget) {
+              const groupIds = targets.filter((t) => (t.group ?? 0) === (target.group ?? 0)).map((t) => t.id);
+              selectedTargets = groupIds;
+              if (autoSubmitSingle && selectedTargets.length > 0) {
+                submitAction(actorId, action, [...selectedTargets]);
+                return;
+              }
+              render(view);
+              return;
+            }
             const selectedIndex = selectedTargets.lastIndexOf(target.id);
             if (fixedPortions && selectedTargets.length < maximumTargets) {
               // Each click assigns one authored portion. Repeated IDs are
@@ -340,12 +352,27 @@ export function createControls(send, ui) {
           : 1);
     const commitsTargetCount = targetMode === 'maximum' && !targetPhase;
     const requiresAllTargets = targetMode === 'all';
+    const isGroupTarget = targetMode === 'group';
     const fixedPortions = targetMode === 'portions' && action.portionCount > 1;
-    const autoSubmitSingle = maximumTargets <= 1
+    const autoSubmitSingle = (maximumTargets <= 1 || isGroupTarget)
       && !commitsTargetCount
       && !requiresAllTargets
       && !fixedPortions
       && !(action.moves?.length);
+
+    if (isGroupTarget) {
+      const clicked = (action.targets ?? []).find((t) => t.id === targetId);
+      const groupIds = clicked
+        ? (action.targets ?? []).filter((t) => (t.group ?? 0) === (clicked.group ?? 0)).map((t) => t.id)
+        : [targetId];
+      selectedTargets = groupIds;
+      if (autoSubmitSingle) {
+        submitAction(decision.actorId ?? lastView.fight?.activeActorId, action, [...groupIds]);
+        return;
+      }
+      render(lastView);
+      return;
+    }
 
     if (fixedPortions && selectedTargets.length < maximumTargets) {
       selectedTargets = [...selectedTargets, targetId];

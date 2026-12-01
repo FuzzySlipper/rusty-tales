@@ -166,7 +166,7 @@ public sealed partial class CombatRunner
             _facts.ToList(),
             Everyone.Select(member => new CombatantObservation(
                 member.Id,
-                member.Name,
+                member.DisplayName,
                 member.Side,
                 member.Controller,
                 member.Defeated,
@@ -174,7 +174,12 @@ public sealed partial class CombatRunner
                 member.SurprisedRounds,
                 member.Creature.Position,
                 member.Budget.ToDictionary(entry => entry.Key, entry => entry.Value),
-                member.Creature.Tracks.ToDictionary(entry => entry.Key, entry => entry.Value.Current))).ToList(),
+                member.Creature.Tracks.ToDictionary(entry => entry.Key, entry => entry.Value.Current),
+                member.Group,
+                member.Row,
+                member.Identified,
+                member.Creature.Monster?.QualifiedId,
+                member.Summoned)).ToList(),
             _lastBehaviorTrace is null || !CollectBehaviorTraces ? null : _lastBehaviorTrace) with
         {
             BehaviorTraces = CollectBehaviorTraces ? _behaviorTraces.ToArray() : [],
@@ -444,7 +449,7 @@ public sealed partial class CombatRunner
         bool hasPortions = use.Action.Json.TryGetProperty("portions", out _);
         if (!hasMaximumTargets
             && !hasPortions
-            && targetKind is not ("all_enemies" or "all_allies")
+            && targetKind is not ("all_enemies" or "all_allies" or "enemy_group" or "ally_group")
             && command.TargetIds.Count != 1)
         {
             return Refused($"Action '{use.Name}' accepts exactly one target.");
@@ -497,6 +502,12 @@ public sealed partial class CombatRunner
             }
 
             return Refused($"Action '{use.Name}' needs at least one target.");
+        }
+
+        if (targetKind is "enemy_group" or "ally_group" && !hasMaximumTargets && !hasPortions && targets.Count == 1)
+        {
+            int chosenGroup = targets[0].Group;
+            targets = candidates.Where(candidate => candidate.Group == chosenGroup).ToList();
         }
 
         if (!TryValidateExplicitTargets(actor, use, targets, candidates, choice.PortionCount, out string? cardinalityReason))
@@ -812,6 +823,30 @@ public sealed partial class CombatRunner
             return true;
         }
 
+        if (kind is "enemy_group" or "ally_group")
+        {
+            List<int> groups = targets.Select(target => target.Group).Distinct().ToList();
+            if (groups.Count != 1)
+            {
+                reason = $"Action '{use.Name}' targets a single group; do not mix targets from different groups.";
+                return false;
+            }
+
+            int group = groups[0];
+            HashSet<string> legal = candidates
+                .Where(candidate => candidate.Group == group)
+                .Select(candidate => candidate.Id)
+                .ToHashSet(StringComparer.Ordinal);
+            if (targets.Count != legal.Count || targets.Any(target => !legal.Contains(target.Id)))
+            {
+                reason = $"Action '{use.Name}' must target one member of a group or every legal member of that group.";
+                return false;
+            }
+
+            reason = null;
+            return true;
+        }
+
         if (kind is "all_enemies" or "all_allies")
         {
             HashSet<string> legal = candidates.Select(candidate => candidate.Id).ToHashSet(StringComparer.Ordinal);
@@ -860,7 +895,7 @@ public sealed partial class CombatRunner
             }
         }
 
-        Record(new TurnSkippedFact(actor.Name, reason), subject: actor);
+        Record(new TurnSkippedFact(actor.DisplayName, reason), subject: actor);
         return CombatCommandResult.AcceptedResult(Observe());
     }
 
@@ -1014,7 +1049,18 @@ public sealed partial class CombatRunner
     {
         decimal? current = target.Creature.Tracks.TryGetValue(_track.Id, out TrackValue? value) ? value.Current : null;
         decimal? maximum = PreviewMaximum(target);
-        return new CombatTargetChoice(target.Id, target.Name, target.Side, target.Defeated, target.Escaped, target.Creature.Position, current, maximum);
+        return new CombatTargetChoice(
+            target.Id,
+            target.DisplayName,
+            target.Side,
+            target.Defeated,
+            target.Escaped,
+            target.Creature.Position,
+            current,
+            maximum,
+            target.Group,
+            target.Row,
+            target.Identified);
     }
 
     private static string ActionUseId(Combatant actor, int index, UseOption use) =>
@@ -1099,6 +1145,11 @@ public sealed partial class CombatRunner
         if (HasMaximumTargets(action))
         {
             return "maximum";
+        }
+
+        if (TargetKind(action) is "enemy_group" or "ally_group")
+        {
+            return "group";
         }
 
         if (TargetKind(action) is "all_enemies" or "all_allies")
@@ -1467,6 +1518,8 @@ public sealed partial class CombatRunner
             Monster = source.Monster,
             Level = source.Level,
             Position = source.Position,
+            Row = source.Row,
+            Group = source.Group,
             AdvancingClasses = source.AdvancingClasses,
             FormerLevel = source.FormerLevel,
         };
@@ -1624,7 +1677,7 @@ public sealed partial class CombatRunner
         CountDown(actor, atStart: true);
         if (actor.SurprisedRounds > 0)
         {
-            Record(new TurnSkippedFact(actor.Name, "surprised"), subject: actor);
+            Record(new TurnSkippedFact(actor.DisplayName, "surprised"), subject: actor);
             FinishCurrentTurn();
             return;
         }
@@ -1653,7 +1706,7 @@ public sealed partial class CombatRunner
             condition.Json.TryGetProperty("prevents_actions", out JsonElement prevents) && prevents.GetBoolean());
         if (preventing is not null)
         {
-            Record(new TurnSkippedFact(actor.Name, preventing.Name.ToLowerInvariant()), subject: actor);
+            Record(new TurnSkippedFact(actor.DisplayName, preventing.Name.ToLowerInvariant()), subject: actor);
             FinishCurrentTurn();
             return;
         }
@@ -1669,7 +1722,7 @@ public sealed partial class CombatRunner
         CombatDecision decision = BuildDecision(actor);
         if (decision.Actions.Count == 0 && decision.Moves.Count == 0)
         {
-            Record(new TurnSkippedFact(actor.Name, "no action it can take"), subject: actor);
+            Record(new TurnSkippedFact(actor.DisplayName, "no action it can take"), subject: actor);
             FinishCurrentTurn();
             return;
         }
@@ -1720,7 +1773,7 @@ public sealed partial class CombatRunner
 
         if (!acted && !actor.Defeated)
         {
-            Record(new TurnSkippedFact(actor.Name, "no action it can take"), subject: actor);
+            Record(new TurnSkippedFact(actor.DisplayName, "no action it can take"), subject: actor);
         }
     }
 

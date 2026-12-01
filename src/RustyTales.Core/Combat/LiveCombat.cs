@@ -41,7 +41,10 @@ public sealed record CombatTargetChoice(
     bool Escaped,
     Cell? Position,
     decimal? Track,
-    decimal? MaximumTrack);
+    decimal? MaximumTrack,
+    int Group = 0,
+    int Row = 1,
+    bool Identified = true);
 
 /// <summary>
 /// A destination and path that can be reached by an explicit move choice.
@@ -295,7 +298,12 @@ public sealed record CombatantObservation(
     decimal SurprisedRounds,
     Cell? Position,
     IReadOnlyDictionary<string, int> Budget,
-    IReadOnlyDictionary<string, decimal?> Tracks);
+    IReadOnlyDictionary<string, decimal?> Tracks,
+    int Group = 0,
+    int Row = 1,
+    bool Identified = true,
+    string? MonsterId = null,
+    bool Summoned = false);
 
 /// <summary>A command submitted to the one live combat owner.</summary>
 public abstract record CombatCommand
@@ -460,6 +468,9 @@ public sealed class CombatContinuationState
     /// <summary>Reaction nesting at the suspension boundary: 0 for an action, 1 for a reaction, 2 for its counter.</summary>
     public int ReactionDepth { get; set; }
 
+    /// <summary>Next deterministic sequence number for mid-combat summoned monster IDs.</summary>
+    public int SummonSequence { get; set; }
+
     public List<CombatantState> Combatants { get; set; } = [];
 
     public static string ToJson(CombatContinuationState state)
@@ -483,7 +494,23 @@ public sealed class CombatantState
 {
     public string Id { get; set; } = "";
 
+    public string? Name { get; set; }
+
+    public string? MonsterId { get; set; }
+
     public int Side { get; set; }
+
+    public int Group { get; set; }
+
+    public int Row { get; set; } = 1;
+
+    public int? ExplicitRow { get; set; }
+
+    public bool Identified { get; set; } = true;
+
+    public string? UnknownName { get; set; }
+
+    public bool Summoned { get; set; }
 
     public bool Defeated { get; set; }
 

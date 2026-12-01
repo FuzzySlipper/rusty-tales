@@ -819,6 +819,45 @@ internal sealed class GameSession(ModuleLibrary library)
         }
     }
 
+    /// <summary>Swaps two party positions (0-based) in party setup or during exploration.</summary>
+    public bool Reorder(IEngineContext engine, int from, int to)
+    {
+        Notes.Clear();
+        if (from == to)
+        {
+            return false;
+        }
+
+        if (Screen == Screen.Party)
+        {
+            if (from < 0 || from >= Party.Count || to < 0 || to >= Party.Count)
+            {
+                Notes.Add($"Party members are numbered 1 to {Party.Count}.");
+                return false;
+            }
+
+            (Party[from], Party[to]) = (Party[to], Party[from]);
+            return true;
+        }
+
+        if (Screen == Screen.Play && Runner is not null)
+        {
+            int countBefore = Runner.State.Party.Count;
+            if (from < 0 || from >= countBefore || to < 0 || to >= countBefore)
+            {
+                Notes.Add($"Party members are numbered 1 to {countBefore}.");
+                return false;
+            }
+
+            Character firstBefore = Runner.State.Party[from];
+            Execute(engine, $"reorder {from + 1} {to + 1}");
+            return ReferenceEquals(Runner.State.Party[to], firstBefore);
+        }
+
+        Notes.Add("You cannot reorder the party right now.");
+        return false;
+    }
+
     /// <summary>Commits one party member's staged profession and personal skill choices.</summary>
     public void SpendSkillPoints(IEngineContext engine, int member, IReadOnlyList<SkillAllocation> allocations)
     {

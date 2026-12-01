@@ -769,6 +769,23 @@ public sealed partial class RuleSetBuilder
         {
             _rules.Icons[subject] = icon;
         }
+
+        if (!monster && (figure.Json.TryGetProperty("unknown_sprite", out _) || figure.Json.TryGetProperty("unknown_icon", out _)))
+        {
+            Error(figure, "figure.unknown", figure.Json.TryGetProperty("unknown_sprite", out _) ? "$.unknown_sprite" : "$.unknown_icon", "Only a monster figure may set \"unknown_sprite\" or \"unknown_icon\".");
+        }
+        else if (monster)
+        {
+            if (_rules.References.TryGetValue((figure, "$.unknown_sprite"), out Definition? unknownSprite))
+            {
+                _rules.UnknownFigures[subject] = unknownSprite;
+            }
+
+            if (_rules.References.TryGetValue((figure, "$.unknown_icon"), out Definition? unknownIcon))
+            {
+                _rules.UnknownIcons[subject] = unknownIcon;
+            }
+        }
     }
 
     /// <summary>
@@ -780,6 +797,11 @@ public sealed partial class RuleSetBuilder
         if (figure.Json.TryGetProperty("sprite", out _))
         {
             Error(figure, "figure.item", "$.sprite", "An item figure dresses its wearer or gives the item an icon; it draws no sprite itself. Remove \"sprite\".");
+        }
+
+        if (figure.Json.TryGetProperty("unknown_sprite", out _) || figure.Json.TryGetProperty("unknown_icon", out _))
+        {
+            Error(figure, "figure.unknown", figure.Json.TryGetProperty("unknown_sprite", out _) ? "$.unknown_sprite" : "$.unknown_icon", "Only a monster figure may set \"unknown_sprite\" or \"unknown_icon\".");
         }
 
         bool icon = figure.Json.TryGetProperty("icon", out _);

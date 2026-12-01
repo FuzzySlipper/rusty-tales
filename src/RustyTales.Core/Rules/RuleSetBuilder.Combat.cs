@@ -35,6 +35,32 @@ public sealed partial class RuleSetBuilder
 
         foreach (Definition encounter in _rules.OfType(DefinitionTypes.Encounter))
         {
+            if (encounter.Json.TryGetProperty("monsters", out JsonElement entries))
+            {
+                for (int i = 0; i < entries.GetArrayLength(); i++)
+                {
+                    JsonElement entry = entries[i];
+                    if (entry.TryGetProperty("group", out JsonElement groupEl) && groupEl.GetInt32() < 0)
+                    {
+                        Error(encounter, "encounter.group", $"$.monsters[{i}].group", "Encounter monster group must be 0 or greater.");
+                    }
+
+                    if (entry.TryGetProperty("chance", out JsonElement chanceEl))
+                    {
+                        double chance = chanceEl.GetDouble();
+                        if (chance < 0 || chance > 1)
+                        {
+                            Error(encounter, "encounter.chance", $"$.monsters[{i}].chance", "Encounter monster chance must be between 0 and 1.");
+                        }
+                    }
+
+                    if (entry.TryGetProperty("row", out JsonElement rowEl) && rowEl.GetInt32() is not (1 or 2))
+                    {
+                        Error(encounter, "encounter.row", $"$.monsters[{i}].row", "Encounter monster row must be 1 (front) or 2 (back).");
+                    }
+                }
+            }
+
             if (!encounter.Json.TryGetProperty("terrain", out JsonElement rows))
             {
                 continue;
@@ -79,6 +105,11 @@ public sealed partial class RuleSetBuilder
             if (combat.Json.TryGetProperty("round_limit", out JsonElement limit) && limit.GetInt32() < 1)
             {
                 Error(combat, "combat.round-limit", "$.round_limit", "round_limit must be at least 1.");
+            }
+
+            if (combat.Json.TryGetProperty("front_row_size", out JsonElement frontRow) && frontRow.GetInt32() < 1)
+            {
+                Error(combat, "combat.front-row", "$.front_row_size", "front_row_size must be at least 1.");
             }
 
             bool elective = combat.Json.TryGetProperty("initiative_mode", out JsonElement mode) && mode.GetString() == "elective";

@@ -346,6 +346,14 @@ public sealed record PartyFact(bool Joined, Definition Npc, string Name, int Mem
     public override string Describe() => $"{Name} {(Joined ? "joins" : "leaves")} the party ({Members} members).";
 }
 
+/// <summary>The party changed its marching/formation order.</summary>
+public sealed record PartyOrderFact(IReadOnlyList<string> Order) : PlayFact
+{
+    public override string Kind => "party_order";
+
+    public override string Describe() => $"Party order: {string.Join(", ", Order)}.";
+}
+
 public enum FightOutcome
 {
     Won,

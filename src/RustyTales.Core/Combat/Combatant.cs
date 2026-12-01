@@ -73,6 +73,41 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
 
     public int Side { get; set; }
 
+    /// <summary>Encounter group index on its side (0, 1, ...), synced to <see cref="Creature.Group"/>.</summary>
+    public int Group
+    {
+        get => Creature.Group;
+        set => Creature.Group = value;
+    }
+
+    /// <summary>Formation row in combat (1 = front, 2 = back), synced to <see cref="Creature.Row"/>.</summary>
+    public int Row
+    {
+        get => Creature.Row;
+        set => Creature.Row = value;
+    }
+
+    /// <summary>Optional authored initial row override (1 or 2) from an encounter or partner entry.</summary>
+    public int? ExplicitRow { get; set; }
+
+    /// <summary>Whether this combatant's true identity is known to the party.</summary>
+    public bool Identified { get; set; } = true;
+
+    /// <summary>Display name shown while <see cref="Identified"/> is false.</summary>
+    public string? UnknownName { get; set; }
+
+    /// <summary>True when spawned mid-combat by a <c>summon</c> operation.</summary>
+    public bool Summoned { get; set; }
+
+    /// <summary>Player-facing name: true name once identified, otherwise <see cref="UnknownName"/>.</summary>
+    public string DisplayName => Identified || string.IsNullOrWhiteSpace(UnknownName) ? Name : UnknownName;
+
+    /// <summary>Optional authored unknown name on a monster definition.</summary>
+    public static string? MonsterUnknownName(Definition monster) =>
+        monster.Json.TryGetProperty("unknown_name", out JsonElement unknown) && unknown.ValueKind == JsonValueKind.String
+            ? unknown.GetString()
+            : null;
+
     /// <summary>Out of the fight: felled (by the combat's defeated rule) or escaped.</summary>
     public bool Defeated { get; set; }
 
@@ -186,7 +221,17 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
 
         renamed.Conditions.AddRange(Creature.Conditions);
         renamed.Equipment.AddRange(Creature.Equipment);
-        Combatant copy = new(newName, renamed, Uses, Id) { Character = Character, Controller = Controller };
+        renamed.Row = Creature.Row;
+        renamed.Group = Creature.Group;
+        Combatant copy = new(newName, renamed, Uses, Id)
+        {
+            Character = Character,
+            Controller = Controller,
+            ExplicitRow = ExplicitRow,
+            Identified = Identified,
+            UnknownName = UnknownName,
+            Summoned = Summoned,
+        };
         copy.Reactions.AddRange(Reactions);
         copy.Preparing.UnionWith(Preparing);
         copy.Prepared.AddRange(Prepared);

@@ -1,0 +1,575 @@
+using System.Numerics;
+using System.Text;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
+using RustyTales.Core.Combat;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Modules;
+using RustyTales.Core.Rules;
+using RustyTales.Game.Presentation;
+
+namespace RustyTales.Tests;
+
+public sealed class CombatFormationTests
+{
+    private static string RepoRoot => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+
+    private static void WriteFormationRuleset(TempModules modules)
+    {
+        modules.Write("rules/module.json", """
+            { "format": 1, "id": "rules", "kind": "ruleset", "version": "0.1.0", "title": "Formation Test Rules", "requires": [], "provenance": "Test" }
+            """);
+        modules.Write("rules/core.json", """
+            [
+              { "type": "attribute", "id": "power", "name": "Power", "min": 3, "max": 18, "default": 12 },
+              { "type": "character-creation", "id": "std", "name": "Standard", "attributes": ["power"], "method": "roll", "attribute_roll": "3d6" },
+              { "type": "track", "id": "hp", "name": "Hit Points", "from_levels": true, "min": "0" },
+              { "type": "track", "id": "mp", "name": "Mana", "max": "6", "min": "0" },
+              { "type": "currency", "id": "gold", "name": "Gold" },
+              { "type": "check", "id": "hit", "name": "Hit", "roll": "1d20", "bonus": "20", "target": "10", "succeeds": "at-least" },
+              {
+                "type": "combat", "id": "battle", "name": "Formation Battle",
+                "presentation": "first_person", "front_row_size": 2,
+                "initiative": "10", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "round",
+                "round_seconds": 6, "budget": [{ "id": "action", "per_turn": 1 }],
+                "track": "hp", "defeated": "self.hp <= 0"
+              },
+              {
+                "type": "action", "id": "melee", "name": "Melee",
+                "cost": { "action": 1 }, "target": "enemy",
+                "available": "self.row == 1", "valid_target": "target.row == 1",
+                "parameters": ["damage"],
+                "always": [{ "op": "damage", "amount": "use.damage" }]
+              },
+              {
+                "type": "action", "id": "group_blast", "name": "Group Blast",
+                "cost": { "action": 1 }, "target": "enemy_group",
+                "parameters": ["damage"],
+                "always": [{ "op": "damage", "amount": "use.damage" }]
+              },
+              {
+                "type": "action", "id": "identify_foes", "name": "Identify Foes",
+                "cost": { "action": 1 }, "target": "enemy",
+                "always": [{ "op": "identify_enemies", "scope": "group" }]
+              },
+              {
+                "type": "action", "id": "identify_all", "name": "Latumapic",
+                "cost": { "action": 1 }, "target": "self",
+                "always": [{ "op": "identify_enemies", "scope": "all" }]
+              },
+              {
+                "type": "action", "id": "call_help", "name": "Call Help",
+                "cost": { "action": 1 }, "target": "self",
+                "always": [{ "op": "summon", "monster": "imp", "count": "2", "chance": "1", "group": "same" }]
+              },
+              {
+                "type": "action", "id": "wait", "name": "Wait",
+                "cost": { "action": 1 }, "target": "self",
+                "always": [{ "op": "heal", "amount": "0" }]
+              },
+              {
+                "type": "spell", "id": "fire_group", "name": "Fire Group",
+                "lists": { "mage": 1 }, "cost": { "mp": "1" },
+                "range": "Group", "duration": "Instant", "area": "1 group", "casting_time": "1 action",
+                "description": "Blasts one enemy group.",
+                "effect": { "action": "group_blast", "damage": "4" }
+              },
+              {
+                "type": "spell", "id": "reveal_all", "name": "Reveal All",
+                "lists": { "mage": 1 }, "cost": { "mp": "1" },
+                "range": "All", "duration": "Instant", "area": "All foes", "casting_time": "1 action",
+                "description": "Identifies all enemy groups.",
+                "effect": { "action": "identify_all" }
+              },
+              {
+                "type": "class", "id": "fighter", "name": "Fighter",
+                "levels": [{ "xp": 0, "hp": "10" }],
+                "actions": [{ "action": "melee", "damage": "4" }, { "action": "wait" }]
+              },
+              {
+                "type": "class", "id": "mage", "name": "Mage",
+                "levels": [{ "xp": 0, "hp": "6" }],
+                "actions": [
+                  { "action": "melee", "damage": "1" },
+                  { "action": "identify_foes" },
+                  { "action": "wait" }
+                ]
+              },
+              {
+                "type": "monster", "id": "imp", "name": "Imp", "unknown_name": "Small Shadow",
+                "tracks": { "hp": "6" },
+                "actions": [{ "action": "melee", "damage": "12" }],
+                "xp": 20
+              },
+              {
+                "type": "monster", "id": "goblin", "name": "Goblin", "unknown_name": "Small Humanoid",
+                "tracks": { "hp": "10" },
+                "actions": [{ "action": "melee", "damage": "1" }],
+                "partner": { "monster": "imp", "count": "2", "chance": 1.0, "row": 2 },
+                "xp": 30
+              },
+              {
+                "type": "monster", "id": "caller", "name": "Summoner",
+                "tracks": { "hp": "12" },
+                "actions": [{ "action": "call_help" }],
+                "xp": 50
+              }
+            ]
+            """);
+    }
+
+    [Fact]
+    public void FrontBackFormationRowsPartyReorderAndCollapse()
+    {
+        using TempModules modules = new();
+        WriteFormationRuleset(modules);
+        modules.Write("art/module.json", """
+            { "format": 1, "id": "art", "kind": "assets", "version": "0.1.0", "title": "Empty Art", "requires": [], "provenance": "Test" }
+            """);
+        modules.Write("tale/module.json", """
+            { "format": 1, "id": "tale", "kind": "campaign", "version": "0.1.0", "title": "Row Tale",
+              "requires": [{ "id": "rules", "version": "^0.1.0" }, { "id": "art", "version": "^0.1.0" }], "provenance": "Test" }
+            """);
+        modules.Write("tale/campaign.json", """
+            [
+              { "type": "campaign", "id": "tale", "name": "Row Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 6 } },
+              {
+                "type": "encounter", "id": "imps", "name": "Imps",
+                "monsters": [{ "monster": "rules:imp", "count": "1", "identified": true }]
+              },
+              { "type": "event", "id": "fight", "kind": "combat", "encounter": "imps", "combat": "rules:battle" },
+              {
+                "type": "area", "id": "hall", "name": "Hall",
+                "map": ["+--+--+", "|     |", "+--+--+"],
+                "cells": [{ "at": [1, 0], "event": "fight", "once": true }],
+                "entries": { "in": { "at": [0, 0], "facing": "east" } }
+              }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "tale"), [modules.Root]);
+        Assert.Empty(set.Diagnostics);
+        RuleSet rules = set.Rules!;
+
+        List<ModuleDiagnostic> problems = [];
+        Dictionary<string, decimal> attrs = new() { ["power"] = 12 };
+        Character f1 = CharacterRules.Create(rules, Character.StampsOf(set), new CreationRequest("Front1", "rules:fighter", null, Attributes: attrs), new DiceRoller(DeterministicRandom.Shared, 1, "f1"), problems)!;
+        Character f2 = CharacterRules.Create(rules, Character.StampsOf(set), new CreationRequest("Front2", "rules:fighter", null, Attributes: attrs), new DiceRoller(DeterministicRandom.Shared, 2, "f2"), problems)!;
+        Character m1 = CharacterRules.Create(rules, Character.StampsOf(set), new CreationRequest("Mage1", "rules:mage", null, Attributes: attrs), new DiceRoller(DeterministicRandom.Shared, 3, "m1"), problems)!;
+        Character m2 = CharacterRules.Create(rules, Character.StampsOf(set), new CreationRequest("Mage2", "rules:mage", null, Attributes: attrs), new DiceRoller(DeterministicRandom.Shared, 4, "m2"), problems)!;
+        Assert.Empty(problems);
+
+        CampaignState state = CampaignRunner.NewState(rules, rules.Find(DefinitionTypes.Campaign, "tale", out _)!, [f1, f2, m1, m2], 7);
+        CampaignRunner runner = new(rules, state) { DefaultCombatControl = CombatControlMode.Manual };
+        runner.Begin(DeterministicRandom.Shared);
+
+        // Swap positions 1 and 3, then apply a full permutation and verify save/reload preserves order.
+        IReadOnlyList<PlayFact> swapFacts = runner.Execute("reorder 1 3", DeterministicRandom.Shared);
+        PartyOrderFact swapOrder = Assert.Single(swapFacts.OfType<PartyOrderFact>());
+        Assert.Equal(["Mage1", "Front2", "Front1", "Mage2"], swapOrder.Order);
+
+        IReadOnlyList<PlayFact> permFacts = runner.Execute("reorder 3 2 1 4", DeterministicRandom.Shared);
+        PartyOrderFact permOrder = Assert.Single(permFacts.OfType<PartyOrderFact>());
+        Assert.Equal(["Front1", "Front2", "Mage1", "Mage2"], permOrder.Order);
+
+        string savedJson = SaveFile.ToJson(state, set);
+        List<ModuleDiagnostic> saveProblems = [];
+        CampaignState loaded = SaveFile.Read(Encoding.UTF8.GetBytes(savedJson), "order.json", set, saveProblems)!;
+        Assert.Empty(saveProblems);
+        Assert.Equal(["Front1", "Front2", "Mage1", "Mage2"], loaded.Party.Select(c => c.Name).ToList());
+
+        // Enter combat: Front1 & Front2 are row 1, Mage1 & Mage2 are row 2.
+        CampaignRunner combatRunner = new(rules, loaded) { DefaultCombatControl = CombatControlMode.Manual };
+        combatRunner.Execute("east", DeterministicRandom.Shared);
+        CombatObservation obs = combatRunner.ObserveCombat(DeterministicRandom.Shared)!;
+        Assert.Equal(1, obs.Combatants.Single(c => c.Name == "Front1").Row);
+        Assert.Equal(1, obs.Combatants.Single(c => c.Name == "Front2").Row);
+        Assert.Equal(2, obs.Combatants.Single(c => c.Name == "Mage1").Row);
+        Assert.Equal(2, obs.Combatants.Single(c => c.Name == "Mage2").Row);
+
+        // Front1 and Front2 wait; Mage1 (row 2) cannot offer Melee (available: self.row == 1)!
+        CombatDecision d1 = obs.PendingDecision!;
+        CombatActionChoice wait1 = d1.Actions.Single(a => a.Name == "Wait");
+        obs = combatRunner.SubmitCombat(new CombatCommand.UseAction(d1.ActorId, wait1.Id, [d1.ActorId]), DeterministicRandom.Shared).Observation;
+        CombatDecision d2 = obs.PendingDecision!;
+        CombatActionChoice wait2 = d2.Actions.Single(a => a.Name == "Wait");
+        obs = combatRunner.SubmitCombat(new CombatCommand.UseAction(d2.ActorId, wait2.Id, [d2.ActorId]), DeterministicRandom.Shared).Observation;
+
+        CombatDecision d3 = obs.PendingDecision!;
+        Assert.Equal(obs.Combatants.Single(c => c.Name == "Mage1").Id, d3.ActorId);
+        Assert.DoesNotContain(d3.Actions, a => a.Name == "Melee");
+        Assert.Contains(d3.UnavailableActions!, u => u.Name == "Melee");
+
+        // Let everyone wait until the Imp (12 dmg melee) fells BOTH Front1 and Front2:
+        // once both row-1 party members fall, Mage1 & Mage2 automatically advance to row 1!
+        for (int i = 0; i < 12 && obs.Phase == CombatPhase.AwaitingAction; i++)
+        {
+            CombatDecision d = obs.PendingDecision!;
+            CombatActionChoice wait = d.Actions.Single(a => a.Name == "Wait");
+            obs = combatRunner.SubmitCombat(new CombatCommand.UseAction(d.ActorId, wait.Id, [d.ActorId]), DeterministicRandom.Shared).Observation;
+            if (obs.Combatants.Single(c => c.Name == "Front1").Defeated
+                && obs.Combatants.Single(c => c.Name == "Front2").Defeated)
+            {
+                break;
+            }
+        }
+
+        Assert.True(obs.Combatants.Single(c => c.Name == "Front1").Defeated);
+        Assert.True(obs.Combatants.Single(c => c.Name == "Front2").Defeated);
+        Assert.Equal(1, obs.Combatants.Single(c => c.Name == "Mage1").Row);
+        Assert.Equal(1, obs.Combatants.Single(c => c.Name == "Mage2").Row);
+    }
+
+    [Fact]
+    public void MultiGroupEncountersPartnerChainsAndEnemyGroupTargeting()
+    {
+        using TempModules modules = new();
+        WriteFormationRuleset(modules);
+        modules.Write("art/module.json", """
+            { "format": 1, "id": "art", "kind": "assets", "version": "0.1.0", "title": "Empty Art", "requires": [], "provenance": "Test" }
+            """);
+        modules.Write("tale/module.json", """
+            { "format": 1, "id": "tale", "kind": "campaign", "version": "0.1.0", "title": "Group Tale",
+              "requires": [{ "id": "rules", "version": "^0.1.0" }, { "id": "art", "version": "^0.1.0" }], "provenance": "Test" }
+            """);
+        modules.Write("tale/campaign.json", """
+            [
+              { "type": "campaign", "id": "tale", "name": "Group Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 6 } },
+              {
+                "type": "encounter", "id": "pack", "name": "Goblin Pack",
+                "monsters": [{ "monster": "rules:goblin", "count": "2", "identified": true }]
+              },
+              { "type": "event", "id": "fight", "kind": "combat", "encounter": "pack", "combat": "rules:battle" },
+              {
+                "type": "area", "id": "hall", "name": "Hall",
+                "map": ["+--+--+", "|     |", "+--+--+"],
+                "cells": [{ "at": [1, 0], "event": "fight", "once": true }],
+                "entries": { "in": { "at": [0, 0], "facing": "east" } }
+              }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "tale"), [modules.Root]);
+        Assert.Empty(set.Diagnostics);
+        RuleSet rules = set.Rules!;
+        Definition encounter = rules.Find(DefinitionTypes.Encounter, "tale:pack", out _)!;
+        Definition battle = rules.Find(DefinitionTypes.Combat, "rules:battle", out _)!;
+
+        // Goblin spawns Group 0 (2 Goblins) AND chains partner Imp into Group 1 (2 Imps, row 2)!
+        List<Combatant> enemies = Encounters.Spawn(rules, encounter, new DiceRoller(DeterministicRandom.Shared, 11, "spawn"));
+        Assert.Equal(4, enemies.Count);
+        Assert.Equal(2, enemies.Count(e => e.Group == 0 && e.Creature.Monster!.Id == "goblin"));
+        Assert.Equal(2, enemies.Count(e => e.Group == 1 && e.Creature.Monster!.Id == "imp"));
+
+        List<ModuleDiagnostic> problems = [];
+        Character mage = CharacterRules.Create(rules, Character.StampsOf(set), new CreationRequest("Lyra", "rules:mage", null, Attributes: new Dictionary<string, decimal> { ["power"] = 12 }), new DiceRoller(DeterministicRandom.Shared, 5, "lyra"), problems)!;
+        Assert.Empty(problems);
+        mage.Spells.Add(rules.Find(DefinitionTypes.Spell, "rules:fire_group", out _)!);
+
+        Combatant hero = Combatant.FromCharacter(rules, mage);
+        hero.Controller = CombatControlMode.Manual;
+        CombatRunner runner = CombatRunner.Create(rules, battle, [new CombatSide("Party", [hero]), new CombatSide("Foes", enemies)], new DiceRoller(DeterministicRandom.Shared, 13, "fight"), encounter);
+        CombatObservation obs = runner.Start(10);
+
+        // Verify first_person WorldSpots places front group (row 1) closer to camera (higher Z) than back partner group (row 2).
+        Dictionary<string, Vector3> spots = CombatScene.WorldSpotsFor("first_person", obs, null);
+        CombatantObservation g0 = obs.Combatants.First(c => c.Side == 1 && c.Group == 0);
+        CombatantObservation g1 = obs.Combatants.First(c => c.Side == 1 && c.Group == 1);
+        Assert.Equal(1, g0.Row);
+        Assert.Equal(2, g1.Row);
+        Assert.True(spots[g0.Id].Z > spots[g1.Id].Z);
+
+        // Verify enemy_group action has targetMode "group".
+        CombatDecision decision = obs.PendingDecision!;
+        CombatActionChoice fireGroup = decision.Actions.Single(a => a.Name == "Fire Group");
+        Assert.Equal("group", fireGroup.TargetMode);
+
+        // Mixing targets from Group 0 and Group 1 is refused.
+        CombatCommandResult mixed = runner.Submit(new CombatCommand.UseAction(decision.ActorId, fireGroup.Id, [g0.Id, g1.Id]));
+        Assert.False(mixed.Accepted);
+
+        // Clicking ONE member of Group 0 hits BOTH members of Group 0 and leaves Group 1 untouched!
+        CombatCommandResult cast = runner.Submit(new CombatCommand.UseAction(decision.ActorId, fireGroup.Id, [g0.Id]));
+        Assert.True(cast.Accepted);
+        Assert.All(cast.Observation.Combatants.Where(c => c.Side == 1 && c.Group == 0), c => Assert.Equal(6m, c.Tracks["hp"]));
+        Assert.All(cast.Observation.Combatants.Where(c => c.Side == 1 && c.Group == 1), c => Assert.Equal(6m, c.Tracks["hp"]));
+    }
+
+    [Fact]
+    public void MidCombatSummoningPersistsAcrossSaveAndWorksOnClassicTacticalGrid()
+    {
+        using TempModules modules = new();
+        modules.Write("tale/module.json", """
+            { "format": 1, "id": "tale", "kind": "campaign", "version": "0.1.0", "title": "Summon Tale",
+              "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "placeholder-art", "version": "^0.1.0" }], "provenance": "Test" }
+            """);
+        modules.Write("tale/campaign.json", """
+            [
+              { "type": "campaign", "id": "tale", "name": "Summon Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 6 } },
+              {
+                "type": "action", "id": "call_skeletons", "name": "Raise Reinforcements",
+                "cost": { "action": 1 }, "target": "self",
+                "available": "combat.round == 1",
+                "score": "50",
+                "always": [{ "op": "summon", "monster": "classic:skeleton", "count": "2", "chance": "1", "group": "same" }]
+              },
+              {
+                "type": "monster", "id": "necromancer", "extends": "classic:skeleton", "name": "Necromancer",
+                "tracks": { "classic:hit_points": "8" },
+                "actions": [
+                  { "action": "call_skeletons" },
+                  { "action": "classic:melee_attack", "name": "staff", "damage": "1d4" }
+                ],
+                "xp": 40
+              },
+              {
+                "type": "encounter", "id": "necro_fight", "name": "Necromancer",
+                "monsters": [{ "monster": "necromancer", "count": "1" }]
+              },
+              { "type": "event", "id": "fight", "kind": "combat", "encounter": "necro_fight", "combat": "classic:standard" },
+              {
+                "type": "area", "id": "hall", "name": "Hall",
+                "map": ["+--+--+", "|     |", "+--+--+"],
+                "cells": [{ "at": [1, 0], "event": "fight", "once": true }],
+                "entries": { "in": { "at": [0, 0], "facing": "east" } }
+              }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "tale"), [modules.Root, Path.Combine(RepoRoot, "modules")]);
+        Assert.Empty(set.Diagnostics);
+        RuleSet rules = set.Rules!;
+
+        List<ModuleDiagnostic> problems = [];
+        Character hero = CharacterRules.Create(
+            rules,
+            Character.StampsOf(set),
+            new CreationRequest("Alden", "classic:fighter", "classic:human", Attributes: new Dictionary<string, decimal>
+            {
+                ["str"] = 18, ["dex"] = 14, ["con"] = 16, ["int"] = 10, ["wis"] = 10, ["cha"] = 10,
+            }),
+            new DiceRoller(DeterministicRandom.Shared, 21, "alden"),
+            problems)!;
+        hero.Equipment.Add(ItemCopy.Default(rules.Find(DefinitionTypes.Item, "classic:long_sword", out _)!));
+
+        CampaignState state = CampaignRunner.NewState(rules, rules.Find(DefinitionTypes.Campaign, "tale", out _)!, [hero], 99);
+        CampaignRunner runner = new(rules, state) { DefaultCombatControl = CombatControlMode.Manual };
+        runner.Begin(DeterministicRandom.Shared);
+        runner.Execute("east", DeterministicRandom.Shared);
+
+        // Advance until Necromancer takes its Round 1 summon turn (hero ends turn if hero acts first).
+        CombatObservation obs = runner.ObserveCombat(DeterministicRandom.Shared)!;
+        for (int i = 0; i < 4 && obs.Phase == CombatPhase.AwaitingAction && !obs.Combatants.Any(c => c.Summoned); i++)
+        {
+            obs = runner.SubmitCombat(new CombatCommand.EndTurn(obs.PendingDecision!.ActorId), DeterministicRandom.Shared).Observation;
+        }
+
+        List<CombatantObservation> summoned = obs.Combatants.Where(c => c.Summoned).ToList();
+        Assert.Equal(2, summoned.Count);
+        Assert.All(summoned, s => Assert.NotNull(s.Position));
+        Assert.Contains(obs.Facts, f => f.Kind == "summon");
+
+        // Save mid-combat WITH summoned reinforcements, reload, and finish cleanly!
+        string midSave = SaveFile.ToJson(state, set);
+        List<ModuleDiagnostic> saveProblems = [];
+        CampaignState restored = SaveFile.Read(Encoding.UTF8.GetBytes(midSave), "summon-mid.json", set, saveProblems)!;
+        Assert.Empty(saveProblems);
+
+        CampaignRunner resumed = new(rules, restored);
+        CombatObservation restoredObs = resumed.ObserveCombat(DeterministicRandom.Shared)!;
+        Assert.Equal(2, restoredObs.Combatants.Count(c => c.Summoned));
+
+        CampaignCombatCommandResult finish = resumed.SetCombatController(restoredObs.PendingDecision!.ActorId, CombatControlMode.Automatic, DeterministicRandom.Shared);
+        Assert.True(finish.Accepted);
+        Assert.Equal(CombatPhase.Ended, finish.Observation.Phase);
+        Assert.Null(restored.PendingCombat);
+    }
+
+    [Fact]
+    public void UnknownEnemiesStayMaskedUntilIdentifyEnemiesRevealsThem()
+    {
+        using TempModules modules = new();
+        WriteFormationRuleset(modules);
+        modules.Write("art/module.json", """
+            { "format": 1, "id": "art", "kind": "assets", "version": "0.1.0", "title": "Empty Art", "requires": [], "provenance": "Test" }
+            """);
+        modules.Write("tale/module.json", """
+            { "format": 1, "id": "tale", "kind": "campaign", "version": "0.1.0", "title": "Unknown Tale",
+              "requires": [{ "id": "rules", "version": "^0.1.0" }, { "id": "art", "version": "^0.1.0" }], "provenance": "Test" }
+            """);
+        modules.Write("tale/campaign.json", """
+            [
+              { "type": "campaign", "id": "tale", "name": "Unknown Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 6 } },
+              {
+                "type": "encounter", "id": "ambush", "name": "Unseen Ambush",
+                "monsters": [{ "monster": "rules:goblin", "count": "2" }]
+              },
+              { "type": "event", "id": "fight", "kind": "combat", "encounter": "ambush", "combat": "rules:battle" },
+              {
+                "type": "area", "id": "hall", "name": "Hall",
+                "map": ["+--+--+", "|     |", "+--+--+"],
+                "cells": [{ "at": [1, 0], "event": "fight", "once": true }],
+                "entries": { "in": { "at": [0, 0], "facing": "east" } }
+              }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "tale"), [modules.Root]);
+        Assert.Empty(set.Diagnostics);
+        RuleSet rules = set.Rules!;
+
+        List<ModuleDiagnostic> problems = [];
+        Character mage = CharacterRules.Create(rules, Character.StampsOf(set), new CreationRequest("Orion", "rules:mage", null, Attributes: new Dictionary<string, decimal> { ["power"] = 12 }), new DiceRoller(DeterministicRandom.Shared, 7, "orion"), problems)!;
+        Assert.Empty(problems);
+        mage.Spells.Add(rules.Find(DefinitionTypes.Spell, "rules:reveal_all", out _)!);
+
+        CampaignState state = CampaignRunner.NewState(rules, rules.Find(DefinitionTypes.Campaign, "tale", out _)!, [mage], 15);
+        CampaignRunner runner = new(rules, state) { DefaultCombatControl = CombatControlMode.Manual };
+        runner.Begin(DeterministicRandom.Shared);
+        runner.Execute("east", DeterministicRandom.Shared);
+
+        CombatObservation obs = runner.ObserveCombat(DeterministicRandom.Shared)!;
+        List<CombatantObservation> foes = obs.Combatants.Where(c => c.Side == 1).ToList();
+        Assert.Equal(4, foes.Count);
+        Assert.All(foes, f => Assert.False(f.Identified));
+        Assert.Contains(foes, f => f.Name.StartsWith("Small Humanoid", StringComparison.Ordinal));
+        Assert.Contains(foes, f => f.Name.StartsWith("Small Shadow", StringComparison.Ordinal));
+        Assert.DoesNotContain(foes, f => f.Name.Contains("Goblin", StringComparison.Ordinal));
+        Assert.DoesNotContain(obs.Facts, f => f.Describe().Contains("Goblin", StringComparison.Ordinal));
+
+        // Cast Reveal All (identify_enemies scope: all) and verify all enemy groups reveal their true names.
+        CombatDecision decision = obs.PendingDecision!;
+        CombatActionChoice reveal = decision.Actions.Single(a => a.Name == "Reveal All");
+        CombatCommandResult revealed = runner.SubmitCombat(new CombatCommand.UseAction(decision.ActorId, reveal.Id, [decision.ActorId]), DeterministicRandom.Shared).ToCombatResult();
+        Assert.True(revealed.Accepted);
+        Assert.All(revealed.Observation.Combatants.Where(c => c.Side == 1), f => Assert.True(f.Identified));
+        Assert.Contains(revealed.Observation.Combatants, c => c.Name.StartsWith("Goblin", StringComparison.Ordinal));
+        Assert.Contains(revealed.Observation.Combatants, c => c.Name.StartsWith("Imp", StringComparison.Ordinal));
+        Assert.Contains(revealed.Observation.Facts, f => f.Kind == "identify_enemies");
+
+        // Save/reload preserves identified state.
+        string saveJson = SaveFile.ToJson(state, set);
+        List<ModuleDiagnostic> saveProblems = [];
+        CampaignState loaded = SaveFile.Read(Encoding.UTF8.GetBytes(saveJson), "id-save.json", set, saveProblems)!;
+        Assert.Empty(saveProblems);
+        CampaignRunner resumed = new(rules, loaded);
+        Assert.All(resumed.ObserveCombat(DeterministicRandom.Shared)!.Combatants.Where(c => c.Side == 1), f => Assert.True(f.Identified));
+    }
+
+    [Fact]
+    public void JrpgSideViewFormationRowsAndValidationRejectBadDefinitions()
+    {
+        using TempModules modules = new();
+        // Second ruleset shape: jrpg-rules side_view with front_row_size: 2!
+        modules.Write("jrpg-ext/module.json", """
+            { "format": 1, "id": "jrpg-ext", "kind": "campaign", "version": "0.1.0", "title": "JRPG Rows",
+              "requires": [{ "id": "jrpg-rules", "version": "^0.1.0" }, { "id": "placeholder-art", "version": "^0.1.0" }], "provenance": "Test" }
+            """);
+        modules.Write("jrpg-ext/campaign.json", """
+            [
+              { "type": "campaign", "id": "jrpg_ext", "name": "JRPG Rows", "start": { "area": "road", "entry": "in" }, "party": { "min": 1, "max": 4 } },
+              { "type": "combat", "id": "row_battle", "extends": "jrpg-rules:side_battle", "name": "Row Side Battle", "front_row_size": 2 },
+              {
+                "type": "encounter", "id": "slimes", "name": "Slimes",
+                "monsters": [{ "monster": "jrpg-rules:crystal_slime", "count": "2" }]
+              },
+              { "type": "event", "id": "fight", "kind": "combat", "encounter": "slimes", "combat": "row_battle" },
+              {
+                "type": "area", "id": "road", "name": "Road",
+                "map": ["+--+--+", "|     |", "+--+--+"],
+                "cells": [{ "at": [1, 0], "event": "fight", "once": true }],
+                "entries": { "in": { "at": [0, 0], "facing": "east" } }
+              }
+            ]
+            """);
+
+        ModuleSet jrpgSet = ModuleLoader.Load(Path.Combine(modules.Root, "jrpg-ext"), [modules.Root, Path.Combine(RepoRoot, "modules")]);
+        Assert.Empty(jrpgSet.Diagnostics);
+        RuleSet jrpgRules = jrpgSet.Rules!;
+
+        List<ModuleDiagnostic> problems = [];
+        Character p1 = CharacterRules.Create(jrpgRules, Character.StampsOf(jrpgSet), new CreationRequest("Kira", "jrpg-rules:blade", null), new DiceRoller(DeterministicRandom.Shared, 1, "p1"), problems)!;
+        Character p2 = CharacterRules.Create(jrpgRules, Character.StampsOf(jrpgSet), new CreationRequest("Taro", "jrpg-rules:blade", null), new DiceRoller(DeterministicRandom.Shared, 2, "p2"), problems)!;
+        Character p3 = CharacterRules.Create(jrpgRules, Character.StampsOf(jrpgSet), new CreationRequest("Sora", "jrpg-rules:black_mage", null), new DiceRoller(DeterministicRandom.Shared, 3, "p3"), problems)!;
+        Assert.Empty(problems);
+        p1.Equipment.Add(ItemCopy.Default(jrpgRules.Find(DefinitionTypes.Item, "jrpg-rules:crystal_blade", out _)!));
+        p2.Equipment.Add(ItemCopy.Default(jrpgRules.Find(DefinitionTypes.Item, "jrpg-rules:crystal_blade", out _)!));
+        p3.Spells.Add(jrpgRules.Find(DefinitionTypes.Spell, "jrpg-rules:flare", out _)!);
+        CampaignState state = CampaignRunner.NewState(jrpgRules, jrpgRules.Find(DefinitionTypes.Campaign, "jrpg-ext:jrpg_ext", out _)!, [p1, p2, p3], 17);
+        CampaignRunner runner = new(jrpgRules, state) { DefaultCombatControl = CombatControlMode.Manual };
+        runner.Begin(DeterministicRandom.Shared);
+        IReadOnlyList<PlayFact> moveFacts = runner.Execute("east", DeterministicRandom.Shared);
+        Assert.NotNull(state.PendingCombat);
+
+        CombatObservation obs = runner.ObserveCombat(DeterministicRandom.Shared)!;
+        CombatantObservation frontHero = obs.Combatants.Single(c => c.Name == "Kira");
+        CombatantObservation backHero = obs.Combatants.Single(c => c.Name == "Sora");
+        Assert.Equal(1, frontHero.Row);
+        Assert.Equal(2, backHero.Row);
+
+        // In side_view, party stands on the right (+X), so back row (row 2) stands further right than front row (row 1).
+        Dictionary<string, Vector3> spots = CombatScene.WorldSpotsFor("side_view", obs, null);
+        Assert.True(spots[backHero.Id].X > spots[frontHero.Id].X);
+
+        // Validation diagnostics for invalid front_row_size, partner chance, encounter row/group, summon row.
+        WriteFormationRuleset(modules);
+        modules.Write("art/module.json", """
+            { "format": 1, "id": "art", "kind": "assets", "version": "0.1.0", "title": "Empty Art", "requires": [], "provenance": "Test" }
+            """);
+        modules.Write("bad/module.json", """
+            { "format": 1, "id": "bad", "kind": "campaign", "version": "0.1.0", "title": "Bad Formation",
+              "requires": [{ "id": "rules", "version": "^0.1.0" }, { "id": "art", "version": "^0.1.0" }], "provenance": "Test" }
+            """);
+        modules.Write("bad/campaign.json", """
+            [
+              { "type": "campaign", "id": "bad", "name": "Bad", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 1 } },
+              {
+                "type": "combat", "id": "bad_combat", "name": "Bad", "front_row_size": 0,
+                "initiative": "1", "initiative_by": "side", "initiative_order": "highest-first", "initiative_each": "round",
+                "round_seconds": 6, "budget": [{ "id": "action", "per_turn": 1 }], "track": "rules:hp", "defeated": "self.hp <= 0"
+              },
+              {
+                "type": "monster", "id": "bad_partner", "name": "Bad Partner",
+                "tracks": { "rules:hp": "4" }, "actions": [{ "action": "rules:wait" }],
+                "partner": { "monster": "rules:imp", "count": "1", "chance": 1.5, "row": 3 }, "xp": 1
+              },
+              {
+                "type": "encounter", "id": "bad_enc", "name": "Bad Enc",
+                "monsters": [{ "monster": "rules:imp", "count": "1", "group": -1, "chance": 1.5, "row": 3 }]
+              },
+              { "type": "area", "id": "hall", "name": "Hall", "map": ["+--+", "|  |", "+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } }
+            ]
+            """);
+
+        ModuleSet badSet = ModuleLoader.Load(Path.Combine(modules.Root, "bad"), [modules.Root]);
+        Assert.Contains(badSet.Diagnostics, d => d.JsonPath?.EndsWith(".front_row_size", StringComparison.Ordinal) == true);
+        Assert.Contains(badSet.Diagnostics, d => d.JsonPath?.EndsWith(".partner.chance", StringComparison.Ordinal) == true);
+        Assert.Contains(badSet.Diagnostics, d => d.JsonPath?.EndsWith(".partner.row", StringComparison.Ordinal) == true);
+        Assert.Contains(badSet.Diagnostics, d => d.JsonPath?.EndsWith(".monsters[0].group", StringComparison.Ordinal) == true);
+        Assert.Contains(badSet.Diagnostics, d => d.JsonPath?.EndsWith(".monsters[0].chance", StringComparison.Ordinal) == true);
+        Assert.Contains(badSet.Diagnostics, d => d.JsonPath?.EndsWith(".monsters[0].row", StringComparison.Ordinal) == true);
+
+        modules.Write("bad-summon/module.json", """
+            { "format": 1, "id": "bad-summon", "kind": "campaign", "version": "0.1.0", "title": "Bad Summon",
+              "requires": [{ "id": "rules", "version": "^0.1.0" }, { "id": "art", "version": "^0.1.0" }], "provenance": "Test" }
+            """);
+        modules.Write("bad-summon/campaign.json", """
+            [
+              { "type": "campaign", "id": "bad_summon_camp", "name": "Bad", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 1 } },
+              {
+                "type": "action", "id": "bad_summon", "name": "Bad Summon", "cost": { "action": 1 }, "target": "self",
+                "always": [{ "op": "summon", "monster": "rules:imp", "row": 3 }]
+              },
+              { "type": "area", "id": "hall", "name": "Hall", "map": ["+--+", "|  |", "+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } }
+            ]
+            """);
+        ModuleSet badSummon = ModuleLoader.Load(Path.Combine(modules.Root, "bad-summon"), [modules.Root]);
+        Assert.Contains(badSummon.Diagnostics, d => d.JsonPath?.EndsWith(".always[0].row", StringComparison.Ordinal) == true);
+    }
+}
+
+file static class CombatTestExtensions
+{
+    public static CombatCommandResult ToCombatResult(this CampaignCombatCommandResult result) =>
+        new(result.Accepted, result.Reason, result.Observation);
+}

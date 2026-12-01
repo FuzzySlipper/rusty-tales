@@ -152,9 +152,9 @@ public sealed partial class CampaignRunner
         List<PlayFact> facts = [];
         if (accepted)
         {
-            _state.PendingCombat!.Continuation = _combat!.Capture();
+            SyncPendingCombat(_state.PendingCombat!);
             DiceRoller dice = _combatDice!;
-            if (_combat.Phase == CombatPhase.Ended && CompleteCombat(dice, facts) is Definition next)
+            if (_combat!.Phase == CombatPhase.Ended && CompleteCombat(dice, facts) is Definition next)
             {
                 RunChain(next, dice, facts);
             }
@@ -506,6 +506,9 @@ public sealed partial class CampaignRunner
                 break;
             case "cast" when words.Length == 4 && int.TryParse(words[1], out int castMemberWithTarget) && int.TryParse(words[3], out int castTarget):
                 Cast(castMemberWithTarget, words[2], castTarget, dice, facts);
+                break;
+            case "reorder" when words.Length >= 3:
+                Reorder(words[1..], facts);
                 break;
             case "leave" when words.Length == 1:
                 if (_state.PendingTemple is not null)
@@ -1361,8 +1364,20 @@ public sealed partial class CampaignRunner
         _state.PendingCombat = pending;
 
         _combat.Start(CombatRunner.RoundLimit(combat));
-        pending.Continuation = _combat.Capture();
+        SyncPendingCombat(pending);
         return _combat.Phase == CombatPhase.Ended ? CompleteCombat(combatDice, facts) : null;
+    }
+
+    private void SyncPendingCombat(PendingCombatState pending)
+    {
+        pending.Continuation = _combat!.Capture();
+        if (pending.Participants.Count != pending.Continuation.Combatants.Count)
+        {
+            pending.Participants.Clear();
+            pending.Participants.AddRange(Sources(_combat.Sides));
+            pending.Members.Clear();
+            pending.Members.AddRange(Members(pending.Combat, _combat.Sides).Select(ToPendingMember));
+        }
     }
 
     private string CombatScope(Definition owner, long combatSequence) => $"tales.campaign.combat.{combatSequence}.{owner.QualifiedId}";

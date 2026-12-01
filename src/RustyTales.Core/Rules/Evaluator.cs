@@ -432,6 +432,10 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                 return Value.Of(creature.AdvancingClasses ?? creature.ClassLevels.Count);
             case "former_level":
                 return Value.Of(creature.FormerLevel);
+            case "row":
+                return Value.Of(creature.Row);
+            case "group":
+                return Value.Of(creature.Group);
             case "class":
                 return creature.Class is not null
                     ? Value.Of(creature.Class.Id)

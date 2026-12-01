@@ -100,6 +100,7 @@ public static partial class DefinitionTypes
         "A monster. It attacks and saves as a class at a level, and its stats replace derived values.",
         [
             new("name", new TextKind(), true, "Display name."),
+            new("unknown_name", new TextKind(), false, "Optional vague display name shown in combat until this monster's group is identified (for example \"Small Humanoid\" or \"Unseen Entity\"). Monsters with unknown_name start unidentified unless an encounter sets identified: true."),
             new("class", new ReferenceKind("class"), false, "Class whose tables the monster uses, if the ruleset works that way; expressions see it as self.class."),
             new("level", new IntegerKind(), false, "Level the monster acts at, if the ruleset uses levels; expressions see it as self.level."),
             new("tracks", new MapKind(new ReferenceKind("track"), Shared.SelfNumber), false, "Maximum for each track the ruleset doesn't compute itself, for example { \"hit_points\": \"2d8\" }; rolled when the monster appears."),
@@ -114,6 +115,13 @@ public static partial class DefinitionTypes
                 new("per_day", new IntegerKind(), false, "Casts a day (an innate power), instead of paying the spell's cost from the monster's tracks."),
             ])), false, "Spells it casts in combat before its actions, while it can: from its own tracks (give them in \"tracks\", for example { \"spells_1\": \"2\" }), or a number of times a day, for example [ { \"spell\": \"bless\" }, { \"spell\": \"sleep\", \"per_day\": 1 } ]."),
             new("reactions", new ListKind(new ReferenceKind("reaction")), false, "Reactions it gives in combat."),
+            new("partner", new ObjectKind(
+            [
+                new("monster", new ReferenceKind("monster"), true, "The follow-on partner monster that may accompany this monster as an additional group."),
+                new("count", Shared.PlainNumber, true, "How many partner monsters appear when the roll succeeds, for example \"1d4\"."),
+                new("chance", new NumberKind(), true, "Probability from 0 to 1 that the partner group appears."),
+                new("row", new IntegerKind(), false, "Optional initial formation row (1 front, 2 back) for the partner group."),
+            ]), false, "Optional probabilistic follow-on monster group rolled when this monster spawns in an encounter (chained up to 3 partner groups per entry)."),
             new("xp", new IntegerKind(), true, "Experience for defeating it."),
         ],
         """
@@ -177,6 +185,7 @@ public static partial class DefinitionTypes
             new("actions", new ListKind(Shared.Use), false, "Actions every creature in these fights can take, after its own, such as attacking with any skill where a system lets anyone try anything; uses as in classes and monsters."),
             new("downed_conditions", new BooleanKind(), false, "If true, a creature out of the fight still runs its conditions' start- and end-of-turn operations and counts their durations down each round, though it takes no actions (bleeding out, a save to stabilise). It does so at its place in the turn order; with initiative each round a defeated creature isn't rolled for, so it does so at the round's end, as does one out of the fight from the start. Without it, a defeated creature's conditions wait."),
             new("presentation", new EnumKind(["tactical", "first_person", "side_view"]), false, "How the Game frames fights using this combat definition: \"tactical\" (angled 3D floor grid, the default), \"first_person\" (Wizardry / Dragon Quest style: foes arrayed facing the camera over a backdrop), or \"side_view\" (JRPG style: party on the right and foes on the left in fixed formation rows)."),
+            new("front_row_size", new IntegerKind(), false, "Optional front-rank slot count (at least 1) for formation-row combat (such as first_person or side_view). The leading slots on each side stand in row 1 (self.row == 1) and trailing slots in row 2 (self.row == 2); when everyone in row 1 is defeated, row 2 advances to row 1. Without it, everyone stands in row 1."),
             new("layout", new EnumKind(["open", "from_area"]), false, "Default battlefield layout source when encounters don't specify one: \"open\" (the default open combat field) or \"from_area\" (Ultima IV-style projection from the surrounding campaign area's walls, doorways, or 2D tilemap)."),
         ],
         """
@@ -202,7 +211,7 @@ public static partial class DefinitionTypes
         [
             new("name", new TextKind(), true, "Display name."),
             new("cost", new MapKind(new TextKind(), new IntegerKind()), true, "Budget spent, by budget ID from the combat definition, for example { \"action\": 1 }."),
-            new("target", new EnumKind(["enemy", "ally", "hurt_ally", "fallen_ally", "self", "all_enemies", "all_allies"]), true, "Who it targets: one enemy (by default the one with the least left on the combat's track), one ally (the first, which may be itself), the ally missing the most of it, an ally out of the fight (to bring back), itself, or everyone on a side."),
+            new("target", new EnumKind(["enemy", "ally", "hurt_ally", "fallen_ally", "self", "all_enemies", "all_allies", "enemy_group", "ally_group"]), true, "Who it targets: one enemy (by default the one with the least left on the combat's track), one ally (the first, which may be itself), the ally missing the most of it, an ally out of the fight (to bring back), itself, every member of one enemy or ally group (\"enemy_group\", \"ally_group\"), or everyone on a side."),
             new("portions", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Use | Roots.Combat), false, "How many times the effect resolves, worked out when the action is committed. This value must be deterministic while legal choices are inspected; random effects belong in max_targets, checks or operations after commitment. Automatic resolution chooses each portion with prefer or the target kind's default, so missiles can move on to the next foe when one falls: \"use.missiles\" or \"1 + floor((self.level - 1) / 2)\". A manual command may provide target IDs in portion order; repeated IDs are allowed only within this count and omitted portions keep the authored automatic choice."),
             new("max_targets", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Use | Roots.Combat), false, "The maximum number of legal targets, worked out once when the action is committed (for example \"2d4\"). A manual controller then chooses legal targets up to that committed cap; an automatic controller ranks them by prefer when present and takes the highest-ranked targets. With no max_targets, all_enemies and all_allies affect every legal target, while ordinary target kinds accept one."),
             new("range", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Use | Roots.Combat), false, "On a combat field, the most cells away a target may be, for example \"1\" for melee or \"use.range\"; this value must be deterministic while legal choices are inspected. A target in range must also be in sight. Without it, any distance, seen or not (for moving toward an enemy)."),
@@ -238,6 +247,10 @@ public static partial class DefinitionTypes
             [
                 new("monster", new ReferenceKind("monster"), true, "The monster."),
                 new("count", Shared.PlainNumber, true, "How many, for example \"2\" or \"1d4 + 1\"."),
+                new("group", new IntegerKind(), false, "Optional non-negative group index for group-targeting actions (\"enemy_group\"); without it, each entry gets its own sequential group index."),
+                new("chance", new NumberKind(), false, "Optional probability from 0 to 1 that this monster group appears; without it, 1."),
+                new("row", new IntegerKind(), false, "Optional initial formation row (1 front, 2 back) for this group."),
+                new("identified", new BooleanKind(), false, "Optional override for whether this group starts identified; without it, monsters with unknown_name start unidentified."),
             ])), true, "The monsters and how many of each."),
             new("terrain", new ListKind(new TextKind()), false, "On a combat field, the ground it is fought on: one row of text per row of cells, \".\" for open ground and the field's terrain keys elsewhere, for example [\"..#..\", \".....\", \"..~..\"]. Its size must match every field it can be fought on. Without it, open ground."),
             new("tilemap", TilemapFieldKind, false, "Optional multi-layer 2D auto-tiled tilemap for rendering the tactical battlefield floor and driving terrain passability, movement cost, and line of sight; its dimensions must match every combat field the encounter can use."),

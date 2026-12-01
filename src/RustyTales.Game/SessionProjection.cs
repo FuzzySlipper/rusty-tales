@@ -304,6 +304,7 @@ internal static partial class SessionProjection
         {
             ["encounter"] = pending.Encounter.Name,
             ["presentation"] = presentation,
+            ["frontRowSize"] = CombatRunner.FrontRowSize(pending.Combat),
             ["field"] = new JsonObject
             {
                 ["width"] = fieldWidth,
@@ -521,33 +522,45 @@ internal static partial class SessionProjection
     private static JsonObject LiveMember(GameSession session, CombatObservation observation, CombatantObservation member, string? highlightedActorId, Definition track, Dictionary<string, (PendingCombatantSource Source, PendingFightMember? Member)> metadata, Func<Definition, string?> imageUrl, Dictionary<string, System.Numerics.Vector3> worldSpots)
     {
         RuleSet rules = session.Set!.Rules!;
-        if (!metadata.TryGetValue(member.Id, out (PendingCombatantSource Source, PendingFightMember? Member) info))
+        bool hasMeta = metadata.TryGetValue(member.Id, out (PendingCombatantSource Source, PendingFightMember? Member) info);
+        if (!hasMeta && string.IsNullOrEmpty(member.MonsterId))
         {
             throw new InvalidOperationException($"Live combat observation contains unknown combatant ID '{member.Id}'.");
         }
+
         decimal? value = member.Tracks.TryGetValue(track.Id, out decimal? current)
             ? current
             : member.Tracks.TryGetValue(track.QualifiedId, out decimal? qualifiedCurrent) ? qualifiedCurrent : null;
-        Definition? kind = info.Member?.MonsterId is string monsterId
+        string? monsterId = member.MonsterId ?? (hasMeta ? info.Member?.MonsterId : null);
+        Definition? kind = monsterId is not null
             ? rules.Find(DefinitionTypes.Monster, monsterId, out _)
-            : info.Member?.ClassId is string classId ? rules.Find(DefinitionTypes.Class, classId, out _) : null;
-        Definition? icon = kind is not null && rules.Icons.TryGetValue(kind, out Definition? shown) ? shown : null;
-        Definition? portrait = info.Source.PartyIndex is int partyIndex && partyIndex < session.Runner!.State.Party.Count
-            ? session.Runner.State.Party[partyIndex].Portrait
+            : hasMeta && info.Member?.ClassId is string classId ? rules.Find(DefinitionTypes.Class, classId, out _) : null;
+        Definition? icon = kind is null
+            ? null
+            : !member.Identified && rules.UnknownIcons.TryGetValue(kind, out Definition? unknownIcon)
+                ? unknownIcon
+                : rules.Icons.TryGetValue(kind, out Definition? shown) ? shown : null;
+        int? partyIndex = hasMeta ? info.Source.PartyIndex : null;
+        Definition? portrait = partyIndex is int pi && pi < session.Runner!.State.Party.Count
+            ? session.Runner.State.Party[pi].Portrait
             : null;
         return new JsonObject
         {
             ["id"] = member.Id,
             ["name"] = member.Name,
             ["side"] = member.Side,
-            ["partyIndex"] = info.Source.PartyIndex,
+            ["group"] = member.Group,
+            ["row"] = member.Row,
+            ["identified"] = member.Identified,
+            ["summoned"] = member.Summoned,
+            ["partyIndex"] = partyIndex,
             ["controller"] = member.Controller.ToString().ToLowerInvariant(),
             ["defeated"] = member.Defeated,
             ["escaped"] = member.Escaped,
             ["acting"] = member.Id == highlightedActorId,
             ["turning"] = member.Id == observation.ActiveActorId,
             ["value"] = value is decimal valueNumber ? (double)valueNumber : null,
-            ["max"] = info.Member?.Max is decimal maximum ? (double)maximum : null,
+            ["max"] = hasMeta && info.Member?.Max is decimal maximum ? (double)maximum : null,
             ["budget"] = new JsonObject(member.Budget.Select(entry => KeyValuePair.Create(entry.Key, (JsonNode?)entry.Value))),
             ["position"] = member.Position is Cell position ? new JsonObject { ["x"] = position.X, ["y"] = position.Y } : null,
             ["worldPos"] = worldSpots.TryGetValue(member.Id, out System.Numerics.Vector3 spot)
@@ -625,6 +638,7 @@ internal static partial class SessionProjection
             ["targets"] = new JsonArray(choice.Targets.Select(target => new JsonObject
             {
                 ["id"] = target.Id, ["name"] = target.Name, ["side"] = target.Side,
+                ["group"] = target.Group, ["row"] = target.Row, ["identified"] = target.Identified,
                 ["defeated"] = target.Defeated, ["escaped"] = target.Escaped,
                 ["track"] = target.Track is decimal current ? (double)current : null,
                 ["max"] = target.MaximumTrack is decimal maximum ? (double)maximum : null,

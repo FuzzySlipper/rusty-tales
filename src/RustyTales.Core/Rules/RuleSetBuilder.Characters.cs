@@ -11,6 +11,20 @@ public sealed partial class RuleSetBuilder
         foreach (Definition monster in _rules.OfType(DefinitionTypes.Monster))
         {
             CheckMonsterSpells(monster);
+            if (monster.Json.TryGetProperty("partner", out JsonElement partner))
+            {
+                double chance = partner.GetProperty("chance").GetDouble();
+                if (chance < 0 || chance > 1)
+                {
+                    Error(monster, "monster.partner", "$.partner.chance", "Partner chance must be between 0 and 1.");
+                }
+
+                if (partner.TryGetProperty("row", out JsonElement rowEl) && rowEl.GetInt32() is not (1 or 2))
+                {
+                    Error(monster, "monster.partner", "$.partner.row", "Partner row must be 1 (front) or 2 (back).");
+                }
+            }
+
             if (!monster.Json.TryGetProperty("stats", out JsonElement stats))
             {
                 continue;

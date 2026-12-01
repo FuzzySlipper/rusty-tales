@@ -99,22 +99,37 @@ internal sealed class CombatScene : IDisposable
         Dictionary<string, Vector3> spots = new(StringComparer.Ordinal);
         if (presentation == "first_person")
         {
-            List<CombatantObservation> foes = observation.Combatants.Where(member => member.Side != 0).ToList();
-            int frontCount = Math.Min(foes.Count, 4);
-            int backCount = Math.Max(0, foes.Count - frontCount);
-            for (int index = 0; index < foes.Count; index++)
+            List<CombatantObservation> foes = observation.Combatants
+                .Where(member => member.Side != 0)
+                .OrderBy(member => member.Row)
+                .ThenBy(member => member.Group)
+                .ToList();
+            bool hasBackRow = foes.Any(member => member.Row > 1);
+            List<CombatantObservation> frontFoes = hasBackRow
+                ? foes.Where(member => member.Row <= 1).ToList()
+                : foes.Take(Math.Min(foes.Count, 4)).ToList();
+            List<CombatantObservation> backFoes = hasBackRow
+                ? foes.Where(member => member.Row > 1).ToList()
+                : foes.Skip(frontFoes.Count).ToList();
+
+            static void PlaceRow(List<CombatantObservation> rowMembers, int w, float z, float xOffset, Dictionary<string, Vector3> output)
             {
-                CombatantObservation member = foes[index];
-                bool back = index >= frontCount;
-                int rowIndex = back ? index - frontCount : index;
-                int rowSize = back ? backCount : frontCount;
-                float spacing = rowSize <= 2 ? 1.05f : 0.88f;
-                float startX = (width / 2f) - ((rowSize - 1) * spacing / 2f);
-                float x = startX + (rowIndex * spacing) + (back ? 0.2f : 0f);
-                float z = back ? 1.95f : 2.65f;
-                spots[member.Id] = new Vector3(x, 0, z);
+                if (rowMembers.Count == 0)
+                {
+                    return;
+                }
+
+                float spacing = rowMembers.Count <= 2 ? 1.05f : rowMembers.Count <= 4 ? 0.88f : 0.72f;
+                float startX = (w / 2f) - ((rowMembers.Count - 1) * spacing / 2f);
+                for (int index = 0; index < rowMembers.Count; index++)
+                {
+                    float x = startX + (index * spacing) + xOffset;
+                    output[rowMembers[index].Id] = new Vector3(x, 0, z);
+                }
             }
 
+            PlaceRow(frontFoes, width, z: 2.65f, xOffset: 0f, spots);
+            PlaceRow(backFoes, width, z: 1.95f, xOffset: 0.2f, spots);
             return spots;
         }
 
@@ -122,6 +137,25 @@ internal sealed class CombatScene : IDisposable
         {
             static void PlaceColumn(List<CombatantObservation> members, int d, float baseX, float rankStep, float staggerX, Dictionary<string, Vector3> output)
             {
+                bool hasExplicitRows = members.Any(member => member.Row > 1);
+                if (hasExplicitRows)
+                {
+                    foreach (IGrouping<int, CombatantObservation> rankGroup in members.GroupBy(member => Math.Max(0, member.Row - 1)))
+                    {
+                        List<CombatantObservation> rowMembers = rankGroup.ToList();
+                        int rank = rankGroup.Key;
+                        float zSpan = rowMembers.Count <= 1 ? 0f : Math.Min(1.22f, (rowMembers.Count - 1) * 0.42f);
+                        for (int slot = 0; slot < rowMembers.Count; slot++)
+                        {
+                            float z = (d * 0.55f) - (zSpan / 2f) + (rowMembers.Count <= 1 ? 0f : slot * (zSpan / (rowMembers.Count - 1)));
+                            float x = baseX + (rank * rankStep) + (slot * staggerX);
+                            output[rowMembers[slot].Id] = new Vector3(x, 0, z);
+                        }
+                    }
+
+                    return;
+                }
+
                 int perRank = Math.Max(1, Math.Min(4, members.Count));
                 for (int index = 0; index < members.Count; index++)
                 {
@@ -291,7 +325,8 @@ internal sealed class CombatScene : IDisposable
         List<AppearanceFact> facts,
         (ResolvedTilemap Tilemap, Material Material, Definition Sheet, (int Width, int Height) Size)? tiledFloor = null)
     {
-        string sceneKey = $"{fightKey}@{presentation}";
+        string rosterSignature = string.Join(",", observation.Combatants.Select(member => $"{member.Id}:{(member.Identified ? 1 : 0)}:{member.Row}"));
+        string sceneKey = $"{fightKey}@{presentation}#{rosterSignature}";
         if (sceneKey != _fightKey)
         {
             Build(sceneKey, presentation, observation, lookFor, terrainFor, field, floor, backdrop, roomWalls, tiledFloor);

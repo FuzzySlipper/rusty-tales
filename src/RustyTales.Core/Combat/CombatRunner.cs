@@ -53,6 +53,7 @@ public sealed partial class CombatRunner
     private Combatant? _turn;
     private PendingDamage? _pendingDamage;
     private bool _combatInitialized;
+    private int _summonSequence;
     /// <summary>How many reactions are resolving: 0 on a turn, 1 in a reaction, 2 in a counter-reaction.</summary>
     private int _reactions;
 
@@ -105,6 +106,67 @@ public sealed partial class CombatRunner
                     .Where(common => !member.Uses.Any(own => own.Action == common.Action && own.Name == common.Name)));
                 member.Side = side;
                 member.Creature.Position = cells?[index];
+            }
+        }
+
+        InitializeFormationRows();
+    }
+
+    /// <summary>The combat's configured front-row slot size, or null when formation rows are unused.</summary>
+    public static int? FrontRowSize(Definition combat) =>
+        combat.Json.TryGetProperty("front_row_size", out JsonElement frontRow) ? frontRow.GetInt32() : null;
+
+    private void InitializeFormationRows()
+    {
+        int? frontRowSize = FrontRowSize(_combat);
+        for (int side = 0; side < _sides.Count; side++)
+        {
+            IReadOnlyList<Combatant> members = _sides[side].Members;
+            bool multiGroup = members.Select(member => member.Group).Distinct().Count() > 1;
+            int minGroup = members.Count > 0 ? members.Min(member => member.Group) : 0;
+            for (int index = 0; index < members.Count; index++)
+            {
+                Combatant member = members[index];
+                if (member.ExplicitRow is int explicitRow)
+                {
+                    member.Row = explicitRow;
+                }
+                else if (frontRowSize is int frontSize)
+                {
+                    member.Row = multiGroup
+                        ? (member.Group == minGroup ? 1 : 2)
+                        : (index < frontSize ? 1 : 2);
+                }
+                else
+                {
+                    member.Row = 1;
+                }
+            }
+        }
+
+        AdvanceCollapsedFrontRows();
+    }
+
+    /// <summary>
+    /// Advances back-row combatants to row 1 on any side whose entire front row
+    /// is defeated or escaped so melee-only fights never deadlock.
+    /// </summary>
+    private void AdvanceCollapsedFrontRows()
+    {
+        foreach (CombatSide side in _sides)
+        {
+            bool hasLivingFront = side.Members.Any(member => !member.Defeated && member.Row == 1);
+            if (hasLivingFront)
+            {
+                continue;
+            }
+
+            foreach (Combatant member in side.Members)
+            {
+                if (!member.Defeated && member.Row > 1)
+                {
+                    member.Row = 1;
+                }
             }
         }
     }
@@ -352,7 +414,7 @@ public sealed partial class CombatRunner
             int index = 0;
             foreach (Combatant combatant in Everyone.Where(member => !member.Defeated))
             {
-                groups.Add((RollInitiative(combatant, combatant.Name), index, [combatant]));
+                groups.Add((RollInitiative(combatant, combatant.DisplayName, combatant), index, [combatant]));
                 index++;
             }
         }
@@ -363,11 +425,11 @@ public sealed partial class CombatRunner
         return ordered.SelectMany(group => group.Group).ToList();
     }
 
-    private decimal RollInitiative(Combatant self, string who)
+    private decimal RollInitiative(Combatant self, string who, Combatant? subject = null)
     {
         int before = _dice.Rolls.Count;
         decimal value = Number(_combat, "$.initiative", new Scope(self.Creature, null));
-        Combatant? subject = Everyone.FirstOrDefault(member => member.Name == who);
+        subject ??= Everyone.FirstOrDefault(member => member.Name == who || member.DisplayName == who);
         Record(new InitiativeFact(who, value), before, subject);
         return value;
     }
@@ -651,8 +713,8 @@ public sealed partial class CombatRunner
         List<Combatant> candidates = kind switch
         {
             "self" => [actor],
-            "enemy" or "all_enemies" => enemies,
-            "ally" or "all_allies" => allies,
+            "enemy" or "all_enemies" or "enemy_group" => enemies,
+            "ally" or "all_allies" or "ally_group" => allies,
             "fallen_ally" => Everyone.Where(member => member.Defeated && !member.Escaped && member.Side == actor.Side && member != actor).ToList(),
             _ => allies.Where(member => preview ? PreviewMissing(member) > 0 : Missing(member) > 0).ToList(),
         };
@@ -688,6 +750,11 @@ public sealed partial class CombatRunner
             return candidates;
         }
 
+        if (kind is "enemy_group" or "ally_group")
+        {
+            return PickAutomaticGroup(actor, use, candidates);
+        }
+
         if (action.Json.TryGetProperty("prefer", out _))
         {
             // Highest first; OrderByDescending is stable, so ties keep listing order.
@@ -700,6 +767,32 @@ public sealed partial class CombatRunner
             "hurt_ally" => [candidates.OrderByDescending(Missing).First()],
             _ => [candidates[0]],
         };
+    }
+
+    private List<Combatant> PickAutomaticGroup(Combatant actor, UseOption use, List<Combatant> candidates)
+    {
+        Definition action = use.Action;
+        List<IGrouping<int, Combatant>> groups = candidates.GroupBy(candidate => candidate.Group).OrderBy(g => g.Key).ToList();
+        if (groups.Count <= 1)
+        {
+            return candidates;
+        }
+
+        if (action.Json.TryGetProperty("prefer", out _))
+        {
+            return groups
+                .OrderByDescending(group => group.Sum(candidate => Number(action, "$.prefer", new Scope(actor.Creature, candidate.Creature, use.Parameters))))
+                .ThenBy(group => group.Key)
+                .First()
+                .ToList();
+        }
+
+        return groups
+            .OrderByDescending(group => group.Count())
+            .ThenBy(group => group.Min(Left))
+            .ThenBy(group => group.Key)
+            .First()
+            .ToList();
     }
 
     /// <summary>What a creature has left on the combat's track.</summary>
@@ -739,11 +832,11 @@ public sealed partial class CombatRunner
                 ? targets.OrderByDescending(target => Number(action, "$.prefer", new Scope(actor.Creature, target.Creature, use.Parameters)))
                 : targets;
             targets = ranked.Take((int)Math.Clamp(decimal.Floor(most), 0, targets.Count)).ToList();
-            Record(new ActionFact(actor.Name, use.Name, string.Join(", ", targets.Select(target => target.Name))), before, actor, targets, committedRolls);
+            Record(new ActionFact(actor.DisplayName, use.Name, string.Join(", ", targets.Select(target => target.DisplayName))), before, actor, targets, committedRolls);
         }
         else
         {
-            Record(new ActionFact(actor.Name, use.Name, string.Join(", ", targets.Select(target => target.Name))), subject: actor, targets: targets);
+            Record(new ActionFact(actor.DisplayName, use.Name, string.Join(", ", targets.Select(target => target.DisplayName))), subject: actor, targets: targets);
         }
 
         if (!alreadyPaid)
@@ -876,7 +969,7 @@ public sealed partial class CombatRunner
             // A single portion is just the action; only several say where each goes.
             if (count > 1)
             {
-                Record(new PortionFact(use.Name, portion, count, target.Name), portion == 1 ? before : null, actor, [target]);
+                Record(new PortionFact(use.Name, portion, count, target.DisplayName), portion == 1 ? before : null, actor, [target]);
             }
             if (!Resolve(actor, use, target))
             {
@@ -942,7 +1035,7 @@ public sealed partial class CombatRunner
         int before = _dice.Rolls.Count;
         CheckResult result = Located(check, "$", () => _evaluator.Check(check, by.Creature, against.Creature, extra));
         by.Creature.Rolled[check.Id] = by.Creature.Rolled.GetValueOrDefault(check.Id) + 1;
-        Record(new CheckFact(by.Name, check.Name, result), before, by, [against]);
+        Record(new CheckFact(by.DisplayName, check.Name, result), before, by, [against]);
         result = PostRoll(check, by, against, result, context);
         if (result.Success && by.Character is Character character && check.Json.TryGetProperty("skill", out _))
         {
@@ -1123,7 +1216,7 @@ public sealed partial class CombatRunner
         bool fell = CheckDefeated(who);
         Combatant effectSource = source ?? actor;
         if (op == "damage" && who != effectSource && who.Side != effectSource.Side
-            && _facts.Skip(factsBefore).OfType<DamageFact>().Any(damage => damage.Who == who.Name && damage.Amount > 0))
+            && _facts.Skip(factsBefore).OfType<DamageFact>().Any(damage => (damage.SubjectIds.Contains(who.Id) || damage.Who == who.DisplayName) && damage.Amount > 0))
         {
             React("damaged", who, effectSource);
         }
@@ -1182,7 +1275,7 @@ public sealed partial class CombatRunner
                 }
 
                 value.Current = lowered;
-                Record(new DamageFact(who.Name, track, current - lowered, lowered, damageType), before, damageSource, [who]);
+                Record(new DamageFact(who.DisplayName, track, current - lowered, lowered, damageType), before, damageSource, [who]);
                 break;
             }
 
@@ -1191,7 +1284,7 @@ public sealed partial class CombatRunner
                 Definition track = operation.TryGetProperty("track", out _) ? _rules.Reference(owner, $"{path}.track") : _track;
                 decimal amount = Math.Max(0, Number(owner, $"{path}.amount", scope));
                 decimal healed = TrackOperations.Heal(_evaluator, who.Creature, track, amount);
-                Record(new HealFact(who.Name, track, healed, who.Creature.Track(track.Id).Current!.Value), before, who);
+                Record(new HealFact(who.DisplayName, track, healed, who.Creature.Track(track.Id).Current!.Value), before, who);
                 break;
             }
 
@@ -1235,7 +1328,7 @@ public sealed partial class CombatRunner
                     who.ConditionRounds.Remove(condition);
                 }
 
-                Record(new ConditionFact(who.Name, condition.Name, true, rounds), before, who);
+                Record(new ConditionFact(who.DisplayName, condition.Name, true, rounds), before, who);
                 break;
             }
 
@@ -1315,6 +1408,18 @@ public sealed partial class CombatRunner
                 break;
             }
 
+            case "summon":
+            {
+                ApplySummon(owner, operation, path, scope, actor, before);
+                break;
+            }
+
+            case "identify_enemies":
+            {
+                ApplyIdentifyEnemies(operation, actor, who, before);
+                break;
+            }
+
             default:
             {
                 Definition condition = _rules.Reference(owner, $"{path}.condition");
@@ -1322,7 +1427,7 @@ public sealed partial class CombatRunner
                 {
                     who.ConditionRounds.Remove(condition);
                     who.Creature.ConditionValues.Remove(condition);
-                    Record(new ConditionFact(who.Name, condition.Name, false, null), subject: who);
+                    Record(new ConditionFact(who.DisplayName, condition.Name, false, null), subject: who);
                 }
 
                 break;
@@ -1330,6 +1435,191 @@ public sealed partial class CombatRunner
         }
 
         return true;
+    }
+
+    private void ApplySummon(Definition owner, JsonElement operation, string path, Scope scope, Combatant actor, int before)
+    {
+        Definition monster = _rules.Reference(owner, $"{path}.monster");
+        if (operation.TryGetProperty("chance", out _))
+        {
+            decimal chance = Number(owner, $"{path}.chance", scope);
+            if (chance <= 0m || (chance < 1m && !_dice.Chance(chance)))
+            {
+                Record(new SummonFact(actor.DisplayName, monster.Name, 0, []), before, actor);
+                return;
+            }
+        }
+
+        decimal rawCount = operation.TryGetProperty("count", out _) ? Number(owner, $"{path}.count", scope) : 1m;
+        if (rawCount < 0m || rawCount != decimal.Truncate(rawCount) || rawCount > int.MaxValue)
+        {
+            throw new RuleFailure(new ModuleDiagnostic("combat.summon", $"Summon count came to {rawCount}; it must be a whole number >= 0.", owner.Module, owner.File, $"{path}.count"));
+        }
+
+        int count = (int)rawCount;
+        if (count == 0)
+        {
+            Record(new SummonFact(actor.DisplayName, monster.Name, 0, []), before, actor);
+            return;
+        }
+
+        string groupMode = operation.TryGetProperty("group", out JsonElement groupEl) ? groupEl.GetString()! : "same";
+        int? explicitRow = operation.TryGetProperty("row", out JsonElement rowEl) ? rowEl.GetInt32() : null;
+        CombatSide side = _sides[actor.Side];
+        int targetGroup = groupMode == "new"
+            ? (side.Members.Count > 0 ? side.Members.Max(member => member.Group) + 1 : 0)
+            : actor.Group;
+        int defaultRow = explicitRow ?? (groupMode == "same"
+            ? actor.Row
+            : (FrontRowSize(_combat) is not null && targetGroup > 0 ? 2 : 1));
+        string? unknownBase = Combatant.MonsterUnknownName(monster);
+        bool identified = groupMode == "same" && actor.Creature.Monster == monster
+            ? actor.Identified
+            : unknownBase is null;
+
+        HashSet<string> usedNames = Everyone.Select(member => member.Name).ToHashSet(StringComparer.Ordinal);
+        HashSet<string> usedUnknown = Everyone
+            .Select(member => member.UnknownName)
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .Select(name => name!)
+            .ToHashSet(StringComparer.Ordinal);
+        List<Combatant> updatedMembers = [.. side.Members];
+        List<Combatant> spawned = [];
+
+        for (int i = 0; i < count; i++)
+        {
+            string uniqueName = NextSummonName(monster.Name, usedNames);
+            Combatant newbie = Combatant.FromMonster(_rules, monster, uniqueName, _evaluator);
+            newbie.Id = $"s{actor.Side}:sum:{++_summonSequence}";
+            newbie.Side = actor.Side;
+            newbie.Group = targetGroup;
+            newbie.ExplicitRow = explicitRow;
+            newbie.Row = defaultRow;
+            newbie.Identified = identified;
+            newbie.Summoned = true;
+            if (unknownBase is not null)
+            {
+                newbie.UnknownName = NextSummonName(unknownBase, usedUnknown);
+            }
+
+            StartCombatTracks(newbie);
+            newbie.Uses.AddRange(Combatant.ReadUses(_rules, _combat, "$.actions", newbie.Creature.Equipment)
+                .Where(common => !newbie.Uses.Any(own => own.Action == common.Action && own.Name == common.Name)));
+            if (_field is not null)
+            {
+                newbie.Creature.Position = FindSummonCell(actor.Creature.Position);
+            }
+
+            updatedMembers.Add(newbie);
+            spawned.Add(newbie);
+            if (!ElectiveInitiative && _combat.Json.TryGetProperty("initiative_each", out JsonElement each) && each.GetString() == "combat")
+            {
+                _order.Add(newbie);
+            }
+        }
+
+        _sides[actor.Side] = new CombatSide(side.Name, updatedMembers);
+        AdvanceCollapsedFrontRows();
+        Record(new SummonFact(actor.DisplayName, monster.Name, spawned.Count, spawned.Select(member => member.DisplayName).ToList()), before, actor, spawned);
+    }
+
+    private static string NextSummonName(string baseName, HashSet<string> taken)
+    {
+        if (taken.Add(baseName))
+        {
+            return baseName;
+        }
+
+        for (int n = 2; ; n++)
+        {
+            string candidate = $"{baseName} {n}";
+            if (taken.Add(candidate))
+            {
+                return candidate;
+            }
+        }
+    }
+
+    private Cell? FindSummonCell(Cell? origin)
+    {
+        if (_field is null)
+        {
+            return null;
+        }
+
+        if (_field.Zones)
+        {
+            return origin ?? new Cell(0, 0);
+        }
+
+        HashSet<Cell> occupied = Everyone
+            .Where(member => !member.Defeated && member.Creature.Position is not null)
+            .Select(member => member.Creature.Position!.Value)
+            .ToHashSet();
+        Cell start = origin ?? new Cell(_field.Width - 1, _field.Height / 2);
+        Queue<Cell> queue = new();
+        HashSet<Cell> visited = [start];
+        queue.Enqueue(start);
+        while (queue.Count > 0)
+        {
+            Cell current = queue.Dequeue();
+            if (_field.Contains(current) && _field.Passable(current) && !occupied.Contains(current))
+            {
+                return current;
+            }
+
+            for (int dy = -1; dy <= 1; dy++)
+            {
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    if (dx == 0 && dy == 0)
+                    {
+                        continue;
+                    }
+
+                    Cell next = new(current.X + dx, current.Y + dy);
+                    if (_field.Contains(next) && visited.Add(next))
+                    {
+                        queue.Enqueue(next);
+                    }
+                }
+            }
+        }
+
+        return origin;
+    }
+
+    private void ApplyIdentifyEnemies(JsonElement operation, Combatant actor, Combatant who, int before)
+    {
+        string scope = operation.TryGetProperty("scope", out JsonElement scopeEl) ? scopeEl.GetString()! : "group";
+        IEnumerable<Combatant> targets = scope switch
+        {
+            "all" => Everyone.Where(member => !member.Defeated && member.Side != actor.Side),
+            "target" => who.Side != actor.Side ? [who] : [],
+            _ => who.Side != actor.Side
+                ? Everyone.Where(member => !member.Defeated && member.Side == who.Side && member.Group == who.Group)
+                : Everyone.Where(member => !member.Defeated && member.Side != actor.Side),
+        };
+
+        List<Combatant> revealed = [];
+        List<string> revealedNames = [];
+        foreach (Combatant enemy in targets)
+        {
+            if (enemy.Identified)
+            {
+                continue;
+            }
+
+            enemy.Identified = true;
+            revealed.Add(enemy);
+            string label = enemy.Creature.Monster?.Name ?? enemy.Name;
+            if (!revealedNames.Contains(label, StringComparer.Ordinal))
+            {
+                revealedNames.Add(label);
+            }
+        }
+
+        Record(new IdentifyEnemiesFact(actor.DisplayName, revealedNames), before, actor, revealed);
     }
 
     private void RunCheck(Definition owner, JsonElement operation, string path, Scope scope, Combatant actor, Combatant? target, Combatant? source)
@@ -1506,7 +1796,8 @@ public sealed partial class CombatRunner
     {
         creature.Escaped = true;
         creature.Defeated = true;
-        Record(new EscapedFact(creature.Name), subject: creature);
+        AdvanceCollapsedFrontRows();
+        Record(new EscapedFact(creature.DisplayName), subject: creature);
         if (!_sides[creature.Side].Members.Any(member => !member.Defeated))
         {
             _fledSide = creature.Side;
@@ -1633,7 +1924,8 @@ public sealed partial class CombatRunner
         }
 
         combatant.Defeated = defeated;
-        Record(defeated ? new DefeatedFact(combatant.Name) : new ReturnedFact(combatant.Name), subject: combatant);
+        AdvanceCollapsedFrontRows();
+        Record(defeated ? new DefeatedFact(combatant.DisplayName) : new ReturnedFact(combatant.DisplayName), subject: combatant);
         return defeated;
     }
 

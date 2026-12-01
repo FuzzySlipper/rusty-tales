@@ -51,4 +51,70 @@ public sealed partial class CampaignRunner
         facts.Add(new PartyFact(joining, npc, character.Name, _state.Party.Count));
         return Next(evt, "$.next");
     }
+
+    private void Reorder(string[] args, List<PlayFact> facts)
+    {
+        if (_state.Ended
+            || _state.PendingCombat is not null
+            || _state.PendingMenu is not null
+            || _state.PendingShop is not null
+            || _state.PendingTemple is not null
+            || _state.PendingTraining is not null)
+        {
+            facts.Add(new RefusedFact("You cannot reorder the party right now."));
+            return;
+        }
+
+        if (_state.Party.Count < 2)
+        {
+            facts.Add(new RefusedFact("The party needs at least two members to reorder."));
+            return;
+        }
+
+        List<int> indices = [];
+        foreach (string raw in args)
+        {
+            if (!int.TryParse(raw, out int value))
+            {
+                facts.Add(new RefusedFact("Use `reorder <from> <to>` (1-based) to swap two members, or `reorder <1> <2> ...` to set the full party order."));
+                return;
+            }
+
+            indices.Add(value);
+        }
+
+        if (indices.Count == 2)
+        {
+            int a = indices[0];
+            int b = indices[1];
+            if (a < 1 || a > _state.Party.Count || b < 1 || b > _state.Party.Count)
+            {
+                facts.Add(new RefusedFact($"Party members are numbered 1 to {_state.Party.Count}."));
+                return;
+            }
+
+            if (a == b)
+            {
+                facts.Add(new RefusedFact("Choose two different party positions to swap."));
+                return;
+            }
+
+            (_state.Party[a - 1], _state.Party[b - 1]) = (_state.Party[b - 1], _state.Party[a - 1]);
+            facts.Add(new PartyOrderFact(_state.Party.Select(character => character.Name).ToList()));
+            return;
+        }
+
+        if (indices.Count != _state.Party.Count
+            || indices.Any(index => index < 1 || index > _state.Party.Count)
+            || indices.Distinct().Count() != _state.Party.Count)
+        {
+            facts.Add(new RefusedFact($"Provide two positions to swap or a complete permutation of 1..{_state.Party.Count}."));
+            return;
+        }
+
+        List<Character> reordered = indices.Select(index => _state.Party[index - 1]).ToList();
+        _state.Party.Clear();
+        _state.Party.AddRange(reordered);
+        facts.Add(new PartyOrderFact(_state.Party.Select(character => character.Name).ToList()));
+    }
 }

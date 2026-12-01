@@ -18,6 +18,8 @@ public static partial class DefinitionTypes
             new("terrain", new TextKind(), false, "A terrain key the combat's field declares, for example \"#\": the sprite stands on every cell of it."),
             new("sprite", new ReferenceKind("asset", "figure"), false, "The sheet that draws it (a figure slot). Monster, class and terrain figures need it."),
             new("icon", new ReferenceKind("asset", "picture"), false, "A small picture for lists, such as the combat roster or, for an item, its inventory tile (a picture slot)."),
+            new("unknown_sprite", new ReferenceKind("asset", "figure"), false, "With monster: optional silhouette or generic figure sheet drawn in combat while the monster's group is unidentified."),
+            new("unknown_icon", new ReferenceKind("asset", "picture"), false, "With monster: optional icon picture shown in lists while the monster's group is unidentified."),
             new("wears", new MapKind(new TextKind(), new TextKind()), false,
                 "With item: the wardrobe choices a character's figure wears while the item is equipped, for example { \"outfit\": \"plate\" }: "
                 + "params and choices of the figure sheets' \"wardrobe\". They take the place of the character's own look choices for those params; "

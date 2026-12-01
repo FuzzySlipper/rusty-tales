@@ -41,6 +41,12 @@ public sealed class Creature
     /// <summary>Where the creature stands on the combat field, in a fight that has one.</summary>
     public Combat.Cell? Position { get; set; }
 
+    /// <summary>Formation row in combat (1 = front row, 2 = back row); read as self.row / target.row.</summary>
+    public int Row { get; set; } = 1;
+
+    /// <summary>Encounter group index on its side (0, 1, ...); read as self.group / target.group.</summary>
+    public int Group { get; set; }
+
     /// <summary>How many classes a character advances in (self.classes); without a value, its number of classes.</summary>
     public int? AdvancingClasses { get; set; }
 

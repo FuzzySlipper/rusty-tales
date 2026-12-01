@@ -260,6 +260,10 @@ internal static class GameCommands
         {
             table.Dropped(Integer(payload, "member"));
         }
+        else if (action == "reorder")
+        {
+            table.Swapped(Integer(payload, "from"), Integer(payload, "to"));
+        }
 
         return null;
     }
@@ -324,6 +328,9 @@ internal static class GameCommands
                     break;
                 case "drop":
                     session.Drop(Integer(payload, "member"));
+                    break;
+                case "reorder":
+                    session.Reorder(engine, Integer(payload, "from"), Integer(payload, "to"));
                     break;
                 case "stable-import":
                     session.ImportFromStable(Text(payload, "id"));

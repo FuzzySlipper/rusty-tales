@@ -37,6 +37,7 @@ public sealed partial class CombatRunner
             CommittedTargetRollStart = _pendingTargetRollStart,
             CommittedTargetRolls = _pendingTargetRolls.ToList(),
             ReactionDepth = _reactions,
+            SummonSequence = _summonSequence,
             RandomScope = _dice.RandomScope,
             NextRandomKey = _dice.NextRandomKey,
             Facts = _facts.Select(fact => new CombatFactState(fact.Kind, fact.Describe(), fact.Rolls, fact.SubjectIds, fact.TargetIds)).ToList(),
@@ -138,7 +139,26 @@ public sealed partial class CombatRunner
         {
             if (!members.TryGetValue(saved.Id, out Combatant? member))
             {
-                throw new ArgumentException($"Combat continuation names unknown combatant '{saved.Id}'.", nameof(state));
+                if (saved.Summoned
+                    && !string.IsNullOrWhiteSpace(saved.MonsterId)
+                    && saved.Side >= 0
+                    && saved.Side < _sides.Count)
+                {
+                    Definition monster = Resolve(DefinitionTypes.Monster, saved.MonsterId);
+                    member = Combatant.FromMonsterState(_rules, monster, saved.Name ?? monster.Name);
+                    member.Id = saved.Id;
+                    member.Side = saved.Side;
+                    member.Summoned = true;
+                    member.Uses.AddRange(Combatant.ReadUses(_rules, _combat, "$.actions", member.Creature.Equipment)
+                        .Where(common => !member.Uses.Any(own => own.Action == common.Action && own.Name == common.Name)));
+                    CombatSide side = _sides[saved.Side];
+                    _sides[saved.Side] = new CombatSide(side.Name, [.. side.Members, member]);
+                    members[member.Id] = member;
+                }
+                else
+                {
+                    throw new ArgumentException($"Combat continuation names unknown combatant '{saved.Id}'.", nameof(state));
+                }
             }
 
             Restore(member, saved, sharedItems);
@@ -159,6 +179,7 @@ public sealed partial class CombatRunner
         _phase = state.Phase;
         _fledSide = state.FledSide;
         _reactions = state.ReactionDepth;
+        _summonSequence = state.SummonSequence;
         _pendingDecision = state.PendingDecision;
         _activeActor = FindSaved(members, state.ActiveActorId);
         _turn = _activeActor;
@@ -240,7 +261,15 @@ public sealed partial class CombatRunner
         CombatantState state = new()
         {
             Id = member.Id,
+            Name = member.Name,
+            MonsterId = member.Creature.Monster?.QualifiedId,
             Side = member.Side,
+            Group = member.Group,
+            Row = member.Row,
+            ExplicitRow = member.ExplicitRow,
+            Identified = member.Identified,
+            UnknownName = member.UnknownName,
+            Summoned = member.Summoned,
             Defeated = member.Defeated,
             Escaped = member.Escaped,
             SurprisedRounds = member.SurprisedRounds,
@@ -301,6 +330,12 @@ public sealed partial class CombatRunner
         }
 
         member.Side = state.Side;
+        member.Group = state.Group;
+        member.Row = state.Row > 0 ? state.Row : 1;
+        member.ExplicitRow = state.ExplicitRow;
+        member.Identified = state.Identified;
+        member.UnknownName = state.UnknownName;
+        member.Summoned = state.Summoned;
         member.Defeated = state.Defeated;
         member.Escaped = state.Escaped;
         member.SurprisedRounds = state.SurprisedRounds;

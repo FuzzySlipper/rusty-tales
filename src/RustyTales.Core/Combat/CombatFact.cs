@@ -194,6 +194,26 @@ public sealed record ReturnedFact(string Who) : CombatFact
     public override string Describe() => $"{Who} is back in the fight.";
 }
 
+/// <summary>A creature summoned reinforcements into the fight (or called and received no answer).</summary>
+public sealed record SummonFact(string Who, string Monster, int Count, IReadOnlyList<string> SpawnedNames) : CombatFact
+{
+    public override string Kind => "summon";
+
+    public override string Describe() => Count <= 0
+        ? $"{Who} calls for help, but none answer."
+        : $"{Who} summons {string.Join(", ", SpawnedNames)}.";
+}
+
+/// <summary>A creature revealed the true identities of unidentified enemy groups.</summary>
+public sealed record IdentifyEnemiesFact(string Who, IReadOnlyList<string> RevealedNames) : CombatFact
+{
+    public override string Kind => "identify_enemies";
+
+    public override string Describe() => RevealedNames.Count == 0
+        ? $"{Who} scans the enemy ranks, but every foe is already identified."
+        : $"{Who} identifies the foes: {string.Join(", ", RevealedNames)}.";
+}
+
 public sealed record EndFact(string? Winner, int Rounds) : CombatFact
 {
     public override string Kind => "end";

@@ -144,7 +144,7 @@ internal sealed class SceneView : IDisposable
                     pending.Continuation.RandomScope!,
                     presentation,
                     live,
-                    id => LiveLook(rules, session.Set, state, pending, id),
+                    id => LiveLook(rules, session.Set, state, pending, live, id),
                     key => field is not null && rules.TerrainFigures.TryGetValue((field.Combat, key), out Definition? sprite) ? SpriteArtOf(rules, session.Set, sprite!) : null,
                     field,
                     Floor(rules, session.Set, state.Area),
@@ -892,7 +892,7 @@ internal sealed class SceneView : IDisposable
     /// dresses it (its look and what it has equipped), anyone else by its
     /// monster's or class's figure.
     /// </summary>
-    private CombatLook? LiveLook(RuleSet rules, ModuleSet set, CampaignState state, PendingCombatState pending, string id)
+    private CombatLook? LiveLook(RuleSet rules, ModuleSet set, CampaignState state, PendingCombatState pending, CombatObservation observation, string id)
     {
         PendingCombatantSource? source = pending.Participants.FirstOrDefault(participant => participant.Id == id);
         if (source?.PartyIndex is int partyIndex && partyIndex < state.Party.Count)
@@ -902,7 +902,23 @@ internal sealed class SceneView : IDisposable
                 : null;
         }
 
-        return LiveKind(rules, pending, id) is Definition kind && SpriteFor(rules, set, kind) is SpriteArt art
+        CombatantObservation? observed = observation.Combatants.FirstOrDefault(member => member.Id == id);
+        Definition? kind = observed?.MonsterId is string summonedMonster
+            ? rules.Find(DefinitionTypes.Monster, summonedMonster, out _)
+            : LiveKind(rules, pending, id);
+        if (kind is null)
+        {
+            return null;
+        }
+
+        if (observed is { Identified: false }
+            && rules.UnknownFigures.TryGetValue(kind, out Definition? unknownSheet)
+            && SpriteArtOf(rules, set, unknownSheet) is SpriteArt unknownArt)
+        {
+            return new CombatLook(unknownArt, new Dictionary<string, int>());
+        }
+
+        return SpriteFor(rules, set, kind) is SpriteArt art
             ? new CombatLook(art, new Dictionary<string, int>())
             : null;
     }

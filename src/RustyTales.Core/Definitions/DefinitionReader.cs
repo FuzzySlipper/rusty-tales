@@ -415,6 +415,15 @@ public static class DefinitionReader
                 Error("definition.field-value", path, "There is no target here, so a check operation needs \"by\": \"self\".");
             }
 
+            if (operation == OperationTypes.Summon
+                && value.TryGetProperty("row", out JsonElement summonRow)
+                && summonRow.ValueKind == JsonValueKind.Number
+                && summonRow.TryGetInt32(out int summonRowValue)
+                && summonRowValue is not (1 or 2))
+            {
+                Error("definition.field-value", $"{path}.row", "summon row must be 1 (front) or 2 (back).");
+            }
+
             if (operation == OperationTypes.Damage
                 && value.TryGetProperty("damage_type", out JsonElement damageType)
                 && damageType.ValueKind == JsonValueKind.String)
