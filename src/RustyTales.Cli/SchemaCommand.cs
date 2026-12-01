@@ -184,8 +184,8 @@ internal static class SchemaCommand
                     "tales puppet orbit guide <char-dir> [--template <id>] [--source <png>] [--pitch 25] [--lighting even] [--hands fists|open] [--spread <deg>]",
                     "tales puppet orbit run <char-dir> --comfy HOST:PORT [--guide-from <base-dir>] [--source <png>] [--seed N]",
                     "tales puppet orbit bank <char-dir> [--guide-from <base-dir>] [--step 3]",
-                    "tales puppet orbit build <char-dir>",
-                    "tales puppet orbit bake <char-dir> [--clip walk|idle|attack|recoil|turn360] [--facing all8|s|...] [--height 160] [--outfit-bank <dir>] [--head-bank <dir>] [--weapon <png>] [--preview-mp4 <mp4>]",
+                    "tales puppet orbit build <char-dir> [--clips idle,walk,attack,recoil,turn360] [--outfit name=dir] [--head name=dir] [--weapon <png>] [--weapon-hand l|r] [--mocap name=file.glb[:clip[:l|r]]] [--tex-size 384]",
+                    "tales puppet orbit bake <char-dir> [--clip walk|idle|attack|recoil|turn360] [--facing all8|s|...] [--height 160] [--outfit-bank <dir>] [--head-bank <dir>] [--weapon <png>] [--weapon-hand l|r] [--mocap <file.glb>] [--mocap-clip <name>] [--preview-mp4 <mp4>]",
                     "tales puppet orbit wardrobe <wardrobe-dir> --kind outfit|head --id <id> --comfy HOST:PORT [--seed N]",
                 },
                 defaultClips = new[]

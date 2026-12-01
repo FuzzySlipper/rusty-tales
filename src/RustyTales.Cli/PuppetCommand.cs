@@ -498,8 +498,34 @@ internal static class PuppetCommand
         List<string> toolArgs = ["orbit", args[0], targetDir];
         for (int index = 2; index < args.Count; index++)
         {
-            bool isPath = args[index - 1] is "--source" or "--back" or "--guide-from" or "--outfit-bank" or "--head-bank" or "--weapon" or "--out-dir" or "--preview-mp4";
-            toolArgs.Add(isPath ? Path.GetFullPath(args[index], workingDirectory) : args[index]);
+            string prev = args[index - 1];
+            string raw = args[index];
+            if (prev is "--source" or "--back" or "--guide-from" or "--outfit-bank" or "--head-bank" or "--weapon" or "--out-dir" or "--preview-mp4")
+            {
+                toolArgs.Add(Path.GetFullPath(raw, workingDirectory));
+            }
+            else if (prev is "--outfit" or "--head" && raw.IndexOf('=') is int eq && eq > 0)
+            {
+                toolArgs.Add($"{raw[..eq]}={Path.GetFullPath(raw[(eq + 1)..], workingDirectory)}");
+            }
+            else if (prev == "--mocap")
+            {
+                if (raw.IndexOf('=') is int meq && meq > 0)
+                {
+                    string name = raw[..meq];
+                    string[] specParts = raw[(meq + 1)..].Split(':');
+                    specParts[0] = Path.GetFullPath(specParts[0], workingDirectory);
+                    toolArgs.Add($"{name}={string.Join(':', specParts)}");
+                }
+                else
+                {
+                    toolArgs.Add(Path.GetFullPath(raw, workingDirectory));
+                }
+            }
+            else
+            {
+                toolArgs.Add(raw);
+            }
         }
 
         int timeout = args[0] is "run" or "wardrobe" ? GenerateTimeoutMs : BuildTimeoutMs;

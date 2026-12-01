@@ -59,8 +59,8 @@ Rusty Tales specifics:
   `tales puppet orbit guide <char-dir> --pitch 25` renders the native 3D capsule guide (zero Blender, compact fists matching template widths),
   `tales puppet orbit run <char-dir> --comfy HOST:PORT` runs 73-frame H3 REF2VA (~2.5 min on 5090),
   `tales puppet orbit bank <char-dir>` builds the 24-angle 3D-depth-aware part bank,
-  `tales puppet orbit build <char-dir>` compiles one multi-facing `build/orbit.clm` (`facing` 0..7),
-  and `tales puppet orbit bake <char-dir> --clip walk --facing all8 [--outfit-bank <dir>] [--weapon <png>]` bakes dynamic-Z sheets exportable via `tales puppet export-sheet --clips walk_s,walk_sw,...`.
+  `tales puppet orbit build <char-dir> [--outfit name=dir] [--head name=dir] [--weapon <png>] [--mocap name=file.glb[:clip[:l|r]]]` compiles one runtime 24-angle `build/orbit.clm` with live dynamic `ZOrder`, `facing` 0..7, modular outfits/heads, 3D weapon toggle, and retargeted glTF/GLB mocap clips,
+  and `tales puppet orbit bake <char-dir> --clip walk --facing all8 [--outfit-bank <dir>] [--weapon <png>] [--mocap <file.glb>]` bakes offline sheets exportable via `tales puppet export-sheet --clips walk_s,walk_sw,...`.
   Shared-guide modular wardrobes: `tales puppet orbit wardrobe <wardrobe-dir> --kind outfit|head --id <id> --comfy HOST:PORT` reuses the base body's identical orbit guide so outfits/heads align pixel-for-pixel across all 8 directions.
 - Show it in game (AGENTS.md): `scripts/playtest-clip.sh` and the Workbench feed.
 - Worked example: `modules/wizardry-art/source/puppets/` and its `../README.md`.
