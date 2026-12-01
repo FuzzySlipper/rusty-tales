@@ -96,8 +96,8 @@ public static class CharacterFile
             new("max", new Definitions.NumberKind(), false, "Own maximum for the level track; other maxima come from data."),
         ])), true, "All track values by their shared stat IDs."),
         new("balances", new Definitions.MapKind(new Definitions.TextKind(), new Definitions.NumberKind()), true, "Money carried, by declared currency ID; an empty object is valid when the ruleset has no currencies."),
-        new("equipment", new Definitions.ListKind(new Definitions.ReferenceKind("item")), true, "Equipped items. With the ruleset's slots, each sits in the first slot that takes its kind and has room, in this order."),
-        new("pack", new Definitions.ListKind(new Definitions.OrNullKind(new Definitions.ReferenceKind("item"))), false, "What the character carries in their own pack, by grid cell from the first; null marks an empty cell. A campaign with a shared pack moves these into it."),
+        new("equipment", new Definitions.ListKind(new Definitions.ItemEntryKind()), true, "Equipped items (item IDs or { item, identified?, cursed?, charges? } objects). With the ruleset's slots, each sits in the first slot that takes its kind and has room, in this order."),
+        new("pack", new Definitions.ListKind(new Definitions.OrNullKind(new Definitions.ItemEntryKind())), false, "What the character carries in their own pack, by grid cell from the first; null marks an empty cell. Entries may be item IDs or { item, identified?, cursed?, charges? } objects. A campaign with a shared pack moves these into it."),
         new("spells", new Definitions.ListKind(new Definitions.ReferenceKind("spell")), false, "Known spells."),
         new("memorised", new Definitions.ListKind(new Definitions.ReferenceKind("spell")), false, "Memorised copies."),
         new("prepared", new Definitions.ListKind(new Definitions.ReferenceKind("spell")), false, "Unspent prepared copies; omit for the full plan."),
@@ -331,19 +331,25 @@ public static class CharacterFile
             }
 
             writer.WriteEndObject();
-            WriteReferences(writer, "equipment", character.Equipment);
+            writer.WriteStartArray("equipment");
+            foreach (ItemCopy copy in character.Equipment.Copies)
+            {
+                WriteItemCopy(writer, copy);
+            }
+
+            writer.WriteEndArray();
             if (character.Pack.Count > 0)
             {
                 writer.WriteStartArray("pack");
-                foreach (Definition? item in character.Pack.Cells)
+                foreach (ItemCopy? copy in character.Pack.CopyCells)
                 {
-                    if (item is null)
+                    if (copy is null)
                     {
                         writer.WriteNullValue();
                     }
                     else
                     {
-                        writer.WriteStringValue(item.QualifiedId);
+                        WriteItemCopy(writer, copy);
                     }
                 }
 
@@ -447,6 +453,138 @@ public static class CharacterFile
     public static Character? Read(JsonElement root, string file, string at, ModuleSet set, List<ModuleDiagnostic> problems)
     {
         return new Reader(file, set, problems, at).Read(root);
+    }
+
+    /// <summary>
+    /// Writes one item copy: as a bare item ID string when its state matches
+    /// the definition's defaults, or as a compact object otherwise.
+    /// </summary>
+    internal static void WriteItemCopy(Utf8JsonWriter writer, ItemCopy copy)
+    {
+        if (ItemProperties.HasDefaultState(copy))
+        {
+            writer.WriteStringValue(copy.Item.QualifiedId);
+            return;
+        }
+
+        ItemCopy defaults = ItemCopy.Default(copy.Item);
+        writer.WriteStartObject();
+        writer.WriteString("item", copy.Item.QualifiedId);
+        if (copy.Identified != defaults.Identified)
+        {
+            writer.WriteBoolean("identified", copy.Identified);
+        }
+
+        if (copy.Cursed != defaults.Cursed)
+        {
+            writer.WriteBoolean("cursed", copy.Cursed);
+        }
+
+        if (copy.Charges != defaults.Charges)
+        {
+            if (copy.Charges is int charges)
+            {
+                writer.WriteNumber("charges", charges);
+            }
+            else
+            {
+                writer.WriteNull("charges");
+            }
+        }
+
+        writer.WriteEndObject();
+    }
+
+    internal static ItemCopy? ReadItemCopy(
+        JsonElement entry,
+        string at,
+        RuleSet rules,
+        Action<string, string> error)
+    {
+        if (entry.ValueKind == JsonValueKind.String)
+        {
+            Definition? found = rules.Find(DefinitionTypes.Item, entry.GetString()!, out string? problem);
+            if (found is null)
+            {
+                error(at, problem!);
+                return null;
+            }
+
+            return ItemCopy.Default(found);
+        }
+
+        if (entry.ValueKind != JsonValueKind.Object)
+        {
+            error(at, "Expected an item ID or { \"item\", \"identified\"?, \"cursed\"?, \"charges\"? } object.");
+            return null;
+        }
+
+        foreach (JsonProperty property in entry.EnumerateObject())
+        {
+            if (property.Name is not ("item" or "identified" or "cursed" or "charges"))
+            {
+                error($"{at}.{property.Name}", $"'{property.Name}' is not an item entry field. Fields: item, identified, cursed, charges.");
+            }
+        }
+
+        if (!entry.TryGetProperty("item", out JsonElement itemElement) || itemElement.ValueKind != JsonValueKind.String)
+        {
+            error(at, "Missing \"item\": an item ID.");
+            return null;
+        }
+
+        Definition? item = rules.Find(DefinitionTypes.Item, itemElement.GetString()!, out string? itemProblem);
+        if (item is null)
+        {
+            error($"{at}.item", itemProblem!);
+            return null;
+        }
+
+        ItemCopy defaults = ItemCopy.Default(item);
+        bool identified = defaults.Identified;
+        if (entry.TryGetProperty("identified", out JsonElement identifiedElement))
+        {
+            if (identifiedElement.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                identified = identifiedElement.GetBoolean();
+            }
+            else
+            {
+                error($"{at}.identified", "\"identified\" must be true or false.");
+            }
+        }
+
+        bool cursed = defaults.Cursed;
+        if (entry.TryGetProperty("cursed", out JsonElement cursedElement))
+        {
+            if (cursedElement.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                cursed = cursedElement.GetBoolean();
+            }
+            else
+            {
+                error($"{at}.cursed", "\"cursed\" must be true or false.");
+            }
+        }
+
+        int? charges = defaults.Charges;
+        if (entry.TryGetProperty("charges", out JsonElement chargesElement))
+        {
+            if (chargesElement.ValueKind == JsonValueKind.Null)
+            {
+                charges = null;
+            }
+            else if (chargesElement.ValueKind == JsonValueKind.Number && chargesElement.TryGetInt32(out int count) && count >= 0)
+            {
+                charges = count;
+            }
+            else
+            {
+                error($"{at}.charges", "\"charges\" must be a nonnegative whole number.");
+            }
+        }
+
+        return new ItemCopy(item, identified, cursed, charges);
     }
 
     private static void WriteReferences(Utf8JsonWriter writer, string name, IEnumerable<Definition> definitions)
@@ -568,7 +706,7 @@ public static class CharacterFile
                 Error("$.uses_former_classes", $"{character.Name} has no class waiting for its new class to pass it, so it can't call on one. Leave the field out.");
             }
 
-            ReadList(root, "equipment", DefinitionTypes.Item, character.Equipment);
+            ReadEquipment(root, "equipment", character.Equipment);
             ReadPack(root, "pack", character.Pack);
             for (int index = 0; index < character.Equipment.Count; index++)
             {
@@ -1399,12 +1537,37 @@ public static class CharacterFile
             int cell = 0;
             foreach (JsonElement entry in list.EnumerateArray())
             {
-                if (entry.ValueKind != JsonValueKind.Null && Resolve(entry, $"$.{name}[{cell}]", DefinitionTypes.Item) is Definition item)
+                if (entry.ValueKind != JsonValueKind.Null && ReadItemCopy(entry, $"$.{name}[{cell}]", _rules, Error) is ItemCopy copy)
                 {
-                    into.Put(cell, item);
+                    into.Put(cell, copy);
                 }
 
                 cell++;
+            }
+        }
+
+        private void ReadEquipment(JsonElement root, string name, ItemList into)
+        {
+            if (!root.TryGetProperty(name, out JsonElement list))
+            {
+                return;
+            }
+
+            if (list.ValueKind != JsonValueKind.Array)
+            {
+                Error($"$.{name}", $"\"{name}\" must be an array.");
+                return;
+            }
+
+            int index = 0;
+            foreach (JsonElement entry in list.EnumerateArray())
+            {
+                if (ReadItemCopy(entry, $"$.{name}[{index}]", _rules, Error) is ItemCopy copy)
+                {
+                    into.Add(copy);
+                }
+
+                index++;
             }
         }
 

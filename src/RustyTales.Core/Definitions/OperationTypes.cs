@@ -122,7 +122,23 @@ public static class OperationTypes
         ],
         """{ "op": "reduce_damage", "amount": "self.shield_hardness", "shield_track": "shield_points", "to": "self" }""");
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, ApplyCondition, RemoveCondition, Check, If, Move, Flee, GrantBudget, ReduceDamage];
+    public static DefinitionType Identify { get; } = new(
+        "identify",
+        "Identifies unidentified items carried or equipped by the recipient (and in a shared pack, if any). Valid in non-combat effects, temple services, consumable uses and field spells.",
+        [
+            To,
+        ],
+        """{ "op": "identify" }""");
+
+    public static DefinitionType Uncurse { get; } = new(
+        "uncurse",
+        "Removes curses from equipped and carried items on the recipient (and in a shared pack, if any), allowing cursed gear to be unequipped. Valid in non-combat effects, temple services, consumable uses and field spells.",
+        [
+            To,
+        ],
+        """{ "op": "uncurse" }""");
+
+    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, ApplyCondition, RemoveCondition, Identify, Uncurse, Check, If, Move, Flee, GrantBudget, ReduceDamage];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(operation => operation.Name == name);
 }

@@ -141,6 +141,8 @@ internal static partial class SessionProjection
                 ["carried"] = Offers(shop.Carried),
                 ["buyingCurrency"] = shop.BuyingCurrency?.QualifiedId,
                 ["buyingMaxValue"] = shop.MaxBuyValue,
+                ["canIdentify"] = shop.CanIdentify,
+                ["canUncurse"] = shop.CanUncurse,
             } : null;
             projection["temple"] = runner.Temple() is TempleFact temple ? new JsonObject
             {
@@ -154,14 +156,15 @@ internal static partial class SessionProjection
                 }).ToArray()),
             } : null;
             projection["party"] = new JsonArray(state.Party.Select(character => (JsonNode)Member(session.Set!.Rules!, character, imageUrl, runner)).ToArray());
-            projection["inventory"] = new JsonArray(state.Inventory
-                .GroupBy(item => item.QualifiedId)
-                .Select(items => (JsonNode)new JsonObject
+            projection["inventory"] = new JsonArray(state.Inventory.Copies
+                .GroupBy(copy => (copy.Item.QualifiedId, copy.DisplayName, copy.Identified))
+                .Select(copies => (JsonNode)new JsonObject
                 {
-                    ["id"] = items.Key,
-                    ["name"] = items.First().Name,
-                    ["count"] = items.Count(),
-                    ["usable"] = items.First().Json.TryGetProperty("use", out _),
+                    ["id"] = copies.Key.QualifiedId,
+                    ["name"] = copies.Key.DisplayName,
+                    ["count"] = copies.Count(),
+                    ["identified"] = copies.Key.Identified,
+                    ["usable"] = copies.Key.Identified && copies.First().Item.Json.TryGetProperty("use", out _),
                 }).ToArray());
             projection["packs"] = new JsonObject
             {
@@ -602,6 +605,8 @@ internal static partial class SessionProjection
             ["actionId"] = choice.ActionId,
             ["name"] = choice.Name,
             ["spellId"] = choice.SpellId,
+            ["itemId"] = choice.ItemId,
+            ["itemCharges"] = choice.ItemCharges,
             ["cost"] = new JsonObject(choice.Cost.Select(entry => KeyValuePair.Create(entry.Key, (JsonNode?)entry.Value))),
             ["spellCosts"] = choice.SpellCosts is null ? null : new JsonArray(choice.SpellCosts.Select(entry => (JsonNode)new JsonObject
             {
@@ -739,13 +744,16 @@ internal static partial class SessionProjection
         {
             ["number"] = offer.Number,
             ["id"] = offer.Item.QualifiedId,
-            ["name"] = offer.Item.Name,
+            ["name"] = offer.DisplayName ?? offer.Item.Name,
             ["price"] = offer.Price,
             ["currency"] = offer.Currency.QualifiedId,
             ["holder"] = offer.Holder,
             ["remaining"] = offer.Remaining,
             ["sellable"] = offer.Sellable,
             ["refusalReason"] = offer.RefusalReason,
+            ["identified"] = offer.Identified,
+            ["cursed"] = offer.Cursed,
+            ["charges"] = offer.Charges,
         }).ToArray());
     }
 
@@ -1169,7 +1177,14 @@ internal static partial class SessionProjection
                 ["personal"] = (double)allocation.Personal,
             }).ToArray()),
             ["features"] = Strings(character.Features.Select(feature => feature.Name)),
-            ["equipment"] = new JsonArray(character.Equipment.Select(item => (JsonNode)new JsonObject { ["id"] = item.QualifiedId, ["name"] = item.Name }).ToArray()),
+            ["equipment"] = new JsonArray(character.Equipment.Copies.Select(copy => (JsonNode)new JsonObject
+            {
+                ["id"] = copy.Item.QualifiedId,
+                ["name"] = copy.DisplayName,
+                ["identified"] = copy.Identified,
+                ["cursed"] = copy.Cursed,
+                ["charges"] = copy.Identified ? copy.Charges : null,
+            }).ToArray()),
             ["equippableItems"] = runner is null
                 ? new JsonArray(rules.OfType(DefinitionTypes.Item)
                     .Where(item => CharacterRules.EquipmentProblem(rules, character, item) is null)
@@ -1249,12 +1264,12 @@ internal static partial class SessionProjection
             ["items"] = new JsonArray(Enumerable.Range(0, EquipmentSlots.CountOf(slot)).Select(position =>
             {
                 int index = Array.FindIndex(placed, place => place?.Slot == slot && place.Position == position);
-                return index < 0 ? null : (JsonNode)Item(rules, character.Equipment[index], imageUrl);
+                return index < 0 ? null : (JsonNode)Item(rules, character.Equipment.CopyAt(index), imageUrl, isEquipped: true);
             }).ToArray()),
         }).ToArray());
         member["worn"] = new JsonArray(Enumerable.Range(0, placed.Length)
             .Where(index => placed[index] is null)
-            .Select(index => (JsonNode)Item(rules, character.Equipment[index], imageUrl))
+            .Select(index => (JsonNode)Item(rules, character.Equipment.CopyAt(index), imageUrl, isEquipped: true))
             .ToArray());
         member["pack"] = runner.Packs.Shared ? null : Cells(rules, character.Pack, imageUrl);
         member["figure"] = CharacterFigure.SheetOf(rules, character)?.QualifiedId;
@@ -1270,33 +1285,60 @@ internal static partial class SessionProjection
     }
 
     /// <summary>A pack's cells up to its last filled one: an item, or null for an empty cell.</summary>
-    private static JsonArray Cells(RuleSet rules, Pack pack, Func<Definition, string?> imageUrl) => new(pack.Cells.Select(item => item is null ? null : (JsonNode)Item(rules, item, imageUrl)).ToArray());
+    private static JsonArray Cells(RuleSet rules, Pack pack, Func<Definition, string?> imageUrl) =>
+        new(pack.CopyCells.Select(copy => copy is null ? null : (JsonNode)Item(rules, copy, imageUrl, isEquipped: false)).ToArray());
 
     /// <summary>An item as the inventory panel shows it: its icon, when its figure gives one, and what it does in a line.</summary>
-    private static JsonObject Item(RuleSet rules, Definition item, Func<Definition, string?> imageUrl)
+    private static JsonObject Item(RuleSet rules, ItemCopy copy, Func<Definition, string?> imageUrl, bool isEquipped)
     {
+        Definition item = copy.Item;
         List<string> effects = [];
-        if (item.Json.TryGetProperty("modifiers", out JsonElement modifiers))
+        if (copy.Identified)
         {
-            foreach (JsonElement modifier in modifiers.EnumerateArray())
+            if (item.Json.TryGetProperty("modifiers", out JsonElement modifiers))
             {
-                string target = modifier.TryGetProperty("stat", out JsonElement stat) ? stat.GetString()! : modifier.GetProperty("check").GetString()!;
-                effects.Add($"{target} {modifier.GetProperty("value").GetString()}");
-            }
-        }
+                foreach (JsonElement modifier in modifiers.EnumerateArray())
+                {
+                    string target = modifier.TryGetProperty("stat", out JsonElement stat) ? stat.GetString()!
+                        : modifier.TryGetProperty("check", out JsonElement check) ? check.GetString()!
+                        : modifier.TryGetProperty("track", out JsonElement track) ? track.GetString()!
+                        : modifier.TryGetProperty("damage_type", out JsonElement damageType) ? $"{damageType.GetString()} damage"
+                        : "modifier";
+                    List<string> parts = [];
+                    if (modifier.TryGetProperty("value", out JsonElement value))
+                    {
+                        parts.Add(value.GetString()!);
+                    }
 
-        if (item.Json.TryGetProperty("parameters", out JsonElement parameters))
-        {
-            effects.AddRange(parameters.EnumerateObject().Select(parameter => $"{parameter.Name} {parameter.Value.GetString()}"));
+                    if (modifier.TryGetProperty("multiplier", out JsonElement multiplier))
+                    {
+                        parts.Add($"×{multiplier.GetString()}");
+                    }
+
+                    if (parts.Count > 0)
+                    {
+                        effects.Add($"{target} {string.Join(" ", parts)}");
+                    }
+                }
+            }
+
+            if (item.Json.TryGetProperty("parameters", out JsonElement parameters))
+            {
+                effects.AddRange(parameters.EnumerateObject().Select(parameter => $"{parameter.Name} {parameter.Value.GetString()}"));
+            }
         }
 
         return new JsonObject
         {
             ["id"] = item.QualifiedId,
-            ["name"] = item.Name,
+            ["name"] = copy.DisplayName,
             ["kind"] = item.Json.GetProperty("kind").GetString(),
             ["weight"] = item.Json.GetProperty("weight").GetDecimal(),
-            ["usable"] = item.Json.TryGetProperty("use", out _),
+            ["usable"] = copy.Identified && item.Json.TryGetProperty("use", out _),
+            ["combatUsable"] = copy.Identified && ItemProperties.HasCombatUse(item),
+            ["identified"] = copy.Identified,
+            ["cursed"] = isEquipped ? copy.Cursed : (copy.Identified && copy.Cursed),
+            ["charges"] = copy.Identified ? copy.Charges : null,
             ["effects"] = Strings(effects),
             ["icon"] = rules.ItemIcons.TryGetValue(item, out Definition? icon) ? Picture(rules, icon, imageUrl) : null,
         };

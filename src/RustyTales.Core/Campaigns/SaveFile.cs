@@ -132,15 +132,15 @@ public static class SaveFile
             writer.WriteString("music", state.Music?.QualifiedId);
             writer.WriteString("view_event", state.ViewEvent?.QualifiedId);
             writer.WriteStartArray("inventory");
-            foreach (Definition? item in state.Inventory.Cells)
+            foreach (ItemCopy? copy in state.Inventory.CopyCells)
             {
-                if (item is null)
+                if (copy is null)
                 {
                     writer.WriteNullValue();
                 }
                 else
                 {
-                    writer.WriteStringValue(item.QualifiedId);
+                    CharacterFile.WriteItemCopy(writer, copy);
                 }
             }
 
@@ -649,9 +649,9 @@ public static class SaveFile
                 int index = 0;
                 foreach (JsonElement item in inventory.EnumerateArray())
                 {
-                    if (item.ValueKind != JsonValueKind.Null && Resolve(item, $"$.inventory[{index}]", DefinitionTypes.Item) is Definition found)
+                    if (item.ValueKind != JsonValueKind.Null && CharacterFile.ReadItemCopy(item, $"$.inventory[{index}]", _rules, Error) is ItemCopy copy)
                     {
-                        state.Inventory.Put(index, found);
+                        state.Inventory.Put(index, copy);
                     }
 
                     index++;

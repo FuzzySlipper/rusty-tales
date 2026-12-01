@@ -355,7 +355,7 @@ internal sealed class PartyTable
             return null;
         }
 
-        if (CharacterVerbs.Contains(verb))
+        if (CharacterVerbs.Contains(verb) || (verb == "identify" && session.Runner?.State.PendingShop is null))
         {
             return words.Length > 1 && int.TryParse(words[1], out int number) && Owns(member, number - 1)
                 ? null

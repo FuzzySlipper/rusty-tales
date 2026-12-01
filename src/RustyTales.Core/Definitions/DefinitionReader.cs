@@ -64,6 +64,14 @@ public static class DefinitionReader
         return type;
     }
 
+    private static readonly IReadOnlyList<Field> ItemEntryFields =
+    [
+        new("item", new ReferenceKind("item"), true, "The item reference."),
+        new("identified", new BooleanKind(), false, "Whether this copy is identified; defaults to true."),
+        new("cursed", new BooleanKind(), false, "Whether this copy is cursed; defaults to the item definition's cursed flag."),
+        new("charges", new IntegerKind(), false, "Remaining charges on this copy; defaults to the item definition's charges."),
+    ];
+
     private static string TypeList() => string.Join(", ", DefinitionTypes.All.Select(type => type.Name));
 
     private sealed class Reader(
@@ -136,9 +144,45 @@ public static class DefinitionReader
                 CheckArea(root);
             }
 
-            if (type == DefinitionTypes.Item && diagnostics.Count == _errorsBefore && root.GetProperty("cost").GetDecimal() < 0)
+            if (type == DefinitionTypes.Item && diagnostics.Count == _errorsBefore)
             {
-                Error("item.cost", "$.cost", "Item cost must be at least 0; shops cannot buy or sell at a negative price.");
+                if (root.GetProperty("cost").GetDecimal() < 0)
+                {
+                    Error("item.cost", "$.cost", "Item cost must be at least 0; shops cannot buy or sell at a negative price.");
+                }
+
+                if (root.TryGetProperty("charges", out JsonElement charges) && charges.GetInt32() < 1)
+                {
+                    Error("item.charges", "$.charges", "Item charges must be at least 1.");
+                }
+
+                if (root.TryGetProperty("decay_chance", out JsonElement decayChance) && decayChance.GetDecimal() is < 0 or > 1)
+                {
+                    Error("item.decay-chance", "$.decay_chance", "decay_chance must be from 0 to 1, for example 0.25 for a 25% chance to decay on use.");
+                }
+
+                if (root.TryGetProperty("combat_use", out JsonElement combatUse))
+                {
+                    bool hasSpell = combatUse.TryGetProperty("spell", out _);
+                    bool hasAction = combatUse.TryGetProperty("action", out _);
+                    if (hasSpell == hasAction)
+                    {
+                        Error("item.combat-use", "$.combat_use", "combat_use needs exactly one of \"spell\" or \"action\".");
+                    }
+                }
+            }
+
+            if (type == DefinitionTypes.Event && diagnostics.Count == _errorsBefore && root.GetProperty("kind").GetString() == "shop")
+            {
+                if (root.TryGetProperty("identify_fraction", out JsonElement identifyFraction) && identifyFraction.GetDecimal() is < 0 or > 1)
+                {
+                    Error("event.shop.identify", "$.identify_fraction", "identify_fraction must be from 0 to 1, for example 0.5 for half the item's cost.");
+                }
+
+                if (root.TryGetProperty("uncurse_fraction", out JsonElement uncurseFraction) && uncurseFraction.GetDecimal() is < 0 or > 1)
+                {
+                    Error("event.shop.uncurse", "$.uncurse_fraction", "uncurse_fraction must be from 0 to 1, for example 0.5 for half the item's cost.");
+                }
             }
 
             if (type == DefinitionTypes.Economy && diagnostics.Count == _errorsBefore && root.GetProperty("sell_fraction").GetDecimal() is < 0 or > 1)
@@ -243,6 +287,28 @@ public static class DefinitionReader
                     if (value.ValueKind != JsonValueKind.Null)
                     {
                         ReadValue(value, orNull.Inner, path);
+                    }
+
+                    break;
+                case ItemEntryKind:
+                    if (value.ValueKind == JsonValueKind.String)
+                    {
+                        _references.Add(new ReferenceSite(path, value.GetString()!, new ReferenceKind("item"), SourceModuleFor(path)));
+                    }
+                    else if (value.ValueKind == JsonValueKind.Object)
+                    {
+                        ReadObject(value, ItemEntryFields, path, "an item entry");
+                        if (value.TryGetProperty("charges", out JsonElement charges)
+                            && charges.ValueKind == JsonValueKind.Number
+                            && charges.TryGetInt32(out int count)
+                            && count < 0)
+                        {
+                            Error("definition.field-value", $"{path}.charges", "Item charges cannot be negative.");
+                        }
+                    }
+                    else
+                    {
+                        Error("definition.field-type", path, $"Expected an item reference or {{ item, identified?, cursed?, charges? }} object, but this is {Show(value)}.");
                     }
 
                     break;

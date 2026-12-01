@@ -127,6 +127,23 @@ public sealed class DiceRoller
         return roll.Total;
     }
 
+    /// <summary>True with the given probability (0 to 1), using one deterministic draw from 1..10000.</summary>
+    public bool Chance(decimal probability)
+    {
+        if (probability <= 0)
+        {
+            return false;
+        }
+
+        if (probability >= 1)
+        {
+            return true;
+        }
+
+        long threshold = (long)decimal.Round(probability * 10000m, MidpointRounding.AwayFromZero);
+        return Roll(1, 10000) <= threshold;
+    }
+
     private long Roll(int count, int sides, int keep, int? atLeast, int? again = null, int? cancel = null)
     {
         List<int> faces = [];

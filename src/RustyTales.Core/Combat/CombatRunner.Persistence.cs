@@ -133,6 +133,7 @@ public sealed partial class CombatRunner
             throw new ArgumentException("Combat sides contain duplicate stable combatant IDs.", nameof(state));
         }
 
+        Dictionary<string, CombatItemCopy> sharedItems = new(StringComparer.Ordinal);
         foreach (CombatantState saved in state.Combatants)
         {
             if (!members.TryGetValue(saved.Id, out Combatant? member))
@@ -140,7 +141,7 @@ public sealed partial class CombatRunner
                 throw new ArgumentException($"Combat continuation names unknown combatant '{saved.Id}'.", nameof(state));
             }
 
-            Restore(member, saved);
+            Restore(member, saved, sharedItems);
         }
 
         if (state.Combatants.Count != members.Count)
@@ -275,10 +276,24 @@ public sealed partial class CombatRunner
                 values));
         }
 
+        foreach (CombatItemCopy copy in member.Items)
+        {
+            state.Items.Add(new CombatItemState(
+                copy.Key,
+                copy.Item.QualifiedId,
+                copy.Identified,
+                copy.Cursed,
+                copy.Charges,
+                copy.Consumed,
+                copy.IsEquipped,
+                copy.SlotIndex,
+                copy.IsSharedPack));
+        }
+
         return state;
     }
 
-    private void Restore(Combatant member, CombatantState state)
+    private void Restore(Combatant member, CombatantState state, Dictionary<string, CombatItemCopy> sharedItems)
     {
         if (member.Id != state.Id)
         {
@@ -355,6 +370,51 @@ public sealed partial class CombatRunner
         foreach ((string id, int count) in state.CastsLeft)
         {
             member.CastsLeft[ResolveSpell(id)] = count;
+        }
+
+        if (state.Items.Count > 0)
+        {
+            member.Items.Clear();
+            List<Definition> restoredEquipment = [];
+            foreach (CombatItemState savedItem in state.Items)
+            {
+                CombatItemCopy copy;
+                if (savedItem.IsSharedPack && sharedItems.TryGetValue(savedItem.Key, out CombatItemCopy? existingShared))
+                {
+                    copy = existingShared;
+                }
+                else
+                {
+                    copy = new CombatItemCopy
+                    {
+                        Key = savedItem.Key,
+                        Item = Resolve(DefinitionTypes.Item, savedItem.ItemId),
+                        Identified = savedItem.Identified,
+                        Cursed = savedItem.Cursed,
+                        Charges = savedItem.Charges,
+                        Consumed = savedItem.Consumed,
+                        IsEquipped = savedItem.IsEquipped,
+                        SlotIndex = savedItem.SlotIndex,
+                        IsSharedPack = savedItem.IsSharedPack,
+                    };
+                    if (savedItem.IsSharedPack)
+                    {
+                        sharedItems[savedItem.Key] = copy;
+                    }
+                }
+
+                member.Items.Add(copy);
+                if (copy.IsEquipped && !copy.Consumed)
+                {
+                    restoredEquipment.Add(copy.Item);
+                }
+            }
+
+            if (member.Character is not null)
+            {
+                member.Creature.Equipment.Clear();
+                member.Creature.Equipment.AddRange(restoredEquipment);
+            }
         }
     }
 

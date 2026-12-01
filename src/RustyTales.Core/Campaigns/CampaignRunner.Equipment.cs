@@ -1,5 +1,7 @@
+using System.Text.Json;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Rules;
 
 namespace RustyTales.Core.Campaigns;
 
@@ -55,7 +57,8 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        Move(new CellPlace(pack, cell, PackLabel(character)), new WornPlace(member, character, null, -1, character.Name), item, facts);
+        ItemCopy copy = pack.CopyAt(cell)!;
+        Move(new CellPlace(pack, cell, PackLabel(character)), new WornPlace(member, character, null, -1, character.Name), copy, facts);
     }
 
     /// <summary>Moves one existing equipped copy to the first free space of the member's pack.</summary>
@@ -79,11 +82,17 @@ public sealed partial class CampaignRunner
             return;
         }
 
+        ItemCopy copy = character.Equipment.CopyAt(index);
+        if (RefuseCursed(character, copy, facts))
+        {
+            return;
+        }
+
         SlotPlacement? placed = EquipmentSlots.Place(_rules, character.Equipment)[index];
         WornPlace from = placed is null
             ? new WornPlace(member, character, null, Unslotted(character).IndexOf(index), character.Name)
             : new WornPlace(member, character, placed.Slot, placed.Position, $"{character.Name}'s {placed.Slot.Name}");
-        Move(from, new CellPlace(Packs.PackOf(_state, character), null, PackLabel(character)), item, facts);
+        Move(from, new CellPlace(Packs.PackOf(_state, character), null, PackLabel(character)), copy, facts);
     }
 
     /// <summary>The move command: one item from one place to another.</summary>
@@ -100,13 +109,13 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        if (ItemAt(from) is not Definition item)
+        if (CopyAt(from) is not ItemCopy copy)
         {
             facts.Add(new RefusedFact($"There is nothing at {fromText} ({from.Label}). Places: {PlaceForms}."));
             return;
         }
 
-        Move(from, to, item, facts);
+        Move(from, to, copy, facts);
     }
 
     /// <summary>Takes a carried item out of the game for good, freeing its space.</summary>
@@ -117,7 +126,7 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        if (place is CellPlace { Cell: null } || place is WornPlace { Slot: null, Position: < 0 } || ItemAt(place) is not Definition item)
+        if (place is CellPlace { Cell: null } || place is WornPlace { Slot: null, Position: < 0 } || CopyAt(place) is not ItemCopy copy)
         {
             facts.Add(new RefusedFact($"There is nothing at {placeText} to discard; name a cell (pack/3, 2/pack/3), a slot (2/armour) or a worn item (2/worn/1)."));
             return;
@@ -130,25 +139,132 @@ public sealed partial class CampaignRunner
         else
         {
             WornPlace worn = (WornPlace)place;
+            if (RefuseCursed(worn.Character, copy, facts))
+            {
+                return;
+            }
+
             worn.Character.Equipment.RemoveAt(EquipmentIndex(worn));
         }
 
-        facts.Add(new DiscardedFact(item, place.Label));
+        facts.Add(new DiscardedFact(copy.Item, place.Label, copy.DisplayName));
     }
 
-    private void Move(ItemPlace from, ItemPlace to, Definition item, List<PlayFact> facts)
+    /// <summary>Uses a class's authored <c>identify</c> check to identify an unidentified carried or worn item.</summary>
+    private void Identify(int member, string? placeText, DiceRoller dice, List<PlayFact> facts)
     {
-        if (to is CellPlace cell)
+        if (!TryPartyMember(member, "identify", out Character character, facts))
         {
-            MoveToPack(from, cell, item, facts);
+            return;
+        }
+
+        Creature creature = character.ToCreature();
+        Definition? check = null;
+        foreach (Definition characterClass in creature.ClassLevels.Keys)
+        {
+            if (_rules.TryReference(characterClass, "$.identify") is Definition found)
+            {
+                check = found;
+                break;
+            }
+        }
+
+        if (check is null)
+        {
+            facts.Add(new RefusedFact($"{character.Name} has no class with an identify check."));
+            return;
+        }
+
+        ItemCopy? copy = null;
+        Action<ItemCopy>? replace = null;
+        if (placeText is not null)
+        {
+            if (ParsePlace(placeText, facts) is not ItemPlace place)
+            {
+                return;
+            }
+
+            if (place is CellPlace { Cell: null } || place is WornPlace { Slot: null, Position: < 0 } || CopyAt(place) is not ItemCopy foundCopy)
+            {
+                facts.Add(new RefusedFact($"There is nothing at {placeText} to identify; name a cell (pack/3, 2/pack/3), a slot (2/armour) or a worn item (2/worn/1)."));
+                return;
+            }
+
+            if (foundCopy.Identified)
+            {
+                facts.Add(new RefusedFact($"{foundCopy.DisplayName} is already identified."));
+                return;
+            }
+
+            copy = foundCopy;
+            if (place is CellPlace cellPlace)
+            {
+                int cellIndex = cellPlace.Cell!.Value;
+                replace = updated => cellPlace.Pack.Put(cellIndex, updated);
+            }
+            else
+            {
+                WornPlace wornPlace = (WornPlace)place;
+                int equipIndex = EquipmentIndex(wornPlace);
+                replace = updated => wornPlace.Character.Equipment.SetCopy(equipIndex, updated);
+            }
         }
         else
         {
-            MoveToWorn(from, (WornPlace)to, item, facts);
+            Held? held = Holdings().FirstOrDefault(entry => !entry.Copy.Identified);
+            if (held is null)
+            {
+                facts.Add(new RefusedFact("there are no unidentified items to identify."));
+                return;
+            }
+
+            copy = held.Copy;
+            replace = held.Replace;
+        }
+
+        Evaluator evaluator = new(_rules, dice);
+        int before = dice.Rolls.Count;
+        CheckResult result = Located(check, "$", () => evaluator.Check(check, creature, null));
+        if (result.Success && check.Json.TryGetProperty("skill", out JsonElement skill))
+        {
+            CharacterRules.MarkSkillUse(_rules, character, skill.GetString()!, []);
+        }
+
+        facts.Add(new SceneCheckFact(member, character.Name, check.Name, result)
+        {
+            Rolls = dice.Rolls.Skip(before).ToList(),
+        });
+        if (result.Success)
+        {
+            replace(copy with { Identified = true });
+            facts.Add(new ItemIdentifiedFact(character.Name, copy.Item, ItemProperties.UnknownName(copy.Item)));
         }
     }
 
-    private void MoveToPack(ItemPlace from, CellPlace to, Definition item, List<PlayFact> facts)
+    private static bool RefuseCursed(Character wearer, ItemCopy copy, List<PlayFact> facts)
+    {
+        if (!copy.Cursed)
+        {
+            return false;
+        }
+
+        facts.Add(new RefusedFact($"{wearer.Name} can't remove {copy.DisplayName}: it is cursed."));
+        return true;
+    }
+
+    private void Move(ItemPlace from, ItemPlace to, ItemCopy copy, List<PlayFact> facts)
+    {
+        if (to is CellPlace cell)
+        {
+            MoveToPack(from, cell, copy, facts);
+        }
+        else
+        {
+            MoveToWorn(from, (WornPlace)to, copy, facts);
+        }
+    }
+
+    private void MoveToPack(ItemPlace from, CellPlace to, ItemCopy copy, List<PlayFact> facts)
     {
         int cell;
         if (to.Cell is int named)
@@ -164,7 +280,7 @@ public sealed partial class CampaignRunner
         }
         else if (from is CellPlace source && source.Pack == to.Pack)
         {
-            facts.Add(new RefusedFact($"{item.Name} is already in {to.Label}; name a cell to move it to, for example {to.Label}/3."));
+            facts.Add(new RefusedFact($"{copy.DisplayName} is already in {to.Label}; name a cell to move it to, for example {to.Label}/3."));
             return;
         }
         else
@@ -177,54 +293,60 @@ public sealed partial class CampaignRunner
             }
         }
 
-        Definition? occupant = to.Pack[cell];
+        ItemCopy? occupant = to.Pack.CopyAt(cell);
         if (from is CellPlace pack)
         {
             if (pack.Pack == to.Pack && pack.Cell == cell)
             {
-                facts.Add(new RefusedFact($"{item.Name} is already there."));
+                facts.Add(new RefusedFact($"{copy.DisplayName} is already there."));
                 return;
             }
 
             pack.Pack.Put(pack.Cell!.Value, occupant);
-            to.Pack.Put(cell, item);
-            facts.Add(new StowedFact(item, to.Label));
+            to.Pack.Put(cell, copy);
+            facts.Add(new StowedFact(copy.Item, to.Label, copy.DisplayName));
             if (occupant is not null && pack.Pack != to.Pack)
             {
-                facts.Add(new StowedFact(occupant, pack.Label));
+                facts.Add(new StowedFact(occupant.Item, pack.Label, occupant.DisplayName));
             }
 
             return;
         }
 
         WornPlace worn = (WornPlace)from;
+        if (RefuseCursed(worn.Character, copy, facts))
+        {
+            return;
+        }
+
         int index = EquipmentIndex(worn);
         if (occupant is not null)
         {
-            if (WearProblem(worn.Character, occupant, EquipmentSlots.Place(_rules, worn.Character.Equipment)[index]?.Slot) is string problem)
+            if (WearProblem(worn.Character, occupant.Item, EquipmentSlots.Place(_rules, worn.Character.Equipment)[index]?.Slot) is string problem)
             {
-                facts.Add(new RefusedFact($"{occupant.Name} can't take {item.Name}'s place: {problem} Move {item.Name} to a free cell instead."));
+                facts.Add(new RefusedFact($"{occupant.DisplayName} can't take {copy.DisplayName}'s place: {problem} Move {copy.DisplayName} to a free cell instead."));
                 return;
             }
 
-            worn.Character.Equipment[index] = occupant;
+            worn.Character.Equipment.SetCopy(index, occupant);
         }
         else
         {
             worn.Character.Equipment.RemoveAt(index);
         }
 
-        to.Pack.Put(cell, item);
-        facts.Add(new EquipmentFact(false, worn.Member, worn.Character.Name, item));
+        to.Pack.Put(cell, copy);
+        facts.Add(new EquipmentFact(false, worn.Member, worn.Character.Name, copy.Item, copy.DisplayName));
         if (occupant is not null)
         {
-            facts.Add(new EquipmentFact(true, worn.Member, worn.Character.Name, occupant));
+            facts.Add(new EquipmentFact(true, worn.Member, worn.Character.Name, occupant.Item, occupant.DisplayName));
         }
     }
 
-    private void MoveToWorn(ItemPlace from, WornPlace to, Definition item, List<PlayFact> facts)
+    private void MoveToWorn(ItemPlace from, WornPlace to, ItemCopy copy, List<PlayFact> facts)
     {
         Character wearer = to.Character;
+        Definition item = copy.Item;
         if (WearProblem(wearer, item, to.Slot) is string problem)
         {
             facts.Add(new RefusedFact(problem));
@@ -254,44 +376,60 @@ public sealed partial class CampaignRunner
         bool sameWearer = source is not null && source.Character == wearer;
         if (sameWearer && sourceIndex == occupied)
         {
-            facts.Add(new RefusedFact($"{item.Name} is already there."));
+            facts.Add(new RefusedFact($"{copy.DisplayName} is already there."));
+            return;
+        }
+
+        if (source is not null && RefuseCursed(source.Character, copy, facts))
+        {
             return;
         }
 
         // The wearer's equipment after the move, checked before anything changes.
-        List<Definition> worn = [.. wearer.Equipment];
-        Definition? occupant = occupied >= 0 ? worn[occupied] : null;
+        List<ItemCopy> worn = [.. wearer.Equipment.Copies];
+        ItemCopy? occupant = occupied >= 0 ? worn[occupied] : null;
+        if (occupant is not null && RefuseCursed(wearer, occupant, facts))
+        {
+            return;
+        }
+
+        int placedIndex;
         if (sameWearer)
         {
             if (occupied >= 0)
             {
                 (worn[sourceIndex], worn[occupied]) = (worn[occupied], worn[sourceIndex]);
+                placedIndex = occupied;
             }
             else
             {
                 worn.RemoveAt(sourceIndex);
-                worn.Add(item);
+                worn.Add(copy);
+                placedIndex = worn.Count - 1;
             }
         }
         else if (occupied >= 0)
         {
-            worn[occupied] = item;
+            worn[occupied] = copy;
+            placedIndex = occupied;
         }
         else
         {
-            worn.Add(item);
+            worn.Add(copy);
+            placedIndex = worn.Count - 1;
         }
 
-        if (slot is not null && EquipmentSlots.Place(_rules, worn)[worn.IndexOf(item)]?.Slot != slot)
+        List<Definition> wornDefs = worn.Select(entry => entry.Item).ToList();
+        if (slot is not null && EquipmentSlots.Place(_rules, wornDefs)[placedIndex]?.Slot != slot)
         {
-            facts.Add(new RefusedFact($"{item.Name} would sit in {FreeSlot(wearer, item)?.Name ?? "another slot"}, the first that takes it with room."));
+            facts.Add(new RefusedFact($"{copy.DisplayName} would sit in {FreeSlot(wearer, item)?.Name ?? "another slot"}, the first that takes it with room."));
             return;
         }
 
         if (!sameWearer && occupant is not null && source is not null
-            && WearProblem(source.Character, occupant, EquipmentSlots.Place(_rules, source.Character.Equipment)[sourceIndex]?.Slot) is string swap)
+            && WearProblem(source.Character, occupant.Item, EquipmentSlots.Place(_rules, source.Character.Equipment)[sourceIndex]?.Slot) is string swap)
         {
-            facts.Add(new RefusedFact($"{occupant.Name} can't take {item.Name}'s place: {swap}"));
+            facts.Add(new RefusedFact($"{occupant.DisplayName} can't take {copy.DisplayName}'s place: {swap}"));
             return;
         }
 
@@ -304,7 +442,7 @@ public sealed partial class CampaignRunner
         {
             if (occupant is not null)
             {
-                source!.Character.Equipment[sourceIndex] = occupant;
+                source!.Character.Equipment.SetCopy(sourceIndex, occupant);
             }
             else
             {
@@ -313,31 +451,31 @@ public sealed partial class CampaignRunner
         }
 
         wearer.Equipment.Clear();
-        wearer.Equipment.AddRange(worn);
+        wearer.Equipment.AddCopies(worn);
         if (source is not null && !sameWearer)
         {
-            facts.Add(new EquipmentFact(false, source.Member, source.Character.Name, item));
+            facts.Add(new EquipmentFact(false, source.Member, source.Character.Name, copy.Item, copy.DisplayName));
         }
 
         if (!sameWearer || occupant is null)
         {
-            facts.Add(new EquipmentFact(true, to.Member, wearer.Name, item));
+            facts.Add(new EquipmentFact(true, to.Member, wearer.Name, copy.Item, copy.DisplayName));
         }
         else
         {
-            facts.Add(new StowedFact(item, $"{wearer.Name}'s {slot?.Name ?? "equipment"}"));
+            facts.Add(new StowedFact(copy.Item, $"{wearer.Name}'s {slot?.Name ?? "equipment"}", copy.DisplayName));
         }
 
         if (occupant is not null && !sameWearer)
         {
-            facts.Add(new EquipmentFact(false, to.Member, wearer.Name, occupant));
+            facts.Add(new EquipmentFact(false, to.Member, wearer.Name, occupant.Item, occupant.DisplayName));
             if (source is not null)
             {
-                facts.Add(new EquipmentFact(true, source.Member, source.Character.Name, occupant));
+                facts.Add(new EquipmentFact(true, source.Member, source.Character.Name, occupant.Item, occupant.DisplayName));
             }
             else
             {
-                facts.Add(new StowedFact(occupant, from.Label));
+                facts.Add(new StowedFact(occupant.Item, from.Label, occupant.DisplayName));
             }
         }
     }
@@ -366,15 +504,15 @@ public sealed partial class CampaignRunner
             && placed.Count(place => place?.Slot == slot) < EquipmentSlots.CountOf(slot));
     }
 
-    private Definition? ItemAt(ItemPlace place)
+    private ItemCopy? CopyAt(ItemPlace place)
     {
         if (place is CellPlace cell)
         {
-            return cell.Cell is int at ? cell.Pack[at] : null;
+            return cell.Cell is int at ? cell.Pack.CopyAt(at) : null;
         }
 
         int index = EquipmentIndex((WornPlace)place);
-        return index >= 0 ? ((WornPlace)place).Character.Equipment[index] : null;
+        return index >= 0 ? ((WornPlace)place).Character.Equipment.CopyAt(index) : null;
     }
 
     /// <summary>Where the item at a worn place is in its wearer's equipment list, or -1.</summary>
@@ -533,25 +671,25 @@ public sealed partial class CampaignRunner
 }
 
 /// <summary>A single existing item copy put on or taken off by a member.</summary>
-public sealed record EquipmentFact(bool Equipped, int Member, string Who, Definition Item) : PlayFact
+public sealed record EquipmentFact(bool Equipped, int Member, string Who, Definition Item, string? DisplayName = null) : PlayFact
 {
     public override string Kind => Equipped ? "equipped" : "unequipped";
 
-    public override string Describe() => $"{Who} {(Equipped ? "equips" : "unequips")} {Item.Name}.";
+    public override string Describe() => $"{Who} {(Equipped ? "equips" : "unequips")} {DisplayName ?? Item.Name}.";
 }
 
 /// <summary>An item moved to another pack cell or slot.</summary>
-public sealed record StowedFact(Definition Item, string To) : PlayFact
+public sealed record StowedFact(Definition Item, string To, string? DisplayName = null) : PlayFact
 {
     public override string Kind => "stowed";
 
-    public override string Describe() => $"{Item.Name} goes to {To}.";
+    public override string Describe() => $"{DisplayName ?? Item.Name} goes to {To}.";
 }
 
 /// <summary>An item taken out of the game to free its space.</summary>
-public sealed record DiscardedFact(Definition Item, string From) : PlayFact
+public sealed record DiscardedFact(Definition Item, string From, string? DisplayName = null) : PlayFact
 {
     public override string Kind => "discarded";
 
-    public override string Describe() => $"{Item.Name} is discarded from {From}.";
+    public override string Describe() => $"{DisplayName ?? Item.Name} is discarded from {From}.";
 }

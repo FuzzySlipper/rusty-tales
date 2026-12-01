@@ -192,19 +192,47 @@ public sealed record VariableFact(string Variable, Expressions.Value Value) : Pl
     public override string Describe() => $"{Variable} is now {Value}.";
 }
 
-public sealed record ItemsFact(bool Given, Definition Item, int Count) : PlayFact
+public sealed record ItemsFact(bool Given, Definition Item, int Count, string? DisplayName = null) : PlayFact
 {
     public override string Kind => Given ? "give" : "take";
 
-    public override string Describe() => $"The party {(Given ? "receives" : "hands over")} {Count} × {Item.Name}.";
+    public override string Describe() => $"The party {(Given ? "receives" : "hands over")} {Count} × {DisplayName ?? Item.Name}.";
 }
 
 /// <summary>A single carried consumable copy was used on one party member.</summary>
-public sealed record ItemUseFact(int Member, string Who, Definition Item) : PlayFact
+public sealed record ItemUseFact(int Member, string Who, Definition Item, string? DisplayName = null) : PlayFact
 {
     public override string Kind => "used";
 
-    public override string Describe() => $"{Who} uses {Item.Name}.";
+    public override string Describe() => $"{Who} uses {DisplayName ?? Item.Name}.";
+}
+
+/// <summary>An unidentified item copy was identified.</summary>
+public sealed record ItemIdentifiedFact(string Who, Definition Item, string? UnknownName) : PlayFact
+{
+    public override string Kind => "item_identified";
+
+    public override string Describe() => UnknownName is null
+        ? $"{Who} identifies {Item.Name}."
+        : $"{Who} identifies {UnknownName} as {Item.Name}.";
+}
+
+/// <summary>A curse was lifted from a carried or equipped item copy.</summary>
+public sealed record ItemUncursedFact(string Who, Definition Item) : PlayFact
+{
+    public override string Kind => "item_uncursed";
+
+    public override string Describe() => $"{Who}'s {Item.Name} is uncursed.";
+}
+
+/// <summary>A charged or decaying item was spent or decayed into another item.</summary>
+public sealed record ItemDecayFact(string Who, Definition From, Definition? To) : PlayFact
+{
+    public override string Kind => "item_decay";
+
+    public override string Describe() => To is null
+        ? $"{Who}'s {From.Name} is spent."
+        : $"{Who}'s {From.Name} decays into {To.Name}.";
 }
 
 /// <summary>A spell cast outside combat by an active party member.</summary>
@@ -254,7 +282,11 @@ public sealed record ShopOffer(
     string? Holder = null,
     decimal? Remaining = null,
     bool Sellable = true,
-    string? RefusalReason = null);
+    string? RefusalReason = null,
+    string? DisplayName = null,
+    bool Identified = true,
+    bool Cursed = false,
+    int? Charges = null);
 
 public sealed record ShopFact(
     string Text,
@@ -262,16 +294,30 @@ public sealed record ShopFact(
     IReadOnlyList<ShopOffer> Stock,
     IReadOnlyList<ShopOffer> Carried,
     decimal? MaxBuyValue = null,
-    Definition? BuyingCurrency = null) : PlayFact
+    Definition? BuyingCurrency = null,
+    bool CanIdentify = false,
+    bool CanUncurse = false) : PlayFact
 {
     public override string Kind => "shop";
 
     public override string Describe()
     {
         string Offers(IReadOnlyList<ShopOffer> offers) => offers.Count == 0 ? "none" : string.Join("  ", offers.Select(offer =>
-            $"[{offer.Number}] {offer.Item.Name}{(offer.Holder is null ? "" : $" ({offer.Holder})")}{(offer.Remaining is decimal remaining ? $" ({N(remaining)} left)" : "")} {N(offer.Price)} {offer.Currency.Name.ToLowerInvariant()}{(offer.Sellable || offer.RefusalReason is null ? "" : $" (cannot sell: {offer.RefusalReason})")}"));
+            $"[{offer.Number}] {offer.DisplayName ?? offer.Item.Name}{(offer.Holder is null ? "" : $" ({offer.Holder})")}{(offer.Remaining is decimal remaining ? $" ({N(remaining)} left)" : "")} {N(offer.Price)} {offer.Currency.Name.ToLowerInvariant()}{(offer.Sellable || offer.RefusalReason is null ? "" : $" (cannot sell: {offer.RefusalReason})")}"));
         string balances = Balances.Count == 0 ? "none" : string.Join(", ", Balances.Select(entry => $"{N(entry.Value)} {entry.Key.Name.ToLowerInvariant()}"));
-        return $"{Text} Balances: {balances}. Buy: {Offers(Stock)}. Sell: {Offers(Carried)}. Commands: buy <n>, sell <n>, leave.";
+        List<string> commands = ["buy <n>", "sell <n>"];
+        if (CanIdentify)
+        {
+            commands.Add("identify <n>");
+        }
+
+        if (CanUncurse)
+        {
+            commands.Add("uncurse <n>");
+        }
+
+        commands.Add("leave");
+        return $"{Text} Balances: {balances}. Buy: {Offers(Stock)}. Sell: {Offers(Carried)}. Commands: {string.Join(", ", commands)}.";
     }
 }
 

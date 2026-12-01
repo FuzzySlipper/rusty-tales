@@ -1540,6 +1540,9 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
             party = fact is PartyFact change ? new { npc = change.Npc.QualifiedId, joined = change.Joined, members = change.Members } : null,
             items = fact is ItemsFact transfer ? new { given = transfer.Given, item = transfer.Item.QualifiedId, count = transfer.Count } : null,
             used = fact is ItemUseFact usedItem ? new { member = usedItem.Member, who = usedItem.Who, item = usedItem.Item.QualifiedId } : null,
+            identified = fact is ItemIdentifiedFact identifiedItem ? new { who = identifiedItem.Who, item = identifiedItem.Item.QualifiedId, unknownName = identifiedItem.UnknownName } : null,
+            uncursed = fact is ItemUncursedFact uncursedItem ? new { who = uncursedItem.Who, item = uncursedItem.Item.QualifiedId } : null,
+            itemDecay = fact is ItemDecayFact decayedItem ? new { who = decayedItem.Who, from = decayedItem.From.QualifiedId, to = decayedItem.To?.QualifiedId } : null,
             cast = fact is SpellCastFact castSpell ? new
             {
                 member = castSpell.Member,
@@ -1564,8 +1567,23 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
                 text = shop.Text,
                 balances = shop.Balances.ToDictionary(entry => entry.Key.QualifiedId, entry => entry.Value),
                 buying = shop.BuyingCurrency is Definition buyingCurrency ? new { currency = buyingCurrency.QualifiedId, max_value = shop.MaxBuyValue } : null,
+                canIdentify = shop.CanIdentify,
+                canUncurse = shop.CanUncurse,
                 stock = shop.Stock.Select(offer => new { number = offer.Number, item = offer.Item.QualifiedId, name = offer.Item.Name, price = offer.Price, currency = offer.Currency.QualifiedId, remaining = offer.Remaining }),
-                carried = shop.Carried.Select(offer => new { number = offer.Number, item = offer.Item.QualifiedId, name = offer.Item.Name, price = offer.Price, currency = offer.Currency.QualifiedId, holder = offer.Holder, sellable = offer.Sellable, refusalReason = offer.RefusalReason }),
+                carried = shop.Carried.Select(offer => new
+                {
+                    number = offer.Number,
+                    item = offer.Item.QualifiedId,
+                    name = offer.DisplayName ?? offer.Item.Name,
+                    price = offer.Price,
+                    currency = offer.Currency.QualifiedId,
+                    holder = offer.Holder,
+                    sellable = offer.Sellable,
+                    refusalReason = offer.RefusalReason,
+                    identified = offer.Identified,
+                    cursed = offer.Cursed,
+                    charges = offer.Charges,
+                }),
             } : null,
         };
     }

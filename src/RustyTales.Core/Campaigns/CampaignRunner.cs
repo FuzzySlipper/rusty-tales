@@ -22,7 +22,7 @@ namespace RustyTales.Core.Campaigns;
 public sealed partial class CampaignRunner
 {
     /// <summary>The commands play understands, for help text and errors.</summary>
-    public const string CommandList = "forward, back, left, right, around, north, east, south, west, search [direction], open [direction], pick [direction], force [direction], choose <n>, buy <n>, sell <n>, equip <member> <item-id>, unequip <member> <item-id>, move <from> <to>, discard <place>, use <member> <item-id>, cast <member> <spell-id> [target], serve <service> <member>, train <member> [level choices], leave, look, view <member>, status, level <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], milestone <member> [--raise <id>,...] [--swap <from=to>,...] [--feature <id>,...], improve <member>, former <member> on|off";
+    public const string CommandList = "forward, back, left, right, around, north, east, south, west, search [direction], open [direction], pick [direction], force [direction], choose <n>, buy <n>, sell <n>, identify <n>, uncurse <n>, equip <member> <item-id>, unequip <member> <item-id>, move <from> <to>, discard <place>, use <member> <item-id>, identify <member> [place], cast <member> <spell-id> [target], serve <service> <member>, train <member> [level choices], leave, look, view <member>, status, level <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], milestone <member> [--raise <id>,...] [--swap <from=to>,...] [--feature <id>,...], improve <member>, former <member> on|off";
 
     private const int MaxChainLength = 10_000;
 
@@ -346,6 +346,7 @@ public sealed partial class CampaignRunner
 
     private (List<CombatSide> Sides, List<Combatant> Members) RestoreSides(PendingCombatState pending)
     {
+        List<CombatItemCopy>? sharedItems = Packs.Shared ? Combatant.SharedPackItems(_state.Inventory) : null;
         List<Combatant> party = [];
         List<Combatant> monsters = [];
         foreach (PendingCombatantSource source in pending.Participants)
@@ -353,7 +354,7 @@ public sealed partial class CampaignRunner
             Combatant member;
             if (source.PartyIndex is int partyIndex)
             {
-                member = Combatant.FromCharacter(_rules, _state.Party[partyIndex]);
+                member = Combatant.FromCharacter(_rules, _state.Party[partyIndex], sharedItems);
             }
             else if (source.MonsterId is string monsterId)
             {
@@ -414,9 +415,23 @@ public sealed partial class CampaignRunner
             return facts;
         }
 
-        if (_state.PendingShop is not null && verb is not ("buy" or "sell" or "leave" or "look" or "view" or "status"))
+        if (_state.PendingShop is not null && verb is not ("buy" or "sell" or "identify" or "uncurse" or "leave" or "look" or "view" or "status"))
         {
-            facts.Add(new RefusedFact("leave the shop first, or trade with buy <n> or sell <n>."));
+            List<string> actions = ["buy <n>", "sell <n>"];
+            if (_state.PendingShop.Json.TryGetProperty("identify_fraction", out _))
+            {
+                actions.Add("identify <n>");
+            }
+
+            if (_state.PendingShop.Json.TryGetProperty("uncurse_fraction", out _))
+            {
+                actions.Add("uncurse <n>");
+            }
+
+            string options = actions.Count == 2
+                ? $"{actions[0]} or {actions[1]}"
+                : $"{string.Join(", ", actions[..^1])} or {actions[^1]}";
+            facts.Add(new RefusedFact($"leave the shop first, or trade with {options}."));
             return facts;
         }
 
@@ -476,6 +491,15 @@ public sealed partial class CampaignRunner
                 break;
             case "use" when words.Length == 3 && int.TryParse(words[1], out int useMember):
                 Use(useMember, words[2], dice, facts);
+                break;
+            case "identify" when _state.PendingShop is not null && words.Length == 2 && int.TryParse(words[1], out int identifyNumber):
+                ShopIdentify(identifyNumber, facts);
+                break;
+            case "identify" when _state.PendingShop is null && words.Length is 2 or 3 && int.TryParse(words[1], out int identifyMember):
+                Identify(identifyMember, words.Length == 3 ? words[2] : null, dice, facts);
+                break;
+            case "uncurse" when words.Length == 2 && int.TryParse(words[1], out int uncurseNumber):
+                ShopUncurse(uncurseNumber, facts);
                 break;
             case "cast" when words.Length == 3 && int.TryParse(words[1], out int castMember):
                 Cast(castMember, words[2], null, dice, facts);
@@ -940,12 +964,14 @@ public sealed partial class CampaignRunner
             CurrencyLedger.CreditSplit(_state.Party, currency.Id, amount);
         }
 
-        foreach (Definition item in items)
+        bool unidentified = evt.Json.TryGetProperty("unidentified", out JsonElement unidentifiedFlag) && unidentifiedFlag.GetBoolean();
+        List<ItemCopy> copies = items.Select(item => ItemCopy.Default(item, identified: !unidentified)).ToList();
+        foreach (ItemCopy copy in copies)
         {
-            Packs.Stow(_state, item);
+            Packs.Stow(_state, copy);
         }
 
-        facts.Add(new TreasureFact(currency, amount, items.Select(item => item.Name).ToList()) { Rolls = dice.Rolls.Skip(before).ToList() });
+        facts.Add(new TreasureFact(currency, amount, copies.Select(copy => copy.DisplayName).ToList()) { Rolls = dice.Rolls.Skip(before).ToList() });
         return Next(evt, "$.next");
     }
 
@@ -1111,7 +1137,8 @@ public sealed partial class CampaignRunner
         // rolls the same fight whether members are manual or automatic, and a
         // saved fight resumes without replaying the caller's command stream.
         DiceRoller combatDice = dice.Keyed(_state.Seed, CombatScope(evt, combatSequence));
-        List<Combatant> party = _state.Party.Select(character => Combatant.FromCharacter(_rules, character)).ToList();
+        List<CombatItemCopy>? sharedItems = Packs.Shared ? Combatant.SharedPackItems(_state.Inventory) : null;
+        List<Combatant> party = _state.Party.Select(character => Combatant.FromCharacter(_rules, character, sharedItems)).ToList();
         List<CombatSide> sides = Encounters.Distinct(
         [
             new CombatSide("Party", party),
@@ -1278,14 +1305,59 @@ public sealed partial class CampaignRunner
 
     private void SyncParty(CombatSide partySide, IReadOnlyList<PendingCombatantSource> sources)
     {
+        HashSet<string> syncedShared = new(StringComparer.Ordinal);
         foreach (PendingCombatantSource source in sources.Where(source => source.Side == 0 && source.PartyIndex is int))
         {
             Character character = _state.Party[source.PartyIndex!.Value];
             Combatant member = partySide.Members.Single(member => member.Id == source.Id);
             SyncCharacter(character, member.Creature);
-            character.Equipment.Clear();
-            character.Equipment.AddRange(member.Creature.Equipment);
             character.Prepared = member.Preparing.Count == 0 ? character.Prepared : member.Prepared.ToList();
+
+            foreach (CombatItemCopy copy in member.Items.Where(item => item.IsEquipped).OrderByDescending(item => item.SlotIndex))
+            {
+                if (copy.SlotIndex < 0 || copy.SlotIndex >= character.Equipment.Count)
+                {
+                    continue;
+                }
+
+                if (copy.Consumed)
+                {
+                    character.Equipment.RemoveAt(copy.SlotIndex);
+                }
+                else
+                {
+                    character.Equipment.SetCopy(copy.SlotIndex, copy.ToItemCopy());
+                }
+            }
+
+            foreach (CombatItemCopy copy in member.Items.Where(item => !item.IsEquipped && !item.IsSharedPack))
+            {
+                if (copy.Consumed)
+                {
+                    character.Pack.RemoveAt(copy.SlotIndex);
+                }
+                else
+                {
+                    character.Pack.Put(copy.SlotIndex, copy.ToItemCopy());
+                }
+            }
+
+            foreach (CombatItemCopy copy in member.Items.Where(item => item.IsSharedPack))
+            {
+                if (!syncedShared.Add(copy.Key))
+                {
+                    continue;
+                }
+
+                if (copy.Consumed)
+                {
+                    _state.Inventory.RemoveAt(copy.SlotIndex);
+                }
+                else
+                {
+                    _state.Inventory.Put(copy.SlotIndex, copy.ToItemCopy());
+                }
+            }
         }
     }
 
@@ -1509,15 +1581,27 @@ public sealed partial class CampaignRunner
         }
         if (_state.Inventory.Count > 0)
         {
-            lines.Add($"carrying {string.Join(", ", _state.Inventory.Select(item => item.Name))}");
+            lines.Add($"carrying {string.Join(", ", _state.Inventory.Copies.Select(FormatCopy))}");
         }
 
         foreach (Character character in _state.Party.Where(character => character.Pack.Count > 0))
         {
-            lines.Add($"{character.Name} carrying {string.Join(", ", character.Pack.Select(item => item.Name))}");
+            lines.Add($"{character.Name} carrying {string.Join(", ", character.Pack.Copies.Select(FormatCopy))}");
         }
 
         return new StatusFact(lines);
+    }
+
+    private static string FormatCopy(ItemCopy copy)
+    {
+        if (!copy.Identified)
+        {
+            return copy.DisplayName;
+        }
+
+        return copy.Charges is int charges
+            ? $"{copy.DisplayName} ({charges} chg)"
+            : copy.DisplayName;
     }
 
     private static string Fact(decimal value) => value.ToString("0.############", System.Globalization.CultureInfo.InvariantCulture);

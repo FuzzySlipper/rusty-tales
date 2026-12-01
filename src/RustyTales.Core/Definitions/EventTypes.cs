@@ -58,7 +58,7 @@ public static class EventTypes
         "Applies existing noncombat track and condition operations to one active party member or every active member, then follows the authored event. Effects have no combat target, round clock or hidden state.",
         [
             new("member", new IntegerKind(), false, "The 1-based active party member; omit to apply the operations to every active member."),
-            new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition"])), true, "Existing track and condition operations. Give damage and heal an explicit track; campaign effects use non-timed conditions with their authored defaults."),
+            new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "identify", "uncurse"])), true, "Existing track, condition, identify and uncurse operations. Give damage and heal an explicit track; campaign effects use non-timed conditions with their authored defaults."),
             Next,
         ],
         """{ "type": "event", "id": "fall", "kind": "effect", "member": 1, "operations": [{ "op": "damage", "track": "rules:hit_points", "amount": "1d6" }, { "op": "apply_condition", "condition": "rules:shaken" }], "next": "after_fall" }""");
@@ -153,6 +153,7 @@ public static class EventTypes
             new("currency", new ReferenceKind("currency"), false, "The currency found. Required with amount; omit both for item-only treasure."),
             new("amount", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "Currency found, for example \"3d6 * 10\"; shared evenly among the characters, the remainder to the first."),
             new("items", new ListKind(new ReferenceKind("item")), false, "Items found."),
+            new("unidentified", new BooleanKind(), false, "If true, found items that declare unknown_name are stowed unidentified."),
             Next,
         ],
         """{ "type": "event", "id": "loot", "kind": "treasure", "currency": "classic:gold", "amount": "2d6 * 10", "items": ["classic:dagger"] }""");
@@ -171,7 +172,12 @@ public static class EventTypes
     public static DefinitionType Give { get; } = new(
         "give",
         "Gives copies of an item to the party's carried inventory.",
-        [new("item", new ReferenceKind("item"), true, "The item."), new("count", new IntegerKind(), false, "How many copies, a positive whole number; defaults to 1."), Next],
+        [
+            new("item", new ReferenceKind("item"), true, "The item."),
+            new("count", new IntegerKind(), false, "How many copies, a positive whole number; defaults to 1."),
+            new("unidentified", new BooleanKind(), false, "If true, given copies of an item with unknown_name start unidentified."),
+            Next,
+        ],
         """{ "type": "event", "id": "supplies", "kind": "give", "item": "classic:dagger", "count": 2, "next": "gate" }""");
 
     public static DefinitionType Take { get; } = new(
@@ -248,6 +254,8 @@ public static class EventTypes
                 new("balance", new ReferenceKind("variable"), false, "A numeric campaign or area variable holding the shop's remaining cash; omit for unlimited buying cash."),
                 new("max_value", new NumberKind(), false, "The highest item cost this shop buys, in the item's declared buying currency; omit for no item-value limit."),
             ]), false, "Optional buying policy. Currency is required when present; fraction defaults to the ruleset economy's sell_fraction, balance defaults to unlimited buying cash, and max_value omits the item-value limit when absent."),
+            new("identify_fraction", new NumberKind(), false, "Optional fraction of an item's cost (from 0 to 1) charged to identify an unidentified carried/equipped item via `identify <n>`."),
+            new("uncurse_fraction", new NumberKind(), false, "Optional fraction of an item's cost (from 0 to 1) charged to uncurse a cursed carried/equipped item via `uncurse <n>`."),
             Next,
             Picture,
             Sound,
@@ -265,7 +273,7 @@ public static class EventTypes
                 new("label", new TextKind(), true, "The service name."),
                 new("cost", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), true, "Amount charged in the named currency; may read the chosen character as self and campaign variables. Must evaluate to a nonnegative number."),
                 new("currency", new ReferenceKind("currency"), true, "Currency charged for this service."),
-                new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["heal", "remove_condition"])), true, "Operations on the chosen character; heal requires a track and to, if given, must be self."),
+                new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["heal", "remove_condition", "identify", "uncurse"])), true, "Operations on the chosen character; heal requires a track and to, if given, must be self."),
             ])), true, "Services in order, numbered from 1."),
             Next, Picture, Sound, Music,
         ],

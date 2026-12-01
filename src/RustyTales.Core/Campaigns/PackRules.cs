@@ -35,16 +35,19 @@ public sealed record PackRules(bool Shared, int Spaces, int Columns)
     /// with a free space (the first member when no one has one, past their
     /// last space, so nothing is lost).
     /// </summary>
-    public void Stow(CampaignState state, Definition item)
+    public void Stow(CampaignState state, Definition item) => Stow(state, ItemCopy.Default(item));
+
+    /// <summary>Stows one item copy with its per-copy state intact.</summary>
+    public void Stow(CampaignState state, ItemCopy copy)
     {
         if (Shared || state.Party.Count == 0)
         {
-            state.Inventory.Add(item);
+            state.Inventory.Add(copy);
             return;
         }
 
         Character carrier = state.Party.FirstOrDefault(member => member.Pack.FreeCell(Spaces) >= 0) ?? state.Party[0];
-        carrier.Pack.Add(item);
+        carrier.Pack.Add(copy);
     }
 
     /// <summary>
@@ -58,7 +61,7 @@ public sealed record PackRules(bool Shared, int Spaces, int Columns)
         {
             foreach (Character member in state.Party)
             {
-                state.Inventory.AddRange(member.Pack);
+                state.Inventory.AddCopies(member.Pack.Copies);
                 member.Pack.Clear();
             }
 
@@ -70,11 +73,11 @@ public sealed record PackRules(bool Shared, int Spaces, int Columns)
             return;
         }
 
-        List<Definition> shared = [.. state.Inventory];
+        List<ItemCopy> shared = [.. state.Inventory.Copies];
         state.Inventory.Clear();
-        foreach (Definition item in shared)
+        foreach (ItemCopy copy in shared)
         {
-            Stow(state, item);
+            Stow(state, copy);
         }
     }
 }

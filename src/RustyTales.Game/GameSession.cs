@@ -857,7 +857,7 @@ internal sealed class GameSession(ModuleLibrary library)
             return;
         }
 
-        List<Definition> equipment = Party[member].Equipment;
+        ItemList equipment = Party[member].Equipment;
         if (equipment.Remove(found))
         {
             return;

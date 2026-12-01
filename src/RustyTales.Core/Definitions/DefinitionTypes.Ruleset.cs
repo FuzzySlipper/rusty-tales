@@ -124,6 +124,7 @@ public static partial class DefinitionTypes
             new("reactions", new ListKind(new ReferenceKind("reaction")), false, "Reactions it gives in combat."),
             new("starting", new MapKind(new ReferenceKind("currency"), Shared.SelfNumber), false, "Starting balances for a new character of this class, by currency. A class an extension adds brings its own this way when the creation does not name it."),
             new("equipment", new ExpressionKind(ExprType.Boolean, Roots.Self | Roots.Item), false, "Which items members of the class may equip, reading item.id, item.kind, item.weight, item.cost and item.tag.<tag>, for example \"item.kind != 'armour' or item.id == 'leather_armour'\". Without it, any item."),
+            new("identify", new ReferenceKind("check"), false, "Optional check members of this class may roll outside combat (via `identify <member> [place]`) to identify an unidentified item."),
             Shared.Tags,
             new("modifiers", new ListKind(Shared.ClassModifier), false, "Modifiers a creature with levels in the class has. They may read class.level, its level in this class, so per-class progressions add up across classes: { \"stat\": \"base_attack\", \"value\": \"floor(class.level * 3 / 4)\" }."),
             Shared.Boosts,
@@ -318,24 +319,35 @@ public static partial class DefinitionTypes
 
     public static DefinitionType Item { get; } = new(
         "item",
-        "An item type: weapons, armour and gear. Modifiers apply while equipped; an optional use describes a carried consumable.",
+        "An item type: weapons, armour and gear. Modifiers apply while equipped; an optional use describes an out-of-combat consumable and combat_use describes a combat-usable scroll, potion, wand or staff.",
         [
             new("name", new TextKind(), true, "Display name."),
+            new("unknown_name", new TextKind(), false, "Optional display name shown while a copy of this item is unidentified, for example \"?Sword\" or \"?Staff\"."),
             new("kind", new TextKind(), true, "What sort of item it is, in the ruleset's own words, for example \"weapon\" or \"armour\". Uses with from_item match it."),
             new("cost", new NumberKind(), true, "Price, at least 0, in the currency named by \"currency\". Shops charge this and buy back at the economy's sell_fraction of it."),
             new("currency", new ReferenceKind("currency"), true, "The currency in which this item's cost is paid."),
             new("weight", new NumberKind(), true, "Weight, in the ruleset's unit."),
+            new("cursed", new BooleanKind(), false, "If true, copies start cursed: once equipped they cannot be unequipped, moved off a worn slot, sold or discarded until uncursed."),
+            new("charges", new IntegerKind(), false, "Optional positive number of uses before the copy is consumed or decays into decay_to."),
+            new("decay_chance", new NumberKind(), false, "Optional probability from 0 to 1 rolled on each use; when it triggers, the copy is consumed or replaced by decay_to."),
+            new("decay_to", new ReferenceKind("item"), false, "Optional item that replaces this copy when its charges reach 0 or decay_chance triggers, for example a Staff of Montino decaying into a Staff or Broken Item."),
             new("parameters", new MapKind(new TextKind(), Shared.CombatNumber), false, "Values the item gives actions used with it (uses with from_item), for example { \"damage\": \"1d8\" }. May read target, for example to deal more against large creatures or target.tag.<tag>."),
             Shared.Tags,
             new("modifiers", new ListKind(Shared.Modifier), false, "Modifiers while equipped, for example armour lowering \"ac\" or halving \"fire\" damage."),
             new("use", new ObjectKind(
             [
-                new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition"])), true,
-                    "Existing track and condition operations performed on the selected party member; damage and heal need an explicit track."),
+                new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "identify", "uncurse"])), true,
+                    "Existing track, condition, identify and uncurse operations performed on the selected party member; damage and heal need an explicit track."),
                 new("duration_days", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false,
                     "Optional nonnegative fictional campaign-day expression for conditions applied by this item; evaluated once on use, with time advancing only through authored rest or training."),
             ]), false,
-                "A carried consumable use. One inventory copy is consumed for one selected member; campaign use does not support combat rounds or transient condition values."),
+                "An out-of-combat item use. Spends one charge, rolls decay_chance, or consumes the copy (replacing with decay_to if set); campaign use does not support combat rounds or transient condition values."),
+            new("combat_use", new ObjectKind(
+            [
+                new("spell", new ReferenceKind("spell"), false, "A spell with a combat effect cast through this item without spending the user's spell slots or prepared copies. Give spell or action."),
+                new("action", Shared.Use, false, "An action use performed through this item in combat, spending the action's turn budget. Give spell or action."),
+            ]), false,
+                "In-combat item use for a carried or equipped copy (scrolls, potions, wands, staves). Spends turn budget, decrements charges or rolls decay_chance, and consumes or replaces with decay_to."),
         ],
         """
         { "type": "item", "id": "healing_draught", "name": "Healing draught", "kind": "consumable", "cost": 5, "currency": "gold", "weight": 1, "use": { "operations": [ { "op": "heal", "track": "hit_points", "amount": "1d8 + 1" } ] } }
@@ -374,7 +386,7 @@ public static partial class DefinitionTypes
             new("field", new ObjectKind(
             [
                 new("target", new EnumKind(["self", "ally", "party", "none"]), true, "Who the field spell affects: \"self\" (the caster), \"ally\" (a chosen party member), \"party\" (every active party member), or \"none\" (utility spells such as locate or return_to_start)."),
-                new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Target | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition"])), false, "Track and durable-condition operations run on each recipient (self is the caster and target is the recipient; damage and heal need an explicit track)."),
+                new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Target | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "identify", "uncurse"])), false, "Track, durable-condition, identify and uncurse operations run on each recipient (self is the caster and target is the recipient; damage and heal need an explicit track)."),
                 new("duration_days", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false, "Optional nonnegative fictional campaign-day expression for durable conditions applied by this spell; evaluated once on cast."),
                 new("locate", new BooleanKind(), false, "If true, reports the party's current area, coordinates, facing, zone and adjacent walls/doors."),
                 new("return_to_start", new BooleanKind(), false, "If true, teleports the party back to the campaign's start area and entry point."),

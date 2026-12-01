@@ -140,7 +140,15 @@ export function createInventory(send, viewport) {
       element('small', {}, item.name));
   };
 
-  const describe = (item) => [item.name, item.kind, `weight ${item.weight}`, ...(item.effects ?? [])].filter(Boolean).join(' · ');
+  const describe = (item) => [
+    item.name,
+    item.identified === false ? 'unidentified' : null,
+    item.cursed ? 'cursed' : null,
+    item.charges !== null && item.charges !== undefined ? `${item.charges} charges` : null,
+    item.kind,
+    `weight ${item.weight}`,
+    ...(item.effects ?? []),
+  ].filter(Boolean).join(' · ');
 
   /** An item at a place, which can be picked up, dragged and double-clicked. */
   const tile = (item, place, quick, enabled) => {

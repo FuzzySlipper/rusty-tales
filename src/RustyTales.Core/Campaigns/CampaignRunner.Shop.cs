@@ -1,4 +1,5 @@
 using System.Text.Json;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Expressions;
 using RustyTales.Core.Modules;
@@ -35,7 +36,17 @@ public sealed partial class CampaignRunner
             }
         }
 
-        return new ShopFact(text, balances, Stock(shop), Carried().Select(entry => entry.Offer).ToList(), maximum, buyingCurrency);
+        bool canIdentify = shop.Json.TryGetProperty("identify_fraction", out _);
+        bool canUncurse = shop.Json.TryGetProperty("uncurse_fraction", out _);
+        return new ShopFact(
+            text,
+            balances,
+            Stock(shop),
+            Carried().Select(entry => entry.Offer).ToList(),
+            maximum,
+            buyingCurrency,
+            canIdentify,
+            canUncurse);
     }
 
     private List<ShopOffer> Stock(Definition shop)
@@ -110,7 +121,7 @@ public sealed partial class CampaignRunner
             "$.cost"));
     }
 
-    private List<(ShopOffer Offer, Action Take)> Carried()
+    private List<(ShopOffer Offer, Held Held)> Carried()
     {
         Definition shop = _state.PendingShop!;
         Definition economy = _rules.Economy!;
@@ -131,15 +142,25 @@ public sealed partial class CampaignRunner
             }
         }
 
-        List<(ShopOffer, Action)> carried = [];
+        List<(ShopOffer, Held)> carried = [];
         foreach (Held held in Holdings())
         {
             Definition item = held.Item;
+            ItemCopy copy = held.Copy;
             decimal price = Located(priceOwner, pricePath, () => checked(ItemCost(item) * fraction));
             Definition currency = _rules.Reference(item, "$.currency");
-            ShopOffer offer = new(carried.Count + 1, item, price, currency, held.Holder);
-            string? refusal = SellRefusal(offer, buyingCurrency, buyingBalance, maximum);
-            carried.Add((offer with { Sellable = refusal is null, RefusalReason = refusal }, held.Take));
+            ShopOffer offer = new(
+                carried.Count + 1,
+                item,
+                price,
+                currency,
+                held.Holder,
+                DisplayName: copy.Identified ? null : copy.DisplayName,
+                Identified: copy.Identified,
+                Cursed: held.IsEquipped ? copy.Cursed : (copy.Identified && copy.Cursed),
+                Charges: copy.Identified ? copy.Charges : null);
+            string? refusal = SellRefusal(offer, held, buyingCurrency, buyingBalance, maximum);
+            carried.Add((offer with { Sellable = refusal is null, RefusalReason = refusal }, held));
         }
 
         return carried;
@@ -197,22 +218,22 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        List<(ShopOffer Offer, Action Take)> carried = Carried();
+        List<(ShopOffer Offer, Held Held)> carried = Carried();
         if (number < 1 || number > carried.Count || _state.Party.Count == 0)
         {
             facts.Add(new RefusedFact($"{number} is not a carried item; use status to see sell numbers."));
             return;
         }
 
-        (ShopOffer offer, Action take) = carried[number - 1];
+        (ShopOffer offer, Held held) = carried[number - 1];
+        if (!offer.Sellable)
+        {
+            facts.Add(new RefusedFact(offer.RefusalReason ?? "this shop cannot buy that item."));
+            return;
+        }
+
         if (shop.Json.TryGetProperty("buying", out _))
         {
-            if (!offer.Sellable)
-            {
-                facts.Add(new RefusedFact(offer.RefusalReason ?? "this shop cannot buy that item."));
-                return;
-            }
-
             Definition? balance = BuyingPolicy(shop).Balance;
             if (balance is Definition merchantBalance)
             {
@@ -249,13 +270,100 @@ public sealed partial class CampaignRunner
             });
         }
 
-        take();
-        facts.Add(new TradeFact(false, offer.Item.Name, offer.Currency, offer.Price));
+        held.Take();
+        facts.Add(new TradeFact(false, offer.DisplayName ?? offer.Item.Name, offer.Currency, offer.Price));
         facts.Add(Shop()!);
     }
 
-    private string? SellRefusal(ShopOffer offer, Definition? buyingCurrency, Definition? balance, decimal? maximum)
+    private void ShopIdentify(int number, List<PlayFact> facts)
     {
+        if (_state.PendingShop is not Definition shop)
+        {
+            facts.Add(new RefusedFact("there is no shop open."));
+            return;
+        }
+
+        if (!shop.Json.TryGetProperty("identify_fraction", out JsonElement fractionValue))
+        {
+            facts.Add(new RefusedFact("this shop does not identify items."));
+            return;
+        }
+
+        List<(ShopOffer Offer, Held Held)> carried = Carried();
+        if (number < 1 || number > carried.Count || _state.Party.Count == 0)
+        {
+            facts.Add(new RefusedFact($"{number} is not a carried item; use status to see carried item numbers."));
+            return;
+        }
+
+        Held held = carried[number - 1].Held;
+        if (held.Copy.Identified)
+        {
+            facts.Add(new RefusedFact($"{held.Copy.DisplayName} is already identified."));
+            return;
+        }
+
+        decimal price = Located(shop, "$.identify_fraction", () => checked(ItemCost(held.Item) * fractionValue.GetDecimal()));
+        Definition currency = _rules.Reference(held.Item, "$.currency");
+        if (!CanPay(shop, $"Identifying {held.Copy.DisplayName}", currency, price, facts))
+        {
+            return;
+        }
+
+        CurrencyLedger.Pay(_state.Party, currency.Id, price);
+        held.Replace(held.Copy with { Identified = true });
+        facts.Add(new ItemIdentifiedFact("The shop", held.Item, ItemProperties.UnknownName(held.Item)));
+        facts.Add(Shop()!);
+    }
+
+    private void ShopUncurse(int number, List<PlayFact> facts)
+    {
+        if (_state.PendingShop is not Definition shop)
+        {
+            facts.Add(new RefusedFact("there is no shop open."));
+            return;
+        }
+
+        if (!shop.Json.TryGetProperty("uncurse_fraction", out JsonElement fractionValue))
+        {
+            facts.Add(new RefusedFact("this shop does not uncurse items."));
+            return;
+        }
+
+        List<(ShopOffer Offer, Held Held)> carried = Carried();
+        if (number < 1 || number > carried.Count || _state.Party.Count == 0)
+        {
+            facts.Add(new RefusedFact($"{number} is not a carried item; use status to see carried item numbers."));
+            return;
+        }
+
+        Held held = carried[number - 1].Held;
+        if (!held.Copy.Cursed)
+        {
+            facts.Add(new RefusedFact($"{held.Copy.DisplayName} is not cursed."));
+            return;
+        }
+
+        decimal price = Located(shop, "$.uncurse_fraction", () => checked(ItemCost(held.Item) * fractionValue.GetDecimal()));
+        Definition currency = _rules.Reference(held.Item, "$.currency");
+        if (!CanPay(shop, $"Uncursing {held.Copy.DisplayName}", currency, price, facts))
+        {
+            return;
+        }
+
+        CurrencyLedger.Pay(_state.Party, currency.Id, price);
+        held.Replace(held.Copy with { Cursed = false });
+        facts.Add(new ItemUncursedFact(held.Holder ?? "The party", held.Item));
+        facts.Add(Shop()!);
+    }
+
+    private string? SellRefusal(ShopOffer offer, Held held, Definition? buyingCurrency, Definition? balance, decimal? maximum)
+    {
+        if (held.IsEquipped && held.Copy.Cursed)
+        {
+            return $"{held.Copy.DisplayName} is cursed and cannot be removed.";
+        }
+
         if (buyingCurrency is null)
         {
             return null;

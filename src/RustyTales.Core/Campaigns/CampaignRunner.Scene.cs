@@ -158,10 +158,82 @@ public sealed partial class CampaignRunner
 
                     break;
                 }
+                case "identify":
+                {
+                    IdentifyCharacterItems(character, character.Name, facts);
+                    break;
+                }
+                case "uncurse":
+                {
+                    UncurseCharacterItems(character, character.Name, facts);
+                    break;
+                }
             }
         }
 
         SyncCharacter(character, creature);
+    }
+
+    private void IdentifyCharacterItems(Character character, string who, List<PlayFact> facts)
+    {
+        for (int index = 0; index < character.Equipment.Count; index++)
+        {
+            ItemCopy copy = character.Equipment.CopyAt(index);
+            if (!copy.Identified)
+            {
+                character.Equipment.SetCopy(index, copy with { Identified = true });
+                facts.Add(new ItemIdentifiedFact(who, copy.Item, ItemProperties.UnknownName(copy.Item)));
+            }
+        }
+
+        IdentifyPack(character.Pack, who, facts);
+        if (Packs.Shared)
+        {
+            IdentifyPack(_state.Inventory, who, facts);
+        }
+    }
+
+    private static void IdentifyPack(Pack pack, string who, List<PlayFact> facts)
+    {
+        for (int cell = 0; cell < pack.CopyCells.Count; cell++)
+        {
+            if (pack.CopyAt(cell) is ItemCopy { Identified: false } copy)
+            {
+                pack.Put(cell, copy with { Identified = true });
+                facts.Add(new ItemIdentifiedFact(who, copy.Item, ItemProperties.UnknownName(copy.Item)));
+            }
+        }
+    }
+
+    private void UncurseCharacterItems(Character character, string who, List<PlayFact> facts)
+    {
+        for (int index = 0; index < character.Equipment.Count; index++)
+        {
+            ItemCopy copy = character.Equipment.CopyAt(index);
+            if (copy.Cursed)
+            {
+                character.Equipment.SetCopy(index, copy with { Cursed = false });
+                facts.Add(new ItemUncursedFact(who, copy.Item));
+            }
+        }
+
+        UncursePack(character.Pack, who, facts);
+        if (Packs.Shared)
+        {
+            UncursePack(_state.Inventory, who, facts);
+        }
+    }
+
+    private static void UncursePack(Pack pack, string who, List<PlayFact> facts)
+    {
+        for (int cell = 0; cell < pack.CopyCells.Count; cell++)
+        {
+            if (pack.CopyAt(cell) is ItemCopy { Cursed: true } copy)
+            {
+                pack.Put(cell, copy with { Cursed = false });
+                facts.Add(new ItemUncursedFact(who, copy.Item));
+            }
+        }
     }
 
     private Scope SceneScope(Creature creature, Creature? target = null)

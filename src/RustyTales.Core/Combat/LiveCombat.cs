@@ -73,7 +73,9 @@ public sealed record CombatActionChoice(
     IReadOnlyDictionary<string, decimal>? SpellCosts = null,
     bool IsMoveAction = false,
     IReadOnlyList<CombatMoveChoice>? FreeMoves = null,
-    decimal? Range = null);
+    decimal? Range = null,
+    string? ItemId = null,
+    int? ItemCharges = null);
 
 /// <summary>An action owned by the active actor that is currently unavailable (out of range, unaffordable, etc.).</summary>
 public sealed record CombatUnavailableAction(
@@ -333,6 +335,18 @@ public sealed record CombatConditionState(
     decimal? Rounds,
     IReadOnlyDictionary<string, decimal> Values);
 
+/// <summary>Per-copy item state tracked across a combat continuation.</summary>
+public sealed record CombatItemState(
+    string Key,
+    string ItemId,
+    bool Identified,
+    bool Cursed,
+    int? Charges,
+    bool Consumed,
+    bool IsEquipped,
+    int SlotIndex,
+    bool IsSharedPack);
+
 /// <summary>
 /// Serializable state for resuming a combat at a decision or an operation
 /// boundary. It contains IDs and primitive values only; no delegates, closures,
@@ -499,6 +513,8 @@ public sealed class CombatantState
     public List<string> Prepared { get; set; } = [];
 
     public Dictionary<string, int> CastsLeft { get; set; } = [];
+
+    public List<CombatItemState> Items { get; set; } = [];
 
     public CombatControlMode Controller { get; set; }
 }

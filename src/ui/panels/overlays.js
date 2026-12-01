@@ -219,13 +219,21 @@ export function createOverlay(send, ui) {
       `${offer.number}. ${offer.name}${offer.holder ? ` (${offer.holder})` : ''}${offer.remaining === null || offer.remaining === undefined ? '' : ` · ${offer.remaining} left`}${verb === 'Sell' && offer.sellable === false && offer.refusalReason ? ` · unavailable: ${offer.refusalReason}` : ''}`,
       { text: `${offer.price} ${currencyName(offer.currency)}`, number: true },
       { node: (() => {
+        const actions = [];
         const node = button(verb, play(`${verb.toLowerCase()} ${offer.number}`));
         const rejected = verb === 'Sell' && offer.sellable === false;
         node.disabled = (verb === 'Buy' && offer.remaining === 0) || rejected;
         if (rejected && offer.refusalReason) {
           node.title = offer.refusalReason;
         }
-        return node;
+        actions.push(node);
+        if (verb === 'Sell' && view.shop.canIdentify && offer.identified === false) {
+          actions.push(button('Identify', play(`identify ${offer.number}`)));
+        }
+        if (verb === 'Sell' && view.shop.canUncurse && offer.cursed === true) {
+          actions.push(button('Uncurse', play(`uncurse ${offer.number}`)));
+        }
+        return actions.length === 1 ? actions[0] : row(...actions);
       })() },
     ]));
     return frame(view.shop.text, `Party: ${formatBalances(view.shop.balances)}`,

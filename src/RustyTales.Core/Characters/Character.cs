@@ -185,7 +185,7 @@ public sealed class Character
     /// <summary>Money carried by currency ID. A ruleset with no currencies leaves this empty.</summary>
     public Dictionary<string, decimal> Balances { get; } = [];
 
-    public List<Definition> Equipment { get; } = [];
+    public ItemList Equipment { get; } = new();
 
     /// <summary>What the character carries but isn't wearing, when the campaign gives each member their own pack.</summary>
     public Pack Pack { get; } = new();
@@ -232,10 +232,10 @@ public sealed class Character
         copy.Levels.AddRange(Levels);
         copy.CareerTerms.AddRange(CareerTerms);
         copy.LeftClasses.AddRange(LeftClasses);
-        copy.Equipment.AddRange(Equipment);
-        for (int cell = 0; cell < Pack.Cells.Count; cell++)
+        copy.Equipment.AddCopies(Equipment.Copies);
+        for (int cell = 0; cell < Pack.CopyCells.Count; cell++)
         {
-            copy.Pack.Put(cell, Pack[cell]);
+            copy.Pack.Put(cell, Pack.CopyAt(cell));
         }
 
         copy.Spells.AddRange(Spells);

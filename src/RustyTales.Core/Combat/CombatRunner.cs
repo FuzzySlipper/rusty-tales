@@ -606,8 +606,8 @@ public sealed partial class CombatRunner
             }
 
             IReadOnlyDictionary<string, decimal>? spellCosts = null;
-            bool spellUnavailable = false;
-            if (use.Spell is Definition spell)
+            bool spellUnavailable = !actor.CanUseItem(use);
+            if (!spellUnavailable && use.Spell is Definition spell)
             {
                 spellUnavailable = !actor.CanCast(spell);
                 if (!spellUnavailable && !actor.CastsLeft.ContainsKey(spell))
@@ -778,6 +778,11 @@ public sealed partial class CombatRunner
         UseOption use,
         IReadOnlyDictionary<string, decimal>? committedSpellCosts = null)
     {
+        if (use.ItemKey is string key)
+        {
+            ConsumeCombatItem(actor, key);
+        }
+
         if (use.Spell is not Definition cast)
         {
             return;
@@ -790,6 +795,54 @@ public sealed partial class CombatRunner
         }
 
         actor.Cast(cast);
+    }
+
+    private void ConsumeCombatItem(Combatant actor, string key)
+    {
+        CombatItemCopy? copy = actor.Items.FirstOrDefault(item => item.Key == key);
+        if (copy is null || copy.Consumed)
+        {
+            return;
+        }
+
+        Definition original = copy.Item;
+        bool trackedUses = copy.Charges is not null || ItemProperties.DecayChance(original) is not null;
+        int before = _dice.Rolls.Count;
+        (ItemCopy? remaining, Definition? decayedTo) = ItemProperties.ConsumeOneUse(_rules, copy.ToItemCopy(), _dice);
+        if (remaining is null)
+        {
+            copy.Charges = 0;
+            copy.Consumed = true;
+            if (copy.IsEquipped)
+            {
+                actor.Creature.Equipment.Remove(original);
+            }
+
+            if (trackedUses)
+            {
+                Record(new CombatItemDecayFact(actor.Name, original.Name, null), before, actor);
+            }
+
+            return;
+        }
+
+        copy.Item = remaining.Item;
+        copy.Identified = remaining.Identified;
+        copy.Cursed = remaining.Cursed;
+        copy.Charges = remaining.Charges;
+        if (decayedTo is Definition replacement)
+        {
+            if (copy.IsEquipped)
+            {
+                int equipIndex = actor.Creature.Equipment.IndexOf(original);
+                if (equipIndex >= 0)
+                {
+                    actor.Creature.Equipment[equipIndex] = replacement;
+                }
+            }
+
+            Record(new CombatItemDecayFact(actor.Name, original.Name, replacement.Name), before, actor);
+        }
     }
 
     /// <summary>

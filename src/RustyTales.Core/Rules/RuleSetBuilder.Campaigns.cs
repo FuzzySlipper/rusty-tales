@@ -1336,7 +1336,45 @@ public sealed partial class RuleSetBuilder
 
     private void CheckItem(Definition definition)
     {
-        if (!definition.Json.TryGetProperty("use", out JsonElement use))
+        bool hasUse = definition.Json.TryGetProperty("use", out JsonElement use);
+        bool hasCombatUse = definition.Json.TryGetProperty("combat_use", out JsonElement combatUse);
+
+        if (!hasUse && !hasCombatUse)
+        {
+            if (definition.Json.TryGetProperty("charges", out _))
+            {
+                Error(definition, "item.charges", "$.charges", "charges only applies to items with \"use\" or \"combat_use\".");
+            }
+
+            if (definition.Json.TryGetProperty("decay_chance", out _))
+            {
+                Error(definition, "item.decay-chance", "$.decay_chance", "decay_chance only applies to items with \"use\" or \"combat_use\".");
+            }
+
+            if (definition.Json.TryGetProperty("decay_to", out _))
+            {
+                Error(definition, "item.decay-to", "$.decay_to", "decay_to only applies to items with \"use\" or \"combat_use\".");
+            }
+        }
+
+        if (hasCombatUse)
+        {
+            if (_rules.References.TryGetValue((definition, "$.combat_use.spell"), out Definition? spell)
+                && !spell.Json.TryGetProperty("effect", out _))
+            {
+                Error(definition, "item.combat-use", "$.combat_use.spell",
+                    $"Spell '{spell.QualifiedId}' has no combat \"effect\"; combat_use.spell must reference a spell with an effect.");
+            }
+
+            if (combatUse.TryGetProperty("action", out JsonElement combatAction)
+                && combatAction.TryGetProperty("from_item", out _))
+            {
+                Error(definition, "item.combat-use", "$.combat_use.action.from_item",
+                    "combat_use.action runs on this item directly and cannot use \"from_item\"; provide the action's parameters here.");
+            }
+        }
+
+        if (!hasUse)
         {
             return;
         }

@@ -420,6 +420,38 @@ runtime expression failures identify paths such as
 `$.use.operations[0].track`, `$.use.operations[0].rounds`,
 `$.use.operations[0].values` and `$.use.duration_days`.
 
+An item definition may also declare per-copy **instance state**, **curses**,
+**charges/decay**, and **in-combat use**:
+
+- `unknown_name`: text shown instead of `name` when a copy is unidentified
+  (for example, loot from a `treasure` or `give` event with
+  `"unidentified": true`). Unidentified copies hide their true effects, charges
+  and `combat_use` until identified via a class's `identify` check
+  (`identify <member> [place]`), a shop with `identify_fraction`
+  (`identify <n>`), or an `identify` operation in a temple, spell, item or
+  scene effect.
+- `cursed`: when `true`, newly created copies start cursed. Equipped cursed
+  copies refuse `unequip`, `move`, slot swaps, `discard` and `sell` until
+  uncursed via a shop with `uncurse_fraction` (`uncurse <n>`) or an `uncurse`
+  operation in a temple, spell, item or scene effect.
+- `charges`, `decay_chance` and `decay_to`: track remaining uses on each copy
+  (or roll a deterministic decay probability `0..1` per use) for `use` and
+  `combat_use` items. When depleted, the copy is removed or replaced with
+  `decay_to` (for example, a staff that casts a spell and decays into a plain
+  staff).
+- `combat_use`: `{ "spell": "<id>" }` or `{ "action": <use> }`, exposing an
+  identified carried or equipped copy as an action choice in combat (both
+  automatic and manual live combat) without spending the user's own spell
+  slots. Item consumption, charges and decay persist through combat
+  continuations and sync back to character equipment, personal packs and the
+  shared party pack after combat.
+
+Per-copy state is saved compactly in `equipment`, `pack` and campaign
+`inventory`: copies whose state matches their definition's defaults serialize
+as plain item ID strings, and copies with non-default `identified`, `cursed`
+or `charges` serialize as `{ "item", "identified"?, "cursed"?, "charges"? }`
+objects.
+
 A combat definition may put its fights on a **field**: a grid of cells with
 a distance metric (diagonal steps counting 1, or only straight steps). The
 sides start at opposite edges; an action's `range` limits its targets to that
@@ -691,9 +723,12 @@ Combat is built so that no die convention is assumed:
   split (whole shares, remainder to the first member). Bought items join party
   inventory. A ruleset may declare no currencies, in which case paid content
   cannot be authored. Leaving follows the event's `next`, and saves retain an
-  open shop. Authoring diagnostics point to `$.items[i].stock`,
-  `$.buying.fraction`, `$.buying.balance` or `$.buying.max_value` when those
-  inputs violate their type or range.
+  open shop. Shops may also declare `identify_fraction` and `uncurse_fraction`
+  (0 to 1 of item cost) to offer `identify <n>` and `uncurse <n>` on carried or
+  equipped items; equipped cursed items cannot be sold until uncursed. Authoring
+  diagnostics point to `$.items[i].stock`, `$.buying.fraction`,
+  `$.buying.balance`, `$.buying.max_value`, `$.identify_fraction` or
+  `$.uncurse_fraction` when those inputs violate their type or range.
 - **Experience** comes from felled monsters and experience events, shared
   among the survivors (or the whole party, or given whole to each character,
   as the ruleset says). A level that

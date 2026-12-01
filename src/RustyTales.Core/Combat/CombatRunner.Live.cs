@@ -525,6 +525,11 @@ public sealed partial class CombatRunner
             return Refused($"{actor.Name} cannot cast {use.Name}.");
         }
 
+        if (!actor.CanUseItem(use))
+        {
+            return Refused($"{actor.Name} has no uses remaining for {use.Name}.");
+        }
+
         CombatActionChoice committedChoice = choice;
         IReadOnlyDictionary<string, decimal>? committedSpellCosts = choice.SpellCosts;
         if (use.Spell is Definition
@@ -583,6 +588,11 @@ public sealed partial class CombatRunner
         if (use.Spell is Definition spell && !actor.CanCast(spell))
         {
             return Refused($"{actor.Name} cannot cast {use.Name}.");
+        }
+
+        if (!actor.CanUseItem(use))
+        {
+            return Refused($"{actor.Name} has no uses remaining for {use.Name}.");
         }
 
         CombatActionChoice committedChoice = choice;
@@ -899,7 +909,9 @@ public sealed partial class CombatRunner
                 spellCosts,
                 isPureMove,
                 freeMoves,
-                range));
+                range,
+                use.Item?.QualifiedId,
+                actor.ItemCharges(use)));
         }
 
         // Also offer affordable pure move actions (Stride / Move / Close) for free
@@ -966,6 +978,8 @@ public sealed partial class CombatRunner
             {
                 string reason = !affordable
                     ? "Not enough actions remaining"
+                    : !actor.CanUseItem(use)
+                        ? "No item uses remaining"
                     : use.Spell is Definition spell && !actor.CanCast(spell)
                         ? "No spell uses remaining"
                         : !available

@@ -56,8 +56,24 @@ public sealed partial class CampaignRunner
             });
         }
 
-        pack.RemoveAt(inventoryIndex);
-        facts.Add(new ItemUseFact(member, character.Name, item));
+        ItemCopy copy = pack.CopyAt(inventoryIndex)!;
+        bool trackedUses = copy.Charges is not null || ItemProperties.DecayChance(item) is not null;
+        (ItemCopy? remaining, Definition? decayedTo) = ItemProperties.ConsumeOneUse(_rules, copy, dice);
+        if (remaining is null)
+        {
+            pack.RemoveAt(inventoryIndex);
+        }
+        else
+        {
+            pack.Put(inventoryIndex, remaining);
+        }
+
+        facts.Add(new ItemUseFact(member, character.Name, item, copy.DisplayName));
+        if (decayedTo is not null || (trackedUses && remaining is null))
+        {
+            facts.Add(new ItemDecayFact(character.Name, item, decayedTo));
+        }
+
         ApplySceneOperations(item, "$.use.operations", operations, character, member, dice, facts, durationDays);
     }
 

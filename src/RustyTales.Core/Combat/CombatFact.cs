@@ -147,6 +147,16 @@ public sealed record SpentFact(string Who, Definition Track, decimal Amount, dec
     public override string Describe() => $"{Who} spends {N(Amount)} {Track.Name.ToLowerInvariant()} ({N(Left)} left).";
 }
 
+/// <summary>An item used in combat was spent or decayed into another item.</summary>
+public sealed record CombatItemDecayFact(string Who, string Item, string? DecayedTo) : CombatFact
+{
+    public override string Kind => "item_decay";
+
+    public override string Describe() => DecayedTo is null
+        ? $"{Who}'s {Item} is spent."
+        : $"{Who}'s {Item} decays into {DecayedTo}.";
+}
+
 /// <summary>A creature reacted out of turn to another.</summary>
 public sealed record ReactionFact(string Who, string Reaction, string To) : CombatFact
 {

@@ -169,6 +169,15 @@ public sealed record OrNullKind(FieldKind Inner) : FieldKind
     public override string Describe() => $"{Inner.Describe()} or null";
 }
 
+/// <summary>
+/// One item entry in equipment or a pack: either an item reference string
+/// (<c>"module:id"</c>) or an object <c>{ "item": ref, "identified"?: bool, "cursed"?: bool, "charges"?: int }</c>.
+/// </summary>
+public sealed record ItemEntryKind : FieldKind
+{
+    public override string Describe() => "item reference (\"id\" or \"module:id\") or object { item, identified?, cursed?, charges? }";
+}
+
 public sealed record ListKind(FieldKind Item, int? Count = null) : FieldKind
 {
     public override string Describe()
