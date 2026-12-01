@@ -56,6 +56,8 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
 
     private DiceRoller? Dice => dice;
 
+    private RuleSet Rules => rules;
+
     /// <summary>The fight this evaluator is resolving, read as combat.&lt;field&gt;; null outside one.</summary>
     public CombatMoment? Combat { get; set; }
 
@@ -105,7 +107,7 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                     if (modifier.Stat == name)
                     {
                         _trail.Add($"modifier at {source.QualifiedId} {modifier.Path} ({source.File})");
-                        total = Add(total, Evaluate(modifier.Value, ModifierScope(creature, source)).Number, 1);
+                        total = Add(total, Evaluate(modifier.Value!, ModifierScope(creature, source)).Number, 1);
                         _trail.RemoveAt(_trail.Count - 1);
                     }
                 }
@@ -153,7 +155,7 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                 if (entry.Check == check
                     && (entry.Against is null || (target is not null && Evaluate(entry.Against, ModifierScope(self, source) with { Target = target }).Boolean)))
                 {
-                    modifier = Add(modifier, Evaluate(entry.Value, ModifierScope(self, source)).Number, 1);
+                    modifier = Add(modifier, Evaluate(entry.Value!, ModifierScope(self, source)).Number, 1);
                 }
             }
         }
@@ -297,11 +299,68 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
         {
             foreach (Modifier modifier in rules.ModifiersOf(source).Where(modifier => modifier.Track == track))
             {
-                total = Add(total, Evaluate(modifier.Value, ModifierScope(creature, source)).Number, 1);
+                total = Add(total, Evaluate(modifier.Value!, ModifierScope(creature, source)).Number, 1);
             }
         }
 
         return total;
+    }
+
+    /// <summary>
+    /// Adjusts incoming typed damage for <paramref name="defender"/> using matching
+    /// <c>damage_type</c> (and <c>"all"</c>) modifiers across its monster, race,
+    /// classes, features, conditions and equipment. Additive <c>value</c> deltas
+    /// apply first (clamped at 0), followed by multiplicative <c>multiplier</c>
+    /// factors (clamped at 0 and rounded down when any multiplier applies).
+    /// </summary>
+    public decimal AdjustDamage(Creature defender, Creature? attacker, string? damageType, decimal amount)
+    {
+        if (damageType is null || amount <= 0)
+        {
+            return Math.Max(0, amount);
+        }
+
+        decimal flat = 0;
+        decimal factor = 1;
+        bool hasMultiplier = false;
+        foreach (Definition source in defender.ModifierSources())
+        {
+            foreach (Modifier modifier in rules.ModifiersOf(source))
+            {
+                if (modifier.DamageType is not string targetType
+                    || (targetType != damageType && targetType != "all"))
+                {
+                    continue;
+                }
+
+                Scope scope = ModifierScope(defender, source);
+                if (modifier.Against is not null
+                    && (attacker is null || !Evaluate(modifier.Against, scope with { Target = attacker }).Boolean))
+                {
+                    continue;
+                }
+
+                if (modifier.Value is not null)
+                {
+                    flat = Add(flat, Evaluate(modifier.Value, scope).Number, 1);
+                }
+
+                if (modifier.Multiplier is not null)
+                {
+                    decimal multiplier = Math.Max(0, Evaluate(modifier.Multiplier, scope).Number);
+                    factor = Arithmetic(() => factor * multiplier, 1);
+                    hasMultiplier = true;
+                }
+            }
+        }
+
+        decimal adjusted = Math.Max(0, Add(amount, flat, 1));
+        if (hasMultiplier)
+        {
+            adjusted = decimal.Floor(Arithmetic(() => adjusted * factor, 1));
+        }
+
+        return Math.Max(0, adjusted);
     }
 
     /// <summary>The track's maximum for the creature, or null when neither the creature nor the track gives one.</summary>
@@ -488,6 +547,11 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
             if (path.Root == "item")
             {
                 Definition item = scope.Item ?? throw new ExpressionException($"item.{path.Name} has no value here: it is read in a class's equipment rule and inside equipped().", path.Column);
+                if (path.Key is string itemTag && path.Name == "tag")
+                {
+                    return Value.Of(evaluator.Rules.HasTag(item, itemTag));
+                }
+
                 return path.Name switch
                 {
                     "id" => Value.Of(item.Id),
@@ -527,9 +591,12 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
 
             if (path.Key is string key)
             {
-                return path.Name == "rolled"
-                    ? Value.Of(creature.Rolled.GetValueOrDefault(key))
-                    : Value.Of(creature.Conditions.Any(held => held.Id == key));
+                return path.Name switch
+                {
+                    "rolled" => Value.Of(creature.Rolled.GetValueOrDefault(key)),
+                    "tag" => Value.Of(creature.HasTag(evaluator.Rules, key)),
+                    _ => Value.Of(creature.Conditions.Any(held => held.Id == key)),
+                };
             }
 
             try

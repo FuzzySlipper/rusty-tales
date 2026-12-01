@@ -205,15 +205,23 @@ public static class Parser
                     name = variable;
                 }
 
-                // A creature's conditions and check counts: self.condition.<id>, self.rolled.<check>,
-                // read as PathExpr(root, "condition" or "rolled", id).
-                if (token.Text is "self" or "target" && name.Text is "condition" or "rolled" && Peek() is { Kind: TokenKind.Operator, Text: "." })
+                // A creature's conditions, check counts and tags (self.condition.<id>, self.rolled.<check>,
+                // self.tag.<tag>) and an item's tags (item.tag.<tag>) are read as PathExpr(root, name, key).
+                if (((token.Text is "self" or "target" && name.Text is "condition" or "rolled" or "tag")
+                        || (token.Text == "item" && name.Text == "tag"))
+                    && Peek() is { Kind: TokenKind.Operator, Text: "." })
                 {
                     _position++;
                     Token key = Next();
                     if (key.Kind != TokenKind.Name || Keywords.Contains(key.Text))
                     {
-                        throw new ExpressionException($"Expected {(name.Text == "condition" ? "a condition" : "a check")} ID after '{token.Text}.{name.Text}.'.", key.Column);
+                        string expected = name.Text switch
+                        {
+                            "condition" => "a condition ID",
+                            "rolled" => "a check ID",
+                            _ => "a tag",
+                        };
+                        throw new ExpressionException($"Expected {expected} after '{token.Text}.{name.Text}.'.", key.Column);
                     }
 
                     return new PathExpr(token.Column, token.Text, name.Text, key.Text);

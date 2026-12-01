@@ -23,10 +23,11 @@ public static class OperationTypes
         "Lowers a track (hit points unless it names another), never below the track's minimum.",
         [
             new("amount", new ExpressionKind(ExprType.Number, ActionRoots), true, "How much it goes down; below 0 counts as 0."),
+            new("damage_type", new TextKind(), false, $"Optional damage type tag ({DefinitionIds.FormatDescription}, other than \"all\"), such as \"fire\", \"cold\", \"physical\" or \"poison\". When set, the target's matching damage_type modifiers (and \"all\" modifiers) adjust the damage before it lowers the track."),
             OnTrack,
             To,
         ],
-        """{ "op": "damage", "amount": "use.damage + self.str_damage" }""");
+        """{ "op": "damage", "amount": "use.damage + self.str_damage", "damage_type": "physical" }""");
 
     public static DefinitionType Heal { get; } = new(
         "heal",

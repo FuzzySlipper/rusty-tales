@@ -104,6 +104,8 @@ public static partial class DefinitionTypes
             new("level", new IntegerKind(), false, "Level the monster acts at, if the ruleset uses levels; expressions see it as self.level."),
             new("tracks", new MapKind(new ReferenceKind("track"), Shared.SelfNumber), false, "Maximum for each track the ruleset doesn't compute itself, for example { \"hit_points\": \"2d8\" }; rolled when the monster appears."),
             new("stats", new MapKind(new StatKind(false), new ExpressionKind(null, Roots.Self)), false, "Stat values that replace the derived ones, each of the stat's type, for example { \"ac\": \"6\", \"size\": \"'large'\" }."),
+            Shared.Tags,
+            new("modifiers", new ListKind(Shared.Modifier), false, "Modifiers this monster has, including damage_type resistances, immunities and vulnerabilities."),
             new("actions", new ListKind(Shared.Use), true, "Actions the monster takes in combat, in order of preference, for example { \"action\": \"melee_attack\", \"name\": \"bite\", \"damage\": \"1d3\" }."),
             new("behavior", new ReferenceKind("combat-behavior"), false, "The authored combat behavior used when this monster is under autonomous control; an explicit controller override wins."),
             new("spells", new ListKind(new ObjectKind(

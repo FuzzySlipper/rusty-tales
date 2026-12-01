@@ -94,10 +94,16 @@ public sealed partial class CampaignRunner
                 case "damage":
                 {
                     Definition track = _rules.Reference(owner, $"{path}.track");
+                    string? damageType = operation.TryGetProperty("damage_type", out JsonElement typeElement) ? typeElement.GetString() : null;
                     decimal amount = Located(owner, $"{path}.amount", () => Math.Max(0, evaluator.Evaluate(
                         _rules.Expression(owner, $"{path}.amount"), SceneScope(self, target)).Number));
+                    if (damageType is not null && amount > 0)
+                    {
+                        amount = Located(owner, path, () => evaluator.AdjustDamage(creature, caster, damageType, amount));
+                    }
+
                     decimal applied = Located(owner, path, () => TrackOperations.Damage(evaluator, creature, track, amount));
-                    facts.Add(new SceneDamageFact(member, character.Name, track, applied, creature.Track(track.Id).Current ?? 0)
+                    facts.Add(new SceneDamageFact(member, character.Name, track, applied, creature.Track(track.Id).Current ?? 0, damageType)
                     {
                         Rolls = dice.Rolls.Skip(before).ToList(),
                     });

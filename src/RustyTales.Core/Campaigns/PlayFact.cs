@@ -134,12 +134,13 @@ public sealed record SceneCheckFact(int Member, string Who, string Check, CheckR
 }
 
 /// <summary>Damage applied by an authored noncombat effect.</summary>
-public sealed record SceneDamageFact(int Member, string Who, Definition Track, decimal Amount, decimal Left) : PlayFact
+public sealed record SceneDamageFact(int Member, string Who, Definition Track, decimal Amount, decimal Left, string? DamageType = null) : PlayFact
 {
     public override string Kind => "damage";
 
-    public override string Describe() =>
-        $"{Who} loses {N(Amount)} {Track.Name.ToLowerInvariant()} ({N(Left)} left).";
+    public override string Describe() => DamageType is null
+        ? $"{Who} loses {N(Amount)} {Track.Name.ToLowerInvariant()} ({N(Left)} left)."
+        : $"{Who} loses {N(Amount)} {Track.Name.ToLowerInvariant()} ({DamageType}, {N(Left)} left).";
 }
 
 /// <summary>Healing applied by an authored noncombat effect.</summary>

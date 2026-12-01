@@ -1517,6 +1517,7 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
                 track = sceneDamage.Track.QualifiedId,
                 amount = sceneDamage.Amount,
                 left = sceneDamage.Left,
+                damageType = sceneDamage.DamageType,
             } : null,
             heal = fact is SceneHealFact sceneHeal ? new
             {

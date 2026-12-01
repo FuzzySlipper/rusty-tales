@@ -71,7 +71,7 @@ internal sealed class ExpressionChecker(
         };
         if (root == Roots.None)
         {
-            throw new ExpressionException($"'{path.Root}' is not something an expression can read. Reads are self.<stat>, target.<stat>, self.condition.<id>, self.rolled.<check>, use.<parameter>, behavior.<parameter>, check.<result>, outer.<result>, campaign.var.<name>, class.level, condition.<value>, item.<field> and combat.<field>.", path.Column);
+            throw new ExpressionException($"'{path.Root}' is not something an expression can read. Reads are self.<stat>, target.<stat>, self.condition.<id>, self.tag.<tag>, self.rolled.<check>, use.<parameter>, behavior.<parameter>, check.<result>, outer.<result>, campaign.var.<name>, class.level, condition.<value>, item.<field>, item.tag.<tag> and combat.<field>.", path.Column);
         }
 
         if (!roots.HasFlag(root))
@@ -146,11 +146,22 @@ internal sealed class ExpressionChecker(
 
         if (root == Roots.Item)
         {
+            if (path.Key is string itemTag && path.Name == "tag")
+            {
+                if (!DefinitionIds.IsValid(itemTag))
+                {
+                    throw new ExpressionException($"'{itemTag}' is not a valid tag. Use {DefinitionIds.FormatDescription}.", path.Column);
+                }
+
+                return ExprType.Boolean;
+            }
+
             return path.Name switch
             {
                 "id" or "kind" => ExprType.Text,
                 "weight" or "cost" => ExprType.Number,
-                _ => throw new ExpressionException($"'item.{path.Name}' is not something an item gives. Read item.id, item.kind, item.weight or item.cost.", path.Column),
+                "tag" => throw new ExpressionException("Read an item's tags as item.tag.<tag>.", path.Column),
+                _ => throw new ExpressionException($"'item.{path.Name}' is not something an item gives. Read item.id, item.kind, item.weight, item.cost or item.tag.<tag>.", path.Column),
             };
         }
 
@@ -190,6 +201,16 @@ internal sealed class ExpressionChecker(
             return ExprType.Number;
         }
 
+        if (path.Key is string creatureTag && path.Name == "tag")
+        {
+            if (!DefinitionIds.IsValid(creatureTag))
+            {
+                throw new ExpressionException($"'{creatureTag}' is not a valid tag. Use {DefinitionIds.FormatDescription}.", path.Column);
+            }
+
+            return ExprType.Boolean;
+        }
+
         if (path.Key is string conditionId)
         {
             if (rules.Find(DefinitionTypes.Condition, conditionId, out string? problem) is not Definition condition)
@@ -203,6 +224,11 @@ internal sealed class ExpressionChecker(
             }
 
             return ExprType.Boolean;
+        }
+
+        if (path.Name == "tag")
+        {
+            throw new ExpressionException($"Read creature tags as {path.Root}.tag.<tag>.", path.Column);
         }
 
         if (RuleSet.BuiltInStats.TryGetValue(path.Name, out ExprType builtIn))

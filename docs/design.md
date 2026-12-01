@@ -248,7 +248,8 @@ plus a small **expression language**:
 - arithmetic (including `%` remainder), comparisons, boolean logic,
   `if`/`then`/`else`, `min`/`max`/`floor`, and dice (`2d6+1`, `1d20`);
 - reads of the evaluation context (`self.str`, `target.ac`, `self.level`,
-  `target.condition.prone`, `self.rolled.attack` (how often the creature has
+  `target.condition.prone`, `self.tag.undead`, `target.tag.dragon`, `item.tag.evil`,
+  `self.rolled.attack` (how often the creature has
   rolled that check since its latest turn began), `campaign.var.gate_open`, in a class's modifiers
   `class.level`, and in a check made during another check `outer.margin`) and
   table lookups (`table(thac0, self.class, self.level)`);
@@ -264,13 +265,22 @@ play (hit points, fatigue, magic points, a dying value): each has a maximum
 and starting value, and is read as `self.<id>` and `self.max_<id>`. No pool is
 built in; a ruleset declares its own, and one may be built from class level
 gains. Stat IDs form one namespace across the module
-set. **Modifiers** from races, classes, features, conditions and equipped items
-add to a stat or to a check's roll; a check modifier with `against` applies only
-when its expression, which may read the target, holds (+2 against a shaken
-foe). A **check** compares a roll, plus its modifiers,
-with a target. A **monster** names the class and level whose tables it uses,
-and its `stats` replace derived values. Attributes may declare a `default` for
-creatures that have none.
+set. **Tags** (`tags: [...]`) are optional lowercase identifier labels on
+monsters, items, races, classes, features and conditions; a creature's tags are
+the union of its monster, race, active classes, features, conditions and
+equipped items (`self.tag.<tag>` / `target.tag.<tag>`), and equipment rules or
+item counters test an item's tags with `item.tag.<tag>`. **Modifiers** from
+monsters, races, classes, features, conditions and equipped items add to a stat,
+a track maximum or a check's roll, or adjust incoming typed damage
+(`damage_type`, or `"all"`) via flat `value` adjustments and multiplicative
+`multiplier` factors (such as `0.5` resistance, `0` immunity, or `2`
+vulnerability, rounded down); a check or `damage_type` modifier with `against`
+applies only when its expression, which may read the target/attacker, holds (+2
+against a shaken foe, or half damage from dragons). A **check** compares a roll,
+plus its modifiers, with a target. A **monster** names the class and level whose
+tables it uses, its `stats` replace derived values, and its `tags` and
+`modifiers` declare traits and resistances. Attributes may declare a `default`
+for creatures that have none.
 
 A derived definition may set `show_on_sheet: true` to include its evaluated
 name and value in the ordinary member sheet. The Game projection computes

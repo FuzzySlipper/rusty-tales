@@ -101,6 +101,21 @@ public static class DefinitionReader
                 Error("definition.id", "$.id", $"'{id}' is not a valid definition ID. Use {DefinitionIds.FormatDescription}.");
             }
 
+            if (diagnostics.Count == _errorsBefore && root.TryGetProperty("tags", out JsonElement tags))
+            {
+                int tagIndex = 0;
+                foreach (JsonElement tag in tags.EnumerateArray())
+                {
+                    string text = tag.GetString()!;
+                    if (!DefinitionIds.IsValid(text))
+                    {
+                        Error("definition.tag", $"$.tags[{tagIndex}]", $"'{text}' is not a valid tag. Use {DefinitionIds.FormatDescription}.");
+                    }
+
+                    tagIndex++;
+                }
+            }
+
             if (type == DefinitionTypes.Table && diagnostics.Count == _errorsBefore)
             {
                 CheckTableRows(root);
@@ -333,6 +348,21 @@ public static class DefinitionReader
             {
                 Error("definition.field-value", path, "There is no target here, so a check operation needs \"by\": \"self\".");
             }
+
+            if (operation == OperationTypes.Damage
+                && value.TryGetProperty("damage_type", out JsonElement damageType)
+                && damageType.ValueKind == JsonValueKind.String)
+            {
+                string typeTag = damageType.GetString()!;
+                if (!DefinitionIds.IsValid(typeTag))
+                {
+                    Error("definition.field-value", $"{path}.damage_type", $"'{typeTag}' is not a valid damage_type. Use {DefinitionIds.FormatDescription}.");
+                }
+                else if (typeTag == "all")
+                {
+                    Error("definition.field-value", $"{path}.damage_type", "'all' is reserved for damage_type modifiers; give a damage operation a concrete type such as \"fire\" or \"physical\".");
+                }
+            }
         }
 
         private void ReadUse(JsonElement value, string path)
@@ -460,17 +490,18 @@ public static class DefinitionReader
             bool hasStat = value.TryGetProperty("stat", out JsonElement stat);
             bool hasCheck = value.TryGetProperty("check", out JsonElement check);
             bool hasTrack = value.TryGetProperty("track", out JsonElement track);
+            bool hasDamageType = value.TryGetProperty("damage_type", out JsonElement damageType);
             foreach (JsonProperty property in value.EnumerateObject())
             {
-                if (property.Name is not ("stat" or "check" or "track" or "value" or "against"))
+                if (property.Name is not ("stat" or "check" or "track" or "damage_type" or "value" or "multiplier" or "against"))
                 {
-                    Error("definition.unknown-field", $"{path}.{property.Name}", $"'{property.Name}' is not a modifier field. Fields: stat, check or track, value, and for a check against.");
+                    Error("definition.unknown-field", $"{path}.{property.Name}", $"'{property.Name}' is not a modifier field. Fields: stat, check, track or damage_type, value, multiplier (for damage_type), and against (for check or damage_type).");
                 }
             }
 
-            if ((hasStat ? 1 : 0) + (hasCheck ? 1 : 0) + (hasTrack ? 1 : 0) != 1)
+            if ((hasStat ? 1 : 0) + (hasCheck ? 1 : 0) + (hasTrack ? 1 : 0) + (hasDamageType ? 1 : 0) != 1)
             {
-                Error("definition.field-required", path, "A modifier needs exactly one of \"stat\" (a stat ID), \"check\" (a check reference) or \"track\" (a track whose maximum it raises), plus \"value\".");
+                Error("definition.field-required", path, "A modifier needs exactly one of \"stat\" (a stat ID), \"check\" (a check reference), \"track\" (a track whose maximum it raises) or \"damage_type\" (a damage type tag or \"all\").");
             }
             else if (hasStat)
             {
@@ -480,16 +511,24 @@ public static class DefinitionReader
             {
                 ReadValue(check, new ReferenceKind("check"), $"{path}.check");
             }
-            else
+            else if (hasTrack)
             {
                 ReadValue(track, new ReferenceKind("track"), $"{path}.track");
+            }
+            else if (ExpectKind(damageType, JsonValueKind.String, $"{path}.damage_type", new TextKind()))
+            {
+                string typeTag = damageType.GetString()!;
+                if (!DefinitionIds.IsValid(typeTag))
+                {
+                    Error("definition.field-value", $"{path}.damage_type", $"'{typeTag}' is not a valid damage_type. Use {DefinitionIds.FormatDescription} (or \"all\").");
+                }
             }
 
             if (value.TryGetProperty("against", out JsonElement against))
             {
-                if (!hasCheck)
+                if (!hasCheck && !hasDamageType)
                 {
-                    Error("definition.field-value", $"{path}.against", "\"against\" reads the target of a check, so it only goes on a check modifier; a stat or track has no target.");
+                    Error("definition.field-value", $"{path}.against", "\"against\" reads the target of a check or the attacker dealing damage, so it only goes on a check or damage_type modifier; a stat or track has no target.");
                 }
                 else
                 {
@@ -497,13 +536,35 @@ public static class DefinitionReader
                 }
             }
 
-            if (value.TryGetProperty("value", out JsonElement amount))
+            bool hasValue = value.TryGetProperty("value", out JsonElement amount);
+            if (hasValue)
             {
                 ReadExpression(amount, new ExpressionKind(ExprType.Number, kind.Roots), $"{path}.value");
             }
-            else
+
+            bool hasMultiplier = value.TryGetProperty("multiplier", out JsonElement multiplier);
+            if (hasMultiplier)
             {
-                Error("definition.field-required", path, "A modifier needs \"value\": a number expression added to the stat or check roll.");
+                if (!hasDamageType)
+                {
+                    Error("definition.field-value", $"{path}.multiplier", "\"multiplier\" only goes on a damage_type modifier (for example 0.5 for resistance, 0 for immunity, or 2 for vulnerability).");
+                }
+                else
+                {
+                    ReadExpression(multiplier, new ExpressionKind(ExprType.Number, kind.Roots), $"{path}.multiplier");
+                }
+            }
+
+            if (hasDamageType)
+            {
+                if (!hasValue && !hasMultiplier)
+                {
+                    Error("definition.field-required", path, "A damage_type modifier needs \"value\" (flat damage adjustment), \"multiplier\" (damage factor such as 0.5, 0 or 2), or both.");
+                }
+            }
+            else if (!hasValue)
+            {
+                Error("definition.field-required", path, "A modifier needs \"value\": a number expression added to the stat, check roll or track maximum.");
             }
         }
 

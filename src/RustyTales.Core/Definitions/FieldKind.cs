@@ -31,7 +31,7 @@ public enum Roots
     /// <summary>condition.&lt;value&gt;: a value the condition was applied with, inside the condition's own definition.</summary>
     Condition = 128,
 
-    /// <summary>item.id, item.kind, item.weight, item.cost: the item a class's equipment rule is asked about.</summary>
+    /// <summary>item.id, item.kind, item.weight, item.cost, item.tag.&lt;tag&gt;: the item an equipment rule or item counter inspects.</summary>
     Item = 256,
 
     /// <summary>combat.round, combat.surprise_round: the fight being resolved.</summary>
@@ -193,15 +193,16 @@ public sealed record ObjectKind(IReadOnlyList<Field> Fields) : FieldKind
 }
 
 /// <summary>
-/// A stat or check modifier: <c>{ "stat": id, "value": expr }</c> or
-/// <c>{ "check": ref, "value": expr }</c>. Its value may read <see cref="Roots"/>.
+/// A stat, check, track or damage_type modifier: <c>{ "stat": id, "value": expr }</c>,
+/// <c>{ "check": ref, "value": expr }</c>, <c>{ "track": ref, "value": expr }</c>, or
+/// <c>{ "damage_type": tag, "value"?: expr, "multiplier"?: expr }</c>. Its expressions may read <see cref="Roots"/>.
 /// </summary>
 public sealed record ModifierKind(Roots Roots = Roots.Self) : FieldKind
 {
     public override string Describe()
     {
         string reads = "self" + (Roots.HasFlag(Roots.Class) ? ", class.level" : "") + (Roots.HasFlag(Roots.Condition) ? ", condition.<value>" : "");
-        return $"modifier {{ \"stat\": stat ID, \"check\": check reference or \"track\": track reference (raises its maximum), \"value\": number expression (may read {reads}), \"against\"?: for a check, a boolean that may also read target; the modifier applies only when it holds }}";
+        return $"modifier {{ \"stat\": stat ID, \"check\": check reference, \"track\": track reference (raises its maximum) or \"damage_type\": damage type tag (or \"all\"), \"value\"?: number expression (may read {reads}; required for stat/check/track, flat damage adjustment for damage_type), \"multiplier\"?: for damage_type, number expression multiplying incoming damage (e.g. 0.5 resist, 0 immune, 2 vulnerable), \"against\"?: for check or damage_type, a boolean that may also read target; the modifier applies only when it holds }}";
     }
 }
 

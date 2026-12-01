@@ -108,11 +108,13 @@ public sealed record PostRollFact(
         $"{Who} spends {N(Cost)} {Track.Name.ToLowerInvariant()} after {Check}: {Option} ({Effect}, {N(Before)} to {N(After)}).";
 }
 
-public sealed record DamageFact(string Who, Definition Track, decimal Amount, decimal Left) : CombatFact
+public sealed record DamageFact(string Who, Definition Track, decimal Amount, decimal Left, string? DamageType = null) : CombatFact
 {
     public override string Kind => "damage";
 
-    public override string Describe() => $"{Who} loses {N(Amount)} {Track.Name.ToLowerInvariant()} ({N(Left)} left).";
+    public override string Describe() => DamageType is null
+        ? $"{Who} loses {N(Amount)} {Track.Name.ToLowerInvariant()} ({N(Left)} left)."
+        : $"{Who} loses {N(Amount)} {Track.Name.ToLowerInvariant()} ({DamageType}, {N(Left)} left).";
 }
 
 public sealed record HealFact(string Who, Definition Track, decimal Amount, decimal Now) : CombatFact

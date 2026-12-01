@@ -78,7 +78,8 @@ public sealed partial class CombatRunner
         int FactsBefore,
         bool Physical,
         bool Attack,
-        CombatOperationState Operation);
+        CombatOperationState Operation,
+        string? DamageType = null);
 
     private sealed record ReactionCandidate(
         Definition Reaction,
@@ -125,6 +126,7 @@ public sealed partial class CombatRunner
         public required CombatOperationState Operation { get; init; }
         public Combatant? Target { get; init; }
         public Definition? Track { get; init; }
+        public string? DamageType { get; init; }
         public decimal PendingDamage { get; init; }
         public int RollsBefore { get; init; }
         public int FactsBefore { get; init; }
@@ -234,7 +236,8 @@ public sealed partial class CombatRunner
         decimal amount,
         int rollsBefore,
         bool physical,
-        bool attack)
+        bool attack,
+        string? damageType = null)
     {
         CombatOperationState operation = new(
             owner.QualifiedId,
@@ -248,7 +251,8 @@ public sealed partial class CombatRunner
             ListPath: _operationFrames.LastOrDefault()?.Path,
             Check: ToScopeCheck(_operationFrames.LastOrDefault()?.Scope.Check),
             Outer: ToScopeCheck(_operationFrames.LastOrDefault()?.Scope.Outer),
-            ConditionValues: _operationFrames.LastOrDefault()?.Scope.ConditionValues);
+            ConditionValues: _operationFrames.LastOrDefault()?.Scope.ConditionValues,
+            DamageType: damageType);
         _damageContinuation = new DamageContinuation(
             owner,
             path,
@@ -261,7 +265,8 @@ public sealed partial class CombatRunner
             _facts.Count,
             physical,
             attack,
-            operation);
+            operation,
+            damageType);
         _pendingOperation = operation;
     }
 
@@ -337,7 +342,8 @@ public sealed partial class CombatRunner
             operation.OwnerId,
             operation.Path,
             operation.UseId,
-            null);
+            null,
+            _damageContinuation?.DamageType);
         _pendingInterruptFrame = new PendingInterruptFrame
         {
             Trigger = trigger,
@@ -347,6 +353,7 @@ public sealed partial class CombatRunner
             Operation = operation,
             Target = _damageContinuation?.Target ?? _actionContinuation?.Target,
             Track = _damageContinuation?.Track,
+            DamageType = _damageContinuation?.DamageType,
             PendingDamage = _pendingDamage?.Amount ?? 0,
             RollsBefore = _damageContinuation?.RollsBefore ?? _dice.Rolls.Count,
             FactsBefore = _damageContinuation?.FactsBefore ?? _facts.Count,
@@ -472,7 +479,8 @@ public sealed partial class CombatRunner
             frame.Operation.OwnerId,
             frame.Operation.Path,
             frame.Action is null ? null : UseId(frame.Action.Actor, frame.Action.Use),
-            null);
+            null,
+            frame.DamageType);
         return new CombatInterruptFrameState
         {
             Interrupt = interrupt,
@@ -517,6 +525,7 @@ public sealed partial class CombatRunner
             Operation = saved.Operation,
             Target = target,
             Track = track,
+            DamageType = interrupt.DamageType ?? saved.Operation.DamageType,
             PendingDamage = saved.PendingDamage,
             RollsBefore = saved.RollsBefore,
             FactsBefore = saved.FactsBefore,
@@ -790,6 +799,7 @@ public sealed partial class CombatRunner
             Operation = operation,
             Target = targetForDamage,
             Track = track,
+            DamageType = interrupt.DamageType ?? operation.DamageType,
             PendingDamage = interrupt.PendingDamage ?? 0,
             RollsBefore = _dice.Rolls.Count,
             FactsBefore = _facts.Count,
@@ -1550,7 +1560,7 @@ public sealed partial class CombatRunner
         if (frame.PendingRolls is IReadOnlyList<DiceRoll> committed)
         {
             Record(
-                new DamageFact(target.Name, track, current - lowered, lowered),
+                new DamageFact(target.Name, track, current - lowered, lowered, frame.DamageType),
                 frame.RollsBefore,
                 source,
                 [target],
@@ -1558,7 +1568,7 @@ public sealed partial class CombatRunner
         }
         else
         {
-            Record(new DamageFact(target.Name, track, current - lowered, lowered), frame.RollsBefore, source, [target]);
+            Record(new DamageFact(target.Name, track, current - lowered, lowered, frame.DamageType), frame.RollsBefore, source, [target]);
         }
         bool fell = CheckDefeated(target);
         if (amount > 0 && target != source && target.Side != source.Side)

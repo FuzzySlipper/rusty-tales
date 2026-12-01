@@ -126,6 +126,8 @@ public sealed class RuleSet
 
     internal Dictionary<Definition, List<Modifier>> Modifiers { get; } = [];
 
+    internal Dictionary<Definition, HashSet<string>> Tags { get; } = [];
+
     public CompiledExpression Expression(Definition definition, string path) => Expressions[(definition, path)];
 
     public bool TryExpression(Definition definition, string path, out CompiledExpression? expression)
@@ -141,6 +143,16 @@ public sealed class RuleSet
     public IReadOnlyList<Modifier> ModifiersOf(Definition definition)
     {
         return Modifiers.TryGetValue(definition, out List<Modifier>? modifiers) ? modifiers : [];
+    }
+
+    public bool HasTag(Definition definition, string tag)
+    {
+        return Tags.TryGetValue(definition, out HashSet<string>? tags) && tags.Contains(tag);
+    }
+
+    public IReadOnlyCollection<string> TagsOf(Definition definition)
+    {
+        return Tags.TryGetValue(definition, out HashSet<string>? tags) ? tags : [];
     }
 
     /// <summary>Gets a checked authored combat policy when one was declared.</summary>

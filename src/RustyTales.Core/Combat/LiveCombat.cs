@@ -170,7 +170,8 @@ public sealed record CombatInterruptState(
     string? OperationOwner = null,
     string? OperationPath = null,
     string? UseId = null,
-    IReadOnlyList<DiceRoll>? PendingRolls = null);
+    IReadOnlyList<DiceRoll>? PendingRolls = null,
+    string? DamageType = null);
 
 /// <summary>
 /// Primitive continuation data for an operation that is suspended while an
@@ -195,7 +196,8 @@ public sealed record CombatOperationState(
     CombatScopeCheckState? Check = null,
     CombatScopeCheckState? Outer = null,
     IReadOnlyDictionary<string, decimal>? ConditionValues = null,
-    bool IsCursor = false);
+    bool IsCursor = false,
+    string? DamageType = null);
 
 /// <summary>
 /// A suspended interrupt frame beneath the currently offered decision. The

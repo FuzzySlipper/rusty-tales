@@ -87,9 +87,14 @@ public sealed class Creature
 
     public List<Definition> Equipment { get; } = [];
 
-    /// <summary>The race, classes, features, conditions and equipment whose modifiers apply to this creature.</summary>
+    /// <summary>The monster, race, classes, features, conditions and equipment whose modifiers and tags apply to this creature.</summary>
     public IEnumerable<Definition> ModifierSources()
     {
+        if (Monster is not null)
+        {
+            yield return Monster;
+        }
+
         if (Race is not null)
         {
             yield return Race;
@@ -114,6 +119,20 @@ public sealed class Creature
         {
             yield return item;
         }
+    }
+
+    /// <summary>Whether this creature carries <paramref name="tag"/> through its monster, race, classes, features, conditions or equipped items.</summary>
+    public bool HasTag(RuleSet rules, string tag)
+    {
+        foreach (Definition source in ModifierSources())
+        {
+            if (rules.HasTag(source, tag))
+            {
+                return true;
+            }
+        }
+
+        return Class is not null && !ClassLevels.ContainsKey(Class) && rules.HasTag(Class, tag);
     }
 
     /// <summary>Makes this creature the monster: its class and level, if it names them, count as one class level.</summary>

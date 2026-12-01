@@ -1092,8 +1092,14 @@ public sealed partial class CombatRunner
             case "damage":
             {
                 Definition track = operation.TryGetProperty("track", out _) ? _rules.Reference(owner, $"{path}.track") : _track;
+                string? damageType = operation.TryGetProperty("damage_type", out JsonElement typeElement) ? typeElement.GetString() : null;
                 decimal amount = Math.Max(0, Number(owner, $"{path}.amount", scope));
                 Combatant damageSource = source ?? actor;
+                if (damageType is not null && amount > 0)
+                {
+                    amount = Located(owner, path, () => _evaluator.AdjustDamage(who.Creature, damageSource.Creature, damageType, amount));
+                }
+
                 if (amount > 0 && who != damageSource && who.Side != damageSource.Side)
                 {
                     PendingDamage pending = new(who, damageSource, amount);
@@ -1103,7 +1109,7 @@ public sealed partial class CombatRunner
                     {
                         bool physical = scope.ConditionValues?.TryGetValue("physical", out decimal marker) == true && marker > 0;
                         bool attack = scope.ConditionValues?.TryGetValue("attack", out decimal attackMarker) == true && attackMarker > 0;
-                        BeginDamageContinuation(owner, path, actor, who, damageSource, track, amount, before, physical, attack);
+                        BeginDamageContinuation(owner, path, actor, who, damageSource, track, amount, before, physical, attack, damageType);
                         React("hit", who, damageSource, physical: physical, attack: attack);
                         amount = pending.Amount;
                     }
@@ -1123,7 +1129,7 @@ public sealed partial class CombatRunner
                 }
 
                 value.Current = lowered;
-                Record(new DamageFact(who.Name, track, current - lowered, lowered), before, damageSource, [who]);
+                Record(new DamageFact(who.Name, track, current - lowered, lowered, damageType), before, damageSource, [who]);
                 break;
             }
 

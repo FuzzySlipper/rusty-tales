@@ -64,6 +64,8 @@ public static partial class DefinitionTypes
         public static readonly Field GrantKinds = new("kinds", new ListKind(new TextKind()), false, "Kinds any of which may be chosen, for example [\"feat\", \"combat feat\"] for a general slot that also takes combat feats.");
         public static readonly Field GrantCount = new("count", new IntegerKind(), false, "How many to choose; without it, 1.");
 
+        public static readonly Field Tags = new("tags", new ListKind(new TextKind()), false, $"Declarative tags on this definition ({DefinitionIds.FormatDescription}), such as \"undead\", \"dragon\" or \"evil\". Expressions test them with self.tag.<tag>, target.tag.<tag> or item.tag.<tag>.");
+
         public static readonly ObjectKind SkillPoints = new(
         [
             new("profession", SelfNumber, true, "Points available for skills allowed by the chosen profession, evaluated after attributes and features are chosen."),

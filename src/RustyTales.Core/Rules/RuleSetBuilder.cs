@@ -65,6 +65,22 @@ public sealed partial class RuleSetBuilder
 
             _rules.ByKey[key] = definition;
             _rules.Definitions.Add(definition);
+            if (definition.Json.TryGetProperty("tags", out JsonElement tags) && tags.ValueKind == JsonValueKind.Array)
+            {
+                HashSet<string> set = new(StringComparer.Ordinal);
+                foreach (JsonElement tag in tags.EnumerateArray())
+                {
+                    if (tag.ValueKind == JsonValueKind.String)
+                    {
+                        set.Add(tag.GetString()!);
+                    }
+                }
+
+                if (set.Count > 0)
+                {
+                    _rules.Tags[definition] = set;
+                }
+            }
         }
 
         foreach (Definition variable in _rules.OfType(DefinitionTypes.Variable))
@@ -358,7 +374,21 @@ public sealed partial class RuleSetBuilder
             {
                 string path = $"$.modifiers[{index}]";
                 index++;
-                if (!_rules.TryExpression(definition, $"{path}.value", out CompiledExpression? value))
+                bool hasValue = _rules.TryExpression(definition, $"{path}.value", out CompiledExpression? value);
+                bool hasMultiplier = _rules.TryExpression(definition, $"{path}.multiplier", out CompiledExpression? multiplier);
+                if (modifier.TryGetProperty("damage_type", out JsonElement damageType))
+                {
+                    if (!hasValue && !hasMultiplier)
+                    {
+                        continue;
+                    }
+
+                    _rules.TryExpression(definition, $"{path}.against", out CompiledExpression? against);
+                    list.Add(new Modifier(null, null, value, path, against, DamageType: damageType.GetString()!, Multiplier: multiplier));
+                    continue;
+                }
+
+                if (!hasValue)
                 {
                     continue;
                 }
