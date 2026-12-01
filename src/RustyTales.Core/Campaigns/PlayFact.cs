@@ -206,6 +206,27 @@ public sealed record ItemUseFact(int Member, string Who, Definition Item) : Play
     public override string Describe() => $"{Who} uses {Item.Name}.";
 }
 
+/// <summary>A spell cast outside combat by an active party member.</summary>
+public sealed record SpellCastFact(
+    int Member,
+    string Who,
+    Definition Spell,
+    int? TargetMember,
+    string? TargetName,
+    IReadOnlyList<(Definition Track, decimal Amount, decimal Left)> Spent) : PlayFact
+{
+    public override string Kind => "cast";
+
+    public override string Describe()
+    {
+        string target = TargetName is null ? "" : $" on {TargetName}";
+        string spent = Spent.Count == 0
+            ? ""
+            : $" ({string.Join(", ", Spent.Select(cost => $"{N(cost.Amount)} {cost.Track.Name.ToLowerInvariant()}, {N(cost.Left)} left"))})";
+        return $"{Who} casts {Spell.Name}{target}{spent}.";
+    }
+}
+
 public sealed record TreasureFact(Definition? Currency, decimal Amount, IReadOnlyList<string> Items) : PlayFact
 {
     public override string Kind => "treasure";

@@ -456,7 +456,7 @@ public sealed partial class RuleSetBuilder
             $"An action's {what} must be deterministic while legal choices are inspected; remove dice from this field. Randomness belongs in max_targets, checks or operations after the choice is committed.");
     }
 
-    private static bool ContainsDice(Expr expression)
+    internal static bool ContainsDice(Expr expression)
     {
         return expression switch
         {

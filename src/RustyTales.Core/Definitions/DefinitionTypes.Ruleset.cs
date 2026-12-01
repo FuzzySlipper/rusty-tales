@@ -356,7 +356,7 @@ public static partial class DefinitionTypes
 
     public static DefinitionType Spell { get; } = new(
         "spell",
-        "A spell: which class lists it is on and at what level, what casting it spends, and the action it uses. A character casts the spells it knows (its spells list) while it can pay their cost.",
+        "A spell: which class lists it is on and at what level, what casting it spends, the combat action it uses, and any out-of-combat field effect. A character casts the spells it knows (its spells list) while it can pay their cost.",
         [
             new("name", new TextKind(), true, "Display name."),
             new("lists", new MapKind(new ReferenceKind("class"), new IntegerKind()), true, "Spell level on each class's list."),
@@ -366,20 +366,32 @@ public static partial class DefinitionTypes
             new("casting_time", new TextKind(), true, "Casting time, as text."),
             new("save", new ReferenceKind("check"), false, "The saving throw targets may make, if any."),
             new("effect", Shared.Use, false, "The action casting the spell uses, with its parameters. Without it, the spell can't be cast in combat."),
+            new("field", new ObjectKind(
+            [
+                new("target", new EnumKind(["self", "ally", "party", "none"]), true, "Who the field spell affects: \"self\" (the caster), \"ally\" (a chosen party member), \"party\" (every active party member), or \"none\" (utility spells such as locate or return_to_start)."),
+                new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Target | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition"])), false, "Track and durable-condition operations run on each recipient (self is the caster and target is the recipient; damage and heal need an explicit track)."),
+                new("duration_days", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false, "Optional nonnegative fictional campaign-day expression for durable conditions applied by this spell; evaluated once on cast."),
+                new("locate", new BooleanKind(), false, "If true, reports the party's current area, coordinates, facing, zone and adjacent walls/doors."),
+                new("return_to_start", new BooleanKind(), false, "If true, teleports the party back to the campaign's start area and entry point."),
+                new("text", new TextKind(), false, "Optional narration printed when the spell is cast outside combat."),
+            ]), false, "Out-of-combat casting via cast <member> <spell-id> [target]. Reuses the spell's cost, known list and preparation rules."),
             new("cost", new MapKind(new ReferenceKind("track"), Shared.SelfNumber), false, "What casting spends from the caster's tracks, for example { \"spells_1\": \"1\" } for a spell slot or { \"power_points\": \"3\" }. A spell is offered only while every track can pay; tracks are restored by rest events."),
             new("description", new TextKind(), true, "What the spell does."),
         ],
         """
         {
           "type": "spell",
-          "id": "magic_missile",
-          "name": "Magic missile",
-          "lists": { "magic_user": 1 },
-          "range": "60 ft + 10 ft per level",
+          "id": "cure_light_wounds",
+          "name": "Cure light wounds",
+          "lists": { "cleric": 1 },
+          "range": "Touch",
           "duration": "Instantaneous",
-          "area": "One or more creatures in a 10 ft square",
-          "casting_time": "1 segment",
-          "description": "Unerring missiles of force, 1d4+1 damage each; one more missile for every two levels past first."
+          "area": "Creature touched",
+          "casting_time": "5 segments",
+          "cost": { "spells_1": "1" },
+          "effect": { "action": "spell_heal", "amount": "1d8" },
+          "field": { "target": "ally", "operations": [ { "op": "heal", "track": "hit_points", "amount": "1d8" } ] },
+          "description": "Restores 1d8 hit points, in combat or while exploring."
         }
         """);
 

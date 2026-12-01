@@ -32,7 +32,7 @@ internal sealed class PartyTable
     public const uint HostMember = 1;
 
     /// <summary>Character commands whose second word is the 1-based party member they act on.</summary>
-    private static readonly HashSet<string> CharacterVerbs = ["equip", "unequip", "use", "level", "milestone", "former", "improve"];
+    private static readonly HashSet<string> CharacterVerbs = ["equip", "unequip", "use", "cast", "level", "milestone", "former", "improve"];
 
     /// <summary>Commands anyone may send: they only show something.</summary>
     private static readonly HashSet<string> LookVerbs = ["look", "status", "view"];

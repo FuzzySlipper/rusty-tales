@@ -1181,6 +1181,16 @@ internal static partial class SessionProjection
             ["memorised"] = Spells(CharacterRules.MemorisedPlan(rules, character)),
             ["memorisedChosen"] = character.Memorised.Count > 0,
             ["prepared"] = Spells(CharacterRules.PreparedLeft(rules, character)),
+            ["fieldSpells"] = runner is null
+                ? null
+                : new JsonArray(runner.FieldSpellsOf(character).Select(offer => (JsonNode)new JsonObject
+                {
+                    ["id"] = offer.Spell.QualifiedId,
+                    ["name"] = offer.Spell.Name,
+                    ["target"] = offer.Target,
+                    ["canCast"] = offer.CanCast,
+                    ["reason"] = offer.Reason,
+                }).ToArray()),
             ["castable"] = new JsonArray(CharacterRules.CastableSpells(rules, character).Select(spell => (JsonNode)new JsonObject { ["id"] = spell.QualifiedId, ["name"] = spell.Name }).ToArray()),
             ["balances"] = Balances(character.Balances, rules),
             ["experience"] = (double)character.Experience,

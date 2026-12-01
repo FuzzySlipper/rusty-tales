@@ -694,9 +694,9 @@ public static partial class CharacterRules
             return $"{spell.Name} isn't on the spell list of any of {character.Name}'s classes.";
         }
 
-        if (!spell.Json.TryGetProperty("effect", out _))
+        if (!spell.Json.TryGetProperty("effect", out _) && !spell.Json.TryGetProperty("field", out _))
         {
-            return $"{spell.Name} has no effect to cast in combat.";
+            return $"{spell.Name} has no combat effect or field effect to cast.";
         }
 
         Evaluator evaluator = new(rules, null);

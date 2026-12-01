@@ -22,7 +22,7 @@ namespace RustyTales.Core.Campaigns;
 public sealed partial class CampaignRunner
 {
     /// <summary>The commands play understands, for help text and errors.</summary>
-    public const string CommandList = "forward, back, left, right, around, north, east, south, west, search [direction], open [direction], pick [direction], force [direction], choose <n>, buy <n>, sell <n>, equip <member> <item-id>, unequip <member> <item-id>, move <from> <to>, discard <place>, use <member> <item-id>, serve <service> <member>, train <member> [level choices], leave, look, view <member>, status, level <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], milestone <member> [--raise <id>,...] [--swap <from=to>,...] [--feature <id>,...], improve <member>, former <member> on|off";
+    public const string CommandList = "forward, back, left, right, around, north, east, south, west, search [direction], open [direction], pick [direction], force [direction], choose <n>, buy <n>, sell <n>, equip <member> <item-id>, unequip <member> <item-id>, move <from> <to>, discard <place>, use <member> <item-id>, cast <member> <spell-id> [target], serve <service> <member>, train <member> [level choices], leave, look, view <member>, status, level <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], milestone <member> [--raise <id>,...] [--swap <from=to>,...] [--feature <id>,...], improve <member>, former <member> on|off";
 
     private const int MaxChainLength = 10_000;
 
@@ -476,6 +476,12 @@ public sealed partial class CampaignRunner
                 break;
             case "use" when words.Length == 3 && int.TryParse(words[1], out int useMember):
                 Use(useMember, words[2], dice, facts);
+                break;
+            case "cast" when words.Length == 3 && int.TryParse(words[1], out int castMember):
+                Cast(castMember, words[2], null, dice, facts);
+                break;
+            case "cast" when words.Length == 4 && int.TryParse(words[1], out int castMemberWithTarget) && int.TryParse(words[3], out int castTarget):
+                Cast(castMemberWithTarget, words[2], castTarget, dice, facts);
                 break;
             case "leave" when words.Length == 1:
                 if (_state.PendingTemple is not null)

@@ -173,9 +173,45 @@ export function createOverlay(send, ui) {
             ui.close();
             send({ action: 'inventory', member: index });
           }, { 'data-focus-key': `member:${index}:inventory` })),
-          ...((who.castable?.length || who.memorisable?.length) ? [element('h3', {}, 'Spells')] : []),
+          ...((who.castable?.length || who.memorisable?.length || who.fieldSpells?.length) ? [element('h3', {}, 'Spells')] : []),
+          ...renderFieldSpells(play, who, index, party, !(view.menu || view.shop || view.temple || view.training || view.ended)),
           ...renderSpells(send, who, index),
           ...renderMemorised(send, who, index))));
+  };
+
+  const renderFieldSpells = (playCommand, who, index, party, canAct) => {
+    const spells = who.fieldSpells ?? [];
+    if (spells.length === 0) {
+      return [];
+    }
+
+    return spells.map((spell) => {
+      const disabled = !canAct || !spell.canCast;
+      const title = !canAct ? 'Finish the current interaction before casting.' : (spell.reason ?? '');
+      if (spell.target === 'ally') {
+        return row(
+          element('span', {}, `Cast ${spell.name}:`),
+          ...party.map((recipient, targetIndex) => {
+            const btn = button(recipient.name, playCommand(`cast ${index + 1} ${spell.id} ${targetIndex + 1}`), {
+              'data-focus-key': `member:${index}:cast:${spell.id}:${targetIndex}`,
+            });
+            btn.disabled = disabled;
+            if (title) {
+              btn.title = title;
+            }
+            return btn;
+          }));
+      }
+
+      const btn = button(`Cast ${spell.name}`, playCommand(`cast ${index + 1} ${spell.id}`), {
+        'data-focus-key': `member:${index}:cast:${spell.id}`,
+      });
+      btn.disabled = disabled;
+      if (title) {
+        btn.title = title;
+      }
+      return row(btn);
+    });
   };
 
   const shop = (view) => {

@@ -16,5 +16,15 @@
     "action": "spell_heal",
     "amount": "1d8"
   },
+  "field": {
+    "target": "ally",
+    "operations": [
+      {
+        "op": "heal",
+        "track": "hit_points",
+        "amount": "1d8"
+      }
+    ]
+  },
   "description": "Restores 1d8 hit points, never above the creature's normal maximum. No effect on undead."
 }

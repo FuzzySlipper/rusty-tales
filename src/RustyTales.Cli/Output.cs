@@ -1539,6 +1539,15 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
             party = fact is PartyFact change ? new { npc = change.Npc.QualifiedId, joined = change.Joined, members = change.Members } : null,
             items = fact is ItemsFact transfer ? new { given = transfer.Given, item = transfer.Item.QualifiedId, count = transfer.Count } : null,
             used = fact is ItemUseFact usedItem ? new { member = usedItem.Member, who = usedItem.Who, item = usedItem.Item.QualifiedId } : null,
+            cast = fact is SpellCastFact castSpell ? new
+            {
+                member = castSpell.Member,
+                who = castSpell.Who,
+                spell = castSpell.Spell.QualifiedId,
+                targetMember = castSpell.TargetMember,
+                targetName = castSpell.TargetName,
+                spent = castSpell.Spent.Select(entry => new { track = entry.Track.QualifiedId, amount = entry.Amount, left = entry.Left }),
+            } : null,
             spellReward = fact is SpellRewardFact reward ? new
             {
                 member = reward.Member,

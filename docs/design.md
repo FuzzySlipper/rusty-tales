@@ -573,7 +573,12 @@ Combat is built so that no die convention is assumed:
   list it memorises its known spells in order as far as its slots go.
   Monsters list spells too, cast before their actions: paid from their own
   tracks (a monster's slots or power points are just tracks it is given) or
-  a number of times a day, as innate powers. An action with `max_targets` affects that many of its
+  a number of times a day, as innate powers. A spell may also declare a
+  `field` block for out-of-combat casting via `cast <member> <spell-id> [target]`,
+  reusing the same known list, tracks, and preparation rules: `target` picks
+  `self`, `ally`, `party`, or `none`, and supports track/durable-condition
+  `operations` (with optional `duration_days`), `locate` (area/coordinate
+  readout), `return_to_start` (safe recall to the campaign start), and `text`. An action with `max_targets` affects that many of its
   candidates, the ones `prefer` ranks highest (sleep by hit dice); one with
   `portions` resolves that many times, each portion on the target it would
   pick then, so missiles move on once their target falls.

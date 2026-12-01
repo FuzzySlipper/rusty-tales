@@ -76,9 +76,12 @@ public sealed partial class CampaignRunner
         int member,
         DiceRoller dice,
         List<PlayFact> facts,
-        decimal? durationDays)
+        decimal? durationDays,
+        Creature? caster = null)
     {
         Creature creature = character.ToCreature();
+        Creature self = caster ?? creature;
+        Creature? target = caster is null ? null : creature;
         Evaluator evaluator = new(_rules, dice);
         for (int index = 0; index < operations.GetArrayLength(); index++)
         {
@@ -92,7 +95,7 @@ public sealed partial class CampaignRunner
                 {
                     Definition track = _rules.Reference(owner, $"{path}.track");
                     decimal amount = Located(owner, $"{path}.amount", () => Math.Max(0, evaluator.Evaluate(
-                        _rules.Expression(owner, $"{path}.amount"), SceneScope(creature)).Number));
+                        _rules.Expression(owner, $"{path}.amount"), SceneScope(self, target)).Number));
                     decimal applied = Located(owner, path, () => TrackOperations.Damage(evaluator, creature, track, amount));
                     facts.Add(new SceneDamageFact(member, character.Name, track, applied, creature.Track(track.Id).Current ?? 0)
                     {
@@ -104,7 +107,7 @@ public sealed partial class CampaignRunner
                 {
                     Definition track = _rules.Reference(owner, $"{path}.track");
                     decimal amount = Located(owner, $"{path}.amount", () => Math.Max(0, evaluator.Evaluate(
-                        _rules.Expression(owner, $"{path}.amount"), SceneScope(creature)).Number));
+                        _rules.Expression(owner, $"{path}.amount"), SceneScope(self, target)).Number));
                     decimal applied = Located(owner, path, () => TrackOperations.Heal(evaluator, creature, track, amount));
                     facts.Add(new SceneHealFact(member, character.Name, track, applied, creature.Track(track.Id).Current ?? 0)
                     {
@@ -155,11 +158,11 @@ public sealed partial class CampaignRunner
         SyncCharacter(character, creature);
     }
 
-    private Scope SceneScope(Creature creature)
+    private Scope SceneScope(Creature creature, Creature? target = null)
     {
         return new Scope(
             creature,
-            null,
+            target,
             Variables: _state.Variables,
             PartyItems: _state.CarriedItems,
             AreaVariables: _state.ValuesFor(_state.Area),

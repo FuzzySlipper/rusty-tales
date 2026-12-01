@@ -23,6 +23,10 @@ public sealed partial class RuleSetBuilder
             {
                 CheckItem(definition);
             }
+            else if (definition.Type == DefinitionTypes.Spell)
+            {
+                CheckSpell(definition);
+            }
             else if (definition.Type == DefinitionTypes.Slot)
             {
                 CheckSlot(definition);
@@ -1379,6 +1383,74 @@ public sealed partial class RuleSetBuilder
         if (hasDuration && !hasCondition)
         {
             Error(definition, "item.use", "$.use.duration_days", "duration_days applies to an apply_condition operation; omit it for an immediate track change.");
+        }
+    }
+
+    private void CheckSpell(Definition definition)
+    {
+        if (!definition.Json.TryGetProperty("field", out JsonElement field))
+        {
+            return;
+        }
+
+        string target = field.GetProperty("target").GetString()!;
+        bool hasOperations = field.TryGetProperty("operations", out JsonElement operations) && operations.GetArrayLength() > 0;
+        bool locate = field.TryGetProperty("locate", out JsonElement locateValue) && locateValue.GetBoolean();
+        bool returnToStart = field.TryGetProperty("return_to_start", out JsonElement returnValue) && returnValue.GetBoolean();
+        bool hasText = field.TryGetProperty("text", out JsonElement textValue) && !string.IsNullOrWhiteSpace(textValue.GetString());
+        bool hasDuration = field.TryGetProperty("duration_days", out _);
+
+        if (field.TryGetProperty("operations", out operations) && operations.GetArrayLength() == 0)
+        {
+            Error(definition, "spell.field", "$.field.operations", "field.operations must contain at least one operation, or omit operations for utility spells.");
+        }
+
+        if (!hasOperations && !locate && !returnToStart && !hasText)
+        {
+            Error(definition, "spell.field", "$.field", "A field spell needs at least one effect: operations, locate, return_to_start, or text.");
+        }
+
+        if (target == "none" && hasOperations)
+        {
+            Error(definition, "spell.field", "$.field.target", "Field spell operations need a target of \"self\", \"ally\" or \"party\", not \"none\".");
+        }
+
+        bool hasCondition = false;
+        if (hasOperations)
+        {
+            for (int index = 0; index < operations.GetArrayLength(); index++)
+            {
+                JsonElement operation = operations[index];
+                string path = $"$.field.operations[{index}]";
+                string op = operation.GetProperty("op").GetString()!;
+                if (op is ("damage" or "heal") && !operation.TryGetProperty("track", out _))
+                {
+                    Error(definition, "spell.field", $"{path}.track", $"A field spell {op} operation needs an explicit track; there is no combat track here.");
+                }
+
+                if (op != "apply_condition")
+                {
+                    continue;
+                }
+
+                hasCondition = true;
+                if (operation.TryGetProperty("rounds", out _))
+                {
+                    Error(definition, "spell.field", $"{path}.rounds", "Timed condition rounds belong to combat turns; field spells use duration_days for fictional campaign time.");
+                }
+
+                if (operation.TryGetProperty("values", out _))
+                {
+                    Error(definition, "spell.field", $"{path}.values", "Field spells do not keep transient condition values; define the condition's durable state instead.");
+                }
+
+                CheckDurableCondition(definition, "spell.field", $"{path}.condition", "field spells");
+            }
+        }
+
+        if (hasDuration && !hasCondition)
+        {
+            Error(definition, "spell.field", "$.field.duration_days", "duration_days applies to an apply_condition operation; omit it when the field spell applies no condition.");
         }
     }
 
