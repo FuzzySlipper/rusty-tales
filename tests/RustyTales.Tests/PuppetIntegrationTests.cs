@@ -211,6 +211,47 @@ public sealed class PuppetIntegrationTests
         Assert.True(resized.Pixels[center] > 180);
     }
 
+    [Theory]
+    [InlineData("viewer", "left")]
+    [InlineData("left", "left")]
+    [InlineData(null, "right")]
+    public void ExportSheetTakesTheSheetsFacingFromTheRigWhenNotTold(string? facing, string faces)
+    {
+        // A first-person lineup foe faces the viewer; first_person turns foes to face left, so its sheet
+        // says left and the game never mirrors it (puppet-studio docs/views.md).
+        using TempModules temp = new();
+        string charDir = Path.Combine(temp.Root, "puppets", "lineup_test");
+        string idleDir = Path.Combine(charDir, "baked", "idle");
+        string moduleDir = Path.Combine(temp.Root, "lineup-art");
+        Directory.CreateDirectory(idleDir);
+        Directory.CreateDirectory(moduleDir);
+        string facingJson = facing is null ? "" : $", \"facing\": \"{facing}\"";
+        File.WriteAllText(Path.Combine(charDir, "character.json"), $$"""{ "spec": "puppet-character/1", "name": "Lineup Test", "fps": 12{{facingJson}} }""");
+        PngRgba page = new(20, 30);
+        FillRect(page, 2, 2, 16, 24, 60, 180, 90, 255);
+        page.Save(Path.Combine(idleDir, "sheet.png"));
+        File.WriteAllText(Path.Combine(idleDir, "sheet-manifest.json"), """
+        {
+          "spec": "puppet-sheet/1", "animation": "idle", "fps": 10, "frameCount": 1,
+          "frames": [{ "index": 0, "image": "sheet.png", "empty": false,
+            "frame": { "x": 2, "y": 2, "w": 16, "h": 24 }, "spriteSourceSize": { "x": 40, "y": 30, "w": 16, "h": 24 },
+            "sourceSize": { "w": 100, "h": 100 }, "anchor": { "x": 0.48, "y": 0.54 } }]
+        }
+        """);
+        File.WriteAllText(Path.Combine(moduleDir, "module.json"), """
+        { "format": 1, "id": "lineup-art", "kind": "assets", "version": "0.1.0", "title": "Lineup Art", "requires": [], "provenance": "Unit test." }
+        """);
+
+        using StringWriter sw = new();
+        int exit = TalesCli.Run(["puppet", "export-sheet", charDir, "--module", moduleDir, "--clips", "idle", "--json"], sw, temp.Root);
+
+        Assert.Equal(TalesCli.Ok, exit);
+        string definition = Directory.EnumerateFiles(moduleDir, "*.json", SearchOption.AllDirectories)
+            .Select(File.ReadAllText)
+            .Single(text => text.Contains("\"lineup_test\"", StringComparison.Ordinal));
+        Assert.Contains($"\"faces\": \"{faces}\"", definition, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task PuppetExportSheetPacksTightUnionGridWithProjectedAnchorAndValidatesAsModule()
     {

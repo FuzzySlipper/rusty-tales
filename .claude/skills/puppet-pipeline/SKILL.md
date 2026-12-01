@@ -12,6 +12,10 @@ commands, and `tales puppet --help` lists them.
 
 Rusty Tales specifics:
 
+- Choose the view before the template (puppet-studio `docs/views.md`): it follows the module's combat
+  `presentation`. `first_person` foes face the party: `--template lineup-front`. `side_view` and `tactical`
+  figures: `--template battle-side`. Give either See-through backfill after the pick. `export-sheet` takes the
+  sheet's `--faces` from the rig, so a lineup foe is never mirrored in first-person combat.
 - A character lives in its module's `source/puppets/<id>/`:
   `tales puppet new <module-dir> <id> --template ... --style ... --subject ... --count 6 --note "..." --comfy HOST:PORT`
   paints round 1 of drafts and rigs each roughly for review.

@@ -50,6 +50,7 @@ internal static class PuppetCommand
         + "      needs `puppet-studio setup-measure` once. Re-cuts part_labels.png unless --keep-labels.\n"
         + "  tales puppet export-sheet <char-dir> --module <module-dir> [--id <asset-id>] [--clips idle,attack,recoil:hit]\n"
         + "      [--height <px>] [--world-height <cells>] [--faces left|right] [--sampling linear|nearest]\n"
+        + "      --faces defaults to the rig's facing (character.json, from its view template; a figure facing the viewer exports as left).\n"
         + "      [--file <rel.png>] [--defs <rel.json>] [--rebake] [--puppet] [--json]\n"
         + "      --puppet also copies build/puppet.clm to puppets/<id>.clm and names it as the sheet's \"puppet\",\n"
         + "      so the Game's combat view animates the figure with the Catchlight puppet (the sheet stays the fallback).\n"
@@ -548,6 +549,26 @@ internal static class PuppetCommand
         return ok ? TalesCli.Ok : TalesCli.Invalid;
     }
 
+    /// <summary>
+    /// Which way a rig's sheet faces when export-sheet is not told: from character.json "facing"
+    /// (puppet-studio's view templates set it). A figure facing the viewer is exported as facing
+    /// left, so first-person combat, which turns foes to face left, never mirrors it.
+    /// </summary>
+    private static string FacesOf(string charDir)
+    {
+        string path = Path.Combine(charDir, "character.json");
+        if (!File.Exists(path))
+        {
+            return "right";
+        }
+
+        using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(path));
+        string? facing = doc.RootElement.TryGetProperty("facing", out JsonElement el) && el.ValueKind == JsonValueKind.String
+            ? el.GetString()
+            : null;
+        return facing is "left" or "viewer" ? "left" : "right";
+    }
+
     private sealed record RebuildRow(string Character, string? Status, string[] Warnings, string? Exported, string? Error);
 
     private static int ExportSheet(IEnumerable<string> args, Output output, string workingDirectory)
@@ -593,7 +614,8 @@ internal static class PuppetCommand
             }
         }
 
-        string faces = parsed.Single("--faces") ?? "right";
+        string faces = parsed.Single("--faces")
+            ?? (parsed.Positionals.Count == 1 ? FacesOf(Path.GetFullPath(parsed.Positionals[0], workingDirectory)) : "right");
         if (error is null && faces is not ("left" or "right"))
         {
             error = $"--faces '{faces}' must be 'left' or 'right'.";
