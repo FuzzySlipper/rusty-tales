@@ -32,6 +32,11 @@ public sealed partial class CampaignRunner
 
     private string? FieldSpellProblem(Character character, Definition spell)
     {
+        if (IsAntiMagicAtParty())
+        {
+            return "Magic fails here: this place is an anti-magic zone.";
+        }
+
         if (CharacterRules.NeedsPreparing(_rules, character, spell)
             && !CharacterRules.PreparedLeft(_rules, character).Contains(spell))
         {
@@ -67,6 +72,12 @@ public sealed partial class CampaignRunner
 
     private void Cast(int member, string spellId, int? targetMember, DiceRoller dice, List<PlayFact> facts)
     {
+        if (IsAntiMagicAtParty())
+        {
+            facts.Add(new RefusedFact("magic fails here: this place is an anti-magic zone."));
+            return;
+        }
+
         if (!TryPartyMember(member, "cast", out Character caster, facts))
         {
             return;
@@ -236,10 +247,28 @@ public sealed partial class CampaignRunner
                 });
             }
 
+            long? durationSteps = null;
+            if (field.TryGetProperty("duration_steps", out _))
+            {
+                Creature updatedCaster = caster.ToCreature();
+                durationSteps = Located(spell, "$.field.duration_steps", () =>
+                {
+                    decimal steps = evaluator.Evaluate(
+                        _rules.Expression(spell, "$.field.duration_steps"),
+                        SceneScope(updatedCaster)).Number;
+                    if (steps < 0)
+                    {
+                        throw new ExpressionException("A field spell step duration must be nonnegative.", 0);
+                    }
+
+                    return (long)decimal.Truncate(steps);
+                });
+            }
+
             Creature casterSnapshot = caster.ToCreature();
             foreach ((Character recipient, int recipientMember) in recipients)
             {
-                ApplySceneOperations(spell, "$.field.operations", operations, recipient, recipientMember, dice, facts, durationDays, casterSnapshot);
+                ApplySceneOperations(spell, "$.field.operations", operations, recipient, recipientMember, dice, facts, durationDays, casterSnapshot, durationSteps);
             }
         }
 

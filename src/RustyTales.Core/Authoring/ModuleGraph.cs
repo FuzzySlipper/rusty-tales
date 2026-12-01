@@ -95,7 +95,8 @@ public sealed record GraphArea(
     IReadOnlyList<GraphDoor> Doors,
     IReadOnlyList<GraphCell> Cells,
     string View = "first_person",
-    GraphTilemap? Tilemap = null);
+    GraphTilemap? Tilemap = null,
+    bool Wrap = false);
 
 public sealed record GraphTileGlyph(
     string Glyph,
@@ -186,7 +187,10 @@ public sealed record GraphCell(
     string? Backdrop,
     string? PropSprite,
     string? PropHidden,
-    string Reachability);
+    string Reachability,
+    bool Darkness = false,
+    bool Antimagic = false,
+    bool Spinner = false);
 
 public sealed record GraphNavLink(
     string Kind,
@@ -896,7 +900,10 @@ public static class ModuleGraphBuilder
                         info?.Backdrop,
                         info?.PropSprite,
                         info?.PropHidden,
-                        reachability));
+                        reachability,
+                        info?.Darkness ?? false,
+                        info?.Antimagic ?? false,
+                        info?.Spinner ?? false));
 
                     if (hasCampaign && areaReachable && info?.EventId is not null)
                     {
@@ -972,7 +979,8 @@ public static class ModuleGraphBuilder
                 doors,
                 cells,
                 area.View,
-                area.Tilemap));
+                area.Tilemap,
+                area.Map.Wrap));
         }
 
         // Build GraphEvent list and flag unreachable events.
@@ -1362,13 +1370,16 @@ public static class ModuleGraphBuilder
                 string? backdrop = TryRef(rules, areaDef, $"$.cells[{idx}].backdrop")?.QualifiedId;
                 string? propSprite = TryRef(rules, areaDef, $"$.cells[{idx}].prop.sprite")?.QualifiedId;
                 string? propHidden = cellEl.TryGetProperty("prop", out JsonElement propEl) ? TryString(propEl, "hidden") : null;
+                bool darkness = cellEl.TryGetProperty("darkness", out JsonElement darkEl) && darkEl.GetBoolean();
+                bool antimagic = cellEl.TryGetProperty("antimagic", out JsonElement antiEl) && antiEl.GetBoolean();
+                bool spinner = cellEl.TryGetProperty("spinner", out JsonElement spinEl) && spinEl.GetBoolean();
 
                 if (evtDef is not null && triggersByEvent.TryGetValue(evtDef.QualifiedId, out List<GraphEventTrigger>? cellTriggers))
                 {
                     cellTriggers.Add(new GraphEventTrigger("cell", areaDef.QualifiedId, x, y, null, facing, once));
                 }
 
-                cells[(x, y)] = new CellInfo(x, y, TryString(cellEl, "zone"), evtDef?.QualifiedId, evtKind, evtSummary, facing, once, backdrop, propSprite, propHidden);
+                cells[(x, y)] = new CellInfo(x, y, TryString(cellEl, "zone"), evtDef?.QualifiedId, evtKind, evtSummary, facing, once, backdrop, propSprite, propHidden, darkness, antimagic, spinner);
                 idx++;
             }
         }
@@ -1466,11 +1477,12 @@ public static class ModuleGraphBuilder
             (int x, int y) = queue.Dequeue();
             foreach (Facing facing in Enum.GetValues<Facing>())
             {
-                Edge edge = area.Map.EdgeOf(x, y, facing);
+                Edge rawEdge = area.Map.EdgeOf(x, y, facing);
+                Edge edge = AreaMap.EffectiveEdge(rawEdge, facing);
                 bool passable = edge switch
                 {
                     Edge.Open => true,
-                    Edge.Door => allowLockedDoors || !area.LockedEdgeKeys.Contains(new AreaEdge(x, y, facing).Key),
+                    Edge.Door => AreaMap.IsOneWay(rawEdge) || allowLockedDoors || !area.LockedEdgeKeys.Contains(new AreaEdge(x, y, facing).Key),
                     Edge.Secret => allowSecretDoors,
                     _ => false,
                 };
@@ -1479,7 +1491,7 @@ public static class ModuleGraphBuilder
                     continue;
                 }
 
-                (int nx, int ny) = Step(x, y, facing);
+                (int nx, int ny) = area.Map.StepFrom(x, y, facing);
                 if (area.Map.Contains(nx, ny) && visited.Add((nx, ny)))
                 {
                     queue.Enqueue((nx, ny));
@@ -1645,6 +1657,10 @@ public static class ModuleGraphBuilder
         Edge.Wall => "wall",
         Edge.Door => "door",
         Edge.Secret => "secret",
+        Edge.OneWayNorth => "one_way_north",
+        Edge.OneWaySouth => "one_way_south",
+        Edge.OneWayEast => "one_way_east",
+        Edge.OneWayWest => "one_way_west",
         _ => "open",
     };
 
@@ -1695,7 +1711,7 @@ public static class ModuleGraphBuilder
 
     private sealed record DoorInfo(string Id, int X, int Y, Facing Facing, bool Locked, string? KeyItem, string? PickCheck, string? ForceCheck, string? UnlockEvent);
 
-    private sealed record CellInfo(int X, int Y, string? Zone, string? EventId, string? EventKind, string? EventSummary, string? Facing, bool Once, string? Backdrop, string? PropSprite, string? PropHidden);
+    private sealed record CellInfo(int X, int Y, string? Zone, string? EventId, string? EventKind, string? EventSummary, string? Facing, bool Once, string? Backdrop, string? PropSprite, string? PropHidden, bool Darkness, bool Antimagic, bool Spinner);
 
     private sealed record AreaAnalysis(
         string Id,

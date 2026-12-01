@@ -45,14 +45,16 @@ public sealed record RefusedFact(string Reason) : PlayFact
     public override string Describe() => $"Can't: {Reason}";
 }
 
-public sealed record LookFact(string Area, int X, int Y, Facing Facing, IReadOnlyList<string> Sides, string? Zone) : PlayFact
+public sealed record LookFact(string Area, int X, int Y, Facing Facing, IReadOnlyList<string> Sides, string? Zone, bool Dark = false) : PlayFact
 {
     public override string Kind => "look";
 
     public override string Describe()
     {
         string zone = Zone is null ? "" : $" ({Zone})";
-        return $"{Area} [{X}, {Y}]{zone}, facing {Facings.Name(Facing)}. {string.Join("; ", Sides)}.";
+        return Dark
+            ? $"{Area} [{X}, {Y}]{zone}, facing {Facings.Name(Facing)}. It is pitch dark."
+            : $"{Area} [{X}, {Y}]{zone}, facing {Facings.Name(Facing)}. {string.Join("; ", Sides)}.";
     }
 }
 

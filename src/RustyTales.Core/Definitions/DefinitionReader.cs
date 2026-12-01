@@ -825,6 +825,18 @@ public static class DefinitionReader
                 }
             }
 
+            if (root.TryGetProperty("wandering", out JsonElement wandering))
+            {
+                CheckWanderingPolicy(wandering, "$.wandering");
+                if (wandering.TryGetProperty("zones", out JsonElement zones))
+                {
+                    foreach (JsonProperty zone in zones.EnumerateObject())
+                    {
+                        CheckWanderingPolicy(zone.Value, $"$.wandering.zones.{zone.Name}");
+                    }
+                }
+            }
+
             foreach (JsonProperty entry in root.GetProperty("entries").EnumerateObject())
             {
                 if (entry.Name.Trim().Length == 0)
@@ -835,6 +847,35 @@ public static class DefinitionReader
 
                 JsonElement at = entry.Value.GetProperty("at");
                 CheckInside(width, height, at[0].GetInt32(), at[1].GetInt32(), $"$.entries.{entry.Name}.at");
+            }
+        }
+
+        private void CheckWanderingPolicy(JsonElement policy, string path)
+        {
+            if (policy.TryGetProperty("chance", out JsonElement chance) && chance.GetDecimal() is < 0 or > 1)
+            {
+                Error("area.wandering", $"{path}.chance", "Wandering chance must be from 0 to 1, for example 0.08 for an 8% chance per step.");
+            }
+
+            if (policy.TryGetProperty("every", out JsonElement every) && every.GetInt32() < 1)
+            {
+                Error("area.wandering", $"{path}.every", "Wandering every must be a positive whole number of steps.");
+            }
+
+            if (policy.TryGetProperty("encounters", out JsonElement encounters))
+            {
+                if (encounters.GetArrayLength() == 0)
+                {
+                    Error("area.wandering", $"{path}.encounters", "Wandering encounters must list at least one encounter entry, or omit encounters.");
+                }
+
+                for (int index = 0; index < encounters.GetArrayLength(); index++)
+                {
+                    if (encounters[index].TryGetProperty("weight", out JsonElement weight) && weight.GetInt32() < 1)
+                    {
+                        Error("area.wandering", $"{path}.encounters[{index}].weight", "Wandering encounter weight must be a positive whole number.");
+                    }
+                }
             }
         }
 

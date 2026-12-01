@@ -23,8 +23,8 @@ public sealed record CombatResult(
     int? FledSide = null,
     IReadOnlyList<CombatBehaviorTrace>? BehaviorTraces = null);
 
-/// <summary>Optional encounter-specific starting positions and surprise override.</summary>
-public sealed record CombatSetup(IReadOnlyList<Cell?> Starts, int? SurprisedSide = null, decimal SurpriseRounds = 1);
+/// <summary>Optional encounter-specific starting positions, surprise override and anti-magic zone flag.</summary>
+public sealed record CombatSetup(IReadOnlyList<Cell?> Starts, int? SurprisedSide = null, decimal SurpriseRounds = 1, bool AntiMagic = false);
 
 /// <summary>
 /// The fixed combat loop. Each round: initiative (every round or once, as the
@@ -609,7 +609,7 @@ public sealed partial class CombatRunner
             bool spellUnavailable = !actor.CanUseItem(use);
             if (!spellUnavailable && use.Spell is Definition spell)
             {
-                spellUnavailable = !actor.CanCast(spell);
+                spellUnavailable = (_setup?.AntiMagic == true) || !actor.CanCast(spell);
                 if (!spellUnavailable && !actor.CastsLeft.ContainsKey(spell))
                 {
                     try

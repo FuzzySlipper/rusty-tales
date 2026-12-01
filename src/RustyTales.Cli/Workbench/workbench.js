@@ -968,6 +968,41 @@
         "stroke-width": isSelected ? 2.4 : 1,
       }));
 
+      if (cell.darkness) {
+        cellG.appendChild(svgEl("rect", {
+          x: cx + 2,
+          y: cy + 2,
+          width: CELL - 4,
+          height: CELL - 4,
+          rx: 2,
+          fill: "rgba(5, 7, 14, 0.72)",
+        }));
+      }
+
+      if (cell.antimagic) {
+        cellG.appendChild(svgEl("rect", {
+          x: cx + 3,
+          y: cy + 3,
+          width: CELL - 6,
+          height: CELL - 6,
+          rx: 2,
+          fill: "none",
+          stroke: "#a56eff",
+          "stroke-width": 1.6,
+          "stroke-dasharray": "4 3",
+        }));
+      }
+
+      if (cell.spinner) {
+        cellG.appendChild(svgEl("text", {
+          x: cx + 6,
+          y: cy + CELL - 6,
+          fill: "#59d5e0",
+          "font-size": Math.max(10, Math.round(12 * state.mapZoom)),
+          "font-weight": 700,
+        }, "↻"));
+      }
+
       const entriesHere = entryMap.get(`${cell.x},${cell.y}`) || [];
       if (entriesHere.length > 0) {
         const primary = entriesHere[0];
@@ -1112,7 +1147,7 @@
         let edge = area.horizontalEdges[y][x];
         if (edge === "open") continue;
         if (renderTileArt && edge === "wall") continue;
-        if (state.playerView && edge === "secret") edge = "wall";
+        if (state.playerView && (edge === "secret" || edge.startsWith("one_way_"))) edge = "wall";
         const door = doorByEdge.get(`${x},${y},north`) || null;
         drawMapEdge(svg, area, PAD + x * CELL, PAD + y * CELL, PAD + (x + 1) * CELL, PAD + y * CELL, edge, door);
       }
@@ -1124,7 +1159,7 @@
         let edge = area.verticalEdges[y][x];
         if (edge === "open") continue;
         if (renderTileArt && edge === "wall") continue;
-        if (state.playerView && edge === "secret") edge = "wall";
+        if (state.playerView && (edge === "secret" || edge.startsWith("one_way_"))) edge = "wall";
         const door = doorByEdge.get(`${x},${y},west`) || null;
         drawMapEdge(svg, area, PAD + x * CELL, PAD + y * CELL, PAD + x * CELL, PAD + (y + 1) * CELL, edge, door);
       }
@@ -1156,6 +1191,17 @@
       g.appendChild(svgEl("circle", { cx: mx, cy: my, r: 8, fill: "#271d3a", stroke: "#b184f5", "stroke-width": 1.4 }));
       g.appendChild(svgEl("text", { x: mx, y: my + 3.5, fill: "#d9c2ff", "font-size": 9.5, "font-weight": 700, "text-anchor": "middle" }, "S"));
       g.appendChild(svgEl("title", {}, "Secret door"));
+    } else if (edge.startsWith("one_way_")) {
+      const arrow = edge === "one_way_north" ? "↑" : edge === "one_way_south" ? "↓" : edge === "one_way_east" ? "→" : "←";
+      g.appendChild(svgEl("line", {
+        x1, y1, x2, y2,
+        stroke: "#4cc9f0",
+        "stroke-width": 4,
+        "stroke-dasharray": "5 3",
+      }));
+      g.appendChild(svgEl("circle", { cx: mx, cy: my, r: 8, fill: "#13293d", stroke: "#4cc9f0", "stroke-width": 1.4 }));
+      g.appendChild(svgEl("text", { x: mx, y: my + 3.5, fill: "#bfefff", "font-size": 10, "font-weight": 700, "text-anchor": "middle" }, arrow));
+      g.appendChild(svgEl("title", {}, `One-way (${edge.replace("one_way_", "")})`));
     } else if (edge === "door") {
       const isLocked = door?.locked === true;
       const color = isLocked ? "#eb5d5d" : "#d99a4e";

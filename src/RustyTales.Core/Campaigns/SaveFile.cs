@@ -28,7 +28,7 @@ public static class SaveFile
 
     private static readonly string[] Fields =
     [
-        "format", "modules", "extensions", "campaign", "seed", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "found_secrets", "opened_doors", "fired", "pending_menu", "pending_shop", "pending_temple", "pending_training", "pending_combat", "elapsed_days", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs",
+        "format", "modules", "extensions", "campaign", "seed", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "found_secrets", "opened_doors", "fired", "pending_menu", "pending_shop", "pending_temple", "pending_training", "pending_combat", "elapsed_days", "elapsed_steps", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs",
     ];
 
     public static string ToJson(CampaignState state, ModuleSet set) => ToJson(state, set, state.PendingCombat);
@@ -128,6 +128,10 @@ public static class SaveFile
             writer.WriteString("pending_training", state.PendingTraining?.QualifiedId);
             WritePendingCombat(writer, pendingCombat);
             writer.WriteNumber("elapsed_days", state.ElapsedDays);
+            if (state.ElapsedSteps > 0)
+            {
+                writer.WriteNumber("elapsed_steps", state.ElapsedSteps);
+            }
             writer.WriteString("picture", state.Picture?.QualifiedId);
             writer.WriteString("music", state.Music?.QualifiedId);
             writer.WriteString("view_event", state.ViewEvent?.QualifiedId);
@@ -175,7 +179,14 @@ public static class SaveFile
         }
 
         writer.WriteStartObject("pending_combat");
-        writer.WriteString("event", pending.Event.QualifiedId);
+        if (pending.Event is Definition pendingEvent)
+        {
+            writer.WriteString("event", pendingEvent.QualifiedId);
+        }
+        else
+        {
+            writer.WriteNull("event");
+        }
         writer.WriteString("encounter", pending.Encounter.QualifiedId);
         writer.WriteString("combat", pending.Combat.QualifiedId);
         writer.WriteBoolean("finalized", pending.Finalized);
@@ -620,6 +631,18 @@ public static class SaveFile
                 state.ElapsedDays = days;
             }
 
+            if (root.TryGetProperty("elapsed_steps", out JsonElement elapsedSteps))
+            {
+                if (elapsedSteps.ValueKind != JsonValueKind.Number || !elapsedSteps.TryGetInt64(out long steps) || steps < 0)
+                {
+                    Error("$.elapsed_steps", "elapsed_steps must be a nonnegative whole number of exploration steps.");
+                }
+                else
+                {
+                    state.ElapsedSteps = steps;
+                }
+            }
+
             if (!root.TryGetProperty("pending_training", out JsonElement training) || training.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
             {
                 Error("$.pending_training", "pending_training must be a training event ID, or null.");
@@ -783,7 +806,9 @@ public static class SaveFile
                 Error("$.pending_combat", "A save can wait at only one interactive event or combat.");
             }
 
-            Definition? evt = ResolveProperty(data, "event", "$.pending_combat.event", DefinitionTypes.Event);
+            Definition? evt = data.TryGetProperty("event", out JsonElement eventValue) && eventValue.ValueKind != JsonValueKind.Null
+                ? Resolve(eventValue, "$.pending_combat.event", DefinitionTypes.Event)
+                : null;
             Definition? encounter = ResolveProperty(data, "encounter", "$.pending_combat.encounter", DefinitionTypes.Encounter);
             Definition? combat = ResolveProperty(data, "combat", "$.pending_combat.combat", DefinitionTypes.Combat);
             if (evt is not null && evt.Json.GetProperty("kind").GetString() != "combat")
@@ -807,7 +832,7 @@ public static class SaveFile
                 Error("$.pending_combat.continuation", $"continuation is not valid combat state: {exception.Message}");
             }
 
-            if (continuation is null || evt is null || encounter is null || combat is null)
+            if (continuation is null || encounter is null || combat is null)
             {
                 return;
             }

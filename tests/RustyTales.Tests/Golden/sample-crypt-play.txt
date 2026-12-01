@@ -7,7 +7,7 @@ Crypt entrance (sample-crypt:entrance), 4 x 3; x runs east, y south, from 0
 +  +  +--+  +
 |^G ! |!  !1|
 +--+--+--+--+
-Legend: '--' '|' wall, 'DD' 'D' door, 'SS' 'S' secret door; !1 once-only event, !<arrow> event when facing that way, <arrow><letter> entry.
+Legend: '--' '|' wall, 'DD' 'D' door, 'SS' 'S' secret door, '^^' 'vv' '>' '<' one-way; DK dark, AM anti-magic, SP spinner, !1 once-only event, !<arrow> event when facing that way, <arrow><letter> entry.
   [0, 0] event bones, once; zone hall; backdrop placeholder-art:hall
   [3, 1] event barred_door, facing south; zone crypt; backdrop placeholder-art:crypt
   [3, 2] event guards, once; zone crypt; backdrop placeholder-art:crypt

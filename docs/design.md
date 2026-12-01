@@ -668,6 +668,22 @@ Combat is built so that no die convention is assumed:
   view. A `doors` declaration can lock a `DD` edge behind a key item, a pick or
   force check, or an event chain; `open`, `pick` and `force` commands and
   movement use those authored mechanisms, and opened edges are saved as open.
+- **Step clock, step ticks, wandering encounters and maze hazards.** Each
+  successful step increments `ElapsedSteps` (saved alongside `ElapsedDays`),
+  evaluates per-step operations (`each_step`) on active durable conditions and
+  equipped items (such as poison HP loss, healing rings or cursed drain gear),
+  and expires step-timed conditions (`duration_steps` on `spell.field` and
+  `item.use`, persisted in `condition_expiry_steps`). Areas may declare
+  `wrap: true` for toroidal outer-edge wrapping, directional one-way edges
+  (`^^`/`vv`/`>`/`<` — passable and rendered as doors from their allowed side,
+  solid walls from the opposite side), and a `wandering` policy (with per-step
+  `chance`, `every`, `when`, weighted `encounters` or combat `event`, and
+  optional per-zone overrides under `zones`). Individual cells may set
+  `darkness: true` (obscuring `look`, the automap, props and 3D lighting unless
+  any party member carries a `"light"`-tagged condition or equipped item),
+  `antimagic: true` (dispelling step-timed and `"magic"`-tagged conditions on
+  entry and blocking field and combat spells while standing there), and
+  `spinner: true` (silently rotating party facing deterministically on entry).
 - **Events.** These are UA-style event chains, written as data. Event types
   include text, question/menu, combat, treasure, experience, give/take item,
   `spell_reward`, shop, temple, training, rest, NPC join/leave, set/test variable, teleport, a

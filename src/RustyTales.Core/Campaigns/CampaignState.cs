@@ -78,6 +78,9 @@ public sealed class CampaignState
     /// <summary>Fictional campaign time in days, advanced by authored training and rest.</summary>
     public decimal ElapsedDays { get; set; }
 
+    /// <summary>Total exploration steps taken across areas, used for step-duration conditions and wandering checks.</summary>
+    public long ElapsedSteps { get; set; }
+
     /// <summary>The picture the latest event showed, until the party moves or another replaces it.</summary>
     public Definition? Picture { get; set; }
 

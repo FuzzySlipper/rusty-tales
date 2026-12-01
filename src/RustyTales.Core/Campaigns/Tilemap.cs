@@ -492,15 +492,20 @@ public static class AutoTiler
     /// <summary>Returns the canonical <see cref="AreaMap"/> for <paramref name="area"/>, parsing <c>map</c> or synthesizing from its tilemap.</summary>
     public static AreaMap MapOf(RuleSet rules, Definition area)
     {
+        bool wrap = area.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.ValueKind == JsonValueKind.True;
         if (area.Json.TryGetProperty("map", out JsonElement mapEl))
         {
             List<string> rows = mapEl.EnumerateArray().Select(row => row.GetString()!).ToList();
-            return AreaMap.Parse(rows, [])!;
+            AreaMap parsed = AreaMap.Parse(rows, [])!;
+            parsed.Wrap = wrap;
+            return parsed;
         }
 
         if (rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap))
         {
-            return tilemap.SynthesizeAreaMap();
+            AreaMap synthesized = tilemap.SynthesizeAreaMap();
+            synthesized.Wrap = wrap;
+            return synthesized;
         }
 
         throw new InvalidOperationException($"Area '{area.QualifiedId}' has neither a map nor a compiled tilemap.");

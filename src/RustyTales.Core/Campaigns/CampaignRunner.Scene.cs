@@ -77,7 +77,8 @@ public sealed partial class CampaignRunner
         DiceRoller dice,
         List<PlayFact> facts,
         decimal? durationDays,
-        Creature? caster = null)
+        Creature? caster = null,
+        long? durationSteps = null)
     {
         Creature creature = character.ToCreature();
         Creature self = caster ?? creature;
@@ -129,13 +130,20 @@ public sealed partial class CampaignRunner
                         creature.Conditions.Add(condition);
                     }
 
-                    if (durationDays is decimal duration)
+                    if (durationSteps is long steps)
+                    {
+                        character.ConditionExpirySteps[condition] = checked(_state.ElapsedSteps + steps);
+                        character.ConditionExpiryDays.Remove(condition);
+                    }
+                    else if (durationDays is decimal duration)
                     {
                         character.ConditionExpiryDays[condition] = checked(_state.ElapsedDays + duration);
+                        character.ConditionExpirySteps.Remove(condition);
                     }
                     else
                     {
                         character.ConditionExpiryDays.Remove(condition);
+                        character.ConditionExpirySteps.Remove(condition);
                     }
 
                     facts.Add(new SceneConditionFact(member, character.Name, condition.Name, true)
@@ -148,6 +156,7 @@ public sealed partial class CampaignRunner
                 {
                     Definition condition = _rules.Reference(owner, $"{path}.condition");
                     character.ConditionExpiryDays.Remove(condition);
+                    character.ConditionExpirySteps.Remove(condition);
                     if (creature.Conditions.Remove(condition))
                     {
                         facts.Add(new SceneConditionFact(member, character.Name, condition.Name, false)
@@ -260,6 +269,11 @@ public sealed partial class CampaignRunner
         foreach (Definition condition in character.ConditionExpiryDays.Keys.Where(condition => !character.Conditions.Contains(condition)).ToList())
         {
             character.ConditionExpiryDays.Remove(condition);
+        }
+
+        foreach (Definition condition in character.ConditionExpirySteps.Keys.Where(condition => !character.Conditions.Contains(condition)).ToList())
+        {
+            character.ConditionExpirySteps.Remove(condition);
         }
     }
 }

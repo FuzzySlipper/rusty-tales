@@ -86,7 +86,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
             readout["pendingShop"] = state.PendingShop?.QualifiedId;
             readout["pendingTemple"] = state.PendingTemple?.QualifiedId;
             readout["pendingTraining"] = state.PendingTraining?.QualifiedId;
-            readout["pendingCombat"] = state.PendingCombat?.Event.QualifiedId;
+            readout["pendingCombat"] = state.PendingCombat?.Event?.QualifiedId ?? state.PendingCombat?.Encounter.QualifiedId;
             readout["areas"] = new JsonArray(rules.OfType(DefinitionTypes.Area).Select(area => (JsonNode)area.Id).ToArray());
             readout["events"] = new JsonArray(rules.OfType(DefinitionTypes.Event).Select(evt => (JsonNode)evt.Id).ToArray());
         }

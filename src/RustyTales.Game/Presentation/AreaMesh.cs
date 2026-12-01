@@ -46,10 +46,11 @@ internal static class AreaMesh
             for (int x = 0; x < map.Width; x++)
             {
                 // PlayerMap keeps undiscovered secret edges as Secret (wall); found ones become Door.
-                Edge north = map.EdgeOf(x, y, Facing.North);
-                Edge east = map.EdgeOf(x, y, Facing.East);
-                Edge south = map.EdgeOf(x, y, Facing.South);
-                Edge west = map.EdgeOf(x, y, Facing.West);
+                // One-way edges resolve per side: Door from the passable side, Wall from the blocked side.
+                Edge north = AreaMap.EffectiveEdge(map.EdgeOf(x, y, Facing.North), Facing.North);
+                Edge east = AreaMap.EffectiveEdge(map.EdgeOf(x, y, Facing.East), Facing.East);
+                Edge south = AreaMap.EffectiveEdge(map.EdgeOf(x, y, Facing.South), Facing.South);
+                Edge west = AreaMap.EffectiveEdge(map.EdgeOf(x, y, Facing.West), Facing.West);
                 bool n = north != Edge.Open;
                 bool e = east != Edge.Open;
                 bool s = south != Edge.Open;

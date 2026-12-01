@@ -13,6 +13,18 @@ public enum Edge
 
     /// <summary>A secret door: it remains hidden and blocks movement until discovered.</summary>
     Secret,
+
+    /// <summary>One-way passage passable moving north; solid wall from the north.</summary>
+    OneWayNorth,
+
+    /// <summary>One-way passage passable moving south; solid wall from the south.</summary>
+    OneWaySouth,
+
+    /// <summary>One-way passage passable moving east; solid wall from the east.</summary>
+    OneWayEast,
+
+    /// <summary>One-way passage passable moving west; solid wall from the west.</summary>
+    OneWayWest,
 }
 
 public enum Facing
@@ -91,17 +103,18 @@ public static class Facings
 public sealed class AreaMap : IGridTopology
 {
     public const string FormatDescription =
-        "rows of text: corners '+', horizontal edges of two characters ('--' wall, '  ' open, 'DD' door, 'SS' secret door), " +
-        "vertical edges of one ('|' wall, ' ' open, 'D' door, 'S' secret door), cell interiors of two characters (ignored). " +
+        "rows of text: corners '+', horizontal edges of two characters ('--' wall, '  ' open, 'DD' door, 'SS' secret door, '^^' one-way north, 'vv' one-way south), " +
+        "vertical edges of one ('|' wall, ' ' open, 'D' door, 'S' secret door, '>' one-way east, '<' one-way west), cell interiors of two characters (ignored). " +
         "Rows alternate between edge rows (\"+--+  +\") and cell rows (\"|  D  |\"), starting and ending with an edge row.";
 
     private readonly Edge[,] _horizontal;
     private readonly Edge[,] _vertical;
 
-    private AreaMap(int width, int height)
+    private AreaMap(int width, int height, bool wrap = false)
     {
         Width = width;
         Height = height;
+        Wrap = wrap;
         _horizontal = new Edge[width, height + 1];
         _vertical = new Edge[width + 1, height];
     }
@@ -110,11 +123,46 @@ public sealed class AreaMap : IGridTopology
 
     public int Height { get; }
 
+    /// <summary>Whether crossing a passable outer border edge wraps toroidally to the opposite side.</summary>
+    public bool Wrap { get; set; }
+
     public bool AllowsDiagonal => false;
 
     public bool Contains(int x, int y) => x >= 0 && y >= 0 && x < Width && y < Height;
 
     public bool Contains(GridCell cell) => Contains(cell.X, cell.Y);
+
+    /// <summary>
+    /// Resolves a directional one-way edge from the perspective of a mover or
+    /// viewer facing <paramref name="facing"/>: passable as <see cref="Edge.Door"/>
+    /// from its allowed direction and <see cref="Edge.Wall"/> from the opposite side.
+    /// </summary>
+    public static Edge EffectiveEdge(Edge edge, Facing facing) => edge switch
+    {
+        Edge.OneWayNorth => facing == Facing.North ? Edge.Door : Edge.Wall,
+        Edge.OneWaySouth => facing == Facing.South ? Edge.Door : Edge.Wall,
+        Edge.OneWayEast => facing == Facing.East ? Edge.Door : Edge.Wall,
+        Edge.OneWayWest => facing == Facing.West ? Edge.Door : Edge.Wall,
+        _ => edge,
+    };
+
+    /// <summary>Whether <paramref name="edge"/> is a one-way directional passage.</summary>
+    public static bool IsOneWay(Edge edge) => edge is Edge.OneWayNorth or Edge.OneWaySouth or Edge.OneWayEast or Edge.OneWayWest;
+
+    /// <summary>Computes the adjacent cell in <paramref name="facing"/>, wrapping toroidally when <see cref="Wrap"/> is true.</summary>
+    public (int X, int Y) StepFrom(int x, int y, Facing facing)
+    {
+        (int dx, int dy) = Facings.Step(facing);
+        int nx = x + dx;
+        int ny = y + dy;
+        if (Wrap)
+        {
+            nx = ((nx % Width) + Width) % Width;
+            ny = ((ny % Height) + Height) % Height;
+        }
+
+        return (nx, ny);
+    }
 
     public CellTraits TraitsAt(GridCell cell) => new(
         Passable: Contains(cell),
@@ -129,7 +177,7 @@ public sealed class AreaMap : IGridTopology
             return false;
         }
 
-        return EdgeOf(from.X, from.Y, facing) is Edge.Open or Edge.Door;
+        return EffectiveEdge(EdgeOf(from.X, from.Y, facing), facing) is Edge.Open or Edge.Door;
     }
 
     public bool BlocksSightBetween(GridCell from, GridCell to)
@@ -139,7 +187,7 @@ public sealed class AreaMap : IGridTopology
             return true;
         }
 
-        return EdgeOf(from.X, from.Y, facing) != Edge.Open;
+        return EffectiveEdge(EdgeOf(from.X, from.Y, facing), facing) != Edge.Open;
     }
 
     private static bool TryStepFacing(GridCell from, GridCell to, out Facing facing)
@@ -198,7 +246,7 @@ public sealed class AreaMap : IGridTopology
     /// <summary>Copies the map while replacing effective edge kinds, used for player-discovered or opened edges.</summary>
     public AreaMap WithEdges(Func<int, int, Facing, Edge, Edge> replace)
     {
-        AreaMap copy = new(Width, Height);
+        AreaMap copy = new(Width, Height, Wrap);
         for (int y = 0; y < Height; y++)
         {
             for (int x = 0; x < Width; x++)
@@ -331,11 +379,13 @@ public sealed class AreaMap : IGridTopology
                 "  " => Edge.Open,
                 "DD" => Edge.Door,
                 "SS" => Edge.Secret,
+                "^^" => Edge.OneWayNorth,
+                "vv" => Edge.OneWaySouth,
                 _ => null,
             };
             if (parsed is null)
             {
-                problems.Add((row, corner + 2, $"'{edge}' is not a horizontal edge. Use '--' wall, '  ' open, 'DD' door or 'SS' secret door."));
+                problems.Add((row, corner + 2, $"'{edge}' is not a horizontal edge. Use '--' wall, '  ' open, 'DD' door, 'SS' secret door, '^^' one-way north or 'vv' one-way south."));
             }
             else
             {
@@ -356,11 +406,13 @@ public sealed class AreaMap : IGridTopology
                 ' ' => Edge.Open,
                 'D' => Edge.Door,
                 'S' => Edge.Secret,
+                '>' => Edge.OneWayEast,
+                '<' => Edge.OneWayWest,
                 _ => null,
             };
             if (parsed is null)
             {
-                problems.Add((row, column + 1, $"'{text[column]}' is not a vertical edge. Use '|' wall, ' ' open, 'D' door or 'S' secret door."));
+                problems.Add((row, column + 1, $"'{text[column]}' is not a vertical edge. Use '|' wall, ' ' open, 'D' door, 'S' secret door, '>' one-way east or '<' one-way west."));
             }
             else
             {
@@ -430,6 +482,8 @@ public sealed class AreaMap : IGridTopology
         Edge.Wall => "--",
         Edge.Door => "DD",
         Edge.Secret => playerView ? "--" : "SS",
+        Edge.OneWayNorth => playerView ? "--" : "^^",
+        Edge.OneWaySouth => playerView ? "--" : "vv",
         _ => "  ",
     };
 
@@ -438,6 +492,8 @@ public sealed class AreaMap : IGridTopology
         Edge.Wall => '|',
         Edge.Door => 'D',
         Edge.Secret => playerView ? '|' : 'S',
+        Edge.OneWayEast => playerView ? '|' : '>',
+        Edge.OneWayWest => playerView ? '|' : '<',
         _ => ' ',
     };
 }

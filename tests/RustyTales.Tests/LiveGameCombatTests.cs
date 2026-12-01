@@ -58,7 +58,7 @@ public sealed class LiveGameCombatTests
             Run(session, engine, "{ \"action\": \"equip\", \"member\": 1, \"item\": \"classic:long_sword\" }");
             Run(session, engine, "{ \"action\": \"begin\" }");
             Assert.Equal(Screen.Combat, session.Screen);
-            Assert.Equal("tale:fight", session.Runner!.State.PendingCombat!.Event.QualifiedId);
+            Assert.Equal("tale:fight", session.Runner!.State.PendingCombat!.Event!.QualifiedId);
 
             bool reachedSecond = false;
             for (int step = 0; session.Runner.State.PendingCombat is not null && step < 300; step++)

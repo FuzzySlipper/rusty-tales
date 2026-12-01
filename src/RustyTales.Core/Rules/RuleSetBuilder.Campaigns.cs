@@ -23,6 +23,14 @@ public sealed partial class RuleSetBuilder
             {
                 CheckItem(definition);
             }
+            else if (definition.Type == DefinitionTypes.Condition)
+            {
+                CheckConditionStepOps(definition);
+            }
+            else if (definition.Type == DefinitionTypes.Area)
+            {
+                CheckAreaWandering(definition);
+            }
             else if (definition.Type == DefinitionTypes.Spell)
             {
                 CheckSpell(definition);
@@ -1374,6 +1382,11 @@ public sealed partial class RuleSetBuilder
             }
         }
 
+        if (definition.Json.TryGetProperty("each_step", out JsonElement stepOps))
+        {
+            CheckNonCombatOperations(definition, "item.each-step", "$.each_step", stepOps, "item step ticks");
+        }
+
         if (!hasUse)
         {
             return;
@@ -1386,17 +1399,78 @@ public sealed partial class RuleSetBuilder
             return;
         }
 
-        bool hasDuration = use.TryGetProperty("duration_days", out _);
+        bool hasDurationDays = use.TryGetProperty("duration_days", out _);
+        bool hasDurationSteps = use.TryGetProperty("duration_steps", out _);
+        bool hasCondition = CheckNonCombatOperations(definition, "item.use", "$.use.operations", operations, "consumable uses");
 
+        if (hasDurationDays && !hasCondition)
+        {
+            Error(definition, "item.use", "$.use.duration_days", "duration_days applies to an apply_condition operation; omit it for an immediate track change.");
+        }
+
+        if (hasDurationSteps && !hasCondition)
+        {
+            Error(definition, "item.use", "$.use.duration_steps", "duration_steps applies to an apply_condition operation; omit it for an immediate track change.");
+        }
+    }
+
+    private void CheckConditionStepOps(Definition definition)
+    {
+        if (definition.Json.TryGetProperty("each_step", out JsonElement stepOps))
+        {
+            CheckNonCombatOperations(definition, "condition.each-step", "$.each_step", stepOps, "condition step ticks");
+        }
+    }
+
+    private void CheckAreaWandering(Definition area)
+    {
+        if (!area.Json.TryGetProperty("wandering", out JsonElement wandering))
+        {
+            return;
+        }
+
+        CheckWanderingPolicyReferences(area, wandering, "$.wandering");
+        if (wandering.TryGetProperty("zones", out JsonElement zones))
+        {
+            foreach (JsonProperty zone in zones.EnumerateObject())
+            {
+                CheckWanderingPolicyReferences(area, zone.Value, $"$.wandering.zones.{zone.Name}");
+            }
+        }
+    }
+
+    private void CheckWanderingPolicyReferences(Definition area, JsonElement policy, string path)
+    {
+        bool hasEvent = policy.TryGetProperty("event", out _);
+        bool hasEncounters = policy.TryGetProperty("encounters", out _);
+        if (hasEvent && hasEncounters)
+        {
+            Error(area, "area.wandering", path, "A wandering policy may use \"event\" or \"encounters\", not both.");
+        }
+
+        if (_rules.References.TryGetValue((area, $"{path}.event"), out Definition? evt)
+            && evt.Json.GetProperty("kind").GetString() != "combat")
+        {
+            Error(area, "area.wandering", $"{path}.event", "A wandering event must have kind combat.");
+        }
+
+        if (hasEncounters && !policy.TryGetProperty("combat", out _) && _rules.OfType(DefinitionTypes.Combat).Count() != 1)
+        {
+            Error(area, "area.wandering", path, "Wandering encounters need \"combat\" when the module set does not define a single combat definition.");
+        }
+    }
+
+    private bool CheckNonCombatOperations(Definition definition, string rule, string operationsPath, JsonElement operations, string context)
+    {
         bool hasCondition = false;
         for (int index = 0; index < operations.GetArrayLength(); index++)
         {
             JsonElement operation = operations[index];
-            string path = $"$.use.operations[{index}]";
+            string path = $"{operationsPath}[{index}]";
             string op = operation.GetProperty("op").GetString()!;
             if (op is ("damage" or "heal") && !operation.TryGetProperty("track", out _))
             {
-                Error(definition, "item.use", $"{path}.track", $"A consumable {op} operation needs an explicit track; there is no combat track here.");
+                Error(definition, rule, $"{path}.track", $"A non-combat {op} operation needs an explicit track; there is no combat track here.");
             }
 
             if (op != "apply_condition")
@@ -1407,21 +1481,18 @@ public sealed partial class RuleSetBuilder
             hasCondition = true;
             if (operation.TryGetProperty("rounds", out _))
             {
-                Error(definition, "item.use", $"{path}.rounds", "Timed condition rounds belong to combat turns; consumable uses use duration_days for fictional campaign time.");
+                Error(definition, rule, $"{path}.rounds", $"Timed condition rounds belong to combat turns; {context} use duration_days or duration_steps.");
             }
 
             if (operation.TryGetProperty("values", out _))
             {
-                Error(definition, "item.use", $"{path}.values", "Consumable uses do not keep transient condition values; define the condition's durable state instead.");
+                Error(definition, rule, $"{path}.values", $"Non-combat {context} do not keep transient condition values; define the condition's durable state instead.");
             }
 
-            CheckDurableCondition(definition, "item.use", $"{path}.condition", "consumable uses");
+            CheckDurableCondition(definition, rule, $"{path}.condition", context);
         }
 
-        if (hasDuration && !hasCondition)
-        {
-            Error(definition, "item.use", "$.use.duration_days", "duration_days applies to an apply_condition operation; omit it for an immediate track change.");
-        }
+        return hasCondition;
     }
 
     private void CheckSpell(Definition definition)
@@ -1437,6 +1508,7 @@ public sealed partial class RuleSetBuilder
         bool returnToStart = field.TryGetProperty("return_to_start", out JsonElement returnValue) && returnValue.GetBoolean();
         bool hasText = field.TryGetProperty("text", out JsonElement textValue) && !string.IsNullOrWhiteSpace(textValue.GetString());
         bool hasDuration = field.TryGetProperty("duration_days", out _);
+        bool hasDurationSteps = field.TryGetProperty("duration_steps", out _);
 
         if (field.TryGetProperty("operations", out operations) && operations.GetArrayLength() == 0)
         {
@@ -1453,42 +1525,16 @@ public sealed partial class RuleSetBuilder
             Error(definition, "spell.field", "$.field.target", "Field spell operations need a target of \"self\", \"ally\" or \"party\", not \"none\".");
         }
 
-        bool hasCondition = false;
-        if (hasOperations)
-        {
-            for (int index = 0; index < operations.GetArrayLength(); index++)
-            {
-                JsonElement operation = operations[index];
-                string path = $"$.field.operations[{index}]";
-                string op = operation.GetProperty("op").GetString()!;
-                if (op is ("damage" or "heal") && !operation.TryGetProperty("track", out _))
-                {
-                    Error(definition, "spell.field", $"{path}.track", $"A field spell {op} operation needs an explicit track; there is no combat track here.");
-                }
-
-                if (op != "apply_condition")
-                {
-                    continue;
-                }
-
-                hasCondition = true;
-                if (operation.TryGetProperty("rounds", out _))
-                {
-                    Error(definition, "spell.field", $"{path}.rounds", "Timed condition rounds belong to combat turns; field spells use duration_days for fictional campaign time.");
-                }
-
-                if (operation.TryGetProperty("values", out _))
-                {
-                    Error(definition, "spell.field", $"{path}.values", "Field spells do not keep transient condition values; define the condition's durable state instead.");
-                }
-
-                CheckDurableCondition(definition, "spell.field", $"{path}.condition", "field spells");
-            }
-        }
+        bool hasCondition = hasOperations && CheckNonCombatOperations(definition, "spell.field", "$.field.operations", operations, "field spells");
 
         if (hasDuration && !hasCondition)
         {
             Error(definition, "spell.field", "$.field.duration_days", "duration_days applies to an apply_condition operation; omit it when the field spell applies no condition.");
+        }
+
+        if (hasDurationSteps && !hasCondition)
+        {
+            Error(definition, "spell.field", "$.field.duration_steps", "duration_steps applies to an apply_condition operation; omit it when the field spell applies no condition.");
         }
     }
 

@@ -11,7 +11,7 @@ namespace RustyTales.Core.Campaigns;
 /// </summary>
 public sealed class PendingCombatState
 {
-    public required Definition Event { get; init; }
+    public Definition? Event { get; init; }
 
     public required Definition Encounter { get; init; }
 

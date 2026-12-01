@@ -56,6 +56,25 @@ public sealed partial class CampaignRunner
             });
         }
 
+        long? durationSteps = null;
+        if (use.TryGetProperty("duration_steps", out _))
+        {
+            Creature creature = character.ToCreature();
+            Evaluator evaluator = new(_rules, dice);
+            durationSteps = Located(item, "$.use.duration_steps", () =>
+            {
+                decimal steps = evaluator.Evaluate(
+                    _rules.Expression(item, "$.use.duration_steps"),
+                    SceneScope(creature)).Number;
+                if (steps < 0)
+                {
+                    throw new ExpressionException("A consumable step duration must be nonnegative.", 0);
+                }
+
+                return (long)decimal.Truncate(steps);
+            });
+        }
+
         ItemCopy copy = pack.CopyAt(inventoryIndex)!;
         bool trackedUses = copy.Charges is not null || ItemProperties.DecayChance(item) is not null;
         (ItemCopy? remaining, Definition? decayedTo) = ItemProperties.ConsumeOneUse(_rules, copy, dice);
@@ -74,7 +93,72 @@ public sealed partial class CampaignRunner
             facts.Add(new ItemDecayFact(character.Name, item, decayedTo));
         }
 
-        ApplySceneOperations(item, "$.use.operations", operations, character, member, dice, facts, durationDays);
+        ApplySceneOperations(item, "$.use.operations", operations, character, member, dice, facts, durationDays, durationSteps: durationSteps);
+    }
+
+    private void AdvanceStep(DiceRoller dice, List<PlayFact> facts)
+    {
+        for (int index = 0; index < _state.Party.Count; index++)
+        {
+            Character character = _state.Party[index];
+            int member = index + 1;
+            foreach (Definition condition in character.Conditions.ToList())
+            {
+                if (condition.Json.TryGetProperty("each_step", out JsonElement stepOps))
+                {
+                    ApplySceneOperations(condition, "$.each_step", stepOps, character, member, dice, facts, null);
+                }
+            }
+
+            foreach (Definition equipped in character.Equipment.ToList())
+            {
+                if (equipped.Json.TryGetProperty("each_step", out JsonElement stepOps))
+                {
+                    ApplySceneOperations(equipped, "$.each_step", stepOps, character, member, dice, facts, null);
+                }
+            }
+
+            ExpireCharacterStepConditions(character, member, facts);
+        }
+    }
+
+    private void ExpireCharacterStepConditions(Character character, int? member, List<PlayFact> facts)
+    {
+        foreach ((Definition condition, long expiry) in character.ConditionExpirySteps
+            .Where(entry => entry.Value <= _state.ElapsedSteps)
+            .ToList())
+        {
+            character.ConditionExpirySteps.Remove(condition);
+            if (character.Conditions.Remove(condition) && member is int activeMember)
+            {
+                facts.Add(new SceneConditionFact(activeMember, character.Name, condition.Name, false));
+            }
+        }
+    }
+
+    private void DispelAntiMagicConditions(List<PlayFact> facts)
+    {
+        for (int index = 0; index < _state.Party.Count; index++)
+        {
+            Character character = _state.Party[index];
+            int member = index + 1;
+            foreach (Definition condition in character.Conditions.ToList())
+            {
+                bool stepTimed = character.ConditionExpirySteps.ContainsKey(condition);
+                bool magicTagged = HasDefinitionTag(condition, "magic");
+                if (!stepTimed && !magicTagged)
+                {
+                    continue;
+                }
+
+                character.ConditionExpirySteps.Remove(condition);
+                character.ConditionExpiryDays.Remove(condition);
+                if (character.Conditions.Remove(condition))
+                {
+                    facts.Add(new SceneConditionFact(member, character.Name, condition.Name, false));
+                }
+            }
+        }
     }
 
     private void ExpireConditions(List<PlayFact> facts)

@@ -364,7 +364,7 @@ public sealed partial class CampaignRunner
             }
             else
             {
-                throw new RuleFailure(new ModuleDiagnostic("save.combat", $"Combatant '{source.Id}' has no party or monster source.", pending.Event.Module, pending.Event.File, "$.combatants"));
+                throw new RuleFailure(new ModuleDiagnostic("save.combat", $"Combatant '{source.Id}' has no party or monster source.", (pending.Event ?? pending.Encounter).Module, (pending.Event ?? pending.Encounter).File, "$.combatants"));
             }
 
             if (member.Name != source.Name)
@@ -576,6 +576,52 @@ public sealed partial class CampaignRunner
         return facts;
     }
 
+    /// <summary>Whether the party's current cell is pitch dark and no party member has a "light"-tagged condition or equipped item.</summary>
+    public bool IsDarkAtParty() => CellFlag(_state.Area, _state.X, _state.Y, "darkness") && !HasPartyTag("light");
+
+    /// <summary>Whether the party's current cell is an anti-magic zone.</summary>
+    public bool IsAntiMagicAtParty() => CellFlag(_state.Area, _state.X, _state.Y, "antimagic");
+
+    /// <summary>Whether any active party member carries a condition or equipped item with <paramref name="tag"/>.</summary>
+    public bool HasPartyTag(string tag)
+    {
+        foreach (Character member in _state.Party)
+        {
+            if (member.Conditions.Any(condition => HasDefinitionTag(condition, tag))
+                || member.Equipment.Any(item => HasDefinitionTag(item, tag)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    internal static bool HasDefinitionTag(Definition definition, string tag)
+    {
+        if (!definition.Json.TryGetProperty("tags", out JsonElement tags) || tags.ValueKind != JsonValueKind.Array)
+        {
+            return false;
+        }
+
+        foreach (JsonElement item in tags.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.String && string.Equals(item.GetString(), tag, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool CellFlag(Definition area, int x, int y, string flag)
+    {
+        return CellOf(area, x, y) is (JsonElement cell, _)
+            && cell.TryGetProperty(flag, out JsonElement value)
+            && value.ValueKind == JsonValueKind.True;
+    }
+
     private void Move(Facing direction, DiceRoller dice, List<PlayFact> facts)
     {
         Definition area = _state.Area;
@@ -583,7 +629,7 @@ public sealed partial class CampaignRunner
         int startY = _state.Y;
         AreaMap map = Map(area);
         Edge raw = map.EdgeOf(_state.X, _state.Y, direction);
-        Edge edge = EdgeFor(map, _state.X, _state.Y, direction);
+        Edge edge = AreaMap.EffectiveEdge(EdgeFor(map, _state.X, _state.Y, direction), direction);
         if (raw == Edge.Door && edge == Edge.Door && !Open(direction, "move", dice, facts))
         {
             return;
@@ -601,24 +647,45 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        (int dx, int dy) = Facings.Step(direction);
-        (int x, int y) = (_state.X + dx, _state.Y + dy);
         if (edge is Edge.Wall or Edge.Secret)
         {
             facts.Add(new RefusedFact($"a wall blocks the way {Facings.Name(direction)}."));
             return;
         }
 
-        if (!map.Contains(x, y))
+        (int x, int y) = map.StepFrom(_state.X, _state.Y, direction);
+        if (!map.Wrap && !map.Contains(x, y))
         {
             facts.Add(new RefusedFact($"the edge of {_state.Area.Name} is {Facings.Name(direction)}."));
             return;
         }
 
         (_state.X, _state.Y) = (x, y);
+        _state.ElapsedSteps++;
         ClearPresentation();
+        if (CellFlag(_state.Area, x, y, "spinner"))
+        {
+            _state.Facing = (Facing)(dice.Roll(1, 4) - 1);
+        }
+
         facts.Add(new MovedFact(x, y, _state.Facing));
-        Trigger(dice, facts);
+        if (CellFlag(_state.Area, x, y, "antimagic"))
+        {
+            DispelAntiMagicConditions(facts);
+        }
+
+        AdvanceStep(dice, facts);
+        bool triggered = Trigger(dice, facts);
+        if (!triggered
+            && !_state.Ended
+            && _state.PendingCombat is null
+            && _state.PendingMenu is null
+            && _state.PendingShop is null
+            && _state.PendingTemple is null
+            && _state.PendingTraining is null)
+        {
+            RollWandering(dice, facts);
+        }
     }
 
     private void ClearPresentation()
@@ -629,16 +696,16 @@ public sealed partial class CampaignRunner
     }
 
     /// <summary>Runs the event of the cell the party just entered, if its facing and once-only rules allow.</summary>
-    private void Trigger(DiceRoller dice, List<PlayFact> facts)
+    private bool Trigger(DiceRoller dice, List<PlayFact> facts)
     {
         if (CellOf(_state.Area, _state.X, _state.Y) is not (JsonElement cell, int index) || !cell.TryGetProperty("event", out _))
         {
-            return;
+            return false;
         }
 
         if (cell.TryGetProperty("facing", out JsonElement facing) && facing.GetString() != Facings.Name(_state.Facing))
         {
-            return;
+            return false;
         }
 
         if (cell.TryGetProperty("once", out JsonElement once) && once.GetBoolean())
@@ -646,11 +713,124 @@ public sealed partial class CampaignRunner
             string key = $"{_state.Area.QualifiedId}@{_state.X},{_state.Y}";
             if (!_state.Fired.Add(key))
             {
-                return;
+                return false;
             }
         }
 
         RunChain(_rules.Reference(_state.Area, $"$.cells[{index}].event"), dice, facts);
+        return true;
+    }
+
+    /// <summary>Checks the current area's (or cell zone's) step-based wandering encounter policy.</summary>
+    private void RollWandering(DiceRoller dice, List<PlayFact> facts)
+    {
+        Definition area = _state.Area;
+        if (!area.Json.TryGetProperty("wandering", out JsonElement basePolicy))
+        {
+            return;
+        }
+
+        string? zone = CellOf(area, _state.X, _state.Y) is (JsonElement cell, _)
+            && cell.TryGetProperty("zone", out JsonElement zoneEl)
+            && zoneEl.ValueKind == JsonValueKind.String
+            ? zoneEl.GetString()
+            : null;
+        JsonElement? zonePolicy = zone is not null
+            && basePolicy.TryGetProperty("zones", out JsonElement zonesEl)
+            && zonesEl.TryGetProperty(zone, out JsonElement matchedZone)
+            ? matchedZone
+            : null;
+        string zonePath = zone is not null ? $"$.wandering.zones.{zone}" : "$.wandering";
+
+        bool TryPolicyField(string name, out JsonElement value, out string path)
+        {
+            if (zonePolicy is JsonElement zp && zp.TryGetProperty(name, out value))
+            {
+                path = $"{zonePath}.{name}";
+                return true;
+            }
+
+            if (basePolicy.TryGetProperty(name, out value))
+            {
+                path = $"$.wandering.{name}";
+                return true;
+            }
+
+            value = default;
+            path = "";
+            return false;
+        }
+
+        int every = TryPolicyField("every", out JsonElement everyEl, out _) ? everyEl.GetInt32() : 1;
+        if (every > 1 && _state.ElapsedSteps % every != 0)
+        {
+            return;
+        }
+
+        if (TryPolicyField("when", out _, out string whenPath) && !Evaluate(area, whenPath, dice).Boolean)
+        {
+            return;
+        }
+
+        decimal chance = TryPolicyField("chance", out JsonElement chanceEl, out _) ? chanceEl.GetDecimal() : 0m;
+        if (chance <= 0m || !dice.Chance(chance))
+        {
+            return;
+        }
+
+        if (TryPolicyField("event", out _, out string eventPath))
+        {
+            RunChain(_rules.Reference(area, eventPath), dice, facts);
+            return;
+        }
+
+        if (!TryPolicyField("encounters", out JsonElement encountersEl, out string encountersPath))
+        {
+            return;
+        }
+
+        List<(Definition Encounter, int Weight)> pool = [];
+        int totalWeight = 0;
+        for (int index = 0; index < encountersEl.GetArrayLength(); index++)
+        {
+            JsonElement entry = encountersEl[index];
+            string entryPath = $"{encountersPath}[{index}]";
+            if (entry.TryGetProperty("when", out _) && !Evaluate(area, $"{entryPath}.when", dice).Boolean)
+            {
+                continue;
+            }
+
+            Definition encounter = _rules.Reference(area, $"{entryPath}.encounter");
+            int weight = entry.TryGetProperty("weight", out JsonElement weightEl) ? weightEl.GetInt32() : 1;
+            pool.Add((encounter, weight));
+            totalWeight += weight;
+        }
+
+        if (totalWeight <= 0)
+        {
+            return;
+        }
+
+        long pick = dice.Roll(1, totalWeight);
+        Definition chosen = pool[^1].Encounter;
+        long cursor = 0;
+        foreach ((Definition encounter, int weight) in pool)
+        {
+            cursor += weight;
+            if (pick <= cursor)
+            {
+                chosen = encounter;
+                break;
+            }
+        }
+
+        Definition combat = TryPolicyField("combat", out _, out string combatPath)
+            ? _rules.Reference(area, combatPath)
+            : _rules.OfType(DefinitionTypes.Combat).Single();
+        if (StartFight(null, chosen, combat, dice, facts) is Definition next)
+        {
+            RunChain(next, dice, facts);
+        }
     }
 
     private void Choose(int number, DiceRoller dice, List<PlayFact> facts)
@@ -1123,20 +1303,25 @@ public sealed partial class CampaignRunner
 
     private Definition? Fight(Definition evt, DiceRoller dice, List<PlayFact> facts)
     {
+        Definition encounter = _rules.Reference(evt, "$.encounter");
+        Definition combat = evt.Json.TryGetProperty("combat", out _)
+            ? _rules.Reference(evt, "$.combat")
+            : _rules.OfType(DefinitionTypes.Combat).Single();
+        return StartFight(evt, encounter, combat, dice, facts);
+    }
+
+    private Definition? StartFight(Definition? evt, Definition encounter, Definition combat, DiceRoller dice, List<PlayFact> facts)
+    {
         if (_state.PendingCombat is not null)
         {
             throw new InvalidOperationException("A campaign combat is already pending.");
         }
 
-        Definition encounter = _rules.Reference(evt, "$.encounter");
         long combatSequence = checked(++_state.CombatSequence);
-        Definition combat = evt.Json.TryGetProperty("combat", out _)
-            ? _rules.Reference(evt, "$.combat")
-            : _rules.OfType(DefinitionTypes.Combat).Single();
         // Every campaign fight draws from its own keyed scope, so the same seed
         // rolls the same fight whether members are manual or automatic, and a
         // saved fight resumes without replaying the caller's command stream.
-        DiceRoller combatDice = dice.Keyed(_state.Seed, CombatScope(evt, combatSequence));
+        DiceRoller combatDice = dice.Keyed(_state.Seed, CombatScope(evt ?? encounter, combatSequence));
         List<CombatItemCopy>? sharedItems = Packs.Shared ? Combatant.SharedPackItems(_state.Inventory) : null;
         List<Combatant> party = _state.Party.Select(character => Combatant.FromCharacter(_rules, character, sharedItems)).ToList();
         List<CombatSide> sides = Encounters.Distinct(
@@ -1180,7 +1365,7 @@ public sealed partial class CampaignRunner
         return _combat.Phase == CombatPhase.Ended ? CompleteCombat(combatDice, facts) : null;
     }
 
-    private string CombatScope(Definition evt, long combatSequence) => $"tales.campaign.combat.{combatSequence}.{evt.QualifiedId}";
+    private string CombatScope(Definition owner, long combatSequence) => $"tales.campaign.combat.{combatSequence}.{owner.QualifiedId}";
 
     private void ApplyDefaultControllers(CombatRunner combat)
     {
@@ -1260,7 +1445,7 @@ public sealed partial class CampaignRunner
 
         CombatResult result = _combat.Result();
         SyncParty(result.Sides[0], pending.Participants);
-        bool drawFlees = result.Winner is null && pending.Event.Json.TryGetProperty("flee_on_draw", out JsonElement draw) && draw.GetBoolean();
+        bool drawFlees = result.Winner is null && pending.Event?.Json.TryGetProperty("flee_on_draw", out JsonElement draw) == true && draw.GetBoolean();
         FightOutcome outcome = result.FledSide is not null || drawFlees
             ? FightOutcome.Fled
             : result.Winner switch
@@ -1280,17 +1465,19 @@ public sealed partial class CampaignRunner
             : 0;
         if (earned > 0)
         {
-            Award(pending.Event, "$.encounter", earned, false, result.Sides[0].Members.Select(member => !member.Defeated).ToList(), dice, facts);
+            Award(pending.Event ?? pending.Encounter, pending.Event is null ? "$" : "$.encounter", earned, false, result.Sides[0].Members.Select(member => !member.Defeated).ToList(), dice, facts);
         }
 
         pending.Finalized = true;
-        Definition? next = outcome switch
-        {
-            FightOutcome.Won => Next(pending.Event, "$.on_win"),
-            FightOutcome.Undecided => Next(pending.Event, "$.on_draw"),
-            FightOutcome.Fled => Next(pending.Event, "$.on_flee"),
-            _ => pending.Event.Json.TryGetProperty("on_lose", out _) ? Next(pending.Event, "$.on_lose") : null,
-        };
+        Definition? next = pending.Event is null
+            ? null
+            : outcome switch
+            {
+                FightOutcome.Won => Next(pending.Event, "$.on_win"),
+                FightOutcome.Undecided => Next(pending.Event, "$.on_draw"),
+                FightOutcome.Fled => Next(pending.Event, "$.on_flee"),
+                _ => pending.Event.Json.TryGetProperty("on_lose", out _) ? Next(pending.Event, "$.on_lose") : null,
+            };
         if (outcome == FightOutcome.Lost && next is null)
         {
             _state.Ended = true;
@@ -1368,8 +1555,14 @@ public sealed partial class CampaignRunner
         return new FightMember(member.Name, member.Side, monster, characterClass, member.Start, member.Max, member.Position, id);
     }
 
-    private CombatSetup? Setup(Definition evt)
+    private CombatSetup? Setup(Definition? evt)
     {
+        bool antiMagic = IsAntiMagicAtParty();
+        if (evt is null)
+        {
+            return antiMagic ? new CombatSetup([], AntiMagic: true) : null;
+        }
+
         List<Cell?> starts = [];
         Cell? party = Coordinate(evt, "$.party_start");
         Cell? monsters = Coordinate(evt, "$.monsters_start");
@@ -1381,12 +1574,12 @@ public sealed partial class CampaignRunner
 
         if (!evt.Json.TryGetProperty("surprise", out JsonElement surprise))
         {
-            return starts.Count == 0 ? null : new CombatSetup(starts);
+            return starts.Count == 0 && !antiMagic ? null : new CombatSetup(starts, AntiMagic: antiMagic);
         }
 
         int side = surprise.GetString() == "party" ? 0 : 1;
         decimal rounds = evt.Json.TryGetProperty("surprise_rounds", out JsonElement count) ? count.GetInt32() : 1;
-        return new CombatSetup(starts, side, rounds);
+        return new CombatSetup(starts, side, rounds, antiMagic);
     }
 
     private static Cell? Coordinate(Definition owner, string path)
@@ -1437,11 +1630,17 @@ public sealed partial class CampaignRunner
 
     private LookFact Look()
     {
+        string? zone = CellOf(_state.Area, _state.X, _state.Y) is (JsonElement cell, _) && cell.TryGetProperty("zone", out JsonElement found) ? found.GetString() : null;
+        if (IsDarkAtParty())
+        {
+            return new LookFact(_state.Area.Name, _state.X, _state.Y, _state.Facing, [], zone, Dark: true);
+        }
+
         AreaMap map = Map(_state.Area);
         List<string> sides = [];
         foreach (Facing side in new[] { _state.Facing, Facings.Turn(_state.Facing, 1), Facings.Turn(_state.Facing, 2), Facings.Turn(_state.Facing, 3) })
         {
-            string what = EdgeFor(map, _state.X, _state.Y, side) switch
+            string what = AreaMap.EffectiveEdge(EdgeFor(map, _state.X, _state.Y, side), side) switch
             {
                 Edge.Wall or Edge.Secret => "wall",
                 Edge.Door => "door",
@@ -1450,7 +1649,6 @@ public sealed partial class CampaignRunner
             sides.Add($"{Facings.Name(side)}: {what}");
         }
 
-        string? zone = CellOf(_state.Area, _state.X, _state.Y) is (JsonElement cell, _) && cell.TryGetProperty("zone", out JsonElement found) ? found.GetString() : null;
         return new LookFact(_state.Area.Name, _state.X, _state.Y, _state.Facing, sides, zone);
     }
 

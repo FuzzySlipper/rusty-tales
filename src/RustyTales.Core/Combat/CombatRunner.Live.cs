@@ -520,9 +520,9 @@ public sealed partial class CombatRunner
             return Refused($"{actor.Name} cannot afford {use.Name}.");
         }
 
-        if (use.Spell is Definition spell && !actor.CanCast(spell))
+        if (use.Spell is Definition spell && (_setup?.AntiMagic == true || !actor.CanCast(spell)))
         {
-            return Refused($"{actor.Name} cannot cast {use.Name}.");
+            return Refused(_setup?.AntiMagic == true ? "Magic fails in an anti-magic zone." : $"{actor.Name} cannot cast {use.Name}.");
         }
 
         if (!actor.CanUseItem(use))
@@ -585,9 +585,9 @@ public sealed partial class CombatRunner
             return Refused($"{actor.Name} cannot afford {use.Name}.");
         }
 
-        if (use.Spell is Definition spell && !actor.CanCast(spell))
+        if (use.Spell is Definition spell && (_setup?.AntiMagic == true || !actor.CanCast(spell)))
         {
-            return Refused($"{actor.Name} cannot cast {use.Name}.");
+            return Refused(_setup?.AntiMagic == true ? "Magic fails in an anti-magic zone." : $"{actor.Name} cannot cast {use.Name}.");
         }
 
         if (!actor.CanUseItem(use))
@@ -980,6 +980,8 @@ public sealed partial class CombatRunner
                     ? "Not enough actions remaining"
                     : !actor.CanUseItem(use)
                         ? "No item uses remaining"
+                    : use.Spell is Definition && _setup?.AntiMagic == true
+                        ? "Magic fails in an anti-magic zone"
                     : use.Spell is Definition spell && !actor.CanCast(spell)
                         ? "No spell uses remaining"
                         : !available

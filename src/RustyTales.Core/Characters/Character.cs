@@ -208,6 +208,9 @@ public sealed class Character
     /// <summary>Absolute fictional campaign days when durable conditions end, keyed on this character's conditions.</summary>
     public Dictionary<Definition, decimal> ConditionExpiryDays { get; } = [];
 
+    /// <summary>Absolute exploration step counts when step-timed durable conditions end, keyed on this character's conditions.</summary>
+    public Dictionary<Definition, long> ConditionExpirySteps { get; } = [];
+
     public Definition? Npc { get; set; }
 
     /// <summary>The current expedition perception result, when one was resolved.</summary>
@@ -244,6 +247,11 @@ public sealed class Character
         foreach (var entry in ConditionExpiryDays)
         {
             copy.ConditionExpiryDays.Add(entry.Key, entry.Value);
+        }
+
+        foreach (var entry in ConditionExpirySteps)
+        {
+            copy.ConditionExpirySteps.Add(entry.Key, entry.Value);
         }
 
         copy.MilestoneFeatures.AddRange(MilestoneFeatures);

@@ -304,6 +304,7 @@ public static partial class DefinitionTypes
             new("prevents_actions", new BooleanKind(), false, "If true, a creature with the condition takes no actions."),
             new("each_turn", new ListKind(new OperationKind(Roots.Self | Roots.Condition | Roots.Combat)), false, "Operations at the start of each of the creature's turns, for example ongoing damage (\"to\" must be self)."),
             new("end_of_turn", new ListKind(new OperationKind(Roots.Self | Roots.Condition | Roots.Combat)), false, "Operations at the end of each of the creature's turns, for example a save that ends the condition."),
+            new("each_step", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "identify", "uncurse"])), false, "Operations run on the character on each exploration step while this durable condition lasts (for example poison HP drain); damage and heal need an explicit track."),
             new("on_apply", new ListKind(new OperationKind(Roots.Self | Roots.Condition | Roots.Combat)), false, "Operations when the condition is applied, on its holder (\"to\" must be self), reading the values it was applied with."),
             new("rounds_end", new EnumKind(["turn_end", "turn_start"]), false, "When its rounds count down: at the end of each of the holder's turns (\"turn_end\", the default; 1 round covers the holder's next turn) or at the start (\"turn_start\"; 1 round lasts until the holder's next turn begins, as a raised shield or a dodge does)."),
             new("instant", new BooleanKind(), false, "If true, applying it only runs its on_apply operations: the creature never has it, and no one sees it come and go. A shared procedure such as absorbing a hit, applied with values like { \"shifts\": \"check.margin\" }."),
@@ -334,12 +335,15 @@ public static partial class DefinitionTypes
             new("parameters", new MapKind(new TextKind(), Shared.CombatNumber), false, "Values the item gives actions used with it (uses with from_item), for example { \"damage\": \"1d8\" }. May read target, for example to deal more against large creatures or target.tag.<tag>."),
             Shared.Tags,
             new("modifiers", new ListKind(Shared.Modifier), false, "Modifiers while equipped, for example armour lowering \"ac\" or halving \"fire\" damage."),
+            new("each_step", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "identify", "uncurse"])), false, "Operations run on the wearer on each exploration step while this item is equipped (for example healing rings or cursed HP drain); damage and heal need an explicit track."),
             new("use", new ObjectKind(
             [
                 new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "identify", "uncurse"])), true,
                     "Existing track, condition, identify and uncurse operations performed on the selected party member; damage and heal need an explicit track."),
                 new("duration_days", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false,
                     "Optional nonnegative fictional campaign-day expression for conditions applied by this item; evaluated once on use, with time advancing only through authored rest or training."),
+                new("duration_steps", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false,
+                    "Optional nonnegative exploration-step expression for conditions applied by this item; evaluated once on use, expiring as the party walks."),
             ]), false,
                 "An out-of-combat item use. Spends one charge, rolls decay_chance, or consumes the copy (replacing with decay_to if set); campaign use does not support combat rounds or transient condition values."),
             new("combat_use", new ObjectKind(
@@ -388,6 +392,7 @@ public static partial class DefinitionTypes
                 new("target", new EnumKind(["self", "ally", "party", "none"]), true, "Who the field spell affects: \"self\" (the caster), \"ally\" (a chosen party member), \"party\" (every active party member), or \"none\" (utility spells such as locate or return_to_start)."),
                 new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Target | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "identify", "uncurse"])), false, "Track, durable-condition, identify and uncurse operations run on each recipient (self is the caster and target is the recipient; damage and heal need an explicit track)."),
                 new("duration_days", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false, "Optional nonnegative fictional campaign-day expression for durable conditions applied by this spell; evaluated once on cast."),
+                new("duration_steps", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false, "Optional nonnegative exploration-step expression for durable conditions applied by this spell (such as light or ward spells); evaluated once on cast."),
                 new("locate", new BooleanKind(), false, "If true, reports the party's current area, coordinates, facing, zone and adjacent walls/doors."),
                 new("return_to_start", new BooleanKind(), false, "If true, teleports the party back to the campaign's start area and entry point."),
                 new("text", new TextKind(), false, "Optional narration printed when the spell is cast outside combat."),

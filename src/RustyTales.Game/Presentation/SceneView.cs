@@ -54,6 +54,7 @@ internal sealed class SceneView : IDisposable
     private ulong? _viewRevision;
     private bool _showingArea;
     private bool _showingOverhead;
+    private bool _isDark;
     private ResolvedTilemap? _overheadTilemap;
     private string? _areaKey;
     private string? _cameraAreaId;
@@ -156,6 +157,8 @@ internal sealed class SceneView : IDisposable
             else if (session.Screen == Screen.Play)
             {
                 _showingArea = true;
+                bool dark = runner.IsDarkAtParty();
+                SetDarkness(dark);
                 ResolvedTilemap? overheadTm = null;
                 bool isOverhead = AutoTiler.ViewOf(state.Area) == "overhead"
                     && rules.AreaTilemaps.TryGetValue(state.Area, out overheadTm);
@@ -163,7 +166,7 @@ internal sealed class SceneView : IDisposable
                 _overheadTilemap = isOverhead ? overheadTm : null;
 
                 ShowArea(rules, session.Set, runner, state.Area, facts);
-                ShowProps(runner, state.Area, facts);
+                ShowProps(runner, state.Area, facts, dark);
                 if (isOverhead)
                 {
                     UpdateTorch(false, Vector3.Zero);
@@ -226,6 +229,7 @@ internal sealed class SceneView : IDisposable
 
         if (!_showingArea)
         {
+            SetDarkness(false);
             StopPicture();
             RetirePartyLeader();
             UpdateTorch(false, Vector3.Zero);
@@ -503,10 +507,42 @@ internal sealed class SceneView : IDisposable
         _partyLeaderKey = null;
     }
 
+    private void SetDarkness(bool dark)
+    {
+        if (dark == _isDark)
+        {
+            return;
+        }
+
+        _isDark = dark;
+        _engine.Graphics.UpdateLight(new LightUpdateRequest(_hemisphereLight, new LightRequest(
+            HemisphereLightId,
+            false,
+            0,
+            new LightDescriptor(
+                LightKind.Hemisphere,
+                new Vector3(0.86f, 0.82f, 0.76f),
+                dark ? 0.02f : 0.65f,
+                true,
+                Vector3.Zero,
+                -Vector3.UnitY,
+                false,
+                0,
+                0,
+                0,
+                0,
+                LightShadowIntent.Disabled,
+                0,
+                0,
+                false,
+                new Vector3(0.76f, 0.68f, 0.60f)))));
+    }
+
     private void UpdateTorch(bool enabled, Vector3 eye)
     {
-        Vector3 position = enabled ? eye + new Vector3(0, 0.1f, 0) : Vector3.Zero;
-        _engine.Graphics.UpdateLight(new LightUpdateRequest(_torchLight, TorchRequest(enabled, position)));
+        bool lit = enabled && !_isDark;
+        Vector3 position = lit ? eye + new Vector3(0, 0.1f, 0) : Vector3.Zero;
+        _engine.Graphics.UpdateLight(new LightUpdateRequest(_torchLight, TorchRequest(lit, position)));
     }
 
     private static LightRequest TorchRequest(bool enabled, Vector3 position)
@@ -656,12 +692,12 @@ internal sealed class SceneView : IDisposable
         }
     }
 
-    private void ShowProps(CampaignRunner runner, Definition area, List<AppearanceFact> facts)
+    private void ShowProps(CampaignRunner runner, Definition area, List<AppearanceFact> facts, bool dark)
     {
         ulong id = PropObjects;
         foreach (Prop prop in _props)
         {
-            bool there = prop.HiddenPath is null || !runner.IsTrue(area, prop.HiddenPath);
+            bool there = !dark && (prop.HiddenPath is null || !runner.IsTrue(area, prop.HiddenPath));
             facts.Add(new AppearanceFact(id++, false, 0, prop.Placement, prop.Figure, there, RenderLayer.Scene));
         }
     }
@@ -951,11 +987,11 @@ internal sealed class SceneView : IDisposable
     }
 
     /// <summary>Stage backdrop for first-person and side-view combat: event picture, else cell backdrop, else combat event's cell backdrop, else area wall tile.</summary>
-    private (Material Material, UvRect Frame, bool Tile)? CombatBackdrop(RuleSet rules, ModuleSet set, CampaignState state, Definition combatEvent)
+    private (Material Material, UvRect Frame, bool Tile)? CombatBackdrop(RuleSet rules, ModuleSet set, CampaignState state, Definition? combatEvent)
     {
-        Definition? picture = combatEvent.Json.TryGetProperty("picture", out _)
+        Definition? picture = combatEvent is not null && combatEvent.Json.TryGetProperty("picture", out _)
             ? rules.Reference(combatEvent, "$.picture")
-            : Backdrop(rules, state) ?? EventCellBackdrop(rules, state.Area, combatEvent);
+            : Backdrop(rules, state) ?? (combatEvent is null ? null : EventCellBackdrop(rules, state.Area, combatEvent));
         if (picture is not null && Media.MediaOf(picture) == "image" && ArtFor(set, picture) is Art pictureArt)
         {
             return (pictureArt.Material, new UvRect(0, 0, 1, 1), false);

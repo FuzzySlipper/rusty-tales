@@ -60,6 +60,36 @@ internal static class MapCommand
                     notes.Add($"event {evt.GetString()}{(once ? ", once" : "")}{(facing.Length > 0 ? $", facing {facing}" : "")}");
                 }
 
+                if (cell.TryGetProperty("darkness", out JsonElement darkEl) && darkEl.GetBoolean())
+                {
+                    if (mark == "  ")
+                    {
+                        mark = "DK";
+                    }
+
+                    notes.Add("darkness");
+                }
+
+                if (cell.TryGetProperty("antimagic", out JsonElement antiEl) && antiEl.GetBoolean())
+                {
+                    if (mark == "  ")
+                    {
+                        mark = "AM";
+                    }
+
+                    notes.Add("antimagic");
+                }
+
+                if (cell.TryGetProperty("spinner", out JsonElement spinEl) && spinEl.GetBoolean())
+                {
+                    if (mark == "  ")
+                    {
+                        mark = "SP";
+                    }
+
+                    notes.Add("spinner");
+                }
+
                 if (cell.TryGetProperty("zone", out JsonElement zone))
                 {
                     notes.Add($"zone {zone.GetString()}");
@@ -86,13 +116,13 @@ internal static class MapCommand
         string rendered = map.Render(markers, parsed.Has("--player"));
         if (output.Json)
         {
-            output.WriteJson(new { ok = true, area = area.QualifiedId, name = area.Name, width = map.Width, height = map.Height, rows = rendered.TrimEnd('\n').Split('\n'), legend });
+            output.WriteJson(new { ok = true, area = area.QualifiedId, name = area.Name, width = map.Width, height = map.Height, wrap = map.Wrap, rows = rendered.TrimEnd('\n').Split('\n'), legend });
             return TalesCli.Ok;
         }
 
-        output.Line($"{area.Name} ({area.QualifiedId}), {map.Width} x {map.Height}; x runs east, y south, from 0");
+        output.Line($"{area.Name} ({area.QualifiedId}), {map.Width} x {map.Height}{(map.Wrap ? " (toroidal wrap)" : "")}; x runs east, y south, from 0");
         output.Line(rendered.TrimEnd('\n'));
-        output.Line("Legend: '--' '|' wall, 'DD' 'D' door, 'SS' 'S' secret door; !1 once-only event, !<arrow> event when facing that way, <arrow><letter> entry.");
+        output.Line("Legend: '--' '|' wall, 'DD' 'D' door, 'SS' 'S' secret door, '^^' 'vv' '>' '<' one-way; DK dark, AM anti-magic, SP spinner, !1 once-only event, !<arrow> event when facing that way, <arrow><letter> entry.");
         foreach (string line in legend)
         {
             output.Line($"  {line}");

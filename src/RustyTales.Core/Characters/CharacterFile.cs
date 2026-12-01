@@ -103,6 +103,7 @@ public static class CharacterFile
         new("prepared", new Definitions.ListKind(new Definitions.ReferenceKind("spell")), false, "Unspent prepared copies; omit for the full plan."),
         new("conditions", new Definitions.ListKind(new Definitions.ReferenceKind("condition")), true, "Held conditions."),
         new("condition_expiry", new Definitions.MapKind(new Definitions.ReferenceKind("condition"), new Definitions.NumberKind()), false, "Absolute fictional campaign days when held durable conditions end; every key must also be in conditions."),
+        new("condition_expiry_steps", new Definitions.MapKind(new Definitions.ReferenceKind("condition"), new Definitions.IntegerKind()), false, "Absolute exploration step count when held step-timed durable conditions end; every key must also be in conditions."),
         new("portrait", new Definitions.ReferenceKind("asset", "picture"), false, "Portrait art (a picture slot; use the portrait tag to mark chooser art)."),
         new("look", new Definitions.ObjectKind(
         [
@@ -388,6 +389,17 @@ public static class CharacterFile
                 foreach ((Definition condition, decimal days) in character.ConditionExpiryDays.OrderBy(entry => entry.Key.QualifiedId, StringComparer.Ordinal))
                 {
                     writer.WriteNumber(condition.QualifiedId, days);
+                }
+
+                writer.WriteEndObject();
+            }
+
+            if (character.ConditionExpirySteps.Count > 0)
+            {
+                writer.WriteStartObject("condition_expiry_steps");
+                foreach ((Definition condition, long steps) in character.ConditionExpirySteps.OrderBy(entry => entry.Key.QualifiedId, StringComparer.Ordinal))
+                {
+                    writer.WriteNumber(condition.QualifiedId, steps);
                 }
 
                 writer.WriteEndObject();
@@ -723,6 +735,7 @@ public static class CharacterFile
 
             ReadList(root, "conditions", DefinitionTypes.Condition, character.Conditions);
             ReadConditionExpiry(root, character);
+            ReadConditionExpirySteps(root, character);
             ReadList(root, "spells", DefinitionTypes.Spell, character.Spells);
             for (int index = 0; index < character.Spells.Count; index++)
             {
@@ -869,6 +882,44 @@ public static class CharacterFile
                 }
 
                 character.ConditionExpiryDays[condition] = days;
+            }
+        }
+
+        private void ReadConditionExpirySteps(JsonElement root, Character character)
+        {
+            if (!root.TryGetProperty("condition_expiry_steps", out JsonElement expiry))
+            {
+                return;
+            }
+
+            if (expiry.ValueKind != JsonValueKind.Object)
+            {
+                Error("$.condition_expiry_steps", "condition_expiry_steps must be an object mapping condition IDs to absolute exploration step counts.");
+                return;
+            }
+
+            foreach (JsonProperty entry in expiry.EnumerateObject())
+            {
+                string path = $"$.condition_expiry_steps.{entry.Name}";
+                Definition? condition = Resolve(entry.Name, path, DefinitionTypes.Condition);
+                if (condition is null)
+                {
+                    continue;
+                }
+
+                if (entry.Value.ValueKind != JsonValueKind.Number || !entry.Value.TryGetInt64(out long steps) || steps < 0)
+                {
+                    Error(path, "condition_expiry_steps values must be nonnegative whole numbers.");
+                    continue;
+                }
+
+                if (!character.Conditions.Contains(condition))
+                {
+                    Error(path, $"{condition.QualifiedId} is in condition_expiry_steps but not in conditions.");
+                    continue;
+                }
+
+                character.ConditionExpirySteps[condition] = steps;
             }
         }
 

@@ -123,6 +123,8 @@ internal static partial class SessionProjection
                 ["x"] = state.X,
                 ["y"] = state.Y,
                 ["facing"] = Facings.Name(state.Facing),
+                ["dark"] = runner.IsDarkAtParty(),
+                ["antimagic"] = runner.IsAntiMagicAtParty(),
             };
             projection["map"] = Map(runner, state);
             projection["menu"] = new JsonArray(runner.MenuOptions().Select(option => (JsonNode)new JsonObject
@@ -132,6 +134,7 @@ internal static partial class SessionProjection
             }).ToArray());
             projection["commands"] = CampaignRunner.CommandList;
             projection["elapsedDays"] = state.ElapsedDays;
+            projection["elapsedSteps"] = state.ElapsedSteps;
             projection["training"] = runner.Training()?.Text;
             projection["shop"] = runner.Shop() is ShopFact shop ? new JsonObject
             {
@@ -1378,9 +1381,14 @@ internal static partial class SessionProjection
         return result;
     }
 
-    /// <summary>The area as the CLI's player view draws it, with the party as an arrow.</summary>
+    /// <summary>The area as the CLI's player view draws it, with the party as an arrow; hidden while in pitch darkness.</summary>
     private static string Map(CampaignRunner runner, CampaignState state)
     {
+        if (runner.IsDarkAtParty())
+        {
+            return "";
+        }
+
         AreaMap map = runner.PlayerMap(state.Area);
         string arrow = state.Facing switch
         {
@@ -1395,7 +1403,8 @@ internal static partial class SessionProjection
     private static JsonObject Workbench(GameSession session)
     {
         CampaignState? state = session.Runner?.State;
-        string? activeEvent = state?.PendingCombat?.Event.QualifiedId
+        string? activeEvent = state?.PendingCombat?.Event?.QualifiedId
+            ?? state?.PendingCombat?.Encounter.QualifiedId
             ?? state?.PendingMenu?.QualifiedId
             ?? state?.PendingShop?.QualifiedId
             ?? state?.PendingTemple?.QualifiedId

@@ -136,19 +136,45 @@ public static partial class DefinitionTypes
         }
         """);
 
+    internal static readonly ObjectKind WanderingEncounterEntryKind = new(
+    [
+        new("encounter", new ReferenceKind("encounter"), true, "The encounter that starts if this entry is picked."),
+        new("weight", new IntegerKind(), false, "Relative weight (positive whole number, defaults to 1)."),
+        new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; entry is eligible only while true."),
+    ]);
+
+    internal static readonly IReadOnlyList<Field> WanderingPolicyFields =
+    [
+        new("chance", new NumberKind(), false, "Probability from 0 to 1 rolled on each check step (defaults to 0 when only zone overrides roll)."),
+        new("every", new IntegerKind(), false, "Check only when elapsed steps is a multiple of this positive whole number (defaults to 1)."),
+        new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; wandering encounters roll only while true."),
+        new("combat", new ReferenceKind("combat"), false, "Combat rules definition used for weighted encounters; defaults to the ruleset's sole combat definition."),
+        new("event", new ReferenceKind("event"), false, "Optional combat event to run instead of weighted encounters (for custom flee/win/lose chains)."),
+        new("encounters", new ListKind(WanderingEncounterEntryKind), false, "Weighted encounter pool picked deterministically when a wandering check triggers."),
+    ];
+
     public static DefinitionType Area { get; } = new(
         "area",
-        "A map: either a first-person edge-wall grid (\"map\") or an Ultima-style 2D overhead tilemap (\"view\": \"overhead\" with \"tilemap\", and optional \"map\"), plus cell features and named entry points.",
+        "A map: either a first-person edge-wall grid (\"map\") or an Ultima-style 2D overhead tilemap (\"view\": \"overhead\" with \"tilemap\", and optional \"map\"), plus cell features, optional step wandering policy and named entry points.",
         [
             new("name", new TextKind(), true, "Display name."),
             new("view", new EnumKind(["first_person", "overhead"]), false, "How this area is explored: \"first_person\" (3D dungeon corridor view, the default) or \"overhead\" (2D top-down tilemap view with cardinal movement)."),
             new("map", new ListKind(new TextKind()), false, "The edge-wall grid as " + Campaigns.AreaMap.FormatDescription + " Required for first_person areas; optional for overhead areas that define tilemap."),
+            new("wrap", new BooleanKind(), false, "If true, stepping across a passable outer border edge wraps toroidally to the opposite edge of the map."),
             new("tilemap", TilemapFieldKind, false, "Multi-layer 2D auto-tiled tilemap. Required for overhead areas without map; optional on areas with map."),
             new("wall_set", new ReferenceKind("asset", "wall_set"), false, "The image the first-person view draws the area with (a wall_set slot: wall and door regions)."),
+            new("wandering", new ObjectKind(
+            [
+                .. WanderingPolicyFields,
+                new("zones", new MapKind(new TextKind(), new ObjectKind(WanderingPolicyFields)), false, "Optional per-zone overrides (for example higher rates or separate encounter pools inside \"lair\" or \"room\" zones)."),
+            ]), false, "Step-based wandering encounter policy checked after movement when no cell event interrupted."),
             new("cells", new ListKind(new ObjectKind(
             [
                 new("at", new ListKind(new IntegerKind(), 2), true, "[x, y] of the cell; x west to east and y north to south, from 0."),
                 new("zone", new TextKind(), false, "A zone tag for the cell."),
+                new("darkness", new BooleanKind(), false, "If true, this cell is pitch dark: distant walls, props and automap are obscured unless any party member has a condition or equipped item tagged \"light\"."),
+                new("antimagic", new BooleanKind(), false, "If true, entering this cell dispels step-timed and \"magic\"-tagged conditions and blocks spellcasting while here."),
+                new("spinner", new BooleanKind(), false, "If true, entering this cell silently randomizes the party's facing."),
                 new("backdrop", new ReferenceKind("asset", "picture"), false, "The picture shown over the view in the cell (a picture slot)."),
                 new("prop", new ObjectKind(
                 [
