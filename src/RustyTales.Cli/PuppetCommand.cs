@@ -70,9 +70,11 @@ internal static class PuppetCommand
         + "      Generates a 73-frame style-preserving H3 REF2VA orbit clip from the guide and reference painting(s).\n"
         + "  tales puppet orbit bank <char-dir> [--guide-from <base-dir>] [--step 3]\n"
         + "      Segments orbit frames into a 24-angle 3D-depth-aware per-part view bank with analytical occlusion filtering.\n"
-        + "  tales puppet orbit build <char-dir>\n"
-        + "      Compiles one multi-facing Catchlight .clm (build/orbit.clm) holding all 8 unmirrored facings (`facing` 0..7).\n"
-        + "  tales puppet orbit bake <char-dir> [--clip walk|idle|attack|recoil|turn360] [--facing all8|s|...] [--height 160]\n"
+        + "  tales puppet orbit interp <char-dir> [--step 6] [--grid 6] [--flow-res 256]\n"
+        + "      Computes 5-deg H3 orbit optical flow & fold-free 2.5D part warp grids (`orbit/interp/warp_bank.json`).\n"
+        + "  tales puppet orbit build <char-dir> [--interp] [--turn-frames N] [--outfit name=dir] [--head name=dir] [--weapon <png>] [--mocap ...]\n"
+        + "      Compiles one multi-facing Catchlight .clm (with `--interp`: 2.5D optical-flow `Deform` mesh warping & cross-fade).\n"
+        + "  tales puppet orbit bake <char-dir> [--clip walk|idle|attack|recoil|turn360] [--facing all8|s|...] [--height 160] [--interp]\n"
         + "      [--outfit-bank <dir>] [--head-bank <dir>] [--weapon <png>] [--weapon-hand l|r] [--mocap <file.glb>] [--preview-mp4 <mp4>]\n"
         + "  tales puppet orbit vdtm-proxy <char-dir> --comfy HOST:PORT [--seed 42] [--tris 16000]\n"
         + "      Generates a fast ~16-20s Hunyuan3D-2mv 3D proxy mesh from the orbit's front + back cutouts (no splat baking).\n"
@@ -487,12 +489,12 @@ internal static class PuppetCommand
         return EmitToolResult($"wardrobe {args[0]}", wardrobeDir, PuppetBridge.RunTool(exe!, toolArgs, workingDirectory, timeout), output);
     }
 
-    /// <summary>Runs a puppet-studio orbit command (guide, run, bank, build, bake, wardrobe, vdtm-proxy, vdtm-bake), resolving path flags here.</summary>
+    /// <summary>Runs a puppet-studio orbit command (guide, run, bank, interp, build, bake, wardrobe, vdtm-proxy, vdtm-bake), resolving path flags here.</summary>
     private static int Orbit(List<string> args, Output output, string workingDirectory)
     {
-        if (args.Count < 2 || args[0] is not ("guide" or "run" or "bank" or "build" or "bake" or "wardrobe" or "vdtm-proxy" or "vdtm-bake") || args[1].StartsWith("--", StringComparison.Ordinal))
+        if (args.Count < 2 || args[0] is not ("guide" or "run" or "bank" or "interp" or "build" or "bake" or "wardrobe" or "vdtm-proxy" or "vdtm-bake") || args[1].StartsWith("--", StringComparison.Ordinal))
         {
-            return output.UsageError("Usage: tales puppet orbit guide|run|bank|build|bake|wardrobe|vdtm-proxy|vdtm-bake <char-or-wardrobe-dir> [options]; see `tales puppet --help`.");
+            return output.UsageError("Usage: tales puppet orbit guide|run|bank|interp|build|bake|wardrobe|vdtm-proxy|vdtm-bake <char-or-wardrobe-dir> [options]; see `tales puppet --help`.");
         }
 
         string targetDir = Path.GetFullPath(args[1], workingDirectory);
