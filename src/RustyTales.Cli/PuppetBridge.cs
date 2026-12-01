@@ -287,7 +287,9 @@ internal static class PuppetBridge
     }
 
     public static bool IsCharacterDir(string path) =>
-        Directory.Exists(path) && File.Exists(Path.Combine(path, "character.json"));
+        Directory.Exists(path) && (File.Exists(Path.Combine(path, "character.json"))
+            || File.Exists(Path.Combine(path, "orbit", "bank", "manifest.json"))
+            || File.Exists(Path.Combine(path, "build", "orbit.clm")));
 
     /// <summary>A puppet-studio wardrobe: one base character's rig with swappable outfit and head layers.</summary>
     public static bool IsWardrobeDir(string path) =>
@@ -586,7 +588,9 @@ internal static class PuppetBridge
             string[] parts = raw.Split(':', 2, StringSplitOptions.TrimEntries);
             string source = parts[0];
             string target = parts.Length == 2 && parts[1].Length > 0 ? parts[1] : source;
-            bool loop = target is "idle" or "walk";
+            bool loop = target is "idle" or "walk"
+                || target.StartsWith("idle_", StringComparison.Ordinal)
+                || target.StartsWith("walk_", StringComparison.Ordinal);
             result.Add(new ClipSpec(source, target, loop));
         }
 
@@ -606,7 +610,7 @@ internal static class PuppetBridge
         bool wardrobe = IsWardrobeDir(charDir);
         if (!IsCharacterDir(charDir) && !wardrobe)
         {
-            throw new InvalidOperationException($"'{charDir}' is not a puppet-studio character directory (character.json) or wardrobe (wardrobe.json).");
+            throw new InvalidOperationException($"'{charDir}' is not a puppet-studio character directory (character.json or orbit/bank/manifest.json) or wardrobe (wardrobe.json).");
         }
 
         // A wardrobe always ships its puppet: the sheet's frames show one combination, the puppet every one.
@@ -809,12 +813,14 @@ internal static class PuppetBridge
             string? relPuppet = null;
             if (options.Puppet)
             {
-                string clm = Path.Combine(charDir, "build", wardrobe ? "wardrobe.clm" : "puppet.clm");
+                string defaultClm = Path.Combine(charDir, "build", wardrobe ? "wardrobe.clm" : "puppet.clm");
+                string orbitClm = Path.Combine(charDir, "build", "orbit.clm");
+                string clm = File.Exists(defaultClm) ? defaultClm : (!wardrobe && File.Exists(orbitClm) ? orbitClm : defaultClm);
                 if (!File.Exists(clm))
                 {
                     throw new InvalidOperationException(wardrobe
                         ? $"'{clm}' is missing; run `tales puppet wardrobe build {charDir}` first."
-                        : $"--puppet needs '{clm}'; run `tales puppet build {charDir}` first.");
+                        : $"--puppet needs '{defaultClm}' (or '{orbitClm}'); run `tales puppet build {charDir}` or `tales puppet orbit build {charDir}` first.");
                 }
 
                 relPuppet = $"puppets/{assetId}.clm";

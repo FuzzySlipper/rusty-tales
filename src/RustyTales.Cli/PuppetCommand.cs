@@ -63,7 +63,20 @@ internal static class PuppetCommand
         + "  tales puppet wardrobe build <wardrobe-dir>\n"
         + "      Cuts every layer from its paintings and compiles build/wardrobe.clm (no GPU; reproducible).\n"
         + "  tales puppet wardrobe bake <wardrobe-dir> --animation <clip> [--wear outfit=<choice>]... [--frames]\n"
-        + "      All of these are puppet-studio `wardrobe` commands; see `tales schema puppets`.";
+        + "      All of these are puppet-studio `wardrobe` commands; see `tales schema puppets`.\n"
+        + "  tales puppet orbit guide <char-dir> [--template <id>] [--source <png>] [--pitch 25] [--lighting even] [--hands fists|open] [--spread <deg>]\n"
+        + "      Renders a native 3D capsule orbit guide (shaded.mp4, depth.mp4, cameras.json; zero Blender).\n"
+        + "  tales puppet orbit run <char-dir> --comfy HOST:PORT [--guide-from <base-dir>] [--source <png>] [--seed N]\n"
+        + "      Generates a 73-frame style-preserving H3 REF2VA orbit clip from the guide and reference painting(s).\n"
+        + "  tales puppet orbit bank <char-dir> [--guide-from <base-dir>] [--step 3]\n"
+        + "      Segments orbit frames into a 24-angle 3D-depth-aware per-part view bank with analytical occlusion filtering.\n"
+        + "  tales puppet orbit build <char-dir>\n"
+        + "      Compiles one multi-facing Catchlight .clm (build/orbit.clm) holding all 8 unmirrored facings (`facing` 0..7).\n"
+        + "  tales puppet orbit bake <char-dir> [--clip walk|idle|attack|recoil|turn360] [--facing all8|s|...] [--height 160]\n"
+        + "      [--outfit-bank <dir>] [--head-bank <dir>] [--weapon <png>] [--preview-mp4 <mp4>]\n"
+        + "      Bakes per-part bone-local view-bank clips with dynamic 3D Z-order into standard sheets ready for export-sheet.\n"
+        + "  tales puppet orbit wardrobe <wardrobe-dir> --kind outfit|head --id <id> --comfy HOST:PORT [--seed N]\n"
+        + "      Runs a wardrobe outfit or head through the base body's identical orbit guide and cuts its view bank.";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -98,7 +111,8 @@ internal static class PuppetCommand
             "seethrough" => PassThrough("seethrough", ToolArgs(rest), output, workingDirectory, GenerateTimeoutMs),
             "backfill" => PassThrough("backfill", ToolArgs(rest), output, workingDirectory, BuildTimeoutMs),
             "wardrobe" => Wardrobe(ToolArgs(rest), output, workingDirectory),
-            _ => output.UsageError($"Unknown puppet command '{args[0]}'. Puppet commands are new, generate, drafts, pick, init, rebuild, seethrough, backfill, status, flags, measure, build, bake, heal, export-sheet and wardrobe.\n{Usage}"),
+            "orbit" => Orbit(ToolArgs(rest), output, workingDirectory),
+            _ => output.UsageError($"Unknown puppet command '{args[0]}'. Puppet commands are new, generate, drafts, pick, init, rebuild, seethrough, backfill, status, flags, measure, build, bake, heal, export-sheet, wardrobe and orbit.\n{Usage}"),
         };
     }
 
@@ -465,6 +479,31 @@ internal static class PuppetCommand
 
         int timeout = args[0] is "outfit" or "head" ? GenerateTimeoutMs : BuildTimeoutMs;
         return EmitToolResult($"wardrobe {args[0]}", wardrobeDir, PuppetBridge.RunTool(exe!, toolArgs, workingDirectory, timeout), output);
+    }
+
+    /// <summary>Runs a puppet-studio orbit command (guide, run, bank, build, bake, wardrobe), resolving path flags here.</summary>
+    private static int Orbit(List<string> args, Output output, string workingDirectory)
+    {
+        if (args.Count < 2 || args[0] is not ("guide" or "run" or "bank" or "build" or "bake" or "wardrobe") || args[1].StartsWith("--", StringComparison.Ordinal))
+        {
+            return output.UsageError("Usage: tales puppet orbit guide|run|bank|build|bake|wardrobe <char-or-wardrobe-dir> [options]; see `tales puppet --help`.");
+        }
+
+        string targetDir = Path.GetFullPath(args[1], workingDirectory);
+        if (!TryRequireExecutable(workingDirectory, output, out string? exe))
+        {
+            return TalesCli.Invalid;
+        }
+
+        List<string> toolArgs = ["orbit", args[0], targetDir];
+        for (int index = 2; index < args.Count; index++)
+        {
+            bool isPath = args[index - 1] is "--source" or "--back" or "--guide-from" or "--outfit-bank" or "--head-bank" or "--weapon" or "--out-dir" or "--preview-mp4";
+            toolArgs.Add(isPath ? Path.GetFullPath(args[index], workingDirectory) : args[index]);
+        }
+
+        int timeout = args[0] is "run" or "wardrobe" ? GenerateTimeoutMs : BuildTimeoutMs;
+        return EmitToolResult($"orbit {args[0]}", targetDir, PuppetBridge.RunTool(exe!, toolArgs, workingDirectory, timeout), output);
     }
 
     private static int Rebuild(IEnumerable<string> args, Output output, string workingDirectory)

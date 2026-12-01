@@ -143,6 +143,7 @@ internal static class SchemaCommand
             "Paint outfits on every body at once so they share one design: tales puppet wardrobe outfit <wardrobe-dir> <other-wardrobe-dir> --id plate --describe \"...\" --comfy HOST:PORT (one side-by-side Qwen-Image edit, then a skin matte for each). Heads: tales puppet wardrobe head <wardrobe-dir> --id braided --describe \"...\" --comfy HOST:PORT.",
             "tales puppet wardrobe build <wardrobe-dir> cuts every layer and compiles one puppet with params outfit and head; export-sheet <wardrobe-dir> --module ... [--wear outfit=plate,head=braided] ships it with the sheet's \"wardrobe\" (the choices; --wear picks the fallback frames).",
             "Dress characters with data: a character's \"look\" names the sheet and its own choices ({ \"sprite\": \"art:adventurer_m\", \"choices\": { \"head\": \"braided\" } }; tales character new --look --choices), and an item figure ({ \"type\": \"figure\", \"item\": \"rules:plate\", \"wears\": { \"outfit\": \"plate\" } }) puts its choices on whoever has the item equipped.",
+            "Orbit-backed 8-direction walkers & per-part view banks (one approved painting -> 8 unmirrored facings, zero mesh/splat): tales puppet orbit guide <char-dir> --pitch 25 (native 3D capsule guide, zero Blender), tales puppet orbit run <char-dir> --comfy HOST:PORT (73f H3 REF2VA orbit), tales puppet orbit bank <char-dir> (24-angle 3D-depth-aware part view bank), then tales puppet orbit build <char-dir> (single multi-facing build/orbit.clm switched by `facing` 0..7) or tales puppet orbit bake <char-dir> --clip walk --facing all8 [--outfit-bank <dir>] [--weapon <png>] (dynamic 3D Z-order sheets exportable with export-sheet --clips walk_s,walk_sw,...). Shared-guide modular wardrobes: tales puppet orbit wardrobe <wardrobe-dir> --kind outfit|head --id <id> --comfy HOST:PORT runs dressed paintings against the base body's identical orbit guide.",
             "Post the audit sheet and an in-game clip (scripts/playtest-clip.sh) to the Workbench feed (AGENTS.md).",
         ];
         if (output.Json)
@@ -180,6 +181,12 @@ internal static class SchemaCommand
                     "tales puppet wardrobe head <wardrobe-dir> --id <id> --describe \"...\" [--seed N] --comfy HOST:PORT",
                     "tales puppet wardrobe build <wardrobe-dir>",
                     "tales puppet wardrobe bake <wardrobe-dir> --animation <clip> [--wear outfit=<choice>]... [--frames]",
+                    "tales puppet orbit guide <char-dir> [--template <id>] [--source <png>] [--pitch 25] [--lighting even] [--hands fists|open] [--spread <deg>]",
+                    "tales puppet orbit run <char-dir> --comfy HOST:PORT [--guide-from <base-dir>] [--source <png>] [--seed N]",
+                    "tales puppet orbit bank <char-dir> [--guide-from <base-dir>] [--step 3]",
+                    "tales puppet orbit build <char-dir>",
+                    "tales puppet orbit bake <char-dir> [--clip walk|idle|attack|recoil|turn360] [--facing all8|s|...] [--height 160] [--outfit-bank <dir>] [--head-bank <dir>] [--weapon <png>] [--preview-mp4 <mp4>]",
+                    "tales puppet orbit wardrobe <wardrobe-dir> --kind outfit|head --id <id> --comfy HOST:PORT [--seed N]",
                 },
                 defaultClips = new[]
                 {

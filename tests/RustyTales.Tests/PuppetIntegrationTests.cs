@@ -402,6 +402,82 @@ public sealed class PuppetIntegrationTests
         Assert.Equal(1, statusDoc.RootElement.GetProperty("openFlagCount").GetInt32());
     }
 
+    [Fact]
+    public void PuppetOrbitSchemaAndExportWithOrbitClmValidateAsModule()
+    {
+        using TempModules temp = new();
+        using StringWriter schemaSw = new();
+        Assert.Equal(TalesCli.Ok, TalesCli.Run(["schema", "puppets", "--json"], schemaSw, temp.Root));
+        string schemaText = schemaSw.ToString();
+        Assert.Contains("tales puppet orbit guide", schemaText, StringComparison.Ordinal);
+        Assert.Contains("tales puppet orbit bake", schemaText, StringComparison.Ordinal);
+        Assert.Contains("tales puppet orbit wardrobe", schemaText, StringComparison.Ordinal);
+
+        // Export-sheet with --puppet accepts an orbit-only character directory (no character.json),
+        // falls back to build/orbit.clm when puppet.clm is absent, marks walk_* as looping, and packs directional clips.
+        string charDir = Path.Combine(temp.Root, "puppets", "walker_orbit");
+        string buildDir = Path.Combine(charDir, "build");
+        string walkS = Path.Combine(charDir, "baked", "walk_s");
+        string walkN = Path.Combine(charDir, "baked", "walk_n");
+        string moduleDir = Path.Combine(temp.Root, "walker-art");
+        Directory.CreateDirectory(buildDir);
+        Directory.CreateDirectory(walkS);
+        Directory.CreateDirectory(walkN);
+        Directory.CreateDirectory(moduleDir);
+
+        File.WriteAllBytes(Path.Combine(buildDir, "orbit.clm"), "NYANPASU\0\0\0\0"u8.ToArray());
+
+        foreach ((string dir, byte r, byte b) in new[] { (walkS, (byte)180, (byte)70), (walkN, (byte)70, (byte)180) })
+        {
+            PngRgba page = new(32, 32);
+            FillRect(page, 4, 4, 12, 20, r, 120, b, 255);
+            page.Save(Path.Combine(dir, "sheet.png"));
+            File.WriteAllText(Path.Combine(dir, "sheet-manifest.json"), """
+            {
+              "spec": "puppet-orbit-sheet/1",
+              "fps": 12,
+              "frames": [
+                {
+                  "image": "sheet.png", "empty": false,
+                  "frame": { "x": 4, "y": 4, "w": 12, "h": 20 },
+                  "spriteSourceSize": { "x": 0, "y": 0, "w": 12, "h": 20 },
+                  "sourceSize": { "w": 12, "h": 20 },
+                  "anchor": { "x": 0.5, "y": 0.95 }
+                }
+              ]
+            }
+            """);
+        }
+
+        File.WriteAllText(Path.Combine(moduleDir, "module.json"), """
+        {
+          "format": 1,
+          "id": "walker-art",
+          "kind": "assets",
+          "version": "0.1.0",
+          "title": "Walker Orbit Art",
+          "requires": [],
+          "provenance": "Unit test."
+        }
+        """);
+
+        using StringWriter sw = new();
+        int exit = TalesCli.Run(
+            ["puppet", "export-sheet", charDir, "--module", moduleDir, "--clips", "walk_s,walk_n", "--height", "0", "--puppet", "--json"],
+            sw,
+            temp.Root);
+        Assert.Equal(TalesCli.Ok, exit);
+        Assert.True(File.Exists(Path.Combine(moduleDir, "puppets", "walker_orbit.clm")));
+        using JsonDocument exportDoc = JsonDocument.Parse(sw.ToString());
+        foreach (JsonElement clipEl in exportDoc.RootElement.GetProperty("exported").GetProperty("clips").EnumerateArray())
+        {
+            Assert.True(clipEl.GetProperty("loop").GetBoolean());
+        }
+
+        ModuleSet loaded = ModuleLoader.Load(moduleDir, [temp.Root]);
+        Assert.True(loaded.IsValid, string.Join("\n", loaded.Diagnostics.Select(d => d.Message)));
+    }
+
     private static void FillRect(PngRgba img, int x0, int y0, int w, int h, byte r, byte g, byte b, byte a)
     {
         for (int y = y0; y < y0 + h; y++)
