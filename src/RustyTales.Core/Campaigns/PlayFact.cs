@@ -220,6 +220,17 @@ public sealed record MenuFact(string Text, IReadOnlyList<(int Number, string Lab
     public override string Describe() => $"{Text} {string.Join("  ", Options.Select(option => $"[{option.Number}] {option.Label}"))}";
 }
 
+public sealed record AskFact(string Text, string? Speaker, IReadOnlyList<string> Topics) : PlayFact
+{
+    public override string Kind => "ask";
+
+    public override string Describe()
+    {
+        string chips = Topics.Count > 0 ? $" (topics: {string.Join(", ", Topics)}; or bye)" : " (ask <topic>, or bye)";
+        return $"{Text}{chips}";
+    }
+}
+
 public sealed record ChoseFact(int Number, string Label) : PlayFact
 {
     public override string Kind => "chose";

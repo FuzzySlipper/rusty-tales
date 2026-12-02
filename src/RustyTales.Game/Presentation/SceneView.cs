@@ -29,6 +29,7 @@ internal sealed class SceneView : IDisposable
     private const ulong PartyLeaderVdtmObject = 16;
     private const ulong PartyLeaderHeadObject = 17;
     private const ulong PropObjects = 10_000;
+    private const ulong ActorObjects = 20_000;
     private const ulong HemisphereLightId = 1;
     private const ulong TorchLightId = 2;
     private const double EyeHeight = 0.5;
@@ -52,6 +53,7 @@ internal sealed class SceneView : IDisposable
     private bool _showingPaperdoll;
     private readonly List<IDisposable> _retired = [];
     private readonly List<Prop> _props = [];
+    private readonly List<ActorVisual> _actors = [];
     private bool _showingCombat;
     private ulong? _viewRevision;
     private bool _showingArea;
@@ -178,6 +180,7 @@ internal sealed class SceneView : IDisposable
 
                 ShowArea(rules, session.Set, runner, state.Area, facts);
                 ShowProps(runner, state.Area, facts, dark);
+                ShowActors(runner, state.Area, facts, dark);
                 if (isOverhead)
                 {
                     UpdateTorch(false, Vector3.Zero);
@@ -299,6 +302,14 @@ internal sealed class SceneView : IDisposable
             foreach (Prop prop in _props)
             {
                 if (prop.Playback is SpritePlayback playback)
+                {
+                    changed |= _frames.Advance(playback);
+                }
+            }
+
+            foreach (ActorVisual actor in _actors)
+            {
+                if (actor.Playback is SpritePlayback playback)
                 {
                     changed |= _frames.Advance(playback);
                 }
@@ -723,6 +734,7 @@ internal sealed class SceneView : IDisposable
             _areaKey = key;
             Build(rules, set, runner.PlayerMap(area), area, wallSet);
             BuildProps(rules, set, area);
+            BuildActors(rules, set, area);
         }
 
         if (_area is not null)
@@ -768,7 +780,58 @@ internal sealed class SceneView : IDisposable
         }
     }
 
-    /// <summary>Takes the current area's mesh and props out of use; they are released after the next publish.</summary>
+    private void BuildActors(RuleSet rules, ModuleSet set, Definition area)
+    {
+        if (!area.Json.TryGetProperty("actors", out JsonElement actors))
+        {
+            return;
+        }
+
+        bool overhead = AutoTiler.ViewOf(area) == "overhead";
+        int index = 0;
+        foreach (JsonElement actor in actors.EnumerateArray())
+        {
+            string path = $"$.actors[{index}]";
+            index++;
+            if (SpriteArtOf(rules, set, rules.Reference(area, $"{path}.sprite")) is not SpriteArt art)
+            {
+                continue;
+            }
+
+            string id = actor.GetProperty("id").GetString()!;
+            Appearance figure = overhead ? art.CreateFigure(BillboardMode.Spherical) : art.CreateFigure();
+            _actors.Add(new ActorVisual(id, figure, art.Play(figure, "idle"), art.Scale(art.FacesRight), overhead));
+        }
+    }
+
+    private void ShowActors(CampaignRunner runner, Definition area, List<AppearanceFact> facts, bool dark)
+    {
+        if (_actors.Count == 0)
+        {
+            return;
+        }
+
+        Dictionary<string, ActiveActor> active = runner.ActorsInArea(area)
+            .ToDictionary(actor => actor.Id, StringComparer.Ordinal);
+        ulong id = ActorObjects;
+        foreach (ActorVisual visual in _actors)
+        {
+            if (!dark && active.TryGetValue(visual.Id, out ActiveActor? actor))
+            {
+                Transform placement = new(
+                    new Vector3(actor.X + 0.5f, visual.Overhead ? 0.04f : 0f, actor.Y + 0.5f),
+                    Quaternion.Identity,
+                    visual.Scale);
+                facts.Add(new AppearanceFact(id++, false, 0, placement, visual.Figure, true, RenderLayer.Scene));
+            }
+            else
+            {
+                facts.Add(new AppearanceFact(id++, false, 0, Placed, visual.Figure, false, RenderLayer.Scene));
+            }
+        }
+    }
+
+    /// <summary>Takes the current area's mesh, props and actors out of use; they are released after the next publish.</summary>
     private void RetireArea()
     {
         foreach (Prop prop in _props)
@@ -782,6 +845,17 @@ internal sealed class SceneView : IDisposable
         }
 
         _props.Clear();
+        foreach (ActorVisual actor in _actors)
+        {
+            if (actor.Playback is not null)
+            {
+                _retired.Add(actor.Playback);
+            }
+
+            _retired.Add(actor.Figure);
+        }
+
+        _actors.Clear();
         if (_area is not null)
         {
             _retired.Add(_area);
@@ -1123,6 +1197,8 @@ internal sealed class SceneView : IDisposable
 
     /// <summary>A cell's prop: its figure and animation, where it stands, and the condition that hides it.</summary>
     private sealed record Prop(Appearance Figure, SpritePlayback? Playback, Transform Placement, int CellIndex);
+
+    private sealed record ActorVisual(string Id, Appearance Figure, SpritePlayback? Playback, Vector3 Scale, bool Overhead);
 
     /// <summary>An admitted asset: its texture and material, and the picture or figure frames made from it once something shows it so.</summary>
     private sealed class Art(RenderResource texture, Material material)

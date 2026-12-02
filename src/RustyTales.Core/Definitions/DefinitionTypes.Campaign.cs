@@ -215,6 +215,17 @@ public static partial class DefinitionTypes
                 new("facing", new EnumKind(["north", "east", "south", "west"]), false, "Run the event only when the party enters facing this way."),
                 new("once", new BooleanKind(), false, "If true, the event runs only the first time."),
             ])), false, "Cells with features."),
+            new("actors", new ListKind(new ObjectKind(
+            [
+                new("id", new TextKind(), true, "Unique local actor ID within this area."),
+                new("name", new TextKind(), true, "Display name shown when talking or looking."),
+                new("at", new ListKind(new IntegerKind(), 2), true, "Starting cell [x, y] in this area."),
+                new("sprite", new ReferenceKind("asset", "figure"), true, "Figure sheet asset drawn for this actor."),
+                new("movement", new EnumKind(["still", "wander"]), false, "How this actor moves when the party steps: \"still\" (default) or \"wander\" (one deterministic cardinal step onto a passable, non-exit, unoccupied cell)."),
+                new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; the actor is present and talkable only while true."),
+                new("event", new ReferenceKind("event"), false, "Event (or lowered scene ID) run when the party talks to this actor (give exactly one of event or scene)."),
+                new("scene", new ReferenceKind("event"), false, "Scene ID run when the party talks to this actor (alias for event; give exactly one of event or scene)."),
+            ])), false, "Interactive named NPCs standing or wandering in this area, talked to with `talk [direction|name]`."),
             new("search", new ReferenceKind("check"), false, "The ruleset check used by the search command to discover secret doors around the party; when omitted, a check named search is used if the ruleset provides one."),
             new("doors", new ListKind(new ObjectKind(
             [
@@ -331,6 +342,31 @@ public static partial class DefinitionTypes
         new("end", new TextKind(), false, "Ends the adventure with this closing text."),
     ]);
 
+    private static readonly ObjectKind SceneAskEntry = new(
+    [
+        new("aliases", new ListKind(new TextKind()), false, "Additional keywords matched case-insensitively to this same topic."),
+        new("when", SceneGuard, false, "Matched only while this condition holds."),
+        new("say", new TextKind(), false, "Spoken or narrated reply; words in [brackets] or matching other topic keywords unlock as clickable topic chips."),
+        new("speaker", new TextKind(), false, "Optional speaker override for this reply (\"\" for narration)."),
+        new("unlocks", new ListKind(new TextKind()), false, "Optional explicit extra topic keywords unlocked as clickable chips when this topic is asked."),
+        new("set", SceneSetMap, false, "Campaign or area variables to set when this topic is asked."),
+        new("give", SceneGiveList, false, "Items to give the party when this topic is asked."),
+        new("open", new TextKind(), false, "Door ID in the current area to unlock and open when asked."),
+        new("goto", new TextKind(), false, "Local node ID in this scene to run when asked (returns to the ask prompt afterwards unless exit is true or the node redirects/pauses)."),
+        new("event", new ReferenceKind("event"), false, "External event (or another scene) to run when asked."),
+        new("end", new TextKind(), false, "Ends the adventure with this closing text."),
+        new("exit", new BooleanKind(), false, "If true, exits the conversation after running this topic instead of waiting for another keyword."),
+    ]);
+
+    private static readonly ObjectKind SceneAsk = new(
+    [
+        new("prompt", new TextKind(), false, "Prompt shown when waiting for a topic; defaults to the node's \"say\" line or \"What would you ask?\"."),
+        new("suggested", new ListKind(new TextKind()), false, "Starter topic chips offered immediately, for example [\"name\", \"job\", \"health\"]."),
+        new("keywords", new MapKind(new TextKind(), SceneAskEntry), true, "Map of primary keyword -> reply/actions (case-insensitive)."),
+        new("_default", SceneAskEntry, false, "Optional fallback reply/actions when the player asks an unknown keyword."),
+        new("bye", SceneAskEntry, false, "Optional farewell reply/actions when the player says `bye` or `leave`."),
+    ]);
+
     private static readonly ObjectKind SceneNode = new(
     [
         new("branch", new ListKind(SceneBranch), false, "Conditional redirects checked first, in order; if none match, the rest of the node runs."),
@@ -366,6 +402,7 @@ public static partial class DefinitionTypes
         ]), false, "Awards currency and/or items."),
         new("prompt", new TextKind(), false, "Question shown above choices. Required with choices when effects run between say and choices, or when say is omitted."),
         new("choices", new ListKind(SceneChoice), false, "Player dialogue or action options; at least one choice must omit \"when\"."),
+        new("ask", SceneAsk, false, "Ultima-style keyword/topic dialogue prompt (`ask <keyword>`, `bye`); starter and discovered keywords appear as clickable chips in the Game UI."),
         new("check", new ObjectKind(
         [
             new("check", new ReferenceKind("check"), true, "Ruleset check to roll."),

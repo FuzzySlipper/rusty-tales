@@ -28,7 +28,7 @@ public static class SaveFile
 
     private static readonly string[] Fields =
     [
-        "format", "modules", "extensions", "campaign", "seed", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "found_secrets", "opened_doors", "fired", "pending_menu", "pending_check", "pending_pay", "selected_member", "pending_loot", "pending_shop", "pending_temple", "pending_training", "pending_tavern", "pending_vault", "vault_items", "vault_balances", "pending_combat", "elapsed_days", "elapsed_steps", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs", "roster", "stranded",
+        "format", "modules", "extensions", "campaign", "seed", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "found_secrets", "opened_doors", "fired", "pending_menu", "pending_ask", "ask_keywords", "actor_positions", "pending_check", "pending_pay", "selected_member", "pending_loot", "pending_shop", "pending_temple", "pending_training", "pending_tavern", "pending_vault", "vault_items", "vault_balances", "pending_combat", "elapsed_days", "elapsed_steps", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs", "roster", "stranded",
     ];
 
     public static string ToJson(CampaignState state, ModuleSet set) => ToJson(state, set, state.PendingCombat);
@@ -160,6 +160,47 @@ public static class SaveFile
             if (state.PendingVault is Definition pendingVault)
             {
                 writer.WriteString("pending_vault", pendingVault.QualifiedId);
+            }
+
+            if (state.PendingAsk is Definition pendingAsk)
+            {
+                writer.WriteString("pending_ask", pendingAsk.QualifiedId);
+            }
+
+            if (state.DiscoveredAskKeywords.Count > 0)
+            {
+                writer.WriteStartArray("ask_keywords");
+                foreach (string keyword in state.DiscoveredAskKeywords)
+                {
+                    writer.WriteStringValue(keyword);
+                }
+
+                writer.WriteEndArray();
+            }
+
+            if (state.ActorPositions.Count > 0)
+            {
+                writer.WriteStartObject("actor_positions");
+                foreach ((string areaId, Dictionary<string, (int X, int Y)> actors) in state.ActorPositions.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+                {
+                    if (actors.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    writer.WriteStartObject(areaId);
+                    foreach ((string actorId, (int ax, int ay)) in actors.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+                    {
+                        writer.WriteStartArray(actorId);
+                        writer.WriteNumberValue(ax);
+                        writer.WriteNumberValue(ay);
+                        writer.WriteEndArray();
+                    }
+
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndObject();
             }
 
             if (state.VaultPack.Count > 0)
@@ -871,6 +912,103 @@ public static class SaveFile
                 }
             }
 
+            if (root.TryGetProperty("pending_ask", out JsonElement askEl))
+            {
+                if (askEl.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
+                {
+                    Error("$.pending_ask", "pending_ask must be an ask event ID, or null.");
+                }
+                else if (askEl.ValueKind == JsonValueKind.String)
+                {
+                    state.PendingAsk = Find(root, "pending_ask", DefinitionTypes.Event);
+                    if (state.PendingAsk is not null && state.PendingAsk.Json.GetProperty("kind").GetString() != "ask")
+                    {
+                        Error("$.pending_ask", "The pending event must have kind ask.");
+                    }
+
+                    if (state.PendingMenu is not null || state.PendingCheck is not null || state.PendingPay is not null || state.PendingShop is not null || state.PendingTemple is not null || state.PendingTraining is not null || state.PendingTavern is not null || state.PendingVault is not null)
+                    {
+                        Error("$.pending_ask", "A save can wait at only one interactive event.");
+                    }
+                }
+            }
+
+            if (root.TryGetProperty("ask_keywords", out JsonElement askKeywordsEl))
+            {
+                if (askKeywordsEl.ValueKind != JsonValueKind.Array)
+                {
+                    Error("$.ask_keywords", "ask_keywords must be an array of keyword strings.");
+                }
+                else
+                {
+                    int ki = 0;
+                    foreach (JsonElement kw in askKeywordsEl.EnumerateArray())
+                    {
+                        if (kw.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(kw.GetString()))
+                        {
+                            Error($"$.ask_keywords[{ki}]", "Each ask keyword must be a non-empty string.");
+                        }
+                        else
+                        {
+                            state.DiscoveredAskKeywords.Add(kw.GetString()!.Trim());
+                        }
+
+                        ki++;
+                    }
+                }
+            }
+
+            if (root.TryGetProperty("actor_positions", out JsonElement actorPosEl))
+            {
+                if (actorPosEl.ValueKind != JsonValueKind.Object)
+                {
+                    Error("$.actor_positions", "actor_positions must be an object mapping area IDs to actor coordinates.");
+                }
+                else
+                {
+                    foreach (JsonProperty areaEntry in actorPosEl.EnumerateObject())
+                    {
+                        if (_rules.Find(DefinitionTypes.Area, areaEntry.Name, out _) is not Definition targetArea)
+                        {
+                            Error($"$.actor_positions.{areaEntry.Name}", $"'{areaEntry.Name}' is not an area in this module set.");
+                            continue;
+                        }
+
+                        if (areaEntry.Value.ValueKind != JsonValueKind.Object)
+                        {
+                            Error($"$.actor_positions.{areaEntry.Name}", "Actor positions for an area must be an object mapping actor IDs to [x, y].");
+                            continue;
+                        }
+
+                        AreaMap targetMap = AutoTiler.MapOf(_rules, targetArea);
+                        HashSet<string> declaredIds = targetArea.Json.TryGetProperty("actors", out JsonElement areaActors)
+                            ? areaActors.EnumerateArray().Select(a => a.GetProperty("id").GetString()!).ToHashSet(StringComparer.Ordinal)
+                            : [];
+                        foreach (JsonProperty actorEntry in areaEntry.Value.EnumerateObject())
+                        {
+                            string path = $"$.actor_positions.{areaEntry.Name}.{actorEntry.Name}";
+                            if (!declaredIds.Contains(actorEntry.Name))
+                            {
+                                Error(path, $"'{actorEntry.Name}' is not a declared actor in area '{targetArea.QualifiedId}'.");
+                                continue;
+                            }
+
+                            if (actorEntry.Value.ValueKind != JsonValueKind.Array
+                                || actorEntry.Value.GetArrayLength() != 2
+                                || !actorEntry.Value[0].TryGetInt32(out int ax)
+                                || !actorEntry.Value[1].TryGetInt32(out int ay)
+                                || !targetMap.Contains(ax, ay))
+                            {
+                                Error(path, $"Actor position must be [x, y] inside area '{targetArea.QualifiedId}'.");
+                                continue;
+                            }
+
+                            state.SetActorPosition(targetArea, actorEntry.Name, ax, ay);
+                        }
+                    }
+                }
+            }
+
             if (root.TryGetProperty("vault_items", out JsonElement vaultItems))
             {
                 if (vaultItems.ValueKind != JsonValueKind.Array)
@@ -1138,7 +1276,7 @@ public static class SaveFile
                 return;
             }
 
-            if (state.PendingMenu is not null || state.PendingCheck is not null || state.PendingPay is not null || state.PendingShop is not null || state.PendingTemple is not null || state.PendingTraining is not null || state.PendingTavern is not null || state.PendingVault is not null)
+            if (state.PendingMenu is not null || state.PendingAsk is not null || state.PendingCheck is not null || state.PendingPay is not null || state.PendingShop is not null || state.PendingTemple is not null || state.PendingTraining is not null || state.PendingTavern is not null || state.PendingVault is not null)
             {
                 Error("$.pending_combat", "A save can wait at only one interactive event or combat.");
             }

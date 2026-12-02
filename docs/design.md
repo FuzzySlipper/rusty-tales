@@ -700,8 +700,19 @@ Combat is built so that no die convention is assumed:
   `antimagic: true` (dispelling step-timed and `"magic"`-tagged conditions on
   entry and blocking field and combat spells while standing there), and
   `spinner: true` (silently rotating party facing deterministically on entry).
-- **Events.** These are UA-style event chains, written as data. Event types
-  include text, question/menu, combat, treasure, experience, give/take item,
+- **Area actors (`actors` and `talk`).** Areas may declare named interactive
+  NPCs under `actors` (`id`, `name`, `at`, `sprite`, `movement: "still" |
+  "wander"`, optional `when`, and `event` or `scene`). Active actors render on
+  the map, block stepping onto their cell, take deterministic cardinal steps on
+  party movement when `movement == "wander"` without blocking doors or cell
+  events, persist positions in `SaveFile`, and respond to `talk [direction|name]`
+  (plus clickable `Talk` controls in the Game UI).
+- **Events and keyword scenes.** These are UA-style event chains, written as data. Event types
+  include text, question/menu, keyword/topic `ask` dialogue (also authored via
+  `scene` nodes with `ask: { prompt?, suggested?, keywords, _default?, bye? }`,
+  supporting `ask <keyword>`, `bye`/`leave`, guarded/aliased topics, automatic
+  clickable chip discovery from `[bracketed]` highlights and mentioned topic
+  keywords, and mid-conversation `SaveFile` persistence), combat, treasure, experience, give/take item,
   `spell_reward`, shop, temple, training, rest, NPC join/leave, set/test variable, teleport, a
   conditional branch, door open, chain-to, and end adventure. Each event names its
   successors through outcome branches (`onYes`, `onWin`, `onFlee` …). Any

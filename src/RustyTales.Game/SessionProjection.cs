@@ -136,6 +136,27 @@ internal static partial class SessionProjection
                 ["number"] = option.Number,
                 ["label"] = option.Label,
             }).ToArray());
+            projection["ask"] = runner.AskPrompt() is AskFact ask ? new JsonObject
+            {
+                ["text"] = ask.Text,
+                ["speaker"] = ask.Speaker,
+                ["topics"] = Strings(ask.Topics),
+            } : null;
+            Dictionary<string, Facing> adjacentDirections = runner.AdjacentActors()
+                .ToDictionary(entry => entry.Actor.Id, entry => entry.Direction, StringComparer.Ordinal);
+            projection["actors"] = new JsonArray(runner.ActorsInArea().Select(actor =>
+            {
+                bool adjacent = adjacentDirections.TryGetValue(actor.Id, out Facing dir);
+                return (JsonNode)new JsonObject
+                {
+                    ["id"] = actor.Id,
+                    ["name"] = actor.Name,
+                    ["x"] = actor.X,
+                    ["y"] = actor.Y,
+                    ["adjacent"] = adjacent,
+                    ["direction"] = adjacent ? Facings.Name(dir) : null,
+                };
+            }).ToArray());
             projection["commands"] = CampaignRunner.CommandList;
             projection["elapsedDays"] = state.ElapsedDays;
             projection["elapsedSteps"] = state.ElapsedSteps;

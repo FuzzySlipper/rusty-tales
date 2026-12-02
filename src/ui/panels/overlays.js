@@ -187,7 +187,7 @@ export function createOverlay(send, ui) {
             send({ action: 'inventory', member: index });
           }, { 'data-focus-key': `member:${index}:inventory` })),
           ...((who.castable?.length || who.memorisable?.length || who.fieldSpells?.length) ? [element('h3', {}, 'Spells')] : []),
-          ...renderFieldSpells(play, who, index, party, !(view.menu || view.shop || view.temple || view.training || view.tavern || view.vault || view.ended)),
+          ...renderFieldSpells(play, who, index, party, !(view.menu?.length || view.ask || view.shop || view.temple || view.training || view.tavern || view.vault || view.ended)),
           ...renderSpells(send, who, index),
           ...renderMemorised(send, who, index))));
   };

@@ -266,6 +266,24 @@ public sealed partial class RuleSetBuilder
                         }
                     }
 
+                    if (area.Json.TryGetProperty("actors", out JsonElement actorsEl))
+                    {
+                        int actorIdx = 0;
+                        foreach (JsonElement actor in actorsEl.EnumerateArray())
+                        {
+                            JsonElement at = actor.GetProperty("at");
+                            int ax = at[0].GetInt32();
+                            int ay = at[1].GetInt32();
+                            if (!resolved.IsPotentiallyPassable(ax, ay))
+                            {
+                                Error(area, "area.actor", $"$.actors[{actorIdx}].at",
+                                    $"Actor '{actor.GetProperty("id").GetString()}' at [{ax}, {ay}] starts on an impassable tile. Place actors on passable tiles.");
+                            }
+
+                            actorIdx++;
+                        }
+                    }
+
                     if (area.Json.TryGetProperty("doors", out JsonElement doors))
                     {
                         bool wrap = area.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.ValueKind == JsonValueKind.True;

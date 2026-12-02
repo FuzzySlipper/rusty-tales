@@ -130,10 +130,11 @@ export function createLog(send) {
     const lines = combat ? (view.fight?.log ?? []) : (view.log ?? []);
     const notes = view.notes ?? [];
     const menu = combat ? [] : (view.menu ?? []);
+    const ask = combat ? null : (view.ask ?? null);
     const outcome = combat && view.fight?.done ? view.fight.outcome : null;
     const ended = !combat && Boolean(view.ended);
     const votes = view.table?.votes ?? null;
-    const key = JSON.stringify([lines, notes, menu, outcome, ended, votes, view.table?.leader]);
+    const key = JSON.stringify([lines, notes, menu, ask, outcome, ended, votes, view.table?.leader]);
     if (key === shown) {
       return;
     }
@@ -145,6 +146,34 @@ export function createLog(send) {
     const exportEnded = ended
       ? [button('Export party to character stable', () => send({ action: 'stable-export-party' }), { class: 'gb-choice', 'data-focus-key': 'log:export-stable' })]
       : [];
+    const askPanel = [];
+    if (ask) {
+      const chips = element('div', { class: 'gb-ask-topics', role: 'group', 'aria-label': 'Topics' },
+        ...(ask.topics ?? []).map((topic) => {
+          const chip = element('button', { type: 'button', class: 'gb-choice gb-ask-chip' }, topic);
+          chip.addEventListener('click', () => send({ action: 'play', command: `ask ${topic}` }));
+          return chip;
+        }),
+        button('Bye', () => send({ action: 'play', command: 'bye' }), { class: 'gb-choice gb-ask-bye' }));
+      const askInput = element('input', {
+        type: 'text',
+        class: 'gb-ask-input',
+        placeholder: ask.speaker ? `Ask ${ask.speaker} about…` : 'Ask a topic…',
+        'aria-label': 'Ask a topic',
+        autocomplete: 'off',
+      });
+      const askForm = element('form', { class: 'gb-ask-form' },
+        askInput,
+        button('Ask', null, { type: 'submit', class: 'gb-choice' }));
+      askForm.addEventListener('submit', (event) => {
+        event.preventDefault();
+        const topic = askInput.value.trim();
+        if (!topic) return;
+        askInput.value = '';
+        send({ action: 'play', command: `ask ${topic}` });
+      });
+      askPanel.push(chips, askForm);
+    }
     page.replaceChildren(
       ...lines.map((line, index) => element('p', { class: index < lines.length - 4 ? 'gb-old' : '' }, line)),
       ...(outcome ? [element('p', { class: 'gb-note' }, outcome)] : []),
@@ -159,6 +188,7 @@ export function createLog(send) {
         choice.addEventListener('click', () => send({ action: 'play', command: `choose ${option.number}` }));
         return choice;
       }),
+      ...askPanel,
       ...decide,
       ...exportEnded);
     page.scrollTop = page.scrollHeight;

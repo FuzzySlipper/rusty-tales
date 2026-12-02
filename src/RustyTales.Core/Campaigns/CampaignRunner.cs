@@ -22,7 +22,7 @@ namespace RustyTales.Core.Campaigns;
 public sealed partial class CampaignRunner
 {
     /// <summary>The commands play understands, for help text and errors.</summary>
-    public const string CommandList = "forward, back, left, right, around, north, east, south, west, search [direction], open [direction], pick [direction], force [direction], choose <n>, buy <n>, sell <n>, identify <n>, uncurse <n>, equip <member> <item-id>, unequip <member> <item-id>, move <from> <to>, discard <place>, use <member> <item-id>, identify <member> [place], cast <member> <spell-id> [target], serve <service> <member>, train <member> [level choices], reclass <member> <class>, add <roster>, remove <member>, swap <member> <roster>, pool [member], divvy, recover [n], leave, look, view <member>, status, level <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], milestone <member> [--raise <id>,...] [--swap <from=to>,...] [--feature <id>,...], improve <member>, former <member> on|off";
+    public const string CommandList = "forward, back, left, right, around, north, east, south, west, talk [direction|name], ask <topic>, bye, search [direction], open [direction], pick [direction], force [direction], choose <n>, buy <n>, sell <n>, identify <n>, uncurse <n>, equip <member> <item-id>, unequip <member> <item-id>, move <from> <to>, discard <place>, use <member> <item-id>, identify <member> [place], cast <member> <spell-id> [target], serve <service> <member>, train <member> [level choices], reclass <member> <class>, add <roster>, remove <member>, swap <member> <roster>, pool [member], divvy, recover [n], leave, look, view <member>, status, level <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], milestone <member> [--raise <id>,...] [--swap <from=to>,...] [--feature <id>,...], improve <member>, former <member> on|off";
 
     private const int MaxChainLength = 10_000;
 
@@ -481,11 +481,18 @@ public sealed partial class CampaignRunner
             return facts;
         }
 
-        bool leavingPendingService = verb == "leave"
+        if (_state.PendingAsk is not null && verb is not ("ask" or "bye" or "leave" or "look" or "view" or "status"))
+        {
+            facts.Add(new RefusedFact("finish talking first: use ask <topic> or bye."));
+            return facts;
+        }
+
+        bool leavingPendingService = (verb == "leave" || verb == "bye")
             && (_state.PendingShop is not null
                 || _state.PendingTemple is not null
                 || _state.PendingTraining is not null
-                || _state.PendingVault is not null);
+                || _state.PendingVault is not null
+                || _state.PendingAsk is not null);
         if (_state.Party.Count == 0 && _state.PendingTavern is null && !leavingPendingService && verb is not ("look" or "status" or "choose"))
         {
             facts.Add(new RefusedFact("the active party is empty; form a party at the tavern first."));
@@ -506,6 +513,18 @@ public sealed partial class CampaignRunner
                 _state.Facing = Facings.Turn(_state.Facing, verb == "left" ? -1 : verb == "right" ? 1 : 2);
                 ClearPresentation();
                 facts.Add(new TurnedFact(_state.Facing));
+                break;
+            case "talk":
+                Talk(words.Length > 1 ? string.Join(" ", words[1..]) : null, dice, facts);
+                EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                break;
+            case "ask":
+                AskTopic(words.Length >= 2 ? string.Join(" ", words[1..]) : "", dice, facts);
+                EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                break;
+            case "bye" when words.Length == 1:
+                LeaveAsk(dice, facts);
+                EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                 break;
             case "search" when words.Length is 1 or 2:
                 Search(words.Length == 2 ? words[1] : null, dice, facts);
@@ -569,6 +588,11 @@ public sealed partial class CampaignRunner
                 else if (_state.PendingVault is not null)
                 {
                     LeaveVault(dice, facts);
+                    EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                }
+                else if (_state.PendingAsk is not null)
+                {
+                    LeaveAsk(dice, facts);
                     EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                 }
                 else if (_state.PendingTraining is Definition trainer)
@@ -756,14 +780,7 @@ public sealed partial class CampaignRunner
             || _state.X != startX
             || _state.Y != startY
             || _state.Ended
-            || _state.PendingMenu is not null
-            || _state.PendingCheck is not null
-            || _state.PendingPay is not null
-            || _state.PendingShop is not null
-            || _state.PendingTemple is not null
-            || _state.PendingTraining is not null
-            || _state.PendingTavern is not null
-            || _state.PendingVault is not null)
+            || IsAwaitingInput())
         {
             return;
         }
@@ -806,6 +823,12 @@ public sealed partial class CampaignRunner
             return;
         }
 
+        if (ActorAt(_state.Area, x, y) is ActiveActor blockingActor)
+        {
+            facts.Add(new RefusedFact($"{blockingActor.Name} is standing {Facings.Name(direction)}; use `talk {Facings.Name(direction)}` to speak with them."));
+            return;
+        }
+
         (_state.X, _state.Y) = (x, y);
         _state.ElapsedSteps++;
         _state.PendingLootTables.Clear();
@@ -837,6 +860,14 @@ public sealed partial class CampaignRunner
             && !_state.Ended
             && !IsAwaitingInput()
             && Trigger(dice, facts);
+        if (!steppedAway
+            && !_state.Ended
+            && !IsAwaitingInput()
+            && _state.Area == beforeStepArea)
+        {
+            StepWanderingActors(dice);
+        }
+
         if (!stepEventRan
             && !steppedAway
             && !triggered
@@ -851,6 +882,7 @@ public sealed partial class CampaignRunner
     {
         return _state.PendingCombat is not null
             || _state.PendingMenu is not null
+            || _state.PendingAsk is not null
             || _state.PendingCheck is not null
             || _state.PendingPay is not null
             || _state.PendingShop is not null
@@ -1286,6 +1318,9 @@ public sealed partial class CampaignRunner
                 List<(int Number, string Label, int Index)> offered = Offered(evt);
                 facts.Add(new MenuFact(json.GetProperty("text").GetString()!, offered.Select(option => (option.Number, option.Label)).ToList()));
                 _state.PendingMenu = evt;
+                return null;
+            case "ask":
+                OpenAsk(evt, facts);
                 return null;
             case "shop":
                 _state.PendingShop = evt;
@@ -2266,6 +2301,12 @@ public sealed partial class CampaignRunner
         if (stranded.Count > 0)
         {
             sides.Add($"Stranded here: {string.Join(", ", stranded.Select(entry => entry.Character.Name))} (use recover)");
+        }
+
+        IReadOnlyList<(ActiveActor Actor, Facing Direction)> nearbyActors = AdjacentActors();
+        if (nearbyActors.Count > 0)
+        {
+            sides.Add($"Nearby: {string.Join(", ", nearbyActors.Select(entry => $"{entry.Actor.Name} ({Facings.Name(entry.Direction)})"))} (use talk)");
         }
 
         return new LookFact(_state.Area.Name, _state.X, _state.Y, _state.Facing, sides, zone);

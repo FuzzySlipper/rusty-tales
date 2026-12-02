@@ -447,6 +447,38 @@ public static class ModuleGraphBuilder
 
                     break;
                 }
+                case "ask":
+                {
+                    if (evt.Json.TryGetProperty("topics", out JsonElement topics))
+                    {
+                        int idx = 0;
+                        foreach (JsonElement topic in topics.EnumerateArray())
+                        {
+                            if (TryRef(rules, evt, $"$.topics[{idx}].next") is Definition topicNext)
+                            {
+                                string label = topic.TryGetProperty("keywords", out JsonElement kws) && kws.GetArrayLength() > 0
+                                    ? kws[0].GetString()!
+                                    : $"topic {idx + 1}";
+                                string? guard = TryString(topic, "when");
+                                AddEdge(topicNext.QualifiedId, "ask", label, guard);
+                            }
+
+                            idx++;
+                        }
+                    }
+
+                    if (TryRef(rules, evt, "$.default_next") is Definition defaultNext)
+                    {
+                        AddEdge(defaultNext.QualifiedId, "ask_default", "default");
+                    }
+
+                    if (TryRef(rules, evt, "$.bye_next") is Definition byeNext)
+                    {
+                        AddEdge(byeNext.QualifiedId, "ask_bye", "bye");
+                    }
+
+                    break;
+                }
                 case "branch":
                 {
                     if (evt.Json.TryGetProperty("branches", out JsonElement branches))
@@ -715,6 +747,19 @@ public static class ModuleGraphBuilder
                                 }
                             }
                         }
+                    }
+                }
+
+                foreach (string actorEventId in area.ActorEventIds)
+                {
+                    if (reachableEvents.Add(actorEventId))
+                    {
+                        changed = true;
+                    }
+
+                    if (eventAreas[actorEventId].Add(areaId))
+                    {
+                        changed = true;
                     }
                 }
             }
@@ -1437,7 +1482,28 @@ public static class ModuleGraphBuilder
             }
         }
 
-        return new AreaAnalysis(areaDef.QualifiedId, areaDef.Id, areaDef.Name, areaDef.Module, areaDef.File, wallSet, areaDef.QualifiedId == startAreaId, map, view, tilemap, resolvedTm, entries, doors, lockedEdgeKeys, cells);
+        List<string> actorEventIds = [];
+        if (areaDef.Json.TryGetProperty("actors", out JsonElement actorsEl))
+        {
+            int idx = 0;
+            foreach (JsonElement actorEl in actorsEl.EnumerateArray())
+            {
+                string field = actorEl.TryGetProperty("event", out _) ? "event" : "scene";
+                if (TryRef(rules, areaDef, $"$.actors[{idx}].{field}") is Definition actorEvt)
+                {
+                    actorEventIds.Add(actorEvt.QualifiedId);
+                    if (triggersByEvent.TryGetValue(actorEvt.QualifiedId, out List<GraphEventTrigger>? actorTriggers))
+                    {
+                        JsonElement at = actorEl.GetProperty("at");
+                        actorTriggers.Add(new GraphEventTrigger("actor", areaDef.QualifiedId, at[0].GetInt32(), at[1].GetInt32(), actorEl.GetProperty("id").GetString(), null, false));
+                    }
+                }
+
+                idx++;
+            }
+        }
+
+        return new AreaAnalysis(areaDef.QualifiedId, areaDef.Id, areaDef.Name, areaDef.Module, areaDef.File, wallSet, areaDef.QualifiedId == startAreaId, map, view, tilemap, resolvedTm, entries, doors, lockedEdgeKeys, cells, actorEventIds);
     }
 
     private static GraphTileset BuildGraphTileset(TilesetDefinition ts, HashSet<string> usedBy)
@@ -1632,6 +1698,7 @@ public static class ModuleGraphBuilder
         {
             "text" => Truncate(TryString(evt.Json, "text") ?? "Text", 72),
             "menu" => $"Menu: {Truncate(TryString(evt.Json, "text") ?? evt.Id, 60)}",
+            "ask" => $"Ask: {Truncate(TryString(evt.Json, "text") ?? evt.Id, 60)}",
             "combat" => $"Combat: {TryRef(rules, evt, "$.encounter")?.Name ?? TryString(evt.Json, "encounter") ?? evt.Id}",
             "teleport" => $"Teleport → {TryRef(rules, evt, "$.area")?.Name ?? TryString(evt.Json, "area")} ({TryString(evt.Json, "entry")})",
             "branch" => $"Branch ({(evt.Json.TryGetProperty("branches", out JsonElement b) ? b.GetArrayLength() : 0)} rules)",
@@ -1785,5 +1852,6 @@ public static class ModuleGraphBuilder
         List<EntryInfo> Entries,
         List<DoorInfo> Doors,
         HashSet<string> LockedEdgeKeys,
-        Dictionary<(int X, int Y), CellInfo> Cells);
+        Dictionary<(int X, int Y), CellInfo> Cells,
+        List<string> ActorEventIds);
 }

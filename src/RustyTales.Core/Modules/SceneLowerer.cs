@@ -12,9 +12,9 @@ namespace RustyTales.Core.Modules;
 /// </summary>
 internal static class SceneLowerer
 {
-    private static readonly string[] TerminalFields = ["choices", "check", "combat", "teleport", "goto", "event", "end"];
+    private static readonly string[] TerminalFields = ["choices", "ask", "check", "combat", "teleport", "goto", "event", "end"];
     private static readonly string[] EffectFields = ["set", "give", "take", "open", "xp", "treasure"];
-    private static readonly string[] ActionFields = ["branch", "say", "set", "give", "take", "open", "xp", "treasure", "choices", "check", "combat", "teleport", "goto", "event", "end"];
+    private static readonly string[] ActionFields = ["branch", "say", "set", "give", "take", "open", "xp", "treasure", "choices", "ask", "check", "combat", "teleport", "goto", "event", "end"];
 
     public static List<Definition> Lower(Definition scene, List<ModuleDiagnostic> diagnostics)
     {
@@ -229,6 +229,44 @@ internal static class SceneLowerer
             }
         }
 
+        if (node.TryGetProperty("ask", out JsonElement ask))
+        {
+            string askPath = $"{nodePath}.ask";
+            JsonElement keywordsEl = ask.GetProperty("keywords");
+            int topicCount = 0;
+            foreach (JsonProperty entry in keywordsEl.EnumerateObject())
+            {
+                string entryPath = $"{askPath}.keywords.{entry.Name}";
+                if (string.IsNullOrWhiteSpace(entry.Name))
+                {
+                    Error(scene, diagnostics, "scene.ask", entryPath, "Ask keyword cannot be empty.");
+                    continue;
+                }
+
+                if (entry.Name != "_default")
+                {
+                    topicCount++;
+                }
+
+                ValidateAskEntry(scene, entry.Value, entryPath, nodes, outEdges, diagnostics);
+            }
+
+            if (topicCount == 0)
+            {
+                Error(scene, diagnostics, "scene.ask", $"{askPath}.keywords", "An ask node needs at least one keyword topic in \"keywords\".");
+            }
+
+            if (ask.TryGetProperty("_default", out JsonElement defaultEntry))
+            {
+                ValidateAskEntry(scene, defaultEntry, $"{askPath}._default", nodes, outEdges, diagnostics);
+            }
+
+            if (ask.TryGetProperty("bye", out JsonElement byeEntry))
+            {
+                ValidateAskEntry(scene, byeEntry, $"{askPath}.bye", nodes, outEdges, diagnostics);
+            }
+        }
+
         if (node.TryGetProperty("take", out JsonElement take))
         {
             CheckTargetPair(scene, take, $"{nodePath}.take", "on_refused", "on_refused_event", nodes, outEdges, diagnostics);
@@ -328,8 +366,12 @@ internal static class SceneLowerer
         bool hasSay = node.TryGetProperty("say", out JsonElement sayElement);
         bool hasEffects = EffectFields.Any(field => node.TryGetProperty(field, out _));
         bool hasChoices = node.TryGetProperty("choices", out JsonElement choicesElement);
+        bool hasAsk = node.TryGetProperty("ask", out JsonElement askElement);
         bool hasPrompt = node.TryGetProperty("prompt", out JsonElement promptElement);
+        JsonElement askPromptElement = default;
+        bool hasAskPrompt = hasAsk && askElement.TryGetProperty("prompt", out askPromptElement);
         bool foldSayIntoMenu = hasSay && hasChoices && !hasPrompt && !hasEffects;
+        bool foldSayIntoAsk = hasSay && hasAsk && !hasAskPrompt && !hasEffects;
 
         string? nodeSpeaker = node.TryGetProperty("speaker", out JsonElement speakerEl) ? speakerEl.GetString() : defaultSpeaker;
         string? picture = node.TryGetProperty("picture", out JsonElement picEl) ? picEl.GetString() : defaultPicture;
@@ -363,7 +405,7 @@ internal static class SceneLowerer
             steps.Add(new StepBuilder(obj, origins, IsBranch: true));
         }
 
-        if (hasSay && !foldSayIntoMenu)
+        if (hasSay && !foldSayIntoMenu && !foldSayIntoAsk)
         {
             JsonObject obj = new()
             {
@@ -646,6 +688,158 @@ internal static class SceneLowerer
 
             menuObj["options"] = options;
             steps.Add(new StepBuilder(menuObj, menuOrigins));
+        }
+        else if (hasAsk)
+        {
+            string askPath = $"{nodePath}.ask";
+            string promptText = hasAskPrompt
+                ? askPromptElement.GetString()!
+                : (hasSay ? FormatLine(nodeSpeaker, sayElement.GetString()!) : "What would you ask?");
+            JsonObject askObj = new()
+            {
+                ["type"] = "event",
+                ["kind"] = "ask",
+                ["text"] = promptText,
+            };
+            Dictionary<string, FieldOrigin> askOrigins = new()
+            {
+                ["$"] = Origin(scene, askPath),
+                ["text"] = Origin(scene, hasAskPrompt ? $"{askPath}.prompt" : (hasSay ? $"{nodePath}.say" : askPath)),
+                ["topics"] = Origin(scene, $"{askPath}.keywords"),
+            };
+            if (!string.IsNullOrEmpty(nodeSpeaker))
+            {
+                askObj["speaker"] = nodeSpeaker;
+            }
+
+            if (askElement.TryGetProperty("suggested", out JsonElement suggestedEl))
+            {
+                JsonArray suggestedArr = new();
+                foreach (JsonElement item in suggestedEl.EnumerateArray())
+                {
+                    suggestedArr.Add(item.GetString()!);
+                }
+
+                askObj["suggested"] = suggestedArr;
+                askOrigins["suggested"] = Origin(scene, $"{askPath}.suggested");
+            }
+
+            if (!mediaAttached)
+            {
+                AttachMedia(scene, askObj, askOrigins, picture, picturePath, sound, $"{nodePath}.sound", music, $"{nodePath}.music");
+                mediaAttached = true;
+            }
+
+            JsonArray topics = new();
+            JsonElement? inlineDefault = null;
+            string? inlineDefaultPath = null;
+            int ti = 0;
+            foreach (JsonProperty kwProp in askElement.GetProperty("keywords").EnumerateObject())
+            {
+                string entryPath = $"{askPath}.keywords.{kwProp.Name}";
+                if (kwProp.Name == "_default")
+                {
+                    inlineDefault = kwProp.Value;
+                    inlineDefaultPath = entryPath;
+                    continue;
+                }
+
+                JsonElement entry = kwProp.Value;
+                JsonObject topicObj = new();
+                JsonArray kws = new() { kwProp.Name };
+                if (entry.TryGetProperty("aliases", out JsonElement aliasesEl))
+                {
+                    foreach (JsonElement alias in aliasesEl.EnumerateArray())
+                    {
+                        kws.Add(alias.GetString()!);
+                    }
+                }
+
+                topicObj["keywords"] = kws;
+                askOrigins[$"$.topics[{ti}].keywords"] = Origin(scene, entryPath);
+
+                if (entry.TryGetProperty("when", out JsonElement when))
+                {
+                    topicObj["when"] = JsonNode.Parse(when.GetRawText());
+                    askOrigins[$"$.topics[{ti}].when"] = Origin(scene, $"{entryPath}.when");
+                }
+
+                if (entry.TryGetProperty("unlocks", out JsonElement unlocksEl))
+                {
+                    JsonArray unlocksArr = new();
+                    foreach (JsonElement item in unlocksEl.EnumerateArray())
+                    {
+                        unlocksArr.Add(item.GetString()!);
+                    }
+
+                    topicObj["unlocks"] = unlocksArr;
+                    askOrigins[$"$.topics[{ti}].unlocks"] = Origin(scene, $"{entryPath}.unlocks");
+                }
+
+                if (entry.TryGetProperty("exit", out JsonElement exitEl) && exitEl.GetBoolean())
+                {
+                    topicObj["exit"] = true;
+                }
+
+                if (entry.TryGetProperty("say", out JsonElement tSay))
+                {
+                    string? tSpeaker = entry.TryGetProperty("speaker", out JsonElement tSpk) ? tSpk.GetString() : nodeSpeaker;
+                    topicObj["text"] = FormatLine(tSpeaker, tSay.GetString()!);
+                    askOrigins[$"$.topics[{ti}].text"] = Origin(scene, $"{entryPath}.say");
+                }
+
+                if (LowerAskEntryNext(scene, startNode, nodeBase, $"k{ti}", entry, entryPath, extraSteps) is (string nextId, string nextPath))
+                {
+                    topicObj["next"] = nextId;
+                    askOrigins[$"$.topics[{ti}].next"] = Origin(scene, nextPath);
+                }
+
+                topics.Add(topicObj);
+                ti++;
+            }
+
+            askObj["topics"] = topics;
+
+            JsonElement? defaultEl = askElement.TryGetProperty("_default", out JsonElement explicitDefault)
+                ? explicitDefault
+                : inlineDefault;
+            string defaultPath = askElement.TryGetProperty("_default", out _)
+                ? $"{askPath}._default"
+                : inlineDefaultPath ?? askPath;
+            if (defaultEl is JsonElement def)
+            {
+                if (def.TryGetProperty("say", out JsonElement dSay))
+                {
+                    string? dSpeaker = def.TryGetProperty("speaker", out JsonElement dSpk) ? dSpk.GetString() : nodeSpeaker;
+                    askObj["default_text"] = FormatLine(dSpeaker, dSay.GetString()!);
+                    askOrigins["default_text"] = Origin(scene, $"{defaultPath}.say");
+                }
+
+                if (LowerAskEntryNext(scene, startNode, nodeBase, "def", def, defaultPath, extraSteps) is (string defNext, string defNextPath))
+                {
+                    askObj["default_next"] = defNext;
+                    askOrigins["default_next"] = Origin(scene, defNextPath);
+                }
+            }
+
+            if (askElement.TryGetProperty("bye", out JsonElement byeEl))
+            {
+                string byePath = $"{askPath}.bye";
+                if (byeEl.TryGetProperty("say", out JsonElement bSay))
+                {
+                    string? bSpeaker = byeEl.TryGetProperty("speaker", out JsonElement bSpk) ? bSpk.GetString() : nodeSpeaker;
+                    askObj["bye_text"] = FormatLine(bSpeaker, bSay.GetString()!);
+                    askOrigins["bye_text"] = Origin(scene, $"{byePath}.say");
+                }
+
+                if (LowerAskEntryNext(scene, startNode, nodeBase, "bye", byeEl, byePath, extraSteps) is (string byeNext, string byeNextPath))
+                {
+                    askObj["bye_next"] = byeNext;
+                    askOrigins["bye_next"] = Origin(scene, byeNextPath);
+                }
+            }
+
+            steps.Add(new StepBuilder(askObj, askOrigins));
         }
         else if (node.TryGetProperty("check", out JsonElement check))
         {
@@ -961,6 +1155,122 @@ internal static class SceneLowerer
         if (owner.TryGetProperty(eventField, out JsonElement eventValue))
         {
             return (eventValue.GetString()!, $"{ownerPath}.{eventField}");
+        }
+
+        return null;
+    }
+
+    private static void ValidateAskEntry(
+        Definition scene,
+        JsonElement entry,
+        string entryPath,
+        Dictionary<string, JsonElement> nodes,
+        List<string> outEdges,
+        List<ModuleDiagnostic> diagnostics)
+    {
+        if (entry.TryGetProperty("aliases", out JsonElement aliases))
+        {
+            int ai = 0;
+            foreach (JsonElement alias in aliases.EnumerateArray())
+            {
+                if (string.IsNullOrWhiteSpace(alias.GetString()))
+                {
+                    Error(scene, diagnostics, "scene.ask", $"{entryPath}.aliases[{ai}]", "Ask keyword aliases cannot be empty.");
+                }
+
+                ai++;
+            }
+        }
+
+        List<string> targets = new[] { "goto", "event", "end" }.Where(field => entry.TryGetProperty(field, out _)).ToList();
+        if (targets.Count > 1)
+        {
+            Error(scene, diagnostics, "scene.ask-target", entryPath,
+                $"An ask topic takes at most one of \"goto\", \"event\" or \"end\", but has {string.Join(", ", targets)}.");
+        }
+
+        if (entry.TryGetProperty("goto", out JsonElement entryGoto))
+        {
+            CheckLocalTarget(scene, entryGoto.GetString()!, $"{entryPath}.goto", nodes, outEdges, diagnostics);
+        }
+    }
+
+    private static (string NextId, string NextPath)? LowerAskEntryNext(
+        Definition scene,
+        string startNode,
+        string nodeBase,
+        string suffix,
+        JsonElement entry,
+        string entryPath,
+        List<StepBuilder> extraSteps)
+    {
+        List<StepBuilder> actionSteps = [];
+        if (entry.TryGetProperty("set", out JsonElement aSet))
+        {
+            AppendSetSteps(scene, aSet, $"{entryPath}.set", actionSteps);
+        }
+
+        if (entry.TryGetProperty("give", out JsonElement aGive))
+        {
+            AppendGiveSteps(scene, aGive, $"{entryPath}.give", actionSteps);
+        }
+
+        if (entry.TryGetProperty("open", out JsonElement aOpen))
+        {
+            actionSteps.Add(new StepBuilder(
+                new JsonObject
+                {
+                    ["type"] = "event",
+                    ["kind"] = "open",
+                    ["door"] = aOpen.GetString()!,
+                },
+                new Dictionary<string, FieldOrigin>
+                {
+                    ["$"] = Origin(scene, $"{entryPath}.open"),
+                    ["door"] = Origin(scene, $"{entryPath}.open"),
+                }));
+        }
+
+        if (entry.TryGetProperty("end", out JsonElement aEnd))
+        {
+            actionSteps.Add(new StepBuilder(
+                new JsonObject
+                {
+                    ["type"] = "event",
+                    ["kind"] = "end",
+                    ["text"] = aEnd.GetString()!,
+                },
+                new Dictionary<string, FieldOrigin>
+                {
+                    ["$"] = Origin(scene, $"{entryPath}.end"),
+                    ["text"] = Origin(scene, $"{entryPath}.end"),
+                }));
+        }
+
+        string? cont = null;
+        string? contPath = null;
+        if (entry.TryGetProperty("goto", out JsonElement aGoto))
+        {
+            cont = EntryId(scene.Id, startNode, aGoto.GetString()!);
+            contPath = $"{entryPath}.goto";
+        }
+        else if (entry.TryGetProperty("event", out JsonElement aEvent))
+        {
+            cont = aEvent.GetString()!;
+            contPath = $"{entryPath}.event";
+        }
+
+        if (actionSteps.Count > 0)
+        {
+            string stepBase = $"{nodeBase}__{suffix}";
+            AssignIdsAndChain(scene, actionSteps, stepBase, stepBase, cont, contPath);
+            extraSteps.AddRange(actionSteps);
+            return (stepBase, entryPath);
+        }
+
+        if (cont is not null)
+        {
+            return (cont, contPath!);
         }
 
         return null;

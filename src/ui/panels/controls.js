@@ -393,8 +393,9 @@ export function createControls(send, ui) {
   const render = (view) => {
     lastView = view;
     const combat = view.screen === 'combat';
-    const busy = Boolean(view.shop || view.temple || view.training || view.tavern || view.vault);
-    // A waiting menu, shop, temple or trainer takes a choice first; only Look still works.
+    const asking = Boolean(view.ask);
+    const busy = Boolean(view.shop || view.temple || view.training || view.tavern || view.vault || asking);
+    // A waiting menu, ask, shop, temple or trainer takes a choice first; only Look still works.
     const choosing = (view.menu ?? []).length > 0;
     // At a hosted table only the leader moves the party; anyone may look.
     const follower = !leading(view);
@@ -424,14 +425,18 @@ export function createControls(send, ui) {
         send({ action: 'pass-lead', to: Number(select.value) });
       }
     }));
+    const adjacentActors = (!busy && !choosing && !view.ended)
+      ? (view.actors ?? []).filter((actor) => actor.adjacent)
+      : [];
     commands.replaceChildren(
       ...passLead,
       button('Status', play('status')),
+      ...adjacentActors.map((actor) => button(`Talk: ${actor.name}`, play(`talk ${actor.id}`), { title: `Talk to ${actor.name} (${actor.direction})` })),
       ...(busy || choosing ? [] : [button('Search', play('search'))]),
       ...(!busy && !choosing && view.strandedHere?.length ? [button(`Recover (${view.strandedHere.length})`, play('recover'))] : []),
       ...(view.party?.length ? [button('Party', () => ui.toggle({ kind: 'member', index: 0 }))] : []),
       ...(view.party?.length ? [button('Inventory', () => send({ action: 'inventory', member: typeof view.packs?.open === 'number' ? null : 0 }), { title: 'Gear and pack (I)' })] : []),
-      ...(busy ? [button('Leave', play('leave'))] : []));
+      ...(asking ? [button('Bye', play('bye'))] : busy ? [button('Leave', play('leave'))] : []));
   };
 
   const getSelection = () => {

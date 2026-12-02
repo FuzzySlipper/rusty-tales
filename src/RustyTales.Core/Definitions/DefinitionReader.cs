@@ -196,6 +196,42 @@ public static class DefinitionReader
                 Error("event.menu", "$.options", "Every option has a \"when\", so the menu could offer nothing and leave the party stuck. Give at least one option no \"when\".");
             }
 
+            if (type == DefinitionTypes.Event && diagnostics.Count == _errorsBefore && root.GetProperty("kind").GetString() == "ask")
+            {
+                JsonElement topics = root.GetProperty("topics");
+                if (topics.GetArrayLength() == 0)
+                {
+                    Error("event.ask", "$.topics", "An ask event needs at least one topic in \"topics\".");
+                }
+                else
+                {
+                    int ti = 0;
+                    foreach (JsonElement topic in topics.EnumerateArray())
+                    {
+                        JsonElement keywords = topic.GetProperty("keywords");
+                        if (keywords.GetArrayLength() == 0)
+                        {
+                            Error("event.ask", $"$.topics[{ti}].keywords", "Each ask topic needs at least one keyword.");
+                        }
+                        else
+                        {
+                            int ki = 0;
+                            foreach (JsonElement kw in keywords.EnumerateArray())
+                            {
+                                if (string.IsNullOrWhiteSpace(kw.GetString()))
+                                {
+                                    Error("event.ask", $"$.topics[{ti}].keywords[{ki}]", "Ask keywords cannot be empty.");
+                                }
+
+                                ki++;
+                            }
+                        }
+
+                        ti++;
+                    }
+                }
+            }
+
             if (diagnostics.Count > _errorsBefore)
             {
                 return null;
@@ -852,6 +888,36 @@ public static class DefinitionReader
                     if (cell.TryGetProperty("when", out _) && !cell.TryGetProperty("event", out _))
                     {
                         Error("area.cell", $"$.cells[{index}].when", "Cell \"when\" guards a cell's \"event\"; add an \"event\" or move the guard onto \"prop.when\".");
+                    }
+
+                    index++;
+                }
+            }
+
+            if (root.TryGetProperty("actors", out JsonElement actors))
+            {
+                int index = 0;
+                HashSet<string> actorIds = new(StringComparer.Ordinal);
+                foreach (JsonElement actor in actors.EnumerateArray())
+                {
+                    string actorId = actor.GetProperty("id").GetString()!;
+                    if (!DefinitionIds.IsValid(actorId))
+                    {
+                        Error("area.actor", $"$.actors[{index}].id", $"'{actorId}' is not a valid actor ID. Use {DefinitionIds.FormatDescription}.");
+                    }
+                    else if (!actorIds.Add(actorId))
+                    {
+                        Error("area.actor", $"$.actors[{index}].id", $"Actor '{actorId}' is declared more than once in this area.");
+                    }
+
+                    (int ax, int ay) = (actor.GetProperty("at")[0].GetInt32(), actor.GetProperty("at")[1].GetInt32());
+                    CheckInside(width, height, ax, ay, $"$.actors[{index}].at");
+
+                    bool hasEvent = actor.TryGetProperty("event", out _);
+                    bool hasScene = actor.TryGetProperty("scene", out _);
+                    if (hasEvent == hasScene)
+                    {
+                        Error("area.actor", $"$.actors[{index}]", "An area actor needs exactly one of \"event\" or \"scene\".");
                     }
 
                     index++;

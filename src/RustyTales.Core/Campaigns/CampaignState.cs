@@ -74,6 +74,36 @@ public sealed class CampaignState
     /// <summary>A menu waiting for a choice.</summary>
     public Definition? PendingMenu { get; set; }
 
+    /// <summary>A keyword/topic dialogue event waiting for <c>ask &lt;keyword&gt;</c> or <c>bye</c>.</summary>
+    public Definition? PendingAsk { get; set; }
+
+    /// <summary>Topic keywords unlocked during the active <see cref="PendingAsk"/> conversation (in discovery order).</summary>
+    public List<string> DiscoveredAskKeywords { get; } = [];
+
+    /// <summary>Current positions of moving/wandering area actors, keyed by area qualified ID then actor ID.</summary>
+    public Dictionary<string, Dictionary<string, (int X, int Y)>> ActorPositions { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Returns the persisted or default starting position of an area actor.</summary>
+    public (int X, int Y) ActorPositionOf(Definition area, string actorId, int defaultX, int defaultY)
+    {
+        return ActorPositions.TryGetValue(area.QualifiedId, out Dictionary<string, (int X, int Y)>? positions)
+            && positions.TryGetValue(actorId, out (int X, int Y) pos)
+            ? pos
+            : (defaultX, defaultY);
+    }
+
+    /// <summary>Updates the persisted position of an area actor.</summary>
+    public void SetActorPosition(Definition area, string actorId, int x, int y)
+    {
+        if (!ActorPositions.TryGetValue(area.QualifiedId, out Dictionary<string, (int X, int Y)>? positions))
+        {
+            positions = new Dictionary<string, (int X, int Y)>(StringComparer.Ordinal);
+            ActorPositions[area.QualifiedId] = positions;
+        }
+
+        positions[actorId] = (x, y);
+    }
+
     /// <summary>A member-selected check event waiting for the player to choose an active party member.</summary>
     public Definition? PendingCheck { get; set; }
 
