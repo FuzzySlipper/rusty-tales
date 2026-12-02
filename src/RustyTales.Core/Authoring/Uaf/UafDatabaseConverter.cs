@@ -67,6 +67,8 @@ internal sealed class UafRulesetProfile
 
     public required Dictionary<string, string> KnownSpellsByKey { get; init; }
 
+    public required Dictionary<string, UafConvertedSpellInfo> BaseSpellsByKey { get; init; }
+
     public string QualifyInContent(string localId) => $"{ContentModuleId}:{localId}";
 
     public string QualifyInRuleset(string localId) => $"{RulesetId}:{localId}";
@@ -280,6 +282,7 @@ internal static class UafDatabaseConverter
                 KnownItemsByKey = new(StringComparer.OrdinalIgnoreCase),
                 KnownMonstersByKey = new(StringComparer.OrdinalIgnoreCase),
                 KnownSpellsByKey = new(StringComparer.OrdinalIgnoreCase),
+                BaseSpellsByKey = new(StringComparer.OrdinalIgnoreCase),
             };
         }
 
@@ -366,9 +369,15 @@ internal static class UafDatabaseConverter
         }
 
         Dictionary<string, string> knownSpells = new(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, UafConvertedSpellInfo> baseSpellsByKey = new(StringComparer.OrdinalIgnoreCase);
         foreach (Definition spell in OfType(DefinitionTypes.Spell))
         {
-            RegisterLookup(knownSpells, spell.Id, DefName(spell), spell.QualifiedId);
+            string spellName = DefName(spell);
+            RegisterLookup(knownSpells, spell.Id, spellName, spell.QualifiedId);
+            UafConvertedSpellInfo info = ExtractBaseSpellInfo(spell);
+            baseSpellsByKey.TryAdd(spell.Id, info);
+            baseSpellsByKey.TryAdd(spellName, info);
+            baseSpellsByKey.TryAdd(spell.QualifiedId, info);
         }
 
         List<string> attrs = OfType(DefinitionTypes.Attribute).Select(a => a.Id).ToList();
@@ -409,7 +418,29 @@ internal static class UafDatabaseConverter
             KnownItemsByKey = knownItems,
             KnownMonstersByKey = knownMonsters,
             KnownSpellsByKey = knownSpells,
+            BaseSpellsByKey = baseSpellsByKey,
         };
+    }
+
+    private static UafConvertedSpellInfo ExtractBaseSpellInfo(Definition spell)
+    {
+        bool hasCombatEffect = spell.Json.TryGetProperty("effect", out _);
+        string? healAmount = null;
+        if (spell.Json.TryGetProperty("field", out JsonElement field)
+            && field.ValueKind == JsonValueKind.Object
+            && field.TryGetProperty("operations", out JsonElement ops)
+            && ops.ValueKind == JsonValueKind.Array
+            && ops.GetArrayLength() == 1
+            && ops[0].ValueKind == JsonValueKind.Object
+            && ops[0].TryGetProperty("op", out JsonElement opEl)
+            && string.Equals(opEl.GetString(), "heal", StringComparison.Ordinal)
+            && ops[0].TryGetProperty("amount", out JsonElement amountEl)
+            && amountEl.ValueKind == JsonValueKind.String)
+        {
+            healAmount = amountEl.GetString();
+        }
+
+        return new UafConvertedSpellInfo(spell.QualifiedId, healAmount, hasCombatEffect);
     }
 
     private static int AnalyzeSpecialAbilities(
@@ -1191,7 +1222,8 @@ internal static class UafDatabaseConverter
                 def["save"] = FormatRulesetRef(profile.SaveSpellCheck, profile);
             }
 
-            // Infer mechanical combat/field effect for common healing or damage spells.
+            // Resolve mechanical combat/field effect only when the record declares actual dice mechanics.
+            // Never fabricate healing or damage values solely from a spell's name.
             bool inCombat = rec.Bool("in combat", fallback: true);
             bool inCamp = rec.Bool("in camp", fallback: false);
             string lowerName = displayName.ToLowerInvariant();
@@ -1199,20 +1231,15 @@ internal static class UafDatabaseConverter
             string? effectDice = ExtractSpellDice(rec);
             string? resolvedHealAmount = null;
 
-            if (lowerName.Contains("cure", StringComparison.Ordinal)
-                || lowerName.Contains("heal", StringComparison.Ordinal)
-                || lowerName.Contains("mend", StringComparison.Ordinal)
-                || lowerDesc.Contains("heal", StringComparison.Ordinal)
-                || lowerDesc.Contains("mend", StringComparison.Ordinal))
+            if (effectDice is not null && IsHpHealingSpell(lowerName, lowerDesc))
             {
-                string amount = effectDice ?? "1d8";
-                resolvedHealAmount = amount;
+                resolvedHealAmount = effectDice;
                 if (inCombat && profile.SpellHealAction is not null)
                 {
                     def["effect"] = new JsonObject
                     {
                         ["action"] = FormatRulesetRef(profile.SpellHealAction, profile),
-                        ["amount"] = amount,
+                        ["amount"] = effectDice,
                     };
                 }
 
@@ -1227,19 +1254,18 @@ internal static class UafDatabaseConverter
                             {
                                 ["op"] = "heal",
                                 ["track"] = FormatRulesetRef(profile.HitPointsTrack, profile),
-                                ["amount"] = amount,
+                                ["amount"] = effectDice,
                             },
                         },
                     };
                 }
             }
-            else if (inCombat && profile.SpellDamageAction is not null
-                && (effectDice is not null || lowerName.Contains("missile", StringComparison.Ordinal) || lowerName.Contains("bolt", StringComparison.Ordinal) || lowerName.Contains("fire", StringComparison.Ordinal)))
+            else if (inCombat && profile.SpellDamageAction is not null && effectDice is not null)
             {
                 JsonObject effect = new()
                 {
                     ["action"] = FormatRulesetRef(profile.SpellDamageAction, profile),
-                    ["damage"] = effectDice ?? "1d4 + 1",
+                    ["damage"] = effectDice,
                 };
                 if (profile.SpellDamageNeedsRangeAndMissiles)
                 {
@@ -1261,7 +1287,17 @@ internal static class UafDatabaseConverter
             convertedSpells.TryAdd(rawName, spellInfo);
             convertedSpells.TryAdd(qualified, spellInfo);
 
+            int todosBefore = todos.Count;
             RecordScriptTodos(rec, $"{profile.ContentModuleId}/spells.json#{localId}", todos);
+            if (def["effect"] is null && def["field"] is null && todos.Count == todosBefore)
+            {
+                todos.Add(new UafTodoItem(
+                    Kind: "unsupported-spell-effect",
+                    SourceFile: rec.SourceFile,
+                    RecordName: displayName,
+                    TargetPath: $"{profile.ContentModuleId}/spells.json#{localId}",
+                    Reason: $"Spell '{displayName}' declares no supported dice-based healing or damage effect; author 'effect' or 'field' operations manually."));
+            }
         }
 
         _ = warnings;
@@ -1409,17 +1445,21 @@ internal static class UafDatabaseConverter
                 def["tags"] = tagArray;
             }
 
-            // Usable items (potions / scrolls / wands): resolve supported mechanics from the converted spell
-            // instead of inventing healing for non-healing items. Unsupported effects emit a TODO stub.
+            // Usable items (potions / scrolls / wands): resolve supported mechanics strictly from
+            // converted spells or loaded base-ruleset spells. Never invent healing from item/spell names.
             string? spellEffect = rec.First("spell effect");
             if (!string.IsNullOrWhiteSpace(spellEffect) && !spellEffect.Equals("none", StringComparison.OrdinalIgnoreCase))
             {
                 string spellKey = UafTextParser.DisplayName(spellEffect);
+                string spellDefId = UafTextParser.ToDefinitionId(spellEffect, "spell");
                 UafConvertedSpellInfo? spellInfo = null;
                 if (!convertedSpells.TryGetValue(spellKey, out spellInfo)
-                    && !convertedSpells.TryGetValue(spellEffect, out spellInfo))
+                    && !convertedSpells.TryGetValue(spellEffect, out spellInfo)
+                    && !convertedSpells.TryGetValue(spellDefId, out spellInfo)
+                    && !profile.BaseSpellsByKey.TryGetValue(spellKey, out spellInfo)
+                    && !profile.BaseSpellsByKey.TryGetValue(spellEffect, out spellInfo))
                 {
-                    convertedSpells.TryGetValue(UafTextParser.ToDefinitionId(spellEffect, "spell"), out spellInfo);
+                    profile.BaseSpellsByKey.TryGetValue(spellDefId, out spellInfo);
                 }
 
                 bool appliedAny = false;
@@ -1451,25 +1491,6 @@ internal static class UafDatabaseConverter
                         appliedAny = true;
                     }
                 }
-                else if (spellKey.Contains("cure", StringComparison.OrdinalIgnoreCase)
-                    || spellKey.Contains("heal", StringComparison.OrdinalIgnoreCase)
-                    || spellKey.Contains("mend", StringComparison.OrdinalIgnoreCase))
-                {
-                    // Referenced a healing spell not present in spells.txt (for example a base ruleset spell).
-                    def["use"] = new JsonObject
-                    {
-                        ["operations"] = new JsonArray
-                        {
-                            new JsonObject
-                            {
-                                ["op"] = "heal",
-                                ["track"] = FormatRulesetRef(profile.HitPointsTrack, profile),
-                                ["amount"] = "1d8",
-                            },
-                        },
-                    };
-                    appliedAny = true;
-                }
 
                 if (!appliedAny)
                 {
@@ -1478,38 +1499,18 @@ internal static class UafDatabaseConverter
                         SourceFile: rec.SourceFile,
                         RecordName: displayName,
                         TargetPath: $"{profile.ContentModuleId}/items.json#{localId}",
-                        Reason: $"Item '{displayName}' references spell effect '{spellKey}' without an automatic non-combat or combat effect mapping; add 'use' or 'combat_use' manually.",
+                        Reason: $"Item '{displayName}' references spell effect '{spellKey}' without a resolved non-combat or combat effect; add 'use' or 'combat_use' manually.",
                         Snippet: $"spell effect = {spellEffect}"));
                 }
             }
             else if (usable)
             {
-                if (displayName.Contains("heal", StringComparison.OrdinalIgnoreCase)
-                    || displayName.Contains("cure", StringComparison.OrdinalIgnoreCase)
-                    || displayName.Contains("mend", StringComparison.OrdinalIgnoreCase))
-                {
-                    def["use"] = new JsonObject
-                    {
-                        ["operations"] = new JsonArray
-                        {
-                            new JsonObject
-                            {
-                                ["op"] = "heal",
-                                ["track"] = FormatRulesetRef(profile.HitPointsTrack, profile),
-                                ["amount"] = "1d8",
-                            },
-                        },
-                    };
-                }
-                else
-                {
-                    todos.Add(new UafTodoItem(
-                        Kind: "unsupported-item-effect",
-                        SourceFile: rec.SourceFile,
-                        RecordName: displayName,
-                        TargetPath: $"{profile.ContentModuleId}/items.json#{localId}",
-                        Reason: $"Usable item '{displayName}' declares no recognized spell effect; add 'use' or 'combat_use' manually."));
-                }
+                todos.Add(new UafTodoItem(
+                    Kind: "unsupported-item-effect",
+                    SourceFile: rec.SourceFile,
+                    RecordName: displayName,
+                    TargetPath: $"{profile.ContentModuleId}/items.json#{localId}",
+                    Reason: $"Usable item '{displayName}' declares no recognized spell effect; add 'use' or 'combat_use' manually."));
             }
 
             if (charges > 0 && (def["use"] is not null || def["combat_use"] is not null))
@@ -1903,6 +1904,28 @@ internal static class UafDatabaseConverter
 
         formattedRef = "";
         return false;
+    }
+
+    private static bool IsHpHealingSpell(string lowerName, string lowerDesc)
+    {
+        bool mentionsConditionCure = (lowerName.Contains("poison", StringComparison.Ordinal)
+            || lowerName.Contains("disease", StringComparison.Ordinal)
+            || lowerName.Contains("curse", StringComparison.Ordinal)
+            || lowerName.Contains("blind", StringComparison.Ordinal)
+            || lowerName.Contains("paraly", StringComparison.Ordinal)
+            || lowerName.Contains("stone", StringComparison.Ordinal)
+            || lowerName.Contains("petrif", StringComparison.Ordinal))
+            && !lowerName.Contains("wound", StringComparison.Ordinal);
+        if (mentionsConditionCure)
+        {
+            return false;
+        }
+
+        return lowerName.Contains("cure", StringComparison.Ordinal)
+            || lowerName.Contains("heal", StringComparison.Ordinal)
+            || lowerName.Contains("mend", StringComparison.Ordinal)
+            || lowerDesc.Contains("heal", StringComparison.Ordinal)
+            || lowerDesc.Contains("mend", StringComparison.Ordinal);
     }
 
     private static string? ExtractSpellDice(UafRecord rec)

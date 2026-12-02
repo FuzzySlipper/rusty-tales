@@ -354,6 +354,20 @@ public sealed class UafImporterTests
             in combat = yes
             cast msg = The recipient fades from sight.
             \(END)
+
+            \(BEGIN)
+            name = Cure Disease
+            school = Cleric
+            cast by = Cleric
+            level = 3
+            target range = Touch
+            duration = Instantaneous
+            targeting type = One ally
+            casting time = 1 segment
+            in camp = yes
+            in combat = no
+            cast msg = Affliction fades from the recipient.
+            \(END)
             """);
 
         File.WriteAllText(Path.Combine(srcDir, "Data", "items.txt"), """
@@ -365,6 +379,45 @@ public sealed class UafImporterTests
             usable = yes
             number of charges = 1
             spell effect = Invisibility
+            \(END)
+
+            \(BEGIN)
+            name = Antidote
+            cost = 75
+            encumbrance = 1
+            readied location = NONE
+            usable = yes
+            number of charges = 1
+            spell effect = Cure Poison
+            \(END)
+
+            \(BEGIN)
+            name = Remedy Vial
+            cost = 150
+            encumbrance = 1
+            readied location = NONE
+            usable = yes
+            number of charges = 1
+            spell effect = Cure Disease
+            \(END)
+
+            \(BEGIN)
+            name = Missing Heal Draught
+            cost = 100
+            encumbrance = 1
+            readied location = NONE
+            usable = yes
+            number of charges = 1
+            spell effect = Heal
+            \(END)
+
+            \(BEGIN)
+            name = Mending Balm
+            cost = 60
+            encumbrance = 1
+            readied location = NONE
+            usable = yes
+            number of charges = 1
             \(END)
 
             \(BEGIN)
@@ -387,11 +440,28 @@ public sealed class UafImporterTests
 
         Assert.True(report.Valid, string.Join("\n", report.ValidationDiagnostics.Select(d => $"{d.Rule}: {d.Message}")));
 
+        using JsonDocument spellsDoc = JsonDocument.Parse(File.ReadAllText(Path.Combine(outDir, "modules", "potion-check-rules", "spells.json")));
+        JsonElement cureDisease = spellsDoc.RootElement.EnumerateArray().Single(e => e.GetProperty("id").GetString() == "cure_disease");
+        Assert.False(cureDisease.TryGetProperty("effect", out _), "Unsupported Cure Disease spell must not receive invented healing effect.");
+        Assert.False(cureDisease.TryGetProperty("field", out _), "Unsupported Cure Disease spell must not receive invented field healing.");
+        Assert.Contains(report.Todos, t => t.Kind == "unsupported-spell-effect" && t.RecordName == "Cure Disease");
+
         using JsonDocument itemsDoc = JsonDocument.Parse(File.ReadAllText(Path.Combine(outDir, "modules", "potion-check-rules", "items.json")));
-        JsonElement invis = itemsDoc.RootElement.EnumerateArray().Single(e => e.GetProperty("id").GetString() == "potion_of_invisibility");
-        Assert.False(invis.TryGetProperty("use", out _), "Non-healing Potion of Invisibility must not receive a heal use block.");
-        Assert.False(invis.TryGetProperty("combat_use", out _), "Unsupported Invisibility spell must not receive a bogus combat_use.");
-        Assert.Contains(report.Todos, t => t.Kind == "unsupported-item-effect" && t.RecordName == "Potion of Invisibility");
+        foreach ((string id, string recordName) in new[]
+        {
+            ("potion_of_invisibility", "Potion of Invisibility"),
+            ("antidote", "Antidote"),
+            ("remedy_vial", "Remedy Vial"),
+            ("missing_heal_draught", "Missing Heal Draught"),
+            ("mending_balm", "Mending Balm"),
+        })
+        {
+            JsonElement stub = itemsDoc.RootElement.EnumerateArray().Single(e => e.GetProperty("id").GetString() == id);
+            Assert.False(stub.TryGetProperty("use", out _), $"{recordName} must not receive invented healing.");
+            Assert.False(stub.TryGetProperty("combat_use", out _), $"{recordName} must not receive a bogus combat_use.");
+            Assert.False(stub.TryGetProperty("charges", out _), $"{recordName} stub must not emit invalid unbacked charges.");
+            Assert.Contains(report.Todos, t => t.Kind == "unsupported-item-effect" && t.RecordName == recordName);
+        }
 
         JsonElement mend = itemsDoc.RootElement.EnumerateArray().Single(e => e.GetProperty("id").GetString() == "greater_mend_draft");
         Assert.Equal("2d8 + 3", mend.GetProperty("use").GetProperty("operations")[0].GetProperty("amount").GetString());
