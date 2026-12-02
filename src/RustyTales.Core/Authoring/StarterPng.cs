@@ -156,7 +156,7 @@ internal static class StarterPng
         pixels[offset + 3] = color.A;
     }
 
-    private static byte[] Encode(int width, int height, byte[] rgba)
+    internal static byte[] Encode(int width, int height, byte[] rgba)
     {
         using MemoryStream output = new();
         output.Write([137, 80, 78, 71, 13, 10, 26, 10]);
