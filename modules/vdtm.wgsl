@@ -14,10 +14,9 @@
 //   material.parameters[1] = (pitch_rad, uv_min.x, uv_min.y, inv_u_span)
 //   material.parameters[2] = (inv_v_span, z_min, z_max, sharpness)
 //   material.parameters[3] = (bbox_min.x, bbox_min.y, bbox_min.z, bbox_span)  // <= 0 hides slot
+//   material.parameters[4] = (rel_span.x, rel_span.y, rel_span.z, num_views)
 //   material.base_uv_u     = (cols, 0, yaw0_rad, 0)
 //   material.base_uv_v     = (0, rows, yaw_step_rad, 0)
-//   material.roughness     = num_views / 64.0 (unused on Unlit = true)
-//   material.metalness / material.normal_scale / material.factors.x = tight (bbox_max - bbox_min) / bbox_span
 //   product_map_b          = optional 256x128 (32^3) 3D baked per-vertex fallback RGB volume (#11335)
 
 #import rusty::types::Surface
@@ -142,7 +141,7 @@ fn shade(surface: Surface) -> vec4<f32> {
     let cols_f = max(material.base_uv_u.x, 1.0);
     let rows_f = max(material.base_uv_v.y, 1.0);
     let cols = u32(cols_f + 0.5);
-    let num_views = clamp(u32(material.roughness * 64.0 + 0.5), 1u, 32u);
+    let num_views = clamp(u32(material.parameters[4].w + 0.5), 1u, 32u);
     let yaw0 = material.base_uv_u.z;
     let yaw_step = material.base_uv_v.z;
 
@@ -244,7 +243,7 @@ fn shade(surface: Surface) -> vec4<f32> {
         let normal_rgb = n_col1 * nw1 + n_col2 * (1.0 - nw1);
         let surf_trust = smoothstep(0.02, 0.16, best_n_facing);
         let fb_dims = textureDimensions(product_map_b, 0);
-        let rel_span = vec3<f32>(material.metalness, material.normal_scale, material.factors.x);
+        let rel_span = material.parameters[4].xyz;
         let has_fb = fb_dims.x >= 32u && rel_span.y > 1e-4;
         var unseen_rgb = normal_rgb;
         if has_fb && (surf_trust < 0.999 || n_sc1 < 0.0) {

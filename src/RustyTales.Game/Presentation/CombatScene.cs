@@ -699,9 +699,7 @@ internal sealed class CombatScene : IDisposable
             return;
         }
 
-        Appearance? look = art?.Puppet is PuppetArt puppet
-            ? puppet.CreateFigure(art.Height, BillboardMode.Spherical, drawn!.Params)
-            : art?.CreateFigure(BillboardMode.Spherical);
+        Appearance? look = art?.CreateFigure(BillboardMode.Spherical);
         _figures[member.Id] = art is null
             ? Figure.Block(_graphics, id, spot, SideColours[Math.Min(member.Side, 1)])
             : new Figure(id, art, look!, new Transform(spot, Quaternion.Identity, art.Scale(faceRight)));
@@ -789,11 +787,6 @@ internal sealed class CombatScene : IDisposable
 
         public SpritePlayback? Playback { get; private set; }
 
-        /// <summary>The puppet's playback, when the figure is drawn with its sheet's puppet.</summary>
-        public PuppetPlayback? PuppetPlayback { get; private set; }
-
-        private double _puppetTime = double.NaN;
-
         public static Figure FromVdtm(SpriteArt art, VdtmFigure live, Transform placement) => new(0, art, null, placement, live);
 
         public static Figure Block(IGraphicsService graphics, ulong objectId, Vector3 at, Color colour) => Box(graphics, objectId, at, colour, new Vector3(0.35f, 0.7f, 0.35f));
@@ -807,22 +800,14 @@ internal sealed class CombatScene : IDisposable
 
         public bool HasAnimation(string animation) => Vdtm is not null
             ? art!.Vdtm!.HasClip(art.ClipOf(animation))
-            : art?.Puppet is PuppetArt puppet
-                ? puppet.HasClip(art.ClipOf(animation))
-                : art?.Animations.Contains(animation) == true;
+            : art?.Animations.Contains(animation) == true;
 
-        /// <summary>Switches to <paramref name="animation"/> when the sprite (or its puppet / VDTM rig) has it.</summary>
+        /// <summary>Switches to <paramref name="animation"/> when the sprite (or its VDTM rig) has it.</summary>
         public void Play(string animation)
         {
             if (Vdtm is VdtmFigure live && art is not null)
             {
                 live.Play(art.ClipOf(animation), art.Loops(animation));
-                return;
-            }
-
-            if (art?.Puppet is PuppetArt puppet && Appearance is Appearance puppetLook)
-            {
-                PuppetPlayback = puppet.Play(puppetLook, PuppetPlayback, art.ClipOf(animation), art.Loops(animation)) ?? PuppetPlayback;
                 return;
             }
 
@@ -842,14 +827,6 @@ internal sealed class CombatScene : IDisposable
                 return false;
             }
 
-            if (art?.Puppet is PuppetArt puppet && PuppetPlayback is PuppetPlayback playback)
-            {
-                double time = puppet.Advance(playback);
-                bool moved = time != _puppetTime;
-                _puppetTime = time;
-                return moved;
-            }
-
             return Playback is SpritePlayback sprite && frames.Advance(sprite);
         }
 
@@ -864,11 +841,6 @@ internal sealed class CombatScene : IDisposable
                 }
 
                 yield break;
-            }
-
-            if (PuppetPlayback is not null)
-            {
-                yield return PuppetPlayback;
             }
 
             if (Playback is not null)

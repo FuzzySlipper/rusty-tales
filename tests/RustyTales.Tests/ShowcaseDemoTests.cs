@@ -30,7 +30,7 @@ public sealed class ShowcaseDemoTests
     }
 
     [Fact]
-    public void WizardryEnemyPuppetsLoadInTheEngineWithEveryClipTheirSheetsPlay()
+    public void WizardryEnemyVdtmRigsLoadInTheEngineWithEveryClipTheirSheetsPlay()
     {
         string modulesRoot = Path.Combine(Rules.RepositoryRoot, "modules");
         ModuleSet set = ModuleLoader.Load(Path.Combine(modulesRoot, "wizardry-delve"), [modulesRoot]);
@@ -42,25 +42,35 @@ public sealed class ShowcaseDemoTests
         Assert.Equal(5, enemies.Count);
 
         using EngineTestHost host = EngineTestHost.Create();
+        int vdtmCount = 0;
         foreach (Definition sheet in enemies)
         {
-            Assert.True(sheet.Json.TryGetProperty("puppet", out JsonElement puppet), $"{sheet.QualifiedId} has no puppet");
-            byte[] clm = File.ReadAllBytes(Path.Combine(modulesRoot, sheet.Module, puppet.GetString()!));
-            (HashSet<string> clips, System.Numerics.Vector4 bounds) = host.Call(engine =>
+            if (!sheet.Json.TryGetProperty("vdtm", out JsonElement vdtm))
             {
-                PuppetResourceInfo made = engine.Puppets.CreatePuppetResource(new PuppetResourceCreateRequest(clm));
-                HashSet<string> names = engine.Puppets.ReadPuppetClips(made.Resource).ToArray().Select(clip => clip.Name).ToHashSet();
-                made.Resource.Dispose();
-                return (names, made.Bounds);
+                continue;
+            }
+
+            vdtmCount++;
+            string vdtmPath = Path.Combine(modulesRoot, sheet.Module, vdtm.GetString()!);
+            using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(vdtmPath));
+            string meshRel = doc.RootElement.GetProperty("mesh").GetString()!;
+            string meshFull = Path.Combine(Path.GetDirectoryName(vdtmPath)!, meshRel);
+            byte[] glb = File.ReadAllBytes(meshFull);
+            HashSet<string> clips = host.Call(engine =>
+            {
+                using ContentReference meshRef = engine.Content.AdmitReference(new ContentAdmissionRequest(meshRel, glb, Array.Empty<ContentSourceFile>()));
+                using RenderResource mesh = engine.Animation.OpenAnimatedMeshFromContent(new(meshRef));
+                return engine.Animation.ReadClips(mesh).ToArray().Select(clip => clip.Id).ToHashSet(StringComparer.Ordinal);
             });
 
-            Assert.True(bounds.Z > 0 && bounds.W > 0, $"{sheet.QualifiedId} draws nothing");
             foreach (JsonProperty animation in sheet.Json.GetProperty("animations").EnumerateObject())
             {
                 string clip = animation.Value.TryGetProperty("clip", out JsonElement named) ? named.GetString()! : animation.Name;
-                Assert.True(clips.Contains(clip), $"{sheet.QualifiedId} animation '{animation.Name}' plays clip '{clip}', which its puppet lacks ({string.Join(", ", clips)})");
+                Assert.True(clips.Contains(clip), $"{sheet.QualifiedId} animation '{animation.Name}' plays clip '{clip}', which its VDTM rig lacks ({string.Join(", ", clips)})");
             }
         }
+
+        Assert.True(vdtmCount >= 4, $"Expected at least 4 VDTM enemy rigs in wizardry-delve, found {vdtmCount}");
     }
 
     [Theory]

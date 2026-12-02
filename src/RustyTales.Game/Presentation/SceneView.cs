@@ -1105,12 +1105,6 @@ internal sealed class SceneView : IDisposable
                 _vdtmShader ??= VdtmShader.Load(_engine.Graphics);
                 art.Figures.Vdtm = VdtmArt.Load(_engine, _library, source, _vdtmShader, sprite, vdtm.GetString()!);
             }
-
-            if (sprite.Json.TryGetProperty("puppet", out JsonElement puppet))
-            {
-                byte[]? clm = _library.ReadModule(source.Location, bundle => bundle.ReadBytes(puppet.GetString()!).ToArray());
-                art.Figures.Puppet = clm is null ? null : PuppetArt.Load(_engine.Puppets, clm);
-            }
         }
 
         return art.Figures;

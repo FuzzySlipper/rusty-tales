@@ -343,12 +343,13 @@ internal sealed class VdtmArt : IDisposable
             Vector4 p1 = new(pitchRad, uvMin.X, uvMin.Y, invUSpan);
             Vector4 p2 = new(invVSpan, zMin, zMax, sharpness);
             Vector4 p3 = new(bboxMin.X, bboxMin.Y, bboxMin.Z, bboxSpan);
+            Vector4 p4 = new(relSpan.X, relSpan.Y, relSpan.Z, views);
             RenderResourceReference fallbackRefHandle = fallbackAtlas is { } fb ? fb : default(RenderResourceReference);
 
             material = engine.Graphics.CreateMaterial(new MaterialRequest(
                 new Color(1, 1, 1, 1),
                 colorAtlas,
-                Math.Clamp(views / 64f, 0f, 1f),
+                0f,
                 new Color(1, 1, 1, 1),
                 Vector3.Zero,
                 0f,
@@ -357,10 +358,11 @@ internal sealed class VdtmArt : IDisposable
                 0.5f)
             with
             {
-                Shader = new MaterialShader(shader.Shader, p0, p1, p2, p3, depthAtlas, fallbackRefHandle),
-                Metalness = relSpan.X,
-                NormalScale = relSpan.Y,
-                OcclusionStrength = relSpan.Z,
+                Shader = new MaterialShader(shader.Shader, p0, p1, p2, p3, depthAtlas, fallbackRefHandle) with
+                {
+                    Parameter4 = p4,
+                    Skinned = true,
+                },
                 TextureScale = new Vector2(cols, rows),
                 TextureOffset = new Vector2(yaw0Rad, yawStepRad),
                 Unlit = true,

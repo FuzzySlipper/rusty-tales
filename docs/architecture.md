@@ -105,9 +105,8 @@ modules/<id>/ staged as Engine content bundles (or packed as containers)
 | `src/RustyTales.Game/Presentation/PictureArt.cs` | Any picture-slot asset over the view window: a pixel-sized atlas sprite fitted to the window, playing a sheet's first animation |
 | `src/RustyTales.Game/Presentation/PlaybackFrames.cs` | Advancing sprite playbacks and noticing frame changes, so the scene republishes its snapshot to show them |
 | `src/RustyTales.Game/Presentation/SpriteArt.cs` | A sheet used as a figure, as an Engine sprite atlas (frames sized in cells, pivot on its anchor), figures billboarded around the vertical axis, animation playbacks, and the mirror scale that faces a figure the other way |
-| `src/RustyTales.Game/Presentation/Paperdoll.cs` | The inventory's paperdoll: a second camera anchored to the panel's `paperdoll` box, drawing the open member's dressed figure (puppet params set in place on a swap) on a stage below the world; `SceneView` makes it the active camera while the inventory is open |
-| `src/RustyTales.Game/Presentation/PuppetArt.cs` | A figure sheet's Catchlight `.clm` puppet over the Engine's trial `Puppets` service (the only caller): resource load, world-sized puppet appearances on the ground anchor holding wardrobe params (a party member's `CharacterFigure` dress, passed by `CombatScene` as a `CombatLook`), clip playback and per-update advance for combat figures |
-| `src/RustyTales.Game/Presentation/VdtmArt.cs` and `modules/vdtm.wgsl` | A figure sheet's live GPU Bone-Local VDTM rig (`"vdtm"`, `.vdtm` descriptor from `tales puppet orbit vdtm-engine`): loads its 14-bone GPU-skinned `.vdtm.glb` mesh and calibrated 2D color/16-bit depth atlases over Engine `Animation` and product shader `vdtm.wgsl`, drives dynamic 3D facing, clip cross-fading and modular outfit/head swaps across combat (`first_person`, `side_view`, `tactical`), `overhead` party leader and `Paperdoll` |
+| `src/RustyTales.Game/Presentation/Paperdoll.cs` | The inventory's paperdoll: a second camera anchored to the panel's `paperdoll` box, drawing the open member's dressed figure (VDTM wardrobe slots swapped in place or baked sprite sheet) on a stage below the world; `SceneView` makes it the active camera while the inventory is open |
+| `src/RustyTales.Game/Presentation/VdtmArt.cs` and `modules/vdtm.wgsl` | A figure sheet's live GPU Bone-Local VDTM rig (`"vdtm"`, `.vdtm` descriptor from `tales puppet orbit vdtm-engine`): loads its GPU-skinned `.vdtm.glb` mesh, calibrated 2D color/16-bit depth atlases and optional 3D fallback volume over Engine `Animation` and product shader `vdtm.wgsl` (`MaterialShader.Skinned = true`), drives dynamic 3D facing, clip cross-fading and modular outfit/head swaps across combat (`first_person`, `side_view`, `tactical`), `overhead` party leader and `Paperdoll` |
 | `src/RustyTales.Game/Presentation/TextureSampling.cs` | Maps authored nearest/linear sampling to the pinned Engine resource request and isolates cropped atlas UVs by half a source pixel |
 | `src/RustyTales.Game/RustyTales.Game.csproj` | Product entry, UI root, the module bundles, input intents and key mappings, projection identity |
 | `src/ui/main.js` | Mounts the panel frame, subscribes to the session projection, claims `tales.command` intents and keeps which overlay the player opened; panels keep only their own presentation choices and unsent drafts |
@@ -125,7 +124,7 @@ modules/<id>/ staged as Engine content bundles (or packed as containers)
 | `modules/three-action/` | Three-action d20 rules adapted from Paizo's ORC-licensed Player Core, GM Core, Monster Core and NPC Core, with `PROVENANCE.md` (ORC notices) and `LICENSE-ORC.txt`: four degrees of success, the multiple attack penalty, raised shields and Shield Block, dying and wounded, four classes to level 5 |
 | `modules/placeholder-art/` | Base Westwood 90s DOS VGA pixel-art pack (walls, portraits, animated sprites, altar, backdrops, stone/parchment skins) |
 | `modules/sample-crypt/` | The sample tactical-combat campaign (`classic` + `placeholder-art`) |
-| `modules/wizardry-rules/`, `modules/wizardry-art/`, `modules/wizardry-delve/` | First-person dungeon crawler showcase (`first_person` combat, 90s dark-fantasy gouache & ink art, Catchlight puppet enemies with their puppet-studio sources in `wizardry-art/source/puppets/`, compact `scene` dialogue, animated oracle shrine) |
+| `modules/wizardry-rules/`, `modules/wizardry-art/`, `modules/wizardry-delve/` | First-person dungeon crawler showcase (`first_person` combat, 90s dark-fantasy gouache & ink art, live GPU Bone-Local VDTM enemies with their puppet-studio sources in `wizardry-art/source/puppets/`, compact `scene` dialogue, animated oracle shrine) |
 | `modules/jrpg-rules/`, `modules/jrpg-art/`, `modules/crystal-keep/` | Classic JRPG showcase (`side_view` formation combat, 16-bit SNES pixel art, fixed 4-hero `starting_party`, royal-blue window skin, animated guardian crystal) |
 | `modules/tactical-bestiaire/` and `modules/tactical-expedition/` | Original enemies and reusable tactics on the `three-action` ruleset (3-action economy, 4 degrees of success, MAP, Shield Block, Reactive Strike), an allied warder and a playable tactical gallery campaign supporting up to twelve members; each module validates and packs independently |
 | `modules/ultima-vale/` | Mixed-mode 2D/3D showcase campaign (`classic` + `placeholder-art` + auto-tiled 16×16 `oakvale_tiles`): Ultima-style 2D overhead village (`view: "overhead"`) with auto-tiled roads, river, 3/4 cottages and overlay pines transitioning into a 3D first-person dungeon (`barrow`) and an auto-tiled tactical bridge ambush (`meadow_ambush`) |
@@ -449,18 +448,13 @@ playback's frame as of the latest published snapshot, so each update
 figures) and the scene publishes the same snapshot again when a frame changed. Figures
 are unpublished before their atlas and texture are released.
 
-A figure sheet with a `"puppet"` gets a `PuppetArt` (`SpriteArt.Puppet`), the
-one adapter over the Engine's trial `Puppets` service: it loads the `.clm`
-bytes from the module's bundle once per asset content, and `CombatScene`
-draws that combatant as a puppet appearance (standing on its clip bounds'
-lowest point at puppet x = 0, scaled so those bounds stand `height` cells) and switches its one
-playback between the clips the sheet's animations name. `CombatScene.Tick`
-advances it every update and republishes when its clip time moved. Puppet
-playbacks are disposed before their appearance, and appearances before the
-puppet resource. Dropping the trial means deleting `PuppetArt` and that
-property; the sheet frames take over unchanged. Textures are admitted from the module's bundle or
-container once per asset content. The Engine's default lights light the
-scene.
+A figure sheet with a `"vdtm"` descriptor gets a `VdtmArt` (`SpriteArt.Vdtm`):
+it loads the GPU-skinned `.vdtm.glb` mesh, calibrated 2D color/16-bit rest-depth
+atlases and optional 3D fallback volume from the module's bundle once per asset
+content, shading them through `modules/vdtm.wgsl` (`MaterialShader.Skinned = true`).
+Figures without a `"vdtm"` descriptor draw from their baked sprite sheet frames.
+Textures are admitted from the module's bundle or container once per asset
+content. The Engine's default lights light the scene.
 
 When a campaign suspends at a fight, or a fight finishes inside one command
 (every party member on automatic control), the session switches to the combat

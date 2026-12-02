@@ -29,8 +29,6 @@ internal sealed class Paperdoll : IDisposable
     private Appearance? _figure;
     private VdtmFigure? _vdtmFigure;
     private SpritePlayback? _playback;
-    private PuppetPlayback? _puppetPlayback;
-    private double _puppetTime = double.NaN;
     private IReadOnlyDictionary<string, int> _held = new Dictionary<string, int>();
     private ulong? _fitted;
 
@@ -58,11 +56,6 @@ internal sealed class Paperdoll : IDisposable
                     _vdtmFigure = vdtm.CreateFigure(VdtmFigureObject, HeadFigureObject, _held);
                     _vdtmFigure.Play(art.ClipOf("idle"), loop: true, fadeSeconds: 0f);
                 }
-                else if (art.Puppet is PuppetArt puppet)
-                {
-                    _figure = puppet.CreateFigure(art.Height, BillboardMode.Spherical, _held);
-                    _puppetPlayback = puppet.Play(_figure, null, art.ClipOf("idle"), loop: true);
-                }
                 else
                 {
                     _figure = art.CreateFigure(BillboardMode.Spherical);
@@ -72,21 +65,10 @@ internal sealed class Paperdoll : IDisposable
         }
         else if (look is not null && !Same(look.Params, _held))
         {
-            // A param no longer worn goes back to 0, the figure's default.
-            Dictionary<string, int> set = _held.Keys.Except(look.Params.Keys).ToDictionary(param => param, _ => 0);
-            foreach ((string param, int value) in look.Params)
-            {
-                set[param] = value;
-            }
-
             _held = look.Params;
             if (_vdtmFigure is not null)
             {
                 _vdtmFigure.ApplyWardrobe(_held, _retired);
-            }
-            else if (_figure is Appearance figure)
-            {
-                _art?.Puppet?.Hold(figure, set);
             }
         }
 
@@ -109,13 +91,7 @@ internal sealed class Paperdoll : IDisposable
     public bool Tick(PlaybackFrames frames)
     {
         bool changed = Fit();
-        if (_art?.Puppet is PuppetArt puppet && _puppetPlayback is PuppetPlayback playback)
-        {
-            double time = puppet.Advance(playback);
-            changed |= time != _puppetTime;
-            _puppetTime = time;
-        }
-        else if (_playback is SpritePlayback sprite)
+        if (_playback is SpritePlayback sprite)
         {
             changed |= frames.Advance(sprite);
         }
@@ -186,12 +162,6 @@ internal sealed class Paperdoll : IDisposable
             _vdtmFigure = null;
         }
 
-        if (_puppetPlayback is not null)
-        {
-            _retired.Add(_puppetPlayback);
-            _puppetPlayback = null;
-        }
-
         if (_playback is not null)
         {
             _retired.Add(_playback);
@@ -203,8 +173,6 @@ internal sealed class Paperdoll : IDisposable
             _retired.Add(_figure);
             _figure = null;
         }
-
-        _puppetTime = double.NaN;
     }
 
     public void Dispose()

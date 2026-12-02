@@ -130,23 +130,13 @@ public sealed class WardrobeTests
             new Dictionary<string, string> { ["Roland"] = "plate", ["Seraphina"] = "vestments", ["Malakor"] = "robe", ["Corvus"] = "leather" },
             outfits);
 
-        // Each wardrobe sheet's choices are params its puppet really has, as many as the sheet names.
-        using EngineTestHost host = EngineTestHost.Create();
+        // Each party figure's wardrobe sheet declares its outfit choices and resolves to an existing asset file.
         foreach (Definition sheet in party.Select(member => CharacterFigure.SheetOf(set.Rules, member)!).Distinct())
         {
-            byte[] clm = File.ReadAllBytes(Path.Combine(modulesRoot, sheet.Module, sheet.Json.GetProperty("puppet").GetString()!));
-            HashSet<string> parameters = host.Call(engine =>
-            {
-                PuppetResourceInfo made = engine.Puppets.CreatePuppetResource(new PuppetResourceCreateRequest(clm));
-                HashSet<string> names = engine.Puppets.ReadPuppetParameters(made.Resource).ToArray().Select(parameter => parameter.Name).ToHashSet();
-                made.Resource.Dispose();
-                return names;
-            });
-
-            foreach (string param in CharacterFigure.Wardrobe(sheet).Keys)
-            {
-                Assert.Contains(param, parameters);
-            }
+            IReadOnlyDictionary<string, IReadOnlyList<string>> wardrobe = CharacterFigure.Wardrobe(sheet);
+            Assert.True(wardrobe.ContainsKey("outfit"), $"{sheet.QualifiedId} wardrobe lacks 'outfit'");
+            Assert.NotEmpty(wardrobe["outfit"]);
+            Assert.True(File.Exists(Path.Combine(modulesRoot, sheet.Module, sheet.Json.GetProperty("file").GetString()!)));
         }
     }
 }
