@@ -469,6 +469,75 @@ public sealed class UafImporterTests
     }
 
     [Fact]
+    public void BaseRulesetSpellItemPreservesDeclaredHealTrackInsteadOfSubstitutingHitPoints()
+    {
+        using TempDirectory temp = new();
+        string modulesDir = Path.Combine(temp.Root, "modules");
+        string baseDir = Path.Combine(modulesDir, "slotbase");
+        Directory.CreateDirectory(baseDir);
+        File.WriteAllText(Path.Combine(baseDir, "module.json"), """
+            { "format": 1, "id": "slotbase", "kind": "ruleset", "version": "0.1.0", "title": "Slot Base", "requires": [], "provenance": "Test" }
+            """);
+        File.WriteAllText(Path.Combine(baseDir, "defs.json"), """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 3, "max": 18, "default": 10 },
+              { "type": "track", "id": "hit_points", "name": "HP", "from_levels": true },
+              { "type": "track", "id": "spells_1", "name": "Level 1 Slots", "min": "0", "max": "4", "start": "4" },
+              { "type": "currency", "id": "gp", "name": "Gold" },
+              { "type": "check", "id": "attack", "name": "Attack", "roll": "1d20", "bonus": "self.str", "target": "10", "succeeds": "at-least" },
+              { "type": "action", "id": "strike", "name": "Strike", "cost": { "action": 1 }, "target": "enemy", "parameters": ["damage"], "always": [{ "op": "damage", "to": "target", "amount": "use.damage" }] },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "class", "id": "cleric", "name": "Cleric", "levels": [{ "xp": 0, "hp": "10" }], "actions": [{ "action": "strike", "damage": "1d6" }] },
+              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "3d6", "assignment": "in-order" },
+              { "type": "resting", "id": "camp", "unit": "days", "restore": [{ "track": "hit_points", "amount": "1" }, { "track": "spells_1", "amount": "4" }] },
+              { "type": "combat", "id": "standard", "name": "Standard", "track": "hit_points", "defeated": "self.hit_points <= 0", "initiative": "1d10", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "round_seconds": 6, "round_limit": 10, "budget": [{ "id": "action", "per_turn": 1 }] },
+              {
+                "type": "spell", "id": "restore_slots", "name": "Restore Slots", "lists": { "cleric": 1 },
+                "range": "Touch", "duration": "Instantaneous", "area": "1 ally", "casting_time": "1 action",
+                "description": "Restores one 1st-level spell slot.",
+                "field": {
+                  "target": "ally",
+                  "operations": [{ "op": "heal", "track": "spells_1", "amount": "1" }]
+                }
+              }
+            ]
+            """);
+
+        string srcDir = Path.Combine(temp.Root, "slot-src");
+        string outDir = Path.Combine(temp.Root, "slot-out");
+        Directory.CreateDirectory(Path.Combine(srcDir, "Data"));
+        File.WriteAllText(Path.Combine(srcDir, "Data", "items.txt"), """
+            \(BEGIN)
+            name = Pearl of Power
+            cost = 400
+            encumbrance = 1
+            readied location = NONE
+            usable = yes
+            number of charges = 1
+            spell effect = Restore Slots
+            \(END)
+            """);
+
+        UafConversionReport report = UafImporter.Import(new UafImportOptions
+        {
+            SourceDirectory = srcDir,
+            OutputDirectory = outDir,
+            ModuleId = "slot-import",
+            BaseRuleset = "slotbase",
+            SearchDirectories = [modulesDir],
+        });
+
+        Assert.True(report.Valid, string.Join("\n", report.ValidationDiagnostics.Select(d => $"{d.Rule}: {d.Message}")));
+        using JsonDocument itemsDoc = JsonDocument.Parse(File.ReadAllText(Path.Combine(outDir, "modules", "slot-import-ext", "items.json")));
+        JsonElement pearl = itemsDoc.RootElement.EnumerateArray().Single(e => e.GetProperty("id").GetString() == "pearl_of_power");
+        JsonElement healOp = pearl.GetProperty("use").GetProperty("operations")[0];
+        Assert.Equal("heal", healOp.GetProperty("op").GetString());
+        Assert.Equal("slotbase:spells_1", healOp.GetProperty("track").GetString());
+        Assert.Equal("1", healOp.GetProperty("amount").GetString());
+        Assert.Equal(1, pearl.GetProperty("charges").GetInt32());
+    }
+
+    [Fact]
     public void OverwriteRemovesObsoleteGeneratedFilesAndMatchesFreshImport()
     {
         using TempDirectory temp = new();

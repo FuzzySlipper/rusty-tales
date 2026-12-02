@@ -74,7 +74,11 @@ internal sealed class UafRulesetProfile
     public string QualifyInRuleset(string localId) => $"{RulesetId}:{localId}";
 }
 
-internal sealed record UafConvertedSpellInfo(string QualifiedId, string? HealAmount, bool HasCombatEffect);
+internal sealed record UafConvertedSpellInfo(
+    string QualifiedId,
+    string? HealAmount,
+    bool HasCombatEffect,
+    string? HealTrack = null);
 
 internal sealed class UafDatabaseResult
 {
@@ -374,7 +378,7 @@ internal static class UafDatabaseConverter
         {
             string spellName = DefName(spell);
             RegisterLookup(knownSpells, spell.Id, spellName, spell.QualifiedId);
-            UafConvertedSpellInfo info = ExtractBaseSpellInfo(spell);
+            UafConvertedSpellInfo info = ExtractBaseSpellInfo(spell, baseRuleset, baseRulesetId);
             baseSpellsByKey.TryAdd(spell.Id, info);
             baseSpellsByKey.TryAdd(spellName, info);
             baseSpellsByKey.TryAdd(spell.QualifiedId, info);
@@ -422,10 +426,11 @@ internal static class UafDatabaseConverter
         };
     }
 
-    private static UafConvertedSpellInfo ExtractBaseSpellInfo(Definition spell)
+    private static UafConvertedSpellInfo ExtractBaseSpellInfo(Definition spell, RuleSet baseRuleset, string baseRulesetId)
     {
         bool hasCombatEffect = spell.Json.TryGetProperty("effect", out _);
         string? healAmount = null;
+        string? healTrack = null;
         if (spell.Json.TryGetProperty("field", out JsonElement field)
             && field.ValueKind == JsonValueKind.Object
             && field.TryGetProperty("operations", out JsonElement ops)
@@ -434,13 +439,21 @@ internal static class UafDatabaseConverter
             && ops[0].ValueKind == JsonValueKind.Object
             && ops[0].TryGetProperty("op", out JsonElement opEl)
             && string.Equals(opEl.GetString(), "heal", StringComparison.Ordinal)
+            && ops[0].TryGetProperty("track", out _)
             && ops[0].TryGetProperty("amount", out JsonElement amountEl)
-            && amountEl.ValueKind == JsonValueKind.String)
+            && amountEl.ValueKind == JsonValueKind.String
+            && amountEl.GetString() is string amountText
+            && !amountText.Contains("target.", StringComparison.Ordinal))
         {
-            healAmount = amountEl.GetString();
+            Definition trackDef = baseRuleset.Reference(spell, "$.field.operations[0].track");
+            if (string.Equals(trackDef.Module, baseRulesetId, StringComparison.Ordinal))
+            {
+                healAmount = amountText;
+                healTrack = trackDef.QualifiedId;
+            }
         }
 
-        return new UafConvertedSpellInfo(spell.QualifiedId, healAmount, hasCombatEffect);
+        return new UafConvertedSpellInfo(spell.QualifiedId, healAmount, hasCombatEffect, healTrack);
     }
 
     private static int AnalyzeSpecialAbilities(
@@ -1474,7 +1487,7 @@ internal static class UafDatabaseConverter
                                 new JsonObject
                                 {
                                     ["op"] = "heal",
-                                    ["track"] = FormatRulesetRef(profile.HitPointsTrack, profile),
+                                    ["track"] = FormatRulesetRef(spellInfo.HealTrack ?? profile.HitPointsTrack, profile),
                                     ["amount"] = spellInfo.HealAmount,
                                 },
                             },
