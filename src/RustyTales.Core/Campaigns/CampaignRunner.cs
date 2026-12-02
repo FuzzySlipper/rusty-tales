@@ -481,7 +481,12 @@ public sealed partial class CampaignRunner
             return facts;
         }
 
-        if (_state.Party.Count == 0 && _state.PendingTavern is null && verb is not ("look" or "status" or "choose"))
+        bool leavingPendingService = verb == "leave"
+            && (_state.PendingShop is not null
+                || _state.PendingTemple is not null
+                || _state.PendingTraining is not null
+                || _state.PendingVault is not null);
+        if (_state.Party.Count == 0 && _state.PendingTavern is null && !leavingPendingService && verb is not ("look" or "status" or "choose"))
         {
             facts.Add(new RefusedFact("the active party is empty; form a party at the tavern first."));
             return facts;
@@ -510,6 +515,7 @@ public sealed partial class CampaignRunner
                 break;
             case "choose" when words.Length == 2 && int.TryParse(words[1], out int number):
                 Choose(number, dice, facts);
+                EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                 break;
             case "buy" when words.Length == 2 && int.TryParse(words[1], out int stock):
                 Buy(stock, facts);
@@ -554,6 +560,7 @@ public sealed partial class CampaignRunner
                 if (_state.PendingTemple is not null)
                 {
                     LeaveTemple(dice, facts);
+                    EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                 }
                 else if (_state.PendingTavern is not null)
                 {
@@ -562,6 +569,7 @@ public sealed partial class CampaignRunner
                 else if (_state.PendingVault is not null)
                 {
                     LeaveVault(dice, facts);
+                    EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                 }
                 else if (_state.PendingTraining is Definition trainer)
                 {
@@ -571,10 +579,13 @@ public sealed partial class CampaignRunner
                     {
                         RunChain(next, dice, facts);
                     }
+
+                    EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                 }
                 else
                 {
                     LeaveShop(dice, facts);
+                    EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                 }
                 break;
             case "add" when words.Length == 2 && int.TryParse(words[1], out int rosterAdd):
@@ -1778,16 +1789,7 @@ public sealed partial class CampaignRunner
                         RunChain(entryEvent, dice, facts);
                     }
 
-                    if (_state.Party.Count == 0
-                        && !_state.Ended
-                        && _state.PendingTavern is null
-                        && _state.PendingMenu is null
-                        && _state.PendingShop is null
-                        && _state.PendingTemple is null
-                        && _state.PendingTraining is null
-                        && _state.PendingVault is null
-                        && _state.PendingCheck is null
-                        && _state.PendingCombat is null)
+                    if (NeedsEmptyPartyWipeFallback())
                     {
                         next = FindWipeFallbackTavern(hubArea);
                     }
@@ -1801,6 +1803,26 @@ public sealed partial class CampaignRunner
         }
 
         return next;
+    }
+
+    private bool NeedsEmptyPartyWipeFallback() =>
+        _state.Party.Count == 0
+        && !_state.Ended
+        && _state.PendingTavern is null
+        && _state.PendingMenu is null
+        && _state.PendingShop is null
+        && _state.PendingTemple is null
+        && _state.PendingTraining is null
+        && _state.PendingVault is null
+        && _state.PendingCheck is null
+        && _state.PendingCombat is null;
+
+    private void EnsureEmptyPartyWipeFallback(Definition area, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (NeedsEmptyPartyWipeFallback() && FindWipeFallbackTavern(area) is Definition fallbackTavern)
+        {
+            RunChain(fallbackTavern, dice, facts);
+        }
     }
 
     private Definition? FindWipeFallbackTavern(Definition hubArea)

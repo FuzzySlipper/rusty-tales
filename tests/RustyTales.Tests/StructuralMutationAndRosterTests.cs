@@ -1183,6 +1183,80 @@ public sealed class StructuralMutationAndRosterTests
         Assert.Equal(2, state.Party.Count);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WipeWithoutOptionalEventAndHubEntryShopReachesTavernAfterLeave(bool shopChainsToTavern)
+    {
+        using TempModules modules = new();
+        WriteFixtureCampaign(modules);
+        string worldPath = Path.Combine(modules.Root, "tale", "world.json");
+        JsonArray worldNodes = JsonNode.Parse(File.ReadAllText(worldPath))!.AsArray();
+        JsonObject campaignNode = worldNodes.First(n => n!["type"]?.GetValue<string>() == "campaign")!.AsObject();
+        Assert.True(campaignNode["wipe"]!.AsObject().Remove("event"));
+        JsonObject townNode = worldNodes.First(n => n!["type"]?.GetValue<string>() == "area" && n["id"]?.GetValue<string>() == "town")!.AsObject();
+        townNode["cells"]!.AsArray().Insert(0, new JsonObject
+        {
+            ["at"] = new JsonArray(0, 0),
+            ["event"] = "arrival_shop",
+        });
+        File.WriteAllText(worldPath, worldNodes.ToJsonString());
+        modules.Write("tale/arrival_shop.json", shopChainsToTavern
+            ? """
+              [
+                { "type": "event", "id": "arrival_shop", "kind": "shop", "text": "Welcome.", "items": [], "next": "tavern" }
+              ]
+              """
+            : """
+              [
+                { "type": "event", "id": "arrival_shop", "kind": "shop", "text": "Welcome.", "items": [] }
+              ]
+              """);
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "tale"), [modules.Root]);
+        Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(d => d.Message)));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.Find(DefinitionTypes.Campaign, "tale:tale", out _)!;
+        Assert.False(campaign.Json.GetProperty("wipe").TryGetProperty("event", out _));
+
+        Character scout = StartingMember(rules, campaign, "Pip");
+        CampaignState state = CampaignRunner.NewState(rules, campaign, [scout], 5);
+        state.Roster.Clear();
+        state.Roster.Add(StartingMember(rules, campaign, "Bryn"));
+        state.Area = rules.Find(DefinitionTypes.Area, "tale:maze", out _)!;
+        state.X = 0;
+        state.Y = 0;
+        state.Facing = Facing.East;
+
+        CampaignRunner runner = new(rules, state);
+        IReadOnlyList<PlayFact> wipeFacts = runner.Execute("forward", DeterministicRandom.Shared);
+        Assert.Contains(wipeFacts, f => f is StrandedFact);
+        Assert.Empty(state.Party);
+        Assert.NotNull(state.PendingShop);
+
+        // Leaving the arrival shop with an empty party must be allowed and reach the tavern (via next or fallback).
+        IReadOnlyList<PlayFact> leaveShopFacts = runner.Execute("leave", DeterministicRandom.Shared);
+        Assert.DoesNotContain(leaveShopFacts, f => f is RefusedFact);
+        Assert.Null(state.PendingShop);
+        Assert.NotNull(state.PendingTavern);
+
+        // Recruit reserve Bryn, leave tavern, return to maze [1, 0], and recover Pip.
+        Assert.DoesNotContain(runner.Execute("add 1", DeterministicRandom.Shared), f => f is RefusedFact);
+        Assert.Single(state.Party);
+        Assert.Equal("Bryn", state.Party[0].Name);
+        Assert.DoesNotContain(runner.Execute("leave", DeterministicRandom.Shared), f => f is RefusedFact);
+
+        state.Area = rules.Find(DefinitionTypes.Area, "tale:maze", out _)!;
+        state.X = 0;
+        state.Y = 0;
+        state.Facing = Facing.East;
+        runner.Execute("forward", DeterministicRandom.Shared);
+        IReadOnlyList<PlayFact> rescueFacts = runner.Execute("recover", DeterministicRandom.Shared);
+        Assert.Contains(rescueFacts, f => f is RecoveredFact r && r.Who == "Pip");
+        Assert.Empty(state.Stranded);
+        Assert.Equal(2, state.Party.Count);
+    }
+
     [Fact]
     public void CombatAlterStatPreservesOrderedClampingSemanticsAcrossReload()
     {
