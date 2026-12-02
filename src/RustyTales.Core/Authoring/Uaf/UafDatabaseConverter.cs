@@ -236,7 +236,7 @@ internal static class UafDatabaseConverter
         return result;
     }
 
-    private static UafRulesetProfile BuildProfile(string contentModuleId, string? baseRulesetId, RuleSet? baseRuleset)
+    internal static UafRulesetProfile BuildProfile(string contentModuleId, string? baseRulesetId, RuleSet? baseRuleset)
     {
         if (baseRuleset is null || string.IsNullOrWhiteSpace(baseRulesetId))
         {
@@ -449,7 +449,7 @@ internal static class UafDatabaseConverter
         return mapped;
     }
 
-    private static JsonArray BuildStandaloneCoreDefinitions(IReadOnlyList<string> classIds)
+    internal static JsonArray BuildStandaloneCoreDefinitions(IReadOnlyList<string> classIds)
     {
         JsonArray defs =
         [
@@ -1014,7 +1014,7 @@ internal static class UafDatabaseConverter
         return def;
     }
 
-    private static JsonObject BuildFallbackFighterClass(UafRulesetProfile profile)
+    internal static JsonObject BuildFallbackFighterClass(UafRulesetProfile profile)
     {
         return new JsonObject
         {

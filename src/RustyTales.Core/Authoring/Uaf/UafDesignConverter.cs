@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -26,6 +27,7 @@ public static class UafImporter
     private static readonly JsonSerializerOptions ModuleJsonOptions = new()
     {
         WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
     public static UafConversionReport Import(UafImportOptions options)
@@ -907,7 +909,9 @@ public static class UafImporter
                 continue;
             }
 
-            foreach (string file in Directory.EnumerateFiles(dir, "*.txt").OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+            foreach (string file in Directory.EnumerateFiles(dir)
+                .Where(p => Path.GetExtension(p).Equals(".txt", StringComparison.OrdinalIgnoreCase))
+                .OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
             {
                 string full = Path.GetFullPath(file);
                 if (!visited.Add(full))

@@ -78,10 +78,11 @@ internal static class TalesCli
           tales workspace install [<path>]
               Builds the workspace, then packs each staged module into the Game's module library
               (as module pack --install does); Refresh on the title screen then lists it.
-          tales import uaf <uaf-dir> --out <output-dir> [--id <module-id>] [--title <title>]
-                           [--base <ruleset>] [--modules <dir>]... [--overwrite] [--json]
-              Converts a Dungeon Craft (UAF) flat-text design directory (databases, levels, events,
-              and .png/.bmp/.pcx art) into validated Rusty Tales modules and conversion-report.json.
+          tales import <uaf|frua> <source-dir> --out <output-dir> [--id <module-id>] [--title <title>]
+                                  [--base <ruleset>] [--modules <dir>]... [--overwrite] [--json]
+              Converts a Dungeon Craft (UAF) flat-text design or a binary FRUA (.DSN) directory
+              (GEO/LEVEL/STRG/ITEMS/MONST + .DAX/.TLB/.PCX/.BMP/.PNG) into validated Rusty Tales
+              modules and conversion-report.json.
           tales authoring list [--json]
           tales authoring show <resource> [--json]
           tales authoring copy <resource> --out <dir> [--overwrite] [--json]

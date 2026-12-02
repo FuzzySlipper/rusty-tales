@@ -195,14 +195,14 @@ update, and remove published module repositories. Installed containers live in
 `$TALES_MODULE_LIBRARY` (default `$XDG_DATA_HOME/rusty-tales/modules`, or
 `~/.local/share/rusty-tales/modules`).
 
-### 5. Import a Dungeon Craft (UAF) design
+### 5. Import a Dungeon Craft (UAF) or FRUA (.DSN) design
 
 ```bash
 # Convert a Dungeon Craft flat-text design directory into standalone Tales modules + conversion-report.json
 dotnet run --project src/RustyTales.Cli -- import uaf path/to/uaf-design --out imported-out --id my-uaf --json
 
-# Or layer custom items, monsters, and spells onto an existing ruleset such as classic
-dotnet run --project src/RustyTales.Cli -- import uaf path/to/uaf-design --out imported-out --base classic --modules modules
+# Or convert a binary FRUA (.DSN) directory directly, layering modified monsters/items onto classic
+dotnet run --project src/RustyTales.Cli -- import frua path/to/module.dsn --out imported-frua --base classic --modules modules --json
 ```
 
 ---
