@@ -1544,6 +1544,16 @@ public sealed partial class CombatRunner
 
         for (int i = 0; i < count; i++)
         {
+            Cell? placed = null;
+            if (_field is not null)
+            {
+                placed = FindSummonCell(actor.Creature.Position, occupied);
+                if (placed is null)
+                {
+                    break;
+                }
+            }
+
             string uniqueName = NextSummonName(monster.Name, usedNames);
             Combatant newbie = Combatant.FromMonster(_rules, monster, uniqueName, _evaluator);
             newbie.Id = $"s{actor.Side}:sum:{++_summonSequence}";
@@ -1563,7 +1573,6 @@ public sealed partial class CombatRunner
                 .Where(common => !newbie.Uses.Any(own => own.Action == common.Action && own.Name == common.Name)));
             if (_field is not null)
             {
-                Cell? placed = FindSummonCell(actor.Creature.Position, occupied);
                 newbie.Creature.Position = placed;
                 if (placed is Cell cell && !_field.Zones)
                 {
@@ -1579,8 +1588,12 @@ public sealed partial class CombatRunner
             }
         }
 
-        _sides[actor.Side] = new CombatSide(side.Name, updatedMembers);
-        AdvanceCollapsedFrontRows();
+        if (spawned.Count > 0)
+        {
+            _sides[actor.Side] = new CombatSide(side.Name, updatedMembers);
+            AdvanceCollapsedFrontRows();
+        }
+
         Record(new SummonFact(actor.DisplayName, visibleMonsterName, spawned.Count, spawned.Select(member => member.DisplayName).ToList()), before, actor, spawned);
     }
 
@@ -1643,7 +1656,7 @@ public sealed partial class CombatRunner
             }
         }
 
-        return origin;
+        return null;
     }
 
     private void ApplyIdentifyEnemies(JsonElement operation, Combatant actor, Combatant who, int before)

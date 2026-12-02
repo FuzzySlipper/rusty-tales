@@ -401,6 +401,126 @@ public sealed class CombatFormationTests
     }
 
     [Fact]
+    public void TacticalSummonStopsAtAvailableFreeCellsWithoutOverlappingAndPersistsAcrossReload()
+    {
+        using TempModules modules = new();
+        WriteFormationRuleset(modules);
+        modules.Write("art/module.json", """
+            { "format": 1, "id": "art", "kind": "assets", "version": "0.1.0", "title": "Empty Art", "requires": [], "provenance": "Test" }
+            """);
+        modules.Write("rules/tight_grid.json", """
+            [
+              {
+                "type": "combat", "id": "tight_grid", "name": "Tight Grid",
+                "track": "hp", "defeated": "self.hp <= 0",
+                "initiative": "self.power", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
+                "round_seconds": 6, "round_limit": 10,
+                "budget": [{ "id": "action", "per_turn": 1 }],
+                "field": { "width": 3, "height": 1 }
+              },
+              {
+                "type": "action", "id": "call_two", "name": "Call Two",
+                "cost": { "action": 1 }, "target": "self",
+                "available": "combat.round == 1", "score": "100",
+                "always": [{ "op": "summon", "monster": "goblin", "count": "2", "chance": "1", "group": "same" }]
+              },
+              {
+                "type": "action", "id": "call_one", "name": "Call One",
+                "cost": { "action": 1 }, "target": "self",
+                "available": "combat.round == 2", "score": "100",
+                "always": [{ "op": "summon", "monster": "goblin", "count": "1", "chance": "1", "group": "same" }]
+              },
+              {
+                "type": "monster", "id": "tight_caller", "name": "Caller",
+                "tracks": { "hp": "20" }, "stats": { "power": 20 },
+                "actions": [
+                  { "action": "call_two" },
+                  { "action": "call_one" },
+                  { "action": "melee", "damage": "1" }
+                ],
+                "xp": 30
+              }
+            ]
+            """);
+        modules.Write("tale/module.json", """
+            { "format": 1, "id": "tale", "kind": "campaign", "version": "0.1.0", "title": "Tight Summon Tale",
+              "requires": [{ "id": "rules", "version": "^0.1.0" }, { "id": "art", "version": "^0.1.0" }], "provenance": "Test" }
+            """);
+        modules.Write("tale/campaign.json", """
+            [
+              { "type": "campaign", "id": "tale", "name": "Tight Summon Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 6 } },
+              { "type": "encounter", "id": "caller_pack", "name": "Caller", "monsters": [{ "monster": "rules:tight_caller", "count": "1" }] },
+              {
+                "type": "event", "id": "fight", "kind": "combat", "encounter": "caller_pack", "combat": "rules:tight_grid",
+                "party_start": [0, 0], "monsters_start": [2, 0]
+              },
+              {
+                "type": "area", "id": "hall", "name": "Hall",
+                "map": ["+--+--+", "|     |", "+--+--+"],
+                "cells": [{ "at": [1, 0], "event": "fight", "once": true }],
+                "entries": { "in": { "at": [0, 0], "facing": "east" } }
+              }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "tale"), [modules.Root]);
+        Assert.Empty(set.Diagnostics);
+        RuleSet rules = set.Rules!;
+
+        List<ModuleDiagnostic> problems = [];
+        Character hero = CharacterRules.Create(
+            rules,
+            Character.StampsOf(set),
+            new CreationRequest("Alden", "rules:fighter", null, Attributes: new Dictionary<string, decimal> { ["power"] = 10 }),
+            new DiceRoller(DeterministicRandom.Shared, 1, "alden"),
+            problems)!;
+        Assert.Empty(problems);
+        hero.Tracks["hp"].Current = 50;
+        hero.Tracks["hp"].Max = 50;
+
+        CampaignState state = CampaignRunner.NewState(rules, rules.Find(DefinitionTypes.Campaign, "tale", out _)!, [hero], 17);
+        CampaignRunner runner = new(rules, state) { DefaultCombatControl = CombatControlMode.Manual };
+        runner.Begin(DeterministicRandom.Shared);
+        runner.Execute("east", DeterministicRandom.Shared);
+
+        // Round 1: Caller acts first (power 20 > 10) and tries count=2 on a 3x1 grid with only 1 free cell ([1,0]).
+        CombatObservation obs1 = runner.ObserveCombat(DeterministicRandom.Shared)!;
+        Assert.Equal(CombatPhase.AwaitingAction, obs1.Phase);
+        List<CombatantObservation> r1Summoned = obs1.Combatants.Where(c => c.Summoned).ToList();
+        Assert.Single(r1Summoned);
+        Assert.Equal(new Cell(1, 0), r1Summoned[0].Position);
+        SummonFact r1Fact = Assert.Single(obs1.Facts.OfType<SummonFact>());
+        Assert.Equal(1, r1Fact.Count);
+        List<Cell> r1Cells = obs1.Combatants.Where(c => !c.Defeated && c.Position is not null).Select(c => c.Position!.Value).ToList();
+        Assert.Equal(3, r1Cells.Count);
+        Assert.Equal(3, r1Cells.Distinct().Count());
+
+        // End hero's Round 1 turn -> Round 2 Caller tries count=1 on the now completely full 3-cell grid!
+        CombatObservation obs2 = runner.SubmitCombat(new CombatCommand.EndTurn(obs1.PendingDecision!.ActorId), DeterministicRandom.Shared).Observation;
+        Assert.Equal(CombatPhase.AwaitingAction, obs2.Phase);
+        List<CombatantObservation> r2Summoned = obs2.Combatants.Where(c => c.Summoned).ToList();
+        Assert.Single(r2Summoned);
+        List<SummonFact> summonFacts = obs2.Facts.OfType<SummonFact>().ToList();
+        Assert.Equal(2, summonFacts.Count);
+        Assert.Equal(0, summonFacts[1].Count);
+        List<Cell> r2Cells = obs2.Combatants.Where(c => !c.Defeated && c.Position is not null).Select(c => c.Position!.Value).ToList();
+        Assert.Equal(3, r2Cells.Count);
+        Assert.Equal(3, r2Cells.Distinct().Count());
+
+        // Save mid-combat and reload: still exactly 3 combatants on 3 distinct cells, zero overlaps!
+        string midSave = SaveFile.ToJson(state, set);
+        List<ModuleDiagnostic> saveProblems = [];
+        CampaignState restored = SaveFile.Read(Encoding.UTF8.GetBytes(midSave), "tight-summon.json", set, saveProblems)!;
+        Assert.Empty(saveProblems);
+        CampaignRunner resumed = new(rules, restored);
+        CombatObservation restoredObs = resumed.ObserveCombat(DeterministicRandom.Shared)!;
+        Assert.Single(restoredObs.Combatants, c => c.Summoned);
+        List<Cell> restoredCells = restoredObs.Combatants.Where(c => !c.Defeated && c.Position is not null).Select(c => c.Position!.Value).ToList();
+        Assert.Equal(3, restoredCells.Count);
+        Assert.Equal(3, restoredCells.Distinct().Count());
+    }
+
+    [Fact]
     public void UnknownEnemiesStayMaskedUntilIdentifyEnemiesRevealsThem()
     {
         using TempModules modules = new();
