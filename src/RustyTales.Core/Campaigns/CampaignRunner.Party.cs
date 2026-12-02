@@ -9,10 +9,12 @@ public sealed partial class CampaignRunner
     {
         Definition npc = _rules.Reference(evt, "$.npc");
         Character? present = _state.Party.FirstOrDefault(character => character.Npc == npc);
+        StrandedCharacter? stranded = _state.Stranded.FirstOrDefault(entry => entry.Character.Npc == npc);
         bool joining = evt.Json.GetProperty("kind").GetString() == "join";
         var size = _state.Campaign.Json.GetProperty("party");
         string? refused = joining
             ? present is not null ? $"{present.Name} is already in the party."
+                : stranded is not null ? $"{stranded.Character.Name} is stranded in {stranded.Area.Name} and must be rescued before rejoining."
                 : _state.Party.Count >= size.GetProperty("max").GetInt32() ? "The party is at its campaign maximum; dismiss a member before recruiting." : null
             : present is null ? $"{_rules.Npcs[npc].Name} is not in the party."
                 : _state.Party.Count <= size.GetProperty("min").GetInt32() ? "Dismissal would take the party below its campaign minimum." : null;
@@ -25,14 +27,24 @@ public sealed partial class CampaignRunner
         Character character;
         if (joining)
         {
-            Character? absent = _state.AbsentNpcs.FirstOrDefault(character => character.Npc == npc);
-            character = absent ?? _rules.Npcs[npc].Copy();
-            if (absent is null)
+            Character? inRoster = _state.Roster.FirstOrDefault(candidate => candidate.Npc == npc);
+            Character? absent = inRoster is null ? _state.AbsentNpcs.FirstOrDefault(candidate => candidate.Npc == npc) : null;
+            if (inRoster is not null)
             {
+                character = inRoster;
+                _state.Roster.Remove(character);
+            }
+            else if (absent is not null)
+            {
+                character = absent;
+                _state.AbsentNpcs.Remove(character);
+            }
+            else
+            {
+                character = _rules.Npcs[npc].Copy();
                 character.Perception = null;
             }
 
-            _state.AbsentNpcs.Remove(character);
             _state.Party.Add(character);
             Packs.Settle(_state);
         }

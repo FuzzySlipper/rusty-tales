@@ -1756,6 +1756,10 @@ public sealed partial class CampaignRunner
                 {
                     next = _rules.Reference(_state.Campaign, "$.wipe.event");
                 }
+                else
+                {
+                    next = ResolveWipeHubEvent(hubArea, _state.X, _state.Y);
+                }
             }
             else
             {
@@ -1768,6 +1772,34 @@ public sealed partial class CampaignRunner
         _combat = null;
         _combatDice = null;
         return next;
+    }
+
+    private Definition? ResolveWipeHubEvent(Definition hubArea, int x, int y)
+    {
+        if (CellOf(hubArea, x, y) is (JsonElement cell, int cellIndex) && cell.TryGetProperty("event", out _))
+        {
+            return _rules.Reference(hubArea, $"$.cells[{cellIndex}].event");
+        }
+
+        if (hubArea.Json.TryGetProperty("cells", out JsonElement cells))
+        {
+            for (int index = 0; index < cells.GetArrayLength(); index++)
+            {
+                if (!cells[index].TryGetProperty("event", out _))
+                {
+                    continue;
+                }
+
+                Definition candidate = _rules.Reference(hubArea, $"$.cells[{index}].event");
+                if (candidate.Json.GetProperty("kind").GetString() == "tavern")
+                {
+                    return candidate;
+                }
+            }
+        }
+
+        return _rules.OfType(DefinitionTypes.Event)
+            .FirstOrDefault(evt => evt.Json.GetProperty("kind").GetString() == "tavern");
     }
 
     private void SyncParty(CombatSide partySide, IReadOnlyList<PendingCombatantSource> sources)

@@ -88,15 +88,18 @@ public static class CharacterMutations
 
     /// <summary>
     /// Applies <c>alter_stat</c> immediately to an in-combat <see cref="Creature"/>
-    /// so subsequent checks and damage rolls reflect the change during the fight.
+    /// so subsequent checks and damage rolls reflect the change during the fight,
+    /// returning both the resulting value and the actual clamped delta applied.
     /// </summary>
-    public static bool ApplyAlterStatToCreature(RuleSet rules, Creature creature, string stat, decimal delta, out decimal after)
+    public static bool ApplyAlterStatToCreature(RuleSet rules, Creature creature, string stat, decimal delta, out decimal after, out decimal appliedDelta)
     {
         if (stat == "age")
         {
-            int nextAge = Math.Max(0, creature.Age + (int)decimal.Truncate(delta));
+            int beforeAge = creature.Age;
+            int nextAge = Math.Max(0, beforeAge + (int)decimal.Truncate(delta));
             creature.Age = nextAge;
             after = nextAge;
+            appliedDelta = nextAge - beforeAge;
             return true;
         }
 
@@ -109,6 +112,7 @@ public static class CharacterMutations
             decimal next = Math.Clamp(current + delta, min, max);
             creature.Values[stat] = next;
             after = next;
+            appliedDelta = next - current;
             return true;
         }
 
@@ -124,6 +128,7 @@ public static class CharacterMutations
             }
 
             after = nextMax;
+            appliedDelta = nextMax - baseMax;
             return true;
         }
 
@@ -140,12 +145,17 @@ public static class CharacterMutations
             }
 
             after = new Evaluator(rules, null).Stat(creature, stat).Number;
+            appliedDelta = delta;
             return true;
         }
 
         after = 0;
+        appliedDelta = 0;
         return false;
     }
+
+    public static bool ApplyAlterStatToCreature(RuleSet rules, Creature creature, string stat, decimal delta, out decimal after) =>
+        ApplyAlterStatToCreature(rules, creature, stat, delta, out after, out _);
 
     /// <summary>
     /// Permanently lowers a character's class levels by <paramref name="delta"/>
@@ -327,7 +337,7 @@ public static class CharacterMutations
 
         Evaluator evaluator = new(rules, dice);
         if (reclass.TryGetProperty("when", out _)
-            && !evaluator.Evaluate(rules.Expression(advancement, "$.reclass.when"), new Scope(character.ToCreature(), null, Class: newClass)).Boolean)
+            && !evaluator.Evaluate(rules.Expression(advancement, "$.reclass.when"), new Scope(character.ToCreature(), null, Class: newClass, ClassLevel: 1)).Boolean)
         {
             problems.Add(new ModuleDiagnostic("character.reclass", $"{character.Name} does not meet the requirements to become {newClass.Name}."));
         }

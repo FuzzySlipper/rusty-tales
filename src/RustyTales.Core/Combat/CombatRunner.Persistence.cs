@@ -346,6 +346,11 @@ public sealed partial class CombatRunner
         member.SurprisedRounds = state.SurprisedRounds;
         member.Controller = state.Controller;
         member.Creature.Age = state.Age;
+        if (state.PendingLevelDelta < 0)
+        {
+            Characters.CharacterMutations.ApplyAlterLevelToCreature(_rules, member.Creature, member.Character, state.PendingLevelDelta, out _);
+        }
+
         if (state.Level is int savedLevel)
         {
             member.Creature.Level = savedLevel;

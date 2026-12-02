@@ -1424,10 +1424,14 @@ public sealed partial class CombatRunner
             {
                 string stat = operation.GetProperty("stat").GetString()!;
                 decimal delta = Number(owner, $"{path}.amount", scope);
-                if (delta != 0 && Characters.CharacterMutations.ApplyAlterStatToCreature(_rules, who.Creature, stat, delta, out decimal after))
+                if (delta != 0 && Characters.CharacterMutations.ApplyAlterStatToCreature(_rules, who.Creature, stat, delta, out decimal after, out decimal appliedDelta))
                 {
-                    who.PendingStatDeltas[stat] = who.PendingStatDeltas.GetValueOrDefault(stat) + delta;
-                    Record(new StatAlteredFact(who.DisplayName, stat, delta, after), before, actor, [who]);
+                    if (appliedDelta != 0)
+                    {
+                        who.PendingStatDeltas[stat] = who.PendingStatDeltas.GetValueOrDefault(stat) + appliedDelta;
+                    }
+
+                    Record(new StatAlteredFact(who.DisplayName, stat, appliedDelta, after), before, actor, [who]);
                 }
 
                 break;

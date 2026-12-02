@@ -516,12 +516,22 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
 
             if (path.Root == "class")
             {
-                if (scope.ClassLevel is not int classLevel || scope.Class is not Definition current)
+                if (scope.Class is not Definition current)
+                {
+                    throw new ExpressionException($"class.{path.Name} has no value here: it is read in a class's own fields, reclass guards and inside class_min() and the like.", path.Column);
+                }
+
+                if (path.Name == "id")
+                {
+                    return Value.Of(current.Id);
+                }
+
+                if (scope.ClassLevel is not int classLevel)
                 {
                     throw new ExpressionException($"class.{path.Name} has no value here: it is read in a class's own fields and inside class_min() and the like.", path.Column);
                 }
 
-                return path.Name == "id" ? Value.Of(current.Id) : Value.Of(classLevel);
+                return Value.Of(classLevel);
             }
 
             if (path.Root == "combat")

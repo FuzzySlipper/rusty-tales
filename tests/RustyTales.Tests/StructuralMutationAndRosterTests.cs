@@ -1052,4 +1052,421 @@ public sealed class StructuralMutationAndRosterTests
         Assert.Contains(badSet.Diagnostics, d => d.Rule == "campaign.starting-roster");
         Assert.Contains(badSet.Diagnostics, d => d.Rule == "area.entry" && d.JsonPath!.EndsWith(".wipe.entry", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void WipeWithoutOptionalEventEntersUsableTownFlowAndRescuesStrandedParty()
+    {
+        using TempModules modules = new();
+        WriteFixtureCampaign(modules);
+        // Overwrite campaign definition with wipe.event intentionally omitted.
+        string worldPath = Path.Combine(modules.Root, "tale", "world.json");
+        string updatedWorld = File.ReadAllText(worldPath).Replace(
+            """
+            "wipe": {
+              "area": "town",
+              "entry": "square",
+              "event": "tavern",
+              "text": "The party falls in the maze. Word reaches the tavern."
+            }
+            """,
+            """
+            "wipe": {
+              "area": "town",
+              "entry": "square",
+              "text": "The party falls in the maze."
+            }
+            """);
+        File.WriteAllText(worldPath, updatedWorld);
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "tale"), [modules.Root]);
+        Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(d => d.Message)));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.Find(DefinitionTypes.Campaign, "tale:tale", out _)!;
+
+        Character scout = StartingMember(rules, campaign, "Pip");
+        CampaignState state = CampaignRunner.NewState(rules, campaign, [scout], 5);
+        state.Roster.Clear();
+        state.Roster.Add(StartingMember(rules, campaign, "Bryn"));
+        state.Area = rules.Find(DefinitionTypes.Area, "tale:maze", out _)!;
+        state.X = 0;
+        state.Y = 0;
+        state.Facing = Facing.East;
+
+        CampaignRunner runner = new(rules, state);
+        // Step onto dragon_event -> wipe with wipe.event omitted.
+        IReadOnlyList<PlayFact> wipeFacts = runner.Execute("forward", DeterministicRandom.Shared);
+        Assert.Contains(wipeFacts, f => f is StrandedFact);
+        Assert.Empty(state.Party);
+        Assert.Single(state.Stranded);
+        Assert.Equal("town", state.Area.Id);
+        // Must enter a usable tavern flow instead of permanently stalling with an empty party.
+        Assert.NotNull(state.PendingTavern);
+
+        IReadOnlyList<PlayFact> addFacts = runner.Execute("add 1", DeterministicRandom.Shared);
+        Assert.DoesNotContain(addFacts, f => f is RefusedFact);
+        Assert.Single(state.Party);
+        Assert.Equal("Bryn", state.Party[0].Name);
+
+        IReadOnlyList<PlayFact> leaveFacts = runner.Execute("leave", DeterministicRandom.Shared);
+        Assert.DoesNotContain(leaveFacts, f => f is RefusedFact);
+        Assert.Null(state.PendingTavern);
+
+        // Travel back to maze [1, 0] and recover Pip.
+        state.Area = rules.Find(DefinitionTypes.Area, "tale:maze", out _)!;
+        state.X = 0;
+        state.Y = 0;
+        state.Facing = Facing.East;
+        runner.Execute("forward", DeterministicRandom.Shared);
+        IReadOnlyList<PlayFact> rescueFacts = runner.Execute("recover", DeterministicRandom.Shared);
+        Assert.Contains(rescueFacts, f => f is RecoveredFact r && r.Who == "Pip");
+        Assert.Empty(state.Stranded);
+        Assert.Equal(2, state.Party.Count);
+    }
+
+    [Fact]
+    public void CombatAlterStatPreservesOrderedClampingSemanticsAcrossReload()
+    {
+        using TempModules modules = new();
+        WriteFixtureRuleset(modules);
+        // Add an action that boosts str by +1 and an action that drains str by -1.
+        modules.Write("rules/clamp_actions.json", """
+        [
+          {
+            "type": "action",
+            "id": "buff_str",
+            "name": "Surge",
+            "cost": { "action": 1 },
+            "target": "self",
+            "always": [
+              { "op": "alter_stat", "stat": "str", "amount": "1", "to": "self" }
+            ]
+          },
+          {
+            "type": "action",
+            "id": "sap_str",
+            "name": "Sap",
+            "cost": { "action": 1 },
+            "target": "enemy",
+            "always": [
+              { "op": "alter_stat", "stat": "str", "amount": "-1", "to": "target" },
+              { "op": "damage", "amount": "1" }
+            ]
+          },
+          {
+            "type": "monster",
+            "id": "sapper",
+            "name": "Strength Sapper",
+            "xp": 10,
+            "tracks": { "hit_points": "6" },
+            "actions": [
+              { "action": "sap_str" }
+            ]
+          }
+        ]
+        """);
+        // Allow fighter to use buff_str in addition to strike.
+        string classesPath = Path.Combine(modules.Root, "rules", "classes.json");
+        File.WriteAllText(classesPath, File.ReadAllText(classesPath).Replace(
+            "\"actions\": [{ \"action\": \"strike\", \"damage\": \"20\" }]",
+            "\"actions\": [{ \"action\": \"strike\", \"damage\": \"20\" }, { \"action\": \"buff_str\" }]"));
+
+        modules.Write("clamp-camp/module.json", """
+        { "format": 1, "id": "clamp-camp", "version": "0.1.0", "kind": "campaign", "title": "Clamp", "provenance": "Test.", "requires": [{ "id": "rules", "version": "^0.1.0" }, { "id": "art", "version": "^0.1.0" }] }
+        """);
+        modules.Write("clamp-camp/world.json", """
+        [
+          {
+            "type": "npc",
+            "id": "titan",
+            "character": {
+              "name": "Titan",
+              "race": "rules:human",
+              "creation": "rules:standard",
+              "levels": [{ "class": "rules:fighter", "gain": 30 }],
+              "experience": 0,
+              "attributes": { "str": 18, "vit": 14, "iq": 10 },
+              "tracks": { "hit_points": { "current": 30, "max": 30 }, "mp": { "current": 0 } },
+              "balances": { "gold": 0 },
+              "equipment": [],
+              "conditions": []
+            }
+          },
+          {
+            "type": "encounter",
+            "id": "sapper_enc",
+            "name": "Sapper",
+            "monsters": [{ "monster": "rules:sapper", "count": "1" }]
+          },
+          {
+            "type": "event",
+            "id": "sapper_fight",
+            "kind": "combat",
+            "encounter": "sapper_enc"
+          },
+          {
+            "type": "area",
+            "id": "room",
+            "name": "Room",
+            "map": ["+--+", "|  |", "+--+"],
+            "entries": { "in": { "at": [0, 0], "facing": "north" } }
+          },
+          {
+            "type": "campaign",
+            "id": "clamp",
+            "name": "Clamp",
+            "start": { "area": "room", "entry": "in" },
+            "party": { "min": 1, "max": 4 },
+            "starting_party": ["titan"]
+          }
+        ]
+        """);
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "clamp-camp"), [modules.Root]);
+        Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(d => d.Message)));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.Find(DefinitionTypes.Campaign, "clamp-camp:clamp", out _)!;
+        CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, 11);
+        Assert.Equal(18, state.Party[0].Attributes["str"]);
+
+        CampaignRunner runner = new(rules, state) { DefaultCombatControl = CombatControlMode.Manual };
+        Definition fightEv = rules.Find(DefinitionTypes.Event, "clamp-camp:sapper_fight", out _)!;
+        runner.RunEvent(fightEv, DeterministicRandom.Shared);
+
+        // Turn 1: Titan uses buff_str (+1 clamped at max 18 => appliedDelta = 0).
+        CombatObservation obs1 = runner.ObserveCombat(DeterministicRandom.Shared)!;
+        CombatDecision dec1 = obs1.PendingDecision!;
+        CombatActionChoice buff = dec1.Actions.Single(a => a.Name == "Surge");
+        runner.SubmitCombat(new CombatCommand.UseAction(dec1.ActorId, buff.Id, [buff.Targets[0].Id]), DeterministicRandom.Shared);
+
+        // Save mid-combat right after the saturated +1 (and enemy's -1 sap or before it), then reload and finish!
+        string midSave = SaveFile.ToJson(state, set);
+        state = ReadSave(midSave, set);
+        runner = new CampaignRunner(rules, state) { DefaultCombatControl = CombatControlMode.Manual };
+
+        // Finish combat using strike.
+        for (int i = 0; i < 12 && state.PendingCombat is not null; i++)
+        {
+            CombatObservation? obs = runner.ObserveCombat(DeterministicRandom.Shared);
+            if (obs is null || obs.Phase == CombatPhase.Ended)
+            {
+                break;
+            }
+
+            if (obs.PendingDecision is CombatDecision d)
+            {
+                CombatActionChoice strike = d.Actions.First(a => a.Name == "Strike");
+                runner.SubmitCombat(new CombatCommand.UseAction(d.ActorId, strike.Id, [strike.Targets[0].Id]), DeterministicRandom.Shared);
+            }
+        }
+
+        Assert.Null(state.PendingCombat);
+        // Started at max 18, +1 saturated at 18, then sapper applied -1 (at least once) => permanent str MUST be < 18 (e.g. 17 or lower)!
+        Assert.True(state.Party[0].Attributes["str"] < 18, $"Expected permanent str < 18 after saturated +1 followed by -1, got {state.Party[0].Attributes["str"]}.");
+    }
+
+    [Fact]
+    public void JoinEventMovesExistingRosterNpcAndRefusesStrandedNpcWithoutCloning()
+    {
+        using TempModules modules = new();
+        WriteFixtureCampaign(modules);
+        string worldPath = Path.Combine(modules.Root, "tale", "world.json");
+        string world = File.ReadAllText(worldPath);
+        int insertAt = world.LastIndexOf(']');
+        world = world[..insertAt] + """
+          ,
+          {
+            "type": "event",
+            "id": "join_scholar",
+            "kind": "join",
+            "npc": "scholar"
+          }
+        ]
+        """;
+        File.WriteAllText(worldPath, world);
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "tale"), [modules.Root]);
+        Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(d => d.Message)));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.Find(DefinitionTypes.Campaign, "tale:tale", out _)!;
+        Definition tavernEv = rules.Find(DefinitionTypes.Event, "tale:tavern", out _)!;
+        Definition joinScholarEv = rules.Find(DefinitionTypes.Event, "tale:join_scholar", out _)!;
+
+        CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, 3);
+        // Customize Mira (scholar) so we prove the existing instance moves rather than being reset/cloned.
+        state.Party[1].Experience = 777;
+        state.Party[1].Balances["gold"] = 333;
+
+        CampaignRunner runner = new(rules, state);
+        runner.RunEvent(tavernEv, DeterministicRandom.Shared);
+        runner.Execute("remove 2", DeterministicRandom.Shared); // moves Mira into state.Roster
+        runner.Execute("leave", DeterministicRandom.Shared);
+        Assert.Single(state.Party);
+        Assert.Contains(state.Roster, c => c.Name == "Mira" && c.Experience == 777);
+
+        // Trigger existing join event for scholar: must move Mira from Roster into Party without cloning.
+        IReadOnlyList<PlayFact> joinFacts = runner.RunEvent(joinScholarEv, DeterministicRandom.Shared);
+        Assert.DoesNotContain(joinFacts, f => f is RefusedFact);
+        Assert.Equal(2, state.Party.Count);
+        Assert.DoesNotContain(state.Roster, c => c.Name == "Mira");
+        Assert.Equal(777, state.Party[1].Experience);
+        Assert.Equal(333, state.Party[1].Balances["gold"]);
+
+        // Save/reload must pass duplicate-NPC validation cleanly.
+        string afterRosterJoin = SaveFile.ToJson(state, set);
+        state = ReadSave(afterRosterJoin, set);
+        runner = new CampaignRunner(rules, state);
+
+        // Now strand Mira in the maze and try to run join_scholar -> must refuse and keep her stranded!
+        Character mira = state.Party[1];
+        state.Party.RemoveAt(1);
+        state.Stranded.Add(new StrandedCharacter(mira, rules.Find(DefinitionTypes.Area, "tale:maze", out _)!, 1, 0));
+
+        IReadOnlyList<PlayFact> strandedJoinFacts = runner.RunEvent(joinScholarEv, DeterministicRandom.Shared);
+        Assert.Contains(strandedJoinFacts, f => f is RefusedFact r && r.Reason.Contains("stranded", StringComparison.OrdinalIgnoreCase));
+        Assert.Single(state.Party);
+        Assert.Single(state.Stranded);
+
+        // Save/reload after refused stranded join still passes cleanly.
+        string afterStrandedJoin = SaveFile.ToJson(state, set);
+        CampaignState reloaded = ReadSave(afterStrandedJoin, set);
+        Assert.Single(reloaded.Party);
+        Assert.Single(reloaded.Stranded);
+    }
+
+    [Fact]
+    public void ReclassWhenGuardReadingTargetClassIdEvaluatesQualifyingAndNonQualifying()
+    {
+        using TempModules modules = new();
+        WriteFixtureCampaign(modules);
+        // Add a reclass.when guard reading `class.id` in rules/stats.json!
+        string statsPath = Path.Combine(modules.Root, "rules", "stats.json");
+        File.WriteAllText(statsPath, File.ReadAllText(statsPath).Replace(
+            "\"age_years\": \"4\",",
+            "\"age_years\": \"4\",\n      \"when\": \"class.id == 'priest' and self.level >= 2\","));
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "tale"), [modules.Root]);
+        Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(d => d.Message)));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.Find(DefinitionTypes.Campaign, "tale:tale", out _)!;
+        Definition trainerEv = rules.Find(DefinitionTypes.Event, "tale:trainer", out _)!;
+
+        // Alden (level 3 fighter) satisfies str/vit/iq for both mage (iq>=12? raise iq to 14) and priest (vit>=12).
+        Character alden = StartingMember(rules, campaign, "Alden");
+        alden.Attributes["iq"] = 14;
+        CampaignState state = CampaignRunner.NewState(rules, campaign, [alden], 9);
+        CampaignRunner runner = new(rules, state);
+        runner.RunEvent(trainerEv, DeterministicRandom.Shared);
+
+        // Non-qualifying target class (`mage` fails `class.id == 'priest'`): must refuse cleanly, NOT throw.
+        IReadOnlyList<PlayFact> rejected = runner.Execute("reclass 1 mage", DeterministicRandom.Shared);
+        Assert.Contains(rejected, f => f is RefusedFact);
+        Assert.Equal("fighter", state.Party[0].Class!.Id);
+
+        // Qualifying target class (`priest` satisfies `class.id == 'priest' and self.level >= 2`): must succeed!
+        IReadOnlyList<PlayFact> accepted = runner.Execute("reclass 1 priest", DeterministicRandom.Shared);
+        Assert.DoesNotContain(accepted, f => f is RefusedFact);
+        Assert.Contains(accepted, f => f is ReclassFact);
+        Assert.Equal("priest", state.Party[0].Class!.Id);
+    }
+
+    [Fact]
+    public void ReloadingDrainedCombatPreservesClassLevelsLevelHistoryAndClassDerivedStats()
+    {
+        using TempModules modules = new();
+        string campaignDir = WriteFixtureCampaign(modules);
+
+        // Add a class-level-dependent derived stat (`class_power = class_max(class.level)`).
+        string statsPath = Path.Combine(modules.Root, "rules", "stats.json");
+        File.WriteAllText(statsPath, File.ReadAllText(statsPath).Replace(
+            "{ \"type\": \"derived\", \"id\": \"ac\", \"name\": \"Armour class\", \"value\": \"10\", \"show_on_sheet\": true },",
+            "{ \"type\": \"derived\", \"id\": \"ac\", \"name\": \"Armour class\", \"value\": \"10\", \"show_on_sheet\": true },\n  { \"type\": \"derived\", \"id\": \"class_power\", \"name\": \"Class Power\", \"value\": \"class_max(class.level)\" },"));
+
+        // Make Fighter's strike deal `self.class_power` (= class_max(class.level)) and Wight have 12 HP so it survives multiple rounds!
+        string classesPath = Path.Combine(modules.Root, "rules", "classes.json");
+        File.WriteAllText(classesPath, File.ReadAllText(classesPath)
+            .Replace("\"actions\": [{ \"action\": \"strike\", \"damage\": \"20\" }]", "\"actions\": [{ \"action\": \"strike\", \"damage\": \"self.class_power\" }]")
+            .Replace("\"tracks\": { \"hit_points\": \"30\" }", "\"tracks\": { \"hit_points\": \"12\" }"));
+
+        ModuleSet set = ModuleLoader.Load(campaignDir, [modules.Root]);
+        Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(d => d.Message)));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.Find(DefinitionTypes.Campaign, "tale:tale", out _)!;
+        Definition wightEv = rules.Find(DefinitionTypes.Event, "tale:wight_event", out _)!;
+
+        // Run A: uninterrupted combat with level drain.
+        Character aldenA = StartingMember(rules, campaign, "Alden");
+        aldenA.Tracks["hit_points"].Current = 80;
+        aldenA.Tracks["hit_points"].Max = 80;
+        CampaignState stateA = CampaignRunner.NewState(rules, campaign, [aldenA], 13);
+        CampaignRunner runnerA = new(rules, stateA) { DefaultCombatControl = CombatControlMode.Manual };
+        runnerA.RunEvent(wightEv, DeterministicRandom.Shared);
+
+        // Run B: identical seed, saved & reloaded right after the first level drain!
+        Character aldenB = StartingMember(rules, campaign, "Alden");
+        aldenB.Tracks["hit_points"].Current = 80;
+        aldenB.Tracks["hit_points"].Max = 80;
+        CampaignState stateB = CampaignRunner.NewState(rules, campaign, [aldenB], 13);
+        CampaignRunner runnerB = new(rules, stateB) { DefaultCombatControl = CombatControlMode.Manual };
+        runnerB.RunEvent(wightEv, DeterministicRandom.Shared);
+
+        bool reloadedOnce = false;
+        bool verifiedPostReloadStrike = false;
+        for (int step = 0; step < 30 && (stateA.PendingCombat is not null || stateB.PendingCombat is not null); step++)
+        {
+            CombatObservation? obsA = stateA.PendingCombat is not null ? runnerA.ObserveCombat(DeterministicRandom.Shared) : null;
+            CombatObservation? obsB = stateB.PendingCombat is not null ? runnerB.ObserveCombat(DeterministicRandom.Shared) : null;
+
+            if (!reloadedOnce && stateB.PendingCombat is not null && stateB.PendingCombat.Continuation.Combatants.Any(c => c.PendingLevelDelta < 0))
+            {
+                decimal preReloadMaxHp = stateB.PendingCombat.Continuation.Combatants.Single(c => c.Name == "Alden").TrackMaximums["hit_points"];
+
+                // Save and reload B mid-combat right after level drain.
+                string json = SaveFile.ToJson(stateB, set);
+                stateB = ReadSave(json, set);
+                runnerB = new CampaignRunner(rules, stateB) { DefaultCombatControl = CombatControlMode.Manual };
+                obsB = runnerB.ObserveCombat(DeterministicRandom.Shared);
+
+                // Re-capturing after reload must NOT have applied HP max loss a second time.
+                decimal postReloadMaxHp = stateB.PendingCombat!.Continuation.Combatants.Single(c => c.Name == "Alden").TrackMaximums["hit_points"];
+                Assert.Equal(preReloadMaxHp, postReloadMaxHp);
+                reloadedOnce = true;
+            }
+
+            CampaignCombatCommandResult? resA = null;
+            if (obsA?.PendingDecision is CombatDecision dA)
+            {
+                CombatActionChoice actA = dA.Actions.First();
+                resA = runnerA.SubmitCombat(new CombatCommand.UseAction(dA.ActorId, actA.Id, [actA.Targets[0].Id]), DeterministicRandom.Shared);
+            }
+
+            CampaignCombatCommandResult? resB = null;
+            if (obsB?.PendingDecision is CombatDecision dB)
+            {
+                CombatActionChoice actB = dB.Actions.First();
+                resB = runnerB.SubmitCombat(new CombatCommand.UseAction(dB.ActorId, actB.Id, [actB.Targets[0].Id]), DeterministicRandom.Shared);
+            }
+
+            if (reloadedOnce && !verifiedPostReloadStrike && resA is not null && resB is not null)
+            {
+                // Verify Alden's live strike right after reload evaluates class_max(class.level) identically to uninterrupted Run A (< 3, NOT 3!).
+                decimal? dmgA = resA.Observation.Facts.OfType<DamageFact>().LastOrDefault(d => d.Who == "Wight")?.Amount;
+                decimal? dmgB = resB.Observation.Facts.OfType<DamageFact>().LastOrDefault(d => d.Who == "Wight")?.Amount;
+                if (dmgA is decimal aVal && dmgB is decimal bVal)
+                {
+                    Assert.Equal(aVal, bVal);
+                    Assert.True(bVal < 3, $"Expected reloaded drained combatant's class_max(class.level) strike damage < 3, got {bVal}.");
+                    verifiedPostReloadStrike = true;
+                }
+            }
+        }
+
+        Assert.True(reloadedOnce, "Wight should have drained Alden at least once before reload.");
+        Assert.True(verifiedPostReloadStrike, "Expected to observe a post-reload strike evaluating class_max(class.level).");
+        Assert.Null(stateA.PendingCombat);
+        Assert.Null(stateB.PendingCombat);
+        Assert.Equal(stateA.Party[0].Level, stateB.Party[0].Level);
+        Assert.Equal(stateA.Party[0].Levels.Count, stateB.Party[0].Levels.Count);
+        Assert.Equal(stateA.Party[0].Tracks["hit_points"].Max, stateB.Party[0].Tracks["hit_points"].Max);
+        Assert.Equal(stateA.Party[0].Tracks["hit_points"].Current, stateB.Party[0].Tracks["hit_points"].Current);
+    }
 }
