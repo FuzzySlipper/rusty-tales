@@ -300,6 +300,22 @@ public sealed class UafImporterTests
         Assert.Equal(1, report.GraphAreas);
     }
 
+    [Fact]
+    public void CliSchemaImportListsBothUafAndFruaFormats()
+    {
+        StringWriter jsonOut = new();
+        Assert.Equal(TalesCli.Ok, TalesCli.Run(["schema", "import", "--json"], jsonOut, FindRepoModulesDir()));
+        using JsonDocument doc = JsonDocument.Parse(jsonOut.ToString());
+        Assert.Equal("import", doc.RootElement.GetProperty("topic").GetString());
+        Assert.Equal("docs/importing-frua-uaf.md", doc.RootElement.GetProperty("guide").GetString());
+        Assert.Equal(2, doc.RootElement.GetProperty("formats").GetArrayLength());
+
+        StringWriter textOut = new();
+        Assert.Equal(TalesCli.Ok, TalesCli.Run(["schema", "import"], textOut, FindRepoModulesDir()));
+        Assert.Contains("tales import uaf", textOut.ToString());
+        Assert.Contains("tales import frua", textOut.ToString());
+    }
+
     private static void WriteFullSyntheticUafDesign(string srcDir)
     {
         Directory.CreateDirectory(Path.Combine(srcDir, "Data"));

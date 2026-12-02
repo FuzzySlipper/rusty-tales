@@ -467,7 +467,7 @@ public static class ModuleGraphBuilder
 
                     break;
                 }
-                case "check":
+                case "check" or "pay":
                 {
                     if (TryRef(rules, evt, "$.on_success") is Definition succ)
                     {
@@ -519,6 +519,21 @@ public static class ModuleGraphBuilder
                     if (TryRef(rules, evt, "$.wandering.event") is Definition wandering)
                     {
                         AddEdge(wandering.QualifiedId, "wandering", "wandering", TryString(evt.Json.GetProperty("wandering"), "when"));
+                    }
+
+                    if (TryRef(rules, evt, "$.ambush.on_win") is Definition ambushWin)
+                    {
+                        AddEdge(ambushWin.QualifiedId, "ambush_win", "ambush.on_win");
+                    }
+
+                    if (TryRef(rules, evt, "$.ambush.on_lose") is Definition ambushLose)
+                    {
+                        AddEdge(ambushLose.QualifiedId, "ambush_lose", "ambush.on_lose");
+                    }
+
+                    if (TryRef(rules, evt, "$.ambush.on_flee") is Definition ambushFlee)
+                    {
+                        AddEdge(ambushFlee.QualifiedId, "ambush_flee", "ambush.on_flee");
                     }
 
                     break;

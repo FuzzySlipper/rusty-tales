@@ -197,6 +197,8 @@ update, and remove published module repositories. Installed containers live in
 
 ### 5. Import a Dungeon Craft (UAF) or FRUA (.DSN) design
 
+See [docs/importing-frua-uaf.md](docs/importing-frua-uaf.md) (or `tales schema import`) for the full migration guide, event mapping table, and `conversion-report.json` TODO workflow.
+
 ```bash
 # Convert a Dungeon Craft flat-text design directory into standalone Tales modules + conversion-report.json
 dotnet run --project src/RustyTales.Cli -- import uaf path/to/uaf-design --out imported-out --id my-uaf --json

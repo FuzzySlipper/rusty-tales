@@ -39,7 +39,7 @@ internal static class SchemaCommand
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--module", "--modules", "--extension"], []);
         if (error is null && parsed.Positionals.Count > 1)
         {
-            error = "Usage: tales schema [type | kits | workspace | module | expressions | operations | events | media | puppets | live-combat] | tales schema --module <path> [--modules <dir>]... [--extension <id>]...";
+            error = "Usage: tales schema [type | kits | workspace | module | expressions | operations | events | media | puppets | live-combat | import] | tales schema --module <path> [--modules <dir>]... [--extension <id>]...";
         }
 
         string? moduleArg = parsed.Single("--module");
@@ -114,11 +114,16 @@ internal static class SchemaCommand
             return LiveCombat(output);
         }
 
+        if (topic == "import")
+        {
+            return ImportTopic(output);
+        }
+
         DefinitionType? type = DefinitionTypes.Find(topic);
         if (type is null)
         {
             string types = string.Join(", ", DefinitionTypes.All.Select(definition => definition.Name));
-            return output.UsageError($"'{topic}' is not a schema topic. Topics: {types}, kits, workspace, module, expressions, operations, events, media, puppets, live-combat.");
+            return output.UsageError($"'{topic}' is not a schema topic. Topics: {types}, kits, workspace, module, expressions, operations, events, media, puppets, live-combat, import.");
         }
 
         return Type(output, type);
@@ -223,7 +228,7 @@ internal static class SchemaCommand
             output.WriteJson(new
             {
                 types = DefinitionTypes.All.Select(type => new { name = type.Name, description = type.Description }),
-                topics = new[] { "kits", "workspace", "module", "expressions", "operations", "events", "media", "puppets", "live-combat" },
+                topics = new[] { "kits", "workspace", "module", "expressions", "operations", "events", "media", "puppets", "live-combat", "import" },
                 scopedDiscovery = "tales schema --module <path> [--modules <dir>]... [--json]",
             });
             return TalesCli.Ok;
@@ -252,6 +257,7 @@ internal static class SchemaCommand
         output.Line("  events              Campaign event kinds and their fields.");
         output.Line("  media               Asset media kinds, sampling, and slot compatibility.");
         output.Line("  live-combat         Script commands and JSON observations for a suspended fight.");
+        output.Line("  import              Dungeon Craft (UAF) and binary FRUA (.DSN) module importers.");
         return TalesCli.Ok;
     }
 
@@ -841,6 +847,57 @@ internal static class SchemaCommand
         output.Line();
         output.Line("Example JSON observation:");
         output.Line(LiveCombatExample.Trim());
+        return TalesCli.Ok;
+    }
+
+    private static int ImportTopic(Output output)
+    {
+        var formats = new[]
+        {
+            new
+            {
+                format = "uaf",
+                command = "tales import uaf <uaf-dir> --out <output-dir> [--id <id>] [--title <title>] [--base <ruleset>] [--modules <dir>]... [--overwrite] [--json]",
+                inputs = new[] { "Data/design.txt", "races.txt", "baseclass.txt", "classes.txt", "items.txt", "monsters.txt", "spells.txt", "specialAbilities.txt", "npcs.txt", "Levels/*.txt", "events*.txt", "Resources/*.png|*.bmp|*.pcx" },
+                outputs = new[] { "conversion-report.json", "modules/<id>-rules (or <id>-ext)", "modules/<id>-art", "modules/<id>" },
+                todoKinds = new[] { "gpdl-special-ability", "gpdl-script", "gpdl-event-script", "unmapped-event-type", "branch-target-missing" },
+            },
+            new
+            {
+                format = "frua",
+                command = "tales import frua <dsn-dir> --out <output-dir> [--id <id>] [--title <title>] [--base <ruleset>] [--modules <dir>]... [--overwrite] [--json]",
+                inputs = new[] { "GAME.DAT", "GEO###.DAT", "LEVEL###.DAT", "EVENT###.DAT", "STRG###.DAT", "ITEMS.DAT", "MONST*.DAT", "*.DAX", "*.TLB", "*.PCX|*.BMP|*.PNG", "DIFF.TBL / CKIT.EXE / *.PAT (flagged)" },
+                outputs = new[] { "conversion-report.json", "modules/<id>-rules (or <id>-ext with extends/patch)", "modules/<id>-art", "modules/<id>" },
+                todoKinds = new[] { "ckit-hack", "unmapped-frua-event", "branch-target-missing" },
+            },
+        };
+
+        if (output.Json)
+        {
+            output.WriteJson(new
+            {
+                topic = "import",
+                description = "Pure-.NET importers converting Dungeon Craft (UAF) flat-text designs and binary FRUA (.DSN) designs into validated Rusty Tales modules with conversion-report.json.",
+                guide = "docs/importing-frua-uaf.md",
+                formats,
+                validation = "Both importers run ModuleLoader.Load and ModuleGraphBuilder.Build automatically and record all diagnostics and TODOs in conversion-report.json.",
+            });
+            return TalesCli.Ok;
+        }
+
+        output.Line("Importing Dungeon Craft (UAF) and FRUA (.DSN) designs (see docs/importing-frua-uaf.md):");
+        output.Line();
+        foreach (var f in formats)
+        {
+            output.Line($"  {f.command}");
+            output.Line($"    Inputs:  {string.Join(", ", f.inputs)}");
+            output.Line($"    Outputs: {string.Join(", ", f.outputs)}");
+            output.Line($"    TODOs:   {string.Join(", ", f.todoKinds)}");
+            output.Line();
+        }
+
+        output.Line("Pass --base classic --modules modules to emit an <id>-ext extension (with extends/patch overrides) layered onto modules/classic.");
+        output.Line("Inspect <output-dir>/conversion-report.json after importing to resolve any GPDL script or CKIT.EXE hack TODOs.");
         return TalesCli.Ok;
     }
 }

@@ -60,7 +60,7 @@ internal static class TalesCli
               version that satisfies its requirements, and a save keeps the versions it was made with.
           tales module remove <id>@<version>
               Removes one installed version from the module library and its record.
-          tales schema [<type> | kits | workspace | module | expressions | operations | events | media | puppets | live-combat]
+          tales schema [<type> | kits | workspace | module | expressions | operations | events | media | puppets | live-combat | import]
           tales schema --module <path> [--modules <dir>]... [--extension <id>]...
               The format reference: definition types with fields and examples, genre starter kits,
               or with --module a scoped summary of the active ruleset/campaign's stats, actions,
