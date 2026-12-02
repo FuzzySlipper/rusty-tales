@@ -1605,11 +1605,6 @@ public static class FruaImporter
                 cellObj["event"] = evId;
                 if (eventRecordLookup.TryGetValue((level.LevelNumber, cell.EventIndex), out FruaEventRecord? evRec))
                 {
-                    if (evRec.DoOnlyOnce)
-                    {
-                        cellObj["once"] = true;
-                    }
-
                     if (evRec.ConditionType == FruaConditionType.FacingDirection)
                     {
                         string? singleFacing = DecodeSingleFacingMask(evRec.ConditionParam);
@@ -1821,14 +1816,43 @@ public static class FruaImporter
             ? eventIdLookup.GetValueOrDefault((rec.LevelNumber, rec.ChainEventIndex))
             : null;
         string? conditionExpr = BuildConditionExpression(rec, variablesById);
+        string? bodyNext = rec.ChainTrigger == FruaChainTrigger.IfDoesNotHappen ? null : chainRef;
+        string? skipNext = rec.ChainTrigger is FruaChainTrigger.Always or FruaChainTrigger.IfDoesNotHappen ? chainRef : null;
 
-        if (conditionExpr is not null)
+        if (rec.DoOnlyOnce || conditionExpr is not null)
         {
-            // Wrap gated event in a Tales `branch` event under the primary eventId so
-            // cell triggers and upstream chains evaluate the FRUA trigger condition first.
+            // Wrap gated and/or once-only events in a Tales `branch` event under the primary
+            // eventId so cell triggers and upstream chains both enforce FRUA trigger conditions,
+            // event-level once state (consumed only when the event actually runs), and
+            // Always / IfHappens / IfDoesNotHappen chain decisions.
             string bodyId = EnsureUnique($"{eventId}_body", usedEventIds);
-            string? bodyNext = rec.ChainTrigger == FruaChainTrigger.IfDoesNotHappen ? null : chainRef;
-            string? skipNext = rec.ChainTrigger is FruaChainTrigger.Always or FruaChainTrigger.IfDoesNotHappen ? chainRef : null;
+            string whenExpr;
+            string happenTarget;
+
+            if (rec.DoOnlyOnce)
+            {
+                string doneVar = EnsureBooleanVariable(variablesById, $"frua_done_{eventId}");
+                string markDoneId = EnsureUnique($"{eventId}_mark_done", usedEventIds);
+                whenExpr = conditionExpr is null
+                    ? $"not campaign.var.{doneVar}"
+                    : $"(not campaign.var.{doneVar}) and ({conditionExpr})";
+                happenTarget = markDoneId;
+
+                eventsJson.Add(new JsonObject
+                {
+                    ["type"] = "event",
+                    ["id"] = markDoneId,
+                    ["kind"] = "set",
+                    ["variable"] = doneVar,
+                    ["value"] = "true",
+                    ["next"] = bodyId,
+                });
+            }
+            else
+            {
+                whenExpr = conditionExpr!;
+                happenTarget = bodyId;
+            }
 
             JsonObject branch = new()
             {
@@ -1839,8 +1863,8 @@ public static class FruaImporter
                 {
                     new JsonObject
                     {
-                        ["when"] = conditionExpr,
-                        ["next"] = bodyId,
+                        ["when"] = whenExpr,
+                        ["next"] = happenTarget,
                     },
                 },
             };
@@ -1883,7 +1907,7 @@ public static class FruaImporter
         JsonObject converted = ConvertEventBody(
             eventId,
             rec,
-            chainRef,
+            bodyNext,
             strings,
             profile,
             eventIdLookup,
@@ -2725,6 +2749,22 @@ public static class FruaImporter
                 ["id"] = varId,
                 ["value_type"] = "number",
                 ["initial"] = "0",
+            };
+        }
+
+        return varId;
+    }
+
+    private static string EnsureBooleanVariable(Dictionary<string, JsonObject> variablesById, string varId)
+    {
+        if (!variablesById.ContainsKey(varId))
+        {
+            variablesById[varId] = new JsonObject
+            {
+                ["type"] = "variable",
+                ["id"] = varId,
+                ["value_type"] = "boolean",
+                ["initial"] = "false",
             };
         }
 

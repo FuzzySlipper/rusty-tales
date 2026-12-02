@@ -99,8 +99,8 @@ public sealed class FruaImporterTests
             rate: 0, protection: 0, cuttingOrBlunt: 0, melee: 0, smallDice: 0, smallSides: 0, smallBonus: 0, range: 0, classes: 0xFF, weaponType: 0);
         File.WriteAllBytes(Path.Combine(dsnDir, "ITEMS.DAT"), itemsDat);
 
-        // Assemble raw 18-byte ITEM.DAT instance table (5 records, IDs 1..5) referencing ITEMS.DAT classes.
-        byte[] itemDat = new byte[5 * 18];
+        // Assemble raw 18-byte ITEM.DAT instance table (8 records, IDs 1..8) referencing ITEMS.DAT classes.
+        byte[] itemDat = new byte[8 * 18];
         // Item 1: "Long Sword +2" (class 0, name1=18 "Long Sword", name2=112 "+2", enc=70 => 7 lb, price=120 pp => 600 gp, bonus=+2, identifiedMask=2 hides "+2")
         WriteRawItemInstance(itemDat, slotIndex: 0, classIndex: 0, name1: 18, name2: 112, name3: 0,
             encumbranceCoins: 70, pricePp: 120, magicBonus: 2, secondaryCode: 0, ready: 0, identifiedMask: 2, cursed: false, bundleQty: 0, charges: 0, magicEffect: 0, specialCode: 0);
@@ -113,9 +113,18 @@ public sealed class FruaImporterTests
         // Item 4: "Shield -2" cursed (class 2, bonus=-2, cursed=true => base +1 shield + (-2) cursed = -1 => AC delta +1!)
         WriteRawItemInstance(itemDat, slotIndex: 3, classIndex: 2, name1: 37, name2: 117, name3: 0,
             encumbranceCoins: 100, pricePp: 5, magicBonus: -2, secondaryCode: -2, ready: 0, identifiedMask: 2, cursed: true, bundleQty: 0, charges: 0, magicEffect: 0, specialCode: 0);
-        // Item 5: "Potion of Healing" (class 4, enc=5 => 0.5 lb, price=50 pp => 250 gp, charges=3, effect=130 Potion of Healing)
-        WriteRawItemInstance(itemDat, slotIndex: 4, classIndex: 4, name1: 53, name2: 80, name3: 0,
+        // Item 5: "Potion of Healing" using authentic FRUA vocab codes 53 ("Potion"), 90 ("of"), 95 ("Healing")
+        WriteRawItemInstance(itemDat, slotIndex: 4, classIndex: 4, name1: 53, name2: 90, name3: 95,
             encumbranceCoins: 5, pricePp: 50, magicBonus: 0, secondaryCode: 0, ready: 0, identifiedMask: 0, cursed: false, bundleQty: 0, charges: 3, magicEffect: 130, specialCode: 0);
+        // Item 6: "Flail" (authentic FRUA vocab code 70)
+        WriteRawItemInstance(itemDat, slotIndex: 5, classIndex: 0, name1: 70, name2: 0, name3: 0,
+            encumbranceCoins: 150, pricePp: 3, magicBonus: 0, secondaryCode: 0, ready: 0, identifiedMask: 0, cursed: false, bundleQty: 0, charges: 0, magicEffect: 0, specialCode: 0);
+        // Item 7: "Halberd" (authentic FRUA vocab code 71)
+        WriteRawItemInstance(itemDat, slotIndex: 6, classIndex: 0, name1: 71, name2: 0, name3: 0,
+            encumbranceCoins: 175, pricePp: 2, magicBonus: 0, secondaryCode: 0, ready: 0, identifiedMask: 0, cursed: false, bundleQty: 0, charges: 0, magicEffect: 0, specialCode: 0);
+        // Item 8: "Potion of Giant Strength" (authentic FRUA vocab codes 53 "Potion", 90 "of", 80 "Giant Strength")
+        WriteRawItemInstance(itemDat, slotIndex: 7, classIndex: 4, name1: 53, name2: 90, name3: 80,
+            encumbranceCoins: 5, pricePp: 100, magicBonus: 0, secondaryCode: 0, ready: 0, identifiedMask: 0, cursed: false, bundleQty: 0, charges: 1, magicEffect: 0, specialCode: 0);
         File.WriteAllBytes(Path.Combine(dsnDir, "ITEM.DAT"), itemDat);
 
         // Minimal valid authentic 12,962-byte GEO001.DAT so the campaign loads cleanly.
@@ -133,7 +142,7 @@ public sealed class FruaImporterTests
         });
 
         Assert.True(report.Valid, string.Join("\n", report.ValidationDiagnostics.Select(d => $"{d.Rule} {d.File} {d.JsonPath}: {d.Message}")));
-        Assert.Equal(4, report.Counts.Items);
+        Assert.Equal(7, report.Counts.Items);
         Assert.Equal(4, report.Counts.ItemOverrides); // Long Sword +2 (extends), Plate Mail +1 (extends), Shield -2 (extends), Dagger (patch)
 
         // Verify exact joined values in items.json and patches.json.
@@ -167,6 +176,49 @@ public sealed class FruaImporterTests
         Assert.Equal(0.5m, potion.GetProperty("weight").GetDecimal());
         Assert.Equal(3, potion.GetProperty("charges").GetInt32());
         Assert.Equal("2d4 + 2", potion.GetProperty("use").GetProperty("operations")[0].GetProperty("amount").GetString());
+
+        Assert.Contains(itemDefs, e => e.GetProperty("name").GetString() == "Flail" && e.GetProperty("id").GetString() == "flail");
+        Assert.Contains(itemDefs, e => e.GetProperty("name").GetString() == "Halberd" && e.GetProperty("id").GetString() == "halberd");
+        JsonElement giantPotion = itemDefs.Single(e => e.GetProperty("name").GetString() == "Potion of Giant Strength");
+        Assert.False(giantPotion.TryGetProperty("use", out _), "Potion of Giant Strength (vocab 53/90/80) must not be mislabeled or given healing.");
+
+        // Also verify explicit VOCAB.TXT override and exact base matching for Flail (code 70) against a base ruleset with `flail`.
+        string customSearchDir = Path.Combine(temp.Root, "custom-modules");
+        string baseDir = Path.Combine(customSearchDir, "flailbase");
+        Directory.CreateDirectory(baseDir);
+        File.WriteAllText(Path.Combine(baseDir, "module.json"), """
+            { "format": 1, "id": "flailbase", "kind": "ruleset", "version": "0.1.0", "title": "Flail Base", "requires": [], "provenance": "Test" }
+            """);
+        File.WriteAllText(Path.Combine(baseDir, "defs.json"), """
+            [
+              { "type": "attribute", "id": "str", "name": "Strength", "min": 3, "max": 18, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
+              { "type": "currency", "id": "gp", "name": "Gold" },
+              { "type": "check", "id": "attack", "name": "Attack", "roll": "1d20", "bonus": "self.str", "target": "10", "succeeds": "at-least" },
+              { "type": "action", "id": "strike", "name": "Strike", "cost": { "action": 1 }, "target": "enemy", "parameters": ["damage"], "always": [{ "op": "damage", "to": "target", "amount": "use.damage" }] },
+              { "type": "race", "id": "human", "name": "Human" },
+              { "type": "class", "id": "fighter", "name": "Fighter", "levels": [{ "xp": 0, "hp": "10" }], "actions": [{ "action": "strike", "from_item": "weapon" }] },
+              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["str"], "attribute_roll": "3d6", "assignment": "in-order" },
+              { "type": "resting", "id": "camp", "unit": "days", "restore": [{ "track": "hp", "amount": "1" }] },
+              { "type": "combat", "id": "standard", "name": "Standard", "track": "hp", "defeated": "self.hp <= 0", "initiative": "1d10", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "round_seconds": 6, "round_limit": 10, "budget": [{ "id": "action", "per_turn": 1 }] },
+              { "type": "item", "id": "flail", "name": "Flail", "kind": "weapon", "cost": 8, "currency": "gp", "weight": 10, "parameters": { "damage": "1d6 + 1" } }
+            ]
+            """);
+        File.WriteAllText(Path.Combine(dsnDir, "VOCAB.TXT"), "71=Poleaxe\n");
+        string flailOutDir = Path.Combine(temp.Root, "flail-out");
+        FruaConversionReport flailReport = FruaImporter.Import(new FruaImportOptions
+        {
+            SourceDirectory = dsnDir,
+            OutputDirectory = flailOutDir,
+            ModuleId = "flail-test",
+            BaseRuleset = "flailbase",
+            SearchDirectories = [customSearchDir],
+        });
+        Assert.True(flailReport.Valid, string.Join("\n", flailReport.ValidationDiagnostics.Select(d => $"{d.Rule}: {d.Message}")));
+        using JsonDocument flailPatches = JsonDocument.Parse(File.ReadAllText(Path.Combine(flailOutDir, "modules", "flail-test-ext", "patches.json")));
+        Assert.Contains(flailPatches.RootElement.EnumerateArray(), p => p.GetProperty("target").GetString() == "flailbase:flail");
+        using JsonDocument flailItems = JsonDocument.Parse(File.ReadAllText(Path.Combine(flailOutDir, "modules", "flail-test-ext", "items.json")));
+        Assert.Contains(flailItems.RootElement.EnumerateArray(), e => e.GetProperty("name").GetString() == "Poleaxe");
 
         using JsonDocument patchDoc = JsonDocument.Parse(File.ReadAllText(Path.Combine(outDir, "modules", "armory-test-ext", "patches.json")));
         JsonElement daggerPatch = patchDoc.RootElement.EnumerateArray().Single(e => e.GetProperty("target").GetString() == "classic:dagger");
@@ -292,6 +344,189 @@ public sealed class FruaImporterTests
             .Single(c => c.GetProperty("at")[0].GetInt32() == 2 && c.GetProperty("at")[1].GetInt32() == 1);
         Assert.Equal("sanctum", cell21Json.GetProperty("zone").GetString());
         Assert.Equal("shadow-crypt-art:backdrop_3", cell21Json.GetProperty("backdrop").GetString());
+    }
+
+    [Fact]
+    public void ClassifiesPerWallSetDoorSlotsAccuratelyInRawGeoFixtures()
+    {
+        // Direct metadata spot checks across distinct standard wall sets (Brick=5, Cave=6, Webs=4).
+        Assert.Equal(FruaWallKind.Door, FruaWallSetMetadata.ClassifyWall(0x02, [5, 0, 0]).Kind); // Brick slot 2 = Door
+        Assert.Equal(FruaWallKind.Door, FruaWallSetMetadata.ClassifyWall(0x05, [5, 0, 0]).Kind); // Brick slot 5 = Door
+        Assert.Equal(FruaWallKind.Open, FruaWallSetMetadata.ClassifyWall(0x01, [5, 0, 0]).Kind); // Brick slot 1 = Wall (open blockage)
+        Assert.Equal(FruaWallKind.Door, FruaWallSetMetadata.ClassifyWall(0x02, [6, 0, 0]).Kind); // Cave slot 2 = Door
+        Assert.Equal(FruaWallKind.Open, FruaWallSetMetadata.ClassifyWall(0x03, [6, 0, 0]).Kind); // Cave slot 3 = Wall (NOT door!)
+        Assert.Equal(FruaWallKind.Open, FruaWallSetMetadata.ClassifyWall(0x03, [4, 0, 0]).Kind); // Webs slot 3 = Wall (NOT door!)
+        Assert.Equal(FruaWallKind.Door, FruaWallSetMetadata.ClassifyWall(0x05, [4, 0, 0]).Kind); // Webs slot 5 = Door
+
+        using TempDirectory temp = new();
+        string dsnDir = Path.Combine(temp.Root, "WALLSETS.DSN");
+        string outDir = Path.Combine(temp.Root, "wallsets-out");
+        Directory.CreateDirectory(dsnDir);
+
+        // wallSlots: set1 = Brick (5 -> art 1..5), set2 = Cave (6 -> art 6..10), set3 = Webs (4 -> art 11..15).
+        byte[] geo = BuildRawGeoContainer("Multi Set Hall", width: 3, height: 2, wallSlots: [5, 6, 4], backdropSlots: [0, 0, 0, 0]);
+        // Cell (0, 0):
+        //   North = 0x02 (Brick sub-slot 2 -> Door!)
+        //   South = 0x07 (Cave sub-slot 2 -> Door!)
+        SetRawMapCell(geo, 3, 0, 0, north: 0x02, east: 0x00, south: 0x07, west: 0xE1, eventCode: 0, backdropSlot: 0, zone: 0);
+        // Cell (1, 0):
+        //   North = 0x08 (Cave sub-slot 3 -> NOT a door -> Open!)
+        //   South = 0x0D (Webs sub-slot 3 -> NOT a door -> Open!)
+        SetRawMapCell(geo, 3, 1, 0, north: 0x08, east: 0x00, south: 0x0D, west: 0x00, eventCode: 0, backdropSlot: 0, zone: 0);
+        // Cell (2, 0):
+        //   North = 0x0F (Webs sub-slot 5 -> Door!)
+        SetRawMapCell(geo, 3, 2, 0, north: 0x0F, east: 0xE1, south: 0x00, west: 0x00, eventCode: 0, backdropSlot: 0, zone: 0);
+        File.WriteAllBytes(Path.Combine(dsnDir, "GEO001.DAT"), geo);
+
+        string repoModules = FindRepoModulesDir();
+        FruaConversionReport report = FruaImporter.Import(new FruaImportOptions
+        {
+            SourceDirectory = dsnDir,
+            OutputDirectory = outDir,
+            ModuleId = "wallsets-test",
+            BaseRuleset = "classic",
+            SearchDirectories = [repoModules],
+        });
+        Assert.True(report.Valid, string.Join("\n", report.ValidationDiagnostics.Select(d => $"{d.Rule}: {d.Message}")));
+
+        ModuleSet loaded = ModuleLoader.Load(Path.Combine(outDir, "modules", "wallsets-test"), [Path.Combine(outDir, "modules"), repoModules]);
+        Definition area = loaded.Rules!.OfType(DefinitionTypes.Area).Single();
+        string[] mapRows = area.Json.GetProperty("map").EnumerateArray().Select(e => e.GetString()!).ToArray();
+        List<(int Row, int Column, string Message)> mapProblems = [];
+        AreaMap map = AreaMap.Parse(mapRows, mapProblems)!;
+        Assert.Empty(mapProblems);
+
+        Assert.Equal(Edge.Door, map.EdgeOf(0, 0, Facing.North)); // Brick slot 2
+        Assert.Equal(Edge.Door, map.EdgeOf(0, 0, Facing.South)); // Cave slot 2
+        Assert.Equal(Edge.Open, map.EdgeOf(1, 0, Facing.North)); // Cave slot 3 (non-door)
+        Assert.Equal(Edge.Open, map.EdgeOf(1, 0, Facing.South)); // Webs slot 3 (non-door)
+        Assert.Equal(Edge.Door, map.EdgeOf(2, 0, Facing.North)); // Webs slot 5
+    }
+
+    [Fact]
+    public void PreservesEventLevelOnceAndChainConditionsOnAllEntryPaths()
+    {
+        using TempDirectory temp = new();
+        string dsnDir = Path.Combine(temp.Root, "EVENTS.DSN");
+        string outDir = Path.Combine(temp.Root, "events-out");
+        Directory.CreateDirectory(dsnDir);
+
+        // 5x1 corridor:
+        //   (0,0) start facing east
+        //   (1,0) Event 1: unconditional TextStatement with ChainTrigger=IfDoesNotHappen(4) -> Event 2 (GiveTreasure 20 pp = 100 gp)
+        //   (2,0) Event 3: repeatable TextStatement chaining Always -> Event 4 (DoOnlyOnce GiveTreasure 10 pp = 50 gp)
+        //   (3,0) Event 5: DoOnlyOnce + PartyHasSpecialItem(code 1) GiveTreasure 40 pp = 200 gp
+        //   (4,0) Event 6: SpecialItem (give special code 1)
+        byte[] geo = BuildRawGeoContainer("Chain Hall", width: 5, height: 1, wallSlots: [5, 0, 0], backdropSlots: [0, 0, 0, 0]);
+        SetRawEntryPoint(geo, entryIndex: 0, row: 0, col: 0, facingCode: 2);
+        SetRawMapCell(geo, 5, 0, 0, north: 0xE1, east: 0x00, south: 0xE1, west: 0xE1, eventCode: 0, backdropSlot: 0, zone: 0);
+        SetRawMapCell(geo, 5, 1, 0, north: 0xE1, east: 0x00, south: 0xE1, west: 0x00, eventCode: 1, backdropSlot: 0, zone: 0);
+        SetRawMapCell(geo, 5, 2, 0, north: 0xE1, east: 0x00, south: 0xE1, west: 0x00, eventCode: 3, backdropSlot: 0, zone: 0);
+        SetRawMapCell(geo, 5, 3, 0, north: 0xE1, east: 0x00, south: 0xE1, west: 0x00, eventCode: 5, backdropSlot: 0, zone: 0);
+        SetRawMapCell(geo, 5, 4, 0, north: 0xE1, east: 0xE1, south: 0xE1, west: 0x00, eventCode: 6, backdropSlot: 0, zone: 0);
+
+        WriteRawPackedStrings(geo,
+        [
+            "UNCONDITIONAL SIGN.",
+            "REPEATABLE SHRINE.",
+        ]);
+
+        // Event 1: unconditional TextStatement, byte[1] = 4 (ChainTrigger.IfDoesNotHappen), chain -> Event 2.
+        byte[] ev1 = new byte[20];
+        ev1[0] = 2; // TextStatement
+        ev1[1] = 4; // ChainTrigger = IfDoesNotHappen (4), Condition = Always (0), DoOnlyOnce = false
+        ev1[3] = 2; // Chain -> Event 2
+        BinaryPrimitives.WriteUInt16LittleEndian(ev1.AsSpan(8, 2), 1);
+        WriteRawEncrEvent(geo, 1, ev1);
+
+        // Event 2: GiveTreasure 20 pp (= 100 gp) — must NOT run because Event 1 happened!
+        byte[] ev2 = new byte[20];
+        ev2[0] = 3; // GiveTreasure
+        ev2[4] = 20;
+        WriteRawEncrEvent(geo, 2, ev2);
+
+        // Event 3: repeatable TextStatement chaining Always -> Event 4.
+        byte[] ev3 = new byte[20];
+        ev3[0] = 2; // TextStatement
+        ev3[1] = 0; // Always, repeatable
+        ev3[3] = 4; // Chain -> Event 4
+        BinaryPrimitives.WriteUInt16LittleEndian(ev3.AsSpan(8, 2), 2);
+        WriteRawEncrEvent(geo, 3, ev3);
+
+        // Event 4: chained DoOnlyOnce GiveTreasure 10 pp (= 50 gp).
+        byte[] ev4 = new byte[20];
+        ev4[0] = 3; // GiveTreasure
+        ev4[1] = 1; // DoOnlyOnce
+        ev4[4] = 10;
+        WriteRawEncrEvent(geo, 4, ev4);
+
+        // Event 5: DoOnlyOnce + PartyHasSpecialItem(code=1) GiveTreasure 40 pp (= 200 gp).
+        byte[] ev5 = new byte[20];
+        ev5[0] = 3; // GiveTreasure
+        ev5[1] = 1 | 8; // DoOnlyOnce (1) | PartyHasSpecialItem (8)
+        ev5[2] = 1; // special item code 1
+        ev5[4] = 40;
+        WriteRawEncrEvent(geo, 5, ev5);
+
+        // Event 6: SpecialItem (give code 1).
+        byte[] ev6 = new byte[20];
+        ev6[0] = 38; // SpecialItem
+        ev6[7] = 0;  // give
+        ev6[8] = 1;  // special item code 1
+        WriteRawEncrEvent(geo, 6, ev6);
+
+        File.WriteAllBytes(Path.Combine(dsnDir, "GEO001.DAT"), geo);
+
+        string repoModules = FindRepoModulesDir();
+        FruaConversionReport report = FruaImporter.Import(new FruaImportOptions
+        {
+            SourceDirectory = dsnDir,
+            OutputDirectory = outDir,
+            ModuleId = "events-control",
+            BaseRuleset = "classic",
+            SearchDirectories = [repoModules],
+        });
+        Assert.True(report.Valid, string.Join("\n", report.ValidationDiagnostics.Select(d => $"{d.Rule}: {d.Message}")));
+
+        ModuleSet loaded = ModuleLoader.Load(Path.Combine(outDir, "modules", "events-control"), [Path.Combine(outDir, "modules"), repoModules]);
+        Assert.True(loaded.IsValid);
+        RuleSet rules = loaded.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 11);
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+        decimal startGold = state.Party.Sum(c => c.Balances.GetValueOrDefault("gold"));
+
+        // 1. Step onto (1,0): unconditional Event 1 happens, so its IfDoesNotHappen chain to Event 2 must NOT award 100 gp!
+        List<PlayFact> step1 = runner.Execute("east", DeterministicRandom.Shared);
+        Assert.Contains(step1.OfType<TextFact>(), t => t.Text.Contains("UNCONDITIONAL SIGN."));
+        Assert.Equal(startGold, state.Party.Sum(c => c.Balances.GetValueOrDefault("gold")));
+
+        // 2. Step onto (2,0): Event 3 chains to once-only Event 4 -> awards 50 gp on first entry.
+        List<PlayFact> step2First = runner.Execute("east", DeterministicRandom.Shared);
+        Assert.Contains(step2First.OfType<TextFact>(), t => t.Text.Contains("REPEATABLE SHRINE."));
+        Assert.Equal(startGold + 50, state.Party.Sum(c => c.Balances.GetValueOrDefault("gold")));
+
+        // Step west to (1,0) and back east to (2,0): Event 3 repeats, but chained once-only Event 4 must NOT award again!
+        runner.Execute("west", DeterministicRandom.Shared);
+        List<PlayFact> step2Second = runner.Execute("east", DeterministicRandom.Shared);
+        Assert.Contains(step2Second.OfType<TextFact>(), t => t.Text.Contains("REPEATABLE SHRINE."));
+        Assert.Equal(startGold + 50, state.Party.Sum(c => c.Balances.GetValueOrDefault("gold")));
+
+        // 3. Step onto (3,0) BEFORE having special item 1: gated once-only Event 5 does NOT fire and does NOT consume once.
+        runner.Execute("east", DeterministicRandom.Shared);
+        Assert.Equal(startGold + 50, state.Party.Sum(c => c.Balances.GetValueOrDefault("gold")));
+
+        // Step onto (4,0): acquire special item 1.
+        runner.Execute("east", DeterministicRandom.Shared);
+        // Return west to (3,0): condition now holds, so gated once-only Event 5 fires and awards 200 gp!
+        runner.Execute("west", DeterministicRandom.Shared);
+        Assert.Equal(startGold + 250, state.Party.Sum(c => c.Balances.GetValueOrDefault("gold")));
+
+        // Step east to (4,0) and back west to (3,0): once-only Event 5 is now consumed and must NOT award a second time!
+        runner.Execute("east", DeterministicRandom.Shared);
+        runner.Execute("west", DeterministicRandom.Shared);
+        Assert.Equal(startGold + 250, state.Party.Sum(c => c.Balances.GetValueOrDefault("gold")));
     }
 
     [Fact]

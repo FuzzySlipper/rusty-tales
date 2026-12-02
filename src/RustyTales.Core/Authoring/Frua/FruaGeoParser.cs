@@ -71,6 +71,14 @@ public sealed record FruaGeoLevel(
     IReadOnlyList<FruaEventRecord> EmbeddedEvents,
     IReadOnlyDictionary<int, string> EmbeddedStrings);
 
+/// <summary>Per-sub-slot wall-art kind inside a FRUA 5-slot wall set.</summary>
+public enum FruaWallSlotKind
+{
+    None,
+    Wall,
+    Door,
+}
+
 /// <summary>
 /// Wall-set slot metadata for standard FRUA wall sets (1..16). Each FRUA wall set defines
 /// 5 sub-slots (1..5): wall sets specify which sub-slots render as doors/openings versus
@@ -102,27 +110,62 @@ public static class FruaWallSetMetadata
     ];
 
     /// <summary>
-    /// Returns true if sub-slot <paramref name="subSlot"/> (1..5) of FRUA wall set
-    /// <paramref name="wallSetId"/> (1..16) represents a door/archway slot.
-    /// In FRUA's 5-slot wall sets, slots 1..2 are solid wall textures, slot 3 is the primary
-    /// door, slot 4 is an alternate/ornate wall, and slot 5 is a secondary door/archway
-    /// (natural cave/tree/lava sets treat slot 3 as a passage/arch opening and only slot 3 as door).
+    /// Exact 5-slot metadata per FRUA wall-set ID (indices 0..16; sub-slots 1..5 at offsets 0..4),
+    /// matching standard FRUA wall definitions (e.g. Brick set 5 has door slots 2..5, Cave set 6
+    /// has door slot 2, Webs set 4 has door slot 5).
     /// </summary>
-    public static bool IsDoorSlot(byte wallSetId, byte subSlot)
+    private static readonly FruaWallSlotKind[][] StandardWallSetSlots =
+    [
+        // 0: None
+        [FruaWallSlotKind.None, FruaWallSlotKind.None, FruaWallSlotKind.None, FruaWallSlotKind.None, FruaWallSlotKind.None],
+        // 1: Rock A
+        [FruaWallSlotKind.Wall, FruaWallSlotKind.Door, FruaWallSlotKind.Door, FruaWallSlotKind.Door, FruaWallSlotKind.Door],
+        // 2: Rock B
+        [FruaWallSlotKind.Wall, FruaWallSlotKind.Door, FruaWallSlotKind.Door, FruaWallSlotKind.Door, FruaWallSlotKind.Wall],
+        // 3: Adobe
+        [FruaWallSlotKind.Wall, FruaWallSlotKind.Wall, FruaWallSlotKind.Door, FruaWallSlotKind.Door, FruaWallSlotKind.Wall],
+        // 4: Webs
+        [FruaWallSlotKind.Wall, FruaWallSlotKind.Wall, FruaWallSlotKind.Wall, FruaWallSlotKind.Wall, FruaWallSlotKind.Door],
+        // 5: Brick
+        [FruaWallSlotKind.Wall, FruaWallSlotKind.Door, FruaWallSlotKind.Door, FruaWallSlotKind.Door, FruaWallSlotKind.Door],
+        // 6: Cave
+        [FruaWallSlotKind.Wall, FruaWallSlotKind.Door, FruaWallSlotKind.Wall, FruaWallSlotKind.Wall, FruaWallSlotKind.Wall],
+        // 7: Wood A
+        [FruaWallSlotKind.Wall, FruaWallSlotKind.Wall, FruaWallSlotKind.Door, FruaWallSlotKind.Door, FruaWallSlotKind.Door],
+        // 8: Wood B
+        [FruaWallSlotKind.Wall, FruaWallSlotKind.Wall, FruaWallSlotKind.Door, FruaWallSlotKind.Door, FruaWallSlotKind.Wall],
+        // 9: Wasteland
+        [FruaWallSlotKind.None, FruaWallSlotKind.Door, FruaWallSlotKind.Wall, FruaWallSlotKind.Wall, FruaWallSlotKind.None],
+        // 10: Marble
+        [FruaWallSlotKind.Wall, FruaWallSlotKind.Wall, FruaWallSlotKind.Door, FruaWallSlotKind.Wall, FruaWallSlotKind.Wall],
+        // 11: Tree A
+        [FruaWallSlotKind.Wall, FruaWallSlotKind.Door, FruaWallSlotKind.Wall, FruaWallSlotKind.Wall, FruaWallSlotKind.Wall],
+        // 12: Tree B
+        [FruaWallSlotKind.None, FruaWallSlotKind.Wall, FruaWallSlotKind.Wall, FruaWallSlotKind.Wall, FruaWallSlotKind.Wall],
+        // 13: Coral A
+        [FruaWallSlotKind.Wall, FruaWallSlotKind.Door, FruaWallSlotKind.Door, FruaWallSlotKind.Door, FruaWallSlotKind.Wall],
+        // 14: Coral B
+        [FruaWallSlotKind.Wall, FruaWallSlotKind.Wall, FruaWallSlotKind.Door, FruaWallSlotKind.Wall, FruaWallSlotKind.Wall],
+        // 15: Lava
+        [FruaWallSlotKind.Wall, FruaWallSlotKind.Door, FruaWallSlotKind.Door, FruaWallSlotKind.Wall, FruaWallSlotKind.Wall],
+        // 16: Fire Brick
+        [FruaWallSlotKind.Wall, FruaWallSlotKind.Door, FruaWallSlotKind.Door, FruaWallSlotKind.Door, FruaWallSlotKind.Door],
+    ];
+
+    /// <summary>Returns the wall-art slot kind for <paramref name="subSlot"/> (1..5) of <paramref name="wallSetId"/> (1..16).</summary>
+    public static FruaWallSlotKind SlotKind(byte wallSetId, byte subSlot)
     {
-        if (wallSetId == 0 || wallSetId == 255 || subSlot < 1 || subSlot > 5)
+        if (wallSetId == 0 || wallSetId >= StandardWallSetSlots.Length || subSlot < 1 || subSlot > 5)
         {
-            return false;
+            return FruaWallSlotKind.None;
         }
 
-        // Constructed architectural wall sets (Adobe, Brick, Wood A/B, Marble, Fire Brick)
-        // carry doors in sub-slots 3 and 5; natural/cavern sets carry openings in sub-slot 3.
-        return wallSetId switch
-        {
-            3 or 5 or 7 or 8 or 10 or 16 => subSlot is 3 or 5,
-            _ => subSlot == 3,
-        };
+        return StandardWallSetSlots[wallSetId][subSlot - 1];
     }
+
+    /// <summary>Returns true if sub-slot <paramref name="subSlot"/> (1..5) of FRUA wall set <paramref name="wallSetId"/> (1..16) is a door slot.</summary>
+    public static bool IsDoorSlot(byte wallSetId, byte subSlot) =>
+        SlotKind(wallSetId, subSlot) == FruaWallSlotKind.Door;
 
     /// <summary>
     /// Classifies a FRUA cell edge byte using both its blockage high nibble (<c>&amp; 0xF0</c>)
