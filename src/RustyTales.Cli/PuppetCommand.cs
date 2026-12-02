@@ -76,11 +76,11 @@ internal static class PuppetCommand
         + "      Compiles one multi-facing Catchlight .clm (with `--interp`: 2.5D optical-flow `Deform` mesh warping & cross-fade).\n"
         + "  tales puppet orbit bake <char-dir> [--clip walk|idle|attack|recoil|turn360] [--facing all8|s|...] [--height 160] [--interp]\n"
         + "      [--outfit-bank <dir>] [--head-bank <dir>] [--weapon <png>] [--weapon-hand l|r] [--mocap <file.glb>] [--preview-mp4 <mp4>]\n"
-        + "  tales puppet orbit vdtm-proxy <char-dir> --comfy HOST:PORT [--seed 42] [--tris 16000]\n"
-        + "      Generates a fast ~16-20s Hunyuan3D-2mv 3D proxy mesh from the orbit's front + back cutouts (no splat baking).\n"
-        + "  tales puppet orbit vdtm-bake <char-dir> [--proxy <glb>] [--clip ...] [--facing all8|s|...] [--height 160] [--pitch <deg>]\n"
+        + "  tales puppet orbit vdtm-proxy <char-dir> --comfy HOST:PORT [--seed 42] [--tris 20000] [--two-view]\n"
+        + "      Generates a fast 4-view Hunyuan3D-2mv voxel-remeshed 3D proxy from the orbit's cardinal cutouts (no splat baking).\n"
+        + "  tales puppet orbit vdtm-bake <char-dir> [--proxy <glb>] [--outfit-dir <dir>] [--head-dir <dir>] [--clip ...] [--facing all8|s|...] [--height 160] [--pitch <deg>]\n"
         + "      [--weapon <png>] [--weapon-hand l|r] [--mocap <file.glb>] [--mocap-clip <name>] [--out-dir <dir>]\n"
-        + "      Bakes seamless 12-bone DQS Bone-Local VDTM sprite sheets directly from the unbaked H3 orbit paintings.\n"
+        + "      Bakes seamless 14-bone DQS Bone-Local VDTM sprite sheets (rigid head, planted ankles, modular head/outfit swaps).\n"
         + "      [--outfit-bank <dir>] [--head-bank <dir>] [--weapon <png>] [--preview-mp4 <mp4>]\n"
         + "      Bakes per-part bone-local view-bank clips with dynamic 3D Z-order into standard sheets ready for export-sheet.\n"
         + "  tales puppet orbit wardrobe <wardrobe-dir> --kind outfit|head --id <id> --comfy HOST:PORT [--seed N]\n"
@@ -508,7 +508,7 @@ internal static class PuppetCommand
         {
             string prev = args[index - 1];
             string raw = args[index];
-            if (prev is "--source" or "--back" or "--guide-from" or "--outfit-bank" or "--head-bank" or "--weapon" or "--proxy" or "--out-dir" or "--preview-mp4")
+            if (prev is "--source" or "--back" or "--guide-from" or "--outfit-bank" or "--head-bank" or "--outfit-dir" or "--head-dir" or "--weapon" or "--proxy" or "--out-dir" or "--preview-mp4")
             {
                 toolArgs.Add(Path.GetFullPath(raw, workingDirectory));
             }
