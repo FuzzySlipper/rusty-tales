@@ -333,20 +333,20 @@ export function createOverlay(send, ui) {
       element('div', { class: 'gb-columns' },
         element('div', {},
           element('h3', {}, 'Stored items'),
-          ...(v.stored?.length
+          v.stored?.length
             ? table(v.stored.map((item) => [
               `${item.number}. ${item.name}`,
               { node: button('Withdraw', play(`withdraw ${item.number}`), { 'data-focus-key': `vault:wd:${item.number}` }) },
             ]))
-            : [element('p', {}, 'The vault is empty.')])),
+            : element('p', {}, 'The vault is empty.')),
         element('div', {},
           element('h3', {}, 'Carried items'),
-          ...(v.carried?.length
+          v.carried?.length
             ? table(v.carried.map((item) => [
               `${item.who}: ${item.name}`,
               { node: button('Deposit', play(item.member > 0 ? `deposit ${item.member} ${item.place}` : `deposit ${item.place}`), { 'data-focus-key': `vault:dep:${item.member}:${item.place}` }) },
             ]))
-            : [element('p', {}, 'Nothing carried in packs.')]))),
+            : element('p', {}, 'Nothing carried in packs.'))),
       row(button('Leave vault', play('leave'), { 'data-focus-key': 'vault:leave' })));
   };
 
