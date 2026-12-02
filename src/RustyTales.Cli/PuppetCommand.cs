@@ -78,11 +78,11 @@ internal static class PuppetCommand
         + "      [--outfit-bank <dir>] [--head-bank <dir>] [--weapon <png>] [--weapon-hand l|r] [--mocap <file.glb>] [--preview-mp4 <mp4>]\n"
         + "  tales puppet orbit vdtm-proxy <char-dir> --comfy HOST:PORT [--seed 42] [--tris 20000] [--two-view]\n"
         + "      Generates a fast 4-view Hunyuan3D-2mv voxel-remeshed 3D proxy from the orbit's cardinal cutouts (no splat baking).\n"
-        + "  tales puppet orbit vdtm-bake <char-dir> [--proxy <glb>] [--outfit-dir <dir>] [--head-dir <dir>] [--clip ...] [--facing all8|s|...] [--height 160] [--pitch <deg>]\n"
-        + "      [--weapon <png>] [--weapon-hand l|r] [--mocap <file.glb>] [--mocap-clip <name>] [--out-dir <dir>]\n"
-        + "      Bakes seamless 14-bone DQS Bone-Local VDTM sprite sheets (rigid head, planted ankles, modular head/outfit swaps).\n"
-        + "      [--outfit-bank <dir>] [--head-bank <dir>] [--weapon <png>] [--preview-mp4 <mp4>]\n"
-        + "      Bakes per-part bone-local view-bank clips with dynamic 3D Z-order into standard sheets ready for export-sheet.\n"
+        + "  tales puppet orbit vdtm-export <char-dir> [--out <file.rvdtm>] [--clips idle,walk,attack,recoil] [--mocap name=file.glb[:clip[:l|r]]] [--max-vram-mb 4.65]\n"
+        + "      Exports a compact portable binary `.rvdtm` runtime asset (<5 MB VRAM) with 14-bone mesh, tight-cropped views, sockets & clips.\n"
+        + "  tales puppet orbit vdtm-bake <char-dir> [--gpu] [--rvdtm <file.rvdtm>] [--head-rvdtm <file.rvdtm>] [--proxy <glb>] [--outfit-dir <dir>] [--head-dir <dir>]\n"
+        + "      [--clip ...] [--facing all8|s|...] [--height 160] [--pitch <deg>] [--weapon <png>] [--weapon-hand l|r] [--mocap <file.glb>] [--mocap-clip <name>] [--out-dir <dir>]\n"
+        + "      Bakes seamless 14-bone DQS Bone-Local VDTM sprite sheets on CPU or GPU (`--gpu` / `--rvdtm`, modular swaps, arbitrary pitch).\n"
         + "  tales puppet orbit wardrobe <wardrobe-dir> --kind outfit|head --id <id> --comfy HOST:PORT [--seed N]\n"
         + "      Runs a wardrobe outfit or head through the base body's identical orbit guide and cuts its view bank.";
 
@@ -492,9 +492,9 @@ internal static class PuppetCommand
     /// <summary>Runs a puppet-studio orbit command (guide, run, bank, interp, build, bake, wardrobe, vdtm-proxy, vdtm-bake), resolving path flags here.</summary>
     private static int Orbit(List<string> args, Output output, string workingDirectory)
     {
-        if (args.Count < 2 || args[0] is not ("guide" or "run" or "bank" or "interp" or "build" or "bake" or "wardrobe" or "vdtm-proxy" or "vdtm-bake") || args[1].StartsWith("--", StringComparison.Ordinal))
+        if (args.Count < 2 || args[0] is not ("guide" or "run" or "bank" or "interp" or "build" or "bake" or "wardrobe" or "vdtm-proxy" or "vdtm-export" or "vdtm-bake") || args[1].StartsWith("--", StringComparison.Ordinal))
         {
-            return output.UsageError("Usage: tales puppet orbit guide|run|bank|interp|build|bake|wardrobe|vdtm-proxy|vdtm-bake <char-or-wardrobe-dir> [options]; see `tales puppet --help`.");
+            return output.UsageError("Usage: tales puppet orbit guide|run|bank|interp|build|bake|wardrobe|vdtm-proxy|vdtm-export|vdtm-bake <char-or-wardrobe-dir> [options]; see `tales puppet --help`.");
         }
 
         string targetDir = Path.GetFullPath(args[1], workingDirectory);
@@ -508,7 +508,7 @@ internal static class PuppetCommand
         {
             string prev = args[index - 1];
             string raw = args[index];
-            if (prev is "--source" or "--back" or "--guide-from" or "--outfit-bank" or "--head-bank" or "--outfit-dir" or "--head-dir" or "--weapon" or "--proxy" or "--out-dir" or "--preview-mp4")
+            if (prev is "--source" or "--back" or "--guide-from" or "--outfit-bank" or "--head-bank" or "--outfit-dir" or "--head-dir" or "--weapon" or "--proxy" or "--out" or "--rvdtm" or "--head-rvdtm" or "--out-dir" or "--preview-mp4")
             {
                 toolArgs.Add(Path.GetFullPath(raw, workingDirectory));
             }
