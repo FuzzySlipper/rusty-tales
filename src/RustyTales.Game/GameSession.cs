@@ -1511,9 +1511,11 @@ internal sealed class GameSession(ModuleLibrary library)
         state.ViewEvent = null;
         state.ViewedCharacter = null;
         state.PendingMenu = null;
+        state.PendingCheck = null;
         state.PendingShop = null;
         state.PendingTemple = null;
         state.PendingTraining = null;
+        state.PendingTavern = null;
         return true;
     }
 

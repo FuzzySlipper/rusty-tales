@@ -144,6 +144,8 @@ public sealed partial class RuleSetBuilder
             CheckEvent(evt);
         }
 
+        CheckLootTables();
+
         foreach (ModuleManifest module in _manifests.Values)
         {
             List<Definition> campaigns = _rules.OfType(DefinitionTypes.Campaign).Where(definition => definition.Module == module.Id).ToList();
@@ -1298,12 +1300,100 @@ public sealed partial class RuleSetBuilder
         }
     }
 
+    private void CheckLootTables()
+    {
+        List<Definition> tables = _rules.OfType(DefinitionTypes.LootTable).ToList();
+        foreach (Definition table in tables)
+        {
+            bool hasCurrency = table.Json.TryGetProperty("currency", out _);
+            bool hasAmount = table.Json.TryGetProperty("amount", out _);
+            if (hasCurrency != hasAmount)
+            {
+                Error(table, "loot-table.currency", "$", "A loot-table needs both \"currency\" and \"amount\", or neither.");
+            }
+
+            bool hasEntries = table.Json.TryGetProperty("entries", out JsonElement entries) && entries.GetArrayLength() > 0;
+            if (table.Json.TryGetProperty("entries", out entries) && entries.GetArrayLength() == 0)
+            {
+                Error(table, "loot-table.entries", "$.entries", "entries must not be empty; omit entries for a currency-only loot table.");
+            }
+
+            if (!hasCurrency && !hasEntries)
+            {
+                Error(table, "loot-table.empty", "$", "A loot-table needs currency+amount, entries, or both.");
+            }
+
+            if (!hasEntries)
+            {
+                continue;
+            }
+
+            for (int index = 0; index < entries.GetArrayLength(); index++)
+            {
+                JsonElement entry = entries[index];
+                string path = $"$.entries[{index}]";
+                if (entry.TryGetProperty("weight", out JsonElement weight) && weight.GetInt32() < 1)
+                {
+                    Error(table, "loot-table.weight", $"{path}.weight", "A loot-table entry weight must be at least 1.");
+                }
+
+                bool hasItem = entry.TryGetProperty("item", out _);
+                bool hasSubTable = entry.TryGetProperty("table", out _);
+                bool hasNothing = entry.TryGetProperty("nothing", out JsonElement nothing) && nothing.GetBoolean();
+                int kinds = (hasItem ? 1 : 0) + (hasSubTable ? 1 : 0) + (hasNothing ? 1 : 0);
+                if (kinds != 1)
+                {
+                    Error(table, "loot-table.entry", path, "Each loot-table entry must specify exactly one of \"item\", \"table\", or \"nothing\": true.");
+                }
+            }
+        }
+
+        // Detect cycles across nested loot-table references.
+        Dictionary<Definition, int> state = [];
+        HashSet<Definition> reported = [];
+        foreach (Definition table in tables)
+        {
+            Visit(table, []);
+        }
+
+        void Visit(Definition current, List<Definition> stack)
+        {
+            if (state.TryGetValue(current, out int mark))
+            {
+                if (mark == 1 && reported.Add(current))
+                {
+                    int start = stack.IndexOf(current);
+                    string cycle = string.Join(" -> ", stack.Skip(Math.Max(0, start)).Append(current).Select(d => d.QualifiedId));
+                    Error(current, "loot-table.cycle", "$.entries", $"Nested loot-table references form a cycle ({cycle}). Break the loop so rolling always terminates.");
+                }
+
+                return;
+            }
+
+            state[current] = 1;
+            stack.Add(current);
+            if (current.Json.TryGetProperty("entries", out JsonElement entries))
+            {
+                for (int index = 0; index < entries.GetArrayLength(); index++)
+                {
+                    if (_rules.References.TryGetValue((current, $"$.entries[{index}].table"), out Definition? subTable))
+                    {
+                        Visit(subTable, stack);
+                    }
+                }
+            }
+
+            stack.RemoveAt(stack.Count - 1);
+            state[current] = 2;
+        }
+    }
+
     private void CheckSceneCheck(Definition definition)
     {
-        int member = definition.Json.GetProperty("member").GetInt32();
-        if (member < 1)
+        JsonElement member = definition.Json.GetProperty("member");
+        if (member.ValueKind == JsonValueKind.Number && member.GetInt32() < 1)
         {
-            Error(definition, "event.check", "$.member", "A scene check member must be a positive 1-based party member number.");
+            Error(definition, "event.check", "$.member", "A scene check member must be a positive 1-based party member number, \"choose\", or \"selected\".");
         }
     }
 
@@ -1321,9 +1411,9 @@ public sealed partial class RuleSetBuilder
 
     private void CheckSceneEffect(Definition definition)
     {
-        if (definition.Json.TryGetProperty("member", out JsonElement member) && member.GetInt32() < 1)
+        if (definition.Json.TryGetProperty("member", out JsonElement member) && member.ValueKind == JsonValueKind.Number && member.GetInt32() < 1)
         {
-            Error(definition, "event.effect", "$.member", "An effect member must be a positive 1-based party member number when given.");
+            Error(definition, "event.effect", "$.member", "An effect member must be a positive 1-based party member number or \"selected\" when given.");
         }
 
         JsonElement operations = definition.Json.GetProperty("operations");
@@ -1617,9 +1707,9 @@ public sealed partial class RuleSetBuilder
             Error(owner, rule, path, $"Conditions with on_apply need the combat operation executor; {context} need a durable condition without an apply hook.");
         }
 
-        if (condition.Json.TryGetProperty("each_turn", out _)
-            || condition.Json.TryGetProperty("end_of_turn", out _)
-            || condition.Json.TryGetProperty("rounds_end", out _))
+        bool hasStepTick = condition.Json.TryGetProperty("each_step", out _);
+        if (condition.Json.TryGetProperty("rounds_end", out _)
+            || (!hasStepTick && (condition.Json.TryGetProperty("each_turn", out _) || condition.Json.TryGetProperty("end_of_turn", out _))))
         {
             Error(owner, rule, path, $"Turn hooks and turn duration belong to combat; {context} need a durable condition without combat timing.");
         }

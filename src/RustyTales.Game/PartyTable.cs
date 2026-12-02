@@ -203,6 +203,9 @@ internal sealed class PartyTable
         }
     }
 
+    private static bool HasPendingChoice(GameSession session)
+        => session.Runner?.State.PendingMenu is not null || session.Runner?.State.PendingCheck is not null;
+
     /// <summary>
     /// Notes the host sequence a view went out with, so a choice made against
     /// an earlier menu or decision can be told apart from one made against
@@ -210,8 +213,8 @@ internal sealed class PartyTable
     /// </summary>
     public void ViewSent(GameSession session, ulong sequence)
     {
-        string? decision = session.Runner?.State.PendingMenu is not null
-            ? $"menu:{session.Runner.State.Commands}"
+        string? decision = HasPendingChoice(session)
+            ? $"menu:{session.Runner!.State.Commands}"
             : session.Combat?.PendingDecision?.Id;
         if (decision != _decision)
         {
@@ -264,7 +267,7 @@ internal sealed class PartyTable
     public string? Waiting(GameSession session)
     {
         string Name(uint member) => SeatOf(member)?.Name ?? (member == HostMember ? "the host" : $"player {member}");
-        if (session.Runner?.State.PendingMenu is not null)
+        if (HasPendingChoice(session))
         {
             List<string> missing = Voters.Where(seat => seat.Connected && !_votes.ContainsKey(seat.Member)).Select(seat => seat.Name).ToList();
             return missing.Count == 0 ? $"Waiting for {Name(Leader)} to decide" : $"Waiting on {missing.Count} vote{(missing.Count == 1 ? "" : "s")} ({string.Join(", ", missing)})";
@@ -350,7 +353,7 @@ internal sealed class PartyTable
 
     private void SyncVote(GameSession session)
     {
-        string? menu = session.Runner?.State.PendingMenu is not null ? $"menu:{session.Runner.State.Commands}" : null;
+        string? menu = HasPendingChoice(session) ? $"menu:{session.Runner!.State.Commands}" : null;
         if (menu != _voteMenu)
         {
             _voteMenu = menu;
@@ -389,9 +392,9 @@ internal sealed class PartyTable
 
         if (verb == "choose")
         {
-            // A choice at an event menu is this member's vote; anywhere else it is the leader's.
+            // A choice at an event menu or member-selected check is this member's vote; anywhere else it is the leader's.
             return Stale("choose", seen)
-                ?? (session.Runner?.State.PendingMenu is not null || leader ? null : "Only the leader moves the party and deals for it.");
+                ?? (HasPendingChoice(session) || leader ? null : "Only the leader moves the party and deals for it.");
         }
 
         return leader ? null : "Only the leader moves the party and deals for it.";

@@ -337,6 +337,23 @@ public static class DefinitionReader
                     }
 
                     break;
+                case MemberSelectorKind selector:
+                    if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out _))
+                    {
+                        break;
+                    }
+
+                    if (value.ValueKind == JsonValueKind.String)
+                    {
+                        string text = value.GetString()!;
+                        if ((selector.AllowChoose && text == "choose") || (selector.AllowSelected && text == "selected"))
+                        {
+                            break;
+                        }
+                    }
+
+                    Error("definition.field-value", path, $"Expected {selector.Describe()}, but this is {Show(value)}.");
+                    break;
                 case OperationKind operation:
                     ReadOperation(value, operation, path);
                     break;

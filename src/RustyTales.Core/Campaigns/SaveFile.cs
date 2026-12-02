@@ -28,7 +28,7 @@ public static class SaveFile
 
     private static readonly string[] Fields =
     [
-        "format", "modules", "extensions", "campaign", "seed", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "found_secrets", "opened_doors", "fired", "pending_menu", "pending_shop", "pending_temple", "pending_training", "pending_tavern", "pending_combat", "elapsed_days", "elapsed_steps", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs", "roster", "stranded",
+        "format", "modules", "extensions", "campaign", "seed", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "found_secrets", "opened_doors", "fired", "pending_menu", "pending_check", "selected_member", "pending_loot", "pending_shop", "pending_temple", "pending_training", "pending_tavern", "pending_combat", "elapsed_days", "elapsed_steps", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs", "roster", "stranded",
     ];
 
     public static string ToJson(CampaignState state, ModuleSet set) => ToJson(state, set, state.PendingCombat);
@@ -121,6 +121,27 @@ public static class SaveFile
             else
             {
                 writer.WriteString("pending_menu", state.PendingMenu.QualifiedId);
+            }
+
+            if (state.PendingCheck is Definition pendingCheck)
+            {
+                writer.WriteString("pending_check", pendingCheck.QualifiedId);
+            }
+
+            if (state.SelectedMember is int selectedMember)
+            {
+                writer.WriteNumber("selected_member", selectedMember);
+            }
+
+            if (state.PendingLootTables.Count > 0)
+            {
+                writer.WriteStartArray("pending_loot");
+                foreach (Definition table in state.PendingLootTables)
+                {
+                    writer.WriteStringValue(table.QualifiedId);
+                }
+
+                writer.WriteEndArray();
             }
 
             writer.WriteString("pending_shop", state.PendingShop?.QualifiedId);
@@ -618,6 +639,65 @@ public static class SaveFile
                 }
             }
 
+            if (root.TryGetProperty("pending_check", out JsonElement pendingCheck))
+            {
+                if (pendingCheck.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
+                {
+                    Error("$.pending_check", "pending_check must be a check event ID, or null.");
+                }
+                else if (pendingCheck.ValueKind == JsonValueKind.String)
+                {
+                    state.PendingCheck = Find(root, "pending_check", DefinitionTypes.Event);
+                    if (state.PendingCheck is not null && state.PendingCheck.Json.GetProperty("kind").GetString() != "check")
+                    {
+                        Error("$.pending_check", $"{state.PendingCheck.QualifiedId} is not a check event.");
+                    }
+
+                    if (state.PendingMenu is not null)
+                    {
+                        Error("$.pending_check", "A save cannot wait at a menu and a member-selected check at the same time.");
+                    }
+                }
+            }
+
+            if (root.TryGetProperty("selected_member", out JsonElement selectedEl) && selectedEl.ValueKind != JsonValueKind.Null)
+            {
+                if (selectedEl.ValueKind != JsonValueKind.Number || !selectedEl.TryGetInt32(out int selectedIndex) || selectedIndex < 1)
+                {
+                    Error("$.selected_member", "selected_member must be a positive 1-based party member index.");
+                }
+                else
+                {
+                    state.SelectedMember = selectedIndex;
+                }
+            }
+
+            if (root.TryGetProperty("pending_loot", out JsonElement pendingLoot))
+            {
+                if (pendingLoot.ValueKind != JsonValueKind.Array)
+                {
+                    Error("$.pending_loot", "pending_loot must be an array of loot-table IDs.");
+                }
+                else
+                {
+                    int lootIdx = 0;
+                    foreach (JsonElement entry in pendingLoot.EnumerateArray())
+                    {
+                        if (entry.ValueKind != JsonValueKind.String
+                            || _rules.Find(DefinitionTypes.LootTable, entry.GetString()!, out string? lootProblem) is not Definition table)
+                        {
+                            Error($"$.pending_loot[{lootIdx}]", "Each pending_loot entry must name a valid loot-table definition.");
+                        }
+                        else
+                        {
+                            state.PendingLootTables.Add(table);
+                        }
+
+                        lootIdx++;
+                    }
+                }
+            }
+
             if (!root.TryGetProperty("pending_shop", out JsonElement shop) || shop.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
             {
                 Error("$.pending_shop", "pending_shop must be a shop event ID, or null when no shop is open.");
@@ -630,7 +710,7 @@ public static class SaveFile
                     Error("$.pending_shop", $"{state.PendingShop.QualifiedId} is not a shop event.");
                 }
 
-                if (state.PendingMenu is not null)
+                if (state.PendingMenu is not null || state.PendingCheck is not null)
                 {
                     Error("$.pending_shop", "A save cannot wait at a menu and a shop at the same time; clear one pending event.");
                 }
@@ -648,7 +728,7 @@ public static class SaveFile
                     Error("$.pending_temple", "The pending event must have kind temple.");
                 }
 
-                if (state.PendingMenu is not null || state.PendingShop is not null)
+                if (state.PendingMenu is not null || state.PendingCheck is not null || state.PendingShop is not null)
                 {
                     Error("$.pending_temple", "A save can wait at only one menu, shop or temple.");
                 }
@@ -687,7 +767,7 @@ public static class SaveFile
                     Error("$.pending_training", "The pending event must have kind training.");
                 }
 
-                if (state.PendingMenu is not null || state.PendingShop is not null || state.PendingTemple is not null)
+                if (state.PendingMenu is not null || state.PendingCheck is not null || state.PendingShop is not null || state.PendingTemple is not null)
                 {
                     Error("$.pending_training", "A save can wait at only one interactive event.");
                 }
@@ -707,7 +787,7 @@ public static class SaveFile
                         Error("$.pending_tavern", "The pending event must have kind tavern.");
                     }
 
-                    if (state.PendingMenu is not null || state.PendingShop is not null || state.PendingTemple is not null || state.PendingTraining is not null)
+                    if (state.PendingMenu is not null || state.PendingCheck is not null || state.PendingShop is not null || state.PendingTemple is not null || state.PendingTraining is not null)
                     {
                         Error("$.pending_tavern", "A save can wait at only one interactive event.");
                     }
@@ -934,7 +1014,7 @@ public static class SaveFile
                 return;
             }
 
-            if (state.PendingMenu is not null || state.PendingShop is not null || state.PendingTemple is not null || state.PendingTraining is not null)
+            if (state.PendingMenu is not null || state.PendingCheck is not null || state.PendingShop is not null || state.PendingTemple is not null || state.PendingTraining is not null || state.PendingTavern is not null)
             {
                 Error("$.pending_combat", "A save can wait at only one interactive event or combat.");
             }

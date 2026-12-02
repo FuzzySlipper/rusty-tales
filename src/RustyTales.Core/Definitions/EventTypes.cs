@@ -43,25 +43,27 @@ public static class EventTypes
 
     public static DefinitionType Check { get; } = new(
         "check",
-        "Resolves an authored check for one active party member and follows the explicitly authored success or failure event. The result is a play fact; it is not stored as campaign state.",
+        "Resolves an authored check for one active party member (fixed 1-based number, \"choose\" to prompt the player to pick a member, or \"selected\" to reuse the last chosen member) and follows the authored success or failure event.",
         [
             new("check", new ReferenceKind("check"), true, "The check the selected party member makes."),
-            new("member", new IntegerKind(), true, "The 1-based active party member who rolls."),
+            new("member", new MemberSelectorKind(AllowChoose: true, AllowSelected: true), true, "The 1-based active party member who rolls, \"choose\" to pause and prompt the player to select a member, or \"selected\" to use the last chosen member."),
+            new("prompt", new TextKind(), false, "Optional prompt shown when member is \"choose\", for example \"Who attempts to disarm the trap?\"."),
+            new("spell", new ReferenceKind("spell"), false, "Optional spell that the chosen member must know and pay the cost of (for example Calfo trap divination or Knock); if the member cannot cast it, the check fails without rolling."),
             new("modifier", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false, "An optional extra modifier evaluated with the selected member as self."),
             new("on_success", new ReferenceKind("event"), false, "The event after a successful check."),
             new("on_failure", new ReferenceKind("event"), false, "The event after a failed check."),
         ],
-        """{ "type": "event", "id": "safe_landing", "kind": "check", "check": "rules:reflex_save", "member": 1, "on_success": "continue", "on_failure": "fall" }""");
+        """{ "type": "event", "id": "safe_landing", "kind": "check", "check": "rules:reflex_save", "member": "choose", "prompt": "Who checks the trap?", "on_success": "continue", "on_failure": "fall" }""");
 
     public static DefinitionType Effect { get; } = new(
         "effect",
-        "Applies noncombat track, condition, structural stat/level and branching operations to one active party member or every active member, then follows the authored event.",
+        "Applies noncombat track, condition, structural stat/level and branching operations to one active party member, the last \"selected\" member, or every active member, then follows the authored event.",
         [
-            new("member", new IntegerKind(), false, "The 1-based active party member; omit to apply the operations to every active member."),
+            new("member", new MemberSelectorKind(AllowChoose: false, AllowSelected: true), false, "The 1-based active party member, \"selected\" for the member chosen by the latest check, or omit to apply the operations to every active member."),
             new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "identify", "uncurse", "alter_stat", "alter_level", "check", "if"])), true, "Non-combat track, condition, identify, uncurse, alter_stat, alter_level, check and if operations. Give damage and heal an explicit track; campaign effects use non-timed conditions with their authored defaults."),
             Next,
         ],
-        """{ "type": "event", "id": "fall", "kind": "effect", "member": 1, "operations": [{ "op": "damage", "track": "rules:hit_points", "amount": "1d6" }, { "op": "apply_condition", "condition": "rules:shaken" }], "next": "after_fall" }""");
+        """{ "type": "event", "id": "fall", "kind": "effect", "member": "selected", "operations": [{ "op": "damage", "track": "rules:hit_points", "amount": "1d6" }, { "op": "apply_condition", "condition": "rules:shaken" }], "next": "after_fall" }""");
 
     public static DefinitionType Menu { get; } = new(
         "menu",
@@ -95,6 +97,7 @@ public static class EventTypes
             new("on_draw", new ReferenceKind("event"), false, "The event when neither side wins within the combat's round limit; without it, the chain ends and play goes on."),
             new("on_flee", new ReferenceKind("event"), false, "The event after either side flees, whether by a flee action, a flee rule or (when flee_on_draw is true) the round limit."),
             new("flee_on_draw", new BooleanKind(), false, "Treat an undecided fight at its round limit as a flee outcome and use on_flee."),
+            new("defer_loot", new BooleanKind(), false, "If true, encounter and defeated-monster loot_table drops are deferred instead of awarded immediately on win, so a downstream treasure event with from_combat: true (such as a trapped chest) claims them."),
             Picture,
             Sound,
             Music,
@@ -148,15 +151,17 @@ public static class EventTypes
 
     public static DefinitionType Treasure { get; } = new(
         "treasure",
-        "Gives the party an explicitly named currency and items.",
+        "Gives the party currency and items, either explicitly named, rolled from a reusable loot_table, or claimed from deferred post-combat monster/encounter loot tables.",
         [
-            new("currency", new ReferenceKind("currency"), false, "The currency found. Required with amount; omit both for item-only treasure."),
+            new("currency", new ReferenceKind("currency"), false, "The currency found. Required with amount; omit both for item-only or loot_table treasure."),
             new("amount", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "Currency found, for example \"3d6 * 10\"; shared evenly among the characters, the remainder to the first."),
             new("items", new ListKind(new ReferenceKind("item")), false, "Items found."),
             new("unidentified", new BooleanKind(), false, "If true, found items that declare unknown_name are stowed unidentified."),
+            new("loot_table", new ReferenceKind("loot-table"), false, "Optional reusable weighted loot table to roll currency and items from."),
+            new("from_combat", new BooleanKind(), false, "If true, rolls and clears any monster/encounter loot tables deferred by a preceding combat event with defer_loot: true."),
             Next,
         ],
-        """{ "type": "event", "id": "loot", "kind": "treasure", "currency": "classic:gold", "amount": "2d6 * 10", "items": ["classic:dagger"] }""");
+        """{ "type": "event", "id": "loot", "kind": "treasure", "currency": "classic:gold", "amount": "2d6 * 10", "items": ["classic:dagger"], "loot_table": "crypt_chest" }""");
 
     public static DefinitionType Experience { get; } = new(
         "experience",

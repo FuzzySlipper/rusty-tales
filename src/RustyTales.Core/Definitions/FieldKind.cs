@@ -254,5 +254,29 @@ public sealed record PatchSetKind : FieldKind
     }
 }
 
+/// <summary>
+/// Selects an active party member: a positive 1-based whole number, optionally
+/// <c>"choose"</c> (prompt the player to pick a member) or <c>"selected"</c>
+/// (the last member chosen or checked).
+/// </summary>
+public sealed record MemberSelectorKind(bool AllowChoose, bool AllowSelected) : FieldKind
+{
+    public override string Describe()
+    {
+        List<string> options = ["positive whole number"];
+        if (AllowChoose)
+        {
+            options.Add("\"choose\"");
+        }
+
+        if (AllowSelected)
+        {
+            options.Add("\"selected\"");
+        }
+
+        return options.Count == 1 ? options[0] : string.Join(", ", options[..^1]) + " or " + options[^1];
+    }
+}
+
 /// <summary>One field of a definition type or object.</summary>
 public sealed record Field(string Name, FieldKind Kind, bool Required, string Description);

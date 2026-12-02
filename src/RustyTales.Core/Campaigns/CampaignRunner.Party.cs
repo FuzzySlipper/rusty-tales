@@ -57,9 +57,11 @@ public sealed partial class CampaignRunner
         if (_state.Ended
             || _state.PendingCombat is not null
             || _state.PendingMenu is not null
+            || _state.PendingCheck is not null
             || _state.PendingShop is not null
             || _state.PendingTemple is not null
-            || _state.PendingTraining is not null)
+            || _state.PendingTraining is not null
+            || _state.PendingTavern is not null)
         {
             facts.Add(new RefusedFact("You cannot reorder the party right now."));
             return;

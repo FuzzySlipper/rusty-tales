@@ -74,6 +74,15 @@ public sealed class CampaignState
     /// <summary>A menu waiting for a choice.</summary>
     public Definition? PendingMenu { get; set; }
 
+    /// <summary>A member-selected check event waiting for the player to choose an active party member.</summary>
+    public Definition? PendingCheck { get; set; }
+
+    /// <summary>1-based active party member index last chosen or checked, read by downstream <c>"member": "selected"</c> effects/checks.</summary>
+    public int? SelectedMember { get; set; }
+
+    /// <summary>Loot tables deferred from a won combat event with <c>defer_loot: true</c> until a downstream treasure event claims them.</summary>
+    public List<Definition> PendingLootTables { get; } = [];
+
     /// <summary>A shop waiting for buy, sell or leave.</summary>
     public Definition? PendingShop { get; set; }
 

@@ -122,6 +122,7 @@ public static partial class DefinitionTypes
                 new("chance", new NumberKind(), true, "Probability from 0 to 1 that the partner group appears."),
                 new("row", new IntegerKind(), false, "Optional initial formation row (1 front, 2 back) for the partner group."),
             ]), false, "Optional probabilistic follow-on monster group rolled when this monster spawns in an encounter (chained up to 3 partner groups per entry)."),
+            new("loot_table", new ReferenceKind("loot-table"), false, "Optional reusable weighted loot table rolled when this monster is defeated in combat (or deferred to a post-combat chest when the combat event sets defer_loot: true)."),
             new("xp", new IntegerKind(), true, "Experience for defeating it."),
         ],
         """
@@ -255,6 +256,7 @@ public static partial class DefinitionTypes
             new("terrain", new ListKind(new TextKind()), false, "On a combat field, the ground it is fought on: one row of text per row of cells, \".\" for open ground and the field's terrain keys elsewhere, for example [\"..#..\", \".....\", \"..~..\"]. Its size must match every field it can be fought on. Without it, open ground."),
             new("tilemap", TilemapFieldKind, false, "Optional multi-layer 2D auto-tiled tilemap for rendering the tactical battlefield floor and driving terrain passability, movement cost, and line of sight; its dimensions must match every combat field the encounter can use."),
             new("layout", new EnumKind(["open", "from_area"]), false, "Optional battlefield layout source: \"open\" (default) or \"from_area\" (project corridors, doorways, or an overhead 2D tilemap slice from the campaign area where the fight starts)."),
+            new("loot_table", new ReferenceKind("loot-table"), false, "Optional reusable weighted loot table rolled when the party wins this encounter (or deferred to a post-combat chest when the combat event sets defer_loot: true)."),
         ],
         """
         { "type": "encounter", "id": "crypt_guard", "name": "Crypt guard", "monsters": [ { "monster": "skeleton", "count": "1d4 + 1" } ] }

@@ -494,6 +494,24 @@ internal static class SceneLowerer
                 origins["items"] = Origin(scene, $"{trPath}.items");
             }
 
+            if (treasure.TryGetProperty("unidentified", out JsonElement unid))
+            {
+                obj["unidentified"] = unid.GetBoolean();
+                origins["unidentified"] = Origin(scene, $"{trPath}.unidentified");
+            }
+
+            if (treasure.TryGetProperty("loot_table", out JsonElement lootTable))
+            {
+                obj["loot_table"] = lootTable.GetString()!;
+                origins["loot_table"] = Origin(scene, $"{trPath}.loot_table");
+            }
+
+            if (treasure.TryGetProperty("from_combat", out JsonElement fromCombat))
+            {
+                obj["from_combat"] = fromCombat.GetBoolean();
+                origins["from_combat"] = Origin(scene, $"{trPath}.from_combat");
+            }
+
             steps.Add(new StepBuilder(obj, origins));
         }
 
@@ -632,12 +650,15 @@ internal static class SceneLowerer
         else if (node.TryGetProperty("check", out JsonElement check))
         {
             string checkPath = $"{nodePath}.check";
+            JsonNode memberNode = check.TryGetProperty("member", out JsonElement m)
+                ? (m.ValueKind == JsonValueKind.String ? JsonValue.Create(m.GetString()!) : JsonValue.Create(m.GetInt32()))
+                : JsonValue.Create(1);
             JsonObject obj = new()
             {
                 ["type"] = "event",
                 ["kind"] = "check",
                 ["check"] = check.GetProperty("check").GetString()!,
-                ["member"] = check.TryGetProperty("member", out JsonElement m) ? m.GetInt32() : 1,
+                ["member"] = memberNode,
             };
             Dictionary<string, FieldOrigin> origins = new()
             {
@@ -645,6 +666,18 @@ internal static class SceneLowerer
                 ["check"] = Origin(scene, $"{checkPath}.check"),
                 ["member"] = Origin(scene, check.TryGetProperty("member", out _) ? $"{checkPath}.member" : checkPath),
             };
+            if (check.TryGetProperty("prompt", out JsonElement checkPrompt))
+            {
+                obj["prompt"] = checkPrompt.GetString()!;
+                origins["prompt"] = Origin(scene, $"{checkPath}.prompt");
+            }
+
+            if (check.TryGetProperty("spell", out JsonElement checkSpell))
+            {
+                obj["spell"] = checkSpell.GetString()!;
+                origins["spell"] = Origin(scene, $"{checkPath}.spell");
+            }
+
             if (check.TryGetProperty("modifier", out JsonElement mod))
             {
                 obj["modifier"] = JsonNode.Parse(mod.GetRawText());
@@ -683,6 +716,12 @@ internal static class SceneLowerer
             {
                 obj["combat"] = combatDef.GetString()!;
                 origins["combat"] = Origin(scene, $"{combatPath}.combat");
+            }
+
+            if (combat.TryGetProperty("defer_loot", out JsonElement deferLoot))
+            {
+                obj["defer_loot"] = deferLoot.GetBoolean();
+                origins["defer_loot"] = Origin(scene, $"{combatPath}.defer_loot");
             }
 
             if (ResolveTarget(scene.Id, startNode, combat, "on_win", "on_win_event", combatPath) is (string winId, string winPath))

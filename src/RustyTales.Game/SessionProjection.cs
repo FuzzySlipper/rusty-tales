@@ -1440,9 +1440,11 @@ internal static partial class SessionProjection
         string? activeEvent = state?.PendingCombat?.Event?.QualifiedId
             ?? state?.PendingCombat?.Encounter.QualifiedId
             ?? state?.PendingMenu?.QualifiedId
+            ?? state?.PendingCheck?.QualifiedId
             ?? state?.PendingShop?.QualifiedId
             ?? state?.PendingTemple?.QualifiedId
             ?? state?.PendingTraining?.QualifiedId
+            ?? state?.PendingTavern?.QualifiedId
             ?? state?.ViewEvent?.QualifiedId;
 
         return new JsonObject

@@ -426,9 +426,11 @@ public sealed partial class CampaignRunner
             return facts;
         }
 
-        if (_state.PendingMenu is not null && verb is not ("choose" or "look" or "view" or "status"))
+        if ((_state.PendingMenu is not null || _state.PendingCheck is not null) && verb is not ("choose" or "look" or "view" or "status"))
         {
-            facts.Add(new RefusedFact($"choose an option first (choose <n>)."));
+            facts.Add(new RefusedFact(_state.PendingCheck is not null
+                ? "choose a party member first (choose <n>)."
+                : "choose an option first (choose <n>)."));
             return facts;
         }
 
@@ -711,6 +713,7 @@ public sealed partial class CampaignRunner
             || _state.Y != startY
             || _state.Ended
             || _state.PendingMenu is not null
+            || _state.PendingCheck is not null
             || _state.PendingShop is not null
             || _state.PendingTemple is not null
             || _state.PendingTraining is not null
@@ -758,6 +761,7 @@ public sealed partial class CampaignRunner
             && !_state.Ended
             && _state.PendingCombat is null
             && _state.PendingMenu is null
+            && _state.PendingCheck is null
             && _state.PendingShop is null
             && _state.PendingTemple is null
             && _state.PendingTraining is null
@@ -914,6 +918,24 @@ public sealed partial class CampaignRunner
 
     private void Choose(int number, DiceRoller dice, List<PlayFact> facts)
     {
+        if (_state.PendingCheck is Definition pendingCheck)
+        {
+            if (number < 1 || number > _state.Party.Count)
+            {
+                facts.Add(new RefusedFact($"{number} is not an active party member: choose 1 to {_state.Party.Count}."));
+                return;
+            }
+
+            _state.PendingCheck = null;
+            facts.Add(new ChoseFact(number, _state.Party[number - 1].Name));
+            if (ResolveSceneCheck(pendingCheck, number, dice, facts) is Definition checkNext)
+            {
+                RunChain(checkNext, dice, facts);
+            }
+
+            return;
+        }
+
         if (_state.PendingMenu is not Definition menu)
         {
             facts.Add(new RefusedFact("there is nothing to choose."));
@@ -1234,7 +1256,25 @@ public sealed partial class CampaignRunner
             Packs.Stow(_state, copy);
         }
 
-        facts.Add(new TreasureFact(currency, amount, copies.Select(copy => copy.DisplayName).ToList()) { Rolls = dice.Rolls.Skip(before).ToList() });
+        bool hasLootTable = evt.Json.TryGetProperty("loot_table", out _);
+        bool fromCombat = evt.Json.TryGetProperty("from_combat", out JsonElement fromCombatEl) && fromCombatEl.GetBoolean();
+        if (currency is not null || copies.Count > 0 || (!hasLootTable && !fromCombat))
+        {
+            facts.Add(new TreasureFact(currency, amount, copies.Select(copy => copy.DisplayName).ToList()) { Rolls = dice.Rolls.Skip(before).ToList() });
+        }
+
+        if (hasLootTable)
+        {
+            RollLootTables([_rules.Reference(evt, "$.loot_table")], dice, facts);
+        }
+
+        if (fromCombat && _state.PendingLootTables.Count > 0)
+        {
+            List<Definition> deferred = [.. _state.PendingLootTables];
+            _state.PendingLootTables.Clear();
+            RollLootTables(deferred, dice, facts);
+        }
+
         return Next(evt, "$.next");
     }
 
@@ -1563,6 +1603,42 @@ public sealed partial class CampaignRunner
             Award(pending.Event ?? pending.Encounter, pending.Event is null ? "$" : "$.encounter", earned, false, result.Sides[0].Members.Select(member => !member.Defeated).ToList(), dice, facts);
         }
 
+        if (outcome == FightOutcome.Won)
+        {
+            List<Definition> lootTables = [];
+            if (pending.Encounter.Json.TryGetProperty("loot_table", out _))
+            {
+                lootTables.Add(_rules.Reference(pending.Encounter, "$.loot_table"));
+            }
+
+            if (result.Sides.Count > 1)
+            {
+                foreach (Combatant defeated in result.Sides[1].Members.Where(member => member.Defeated && !member.Escaped && member.Creature.Monster is not null))
+                {
+                    Definition monster = defeated.Creature.Monster!;
+                    if (monster.Json.TryGetProperty("loot_table", out _))
+                    {
+                        lootTables.Add(_rules.Reference(monster, "$.loot_table"));
+                    }
+                }
+            }
+
+            bool deferLoot = pending.Event?.Json.TryGetProperty("defer_loot", out JsonElement deferEl) == true && deferEl.GetBoolean();
+            _state.PendingLootTables.Clear();
+            if (deferLoot)
+            {
+                _state.PendingLootTables.AddRange(lootTables);
+            }
+            else if (lootTables.Count > 0)
+            {
+                RollLootTables(lootTables, dice, facts);
+            }
+        }
+        else
+        {
+            _state.PendingLootTables.Clear();
+        }
+
         pending.Finalized = true;
         Definition? next = pending.Event is null
             ? null
@@ -1746,6 +1822,11 @@ public sealed partial class CampaignRunner
     /// <summary>The waiting menu's options, numbered as <c>choose</c> takes them; empty when no menu waits.</summary>
     public IReadOnlyList<(int Number, string Label)> MenuOptions()
     {
+        if (_state.PendingCheck is Definition pendingCheck)
+        {
+            return CheckMemberOptions(pendingCheck);
+        }
+
         return _state.PendingMenu is Definition menu
             ? Offered(menu).Select(option => (option.Number, option.Label)).ToList()
             : [];

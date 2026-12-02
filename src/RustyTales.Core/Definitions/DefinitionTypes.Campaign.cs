@@ -332,13 +332,18 @@ public static partial class DefinitionTypes
             new("currency", new ReferenceKind("currency"), false, "Currency found (required with amount)."),
             new("amount", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "Currency amount expression."),
             new("items", new ListKind(new ReferenceKind("item")), false, "Items found."),
+            new("unidentified", new BooleanKind(), false, "If true, found items with unknown_name start unidentified."),
+            new("loot_table", new ReferenceKind("loot-table"), false, "Optional reusable weighted loot table to roll."),
+            new("from_combat", new BooleanKind(), false, "If true, claims deferred loot tables from a preceding combat with defer_loot: true."),
         ]), false, "Awards currency and/or items."),
         new("prompt", new TextKind(), false, "Question shown above choices. Required with choices when effects run between say and choices, or when say is omitted."),
         new("choices", new ListKind(SceneChoice), false, "Player dialogue or action options; at least one choice must omit \"when\"."),
         new("check", new ObjectKind(
         [
             new("check", new ReferenceKind("check"), true, "Ruleset check to roll."),
-            new("member", new IntegerKind(), false, "1-based party member who rolls; defaults to 1."),
+            new("member", new MemberSelectorKind(AllowChoose: true, AllowSelected: true), false, "1-based party member who rolls, \"choose\" to prompt the player to pick a member, or \"selected\" to reuse the last chosen member; defaults to 1."),
+            new("prompt", new TextKind(), false, "Optional prompt shown when member is \"choose\"."),
+            new("spell", new ReferenceKind("spell"), false, "Optional spell the chosen member must know and pay the cost of before rolling."),
             new("modifier", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false, "Optional extra modifier."),
             new("on_success", new TextKind(), false, "Local node ID on success."),
             new("on_success_event", new ReferenceKind("event"), false, "External event ID on success."),
@@ -349,6 +354,7 @@ public static partial class DefinitionTypes
         [
             new("encounter", new ReferenceKind("encounter"), true, "Encounter to fight."),
             new("combat", new ReferenceKind("combat"), false, "Combat definition (when the module set has more than one)."),
+            new("defer_loot", new BooleanKind(), false, "If true, defers encounter and monster loot_table drops to a downstream treasure with from_combat: true."),
             new("on_win", new TextKind(), false, "Local node ID after a win."),
             new("on_win_event", new ReferenceKind("event"), false, "External event ID after a win."),
             new("on_lose", new TextKind(), false, "Local node ID after a loss."),
@@ -367,6 +373,43 @@ public static partial class DefinitionTypes
         new("event", new ReferenceKind("event"), false, "External event ID (such as a shop, rest, temple, or another scene) to hand off to."),
         new("end", new TextKind(), false, "Ends the adventure with this closing text."),
     ]);
+
+    public static DefinitionType LootTable { get; } = new(
+        "loot-table",
+        "A reusable weighted reward table rolling currency expressions and weighted item or nested sub-table drops. Referenced by monsters, encounters and treasure events.",
+        [
+            new("name", new TextKind(), false, "Optional display name."),
+            new("currency", new ReferenceKind("currency"), false, "Currency awarded when rolled; required with amount."),
+            new("amount", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "Currency expression rolled when awarded; required with currency."),
+            new("rolls", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "How many weighted picks to roll from entries (defaults to 1 when entries is present)."),
+            new("unidentified", new BooleanKind(), false, "If true, dropped items with unknown_name start unidentified unless an entry overrides it."),
+            new("entries", new ListKind(new ObjectKind(
+            [
+                new("weight", new IntegerKind(), false, "Relative weight (positive whole number; defaults to 1)."),
+                new("item", new ReferenceKind("item"), false, "An item to award when this entry is rolled."),
+                new("count", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "How many copies of item to award (defaults to 1)."),
+                new("table", new ReferenceKind("loot-table"), false, "A nested loot-table to roll when this entry is picked (must not form a cycle)."),
+                new("nothing", new BooleanKind(), false, "If true, this weighted slot yields no item drop."),
+                new("unidentified", new BooleanKind(), false, "Optional per-entry override for whether dropped items start unidentified."),
+                new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; entry is eligible only while true."),
+            ])), false, "Weighted entries picked deterministically per roll. Each entry specifies exactly one of item, table, or nothing: true."),
+        ],
+        """
+        {
+          "type": "loot-table",
+          "id": "floor1_chest",
+          "name": "Floor 1 Chest",
+          "currency": "classic:gold",
+          "amount": "2d20 * 5",
+          "rolls": "1",
+          "unidentified": true,
+          "entries": [
+            { "item": "classic:dagger", "weight": 30 },
+            { "item": "classic:long_sword", "weight": 20 },
+            { "nothing": true, "weight": 50 }
+          ]
+        }
+        """);
 
     public static DefinitionType Scene { get; } = new(
         "scene",

@@ -704,14 +704,33 @@ Combat is built so that no die convention is assumed:
   current view event and selection. Modes and check names are authored data.
 - **Scene checks and effects.** A `check` event resolves a declared check for
   one active member through the same evaluator and Engine dice as other checks,
-  then follows `on_success` or `on_failure`. An `effect` event applies explicit
-  track damage/healing or durable condition changes to one member or the active
-  party. Character tracks and conditions remain their only mutable owners.
+  then follows `on_success` or `on_failure`. Its `member` field accepts a
+  1-based party slot, `"choose"` (pausing and prompting the player to pick an
+  active member with `choose <n>`, with optional `prompt`), or `"selected"`
+  (reusing the last chosen/checked member). An optional `spell` requires the
+  chosen member to know and pay for that spell (casting cost and prepared copy,
+  emitting a spell-cast fact) before rolling; if they cannot cast it, the check
+  takes `on_failure` without rolling. An `effect` event applies explicit
+  track damage/healing or durable condition changes to one member (a 1-based
+  slot or `"selected"` for the last chosen/checked member) or the active party.
+  Character tracks and conditions remain their only mutable owners.
   Per-application condition values, durations and combat hooks are rejected
   here; declared condition defaults remain available. The author supplies recovery and defeat branches;
   an effect alone does not decide a ruleset's defeat policy. `party_size()` reads
   the current active party in campaign expressions, including after recruitment
   or dismissal.
+- **Weighted loot tables and deferred combat loot.** A reusable `loot-table`
+  definition rolls optional `currency` + `amount` and `rolls` weighted draws
+  from `entries` (each granting an `item` with optional `count` and
+  `unidentified`, rolling a nested `table` with static cycle validation, or
+  `nothing: true`, with optional `when` campaign guards). Monsters
+  (`monster.loot_table`), encounters (`encounter.loot_table`) and `treasure`
+  events (`treasure.loot_table`) may reference a `loot-table`. On combat
+  victory, encounter and defeated-monster loot tables roll automatically unless
+  the `combat` event sets `defer_loot: true`, which queues those tables on the
+  campaign state (`pending_loot` in saves) until a downstream `treasure` event
+  with `from_combat: true` (for example after inspecting or disarming a trapped
+  chest) claims and rolls them.
 - **Spell rewards** are data events with `kind: "spell_reward"`, optional
   positive `member` (or every active member when omitted), text and `next`.
   The ruleset's `CharacterRules.CastableSpells` supplies eligibility; the
