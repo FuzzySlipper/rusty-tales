@@ -607,7 +607,8 @@ public sealed partial class CampaignRunner
             Variables: _state.Variables,
             PartyItems: _state.CarriedItems,
             AreaVariables: _state.ValuesFor(_state.Area),
-            PartySize: _state.Party.Count);
+            PartySize: _state.Party.Count,
+            PartyFacing: Facings.Name(_state.Facing));
     }
 
     private static void SyncCharacter(Character character, Creature creature)

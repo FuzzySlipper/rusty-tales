@@ -1209,7 +1209,7 @@ public sealed partial class CampaignRunner
             decimal modifier = evt.Json.TryGetProperty("modifier", out _)
                 ? Located(evt, "$.modifier", () => evaluator.Evaluate(
                     _rules.Expression(evt, "$.modifier"),
-                    new Scope(creature, null, Variables: _state.Variables, PartyItems: _state.CarriedItems, AreaVariables: _state.ValuesFor(_state.Area), PartySize: _state.Party.Count)).Number)
+                    new Scope(creature, null, Variables: _state.Variables, PartyItems: _state.CarriedItems, AreaVariables: _state.ValuesFor(_state.Area), PartySize: _state.Party.Count, PartyFacing: Facings.Name(_state.Facing))).Number)
                 : 0;
             CheckResult result = Located(evt, "$.check", () => evaluator.Check(check, creature, null, modifier));
             string mode = result.Success ? successMode : failureMode;
@@ -1949,7 +1949,7 @@ public sealed partial class CampaignRunner
     public bool IsTrue(Definition owner, string path)
     {
         Evaluator evaluator = new(_rules, null);
-        return Located(owner, path, () => evaluator.Evaluate(_rules.Expression(owner, path), new Scope(null, null, Variables: _state.Variables, PartyItems: _state.CarriedItems, AreaVariables: _state.ValuesFor(_state.Area), PartySize: _state.Party.Count))).Boolean;
+        return Located(owner, path, () => evaluator.Evaluate(_rules.Expression(owner, path), new Scope(null, null, Variables: _state.Variables, PartyItems: _state.CarriedItems, AreaVariables: _state.ValuesFor(_state.Area), PartySize: _state.Party.Count, PartyFacing: Facings.Name(_state.Facing)))).Boolean;
     }
 
     /// <summary>The waiting menu's options, numbered as <c>choose</c> takes them; empty when no menu waits.</summary>
@@ -2172,7 +2172,7 @@ public sealed partial class CampaignRunner
     private Value Evaluate(Definition owner, string path, DiceRoller? dice)
     {
         Evaluator evaluator = new(_rules, dice);
-        return Located(owner, path, () => evaluator.Evaluate(_rules.Expression(owner, path), new Scope(null, null, Variables: _state.Variables, PartyItems: _state.CarriedItems, AreaVariables: _state.ValuesFor(_state.Area), PartySize: _state.Party.Count)));
+        return Located(owner, path, () => evaluator.Evaluate(_rules.Expression(owner, path), new Scope(null, null, Variables: _state.Variables, PartyItems: _state.CarriedItems, AreaVariables: _state.ValuesFor(_state.Area), PartySize: _state.Party.Count, PartyFacing: Facings.Name(_state.Facing))));
     }
 
     private Definition? Next(Definition owner, string path)

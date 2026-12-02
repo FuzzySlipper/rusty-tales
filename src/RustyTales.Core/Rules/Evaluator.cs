@@ -42,7 +42,8 @@ public sealed record Scope(
     IEnumerable<Definition>? PartyItems = null,
     IReadOnlyDictionary<string, Value>? AreaVariables = null,
     IReadOnlyDictionary<string, Value>? BehaviorValues = null,
-    int? PartySize = null);
+    int? PartySize = null,
+    string? PartyFacing = null);
 
 /// <summary>
 /// Evaluates checked expressions against creatures. Dice need a
@@ -730,6 +731,13 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                 return scope.PartySize is int count
                     ? Value.Of(count)
                     : throw new ExpressionException("party_size() needs a running campaign, but no party was given.", call.Column);
+            }
+
+            if (call.Function == "party_facing")
+            {
+                return scope.PartyFacing is string facing
+                    ? Value.Of(facing)
+                    : throw new ExpressionException("party_facing() needs a running campaign, but no facing was given.", call.Column);
             }
 
             if (call.Function == "spell_slots")

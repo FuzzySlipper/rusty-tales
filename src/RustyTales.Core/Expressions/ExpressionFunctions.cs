@@ -29,6 +29,7 @@ public static class ExpressionFunctions
         new("equipped", "equipped(x)", "How many of the items self has equipped x holds for, reading each as item.id, item.kind, item.weight, item.cost and item.tag.<tag>: equipped(item.kind == 'shield') > 0 needs a shield, equipped(item.tag.fire_resist) > 0 checks for fire-warding gear.", 1, 1),
         new("carried", "carried(x)", "How many party-owned items x holds for, including carried inventory and members' equipment, but excluding absent NPCs. Reads each as item.id, item.kind, item.weight, item.cost and item.tag.<tag>: carried(item.id == 'dagger') > 0 tests possession, carried(item.tag.quest) > 0 checks tagged items. Available in campaign expressions.", 1, 1),
         new("party_size", "party_size()", "The number of active members in the current campaign party. It is read when the expression is evaluated, so join and dismiss events are reflected immediately.", 0, 0),
+        new("party_facing", "party_facing()", "The direction the active party is currently facing in a campaign area (\"north\", \"east\", \"south\", or \"west\").", 0, 0),
         new("spell_slots", "spell_slots(level)", "Spells per day of a spell level that self's classes give at their levels (their spell_slots), added over its classes: the maximum for a track of spell slots.", 1, 1),
         new("table", "table(id, key, ...)", "Looks up a table definition by its keys; gives the table's value type.", 2, int.MaxValue),
     ];

@@ -530,6 +530,147 @@ public sealed class FruaImporterTests
     }
 
     [Fact]
+    public void PreservesFacingConditionsFailureChainsAndMultiFacingMasksAtEventLevel()
+    {
+        using TempDirectory temp = new();
+        string dsnDir = Path.Combine(temp.Root, "FACING.DSN");
+        string outDir = Path.Combine(temp.Root, "facing-out");
+        Directory.CreateDirectory(dsnDir);
+
+        // 3x3 completely open interior grid so cells can be entered from any compass direction.
+        //   (0,2) start facing east
+        //   (1,2) Event 1 (TextStatement -> Always -> Event 2: FacingDirection(south=4) GiveTreasure 10 pp = 50 gp)
+        //   (2,1) Event 3 (FacingDirection(north=1) | IfDoesNotHappen(4) GiveTreasure 20 pp = 100 gp -> fallback Event 4 TextStatement)
+        //   (1,0) Event 5 (FacingDirection(north|east=3) GiveTreasure 6 pp = 30 gp)
+        byte[] geo = BuildRawGeoContainer("Compass Vault", width: 3, height: 3, wallSlots: [5, 0, 0], backdropSlots: [0, 0, 0, 0]);
+        SetRawEntryPoint(geo, entryIndex: 0, row: 2, col: 0, facingCode: 2);
+        for (int y = 0; y < 3; y++)
+        {
+            for (int x = 0; x < 3; x++)
+            {
+                byte north = y == 0 ? (byte)0xE1 : (byte)0x00;
+                byte south = y == 2 ? (byte)0xE1 : (byte)0x00;
+                byte west = x == 0 ? (byte)0xE1 : (byte)0x00;
+                byte east = x == 2 ? (byte)0xE1 : (byte)0x00;
+                byte evCode = (x, y) switch
+                {
+                    (1, 2) => 1,
+                    (2, 1) => 3,
+                    (1, 0) => 5,
+                    _ => 0,
+                };
+                SetRawMapCell(geo, 3, x, y, north, east, south, west, evCode, backdropSlot: 0, zone: 0);
+            }
+        }
+
+        WriteRawPackedStrings(geo,
+        [
+            "CHAINED GATE.",
+            "WRONG FACING FALLBACK.",
+        ]);
+
+        // Event 1: repeatable TextStatement chaining Always -> Event 2.
+        byte[] ev1 = new byte[20];
+        ev1[0] = 2; // TextStatement
+        ev1[1] = 0; // Always
+        ev1[3] = 2; // Chain -> Event 2
+        BinaryPrimitives.WriteUInt16LittleEndian(ev1.AsSpan(8, 2), 1);
+        WriteRawEncrEvent(geo, 1, ev1);
+
+        // Event 2: chained FacingDirection (south=4) GiveTreasure 10 pp (= 50 gp).
+        byte[] ev2 = new byte[20];
+        ev2[0] = 3;    // GiveTreasure
+        ev2[1] = 0x40; // Condition = FacingDirection
+        ev2[2] = 4;    // south
+        ev2[4] = 10;
+        WriteRawEncrEvent(geo, 2, ev2);
+
+        // Event 3: direct FacingDirection (north=1) + IfDoesNotHappen (4) GiveTreasure 20 pp (= 100 gp) -> Event 4 fallback.
+        byte[] ev3 = new byte[20];
+        ev3[0] = 3;    // GiveTreasure
+        ev3[1] = 0x44; // FacingDirection (0x40) | IfDoesNotHappen (0x04)
+        ev3[2] = 1;    // north
+        ev3[3] = 4;    // Chain -> Event 4 on failure
+        ev3[4] = 20;
+        WriteRawEncrEvent(geo, 3, ev3);
+
+        // Event 4: fallback TextStatement.
+        byte[] ev4 = new byte[20];
+        ev4[0] = 2; // TextStatement
+        BinaryPrimitives.WriteUInt16LittleEndian(ev4.AsSpan(8, 2), 2);
+        WriteRawEncrEvent(geo, 4, ev4);
+
+        // Event 5: multi-facing mask (north|east = 3) GiveTreasure 6 pp (= 30 gp).
+        byte[] ev5 = new byte[20];
+        ev5[0] = 3;    // GiveTreasure
+        ev5[1] = 0x40; // Condition = FacingDirection
+        ev5[2] = 3;    // north (1) | east (2)
+        ev5[4] = 6;
+        WriteRawEncrEvent(geo, 5, ev5);
+
+        File.WriteAllBytes(Path.Combine(dsnDir, "GEO001.DAT"), geo);
+
+        string repoModules = FindRepoModulesDir();
+        FruaConversionReport report = FruaImporter.Import(new FruaImportOptions
+        {
+            SourceDirectory = dsnDir,
+            OutputDirectory = outDir,
+            ModuleId = "facing-control",
+            BaseRuleset = "classic",
+            SearchDirectories = [repoModules],
+        });
+        Assert.True(report.Valid, string.Join("\n", report.ValidationDiagnostics.Select(d => $"{d.Rule}: {d.Message}")));
+
+        ModuleSet loaded = ModuleLoader.Load(Path.Combine(outDir, "modules", "facing-control"), [Path.Combine(outDir, "modules"), repoModules]);
+        Assert.True(loaded.IsValid);
+        RuleSet rules = loaded.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 13);
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+        decimal startGold = state.Party.Sum(c => c.Balances.GetValueOrDefault("gold"));
+
+        // 1. Chained wrong-facing entry: step east into (1,2) -> Event 1 text runs, chained south-only Event 2 does NOT award 50 gp.
+        List<PlayFact> chainedWrong = runner.Execute("east", DeterministicRandom.Shared);
+        Assert.Contains(chainedWrong.OfType<TextFact>(), t => t.Text.Contains("CHAINED GATE."));
+        Assert.Equal(startGold, state.Party.Sum(c => c.Balances.GetValueOrDefault("gold")));
+
+        // Approach (1,2) facing south: Event 1 chains to Event 2 and awards 50 gp!
+        runner.Execute("north", DeterministicRandom.Shared); // (1,1) empty
+        List<PlayFact> chainedRight = runner.Execute("south", DeterministicRandom.Shared); // (1,2) facing south
+        Assert.Contains(chainedRight.OfType<TextFact>(), t => t.Text.Contains("CHAINED GATE."));
+        Assert.Equal(startGold + 50, state.Party.Sum(c => c.Balances.GetValueOrDefault("gold")));
+
+        // 2. Direct wrong-facing failure chain: enter (2,1) facing east -> Event 3 fails and MUST chain to fallback Event 4!
+        runner.Execute("north", DeterministicRandom.Shared); // (1,1) empty
+        List<PlayFact> directWrong = runner.Execute("east", DeterministicRandom.Shared); // (2,1) facing east
+        Assert.Contains(directWrong.OfType<TextFact>(), t => t.Text.Contains("WRONG FACING FALLBACK."));
+        Assert.Equal(startGold + 50, state.Party.Sum(c => c.Balances.GetValueOrDefault("gold")));
+
+        // Approach (2,1) facing north: Event 3 succeeds (+100 gp) and does NOT run the IfDoesNotHappen fallback!
+        runner.Execute("south", DeterministicRandom.Shared); // (2,2) empty
+        List<PlayFact> directRight = runner.Execute("north", DeterministicRandom.Shared); // (2,1) facing north
+        Assert.DoesNotContain(directRight.OfType<TextFact>(), t => t.Text.Contains("WRONG FACING FALLBACK."));
+        Assert.Equal(startGold + 150, state.Party.Sum(c => c.Balances.GetValueOrDefault("gold")));
+
+        // 3. Multi-facing mask (north|east = 3) at (1,0):
+        //    - Entering facing west fails (0 gp).
+        runner.Execute("north", DeterministicRandom.Shared); // (2,0) empty
+        runner.Execute("west", DeterministicRandom.Shared);  // (1,0) facing west
+        Assert.Equal(startGold + 150, state.Party.Sum(c => c.Balances.GetValueOrDefault("gold")));
+
+        //    - Entering facing east succeeds (+30 gp).
+        runner.Execute("west", DeterministicRandom.Shared);  // (0,0) empty
+        runner.Execute("east", DeterministicRandom.Shared);  // (1,0) facing east
+        Assert.Equal(startGold + 180, state.Party.Sum(c => c.Balances.GetValueOrDefault("gold")));
+
+        //    - Entering facing north succeeds (+30 gp).
+        runner.Execute("south", DeterministicRandom.Shared); // (1,1) empty
+        runner.Execute("north", DeterministicRandom.Shared); // (1,0) facing north
+        Assert.Equal(startGold + 210, state.Party.Sum(c => c.Balances.GetValueOrDefault("gold")));
+    }
+
+    [Fact]
     public void ExecutesEmbeddedEncrEventsAndPacked6BitStrgThroughCampaignRunner()
     {
         using TempDirectory temp = new();

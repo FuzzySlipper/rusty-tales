@@ -1603,18 +1603,6 @@ public static class FruaImporter
             if (cell.EventIndex > 0 && eventIdLookup.TryGetValue((level.LevelNumber, cell.EventIndex), out string? evId))
             {
                 cellObj["event"] = evId;
-                if (eventRecordLookup.TryGetValue((level.LevelNumber, cell.EventIndex), out FruaEventRecord? evRec))
-                {
-                    if (evRec.ConditionType == FruaConditionType.FacingDirection)
-                    {
-                        string? singleFacing = DecodeSingleFacingMask(evRec.ConditionParam);
-                        if (singleFacing is not null)
-                        {
-                            cellObj["facing"] = singleFacing;
-                        }
-                    }
-                }
-
                 hasAny = true;
             }
 
@@ -1970,6 +1958,22 @@ public static class FruaImporter
             {
                 int pct = Math.Clamp((int)rec.ConditionParam, 1, 100);
                 return $"1d100 <= {pct}";
+            }
+
+            case FruaConditionType.FacingDirection:
+            {
+                int mask = rec.ConditionParam & 0x0F;
+                if (mask == 0x0F)
+                {
+                    return null;
+                }
+
+                List<string> checks = [];
+                if ((mask & 1) != 0) checks.Add("party_facing() == 'north'");
+                if ((mask & 2) != 0) checks.Add("party_facing() == 'east'");
+                if ((mask & 4) != 0) checks.Add("party_facing() == 'south'");
+                if ((mask & 8) != 0) checks.Add("party_facing() == 'west'");
+                return checks.Count == 0 ? "false" : string.Join(" or ", checks);
             }
 
             default:
@@ -2770,15 +2774,6 @@ public static class FruaImporter
 
         return varId;
     }
-
-    private static string? DecodeSingleFacingMask(byte mask) => (mask & 0x0F) switch
-    {
-        1 => "north",
-        2 => "east",
-        4 => "south",
-        8 => "west",
-        _ => null,
-    };
 
     private static JsonObject BuildNpcDefinition(string npcId, string name, int hp, int gold, UafRulesetProfile profile)
     {

@@ -45,7 +45,7 @@ public sealed partial class CampaignRunner
     private Expressions.Value EvaluateFor(Definition owner, string path, Character character, DiceRoller? dice)
     {
         Evaluator evaluator = new(_rules, dice);
-        return evaluator.Evaluate(_rules.Expression(owner, path), new Scope(character.ToCreature(), null, Variables: _state.Variables, PartyItems: _state.CarriedItems, AreaVariables: _state.ValuesFor(_state.Area), PartySize: _state.Party.Count));
+        return evaluator.Evaluate(_rules.Expression(owner, path), new Scope(character.ToCreature(), null, Variables: _state.Variables, PartyItems: _state.CarriedItems, AreaVariables: _state.ValuesFor(_state.Area), PartySize: _state.Party.Count, PartyFacing: Facings.Name(_state.Facing)));
     }
 
     private bool CanPay(Definition owner, string label, Definition currency, decimal price, List<PlayFact> facts)
