@@ -3,8 +3,8 @@
   "mesh": "cultist.vdtm.glb",
   "color": "cultist.vdtm_color.png",
   "depth": "cultist.vdtm_depth.png",
-  "height_m": 1.72263,
-  "floor_y": -0.021004,
+  "height_m": 1.6942,
+  "floor_y": -0.008,
   "views": 24,
   "grid": [
     6,
@@ -30,11 +30,16 @@
   "z_min": -1.5,
   "z_max": 1.5,
   "bbox_min": [
-    -0.378406,
-    -0.021004,
-    -0.240379
+    -0.398491,
+    -0.008,
+    -0.210779
   ],
-  "bbox_span": 1.72263,
+  "bbox_max": [
+    0.395684,
+    1.6862,
+    0.21908
+  ],
+  "bbox_span": 1.6942,
   "sharpness": 10.0,
   "clips": [
     "idle",
@@ -46,5 +51,6 @@
   "slots": {
     "body": 0,
     "head": 1
-  }
+  },
+  "fallback": "cultist.vdtm_fallback.png"
 }

@@ -67,6 +67,7 @@ internal sealed class VdtmVariant : IDisposable
         RenderResource mesh,
         RenderResource colorAtlas,
         RenderResource depthAtlas,
+        RenderResource? fallbackAtlas,
         Material material,
         float heightM,
         float floorY,
@@ -77,6 +78,7 @@ internal sealed class VdtmVariant : IDisposable
         Mesh = mesh;
         ColorAtlas = colorAtlas;
         DepthAtlas = depthAtlas;
+        FallbackAtlas = fallbackAtlas;
         Material = material;
         HeightM = heightM;
         FloorY = floorY;
@@ -90,6 +92,8 @@ internal sealed class VdtmVariant : IDisposable
     public RenderResource ColorAtlas { get; }
 
     public RenderResource DepthAtlas { get; }
+
+    public RenderResource? FallbackAtlas { get; }
 
     public Material Material { get; }
 
@@ -108,6 +112,7 @@ internal sealed class VdtmVariant : IDisposable
     public void Dispose()
     {
         Material.Dispose();
+        FallbackAtlas?.Dispose();
         DepthAtlas.Dispose();
         ColorAtlas.Dispose();
         Mesh.Dispose();
@@ -276,10 +281,14 @@ internal sealed class VdtmArt : IDisposable
         string meshPath = ResolveSibling(dir, root.GetProperty("mesh").GetString()!);
         string colorPath = ResolveSibling(dir, root.GetProperty("color").GetString()!);
         string depthPath = ResolveSibling(dir, root.GetProperty("depth").GetString()!);
+        string? fallbackPath = root.TryGetProperty("fallback", out JsonElement fbEl) && fbEl.ValueKind == JsonValueKind.String
+            ? ResolveSibling(dir, fbEl.GetString()!)
+            : null;
 
         RenderResource? mesh = null;
         RenderResource? colorAtlas = null;
         RenderResource? depthAtlas = null;
+        RenderResource? fallbackAtlas = null;
         Material? material = null;
         try
         {
@@ -300,6 +309,13 @@ internal sealed class VdtmArt : IDisposable
                     new RenderResourceContentRequest(depthRef, TextureFilter.Nearest, TextureWrap.Clamp, TextureColorSpace.Linear)).Handle;
             }
 
+            if (fallbackPath is not null)
+            {
+                using ContentReference fallbackRef = bundle.OpenReference(fallbackPath);
+                fallbackAtlas = engine.Graphics.OpenResourceFromContent(
+                    new RenderResourceContentRequest(fallbackRef, TextureFilter.Linear, TextureWrap.Clamp, TextureColorSpace.Srgb)).Handle;
+            }
+
             Vector3 target = ReadVec3(root.GetProperty("target"));
             float orthoScale = (float)root.GetProperty("ortho_scale").GetDouble();
             float pitchRad = (float)(root.GetProperty("pitch_deg").GetDouble() * Math.PI / 180.0);
@@ -312,6 +328,9 @@ internal sealed class VdtmArt : IDisposable
             float sharpness = root.TryGetProperty("sharpness", out JsonElement sharpEl) ? (float)sharpEl.GetDouble() : 10f;
             Vector3 bboxMin = ReadVec3(root.GetProperty("bbox_min"));
             float bboxSpan = (float)root.GetProperty("bbox_span").GetDouble();
+            Vector3 relSpan = fallbackAtlas is not null && root.TryGetProperty("bbox_max", out JsonElement bmaxEl)
+                ? Vector3.Clamp((ReadVec3(bmaxEl) - bboxMin) / MathF.Max(bboxSpan, 1e-4f), new Vector3(1e-4f), Vector3.One)
+                : (fallbackAtlas is not null ? Vector3.One : Vector3.Zero);
 
             int views = root.GetProperty("views").GetInt32();
             JsonElement grid = root.GetProperty("grid");
@@ -324,6 +343,7 @@ internal sealed class VdtmArt : IDisposable
             Vector4 p1 = new(pitchRad, uvMin.X, uvMin.Y, invUSpan);
             Vector4 p2 = new(invVSpan, zMin, zMax, sharpness);
             Vector4 p3 = new(bboxMin.X, bboxMin.Y, bboxMin.Z, bboxSpan);
+            RenderResourceReference fallbackRefHandle = fallbackAtlas is { } fb ? fb : default(RenderResourceReference);
 
             material = engine.Graphics.CreateMaterial(new MaterialRequest(
                 new Color(1, 1, 1, 1),
@@ -337,7 +357,10 @@ internal sealed class VdtmArt : IDisposable
                 0.5f)
             with
             {
-                Shader = new MaterialShader(shader.Shader, p0, p1, p2, p3, depthAtlas, default),
+                Shader = new MaterialShader(shader.Shader, p0, p1, p2, p3, depthAtlas, fallbackRefHandle),
+                Metalness = relSpan.X,
+                NormalScale = relSpan.Y,
+                OcclusionStrength = relSpan.Z,
                 TextureScale = new Vector2(cols, rows),
                 TextureOffset = new Vector2(yaw0Rad, yawStepRad),
                 Unlit = true,
@@ -387,11 +410,12 @@ internal sealed class VdtmArt : IDisposable
                 }
             }
 
-            return (new VdtmVariant(mesh, colorAtlas, depthAtlas, material, heightM, floorY, bodySlot, headSlot, clips), wardrobe);
+            return (new VdtmVariant(mesh, colorAtlas, depthAtlas, fallbackAtlas, material, heightM, floorY, bodySlot, headSlot, clips), wardrobe);
         }
         catch
         {
             material?.Dispose();
+            fallbackAtlas?.Dispose();
             depthAtlas?.Dispose();
             colorAtlas?.Dispose();
             mesh?.Dispose();

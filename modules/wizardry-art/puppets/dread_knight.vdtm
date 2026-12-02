@@ -3,8 +3,8 @@
   "mesh": "dread_knight.vdtm.glb",
   "color": "dread_knight.vdtm_color.png",
   "depth": "dread_knight.vdtm_depth.png",
-  "height_m": 1.72,
-  "floor_y": -0.012,
+  "height_m": 1.7372,
+  "floor_y": -0.02,
   "views": 24,
   "grid": [
     6,
@@ -30,11 +30,16 @@
   "z_min": -1.5,
   "z_max": 1.5,
   "bbox_min": [
-    -0.406313,
-    -0.012,
-    -0.165092
+    -0.422678,
+    -0.02,
+    -0.162922
   ],
-  "bbox_span": 1.72,
+  "bbox_max": [
+    0.411697,
+    1.7172,
+    0.236042
+  ],
+  "bbox_span": 1.7372,
   "sharpness": 10.0,
   "clips": [
     "idle",
@@ -46,5 +51,6 @@
   "slots": {
     "body": 0,
     "head": 1
-  }
+  },
+  "fallback": "dread_knight.vdtm_fallback.png"
 }

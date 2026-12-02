@@ -17,6 +17,8 @@
 //   material.base_uv_u     = (cols, 0, yaw0_rad, 0)
 //   material.base_uv_v     = (0, rows, yaw_step_rad, 0)
 //   material.roughness     = num_views / 64.0 (unused on Unlit = true)
+//   material.metalness / material.normal_scale / material.factors.x = tight (bbox_max - bbox_min) / bbox_span
+//   product_map_b          = optional 256x128 (32^3) 3D baked per-vertex fallback RGB volume (#11335)
 
 #import rusty::types::Surface
 #import rusty::view::frame
@@ -26,6 +28,23 @@
     albedo_sampler,
     product_map_a,
     product_sampler_a,
+    product_map_b,
+    product_sampler_b,
+}
+
+fn sample_fallback_volume(q_tight: vec3<f32>) -> vec3<f32> {
+    let n = 32.0;
+    let zf = clamp(q_tight.z * n - 0.5, 0.0, n - 1.0);
+    let z0 = u32(floor(zf));
+    let z1 = min(z0 + 1u, 31u);
+    let zt = zf - f32(z0);
+    let local_uv = clamp(q_tight.xy * n, vec2<f32>(0.5), vec2<f32>(n - 0.5)) / n;
+    let tile = vec2<f32>(1.0 / 8.0, 1.0 / 4.0);
+    let uv0 = (vec2<f32>(f32(z0 % 8u), f32(z0 / 8u)) + local_uv) * tile;
+    let uv1 = (vec2<f32>(f32(z1 % 8u), f32(z1 / 8u)) + local_uv) * tile;
+    let c0 = textureSampleLevel(product_map_b, product_sampler_b, uv0, 0.0).rgb;
+    let c1 = textureSampleLevel(product_map_b, product_sampler_b, uv1, 0.0).rgb;
+    return mix(c0, c1, zt);
 }
 
 fn oct_decode(uv: vec2<f32>) -> vec3<f32> {
@@ -142,6 +161,13 @@ fn shade(surface: Surface) -> vec4<f32> {
     var col1 = vec3<f32>(0.0);
     var col2 = vec3<f32>(0.0);
 
+    var n_sc1 = -1.0;
+    var n_sc2 = -1.0;
+    var n_col1 = vec3<f32>(0.0);
+    var n_col2 = vec3<f32>(0.0);
+    var best_valid = 0.0;
+    var best_n_facing = 0.0;
+
     for (var c = 0u; c < num_views; c = c + 1u) {
         let az = yaw0 + f32(c) * yaw_step;
         let s_az = sin(az);
@@ -173,9 +199,10 @@ fn shade(surface: Surface) -> vec4<f32> {
 
         let texel = textureSampleLevel(albedo, albedo_sampler, uv_c, 0.0);
         let in_paint = in_bounds && (texel.a > 0.25);
+        let is_valid = unoccluded && in_paint;
 
-        let vis_mult = select(select(1e-6, 1e-4, in_paint), 1.0, unoccluded && in_paint);
-        let score = pow(align, sharpness) * pow(facing + 0.08, 1.2) * vis_mult;
+        let vis_mult = select(select(1e-6, 1e-4, in_paint), 1.0, is_valid);
+        let score = pow(align, sharpness) * pow(facing + 0.22, 0.65) * vis_mult;
 
         if score > sc1 {
             sc2 = sc1;
@@ -186,13 +213,48 @@ fn shade(surface: Surface) -> vec4<f32> {
             sc2 = score;
             col2 = texel.rgb;
         }
+
+        if is_valid {
+            best_valid = max(best_valid, align * smoothstep(0.0, 0.12, facing));
+            best_n_facing = max(best_n_facing, facing);
+            let n_score = pow(facing + 0.05, 4.0);
+            if n_score > n_sc1 {
+                n_sc2 = n_sc1;
+                n_col2 = n_col1;
+                n_sc1 = n_score;
+                n_col1 = texel.rgb;
+            } else if n_score > n_sc2 {
+                n_sc2 = n_score;
+                n_col2 = texel.rgb;
+            }
+        }
     }
 
-    let w_sum = max(sc1 + sc2, 1e-12);
-    var w1 = sc1 / w_sum;
-    if w1 > 0.80 {
-        w1 = 1.0;
+    let w_sum = max(sc1 + max(sc2, 0.0), 1e-12);
+    let w1_raw = max(sc1, 0.0) / w_sum;
+    let w1 = mix(w1_raw, 1.0, smoothstep(0.72, 0.94, w1_raw));
+    var rgb = col1 * w1 + col2 * (1.0 - w1);
+
+    // Two-stage soft fallback (#11335): foreshortened attack limbs glide into top-2 unoccluded
+    // normal-aligned paintings; truly unseen armpits/flanks glide into baked 3D fallback volume.
+    let view_trust = smoothstep(0.10, 0.35, best_valid);
+    if view_trust < 0.999 {
+        let nw_sum = max(max(n_sc1, 0.0) + max(n_sc2, 0.0), 1e-12);
+        let nw1 = max(n_sc1, 0.0) / nw_sum;
+        let normal_rgb = n_col1 * nw1 + n_col2 * (1.0 - nw1);
+        let surf_trust = smoothstep(0.02, 0.16, best_n_facing);
+        let fb_dims = textureDimensions(product_map_b, 0);
+        let rel_span = vec3<f32>(material.metalness, material.normal_scale, material.factors.x);
+        let has_fb = fb_dims.x >= 32u && rel_span.y > 1e-4;
+        var unseen_rgb = normal_rgb;
+        if has_fb && (surf_trust < 0.999 || n_sc1 < 0.0) {
+            let q_tight = clamp(surface.tint.rgb / max(rel_span, vec3<f32>(1e-4)), vec3<f32>(0.0), vec3<f32>(1.0));
+            let fb_rgb = sample_fallback_volume(q_tight);
+            unseen_rgb = select(mix(fb_rgb, normal_rgb, surf_trust), fb_rgb, n_sc1 < 0.0);
+        }
+        let use_fallback = select(view_trust, 1.0, n_sc1 < 0.0 && !has_fb);
+        rgb = mix(unseen_rgb, rgb, use_fallback);
     }
-    let rgb = col1 * w1 + col2 * (1.0 - w1);
+
     return vec4<f32>(rgb, 1.0);
 }

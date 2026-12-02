@@ -3,8 +3,8 @@
   "mesh": "bone_guard_plate.vdtm.glb",
   "color": "bone_guard_plate.vdtm_color.png",
   "depth": "bone_guard_plate.vdtm_depth.png",
-  "height_m": 1.695791,
-  "floor_y": -0.018118,
+  "height_m": 1.72,
+  "floor_y": -0.03,
   "views": 24,
   "grid": [
     6,
@@ -30,11 +30,16 @@
   "z_min": -1.5,
   "z_max": 1.5,
   "bbox_min": [
-    -0.414833,
-    -0.018118,
-    -0.172909
+    -0.407836,
+    -0.03,
+    -0.152524
   ],
-  "bbox_span": 1.695791,
+  "bbox_max": [
+    0.411137,
+    1.69,
+    0.199538
+  ],
+  "bbox_span": 1.72,
   "sharpness": 10.0,
   "clips": [
     "idle",
@@ -46,5 +51,6 @@
   "slots": {
     "body": 0,
     "head": 1
-  }
+  },
+  "fallback": "bone_guard_plate.vdtm_fallback.png"
 }

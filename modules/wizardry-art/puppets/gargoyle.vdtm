@@ -3,8 +3,8 @@
   "mesh": "gargoyle.vdtm.glb",
   "color": "gargoyle.vdtm_color.png",
   "depth": "gargoyle.vdtm_depth.png",
-  "height_m": 1.71131,
-  "floor_y": -0.002867,
+  "height_m": 1.6942,
+  "floor_y": 0.0,
   "views": 24,
   "grid": [
     6,
@@ -30,11 +30,16 @@
   "z_min": -1.5,
   "z_max": 1.5,
   "bbox_min": [
-    -0.801906,
-    -0.002867,
-    -0.469963
+    -0.818018,
+    0.0,
+    -0.487937
   ],
-  "bbox_span": 1.71131,
+  "bbox_max": [
+    0.864622,
+    1.6942,
+    0.551419
+  ],
+  "bbox_span": 1.6942,
   "sharpness": 10.0,
   "clips": [
     "idle",
@@ -46,5 +51,6 @@
   "slots": {
     "body": 0,
     "head": 1
-  }
+  },
+  "fallback": "gargoyle.vdtm_fallback.png"
 }

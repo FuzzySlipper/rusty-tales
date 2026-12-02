@@ -3,8 +3,8 @@
   "mesh": "bone_guard.vdtm.glb",
   "color": "bone_guard.vdtm_color.png",
   "depth": "bone_guard.vdtm_depth.png",
-  "height_m": 1.7028,
-  "floor_y": -0.02,
+  "height_m": 1.6684,
+  "floor_y": -0.016,
   "views": 24,
   "grid": [
     6,
@@ -30,11 +30,16 @@
   "z_min": -1.5,
   "z_max": 1.5,
   "bbox_min": [
-    -0.40211,
-    -0.02,
-    -0.168792
+    -0.405177,
+    -0.016,
+    -0.157609
   ],
-  "bbox_span": 1.7028,
+  "bbox_max": [
+    0.4076,
+    1.6524,
+    0.246113
+  ],
+  "bbox_span": 1.6684,
   "sharpness": 10.0,
   "clips": [
     "idle",
@@ -47,6 +52,7 @@
     "body": 0,
     "head": 1
   },
+  "fallback": "bone_guard.vdtm_fallback.png",
   "wardrobe": {
     "outfit": {
       "plate": "bone_guard_plate.vdtm"

@@ -1156,6 +1156,10 @@ public sealed partial class RuleSetBuilder
             CheckVdtmMember(asset, source, root, dir, "mesh", jsonPath, "glTF", "glTF 2.0 .glb");
             CheckVdtmMember(asset, source, root, dir, "color", jsonPath, "\u0089PNG", "PNG");
             CheckVdtmMember(asset, source, root, dir, "depth", jsonPath, "\u0089PNG", "PNG");
+            if (root.TryGetProperty("fallback", out _))
+            {
+                CheckVdtmMember(asset, source, root, dir, "fallback", jsonPath, "\u0089PNG", "PNG");
+            }
 
             if (checkWardrobeVariants && root.TryGetProperty("wardrobe", out JsonElement wardrobe) && wardrobe.ValueKind == JsonValueKind.Object)
             {
