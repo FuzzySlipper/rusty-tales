@@ -276,6 +276,134 @@ public sealed class FieldSpellTests
         Assert.Contains(set.Diagnostics, d => d.Rule == "spell.field" && d.JsonPath == "$[6].field.operations[0].condition");
     }
 
+    [Fact]
+    public void AllyFieldSpellHonorsSelfAndTargetRecipientsForDistinctAndSameCaster()
+    {
+        using TempModules modules = new();
+        modules.Write("rules/module.json", """
+            { "format": 1, "id": "rules", "kind": "ruleset", "version": "0.1.0", "title": "Self-To Field Rules", "requires": [], "provenance": "Test" }
+            """);
+        modules.Write("rules/defs.json", """
+            [
+              { "type": "attribute", "id": "mind", "name": "Mind", "min": 3, "max": 18, "default": 10 },
+              { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
+              { "type": "condition", "id": "warded", "name": "Warded", "modifiers": [] },
+              { "type": "condition", "id": "drained", "name": "Drained", "modifiers": [] },
+              { "type": "condition", "id": "focused", "name": "Focused", "modifiers": [] },
+              { "type": "character-creation", "id": "std", "name": "Std", "attributes": ["mind"], "attribute_roll": "3d6", "assignment": "in-order" },
+              { "type": "class", "id": "sage", "name": "Sage", "levels": [{ "xp": 0, "hp": "20" }], "actions": [] },
+              {
+                "type": "spell", "id": "blood_mend", "name": "Blood Mend", "lists": { "sage": 1 },
+                "range": "Touch", "duration": "1 day", "area": "1 ally", "casting_time": "1 action",
+                "description": "Mends an ally at the cost of the caster's vitality.",
+                "field": {
+                  "target": "ally",
+                  "duration_days": "1",
+                  "operations": [
+                    { "op": "heal", "track": "hp", "amount": "5" },
+                    { "op": "damage", "track": "hp", "amount": "2", "to": "self" },
+                    { "op": "apply_condition", "condition": "warded" },
+                    { "op": "apply_condition", "condition": "drained", "to": "self" },
+                    { "op": "remove_condition", "condition": "focused", "to": "self" }
+                  ]
+                }
+              }
+            ]
+            """);
+        modules.Write("art/module.json", """
+            { "format": 1, "id": "art", "kind": "assets", "version": "0.1.0", "title": "Empty Art", "requires": [], "provenance": "Test" }
+            """);
+        modules.Write("tale/module.json", """
+            { "format": 1, "id": "tale", "kind": "campaign", "version": "0.1.0", "title": "Blood Mend Tale",
+              "requires": [{ "id": "rules", "version": "^0.1.0" }, { "id": "art", "version": "^0.1.0" }], "provenance": "Test" }
+            """);
+        modules.Write("tale/campaign.json", """
+            { "type": "campaign", "id": "tale", "name": "Blood Mend Tale",
+              "start": { "area": "hall", "entry": "in" }, "party": { "min": 2, "max": 2 } }
+            """);
+        modules.Write("tale/hall.json", """
+            { "type": "area", "id": "hall", "name": "Hall",
+              "map": ["+--+", "|  |", "+--+"],
+              "entries": { "in": { "at": [0, 0], "facing": "east" } } }
+            """);
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "tale"), [modules.Root]);
+        Assert.Empty(set.Diagnostics);
+        RuleSet rules = set.Rules!;
+
+        List<ModuleDiagnostic> problems = [];
+        Character caster = CharacterRules.Create(
+            rules,
+            Character.StampsOf(set),
+            new CreationRequest("Lyra", "rules:sage", null, Attributes: new Dictionary<string, decimal> { ["mind"] = 12 }),
+            new DiceRoller(DeterministicRandom.Shared, 1, "test.caster"),
+            problems)!;
+        Character ally = CharacterRules.Create(
+            rules,
+            Character.StampsOf(set),
+            new CreationRequest("Bram", "rules:sage", null, Attributes: new Dictionary<string, decimal> { ["mind"] = 10 }),
+            new DiceRoller(DeterministicRandom.Shared, 2, "test.ally"),
+            problems)!;
+        Assert.Empty(problems);
+
+        Definition bloodMend = rules.Find(DefinitionTypes.Spell, "rules:blood_mend", out _)!;
+        Definition warded = rules.Find(DefinitionTypes.Condition, "rules:warded", out _)!;
+        Definition drained = rules.Find(DefinitionTypes.Condition, "rules:drained", out _)!;
+        Definition focused = rules.Find(DefinitionTypes.Condition, "rules:focused", out _)!;
+
+        caster.Spells.Add(bloodMend);
+        caster.Tracks["hp"].Current = 12;
+        ally.Tracks["hp"].Current = 10;
+        caster.Conditions.Add(focused);
+        caster.ConditionExpiryDays[focused] = 5;
+        ally.Conditions.Add(focused);
+        ally.ConditionExpiryDays[focused] = 5;
+
+        CampaignState state = CampaignRunner.NewState(rules, rules.Find(DefinitionTypes.Campaign, "tale", out _)!, [caster, ally], 19);
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+
+        // Distinct caster (member 1) -> ally (member 2).
+        List<PlayFact> distinctCast = runner.Execute("cast 1 blood_mend 2", DeterministicRandom.Shared);
+        Assert.Equal(10, caster.Tracks["hp"].Current);
+        Assert.Equal(15, ally.Tracks["hp"].Current);
+        Assert.DoesNotContain(warded, caster.Conditions);
+        Assert.Contains(drained, caster.Conditions);
+        Assert.Equal(1, caster.ConditionExpiryDays[drained]);
+        Assert.DoesNotContain(focused, caster.Conditions);
+        Assert.False(caster.ConditionExpiryDays.ContainsKey(focused));
+
+        Assert.Contains(warded, ally.Conditions);
+        Assert.Equal(1, ally.ConditionExpiryDays[warded]);
+        Assert.DoesNotContain(drained, ally.Conditions);
+        Assert.Contains(focused, ally.Conditions);
+        Assert.Equal(5, ally.ConditionExpiryDays[focused]);
+
+        SceneHealFact healFact = Assert.Single(distinctCast.OfType<SceneHealFact>());
+        Assert.Equal(2, healFact.Member);
+        Assert.Equal("Bram", healFact.Who);
+        Assert.Equal(5, healFact.Amount);
+
+        SceneDamageFact damageFact = Assert.Single(distinctCast.OfType<SceneDamageFact>());
+        Assert.Equal(1, damageFact.Member);
+        Assert.Equal("Lyra", damageFact.Who);
+        Assert.Equal(2, damageFact.Amount);
+
+        Assert.Contains(distinctCast.OfType<SceneConditionFact>(), f => f.Member == 2 && f.Who == "Bram" && f.Condition == "Warded" && f.Applied);
+        Assert.Contains(distinctCast.OfType<SceneConditionFact>(), f => f.Member == 1 && f.Who == "Lyra" && f.Condition == "Drained" && f.Applied);
+        Assert.Contains(distinctCast.OfType<SceneConditionFact>(), f => f.Member == 1 && f.Who == "Lyra" && f.Condition == "Focused" && !f.Applied);
+
+        // Same character as both caster and recipient (member 1 -> member 1): +5 heal then -2 damage = net +3 HP without overwrite.
+        List<PlayFact> selfCast = runner.Execute("cast 1 blood_mend 1", DeterministicRandom.Shared);
+        Assert.Equal(13, caster.Tracks["hp"].Current);
+        Assert.Contains(warded, caster.Conditions);
+        Assert.Equal(1, caster.ConditionExpiryDays[warded]);
+        Assert.Contains(drained, caster.Conditions);
+        Assert.Equal(1, caster.ConditionExpiryDays[drained]);
+        Assert.Equal(1, Assert.Single(selfCast.OfType<SceneHealFact>()).Member);
+        Assert.Equal(1, Assert.Single(selfCast.OfType<SceneDamageFact>()).Member);
+    }
+
     private static string RepoRoot
     {
         get

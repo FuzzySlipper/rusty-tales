@@ -265,10 +265,9 @@ public sealed partial class CampaignRunner
                 });
             }
 
-            Creature casterSnapshot = caster.ToCreature();
             foreach ((Character recipient, int recipientMember) in recipients)
             {
-                ApplySceneOperations(spell, "$.field.operations", operations, recipient, recipientMember, dice, facts, durationDays, casterSnapshot, durationSteps);
+                ApplySceneOperations(spell, "$.field.operations", operations, recipient, recipientMember, dice, facts, durationDays, caster, member, durationSteps);
             }
         }
 
