@@ -1746,17 +1746,18 @@ public sealed partial class RuleSetBuilder
             return;
         }
 
-        CheckWanderingPolicyReferences(area, wandering, "$.wandering");
+        bool areaHasCombat = wandering.TryGetProperty("combat", out _);
+        CheckWanderingPolicyReferences(area, wandering, "$.wandering", inheritedCombat: false);
         if (wandering.TryGetProperty("zones", out JsonElement zones))
         {
             foreach (JsonProperty zone in zones.EnumerateObject())
             {
-                CheckWanderingPolicyReferences(area, zone.Value, $"$.wandering.zones.{zone.Name}");
+                CheckWanderingPolicyReferences(area, zone.Value, $"$.wandering.zones.{zone.Name}", inheritedCombat: areaHasCombat);
             }
         }
     }
 
-    private void CheckWanderingPolicyReferences(Definition area, JsonElement policy, string path)
+    private void CheckWanderingPolicyReferences(Definition area, JsonElement policy, string path, bool inheritedCombat)
     {
         bool hasEvent = policy.TryGetProperty("event", out _);
         bool hasEncounters = policy.TryGetProperty("encounters", out _);
@@ -1771,7 +1772,7 @@ public sealed partial class RuleSetBuilder
             Error(area, "area.wandering", $"{path}.event", "A wandering event must have kind combat.");
         }
 
-        if (hasEncounters && !policy.TryGetProperty("combat", out _) && _rules.OfType(DefinitionTypes.Combat).Count() != 1)
+        if (hasEncounters && !policy.TryGetProperty("combat", out _) && !inheritedCombat && _rules.OfType(DefinitionTypes.Combat).Count() != 1)
         {
             Error(area, "area.wandering", path, "Wandering encounters need \"combat\" when the module set does not define a single combat definition.");
         }

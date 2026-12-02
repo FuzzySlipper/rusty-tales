@@ -462,6 +462,177 @@ public sealed class ExplorationStepTests
         Assert.Contains(badRules.Diagnostics, d => d.Rule == "spell.field" && d.JsonPath!.EndsWith(".duration_steps", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void TeleportArrivalAppliesAntiMagicAndSpinnerHazardsWithoutAdvancingSteps()
+    {
+        using TempModules modules = new();
+        WriteStepRuleset(modules);
+        modules.Write("rules/recall.json", """
+            [
+              {
+                "type": "spell", "id": "recall", "name": "Recall", "lists": { "mage": 1 },
+                "range": "Self", "duration": "Instant", "area": "Party", "casting_time": "1 action", "description": "Return to start.",
+                "field": { "target": "none", "return_to_start": true }
+              }
+            ]
+            """);
+        modules.Write("art/module.json", """
+            { "format": 1, "id": "art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test" }
+            """);
+        modules.Write("tp/module.json", """
+            { "format": 1, "id": "tp", "kind": "campaign", "version": "0.1.0", "title": "Teleport Hazards", "requires": [{ "id": "rules", "version": "^0.1.0" }, { "id": "art", "version": "^0.1.0" }], "provenance": "Test" }
+            """);
+        modules.Write("tp/campaign.json", """
+            [
+              { "type": "campaign", "id": "tp", "name": "TP", "start": { "area": "maze", "entry": "start" }, "party": { "min": 1, "max": 1 } },
+              { "type": "event", "id": "to_antimagic", "kind": "teleport", "area": "maze", "entry": "null_zone" },
+              { "type": "event", "id": "to_spinner", "kind": "teleport", "area": "maze", "entry": "spin_zone" },
+              {
+                "type": "area", "id": "maze", "name": "Maze",
+                "map": [
+                  "+--+--+--+",
+                  "|        |",
+                  "+--+--+--+"
+                ],
+                "cells": [
+                  { "at": [0, 0], "antimagic": true },
+                  { "at": [1, 0], "darkness": true, "antimagic": true },
+                  { "at": [2, 0], "spinner": true }
+                ],
+                "entries": {
+                  "start": { "at": [0, 0], "facing": "east" },
+                  "null_zone": { "at": [1, 0], "facing": "east" },
+                  "spin_zone": { "at": [2, 0], "facing": "east" }
+                }
+              }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "tp"), [modules.Root]);
+        Assert.Empty(set.Diagnostics);
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.Find(DefinitionTypes.Campaign, "tp:tp", out _)!;
+        Definition litCond = rules.Find(DefinitionTypes.Condition, "rules:lit", out _)!;
+        Definition toAntiMagic = rules.Find(DefinitionTypes.Event, "tp:to_antimagic", out _)!;
+        Definition toSpinner = rules.Find(DefinitionTypes.Event, "tp:to_spinner", out _)!;
+
+        List<ModuleDiagnostic> problems = [];
+        Character mage = CharacterRules.Create(rules, Character.StampsOf(set), new CreationRequest("Vera", "rules:mage", null), new DiceRoller(DeterministicRandom.Shared, 1, "vera"), problems)!;
+        mage.Spells.Add(rules.Find(DefinitionTypes.Spell, "rules:lantern_light", out _)!);
+        mage.Spells.Add(rules.Find(DefinitionTypes.Spell, "rules:recall", out _)!);
+
+        // 1. Teleport into an antimagic+darkness cell dispels lit immediately without advancing ElapsedSteps!
+        CampaignState state = CampaignRunner.NewState(rules, campaign, [mage], 10);
+        // Move to non-antimagic cell (2,0) first so we can cast lantern_light.
+        state.X = 2;
+        state.Y = 0;
+        CampaignRunner runner = new(rules, state);
+        runner.Execute("cast 1 lantern_light", DeterministicRandom.Shared);
+        Assert.Contains(litCond, state.Party[0].Conditions);
+        long stepsBefore = state.ElapsedSteps;
+
+        IReadOnlyList<PlayFact> tpFacts = runner.RunEvent(toAntiMagic, DeterministicRandom.Shared);
+        Assert.Equal(stepsBefore, state.ElapsedSteps);
+        Assert.DoesNotContain(litCond, state.Party[0].Conditions);
+        Assert.Contains(tpFacts, f => f is SceneConditionFact { Applied: false, Condition: "Lit" });
+
+        // 2. Teleport into a spinner cell rotates facing across seeds rather than staying fixed at entry facing East.
+        HashSet<Facing> facings = [];
+        for (ulong seed = 1; seed <= 20; seed++)
+        {
+            CampaignState spinState = CampaignRunner.NewState(rules, campaign, [mage], seed);
+            CampaignRunner spinRunner = new(rules, spinState);
+            spinRunner.RunEvent(toSpinner, DeterministicRandom.Shared);
+            facings.Add(spinState.Facing);
+        }
+
+        Assert.True(facings.Count > 1, "Expected teleport arrival onto a spinner cell to rotate facing.");
+
+        // 3. return_to_start landing on an antimagic start cell also dispels lit.
+        state.X = 2;
+        state.Y = 0;
+        runner.Execute("cast 1 lantern_light", DeterministicRandom.Shared);
+        Assert.Contains(litCond, state.Party[0].Conditions);
+        runner.Execute("cast 1 recall", DeterministicRandom.Shared);
+        Assert.Equal((0, 0), (state.X, state.Y));
+        Assert.DoesNotContain(litCond, state.Party[0].Conditions);
+    }
+
+    [Fact]
+    public void ZoneWanderingPolicyInheritsAreaCombatWhenMultipleCombatsExist()
+    {
+        using TempModules modules = new();
+        WriteStepRuleset(modules);
+        // Add a second combat definition (`rules:skirmish`) so wandering must specify combat explicitly!
+        modules.Write("rules/second_combat.json", """
+            [
+              {
+                "type": "combat", "id": "skirmish", "name": "Skirmish", "track": "hp", "defeated": "self.hp <= 0",
+                "initiative": "self.mind", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat",
+                "round_seconds": 6, "round_limit": 10, "budget": [{ "id": "action", "per_turn": 1 }]
+              },
+              {
+                "type": "monster", "id": "bat", "name": "Cave Bat", "xp": 15, "tracks": { "hp": "4" },
+                "stats": { "mind": 6 },
+                "actions": [{ "action": "strike", "damage": "1" }]
+              }
+            ]
+            """);
+        modules.Write("art/module.json", """
+            { "format": 1, "id": "art", "kind": "assets", "version": "0.1.0", "title": "Art", "requires": [], "provenance": "Test" }
+            """);
+        modules.Write("zone/module.json", """
+            { "format": 1, "id": "zone", "kind": "campaign", "version": "0.1.0", "title": "Zone Inherit", "requires": [{ "id": "rules", "version": "^0.1.0" }, { "id": "art", "version": "^0.1.0" }], "provenance": "Test" }
+            """);
+        modules.Write("zone/campaign.json", """
+            [
+              { "type": "campaign", "id": "zone", "name": "Zone Inherit", "start": { "area": "cave", "entry": "in" }, "party": { "min": 1, "max": 1 } },
+              { "type": "encounter", "id": "slimes", "name": "Slime Patrol", "monsters": [{ "monster": "rules:slime", "count": "1" }] },
+              { "type": "encounter", "id": "bats", "name": "Bat Lair", "monsters": [{ "monster": "rules:bat", "count": "1" }] },
+              {
+                "type": "area", "id": "cave", "name": "Cave",
+                "map": [
+                  "+--+--+",
+                  "|     |",
+                  "+--+--+"
+                ],
+                "cells": [
+                  { "at": [1, 0], "zone": "lair" }
+                ],
+                "wandering": {
+                  "combat": "rules:skirmish",
+                  "chance": 0.0,
+                  "every": 1,
+                  "encounters": [{ "encounter": "slimes", "weight": 1 }],
+                  "zones": {
+                    "lair": {
+                      "chance": 1.0,
+                      "every": 1,
+                      "encounters": [{ "encounter": "bats", "weight": 1 }]
+                    }
+                  }
+                },
+                "entries": { "in": { "at": [0, 0], "facing": "east" } }
+              }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "zone"), [modules.Root]);
+        Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}")));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.Find(DefinitionTypes.Campaign, "zone:zone", out _)!;
+
+        List<ModuleDiagnostic> problems = [];
+        Character mage = CharacterRules.Create(rules, Character.StampsOf(set), new CreationRequest("Vera", "rules:mage", null), new DiceRoller(DeterministicRandom.Shared, 1, "vera"), problems)!;
+        CampaignState state = CampaignRunner.NewState(rules, campaign, [mage], 5);
+        CampaignRunner runner = new(rules, state);
+
+        // Step east into the lair zone -> must trigger Bat Lair using the inherited `rules:skirmish` combat!
+        IReadOnlyList<PlayFact> facts = runner.Execute("forward", DeterministicRandom.Shared);
+        FightFact fight = Assert.Single(facts.OfType<FightFact>());
+        Assert.Equal("Bat Lair", fight.Encounter);
+    }
+
     private static void WriteStepRuleset(TempModules modules)
     {
         modules.Write("rules/module.json", """

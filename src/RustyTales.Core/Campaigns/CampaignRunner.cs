@@ -1127,7 +1127,17 @@ public sealed partial class CampaignRunner
                 Definition area = _rules.Reference(evt, "$.area");
                 ClearPresentation();
                 PlaceAt(_state, area, area.Json.GetProperty("entries").GetProperty(json.GetProperty("entry").GetString()!));
+                if (CellFlag(_state.Area, _state.X, _state.Y, "spinner"))
+                {
+                    _state.Facing = (Facing)(dice.Roll(1, 4) - 1);
+                }
+
                 facts.Add(new ArrivedFact(area.Name, _state.X, _state.Y, _state.Facing));
+                if (CellFlag(_state.Area, _state.X, _state.Y, "antimagic"))
+                {
+                    DispelAntiMagicConditions(facts);
+                }
+
                 return Next(evt, "$.next");
             case "treasure":
                 return Treasure(evt, dice, facts);

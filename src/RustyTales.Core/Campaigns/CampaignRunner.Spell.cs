@@ -302,7 +302,16 @@ public sealed partial class CampaignRunner
             string startEntry = _state.Campaign.Json.GetProperty("start").GetProperty("entry").GetString()!;
             ClearPresentation();
             PlaceAt(_state, startArea, startArea.Json.GetProperty("entries").GetProperty(startEntry));
+            if (CellFlag(_state.Area, _state.X, _state.Y, "spinner"))
+            {
+                _state.Facing = (Facing)(dice.Roll(1, 4) - 1);
+            }
+
             facts.Add(new ArrivedFact(startArea.Name, _state.X, _state.Y, _state.Facing));
+            if (CellFlag(_state.Area, _state.X, _state.Y, "antimagic"))
+            {
+                DispelAntiMagicConditions(facts);
+            }
         }
     }
 }
