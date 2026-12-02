@@ -194,8 +194,10 @@ internal static class SchemaCommand
                     "tales puppet orbit bake <char-dir> [--clip walk|idle|attack|recoil|turn360] [--facing all8|s|...] [--height 160] [--interp] [--outfit-bank <dir>] [--head-bank <dir>] [--weapon <png>] [--weapon-hand l|r] [--mocap <file.glb>] [--mocap-clip <name>] [--preview-mp4 <mp4>]",
                     "tales puppet orbit wardrobe <wardrobe-dir> --kind outfit|head --id <id> --comfy HOST:PORT [--seed N]",
                     "tales puppet orbit vdtm-proxy <char-dir> --comfy HOST:PORT [--seed 42] [--tris 20000] [--two-view]",
-                    "tales puppet orbit vdtm-export <char-dir> [--out <file.rvdtm>] [--clips idle,walk,attack,recoil] [--mocap name=file.glb[:clip[:l|r]]] [--max-vram-mb 4.65]",
+                    "tales puppet orbit vdtm-face <char-dir> --comfy HOST:PORT [--cell-res 256] [--detail-match 0.55] [--skin-match 0.80] [--rebuild-atlas]",
+                    "tales puppet orbit vdtm-export <char-dir> [--out <file.rvdtm>] [--clips idle,walk,attack,recoil] [--mocap name=file.glb[:clip[:l|r]]] [--max-tex-dim 256|512] [--max-vram-mb 4.65] [--no-face]",
                     "tales puppet orbit vdtm-engine <rvdtm-or-char-dir> --out-dir <module-dir>/puppets [--name <id>] [--sharpness 10.0] [--wardrobe outfit:<choice>=<file.vdtm>]",
+                    "tales puppet orbit vdtm-view <file.rvdtm|char-dir|workspace> [--host 127.0.0.1] [--port 8976] [--no-open]",
                     "tales puppet orbit vdtm-bake <char-dir> [--gpu] [--rvdtm <file.rvdtm>] [--head-rvdtm <file.rvdtm>] [--proxy <glb>] [--outfit-dir <dir>] [--head-dir <dir>] [--clip walk|idle|attack|recoil|turn360] [--facing all8|s|...] [--height 160] [--pitch <deg>] [--weapon <png>] [--weapon-hand l|r] [--mocap <file.glb>] [--mocap-clip <name>] [--out-dir <dir>]",
                 },
                 defaultClips = new[]
