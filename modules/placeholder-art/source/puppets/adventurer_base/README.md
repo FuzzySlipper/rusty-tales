@@ -18,14 +18,14 @@ An unarmed, unarmored neutral humanoid base body in the **Rusty Dagger** concept
 | Metric | Value |
 | --- | --- |
 | Mannequin framing gate | `pass` (`0` clipped px, `82.8%` vertical fill, `21.44 cm` arm clearance, `0.0 cm` symmetry error) |
-| Alignment IoU (`fit.align_iou`) | `0.8533` |
+| Alignment IoU (`fit.align_iou`) | `0.8602` |
 | Multi-view agreement (`fit.views_agree.mean`) | `0.9182` (min `0.8904`) |
-| Perforation (`fit.perforation.holes_mean`) | `0.21` (max `2`, max area `0.0004`) |
-| Unseen surface area | `2.73%` (`head 0.91%`, `torso 0.40%`) |
-| Own-view MAE | `7.46` (`fallback 0.0%`) |
-| `walk` stretch / inside-out | `0.13%` / `0.00%` (`p99 = 1.181`) |
-| `attack` stretch / inside-out | `2.25%` / `0.07%` (`p99 = 1.337`) |
-| Engine `rusty asset check` (`export/adventurer_base.vdtm`) | `admitted: true`, `diagnostics: []` |
+| Perforation (`fit.perforation.holes_mean`) | `0.29` (max `3`, max area `0.0021`) |
+| Unseen surface area | `2.94%` (`head 0.74%`, `torso 0.10%`) |
+| Own-view MAE | `7.41` (`fallback 0.0%`) |
+| `walk` stretch / inside-out | `0.10%` / `0.01%` (`p99 = 1.168`) |
+| `attack` stretch / inside-out | `1.55%` / `0.14%` (`p99 = 1.304`) |
+| Engine `rusty asset check` (`export/adventurer_base.vdtm.glb`) | `admitted: true`, `diagnostics: []` |
 
 ## Rebuild
 
