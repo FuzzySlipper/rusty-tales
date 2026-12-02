@@ -3,247 +3,621 @@ using System.Text;
 
 namespace RustyTales.Core.Authoring.Frua;
 
-/// <summary>Standard FRUA binary event opcodes (1..26).</summary>
+/// <summary>Authentic FRUA <c>ENCR</c> event opcodes (0..38).</summary>
 public enum FruaEventType : byte
 {
+    Null = 0,
     Combat = 1,
     TextStatement = 2,
-    Camp = 3,
-    GiveTreasure = 4,
-    SmallTown = 5,
-    Tavern = 6,
-    TavernTales = 7,
-    Temple = 8,
-    Shop = 9,
-    TrainingHall = 10,
-    Vault = 11,
-    QuestionYesNo = 12,
-    QuestionList = 13,
-    QuestionButton = 14,
-    Damage = 15,
-    Heal = 16,
-    TransferModule = 17,
+    GiveTreasure = 3,
+    Damage = 4,
+    Stairs = 5,
+    TrainingHall = 6,
+    Tavern = 7,
+    Shop = 8,
+    Temple = 9,
+    QuestionButton = 10,
+    TransferModule = 11,
+    GuidedTour = 12,
+    AddNpc = 13,
+    NpcSays = 14,
+    Encounter = 15,
+    Utilities = 16,
+    Sounds = 17,
     WhoTries = 18,
     WhoPays = 19,
-    QuestStage = 20,
-    LogicBlock = 21,
-    GiveItem = 22,
-    TakeItem = 23,
-    AddNpc = 24,
-    RemoveNpc = 25,
+    EnterPassword = 20,
+    QuestionList = 21,
+    SmallTown = 22,
+    Chain = 23,
+    Vault = 24,
+    CombatTreasure = 25,
     GainExperience = 26,
-    End = 27,
-    Utilities = 28,
+    PassTime = 27,
+    Camp = 29,
+    RemoveNpc = 32,
+    PickOneCombat = 33,
+    Teleporter = 34,
+    QuestStage = 35,
+    QuestionYesNo = 36,
+    TavernTales = 37,
+    SpecialItem = 38,
 }
 
-/// <summary>One decoded FRUA binary event node from <c>LEVEL###.DAT</c> or <c>EVENT###.DAT</c>.</summary>
+/// <summary>When an event's <c>chainEvent</c> auto-chain fires (bits 1..2 of byte 1).</summary>
+public enum FruaChainTrigger : byte
+{
+    Always = 0,
+    IfHappens = 2,
+    IfDoesNotHappen = 4,
+}
+
+/// <summary>Event trigger condition mask (bits 3..7 of byte 1, i.e. <c>byte1 &amp; 0xF8</c>).</summary>
+public enum FruaConditionType : byte
+{
+    Always = 0,
+    PartyHasSpecialItem = 8,
+    PartyDoesNotHaveSpecialItem = 16,
+    DayTime = 24,
+    NightTime = 32,
+    RandomPercentage = 40,
+    PartyIsSearching = 48,
+    PartyIsNotSearching = 56,
+    FacingDirection = 64,
+    QuestComplete = 72,
+    QuestFailed = 80,
+    QuestInProgress = 88,
+    DetectingTraps = 96,
+    NotDetectingTraps = 104,
+    CanSeeInvisible = 112,
+    CannotSeeInvisible = 120,
+    ClassInParty = 128,
+    RaceInParty = 136,
+}
+
+/// <summary>One monster-group slot inside a FRUA Combat / PickOneCombat event.</summary>
+public sealed record FruaMonsterGroup(byte MonsterId, byte Count, bool Friendly);
+
+/// <summary>One decoded 20-byte FRUA <c>ENCR</c> event record.</summary>
 public sealed record FruaEventRecord(
     int LevelNumber,
     int EventIndex,
     string SourceFile,
     FruaEventType EventType,
     bool DoOnlyOnce,
+    FruaChainTrigger ChainTrigger,
+    FruaConditionType ConditionType,
+    byte ConditionParam,
+    byte ChainEventIndex,
+    byte[] Payload,
+    // Decoded opcode-specific convenience fields:
     ushort TextStringId,
-    ushort PictureId,
-    ushort NextEventIndex,
-    ushort FailEventIndex,
-    ushort Param1,
-    ushort Param2,
-    ushort Param3,
-    ushort Param4,
-    ushort[] OptionEventIndices,
-    ushort[] OptionLabelStringIds);
+    ushort[] TextStringIds,
+    byte PictureId,
+    IReadOnlyList<FruaMonsterGroup> MonsterGroups,
+    uint TreasurePlatinum,
+    ushort TreasureGems,
+    ushort TreasureJewelry,
+    bool TreasureIdentified,
+    byte[] TreasureItemIds,
+    byte DamageTarget,
+    byte DamageSaveMode,
+    byte DamageAttacks,
+    byte DamageDice,
+    byte DamageSides,
+    sbyte DamageBonus,
+    byte DestLevel,
+    byte DestX,
+    byte DestY,
+    string DestFacing,
+    bool UseEntryPoint,
+    byte DestEntryPoint,
+    byte YesEventIndex,
+    byte NoEventIndex,
+    ushort YesTextId,
+    ushort NoTextId,
+    ushort OptionLabelsStringId,
+    byte[] OptionEventIndices,
+    byte CheckOperation,
+    byte CheckValue,
+    byte PayType,
+    ushort PayAmount,
+    byte SuccessEventIndex,
+    byte FailEventIndex,
+    ushort SuccessTextId,
+    ushort FailTextId,
+    uint ExperienceAmount,
+    bool ExperienceActiveOnly,
+    byte QuestOrSpecialCode,
+    byte QuestStageValue,
+    bool TakeSpecialItem,
+    byte NpcIndex,
+    byte UtilityOp,
+    byte UtilityTarget,
+    byte UtilityValue,
+    byte TempleMaxSpellLevel,
+    ushort TemplePromptTextId,
+    byte ShopCostModifier);
 
 /// <summary>
-/// Parses FRUA binary string tables (<c>STRG###.DAT</c>) and binary event chains
-/// (<c>LEVEL###.DAT</c> / <c>EVENT###.DAT</c>).
+/// Parses authentic FRUA embedded <c>ENCR</c> 20-byte event tables (100 records)
+/// and embedded <c>STRG</c> 6-bit packed string pools (up to 400 strings).
 /// </summary>
 public static class FruaEventParser
 {
-    public const int EventRecordSize = 48;
-    private static readonly byte[] EventMagic = "FREV"u8.ToArray();
-    private static readonly byte[] StringMagic = "FRST"u8.ToArray();
+    public const int EncrRecordSize = 20;
+    public const int MaxEncrEvents = 100;
+    public const int MaxGeoStrings = 400;
+    public const int MaxGeoStringLength = 228;
+    public const int StrgHeaderSize = 6;
+    public const int StrgSectionSize = 7168;
 
     /// <summary>
-    /// Parses a FRUA string table (<c>STRG###.DAT</c>): either length-prefixed <c>FRST</c>
-    /// table (<c>FRST</c> + uint16 count + [uint16 len + ASCII bytes]*) or classic
-    /// null-terminated packed ASCII string bank. Returns a 1-based string lookup.
+    /// Decodes a FRUA <c>STRG</c> 6-bit packed string table (7168-byte chunk payload:
+    /// 6-byte header + 400-byte length table + 6762-byte packed character buffer;
+    /// also accepts the 6762+402 layout starting at offset +4).
+    /// Returns a 1-based string dictionary matching FRUA event text IDs.
     /// </summary>
-    public static Dictionary<int, string> ParseStrings(ReadOnlySpan<byte> data)
+    public static Dictionary<int, string> ParseGeoStrings(ReadOnlySpan<byte> strgPayload)
     {
         Dictionary<int, string> strings = [];
-
-        if (data.Length >= 6 && data[..4].SequenceEqual(StringMagic))
+        if (strgPayload.Length < StrgHeaderSize + MaxGeoStrings)
         {
-            int count = BinaryPrimitives.ReadUInt16LittleEndian(data.Slice(4, 2));
-            int pos = 6;
-            for (int i = 1; i <= count && pos + 2 <= data.Length; i++)
-            {
-                int len = BinaryPrimitives.ReadUInt16LittleEndian(data.Slice(pos, 2));
-                pos += 2;
-                int actual = Math.Min(len, data.Length - pos);
-                strings[i] = Encoding.ASCII.GetString(data.Slice(pos, actual)).TrimEnd('\0');
-                pos += actual;
-            }
-
             return strings;
         }
 
-        // Classic null-terminated ASCII bank.
-        int id = 1;
-        int start = 0;
-        for (int i = 0; i < data.Length; i++)
+        // Standard 7168-byte STRG chunk payload:
+        //   [0..5]   6-byte header ([0..1]=capacity 6762, [2..3]=0xFFFF, [4..5]=total compressed length)
+        //   [6..405] 400-byte StringLength table (byte i = compressed byte count of string i+1; 0 or 255 = unused)
+        //   [406..]  6-bit MSB-first packed character buffer (4 chars per 3 bytes)
+        int lengthsOffset = strgPayload.Length >= StrgSectionSize ? StrgHeaderSize : 2;
+        int bodyOffset = lengthsOffset + MaxGeoStrings;
+        if (bodyOffset >= strgPayload.Length)
         {
-            if (data[i] == 0)
-            {
-                if (i > start)
-                {
-                    strings[id++] = Encoding.ASCII.GetString(data[start..i]);
-                }
-
-                start = i + 1;
-            }
+            return strings;
         }
 
-        if (start < data.Length)
+        ReadOnlySpan<byte> lengths = strgPayload.Slice(lengthsOffset, MaxGeoStrings);
+        ReadOnlySpan<byte> body = strgPayload[bodyOffset..];
+
+        int cursor = 0;
+        for (int i = 0; i < MaxGeoStrings; i++)
         {
-            strings[id] = Encoding.ASCII.GetString(data[start..]);
+            byte packedLen = lengths[i];
+            if (packedLen == 0 || packedLen == 255)
+            {
+                continue;
+            }
+
+            if (cursor >= body.Length)
+            {
+                break;
+            }
+
+            int available = Math.Min(packedLen, body.Length - cursor);
+            string decoded = DecodeSixBitString(body.Slice(cursor, available));
+            if (decoded.Length > 0)
+            {
+                strings[i + 1] = decoded;
+            }
+
+            cursor += packedLen;
         }
 
         return strings;
     }
 
-    public static byte[] WriteStrings(IReadOnlyList<string> strings)
+    /// <summary>
+    /// Decodes one FRUA 6-bit MSB-first packed string:
+    /// <list type="bullet">
+    /// <item>Code 0: end-of-string terminator.</item>
+    /// <item>Codes 1..31: ASCII <c>code | 0x40</c> (<c>'A'..'Z'</c>, <c>'['</c>, <c>'\\'</c>, <c>']'</c>, <c>'^'</c>, <c>'_'</c>).</item>
+    /// <item>Codes 32..63: literal ASCII (<c>' '</c>..<c>'?'</c>).</item>
+    /// </list>
+    /// </summary>
+    public static string DecodeSixBitString(ReadOnlySpan<byte> packed)
     {
-        using MemoryStream ms = new();
-        ms.Write(StringMagic);
-        Span<byte> u16 = stackalloc byte[2];
-        BinaryPrimitives.WriteUInt16LittleEndian(u16, (ushort)strings.Count);
-        ms.Write(u16);
-        foreach (string s in strings)
+        StringBuilder sb = new(Math.Min(MaxGeoStringLength, packed.Length * 4 / 3 + 1));
+        int bitPattern = 0;
+        int bitCount = 0;
+
+        for (int byteIdx = 0; byteIdx < packed.Length && sb.Length < MaxGeoStringLength; byteIdx++)
         {
-            byte[] bytes = Encoding.ASCII.GetBytes(s);
-            BinaryPrimitives.WriteUInt16LittleEndian(u16, (ushort)bytes.Length);
-            ms.Write(u16);
-            ms.Write(bytes);
+            byte b = packed[byteIdx];
+            for (int bit = 7; bit >= 0; bit--)
+            {
+                bitPattern = (bitPattern << 1) | ((b >> bit) & 1);
+                bitCount++;
+                if (bitCount == 6)
+                {
+                    if (bitPattern == 0)
+                    {
+                        return sb.ToString();
+                    }
+
+                    char ch = bitPattern <= 31 ? (char)(bitPattern | 0x40) : (char)bitPattern;
+                    sb.Append(ch);
+                    bitPattern = 0;
+                    bitCount = 0;
+                    if (sb.Length >= MaxGeoStringLength)
+                    {
+                        return sb.ToString();
+                    }
+                }
+            }
         }
 
-        return ms.ToArray();
+        return sb.ToString();
     }
 
     /// <summary>
-    /// Parses a binary FRUA event table (<c>LEVEL###.DAT</c> or <c>EVENT###.DAT</c>).
-    /// Layout: optional 6-byte <c>FREV</c> + uint16 count header, followed by 48-byte
-    /// fixed-width event records:
-    /// <list type="bullet">
-    /// <item><c>0..1</c>: EventIndex (1-based; 0 uses sequential index).</item>
-    /// <item><c>2</c>: EventType (<see cref="FruaEventType"/>).</item>
-    /// <item><c>3</c>: Flags (bit 0 = DoOnlyOnce).</item>
-    /// <item><c>4..5</c>: TextStringId (1-based into <c>STRG###.DAT</c>).</item>
-    /// <item><c>6..7</c>: PictureId (1-based art ID in <c>.DAX</c>/<c>.TLB</c>).</item>
-    /// <item><c>8..9</c>: NextEventIndex (primary / success / win chain).</item>
-    /// <item><c>10..11</c>: FailEventIndex (secondary / fail / refused / no chain).</item>
-    /// <item><c>12..19</c>: Param1..Param4 (uint16 × 4, opcode-specific).</item>
-    /// <item><c>20..29</c>: OptionEventIndices[5] (uint16 × 5).</item>
-    /// <item><c>30..39</c>: OptionLabelStringIds[5] (uint16 × 5).</item>
-    /// <item><c>40..47</c>: Reserved.</item>
-    /// </list>
+    /// Parses a FRUA <c>ENCR</c> event table (100 × 20-byte event records, 1-based index 1..100).
     /// </summary>
-    public static List<FruaEventRecord> ParseEvents(ReadOnlySpan<byte> data, int levelNumber, string sourceFile)
+    public static List<FruaEventRecord> ParseEncrEvents(ReadOnlySpan<byte> encrPayload, int levelNumber, string sourceFile)
     {
         List<FruaEventRecord> events = [];
-        int start = 0;
-        int count = data.Length / EventRecordSize;
+        int count = Math.Min(MaxEncrEvents, encrPayload.Length / EncrRecordSize);
 
-        if (data.Length >= 6 && data[..4].SequenceEqual(EventMagic))
+        for (int i = 0; i < count; i++)
         {
-            count = BinaryPrimitives.ReadUInt16LittleEndian(data.Slice(4, 2));
-            start = 6;
-        }
+            ReadOnlySpan<byte> rec = encrPayload.Slice(i * EncrRecordSize, EncrRecordSize);
+            byte typeByte = rec[0];
+            byte triggerByte = rec[1];
+            byte condParam = rec[2];
+            byte chainEvent = rec[3];
 
-        for (int i = 0; i < count && start + (i + 1) * EventRecordSize <= data.Length; i++)
-        {
-            ReadOnlySpan<byte> rec = data.Slice(start + i * EventRecordSize, EventRecordSize);
-            byte typeByte = rec[2];
-            if (typeByte == 0)
+            if (typeByte == 0 && chainEvent == 0)
             {
                 continue;
             }
 
-            ushort rawIdx = BinaryPrimitives.ReadUInt16LittleEndian(rec.Slice(0, 2));
-            int eventIndex = rawIdx > 0 ? rawIdx : i + 1;
-            bool once = (rec[3] & 0x01) != 0;
-            ushort textId = BinaryPrimitives.ReadUInt16LittleEndian(rec.Slice(4, 2));
-            ushort picId = BinaryPrimitives.ReadUInt16LittleEndian(rec.Slice(6, 2));
-            ushort nextId = BinaryPrimitives.ReadUInt16LittleEndian(rec.Slice(8, 2));
-            ushort failId = BinaryPrimitives.ReadUInt16LittleEndian(rec.Slice(10, 2));
-            ushort p1 = BinaryPrimitives.ReadUInt16LittleEndian(rec.Slice(12, 2));
-            ushort p2 = BinaryPrimitives.ReadUInt16LittleEndian(rec.Slice(14, 2));
-            ushort p3 = BinaryPrimitives.ReadUInt16LittleEndian(rec.Slice(16, 2));
-            ushort p4 = BinaryPrimitives.ReadUInt16LittleEndian(rec.Slice(18, 2));
+            FruaEventType eventType = (FruaEventType)typeByte;
+            bool doOnce = (triggerByte & 0x01) != 0;
+            FruaChainTrigger chainTrigger = (FruaChainTrigger)(triggerByte & 0x06);
+            FruaConditionType conditionType = (FruaConditionType)(triggerByte & 0xF8);
+            byte[] payload = rec.Slice(4, 16).ToArray();
 
-            ushort[] optEvents = new ushort[5];
-            ushort[] optLabels = new ushort[5];
-            for (int k = 0; k < 5; k++)
-            {
-                optEvents[k] = BinaryPrimitives.ReadUInt16LittleEndian(rec.Slice(20 + k * 2, 2));
-                optLabels[k] = BinaryPrimitives.ReadUInt16LittleEndian(rec.Slice(30 + k * 2, 2));
-            }
-
-            events.Add(new FruaEventRecord(
-                LevelNumber: levelNumber,
-                EventIndex: eventIndex,
-                SourceFile: sourceFile,
-                EventType: (FruaEventType)typeByte,
-                DoOnlyOnce: once,
-                TextStringId: textId,
-                PictureId: picId,
-                NextEventIndex: nextId,
-                FailEventIndex: failId,
-                Param1: p1,
-                Param2: p2,
-                Param3: p3,
-                Param4: p4,
-                OptionEventIndices: optEvents,
-                OptionLabelStringIds: optLabels));
+            events.Add(DecodeEventRecord(
+                levelNumber,
+                eventIndex: i + 1,
+                sourceFile,
+                eventType,
+                doOnce,
+                chainTrigger,
+                conditionType,
+                condParam,
+                chainEvent,
+                rec,
+                payload));
         }
 
         return events;
     }
 
-    public static byte[] WriteEvents(IReadOnlyList<FruaEventRecord> events)
+    private static FruaEventRecord DecodeEventRecord(
+        int levelNumber,
+        int eventIndex,
+        string sourceFile,
+        FruaEventType eventType,
+        bool doOnce,
+        FruaChainTrigger chainTrigger,
+        FruaConditionType conditionType,
+        byte conditionParam,
+        byte chainEvent,
+        ReadOnlySpan<byte> rec,
+        byte[] payload)
     {
-        byte[] buf = new byte[6 + events.Count * EventRecordSize];
-        EventMagic.CopyTo(buf, 0);
-        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(4, 2), (ushort)events.Count);
-        int pos = 6;
+        // Default fields; opcode-specific sections below populate what belongs to each FRUA opcode.
+        ushort textId = 0;
+        ushort[] textIds = [];
+        byte picId = rec[6];
+        List<FruaMonsterGroup> monsterGroups = [];
+        uint platinum = 0;
+        ushort gems = 0;
+        ushort jewelry = 0;
+        bool treasureIdentified = false;
+        byte[] treasureItems = [];
+        byte dmgTarget = 0;
+        byte dmgSave = 0;
+        byte dmgAttacks = 1;
+        byte dmgDice = 1;
+        byte dmgSides = 6;
+        sbyte dmgBonus = 0;
+        byte destLevel = (byte)levelNumber;
+        byte destX = 0;
+        byte destY = 0;
+        string destFacing = "north";
+        bool useEntryPoint = false;
+        byte destEntryPoint = 0;
+        byte yesEvent = 0;
+        byte noEvent = 0;
+        ushort yesText = 0;
+        ushort noText = 0;
+        ushort optLabelsId = 0;
+        byte[] optEvents = [];
+        byte checkOp = 0;
+        byte checkVal = 0;
+        byte payType = 12; // platinum
+        ushort payAmount = 0;
+        byte successEvent = 0;
+        byte failEvent = 0;
+        ushort successText = 0;
+        ushort failText = 0;
+        uint xpAmount = 0;
+        bool xpActiveOnly = false;
+        byte questCode = 0;
+        byte questStage = 0;
+        bool takeSpecial = false;
+        byte npcIndex = 0;
+        byte utilOp = 0;
+        byte utilTarget = 0;
+        byte utilValue = 0;
+        byte templeMaxLvl = 0;
+        ushort templePrompt = 0;
+        byte shopCostMod = 10;
 
-        foreach (FruaEventRecord ev in events)
+        switch (eventType)
         {
-            Span<byte> rec = buf.AsSpan(pos, EventRecordSize);
-            BinaryPrimitives.WriteUInt16LittleEndian(rec.Slice(0, 2), (ushort)ev.EventIndex);
-            rec[2] = (byte)ev.EventType;
-            rec[3] = (byte)(ev.DoOnlyOnce ? 1 : 0);
-            BinaryPrimitives.WriteUInt16LittleEndian(rec.Slice(4, 2), ev.TextStringId);
-            BinaryPrimitives.WriteUInt16LittleEndian(rec.Slice(6, 2), ev.PictureId);
-            BinaryPrimitives.WriteUInt16LittleEndian(rec.Slice(8, 2), ev.NextEventIndex);
-            BinaryPrimitives.WriteUInt16LittleEndian(rec.Slice(10, 2), ev.FailEventIndex);
-            BinaryPrimitives.WriteUInt16LittleEndian(rec.Slice(12, 2), ev.Param1);
-            BinaryPrimitives.WriteUInt16LittleEndian(rec.Slice(14, 2), ev.Param2);
-            BinaryPrimitives.WriteUInt16LittleEndian(rec.Slice(16, 2), ev.Param3);
-            BinaryPrimitives.WriteUInt16LittleEndian(rec.Slice(18, 2), ev.Param4);
+            case FruaEventType.Combat:
+            case FruaEventType.PickOneCombat:
+                textId = ReadU16(rec, 4);
+                for (int s = 0; s < 6; s++)
+                {
+                    byte countByte = rec[8 + s * 2];
+                    byte monsterId = rec[9 + s * 2];
+                    byte monCount = (byte)(countByte & 0x1F);
+                    if (monCount > 0 && monsterId > 0)
+                    {
+                        bool friendly = s switch
+                        {
+                            3 => (rec[10] & 0x20) != 0,
+                            4 => (rec[10] & 0x40) != 0,
+                            5 => (rec[10] & 0x80) != 0,
+                            _ => false,
+                        };
+                        monsterGroups.Add(new FruaMonsterGroup(monsterId, monCount, friendly));
+                    }
+                }
 
-            for (int k = 0; k < 5; k++)
+                break;
+
+            case FruaEventType.TextStatement:
             {
-                ushort oe = k < ev.OptionEventIndices.Length ? ev.OptionEventIndices[k] : (ushort)0;
-                ushort ol = k < ev.OptionLabelStringIds.Length ? ev.OptionLabelStringIds[k] : (ushort)0;
-                BinaryPrimitives.WriteUInt16LittleEndian(rec.Slice(20 + k * 2, 2), oe);
-                BinaryPrimitives.WriteUInt16LittleEndian(rec.Slice(30 + k * 2, 2), ol);
+                // Up to 5 LE text-id slots at bytes 8, 10, 12, 14, 16.
+                List<ushort> ids = [];
+                for (int slot = 0; slot < 5; slot++)
+                {
+                    ushort id = ReadU16(rec, 8 + slot * 2);
+                    if (id > 0)
+                    {
+                        ids.Add(id);
+                    }
+                }
+
+                // Some hand-crafted tools place a single text ID at [4..5] if [8..17] are zero.
+                if (ids.Count == 0)
+                {
+                    ushort fallback = ReadU16(rec, 4);
+                    if (fallback > 0) ids.Add(fallback);
+                }
+
+                textIds = [.. ids];
+                textId = textIds.Length > 0 ? textIds[0] : (ushort)0;
+                break;
             }
 
-            pos += EventRecordSize;
+            case FruaEventType.NpcSays:
+            {
+                textId = ReadU16(rec, 4);
+                List<ushort> ids = [];
+                if (textId > 0) ids.Add(textId);
+                for (int slot = 0; slot < 4; slot++)
+                {
+                    ushort id = ReadU16(rec, 8 + slot * 2);
+                    if (id > 0 && !ids.Contains(id)) ids.Add(id);
+                }
+
+                textIds = [.. ids];
+                if (textId == 0 && textIds.Length > 0) textId = textIds[0];
+                break;
+            }
+
+            case FruaEventType.GiveTreasure:
+            case FruaEventType.CombatTreasure:
+                picId = 0; // bytes 4..7 hold 24-bit platinum + identified bit
+                platinum = (uint)(rec[4] | (rec[5] << 8) | (rec[6] << 16));
+                treasureIdentified = (rec[7] & 0x80) != 0;
+                gems = ReadU16(rec, 8);
+                jewelry = ReadU16(rec, 10);
+                treasureItems = rec.Slice(12, 8).ToArray().Where(id => id > 0).ToArray();
+                break;
+
+            case FruaEventType.Damage:
+                textId = ReadU16(rec, 4);
+                dmgTarget = (byte)(rec[7] & 0x0C);
+                dmgSave = (byte)(rec[7] & 0x30);
+                dmgAttacks = Math.Max((byte)1, rec[8]);
+                dmgDice = Math.Max((byte)1, rec[9]);
+                dmgSides = Math.Max((byte)1, rec[10]);
+                dmgBonus = unchecked((sbyte)rec[11]);
+                break;
+
+            case FruaEventType.Stairs:
+            case FruaEventType.TransferModule:
+            case FruaEventType.Teleporter:
+                textId = ReadU16(rec, 4);
+                destFacing = DecodeTransferFacing((byte)(rec[7] & 0x0C));
+                destY = rec[8];
+                destX = rec[9];
+                useEntryPoint = (rec[12] & 0x01) != 0;
+                destEntryPoint = rec[13];
+                destLevel = eventType == FruaEventType.TransferModule && rec[14] > 0
+                    ? rec[14]
+                    : (byte)levelNumber;
+                break;
+
+            case FruaEventType.TrainingHall:
+            case FruaEventType.Tavern:
+            case FruaEventType.Vault:
+            case FruaEventType.Camp:
+            case FruaEventType.SmallTown:
+            case FruaEventType.TavernTales:
+            case FruaEventType.PassTime:
+                textId = ReadU16(rec, 4);
+                break;
+
+            case FruaEventType.Shop:
+                shopCostMod = rec[5];
+                break;
+
+            case FruaEventType.Temple:
+                templeMaxLvl = rec[4];
+                shopCostMod = rec[5];
+                textId = ReadU16(rec, 13);
+                templePrompt = ReadU16(rec, 15);
+                break;
+
+            case FruaEventType.QuestionButton:
+            case FruaEventType.QuestionList:
+                textId = ReadU16(rec, 4);
+                optLabelsId = ReadU16(rec, 8);
+                optEvents = [rec[10], rec[11], rec[12], rec[13], rec[14]];
+                break;
+
+            case FruaEventType.QuestionYesNo:
+                textId = ReadU16(rec, 4);
+                yesEvent = rec[8];
+                noEvent = rec[9];
+                yesText = ReadU16(rec, 10);
+                noText = ReadU16(rec, 12);
+                break;
+
+            case FruaEventType.WhoTries:
+                textId = ReadU16(rec, 4);
+                checkOp = (byte)(rec[7] & 0x3C);
+                checkVal = rec[8];
+                failText = ReadU16(rec, 11);
+                successText = ReadU16(rec, 13);
+                failEvent = rec[15];
+                successEvent = rec[16];
+                break;
+
+            case FruaEventType.WhoPays:
+                textId = ReadU16(rec, 4);
+                payType = (byte)(rec[7] & 0x0C);
+                payAmount = ReadU16(rec, 8);
+                failText = ReadU16(rec, 11);
+                successText = ReadU16(rec, 13);
+                failEvent = rec[15];
+                successEvent = rec[16];
+                break;
+
+            case FruaEventType.GainExperience:
+                textId = ReadU16(rec, 4);
+                xpActiveOnly = (rec[7] & 0x04) != 0;
+                xpAmount = BinaryPrimitives.ReadUInt32LittleEndian(rec.Slice(8, 4));
+                break;
+
+            case FruaEventType.QuestStage:
+                textId = ReadU16(rec, 4);
+                questCode = rec[8];
+                questStage = rec[9];
+                successEvent = rec[10];
+                failEvent = rec[11];
+                break;
+
+            case FruaEventType.SpecialItem:
+                textId = ReadU16(rec, 4);
+                takeSpecial = (rec[7] & 0x04) != 0;
+                questCode = rec[8];
+                break;
+
+            case FruaEventType.AddNpc:
+            case FruaEventType.RemoveNpc:
+                textId = ReadU16(rec, 4);
+                npcIndex = rec[8];
+                break;
+
+            case FruaEventType.Utilities:
+                picId = 0;
+                utilOp = rec[4];
+                utilTarget = rec[5];
+                utilValue = rec[6];
+                break;
+
+            default:
+                textId = ReadU16(rec, 4);
+                break;
         }
 
-        return buf;
+        return new FruaEventRecord(
+            LevelNumber: levelNumber,
+            EventIndex: eventIndex,
+            SourceFile: sourceFile,
+            EventType: eventType,
+            DoOnlyOnce: doOnce,
+            ChainTrigger: chainTrigger,
+            ConditionType: conditionType,
+            ConditionParam: conditionParam,
+            ChainEventIndex: chainEvent,
+            Payload: payload,
+            TextStringId: textId,
+            TextStringIds: textIds,
+            PictureId: picId,
+            MonsterGroups: monsterGroups,
+            TreasurePlatinum: platinum,
+            TreasureGems: gems,
+            TreasureJewelry: jewelry,
+            TreasureIdentified: treasureIdentified,
+            TreasureItemIds: treasureItems,
+            DamageTarget: dmgTarget,
+            DamageSaveMode: dmgSave,
+            DamageAttacks: dmgAttacks,
+            DamageDice: dmgDice,
+            DamageSides: dmgSides,
+            DamageBonus: dmgBonus,
+            DestLevel: destLevel,
+            DestX: destX,
+            DestY: destY,
+            DestFacing: destFacing,
+            UseEntryPoint: useEntryPoint,
+            DestEntryPoint: destEntryPoint,
+            YesEventIndex: yesEvent,
+            NoEventIndex: noEvent,
+            YesTextId: yesText,
+            NoTextId: noText,
+            OptionLabelsStringId: optLabelsId,
+            OptionEventIndices: optEvents,
+            CheckOperation: checkOp,
+            CheckValue: checkVal,
+            PayType: payType,
+            PayAmount: payAmount,
+            SuccessEventIndex: successEvent,
+            FailEventIndex: failEvent,
+            SuccessTextId: successText,
+            FailTextId: failText,
+            ExperienceAmount: xpAmount,
+            ExperienceActiveOnly: xpActiveOnly,
+            QuestOrSpecialCode: questCode,
+            QuestStageValue: questStage,
+            TakeSpecialItem: takeSpecial,
+            NpcIndex: npcIndex,
+            UtilityOp: utilOp,
+            UtilityTarget: utilTarget,
+            UtilityValue: utilValue,
+            TempleMaxSpellLevel: templeMaxLvl,
+            TemplePromptTextId: templePrompt,
+            ShopCostModifier: shopCostMod);
     }
+
+    private static ushort ReadU16(ReadOnlySpan<byte> rec, int offset) =>
+        BinaryPrimitives.ReadUInt16LittleEndian(rec.Slice(offset, 2));
+
+    private static string DecodeTransferFacing(byte bits) => bits switch
+    {
+        4 => "east",
+        8 => "south",
+        12 => "west",
+        _ => "north",
+    };
 }

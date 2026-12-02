@@ -1,16 +1,56 @@
 using System.Buffers.Binary;
+using System.Globalization;
 
 namespace RustyTales.Core.Authoring.Frua;
 
-/// <summary>One decoded FRUA binary item record (from <c>ITEMS.DAT</c> or <c>ITEM###.DAT</c>).</summary>
+/// <summary>One 16-byte item-class record from FRUA <c>ITEMS.DAT</c> (0-based class index 0..127).</summary>
+public sealed record FruaItemClassRecord(
+    int ClassIndex,
+    byte Location,
+    byte HandsRequired,
+    byte LargeDice,
+    byte LargeSides,
+    sbyte LargeBonus,
+    byte RateOfFire,
+    byte Protection,
+    byte CuttingOrBlunt,
+    byte MeleeClass,
+    byte SmallDice,
+    byte SmallSides,
+    sbyte SmallBonus,
+    byte Range,
+    byte ClassMask,
+    byte WeaponType);
+
+/// <summary>One 18-byte item-instance record from FRUA <c>ITEM.DAT</c> (1-based item ID 1..254).</summary>
+public sealed record FruaItemInstanceRecord(
+    int ItemId,
+    byte ClassIndex,
+    byte NameCode3,
+    byte NameCode2,
+    byte NameCode1,
+    ushort EncumbranceCoins,
+    ushort PricePlatinum,
+    sbyte MagicBonus,
+    sbyte SecondaryCode,
+    byte Ready,
+    byte IdentifiedMask,
+    bool Cursed,
+    byte BundleQuantity,
+    byte Charges,
+    byte MagicalEffectCode,
+    byte SpecialCode);
+
+/// <summary>Joined FRUA item definition combining an <c>ITEM.DAT</c> instance with its <c>ITEMS.DAT</c> class.</summary>
 public sealed record FruaItemRecord(
     int Index,
     string SourceFile,
     string Name,
     string? UnknownName,
+    string? BaseNameHint,
     byte LocationCode,
-    int Cost,
-    int Weight,
+    int PricePlatinum,
+    decimal Weight,
     byte DamageCount,
     byte DamageSides,
     sbyte DamageBonus,
@@ -23,14 +63,18 @@ public sealed record FruaItemRecord(
     bool Cursed,
     byte Charges,
     bool Usable,
+    bool IsScroll,
+    bool IsWeapon,
+    byte HandsRequired,
+    byte Range,
     byte ClassMask,
-    string? ExtendsBaseId,
-    bool IsPatchOverride);
+    byte MagicEffectCode,
+    byte SpecialCode);
 
 /// <summary>One decoded FRUA monster attack slot.</summary>
 public sealed record FruaMonsterAttack(byte Count, byte Sides, sbyte Bonus, string Verb);
 
-/// <summary>One decoded FRUA binary monster record (from <c>MONST###.DAT</c> or <c>MONST.DAT</c>).</summary>
+/// <summary>One decoded FRUA binary monster record (from 398-byte <c>MONST###.DAT</c>).</summary>
 public sealed record FruaMonsterRecord(
     int Index,
     string SourceFile,
@@ -46,363 +90,454 @@ public sealed record FruaMonsterRecord(
     bool Undead,
     byte ImmunityMask,
     ushort IconId,
-    IReadOnlyList<FruaMonsterAttack> Attacks,
-    string? ExtendsBaseId,
-    bool IsPatchOverride);
+    IReadOnlyList<FruaMonsterAttack> Attacks);
 
-/// <summary>Optional campaign metadata read from <c>GAME.DAT</c>.</summary>
-public sealed record FruaGameHeader(string Title, int StartLevel, int PartyMin, int PartyMax);
+/// <summary>Optional campaign metadata read from <c>GAME001.DAT</c> / <c>GAME.DAT</c>.</summary>
+public sealed record FruaGameHeader(string Title, int StartLevel, int StartEntry, int PartyMin, int PartyMax);
 
 /// <summary>
-/// Parses FRUA binary item databases (<c>ITEMS.DAT</c> / <c>ITEM###.DAT</c>),
-/// monster records (<c>MONST###.DAT</c> / <c>MONST.DAT</c>), <c>GAME.DAT</c>,
-/// and detects <c>CKIT.EXE</c> / <c>DIFF.TBL</c> / <c>*.PAT</c> binary hack files.
+/// Parses authentic FRUA binary database files:
+/// <list type="bullet">
+/// <item><c>ITEMS.DAT</c>: up to 128 × 16-byte item-class records (location, damage dice, AC protection, class mask).</item>
+/// <item><c>ITEM.DAT</c>: up to 254 × 18-byte item-instance records referencing <c>ITEMS.DAT</c> classes (name codes, weight in coins, price in platinum, magic bonuses, charges, curses).</item>
+/// <item><c>MONST###.DAT</c>: 398-byte FRUA character/monster records.</item>
+/// <item><c>GAME001.DAT</c> / <c>GAME.DAT</c>: 388-byte FRUA design settings header.</item>
+/// </list>
 /// </summary>
 public static class FruaDatabaseParser
 {
-    public const int NamedItemRecordSize = 64;
-    public const int CompactItemRecordSize = 16;
-    public const int MonsterRecordSize = 64;
-    public const int GameHeaderSize = 48;
+    public const int ItemClassRecordSize = 16;
+    public const int MaxItemClasses = 128;
+    public const int ItemInstanceRecordSize = 18;
+    public const int MaxItemInstances = 254;
+    public const int MonsterRecordSize = 398;
+    public const int GameSettingsSize = 388;
 
-    private static readonly byte[] NamedItemMagic = "FRIT"u8.ToArray();
-    private static readonly byte[] MonsterMagic = "FRMN"u8.ToArray();
-    private static readonly byte[] GameMagic = "FRGM"u8.ToArray();
+    /// <summary>
+    /// Clean, generic fantasy equipment vocabulary aligned to standard FRUA <c>ITEM.DAT</c>
+    /// name-word indices (supplemented/overridden whenever a design includes <c>VOCAB.TXT</c>
+    /// or <c>ITEM_VOCAB.TXT</c>). Contains only ordinary generic English equipment words.
+    /// </summary>
+    private static readonly IReadOnlyDictionary<int, string> DefaultItemVocab = new Dictionary<int, string>
+    {
+        [1] = "Battle Axe",
+        [2] = "Hand Axe",
+        [3] = "Club",
+        [4] = "Dagger",
+        [5] = "Dart",
+        [6] = "Hammer",
+        [7] = "Javelin",
+        [8] = "Mace",
+        [9] = "Morning Star",
+        [10] = "Military Pick",
+        [11] = "Awl Pike",
+        [12] = "Bolt",
+        [13] = "Scimitar",
+        [14] = "Spear",
+        [15] = "Quarter Staff",
+        [16] = "Bastard Sword",
+        [17] = "Broad Sword",
+        [18] = "Long Sword",
+        [19] = "Short Sword",
+        [20] = "Two-Handed Sword",
+        [21] = "Trident",
+        [22] = "Composite Long Bow",
+        [23] = "Composite Short Bow",
+        [24] = "Long Bow",
+        [25] = "Short Bow",
+        [26] = "Fine",
+        [27] = "Light Crossbow",
+        [28] = "Sling",
+        [29] = "Staff",
+        [30] = "Arrow",
+        [31] = "Leather",
+        [32] = "Ring",
+        [33] = "Scale",
+        [34] = "Chain",
+        [35] = "Banded",
+        [36] = "Plate",
+        [37] = "Shield",
+        [38] = "Cleric",
+        [39] = "Scroll",
+        [40] = "Mage",
+        [41] = "Helm",
+        [42] = "Belt",
+        [43] = "Robe",
+        [44] = "Cloak",
+        [45] = "Boots",
+        [46] = "Ring",
+        [47] = "Mail",
+        [48] = "Armor",
+        [49] = "of Protection",
+        [50] = "Bracers",
+        [51] = "Wand",
+        [52] = "Elixir",
+        [53] = "Potion",
+        [54] = "Amulet",
+        [55] = "Necklace",
+        [56] = "Girdle",
+        [72] = "Gauntlets",
+        [77] = "Bundle of",
+        [80] = "of Healing",
+        [81] = "of Extra Healing",
+        [82] = "of Speed",
+        [83] = "of Invisibility",
+        [84] = "of Fire",
+        [85] = "of Frost",
+        [86] = "of Lightning",
+        [90] = "of",
+        [100] = "Cursed",
+        [101] = "Magical",
+        [102] = "Silver",
+        [103] = "Iron",
+        [104] = "Steel",
+        [105] = "Obsidian",
+        [111] = "+1",
+        [112] = "+2",
+        [113] = "+3",
+        [114] = "+4",
+        [115] = "+5",
+        [116] = "-1",
+        [117] = "-2",
+        [118] = "-3",
+    };
 
-    /// <summary>Standard FRUA compact 16-byte <c>ITEMS.DAT</c> vocabulary fragments.</summary>
-    private static readonly string[] DefaultItemVocab =
-    [
-        "", "Battle Axe", "Hand Axe", "Club", "Dagger", "Dart", "Hammer", "Javelin",
-        "Mace", "Morning Star", "Military Pick", "Awl Pike", "Quarrel", "Scimitar", "Spear", "Quarter Staff",
-        "Bastard Sword", "Broad Sword", "Long Sword", "Short Sword", "Two-Handed Sword", "Trident", "Composite Long Bow", "Composite Short Bow",
-        "Long Bow", "Short Bow", "Sling", "Leather Armor", "Padded Armor", "Studded Leather", "Ring Mail", "Scale Mail",
-        "Chain Mail", "Splint Mail", "Banded Mail", "Plate Mail", "Field Plate", "Full Plate", "Shield", "Ring",
-        "Potion", "Scroll", "Wand", "Staff", "Cloak", "Boots", "Helm", "Gauntlets",
-        "Girdle", "Amulet", "Bracers", "Arrow", "Bolt", "Key", "Gem", "Jewelry",
-        "+1", "+2", "+3", "+4", "+5", "Cursed", "Magical", "Fine",
-        "Healing", "Extra Healing", "Fireball", "Lightning", "Protection", "Invisibility", "Speed", "Strength",
-    ];
-
+    /// <summary>
+    /// Parses a FRUA <c>GAME001.DAT</c> (388-byte settings record: title at 0..31,
+    /// start area at 48, 1-based start entry at 49) or plain <c>GAME.DAT</c>.
+    /// </summary>
     public static FruaGameHeader? TryParseGameHeader(ReadOnlySpan<byte> data)
     {
-        if (data.Length < GameHeaderSize)
+        if (data.Length < 32)
         {
             return null;
         }
 
-        if (data[..4].SequenceEqual(GameMagic))
-        {
-            string title = FruaGeoParser.ReadNullTerminatedAscii(data.Slice(4, 32));
-            int startLevel = Math.Max(1, (int)data[36]);
-            int minParty = Math.Clamp((int)data[37], 1, 6);
-            int maxParty = Math.Clamp((int)data[38], minParty, 6);
-            return new FruaGameHeader(title.Length > 0 ? title : "FRUA Module", startLevel, minParty, maxParty);
-        }
-
-        // Fallback: raw FRUA GAME.DAT stores null-terminated module title near offset 0.
-        string rawTitle = FruaGeoParser.ReadNullTerminatedAscii(data[..Math.Min(32, data.Length)]);
-        return rawTitle.Length > 0 ? new FruaGameHeader(rawTitle, 1, 1, 6) : null;
-    }
-
-    public static byte[] WriteGameHeader(FruaGameHeader header)
-    {
-        byte[] buf = new byte[GameHeaderSize];
-        GameMagic.CopyTo(buf, 0);
-        FruaGeoParser.WriteFixedAscii(buf.AsSpan(4, 32), header.Title);
-        buf[36] = (byte)header.StartLevel;
-        buf[37] = (byte)header.PartyMin;
-        buf[38] = (byte)header.PartyMax;
-        return buf;
+        string title = FruaGeoParser.ReadNullTerminatedAscii(data[..32]);
+        int startLevel = data.Length > 48 && data[48] > 0 ? data[48] : 1;
+        int startEntry = data.Length > 49 && data[49] > 0 ? data[49] : 1;
+        return new FruaGameHeader(
+            Title: title.Length > 0 ? title : "FRUA Module",
+            StartLevel: startLevel,
+            StartEntry: startEntry,
+            PartyMin: 1,
+            PartyMax: 6);
     }
 
     /// <summary>
-    /// Parses either extended 64-byte named FRUA item records (<c>FRIT</c> header + count + N×64 bytes)
-    /// or classic raw 16-byte <c>ITEMS.DAT</c> tables (16 bytes per record, up to 128 items).
+    /// Loads optional <c>VOCAB.TXT</c> / <c>ITEM_VOCAB.TXT</c> / <c>VOCABULARY.TXT</c> from
+    /// <paramref name="sourceDirectory"/> and layers its entries over <see cref="DefaultItemVocab"/>.
+    /// Supports both <c>index=word</c> / <c>index word</c> lines and sequential 1-based lines.
     /// </summary>
-    public static List<FruaItemRecord> ParseItems(ReadOnlySpan<byte> data, string sourceFile)
+    public static Dictionary<int, string> LoadVocabulary(string sourceDirectory)
     {
-        List<FruaItemRecord> items = [];
+        Dictionary<int, string> vocab = new(DefaultItemVocab);
 
-        if (data.Length >= 6 && data[..4].SequenceEqual(NamedItemMagic))
+        foreach (string file in Directory.EnumerateFiles(sourceDirectory, "*", SearchOption.AllDirectories)
+            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
         {
-            int count = BinaryPrimitives.ReadUInt16LittleEndian(data.Slice(4, 2));
-            int pos = 6;
-            for (int i = 0; i < count && pos + NamedItemRecordSize <= data.Length; i++)
+            string name = Path.GetFileName(file);
+            if (!name.Equals("VOCAB.TXT", StringComparison.OrdinalIgnoreCase)
+                && !name.Equals("ITEM_VOCAB.TXT", StringComparison.OrdinalIgnoreCase)
+                && !name.Equals("VOCABULARY.TXT", StringComparison.OrdinalIgnoreCase))
             {
-                items.Add(ReadNamedItem(data.Slice(pos, NamedItemRecordSize), i + 1, sourceFile));
-                pos += NamedItemRecordSize;
+                continue;
             }
 
-            return items;
+            int seqIndex = 1;
+            foreach (string rawLine in File.ReadLines(file))
+            {
+                string line = rawLine.Trim();
+                if (line.Length == 0 || line.StartsWith('#') || line.StartsWith("//", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                int eq = line.IndexOf('=');
+                if (eq > 0 && int.TryParse(line[..eq].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int eqIdx))
+                {
+                    vocab[eqIdx] = line[(eq + 1)..].Trim();
+                    continue;
+                }
+
+                int sp = line.IndexOfAny([' ', '\t', ':']);
+                if (sp > 0 && int.TryParse(line[..sp].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int spIdx))
+                {
+                    vocab[spIdx] = line[(sp + 1)..].Trim();
+                    continue;
+                }
+
+                vocab[seqIndex++] = line;
+            }
         }
 
-        // Classic 16-byte FRUA ITEMS.DAT table.
-        int compactCount = data.Length / CompactItemRecordSize;
-        for (int i = 0; i < compactCount; i++)
+        return vocab;
+    }
+
+    /// <summary>
+    /// Parses authentic 16-byte FRUA item-class records from <c>ITEMS.DAT</c> (up to 128 records, 0-based).
+    /// </summary>
+    public static Dictionary<int, FruaItemClassRecord> ParseItemClasses(ReadOnlySpan<byte> data)
+    {
+        Dictionary<int, FruaItemClassRecord> classes = [];
+        int count = Math.Min(MaxItemClasses, data.Length / ItemClassRecordSize);
+
+        for (int i = 0; i < count; i++)
         {
-            ReadOnlySpan<byte> rec = data.Slice(i * CompactItemRecordSize, CompactItemRecordSize);
+            ReadOnlySpan<byte> rec = data.Slice(i * ItemClassRecordSize, ItemClassRecordSize);
             if (IsAllZero(rec))
             {
                 continue;
             }
 
-            byte loc = rec[0];
-            string p3 = Vocab(rec[3]);
-            string p2 = Vocab(rec[2]);
-            string p1 = Vocab(rec[1]);
-            string name = string.Join(' ', new[] { p3, p2, p1 }.Where(s => s.Length > 0));
+            classes[i] = new FruaItemClassRecord(
+                ClassIndex: i,
+                Location: rec[0],
+                HandsRequired: rec[1],
+                LargeDice: rec[2],
+                LargeSides: rec[3],
+                LargeBonus: unchecked((sbyte)rec[4]),
+                RateOfFire: rec[5],
+                Protection: rec[6],
+                CuttingOrBlunt: rec[7],
+                MeleeClass: rec[8],
+                SmallDice: rec[9],
+                SmallSides: rec[10],
+                SmallBonus: unchecked((sbyte)rec[11]),
+                Range: rec[12],
+                ClassMask: rec[13],
+                WeaponType: rec[14]);
+        }
+
+        return classes;
+    }
+
+    /// <summary>
+    /// Parses authentic 18-byte FRUA item-instance records from <c>ITEM.DAT</c> (up to 254 records, 1-based).
+    /// </summary>
+    public static List<FruaItemInstanceRecord> ParseItemInstances(ReadOnlySpan<byte> data)
+    {
+        List<FruaItemInstanceRecord> instances = [];
+        int count = Math.Min(MaxItemInstances, data.Length / ItemInstanceRecordSize);
+
+        for (int i = 0; i < count; i++)
+        {
+            ReadOnlySpan<byte> rec = data.Slice(i * ItemInstanceRecordSize, ItemInstanceRecordSize);
+            if (IsAllZero(rec))
+            {
+                continue;
+            }
+
+            instances.Add(new FruaItemInstanceRecord(
+                ItemId: i + 1,
+                ClassIndex: rec[0],
+                NameCode3: rec[1],
+                NameCode2: rec[2],
+                NameCode1: rec[3],
+                EncumbranceCoins: BinaryPrimitives.ReadUInt16LittleEndian(rec.Slice(4, 2)),
+                PricePlatinum: BinaryPrimitives.ReadUInt16LittleEndian(rec.Slice(6, 2)),
+                MagicBonus: unchecked((sbyte)rec[8]),
+                SecondaryCode: unchecked((sbyte)rec[9]),
+                Ready: rec[10],
+                IdentifiedMask: rec[11],
+                Cursed: rec[12] != 0,
+                BundleQuantity: rec[13],
+                Charges: rec[14],
+                MagicalEffectCode: rec[15],
+                SpecialCode: rec[16]));
+        }
+
+        return instances;
+    }
+
+    /// <summary>
+    /// Joins <c>ITEM.DAT</c> 18-byte instance records with their referenced <c>ITEMS.DAT</c>
+    /// 16-byte class records and resolves item names via <paramref name="vocab"/>.
+    /// </summary>
+    public static List<FruaItemRecord> JoinItems(
+        IReadOnlyList<FruaItemInstanceRecord> instances,
+        IReadOnlyDictionary<int, FruaItemClassRecord> classes,
+        IReadOnlyDictionary<int, string> vocab,
+        string sourceFile)
+    {
+        List<FruaItemRecord> joined = new(instances.Count);
+
+        foreach (FruaItemInstanceRecord inst in instances)
+        {
+            classes.TryGetValue(inst.ClassIndex, out FruaItemClassRecord? cls);
+
+            string name = ComposeItemName(inst.NameCode1, inst.NameCode2, inst.NameCode3, mask: 0, vocab);
             if (name.Length == 0)
             {
-                name = $"Item {i + 1}";
+                name = $"Item {inst.ItemId}";
             }
 
-            int cost = BinaryPrimitives.ReadUInt16LittleEndian(rec.Slice(4, 2));
-            int weight = rec[6];
-            byte dmgCount = rec[7];
-            byte dmgSides = rec[8];
-            sbyte bonus = unchecked((sbyte)rec[9]);
-            sbyte acBase = unchecked((sbyte)rec[10]);
-            byte flags = rec[11];
-            byte charges = rec[12];
-            byte classMask = rec[13];
+            string? unknownName = null;
+            if (inst.IdentifiedMask != 0)
+            {
+                string masked = ComposeItemName(inst.NameCode1, inst.NameCode2, inst.NameCode3, inst.IdentifiedMask, vocab);
+                if (masked.Length > 0 && !masked.Equals(name, StringComparison.OrdinalIgnoreCase))
+                {
+                    unknownName = masked;
+                }
+            }
 
-            bool cursed = (flags & 0x01) != 0;
-            bool usable = (flags & 0x02) != 0;
+            // Compute a base-name hint for layering onto a base ruleset (e.g. "Long Sword +2" -> "Long Sword",
+            // "Plate Mail +1" -> "Plate Mail").
+            string? baseNameHint = DeriveBaseNameHint(inst.NameCode1, inst.NameCode2, inst.NameCode3, vocab);
 
-            items.Add(new FruaItemRecord(
-                Index: i + 1,
+            byte location = cls?.Location ?? 0;
+            bool isScroll = (inst.SpecialCode >= 1 && inst.SpecialCode <= 127)
+                || location is 11 or 12
+                || inst.NameCode1 == 39
+                || (inst.NameCode1 == 77 && inst.NameCode3 == 39);
+            bool isWeapon = cls is not null
+                && (cls.CuttingOrBlunt != 0 || (cls.Location == 0 && cls.SmallDice > 0 && cls.SmallSides > 0));
+            bool isAmmo = cls is not null && (cls.WeaponType == 18 || (cls.Location == 10 && !isScroll));
+            bool isUsable = isScroll
+                || (!isWeapon && !isAmmo && (inst.Charges > 0 || (inst.SpecialCode == 0 && inst.MagicalEffectCode > 0)));
+
+            // Protection decoding from ITEMS.DAT byte 6:
+            //   > 170: armor / bracers base AC = 188 - protection (e.g. 185 => AC 3, 180 => AC 8)
+            //   118..170: shield / protective gear AC bonus = protection - 128 (e.g. 129 => +1 shield)
+            sbyte acBase = 0;
+            sbyte acBonus = 0;
+            if (cls is not null)
+            {
+                if (cls.Protection > 170)
+                {
+                    acBase = (sbyte)Math.Clamp(188 - cls.Protection, -10, 10);
+                }
+                else if (cls.Protection > 117)
+                {
+                    acBonus = (sbyte)Math.Clamp(cls.Protection - 128, -10, 10);
+                }
+            }
+
+            if (!isWeapon && !isScroll)
+            {
+                sbyte bonus = inst.MagicBonus != 0 ? inst.MagicBonus : inst.SecondaryCode;
+                if (location == 2 || acBase > 0 || acBonus != 0 || location is 1 or 4 or 6 or 7 or 8 or 9)
+                {
+                    acBonus = (sbyte)Math.Clamp(acBonus + bonus, -20, 20);
+                }
+            }
+
+            byte smallDice = cls?.SmallDice ?? 0;
+            byte smallSides = cls?.SmallSides ?? 0;
+            sbyte smallBonus = isWeapon
+                ? (sbyte)Math.Clamp((cls?.SmallBonus ?? 0) + inst.MagicBonus, -30, 30)
+                : (cls?.SmallBonus ?? 0);
+
+            byte largeDice = cls?.LargeDice ?? 0;
+            byte largeSides = cls?.LargeSides ?? 0;
+            sbyte largeBonus = isWeapon
+                ? (sbyte)Math.Clamp((cls?.LargeBonus ?? 0) + inst.MagicBonus, -30, 30)
+                : (cls?.LargeBonus ?? 0);
+
+            sbyte attackBonus = isWeapon ? inst.MagicBonus : (sbyte)0;
+            decimal weightLbs = inst.EncumbranceCoins / 10m;
+
+            joined.Add(new FruaItemRecord(
+                Index: inst.ItemId,
                 SourceFile: sourceFile,
                 Name: name,
-                UnknownName: null,
-                LocationCode: loc,
-                Cost: cost,
-                Weight: weight,
-                DamageCount: dmgCount,
-                DamageSides: dmgSides,
-                DamageBonus: bonus,
-                LargeCount: dmgCount,
-                LargeSides: dmgSides,
-                LargeBonus: bonus,
-                AttackBonus: loc == 1 ? bonus : (sbyte)0,
+                UnknownName: unknownName,
+                BaseNameHint: baseNameHint,
+                LocationCode: location,
+                PricePlatinum: inst.PricePlatinum,
+                Weight: weightLbs,
+                DamageCount: smallDice,
+                DamageSides: smallSides,
+                DamageBonus: smallBonus,
+                LargeCount: largeDice,
+                LargeSides: largeSides,
+                LargeBonus: largeBonus,
+                AttackBonus: attackBonus,
                 AcBase: acBase,
-                AcBonus: loc is 2 or 3 ? bonus : (sbyte)0,
-                Cursed: cursed,
-                Charges: charges,
-                Usable: usable,
-                ClassMask: classMask,
-                ExtendsBaseId: null,
-                IsPatchOverride: false));
+                AcBonus: acBonus,
+                Cursed: inst.Cursed,
+                Charges: isScroll ? (byte)0 : inst.Charges,
+                Usable: isUsable,
+                IsScroll: isScroll,
+                IsWeapon: isWeapon,
+                HandsRequired: cls?.HandsRequired ?? 1,
+                Range: cls?.Range ?? 0,
+                ClassMask: cls?.ClassMask ?? 0xFF,
+                MagicEffectCode: inst.MagicalEffectCode,
+                SpecialCode: inst.SpecialCode));
         }
 
-        return items;
+        return joined;
     }
 
-    private static FruaItemRecord ReadNamedItem(ReadOnlySpan<byte> rec, int index, string sourceFile)
-    {
-        string name = FruaGeoParser.ReadNullTerminatedAscii(rec.Slice(0, 20));
-        string unknownName = FruaGeoParser.ReadNullTerminatedAscii(rec.Slice(20, 16));
-        string extendsBase = FruaGeoParser.ReadNullTerminatedAscii(rec.Slice(36, 12));
-        byte loc = rec[48];
-        int cost = BinaryPrimitives.ReadUInt16LittleEndian(rec.Slice(49, 2));
-        int weight = rec[51];
-        byte dmgCount = rec[52];
-        byte dmgSides = rec[53];
-        sbyte dmgBonus = unchecked((sbyte)rec[54]);
-        byte largeCount = rec[55];
-        byte largeSides = rec[56];
-        sbyte largeBonus = unchecked((sbyte)rec[57]);
-        sbyte atkBonus = unchecked((sbyte)rec[58]);
-        sbyte acBase = unchecked((sbyte)rec[59]);
-        sbyte acBonus = unchecked((sbyte)rec[60]);
-        byte flags = rec[61];
-        byte charges = rec[62];
-        byte classMask = rec[63];
-
-        return new FruaItemRecord(
-            Index: index,
-            SourceFile: sourceFile,
-            Name: name.Length > 0 ? name : $"Item {index}",
-            UnknownName: unknownName.Length > 0 ? unknownName : null,
-            LocationCode: loc,
-            Cost: cost,
-            Weight: weight,
-            DamageCount: dmgCount,
-            DamageSides: dmgSides,
-            DamageBonus: dmgBonus,
-            LargeCount: largeCount,
-            LargeSides: largeSides,
-            LargeBonus: largeBonus,
-            AttackBonus: atkBonus,
-            AcBase: acBase,
-            AcBonus: acBonus,
-            Cursed: (flags & 0x01) != 0,
-            Charges: charges,
-            Usable: (flags & 0x02) != 0,
-            ClassMask: classMask,
-            ExtendsBaseId: extendsBase.Length > 0 ? extendsBase : null,
-            IsPatchOverride: (flags & 0x04) != 0);
-    }
-
-    public static byte[] WriteNamedItems(IReadOnlyList<FruaItemRecord> items)
-    {
-        byte[] buf = new byte[6 + items.Count * NamedItemRecordSize];
-        NamedItemMagic.CopyTo(buf, 0);
-        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(4, 2), (ushort)items.Count);
-        int pos = 6;
-        foreach (FruaItemRecord item in items)
-        {
-            Span<byte> rec = buf.AsSpan(pos, NamedItemRecordSize);
-            FruaGeoParser.WriteFixedAscii(rec.Slice(0, 20), item.Name);
-            if (!string.IsNullOrWhiteSpace(item.UnknownName))
-            {
-                FruaGeoParser.WriteFixedAscii(rec.Slice(20, 16), item.UnknownName);
-            }
-
-            if (!string.IsNullOrWhiteSpace(item.ExtendsBaseId))
-            {
-                FruaGeoParser.WriteFixedAscii(rec.Slice(36, 12), item.ExtendsBaseId);
-            }
-
-            rec[48] = item.LocationCode;
-            BinaryPrimitives.WriteUInt16LittleEndian(rec.Slice(49, 2), (ushort)Math.Clamp(item.Cost, 0, ushort.MaxValue));
-            rec[51] = (byte)Math.Clamp(item.Weight, 0, 255);
-            rec[52] = item.DamageCount;
-            rec[53] = item.DamageSides;
-            rec[54] = unchecked((byte)item.DamageBonus);
-            rec[55] = item.LargeCount;
-            rec[56] = item.LargeSides;
-            rec[57] = unchecked((byte)item.LargeBonus);
-            rec[58] = unchecked((byte)item.AttackBonus);
-            rec[59] = unchecked((byte)item.AcBase);
-            rec[60] = unchecked((byte)item.AcBonus);
-            byte flags = 0;
-            if (item.Cursed) flags |= 0x01;
-            if (item.Usable) flags |= 0x02;
-            if (item.IsPatchOverride) flags |= 0x04;
-            rec[61] = flags;
-            rec[62] = item.Charges;
-            rec[63] = item.ClassMask;
-            pos += NamedItemRecordSize;
-        }
-
-        return buf;
-    }
-
-    /// <summary>Parses a single or multi-record FRUA monster file (<c>MONST###.DAT</c> or <c>MONST.DAT</c>).</summary>
+    /// <summary>
+    /// Parses authentic 398-byte FRUA monster/character records (<c>MONST###.DAT</c> or concatenated table).
+    /// </summary>
     public static List<FruaMonsterRecord> ParseMonsters(ReadOnlySpan<byte> data, int defaultIndex, string sourceFile)
     {
         List<FruaMonsterRecord> list = [];
-        int start = 0;
         int count = data.Length / MonsterRecordSize;
 
-        if (data.Length >= 6 && data[..4].SequenceEqual(MonsterMagic))
+        for (int i = 0; i < count; i++)
         {
-            count = BinaryPrimitives.ReadUInt16LittleEndian(data.Slice(4, 2));
-            start = 6;
-        }
-
-        for (int i = 0; i < count && start + (i + 1) * MonsterRecordSize <= data.Length; i++)
-        {
-            ReadOnlySpan<byte> rec = data.Slice(start + i * MonsterRecordSize, MonsterRecordSize);
+            ReadOnlySpan<byte> rec = data.Slice(i * MonsterRecordSize, MonsterRecordSize);
             if (IsAllZero(rec))
             {
                 continue;
             }
 
-            string name = FruaGeoParser.ReadNullTerminatedAscii(rec.Slice(0, 16));
-            string extendsBase = FruaGeoParser.ReadNullTerminatedAscii(rec.Slice(16, 12));
-            sbyte ac = unchecked((sbyte)rec[28]);
-            byte thac0 = rec[29];
-            byte hdCount = rec[30];
-            sbyte hdBonus = unchecked((sbyte)rec[31]);
-            byte flags = rec[32];
-            int xp = BinaryPrimitives.ReadUInt16LittleEndian(rec.Slice(33, 2));
-            byte movement = rec[35];
-            byte sizeCode = rec[36];
-            byte immunityMask = rec[37];
-            ushort iconId = BinaryPrimitives.ReadUInt16LittleEndian(rec.Slice(38, 2));
+            string name = FruaGeoParser.ReadNullTerminatedAscii(rec.Slice(96, 16));
+            int xp = BinaryPrimitives.ReadUInt16LittleEndian(rec.Slice(84, 2));
+            bool undead = rec[90] != 0;
+            int rawThac0 = rec[127];
+            byte thac0 = rawThac0 > 0 && rawThac0 <= 60 ? (byte)Math.Clamp(60 - rawThac0, 1, 20) : (byte)19;
+            byte maxHp = rec[129];
+            byte sizeCode = (byte)(rec[130] & 0x7F);
+            byte movement = rec[136] > 0 ? rec[136] : (byte)12;
+            byte level = rec[137];
+            int rawAc = rec[179];
+            sbyte ac = rawAc > 0 && rawAc <= 70 ? (sbyte)Math.Clamp(60 - rawAc, -10, 10) : (sbyte)10;
+            byte iconId = rec[188];
 
+            // Unarmed / monster attacks:
+            //   171-172: attacks per 2 rounds (1st / 2nd)
+            //   173-174: dice count (1st / 2nd)
+            //   175-176: dice sides (1st / 2nd)
+            //   177-178: damage bonus (1st / 2nd)
             List<FruaMonsterAttack> attacks = [];
-            for (int a = 0; a < 3; a++)
+            if (rec[173] > 0 && rec[175] > 0)
             {
-                int aOff = 40 + a * 4;
-                byte aCount = rec[aOff];
-                byte aSides = rec[aOff + 1];
-                sbyte aBonus = unchecked((sbyte)rec[aOff + 2]);
-                byte verbCode = rec[aOff + 3];
-                if (aCount > 0 && aSides > 0)
-                {
-                    attacks.Add(new FruaMonsterAttack(aCount, aSides, aBonus, MapAttackVerb(verbCode)));
-                }
+                attacks.Add(new FruaMonsterAttack(rec[173], rec[175], unchecked((sbyte)rec[177]), "strikes"));
             }
+
+            if (rec[174] > 0 && rec[176] > 0)
+            {
+                attacks.Add(new FruaMonsterAttack(rec[174], rec[176], unchecked((sbyte)rec[178]), "claws"));
+            }
+
+            byte hitDice = maxHp > 0 ? maxHp : Math.Max((byte)1, level);
+            bool hdAsHp = maxHp > 0;
 
             list.Add(new FruaMonsterRecord(
                 Index: count == 1 ? defaultIndex : i + 1,
                 SourceFile: sourceFile,
                 Name: name.Length > 0 ? name : $"Monster {defaultIndex + i}",
                 ArmorClass: ac,
-                Thac0: thac0 > 0 ? thac0 : (byte)19,
-                HitDiceCount: Math.Max((byte)1, hdCount),
-                HitDiceBonus: hdBonus,
-                HdAsHitPoints: (flags & 0x01) != 0,
+                Thac0: thac0,
+                HitDiceCount: hitDice,
+                HitDiceBonus: 0,
+                HdAsHitPoints: hdAsHp,
                 XpValue: xp,
-                Movement: movement > 0 ? movement : (byte)12,
-                SizeCode: sizeCode,
-                Undead: (flags & 0x02) != 0,
-                ImmunityMask: immunityMask,
+                Movement: movement,
+                SizeCode: sizeCode > 0 ? sizeCode : (byte)1,
+                Undead: undead,
+                ImmunityMask: 0,
                 IconId: iconId,
-                Attacks: attacks,
-                ExtendsBaseId: extendsBase.Length > 0 ? extendsBase : null,
-                IsPatchOverride: (flags & 0x04) != 0));
+                Attacks: attacks));
         }
 
         return list;
-    }
-
-    public static byte[] WriteMonsters(IReadOnlyList<FruaMonsterRecord> monsters)
-    {
-        byte[] buf = new byte[6 + monsters.Count * MonsterRecordSize];
-        MonsterMagic.CopyTo(buf, 0);
-        BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(4, 2), (ushort)monsters.Count);
-        int pos = 6;
-
-        foreach (FruaMonsterRecord m in monsters)
-        {
-            Span<byte> rec = buf.AsSpan(pos, MonsterRecordSize);
-            FruaGeoParser.WriteFixedAscii(rec.Slice(0, 16), m.Name);
-            if (!string.IsNullOrWhiteSpace(m.ExtendsBaseId))
-            {
-                FruaGeoParser.WriteFixedAscii(rec.Slice(16, 12), m.ExtendsBaseId);
-            }
-
-            rec[28] = unchecked((byte)m.ArmorClass);
-            rec[29] = m.Thac0;
-            rec[30] = m.HitDiceCount;
-            rec[31] = unchecked((byte)m.HitDiceBonus);
-            byte flags = 0;
-            if (m.HdAsHitPoints) flags |= 0x01;
-            if (m.Undead) flags |= 0x02;
-            if (m.IsPatchOverride) flags |= 0x04;
-            rec[32] = flags;
-            BinaryPrimitives.WriteUInt16LittleEndian(rec.Slice(33, 2), (ushort)Math.Clamp(m.XpValue, 0, ushort.MaxValue));
-            rec[35] = m.Movement;
-            rec[36] = m.SizeCode;
-            rec[37] = m.ImmunityMask;
-            BinaryPrimitives.WriteUInt16LittleEndian(rec.Slice(38, 2), m.IconId);
-
-            for (int a = 0; a < Math.Min(3, m.Attacks.Count); a++)
-            {
-                int aOff = 40 + a * 4;
-                rec[aOff] = m.Attacks[a].Count;
-                rec[aOff + 1] = m.Attacks[a].Sides;
-                rec[aOff + 2] = unchecked((byte)m.Attacks[a].Bonus);
-                rec[aOff + 3] = EncodeAttackVerb(m.Attacks[a].Verb);
-            }
-
-            pos += MonsterRecordSize;
-        }
-
-        return buf;
     }
 
     /// <summary>Scans a FRUA <c>.DSN</c> directory for <c>CKIT.EXE</c> byte-hack files (<c>DIFF.TBL</c>, <c>*.PAT</c>, hacked <c>CKIT.EXE</c>).</summary>
@@ -447,30 +582,88 @@ public static class FruaDatabaseParser
         return result;
     }
 
-    private static string Vocab(byte index) =>
-        index < DefaultItemVocab.Length ? DefaultItemVocab[index] : "";
-
-    private static string MapAttackVerb(byte code) => code switch
+    private static string ComposeItemName(byte code1, byte code2, byte code3, byte mask, IReadOnlyDictionary<int, string> vocab)
     {
-        1 => "bites",
-        2 => "claws",
-        3 => "slashes",
-        4 => "strikes",
-        5 => "crushes",
-        6 => "stings",
-        _ => "attacks",
-    };
+        // FRUA special case: code1 == 77 ("Bundle of") => code2 is quantity, code3 is noun (39 = Scroll).
+        if (code1 == 77)
+        {
+            List<string> bundleParts = [];
+            if ((mask & 0x01) == 0)
+            {
+                bundleParts.Add(LookupWord(77, vocab));
+            }
 
-    private static byte EncodeAttackVerb(string verb) => verb.ToLowerInvariant() switch
+            if ((mask & 0x02) == 0 && code2 > 0)
+            {
+                bundleParts.Add(code2.ToString(CultureInfo.InvariantCulture));
+            }
+
+            if ((mask & 0x04) == 0 && code3 > 0)
+            {
+                string w3 = LookupWord(code3, vocab);
+                if (w3.Length > 0) bundleParts.Add(w3);
+            }
+
+            return string.Join(' ', bundleParts);
+        }
+
+        List<string> parts = [];
+        if ((mask & 0x01) == 0 && code1 > 0)
+        {
+            string w1 = LookupWord(code1, vocab);
+            if (w1.Length > 0) parts.Add(w1);
+        }
+
+        if ((mask & 0x02) == 0 && code2 > 0)
+        {
+            string w2 = LookupWord(code2, vocab);
+            if (w2.Length > 0) parts.Add(w2);
+        }
+
+        if ((mask & 0x04) == 0 && code3 > 0)
+        {
+            string w3 = LookupWord(code3, vocab);
+            if (w3.Length > 0) parts.Add(w3);
+        }
+
+        return string.Join(' ', parts);
+    }
+
+    private static string? DeriveBaseNameHint(byte code1, byte code2, byte code3, IReadOnlyDictionary<int, string> vocab)
     {
-        "bites" or "bite" => 1,
-        "claws" or "claw" => 2,
-        "slashes" or "slash" => 3,
-        "strikes" or "strike" => 4,
-        "crushes" or "crush" => 5,
-        "stings" or "sting" => 6,
-        _ => 0,
-    };
+        string w1 = code1 > 0 ? LookupWord(code1, vocab) : "";
+        string w2 = code2 > 0 ? LookupWord(code2, vocab) : "";
+
+        // Two-word base nouns like "Plate Mail", "Chain Mail", "Leather Armor".
+        if (w1.Length > 0 && w2.Length > 0 && !IsModifierWord(w2))
+        {
+            return $"{w1} {w2}";
+        }
+
+        if (w1.Length > 0 && !IsModifierWord(w1))
+        {
+            return w1;
+        }
+
+        if (w2.Length > 0 && !IsModifierWord(w2))
+        {
+            return w2;
+        }
+
+        string w3 = code3 > 0 ? LookupWord(code3, vocab) : "";
+        return w3.Length > 0 && !IsModifierWord(w3) ? w3 : null;
+    }
+
+    private static bool IsModifierWord(string word) =>
+        word.StartsWith('+')
+        || word.StartsWith('-')
+        || word.StartsWith("of", StringComparison.OrdinalIgnoreCase)
+        || word.Equals("Cursed", StringComparison.OrdinalIgnoreCase)
+        || word.Equals("Magical", StringComparison.OrdinalIgnoreCase)
+        || word.Equals("Fine", StringComparison.OrdinalIgnoreCase);
+
+    private static string LookupWord(byte code, IReadOnlyDictionary<int, string> vocab) =>
+        vocab.TryGetValue(code, out string? word) ? word : $"Word{code}";
 
     private static bool IsAllZero(ReadOnlySpan<byte> span)
     {

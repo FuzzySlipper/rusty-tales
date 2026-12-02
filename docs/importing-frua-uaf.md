@@ -3,7 +3,7 @@
 Rusty Tales ships two built-in pure-.NET importers for migrating Gold Box–style adventures into validated Rusty Tales modules:
 
 1. **Stage 1 (`tales import uaf`)** — converts **Dungeon Craft (UAF)** flat-text databases (`items.txt`, `monsters.txt`, `spells.txt`, `classes.txt`, `baseclass.txt`, `races.txt`, `specialAbilities.txt`), level/event text files, and `.png` / `.bmp` / `.pcx` art.
-2. **Stage 2 (`tales import frua`)** — converts **Forgotten Realms: Unlimited Adventures (FRUA)** `.DSN` binary folders directly (`GAME.DAT`, `GEO###.DAT`, `LEVEL###.DAT` / `EVENT###.DAT`, `STRG###.DAT`, `ITEMS.DAT`, `MONST*.DAT`, `.DAX` RLE archives, and `.TLB` image libraries) without requiring Windows `ConvertFRUA`.
+2. **Stage 2 (`tales import frua`)** — converts **Forgotten Realms: Unlimited Adventures (FRUA)** `.DSN` binary folders directly (`GAME001.DAT` / `GAME.DAT`, `GEO###.DAT` containers with `HDR`/`MAP`/`ENCR`/`STRG` sections, `ITEMS.DAT` 16-byte class table + `ITEM.DAT` 18-byte instance table, optional `VOCAB.TXT`, 398-byte `MONST*.DAT`, `.DAX` RLE archives, and `.TLB` image libraries) without requiring Windows `ConvertFRUA`.
 
 Both importers automatically run `ModuleLoader.Load` and `ModuleGraphBuilder.Build`, emit ready-to-play modules, and write a machine-readable `conversion-report.json` beside the output directory listing counts, warnings, validation status, and any manual `TODO` stubs.
 
@@ -66,38 +66,38 @@ Each import writes three modular Rusty Tales packages plus `conversion-report.js
 
 All standard Gold Box / FRUA / Dungeon Craft event types map onto native Rusty Tales primitives:
 
-| UAF / FRUA event | FRUA opcode | Rusty Tales `event.kind` | Notes |
+| UAF / FRUA event | FRUA `ENCR` opcode | Rusty Tales `event.kind` | Notes |
 | --- | :---: | --- | --- |
-| Combat | `1` | `combat` | Auto-creates an `encounter` definition; supports `defer_loot` + `on_win` / `on_lose` / `on_flee`. |
-| Text Statement / Small Town / Tavern Tales | `2`, `5`, `7` | `text` | Resolves `STRG###.DAT` string IDs and attaches converted `picture` assets when present. |
-| Camp / Rest | `3` | `rest` | Restores HP + spell tracks with `prepare: true`; maps camp ambush probability + encounter to `rest.ambush`. |
-| Give Treasure | `4` | `treasure` | Awards currency & items directly, or emits a reusable weighted `loot-table` when probabilities are present. |
-| Tavern / Inn | `6` | `tavern` | Roster management (`add`/`remove`/`swap`) and coin `pool`/`divvy`. |
-| Temple | `8` | `temple` | Priced healing/restoration services (`serve <service> <member>`). |
-| Shop | `9` | `shop` | Stocked merchant using `economy.sell_fraction` and optional `identify_fraction`. |
-| Training Hall | `10` | `training` | Paid level advancement (`train <member>`) and optional `reclass`. |
-| Vault / Bank | `11` | `vault` | Persistent strongbox storage (`deposit`, `withdraw`, `deposit-coin`, `withdraw-coin`). |
-| Question Yes/No / List / Button | `12`, `13`, `14` | `menu` | Multi-option prompt with guaranteed unguarded fallback option. |
-| Damage / Heal | `15`, `16` | `effect` | Non-combat `damage` / `heal` operation on the ruleset HP track. |
-| Transfer Module / Stairs / Teleporter | `17` | `teleport` | Moves the party to the target area's entry point. |
+| Combat / Pick One Combat | `1`, `33` | `combat` | Auto-creates an `encounter` definition from all 6 monster slots; chains `on_win`. |
+| Text Statement / NPC Says / Small Town / Tavern Tales | `2`, `14`, `22`, `37` | `text` | Decodes 6-bit packed `STRG` string IDs (up to 5 lines on `TextStatement`) and attaches `picture` assets. |
+| Give Treasure / Combat Treasure | `3`, `25` | `treasure` | Converts 24-bit platinum, gems, jewelry, and up to 8 item IDs. |
+| Damage | `4` | `effect` | Non-combat `damage` operation (`numAttacks`, `numDice`, `diceSides`, `dmgBonus`) on the HP track. |
+| Stairs / Transfer Module / Teleporter | `5`, `11`, `34` | `teleport` | Moves the party to the target area's entry point or direct X/Y landing entry. |
+| Training Hall | `6` | `training` | Paid level advancement (`train <member>`) and optional `reclass`. |
+| Tavern | `7` | `tavern` | Roster management (`add`/`remove`/`swap`) and coin `pool`/`divvy`. |
+| Shop | `8` | `shop` | Stocked merchant using `economy.sell_fraction` and optional `identify_fraction`. |
+| Temple | `9` | `temple` | Priced healing/restoration services (`serve <service> <member>`). |
+| Question Button / Question List | `10`, `21` | `menu` | Splits `^`-delimited `STRG` button/answer labels and routes each option to its chained event. |
+| Add NPC / Remove NPC | `13`, `32` | `join` / `dismiss` | Auto-scaffolds NPC character definitions in `npcs.json`. |
+| Utilities | `16` | `set` / `text` + TODO | Simple variable ops map to `set`; complex flags log a `TODO` in `conversion-report.json`. |
 | Who Tries | `18` | `check` | Prompts `member: "choose"` and branches on `on_success` / `on_failure`. |
-| Who Pays | `19` | `pay` | Prompts `member: "choose"` (or `"party"`) for coin/item payment with `on_success` / `on_failure`. |
-| Quest Stage / Set Variable | `20` | `set` | Auto-declares a typed `variable` in `variables.json` and updates it. |
-| Logic Block | `21` | `branch` | Conditional branch against `campaign.var.<id>`. |
-| Give Item / Take Item | `22`, `23` | `give` / `take` | Grants or removes item copies with `on_refused` fallback. |
-| Add NPC / Remove NPC | `24`, `25` | `join` / `dismiss` | Auto-scaffolds NPC character definitions in `npcs.json`. |
-| Gain Experience | `26` | `experience` | Awards shared or per-member XP. |
-| End / End Game | `27` | `end` | Concludes the campaign cleanly. |
-| Utilities / Custom GPDL | `28` / other | `text` + TODO | Emits a safe placeholder `text` event so validation stays green and logs a `TODO` in `conversion-report.json`. |
+| Who Pays | `19` | `pay` | Prompts `member: "choose"` for coin payment with `on_success` / `on_failure`. |
+| Vault | `24` | `vault` | Persistent strongbox storage (`deposit`, `withdraw`, `deposit-coin`, `withdraw-coin`). |
+| Gain Experience | `26` | `experience` | Awards shared or per-member XP (`uint32` amount). |
+| Camp | `29` | `rest` | Restores HP + spell tracks with `prepare: true`. |
+| Quest Stage / Special Item | `35`, `38` | `set` | Auto-declares `frua_quest_<N>` / `frua_special_<N>` variables checked by `ENCR` event trigger conditions. |
+| Question Yes/No | `36` | `menu` | Yes/No prompt routing to `yesEvent`/`noEvent` (with optional `yesText`/`noText` responses). |
+| Guided Tour / Sounds / Password / Encounter | `12`, `15`, `17`, `20` | `text` + TODO | Emits a safe placeholder `text` event so validation stays green and logs a `TODO` in `conversion-report.json`. |
 
 ---
 
 ## Geometry & art conversion
 
 - **Maps (`GEO###.DAT` / `Levels/*.txt`):**
-  - First-person 16×16 (or custom-sized) grids translate N/E/S/W wall nibbles into Tales ASCII edge-wall `map` grids (`--`/`|` solid walls, `DD`/`D` doors, `SS`/`S` secret doors, plus `doors[]` entries with `pick`/`force` checks for FRUA locked doors).
-  - Cell metadata (`zone`, `darkness`, `antimagic`, `spinner`, `once` triggers) maps directly to `area.cells`.
-  - Overland maps (`overland = yes` or FRUA GEO bit 0) emit `view: "overhead"` areas with a generated `overland` `tileset` and 2D `tilemap`.
+  - Authentic 12,962-byte FRUA `GEO###.DAT` containers (`FORM`/`AMOD`/`HDR `/`MAP `/`ENCR`/`STRG`) read `height`/`width` at header offsets 26/27, wall/backdrop art slots at 28..35, 8 entry points at 38..69, area/zone names at 142..285, and 576 × 6-byte cells (`N/E/S/W` bytes, 1-based `ENCR` event index, backdrop/zone byte).
+  - Wall classification combines the blockage high nibble (`0x00`..`0xF0`) with active wall-set slot metadata (`WallSlots[0..2]` + low nibble `1..15`) into Tales ASCII edge-wall `map` grids (`--`/`|` solid walls, `DD`/`D` doors, `SS`/`S` secret doors, `>`/`<`/`^^`/`vv` one-way asymmetric walls, plus `doors[]` entries with `pick`/`force` checks for locked doors).
+  - Cell metadata (`zone`, `backdrop`, `event`, `once`, `facing`) and all valid entry points map directly into `areas.json`.
+  - Overland maps (`overland = yes` or FRUA wall slots `255, 255, 255`) emit `view: "overhead"` areas with a generated `overland` `tileset` and 2D `tilemap`.
 - **Art assets:**
   - `tales import uaf` normalizes `.png` (RGB, palette, grayscale, or RGBA), uncompressed 8/24/32-bit `.bmp`, and 8-bit 256-color RLE `.pcx` files into Engine-admissible 8-bit RGBA PNGs.
   - `tales import frua` unpacks SSI Gold Box `.DAX` signed-byte RLE archives and `.TLB` `"DATA"` libraries, decoding 4-bit EGA and 8-bit VGA (including 6-bit DAC palettes) blocks into 8-bit RGBA PNGs.

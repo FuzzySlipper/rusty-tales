@@ -55,7 +55,7 @@ public static class FruaImporter
         List<FruaTodoItem> ckitHacks = FruaDatabaseParser.DetectCkitHacks(sourceDir);
         todos.AddRange(ckitHacks);
 
-        // Read optional GAME.DAT header.
+        // Read optional GAME001.DAT / GAME.DAT header.
         FruaGameHeader? gameHeader = ReadGameHeader(sourceDir);
         string dirName = Path.GetFileName(Path.TrimEndingDirectorySeparator(sourceDir));
         string rawIdBase = dirName.EndsWith(".dsn", StringComparison.OrdinalIgnoreCase) ? dirName[..^4] : dirName;
@@ -81,9 +81,37 @@ public static class FruaImporter
         RuleSet? baseRuleset = usesBase ? LoadBaseRuleset(baseRulesetId!, options.SearchDirectories, warnings) : null;
         UafRulesetProfile profile = UafDatabaseConverter.BuildProfile(rulesModuleId, baseRulesetId, baseRuleset);
 
-        // 1. Parse binary items & monsters from ITEMS.DAT / ITEM###.DAT / MONST*.DAT.
-        List<FruaItemRecord> rawItems = DiscoverAndParseItems(sourceDir);
+        // 1. Parse and join ITEMS.DAT (16-byte class table) with ITEM.DAT (18-byte instances), plus MONST*.DAT.
+        List<FruaItemRecord> rawItems = DiscoverAndParseItems(sourceDir, warnings);
         List<FruaMonsterRecord> rawMonsters = DiscoverAndParseMonsters(sourceDir);
+
+        // 2. Parse authentic GEO###.DAT containers (header, MAP cells, embedded ENCR events & STRG strings).
+        List<FruaGeoLevel> geoLevels = DiscoverAndParseGeoLevels(sourceDir, warnings);
+
+        Dictionary<int, Dictionary<int, string>> stringsByLevel = [];
+        Dictionary<int, List<FruaEventRecord>> eventsByLevel = [];
+        HashSet<byte> referencedBackdropIds = [];
+
+        foreach (FruaGeoLevel level in geoLevels)
+        {
+            stringsByLevel[level.LevelNumber] = new Dictionary<int, string>(level.EmbeddedStrings);
+            eventsByLevel[level.LevelNumber] = [.. level.EmbeddedEvents];
+
+            if (!level.IsOverland)
+            {
+                foreach (FruaGeoCell cell in level.Cells)
+                {
+                    if (cell.BackdropSlot < level.BackdropSlots.Length)
+                    {
+                        byte artId = level.BackdropSlots[cell.BackdropSlot];
+                        if (artId > 0 && artId < 255)
+                        {
+                            referencedBackdropIds.Add(artId);
+                        }
+                    }
+                }
+            }
+        }
 
         Dictionary<int, string> itemRefByIndex = [];
         Dictionary<int, string> monsterRefByIndex = [];
@@ -129,18 +157,14 @@ public static class FruaImporter
             monsterRefByIndex,
             monsterIconIds);
 
-        // 2. Extract and convert .DAX / .TLB / loose art files into 8-bit RGBA PNGs.
-        (Dictionary<int, string> pictureById, Dictionary<int, string> figureById, int assetCount) = WriteArtModule(
+        // 3. Extract and convert .DAX / .TLB / loose art files into 8-bit RGBA PNGs (plus backdrop placeholders).
+        (Dictionary<int, string> pictureById, Dictionary<int, string> figureById, Dictionary<byte, string> backdropById, int assetCount) = WriteArtModule(
             sourceDir,
             artDir,
             artModuleId,
             title,
+            referencedBackdropIds,
             warnings);
-
-        // 3. Parse GEO###.DAT maps, STRG###.DAT string banks, and LEVEL###.DAT / EVENT###.DAT event tables.
-        List<FruaGeoLevel> geoLevels = DiscoverAndParseGeoLevels(sourceDir, warnings);
-        Dictionary<int, Dictionary<int, string>> stringsByLevel = DiscoverAndParseStrings(sourceDir);
-        Dictionary<int, List<FruaEventRecord>> eventsByLevel = DiscoverAndParseEvents(sourceDir);
 
         // 4. Write campaign module.
         CampaignSummary summary = WriteCampaignModule(
@@ -160,6 +184,7 @@ public static class FruaImporter
             monsterIconIds,
             pictureById,
             figureById,
+            backdropById,
             warnings,
             todos);
 
@@ -223,9 +248,11 @@ public static class FruaImporter
 
     private static FruaGameHeader? ReadGameHeader(string sourceDir)
     {
-        foreach (string file in Directory.EnumerateFiles(sourceDir, "*", SearchOption.TopDirectoryOnly))
+        foreach (string file in EnumerateDatFiles(sourceDir))
         {
-            if (Path.GetFileName(file).Equals("GAME.DAT", StringComparison.OrdinalIgnoreCase))
+            string name = Path.GetFileName(file);
+            if (name.Equals("GAME001.DAT", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("GAME.DAT", StringComparison.OrdinalIgnoreCase))
             {
                 return FruaDatabaseParser.TryParseGameHeader(File.ReadAllBytes(file));
             }
@@ -264,19 +291,63 @@ public static class FruaImporter
             .Where(p => Path.GetExtension(p).Equals(".dat", StringComparison.OrdinalIgnoreCase))
             .OrderBy(p => p, StringComparer.OrdinalIgnoreCase);
 
-    private static List<FruaItemRecord> DiscoverAndParseItems(string sourceDir)
+    /// <summary>
+    /// Explicitly separates 16-byte <c>ITEMS.DAT</c> class records from 18-byte <c>ITEM.DAT</c>
+    /// instance records, then joins both tables before emitting item definitions.
+    /// </summary>
+    private static List<FruaItemRecord> DiscoverAndParseItems(string sourceDir, List<string> warnings)
     {
-        List<FruaItemRecord> items = [];
+        Dictionary<int, FruaItemClassRecord> itemClasses = [];
+        List<(string RelPath, List<FruaItemInstanceRecord> Instances)> instanceTables = [];
+
         foreach (string file in EnumerateDatFiles(sourceDir))
         {
             string name = Path.GetFileName(file);
-            if (name.StartsWith("ITEM", StringComparison.OrdinalIgnoreCase))
+            string rel = Path.GetRelativePath(sourceDir, file);
+
+            if (name.Equals("ITEMS.DAT", StringComparison.OrdinalIgnoreCase))
             {
-                items.AddRange(FruaDatabaseParser.ParseItems(File.ReadAllBytes(file), Path.GetRelativePath(sourceDir, file)));
+                byte[] bytes = File.ReadAllBytes(file);
+                if (bytes.Length % FruaDatabaseParser.ItemClassRecordSize != 0)
+                {
+                    warnings.Add($"'{rel}' length ({bytes.Length}) is not a multiple of 16-byte ITEMS.DAT class records; trailing bytes ignored.");
+                }
+
+                foreach ((int idx, FruaItemClassRecord cls) in FruaDatabaseParser.ParseItemClasses(bytes))
+                {
+                    itemClasses[idx] = cls;
+                }
+            }
+            else if (name.Equals("ITEM.DAT", StringComparison.OrdinalIgnoreCase))
+            {
+                byte[] bytes = File.ReadAllBytes(file);
+                if (bytes.Length % FruaDatabaseParser.ItemInstanceRecordSize != 0)
+                {
+                    warnings.Add($"'{rel}' length ({bytes.Length}) is not a multiple of 18-byte ITEM.DAT instance records; trailing bytes ignored.");
+                }
+
+                instanceTables.Add((rel, FruaDatabaseParser.ParseItemInstances(bytes)));
             }
         }
 
-        return items;
+        if (instanceTables.Count == 0)
+        {
+            if (itemClasses.Count > 0)
+            {
+                warnings.Add("Found ITEMS.DAT item-class table without ITEM.DAT instance records; no concrete items were emitted.");
+            }
+
+            return [];
+        }
+
+        Dictionary<int, string> vocab = FruaDatabaseParser.LoadVocabulary(sourceDir);
+        List<FruaItemRecord> joined = [];
+        foreach ((string relPath, List<FruaItemInstanceRecord> instances) in instanceTables)
+        {
+            joined.AddRange(FruaDatabaseParser.JoinItems(instances, itemClasses, vocab, relPath));
+        }
+
+        return joined;
     }
 
     private static List<FruaMonsterRecord> DiscoverAndParseMonsters(string sourceDir)
@@ -318,51 +389,6 @@ public static class FruaImporter
         }
 
         return levels.OrderBy(l => l.LevelNumber).ToList();
-    }
-
-    private static Dictionary<int, Dictionary<int, string>> DiscoverAndParseStrings(string sourceDir)
-    {
-        Dictionary<int, Dictionary<int, string>> result = [];
-        foreach (string file in EnumerateDatFiles(sourceDir))
-        {
-            string name = Path.GetFileName(file);
-            if (!name.StartsWith("STRG", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            int levelNum = FruaGeoParser.ExtractTrailingNumber(name, 1);
-            result[levelNum] = FruaEventParser.ParseStrings(File.ReadAllBytes(file));
-        }
-
-        return result;
-    }
-
-    private static Dictionary<int, List<FruaEventRecord>> DiscoverAndParseEvents(string sourceDir)
-    {
-        Dictionary<int, List<FruaEventRecord>> result = [];
-        foreach (string file in EnumerateDatFiles(sourceDir))
-        {
-            string name = Path.GetFileName(file);
-            if (!name.StartsWith("LEVEL", StringComparison.OrdinalIgnoreCase)
-                && !name.StartsWith("EVENT", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            int levelNum = FruaGeoParser.ExtractTrailingNumber(name, 1);
-            List<FruaEventRecord> parsed = FruaEventParser.ParseEvents(File.ReadAllBytes(file), levelNum, Path.GetRelativePath(sourceDir, file));
-            if (!result.TryGetValue(levelNum, out List<FruaEventRecord>? existing))
-            {
-                result[levelNum] = parsed;
-            }
-            else
-            {
-                existing.AddRange(parsed);
-            }
-        }
-
-        return result;
     }
 
     private static (int Items, int ItemOverrides, int Monsters, int MonsterOverrides) WriteRulesModule(
@@ -418,19 +444,21 @@ public static class FruaImporter
             profile.KnownClassesByKey["fighter"] = $"{rulesModuleId}:fighter";
         }
 
-        // Convert items (emitting `patch` or `extends` onto base ruleset when matching!).
+        // Convert joined ITEM.DAT + ITEMS.DAT records (emitting `patch` for exact base matches
+        // and `extends` for magical/custom variants of base items).
         JsonArray itemsJson = [];
         JsonArray patchesJson = [];
         HashSet<string> usedItemIds = new(StringComparer.Ordinal);
         HashSet<string> usedPatchIds = new(StringComparer.Ordinal);
+        HashSet<string> patchedTargets = new(StringComparer.Ordinal);
         int itemsCount = 0;
         int itemOverrides = 0;
 
         foreach (FruaItemRecord rec in rawItems)
         {
-            string? baseMatch = ResolveBaseMatch(rec.ExtendsBaseId, rec.Name, profile.KnownItemsByKey, profile.UsesBaseRuleset);
+            string? exactBase = ResolveExactBaseMatch(rec.Name, profile.KnownItemsByKey, profile.UsesBaseRuleset);
 
-            if (rec.IsPatchOverride && baseMatch is not null && profile.UsesBaseRuleset)
+            if (exactBase is not null && profile.UsesBaseRuleset && patchedTargets.Add(exactBase))
             {
                 string patchId = EnsureUnique($"patch_item_{UafTextParser.ToDefinitionId(rec.Name, "item")}", usedPatchIds);
                 JsonObject setFields = BuildItemFields(rec, profile, forPatch: true);
@@ -439,22 +467,23 @@ public static class FruaImporter
                     ["type"] = "patch",
                     ["id"] = patchId,
                     ["target_type"] = "item",
-                    ["target"] = baseMatch,
+                    ["target"] = exactBase,
                     ["set"] = setFields,
                 });
-                itemRefByIndex[rec.Index] = baseMatch;
+                itemRefByIndex[rec.Index] = exactBase;
                 itemOverrides++;
                 continue;
             }
 
+            string? extendsBase = ResolveExtendsBaseMatch(rec.BaseNameHint, rec.Name, profile.KnownItemsByKey, profile.UsesBaseRuleset);
             string localId = EnsureUnique(UafTextParser.ToDefinitionId(rec.Name, "item"), usedItemIds);
             JsonObject itemObj = BuildItemFields(rec, profile, forPatch: false);
             itemObj["type"] = "item";
             itemObj["id"] = localId;
 
-            if (baseMatch is not null && profile.UsesBaseRuleset)
+            if (extendsBase is not null && profile.UsesBaseRuleset)
             {
-                itemObj["extends"] = baseMatch;
+                itemObj["extends"] = extendsBase;
                 itemOverrides++;
             }
 
@@ -466,7 +495,7 @@ public static class FruaImporter
             itemsCount++;
         }
 
-        // Convert monsters (emitting `patch` or `extends` onto base ruleset when matching!).
+        // Convert monsters (emitting `patch` for exact base matches and `extends` for named variants).
         JsonArray monstersJson = [];
         HashSet<string> usedMonsterIds = new(StringComparer.Ordinal);
         int monstersCount = 0;
@@ -474,9 +503,9 @@ public static class FruaImporter
 
         foreach (FruaMonsterRecord rec in rawMonsters)
         {
-            string? baseMatch = ResolveBaseMatch(rec.ExtendsBaseId, rec.Name, profile.KnownMonstersByKey, profile.UsesBaseRuleset);
+            string? exactBase = ResolveExactBaseMatch(rec.Name, profile.KnownMonstersByKey, profile.UsesBaseRuleset);
 
-            if (rec.IsPatchOverride && baseMatch is not null && profile.UsesBaseRuleset)
+            if (exactBase is not null && profile.UsesBaseRuleset && patchedTargets.Add(exactBase))
             {
                 string patchId = EnsureUnique($"patch_monster_{UafTextParser.ToDefinitionId(rec.Name, "monster")}", usedPatchIds);
                 JsonObject setFields = BuildMonsterFields(rec, profile, forPatch: true);
@@ -485,27 +514,28 @@ public static class FruaImporter
                     ["type"] = "patch",
                     ["id"] = patchId,
                     ["target_type"] = "monster",
-                    ["target"] = baseMatch,
+                    ["target"] = exactBase,
                     ["set"] = setFields,
                 });
-                monsterRefByIndex[rec.Index] = baseMatch;
+                monsterRefByIndex[rec.Index] = exactBase;
                 if (rec.IconId > 0)
                 {
-                    monsterIconIds[baseMatch] = rec.IconId;
+                    monsterIconIds[exactBase] = rec.IconId;
                 }
 
                 monsterOverrides++;
                 continue;
             }
 
+            string? extendsBase = DeriveMonsterBaseMatch(rec.Name, profile.KnownMonstersByKey, profile.UsesBaseRuleset);
             string localId = EnsureUnique(UafTextParser.ToDefinitionId(rec.Name, "monster"), usedMonsterIds);
             JsonObject monObj = BuildMonsterFields(rec, profile, forPatch: false);
             monObj["type"] = "monster";
             monObj["id"] = localId;
 
-            if (baseMatch is not null && profile.UsesBaseRuleset)
+            if (extendsBase is not null && profile.UsesBaseRuleset)
             {
-                monObj["extends"] = baseMatch;
+                monObj["extends"] = extendsBase;
                 monsterOverrides++;
             }
 
@@ -522,7 +552,6 @@ public static class FruaImporter
             monstersCount++;
         }
 
-        // Ensure standalone mode has at least one monster if combat events exist without MONST*.DAT.
         if (!profile.UsesBaseRuleset && monstersJson.Count == 0)
         {
             monstersJson.Add(new JsonObject
@@ -565,26 +594,37 @@ public static class FruaImporter
 
     private static JsonObject BuildItemFields(FruaItemRecord rec, UafRulesetProfile profile, bool forPatch)
     {
-        string kind = rec.LocationCode switch
-        {
-            1 => "weapon",
-            2 => "armour",
-            3 => "shield",
-            4 => "helm",
-            5 => "ring",
-            6 => "boots",
-            7 => "cloak",
-            8 => "consumable",
-            9 => "key",
-            _ when rec.Usable => "consumable",
-            _ => "gear",
-        };
+        string kind = rec.IsWeapon
+            ? "weapon"
+            : rec.IsScroll || rec.Usable
+                ? "consumable"
+                : rec.LocationCode switch
+                {
+                    0 => "weapon",
+                    1 => "shield",
+                    2 or 6 => "armour",
+                    4 => "helm",
+                    7 => "cloak",
+                    8 => "boots",
+                    9 => "ring",
+                    10 => "ammunition",
+                    _ => "gear",
+                };
+
+        // FRUA ITEM.DAT stores prices in platinum pieces (1 pp = 5 gp).
+        // When the target ruleset uses platinum, keep raw pp; otherwise convert to gold (* 5).
+        string currencyLocal = profile.Currency.Contains(':') ? profile.Currency.Split(':')[^1] : profile.Currency;
+        bool currencyIsPlatinum = currencyLocal.Equals("platinum", StringComparison.OrdinalIgnoreCase)
+            || currencyLocal.Equals("pp", StringComparison.OrdinalIgnoreCase);
+        int cost = currencyIsPlatinum ? Math.Max(0, rec.PricePlatinum) : Math.Max(0, rec.PricePlatinum * 5);
 
         JsonObject obj = new()
         {
             ["name"] = rec.Name,
-            ["cost"] = Math.Max(0, rec.Cost),
-            ["weight"] = Math.Max(0, rec.Weight),
+            ["cost"] = cost,
+            ["weight"] = rec.Weight == decimal.Truncate(rec.Weight)
+                ? JsonValue.Create((int)rec.Weight)
+                : JsonValue.Create(rec.Weight),
         };
 
         if (!forPatch)
@@ -603,7 +643,7 @@ public static class FruaImporter
             obj["cursed"] = true;
         }
 
-        if (kind == "weapon" && rec.DamageCount > 0 && rec.DamageSides > 0)
+        if ((kind == "weapon" || kind == "ammunition") && rec.DamageCount > 0 && rec.DamageSides > 0)
         {
             string small = FormatDice(rec.DamageCount, rec.DamageSides, rec.DamageBonus);
             string large = rec.LargeCount > 0 && rec.LargeSides > 0
@@ -625,20 +665,16 @@ public static class FruaImporter
             });
         }
 
+        // Descending AC convention: positive AcBonus improves (lowers) AC; negative cursed bonus worsens (raises) AC.
         int acDelta = 0;
-        if (kind == "armour" && rec.AcBase > 0 && rec.AcBase < 10)
+        if (rec.AcBase > 0 && rec.AcBase < 10)
         {
             acDelta -= (10 - rec.AcBase);
         }
 
-        if (kind == "shield" && rec.AcBonus == 0)
-        {
-            acDelta -= 1;
-        }
-
         if (rec.AcBonus != 0)
         {
-            acDelta -= Math.Abs(rec.AcBonus);
+            acDelta -= rec.AcBonus;
         }
 
         if (acDelta != 0 && profile.DerivedStats.Contains("ac"))
@@ -655,7 +691,9 @@ public static class FruaImporter
             obj["modifiers"] = modifiers;
         }
 
-        if (rec.Usable || kind == "consumable")
+        // Only emit healing `use` for items whose FRUA spell/effect code or name actually heals.
+        string? healAmount = ResolveHealingAmount(rec);
+        if (healAmount is not null)
         {
             obj["use"] = new JsonObject
             {
@@ -665,7 +703,7 @@ public static class FruaImporter
                     {
                         ["op"] = "heal",
                         ["track"] = FormatRulesetRef(profile.HitPointsTrack, profile),
-                        ["amount"] = "1d8 + 1",
+                        ["amount"] = healAmount,
                     },
                 },
             };
@@ -676,6 +714,42 @@ public static class FruaImporter
         }
 
         return obj;
+    }
+
+    private static string? ResolveHealingAmount(FruaItemRecord rec)
+    {
+        // Known FRUA healing spell/effect codes:
+        //   2 / 97 = Cure Light Wounds (1d8)
+        //   57     = Cure Serious Wounds (2d8 + 1)
+        //   70     = Cure Critical Wounds (3d8 + 3)
+        //   35     = Heal (6d8)
+        //   130    = Potion of Healing (2d4 + 2)
+        //   136    = Potion of Extra Healing (3d8 + 3)
+        if (rec.SpecialCode == 0 && rec.MagicEffectCode > 0)
+        {
+            return rec.MagicEffectCode switch
+            {
+                2 or 97 => "1d8",
+                57 => "2d8 + 1",
+                70 or 136 => "3d8 + 3",
+                35 => "6d8",
+                130 => "2d4 + 2",
+                _ => null,
+            };
+        }
+
+        if (rec.Usable && (rec.Name.Contains("Extra Healing", StringComparison.OrdinalIgnoreCase)))
+        {
+            return "3d8 + 3";
+        }
+
+        if (rec.Usable && (rec.Name.Contains("Healing", StringComparison.OrdinalIgnoreCase)
+            || rec.Name.Contains("Elixir", StringComparison.OrdinalIgnoreCase)))
+        {
+            return "2d4 + 2";
+        }
+
+        return null;
     }
 
     private static JsonObject BuildMonsterFields(FruaMonsterRecord rec, UafRulesetProfile profile, bool forPatch)
@@ -705,8 +779,8 @@ public static class FruaImporter
         {
             stats["size"] = rec.SizeCode switch
             {
+                >= 4 => "'large'",
                 1 => "'small'",
-                3 => "'large'",
                 _ => "'medium'",
             };
         }
@@ -785,11 +859,12 @@ public static class FruaImporter
         return obj;
     }
 
-    private static (Dictionary<int, string> PictureById, Dictionary<int, string> FigureById, int AssetCount) WriteArtModule(
+    private static (Dictionary<int, string> PictureById, Dictionary<int, string> FigureById, Dictionary<byte, string> BackdropById, int AssetCount) WriteArtModule(
         string sourceDir,
         string artDir,
         string artModuleId,
         string title,
+        HashSet<byte> referencedBackdropIds,
         List<string> warnings)
     {
         Directory.CreateDirectory(artDir);
@@ -812,7 +887,6 @@ public static class FruaImporter
             (plus fallback wall/hero/foe textures) by `tales import frua`.
             """);
 
-        // Emit starter fallback wall_set, overland tilesheet, hero, foe, and icons.
         WriteBytes(artDir, "walls/stone.png", StarterPng.WallSet(
             wall: new(86, 82, 98),
             mortar: new(40, 38, 50),
@@ -895,8 +969,8 @@ public static class FruaImporter
         HashSet<string> usedAssetIds = new(["wall_set", "overland_tiles", "hero", "foe", "hero_icon", "foe_icon"], StringComparer.Ordinal);
         Dictionary<int, string> pictureById = [];
         Dictionary<int, string> figureById = [];
+        Dictionary<byte, string> backdropById = [];
 
-        // Extract images from .DAX and .TLB archives.
         foreach (string file in Directory.EnumerateFiles(sourceDir, "*", SearchOption.AllDirectories)
             .OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
         {
@@ -1000,8 +1074,24 @@ public static class FruaImporter
             }
         }
 
+        // Emit backdrop image assets for GEO backdrop slot IDs so cell backdrop metadata is preserved.
+        foreach (byte artId in referencedBackdropIds.OrderBy(id => id))
+        {
+            string assetId = EnsureUnique($"backdrop_{artId}", usedAssetIds);
+            string relPath = $"backdrops/{assetId}.png";
+            WriteBytes(artDir, relPath, BuildBackdropPlaceholderPng(artId));
+            assets.Add(new JsonObject
+            {
+                ["type"] = "asset",
+                ["id"] = assetId,
+                ["media"] = "image",
+                ["file"] = relPath,
+            });
+            backdropById[artId] = $"{artModuleId}:{assetId}";
+        }
+
         WriteJson(artDir, "assets.json", assets);
-        return (pictureById, figureById, assets.Count - 1);
+        return (pictureById, figureById, backdropById, assets.Count - 1);
     }
 
     private sealed record CampaignSummary(
@@ -1030,6 +1120,7 @@ public static class FruaImporter
         Dictionary<string, ushort> monsterIconIds,
         Dictionary<int, string> pictureById,
         Dictionary<int, string> figureById,
+        Dictionary<byte, string> backdropById,
         List<string> warnings,
         List<FruaTodoItem> todos)
     {
@@ -1066,14 +1157,15 @@ public static class FruaImporter
             See `conversion-report.json` for counts, warnings, and any `CKIT.EXE` or opcode TODOs.
             """);
 
-        // Index area IDs by level number.
         Dictionary<int, string> areaIdByLevel = [];
+        Dictionary<int, FruaGeoLevel> geoByLevel = [];
         HashSet<string> usedAreaIds = new(StringComparer.Ordinal);
         foreach (FruaGeoLevel level in geoLevels)
         {
             string candidate = UafTextParser.ToDefinitionId(level.Name, $"level_{level.LevelNumber}");
             string areaId = EnsureUnique(candidate, usedAreaIds);
             areaIdByLevel[level.LevelNumber] = areaId;
+            geoByLevel[level.LevelNumber] = level;
         }
 
         if (areaIdByLevel.Count == 0)
@@ -1081,31 +1173,33 @@ public static class FruaImporter
             areaIdByLevel[1] = "level_1";
         }
 
-        // Index all events by (levelNumber, eventIndex) -> local Tales event ID.
+        // Index all embedded ENCR events by (levelNumber, eventIndex) -> Tales event ID.
         Dictionary<(int Level, int Index), string> eventIdLookup = [];
-        Dictionary<(int Level, int Index), bool> eventOnceLookup = [];
+        Dictionary<(int Level, int Index), FruaEventRecord> eventRecordLookup = [];
         foreach ((int levelNum, List<FruaEventRecord> list) in eventsByLevel)
         {
             foreach (FruaEventRecord ev in list)
             {
                 string id = $"l{levelNum}_ev{ev.EventIndex}";
                 eventIdLookup[(levelNum, ev.EventIndex)] = id;
-                eventOnceLookup[(levelNum, ev.EventIndex)] = ev.DoOnlyOnce;
+                eventRecordLookup[(levelNum, ev.EventIndex)] = ev;
             }
         }
 
-        // Default starting hero NPC + extra joinable companion NPCs referenced by AddNpc events.
         JsonArray npcs = [];
         HashSet<string> usedNpcIds = new(StringComparer.Ordinal);
         Dictionary<int, string> npcIdByIndex = [];
         string heroId = EnsureUnique("adventurer", usedNpcIds);
         npcs.Add(BuildNpcDefinition(heroId, "Adventurer", hp: 18, gold: 100, profile));
 
-        // Convert all events across all levels.
+        // Extra named entries generated by direct-coordinate teleporters/stairs.
+        Dictionary<int, Dictionary<string, (int X, int Y, string Facing)>> extraEntriesByLevel = [];
+
         JsonArray eventsJson = [];
         JsonArray encountersJson = [];
         JsonArray lootTablesJson = [];
         Dictionary<string, JsonObject> variablesById = new(StringComparer.Ordinal);
+        HashSet<string> usedEventIds = new(eventIdLookup.Values, StringComparer.Ordinal);
         HashSet<string> usedEncounterIds = new(StringComparer.Ordinal);
         HashSet<string> usedLootIds = new(StringComparer.Ordinal);
 
@@ -1115,13 +1209,15 @@ public static class FruaImporter
             foreach (FruaEventRecord ev in list.OrderBy(e => e.EventIndex))
             {
                 string eventId = eventIdLookup[(levelNum, ev.EventIndex)];
-                JsonObject converted = ConvertEvent(
+                ConvertEventWithCondition(
                     eventId,
                     ev,
                     strings,
                     profile,
                     eventIdLookup,
                     areaIdByLevel,
+                    geoByLevel,
+                    extraEntriesByLevel,
                     itemRefByIndex,
                     monsterRefByIndex,
                     pictureById,
@@ -1129,23 +1225,33 @@ public static class FruaImporter
                     npcs,
                     usedNpcIds,
                     variablesById,
+                    eventsJson,
+                    usedEventIds,
                     encountersJson,
                     usedEncounterIds,
                     lootTablesJson,
                     usedLootIds,
                     warnings,
                     todos);
-                eventsJson.Add(converted);
             }
         }
 
-        // Convert GEO levels -> Tales areas.
         JsonArray areasJson = [];
         bool needsOverlandTileset = false;
         foreach (FruaGeoLevel level in geoLevels)
         {
             string areaId = areaIdByLevel[level.LevelNumber];
-            JsonObject area = ConvertGeoArea(areaId, level, artModuleId, profile, eventIdLookup, eventOnceLookup, out bool isOverland);
+            Dictionary<string, (int X, int Y, string Facing)>? extraEntries = extraEntriesByLevel.GetValueOrDefault(level.LevelNumber);
+            JsonObject area = ConvertGeoArea(
+                areaId,
+                level,
+                artModuleId,
+                profile,
+                eventIdLookup,
+                eventRecordLookup,
+                backdropById,
+                extraEntries,
+                out bool isOverland);
             if (isOverland)
             {
                 needsOverlandTileset = true;
@@ -1174,8 +1280,18 @@ public static class FruaImporter
         string startAreaId = areaIdByLevel.TryGetValue(startLevelNum, out string? foundStart)
             ? foundStart
             : areaIdByLevel.Values.First();
+        string startEntryId = "start";
+        if (gameHeader is not null && gameHeader.StartEntry > 1
+            && geoByLevel.TryGetValue(startLevelNum, out FruaGeoLevel? startGeo))
+        {
+            string candidateEntry = $"entry_{gameHeader.StartEntry}";
+            FruaEntryPoint? ep = startGeo.EntryPoints.FirstOrDefault(e => e.Index == gameHeader.StartEntry);
+            if (ep is not null && ep.X >= 0 && ep.X < startGeo.Width && ep.Y >= 0 && ep.Y < startGeo.Height)
+            {
+                startEntryId = candidateEntry;
+            }
+        }
 
-        // Build figures linking monster icons decoded from .TLB/.DAX -> monster definitions.
         JsonArray figures = [];
         HashSet<string> usedFigureIds = new(StringComparer.Ordinal);
         HashSet<string> coveredMonsters = new(StringComparer.Ordinal);
@@ -1220,7 +1336,7 @@ public static class FruaImporter
                 ["start"] = new JsonObject
                 {
                     ["area"] = startAreaId,
-                    ["entry"] = "start",
+                    ["entry"] = startEntryId,
                 },
                 ["party"] = new JsonObject
                 {
@@ -1275,13 +1391,25 @@ public static class FruaImporter
             FiguresCount: figures.Count);
     }
 
+    private enum ResolvedEdge
+    {
+        Open = 0,
+        Wall = 1,
+        Door = 2,
+        Secret = 3,
+        OneWayPositive = 4, // East ('>') or South ('vv')
+        OneWayNegative = 5, // West ('<') or North ('^^')
+    }
+
     private static JsonObject ConvertGeoArea(
         string areaId,
         FruaGeoLevel level,
         string artModuleId,
         UafRulesetProfile profile,
         Dictionary<(int Level, int Index), string> eventIdLookup,
-        Dictionary<(int Level, int Index), bool> eventOnceLookup,
+        Dictionary<(int Level, int Index), FruaEventRecord> eventRecordLookup,
+        Dictionary<byte, string> backdropById,
+        Dictionary<string, (int X, int Y, string Facing)>? extraEntries,
         out bool isOverland)
     {
         isOverland = level.IsOverland;
@@ -1301,8 +1429,8 @@ public static class FruaImporter
                 StringBuilder row = new(level.Width);
                 for (int x = 0; x < level.Width; x++)
                 {
-                    byte tile = level.Cells[y * level.Width + x].OverlandTile;
-                    row.Append(tile switch
+                    FruaGeoCell cell = level.Cells[y * level.Width + x];
+                    row.Append((cell.NorthWall & 0x03) switch
                     {
                         1 => '+',
                         2 => '~',
@@ -1323,35 +1451,69 @@ public static class FruaImporter
         else
         {
             area["wall_set"] = $"{artModuleId}:wall_set";
-            int[,] horiz = new int[level.Width, level.Height + 1];
-            int[,] vert = new int[level.Width + 1, level.Height];
+            ResolvedEdge[,] horiz = new ResolvedEdge[level.Width, level.Height + 1];
+            ResolvedEdge[,] vert = new ResolvedEdge[level.Width + 1, level.Height];
             JsonArray lockedDoors = [];
             HashSet<string> lockedKeys = new(StringComparer.Ordinal);
 
-            // Solid outer perimeter by default; interior walls come from cell nibbles.
+            FruaWallClassification[,] north = new FruaWallClassification[level.Width, level.Height];
+            FruaWallClassification[,] east = new FruaWallClassification[level.Width, level.Height];
+            FruaWallClassification[,] south = new FruaWallClassification[level.Width, level.Height];
+            FruaWallClassification[,] west = new FruaWallClassification[level.Width, level.Height];
+
+            foreach (FruaGeoCell cell in level.Cells)
+            {
+                north[cell.X, cell.Y] = FruaWallSetMetadata.ClassifyWall(cell.NorthWall, level.WallSlots);
+                east[cell.X, cell.Y] = FruaWallSetMetadata.ClassifyWall(cell.EastWall, level.WallSlots);
+                south[cell.X, cell.Y] = FruaWallSetMetadata.ClassifyWall(cell.SouthWall, level.WallSlots);
+                west[cell.X, cell.Y] = FruaWallSetMetadata.ClassifyWall(cell.WestWall, level.WallSlots);
+            }
+
+            // Outer boundary edges (faithful to the boundary cells' own FRUA wall bytes).
             for (int x = 0; x < level.Width; x++)
             {
-                horiz[x, 0] = 1;
-                horiz[x, level.Height] = 1;
+                horiz[x, 0] = ResolveBoundaryEdge(north[x, 0], x, 0, "north", lockedDoors, lockedKeys, profile);
+                horiz[x, level.Height] = ResolveBoundaryEdge(south[x, level.Height - 1], x, level.Height - 1, "south", lockedDoors, lockedKeys, profile);
             }
 
             for (int y = 0; y < level.Height; y++)
             {
-                vert[0, y] = 1;
-                vert[level.Width, y] = 1;
+                vert[0, y] = ResolveBoundaryEdge(west[0, y], 0, y, "west", lockedDoors, lockedKeys, profile);
+                vert[level.Width, y] = ResolveBoundaryEdge(east[level.Width - 1, y], level.Width - 1, y, "east", lockedDoors, lockedKeys, profile);
             }
 
-            foreach (FruaGeoCell cell in level.Cells)
+            // Shared interior horizontal edges: (x, y).South vs (x, y+1).North.
+            for (int y = 0; y < level.Height - 1; y++)
             {
-                int n = FruaGeoParser.ClassifyWallNibble(cell.NorthWall);
-                int e = FruaGeoParser.ClassifyWallNibble(cell.EastWall);
-                int s = FruaGeoParser.ClassifyWallNibble(cell.SouthWall);
-                int w = FruaGeoParser.ClassifyWallNibble(cell.WestWall);
+                for (int x = 0; x < level.Width; x++)
+                {
+                    horiz[x, y + 1] = ResolveSharedEdge(
+                        south[x, y],
+                        north[x, y + 1],
+                        x,
+                        y,
+                        "south",
+                        lockedDoors,
+                        lockedKeys,
+                        profile);
+                }
+            }
 
-                ApplyEdge(horiz, cell.X, cell.Y, n, cell.X, cell.Y, "north", lockedDoors, lockedKeys, profile);
-                ApplyEdge(vert, cell.X + 1, cell.Y, e, cell.X, cell.Y, "east", lockedDoors, lockedKeys, profile);
-                ApplyEdge(horiz, cell.X, cell.Y + 1, s, cell.X, cell.Y, "south", lockedDoors, lockedKeys, profile);
-                ApplyEdge(vert, cell.X, cell.Y, w, cell.X, cell.Y, "west", lockedDoors, lockedKeys, profile);
+            // Shared interior vertical edges: (x, y).East vs (x+1, y).West.
+            for (int y = 0; y < level.Height; y++)
+            {
+                for (int x = 0; x < level.Width - 1; x++)
+                {
+                    vert[x + 1, y] = ResolveSharedEdge(
+                        east[x, y],
+                        west[x + 1, y],
+                        x,
+                        y,
+                        "east",
+                        lockedDoors,
+                        lockedKeys,
+                        profile);
+                }
             }
 
             JsonArray rows = [];
@@ -1363,9 +1525,11 @@ public static class FruaImporter
                 {
                     hLine.Append(horiz[x, y] switch
                     {
-                        1 => "--",
-                        2 => "DD",
-                        3 => "SS",
+                        ResolvedEdge.Wall => "--",
+                        ResolvedEdge.Door => "DD",
+                        ResolvedEdge.Secret => "SS",
+                        ResolvedEdge.OneWayPositive => "vv",
+                        ResolvedEdge.OneWayNegative => "^^",
                         _ => "  ",
                     });
                     hLine.Append('+');
@@ -1380,9 +1544,11 @@ public static class FruaImporter
                     {
                         vLine.Append(vert[x, y] switch
                         {
-                            1 => '|',
-                            2 => 'D',
-                            3 => 'S',
+                            ResolvedEdge.Wall => '|',
+                            ResolvedEdge.Door => 'D',
+                            ResolvedEdge.Secret => 'S',
+                            ResolvedEdge.OneWayPositive => '>',
+                            ResolvedEdge.OneWayNegative => '<',
                             _ => ' ',
                         });
                         if (x < level.Width)
@@ -1402,7 +1568,7 @@ public static class FruaImporter
             }
         }
 
-        // Convert cell metadata (zones, darkness, antimagic, spinner, event triggers).
+        // Convert cell metadata (zones, backdrops, event triggers, once & facing flags).
         JsonArray cellsJson = [];
         foreach (FruaGeoCell cell in level.Cells)
         {
@@ -1412,36 +1578,46 @@ public static class FruaImporter
             };
             bool hasAny = false;
 
-            if (cell.Zone > 0)
+            string zoneName = cell.Zone < level.ZoneNames.Count ? level.ZoneNames[cell.Zone] : "";
+            if (!string.IsNullOrWhiteSpace(zoneName))
             {
-                cellObj["zone"] = $"zone_{cell.Zone}";
+                cellObj["zone"] = UafTextParser.ToDefinitionId(zoneName, $"zone_{cell.Zone + 1}");
+                hasAny = true;
+            }
+            else if (cell.Zone > 0)
+            {
+                cellObj["zone"] = $"zone_{cell.Zone + 1}";
                 hasAny = true;
             }
 
-            if (cell.Darkness)
+            if (!level.IsOverland && cell.BackdropSlot < level.BackdropSlots.Length)
             {
-                cellObj["darkness"] = true;
-                hasAny = true;
-            }
-
-            if (cell.Antimagic)
-            {
-                cellObj["antimagic"] = true;
-                hasAny = true;
-            }
-
-            if (cell.Spinner)
-            {
-                cellObj["spinner"] = true;
-                hasAny = true;
+                byte artId = level.BackdropSlots[cell.BackdropSlot];
+                if (artId > 0 && artId < 255 && backdropById.TryGetValue(artId, out string? backdropRef))
+                {
+                    cellObj["backdrop"] = backdropRef;
+                    hasAny = true;
+                }
             }
 
             if (cell.EventIndex > 0 && eventIdLookup.TryGetValue((level.LevelNumber, cell.EventIndex), out string? evId))
             {
                 cellObj["event"] = evId;
-                if (eventOnceLookup.GetValueOrDefault((level.LevelNumber, cell.EventIndex)))
+                if (eventRecordLookup.TryGetValue((level.LevelNumber, cell.EventIndex), out FruaEventRecord? evRec))
                 {
-                    cellObj["once"] = true;
+                    if (evRec.DoOnlyOnce)
+                    {
+                        cellObj["once"] = true;
+                    }
+
+                    if (evRec.ConditionType == FruaConditionType.FacingDirection)
+                    {
+                        string? singleFacing = DecodeSingleFacingMask(evRec.ConditionParam);
+                        if (singleFacing is not null)
+                        {
+                            cellObj["facing"] = singleFacing;
+                        }
+                    }
                 }
 
                 hasAny = true;
@@ -1458,23 +1634,56 @@ public static class FruaImporter
             area["cells"] = cellsJson;
         }
 
-        area["entries"] = new JsonObject
+        // Emit all valid entry points (start aliases entry 1, plus entry_1..entry_8).
+        JsonObject entries = [];
+        FruaEntryPoint firstEntry = level.EntryPoints.Count > 0
+            ? level.EntryPoints[0]
+            : new FruaEntryPoint(1, 0, 0, "north");
+        int startX = Math.Clamp(firstEntry.X, 0, Math.Max(0, level.Width - 1));
+        int startY = Math.Clamp(firstEntry.Y, 0, Math.Max(0, level.Height - 1));
+        entries["start"] = new JsonObject
         {
-            ["start"] = new JsonObject
-            {
-                ["at"] = new JsonArray(level.EntryX, level.EntryY),
-                ["facing"] = level.EntryFacing,
-            },
+            ["at"] = new JsonArray(startX, startY),
+            ["facing"] = firstEntry.Facing,
         };
 
+        foreach (FruaEntryPoint ep in level.EntryPoints)
+        {
+            if (ep.X < 0 || ep.X >= level.Width || ep.Y < 0 || ep.Y >= level.Height)
+            {
+                continue;
+            }
+
+            if (ep.Index > 1 && ep.X == 0 && ep.Y == 0 && ep.Facing == "north")
+            {
+                continue;
+            }
+
+            entries[$"entry_{ep.Index}"] = new JsonObject
+            {
+                ["at"] = new JsonArray(ep.X, ep.Y),
+                ["facing"] = ep.Facing,
+            };
+        }
+
+        if (extraEntries is not null)
+        {
+            foreach ((string key, (int ex, int ey, string ef)) in extraEntries)
+            {
+                entries[key] = new JsonObject
+                {
+                    ["at"] = new JsonArray(Math.Clamp(ex, 0, Math.Max(0, level.Width - 1)), Math.Clamp(ey, 0, Math.Max(0, level.Height - 1))),
+                    ["facing"] = ef,
+                };
+            }
+        }
+
+        area["entries"] = entries;
         return area;
     }
 
-    private static void ApplyEdge(
-        int[,] grid,
-        int gx,
-        int gy,
-        int code,
+    private static ResolvedEdge ResolveBoundaryEdge(
+        FruaWallClassification side,
         int cellX,
         int cellY,
         string facing,
@@ -1482,49 +1691,116 @@ public static class FruaImporter
         HashSet<string> lockedKeys,
         UafRulesetProfile profile)
     {
-        if (code == 0)
+        if (side.Kind == FruaWallKind.LockedDoor)
         {
-            return;
+            AddLockedDoor(cellX, cellY, facing, lockedDoors, lockedKeys, profile);
+            return ResolvedEdge.Door;
         }
 
-        int mapCode = code == 4 ? 2 : code;
-        if (mapCode > grid[gx, gy])
+        return side.Kind switch
         {
-            grid[gx, gy] = mapCode;
+            FruaWallKind.Wall => ResolvedEdge.Wall,
+            FruaWallKind.Door => ResolvedEdge.Door,
+            FruaWallKind.SecretDoor or FruaWallKind.LockedSecretDoor => ResolvedEdge.Secret,
+            _ => ResolvedEdge.Open,
+        };
+    }
+
+    /// <summary>
+    /// Resolves a shared interior edge between two neighboring cells.
+    /// <paramref name="fromNegativeSide"/> is the East side of (x,y) or South side of (x,y);
+    /// <paramref name="fromPositiveSide"/> is the West side of (x+1,y) or North side of (x,y+1).
+    /// Asymmetric solid-vs-open walls map cleanly to Tales one-way edges (<c>&gt;</c>, <c>&lt;</c>, <c>vv</c>, <c>^^</c>).
+    /// </summary>
+    private static ResolvedEdge ResolveSharedEdge(
+        FruaWallClassification fromNegativeSide,
+        FruaWallClassification fromPositiveSide,
+        int cellX,
+        int cellY,
+        string facing,
+        JsonArray lockedDoors,
+        HashSet<string> lockedKeys,
+        UafRulesetProfile profile)
+    {
+        FruaWallKind a = fromNegativeSide.Kind;
+        FruaWallKind b = fromPositiveSide.Kind;
+
+        if (a is FruaWallKind.SecretDoor or FruaWallKind.LockedSecretDoor
+            || b is FruaWallKind.SecretDoor or FruaWallKind.LockedSecretDoor)
+        {
+            return ResolvedEdge.Secret;
         }
 
-        if (code == 4)
+        if (a == FruaWallKind.LockedDoor || b == FruaWallKind.LockedDoor)
         {
-            // Canonicalize shared edge key so a locked door declared on both adjacent cells emits once.
-            string canonical = facing switch
+            AddLockedDoor(cellX, cellY, facing, lockedDoors, lockedKeys, profile);
+            return ResolvedEdge.Door;
+        }
+
+        if (a == FruaWallKind.Door || b == FruaWallKind.Door)
+        {
+            return ResolvedEdge.Door;
+        }
+
+        if (a == FruaWallKind.Wall && b == FruaWallKind.Wall)
+        {
+            return ResolvedEdge.Wall;
+        }
+
+        // Asymmetric walls:
+        //   a == Open, b == Wall => stepping in +direction (East/South) is passable, stepping in -direction (West/North) is blocked!
+        if (a == FruaWallKind.Open && b == FruaWallKind.Wall)
+        {
+            return ResolvedEdge.OneWayPositive;
+        }
+
+        //   a == Wall, b == Open => stepping in -direction (West/North) is passable, stepping in +direction (East/South) is blocked!
+        if (a == FruaWallKind.Wall && b == FruaWallKind.Open)
+        {
+            return ResolvedEdge.OneWayNegative;
+        }
+
+        return ResolvedEdge.Open;
+    }
+
+    private static void AddLockedDoor(
+        int cellX,
+        int cellY,
+        string facing,
+        JsonArray lockedDoors,
+        HashSet<string> lockedKeys,
+        UafRulesetProfile profile)
+    {
+        string canonical = facing switch
+        {
+            "south" => $"h:{cellX},{cellY + 1}",
+            "north" => $"h:{cellX},{cellY}",
+            "east" => $"v:{cellX + 1},{cellY}",
+            _ => $"v:{cellX},{cellY}",
+        };
+        if (lockedKeys.Add(canonical))
+        {
+            lockedDoors.Add(new JsonObject
             {
-                "south" => $"h:{cellX},{cellY + 1}",
-                "north" => $"h:{cellX},{cellY}",
-                "east" => $"v:{cellX + 1},{cellY}",
-                _ => $"v:{cellX},{cellY}",
-            };
-            if (lockedKeys.Add(canonical))
-            {
-                lockedDoors.Add(new JsonObject
-                {
-                    ["id"] = $"door_{cellX}_{cellY}_{facing}",
-                    ["at"] = new JsonArray(cellX, cellY),
-                    ["facing"] = facing,
-                    ["locked"] = true,
-                    ["pick"] = profile.TryCheck,
-                    ["force"] = profile.TryCheck,
-                });
-            }
+                ["id"] = $"door_{cellX}_{cellY}_{facing}",
+                ["at"] = new JsonArray(cellX, cellY),
+                ["facing"] = facing,
+                ["locked"] = true,
+                ["pick"] = profile.TryCheck,
+                ["force"] = profile.TryCheck,
+            });
         }
     }
 
-    private static JsonObject ConvertEvent(
+    private static void ConvertEventWithCondition(
         string eventId,
         FruaEventRecord rec,
         Dictionary<int, string> strings,
         UafRulesetProfile profile,
         Dictionary<(int Level, int Index), string> eventIdLookup,
         Dictionary<int, string> areaIdByLevel,
+        Dictionary<int, FruaGeoLevel> geoByLevel,
+        Dictionary<int, Dictionary<string, (int X, int Y, string Facing)>> extraEntriesByLevel,
         Dictionary<int, string> itemRefByIndex,
         Dictionary<int, string> monsterRefByIndex,
         Dictionary<int, string> pictureById,
@@ -1532,6 +1808,8 @@ public static class FruaImporter
         JsonArray npcs,
         HashSet<string> usedNpcIds,
         Dictionary<string, JsonObject> variablesById,
+        JsonArray eventsJson,
+        HashSet<string> usedEventIds,
         JsonArray encounters,
         HashSet<string> usedEncounterIds,
         JsonArray lootTables,
@@ -1539,71 +1817,238 @@ public static class FruaImporter
         List<string> warnings,
         List<FruaTodoItem> todos)
     {
-        string text = rec.TextStringId > 0 && strings.TryGetValue(rec.TextStringId, out string? foundText)
-            ? foundText
-            : $"FRUA {rec.EventType} event #{rec.EventIndex}.";
-        string? nextRef = rec.NextEventIndex > 0 ? eventIdLookup.GetValueOrDefault((rec.LevelNumber, rec.NextEventIndex)) : null;
-        string? failRef = rec.FailEventIndex > 0 ? eventIdLookup.GetValueOrDefault((rec.LevelNumber, rec.FailEventIndex)) : null;
+        string? chainRef = rec.ChainEventIndex > 0
+            ? eventIdLookup.GetValueOrDefault((rec.LevelNumber, rec.ChainEventIndex))
+            : null;
+        string? conditionExpr = BuildConditionExpression(rec, variablesById);
+
+        if (conditionExpr is not null)
+        {
+            // Wrap gated event in a Tales `branch` event under the primary eventId so
+            // cell triggers and upstream chains evaluate the FRUA trigger condition first.
+            string bodyId = EnsureUnique($"{eventId}_body", usedEventIds);
+            string? bodyNext = rec.ChainTrigger == FruaChainTrigger.IfDoesNotHappen ? null : chainRef;
+            string? skipNext = rec.ChainTrigger is FruaChainTrigger.Always or FruaChainTrigger.IfDoesNotHappen ? chainRef : null;
+
+            JsonObject branch = new()
+            {
+                ["type"] = "event",
+                ["id"] = eventId,
+                ["kind"] = "branch",
+                ["branches"] = new JsonArray
+                {
+                    new JsonObject
+                    {
+                        ["when"] = conditionExpr,
+                        ["next"] = bodyId,
+                    },
+                },
+            };
+            if (skipNext is not null)
+            {
+                branch["otherwise"] = skipNext;
+            }
+
+            eventsJson.Add(branch);
+
+            JsonObject body = ConvertEventBody(
+                bodyId,
+                rec,
+                bodyNext,
+                strings,
+                profile,
+                eventIdLookup,
+                areaIdByLevel,
+                geoByLevel,
+                extraEntriesByLevel,
+                itemRefByIndex,
+                monsterRefByIndex,
+                pictureById,
+                npcIdByIndex,
+                npcs,
+                usedNpcIds,
+                variablesById,
+                eventsJson,
+                usedEventIds,
+                encounters,
+                usedEncounterIds,
+                lootTables,
+                usedLootIds,
+                warnings,
+                todos);
+            eventsJson.Add(body);
+            return;
+        }
+
+        JsonObject converted = ConvertEventBody(
+            eventId,
+            rec,
+            chainRef,
+            strings,
+            profile,
+            eventIdLookup,
+            areaIdByLevel,
+            geoByLevel,
+            extraEntriesByLevel,
+            itemRefByIndex,
+            monsterRefByIndex,
+            pictureById,
+            npcIdByIndex,
+            npcs,
+            usedNpcIds,
+            variablesById,
+            eventsJson,
+            usedEventIds,
+            encounters,
+            usedEncounterIds,
+            lootTables,
+            usedLootIds,
+            warnings,
+            todos);
+        eventsJson.Add(converted);
+    }
+
+    private static string? BuildConditionExpression(FruaEventRecord rec, Dictionary<string, JsonObject> variablesById)
+    {
+        switch (rec.ConditionType)
+        {
+            case FruaConditionType.PartyHasSpecialItem:
+            {
+                string varId = EnsureNumberVariable(variablesById, $"frua_special_{rec.ConditionParam}");
+                return $"campaign.var.{varId} > 0";
+            }
+
+            case FruaConditionType.PartyDoesNotHaveSpecialItem:
+            {
+                string varId = EnsureNumberVariable(variablesById, $"frua_special_{rec.ConditionParam}");
+                return $"campaign.var.{varId} == 0";
+            }
+
+            case FruaConditionType.QuestComplete:
+            {
+                string varId = EnsureNumberVariable(variablesById, $"frua_quest_{rec.ConditionParam}");
+                return $"campaign.var.{varId} >= 255";
+            }
+
+            case FruaConditionType.QuestInProgress:
+            {
+                string varId = EnsureNumberVariable(variablesById, $"frua_quest_{rec.ConditionParam}");
+                return $"campaign.var.{varId} > 0";
+            }
+
+            case FruaConditionType.QuestFailed:
+            {
+                string varId = EnsureNumberVariable(variablesById, $"frua_quest_{rec.ConditionParam}");
+                return $"campaign.var.{varId} == 128";
+            }
+
+            case FruaConditionType.RandomPercentage:
+            {
+                int pct = Math.Clamp((int)rec.ConditionParam, 1, 100);
+                return $"1d100 <= {pct}";
+            }
+
+            default:
+                return null;
+        }
+    }
+
+    private static JsonObject ConvertEventBody(
+        string eventId,
+        FruaEventRecord rec,
+        string? chainRef,
+        Dictionary<int, string> strings,
+        UafRulesetProfile profile,
+        Dictionary<(int Level, int Index), string> eventIdLookup,
+        Dictionary<int, string> areaIdByLevel,
+        Dictionary<int, FruaGeoLevel> geoByLevel,
+        Dictionary<int, Dictionary<string, (int X, int Y, string Facing)>> extraEntriesByLevel,
+        Dictionary<int, string> itemRefByIndex,
+        Dictionary<int, string> monsterRefByIndex,
+        Dictionary<int, string> pictureById,
+        Dictionary<int, string> npcIdByIndex,
+        JsonArray npcs,
+        HashSet<string> usedNpcIds,
+        Dictionary<string, JsonObject> variablesById,
+        JsonArray eventsJson,
+        HashSet<string> usedEventIds,
+        JsonArray encounters,
+        HashSet<string> usedEncounterIds,
+        JsonArray lootTables,
+        HashSet<string> usedLootIds,
+        List<string> warnings,
+        List<FruaTodoItem> todos)
+    {
+        string text = ResolveEventText(rec, strings);
         string? picRef = rec.PictureId > 0 ? pictureById.GetValueOrDefault(rec.PictureId) : null;
 
         JsonObject ev = rec.EventType switch
         {
-            FruaEventType.TextStatement or FruaEventType.SmallTown or FruaEventType.TavernTales =>
-                BuildTextEvent(eventId, text, nextRef),
+            FruaEventType.TextStatement or FruaEventType.NpcSays or FruaEventType.SmallTown
+                or FruaEventType.TavernTales or FruaEventType.PassTime or FruaEventType.Chain or FruaEventType.Null =>
+                BuildTextEvent(eventId, text, chainRef),
 
-            FruaEventType.Combat => BuildCombatEvent(eventId, rec, profile, nextRef, failRef, monsterRefByIndex, encounters, usedEncounterIds),
+            FruaEventType.Combat or FruaEventType.PickOneCombat =>
+                BuildCombatEvent(eventId, rec, profile, chainRef, monsterRefByIndex, encounters, usedEncounterIds),
 
-            FruaEventType.Camp => BuildRestEvent(eventId, rec, text, profile, nextRef, monsterRefByIndex, encounters, usedEncounterIds),
+            FruaEventType.GiveTreasure or FruaEventType.CombatTreasure =>
+                BuildTreasureEvent(eventId, rec, profile, chainRef, itemRefByIndex, lootTables, usedLootIds),
 
-            FruaEventType.GiveTreasure => BuildTreasureEvent(eventId, rec, profile, nextRef, itemRefByIndex, lootTables, usedLootIds),
+            FruaEventType.Damage =>
+                BuildDamageEvent(eventId, rec, profile, chainRef),
 
-            FruaEventType.Tavern => BuildSimpleChainEvent(eventId, "tavern", text, nextRef, o => o["currency"] = profile.Currency),
+            FruaEventType.Stairs or FruaEventType.TransferModule or FruaEventType.Teleporter =>
+                BuildTeleportEvent(eventId, rec, areaIdByLevel, geoByLevel, extraEntriesByLevel, chainRef, warnings),
 
-            FruaEventType.Temple => BuildTempleEvent(eventId, rec, text, profile, nextRef),
+            FruaEventType.TrainingHall =>
+                BuildSimpleChainEvent(eventId, "training", text, chainRef),
 
-            FruaEventType.Shop => BuildShopEvent(eventId, rec, text, profile, nextRef, itemRefByIndex),
+            FruaEventType.Tavern =>
+                BuildSimpleChainEvent(eventId, "tavern", text, chainRef, o => o["currency"] = profile.Currency),
 
-            FruaEventType.TrainingHall => BuildSimpleChainEvent(eventId, "training", text, nextRef),
+            FruaEventType.Shop =>
+                BuildShopEvent(eventId, text, profile, chainRef, itemRefByIndex),
 
-            FruaEventType.Vault => BuildSimpleChainEvent(eventId, "vault", text, nextRef),
+            FruaEventType.Temple =>
+                BuildTempleEvent(eventId, rec, text, strings, profile, chainRef),
 
-            FruaEventType.QuestionYesNo => BuildYesNoEvent(eventId, text, nextRef, failRef),
+            FruaEventType.Vault =>
+                BuildSimpleChainEvent(eventId, "vault", text, chainRef),
 
-            FruaEventType.QuestionList or FruaEventType.QuestionButton => BuildMenuEvent(eventId, rec, text, strings, eventIdLookup),
+            FruaEventType.Camp =>
+                BuildRestEvent(eventId, text, profile, chainRef),
 
-            FruaEventType.Damage => BuildEffectEvent(eventId, "damage", rec, profile, nextRef),
+            FruaEventType.QuestionYesNo =>
+                BuildYesNoEvent(eventId, rec, text, chainRef, strings, eventIdLookup, eventsJson, usedEventIds),
 
-            FruaEventType.Heal => BuildEffectEvent(eventId, "heal", rec, profile, nextRef),
+            FruaEventType.QuestionButton or FruaEventType.QuestionList =>
+                BuildMenuEvent(eventId, rec, text, chainRef, strings, eventIdLookup),
 
-            FruaEventType.TransferModule => BuildTeleportEvent(eventId, rec, areaIdByLevel, nextRef, warnings),
+            FruaEventType.WhoTries =>
+                BuildWhoTriesEvent(eventId, rec, text, chainRef, profile, eventIdLookup),
 
-            FruaEventType.WhoTries => BuildWhoTriesEvent(eventId, text, profile, nextRef, failRef),
+            FruaEventType.WhoPays =>
+                BuildWhoPaysEvent(eventId, rec, text, chainRef, profile, eventIdLookup),
 
-            FruaEventType.WhoPays => BuildWhoPaysEvent(eventId, rec, text, profile, nextRef, failRef, itemRefByIndex),
+            FruaEventType.GainExperience =>
+                BuildExperienceEvent(eventId, rec, text, chainRef),
 
-            FruaEventType.QuestStage => BuildSetEvent(eventId, rec, nextRef, variablesById),
+            FruaEventType.QuestStage =>
+                BuildQuestStageEvent(eventId, rec, chainRef, eventIdLookup, variablesById),
 
-            FruaEventType.LogicBlock => BuildBranchEvent(eventId, rec, nextRef, failRef, variablesById, todos),
+            FruaEventType.SpecialItem =>
+                BuildSpecialItemEvent(eventId, rec, chainRef, variablesById),
 
-            FruaEventType.GiveItem => BuildGiveEvent(eventId, rec, profile, nextRef, itemRefByIndex),
+            FruaEventType.AddNpc =>
+                BuildJoinEvent(eventId, rec, profile, chainRef, npcIdByIndex, npcs, usedNpcIds),
 
-            FruaEventType.TakeItem => BuildTakeEvent(eventId, rec, profile, nextRef, failRef, itemRefByIndex),
+            FruaEventType.RemoveNpc =>
+                BuildDismissEvent(eventId, rec, chainRef, npcIdByIndex),
 
-            FruaEventType.AddNpc => BuildJoinEvent(eventId, rec, profile, nextRef, failRef, npcIdByIndex, npcs, usedNpcIds),
+            FruaEventType.Utilities =>
+                BuildUtilitiesEvent(eventId, rec, text, chainRef, variablesById, todos),
 
-            FruaEventType.RemoveNpc => BuildDismissEvent(eventId, rec, nextRef, failRef, npcIdByIndex),
-
-            FruaEventType.GainExperience => BuildExperienceEvent(eventId, rec, text, nextRef),
-
-            FruaEventType.End => new JsonObject
-            {
-                ["type"] = "event",
-                ["id"] = eventId,
-                ["kind"] = "end",
-                ["text"] = text,
-            },
-
-            _ => BuildUnmappedOpcodeTodo(eventId, rec, text, nextRef, todos),
+            _ => BuildUnmappedOpcodeTodo(eventId, rec, text, chainRef, todos),
         };
 
         if (picRef is not null && SupportsPicture(ev["kind"]!.GetValue<string>()))
@@ -1612,6 +2057,33 @@ public static class FruaImporter
         }
 
         return ev;
+    }
+
+    private static string ResolveEventText(FruaEventRecord rec, Dictionary<int, string> strings)
+    {
+        if (rec.TextStringIds.Length > 0)
+        {
+            List<string> lines = [];
+            foreach (ushort id in rec.TextStringIds)
+            {
+                if (id > 0 && strings.TryGetValue(id, out string? line) && line.Length > 0)
+                {
+                    lines.Add(line);
+                }
+            }
+
+            if (lines.Count > 0)
+            {
+                return string.Join("\n\n", lines);
+            }
+        }
+
+        if (rec.TextStringId > 0 && strings.TryGetValue(rec.TextStringId, out string? found) && found.Length > 0)
+        {
+            return found;
+        }
+
+        return $"FRUA {rec.EventType} event #{rec.EventIndex}.";
     }
 
     private static bool SupportsPicture(string kind) =>
@@ -1637,14 +2109,40 @@ public static class FruaImporter
         FruaEventRecord rec,
         UafRulesetProfile profile,
         string? onWin,
-        string? onLose,
         Dictionary<int, string> monsterRefByIndex,
         JsonArray encounters,
         HashSet<string> usedEncounterIds)
     {
-        string monsterRef = monsterRefByIndex.GetValueOrDefault(rec.Param1)
-            ?? profile.KnownMonstersByKey.Values.First();
-        int count = Math.Max(1, (int)rec.Param2);
+        JsonArray monsters = [];
+        foreach (FruaMonsterGroup group in rec.MonsterGroups)
+        {
+            if (group.Friendly)
+            {
+                continue;
+            }
+
+            string monRef = monsterRefByIndex.GetValueOrDefault(group.MonsterId)
+                ?? profile.KnownMonstersByKey.Values.First();
+            monsters.Add(new JsonObject
+            {
+                ["monster"] = monRef,
+                ["count"] = Math.Max((byte)1, group.Count).ToString(CultureInfo.InvariantCulture),
+            });
+
+            if (rec.EventType == FruaEventType.PickOneCombat)
+            {
+                break;
+            }
+        }
+
+        if (monsters.Count == 0)
+        {
+            monsters.Add(new JsonObject
+            {
+                ["monster"] = profile.KnownMonstersByKey.Values.First(),
+                ["count"] = "1",
+            });
+        }
 
         string encId = EnsureUnique($"enc_{eventId}", usedEncounterIds);
         encounters.Add(new JsonObject
@@ -1652,14 +2150,7 @@ public static class FruaImporter
             ["type"] = "encounter",
             ["id"] = encId,
             ["name"] = $"Encounter {rec.EventIndex}",
-            ["monsters"] = new JsonArray
-            {
-                new JsonObject
-                {
-                    ["monster"] = monsterRef,
-                    ["count"] = count.ToString(CultureInfo.InvariantCulture),
-                },
-            },
+            ["monsters"] = monsters,
         });
 
         JsonObject ev = new()
@@ -1670,19 +2161,10 @@ public static class FruaImporter
             ["encounter"] = encId,
         };
         if (onWin is not null) ev["on_win"] = onWin;
-        if (onLose is not null) ev["on_lose"] = onLose;
         return ev;
     }
 
-    private static JsonObject BuildRestEvent(
-        string eventId,
-        FruaEventRecord rec,
-        string text,
-        UafRulesetProfile profile,
-        string? nextRef,
-        Dictionary<int, string> monsterRefByIndex,
-        JsonArray encounters,
-        HashSet<string> usedEncounterIds)
+    private static JsonObject BuildRestEvent(string eventId, string text, UafRulesetProfile profile, string? nextRef)
     {
         JsonArray tracks = [profile.HitPointsTrack];
         foreach (string t in profile.SpellTracksByLevel.OrderBy(kv => kv.Key).Select(kv => kv.Value))
@@ -1700,33 +2182,10 @@ public static class FruaImporter
             ["prepare"] = true,
         };
 
-        if (rec.Param1 > 0 && profile.Resting is not null)
+        if (profile.Resting is not null)
         {
             ev["resting"] = profile.Resting;
-            ev["periods"] = (int)rec.Param1;
-        }
-
-        // Param2 = ambush percent (1..100), Param3 = ambush monster index.
-        if (rec.Param2 > 0)
-        {
-            string monsterRef = monsterRefByIndex.GetValueOrDefault(rec.Param3)
-                ?? profile.KnownMonstersByKey.Values.First();
-            string encId = EnsureUnique($"enc_{eventId}_ambush", usedEncounterIds);
-            encounters.Add(new JsonObject
-            {
-                ["type"] = "encounter",
-                ["id"] = encId,
-                ["name"] = "Camp Ambush",
-                ["monsters"] = new JsonArray
-                {
-                    new JsonObject { ["monster"] = monsterRef, ["count"] = "1" },
-                },
-            });
-            ev["ambush"] = new JsonObject
-            {
-                ["chance"] = Math.Clamp(rec.Param2 / 100.0, 0.01, 1.0),
-                ["encounter"] = encId,
-            };
+            ev["periods"] = 1;
         }
 
         if (nextRef is not null) ev["next"] = nextRef;
@@ -1742,60 +2201,92 @@ public static class FruaImporter
         JsonArray lootTables,
         HashSet<string> usedLootIds)
     {
+        string currencyLocal = profile.Currency.Contains(':') ? profile.Currency.Split(':')[^1] : profile.Currency;
+        bool currencyIsPlatinum = currencyLocal.Equals("platinum", StringComparison.OrdinalIgnoreCase)
+            || currencyLocal.Equals("pp", StringComparison.OrdinalIgnoreCase);
+
+        long totalCoin = currencyIsPlatinum
+            ? rec.TreasurePlatinum
+            : rec.TreasurePlatinum * 5L;
+
+        // Include approximate gem/jewelry value when ruleset uses gold and no separate gem currency exists.
+        if (!currencyIsPlatinum)
+        {
+            totalCoin += rec.TreasureGems * 10L + rec.TreasureJewelry * 100L;
+        }
+
+        JsonArray items = [];
+        foreach (byte itemId in rec.TreasureItemIds)
+        {
+            if (itemRefByIndex.TryGetValue(itemId, out string? itemRef))
+            {
+                items.Add(itemRef);
+            }
+        }
+
         JsonObject ev = new() { ["type"] = "event", ["id"] = eventId, ["kind"] = "treasure" };
 
-        // Param1 = gold amount, Param2 = item index 1, Param3 = item index 2 (if Param4 > 0, weighted loot table!).
-        if (rec.Param4 > 0 && itemRefByIndex.TryGetValue(rec.Param2, out string? tableItem))
+        if (totalCoin > 0)
         {
-            string tableId = EnsureUnique($"loot_{eventId}", usedLootIds);
-            JsonObject table = new()
-            {
-                ["type"] = "loot-table",
-                ["id"] = tableId,
-                ["name"] = $"Treasure {rec.EventIndex}",
-                ["rolls"] = "1",
-                ["entries"] = new JsonArray
-                {
-                    new JsonObject { ["item"] = tableItem, ["weight"] = (int)rec.Param4 },
-                    new JsonObject { ["nothing"] = true, ["weight"] = Math.Max(1, 100 - rec.Param4) },
-                },
-            };
-            if (rec.Param1 > 0)
-            {
-                table["currency"] = profile.Currency;
-                table["amount"] = rec.Param1.ToString(CultureInfo.InvariantCulture);
-            }
-
-            lootTables.Add(table);
-            ev["loot_table"] = tableId;
+            ev["currency"] = profile.Currency;
+            ev["amount"] = totalCoin.ToString(CultureInfo.InvariantCulture);
         }
-        else
+
+        if (items.Count > 0)
         {
-            if (rec.Param1 > 0)
-            {
-                ev["currency"] = profile.Currency;
-                ev["amount"] = rec.Param1.ToString(CultureInfo.InvariantCulture);
-            }
+            ev["items"] = items;
+        }
 
-            JsonArray items = [];
-            if (rec.Param2 > 0 && itemRefByIndex.TryGetValue(rec.Param2, out string? item1)) items.Add(item1);
-            if (rec.Param3 > 0 && itemRefByIndex.TryGetValue(rec.Param3, out string? item2)) items.Add(item2);
-            if (items.Count > 0) ev["items"] = items;
-
-            if (ev["currency"] is null && ev["items"] is null)
-            {
-                ev["currency"] = profile.Currency;
-                ev["amount"] = "10";
-            }
+        if (ev["currency"] is null && ev["items"] is null)
+        {
+            ev["currency"] = profile.Currency;
+            ev["amount"] = "10";
         }
 
         if (nextRef is not null) ev["next"] = nextRef;
         return ev;
     }
 
-    private static JsonObject BuildTempleEvent(string eventId, FruaEventRecord rec, string text, UafRulesetProfile profile, string? nextRef)
+    private static JsonObject BuildDamageEvent(string eventId, FruaEventRecord rec, UafRulesetProfile profile, string? nextRef)
     {
-        int healCost = rec.Param1 > 0 ? rec.Param1 : 10;
+        int totalDice = Math.Max(1, (int)rec.DamageAttacks * Math.Max(1, (int)rec.DamageDice));
+        int totalBonus = rec.DamageAttacks * rec.DamageBonus;
+        string amount = rec.DamageSides > 1
+            ? FormatDice((byte)Math.Min(255, totalDice), rec.DamageSides, (sbyte)Math.Clamp(totalBonus, -128, 127))
+            : Math.Max(1, totalDice + totalBonus).ToString(CultureInfo.InvariantCulture);
+
+        JsonObject ev = new()
+        {
+            ["type"] = "event",
+            ["id"] = eventId,
+            ["kind"] = "effect",
+            ["operations"] = new JsonArray
+            {
+                new JsonObject
+                {
+                    ["op"] = "damage",
+                    ["track"] = profile.HitPointsTrack,
+                    ["amount"] = amount,
+                },
+            },
+        };
+        if (nextRef is not null) ev["next"] = nextRef;
+        return ev;
+    }
+
+    private static JsonObject BuildTempleEvent(
+        string eventId,
+        FruaEventRecord rec,
+        string text,
+        Dictionary<int, string> strings,
+        UafRulesetProfile profile,
+        string? nextRef)
+    {
+        if (rec.TemplePromptTextId > 0 && strings.TryGetValue(rec.TemplePromptTextId, out string? prompt) && prompt.Length > 0)
+        {
+            text = text.StartsWith("FRUA ", StringComparison.Ordinal) ? prompt : $"{text}\n\n{prompt}";
+        }
+
         JsonObject ev = new()
         {
             ["type"] = "event",
@@ -1807,7 +2298,7 @@ public static class FruaImporter
                 new JsonObject
                 {
                     ["label"] = "Cure Light Wounds",
-                    ["cost"] = healCost.ToString(CultureInfo.InvariantCulture),
+                    ["cost"] = "10",
                     ["currency"] = profile.Currency,
                     ["operations"] = new JsonArray
                     {
@@ -1822,7 +2313,6 @@ public static class FruaImporter
 
     private static JsonObject BuildShopEvent(
         string eventId,
-        FruaEventRecord rec,
         string text,
         UafRulesetProfile profile,
         string? nextRef,
@@ -1830,19 +2320,12 @@ public static class FruaImporter
     {
         JsonArray items = [];
         HashSet<string> added = new(StringComparer.Ordinal);
-        foreach (int idx in new[] { rec.Param1, rec.Param2, rec.Param3, rec.Param4 })
+        foreach (string itemRef in itemRefByIndex.Values.Concat(profile.KnownItemsByKey.Values))
         {
-            if (idx > 0 && itemRefByIndex.TryGetValue(idx, out string? itemRef) && added.Add(itemRef))
+            if (added.Add(itemRef))
             {
                 items.Add(new JsonObject { ["item"] = itemRef });
-            }
-        }
-
-        if (items.Count == 0)
-        {
-            foreach (string itemRef in profile.KnownItemsByKey.Values.Distinct(StringComparer.Ordinal).Take(6))
-            {
-                items.Add(new JsonObject { ["item"] = itemRef });
+                if (items.Count >= 8) break;
             }
         }
 
@@ -1858,12 +2341,41 @@ public static class FruaImporter
         return ev;
     }
 
-    private static JsonObject BuildYesNoEvent(string eventId, string text, string? yesRef, string? noRef)
+    private static JsonObject BuildYesNoEvent(
+        string eventId,
+        FruaEventRecord rec,
+        string text,
+        string? chainRef,
+        Dictionary<int, string> strings,
+        Dictionary<(int Level, int Index), string> eventIdLookup,
+        JsonArray eventsJson,
+        HashSet<string> usedEventIds)
     {
+        string? yesTarget = rec.YesEventIndex > 0
+            ? eventIdLookup.GetValueOrDefault((rec.LevelNumber, rec.YesEventIndex))
+            : chainRef;
+        string? noTarget = rec.NoEventIndex > 0
+            ? eventIdLookup.GetValueOrDefault((rec.LevelNumber, rec.NoEventIndex))
+            : chainRef;
+
+        if (rec.YesTextId > 0 && strings.TryGetValue(rec.YesTextId, out string? yesSay) && yesSay.Length > 0)
+        {
+            string yesTextEvId = EnsureUnique($"{eventId}_yes_text", usedEventIds);
+            eventsJson.Add(BuildTextEvent(yesTextEvId, yesSay, yesTarget));
+            yesTarget = yesTextEvId;
+        }
+
+        if (rec.NoTextId > 0 && strings.TryGetValue(rec.NoTextId, out string? noSay) && noSay.Length > 0)
+        {
+            string noTextEvId = EnsureUnique($"{eventId}_no_text", usedEventIds);
+            eventsJson.Add(BuildTextEvent(noTextEvId, noSay, noTarget));
+            noTarget = noTextEvId;
+        }
+
         JsonObject yesOpt = new() { ["label"] = "Yes" };
-        if (yesRef is not null) yesOpt["next"] = yesRef;
+        if (yesTarget is not null) yesOpt["next"] = yesTarget;
         JsonObject noOpt = new() { ["label"] = "No" };
-        if (noRef is not null) noOpt["next"] = noRef;
+        if (noTarget is not null) noOpt["next"] = noTarget;
 
         return new JsonObject
         {
@@ -1879,22 +2391,36 @@ public static class FruaImporter
         string eventId,
         FruaEventRecord rec,
         string text,
+        string? chainRef,
         Dictionary<int, string> strings,
         Dictionary<(int Level, int Index), string> eventIdLookup)
     {
+        // FRUA stores button/list labels in a single STRG entry separated by '^', e.g. "^OPT1^OPT2^^^".
+        string[] parsedLabels = [];
+        if (rec.OptionLabelsStringId > 0 && strings.TryGetValue(rec.OptionLabelsStringId, out string? rawLabels))
+        {
+            string trimmed = rawLabels.StartsWith('^') ? rawLabels[1..] : rawLabels;
+            parsedLabels = trimmed.Split('^');
+        }
+
         JsonArray options = [];
         for (int i = 0; i < rec.OptionEventIndices.Length; i++)
         {
-            ushort optEv = rec.OptionEventIndices[i];
-            ushort labelId = rec.OptionLabelStringIds[i];
-            if (optEv == 0 && labelId == 0)
+            byte optEv = rec.OptionEventIndices[i];
+            string label = i < parsedLabels.Length ? parsedLabels[i].Trim() : "";
+            if (optEv == 0 && label.Length == 0)
             {
                 continue;
             }
 
-            string label = labelId > 0 && strings.TryGetValue(labelId, out string? found) ? found : $"Option {i + 1}";
+            if (label.Length == 0)
+            {
+                label = $"Option {i + 1}";
+            }
+
             JsonObject opt = new() { ["label"] = label };
-            if (optEv > 0 && eventIdLookup.TryGetValue((rec.LevelNumber, optEv), out string? target))
+            string? target = optEv > 0 ? eventIdLookup.GetValueOrDefault((rec.LevelNumber, optEv)) : chainRef;
+            if (target is not null)
             {
                 opt["next"] = target;
             }
@@ -1904,7 +2430,9 @@ public static class FruaImporter
 
         if (options.Count == 0)
         {
-            options.Add(new JsonObject { ["label"] = "Continue" });
+            JsonObject cont = new() { ["label"] = "Continue" };
+            if (chainRef is not null) cont["next"] = chainRef;
+            options.Add(cont);
         }
 
         return new JsonObject
@@ -1917,44 +2445,47 @@ public static class FruaImporter
         };
     }
 
-    private static JsonObject BuildEffectEvent(string eventId, string op, FruaEventRecord rec, UafRulesetProfile profile, string? nextRef)
-    {
-        int count = Math.Max(1, (int)rec.Param1);
-        int sides = Math.Max(1, (int)rec.Param2);
-        int bonus = rec.Param3;
-        string amount = sides > 1 ? FormatDice((byte)count, (byte)sides, (sbyte)Math.Clamp(bonus, -128, 127)) : Math.Max(1, count + bonus).ToString(CultureInfo.InvariantCulture);
-
-        JsonObject ev = new()
-        {
-            ["type"] = "event",
-            ["id"] = eventId,
-            ["kind"] = "effect",
-            ["operations"] = new JsonArray
-            {
-                new JsonObject
-                {
-                    ["op"] = op,
-                    ["track"] = profile.HitPointsTrack,
-                    ["amount"] = amount,
-                },
-            },
-        };
-        if (nextRef is not null) ev["next"] = nextRef;
-        return ev;
-    }
-
     private static JsonObject BuildTeleportEvent(
         string eventId,
         FruaEventRecord rec,
         Dictionary<int, string> areaIdByLevel,
+        Dictionary<int, FruaGeoLevel> geoByLevel,
+        Dictionary<int, Dictionary<string, (int X, int Y, string Facing)>> extraEntriesByLevel,
         string? nextRef,
         List<string> warnings)
     {
-        int targetLevel = rec.Param1 > 0 ? rec.Param1 : rec.LevelNumber;
+        int targetLevel = rec.DestLevel > 0 ? rec.DestLevel : rec.LevelNumber;
         if (!areaIdByLevel.TryGetValue(targetLevel, out string? areaId))
         {
-            areaId = areaIdByLevel.Values.First();
-            warnings.Add($"Transfer event '{eventId}' targeted missing level {targetLevel}; defaulted to '{areaId}'.");
+            targetLevel = areaIdByLevel.Keys.First();
+            areaId = areaIdByLevel[targetLevel];
+            warnings.Add($"Transfer event '{eventId}' targeted missing level {rec.DestLevel}; defaulted to '{areaId}'.");
+        }
+
+        string entryName = "start";
+        if (rec.UseEntryPoint)
+        {
+            int epNum = rec.DestEntryPoint + 1;
+            if (epNum > 1 && geoByLevel.TryGetValue(targetLevel, out FruaGeoLevel? targetGeo))
+            {
+                FruaEntryPoint? ep = targetGeo.EntryPoints.FirstOrDefault(e => e.Index == epNum);
+                if (ep is not null && ep.X >= 0 && ep.X < targetGeo.Width && ep.Y >= 0 && ep.Y < targetGeo.Height)
+                {
+                    entryName = $"entry_{epNum}";
+                }
+            }
+        }
+        else if (geoByLevel.TryGetValue(targetLevel, out FruaGeoLevel? targetGeo)
+            && rec.DestX < targetGeo.Width && rec.DestY < targetGeo.Height)
+        {
+            entryName = $"tp_{eventId}";
+            if (!extraEntriesByLevel.TryGetValue(targetLevel, out Dictionary<string, (int, int, string)>? dict))
+            {
+                dict = new Dictionary<string, (int, int, string)>(StringComparer.Ordinal);
+                extraEntriesByLevel[targetLevel] = dict;
+            }
+
+            dict[entryName] = (rec.DestX, rec.DestY, rec.DestFacing);
         }
 
         JsonObject ev = new()
@@ -1963,14 +2494,23 @@ public static class FruaImporter
             ["id"] = eventId,
             ["kind"] = "teleport",
             ["area"] = areaId,
-            ["entry"] = "start",
+            ["entry"] = entryName,
         };
         if (nextRef is not null) ev["next"] = nextRef;
         return ev;
     }
 
-    private static JsonObject BuildWhoTriesEvent(string eventId, string text, UafRulesetProfile profile, string? onSuccess, string? onFailure)
+    private static JsonObject BuildWhoTriesEvent(
+        string eventId,
+        FruaEventRecord rec,
+        string text,
+        string? chainRef,
+        UafRulesetProfile profile,
+        Dictionary<(int Level, int Index), string> eventIdLookup)
     {
+        string? onSuccess = rec.SuccessEventIndex > 0 ? eventIdLookup.GetValueOrDefault((rec.LevelNumber, rec.SuccessEventIndex)) : chainRef;
+        string? onFailure = rec.FailEventIndex > 0 ? eventIdLookup.GetValueOrDefault((rec.LevelNumber, rec.FailEventIndex)) : null;
+
         JsonObject ev = new()
         {
             ["type"] = "event",
@@ -1989,60 +2529,64 @@ public static class FruaImporter
         string eventId,
         FruaEventRecord rec,
         string text,
+        string? chainRef,
         UafRulesetProfile profile,
-        string? onSuccess,
-        string? onFailure,
-        Dictionary<int, string> itemRefByIndex)
+        Dictionary<(int Level, int Index), string> eventIdLookup)
     {
+        string? onSuccess = rec.SuccessEventIndex > 0 ? eventIdLookup.GetValueOrDefault((rec.LevelNumber, rec.SuccessEventIndex)) : chainRef;
+        string? onFailure = rec.FailEventIndex > 0 ? eventIdLookup.GetValueOrDefault((rec.LevelNumber, rec.FailEventIndex)) : null;
+
+        string currencyLocal = profile.Currency.Contains(':') ? profile.Currency.Split(':')[^1] : profile.Currency;
+        bool currencyIsPlatinum = currencyLocal.Equals("platinum", StringComparison.OrdinalIgnoreCase)
+            || currencyLocal.Equals("pp", StringComparison.OrdinalIgnoreCase);
+
+        int amount = rec.PayAmount > 0 ? rec.PayAmount : 10;
+        if (!currencyIsPlatinum && rec.PayType == 12) // platinum -> gold
+        {
+            amount *= 5;
+        }
+
         JsonObject ev = new()
         {
             ["type"] = "event",
             ["id"] = eventId,
             ["kind"] = "pay",
-            ["member"] = rec.Param4 == 1 ? "party" : "choose",
+            ["member"] = "choose",
             ["prompt"] = text,
+            ["currency"] = profile.Currency,
+            ["amount"] = amount.ToString(CultureInfo.InvariantCulture),
         };
-
-        if (rec.Param1 > 0)
-        {
-            ev["currency"] = profile.Currency;
-            ev["amount"] = rec.Param1.ToString(CultureInfo.InvariantCulture);
-        }
-
-        if (rec.Param2 > 0 && itemRefByIndex.TryGetValue(rec.Param2, out string? itemRef))
-        {
-            ev["item"] = itemRef;
-            if (rec.Param3 > 1)
-            {
-                ev["count"] = rec.Param3.ToString(CultureInfo.InvariantCulture);
-            }
-        }
-
-        if (ev["currency"] is null && ev["item"] is null)
-        {
-            ev["currency"] = profile.Currency;
-            ev["amount"] = "10";
-        }
-
         if (onSuccess is not null) ev["on_success"] = onSuccess;
         if (onFailure is not null) ev["on_failure"] = onFailure;
         return ev;
     }
 
-    private static JsonObject BuildSetEvent(string eventId, FruaEventRecord rec, string? nextRef, Dictionary<string, JsonObject> variablesById)
+    private static JsonObject BuildExperienceEvent(string eventId, FruaEventRecord rec, string text, string? nextRef)
     {
-        int questId = Math.Max(1, (int)rec.Param1);
-        string varId = $"quest_{questId}";
-        if (!variablesById.ContainsKey(varId))
+        JsonObject ev = new()
         {
-            variablesById[varId] = new JsonObject
-            {
-                ["type"] = "variable",
-                ["id"] = varId,
-                ["value_type"] = "number",
-                ["initial"] = "0",
-            };
-        }
+            ["type"] = "event",
+            ["id"] = eventId,
+            ["kind"] = "experience",
+            ["amount"] = Math.Max(1U, rec.ExperienceAmount).ToString(CultureInfo.InvariantCulture),
+            ["text"] = text,
+        };
+        if (!rec.ExperienceActiveOnly) ev["each"] = true;
+        if (nextRef is not null) ev["next"] = nextRef;
+        return ev;
+    }
+
+    private static JsonObject BuildQuestStageEvent(
+        string eventId,
+        FruaEventRecord rec,
+        string? chainRef,
+        Dictionary<(int Level, int Index), string> eventIdLookup,
+        Dictionary<string, JsonObject> variablesById)
+    {
+        string varId = EnsureNumberVariable(variablesById, $"frua_quest_{rec.QuestOrSpecialCode}");
+        string? next = rec.SuccessEventIndex > 0
+            ? eventIdLookup.GetValueOrDefault((rec.LevelNumber, rec.SuccessEventIndex))
+            : chainRef;
 
         JsonObject ev = new()
         {
@@ -2050,112 +2594,63 @@ public static class FruaImporter
             ["id"] = eventId,
             ["kind"] = "set",
             ["variable"] = varId,
-            ["value"] = rec.Param2.ToString(CultureInfo.InvariantCulture),
+            ["value"] = rec.QuestStageValue.ToString(CultureInfo.InvariantCulture),
         };
-        if (nextRef is not null) ev["next"] = nextRef;
+        if (next is not null) ev["next"] = next;
         return ev;
     }
 
-    private static JsonObject BuildBranchEvent(
+    private static JsonObject BuildSpecialItemEvent(
         string eventId,
         FruaEventRecord rec,
-        string? onTrue,
-        string? onFalse,
+        string? chainRef,
+        Dictionary<string, JsonObject> variablesById)
+    {
+        string varId = EnsureNumberVariable(variablesById, $"frua_special_{rec.QuestOrSpecialCode}");
+        JsonObject ev = new()
+        {
+            ["type"] = "event",
+            ["id"] = eventId,
+            ["kind"] = "set",
+            ["variable"] = varId,
+            ["value"] = rec.TakeSpecialItem ? "0" : "1",
+        };
+        if (chainRef is not null) ev["next"] = chainRef;
+        return ev;
+    }
+
+    private static JsonObject BuildUtilitiesEvent(
+        string eventId,
+        FruaEventRecord rec,
+        string text,
+        string? chainRef,
         Dictionary<string, JsonObject> variablesById,
         List<FruaTodoItem> todos)
     {
-        int questId = Math.Max(1, (int)rec.Param1);
-        string varId = $"quest_{questId}";
-        if (!variablesById.ContainsKey(varId))
+        int opCode = rec.UtilityOp & 0x03;
+        if (opCode is 1 or 2 or 3 && (rec.UtilityOp & 0x0C) == 0)
         {
-            variablesById[varId] = new JsonObject
+            string varId = EnsureNumberVariable(variablesById, $"frua_var_{rec.UtilityTarget}");
+            string valueExpr = opCode switch
             {
-                ["type"] = "variable",
-                ["id"] = varId,
-                ["value_type"] = "number",
-                ["initial"] = "0",
+                1 => rec.UtilityValue.ToString(CultureInfo.InvariantCulture),
+                2 => $"campaign.var.{varId} + {rec.UtilityValue}",
+                _ => $"max(0, campaign.var.{varId} - {rec.UtilityValue})",
             };
-        }
 
-        if (onTrue is null)
-        {
-            todos.Add(new FruaTodoItem(
-                Kind: "branch-target-missing",
-                SourceFile: rec.SourceFile,
-                RecordName: eventId,
-                TargetPath: $"events.json#{eventId}",
-                Reason: "FRUA Logic Block had no resolvable true-branch target; emitted placeholder text event."));
-            return BuildTextEvent(eventId, $"[TODO: FRUA Logic Block #{rec.EventIndex} on {varId}]", onFalse);
-        }
-
-        JsonObject ev = new()
-        {
-            ["type"] = "event",
-            ["id"] = eventId,
-            ["kind"] = "branch",
-            ["branches"] = new JsonArray
+            JsonObject ev = new()
             {
-                new JsonObject
-                {
-                    ["when"] = $"campaign.var.{varId} == {rec.Param2}",
-                    ["next"] = onTrue,
-                },
-            },
-        };
-        if (onFalse is not null) ev["otherwise"] = onFalse;
-        return ev;
-    }
-
-    private static JsonObject BuildGiveEvent(
-        string eventId,
-        FruaEventRecord rec,
-        UafRulesetProfile profile,
-        string? nextRef,
-        Dictionary<int, string> itemRefByIndex)
-    {
-        string? itemRef = itemRefByIndex.GetValueOrDefault(rec.Param1) ?? profile.KnownItemsByKey.Values.FirstOrDefault();
-        if (itemRef is null)
-        {
-            return BuildTextEvent(eventId, "You receive an item.", nextRef);
+                ["type"] = "event",
+                ["id"] = eventId,
+                ["kind"] = "set",
+                ["variable"] = varId,
+                ["value"] = valueExpr,
+            };
+            if (chainRef is not null) ev["next"] = chainRef;
+            return ev;
         }
 
-        JsonObject ev = new()
-        {
-            ["type"] = "event",
-            ["id"] = eventId,
-            ["kind"] = "give",
-            ["item"] = itemRef,
-            ["count"] = Math.Max(1, (int)rec.Param2),
-        };
-        if (nextRef is not null) ev["next"] = nextRef;
-        return ev;
-    }
-
-    private static JsonObject BuildTakeEvent(
-        string eventId,
-        FruaEventRecord rec,
-        UafRulesetProfile profile,
-        string? nextRef,
-        string? onRefused,
-        Dictionary<int, string> itemRefByIndex)
-    {
-        string? itemRef = itemRefByIndex.GetValueOrDefault(rec.Param1) ?? profile.KnownItemsByKey.Values.FirstOrDefault();
-        if (itemRef is null)
-        {
-            return BuildTextEvent(eventId, "An item check occurs.", nextRef);
-        }
-
-        JsonObject ev = new()
-        {
-            ["type"] = "event",
-            ["id"] = eventId,
-            ["kind"] = "take",
-            ["item"] = itemRef,
-            ["count"] = Math.Max(1, (int)rec.Param2),
-        };
-        if (nextRef is not null) ev["next"] = nextRef;
-        if (onRefused is not null) ev["on_refused"] = onRefused;
-        return ev;
+        return BuildUnmappedOpcodeTodo(eventId, rec, text, chainRef, todos);
     }
 
     private static JsonObject BuildJoinEvent(
@@ -2163,12 +2658,11 @@ public static class FruaImporter
         FruaEventRecord rec,
         UafRulesetProfile profile,
         string? nextRef,
-        string? onRefused,
         Dictionary<int, string> npcIdByIndex,
         JsonArray npcs,
         HashSet<string> usedNpcIds)
     {
-        int npcIndex = Math.Max(1, (int)rec.Param1);
+        int npcIndex = Math.Max(1, (int)rec.NpcIndex);
         if (!npcIdByIndex.TryGetValue(npcIndex, out string? npcId))
         {
             npcId = EnsureUnique($"npc_{npcIndex}", usedNpcIds);
@@ -2178,7 +2672,6 @@ public static class FruaImporter
 
         JsonObject ev = new() { ["type"] = "event", ["id"] = eventId, ["kind"] = "join", ["npc"] = npcId };
         if (nextRef is not null) ev["next"] = nextRef;
-        if (onRefused is not null) ev["on_refused"] = onRefused;
         return ev;
     }
 
@@ -2186,10 +2679,9 @@ public static class FruaImporter
         string eventId,
         FruaEventRecord rec,
         string? nextRef,
-        string? onRefused,
         Dictionary<int, string> npcIdByIndex)
     {
-        int npcIndex = Math.Max(1, (int)rec.Param1);
+        int npcIndex = Math.Max(1, (int)rec.NpcIndex);
         if (!npcIdByIndex.TryGetValue(npcIndex, out string? npcId))
         {
             npcId = npcIdByIndex.Values.FirstOrDefault();
@@ -2201,22 +2693,6 @@ public static class FruaImporter
         }
 
         JsonObject ev = new() { ["type"] = "event", ["id"] = eventId, ["kind"] = "dismiss", ["npc"] = npcId };
-        if (nextRef is not null) ev["next"] = nextRef;
-        if (onRefused is not null) ev["on_refused"] = onRefused;
-        return ev;
-    }
-
-    private static JsonObject BuildExperienceEvent(string eventId, FruaEventRecord rec, string text, string? nextRef)
-    {
-        JsonObject ev = new()
-        {
-            ["type"] = "event",
-            ["id"] = eventId,
-            ["kind"] = "experience",
-            ["amount"] = Math.Max(1, (int)rec.Param1).ToString(CultureInfo.InvariantCulture),
-            ["text"] = text,
-        };
-        if (rec.Param2 != 0) ev["each"] = true;
         if (nextRef is not null) ev["next"] = nextRef;
         return ev;
     }
@@ -2233,11 +2709,36 @@ public static class FruaImporter
             SourceFile: rec.SourceFile,
             RecordName: eventId,
             TargetPath: $"events.json#{eventId}",
-            Reason: $"FRUA opcode {(byte)rec.EventType} ({rec.EventType}) requires manual conversion (for example FRUA Utilities or a custom hack); emitted placeholder text event.",
-            Detail: $"params=[{rec.Param1},{rec.Param2},{rec.Param3},{rec.Param4}]"));
+            Reason: $"FRUA opcode {(byte)rec.EventType} ({rec.EventType}) requires manual conversion; emitted placeholder text event.",
+            Detail: $"opcode={(byte)rec.EventType}, chain={rec.ChainEventIndex}"));
 
         return BuildTextEvent(eventId, text, nextRef);
     }
+
+    private static string EnsureNumberVariable(Dictionary<string, JsonObject> variablesById, string varId)
+    {
+        if (!variablesById.ContainsKey(varId))
+        {
+            variablesById[varId] = new JsonObject
+            {
+                ["type"] = "variable",
+                ["id"] = varId,
+                ["value_type"] = "number",
+                ["initial"] = "0",
+            };
+        }
+
+        return varId;
+    }
+
+    private static string? DecodeSingleFacingMask(byte mask) => (mask & 0x0F) switch
+    {
+        1 => "north",
+        2 => "east",
+        4 => "south",
+        8 => "west",
+        _ => null,
+    };
 
     private static JsonObject BuildNpcDefinition(string npcId, string name, int hp, int gold, UafRulesetProfile profile)
     {
@@ -2296,26 +2797,78 @@ public static class FruaImporter
         };
     }
 
-    private static string? ResolveBaseMatch(string? explicitBase, string name, Dictionary<string, string> lookup, bool usesBase)
+    private static string? ResolveExactBaseMatch(string name, Dictionary<string, string> lookup, bool usesBase)
     {
-        if (!usesBase)
+        if (!usesBase || string.IsNullOrWhiteSpace(name))
         {
             return null;
-        }
-
-        if (!string.IsNullOrWhiteSpace(explicitBase))
-        {
-            if (lookup.TryGetValue(explicitBase, out string? exact)
-                || lookup.TryGetValue(UafTextParser.ToDefinitionId(explicitBase, "def"), out exact))
-            {
-                return exact;
-            }
         }
 
         if (lookup.TryGetValue(name, out string? byName)
             || lookup.TryGetValue(UafTextParser.ToDefinitionId(name, "def"), out byName))
         {
             return byName;
+        }
+
+        // Normalize US/UK "armor"/"armour" spelling for base ruleset matching.
+        string alt = name.Replace("Armor", "Armour", StringComparison.OrdinalIgnoreCase);
+        if (!alt.Equals(name, StringComparison.OrdinalIgnoreCase)
+            && (lookup.TryGetValue(alt, out string? byAlt)
+                || lookup.TryGetValue(UafTextParser.ToDefinitionId(alt, "def"), out byAlt)))
+        {
+            return byAlt;
+        }
+
+        return null;
+    }
+
+    private static string? ResolveExtendsBaseMatch(string? baseHint, string fullName, Dictionary<string, string> lookup, bool usesBase)
+    {
+        if (!usesBase)
+        {
+            return null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(baseHint))
+        {
+            string? match = ResolveExactBaseMatch(baseHint, lookup, usesBase: true);
+            if (match is not null)
+            {
+                return match;
+            }
+        }
+
+        // Strip trailing enchantment modifiers like " +1", " -2", " of ..." to find a base item.
+        int plusIdx = fullName.IndexOfAny(['+', '-']);
+        if (plusIdx > 1)
+        {
+            string prefix = fullName[..plusIdx].Trim();
+            string? match = ResolveExactBaseMatch(prefix, lookup, usesBase: true);
+            if (match is not null)
+            {
+                return match;
+            }
+        }
+
+        return null;
+    }
+
+    private static string? DeriveMonsterBaseMatch(string name, Dictionary<string, string> lookup, bool usesBase)
+    {
+        if (!usesBase || string.IsNullOrWhiteSpace(name))
+        {
+            return null;
+        }
+
+        string[] words = name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        for (int start = 1; start < words.Length; start++)
+        {
+            string suffix = string.Join(' ', words[start..]);
+            string? match = ResolveExactBaseMatch(suffix, lookup, usesBase: true);
+            if (match is not null)
+            {
+                return match;
+            }
         }
 
         return null;
@@ -2347,6 +2900,26 @@ public static class FruaImporter
     {
         int colon = qualified.IndexOf(':');
         return colon >= 0 && qualified[..colon] == profile.ContentModuleId ? qualified[(colon + 1)..] : qualified;
+    }
+
+    private static byte[] BuildBackdropPlaceholderPng(byte artId)
+    {
+        const int w = 32;
+        const int h = 24;
+        byte[] rgba = new byte[w * h * 4];
+        byte r = (byte)(36 + ((artId * 37) % 120));
+        byte g = (byte)(44 + ((artId * 53) % 120));
+        byte b = (byte)(64 + ((artId * 71) % 120));
+        for (int i = 0; i < w * h; i++)
+        {
+            int o = i * 4;
+            rgba[o] = r;
+            rgba[o + 1] = g;
+            rgba[o + 2] = b;
+            rgba[o + 3] = 255;
+        }
+
+        return StarterPng.Encode(w, h, rgba);
     }
 
     private static byte[] BuildOverlandTilesheetPng()

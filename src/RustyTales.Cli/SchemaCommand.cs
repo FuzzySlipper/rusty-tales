@@ -866,7 +866,7 @@ internal static class SchemaCommand
             {
                 format = "frua",
                 command = "tales import frua <dsn-dir> --out <output-dir> [--id <id>] [--title <title>] [--base <ruleset>] [--modules <dir>]... [--overwrite] [--json]",
-                inputs = new[] { "GAME.DAT", "GEO###.DAT", "LEVEL###.DAT", "EVENT###.DAT", "STRG###.DAT", "ITEMS.DAT", "MONST*.DAT", "*.DAX", "*.TLB", "*.PCX|*.BMP|*.PNG", "DIFF.TBL / CKIT.EXE / *.PAT (flagged)" },
+                inputs = new[] { "GAME001.DAT / GAME.DAT", "GEO###.DAT (HDR/MAP/ENCR/STRG)", "ITEMS.DAT (16-byte classes)", "ITEM.DAT (18-byte instances)", "VOCAB.TXT (optional)", "MONST*.DAT (398-byte)", "*.DAX", "*.TLB", "*.PCX|*.BMP|*.PNG", "DIFF.TBL / CKIT.EXE / *.PAT (flagged)" },
                 outputs = new[] { "conversion-report.json", "modules/<id>-rules (or <id>-ext with extends/patch)", "modules/<id>-art", "modules/<id>" },
                 todoKinds = new[] { "ckit-hack", "unmapped-frua-event", "branch-target-missing" },
             },

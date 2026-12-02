@@ -3,7 +3,36 @@ using System.Text;
 
 namespace RustyTales.Core.Authoring.Frua;
 
-/// <summary>One decoded cell from a FRUA <c>GEO###.DAT</c> 16×16 binary map grid.</summary>
+/// <summary>Resolved wall classification combining FRUA blockage nibble and wall-set slot metadata.</summary>
+public enum FruaWallKind
+{
+    Open = 0,
+    Wall = 1,
+    Door = 2,
+    SecretDoor = 3,
+    LockedDoor = 4,
+    LockedSecretDoor = 5,
+}
+
+/// <summary>Decoded FRUA cell edge combining blockage bits, wall-set ID, and sub-slot.</summary>
+public sealed record FruaWallClassification(
+    FruaWallKind Kind,
+    byte BlockageNibble,
+    byte ArtSlot,
+    byte WallSetId,
+    byte SubSlot,
+    byte KeyNumber);
+
+/// <summary>One of the 8 entry points in a FRUA <c>GEO###.DAT</c> header.</summary>
+public sealed record FruaEntryPoint(int Index, int X, int Y, string Facing);
+
+/// <summary>One of the 8 per-zone rest events in a FRUA <c>GEO###.DAT</c> header.</summary>
+public sealed record FruaRestEvent(int ZoneIndex, byte Minutes, byte EventIndex, byte PercentChance, bool NoRest);
+
+/// <summary>One of the 8 step events in a FRUA <c>GEO###.DAT</c> header.</summary>
+public sealed record FruaStepEvent(int Index, byte StepCount, byte EventIndex, byte ExcludedZoneMask);
+
+/// <summary>One decoded 6-byte cell from a FRUA <c>GEO###.DAT</c> <c>MAP</c> section.</summary>
 public sealed record FruaGeoCell(
     int X,
     int Y,
@@ -12,14 +41,14 @@ public sealed record FruaGeoCell(
     byte SouthWall,
     byte WestWall,
     byte EventIndex,
-    byte Zone,
-    bool HasBackdrop,
-    bool Darkness,
-    bool Antimagic,
-    bool Spinner,
-    byte OverlandTile);
+    byte BackdropSlot,
+    byte Zone);
 
-/// <summary>Parsed FRUA <c>GEO###.DAT</c> dungeon or overland map.</summary>
+/// <summary>
+/// Parsed authentic FRUA <c>GEO###.DAT</c> container (header, wall/backdrop metadata,
+/// entry points, zones, rest/step events, 576×6-byte <c>MAP</c>, 100×20-byte <c>ENCR</c>,
+/// and 6-bit packed <c>STRG</c>).
+/// </summary>
 public sealed record FruaGeoLevel(
     int LevelNumber,
     string SourceFile,
@@ -27,108 +56,287 @@ public sealed record FruaGeoLevel(
     int Width,
     int Height,
     bool IsOverland,
-    int EntryX,
-    int EntryY,
-    string EntryFacing,
-    IReadOnlyList<FruaGeoCell> Cells);
+    bool AllowAreaView,
+    byte[] WallSlots,
+    byte[] BackdropSlots,
+    byte DungeonCombatArtSlot,
+    byte WildernessCombatArtSlot,
+    IReadOnlyList<FruaEntryPoint> EntryPoints,
+    IReadOnlyList<FruaRestEvent> RestEvents,
+    IReadOnlyList<FruaStepEvent> StepEvents,
+    IReadOnlyList<string> ZoneNames,
+    byte CampPicture,
+    byte TreasurePicture,
+    IReadOnlyList<FruaGeoCell> Cells,
+    IReadOnlyList<FruaEventRecord> EmbeddedEvents,
+    IReadOnlyDictionary<int, string> EmbeddedStrings);
 
 /// <summary>
-/// Parses FRUA binary <c>GEO###.DAT</c> map files (16×16 default grid, 4 bytes per cell:
-/// N/E wall nibbles, S/W wall nibbles, 1-based event chain index, zone &amp; cell flags).
+/// Wall-set slot metadata for standard FRUA wall sets (1..16). Each FRUA wall set defines
+/// 5 sub-slots (1..5): wall sets specify which sub-slots render as doors/openings versus
+/// solid wall surfaces, so an <c>Open</c> (0x00) blockage byte resolves to an unlocked door
+/// only when its active wall set and sub-slot are a door slot.
+/// </summary>
+public static class FruaWallSetMetadata
+{
+    /// <summary>Standard FRUA wall-set display names (indices 0..16).</summary>
+    public static readonly string[] StandardWallSetNames =
+    [
+        "none",
+        "Rock A",
+        "Rock B",
+        "Adobe",
+        "Webs",
+        "Brick",
+        "Cave",
+        "Wood A",
+        "Wood B",
+        "Wasteland",
+        "Marble",
+        "Tree A",
+        "Tree B",
+        "Coral A",
+        "Coral B",
+        "Lava",
+        "Fire Brick",
+    ];
+
+    /// <summary>
+    /// Returns true if sub-slot <paramref name="subSlot"/> (1..5) of FRUA wall set
+    /// <paramref name="wallSetId"/> (1..16) represents a door/archway slot.
+    /// In FRUA's 5-slot wall sets, slots 1..2 are solid wall textures, slot 3 is the primary
+    /// door, slot 4 is an alternate/ornate wall, and slot 5 is a secondary door/archway
+    /// (natural cave/tree/lava sets treat slot 3 as a passage/arch opening and only slot 3 as door).
+    /// </summary>
+    public static bool IsDoorSlot(byte wallSetId, byte subSlot)
+    {
+        if (wallSetId == 0 || wallSetId == 255 || subSlot < 1 || subSlot > 5)
+        {
+            return false;
+        }
+
+        // Constructed architectural wall sets (Adobe, Brick, Wood A/B, Marble, Fire Brick)
+        // carry doors in sub-slots 3 and 5; natural/cavern sets carry openings in sub-slot 3.
+        return wallSetId switch
+        {
+            3 or 5 or 7 or 8 or 10 or 16 => subSlot is 3 or 5,
+            _ => subSlot == 3,
+        };
+    }
+
+    /// <summary>
+    /// Classifies a FRUA cell edge byte using both its blockage high nibble (<c>&amp; 0xF0</c>)
+    /// and its wall-set metadata (<paramref name="wallSlots"/> + low nibble <c>&amp; 0x0F</c>).
+    /// </summary>
+    public static FruaWallClassification ClassifyWall(byte wallByte, IReadOnlyList<byte> wallSlots)
+    {
+        byte blockage = (byte)(wallByte & 0xF0);
+        byte artSlot = (byte)(wallByte & 0x0F);
+
+        byte wallSetId = 0;
+        byte subSlot = 0;
+        if (artSlot > 0)
+        {
+            int setIndex = (artSlot - 1) / 5;
+            subSlot = (byte)(((artSlot - 1) % 5) + 1);
+            if (setIndex < wallSlots.Count)
+            {
+                wallSetId = wallSlots[setIndex];
+            }
+        }
+
+        // High nibble blockage codes (FRUA specification):
+        //   0x00       = Open (door if active wall set's sub-slot is a door slot; else open)
+        //   0x10       = Secret
+        //   0x20       = Locked
+        //   0x30       = Locked Secret
+        //   0x40       = Wizard Locked
+        //   0x50       = Wizard Locked Secret
+        //   0x60..0xD0 = Locked: Key #1..#8
+        //   0xE0       = Blocked (solid wall)
+        //   0xF0       = Blocked Secret / False Door (solid wall)
+        if (blockage is 0xE0 or 0xF0)
+        {
+            return new FruaWallClassification(FruaWallKind.Wall, blockage, artSlot, wallSetId, subSlot, KeyNumber: 0);
+        }
+
+        if (blockage == 0x10)
+        {
+            return new FruaWallClassification(FruaWallKind.SecretDoor, blockage, artSlot, wallSetId, subSlot, KeyNumber: 0);
+        }
+
+        if (blockage is 0x30 or 0x50)
+        {
+            return new FruaWallClassification(FruaWallKind.LockedSecretDoor, blockage, artSlot, wallSetId, subSlot, KeyNumber: 0);
+        }
+
+        if (blockage is 0x20 or 0x40)
+        {
+            return new FruaWallClassification(FruaWallKind.LockedDoor, blockage, artSlot, wallSetId, subSlot, KeyNumber: 0);
+        }
+
+        if (blockage >= 0x60 && blockage <= 0xD0)
+        {
+            byte keyNum = (byte)(((blockage - 0x60) >> 4) + 1);
+            return new FruaWallClassification(FruaWallKind.LockedDoor, blockage, artSlot, wallSetId, subSlot, KeyNumber: keyNum);
+        }
+
+        // Open blockage (0x00): depends on wall-set metadata!
+        FruaWallKind openKind = artSlot > 0 && IsDoorSlot(wallSetId, subSlot)
+            ? FruaWallKind.Door
+            : FruaWallKind.Open;
+        return new FruaWallClassification(openKind, blockage, artSlot, wallSetId, subSlot, KeyNumber: 0);
+    }
+}
+
+/// <summary>
+/// Parses authentic FRUA binary <c>GEO###.DAT</c> container files (12,962 bytes:
+/// <c>FORM</c>/<c>AMOD</c>/<c>HDR </c> header with height/width at bytes 26/27,
+/// <c>MAP </c> section with 576 × 6-byte cells, <c>ENCR</c> section with 100 × 20-byte events,
+/// and <c>STRG</c> section with 6-bit packed strings).
 /// </summary>
 public static class FruaGeoParser
 {
-    public const int DefaultDimension = 16;
-    private const int HeaderSize = 32;
+    public const int StandardFileSize = 12962;
+    public const int HeaderSize = 314;
+    public const int MapCellSize = 6;
+    public const int MaxMapCells = 576;
+    public const int MapSectionPayloadSize = MaxMapCells * MapCellSize; // 3456
+    public const int EncrSectionPayloadSize = FruaEventParser.MaxEncrEvents * FruaEventParser.EncrRecordSize; // 2000
+
+    public const int StandardMapPayloadOffset = 322;
+    public const int StandardEncrPayloadOffset = 3786;
+    public const int StandardStrgPayloadOffset = 5794;
+
+    private const int NumEntryPoints = 8;
+    private const int NumRestEvents = 8;
+    private const int NumStepEvents = 8;
+    private const int NumZones = 8;
 
     /// <summary>
-    /// Binary header layout (32 bytes):
-    /// <list type="bullet">
-    /// <item><c>0..15</c>: Null-padded ASCII level name.</item>
-    /// <item><c>16</c>: Width (0 defaults to 16).</item>
-    /// <item><c>17</c>: Height (0 defaults to 16).</item>
-    /// <item><c>18</c>: Flags (bit 0 = overland map).</item>
-    /// <item><c>19</c>: Start entry X.</item>
-    /// <item><c>20</c>: Start entry Y.</item>
-    /// <item><c>21</c>: Start entry facing (0=N, 1=E, 2=S, 3=W).</item>
-    /// <item><c>22..31</c>: Wall/backdrop slot metadata (reserved).</item>
-    /// </list>
-    /// Followed by <c>Width * Height * 4</c> bytes (row-major, Y outer, X inner).
-    /// Also accepts headerless raw 1024-byte (16×16×4) FRUA <c>GEO###.DAT</c> dumps.
+    /// Parses a FRUA <c>GEO###.DAT</c> container file.
+    /// Reads header metadata (height at offset 26, width at offset 27, wall/backdrop slots,
+    /// 8 entry points, rest/step events, area &amp; zone names), locates and parses the
+    /// <c>MAP</c> (576×6-byte cells), <c>ENCR</c> (100×20-byte events), and <c>STRG</c>
+    /// (6-bit packed string table) sections.
     /// </summary>
     public static FruaGeoLevel Parse(ReadOnlySpan<byte> data, int levelNumber, string sourceFile)
     {
-        string name = $"Level {levelNumber}";
-        int width = DefaultDimension;
-        int height = DefaultDimension;
-        bool isOverland = false;
-        int entryX = 0;
-        int entryY = 0;
-        string entryFacing = "east";
-        int cellOffset;
-
-        // Raw 16x16x4 headerless dump (1024 bytes) vs 32-byte header + cell grid.
-        if (data.Length == DefaultDimension * DefaultDimension * 4)
+        if (data.Length < StandardMapPayloadOffset + MapCellSize)
         {
-            cellOffset = 0;
-        }
-        else if (data.Length >= HeaderSize)
-        {
-            string rawName = ReadNullTerminatedAscii(data[..16]);
-            if (rawName.Length > 0)
-            {
-                name = rawName;
-            }
-
-            int hdrW = data[16];
-            int hdrH = data[17];
-            width = hdrW > 0 && hdrW <= 64 ? hdrW : DefaultDimension;
-            height = hdrH > 0 && hdrH <= 64 ? hdrH : DefaultDimension;
-            isOverland = (data[18] & 0x01) != 0;
-            entryX = Math.Clamp((int)data[19], 0, width - 1);
-            entryY = Math.Clamp((int)data[20], 0, height - 1);
-            entryFacing = (data[21] & 0x03) switch
-            {
-                0 => "north",
-                1 => "east",
-                2 => "south",
-                _ => "west",
-            };
-            cellOffset = HeaderSize;
-        }
-        else
-        {
-            throw new InvalidDataException($"FRUA GEO file '{sourceFile}' is too small ({data.Length} bytes).");
+            throw new InvalidDataException(
+                $"FRUA GEO file '{sourceFile}' is too small ({data.Length} bytes; expected a FRUA GEO container of at least {StandardMapPayloadOffset + MapSectionPayloadSize} bytes).");
         }
 
-        int expectedBytes = cellOffset + width * height * 4;
-        if (data.Length < expectedBytes)
+        // Locate container sections via IFF/AMOD tags (with fallback to standard FRUA offsets).
+        LocateSections(data, out int mapOffset, out int mapSize, out int encrOffset, out int encrSize, out int strgOffset, out int strgSize);
+
+        if (mapOffset < 0 || mapOffset + MapCellSize > data.Length)
         {
-            throw new InvalidDataException($"FRUA GEO file '{sourceFile}' truncated: expected at least {expectedBytes} bytes for {width}x{height} grid, got {data.Length}.");
+            throw new InvalidDataException($"FRUA GEO file '{sourceFile}' is missing a valid MAP section.");
+        }
+
+        // Header fields (offsets match DOS/Mac FRUA GEO###.DAT container):
+        //   26: ModuleHeight, 27: ModuleWidth
+        //   28..30: WallSlots[3] (all 255 => overland)
+        //   31: AreaViewFlag (0 => allow area view)
+        //   32..35: BackdropSlots[4]
+        //   36: DungeonCombatArtSlot, 37: WildernessCombatArtSlot
+        //   38..69: 8 EntryPoints × 4 bytes (row, col, facing, unused)
+        //   70..101: 8 RestEvents × 4 bytes (minutes, unused, eventCode, chance|noRest)
+        //   102..133: 8 StepEvents × 4 bytes (numSteps, unused, eventCode, excludedZoneMask)
+        //   142..157: ModuleName (16 bytes ASCII)
+        //   158..285: 8 ZoneNames × 16 bytes ASCII
+        //   312: CampPicture, 313: TreasurePicture
+        int height = data[26];
+        int width = data[27];
+        if (height <= 0 || width <= 0 || height * width > MaxMapCells)
+        {
+            throw new InvalidDataException(
+                $"FRUA GEO file '{sourceFile}' has invalid dimensions width={width}, height={height} (product must be 1..{MaxMapCells}).");
+        }
+
+        byte[] wallSlots = [data[28], data[29], data[30]];
+        bool isOverland = wallSlots[0] == 255 && wallSlots[1] == 255 && wallSlots[2] == 255;
+        bool allowAreaView = data[31] == 0;
+        byte[] backdropSlots = [data[32], data[33], data[34], data[35]];
+        byte dungeonCombatArt = data[36];
+        byte wildernessCombatArt = data[37];
+
+        List<FruaEntryPoint> entryPoints = new(NumEntryPoints);
+        for (int i = 0; i < NumEntryPoints; i++)
+        {
+            int off = 38 + i * 4;
+            int row = data[off];
+            int col = data[off + 1];
+            string facing = DecodeEntryFacing(data[off + 2]);
+            entryPoints.Add(new FruaEntryPoint(i + 1, col, row, facing));
+        }
+
+        List<FruaRestEvent> restEvents = new(NumRestEvents);
+        for (int i = 0; i < NumRestEvents; i++)
+        {
+            int off = 70 + i * 4;
+            byte minutes = data[off];
+            byte evIdx = data[off + 2];
+            byte chanceByte = data[off + 3];
+            restEvents.Add(new FruaRestEvent(
+                ZoneIndex: i,
+                Minutes: minutes,
+                EventIndex: evIdx,
+                PercentChance: (byte)(chanceByte & 0x7F),
+                NoRest: (chanceByte & 0x80) != 0));
+        }
+
+        List<FruaStepEvent> stepEvents = new(NumStepEvents);
+        for (int i = 0; i < NumStepEvents; i++)
+        {
+            int off = 102 + i * 4;
+            stepEvents.Add(new FruaStepEvent(
+                Index: i + 1,
+                StepCount: data[off],
+                EventIndex: data[off + 2],
+                ExcludedZoneMask: data[off + 3]));
+        }
+
+        string name = ReadNullTerminatedAscii(data.Slice(142, 16));
+        if (name.Length == 0)
+        {
+            name = $"Level {levelNumber}";
+        }
+
+        List<string> zoneNames = new(NumZones);
+        for (int i = 0; i < NumZones; i++)
+        {
+            zoneNames.Add(ReadNullTerminatedAscii(data.Slice(158 + i * 16, 16)));
+        }
+
+        byte campPic = data[312];
+        byte treasurePic = data[313];
+
+        // Parse MAP section: width * height cells, 6 bytes each (row-major: index = y * width + x).
+        int neededMapBytes = width * height * MapCellSize;
+        if (mapOffset + neededMapBytes > data.Length || mapSize < neededMapBytes)
+        {
+            throw new InvalidDataException(
+                $"FRUA GEO file '{sourceFile}' MAP section truncated: need {neededMapBytes} bytes for {width}x{height}, got {Math.Min(mapSize, data.Length - mapOffset)}.");
         }
 
         List<FruaGeoCell> cells = new(width * height);
-        int pos = cellOffset;
         for (int y = 0; y < height; y++)
         {
             for (int x = 0; x < width; x++)
             {
-                byte b0 = data[pos];
-                byte b1 = data[pos + 1];
-                byte eventIndex = data[pos + 2];
-                byte flags = data[pos + 3];
-                pos += 4;
+                int cellOff = mapOffset + (y * width + x) * MapCellSize;
+                byte north = data[cellOff];
+                byte east = data[cellOff + 1];
+                byte south = data[cellOff + 2];
+                byte west = data[cellOff + 3];
+                byte evIdx = data[cellOff + 4];
+                byte backdropAndZone = data[cellOff + 5];
 
-                byte north = (byte)(b0 & 0x0F);
-                byte east = (byte)((b0 >> 4) & 0x0F);
-                byte south = (byte)(b1 & 0x0F);
-                byte west = (byte)((b1 >> 4) & 0x0F);
-
-                byte zone = (byte)(flags & 0x0F);
-                bool hasBackdrop = (flags & 0x10) != 0;
-                bool darkness = (flags & 0x20) != 0;
-                bool antimagic = (flags & 0x40) != 0;
-                bool spinner = (flags & 0x80) != 0;
+                byte backdropSlot = (byte)(backdropAndZone & 0x03);
+                byte zone = (byte)((backdropAndZone >> 2) & 0x07);
 
                 cells.Add(new FruaGeoCell(
                     X: x,
@@ -137,14 +345,26 @@ public static class FruaGeoParser
                     EastWall: east,
                     SouthWall: south,
                     WestWall: west,
-                    EventIndex: eventIndex,
-                    Zone: zone,
-                    HasBackdrop: hasBackdrop,
-                    Darkness: darkness,
-                    Antimagic: antimagic,
-                    Spinner: spinner,
-                    OverlandTile: b0));
+                    EventIndex: evIdx,
+                    BackdropSlot: backdropSlot,
+                    Zone: zone));
             }
+        }
+
+        // Parse embedded ENCR section (100 × 20-byte events).
+        List<FruaEventRecord> embeddedEvents = [];
+        if (encrOffset >= 0 && encrOffset + FruaEventParser.EncrRecordSize <= data.Length)
+        {
+            int actualEncrLen = Math.Min(encrSize, data.Length - encrOffset);
+            embeddedEvents = FruaEventParser.ParseEncrEvents(data.Slice(encrOffset, actualEncrLen), levelNumber, sourceFile);
+        }
+
+        // Parse embedded STRG section (6-bit packed string table).
+        Dictionary<int, string> embeddedStrings = [];
+        if (strgOffset >= 0 && strgOffset + FruaEventParser.StrgHeaderSize + FruaEventParser.MaxGeoStrings <= data.Length)
+        {
+            int actualStrgLen = Math.Min(strgSize, data.Length - strgOffset);
+            embeddedStrings = FruaEventParser.ParseGeoStrings(data.Slice(strgOffset, actualStrgLen));
         }
 
         return new FruaGeoLevel(
@@ -154,93 +374,189 @@ public static class FruaGeoParser
             Width: width,
             Height: height,
             IsOverland: isOverland,
-            EntryX: entryX,
-            EntryY: entryY,
-            EntryFacing: entryFacing,
-            Cells: cells);
+            AllowAreaView: allowAreaView,
+            WallSlots: wallSlots,
+            BackdropSlots: backdropSlots,
+            DungeonCombatArtSlot: dungeonCombatArt,
+            WildernessCombatArtSlot: wildernessCombatArt,
+            EntryPoints: entryPoints,
+            RestEvents: restEvents,
+            StepEvents: stepEvents,
+            ZoneNames: zoneNames,
+            CampPicture: campPic,
+            TreasurePicture: treasurePic,
+            Cells: cells,
+            EmbeddedEvents: embeddedEvents,
+            EmbeddedStrings: embeddedStrings);
     }
 
-    /// <summary>Maps a 4-bit FRUA wall nibble to a Tales edge code: 0=open, 1=wall, 2=door, 3=secret, 4=locked door.</summary>
-    public static int ClassifyWallNibble(byte nibble) => nibble switch
+    private static void LocateSections(
+        ReadOnlySpan<byte> data,
+        out int mapOffset,
+        out int mapSize,
+        out int encrOffset,
+        out int encrSize,
+        out int strgOffset,
+        out int strgSize)
     {
-        0 => 0,                  // open
-        >= 1 and <= 7 => 1,      // solid wall slots 1..7
-        >= 8 and <= 11 => 2,     // unlocked door
-        12 or 13 => 4,           // locked door (emits DD + door declaration)
-        _ => 3,                  // 14..15 = secret door (SS / S)
-    };
+        mapOffset = -1;
+        mapSize = 0;
+        encrOffset = -1;
+        encrSize = 0;
+        strgOffset = -1;
+        strgSize = 0;
 
-    /// <summary>Serializes a <see cref="FruaGeoLevel"/> into FRUA binary format (used by tests and round-trip tools).</summary>
-    public static byte[] Write(FruaGeoLevel level)
-    {
-        byte[] buffer = new byte[HeaderSize + level.Width * level.Height * 4];
-        WriteFixedAscii(buffer.AsSpan(0, 16), level.Name);
-        buffer[16] = (byte)level.Width;
-        buffer[17] = (byte)level.Height;
-        buffer[18] = (byte)(level.IsOverland ? 1 : 0);
-        buffer[19] = (byte)level.EntryX;
-        buffer[20] = (byte)level.EntryY;
-        buffer[21] = level.EntryFacing switch
+        // First, attempt structured chunk walk if FORM/AMOD or HDR chunk tags are present.
+        int walkStart = 0;
+        if (data.Length >= 16 && IsTag(data[..4], "FORM"))
         {
-            "north" => 0,
-            "east" => 1,
-            "south" => 2,
-            _ => 3,
-        };
-
-        int pos = HeaderSize;
-        foreach (FruaGeoCell cell in level.Cells)
+            walkStart = IsTag(data.Slice(8, 4), "AMOD") ? 16 : 8;
+        }
+        else if (data.Length >= 8 && IsTag(data[..4], "AMOD"))
         {
-            buffer[pos] = level.IsOverland
-                ? cell.OverlandTile
-                : (byte)((cell.NorthWall & 0x0F) | ((cell.EastWall & 0x0F) << 4));
-            buffer[pos + 1] = (byte)((cell.SouthWall & 0x0F) | ((cell.WestWall & 0x0F) << 4));
-            buffer[pos + 2] = cell.EventIndex;
-            byte flags = (byte)(cell.Zone & 0x0F);
-            if (cell.HasBackdrop) flags |= 0x10;
-            if (cell.Darkness) flags |= 0x20;
-            if (cell.Antimagic) flags |= 0x40;
-            if (cell.Spinner) flags |= 0x80;
-            buffer[pos + 3] = flags;
-            pos += 4;
+            walkStart = 8;
         }
 
-        return buffer;
+        if (walkStart > 0 && walkStart + 8 <= data.Length && IsTag(data.Slice(walkStart, 4), "HDR "))
+        {
+            int pos = walkStart;
+            while (pos + 8 <= data.Length)
+            {
+                ReadOnlySpan<byte> tag = data.Slice(pos, 4);
+                int chunkSize = ReadChunkSize(data.Slice(pos + 4, 4), data.Length - (pos + 8));
+                int payloadStart = pos + 8;
+
+                if (IsMapTag(tag))
+                {
+                    mapOffset = payloadStart;
+                    mapSize = chunkSize > 0 ? chunkSize : MapSectionPayloadSize;
+                }
+                else if (IsTag(tag, "ENCR"))
+                {
+                    encrOffset = payloadStart;
+                    encrSize = chunkSize > 0 ? chunkSize : EncrSectionPayloadSize;
+                }
+                else if (IsTag(tag, "STRG"))
+                {
+                    strgOffset = payloadStart;
+                    strgSize = chunkSize > 0 ? chunkSize : FruaEventParser.StrgSectionSize;
+                }
+
+                if (chunkSize <= 0)
+                {
+                    break;
+                }
+
+                int step = 8 + chunkSize + (chunkSize & 1);
+                if (pos + step <= pos)
+                {
+                    break;
+                }
+
+                pos += step;
+            }
+        }
+
+        // Fallback to standard fixed FRUA GEO###.DAT section offsets (supporting raw or DOS-tagged layouts).
+        if (mapOffset < 0 && data.Length >= StandardMapPayloadOffset + MapCellSize)
+        {
+            if (IsMapTag(data.Slice(314, 4)) || data.Length >= StandardMapPayloadOffset + MapSectionPayloadSize)
+            {
+                mapOffset = StandardMapPayloadOffset;
+                mapSize = Math.Min(MapSectionPayloadSize, data.Length - mapOffset);
+            }
+        }
+
+        if (encrOffset < 0 && data.Length >= StandardEncrPayloadOffset + FruaEventParser.EncrRecordSize)
+        {
+            if (IsTag(data.Slice(3778, 4), "ENCR") || data.Length >= StandardEncrPayloadOffset + EncrSectionPayloadSize)
+            {
+                encrOffset = StandardEncrPayloadOffset;
+                encrSize = Math.Min(EncrSectionPayloadSize, data.Length - encrOffset);
+            }
+        }
+
+        if (strgOffset < 0 && data.Length >= StandardStrgPayloadOffset + FruaEventParser.StrgHeaderSize + FruaEventParser.MaxGeoStrings)
+        {
+            if (IsTag(data.Slice(5786, 4), "STRG") || data.Length >= StandardFileSize)
+            {
+                strgOffset = StandardStrgPayloadOffset;
+                strgSize = Math.Min(FruaEventParser.StrgSectionSize, data.Length - strgOffset);
+            }
+        }
     }
 
-    internal static string ReadNullTerminatedAscii(ReadOnlySpan<byte> slice)
+    private static int ReadChunkSize(ReadOnlySpan<byte> sizeBytes, int maxRemaining)
     {
-        int end = slice.IndexOf((byte)0);
-        ReadOnlySpan<byte> valid = end >= 0 ? slice[..end] : slice;
+        uint be = BinaryPrimitives.ReadUInt32BigEndian(sizeBytes);
+        if (be > 0 && be <= (uint)maxRemaining)
+        {
+            return (int)be;
+        }
+
+        uint le = BinaryPrimitives.ReadUInt32LittleEndian(sizeBytes);
+        if (le > 0 && le <= (uint)maxRemaining)
+        {
+            return (int)le;
+        }
+
+        return 0;
+    }
+
+    private static bool IsTag(ReadOnlySpan<byte> bytes, string expected)
+    {
+        if (bytes.Length < 4)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < 4; i++)
+        {
+            char actual = char.ToUpperInvariant((char)bytes[i]);
+            char want = char.ToUpperInvariant(expected[i]);
+            if (actual != want)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsMapTag(ReadOnlySpan<byte> bytes) =>
+        bytes.Length >= 4
+        && char.ToUpperInvariant((char)bytes[0]) == 'M'
+        && char.ToUpperInvariant((char)bytes[1]) == 'A'
+        && char.ToUpperInvariant((char)bytes[2]) == 'P'
+        && (bytes[3] == (byte)' ' || bytes[3] == 0);
+
+    private static string DecodeEntryFacing(byte raw) => (raw & 0x07) switch
+    {
+        2 => "east",
+        4 => "south",
+        6 => "west",
+        1 => "east",
+        3 => "west",
+        _ => "north",
+    };
+
+    public static string ReadNullTerminatedAscii(ReadOnlySpan<byte> slice)
+    {
+        int len = slice.IndexOf((byte)0);
+        ReadOnlySpan<byte> valid = len >= 0 ? slice[..len] : slice;
         return Encoding.ASCII.GetString(valid).Trim();
     }
 
-    internal static void WriteFixedAscii(Span<byte> destination, string value)
-    {
-        destination.Clear();
-        byte[] bytes = Encoding.ASCII.GetBytes(value);
-        int count = Math.Min(bytes.Length, destination.Length);
-        bytes.AsSpan(0, count).CopyTo(destination);
-    }
-
-    internal static int ExtractTrailingNumber(string fileName, int fallback = 1)
+    public static int ExtractTrailingNumber(string fileName, int fallback)
     {
         string stem = Path.GetFileNameWithoutExtension(fileName);
-        int i = stem.Length;
-        while (i > 0 && char.IsDigit(stem[i - 1]))
+        int end = stem.Length;
+        int start = end;
+        while (start > 0 && char.IsDigit(stem[start - 1]))
         {
-            i--;
+            start--;
         }
 
-        return i < stem.Length && int.TryParse(stem[i..], out int n) ? n : fallback;
+        return start < end && int.TryParse(stem[start..end], out int num) && num > 0 ? num : fallback;
     }
-
-    internal static ushort ReadUInt16(ReadOnlySpan<byte> span, int offset) =>
-        offset + 2 <= span.Length ? BinaryPrimitives.ReadUInt16LittleEndian(span[offset..]) : (ushort)0;
-
-    internal static short ReadInt16(ReadOnlySpan<byte> span, int offset) =>
-        offset + 2 <= span.Length ? BinaryPrimitives.ReadInt16LittleEndian(span[offset..]) : (short)0;
-
-    internal static int ReadInt32(ReadOnlySpan<byte> span, int offset) =>
-        offset + 4 <= span.Length ? BinaryPrimitives.ReadInt32LittleEndian(span[offset..]) : 0;
 }
