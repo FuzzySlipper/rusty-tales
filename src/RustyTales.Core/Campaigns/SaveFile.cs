@@ -1533,6 +1533,25 @@ public static class SaveFile
                 }
             }
 
+            if (continuation.CommittedUse is CombatUseState committedUse)
+            {
+                ResolveReference(committedUse.ActionId, $"{root}.CommittedUse.ActionId", DefinitionTypes.Action);
+                if (string.IsNullOrWhiteSpace(committedUse.Name))
+                {
+                    Error($"{root}.CommittedUse.Name", "CommittedUse.Name must be nonempty.");
+                }
+
+                if (committedUse.SpellId is string committedSpellId)
+                {
+                    ResolveReference(committedSpellId, $"{root}.CommittedUse.SpellId", DefinitionTypes.Spell);
+                }
+
+                if (committedUse.ItemId is string committedItemId)
+                {
+                    ResolveReference(committedItemId, $"{root}.CommittedUse.ItemId", DefinitionTypes.Item);
+                }
+            }
+
             ValidateFactStates(continuation.Facts, $"{root}.Facts");
 
             ValidateDiceRolls(continuation.PendingInterruptRolls, $"{root}.PendingInterruptRolls");

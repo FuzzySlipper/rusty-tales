@@ -1,3 +1,4 @@
+using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Grids;
 using RustyTales.Core.Rules;
@@ -32,6 +33,7 @@ public sealed partial class CombatRunner
             TookTurns = _tookTurns.Select(member => member.Id).ToList(),
             PendingDecision = _pendingDecision,
             CommittedActionId = _pendingTargetUse is null ? null : _pendingDecision?.ActionId,
+            CommittedUse = _pendingTargetUse is UseOption committedUse ? CaptureUse(committedUse) : null,
             CommittedActorId = _pendingTargetActor?.Id,
             CommittedMaximumTargets = _pendingTargetCap,
             CommittedTargetRollStart = _pendingTargetRollStart,
@@ -202,9 +204,8 @@ public sealed partial class CombatRunner
 
         ClearPendingTargetSelection();
         if (state.CommittedActorId is string actorId
-            && state.CommittedActionId is string actionId
             && members.TryGetValue(actorId, out Combatant? actor)
-            && FindUse(actor, actionId) is UseOption use)
+            && RestoreCommittedUse(actor, state.CommittedUse, state.CommittedActionId) is UseOption use)
         {
             _pendingTargetActor = actor;
             _pendingTargetUse = use;
@@ -218,6 +219,60 @@ public sealed partial class CombatRunner
         RestoreBehaviorContinuation(state);
         _previewOwners.Clear();
         SetCombatMoment(_round);
+    }
+
+    private static CombatUseState CaptureUse(UseOption use) => new(
+        use.Action.QualifiedId,
+        use.Name,
+        use.Spell?.QualifiedId,
+        use.FromItem,
+        use.ItemKey,
+        use.Item?.QualifiedId);
+
+    private UseOption? RestoreCommittedUse(Combatant actor, CombatUseState? saved, string? fallbackActionId)
+    {
+        if (saved is not null)
+        {
+            if (saved.ItemId is string itemId)
+            {
+                Definition? item = _rules.Find(DefinitionTypes.Item, itemId, out _);
+                if (item is not null && ItemProperties.HasCombatUse(item))
+                {
+                    List<UseOption> itemUses = Combatant.ReadItemCombatUse(_rules, item, saved.ItemKey, saved.Name);
+                    UseOption? matchedItemUse = itemUses.FirstOrDefault(u => u.Action.QualifiedId == saved.ActionId)
+                        ?? itemUses.FirstOrDefault();
+                    if (matchedItemUse is not null)
+                    {
+                        return matchedItemUse;
+                    }
+                }
+            }
+
+            UseOption? exact = actor.Uses.FirstOrDefault(u =>
+                u.Action.QualifiedId == saved.ActionId
+                && u.Name == saved.Name
+                && u.Spell?.QualifiedId == saved.SpellId
+                && u.FromItem == saved.FromItem
+                && u.ItemKey == saved.ItemKey
+                && u.Item?.QualifiedId == saved.ItemId);
+            if (exact is not null)
+            {
+                return exact;
+            }
+
+            foreach ((_, UseOption reactionUse) in actor.Reactions)
+            {
+                if (reactionUse.Action.QualifiedId == saved.ActionId
+                    && reactionUse.Name == saved.Name
+                    && reactionUse.Spell?.QualifiedId == saved.SpellId
+                    && reactionUse.FromItem == saved.FromItem)
+                {
+                    return reactionUse;
+                }
+            }
+        }
+
+        return fallbackActionId is string actionId ? FindUse(actor, actionId) : null;
     }
 
     private void RestoreCommittedCheckFact(CombatContinuationState state)

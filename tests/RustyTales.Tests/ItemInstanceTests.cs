@@ -767,6 +767,157 @@ public sealed class ItemInstanceTests
         Assert.Equal(1, reloadDamage.Amount);
     }
 
+    [Fact]
+    public void CommittedTargetSelectionFromConsumedAndDecayedCombatItemsSurvivesSaveReload()
+    {
+        using TempModules modules = new();
+        WriteFixtureRuleset(modules);
+        modules.Write("art/module.json", """
+            { "format": 1, "id": "art", "kind": "assets", "version": "0.1.0", "title": "Empty Art", "requires": [], "provenance": "Test" }
+            """);
+        modules.Write("tale/module.json", """
+            { "format": 1, "id": "tale", "kind": "campaign", "version": "0.1.0", "title": "Committed Target Item Tale",
+              "requires": [{ "id": "rules", "version": "^0.1.0" }, { "id": "art", "version": "^0.1.0" }], "provenance": "Test" }
+            """);
+        modules.Write("tale/campaign.json", """
+            { "type": "campaign", "id": "tale", "name": "Committed Target Item Tale",
+              "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 1 } }
+            """);
+        modules.Write("tale/hall.json", """
+            { "type": "area", "id": "hall", "name": "Hall",
+              "map": ["+--+--+", "|     |", "+--+--+"],
+              "cells": [{ "at": [1, 0], "event": "fight", "once": true }],
+              "entries": { "in": { "at": [0, 0], "facing": "east" } } }
+            """);
+        modules.Write("tale/defs.json", """
+            [
+              {
+                "type": "action", "id": "arc_bolt", "name": "Arc Bolt",
+                "cost": { "action": 1 }, "target": "enemy", "max_targets": "2", "parameters": ["damage"],
+                "always": [{ "op": "damage", "to": "target", "amount": "use.damage" }]
+              },
+              {
+                "type": "item", "id": "one_shot_wand", "name": "One-Shot Arc Wand", "kind": "misc",
+                "cost": 50, "currency": "rules:gold", "weight": 1, "charges": 1,
+                "combat_use": { "action": { "action": "arc_bolt", "damage": "9" } }
+              },
+              {
+                "type": "item", "id": "weak_arc_wand", "name": "Weak Arc Wand", "kind": "misc",
+                "cost": 20, "currency": "rules:gold", "weight": 1, "charges": 3,
+                "combat_use": { "action": { "action": "arc_bolt", "damage": "2" } }
+              },
+              {
+                "type": "item", "id": "decay_arc_staff", "name": "Decay Arc Staff", "kind": "weapon",
+                "cost": 80, "currency": "rules:gold", "weight": 2,
+                "decay_chance": 1, "decay_to": "rules:plain_staff",
+                "parameters": { "damage": "5" },
+                "combat_use": { "action": { "action": "arc_bolt", "damage": "8" } }
+              },
+              {
+                "type": "monster", "id": "ogre", "name": "Ogre", "xp": 30,
+                "tracks": { "rules:hp": "30" }, "stats": { "mind": 3 },
+                "actions": [{ "action": "rules:strike", "damage": "1" }]
+              },
+              { "type": "encounter", "id": "ogre_pair", "name": "Ogres", "monsters": [{ "monster": "ogre", "count": "2" }] },
+              { "type": "event", "id": "fight", "kind": "combat", "encounter": "ogre_pair", "combat": "rules:standard" }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "tale"), [modules.Root]);
+        Assert.Empty(set.Diagnostics);
+        RuleSet rules = set.Rules!;
+
+        List<ModuleDiagnostic> problems = [];
+        Character hero = CharacterRules.Create(
+            rules,
+            Character.StampsOf(set),
+            new CreationRequest("Kael", "rules:guard", null, Attributes: new Dictionary<string, decimal> { ["mind"] = 18 }),
+            new DiceRoller(DeterministicRandom.Shared, 1, "test.hero"),
+            problems)!;
+        Assert.Empty(problems);
+        hero.Tracks["hp"].Current = 40;
+        hero.Tracks["hp"].Max = 40;
+
+        Definition oneShotWand = rules.Find(DefinitionTypes.Item, "tale:one_shot_wand", out _)!;
+        Definition weakWand = rules.Find(DefinitionTypes.Item, "tale:weak_arc_wand", out _)!;
+        Definition decayStaff = rules.Find(DefinitionTypes.Item, "tale:decay_arc_staff", out _)!;
+        hero.Equipment.Add(ItemCopy.Default(decayStaff));
+        hero.Pack.Add(ItemCopy.Default(oneShotWand));
+        hero.Pack.Add(ItemCopy.Default(weakWand));
+
+        CampaignState state = CampaignRunner.NewState(rules, rules.Find(DefinitionTypes.Campaign, "tale", out _)!, [hero], 43);
+        CampaignRunner runner = new(rules, state) { DefaultCombatControl = CombatControlMode.Manual };
+        runner.Begin(DeterministicRandom.Shared);
+        runner.Execute("forward", DeterministicRandom.Shared);
+
+        // Round 1: Invoke the 1-charge One-Shot Arc Wand (9 dmg) with empty target list -> enters Targets prompt.
+        // Its charge is spent and its UseOption is removed from actor.Uses while Weak Arc Wand (2 dmg) shifts into its slot!
+        CombatDecision r1Decision = runner.ObserveCombat(DeterministicRandom.Shared)!.PendingDecision!;
+        CombatActionChoice oneShotChoice = Assert.Single(r1Decision.Actions, a => a.ItemId == "tale:one_shot_wand");
+        CampaignCombatCommandResult commit1 = runner.SubmitCombat(
+            new CombatCommand.UseAction(r1Decision.ActorId, oneShotChoice.Id, []),
+            DeterministicRandom.Shared);
+        Assert.True(commit1.Accepted);
+        Assert.Equal(CombatDecisionKind.Targets, commit1.Observation.PendingDecision!.Kind);
+
+        // Save at the Targets prompt and reload!
+        string save1 = SaveFile.ToJson(state, set);
+        List<ModuleDiagnostic> saveProblems1 = [];
+        CampaignState restored1 = SaveFile.Read(Encoding.UTF8.GetBytes(save1), "targets-consumed.json", set, saveProblems1)!;
+        Assert.Empty(saveProblems1);
+        CampaignRunner resumed1 = new(rules, restored1) { DefaultCombatControl = CombatControlMode.Manual };
+
+        CombatDecision reloadedTargets1 = resumed1.ObserveCombat(DeterministicRandom.Shared)!.PendingDecision!;
+        Assert.Equal(CombatDecisionKind.Targets, reloadedTargets1.Kind);
+        string[] enemyIds = reloadedTargets1.Actions[0].Targets.Select(t => t.Id).ToArray();
+        Assert.Equal(2, enemyIds.Length);
+
+        // Submit the two targets after reload: must resolve the original 9-damage One-Shot Arc Wand (NOT the 2-damage Weak Arc Wand!)
+        // and must NOT spend Weak Arc Wand charges or refuse the committed target choice!
+        CampaignCombatCommandResult resolved1 = resumed1.SubmitCombat(
+            new CombatCommand.UseAction(reloadedTargets1.ActorId, reloadedTargets1.ActionId!, enemyIds),
+            DeterministicRandom.Shared);
+        Assert.True(resolved1.Accepted, resolved1.Reason ?? "");
+        List<DamageFact> ogreHits1 = resolved1.Observation.Facts.OfType<DamageFact>().Where(d => d.Who.StartsWith("Ogre")).ToList();
+        Assert.Equal(2, ogreHits1.Count);
+        Assert.All(ogreHits1, hit => Assert.Equal(9m, hit.Amount));
+
+        // Round 2: One-Shot Arc Wand is gone; Weak Arc Wand still has all 3 charges; now commit Decay Arc Staff (8 dmg, 100% decay -> Plain Staff)!
+        CombatDecision r2Decision = resolved1.Observation.PendingDecision!;
+        Assert.DoesNotContain(r2Decision.Actions, a => a.ItemId == "tale:one_shot_wand");
+        CombatActionChoice weakChoice = Assert.Single(r2Decision.Actions, a => a.ItemId == "tale:weak_arc_wand");
+        Assert.Equal(3, weakChoice.ItemCharges);
+        CombatActionChoice decayChoice = Assert.Single(r2Decision.Actions, a => a.ItemId == "tale:decay_arc_staff");
+
+        CampaignCombatCommandResult commit2 = resumed1.SubmitCombat(
+            new CombatCommand.UseAction(r2Decision.ActorId, decayChoice.Id, []),
+            DeterministicRandom.Shared);
+        Assert.True(commit2.Accepted);
+        Assert.Equal(CombatDecisionKind.Targets, commit2.Observation.PendingDecision!.Kind);
+
+        // Save at the Targets prompt AFTER decay transformed the staff into Plain Staff, reload, and resolve!
+        string save2 = SaveFile.ToJson(restored1, set);
+        List<ModuleDiagnostic> saveProblems2 = [];
+        CampaignState restored2 = SaveFile.Read(Encoding.UTF8.GetBytes(save2), "targets-decayed.json", set, saveProblems2)!;
+        Assert.Empty(saveProblems2);
+        CampaignRunner resumed2 = new(rules, restored2) { DefaultCombatControl = CombatControlMode.Manual };
+
+        CombatDecision reloadedTargets2 = resumed2.ObserveCombat(DeterministicRandom.Shared)!.PendingDecision!;
+        Assert.Equal(CombatDecisionKind.Targets, reloadedTargets2.Kind);
+        CampaignCombatCommandResult resolved2 = resumed2.SubmitCombat(
+            new CombatCommand.UseAction(reloadedTargets2.ActorId, reloadedTargets2.ActionId!, enemyIds),
+            DeterministicRandom.Shared);
+        Assert.True(resolved2.Accepted, resolved2.Reason ?? "");
+        List<DamageFact> ogreHits2 = resolved2.Observation.Facts.OfType<DamageFact>().Where(d => d.Who.StartsWith("Ogre")).ToList();
+        Assert.Equal(2, ogreHits2.Count);
+        Assert.All(ogreHits2, hit => Assert.Equal(8m, hit.Amount));
+
+        // Round 3: Decay Arc Staff is now gone and Weak Arc Wand STILL has all 3 charges untouched!
+        CombatDecision r3Decision = resolved2.Observation.PendingDecision!;
+        Assert.DoesNotContain(r3Decision.Actions, a => a.ItemId == "tale:decay_arc_staff");
+        Assert.Equal(3, Assert.Single(r3Decision.Actions, a => a.ItemId == "tale:weak_arc_wand").ItemCharges);
+    }
+
     private static void WriteFixtureRuleset(TempModules modules)
     {
         modules.Write("rules/module.json", """

@@ -147,6 +147,15 @@ public sealed record CombatCheckState(
     string? ById = null,
     string? AgainstId = null);
 
+/// <summary>Snapshot of a committed action use carried across a save independently of refreshed available choices.</summary>
+public sealed record CombatUseState(
+    string ActionId,
+    string Name,
+    string? SpellId = null,
+    string? FromItem = null,
+    string? ItemKey = null,
+    string? ItemId = null);
+
 /// <summary>Committed check values carried by an operation scope across a save.</summary>
 public sealed record CombatScopeCheckState(
     decimal Roll,
@@ -447,6 +456,9 @@ public sealed class CombatContinuationState
     public List<CombatFactState> Facts { get; set; } = [];
 
     public string? CommittedActionId { get; set; }
+
+    /// <summary>Snapshot of the already-paid committed use so target selection survives item consumption or decay across save/reload.</summary>
+    public CombatUseState? CommittedUse { get; set; }
 
     public string? CommittedActorId { get; set; }
 

@@ -409,25 +409,28 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
         AddReactions(rules, Creature.ClassLevels.Keys.Concat(Creature.Features.Distinct()));
     }
 
-    private static List<UseOption> ReadItemCombatUse(RuleSet rules, CombatItemCopy copy)
+    private static List<UseOption> ReadItemCombatUse(RuleSet rules, CombatItemCopy copy) =>
+        ReadItemCombatUse(rules, copy.Item, copy.Key, copy.DisplayName);
+
+    internal static List<UseOption> ReadItemCombatUse(RuleSet rules, Definition item, string? itemKey, string displayName)
     {
-        JsonElement combatUse = copy.Item.Json.GetProperty("combat_use");
+        JsonElement combatUse = item.Json.GetProperty("combat_use");
         if (combatUse.TryGetProperty("spell", out _))
         {
-            Definition spell = rules.Reference(copy.Item, "$.combat_use.spell");
+            Definition spell = rules.Reference(item, "$.combat_use.spell");
             return ReadUse(rules, spell, spell.Json.GetProperty("effect"), "$.effect", [])
-                .Select(use => use with { Name = copy.DisplayName, Spell = null, ItemKey = copy.Key, Item = copy.Item })
+                .Select(use => use with { Name = displayName, Spell = null, ItemKey = itemKey, Item = item })
                 .ToList();
         }
 
         JsonElement action = combatUse.GetProperty("action");
         bool hasName = action.TryGetProperty("name", out _);
-        return ReadUse(rules, copy.Item, action, "$.combat_use.action", [])
+        return ReadUse(rules, item, action, "$.combat_use.action", [])
             .Select(use => use with
             {
-                Name = hasName ? use.Name : copy.DisplayName,
-                ItemKey = copy.Key,
-                Item = copy.Item,
+                Name = hasName ? use.Name : displayName,
+                ItemKey = itemKey,
+                Item = item,
             })
             .ToList();
     }
