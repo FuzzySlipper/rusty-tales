@@ -94,6 +94,29 @@ public static class FruaImporter
         string artDir = Path.Combine(modulesRoot, artModuleId);
         string campaignDir = Path.Combine(modulesRoot, campaignId);
 
+        if (options.Overwrite)
+        {
+            foreach (string dir in new[]
+            {
+                Path.Combine(modulesRoot, $"{campaignId}-rules"),
+                Path.Combine(modulesRoot, $"{campaignId}-ext"),
+                artDir,
+                campaignDir,
+            })
+            {
+                if (Directory.Exists(dir))
+                {
+                    Directory.Delete(dir, recursive: true);
+                }
+            }
+
+            string staleReport = Path.Combine(outputDir, "conversion-report.json");
+            if (File.Exists(staleReport))
+            {
+                File.Delete(staleReport);
+            }
+        }
+
         (int itemsCount, int itemOverrides, int monstersCount, int monsterOverrides) = WriteRulesModule(
             rulesDir,
             rulesModuleId,

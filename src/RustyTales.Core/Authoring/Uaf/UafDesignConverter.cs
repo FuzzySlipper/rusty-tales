@@ -87,6 +87,11 @@ public static class UafImporter
         string artDir = Path.Combine(modulesRoot, artModuleId);
         string campaignDir = Path.Combine(modulesRoot, campaignId);
 
+        if (options.Overwrite)
+        {
+            CleanGeneratedOutputs(outputDir, modulesRoot, campaignId);
+        }
+
         // 2. Write ruleset (standalone) or extension (overlay) module.
         WriteRulesModule(rulesDir, rulesModuleId, baseRulesetId, title, db);
 
@@ -164,6 +169,29 @@ public static class UafImporter
         File.WriteAllText(reportPath, JsonSerializer.Serialize(report, ReportJsonOptions), new UTF8Encoding(false));
 
         return report;
+    }
+
+    private static void CleanGeneratedOutputs(string outputDir, string modulesRoot, string campaignId)
+    {
+        foreach (string dir in new[]
+        {
+            Path.Combine(modulesRoot, $"{campaignId}-rules"),
+            Path.Combine(modulesRoot, $"{campaignId}-ext"),
+            Path.Combine(modulesRoot, $"{campaignId}-art"),
+            Path.Combine(modulesRoot, campaignId),
+        })
+        {
+            if (Directory.Exists(dir))
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+        }
+
+        string reportPath = Path.Combine(outputDir, "conversion-report.json");
+        if (File.Exists(reportPath))
+        {
+            File.Delete(reportPath);
+        }
     }
 
     private static UafRecord? ReadDesignRecord(string sourceDir)
@@ -254,7 +282,7 @@ public static class UafImporter
         string artDir,
         string artModuleId,
         string title,
-        Dictionary<string, string> monsterIcons,
+        Dictionary<string, UafIconSpec> monsterIcons,
         List<string> warnings,
         out int assetCount)
     {
@@ -382,7 +410,13 @@ public static class UafImporter
         ];
 
         HashSet<string> usedAssetIds = new(["wall_set", "overland_tiles", "hero", "foe", "hero_icon", "foe_icon"], StringComparer.Ordinal);
-        HashSet<string> monsterIconFiles = new(monsterIcons.Values, StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, UafIconSpec> iconSpecByFile = new(StringComparer.OrdinalIgnoreCase);
+        foreach (UafIconSpec spec in monsterIcons.Values)
+        {
+            iconSpecByFile.TryAdd(spec.FileName, spec);
+            iconSpecByFile.TryAdd(Path.GetFileName(spec.FileName), spec);
+        }
+
         Dictionary<string, string> convertedByFileName = new(StringComparer.OrdinalIgnoreCase);
 
         foreach (string imagePath in DiscoverImageFiles(sourceDir))
@@ -400,28 +434,78 @@ public static class UafImporter
             string relPng = $"imported/{assetId}.png";
             WriteBytes(artDir, relPng, pngBytes);
 
-            bool isFigureCandidate = monsterIconFiles.Contains(fileName)
+            iconSpecByFile.TryGetValue(fileName, out UafIconSpec? iconSpec);
+            bool isFigureCandidate = iconSpec is not null
                 || fileName.StartsWith("icon_", StringComparison.OrdinalIgnoreCase)
                 || fileName.StartsWith("sprite_", StringComparison.OrdinalIgnoreCase);
 
-            JsonObject assetDef = isFigureCandidate
-                ? new JsonObject
+            JsonObject assetDef;
+            if (isFigureCandidate)
+            {
+                int frameW = width;
+                int frameH = height;
+                int? declaredCount = iconSpec?.FrameCount;
+
+                if (iconSpec is { FrameWidth: > 0, FrameHeight: > 0 })
+                {
+                    if (width % iconSpec.FrameWidth.Value == 0 && height % iconSpec.FrameHeight.Value == 0)
+                    {
+                        frameW = iconSpec.FrameWidth.Value;
+                        frameH = iconSpec.FrameHeight.Value;
+                    }
+                    else
+                    {
+                        warnings.Add(
+                            $"Icon '{fileName}' is {width}x{height}px, which is not evenly divisible by declared frame size {iconSpec.FrameWidth}x{iconSpec.FrameHeight}; falling back to single-frame {width}x{height}.");
+                    }
+                }
+                else if (declaredCount is > 1 && width % declaredCount.Value == 0)
+                {
+                    frameW = width / declaredCount.Value;
+                    frameH = height;
+                }
+
+                int totalCells = (width / frameW) * (height / frameH);
+                int effectiveFrames = declaredCount is > 0 && declaredCount.Value <= totalCells
+                    ? declaredCount.Value
+                    : totalCells;
+
+                assetDef = new JsonObject
                 {
                     ["type"] = "asset",
                     ["id"] = assetId,
                     ["media"] = "sheet",
                     ["file"] = relPng,
-                    ["frame_size"] = new JsonArray(width, height),
+                    ["frame_size"] = new JsonArray(frameW, frameH),
                     ["faces"] = "left",
                     ["height"] = 0.8,
+                };
+
+                if (effectiveFrames < totalCells)
+                {
+                    assetDef["frame_count"] = effectiveFrames;
                 }
-                : new JsonObject
+
+                if (effectiveFrames >= 2)
+                {
+                    // Standard Gold Box / Dungeon Craft 2-pose combat icon layout: frame 0 ready/idle, frame 1 attack.
+                    assetDef["animations"] = new JsonObject
+                    {
+                        ["idle"] = new JsonObject { ["frames"] = new JsonArray(0), ["fps"] = 2 },
+                        ["attack"] = new JsonObject { ["frames"] = new JsonArray(1), ["fps"] = 4, ["loop"] = false },
+                    };
+                }
+            }
+            else
+            {
+                assetDef = new JsonObject
                 {
                     ["type"] = "asset",
                     ["id"] = assetId,
                     ["media"] = "image",
                     ["file"] = relPng,
                 };
+            }
 
             assets.Add(assetDef);
             string qualifiedAsset = $"{artModuleId}:{assetId}";
@@ -526,7 +610,7 @@ public static class UafImporter
         string title,
         UafRecord? designRecord,
         UafRulesetProfile profile,
-        Dictionary<string, string> monsterIcons,
+        Dictionary<string, UafIconSpec> monsterIcons,
         Dictionary<string, string> artAssetsByFileName,
         List<string> warnings,
         List<UafTodoItem> todos)
@@ -752,13 +836,14 @@ public static class UafImporter
         HashSet<string> usedFigureIds = new(StringComparer.Ordinal);
         HashSet<string> coveredMonsters = new(StringComparer.Ordinal);
 
-        foreach ((string qualifiedMonster, string iconFile) in monsterIcons)
+        foreach ((string qualifiedMonster, UafIconSpec iconSpec) in monsterIcons)
         {
             if (!coveredMonsters.Add(qualifiedMonster))
             {
                 continue;
             }
 
+            string iconFile = iconSpec.FileName;
             string spriteRef = artAssetsByFileName.TryGetValue(iconFile, out string? mapped)
                 || artAssetsByFileName.TryGetValue(Path.GetFileNameWithoutExtension(iconFile), out mapped)
                 ? mapped

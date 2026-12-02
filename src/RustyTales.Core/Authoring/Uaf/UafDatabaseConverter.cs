@@ -72,13 +72,15 @@ internal sealed class UafRulesetProfile
     public string QualifyInRuleset(string localId) => $"{RulesetId}:{localId}";
 }
 
+internal sealed record UafConvertedSpellInfo(string QualifiedId, string? HealAmount, bool HasCombatEffect);
+
 internal sealed class UafDatabaseResult
 {
     public required UafRulesetProfile Profile { get; init; }
 
     public required Dictionary<string, JsonArray> ModuleFiles { get; init; }
 
-    public required Dictionary<string, string> MonsterIcons { get; init; }
+    public required Dictionary<string, UafIconSpec> MonsterIcons { get; init; }
 
     public required int RacesCount { get; init; }
 
@@ -121,7 +123,8 @@ internal static class UafDatabaseConverter
     {
         UafRulesetProfile profile = BuildProfile(contentModuleId, baseRulesetId, baseRuleset);
         Dictionary<string, JsonArray> files = [];
-        Dictionary<string, string> monsterIcons = new(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, UafIconSpec> monsterIcons = new(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, UafConvertedSpellInfo> convertedSpells = new(StringComparer.OrdinalIgnoreCase);
 
         int specialAbilitiesMapped = 0;
         if (FindDatabaseFile(sourceDirectory, "specialAbilities.txt") is string saPath)
@@ -154,14 +157,14 @@ internal static class UafDatabaseConverter
             files["classes.json"] = classesJson;
         }
 
-        // Convert spells before items so usable items referencing spells can resolve them cleanly.
-        JsonArray spellsJson = ConvertSpells(spellRecords, profile, warnings, todos);
+        // Convert spells before items so usable items referencing spells can resolve exact effects cleanly.
+        JsonArray spellsJson = ConvertSpells(spellRecords, profile, convertedSpells, warnings, todos);
         if (spellsJson.Count > 0)
         {
             files["spells.json"] = spellsJson;
         }
 
-        JsonArray itemsJson = ConvertItems(itemRecords, profile, warnings, todos);
+        JsonArray itemsJson = ConvertItems(itemRecords, profile, convertedSpells, warnings, todos);
         if (itemsJson.Count > 0)
         {
             files["items.json"] = itemsJson;
@@ -1120,6 +1123,7 @@ internal static class UafDatabaseConverter
     private static JsonArray ConvertSpells(
         List<UafRecord> spellRecords,
         UafRulesetProfile profile,
+        Dictionary<string, UafConvertedSpellInfo> convertedSpells,
         List<string> warnings,
         List<UafTodoItem> todos)
     {
@@ -1193,10 +1197,16 @@ internal static class UafDatabaseConverter
             string lowerName = displayName.ToLowerInvariant();
             string lowerDesc = description.ToLowerInvariant();
             string? effectDice = ExtractSpellDice(rec);
+            string? resolvedHealAmount = null;
 
-            if (lowerName.Contains("cure", StringComparison.Ordinal) || lowerName.Contains("heal", StringComparison.Ordinal) || lowerDesc.Contains("heal", StringComparison.Ordinal))
+            if (lowerName.Contains("cure", StringComparison.Ordinal)
+                || lowerName.Contains("heal", StringComparison.Ordinal)
+                || lowerName.Contains("mend", StringComparison.Ordinal)
+                || lowerDesc.Contains("heal", StringComparison.Ordinal)
+                || lowerDesc.Contains("mend", StringComparison.Ordinal))
             {
                 string amount = effectDice ?? "1d8";
+                resolvedHealAmount = amount;
                 if (inCombat && profile.SpellHealAction is not null)
                 {
                     def["effect"] = new JsonObject
@@ -1245,6 +1255,12 @@ internal static class UafDatabaseConverter
             RegisterLookup(profile.KnownSpellsByKey, localId, displayName, qualified);
             RegisterLookup(profile.KnownSpellsByKey, UafTextParser.ToDefinitionId(rawName, "spell"), rawName, qualified);
 
+            UafConvertedSpellInfo spellInfo = new(qualified, resolvedHealAmount, def["effect"] is not null);
+            convertedSpells.TryAdd(localId, spellInfo);
+            convertedSpells.TryAdd(displayName, spellInfo);
+            convertedSpells.TryAdd(rawName, spellInfo);
+            convertedSpells.TryAdd(qualified, spellInfo);
+
             RecordScriptTodos(rec, $"{profile.ContentModuleId}/spells.json#{localId}", todos);
         }
 
@@ -1255,6 +1271,7 @@ internal static class UafDatabaseConverter
     private static JsonArray ConvertItems(
         List<UafRecord> itemRecords,
         UafRulesetProfile profile,
+        Dictionary<string, UafConvertedSpellInfo> convertedSpells,
         List<string> warnings,
         List<UafTodoItem> todos)
     {
@@ -1392,19 +1409,84 @@ internal static class UafDatabaseConverter
                 def["tags"] = tagArray;
             }
 
-            // Usable items (potions / scrolls / wands)
+            // Usable items (potions / scrolls / wands): resolve supported mechanics from the converted spell
+            // instead of inventing healing for non-healing items. Unsupported effects emit a TODO stub.
             string? spellEffect = rec.First("spell effect");
             if (!string.IsNullOrWhiteSpace(spellEffect) && !spellEffect.Equals("none", StringComparison.OrdinalIgnoreCase))
             {
                 string spellKey = UafTextParser.DisplayName(spellEffect);
-                bool looksHealing = spellKey.Contains("cure", StringComparison.OrdinalIgnoreCase)
-                    || spellKey.Contains("heal", StringComparison.OrdinalIgnoreCase)
-                    || spellKey.Contains("mend", StringComparison.OrdinalIgnoreCase)
-                    || displayName.Contains("heal", StringComparison.OrdinalIgnoreCase)
-                    || displayName.Contains("tonic", StringComparison.OrdinalIgnoreCase)
-                    || displayName.Contains("potion", StringComparison.OrdinalIgnoreCase);
+                UafConvertedSpellInfo? spellInfo = null;
+                if (!convertedSpells.TryGetValue(spellKey, out spellInfo)
+                    && !convertedSpells.TryGetValue(spellEffect, out spellInfo))
+                {
+                    convertedSpells.TryGetValue(UafTextParser.ToDefinitionId(spellEffect, "spell"), out spellInfo);
+                }
 
-                if (looksHealing)
+                bool appliedAny = false;
+                if (spellInfo is not null)
+                {
+                    if (!string.IsNullOrWhiteSpace(spellInfo.HealAmount))
+                    {
+                        def["use"] = new JsonObject
+                        {
+                            ["operations"] = new JsonArray
+                            {
+                                new JsonObject
+                                {
+                                    ["op"] = "heal",
+                                    ["track"] = FormatRulesetRef(profile.HitPointsTrack, profile),
+                                    ["amount"] = spellInfo.HealAmount,
+                                },
+                            },
+                        };
+                        appliedAny = true;
+                    }
+
+                    if (spellInfo.HasCombatEffect)
+                    {
+                        def["combat_use"] = new JsonObject
+                        {
+                            ["spell"] = FormatClassRef(spellInfo.QualifiedId, profile),
+                        };
+                        appliedAny = true;
+                    }
+                }
+                else if (spellKey.Contains("cure", StringComparison.OrdinalIgnoreCase)
+                    || spellKey.Contains("heal", StringComparison.OrdinalIgnoreCase)
+                    || spellKey.Contains("mend", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Referenced a healing spell not present in spells.txt (for example a base ruleset spell).
+                    def["use"] = new JsonObject
+                    {
+                        ["operations"] = new JsonArray
+                        {
+                            new JsonObject
+                            {
+                                ["op"] = "heal",
+                                ["track"] = FormatRulesetRef(profile.HitPointsTrack, profile),
+                                ["amount"] = "1d8",
+                            },
+                        },
+                    };
+                    appliedAny = true;
+                }
+
+                if (!appliedAny)
+                {
+                    todos.Add(new UafTodoItem(
+                        Kind: "unsupported-item-effect",
+                        SourceFile: rec.SourceFile,
+                        RecordName: displayName,
+                        TargetPath: $"{profile.ContentModuleId}/items.json#{localId}",
+                        Reason: $"Item '{displayName}' references spell effect '{spellKey}' without an automatic non-combat or combat effect mapping; add 'use' or 'combat_use' manually.",
+                        Snippet: $"spell effect = {spellEffect}"));
+                }
+            }
+            else if (usable)
+            {
+                if (displayName.Contains("heal", StringComparison.OrdinalIgnoreCase)
+                    || displayName.Contains("cure", StringComparison.OrdinalIgnoreCase)
+                    || displayName.Contains("mend", StringComparison.OrdinalIgnoreCase))
                 {
                     def["use"] = new JsonObject
                     {
@@ -1414,29 +1496,20 @@ internal static class UafDatabaseConverter
                             {
                                 ["op"] = "heal",
                                 ["track"] = FormatRulesetRef(profile.HitPointsTrack, profile),
-                                ["amount"] = "1d8 + 1",
+                                ["amount"] = "1d8",
                             },
                         },
                     };
                 }
-            }
-            else if (usable && (displayName.Contains("heal", StringComparison.OrdinalIgnoreCase)
-                || displayName.Contains("cure", StringComparison.OrdinalIgnoreCase)
-                || displayName.Contains("mend", StringComparison.OrdinalIgnoreCase)
-                || displayName.Contains("tonic", StringComparison.OrdinalIgnoreCase)))
-            {
-                def["use"] = new JsonObject
+                else
                 {
-                    ["operations"] = new JsonArray
-                    {
-                        new JsonObject
-                        {
-                            ["op"] = "heal",
-                            ["track"] = FormatRulesetRef(profile.HitPointsTrack, profile),
-                            ["amount"] = "1d8 + 1",
-                        },
-                    },
-                };
+                    todos.Add(new UafTodoItem(
+                        Kind: "unsupported-item-effect",
+                        SourceFile: rec.SourceFile,
+                        RecordName: displayName,
+                        TargetPath: $"{profile.ContentModuleId}/items.json#{localId}",
+                        Reason: $"Usable item '{displayName}' declares no recognized spell effect; add 'use' or 'combat_use' manually."));
+                }
             }
 
             if (charges > 0 && (def["use"] is not null || def["combat_use"] is not null))
@@ -1459,7 +1532,7 @@ internal static class UafDatabaseConverter
     private static JsonArray ConvertMonsters(
         List<UafRecord> monsterRecords,
         UafRulesetProfile profile,
-        Dictionary<string, string> monsterIcons,
+        Dictionary<string, UafIconSpec> monsterIcons,
         List<string> warnings,
         List<UafTodoItem> todos)
     {
@@ -1660,10 +1733,10 @@ internal static class UafDatabaseConverter
                 def["modifiers"] = modifiers;
             }
 
-            string? iconFile = UafTextParser.ExtractFileName(rec.First("icon file", "icon"));
-            if (!string.IsNullOrWhiteSpace(iconFile))
+            UafIconSpec? iconSpec = UafTextParser.ParseIconSpec(rec.First("icon file", "icon"));
+            if (iconSpec is not null)
             {
-                monsterIcons[qualified] = iconFile;
+                monsterIcons[qualified] = iconSpec;
             }
 
             result.Add(def);

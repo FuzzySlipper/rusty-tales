@@ -316,6 +316,184 @@ public sealed class UafImporterTests
         Assert.Contains("tales import frua", textOut.ToString());
     }
 
+    [Fact]
+    public void DoesNotTurnNonHealingPotionsIntoHealingAndUsesSpellHealAmount()
+    {
+        using TempDirectory temp = new();
+        string srcDir = Path.Combine(temp.Root, "potion-src");
+        string outDir = Path.Combine(temp.Root, "potion-out");
+        Directory.CreateDirectory(Path.Combine(srcDir, "Data"));
+
+        File.WriteAllText(Path.Combine(srcDir, "Data", "spells.txt"), """
+            \(BEGIN)
+            name = Greater Mend
+            school = Cleric
+            cast by = Cleric
+            level = 2
+            target range = Touch
+            duration = Instantaneous
+            targeting type = One ally
+            casting time = 1 segment
+            in camp = yes
+            in combat = yes
+            spell effect 1 = 2D8 + 3
+            cast msg = Deep radiance mends serious wounds.
+            \(END)
+
+            \(BEGIN)
+            name = Invisibility
+            school = Magic User
+            cast by = Fighter
+            level = 2
+            target range = Touch
+            duration = 10
+            duration units = turns
+            targeting type = One ally
+            casting time = 1 segment
+            in camp = yes
+            in combat = yes
+            cast msg = The recipient fades from sight.
+            \(END)
+            """);
+
+        File.WriteAllText(Path.Combine(srcDir, "Data", "items.txt"), """
+            \(BEGIN)
+            name = Potion of Invisibility
+            cost = 250
+            encumbrance = 1
+            readied location = NONE
+            usable = yes
+            number of charges = 1
+            spell effect = Invisibility
+            \(END)
+
+            \(BEGIN)
+            name = Greater Mend Draft
+            cost = 120
+            encumbrance = 1
+            readied location = NONE
+            usable = yes
+            number of charges = 2
+            spell effect = Greater Mend
+            \(END)
+            """);
+
+        UafConversionReport report = UafImporter.Import(new UafImportOptions
+        {
+            SourceDirectory = srcDir,
+            OutputDirectory = outDir,
+            ModuleId = "potion-check",
+        });
+
+        Assert.True(report.Valid, string.Join("\n", report.ValidationDiagnostics.Select(d => $"{d.Rule}: {d.Message}")));
+
+        using JsonDocument itemsDoc = JsonDocument.Parse(File.ReadAllText(Path.Combine(outDir, "modules", "potion-check-rules", "items.json")));
+        JsonElement invis = itemsDoc.RootElement.EnumerateArray().Single(e => e.GetProperty("id").GetString() == "potion_of_invisibility");
+        Assert.False(invis.TryGetProperty("use", out _), "Non-healing Potion of Invisibility must not receive a heal use block.");
+        Assert.False(invis.TryGetProperty("combat_use", out _), "Unsupported Invisibility spell must not receive a bogus combat_use.");
+        Assert.Contains(report.Todos, t => t.Kind == "unsupported-item-effect" && t.RecordName == "Potion of Invisibility");
+
+        JsonElement mend = itemsDoc.RootElement.EnumerateArray().Single(e => e.GetProperty("id").GetString() == "greater_mend_draft");
+        Assert.Equal("2d8 + 3", mend.GetProperty("use").GetProperty("operations")[0].GetProperty("amount").GetString());
+        Assert.Equal(2, mend.GetProperty("charges").GetInt32());
+    }
+
+    [Fact]
+    public void OverwriteRemovesObsoleteGeneratedFilesAndMatchesFreshImport()
+    {
+        using TempDirectory temp = new();
+        string srcDir = Path.Combine(temp.Root, "ow-src");
+        string overwriteDir = Path.Combine(temp.Root, "ow-out");
+        string cleanDir = Path.Combine(temp.Root, "clean-out");
+        WriteFullSyntheticUafDesign(srcDir);
+
+        UafConversionReport first = UafImporter.Import(new UafImportOptions
+        {
+            SourceDirectory = srcDir,
+            OutputDirectory = overwriteDir,
+            ModuleId = "ow-test",
+        });
+        Assert.True(first.Valid);
+        Assert.True(File.Exists(Path.Combine(overwriteDir, "modules", "ow-test-rules", "spells.json")));
+        Assert.True(File.Exists(Path.Combine(overwriteDir, "modules", "ow-test", "encounters.json")));
+
+        // Remove spells.txt and events.txt, then re-import with Overwrite=true into the same output directory.
+        File.Delete(Path.Combine(srcDir, "Data", "spells.txt"));
+        File.Delete(Path.Combine(srcDir, "Data", "events.txt"));
+
+        UafConversionReport second = UafImporter.Import(new UafImportOptions
+        {
+            SourceDirectory = srcDir,
+            OutputDirectory = overwriteDir,
+            ModuleId = "ow-test",
+            Overwrite = true,
+        });
+        UafConversionReport clean = UafImporter.Import(new UafImportOptions
+        {
+            SourceDirectory = srcDir,
+            OutputDirectory = cleanDir,
+            ModuleId = "ow-test",
+        });
+
+        Assert.True(second.Valid, string.Join("\n", second.ValidationDiagnostics.Select(d => $"{d.Rule}: {d.Message}")));
+        Assert.True(clean.Valid);
+        Assert.False(File.Exists(Path.Combine(overwriteDir, "modules", "ow-test-rules", "spells.json")));
+        Assert.False(File.Exists(Path.Combine(overwriteDir, "modules", "ow-test", "events.json")));
+        Assert.False(File.Exists(Path.Combine(overwriteDir, "modules", "ow-test", "encounters.json")));
+
+        string[] owFiles = Directory.EnumerateFiles(Path.Combine(overwriteDir, "modules"), "*", SearchOption.AllDirectories)
+            .Select(p => Path.GetRelativePath(overwriteDir, p))
+            .OrderBy(p => p, StringComparer.Ordinal)
+            .ToArray();
+        string[] cleanFiles = Directory.EnumerateFiles(Path.Combine(cleanDir, "modules"), "*", SearchOption.AllDirectories)
+            .Select(p => Path.GetRelativePath(cleanDir, p))
+            .OrderBy(p => p, StringComparer.Ordinal)
+            .ToArray();
+        Assert.Equal(cleanFiles, owFiles);
+    }
+
+    [Fact]
+    public void PreservesMultiFrameCombatIconMetadataFromMonstersTxt()
+    {
+        using TempDirectory temp = new();
+        string srcDir = Path.Combine(temp.Root, "icon-src");
+        string outDir = Path.Combine(temp.Root, "icon-out");
+        Directory.CreateDirectory(Path.Combine(srcDir, "Data"));
+        Directory.CreateDirectory(Path.Combine(srcDir, "Resources"));
+
+        File.WriteAllText(Path.Combine(srcDir, "Data", "monsters.txt"), """
+            \(BEGIN)
+            name = Twin Pose Golem
+            icon file = icon_two_pose.bmp,0,2,48,48
+            armor class = 5
+            THAC0 = 17
+            hit dice = 3.0
+            experience point value = 120
+            attack = 6,1,1,slams,
+            \(END)
+            """);
+
+        // Build a 96x48 24-bit BMP with visibly distinct left (48x48 crimson) and right (48x48 sapphire) poses.
+        File.WriteAllBytes(Path.Combine(srcDir, "Resources", "icon_two_pose.bmp"), BuildTwoPoseBmp24(96, 48));
+
+        UafConversionReport report = UafImporter.Import(new UafImportOptions
+        {
+            SourceDirectory = srcDir,
+            OutputDirectory = outDir,
+            ModuleId = "icon-frames",
+        });
+
+        Assert.True(report.Valid, string.Join("\n", report.ValidationDiagnostics.Select(d => $"{d.Rule}: {d.Message}")));
+
+        using JsonDocument assetsDoc = JsonDocument.Parse(File.ReadAllText(Path.Combine(outDir, "modules", "icon-frames-art", "assets.json")));
+        JsonElement sheet = assetsDoc.RootElement.EnumerateArray().Single(e => e.GetProperty("id").GetString() == "icon_two_pose");
+        Assert.Equal("sheet", sheet.GetProperty("media").GetString());
+        Assert.Equal(48, sheet.GetProperty("frame_size")[0].GetInt32());
+        Assert.Equal(48, sheet.GetProperty("frame_size")[1].GetInt32());
+        Assert.Equal(0, sheet.GetProperty("animations").GetProperty("idle").GetProperty("frames")[0].GetInt32());
+        Assert.Equal(1, sheet.GetProperty("animations").GetProperty("attack").GetProperty("frames")[0].GetInt32());
+    }
+
     private static void WriteFullSyntheticUafDesign(string srcDir)
     {
         Directory.CreateDirectory(Path.Combine(srcDir, "Data"));
@@ -752,10 +930,49 @@ public sealed class UafImporterTests
             \(END)
             """);
 
-        // Real .bmp, .pcx, and .png source art files to exercise UafImageConverter!
-        File.WriteAllBytes(Path.Combine(srcDir, "Resources", "icon_cinder_hound.bmp"), BuildUncompressedBmp24(16, 16));
-        File.WriteAllBytes(Path.Combine(srcDir, "Resources", "icon_ash_wraith.pcx"), BuildRlePcx8(16, 16));
+        // Real .bmp, .pcx, and .png source art files to exercise UafImageConverter (96x48 = two 48x48 poses)!
+        File.WriteAllBytes(Path.Combine(srcDir, "Resources", "icon_cinder_hound.bmp"), BuildTwoPoseBmp24(96, 48));
+        File.WriteAllBytes(Path.Combine(srcDir, "Resources", "icon_ash_wraith.pcx"), BuildRlePcx8(96, 48));
         File.WriteAllBytes(Path.Combine(srcDir, "Resources", "hall_pic.png"), BuildRgb24Png(16, 12));
+    }
+
+    private static byte[] BuildTwoPoseBmp24(int width, int height)
+    {
+        int rowStride = (width * 3 + 3) & ~3;
+        int pixelBytes = rowStride * height;
+        byte[] data = new byte[54 + pixelBytes];
+        data[0] = (byte)'B';
+        data[1] = (byte)'M';
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(2), data.Length);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(10), 54);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(14), 40);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(18), width);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(22), height);
+        BinaryPrimitives.WriteInt16LittleEndian(data.AsSpan(26), 1);
+        BinaryPrimitives.WriteInt16LittleEndian(data.AsSpan(28), 24);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(34), pixelBytes);
+        int half = width / 2;
+        for (int y = 0; y < height; y++)
+        {
+            for (int x = 0; x < width; x++)
+            {
+                int idx = 54 + y * rowStride + x * 3;
+                if (x < half)
+                {
+                    data[idx] = 30;      // B
+                    data[idx + 1] = 40;  // G
+                    data[idx + 2] = 210; // R (left frame: crimson pose)
+                }
+                else
+                {
+                    data[idx] = 220;     // B (right frame: sapphire pose)
+                    data[idx + 1] = 90;  // G
+                    data[idx + 2] = 35;  // R
+                }
+            }
+        }
+
+        return data;
     }
 
     private static byte[] BuildUncompressedBmp24(int width, int height)

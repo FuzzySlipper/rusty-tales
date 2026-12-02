@@ -110,6 +110,9 @@ public sealed class UafRecord
     }
 }
 
+/// <summary>Parsed Dungeon Craft icon/sprite sheet specification (e.g. <c>icon_Orc.png,0,2,48,48</c>).</summary>
+public sealed record UafIconSpec(string FileName, int? FrameCount, int? FrameWidth, int? FrameHeight);
+
 /// <summary>
 /// Parses Dungeon Craft (UAF) flat-text files delimited by <c>\(BEGIN)</c> and
 /// <c>\(END)</c>, with <c>//</c> comments, <c>-</c> continuation lines, and
@@ -356,6 +359,30 @@ public static partial class UafTextParser
         }
 
         return first.Replace('\\', '/');
+    }
+
+    /// <summary>
+    /// Parses a Dungeon Craft <c>icon file</c> metadata tuple:
+    /// <c>filename,delay,frameCount,frameWidth,frameHeight,...</c>.
+    /// </summary>
+    public static UafIconSpec? ParseIconSpec(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        string[] parts = raw.Split(',', StringSplitOptions.TrimEntries);
+        string? fileName = ExtractFileName(parts[0]);
+        if (string.IsNullOrWhiteSpace(fileName))
+        {
+            return null;
+        }
+
+        int? frameCount = parts.Length >= 3 && int.TryParse(parts[2], out int fc) && fc > 0 ? fc : null;
+        int? frameWidth = parts.Length >= 4 && int.TryParse(parts[3], out int fw) && fw > 0 ? fw : null;
+        int? frameHeight = parts.Length >= 5 && int.TryParse(parts[4], out int fh) && fh > 0 ? fh : null;
+        return new UafIconSpec(fileName, frameCount, frameWidth, frameHeight);
     }
 
     [GeneratedRegex(@"^\s*(\d+)\s*d\s*(\d+)\s*([+-]\s*\d+)?\s*$", RegexOptions.IgnoreCase)]
