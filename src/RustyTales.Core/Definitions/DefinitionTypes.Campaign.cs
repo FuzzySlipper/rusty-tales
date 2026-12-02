@@ -102,9 +102,26 @@ public static partial class DefinitionTypes
         new("zoom", new NumberKind(), false, "Optional vertical tile span shown by the overhead camera (for example 11 for a local scrolling town view; omit to auto-fit the area)."),
     ]);
 
+    internal static readonly ListKind PartySpritesFieldKind = new(new ObjectKind(
+    [
+        new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression (for example \"campaign.var.transport == 'ship'\"). The first matching entry wins; omit for a default override."),
+        new("sprite", new ReferenceKind("asset", "figure"), true, "Figure sheet asset drawn for the party token in overhead areas while this entry matches."),
+    ]));
+
+    internal static readonly ObjectKind TileOnStepFieldKind = new(
+    [
+        new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression checked before the step effect runs (for example \"campaign.var.transport == 'foot'\")."),
+        new("text", new TextKind(), false, "Optional narration emitted when the step effect triggers."),
+        new("event", new ReferenceKind("event"), false, "Event chain to run on entering this tile (alternative to operations)."),
+        new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "identify", "uncurse", "alter_stat", "alter_level", "check", "if"])), false, "Inline non-combat operations run on affected party member(s) when entering this tile (alternative to event; damage and heal need an explicit track)."),
+        new("member", new EnumKind(["party", "leader", "random"]), false, "Which active party member(s) receive inline operations: \"party\" (default), \"leader\" (first member), or \"random\" (one randomly chosen member)."),
+        new("duration_days", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false, "Optional campaign-day duration for any apply_condition operation in inline operations."),
+        new("duration_steps", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false, "Optional exploration-step duration for any apply_condition operation in inline operations."),
+    ]);
+
     public static DefinitionType Tileset { get; } = new(
         "tileset",
-        "A reusable 2D tile palette over a sheet asset: maps single-character glyphs to tile frames, deterministic variants, passability/door flags, and declarative auto-tiling rules (4bit cardinal, wall_top 3/4 front/roof, or blob47 corner-aware Wang tiling).",
+        "A reusable 2D tile palette over a sheet asset: maps single-character glyphs to tile frames, deterministic variants, static or conditional passability, per-tile step effects, door flags, and declarative auto-tiling rules (4bit cardinal, wall_top 3/4 front/roof, or blob47 corner-aware Wang tiling).",
         [
             new("name", new TextKind(), true, "Display name."),
             new("sheet", new ReferenceKind("asset", "tileset"), true, "The sheet asset whose equal-sized frames hold the tile art (a tileset slot)."),
@@ -122,6 +139,8 @@ public static partial class DefinitionTypes
                     new("out_of_bounds", new EnumKind(["same", "empty"]), false, "How map edges count for neighbor checks: \"same\" (the default, keeps border walls/water solid) or \"empty\" (paths end cleanly at borders)."),
                 ]), false, "Declarative neighbor-aware auto-tiling rule."),
                 new("passable", new BooleanKind(), false, "Whether the party or combatants may enter cells with this tile; defaults to true."),
+                new("passable_when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional campaign/area expression evaluated dynamically during exploration movement (for example \"campaign.var.transport == 'ship'\"); overrides static passable in exploration while keeping static passable for tactical combat."),
+                new("on_step", TileOnStepFieldKind, false, "Optional effect triggered after the party steps onto this tile: either an \"event\" reference or inline \"operations\" (such as swamp poison or lava damage)."),
                 new("door", new BooleanKind(), false, "If true on a passable tile, transitions across it behave as doors in tile-first overhead areas."),
                 new("cost", new IntegerKind(), false, "Movement cost to enter this tile in tactical combat (1 on normal ground, 2+ for rough terrain); defaults to 1."),
                 new("blocks_sight", new BooleanKind(), false, "Whether this tile blocks line of sight in tactical combat (for example dense trees or building walls); defaults to false."),
@@ -168,6 +187,7 @@ public static partial class DefinitionTypes
             new("map", new ListKind(new TextKind()), false, "The edge-wall grid as " + Campaigns.AreaMap.FormatDescription + " Required for first_person areas; optional for overhead areas that define tilemap."),
             new("wrap", new BooleanKind(), false, "If true, stepping across a passable outer border edge wraps toroidally to the opposite edge of the map."),
             new("tilemap", TilemapFieldKind, false, "Multi-layer 2D auto-tiled tilemap. Required for overhead areas without map; optional on areas with map."),
+            new("party_sprites", PartySpritesFieldKind, false, "Optional conditional figure sheet overrides for the party token in overhead areas (checked before campaign.party_sprites; first matching entry wins)."),
             new("wall_set", new ReferenceKind("asset", "wall_set"), false, "The image the first-person view draws the area with (a wall_set slot: wall and door regions)."),
             new("wandering", new ObjectKind(
             [
@@ -251,6 +271,7 @@ public static partial class DefinitionTypes
             ]), false, "How the party carries what it isn't wearing: one shared pack or one each, and how many grid spaces a pack has."),
             new("intro", new ReferenceKind("event"), false, "An event that runs before the first command."),
             new("skin", new ReferenceKind("skin"), false, "How the Game's panels look while this campaign plays, unless the player picks another skin."),
+            new("party_sprites", PartySpritesFieldKind, false, "Optional conditional figure sheet overrides for the party token in overhead areas (for example a ship, horse or balloon while a transport variable is set; first matching entry wins)."),
             new("starting_party", new ListKind(new ReferenceKind("npc")), false, "Pre-authored NPC characters who start the campaign as the party. When present, single-player play in the Game skips party creation and `tales play` needs no `--party` files."),
             new("starting_roster", new ListKind(new ReferenceKind("npc")), false, "Optional pre-authored NPC characters who start in the campaign's reserve roster, ready to be added at a tavern event."),
             new("wipe", new ObjectKind(

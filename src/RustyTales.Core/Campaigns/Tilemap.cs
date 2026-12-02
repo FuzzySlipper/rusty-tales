@@ -24,7 +24,9 @@ public sealed record TileGlyph(
     bool Door,
     string? Color,
     int MoveCost = 1,
-    bool BlocksSight = false);
+    bool BlocksSight = false,
+    string? PassableWhenPath = null,
+    string? OnStepPath = null);
 
 /// <summary>A validated, compiled tileset definition bound to its sheet asset geometry.</summary>
 public sealed class TilesetDefinition
@@ -51,6 +53,8 @@ public sealed class TilesetDefinition
         Rows = rows;
         FrameCount = frameCount;
         Tiles = tiles;
+        HasConditionalPassability = tiles.Values.Any(tile => tile.PassableWhenPath is not null);
+        HasStepEffects = tiles.Values.Any(tile => tile.OnStepPath is not null);
     }
 
     public Definition Definition { get; }
@@ -72,6 +76,12 @@ public sealed class TilesetDefinition
     public int FrameCount { get; }
 
     public IReadOnlyDictionary<char, TileGlyph> Tiles { get; }
+
+    /// <summary>Whether any tile in this tileset declares a dynamic <c>passable_when</c> expression.</summary>
+    public bool HasConditionalPassability { get; }
+
+    /// <summary>Whether any tile in this tileset declares an <c>on_step</c> effect.</summary>
+    public bool HasStepEffects { get; }
 }
 
 /// <summary>One resolved cell on one tilemap layer.</summary>
@@ -232,9 +242,36 @@ public sealed class ResolvedTilemap : IGridTopology
         return true;
     }
 
-    public bool IsDoor(int x, int y)
+    /// <summary>
+    /// Whether cell (x, y) can be entered under at least one state: statically passable tiles
+    /// or tiles gated by a dynamic <c>passable_when</c> expression. Used for static entry/door
+    /// validation and reachability analysis.
+    /// </summary>
+    public bool IsPotentiallyPassable(int x, int y)
     {
-        if (!IsPassable(x, y))
+        if (x < 0 || y < 0 || x >= Width || y >= Height)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < Layers.Count; i++)
+        {
+            ResolvedTile tile = Layers[i].At(x, y);
+            if (tile.Frame >= 0 && !tile.Passable)
+            {
+                if (!Tileset.Tiles.TryGetValue(tile.Glyph, out TileGlyph? glyph) || glyph.PassableWhenPath is null)
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    public bool HasDoorTile(int x, int y)
+    {
+        if (x < 0 || y < 0 || x >= Width || y >= Height)
         {
             return false;
         }
@@ -251,14 +288,16 @@ public sealed class ResolvedTilemap : IGridTopology
         return false;
     }
 
+    public bool IsDoor(int x, int y) => IsPassable(x, y) && HasDoorTile(x, y);
+
     /// <summary>
     /// Synthesizes an <see cref="AreaMap"/> from tile passability and door flags so
     /// tile-first overhead areas reuse Core movement, doors, minimap, saves, and BFS
     /// reachability without a parallel map topology system.
     /// </summary>
-    public AreaMap SynthesizeAreaMap()
+    public AreaMap SynthesizeAreaMap(bool wrap = false, bool allowConditional = false)
     {
-        return AreaMap.FromPassability(Width, Height, IsPassable, IsDoor);
+        return AreaMap.FromPassability(Width, Height, allowConditional ? IsPotentiallyPassable : IsPassable, HasDoorTile, wrap);
     }
 }
 
@@ -503,9 +542,7 @@ public static class AutoTiler
 
         if (rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap))
         {
-            AreaMap synthesized = tilemap.SynthesizeAreaMap();
-            synthesized.Wrap = wrap;
-            return synthesized;
+            return tilemap.SynthesizeAreaMap(wrap, allowConditional: true);
         }
 
         throw new InvalidOperationException($"Area '{area.QualifiedId}' has neither a map nor a compiled tilemap.");

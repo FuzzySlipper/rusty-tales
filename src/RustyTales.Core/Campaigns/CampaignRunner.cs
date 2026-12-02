@@ -770,6 +770,20 @@ public sealed partial class CampaignRunner
 
         if (edge is Edge.Wall or Edge.Secret)
         {
+            if (edge == Edge.Wall
+                && _rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? blockedTilemap)
+                && blockedTilemap.Tileset.HasConditionalPassability)
+            {
+                (int bx, int by) = map.StepFrom(_state.X, _state.Y, direction);
+                if (map.Contains(bx, by)
+                    && !IsTilemapCellPassable(blockedTilemap, bx, by, out TileGlyph? blockingGlyph)
+                    && blockingGlyph?.PassableWhenPath is not null)
+                {
+                    facts.Add(new RefusedFact($"the {blockingGlyph.Name} blocks the way {Facings.Name(direction)}."));
+                    return;
+                }
+            }
+
             facts.Add(new RefusedFact($"a wall blocks the way {Facings.Name(direction)}."));
             return;
         }
@@ -778,6 +792,17 @@ public sealed partial class CampaignRunner
         if (!map.Wrap && !map.Contains(x, y))
         {
             facts.Add(new RefusedFact($"the edge of {_state.Area.Name} is {Facings.Name(direction)}."));
+            return;
+        }
+
+        if (area.Json.TryGetProperty("map", out _)
+            && _rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? hybridTilemap)
+            && hybridTilemap.Tileset.HasConditionalPassability
+            && !IsTilemapCellPassable(hybridTilemap, x, y, out TileGlyph? hybridBlocker))
+        {
+            facts.Add(new RefusedFact(hybridBlocker?.PassableWhenPath is not null
+                ? $"the {hybridBlocker.Name} blocks the way {Facings.Name(direction)}."
+                : $"a wall blocks the way {Facings.Name(direction)}."));
             return;
         }
 
@@ -803,21 +828,192 @@ public sealed partial class CampaignRunner
         }
 
         AdvanceStep(dice, facts);
-        bool triggered = Trigger(dice, facts);
-        if (!triggered
+        Definition beforeStepArea = _state.Area;
+        int beforeStepX = _state.X;
+        int beforeStepY = _state.Y;
+        bool stepEventRan = TriggerTileStepEffects(dice, facts);
+        bool steppedAway = _state.Area != beforeStepArea || _state.X != beforeStepX || _state.Y != beforeStepY;
+        bool triggered = !steppedAway
             && !_state.Ended
-            && _state.PendingCombat is null
-            && _state.PendingMenu is null
-            && _state.PendingCheck is null
-            && _state.PendingPay is null
-            && _state.PendingShop is null
-            && _state.PendingTemple is null
-            && _state.PendingTraining is null
-            && _state.PendingTavern is null
-            && _state.PendingVault is null)
+            && !IsAwaitingInput()
+            && Trigger(dice, facts);
+        if (!stepEventRan
+            && !steppedAway
+            && !triggered
+            && !_state.Ended
+            && !IsAwaitingInput())
         {
             RollWandering(dice, facts);
         }
+    }
+
+    private bool IsAwaitingInput()
+    {
+        return _state.PendingCombat is not null
+            || _state.PendingMenu is not null
+            || _state.PendingCheck is not null
+            || _state.PendingPay is not null
+            || _state.PendingShop is not null
+            || _state.PendingTemple is not null
+            || _state.PendingTraining is not null
+            || _state.PendingTavern is not null
+            || _state.PendingVault is not null;
+    }
+
+    private bool IsTilemapCellPassable(ResolvedTilemap tilemap, int x, int y, out TileGlyph? blockingGlyph)
+    {
+        blockingGlyph = null;
+        if (x < 0 || y < 0 || x >= tilemap.Width || y >= tilemap.Height)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < tilemap.Layers.Count; i++)
+        {
+            ResolvedTile tile = tilemap.Layers[i].At(x, y);
+            if (tile.Frame < 0)
+            {
+                continue;
+            }
+
+            TileGlyph glyph = tilemap.Tileset.Tiles[tile.Glyph];
+            bool passable = glyph.PassableWhenPath is string path
+                ? IsTrue(tilemap.Tileset.Definition, path)
+                : glyph.Passable;
+            if (!passable)
+            {
+                blockingGlyph = glyph;
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private bool TriggerTileStepEffects(DiceRoller dice, List<PlayFact> facts)
+    {
+        if (_state.Ended
+            || IsAwaitingInput()
+            || !_rules.AreaTilemaps.TryGetValue(_state.Area, out ResolvedTilemap? tilemap)
+            || !tilemap.Tileset.HasStepEffects)
+        {
+            return false;
+        }
+
+        Definition enteredArea = _state.Area;
+        int enteredX = _state.X;
+        int enteredY = _state.Y;
+        Definition tilesetDef = tilemap.Tileset.Definition;
+        JsonElement tilesJson = tilesetDef.Json.GetProperty("tiles");
+        bool ranEvent = false;
+
+        for (int layerIndex = 0; layerIndex < tilemap.Layers.Count; layerIndex++)
+        {
+            if (_state.Ended
+                || IsAwaitingInput()
+                || _state.Area != enteredArea
+                || _state.X != enteredX
+                || _state.Y != enteredY)
+            {
+                break;
+            }
+
+            ResolvedTile tile = tilemap.Layers[layerIndex].At(enteredX, enteredY);
+            if (tile.Frame < 0)
+            {
+                continue;
+            }
+
+            TileGlyph glyph = tilemap.Tileset.Tiles[tile.Glyph];
+            if (glyph.OnStepPath is not string onStepPath)
+            {
+                continue;
+            }
+
+            JsonElement onStep = tilesJson.GetProperty(glyph.Glyph.ToString()).GetProperty("on_step");
+            if (onStep.TryGetProperty("when", out _) && !IsTrue(tilesetDef, $"{onStepPath}.when"))
+            {
+                continue;
+            }
+
+            if (onStep.TryGetProperty("text", out JsonElement textEl))
+            {
+                facts.Add(new TextFact(textEl.GetString()!));
+            }
+
+            if (onStep.TryGetProperty("event", out _))
+            {
+                RunChain(_rules.Reference(tilesetDef, $"{onStepPath}.event"), dice, facts);
+                ranEvent = true;
+                continue;
+            }
+
+            if (!onStep.TryGetProperty("operations", out JsonElement operations) || _state.Party.Count == 0)
+            {
+                continue;
+            }
+
+            string memberMode = onStep.TryGetProperty("member", out JsonElement memberEl)
+                ? memberEl.GetString()!
+                : "party";
+            List<(Character Character, int Member)> recipients = memberMode switch
+            {
+                "leader" => [(_state.Party[0], 1)],
+                "random" => PickRandomMember(dice),
+                _ => _state.Party.Select((character, index) => (character, index + 1)).ToList(),
+            };
+
+            foreach ((Character character, int member) in recipients)
+            {
+                decimal? durationDays = null;
+                if (onStep.TryGetProperty("duration_days", out _))
+                {
+                    Creature creature = character.ToCreature();
+                    Evaluator evaluator = new(_rules, dice);
+                    durationDays = Located(tilesetDef, $"{onStepPath}.duration_days", () =>
+                    {
+                        decimal days = evaluator.Evaluate(
+                            _rules.Expression(tilesetDef, $"{onStepPath}.duration_days"),
+                            SceneScope(creature)).Number;
+                        if (days < 0)
+                        {
+                            throw new ExpressionException("A tile step condition duration must be nonnegative campaign days.", 0);
+                        }
+
+                        return days;
+                    });
+                }
+
+                long? durationSteps = null;
+                if (onStep.TryGetProperty("duration_steps", out _))
+                {
+                    Creature creature = character.ToCreature();
+                    Evaluator evaluator = new(_rules, dice);
+                    durationSteps = Located(tilesetDef, $"{onStepPath}.duration_steps", () =>
+                    {
+                        decimal steps = evaluator.Evaluate(
+                            _rules.Expression(tilesetDef, $"{onStepPath}.duration_steps"),
+                            SceneScope(creature)).Number;
+                        if (steps < 0)
+                        {
+                            throw new ExpressionException("A tile step duration must be nonnegative.", 0);
+                        }
+
+                        return (long)decimal.Truncate(steps);
+                    });
+                }
+
+                ApplySceneOperations(tilesetDef, $"{onStepPath}.operations", operations, character, member, dice, facts, durationDays, durationSteps: durationSteps);
+            }
+        }
+
+        return ranEvent;
+    }
+
+    private List<(Character Character, int Member)> PickRandomMember(DiceRoller dice)
+    {
+        int member = (int)dice.Roll(1, _state.Party.Count);
+        return [(_state.Party[member - 1], member)];
     }
 
     private void ClearPresentation()
@@ -2224,8 +2420,53 @@ public sealed partial class CampaignRunner
         return null;
     }
 
+    /// <summary>
+    /// Returns the active figure asset overriding the party's overhead token (such as a ship,
+    /// horse or balloon), checking <c>area.party_sprites</c> before <c>campaign.party_sprites</c>.
+    /// Returns <see langword="null"/> when the party leader's normal figure should be drawn.
+    /// </summary>
+    public Definition? ActivePartySprite()
+    {
+        return MatchPartySprite(_state.Area) ?? MatchPartySprite(_state.Campaign);
+    }
+
+    private Definition? MatchPartySprite(Definition owner)
+    {
+        if (!owner.Json.TryGetProperty("party_sprites", out JsonElement entries))
+        {
+            return null;
+        }
+
+        int index = 0;
+        foreach (JsonElement entry in entries.EnumerateArray())
+        {
+            string path = $"$.party_sprites[{index}]";
+            if (!entry.TryGetProperty("when", out _) || IsTrue(owner, $"{path}.when"))
+            {
+                return _rules.Reference(owner, $"{path}.sprite");
+            }
+
+            index++;
+        }
+
+        return null;
+    }
+
     private AreaMap Map(Definition area)
     {
+        if (!area.Json.TryGetProperty("map", out _)
+            && _rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap)
+            && tilemap.Tileset.HasConditionalPassability)
+        {
+            bool wrap = area.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.ValueKind == JsonValueKind.True;
+            return AreaMap.FromPassability(
+                tilemap.Width,
+                tilemap.Height,
+                (x, y) => (area == _state.Area && x == _state.X && y == _state.Y) || IsTilemapCellPassable(tilemap, x, y, out _),
+                tilemap.HasDoorTile,
+                wrap);
+        }
+
         if (!_maps.TryGetValue(area, out AreaMap? map))
         {
             map = AutoTiler.MapOf(_rules, area);

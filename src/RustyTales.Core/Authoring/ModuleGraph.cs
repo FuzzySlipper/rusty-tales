@@ -112,7 +112,9 @@ public sealed record GraphTileGlyph(
     bool Door,
     string? Color,
     int MoveCost = 1,
-    bool BlocksSight = false);
+    bool BlocksSight = false,
+    string? PassableWhen = null,
+    bool HasOnStep = false);
 
 public sealed record GraphTileset(
     string Id,
@@ -680,6 +682,36 @@ public static class ModuleGraphBuilder
                         if (eventAreas[door.UnlockEvent].Add(areaId))
                         {
                             changed = true;
+                        }
+                    }
+                }
+
+                if (area.ResolvedTilemap is { Tileset.HasStepEffects: true } stepTilemap)
+                {
+                    foreach ((int wx, int wy) in allWalkable)
+                    {
+                        for (int layerIdx = 0; layerIdx < stepTilemap.Layers.Count; layerIdx++)
+                        {
+                            ResolvedTile tile = stepTilemap.Layers[layerIdx].At(wx, wy);
+                            if (tile.Frame < 0
+                                || !stepTilemap.Tileset.Tiles.TryGetValue(tile.Glyph, out TileGlyph? glyph)
+                                || glyph.OnStepPath is not string onStepPath)
+                            {
+                                continue;
+                            }
+
+                            if (TryRef(rules, stepTilemap.Tileset.Definition, $"{onStepPath}.event") is Definition stepEvt)
+                            {
+                                if (reachableEvents.Add(stepEvt.QualifiedId))
+                                {
+                                    changed = true;
+                                }
+
+                                if (eventAreas[stepEvt.QualifiedId].Add(areaId))
+                                {
+                                    changed = true;
+                                }
+                            }
                         }
                     }
                 }
@@ -1399,7 +1431,7 @@ public static class ModuleGraphBuilder
             }
         }
 
-        return new AreaAnalysis(areaDef.QualifiedId, areaDef.Id, areaDef.Name, areaDef.Module, areaDef.File, wallSet, areaDef.QualifiedId == startAreaId, map, view, tilemap, entries, doors, lockedEdgeKeys, cells);
+        return new AreaAnalysis(areaDef.QualifiedId, areaDef.Id, areaDef.Name, areaDef.Module, areaDef.File, wallSet, areaDef.QualifiedId == startAreaId, map, view, tilemap, resolvedTm, entries, doors, lockedEdgeKeys, cells);
     }
 
     private static GraphTileset BuildGraphTileset(TilesetDefinition ts, HashSet<string> usedBy)
@@ -1420,7 +1452,11 @@ public static class ModuleGraphBuilder
                 t.Door,
                 t.Color,
                 t.MoveCost,
-                t.BlocksSight))
+                t.BlocksSight,
+                t.PassableWhenPath is not null
+                    ? TryString(ts.Definition.Json.GetProperty("tiles").GetProperty(t.Glyph.ToString()), "passable_when")
+                    : null,
+                t.OnStepPath is not null))
             .ToList();
 
         return new GraphTileset(
@@ -1739,6 +1775,7 @@ public static class ModuleGraphBuilder
         AreaMap Map,
         string View,
         GraphTilemap? Tilemap,
+        ResolvedTilemap? ResolvedTilemap,
         List<EntryInfo> Entries,
         List<DoorInfo> Doors,
         HashSet<string> LockedEdgeKeys,

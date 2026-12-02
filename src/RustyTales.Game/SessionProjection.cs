@@ -115,6 +115,8 @@ internal static partial class SessionProjection
         {
             CampaignRunner runner = session.Runner!;
             CampaignState state = runner.State;
+            RuleSet playRules = session.Set!.Rules!;
+            Definition? partySprite = runner.ActivePartySprite();
             projection["position"] = new JsonObject
             {
                 ["area"] = state.Area.QualifiedId,
@@ -125,6 +127,8 @@ internal static partial class SessionProjection
                 ["facing"] = Facings.Name(state.Facing),
                 ["dark"] = runner.IsDarkAtParty(),
                 ["antimagic"] = runner.IsAntiMagicAtParty(),
+                ["partySprite"] = partySprite is not null ? Picture(playRules, partySprite, imageUrl) : null,
+                ["partySpriteId"] = partySprite?.QualifiedId,
             };
             projection["map"] = Map(runner, state);
             projection["menu"] = new JsonArray(runner.MenuOptions().Select(option => (JsonNode)new JsonObject

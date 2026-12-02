@@ -656,8 +656,20 @@ Combat is built so that no die convention is assumed:
   multi-layer `tilemap` grids (`ResolvedTilemap`) with declarative auto-tiling
   (`4bit` cardinal, `wall_top` 3/4 roof/facade, `blob47` Wang corners, and
   coordinate-seeded `variants`). Overhead tile-first areas omit `map` and
-  synthesize an `AreaMap` from tile `passable`/`door` flags so movement, doors,
-  saves, minimap and reachability share one owner. `AreaMap`, `ResolvedTilemap`
+  synthesize an `AreaMap` from tile `passable`/`door` flags (including toroidal
+  outer borders when `wrap: true`) so movement, doors, saves, minimap and
+  reachability share one owner. Tileset entries may also declare
+  `passable_when` (a boolean campaign/area expression evaluated dynamically
+  during exploration movement — for example gating ocean on a ship transport
+  variable, mountains on flight, or barriers on carried items — while keeping
+  static `passable` for tactical combat) and `on_step` (either an `event`
+  reference or inline non-combat `operations` with optional `when`, `text`,
+  `member` (`party`/`leader`/`random`), `duration_days` and `duration_steps`,
+  such as swamp poison or lava fire damage). Campaigns and areas may declare
+  ordered `party_sprites` (`[{ "when"?, "sprite" }]`, checking `area` before
+  `campaign`) to override the overhead party token with a transport figure
+  (ship, horse, balloon) while matching, projected as `position.partySprite`
+  and `position.partySpriteId`. `AreaMap`, `ResolvedTilemap`
   and `CombatField` all implement the read-only `IGridTopology` contract and
   share pure-.NET `GridSearch` pathfinding, line-of-sight and flood-fill. A cell
   can carry zone tags, a backdrop, a prop and an event trigger with a facing or

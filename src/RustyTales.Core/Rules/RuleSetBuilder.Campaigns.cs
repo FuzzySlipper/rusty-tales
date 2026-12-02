@@ -259,7 +259,7 @@ public sealed partial class RuleSetBuilder
                         JsonElement at = entry.Value.GetProperty("at");
                         int ex = at[0].GetInt32();
                         int ey = at[1].GetInt32();
-                        if (!resolved.IsPassable(ex, ey))
+                        if (!resolved.IsPotentiallyPassable(ex, ey))
                         {
                             Error(area, "area.entry", $"$.entries.{entry.Name}.at",
                                 $"Entry '{entry.Name}' at [{ex}, {ey}] lands on an impassable tile. Place entries on passable tiles.");
@@ -268,7 +268,8 @@ public sealed partial class RuleSetBuilder
 
                     if (area.Json.TryGetProperty("doors", out JsonElement doors))
                     {
-                        Campaigns.AreaMap synthesized = resolved.SynthesizeAreaMap();
+                        bool wrap = area.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.ValueKind == JsonValueKind.True;
+                        Campaigns.AreaMap synthesized = resolved.SynthesizeAreaMap(wrap, allowConditional: true);
                         int doorIdx = 0;
                         foreach (JsonElement door in doors.EnumerateArray())
                         {
@@ -489,6 +490,14 @@ public sealed partial class RuleSetBuilder
             }
 
             bool passable = !obj.TryGetProperty("passable", out JsonElement passEl) || passEl.GetBoolean();
+            string? passableWhenPath = obj.TryGetProperty("passable_when", out _) ? $"{at}.passable_when" : null;
+            string? onStepPath = null;
+            if (obj.TryGetProperty("on_step", out JsonElement onStepEl))
+            {
+                onStepPath = $"{at}.on_step";
+                CheckTileOnStep(tileset, onStepEl, onStepPath);
+            }
+
             bool door = obj.TryGetProperty("door", out JsonElement doorEl) && doorEl.GetBoolean();
             int cost = obj.TryGetProperty("cost", out JsonElement costEl) ? costEl.GetInt32() : 1;
             if (cost < 1)
@@ -498,7 +507,19 @@ public sealed partial class RuleSetBuilder
             }
 
             bool blocksSight = obj.TryGetProperty("blocks_sight", out JsonElement sightEl) && sightEl.GetBoolean();
-            glyphs[ch] = new Campaigns.TileGlyph(ch, name, tile, variants, autotile, passable, door, color, cost, blocksSight);
+            glyphs[ch] = new Campaigns.TileGlyph(
+                ch,
+                name,
+                tile,
+                variants,
+                autotile,
+                passable,
+                door,
+                color,
+                cost,
+                blocksSight,
+                passableWhenPath,
+                onStepPath);
         }
 
         _rules.Tilesets[tileset] = new Campaigns.TilesetDefinition(
@@ -512,6 +533,58 @@ public sealed partial class RuleSetBuilder
             rows,
             frameCount,
             glyphs);
+    }
+
+    private void CheckTileOnStep(Definition tileset, JsonElement onStep, string path)
+    {
+        bool hasEvent = onStep.TryGetProperty("event", out _);
+        bool hasOperations = onStep.TryGetProperty("operations", out JsonElement operations);
+        if (hasEvent == hasOperations)
+        {
+            Error(tileset, "tileset.on-step", path, "Tile on_step needs exactly one of \"event\" or \"operations\".");
+            return;
+        }
+
+        if (hasEvent)
+        {
+            if (onStep.TryGetProperty("member", out _))
+            {
+                Error(tileset, "tileset.on-step", $"{path}.member", "member applies to inline operations; omit it when on_step runs an event.");
+            }
+
+            if (onStep.TryGetProperty("duration_days", out _))
+            {
+                Error(tileset, "tileset.on-step", $"{path}.duration_days", "duration_days applies to inline operations; omit it when on_step runs an event.");
+            }
+
+            if (onStep.TryGetProperty("duration_steps", out _))
+            {
+                Error(tileset, "tileset.on-step", $"{path}.duration_steps", "duration_steps applies to inline operations; omit it when on_step runs an event.");
+            }
+
+            return;
+        }
+
+        if (operations.GetArrayLength() == 0)
+        {
+            Error(tileset, "tileset.on-step", $"{path}.operations", "Tile on_step operations needs at least one operation.");
+            return;
+        }
+
+        bool hasDurationDays = onStep.TryGetProperty("duration_days", out _);
+        bool hasDurationSteps = onStep.TryGetProperty("duration_steps", out _);
+        bool hasCondition = CheckNonCombatOperations(tileset, "tileset.on-step", $"{path}.operations", operations, "tile step effects");
+        WalkOperations(tileset, operations, $"{path}.operations");
+
+        if (hasDurationDays && !hasCondition)
+        {
+            Error(tileset, "tileset.on-step", $"{path}.duration_days", "duration_days applies to an apply_condition operation; omit it when on_step applies no condition.");
+        }
+
+        if (hasDurationSteps && !hasCondition)
+        {
+            Error(tileset, "tileset.on-step", $"{path}.duration_steps", "duration_steps applies to an apply_condition operation; omit it when on_step applies no condition.");
+        }
     }
 
     private Campaigns.ResolvedTilemap? CheckTilemap(Definition owner, JsonElement tilemapEl, string path, int? expectedWidth, int? expectedHeight)

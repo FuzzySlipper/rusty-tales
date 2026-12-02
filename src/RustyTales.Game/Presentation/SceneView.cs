@@ -182,7 +182,7 @@ internal sealed class SceneView : IDisposable
                 {
                     UpdateTorch(false, Vector3.Zero);
                     SetOverheadCamera(state.Area.QualifiedId, new Vector3(state.X + 0.5f, 0f, state.Y + 0.5f), state.Facing);
-                    ShowPartyLeader(rules, session.Set, state, facts);
+                    ShowPartyLeader(rules, session.Set, runner, state, facts);
                     FitOverheadCamera(force: true);
                 }
                 else
@@ -476,10 +476,13 @@ internal sealed class SceneView : IDisposable
         return false;
     }
 
-    private void ShowPartyLeader(RuleSet rules, ModuleSet set, CampaignState state, List<AppearanceFact> facts)
+    private void ShowPartyLeader(RuleSet rules, ModuleSet set, CampaignRunner runner, CampaignState state, List<AppearanceFact> facts)
     {
-        FigureDress? dress = state.Party.FirstOrDefault() is Character leader ? CharacterFigure.Dress(rules, leader) : null;
-        Definition? sheet = dress?.Sheet;
+        Definition? overrideSheet = runner.ActivePartySprite();
+        FigureDress? dress = overrideSheet is null && state.Party.FirstOrDefault() is Character leader
+            ? CharacterFigure.Dress(rules, leader)
+            : null;
+        Definition? sheet = overrideSheet ?? dress?.Sheet;
         IReadOnlyDictionary<string, int> held = dress?.Params ?? new Dictionary<string, int>();
 
         SpriteArt? art = sheet is not null ? SpriteArtOf(rules, set, sheet) : null;
