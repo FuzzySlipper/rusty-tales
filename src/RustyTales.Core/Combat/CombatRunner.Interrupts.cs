@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Expressions;
 using RustyTales.Core.Rules;
 
 namespace RustyTales.Core.Combat;
@@ -1658,6 +1659,7 @@ public sealed partial class CombatRunner
             movement.Steps++;
             movement.PendingStep = null;
             movement.EnemyIndex = 0;
+            CheckFieldTriggers(movement.Actor, step);
         }
 
         if (movement.Steps > 0)
@@ -1721,6 +1723,7 @@ public sealed partial class CombatRunner
             movement.PendingStep = null;
             movement.SelectedIndex++;
             movement.EnemyIndex = 0;
+            CheckFieldTriggers(movement.Actor, step);
         }
 
         if (movement.Steps > 0)
@@ -1744,6 +1747,141 @@ public sealed partial class CombatRunner
 
         _movementContinuation = null;
     }
+
+    private void CheckFieldTriggers(Combatant actor, Cell at)
+    {
+        if (_encounter is null || _field is null || !_encounter.Json.TryGetProperty("triggers", out JsonElement triggers))
+        {
+            return;
+        }
+
+        int index = 0;
+        foreach (JsonElement trigger in triggers.EnumerateArray())
+        {
+            string path = $"$.triggers[{index}]";
+            JsonElement atEl = trigger.GetProperty("at");
+            if (atEl[0].GetInt32() != at.X || atEl[1].GetInt32() != at.Y)
+            {
+                index++;
+                continue;
+            }
+
+            string side = trigger.TryGetProperty("side", out JsonElement sideEl) ? sideEl.GetString()! : "party";
+            bool sideMatches = side switch
+            {
+                "party" => actor.Side == 0,
+                "monsters" => actor.Side != 0,
+                _ => true,
+            };
+            if (!sideMatches)
+            {
+                index++;
+                continue;
+            }
+
+            bool once = !trigger.TryGetProperty("once", out JsonElement onceEl) || onceEl.GetBoolean();
+            if (once && _firedTriggers.Contains(index))
+            {
+                index++;
+                continue;
+            }
+
+            Scope scope = TriggerScope(actor);
+            if (trigger.TryGetProperty("when", out _) && !EvaluateBool(_encounter, $"{path}.when", scope))
+            {
+                index++;
+                continue;
+            }
+
+            if (once)
+            {
+                _firedTriggers.Add(index);
+            }
+
+            List<Cell> opened = [];
+            if (trigger.TryGetProperty("open", out JsonElement openEl))
+            {
+                foreach (JsonElement cellEl in openEl.EnumerateArray())
+                {
+                    Cell cell = new(cellEl[0].GetInt32(), cellEl[1].GetInt32());
+                    if (_field.OpenCell(cell))
+                    {
+                        opened.Add(cell);
+                        if (!_openedCells.Contains(cell))
+                        {
+                            _openedCells.Add(cell);
+                        }
+                    }
+                }
+            }
+
+            if (trigger.TryGetProperty("set", out JsonElement setMap))
+            {
+                foreach (JsonProperty prop in setMap.EnumerateObject())
+                {
+                    string valuePath = $"{path}.set.{prop.Name}";
+                    Definition variable = _rules.Reference(_encounter, valuePath);
+                    Value value = _evaluator.Evaluate(_rules.Expression(_encounter, valuePath), scope);
+                    bool areaScoped = variable.Json.TryGetProperty("scope", out JsonElement scopeEl) && scopeEl.GetString() == "area";
+                    _triggerVariableChanges.Add(new CombatTriggerVariable(variable.Id, areaScoped, value));
+                    // Refresh scope so subsequent assignments or later triggers in the same fight see this update.
+                    scope = TriggerScope(actor);
+                }
+            }
+
+            string? eventId = null;
+            if (trigger.TryGetProperty("event", out _))
+            {
+                Definition evt = _rules.Reference(_encounter, $"{path}.event");
+                eventId = evt.QualifiedId;
+                if (!_triggerEventIds.Contains(eventId))
+                {
+                    _triggerEventIds.Add(eventId);
+                }
+            }
+
+            string? text = trigger.TryGetProperty("text", out JsonElement textEl) ? textEl.GetString() : null;
+            Record(new FieldTriggerFact(actor.DisplayName, at, opened, text, eventId), subject: actor);
+            index++;
+        }
+    }
+
+    private Scope TriggerScope(Combatant actor)
+    {
+        Scope baseScope = _setup?.CampaignScope ?? new Scope(actor.Creature, null);
+        if (_triggerVariableChanges.Count == 0)
+        {
+            return baseScope with { Self = actor.Creature };
+        }
+
+        Dictionary<string, Value> vars = baseScope.Variables is not null
+            ? new Dictionary<string, Value>(baseScope.Variables, StringComparer.Ordinal)
+            : new Dictionary<string, Value>(StringComparer.Ordinal);
+        Dictionary<string, Value> areaVars = baseScope.AreaVariables is not null
+            ? new Dictionary<string, Value>(baseScope.AreaVariables, StringComparer.Ordinal)
+            : new Dictionary<string, Value>(StringComparer.Ordinal);
+        foreach (CombatTriggerVariable change in _triggerVariableChanges)
+        {
+            if (change.AreaScoped)
+            {
+                areaVars[change.VariableId] = change.Value;
+            }
+            else
+            {
+                vars[change.VariableId] = change.Value;
+            }
+        }
+
+        return baseScope with
+        {
+            Self = actor.Creature,
+            Variables = vars,
+            AreaVariables = areaVars,
+        };
+    }
+
+    private bool EvaluateBool(Definition owner, string path, Scope scope) =>
+        _evaluator.Evaluate(_rules.Expression(owner, path), scope).Boolean;
 
     private void ContinueAction(ActionContinuation action, CheckResult? checkedResult = null)
     {

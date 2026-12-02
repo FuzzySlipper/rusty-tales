@@ -40,6 +40,10 @@ public sealed partial class CombatRunner
             CommittedTargetRolls = _pendingTargetRolls.ToList(),
             ReactionDepth = _reactions,
             SummonSequence = _summonSequence,
+            FiredTriggers = _firedTriggers.Order().ToList(),
+            OpenedCells = _openedCells.ToList(),
+            TriggerVariables = _triggerVariableChanges.ToList(),
+            TriggerEventIds = _triggerEventIds.ToList(),
             RandomScope = _dice.RandomScope,
             NextRandomKey = _dice.NextRandomKey,
             Facts = _facts.Select(fact => new CombatFactState(fact.Kind, fact.Describe(), fact.Rolls, fact.SubjectIds, fact.TargetIds)).ToList(),
@@ -72,7 +76,9 @@ public sealed partial class CombatRunner
             _sides,
             _track,
             _fledSide,
-            CollectBehaviorTraces ? _behaviorTraces.ToArray() : null);
+            CollectBehaviorTraces ? _behaviorTraces.ToArray() : null,
+            _triggerVariableChanges.Count > 0 ? _triggerVariableChanges.ToArray() : null,
+            _triggerEventIds.Count > 0 ? _triggerEventIds.ToArray() : null);
     }
 
     /// <summary>The initialized sides, including their stable IDs and positions.</summary>
@@ -182,6 +188,23 @@ public sealed partial class CombatRunner
         _fledSide = state.FledSide;
         _reactions = state.ReactionDepth;
         _summonSequence = state.SummonSequence;
+        _firedTriggers.Clear();
+        foreach (int fired in state.FiredTriggers)
+        {
+            _firedTriggers.Add(fired);
+        }
+
+        _openedCells.Clear();
+        foreach (Cell cell in state.OpenedCells)
+        {
+            _openedCells.Add(cell);
+            _field?.OpenCell(cell);
+        }
+
+        _triggerVariableChanges.Clear();
+        _triggerVariableChanges.AddRange(state.TriggerVariables);
+        _triggerEventIds.Clear();
+        _triggerEventIds.AddRange(state.TriggerEventIds);
         _pendingDecision = state.PendingDecision;
         _activeActor = FindSaved(members, state.ActiveActorId);
         _turn = _activeActor;

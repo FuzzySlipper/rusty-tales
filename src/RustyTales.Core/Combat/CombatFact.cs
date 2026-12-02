@@ -1,5 +1,6 @@
 using System.Globalization;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Expressions;
 using RustyTales.Core.Rules;
 
 namespace RustyTales.Core.Combat;
@@ -230,6 +231,36 @@ public sealed record LevelAlteredFact(string Who, int Delta, int NewLevel) : Com
     public override string Describe() => Delta < 0
         ? $"{Who} loses {-Delta} level{(-Delta == 1 ? "" : "s")} (now level {NewLevel})."
         : $"{Who} gains {Delta} level{(Delta == 1 ? "" : "s")} (now level {NewLevel}).";
+}
+
+/// <summary>A campaign or area variable assignment produced by a battlefield floor trigger.</summary>
+public sealed record CombatTriggerVariable(string VariableId, bool AreaScoped, Value Value);
+
+/// <summary>A battlefield floor trigger activated when a combatant stepped onto its cell.</summary>
+public sealed record FieldTriggerFact(
+    string Who,
+    Cell At,
+    IReadOnlyList<Cell> OpenedCells,
+    string? Text,
+    string? TriggeredEventId = null) : CombatFact
+{
+    public override string Kind => "field_trigger";
+
+    public override string Describe()
+    {
+        if (!string.IsNullOrWhiteSpace(Text))
+        {
+            return Text;
+        }
+
+        if (OpenedCells.Count > 0)
+        {
+            string cells = string.Join(", ", OpenedCells.Select(cell => $"({cell.X},{cell.Y})"));
+            return $"{Who} triggers a floor switch at ({At.X},{At.Y}), opening {cells}.";
+        }
+
+        return $"{Who} triggers a floor switch at ({At.X},{At.Y}).";
+    }
 }
 
 public sealed record EndFact(string? Winner, int Rounds) : CombatFact

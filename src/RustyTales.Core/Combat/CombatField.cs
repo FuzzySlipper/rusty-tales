@@ -63,6 +63,30 @@ public sealed class CombatField : IGridTopology
     /// <summary>The cells that aren't open ground, and what is on them.</summary>
     public IReadOnlyDictionary<Cell, Terrain> Terrain => _terrain;
 
+    /// <summary>Clears any terrain obstacle on <paramref name="cell"/>, turning it into open ground.</summary>
+    public bool OpenCell(Cell cell) => _terrain.Remove(cell);
+
+    /// <summary>
+    /// The combat definition's field for a live pending combat, applying any
+    /// terrain cells already cleared by encounter floor triggers.
+    /// </summary>
+    public static CombatField? ForPending(
+        RuleSet rules,
+        PendingCombatState pending,
+        ProjectedBattlefield? projected = null)
+    {
+        CombatField? field = Of(rules, pending.Combat, pending.Encounter, projected?.Terrain, projected?.Tilemap);
+        if (field is not null && pending.Continuation?.OpenedCells is { Count: > 0 } openedCells)
+        {
+            foreach (Cell cell in openedCells)
+            {
+                field.OpenCell(cell);
+            }
+        }
+
+        return field;
+    }
+
     /// <summary>
     /// The combat definition's field with the encounter's compiled tilemap (if any) and explicit
     /// terrain laid over it, or null when the combat has no positional field.

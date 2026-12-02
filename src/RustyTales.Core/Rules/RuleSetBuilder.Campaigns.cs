@@ -30,6 +30,11 @@ public sealed partial class RuleSetBuilder
             else if (definition.Type == DefinitionTypes.Area)
             {
                 CheckAreaWandering(definition);
+                CheckAreaTriggers(definition);
+            }
+            else if (definition.Type == DefinitionTypes.Encounter)
+            {
+                CheckEncounterTriggers(definition);
             }
             else if (definition.Type == DefinitionTypes.Spell)
             {
@@ -1831,6 +1836,71 @@ public sealed partial class RuleSetBuilder
         if (definition.Json.TryGetProperty("each_step", out JsonElement stepOps))
         {
             CheckNonCombatOperations(definition, "condition.each-step", "$.each_step", stepOps, "condition step ticks");
+        }
+    }
+
+    private void CheckAreaTriggers(Definition area)
+    {
+        if (!area.Json.TryGetProperty("triggers", out JsonElement triggers))
+        {
+            return;
+        }
+
+        HashSet<string> doorIds = area.Json.TryGetProperty("doors", out JsonElement doors)
+            ? doors.EnumerateArray().Select(d => d.GetProperty("id").GetString()!).ToHashSet(StringComparer.Ordinal)
+            : [];
+
+        int index = 0;
+        foreach (JsonElement trigger in triggers.EnumerateArray())
+        {
+            string path = $"$.triggers[{index}]";
+            if (trigger.TryGetProperty("open", out JsonElement doorEl))
+            {
+                string doorId = doorEl.GetString()!;
+                if (!doorIds.Contains(doorId))
+                {
+                    Error(area, "area.trigger", $"{path}.open", $"Door '{doorId}' is not declared in area '{area.Id}'.");
+                }
+            }
+
+            if (trigger.TryGetProperty("set", out JsonElement setMap))
+            {
+                CheckTriggerSetTypes(area, setMap, $"{path}.set");
+            }
+
+            index++;
+        }
+    }
+
+    private void CheckEncounterTriggers(Definition encounter)
+    {
+        if (!encounter.Json.TryGetProperty("triggers", out JsonElement triggers))
+        {
+            return;
+        }
+
+        int index = 0;
+        foreach (JsonElement trigger in triggers.EnumerateArray())
+        {
+            string path = $"$.triggers[{index}]";
+            if (trigger.TryGetProperty("set", out JsonElement setMap))
+            {
+                CheckTriggerSetTypes(encounter, setMap, $"{path}.set");
+            }
+
+            index++;
+        }
+    }
+
+    private void CheckTriggerSetTypes(Definition owner, JsonElement setMap, string path)
+    {
+        foreach (JsonProperty prop in setMap.EnumerateObject())
+        {
+            string valuePath = $"{path}.{prop.Name}";
+            if (_rules.References.TryGetValue((owner, valuePath), out Definition? variable))
+            {
+                CheckValueType(owner, valuePath, variable);
+            }
         }
     }
 

@@ -183,6 +183,7 @@ public sealed partial class CombatRunner
             _lastBehaviorTrace is null || !CollectBehaviorTraces ? null : _lastBehaviorTrace) with
         {
             BehaviorTraces = CollectBehaviorTraces ? _behaviorTraces.ToArray() : [],
+            OpenedCells = _openedCells.ToArray(),
         };
     }
 

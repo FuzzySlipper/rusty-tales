@@ -350,6 +350,50 @@ export function createOverlay(send, ui) {
       row(button('Leave vault', play('leave'), { 'data-focus-key': 'vault:leave' })));
   };
 
+  let craftMemberIndex = 0;
+  const craft = (view) => {
+    const recipes = (view.recipes ?? []).filter((recipe) => recipe.available);
+    const party = view.party ?? [];
+    if (craftMemberIndex >= party.length) {
+      craftMemberIndex = 0;
+    }
+
+    const busy = Boolean(view.menu?.length || view.ask || view.shop || view.temple || view.training || view.tavern || view.vault || view.ended);
+    const chooser = party.length > 1
+      ? [row(
+        element('span', {}, 'Crafter:'),
+        (() => {
+          const select = selectBox({ 'aria-label': 'Crafter', 'data-focus-key': 'craft:member' },
+            ...party.map((who, idx) => element('option', { value: String(idx) }, who.name)));
+          select.value = String(craftMemberIndex);
+          select.addEventListener('change', () => {
+            craftMemberIndex = Number(select.value) || 0;
+          });
+          return select;
+        })())]
+      : [];
+    const rows = recipes.map((recipe) => {
+      const btn = button('Craft', () => {
+        const who = party.length > 1 ? `${craftMemberIndex + 1} ` : '';
+        send({ action: 'play', command: `craft ${who}${recipe.id}` });
+      }, { 'data-focus-key': `craft:run:${recipe.id}` });
+      btn.disabled = busy || !recipe.canCraft;
+      if (!recipe.canCraft) {
+        btn.title = 'Missing required ingredients or resources.';
+      }
+      const summary = `${recipe.name}${recipe.hasCheck ? ' (check)' : ''}`;
+      const details = `${recipe.inputs.join(' + ')} → ${recipe.outputs.join(', ')}`;
+      return [
+        recipe.description ? `${summary} — ${recipe.description}` : summary,
+        details,
+        { node: btn },
+      ];
+    });
+    return frame('Craft & Mix', `${recipes.length} recipe${recipes.length === 1 ? '' : 's'}`,
+      ...chooser,
+      recipes.length > 0 ? table(rows) : element('p', {}, 'No recipes are available right now.'));
+  };
+
   const render = (view, open) => {
     syncSettings(view);
     if (open?.kind === 'menu') {
@@ -372,11 +416,13 @@ export function createOverlay(send, ui) {
 
     const showing = open?.kind === 'member' && view.screen === 'play'
       ? `member:${open.index}`
-      : view.screen === 'play' && view.shop ? 'shop'
-        : view.screen === 'play' && view.temple ? 'temple'
-          : view.screen === 'play' && view.training ? 'training'
-            : view.screen === 'play' && view.tavern ? 'tavern'
-              : view.screen === 'play' && view.vault ? 'vault' : '';
+      : open?.kind === 'craft' && view.screen === 'play'
+        ? 'craft'
+        : view.screen === 'play' && view.shop ? 'shop'
+          : view.screen === 'play' && view.temple ? 'temple'
+            : view.screen === 'play' && view.training ? 'training'
+              : view.screen === 'play' && view.tavern ? 'tavern'
+                : view.screen === 'play' && view.vault ? 'vault' : '';
     const previousShowing = node.dataset.showing;
     const previousBody = node.querySelector('.gb-body');
     const previousFocus = document.activeElement;
@@ -390,6 +436,8 @@ export function createOverlay(send, ui) {
     let content = null;
     if (open?.kind === 'member' && view.screen === 'play') {
       content = member(view, open.index);
+    } else if (open?.kind === 'craft' && view.screen === 'play') {
+      content = craft(view);
     }
 
     if (!content && view.screen === 'play') {

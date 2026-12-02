@@ -539,6 +539,22 @@ public static class ModuleGraphBuilder
                         AddEdge(flee.QualifiedId, "flee", "on_flee");
                     }
 
+                    if (TryRef(rules, evt, "$.encounter") is Definition encDef
+                        && encDef.Json.TryGetProperty("triggers", out JsonElement encTriggers))
+                    {
+                        int tIdx = 0;
+                        foreach (JsonElement triggerEl in encTriggers.EnumerateArray())
+                        {
+                            if (TryRef(rules, encDef, $"$.triggers[{tIdx}].event") is Definition trigEvt)
+                            {
+                                string? guard = TryString(triggerEl, "when");
+                                AddEdge(trigEvt.QualifiedId, "trigger", $"trigger {tIdx + 1}", guard);
+                            }
+
+                            tIdx++;
+                        }
+                    }
+
                     break;
                 }
                 case "take" or "join" or "dismiss":
@@ -664,6 +680,30 @@ public static class ModuleGraphBuilder
             if (startAreaId is not null)
             {
                 eventAreas[introEventId].Add(startAreaId);
+            }
+        }
+
+        if (campaignDef is not null && campaignDef.Json.TryGetProperty("step_events", out JsonElement campStepEvents))
+        {
+            int idx = 0;
+            foreach (JsonElement stepEntry in campStepEvents.EnumerateArray())
+            {
+                if (TryRef(rules, campaignDef, $"$.step_events[{idx}].event") is Definition stepEvt
+                    && eventsById.ContainsKey(stepEvt.QualifiedId))
+                {
+                    reachableEvents.Add(stepEvt.QualifiedId);
+                    if (startAreaId is not null)
+                    {
+                        eventAreas[stepEvt.QualifiedId].Add(startAreaId);
+                    }
+
+                    if (triggersByEvent.TryGetValue(stepEvt.QualifiedId, out List<GraphEventTrigger>? stepTriggers))
+                    {
+                        stepTriggers.Add(new GraphEventTrigger("step_event", null, null, null, null, null, false));
+                    }
+                }
+
+                idx++;
             }
         }
 
@@ -1496,6 +1536,44 @@ public static class ModuleGraphBuilder
                     {
                         JsonElement at = actorEl.GetProperty("at");
                         actorTriggers.Add(new GraphEventTrigger("actor", areaDef.QualifiedId, at[0].GetInt32(), at[1].GetInt32(), actorEl.GetProperty("id").GetString(), null, false));
+                    }
+                }
+
+                idx++;
+            }
+        }
+
+        if (areaDef.Json.TryGetProperty("step_events", out JsonElement areaStepEvents))
+        {
+            int idx = 0;
+            foreach (JsonElement stepEntry in areaStepEvents.EnumerateArray())
+            {
+                if (TryRef(rules, areaDef, $"$.step_events[{idx}].event") is Definition stepEvt)
+                {
+                    actorEventIds.Add(stepEvt.QualifiedId);
+                    if (triggersByEvent.TryGetValue(stepEvt.QualifiedId, out List<GraphEventTrigger>? stepTriggers))
+                    {
+                        stepTriggers.Add(new GraphEventTrigger("step_event", areaDef.QualifiedId, null, null, null, null, false));
+                    }
+                }
+
+                idx++;
+            }
+        }
+
+        if (areaDef.Json.TryGetProperty("triggers", out JsonElement areaTriggers))
+        {
+            int idx = 0;
+            foreach (JsonElement triggerEl in areaTriggers.EnumerateArray())
+            {
+                if (TryRef(rules, areaDef, $"$.triggers[{idx}].event") is Definition trigEvt)
+                {
+                    actorEventIds.Add(trigEvt.QualifiedId);
+                    if (triggersByEvent.TryGetValue(trigEvt.QualifiedId, out List<GraphEventTrigger>? floorTriggers))
+                    {
+                        JsonElement at = triggerEl.GetProperty("at");
+                        bool once = !triggerEl.TryGetProperty("once", out JsonElement onceEl) || onceEl.GetBoolean();
+                        floorTriggers.Add(new GraphEventTrigger("trigger", areaDef.QualifiedId, at[0].GetInt32(), at[1].GetInt32(), TryString(triggerEl, "id"), null, once));
                     }
                 }
 

@@ -428,11 +428,13 @@ export function createControls(send, ui) {
     const adjacentActors = (!busy && !choosing && !view.ended)
       ? (view.actors ?? []).filter((actor) => actor.adjacent)
       : [];
+    const hasRecipes = (view.recipes ?? []).some((recipe) => recipe.available);
     commands.replaceChildren(
       ...passLead,
       button('Status', play('status')),
       ...adjacentActors.map((actor) => button(`Talk: ${actor.name}`, play(`talk ${actor.id}`), { title: `Talk to ${actor.name} (${actor.direction})` })),
       ...(busy || choosing ? [] : [button('Search', play('search'))]),
+      ...(!busy && !choosing && !view.ended && hasRecipes ? [button('Craft', () => ui.toggle({ kind: 'craft' }), { title: 'Mix and craft recipes' })] : []),
       ...(!busy && !choosing && view.strandedHere?.length ? [button(`Recover (${view.strandedHere.length})`, play('recover'))] : []),
       ...(view.party?.length ? [button('Party', () => ui.toggle({ kind: 'member', index: 0 }))] : []),
       ...(view.party?.length ? [button('Inventory', () => send({ action: 'inventory', member: typeof view.packs?.open === 'number' ? null : 0 }), { title: 'Gear and pack (I)' })] : []),

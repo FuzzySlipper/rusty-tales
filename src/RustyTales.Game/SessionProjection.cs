@@ -157,6 +157,21 @@ internal static partial class SessionProjection
                     ["direction"] = adjacent ? Facings.Name(dir) : null,
                 };
             }).ToArray());
+            IReadOnlyList<RecipeSummary> recipes = runner.AvailableRecipes();
+            projection["recipes"] = recipes.Count > 0
+                ? new JsonArray(recipes.Select(recipe => (JsonNode)new JsonObject
+                {
+                    ["id"] = recipe.Id,
+                    ["qualifiedId"] = recipe.QualifiedId,
+                    ["name"] = recipe.Name,
+                    ["description"] = recipe.Description,
+                    ["available"] = recipe.Available,
+                    ["canCraft"] = recipe.CanCraft,
+                    ["hasCheck"] = recipe.HasCheck,
+                    ["inputs"] = Strings(recipe.Inputs),
+                    ["outputs"] = Strings(recipe.Outputs),
+                }).ToArray())
+                : null;
             projection["commands"] = CampaignRunner.CommandList;
             projection["elapsedDays"] = state.ElapsedDays;
             projection["elapsedSteps"] = state.ElapsedSteps;
@@ -355,7 +370,7 @@ internal static partial class SessionProjection
 
         string presentation = session.CombatPresentation(pending.Combat);
         RustyTales.Core.Grids.ProjectedBattlefield? projected = runner.ProjectedBattlefieldFor(pending);
-        CombatField? field = CombatField.Of(rules, pending.Combat, pending.Encounter, projected?.Terrain, projected?.Tilemap);
+        CombatField? field = CombatField.ForPending(rules, pending, projected);
         (int fieldWidth, int fieldDepth) = RustyTales.Game.Presentation.CombatScene.FieldSizeFor(presentation, observation, field);
         Dictionary<string, System.Numerics.Vector3> worldSpots = RustyTales.Game.Presentation.CombatScene.WorldSpotsFor(presentation, observation, field);
         string fieldMetric = pending.Combat.Json.TryGetProperty("field", out JsonElement fieldJson)

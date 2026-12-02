@@ -278,6 +278,9 @@ public sealed record CombatObservation(
 {
     /// <summary>Actual authored proposals collected when trace capture is enabled.</summary>
     public IReadOnlyList<CombatBehaviorTrace> BehaviorTraces { get; init; } = [];
+
+    /// <summary>Terrain cells cleared into open ground by encounter floor triggers.</summary>
+    public IReadOnlyList<Cell> OpenedCells { get; init; } = [];
 }
 
 /// <summary>A primitive transcript entry retained across a combat continuation.</summary>
@@ -482,6 +485,18 @@ public sealed class CombatContinuationState
 
     /// <summary>Next deterministic sequence number for mid-combat summoned monster IDs.</summary>
     public int SummonSequence { get; set; }
+
+    /// <summary>Indices of once-only encounter floor triggers already fired in this fight.</summary>
+    public List<int> FiredTriggers { get; set; } = [];
+
+    /// <summary>Terrain cells cleared into open ground by encounter floor triggers.</summary>
+    public List<Cell> OpenedCells { get; set; } = [];
+
+    /// <summary>Campaign or area variable assignments recorded by encounter floor triggers.</summary>
+    public List<CombatTriggerVariable> TriggerVariables { get; set; } = [];
+
+    /// <summary>Qualified event IDs queued by encounter floor triggers to run after combat.</summary>
+    public List<string> TriggerEventIds { get; set; } = [];
 
     public List<CombatantState> Combatants { get; set; } = [];
 

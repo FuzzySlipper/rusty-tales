@@ -176,11 +176,28 @@ internal static class AreaMesh
     /// <see cref="ResolvedTilemap"/>: ground layer 0 sits at y = 0 and each
     /// transparent overlay layer sits slightly above it (y = layer * 0.01f).
     /// </summary>
-    public static AreaGeometry Tilemap(ResolvedTilemap tilemap, Definition sheetAsset, (int Width, int Height) sheetSize)
+    public static AreaGeometry Tilemap(
+        ResolvedTilemap tilemap,
+        Definition sheetAsset,
+        (int Width, int Height) sheetSize,
+        IReadOnlySet<(int X, int Y)>? openedCells = null)
     {
         Builder textured = new();
         Builder plain = new();
         TilesetDefinition ts = tilemap.Tileset;
+        int fallbackFloorFrame = -1;
+        if (openedCells is { Count: > 0 })
+        {
+            foreach (TileGlyph candidate in ts.Tiles.Values)
+            {
+                if (candidate.Passable && !candidate.Door && candidate.Tile is int floorTile)
+                {
+                    fallbackFloorFrame = floorTile;
+                    break;
+                }
+            }
+        }
+
         for (int layerIndex = 0; layerIndex < tilemap.Layers.Count; layerIndex++)
         {
             ResolvedTileLayer layer = tilemap.Layers[layerIndex];
@@ -189,10 +206,24 @@ internal static class AreaMesh
             {
                 for (int x = 0; x < tilemap.Width; x++)
                 {
-                    int frame = layer.At(x, z).Frame;
+                    ResolvedTile resolved = layer.At(x, z);
+                    int frame = resolved.Frame;
                     if (frame < 0)
                     {
                         continue;
+                    }
+
+                    if (openedCells is { Count: > 0 }
+                        && openedCells.Contains((x, z))
+                        && ts.Tiles.TryGetValue(resolved.Glyph, out TileGlyph? glyph)
+                        && !glyph.Passable)
+                    {
+                        if (layerIndex > 0 || fallbackFloorFrame < 0)
+                        {
+                            continue;
+                        }
+
+                        frame = fallbackFloorFrame;
                     }
 
                     int col = frame % ts.Columns;

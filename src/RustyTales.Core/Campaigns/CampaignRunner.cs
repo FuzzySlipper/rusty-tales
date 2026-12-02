@@ -22,7 +22,7 @@ namespace RustyTales.Core.Campaigns;
 public sealed partial class CampaignRunner
 {
     /// <summary>The commands play understands, for help text and errors.</summary>
-    public const string CommandList = "forward, back, left, right, around, north, east, south, west, talk [direction|name], ask <topic>, bye, search [direction], open [direction], pick [direction], force [direction], choose <n>, buy <n>, sell <n>, identify <n>, uncurse <n>, equip <member> <item-id>, unequip <member> <item-id>, move <from> <to>, discard <place>, use <member> <item-id>, identify <member> [place], cast <member> <spell-id> [target], serve <service> <member>, train <member> [level choices], reclass <member> <class>, add <roster>, remove <member>, swap <member> <roster>, pool [member], divvy, recover [n], leave, look, view <member>, status, level <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], milestone <member> [--raise <id>,...] [--swap <from=to>,...] [--feature <id>,...], improve <member>, former <member> on|off";
+    public const string CommandList = "forward, back, left, right, around, north, east, south, west, talk [direction|name], ask <topic>, bye, mix [member] <recipe>, craft [member] <recipe>, recipes, search [direction], open [direction], pick [direction], force [direction], choose <n>, buy <n>, sell <n>, identify <n>, uncurse <n>, equip <member> <item-id>, unequip <member> <item-id>, move <from> <to>, discard <place>, use <member> <item-id>, identify <member> [place], cast <member> <spell-id> [target], serve <service> <member>, train <member> [level choices], reclass <member> <class>, add <roster>, remove <member>, swap <member> <roster>, pool [member], divvy, recover [n], leave, look, view <member>, status, level <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], milestone <member> [--raise <id>,...] [--swap <from=to>,...] [--feature <id>,...], improve <member>, former <member> on|off";
 
     private const int MaxChainLength = 10_000;
 
@@ -526,6 +526,12 @@ public sealed partial class CampaignRunner
                 LeaveAsk(dice, facts);
                 EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                 break;
+            case "mix" or "craft":
+                Craft(words[1..], dice, facts);
+                break;
+            case "recipes" when words.Length == 1:
+                ListRecipes(facts);
+                break;
             case "search" when words.Length is 1 or 2:
                 Search(words.Length == 2 ? words[1] : null, dice, facts);
                 break;
@@ -793,7 +799,7 @@ public sealed partial class CampaignRunner
             {
                 (int bx, int by) = map.StepFrom(_state.X, _state.Y, direction);
                 if (map.Contains(bx, by)
-                    && !IsTilemapCellPassable(blockedTilemap, bx, by, out TileGlyph? blockingGlyph)
+                    && !IsTilemapCellPassable(area, blockedTilemap, bx, by, out TileGlyph? blockingGlyph)
                     && blockingGlyph?.PassableWhenPath is not null)
                 {
                     facts.Add(new RefusedFact($"the {blockingGlyph.Name} blocks the way {Facings.Name(direction)}."));
@@ -815,7 +821,7 @@ public sealed partial class CampaignRunner
         if (area.Json.TryGetProperty("map", out _)
             && _rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? hybridTilemap)
             && hybridTilemap.Tileset.HasConditionalPassability
-            && !IsTilemapCellPassable(hybridTilemap, x, y, out TileGlyph? hybridBlocker))
+            && !IsTilemapCellPassable(area, hybridTilemap, x, y, out TileGlyph? hybridBlocker))
         {
             facts.Add(new RefusedFact(hybridBlocker?.PassableWhenPath is not null
                 ? $"the {hybridBlocker.Name} blocks the way {Facings.Name(direction)}."
@@ -854,7 +860,9 @@ public sealed partial class CampaignRunner
         Definition beforeStepArea = _state.Area;
         int beforeStepX = _state.X;
         int beforeStepY = _state.Y;
+        RunPeriodicStepEvents(dice, facts);
         bool stepEventRan = TriggerTileStepEffects(dice, facts);
+        bool floorTriggerEventRan = TriggerAreaFloorTriggers(dice, facts);
         bool steppedAway = _state.Area != beforeStepArea || _state.X != beforeStepX || _state.Y != beforeStepY;
         bool triggered = !steppedAway
             && !_state.Ended
@@ -869,6 +877,7 @@ public sealed partial class CampaignRunner
         }
 
         if (!stepEventRan
+            && !floorTriggerEventRan
             && !steppedAway
             && !triggered
             && !_state.Ended
@@ -892,12 +901,17 @@ public sealed partial class CampaignRunner
             || _state.PendingVault is not null;
     }
 
-    private bool IsTilemapCellPassable(ResolvedTilemap tilemap, int x, int y, out TileGlyph? blockingGlyph)
+    private bool IsTilemapCellPassable(Definition area, ResolvedTilemap tilemap, int x, int y, out TileGlyph? blockingGlyph)
     {
         blockingGlyph = null;
         if (x < 0 || y < 0 || x >= tilemap.Width || y >= tilemap.Height)
         {
             return false;
+        }
+
+        if (_state.OpenedCells.Contains(_state.CellKey(area, x, y)))
+        {
+            return true;
         }
 
         for (int i = 0; i < tilemap.Layers.Count; i++)
@@ -1913,6 +1927,23 @@ public sealed partial class CampaignRunner
             .ToList();
         facts.Add(new FightFact(pending.Encounter.Name, result.Track, members, result.Facts, outcome, result.FledSide, _combat.Observe(), pending));
 
+        if (result.TriggerVariableChanges is { Count: > 0 } triggerVars)
+        {
+            foreach (CombatTriggerVariable change in triggerVars)
+            {
+                if (change.AreaScoped)
+                {
+                    _state.ValuesFor(_state.Area)[change.VariableId] = change.Value;
+                }
+                else
+                {
+                    _state.Variables[change.VariableId] = change.Value;
+                }
+
+                facts.Add(new VariableFact(change.VariableId, change.Value));
+            }
+        }
+
         decimal earned = result.Sides.Count > 1
             ? result.Sides[1].Members.Where(member => member.Defeated && !member.Escaped && member.Creature.Monster is not null)
                 .Sum(member => member.Creature.Monster!.Json.GetProperty("xp").GetDecimal())
@@ -1985,6 +2016,27 @@ public sealed partial class CampaignRunner
         _state.PendingCombat = null;
         _combat = null;
         _combatDice = null;
+
+        if (outcome != FightOutcome.Lost && result.TriggerEventIds is { Count: > 0 } triggerEventIds)
+        {
+            foreach (string triggerEventId in triggerEventIds)
+            {
+                if (_state.Ended || IsAwaitingInput())
+                {
+                    break;
+                }
+
+                if (_rules.Find(DefinitionTypes.Event, triggerEventId, out _) is Definition triggerEvt)
+                {
+                    RunChain(triggerEvt, dice, facts);
+                }
+            }
+
+            if (_state.Ended || IsAwaitingInput())
+            {
+                return null;
+            }
+        }
 
         if (outcome == FightOutcome.Lost && next is null)
         {
@@ -2162,12 +2214,13 @@ public sealed partial class CampaignRunner
         return new FightMember(member.Name, member.Side, monster, characterClass, member.Start, member.Max, member.Position, id);
     }
 
-    private CombatSetup? Setup(Definition? evt)
+    private CombatSetup Setup(Definition? evt)
     {
         bool antiMagic = IsAntiMagicAtParty();
+        Scope campaignScope = SceneScope();
         if (evt is null)
         {
-            return antiMagic ? new CombatSetup([], AntiMagic: true) : null;
+            return new CombatSetup([], AntiMagic: antiMagic, CampaignScope: campaignScope);
         }
 
         List<Cell?> starts = [];
@@ -2181,12 +2234,12 @@ public sealed partial class CampaignRunner
 
         if (!evt.Json.TryGetProperty("surprise", out JsonElement surprise))
         {
-            return starts.Count == 0 && !antiMagic ? null : new CombatSetup(starts, AntiMagic: antiMagic);
+            return new CombatSetup(starts, AntiMagic: antiMagic, CampaignScope: campaignScope);
         }
 
         int side = surprise.GetString() == "party" ? 0 : 1;
         decimal rounds = evt.Json.TryGetProperty("surprise_rounds", out JsonElement count) ? count.GetInt32() : 1;
-        return new CombatSetup(starts, side, rounds, antiMagic);
+        return new CombatSetup(starts, side, rounds, antiMagic, campaignScope);
     }
 
     private static Cell? Coordinate(Definition owner, string path)
@@ -2533,13 +2586,13 @@ public sealed partial class CampaignRunner
     {
         if (!area.Json.TryGetProperty("map", out _)
             && _rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap)
-            && tilemap.Tileset.HasConditionalPassability)
+            && (tilemap.Tileset.HasConditionalPassability || _state.HasOpenedCellsIn(area)))
         {
             bool wrap = area.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.ValueKind == JsonValueKind.True;
             return AreaMap.FromPassability(
                 tilemap.Width,
                 tilemap.Height,
-                (x, y) => (area == _state.Area && x == _state.X && y == _state.Y) || IsTilemapCellPassable(tilemap, x, y, out _),
+                (x, y) => (area == _state.Area && x == _state.X && y == _state.Y) || IsTilemapCellPassable(area, tilemap, x, y, out _),
                 tilemap.HasDoorTile,
                 wrap);
         }

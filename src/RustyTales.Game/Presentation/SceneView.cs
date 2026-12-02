@@ -143,7 +143,7 @@ internal sealed class SceneView : IDisposable
             {
                 _showingCombat = true;
                 RustyTales.Core.Grids.ProjectedBattlefield? projected = runner.ProjectedBattlefieldFor(pending);
-                CombatField? field = CombatField.Of(rules, pending.Combat, pending.Encounter, projected?.Terrain, projected?.Tilemap);
+                CombatField? field = CombatField.ForPending(rules, pending, projected);
                 string presentation = session.CombatPresentation(pending.Combat);
                 (ResolvedTilemap Tilemap, Material Material, Definition Sheet, (int Width, int Height) Size)? tiledFloor = null;
                 ResolvedTilemap? visualTilemap = projected?.Tilemap
@@ -727,12 +727,12 @@ internal sealed class SceneView : IDisposable
     private void ShowArea(RuleSet rules, ModuleSet set, CampaignRunner runner, Definition area, List<AppearanceFact> facts)
     {
         Definition? wallSet = area.Json.TryGetProperty("wall_set", out _) ? rules.Reference(area, "$.wall_set") : null;
-        string key = $"{area.QualifiedId}@{set.LoadOrder.First(loaded => loaded.Manifest.Id == area.Module).Manifest.Source.Identity}@{string.Join(',', runner.State.FoundSecrets.Order(StringComparer.Ordinal))}@{string.Join(',', runner.State.OpenedDoors.Order(StringComparer.Ordinal))}";
+        string key = $"{area.QualifiedId}@{set.LoadOrder.First(loaded => loaded.Manifest.Id == area.Module).Manifest.Source.Identity}@{string.Join(',', runner.State.FoundSecrets.Order(StringComparer.Ordinal))}@{string.Join(',', runner.State.OpenedDoors.Order(StringComparer.Ordinal))}@{string.Join(',', runner.State.OpenedCells.Order(StringComparer.Ordinal))}";
         if (key != _areaKey)
         {
             RetireArea();
             _areaKey = key;
-            Build(rules, set, runner.PlayerMap(area), area, wallSet);
+            Build(rules, set, runner.PlayerMap(area), area, wallSet, OpenedCellsIn(runner.State, area));
             BuildProps(rules, set, area);
             BuildActors(rules, set, area);
         }
@@ -876,13 +876,43 @@ internal sealed class SceneView : IDisposable
         _retired.Clear();
     }
 
-    private void Build(RuleSet rules, ModuleSet set, AreaMap map, Definition area, Definition? wallSet)
+    private static HashSet<(int X, int Y)>? OpenedCellsIn(CampaignState state, Definition area)
+    {
+        if (state.OpenedCells.Count == 0)
+        {
+            return null;
+        }
+
+        string prefix = $"{area.QualifiedId}@";
+        HashSet<(int X, int Y)>? coords = null;
+        foreach (string key in state.OpenedCells)
+        {
+            if (!key.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            string rest = key[prefix.Length..];
+            int comma = rest.IndexOf(',', StringComparison.Ordinal);
+            if (comma > 0
+                && int.TryParse(rest[..comma], out int x)
+                && int.TryParse(rest[(comma + 1)..], out int y))
+            {
+                coords ??= [];
+                coords.Add((x, y));
+            }
+        }
+
+        return coords;
+    }
+
+    private void Build(RuleSet rules, ModuleSet set, AreaMap map, Definition area, Definition? wallSet, IReadOnlySet<(int X, int Y)>? openedCells = null)
     {
         if (AutoTiler.ViewOf(area) == "overhead" && rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap))
         {
             Definition sheet = tilemap.Tileset.Sheet;
             Art? tileArt = ArtFor(set, sheet);
-            AreaGeometry tileGeo = AreaMesh.Tilemap(tilemap, sheet, rules.ImageSizes[sheet]);
+            AreaGeometry tileGeo = AreaMesh.Tilemap(tilemap, sheet, rules.ImageSizes[sheet], openedCells);
             Material tileMat = tileArt is not null ? tileArt.GetAlphaMaskMaterial(_engine.Graphics) : _plain;
             _mesh = _engine.Graphics.CreateMeshResource(new MeshResourceCreateRequest(
                 tileGeo.Positions,

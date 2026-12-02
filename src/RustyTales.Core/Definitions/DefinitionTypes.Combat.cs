@@ -256,6 +256,18 @@ public static partial class DefinitionTypes
             new("terrain", new ListKind(new TextKind()), false, "On a combat field, the ground it is fought on: one row of text per row of cells, \".\" for open ground and the field's terrain keys elsewhere, for example [\"..#..\", \".....\", \"..~..\"]. Its size must match every field it can be fought on. Without it, open ground."),
             new("tilemap", TilemapFieldKind, false, "Optional multi-layer 2D auto-tiled tilemap for rendering the tactical battlefield floor and driving terrain passability, movement cost, and line of sight; its dimensions must match every combat field the encounter can use."),
             new("layout", new EnumKind(["open", "from_area"]), false, "Optional battlefield layout source: \"open\" (default) or \"from_area\" (project corridors, doorways, or an overhead 2D tilemap slice from the campaign area where the fight starts)."),
+            new("triggers", new ListKind(new ObjectKind(
+            [
+                new("id", new TextKind(), false, "Optional trigger identifier."),
+                new("at", new ListKind(new IntegerKind(), 2), true, "Battlefield cell [x, y] where a combatant stepping activates this trigger."),
+                new("side", new EnumKind(["any", "party", "monsters"]), false, "Which side activates this trigger: \"party\" (default), \"monsters\", or \"any\"."),
+                new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional campaign/area guard expression evaluated when combat runs inside a campaign."),
+                new("once", new BooleanKind(), false, "If true (the default), activates only once per fight."),
+                new("text", new TextKind(), false, "Optional narration emitted into the combat log when activated."),
+                new("open", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Battlefield wall/obstacle cells [x, y] cleared into open passable ground when stepped on."),
+                new("set", new MapKind(new ReferenceKind("variable"), new ExpressionKind(null, Roots.Campaign | Roots.Area)), false, "Optional campaign or area variables to set when activated during a campaign fight."),
+                new("event", new ReferenceKind("event"), false, "Optional campaign event to run after combat when activated."),
+            ])), false, "Optional tactical puzzle-room floor triggers (pressure plates, switches) that clear secret walls or set switches when stepped on during combat."),
             new("loot_table", new ReferenceKind("loot-table"), false, "Optional reusable weighted loot table rolled when the party wins this encounter (or deferred to a post-combat chest when the combat event sets defer_loot: true)."),
         ],
         """

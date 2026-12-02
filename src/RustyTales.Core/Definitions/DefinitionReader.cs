@@ -232,6 +232,54 @@ public static class DefinitionReader
                 }
             }
 
+            if (type == DefinitionTypes.Campaign && diagnostics.Count == _errorsBefore && root.TryGetProperty("step_events", out JsonElement campStepEvents))
+            {
+                CheckStepEvents(campStepEvents, "campaign.step-event");
+            }
+
+            if (type == DefinitionTypes.Recipe && diagnostics.Count == _errorsBefore)
+            {
+                CheckRecipe(root);
+            }
+
+            if (type == DefinitionTypes.Encounter && diagnostics.Count == _errorsBefore && root.TryGetProperty("triggers", out JsonElement encTriggers))
+            {
+                int ti = 0;
+                foreach (JsonElement trigger in encTriggers.EnumerateArray())
+                {
+                    string path = $"$.triggers[{ti}]";
+                    JsonElement at = trigger.GetProperty("at");
+                    if (at[0].GetInt32() < 0 || at[1].GetInt32() < 0)
+                    {
+                        Error("encounter.trigger", $"{path}.at", "Trigger coordinates must be non-negative.");
+                    }
+
+                    if (trigger.TryGetProperty("open", out JsonElement openCells))
+                    {
+                        int ci = 0;
+                        foreach (JsonElement cell in openCells.EnumerateArray())
+                        {
+                            if (cell[0].GetInt32() < 0 || cell[1].GetInt32() < 0)
+                            {
+                                Error("encounter.trigger", $"{path}.open[{ci}]", "Opened cell coordinates must be non-negative.");
+                            }
+
+                            ci++;
+                        }
+                    }
+
+                    if (!trigger.TryGetProperty("open", out _)
+                        && !trigger.TryGetProperty("set", out _)
+                        && !trigger.TryGetProperty("event", out _)
+                        && !trigger.TryGetProperty("text", out _))
+                    {
+                        Error("encounter.trigger", path, "An encounter trigger needs at least one of \"open\", \"set\", \"event\", or \"text\".");
+                    }
+
+                    ti++;
+                }
+            }
+
             if (diagnostics.Count > _errorsBefore)
             {
                 return null;
@@ -924,6 +972,43 @@ public static class DefinitionReader
                 }
             }
 
+            if (root.TryGetProperty("step_events", out JsonElement areaStepEvents))
+            {
+                CheckStepEvents(areaStepEvents, "area.step-event");
+            }
+
+            if (root.TryGetProperty("triggers", out JsonElement areaTriggers))
+            {
+                int ti = 0;
+                foreach (JsonElement trigger in areaTriggers.EnumerateArray())
+                {
+                    string path = $"$.triggers[{ti}]";
+                    JsonElement at = trigger.GetProperty("at");
+                    CheckInside(width, height, at[0].GetInt32(), at[1].GetInt32(), $"{path}.at");
+
+                    if (trigger.TryGetProperty("open_cells", out JsonElement openCells))
+                    {
+                        int ci = 0;
+                        foreach (JsonElement cell in openCells.EnumerateArray())
+                        {
+                            CheckInside(width, height, cell[0].GetInt32(), cell[1].GetInt32(), $"{path}.open_cells[{ci}]");
+                            ci++;
+                        }
+                    }
+
+                    if (!trigger.TryGetProperty("open", out _)
+                        && !trigger.TryGetProperty("open_cells", out _)
+                        && !trigger.TryGetProperty("set", out _)
+                        && !trigger.TryGetProperty("event", out _)
+                        && !trigger.TryGetProperty("text", out _))
+                    {
+                        Error("area.trigger", path, "An area trigger needs at least one of \"open\", \"open_cells\", \"set\", \"event\", or \"text\".");
+                    }
+
+                    ti++;
+                }
+            }
+
             if (root.TryGetProperty("wandering", out JsonElement wandering))
             {
                 CheckWanderingPolicy(wandering, "$.wandering");
@@ -946,6 +1031,94 @@ public static class DefinitionReader
 
                 JsonElement at = entry.Value.GetProperty("at");
                 CheckInside(width, height, at[0].GetInt32(), at[1].GetInt32(), $"$.entries.{entry.Name}.at");
+            }
+        }
+
+        private void CheckStepEvents(JsonElement stepEvents, string rule)
+        {
+            int index = 0;
+            foreach (JsonElement entry in stepEvents.EnumerateArray())
+            {
+                if (entry.GetProperty("every").GetInt32() < 1)
+                {
+                    Error(rule, $"$.step_events[{index}].every", "step_events \"every\" must be a positive whole number of steps.");
+                }
+
+                index++;
+            }
+        }
+
+        private void CheckRecipe(JsonElement root)
+        {
+            JsonElement inputs = root.GetProperty("inputs");
+            if (inputs.GetArrayLength() == 0)
+            {
+                Error("recipe.inputs", "$.inputs", "A recipe needs at least one input in \"inputs\".");
+            }
+            else
+            {
+                CheckRecipeEntries(inputs, "$.inputs", isOutput: false);
+            }
+
+            JsonElement outputs = root.GetProperty("outputs");
+            if (outputs.GetArrayLength() == 0)
+            {
+                Error("recipe.outputs", "$.outputs", "A recipe needs at least one output in \"outputs\".");
+            }
+            else
+            {
+                CheckRecipeEntries(outputs, "$.outputs", isOutput: true);
+            }
+        }
+
+        private void CheckRecipeEntries(JsonElement entries, string listPath, bool isOutput)
+        {
+            int index = 0;
+            foreach (JsonElement entry in entries.EnumerateArray())
+            {
+                string path = $"{listPath}[{index}]";
+                bool hasItem = entry.TryGetProperty("item", out _);
+                bool hasTrack = entry.TryGetProperty("track", out _);
+                if (hasItem == hasTrack)
+                {
+                    Error("recipe.entry", path, "Each recipe entry needs exactly one of \"item\" or \"track\".");
+                }
+                else if (hasItem)
+                {
+                    if (entry.TryGetProperty("amount", out _))
+                    {
+                        Error("recipe.entry", $"{path}.amount", "\"amount\" applies to a track entry; use \"count\" for an item entry.");
+                    }
+
+                    if (entry.TryGetProperty("count", out JsonElement countEl) && countEl.GetInt32() < 1)
+                    {
+                        Error("recipe.entry", $"{path}.count", "Item count must be at least 1.");
+                    }
+
+                    if (isOutput && entry.TryGetProperty("charges", out JsonElement chargesEl) && chargesEl.GetInt32() < 1)
+                    {
+                        Error("recipe.entry", $"{path}.charges", "Output item charges must be at least 1.");
+                    }
+                }
+                else
+                {
+                    if (!entry.TryGetProperty("amount", out _))
+                    {
+                        Error("recipe.entry", path, "A track recipe entry needs \"amount\".");
+                    }
+
+                    if (entry.TryGetProperty("count", out _))
+                    {
+                        Error("recipe.entry", $"{path}.count", "\"count\" applies to an item entry; use \"amount\" for a track entry.");
+                    }
+
+                    if (isOutput && entry.TryGetProperty("charges", out _))
+                    {
+                        Error("recipe.entry", $"{path}.charges", "\"charges\" applies only to an item output.");
+                    }
+                }
+
+                index++;
             }
         }
 

@@ -11,7 +11,7 @@ public static partial class DefinitionTypes
         [
             Attribute, Track, Currency, Derived, Table, Race, Class, Resting, Advancement, Npc, CombatBehavior,
             Feature, Reaction, Check, Condition, Item, Slot, Economy, Spell, Monster, Action, Encounter, Combat,
-            CharacterCreation, Variable, Asset, Tileset, Area, Event, Scene, LootTable, Campaign, Figure, Skin, Lifepath,
+            CharacterCreation, Variable, Asset, Tileset, Area, Event, Scene, LootTable, Recipe, Campaign, Figure, Skin, Lifepath,
         ];
         Patch = new DefinitionType(
             "patch",

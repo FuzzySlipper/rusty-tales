@@ -108,6 +108,26 @@ public static partial class DefinitionTypes
         new("sprite", new ReferenceKind("asset", "figure"), true, "Figure sheet asset drawn for the party token in overhead areas while this entry matches."),
     ]));
 
+    internal static readonly ListKind StepEventsFieldKind = new(new ObjectKind(
+    [
+        new("every", new IntegerKind(), true, "Run this event whenever elapsed exploration steps is a positive multiple of this whole number."),
+        new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; runs only while true."),
+        new("event", new ReferenceKind("event"), true, "Event (or lowered scene) to run when the step interval matches."),
+    ]));
+
+    internal static readonly ListKind AreaTriggersFieldKind = new(new ObjectKind(
+    [
+        new("id", new TextKind(), false, "Optional trigger identifier."),
+        new("at", new ListKind(new IntegerKind(), 2), true, "Floor cell [x, y] where stepping activates this trigger."),
+        new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; activates only while true."),
+        new("once", new BooleanKind(), false, "If true (the default), activates only once."),
+        new("text", new TextKind(), false, "Optional narration emitted when the trigger activates."),
+        new("open", new TextKind(), false, "Optional area door ID to unlock and open when stepped on."),
+        new("open_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional wall/barrier cells [x, y] in this area to open (make passable) when stepped on."),
+        new("set", new MapKind(new ReferenceKind("variable"), new ExpressionKind(null, Roots.Campaign | Roots.Area)), false, "Optional campaign or area variables to set when stepped on."),
+        new("event", new ReferenceKind("event"), false, "Optional event (or lowered scene) to run when stepped on."),
+    ]));
+
     internal static readonly ObjectKind TileOnStepFieldKind = new(
     [
         new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression checked before the step effect runs (for example \"campaign.var.transport == 'foot'\")."),
@@ -194,6 +214,8 @@ public static partial class DefinitionTypes
                 .. WanderingPolicyFields,
                 new("zones", new MapKind(new TextKind(), new ObjectKind(WanderingPolicyFields)), false, "Optional per-zone overrides (for example higher rates or separate encounter pools inside \"lair\" or \"room\" zones)."),
             ]), false, "Step-based wandering encounter policy checked after movement when no cell event interrupted."),
+            new("step_events", StepEventsFieldKind, false, "Optional periodic exploration step events (for example area-specific upkeep, torch countdowns, or hazards) run every N steps while in this area."),
+            new("triggers", AreaTriggersFieldKind, false, "Optional puzzle-room floor triggers (pressure plates, switches) that open doors/secret walls, set variables, or run events when stepped on."),
             new("cells", new ListKind(new ObjectKind(
             [
                 new("at", new ListKind(new IntegerKind(), 2), true, "[x, y] of the cell; x west to east and y north to south, from 0."),
@@ -286,6 +308,7 @@ public static partial class DefinitionTypes
             new("intro", new ReferenceKind("event"), false, "An event that runs before the first command."),
             new("skin", new ReferenceKind("skin"), false, "How the Game's panels look while this campaign plays, unless the player picks another skin."),
             new("party_sprites", PartySpritesFieldKind, false, "Optional conditional figure sheet overrides for the party token in overhead areas (for example a ship, horse or balloon while a transport variable is set; first matching entry wins)."),
+            new("step_events", StepEventsFieldKind, false, "Optional periodic exploration step events (for example food upkeep or torch countdowns) run every N steps across the campaign."),
             new("starting_party", new ListKind(new ReferenceKind("npc")), false, "Pre-authored NPC characters who start the campaign as the party. When present, single-player play in the Game skips party creation and `tales play` needs no `--party` files."),
             new("starting_roster", new ListKind(new ReferenceKind("npc")), false, "Optional pre-authored NPC characters who start in the campaign's reserve roster, ready to be added at a tavern event."),
             new("wipe", new ObjectKind(
@@ -473,6 +496,49 @@ public static partial class DefinitionTypes
             { "item": "classic:long_sword", "weight": 20 },
             { "nothing": true, "weight": 50 }
           ]
+        }
+        """);
+
+    public static DefinitionType Recipe { get; } = new(
+        "recipe",
+        "A declarative multi-ingredient crafting or reagent-mixing recipe: consumes items and/or character track pools and produces items and/or restores track pools, with optional guard and check. Used by `mix <recipe>` and `craft <recipe>`.",
+        [
+            new("name", new TextKind(), true, "Display name, for example \"Mix Fireball\" or \"Brew Healing Salve\"."),
+            new("description", new TextKind(), false, "Optional description shown in the crafting list."),
+            new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; recipe is available only while true."),
+            new("check", new ReferenceKind("check"), false, "Optional ruleset check rolled by the crafter."),
+            new("refund_on_failure", new BooleanKind(), false, "If true, a failed check does not consume inputs (default false)."),
+            new("inputs", new ListKind(new ObjectKind(
+            [
+                new("item", new ReferenceKind("item"), false, "Item to consume from party inventory (give item or track)."),
+                new("count", new IntegerKind(), false, "How many copies of item to consume; positive whole number (defaults to 1)."),
+                new("track", new ReferenceKind("track"), false, "Character track pool to spend from the crafter (give item or track)."),
+                new("amount", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false, "Amount of track to spend (required with track)."),
+            ])), true, "Required inputs consumed when crafting."),
+            new("outputs", new ListKind(new ObjectKind(
+            [
+                new("item", new ReferenceKind("item"), false, "Item produced into party inventory (give item or track)."),
+                new("count", new IntegerKind(), false, "How many copies of item to produce; positive whole number (defaults to 1)."),
+                new("charges", new IntegerKind(), false, "Optional explicit charge count on each produced item copy."),
+                new("track", new ReferenceKind("track"), false, "Character track pool to restore/add on the crafter (give item or track)."),
+                new("amount", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false, "Amount to add to track (required with track; clamped to track max)."),
+            ])), true, "Outputs granted on success."),
+            new("text", new TextKind(), false, "Optional success narration."),
+            new("failure_text", new TextKind(), false, "Optional narration when the optional check fails."),
+        ],
+        """
+        {
+          "type": "recipe",
+          "id": "mix_fireball",
+          "name": "Mix Fireball",
+          "inputs": [
+            { "item": "reagent_ash", "count": 1 },
+            { "item": "reagent_pearl", "count": 1 }
+          ],
+          "outputs": [
+            { "item": "fireball_mixture", "count": 1 }
+          ],
+          "text": "The reagents flare briefly and settle into a glowing vial."
         }
         """);
 

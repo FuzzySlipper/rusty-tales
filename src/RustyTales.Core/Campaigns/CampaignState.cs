@@ -54,6 +54,22 @@ public sealed class CampaignState
     /// <summary>Doors opened by a key, check or event, keyed by area qualified ID and canonical map edge.</summary>
     public HashSet<string> OpenedDoors { get; } = [];
 
+    /// <summary>Wall or barrier cells opened by puzzle-room floor triggers, as "module:area@x,y".</summary>
+    public HashSet<string> OpenedCells { get; } = new(StringComparer.Ordinal);
+
+    public string CellKey(Definition area, int x, int y) => $"{area.QualifiedId}@{x},{y}";
+
+    public bool HasOpenedCellsIn(Definition area)
+    {
+        if (OpenedCells.Count == 0)
+        {
+            return false;
+        }
+
+        string prefix = $"{area.QualifiedId}@";
+        return OpenedCells.Any(key => key.StartsWith(prefix, StringComparison.Ordinal));
+    }
+
     /// <summary>Values for an area, created by campaign start or save loading.</summary>
     public Dictionary<string, Value> ValuesFor(Definition area)
     {

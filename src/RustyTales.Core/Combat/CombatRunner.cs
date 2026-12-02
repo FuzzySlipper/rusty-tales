@@ -21,10 +21,17 @@ public sealed record CombatResult(
     IReadOnlyList<CombatSide> Sides,
     Definition Track,
     int? FledSide = null,
-    IReadOnlyList<CombatBehaviorTrace>? BehaviorTraces = null);
+    IReadOnlyList<CombatBehaviorTrace>? BehaviorTraces = null,
+    IReadOnlyList<CombatTriggerVariable>? TriggerVariableChanges = null,
+    IReadOnlyList<string>? TriggerEventIds = null);
 
-/// <summary>Optional encounter-specific starting positions, surprise override and anti-magic zone flag.</summary>
-public sealed record CombatSetup(IReadOnlyList<Cell?> Starts, int? SurprisedSide = null, decimal SurpriseRounds = 1, bool AntiMagic = false);
+/// <summary>Optional encounter-specific starting positions, surprise override, anti-magic zone flag, and campaign variable scope.</summary>
+public sealed record CombatSetup(
+    IReadOnlyList<Cell?> Starts,
+    int? SurprisedSide = null,
+    decimal SurpriseRounds = 1,
+    bool AntiMagic = false,
+    Scope? CampaignScope = null);
 
 /// <summary>
 /// The fixed combat loop. Each round: initiative (every round or once, as the
@@ -40,6 +47,7 @@ public sealed partial class CombatRunner
 {
     private readonly RuleSet _rules;
     private readonly Definition _combat;
+    private readonly Definition? _encounter;
     private readonly Evaluator _evaluator;
     private readonly Evaluator _previewEvaluator;
     private readonly DiceRoller _dice;
@@ -50,6 +58,10 @@ public sealed partial class CombatRunner
     private readonly List<CombatFact> _facts = [];
     private readonly Definition _track;
     private readonly CombatField? _field;
+    private readonly HashSet<int> _firedTriggers = [];
+    private readonly List<Cell> _openedCells = [];
+    private readonly List<CombatTriggerVariable> _triggerVariableChanges = [];
+    private readonly List<string> _triggerEventIds = [];
     private Combatant? _turn;
     private PendingDamage? _pendingDamage;
     private bool _combatInitialized;
@@ -70,6 +82,7 @@ public sealed partial class CombatRunner
     {
         _rules = rules;
         _combat = combat;
+        _encounter = encounter;
         _dice = dice;
         _setup = setup;
         _evaluator = new Evaluator(rules, dice);

@@ -28,7 +28,7 @@ public static class SaveFile
 
     private static readonly string[] Fields =
     [
-        "format", "modules", "extensions", "campaign", "seed", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "found_secrets", "opened_doors", "fired", "pending_menu", "pending_ask", "ask_keywords", "actor_positions", "pending_check", "pending_pay", "selected_member", "pending_loot", "pending_shop", "pending_temple", "pending_training", "pending_tavern", "pending_vault", "vault_items", "vault_balances", "pending_combat", "elapsed_days", "elapsed_steps", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs", "roster", "stranded",
+        "format", "modules", "extensions", "campaign", "seed", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "found_secrets", "opened_doors", "opened_cells", "fired", "pending_menu", "pending_ask", "ask_keywords", "actor_positions", "pending_check", "pending_pay", "selected_member", "pending_loot", "pending_shop", "pending_temple", "pending_training", "pending_tavern", "pending_vault", "vault_items", "vault_balances", "pending_combat", "elapsed_days", "elapsed_steps", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs", "roster", "stranded",
     ];
 
     public static string ToJson(CampaignState state, ModuleSet set) => ToJson(state, set, state.PendingCombat);
@@ -107,6 +107,16 @@ public static class SaveFile
             }
 
             writer.WriteEndArray();
+            if (state.OpenedCells.Count > 0)
+            {
+                writer.WriteStartArray("opened_cells");
+                foreach (string openedCell in state.OpenedCells.Order(StringComparer.Ordinal))
+                {
+                    writer.WriteStringValue(openedCell);
+                }
+
+                writer.WriteEndArray();
+            }
             writer.WriteStartArray("fired");
             foreach (string fired in state.Fired.Order(StringComparer.Ordinal))
             {
@@ -2602,6 +2612,30 @@ public static class SaveFile
         private void ReadOpenedDoors(JsonElement root, CampaignState state)
         {
             ReadEdges(root, "opened_doors", Edge.Door, state.OpenedDoors, "doors opened by the party");
+            if (root.TryGetProperty("opened_cells", out JsonElement openedCellsEl))
+            {
+                if (openedCellsEl.ValueKind != JsonValueKind.Array)
+                {
+                    Error("$.opened_cells", "opened_cells must be an array of \"module:area@x,y\" strings.");
+                }
+                else
+                {
+                    int ci = 0;
+                    foreach (JsonElement cellEl in openedCellsEl.EnumerateArray())
+                    {
+                        if (cellEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(cellEl.GetString()))
+                        {
+                            Error($"$.opened_cells[{ci}]", "Each opened_cells entry must be a non-empty string.");
+                        }
+                        else
+                        {
+                            state.OpenedCells.Add(cellEl.GetString()!);
+                        }
+
+                        ci++;
+                    }
+                }
+            }
         }
 
         private void ReadEdges(JsonElement root, string field, Edge expected, HashSet<string> destination, string description)

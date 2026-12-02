@@ -231,6 +231,15 @@ public sealed record AskFact(string Text, string? Speaker, IReadOnlyList<string>
     }
 }
 
+public sealed record CraftFact(string RecipeName, int Member, string Who, bool Succeeded, string Summary) : PlayFact
+{
+    public override string Kind => "craft";
+
+    public override string Describe() => Succeeded
+        ? $"{Who} crafts {RecipeName}: {Summary}"
+        : $"{Who} fails to craft {RecipeName}: {Summary}";
+}
+
 public sealed record ChoseFact(int Number, string Label) : PlayFact
 {
     public override string Kind => "chose";

@@ -707,6 +707,29 @@ Combat is built so that no die convention is assumed:
   party movement when `movement == "wander"` without blocking doors or cell
   events, persist positions in `SaveFile`, and respond to `talk [direction|name]`
   (plus clickable `Talk` controls in the Game UI).
+- **Periodic step events (`step_events`).** Both `campaign` and `area` may
+  declare `step_events` (`{ "every": N, "when"?: expr, "event": id }`) that run
+  deterministically whenever `campaign.steps % every == 0` after an exploration
+  step, without suppressing wandering encounters unless the event itself ends
+  the game, awaits input, or moves the party.
+- **Declarative recipes (`recipe`, `mix`/`craft`).** Rulesets and campaigns
+  may declare `recipe` definitions (`id`, `name`, `description`?, `when`?,
+  `check`?, `refund_on_failure`?, `inputs`, `outputs`, `text`?, `failure_text`?)
+  whose inputs and outputs can each be items (`item`, `count`?, output `charges`?)
+  or character tracks (`track`, `amount` expression). Players inspect available
+  recipes with `recipes` and execute them with `mix [member] <recipe>` or
+  `craft [member] <recipe>` (or through the Game UI's `Craft` drawer). All
+  inputs are validated atomically before anything is consumed.
+- **Puzzle-room floor triggers (`triggers`).** Both `area` and `encounter` may
+  declare floor `triggers` (`id`?, `at`, `when`?, `once`?, `text`?, `set`?,
+  `event`?, plus `open` door / `open_cells` wall coords on `area` and `side`:
+  `"party"|"monsters"|"any"` + `open` terrain coords on `encounter`). Stepping
+  onto a trigger in an area opens doors or tilemap/wall cells (persisted in
+  `SaveFile` under `opened_cells`), mutates variables, or runs an event;
+  stepping onto a trigger during tactical combat clears obstacle cells on the
+  live `CombatField` immediately (and survives live-combat save/restore),
+  emits a `FieldTriggerFact`, and applies variable updates and post-combat
+  events when the fight resolves.
 - **Events and keyword scenes.** These are UA-style event chains, written as data. Event types
   include text, question/menu, keyword/topic `ask` dialogue (also authored via
   `scene` nodes with `ask: { prompt?, suggested?, keywords, _default?, bye? }`,
