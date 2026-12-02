@@ -133,6 +133,8 @@ public sealed partial class RuleSetBuilder
                 {
                     CheckEntry(definition, "$.wipe.area", wipe.GetProperty("entry").GetString()!, "$.wipe.entry");
                 }
+
+                CheckCampaignHudAndActions(definition);
             }
         }
 
@@ -1577,6 +1579,9 @@ public sealed partial class RuleSetBuilder
             case "open" when string.IsNullOrWhiteSpace(definition.Json.GetProperty("door").GetString()):
                 Error(definition, "event.open", "$.door", "An open event needs the ID of a door in the current area.");
                 break;
+            case "move_actor":
+                CheckMoveActorEvent(definition);
+                break;
             case "teleport":
                 CheckEntry(definition, "$.area", definition.Json.GetProperty("entry").GetString()!, "$.entry");
                 break;
@@ -1808,17 +1813,36 @@ public sealed partial class RuleSetBuilder
             return;
         }
 
-        JsonElement operations = use.GetProperty("operations");
-        if (operations.GetArrayLength() == 0)
+        string target = use.TryGetProperty("target", out JsonElement targetEl) ? targetEl.GetString()! : "ally";
+        bool hasOperations = use.TryGetProperty("operations", out JsonElement operations) && operations.GetArrayLength() > 0;
+        bool locate = use.TryGetProperty("locate", out JsonElement locateValue) && locateValue.GetBoolean();
+        bool locateStranded = use.TryGetProperty("locate_stranded", out JsonElement locateStrandedValue) && locateStrandedValue.GetBoolean();
+        bool returnToStart = use.TryGetProperty("return_to_start", out JsonElement returnValue) && returnValue.GetBoolean();
+        bool hasText = use.TryGetProperty("text", out JsonElement textValue) && !string.IsNullOrWhiteSpace(textValue.GetString());
+        bool hasDurationDays = use.TryGetProperty("duration_days", out _);
+        bool hasDurationSteps = use.TryGetProperty("duration_steps", out _);
+
+        if (use.TryGetProperty("operations", out operations) && operations.GetArrayLength() == 0)
         {
-            Error(definition, "item.use", "$.use.operations", "A consumable use needs at least one operation; omit use for equipment.");
+            Error(definition, "item.use", "$.use.operations", "use.operations must contain at least one operation, or omit operations for utility consumables.");
+        }
+
+        if (!hasOperations && !locate && !locateStranded && !returnToStart && !hasText)
+        {
+            Error(definition, "item.use", "$.use", "A consumable use needs at least one effect: operations, locate, locate_stranded, return_to_start, or text.");
             return;
         }
 
-        bool hasDurationDays = use.TryGetProperty("duration_days", out _);
-        bool hasDurationSteps = use.TryGetProperty("duration_steps", out _);
-        bool hasCondition = CheckNonCombatOperations(definition, "item.use", "$.use.operations", operations, "consumable uses");
-        WalkOperations(definition, operations, "$.use.operations");
+        if (target == "none" && hasOperations)
+        {
+            Error(definition, "item.use", "$.use.target", "Consumable operations need a target of \"self\", \"ally\" or \"party\", not \"none\".");
+        }
+
+        bool hasCondition = hasOperations && CheckNonCombatOperations(definition, "item.use", "$.use.operations", operations, "consumable uses");
+        if (hasOperations)
+        {
+            WalkOperations(definition, operations, "$.use.operations");
+        }
 
         if (hasDurationDays && !hasCondition)
         {
@@ -1829,6 +1853,112 @@ public sealed partial class RuleSetBuilder
         {
             Error(definition, "item.use", "$.use.duration_steps", "duration_steps applies to an apply_condition operation; omit it for an immediate track change.");
         }
+    }
+
+    private void CheckCampaignHudAndActions(Definition campaign)
+    {
+        if (campaign.Json.TryGetProperty("hud", out JsonElement hud))
+        {
+            HashSet<string> ids = new(StringComparer.OrdinalIgnoreCase);
+            for (int index = 0; index < hud.GetArrayLength(); index++)
+            {
+                JsonElement entry = hud[index];
+                string path = $"$.hud[{index}]";
+                if (string.IsNullOrWhiteSpace(entry.GetProperty("label").GetString()))
+                {
+                    Error(campaign, "campaign.hud", $"{path}.label", "A HUD readout needs a non-empty label.");
+                }
+
+                if (entry.TryGetProperty("id", out JsonElement idEl))
+                {
+                    string id = idEl.GetString()!;
+                    if (string.IsNullOrWhiteSpace(id))
+                    {
+                        Error(campaign, "campaign.hud", $"{path}.id", "A HUD readout id cannot be blank.");
+                    }
+                    else if (!ids.Add(id))
+                    {
+                        Error(campaign, "campaign.hud", $"{path}.id", $"Duplicate campaign HUD id '{id}'.");
+                    }
+                }
+            }
+        }
+
+        if (campaign.Json.TryGetProperty("actions", out JsonElement actions))
+        {
+            HashSet<string> ids = new(StringComparer.OrdinalIgnoreCase);
+            for (int index = 0; index < actions.GetArrayLength(); index++)
+            {
+                JsonElement entry = actions[index];
+                string path = $"$.actions[{index}]";
+                string id = entry.GetProperty("id").GetString()!;
+                if (string.IsNullOrWhiteSpace(id) || id.Any(char.IsWhiteSpace))
+                {
+                    Error(campaign, "campaign.actions", $"{path}.id", "A campaign action id must be a non-empty single token with no whitespace.");
+                }
+                else if (!ids.Add(id))
+                {
+                    Error(campaign, "campaign.actions", $"{path}.id", $"Duplicate campaign action id '{id}'.");
+                }
+
+                if (string.IsNullOrWhiteSpace(entry.GetProperty("label").GetString()))
+                {
+                    Error(campaign, "campaign.actions", $"{path}.label", "A campaign action needs a non-empty label.");
+                }
+            }
+        }
+    }
+
+    private void CheckMoveActorEvent(Definition definition)
+    {
+        string actorId = definition.Json.GetProperty("actor").GetString()!;
+        if (string.IsNullOrWhiteSpace(actorId))
+        {
+            Error(definition, "event.move-actor", "$.actor", "A move_actor event needs the ID of an actor declared on the target area.");
+            return;
+        }
+
+        if (_rules.References.TryGetValue((definition, "$.area"), out Definition? area))
+        {
+            bool found = area.Json.TryGetProperty("actors", out JsonElement actors)
+                && actors.EnumerateArray().Any(a => string.Equals(a.GetProperty("id").GetString(), actorId, StringComparison.Ordinal));
+            if (!found)
+            {
+                Error(definition, "event.move-actor", "$.actor", $"Actor '{actorId}' is not declared in area '{area.QualifiedId}'.");
+            }
+
+            if (definition.Json.TryGetProperty("at", out JsonElement at))
+            {
+                int x = at[0].GetInt32();
+                int y = at[1].GetInt32();
+                if (TryAreaDimensions(area, out int width, out int height) && (x < 0 || y < 0 || x >= width || y >= height))
+                {
+                    Error(definition, "event.move-actor", "$.at", $"Destination [{x}, {y}] is outside area '{area.QualifiedId}' ({width}×{height}).");
+                }
+            }
+        }
+    }
+
+    private bool TryAreaDimensions(Definition area, out int width, out int height)
+    {
+        if (area.Json.TryGetProperty("map", out JsonElement mapEl)
+            && Campaigns.AreaMap.Parse(mapEl.EnumerateArray().Select(row => row.GetString()!).ToList(), []) is Campaigns.AreaMap map)
+        {
+            width = map.Width;
+            height = map.Height;
+            return true;
+        }
+
+        if (_rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap))
+        {
+            width = tilemap.Width;
+            height = tilemap.Height;
+            return true;
+        }
+
+        width = 0;
+        height = 0;
+        return false;
     }
 
     private void CheckConditionStepOps(Definition definition)

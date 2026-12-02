@@ -271,6 +271,11 @@ public sealed partial class CampaignRunner
             }
         }
 
+        ApplyFieldUtilities(field, dice, facts);
+    }
+
+    private void ApplyFieldUtilities(JsonElement field, DiceRoller dice, List<PlayFact> facts)
+    {
         if (field.TryGetProperty("locate", out JsonElement locate) && locate.GetBoolean())
         {
             facts.Add(Look());

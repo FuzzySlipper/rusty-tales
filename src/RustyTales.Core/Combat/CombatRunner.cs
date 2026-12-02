@@ -1767,7 +1767,7 @@ public sealed partial class CombatRunner
             : Everyone.Where(member => member != actor && !member.Defeated && member.Creature.Position is not null)
                 .Select(member => member.Creature.Position!.Value)
                 .ToHashSet();
-        Dictionary<Cell, int>? toGoal = away ? null : CostsToReach(goal, within, blocked);
+        Dictionary<Cell, int>? toGoal = away ? null : CostsToReach(actor, start, goal, within, blocked);
         MovementContinuation movement = new()
         {
             Owner = owner,
@@ -1914,8 +1914,11 @@ public sealed partial class CombatRunner
     /// The least movement from each open cell to a cell within
     /// <paramref name="within"/> of the goal and in sight of it (0 there),
     /// going round impassable terrain and <paramref name="blocked"/> cells.
+    /// When a wall barrier completely separates <paramref name="start"/> from
+    /// the goal, falls back first to a reachable wall-opening encounter trigger
+    /// and otherwise to the closest reachable cell to the goal.
     /// </summary>
-    private Dictionary<Cell, int> CostsToReach(Cell goal, decimal within, HashSet<Cell> blocked)
+    private Dictionary<Cell, int> CostsToReach(Combatant actor, Cell start, Cell goal, decimal within, HashSet<Cell> blocked)
     {
         List<GridCell> goals = [];
         for (int x = 0; x < _field!.Width; x++)
@@ -1934,7 +1937,119 @@ public sealed partial class CombatRunner
 
         HashSet<GridCell> blockedGrid = blocked.Select(cell => (GridCell)cell).ToHashSet();
         Dictionary<GridCell, int> costs = GridSearch.CostsToGoals(_field, goals, blockedGrid);
+        if (costs.ContainsKey(start) || _field.Zones)
+        {
+            return costs.ToDictionary(entry => (Cell)entry.Key, entry => entry.Value);
+        }
+
+        // Sealed barrier fallback: prefer a reachable wall-opening encounter trigger,
+        // otherwise advance to the reachable cell closest to the target.
+        HashSet<GridCell> reachable = GridSearch.FloodFill(_field, start, blockedGrid);
+        List<GridCell> triggerGoals = ReachableWallOpeningTriggers(actor, start, reachable);
+        if (triggerGoals.Count > 0)
+        {
+            return GridSearch.CostsToGoals(_field, triggerGoals, blockedGrid)
+                .ToDictionary(entry => (Cell)entry.Key, entry => entry.Value);
+        }
+
+        int startDistance = _field.Distance(start, goal);
+        int bestDistance = startDistance;
+        List<GridCell> closest = [];
+        foreach (GridCell candidate in reachable)
+        {
+            if (candidate == (GridCell)start)
+            {
+                continue;
+            }
+
+            int distance = _field.Distance((Cell)candidate, goal);
+            if (distance < bestDistance)
+            {
+                bestDistance = distance;
+                closest.Clear();
+                closest.Add(candidate);
+            }
+            else if (distance == bestDistance && distance < startDistance)
+            {
+                closest.Add(candidate);
+            }
+        }
+
+        if (closest.Count > 0)
+        {
+            return GridSearch.CostsToGoals(_field, closest, blockedGrid)
+                .ToDictionary(entry => (Cell)entry.Key, entry => entry.Value);
+        }
+
         return costs.ToDictionary(entry => (Cell)entry.Key, entry => entry.Value);
+    }
+
+    private List<GridCell> ReachableWallOpeningTriggers(Combatant actor, Cell start, HashSet<GridCell> reachable)
+    {
+        if (_encounter is null || _field is null || !_encounter.Json.TryGetProperty("triggers", out JsonElement triggers))
+        {
+            return [];
+        }
+
+        List<GridCell> triggerGoals = [];
+        int index = 0;
+        foreach (JsonElement trigger in triggers.EnumerateArray())
+        {
+            string path = $"$.triggers[{index}]";
+            if (!trigger.TryGetProperty("open", out JsonElement openEl))
+            {
+                index++;
+                continue;
+            }
+
+            bool opensClosedCell = false;
+            foreach (JsonElement cellEl in openEl.EnumerateArray())
+            {
+                Cell targetCell = new(cellEl[0].GetInt32(), cellEl[1].GetInt32());
+                if (!_field.Passable(targetCell))
+                {
+                    opensClosedCell = true;
+                    break;
+                }
+            }
+
+            if (!opensClosedCell)
+            {
+                index++;
+                continue;
+            }
+
+            string side = trigger.TryGetProperty("side", out JsonElement sideEl) ? sideEl.GetString()! : "party";
+            bool sideMatches = side switch
+            {
+                "party" => actor.Side == 0,
+                "monsters" => actor.Side != 0,
+                _ => true,
+            };
+            bool once = !trigger.TryGetProperty("once", out JsonElement onceEl) || onceEl.GetBoolean();
+            if (!sideMatches || (once && _firedTriggers.Contains(index)))
+            {
+                index++;
+                continue;
+            }
+
+            if (trigger.TryGetProperty("when", out _) && !EvaluateBool(_encounter, $"{path}.when", TriggerScope(actor)))
+            {
+                index++;
+                continue;
+            }
+
+            JsonElement atEl = trigger.GetProperty("at");
+            GridCell triggerCell = new(atEl[0].GetInt32(), atEl[1].GetInt32());
+            if (triggerCell != (GridCell)start && reachable.Contains(triggerCell))
+            {
+                triggerGoals.Add(triggerCell);
+            }
+
+            index++;
+        }
+
+        return triggerGoals;
     }
 
     /// <summary>The neighbouring cell on the cheapest way to the goal, the first in neighbour order on a tie, or null if none gets closer.</summary>

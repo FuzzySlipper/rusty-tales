@@ -347,14 +347,20 @@ public static partial class DefinitionTypes
             new("each_step", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "identify", "uncurse"])), false, "Operations run on the wearer on each exploration step while this item is equipped (for example healing rings or cursed HP drain); damage and heal need an explicit track."),
             new("use", new ObjectKind(
             [
-                new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "identify", "uncurse", "alter_stat", "alter_level", "check", "if"])), true,
-                    "Non-combat track, condition, identify, uncurse, alter_stat, alter_level, check and if operations performed on the selected party member; damage and heal need an explicit track."),
+                new("target", new EnumKind(["self", "ally", "party", "none"]), false,
+                    "Who the consumable affects: \"ally\" (default; a chosen party member or the user when omitted), \"self\" (only the user), \"party\" (every active party member), or \"none\" (utility items such as locate or return_to_start)."),
+                new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Target | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "identify", "uncurse", "alter_stat", "alter_level", "check", "if"])), false,
+                    "Non-combat track, condition, identify, uncurse, alter_stat, alter_level, check and if operations performed on each recipient (self is the user and target is the recipient; damage and heal need an explicit track)."),
                 new("duration_days", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false,
                     "Optional nonnegative fictional campaign-day expression for conditions applied by this item; evaluated once on use, with time advancing only through authored rest or training."),
                 new("duration_steps", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false,
                     "Optional nonnegative exploration-step expression for conditions applied by this item; evaluated once on use, expiring as the party walks."),
+                new("locate", new BooleanKind(), false, "If true, reports the party's current area, coordinates, facing, zone and adjacent walls/doors."),
+                new("locate_stranded", new BooleanKind(), false, "If true, reports the area and coordinates of any stranded or fallen characters waiting in the dungeon for rescue."),
+                new("return_to_start", new BooleanKind(), false, "If true, teleports the party back to the campaign's start area and entry point."),
+                new("text", new TextKind(), false, "Optional narration printed when the item is used outside combat."),
             ]), false,
-                "An out-of-combat item use. Spends one charge, rolls decay_chance, or consumes the copy (replacing with decay_to if set); campaign use does not support combat rounds or transient condition values."),
+                "An out-of-combat item use via use <member> <item-id> [target]. Spends one charge, rolls decay_chance, or consumes the copy (replacing with decay_to if set); campaign use does not support combat rounds or transient condition values."),
             new("combat_use", new ObjectKind(
             [
                 new("spell", new ReferenceKind("spell"), false, "A spell with a combat effect cast through this item without spending the user's spell slots or prepared copies. Give spell or action."),

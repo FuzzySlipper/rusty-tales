@@ -22,7 +22,7 @@ namespace RustyTales.Core.Campaigns;
 public sealed partial class CampaignRunner
 {
     /// <summary>The commands play understands, for help text and errors.</summary>
-    public const string CommandList = "forward, back, left, right, around, north, east, south, west, talk [direction|name], ask <topic>, bye, mix [member] <recipe>, craft [member] <recipe>, recipes, search [direction], open [direction], pick [direction], force [direction], choose <n>, buy <n>, sell <n>, identify <n>, uncurse <n>, equip <member> <item-id>, unequip <member> <item-id>, move <from> <to>, discard <place>, use <member> <item-id>, identify <member> [place], cast <member> <spell-id> [target], serve <service> <member>, train <member> [level choices], reclass <member> <class>, add <roster>, remove <member>, swap <member> <roster>, pool [member], divvy, recover [n], leave, look, view <member>, status, level <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], milestone <member> [--raise <id>,...] [--swap <from=to>,...] [--feature <id>,...], improve <member>, former <member> on|off";
+    public const string CommandList = "forward, back, left, right, around, north, east, south, west, talk [direction|name], ask <topic>, bye, act <id>, mix [member] <recipe>, craft [member] <recipe>, recipes, search [direction], open [direction], pick [direction], force [direction], choose <n>, buy <n>, sell <n>, identify <n>, uncurse <n>, equip <member> <item-id>, unequip <member> <item-id>, move <from> <to>, discard <place>, use <member> <item-id> [target], identify <member> [place], cast <member> <spell-id> [target], serve <service> <member>, train <member> [level choices], reclass <member> <class>, add <roster>, remove <member>, swap <member> <roster>, pool [member], divvy, recover [n], leave, look, view <member>, status, level <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], milestone <member> [--raise <id>,...] [--swap <from=to>,...] [--feature <id>,...], improve <member>, former <member> on|off";
 
     private const int MaxChainLength = 10_000;
 
@@ -566,7 +566,13 @@ public sealed partial class CampaignRunner
                 Discard(words[1], facts);
                 break;
             case "use" when words.Length == 3 && int.TryParse(words[1], out int useMember):
-                Use(useMember, words[2], dice, facts);
+                Use(useMember, words[2], null, dice, facts);
+                break;
+            case "use" when words.Length == 4 && int.TryParse(words[1], out int useMemberWithTarget) && int.TryParse(words[3], out int useTarget):
+                Use(useMemberWithTarget, words[2], useTarget, dice, facts);
+                break;
+            case "act" when words.Length == 2:
+                Act(words[1], dice, facts);
                 break;
             case "identify" when _state.PendingShop is not null && words.Length == 2 && int.TryParse(words[1], out int identifyNumber):
                 ShopIdentify(identifyNumber, facts);
@@ -721,6 +727,11 @@ public sealed partial class CampaignRunner
                 Former(caller, words[2] == "on", facts);
                 break;
             default:
+                if (words.Length == 1 && TryRunCampaignAction(words[0], dice, facts))
+                {
+                    break;
+                }
+
                 facts.Add(new RefusedFact($"'{command}' is not a command. Commands: {CommandList}."));
                 break;
         }
@@ -1392,6 +1403,8 @@ public sealed partial class CampaignRunner
             case "open":
                 OpenByEvent(evt, json.GetProperty("door").GetString()!, facts);
                 return Next(evt, "$.next");
+            case "move_actor":
+                return MoveActorByEvent(evt);
             case "branch":
                 int index = 0;
                 foreach (JsonElement _ in json.GetProperty("branches").EnumerateArray())

@@ -173,6 +173,18 @@ internal static partial class SessionProjection
                     ["outputs"] = Strings(recipe.Outputs),
                 }).ToArray())
                 : null;
+            projection["hud"] = new JsonArray(runner.EvaluateHud().Select(entry => (JsonNode)new JsonObject
+            {
+                ["id"] = entry.Id,
+                ["label"] = entry.Label,
+                ["value"] = entry.Value,
+                ["slot"] = entry.Slot,
+            }).ToArray());
+            projection["campaignActions"] = new JsonArray(runner.AvailableCampaignActions().Select(action => (JsonNode)new JsonObject
+            {
+                ["id"] = action.Id,
+                ["label"] = action.Label,
+            }).ToArray());
             projection["commands"] = CampaignRunner.CommandList;
             projection["elapsedDays"] = state.ElapsedDays;
             projection["elapsedSteps"] = state.ElapsedSteps;
@@ -251,6 +263,9 @@ internal static partial class SessionProjection
                     ["count"] = copies.Count(),
                     ["identified"] = copies.Key.Identified,
                     ["usable"] = copies.Key.Identified && copies.First().Item.Json.TryGetProperty("use", out _),
+                    ["useTarget"] = copies.Key.Identified && copies.First().Item.Json.TryGetProperty("use", out JsonElement invUseEl)
+                        ? (invUseEl.TryGetProperty("target", out JsonElement invTargetEl) ? invTargetEl.GetString() : "ally")
+                        : null,
                 }).ToArray());
             projection["packs"] = new JsonObject
             {
@@ -1313,6 +1328,7 @@ internal static partial class SessionProjection
             ["formerClasses"] = !character.HasDormantClasses() ? null : character.UsesFormerClasses ? "called" : "waiting",
             ["portrait"] = character.Portrait?.QualifiedId,
             ["portraitPicture"] = character.Portrait is Definition portrait ? Picture(rules, portrait, imageUrl) : null,
+            ["figurePicture"] = CharacterFigure.SheetOf(rules, character) is Definition figureSheet ? Picture(rules, figureSheet, imageUrl) : null,
             ["perception"] = character.Perception is PerceptionState perception ? new JsonObject
             {
                 ["scope"] = perception.Scope,
@@ -1435,6 +1451,9 @@ internal static partial class SessionProjection
             ["kind"] = item.Json.GetProperty("kind").GetString(),
             ["weight"] = item.Json.GetProperty("weight").GetDecimal(),
             ["usable"] = copy.Identified && item.Json.TryGetProperty("use", out _),
+            ["useTarget"] = copy.Identified && item.Json.TryGetProperty("use", out JsonElement useTargetEl)
+                ? (useTargetEl.TryGetProperty("target", out JsonElement targetEl) ? targetEl.GetString() : "ally")
+                : null,
             ["combatUsable"] = copy.Identified && ItemProperties.HasCombatUse(item),
             ["identified"] = copy.Identified,
             ["cursed"] = isEquipped ? copy.Cursed : (copy.Identified && copy.Cursed),

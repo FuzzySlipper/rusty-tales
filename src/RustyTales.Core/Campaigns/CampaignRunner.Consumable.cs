@@ -9,7 +9,7 @@ namespace RustyTales.Core.Campaigns;
 
 public sealed partial class CampaignRunner
 {
-    private void Use(int member, string itemId, DiceRoller dice, List<PlayFact> facts)
+    private void Use(int member, string itemId, int? targetMember, DiceRoller dice, List<PlayFact> facts)
     {
         if (!TryPartyMember(member, "use", out Character character, facts))
         {
@@ -19,14 +19,14 @@ public sealed partial class CampaignRunner
         Pack pack = Packs.PackOf(_state, character);
         if (_rules.Find(DefinitionTypes.Item, itemId, out string? problem) is not Definition item)
         {
-            facts.Add(new RefusedFact($"{problem ?? $"There is no item '{itemId}'."} Use use <member> <item-id> with a usable carried item. Carried: {ItemChoices(pack)}"));
+            facts.Add(new RefusedFact($"{problem ?? $"There is no item '{itemId}'."} Use use <member> <item-id> [target] with a usable carried item. Carried: {ItemChoices(pack)}"));
             return;
         }
 
         int inventoryIndex = pack.IndexOf(item);
         if (inventoryIndex < 0)
         {
-            facts.Add(new RefusedFact($"{item.Name} is not in {PackLabel(character)}. Use use <member> <item-id> with a usable carried item. Carried: {ItemChoices(pack)}"));
+            facts.Add(new RefusedFact($"{item.Name} is not in {PackLabel(character)}. Use use <member> <item-id> [target] with a usable carried item. Carried: {ItemChoices(pack)}"));
             return;
         }
 
@@ -36,7 +36,62 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        JsonElement operations = use.GetProperty("operations");
+        string targetMode = use.TryGetProperty("target", out JsonElement targetEl) ? targetEl.GetString()! : "ally";
+        List<(Character Character, int Member)> recipients = [];
+        switch (targetMode)
+        {
+            case "ally":
+            {
+                if (targetMember is int chosen)
+                {
+                    if (!TryPartyMember(chosen, "use", out Character recipient, facts))
+                    {
+                        return;
+                    }
+
+                    recipients.Add((recipient, chosen));
+                }
+                else
+                {
+                    recipients.Add((character, member));
+                }
+
+                break;
+            }
+            case "self":
+            {
+                if (targetMember is int chosen && chosen != member)
+                {
+                    facts.Add(new RefusedFact($"{item.Name} can only be used on the user ({character.Name})."));
+                    return;
+                }
+
+                recipients.Add((character, member));
+                break;
+            }
+            case "party":
+            {
+                if (targetMember is not null)
+                {
+                    facts.Add(new RefusedFact($"{item.Name} affects the whole party and takes no target member: use {member} {item.Id}."));
+                    return;
+                }
+
+                recipients.AddRange(_state.Party.Select((partyMember, index) => (partyMember, index + 1)));
+                break;
+            }
+            case "none":
+            {
+                if (targetMember is not null)
+                {
+                    facts.Add(new RefusedFact($"{item.Name} takes no target member: use {member} {item.Id}."));
+                    return;
+                }
+
+                break;
+            }
+        }
+
         decimal? durationDays = null;
         if (use.TryGetProperty("duration_days", out _))
         {
@@ -93,7 +148,20 @@ public sealed partial class CampaignRunner
             facts.Add(new ItemDecayFact(character.Name, item, decayedTo));
         }
 
-        ApplySceneOperations(item, "$.use.operations", operations, character, member, dice, facts, durationDays, durationSteps: durationSteps);
+        if (use.TryGetProperty("text", out JsonElement textValue) && textValue.GetString() is string text && !string.IsNullOrWhiteSpace(text))
+        {
+            facts.Add(new TextFact(text));
+        }
+
+        if (use.TryGetProperty("operations", out JsonElement operations))
+        {
+            foreach ((Character recipient, int recipientMember) in recipients)
+            {
+                ApplySceneOperations(item, "$.use.operations", operations, recipient, recipientMember, dice, facts, durationDays, character, member, durationSteps);
+            }
+        }
+
+        ApplyFieldUtilities(use, dice, facts);
     }
 
     private void AdvanceStep(DiceRoller dice, List<PlayFact> facts)

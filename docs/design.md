@@ -700,13 +700,23 @@ Combat is built so that no die convention is assumed:
   `antimagic: true` (dispelling step-timed and `"magic"`-tagged conditions on
   entry and blocking field and combat spells while standing there), and
   `spinner: true` (silently rotating party facing deterministically on entry).
-- **Area actors (`actors` and `talk`).** Areas may declare named interactive
-  NPCs under `actors` (`id`, `name`, `at`, `sprite`, `movement: "still" |
+- **Area actors (`actors`, `talk`, and `move_actor`).** Areas may declare named interactive
+  NPCs or parked vehicles under `actors` (`id`, `name`, `at`, `sprite`, `movement: "still" |
   "wander"`, optional `when`, and `event` or `scene`). Active actors render on
   the map, block stepping onto their cell, take deterministic cardinal steps on
   party movement when `movement == "wander"` without blocking doors or cell
   events, persist positions in `SaveFile`, and respond to `talk [direction|name]`
-  (plus clickable `Talk` controls in the Game UI).
+  (plus clickable `Talk` controls in the Game UI). A `move_actor` event
+  (`actor`, optional `area`, optional `at: [x, y]`, `next`?) moves or parks a
+  declared actor at explicit coordinates or at the party's current cell (saved
+  in `SaveFile` under `actor_positions`), enabling park-anywhere ships, mounts,
+  or mobile NPCs purely in data.
+- **Declarative campaign HUD and actions (`hud`, `actions`).** Campaigns may
+  declare `hud` readouts (`id`?, `label`, `value` expression, `when`?, `slot`:
+  `"context" | "top"`) evaluated live against campaign and area variables and
+  projected in `SessionProjection`, and `actions` (`id`, `label`, `when`?,
+  `event`) exposed both as CLI commands (`act <id>` or direct `<id>`) and as UI
+  buttons in the Game's context panel.
 - **Periodic step events (`step_events`).** Both `campaign` and `area` may
   declare `step_events` (`{ "every": N, "when"?: expr, "event": id }`) that run
   deterministically whenever `campaign.steps % every == 0` after an exploration
@@ -720,7 +730,7 @@ Combat is built so that no die convention is assumed:
   recipes with `recipes` and execute them with `mix [member] <recipe>` or
   `craft [member] <recipe>` (or through the Game UI's `Craft` drawer). All
   inputs are validated atomically before anything is consumed.
-- **Puzzle-room floor triggers (`triggers`).** Both `area` and `encounter` may
+- **Puzzle-room floor triggers (`triggers`) and sealed-room movement.** Both `area` and `encounter` may
   declare floor `triggers` (`id`?, `at`, `when`?, `once`?, `text`?, `set`?,
   `event`?, plus `open` door / `open_cells` wall coords on `area` and `side`:
   `"party"|"monsters"|"any"` + `open` terrain coords on `encounter`). Stepping
@@ -729,7 +739,18 @@ Combat is built so that no die convention is assumed:
   stepping onto a trigger during tactical combat clears obstacle cells on the
   live `CombatField` immediately (and survives live-combat save/restore),
   emits a `FieldTriggerFact`, and applies variable updates and post-combat
-  events when the fight resolves.
+  events when the fight resolves. In automated tactical combat, when a solid
+  barrier completely separates a combatant from its target, movement falls back
+  first to a reachable wall-opening trigger matching the combatant's side (recomputing
+  its route immediately once the wall opens) and otherwise advances to the closest
+  reachable cell toward the target.
+- **Consumable field parity (`item.use`).** Out-of-combat consumables support
+  `use <member> <item-id> [target]` with `target` (`"ally"` defaulting to the
+  user when `[target]` is omitted, `"self"`, `"party"`, or `"none"`), optional
+  `operations` (with `self` as user and `target` as recipient), `duration_days`,
+  `duration_steps`, `locate`, `locate_stranded`, `return_to_start`, and `text`
+  — matching `spell.field` capabilities for mixed spells, gems, sextants, and
+  escape scrolls.
 - **Events and keyword scenes.** These are UA-style event chains, written as data. Event types
   include text, question/menu, keyword/topic `ask` dialogue (also authored via
   `scene` nodes with `ask: { prompt?, suggested?, keywords, _default?, bye? }`,

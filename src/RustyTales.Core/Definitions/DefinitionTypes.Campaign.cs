@@ -115,6 +115,23 @@ public static partial class DefinitionTypes
         new("event", new ReferenceKind("event"), true, "Event (or lowered scene) to run when the step interval matches."),
     ]));
 
+    internal static readonly ListKind HudFieldKind = new(new ObjectKind(
+    [
+        new("id", new TextKind(), false, "Optional stable identifier for this HUD readout (defaults to hud_<index>)."),
+        new("label", new TextKind(), true, "Short display label shown beside the value (for example \"Wind\", \"Moons\", or \"Food\")."),
+        new("value", new ExpressionKind(null, Roots.Campaign | Roots.Area), true, "Expression evaluated live against campaign/area variables and rendered as text (number, text or boolean)."),
+        new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard; the readout is shown only while this holds."),
+        new("slot", new EnumKind(["top", "context"]), false, "Where the UI places this readout: \"context\" (default, in the bottom-right context panel) or \"top\" (in the top status strip)."),
+    ]));
+
+    internal static readonly ListKind ActionsFieldKind = new(new ObjectKind(
+    [
+        new("id", new TextKind(), true, "Unique single-token action identifier invoked via `act <id>` or `<id>` (for example \"board\", \"disembark\", or \"meditate\")."),
+        new("label", new TextKind(), true, "Short button label shown in the context panel (for example \"Board Ship\" or \"Meditate\")."),
+        new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard; the action is offered and runnable only while this holds."),
+        new("event", new ReferenceKind("event"), true, "Event (or lowered scene) run when the player invokes this action."),
+    ]));
+
     internal static readonly ListKind AreaTriggersFieldKind = new(new ObjectKind(
     [
         new("id", new TextKind(), false, "Optional trigger identifier."),
@@ -309,6 +326,8 @@ public static partial class DefinitionTypes
             new("skin", new ReferenceKind("skin"), false, "How the Game's panels look while this campaign plays, unless the player picks another skin."),
             new("party_sprites", PartySpritesFieldKind, false, "Optional conditional figure sheet overrides for the party token in overhead areas (for example a ship, horse or balloon while a transport variable is set; first matching entry wins)."),
             new("step_events", StepEventsFieldKind, false, "Optional periodic exploration step events (for example food upkeep or torch countdowns) run every N steps across the campaign."),
+            new("hud", HudFieldKind, false, "Optional declarative HUD readouts evaluated live against campaign/area variables (for example wind, moons, torches, or quest counters) and projected into the UI."),
+            new("actions", ActionsFieldKind, false, "Optional declarative exploration actions invoked via `act <id>` or `<id>` (and rendered as UI buttons) whenever their guard holds, running an authored event or scene."),
             new("starting_party", new ListKind(new ReferenceKind("npc")), false, "Pre-authored NPC characters who start the campaign as the party. When present, single-player play in the Game skips party creation and `tales play` needs no `--party` files."),
             new("starting_roster", new ListKind(new ReferenceKind("npc")), false, "Optional pre-authored NPC characters who start in the campaign's reserve roster, ready to be added at a tavern event."),
             new("wipe", new ObjectKind(

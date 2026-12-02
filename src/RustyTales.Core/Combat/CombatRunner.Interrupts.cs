@@ -107,7 +107,7 @@ public sealed partial class CombatRunner
         public required bool Provokes { get; init; }
         public required bool Escape { get; init; }
         public required HashSet<Cell> Blocked { get; init; }
-        public Dictionary<Cell, int>? ToGoal { get; init; }
+        public Dictionary<Cell, int>? ToGoal { get; set; }
         public decimal Spent { get; set; }
         public int Steps { get; set; }
         public Cell? PendingStep { get; set; }
@@ -1082,7 +1082,7 @@ public sealed partial class CombatRunner
         HashSet<Cell> blocked = BlockedCellsForMove(actor);
         Definition owner = _rules.Find(DefinitionTypes.Action, state.OwnerId, out string? problem)
             ?? throw new ArgumentException(problem ?? $"Unknown movement action '{state.OwnerId}'.", nameof(continuation));
-        Dictionary<Cell, int>? toGoal = state.Away ? null : CostsToReach(goal, state.Within, blocked);
+        Dictionary<Cell, int>? toGoal = state.Away ? null : CostsToReach(actor, state.Here, goal, state.Within, blocked);
         Scope scope = new(actor.Creature, target.Creature);
         return new MovementContinuation
         {
@@ -1659,7 +1659,15 @@ public sealed partial class CombatRunner
             movement.Steps++;
             movement.PendingStep = null;
             movement.EnemyIndex = 0;
-            CheckFieldTriggers(movement.Actor, step);
+            if (CheckFieldTriggers(movement.Actor, step) && !movement.Away)
+            {
+                movement.ToGoal = CostsToReach(
+                    movement.Actor,
+                    movement.Here,
+                    movement.Target.Creature.Position!.Value,
+                    movement.Within,
+                    movement.Blocked);
+            }
         }
 
         if (movement.Steps > 0)
@@ -1748,13 +1756,14 @@ public sealed partial class CombatRunner
         _movementContinuation = null;
     }
 
-    private void CheckFieldTriggers(Combatant actor, Cell at)
+    private bool CheckFieldTriggers(Combatant actor, Cell at)
     {
         if (_encounter is null || _field is null || !_encounter.Json.TryGetProperty("triggers", out JsonElement triggers))
         {
-            return;
+            return false;
         }
 
+        bool openedAny = false;
         int index = 0;
         foreach (JsonElement trigger in triggers.EnumerateArray())
         {
@@ -1840,10 +1849,17 @@ public sealed partial class CombatRunner
                 }
             }
 
+            if (opened.Count > 0)
+            {
+                openedAny = true;
+            }
+
             string? text = trigger.TryGetProperty("text", out JsonElement textEl) ? textEl.GetString() : null;
             Record(new FieldTriggerFact(actor.DisplayName, at, opened, text, eventId), subject: actor);
             index++;
         }
+
+        return openedAny;
     }
 
     private Scope TriggerScope(Combatant actor)

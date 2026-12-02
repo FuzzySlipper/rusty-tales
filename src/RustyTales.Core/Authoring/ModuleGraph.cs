@@ -707,6 +707,30 @@ public static class ModuleGraphBuilder
             }
         }
 
+        if (campaignDef is not null && campaignDef.Json.TryGetProperty("actions", out JsonElement campActions))
+        {
+            int idx = 0;
+            foreach (JsonElement actionEntry in campActions.EnumerateArray())
+            {
+                if (TryRef(rules, campaignDef, $"$.actions[{idx}].event") is Definition actionEvt
+                    && eventsById.ContainsKey(actionEvt.QualifiedId))
+                {
+                    reachableEvents.Add(actionEvt.QualifiedId);
+                    if (startAreaId is not null)
+                    {
+                        eventAreas[actionEvt.QualifiedId].Add(startAreaId);
+                    }
+
+                    if (triggersByEvent.TryGetValue(actionEvt.QualifiedId, out List<GraphEventTrigger>? actionTriggers))
+                    {
+                        actionTriggers.Add(new GraphEventTrigger("action", null, null, null, TryString(actionEntry, "id"), TryString(actionEntry, "when"), false));
+                    }
+                }
+
+                idx++;
+            }
+        }
+
         bool changed = true;
         while (changed)
         {
@@ -1578,6 +1602,33 @@ public static class ModuleGraphBuilder
                 }
 
                 idx++;
+            }
+        }
+
+        if (areaDef.Json.TryGetProperty("wandering", out JsonElement wanderingEl))
+        {
+            if (TryRef(rules, areaDef, "$.wandering.event") is Definition wanderEvt)
+            {
+                actorEventIds.Add(wanderEvt.QualifiedId);
+                if (triggersByEvent.TryGetValue(wanderEvt.QualifiedId, out List<GraphEventTrigger>? wanderTriggers))
+                {
+                    wanderTriggers.Add(new GraphEventTrigger("wandering", areaDef.QualifiedId, null, null, null, TryString(wanderingEl, "when"), false));
+                }
+            }
+
+            if (wanderingEl.TryGetProperty("zones", out JsonElement zonesEl))
+            {
+                foreach (JsonProperty zoneProp in zonesEl.EnumerateObject())
+                {
+                    if (TryRef(rules, areaDef, $"$.wandering.zones.{zoneProp.Name}.event") is Definition zoneWanderEvt)
+                    {
+                        actorEventIds.Add(zoneWanderEvt.QualifiedId);
+                        if (triggersByEvent.TryGetValue(zoneWanderEvt.QualifiedId, out List<GraphEventTrigger>? zoneTriggers))
+                        {
+                            zoneTriggers.Add(new GraphEventTrigger("wandering", areaDef.QualifiedId, null, null, zoneProp.Name, TryString(zoneProp.Value, "when"), false));
+                        }
+                    }
+                }
             }
         }
 

@@ -152,6 +152,20 @@ public static class EventTypes
         ],
         """{ "type": "event", "id": "open_gate", "kind": "open", "door": "gate", "next": "through" }""");
 
+    public static DefinitionType MoveActor { get; } = new(
+        "move_actor",
+        "Moves or parks a named actor in the current area (or another named area) to the party's current cell or explicit [x, y] coordinates, persisted across turns and saves.",
+        [
+            new("actor", new TextKind(), true, "The actor ID declared in the target area's actors list."),
+            new("area", new ReferenceKind("area"), false, "Optional target area; omit to move an actor in the current area."),
+            new("at", new ListKind(new IntegerKind(), 2), false, "Optional destination [x, y] cell; omit to park the actor at the party's current cell (requires the target area to be the current area)."),
+            Next,
+            Picture,
+            Sound,
+            Music,
+        ],
+        """{ "type": "event", "id": "park_ship", "kind": "move_actor", "actor": "ship", "next": "on_shore" }""");
+
     public static DefinitionType Branch { get; } = new(
         "branch",
         "Goes to the first event whose condition holds.",
@@ -399,7 +413,7 @@ public static class EventTypes
         ],
         """{ "type": "event", "id": "camp", "kind": "rest", "text": "You rest and pray.", "tracks": ["classic:spells_1"], "resting": "classic:natural", "periods": 1 }""");
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Text, Perception, Check, Effect, Menu, Ask, Combat, Set, Open, Branch, Teleport, Treasure, Rest, Experience, Give, Take, Pay, Milestone, Improve, SpellReward, Shop, Temple, Training, Tavern, Vault, Join, Dismiss, End];
+    public static IReadOnlyList<DefinitionType> All { get; } = [Text, Perception, Check, Effect, Menu, Ask, Combat, Set, Open, MoveActor, Branch, Teleport, Treasure, Rest, Experience, Give, Take, Pay, Milestone, Improve, SpellReward, Shop, Temple, Training, Tavern, Vault, Join, Dismiss, End];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(kind => kind.Name == name);
 }
