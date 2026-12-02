@@ -1,0 +1,223 @@
+{
+ "1": {
+  "class_type": "UNETLoader",
+  "inputs": {
+   "unet_name": "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+   "weight_dtype": "default"
+  }
+ },
+ "2": {
+  "class_type": "CLIPLoader",
+  "inputs": {
+   "clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+   "type": "minimax",
+   "device": "default"
+  }
+ },
+ "3": {
+  "class_type": "VAELoader",
+  "inputs": {
+   "vae_name": "minimax_h3_video_vae_fp16.safetensors"
+  }
+ },
+ "21": {
+  "class_type": "LoadVideo",
+  "inputs": {
+   "file": "shaded.mp4"
+  }
+ },
+ "22": {
+  "class_type": "GetVideoComponents",
+  "inputs": {
+   "video": [
+    "21",
+    0
+   ]
+  }
+ },
+ "20": {
+  "class_type": "MiniMaxH3ReferenceToVideo",
+  "inputs": {
+   "clip": [
+    "2",
+    0
+   ],
+   "vae": [
+    "3",
+    0
+   ],
+   "prompt": "<Video 1> is a guide to the camera path, viewpoint, timing and studio lighting. The camera orbits smoothly once 360 degrees around one stationary figure from a fixed elevated 25-degree overhead angle, at an even speed and fixed distance: starting at the front view, passing round the right side at one quarter, directly behind at halfway, round the left side at three quarters, and returning smoothly to the opening front view. <Picture 1> is the approved front appearance of an athletic medieval fantasy adventurer in his late twenties with short tousled dark-brown hair, wearing a simple fitted oatmeal-linen arming tunic with laced front collar and fitted long sleeves, a plain dark-brown leather belt with small brass buckle, fitted slate-charcoal wool breeches, and mid-calf dark-brown cuffed leather boots; no armor, no cape, no cloak, no weapon. Keep that exact face, hair, proportions, fitted clothes, colours, and 2D painted illustration style consistently in every view including the back and sides: confident dark-umber pen-and-ink contour lines and opaque matte gouache colour planes in the classic 1990s fantasy RPG style of Larry Elmore and Brom. The figure stands perfectly still in the exact symmetrical neutral A-pose of <Video 1>, feet planted shoulder-width apart, arms straight and held slightly away from the hips with open relaxed hands. Plain flat solid pure bright green backdrop (#00FF00), soft even neutral studio lighting from all directions, no floor, no cast shadow, no props. Only the camera moves. The figure does not turn, shift, breathe or sway.",
+   "width": 1088,
+   "height": 1088,
+   "length": 73,
+   "ref_image_size": "match",
+   "ref_videos.ref_video_0": [
+    "22",
+    0
+   ],
+   "ref_images.ref_image_0": [
+    "10",
+    0
+   ]
+  }
+ },
+ "10": {
+  "class_type": "LoadImage",
+  "inputs": {
+   "image": "ref_front.png"
+  }
+ },
+ "25": {
+  "class_type": "VRAM_Debug",
+  "inputs": {
+   "empty_cache": true,
+   "gc_collect": true,
+   "unload_all_models": true,
+   "any_input": [
+    "20",
+    0
+   ]
+  }
+ },
+ "4": {
+  "class_type": "LoraLoaderModelOnly",
+  "inputs": {
+   "model": [
+    "1",
+    0
+   ],
+   "lora_name": "minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors",
+   "strength_model": 1.0
+  }
+ },
+ "60p": {
+  "class_type": "ModelPatchLoader",
+  "inputs": {
+   "name": "minimax_h3_fun_controlnet_union_pruned_int8_convrot.safetensors"
+  }
+ },
+ "70c": {
+  "class_type": "LoadVideo",
+  "inputs": {
+   "file": "depth.mp4"
+  }
+ },
+ "80c": {
+  "class_type": "GetVideoComponents",
+  "inputs": {
+   "video": [
+    "70c",
+    0
+   ]
+  }
+ },
+ "90c": {
+  "class_type": "MiniMaxH3FunControlNetApply",
+  "inputs": {
+   "model": [
+    "4",
+    0
+   ],
+   "model_patch": [
+    "60p",
+    0
+   ],
+   "vae": [
+    "3",
+    0
+   ],
+   "strength": 0.5,
+   "start_percent": 0.0,
+   "end_percent": 1.0,
+   "control_video": [
+    "80c",
+    0
+   ]
+  }
+ },
+ "30": {
+  "class_type": "KSamplerSelect",
+  "inputs": {
+   "sampler_name": "res_multistep"
+  }
+ },
+ "31": {
+  "class_type": "BasicScheduler",
+  "inputs": {
+   "model": [
+    "90c",
+    0
+   ],
+   "scheduler": "simple",
+   "steps": 4,
+   "denoise": 1.0
+  }
+ },
+ "32": {
+  "class_type": "BasicGuider",
+  "inputs": {
+   "model": [
+    "90c",
+    0
+   ],
+   "conditioning": [
+    "25",
+    0
+   ]
+  }
+ },
+ "33": {
+  "class_type": "RandomNoise",
+  "inputs": {
+   "noise_seed": 410201
+  }
+ },
+ "34": {
+  "class_type": "SamplerCustomAdvanced",
+  "inputs": {
+   "noise": [
+    "33",
+    0
+   ],
+   "guider": [
+    "32",
+    0
+   ],
+   "sampler": [
+    "30",
+    0
+   ],
+   "sigmas": [
+    "31",
+    0
+   ],
+   "latent_image": [
+    "20",
+    1
+   ]
+  }
+ },
+ "35": {
+  "class_type": "VAEDecode",
+  "inputs": {
+   "samples": [
+    "34",
+    0
+   ],
+   "vae": [
+    "3",
+    0
+   ]
+  }
+ },
+ "36": {
+  "class_type": "SaveImage",
+  "inputs": {
+   "images": [
+    "35",
+    0
+   ],
+   "filename_prefix": "puppet-orbit/adventurer_base"
+  }
+ }
+}

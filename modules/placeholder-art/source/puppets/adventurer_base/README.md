@@ -1,0 +1,62 @@
+# adventurer_base (modular base VDTM character)
+
+An unarmed, unarmored neutral humanoid base body in the **Rusty Dagger** concept art style, built end-to-end through all 9 Pipeline Lineage stages (including the 3D `mannequin` stage) on 2026-12-02. It serves as the modular base figure onto which helmets, armor, outfits, and socketed weapons (`weapon_l`, `weapon_r`, `head_attach`) attach at runtime.
+
+## Style & Resolution
+
+- **Style:** `rusty-dagger-concept` (Krea 2 Turbo + Brom `0.35` + Larry Elmore `0.45` + Retro Dark Fantasy `0.45` LoRA mix — crisp dark-umber ink contour lines, matte 1990s PC RPG gouache planes, and a well-lit readable face).
+- **Template:** `modular-base-front` (symmetrical straight-on A-pose with wide arm-to-hip and leg separation).
+- **Seed:** `4102` picked from candidates `4101–4103` (recorded in `generation.json`).
+- **Resolution:** Higher-fidelity tier than `archmage` (`20k tris / 256px`):
+  - Proxy mesh: **32,000 tris** (`16,002` verts), `h/160` voxel remesh (`thicken=1.0`), pitch-corrected 4-view conditioning.
+  - VDTM pack: **384px** max texture dimension (`208×384` color, `104×192` depth, 24 views, `2.356 MB` `.rvdtm`, `8.962 MB` VRAM).
+  - Clips: `idle`, `walk`, `attack`, `recoil`.
+  - Sockets: `weapon_l`, `weapon_r`, `head_attach`.
+
+## Quality Report (`orbit/vdtm/report.json`)
+
+| Metric | Value |
+| --- | --- |
+| Mannequin framing gate | `pass` (`0` clipped px, `82.8%` vertical fill, `21.44 cm` arm clearance, `0.0 cm` symmetry error) |
+| Alignment IoU (`fit.align_iou`) | `0.8533` |
+| Multi-view agreement (`fit.views_agree.mean`) | `0.9182` (min `0.8904`) |
+| Perforation (`fit.perforation.holes_mean`) | `0.21` (max `2`, max area `0.0004`) |
+| Unseen surface area | `2.73%` (`head 0.91%`, `torso 0.40%`) |
+| Own-view MAE | `7.46` (`fallback 0.0%`) |
+| `walk` stretch / inside-out | `0.13%` / `0.00%` (`p99 = 1.181`) |
+| `attack` stretch / inside-out | `2.25%` / `0.07%` (`p99 = 1.337`) |
+| Engine `rusty asset check` (`export/adventurer_base.vdtm`) | `admitted: true`, `diagnostics: []` |
+
+## Rebuild
+
+From the `rusty-tales` root, with `puppet-studio` checked out beside it (GPU steps ran on `192.168.1.20:8188`):
+
+```bash
+CHAR=modules/placeholder-art/source/puppets/adventurer_base
+
+# 1–2. Concept & Reference drafts (pick seed 4102 -> source.png)
+PUPPET_STUDIO_COMFY=192.168.1.20:8188 ../puppet-studio/bin/puppet run "$CHAR" reference -- --from-record
+
+# 3. 3D Mannequin & Framing Gate
+../puppet-studio/bin/puppet run "$CHAR" mannequin -- --template modular-base-front --hands open --pitch 25
+
+# 4. Orbit Guide (depth + shaded turntable from mannequin.json)
+../puppet-studio/bin/puppet run "$CHAR" orbit-guide
+
+# 5. Orbit Video & 24-View Cutout Bank (seed 410201)
+PUPPET_STUDIO_COMFY=192.168.1.20:8188 ../puppet-studio/bin/puppet-studio orbit run "$CHAR" --comfy 192.168.1.20:8188 --seed 410201
+../puppet-studio/bin/puppet run "$CHAR" orbit-bank
+
+# 6. Higher-Resolution Proxy Mesh (32k tris, h/160)
+PUPPET_STUDIO_COMFY=192.168.1.20:8188 ../puppet-studio/bin/puppet run "$CHAR" proxy-mesh -- --tris 32000 --voxel-div 160
+
+# 7. Rig & VDTM Quality Report
+../puppet-studio/bin/puppet run "$CHAR" rig
+
+# 8. VDTM Pack (384px) & Preview Strip
+../puppet-studio/bin/puppet run "$CHAR" vdtm-pack -- --max-tex-dim 384 --clips idle,walk,attack,recoil
+
+# 9. Rusty Engine Export & Admission Check
+../puppet-studio/bin/puppet run "$CHAR" vdtm-export -- --name adventurer_base
+rusty asset check "$CHAR/export/adventurer_base.vdtm"
+```

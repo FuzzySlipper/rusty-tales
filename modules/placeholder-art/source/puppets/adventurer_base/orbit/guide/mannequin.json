@@ -1,0 +1,120 @@
+{
+  "spec": "puppet-mannequin/1",
+  "archetype": "humanoid",
+  "source": "template:modular-base-front",
+  "height_m": 1.72,
+  "hands": "open",
+  "joints": {
+    "head": [
+      0.0,
+      1.5936,
+      0.0
+    ],
+    "neck": [
+      0.0,
+      1.4265,
+      0.0
+    ],
+    "r_shoulder": [
+      -0.1956,
+      1.3613,
+      0.0
+    ],
+    "r_elbow": [
+      -0.2935,
+      1.0964,
+      -0.0163
+    ],
+    "r_wrist": [
+      -0.3791,
+      0.8437,
+      0.0326
+    ],
+    "l_shoulder": [
+      0.1956,
+      1.3613,
+      0.0
+    ],
+    "l_elbow": [
+      0.2935,
+      1.0964,
+      -0.0163
+    ],
+    "l_wrist": [
+      0.3791,
+      0.8437,
+      0.0326
+    ],
+    "r_hip": [
+      -0.106,
+      0.8967,
+      0.0
+    ],
+    "r_knee": [
+      -0.1182,
+      0.4728,
+      0.0204
+    ],
+    "r_ankle": [
+      -0.1264,
+      0.0611,
+      -0.0122
+    ],
+    "r_toe": [
+      -0.1345,
+      0.0,
+      0.106
+    ],
+    "l_hip": [
+      0.106,
+      0.8967,
+      0.0
+    ],
+    "l_knee": [
+      0.1182,
+      0.4728,
+      0.0204
+    ],
+    "l_ankle": [
+      0.1264,
+      0.0611,
+      -0.0122
+    ],
+    "l_toe": [
+      0.1345,
+      0.0,
+      0.106
+    ]
+  },
+  "proportions": {
+    "head_rx": 0.1141,
+    "head_ry": 0.1386,
+    "head_rz": 0.1233,
+    "neck": 0.0387,
+    "chest": 0.155,
+    "waist": 0.128,
+    "shoulder_bridge": 0.068,
+    "pauldron": 0.065,
+    "upperarm": 0.045,
+    "forearm": 0.0381,
+    "fist": 0.0401,
+    "thigh": 0.0675,
+    "shin": 0.0491,
+    "foot": 0.038
+  },
+  "framing": {
+    "pitch_deg": 25.0,
+    "fill_frac": 0.8722,
+    "frames": 73,
+    "size": 1088,
+    "path": "level",
+    "lighting": "even",
+    "target_offset": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "depth_half_range_m": 0.45
+  },
+  "primitives": []
+}
