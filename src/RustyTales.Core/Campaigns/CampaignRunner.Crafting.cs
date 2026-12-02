@@ -16,7 +16,8 @@ public sealed record RecipeSummary(
     bool CanCraft,
     bool HasCheck,
     IReadOnlyList<string> Inputs,
-    IReadOnlyList<string> Outputs);
+    IReadOnlyList<string> Outputs,
+    IReadOnlyList<bool> CanCraftByMember);
 
 public sealed partial class CampaignRunner
 {
@@ -176,14 +177,17 @@ public sealed partial class CampaignRunner
             return [];
         }
 
-        Character? crafter = member >= 1 && member <= _state.Party.Count ? _state.Party[member - 1] : _state.Party.FirstOrDefault();
+        int selectedIndex = member >= 1 && member <= _state.Party.Count ? member - 1 : 0;
         List<RecipeSummary> result = [];
         foreach (Definition recipe in recipes)
         {
             bool available = !recipe.Json.TryGetProperty("when", out _) || IsTrue(recipe, "$.when");
             List<string> inputLabels = DescribeRecipeEntries(recipe, "inputs");
             List<string> outputLabels = DescribeRecipeEntries(recipe, "outputs");
-            bool canCraft = available && crafter is not null && CheckRecipeInputs(recipe, crafter, dice: null, out _);
+            List<bool> byMember = _state.Party
+                .Select(partyMember => available && CheckRecipeInputs(recipe, partyMember, dice: null, out _))
+                .ToList();
+            bool canCraft = selectedIndex < byMember.Count && byMember[selectedIndex];
             result.Add(new RecipeSummary(
                 recipe.Id,
                 recipe.QualifiedId,
@@ -193,7 +197,8 @@ public sealed partial class CampaignRunner
                 canCraft,
                 recipe.Json.TryGetProperty("check", out _),
                 inputLabels,
-                outputLabels));
+                outputLabels,
+                byMember));
         }
 
         return result;

@@ -167,6 +167,7 @@ internal static partial class SessionProjection
                     ["description"] = recipe.Description,
                     ["available"] = recipe.Available,
                     ["canCraft"] = recipe.CanCraft,
+                    ["canCraftByMember"] = new JsonArray(recipe.CanCraftByMember.Select(can => (JsonNode)can).ToArray()),
                     ["hasCheck"] = recipe.HasCheck,
                     ["inputs"] = Strings(recipe.Inputs),
                     ["outputs"] = Strings(recipe.Outputs),

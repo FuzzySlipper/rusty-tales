@@ -14,6 +14,7 @@ using RustyTales.Core.Expressions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Game;
+using RustyTales.Game.Presentation;
 
 namespace RustyTales.Tests;
 
@@ -1017,5 +1018,360 @@ public sealed class StepEventsRecipesAndTriggersTests
                 Assert.Contains("\"triggers\"", output);
             }
         }
+    }
+
+    [Fact]
+    public void RecipeProjection_ReportsPerMemberCraftability_WhenMember1LacksManaAndMember2HasMana()
+    {
+        using TempModules scratch = new();
+        WriteCampaignFixture(scratch.Root);
+        string campPath = Path.Combine(scratch.Root, "puzzle-camp", "campaign.json");
+        string json = File.ReadAllText(campPath);
+
+        // Add a second party member (Cyrus) who has 10 mana while Aurelia starts with 0 mana.
+        json = json.Replace(
+            """
+                    "mana": { "current": 10, "max": 10 }
+            """,
+            """
+                    "mana": { "current": 0, "max": 10 }
+            """).Replace(
+            """
+                "starting_party": ["aurelia"]
+            """,
+            """
+                "starting_party": ["aurelia", "cyrus"]
+            """).Replace(
+            """
+              {
+                "type": "encounter",
+                "id": "wandering_golem",
+            """,
+            """
+              {
+                "type": "npc",
+                "id": "cyrus",
+                "character": {
+                  "name": "Cyrus",
+                  "creation": "alchemy-rules:standard",
+                  "levels": [{ "class": "alchemy-rules:alchemist", "gain": 16 }],
+                  "experience": 0,
+                  "attributes": { "wit": 12 },
+                  "tracks": {
+                    "life": { "current": 10, "max": 16 },
+                    "mana": { "current": 10, "max": 10 }
+                  },
+                  "balances": {},
+                  "equipment": [],
+                  "pack": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "encounter",
+                "id": "wandering_golem",
+            """);
+        File.WriteAllText(campPath, json);
+
+        string rulesPak = EngineContentTests.Pack(Path.Combine(scratch.Root, "alchemy-rules"), scratch);
+        string artPak = EngineContentTests.Pack(Path.Combine(scratch.Root, "puzzle-art"), scratch);
+        string campPak = EngineContentTests.Pack(Path.Combine(scratch.Root, "puzzle-camp"), scratch);
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            GameSession session = new(new ModuleLibrary(_ =>
+            [
+                ProductContentBundle.OpenContainer(engine.Content, rulesPak),
+                ProductContentBundle.OpenContainer(engine.Content, artPak),
+                ProductContentBundle.OpenContainer(engine.Content, campPak),
+            ]));
+            session.Refresh();
+            string bundle = Assert.Single(session.Campaigns).Bundle;
+            using (JsonDocument open = JsonDocument.Parse(JsonSerializer.Serialize(new { action = "open", campaign = bundle, seed = "88" })))
+            {
+                GameCommands.Run(session, engine, open.RootElement);
+            }
+
+            JsonObject projection = SessionProjection.Build(session);
+            JsonObject mendProj = projection["recipes"]!.AsArray()
+                .OfType<JsonObject>()
+                .Single(r => r["id"]?.GetValue<string>() == "mend_self");
+            Assert.False(mendProj["canCraft"]!.GetValue<bool>());
+            bool[] byMember = mendProj["canCraftByMember"]!.AsArray().Select(n => n!.GetValue<bool>()).ToArray();
+            Assert.Equal([false, true], byMember);
+
+            // Member 1 fails (0 mana); Member 2 succeeds (10 -> 6 mana, life 10 -> 16).
+            using (JsonDocument craft1 = JsonDocument.Parse("""{ "action": "play", "command": "craft 1 mend_self" }"""))
+            {
+                GameCommands.Run(session, engine, craft1.RootElement);
+            }
+
+            Assert.Equal(10m, session.Runner!.State.Party[1].Tracks["life"].Current);
+
+            using (JsonDocument craft2 = JsonDocument.Parse("""{ "action": "play", "command": "craft 2 mend_self" }"""))
+            {
+                GameCommands.Run(session, engine, craft2.RootElement);
+            }
+
+            Assert.Equal(16m, session.Runner!.State.Party[1].Tracks["life"].Current);
+            Assert.Equal(6m, session.Runner!.State.Party[1].Tracks["mana"].Current);
+        });
+    }
+
+    [Fact]
+    public void CombatScene_RefreshesExplicitTerrainAndTilemapWalls_WhenEncounterTriggerOpensWall_AndAfterReload()
+    {
+        using TempModules scratch = new();
+        (ModuleSet set, CampaignRunner runner) = StartCampaign(scratch.Root);
+        runner.DefaultCombatControl = CombatControlMode.Manual;
+
+        // Enter puzzle_room_fight (explicit terrain with 3 '#' walls at (2,0), (2,1), (2,2)).
+        runner.Execute("east", DeterministicRandom.Shared);
+        runner.Execute("east", DeterministicRandom.Shared);
+        runner.Execute("east", DeterministicRandom.Shared);
+        Assert.NotNull(runner.State.PendingCombat);
+
+        CombatObservation beforeObs = runner.ObserveCombat(DeterministicRandom.Shared)!;
+        CombatField beforeField = CombatField.ForPending(set.Rules!, runner.State.PendingCombat!)!;
+        string fightKey = runner.State.PendingCombat!.Continuation.RandomScope!;
+
+        // Step onto (1,1) to open wall (2,1).
+        CombatDecision decision = beforeObs.PendingDecision!;
+        CombatActionChoice moveChoice = decision.Actions.Single(a => a.ActionId.EndsWith(":step_move", StringComparison.Ordinal));
+        CampaignCombatCommandResult afterMove = runner.SubmitCombat(
+            new CombatCommand.UseAction(decision.ActorId, moveChoice.Id, [], [new Cell(1, 1)]),
+            DeterministicRandom.Shared);
+        Assert.True(afterMove.Accepted, afterMove.Reason);
+        CombatObservation afterObs = afterMove.Observation;
+        CombatField afterField = CombatField.ForPending(set.Rules!, runner.State.PendingCombat!)!;
+
+        // Save and reload mid-fight.
+        string saved = SaveFile.ToJson(runner.State, set);
+        List<ModuleDiagnostic> saveProblems = [];
+        CampaignState reloadedState = SaveFile.Read(Encoding.UTF8.GetBytes(saved), "tactical-wall.json", set, saveProblems)!;
+        Assert.Empty(saveProblems);
+        CampaignRunner reloaded = new(set.Rules!, reloadedState);
+        CombatObservation reloadedObs = reloaded.ObserveCombat(DeterministicRandom.Shared)!;
+        CombatField reloadedField = CombatField.ForPending(set.Rules!, reloaded.State.PendingCombat!)!;
+
+        // Also build a tilemap-backed tactical floor (same 5x3 layout with '#' at (2,0), (2,1), (2,2)) to verify tilemap wall replacement!
+        Definition tilesetDef = set.Rules!.Find(DefinitionTypes.Tileset, "puzzle-art:room_tiles", out _)!;
+        TilesetDefinition tileset = set.Rules.Tilesets[tilesetDef];
+        ResolvedTilemap tacticalTilemap = AutoTiler.Resolve(tileset, [["..#..", "..#..", "..#.."]], zoom: null);
+        (int Width, int Height) sheetSize = set.Rules.ImageSizes[tileset.Sheet];
+
+        // Verify AreaMesh.Tilemap replaces the wall tile UV at (2,1) with the floor tile UV when openedCells contains (2,1).
+        AreaGeometry closedMesh = AreaMesh.Tilemap(tacticalTilemap, tileset.Sheet, sheetSize);
+        AreaGeometry openedMesh = AreaMesh.Tilemap(tacticalTilemap, tileset.Sheet, sheetSize, new HashSet<(int X, int Y)> { (2, 1) });
+        int cell21VertexStart = ((1 * 5) + 2) * 4; // row 1, col 2 -> 4 vertices per quad
+        Assert.NotEqual(closedMesh.Uvs[cell21VertexStart].X, openedMesh.Uvs[cell21VertexStart].X);
+        Assert.Equal(closedMesh.Uvs[0].X, openedMesh.Uvs[cell21VertexStart].X); // matches floor '.' tile at (0,0)
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            using Material plain = engine.Graphics.CreateMaterial(new MaterialRequest(
+                new Color(0.5f, 0.5f, 0.5f, 1f),
+                default,
+                0.95f,
+                new Color(1, 1, 1, 1),
+                System.Numerics.Vector3.Zero,
+                0,
+                false));
+            using CombatScene explicitScene = new(engine.Graphics, plain);
+
+            // Explicit terrain: 3 terrain wall pieces before trigger -> 2 after trigger -> 2 after reload.
+            List<AppearanceFact> factsBefore = [];
+            explicitScene.Show(fightKey, "tactical", beforeObs, _ => null, _ => null, beforeField, null, null, null, factsBefore);
+            int wallsBefore = factsBefore.Count(f => f.ObjectId >= 100_000 && f.Visible);
+            Assert.Equal(3, wallsBefore);
+
+            List<AppearanceFact> factsAfter = [];
+            explicitScene.Show(fightKey, "tactical", afterObs, _ => null, _ => null, afterField, null, null, null, factsAfter);
+            int wallsAfter = factsAfter.Count(f => f.ObjectId >= 100_000 && f.Visible);
+            Assert.Equal(2, wallsAfter);
+
+            explicitScene.Leave();
+            List<AppearanceFact> factsReloaded = [];
+            explicitScene.Show(fightKey, "tactical", reloadedObs, _ => null, _ => null, reloadedField, null, null, null, factsReloaded);
+            int wallsReloaded = factsReloaded.Count(f => f.ObjectId >= 100_000 && f.Visible);
+            Assert.Equal(2, wallsReloaded);
+
+            // Tilemap encounter: floor appearance rebuilds when openedCells changes and stays rebuilt after reload.
+            using CombatScene tiledScene = new(engine.Graphics, plain);
+            var tiled = (tacticalTilemap, plain, tileset.Sheet, sheetSize);
+            List<AppearanceFact> tiledBefore = [];
+            tiledScene.Show(fightKey, "tactical", beforeObs, _ => null, _ => null, beforeField, null, null, null, tiledBefore, tiled);
+            Appearance floorBefore = tiledBefore.Single(f => f.ObjectId == 100).Appearance;
+
+            List<AppearanceFact> tiledAfter = [];
+            tiledScene.Show(fightKey, "tactical", afterObs, _ => null, _ => null, afterField, null, null, null, tiledAfter, tiled);
+            Appearance floorAfter = tiledAfter.Single(f => f.ObjectId == 100).Appearance;
+            Assert.NotSame(floorBefore, floorAfter);
+        });
+    }
+
+    [Fact]
+    public void EncounterTriggerInteractiveEvent_PreservesRemainingTriggersAndOnWin_AcrossPauseAndSave()
+    {
+        using TempModules scratch = new();
+        WriteCampaignFixture(scratch.Root);
+        string campPath = Path.Combine(scratch.Root, "puzzle-camp", "campaign.json");
+        string json = File.ReadAllText(campPath);
+
+        // Add two floor triggers on puzzle_room_fight:
+        //   Trigger 1 at (1,1): opens (2,1) AND queues an interactive menu event (trigger_menu).
+        //   Trigger 2 at (2,1): queues a second event (second_trigger_evt) setting second_trigger_count += 1.
+        // Plus add on_win: "win_reward_evt" (setting win_reward_count += 1) on trigger_puzzle_fight!
+        json = json.Replace(
+            """
+              { "type": "variable", "id": "vault_opened", "value_type": "boolean", "initial": "false" },
+            """,
+            """
+              { "type": "variable", "id": "vault_opened", "value_type": "boolean", "initial": "false" },
+              { "type": "variable", "id": "menu_choice_ran", "value_type": "number", "initial": "0" },
+              { "type": "variable", "id": "second_trigger_count", "value_type": "number", "initial": "0" },
+              { "type": "variable", "id": "win_reward_count", "value_type": "number", "initial": "0" },
+            """).Replace(
+            """
+                  {
+                    "id": "slab_plate",
+                    "at": [1, 1],
+                    "side": "party",
+                    "once": true,
+                    "text": "The stone slab grinds away!",
+                    "open": [[2, 1]],
+                    "set": { "room_cleared": "true" },
+                    "event": "vault_unlocked"
+                  }
+            """,
+            """
+                  {
+                    "id": "slab_plate",
+                    "at": [1, 1],
+                    "side": "party",
+                    "once": true,
+                    "text": "The stone slab grinds away!",
+                    "open": [[2, 1]],
+                    "set": { "room_cleared": "true" },
+                    "event": "trigger_menu"
+                  },
+                  {
+                    "id": "second_plate",
+                    "at": [1, 0],
+                    "side": "party",
+                    "once": true,
+                    "text": "A second rune flares!",
+                    "event": "second_trigger_evt"
+                  }
+            """).Replace(
+            """
+              {
+                "type": "event",
+                "id": "trigger_puzzle_fight",
+                "kind": "combat",
+                "combat": "alchemy-rules:skirmish",
+                "encounter": "puzzle_room_fight",
+                "party_start": [0, 1],
+                "monsters_start": [4, 1]
+              },
+            """,
+            """
+              {
+                "type": "event",
+                "id": "trigger_menu",
+                "kind": "menu",
+                "text": "Inspect the mechanism?",
+                "options": [
+                  { "label": "Take the crystal", "next": "menu_choice_evt" }
+                ]
+              },
+              {
+                "type": "event",
+                "id": "menu_choice_evt",
+                "kind": "set",
+                "variable": "menu_choice_ran",
+                "value": "campaign.var.menu_choice_ran + 1"
+              },
+              {
+                "type": "event",
+                "id": "second_trigger_evt",
+                "kind": "set",
+                "variable": "second_trigger_count",
+                "value": "campaign.var.second_trigger_count + 1"
+              },
+              {
+                "type": "event",
+                "id": "win_reward_evt",
+                "kind": "set",
+                "variable": "win_reward_count",
+                "value": "campaign.var.win_reward_count + 1"
+              },
+              {
+                "type": "event",
+                "id": "trigger_puzzle_fight",
+                "kind": "combat",
+                "combat": "alchemy-rules:skirmish",
+                "encounter": "puzzle_room_fight",
+                "party_start": [0, 1],
+                "monsters_start": [4, 1],
+                "on_win": "win_reward_evt"
+              },
+            """);
+        File.WriteAllText(campPath, json);
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(scratch.Root, "puzzle-camp"), [scratch.Root]);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics.Select(d => d.Message)));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 99);
+        CampaignRunner runner = new(rules, state);
+        runner.DefaultCombatControl = CombatControlMode.Manual;
+        runner.Begin(DeterministicRandom.Shared);
+
+        // Enter puzzle_room_fight.
+        runner.Execute("east", DeterministicRandom.Shared);
+        runner.Execute("east", DeterministicRandom.Shared);
+        runner.Execute("east", DeterministicRandom.Shared);
+        Assert.NotNull(runner.State.PendingCombat);
+
+        // Move onto (1,1) then (1,0) in one path: fires BOTH Trigger 1 (trigger_menu + opens (2,1)) and Trigger 2 (second_trigger_evt)!
+        CombatObservation obs0 = runner.ObserveCombat(DeterministicRandom.Shared)!;
+        string actorId = obs0.PendingDecision!.ActorId;
+        CombatActionChoice move0 = obs0.PendingDecision.Actions.Single(a => a.ActionId.EndsWith(":step_move", StringComparison.Ordinal));
+        CampaignCombatCommandResult step1 = runner.SubmitCombat(
+            new CombatCommand.UseAction(actorId, move0.Id, [], [new Cell(1, 1), new Cell(1, 0)]),
+            DeterministicRandom.Shared);
+        Assert.True(step1.Accepted, step1.Reason);
+
+        // Hand control to Automatic: Aurelia steps through (2,1) (triggering second_plate!) and defeats the golem.
+        CampaignCombatCommandResult finish = runner.SetCombatController(actorId, CombatControlMode.Automatic, DeterministicRandom.Shared);
+        Assert.True(finish.Accepted, finish.Reason);
+        Assert.Null(runner.State.PendingCombat);
+
+        // Trigger 1 opened the interactive menu; Trigger 2 and on_win are queued in PendingEvents!
+        Assert.NotNull(runner.State.PendingMenu);
+        Assert.Equal("trigger_menu", runner.State.PendingMenu!.Id);
+        Assert.Equal(2, runner.State.PendingEvents.Count);
+        Assert.Equal(0m, runner.State.Variables["menu_choice_ran"].Number);
+        Assert.Equal(0m, runner.State.Variables["second_trigger_count"].Number);
+        Assert.Equal(0m, runner.State.Variables["win_reward_count"].Number);
+
+        // Save mid-menu and reload: PendingMenu and PendingEvents both survive!
+        string midMenuSave = SaveFile.ToJson(runner.State, set);
+        List<ModuleDiagnostic> saveProblems = [];
+        CampaignState restoredState = SaveFile.Read(Encoding.UTF8.GetBytes(midMenuSave), "mid-menu.json", set, saveProblems)!;
+        Assert.Empty(saveProblems);
+        Assert.Equal(2, restoredState.PendingEvents.Count);
+        CampaignRunner restored = new(rules, restoredState);
+
+        // Resolve the menu choice: menu_choice_evt, second_trigger_evt, AND on_win (win_reward_evt) ALL run exactly once!
+        restored.Execute("choose 1", DeterministicRandom.Shared);
+        Assert.Null(restored.State.PendingMenu);
+        Assert.Empty(restored.State.PendingEvents);
+        Assert.Equal(1m, restored.State.Variables["menu_choice_ran"].Number);
+        Assert.Equal(1m, restored.State.Variables["second_trigger_count"].Number);
+        Assert.Equal(1m, restored.State.Variables["win_reward_count"].Number);
     }
 }

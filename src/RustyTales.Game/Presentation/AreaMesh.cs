@@ -190,7 +190,15 @@ internal static class AreaMesh
         {
             foreach (TileGlyph candidate in ts.Tiles.Values)
             {
-                if (candidate.Passable && !candidate.Door && candidate.Tile is int floorTile)
+                if (!candidate.Passable || candidate.Door)
+                {
+                    continue;
+                }
+
+                int? frameOption = candidate.Tile
+                    ?? (candidate.Variants.Count > 0 ? candidate.Variants[0] : (int?)null)
+                    ?? candidate.Autotile?.BaseFrame;
+                if (frameOption is int floorTile)
                 {
                     fallbackFloorFrame = floorTile;
                     break;

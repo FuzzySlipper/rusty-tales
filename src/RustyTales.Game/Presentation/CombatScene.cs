@@ -327,7 +327,8 @@ internal sealed class CombatScene : IDisposable
         (ResolvedTilemap Tilemap, Material Material, Definition Sheet, (int Width, int Height) Size)? tiledFloor = null)
     {
         string rosterSignature = string.Join(",", observation.Combatants.Select(member => $"{member.Id}:{(member.Identified ? 1 : 0)}:{member.Row}"));
-        string sceneKey = $"{fightKey}@{presentation}#{rosterSignature}";
+        string openedSignature = string.Join(",", observation.OpenedCells.OrderBy(c => c.X).ThenBy(c => c.Y).Select(c => $"{c.X}:{c.Y}"));
+        string sceneKey = $"{fightKey}@{presentation}#{rosterSignature}@{openedSignature}";
         if (sceneKey != _fightKey)
         {
             Build(sceneKey, presentation, observation, lookFor, terrainFor, field, floor, backdrop, roomWalls, tiledFloor);
@@ -490,9 +491,12 @@ internal sealed class CombatScene : IDisposable
         bool useTiledFloor = !stageMode && tiledFloor is not null;
         int floorMargin = stageMode ? 4 : 0;
         int floorDepthExtra = stageMode ? 4 : 0;
+        HashSet<(int X, int Y)>? openedCoords = observation.OpenedCells.Count > 0
+            ? observation.OpenedCells.Select(cell => (cell.X, cell.Y)).ToHashSet()
+            : null;
         _floorPlacement = new Transform(new Vector3(-floorMargin, 0, 0), Quaternion.Identity, Vector3.One);
         AreaGeometry geometry = useTiledFloor
-            ? AreaMesh.Tilemap(tiledFloor!.Value.Tilemap, tiledFloor.Value.Sheet, tiledFloor.Value.Size)
+            ? AreaMesh.Tilemap(tiledFloor!.Value.Tilemap, tiledFloor.Value.Sheet, tiledFloor.Value.Size, openedCoords)
             : AreaMesh.Floor(_width + (floorMargin * 2), _depth + floorDepthExtra, floor?.Frame);
         Material floorMat = useTiledFloor
             ? tiledFloor!.Value.Material

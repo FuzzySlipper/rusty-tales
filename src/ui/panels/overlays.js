@@ -351,7 +351,7 @@ export function createOverlay(send, ui) {
   };
 
   let craftMemberIndex = 0;
-  const craft = (view) => {
+  const craft = (view, open) => {
     const recipes = (view.recipes ?? []).filter((recipe) => recipe.available);
     const party = view.party ?? [];
     if (craftMemberIndex >= party.length) {
@@ -368,17 +368,21 @@ export function createOverlay(send, ui) {
           select.value = String(craftMemberIndex);
           select.addEventListener('change', () => {
             craftMemberIndex = Number(select.value) || 0;
+            render(view, open);
           });
           return select;
         })())]
       : [];
     const rows = recipes.map((recipe) => {
+      const canCraft = Array.isArray(recipe.canCraftByMember) && craftMemberIndex < recipe.canCraftByMember.length
+        ? Boolean(recipe.canCraftByMember[craftMemberIndex])
+        : Boolean(recipe.canCraft);
       const btn = button('Craft', () => {
         const who = party.length > 1 ? `${craftMemberIndex + 1} ` : '';
         send({ action: 'play', command: `craft ${who}${recipe.id}` });
       }, { 'data-focus-key': `craft:run:${recipe.id}` });
-      btn.disabled = busy || !recipe.canCraft;
-      if (!recipe.canCraft) {
+      btn.disabled = busy || !canCraft;
+      if (!canCraft) {
         btn.title = 'Missing required ingredients or resources.';
       }
       const summary = `${recipe.name}${recipe.hasCheck ? ' (check)' : ''}`;
@@ -437,7 +441,7 @@ export function createOverlay(send, ui) {
     if (open?.kind === 'member' && view.screen === 'play') {
       content = member(view, open.index);
     } else if (open?.kind === 'craft' && view.screen === 'play') {
-      content = craft(view);
+      content = craft(view, open);
     }
 
     if (!content && view.screen === 'play') {

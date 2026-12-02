@@ -28,7 +28,7 @@ public static class SaveFile
 
     private static readonly string[] Fields =
     [
-        "format", "modules", "extensions", "campaign", "seed", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "found_secrets", "opened_doors", "opened_cells", "fired", "pending_menu", "pending_ask", "ask_keywords", "actor_positions", "pending_check", "pending_pay", "selected_member", "pending_loot", "pending_shop", "pending_temple", "pending_training", "pending_tavern", "pending_vault", "vault_items", "vault_balances", "pending_combat", "elapsed_days", "elapsed_steps", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs", "roster", "stranded",
+        "format", "modules", "extensions", "campaign", "seed", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "found_secrets", "opened_doors", "opened_cells", "fired", "pending_menu", "pending_ask", "ask_keywords", "actor_positions", "pending_check", "pending_pay", "selected_member", "pending_loot", "pending_events", "pending_shop", "pending_temple", "pending_training", "pending_tavern", "pending_vault", "vault_items", "vault_balances", "pending_combat", "elapsed_days", "elapsed_steps", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs", "roster", "stranded",
     ];
 
     public static string ToJson(CampaignState state, ModuleSet set) => ToJson(state, set, state.PendingCombat);
@@ -154,6 +154,17 @@ public static class SaveFile
                 foreach (Definition table in state.PendingLootTables)
                 {
                     writer.WriteStringValue(table.QualifiedId);
+                }
+
+                writer.WriteEndArray();
+            }
+
+            if (state.PendingEvents.Count > 0)
+            {
+                writer.WriteStartArray("pending_events");
+                foreach (Definition queued in state.PendingEvents)
+                {
+                    writer.WriteStringValue(queued.QualifiedId);
                 }
 
                 writer.WriteEndArray();
@@ -801,6 +812,32 @@ public static class SaveFile
                         }
 
                         lootIdx++;
+                    }
+                }
+            }
+
+            if (root.TryGetProperty("pending_events", out JsonElement pendingEvents))
+            {
+                if (pendingEvents.ValueKind != JsonValueKind.Array)
+                {
+                    Error("$.pending_events", "pending_events must be an array of event IDs.");
+                }
+                else
+                {
+                    int eventIdx = 0;
+                    foreach (JsonElement entry in pendingEvents.EnumerateArray())
+                    {
+                        if (entry.ValueKind != JsonValueKind.String
+                            || _rules.Find(DefinitionTypes.Event, entry.GetString()!, out _) is not Definition queuedEvt)
+                        {
+                            Error($"$.pending_events[{eventIdx}]", "Each pending_events entry must name a valid event definition.");
+                        }
+                        else
+                        {
+                            state.PendingEvents.Add(queuedEvt);
+                        }
+
+                        eventIdx++;
                     }
                 }
             }

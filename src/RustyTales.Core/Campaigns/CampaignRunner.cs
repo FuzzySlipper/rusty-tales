@@ -154,9 +154,14 @@ public sealed partial class CampaignRunner
         {
             SyncPendingCombat(_state.PendingCombat!);
             DiceRoller dice = _combatDice!;
-            if (_combat!.Phase == CombatPhase.Ended && CompleteCombat(dice, facts) is Definition next)
+            if (_combat!.Phase == CombatPhase.Ended)
             {
-                RunChain(next, dice, facts);
+                if (CompleteCombat(dice, facts) is Definition next)
+                {
+                    RunChain(next, dice, facts);
+                }
+
+                DrainPendingEvents(dice, facts);
             }
         }
 
@@ -720,7 +725,23 @@ public sealed partial class CampaignRunner
                 break;
         }
 
+        if (!_state.Ended && !IsAwaitingInput() && _state.PendingEvents.Count > 0)
+        {
+            DrainPendingEvents(dice, facts);
+            EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+        }
+
         return facts;
+    }
+
+    private void DrainPendingEvents(DiceRoller dice, List<PlayFact> facts)
+    {
+        while (!_state.Ended && !IsAwaitingInput() && _state.PendingEvents.Count > 0)
+        {
+            Definition next = _state.PendingEvents[0];
+            _state.PendingEvents.RemoveAt(0);
+            RunChain(next, dice, facts);
+        }
     }
 
     /// <summary>Whether the party's current cell is pitch dark and no party member has a "light"-tagged condition or equipped item.</summary>
@@ -2019,28 +2040,32 @@ public sealed partial class CampaignRunner
 
         if (outcome != FightOutcome.Lost && result.TriggerEventIds is { Count: > 0 } triggerEventIds)
         {
+            List<Definition> queued = [];
             foreach (string triggerEventId in triggerEventIds)
             {
-                if (_state.Ended || IsAwaitingInput())
-                {
-                    break;
-                }
-
                 if (_rules.Find(DefinitionTypes.Event, triggerEventId, out _) is Definition triggerEvt)
                 {
-                    RunChain(triggerEvt, dice, facts);
+                    queued.Add(triggerEvt);
                 }
             }
 
-            if (_state.Ended || IsAwaitingInput())
+            if (next is not null)
             {
-                return null;
+                queued.Add(next);
+                next = null;
+            }
+
+            if (queued.Count > 0)
+            {
+                _state.PendingEvents.InsertRange(0, queued);
+                DrainPendingEvents(dice, facts);
             }
         }
 
         if (outcome == FightOutcome.Lost && next is null)
         {
             _state.PendingLootTables.Clear();
+            _state.PendingEvents.Clear();
             if (_state.Campaign.Json.TryGetProperty("wipe", out JsonElement wipe))
             {
                 Definition strandedArea = _state.Area;

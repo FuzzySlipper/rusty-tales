@@ -132,6 +132,9 @@ public sealed class CampaignState
     /// <summary>Loot tables deferred from a won combat event with <c>defer_loot: true</c> until a downstream treasure event claims them.</summary>
     public List<Definition> PendingLootTables { get; } = [];
 
+    /// <summary>Queued follow-up events (such as remaining encounter-trigger events and post-combat outcome continuations) waiting for the current interactive pause to finish.</summary>
+    public List<Definition> PendingEvents { get; } = [];
+
     /// <summary>Items deposited in the campaign's town vault, preserving item copy state (identification, charges, curses).</summary>
     public Pack VaultPack { get; } = new();
 
