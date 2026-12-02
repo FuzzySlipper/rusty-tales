@@ -369,6 +369,46 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
         return combatant;
     }
 
+    /// <summary>
+    /// Rebuilds equipment- and item-derived <see cref="Uses"/> and <see cref="Reactions"/>
+    /// after equipped/carried items are consumed, decayed into replacements, or restored
+    /// from a combat continuation snapshot.
+    /// </summary>
+    internal void RefreshUsesAndReactions(RuleSet rules, Definition combat)
+    {
+        if (Character is not Character character)
+        {
+            return;
+        }
+
+        List<UseOption> rebuilt = character.Spells
+            .Where(spell => spell.Json.TryGetProperty("effect", out _))
+            .SelectMany(spell => ReadUse(rules, spell, spell.Json.GetProperty("effect"), "$.effect", Creature.Equipment)
+                .Select(use => use with { Name = spell.Name, Spell = spell }))
+            .ToList();
+        rebuilt.AddRange(Creature.ClassLevels.Keys
+            .Concat(Creature.Features.Distinct())
+            .SelectMany(source => ReadUses(rules, source, "$.actions", Creature.Equipment)));
+        foreach (CombatItemCopy copy in Items)
+        {
+            if (!copy.Identified || copy.Consumed || !ItemProperties.HasCombatUse(copy.Item))
+            {
+                continue;
+            }
+
+            rebuilt.AddRange(ReadItemCombatUse(rules, copy));
+        }
+
+        rebuilt = rebuilt.DistinctBy(use => (use.Action, use.Name, use.ItemKey)).ToList();
+        rebuilt.AddRange(ReadUses(rules, combat, "$.actions", Creature.Equipment)
+            .Where(common => !rebuilt.Any(own => own.Action == common.Action && own.Name == common.Name)));
+
+        Uses.Clear();
+        Uses.AddRange(rebuilt);
+        Reactions.Clear();
+        AddReactions(rules, Creature.ClassLevels.Keys.Concat(Creature.Features.Distinct()));
+    }
+
     private static List<UseOption> ReadItemCombatUse(RuleSet rules, CombatItemCopy copy)
     {
         JsonElement combatUse = copy.Item.Json.GetProperty("combat_use");

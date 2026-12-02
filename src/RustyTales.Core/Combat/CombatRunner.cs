@@ -911,6 +911,7 @@ public sealed partial class CombatRunner
                 actor.Creature.Equipment.Remove(original);
             }
 
+            RefreshUsesForItemChange(actor, copy);
             if (trackedUses)
             {
                 Record(new CombatItemDecayFact(actor.DisplayName, original.Name, null), before, actor);
@@ -934,8 +935,24 @@ public sealed partial class CombatRunner
                 }
             }
 
+            RefreshUsesForItemChange(actor, copy);
             Record(new CombatItemDecayFact(actor.DisplayName, original.Name, replacement.Name), before, actor);
         }
+    }
+
+    private void RefreshUsesForItemChange(Combatant actor, CombatItemCopy copy)
+    {
+        if (copy.IsSharedPack)
+        {
+            foreach (Combatant ally in _sides[actor.Side].Members)
+            {
+                ally.RefreshUsesAndReactions(_rules, _combat);
+            }
+
+            return;
+        }
+
+        actor.RefreshUsesAndReactions(_rules, _combat);
     }
 
     /// <summary>

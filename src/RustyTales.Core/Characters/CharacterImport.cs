@@ -850,7 +850,19 @@ public static class CharacterImport
 
         foreach (JsonElement entry in equipment.EnumerateArray())
         {
-            if (entry.ValueKind != JsonValueKind.String || entry.GetString() is not string raw)
+            string? raw = null;
+            if (entry.ValueKind == JsonValueKind.String)
+            {
+                raw = entry.GetString();
+            }
+            else if (entry.ValueKind == JsonValueKind.Object
+                && entry.TryGetProperty("item", out JsonElement itemEl)
+                && itemEl.ValueKind == JsonValueKind.String)
+            {
+                raw = itemEl.GetString();
+            }
+
+            if (string.IsNullOrWhiteSpace(raw))
             {
                 continue;
             }
@@ -868,7 +880,39 @@ public static class CharacterImport
                 continue;
             }
 
-            character.Equipment.Add(item);
+            ItemCopy defaults = ItemCopy.Default(item);
+            bool identified = defaults.Identified;
+            bool cursed = defaults.Cursed;
+            int? charges = defaults.Charges;
+
+            if (entry.ValueKind == JsonValueKind.Object)
+            {
+                if (entry.TryGetProperty("identified", out JsonElement idEl)
+                    && idEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    identified = idEl.GetBoolean();
+                }
+
+                if (entry.TryGetProperty("cursed", out JsonElement cursedEl)
+                    && cursedEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    cursed = cursedEl.GetBoolean();
+                }
+
+                if (entry.TryGetProperty("charges", out JsonElement chargesEl))
+                {
+                    if (chargesEl.ValueKind == JsonValueKind.Null)
+                    {
+                        charges = null;
+                    }
+                    else if (chargesEl.ValueKind == JsonValueKind.Number && chargesEl.TryGetInt32(out int parsedCharges) && parsedCharges >= 0)
+                    {
+                        charges = parsedCharges;
+                    }
+                }
+            }
+
+            character.Equipment.Add(new ItemCopy(item, identified, cursed, charges));
         }
     }
 

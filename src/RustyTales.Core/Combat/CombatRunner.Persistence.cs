@@ -481,6 +481,7 @@ public sealed partial class CombatRunner
             {
                 member.Creature.Equipment.Clear();
                 member.Creature.Equipment.AddRange(restoredEquipment);
+                member.RefreshUsesAndReactions(_rules, _combat);
             }
         }
     }

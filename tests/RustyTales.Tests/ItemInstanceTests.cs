@@ -530,6 +530,243 @@ public sealed class ItemInstanceTests
         Assert.Contains(ruleBad.Diagnostics, d => d.Rule == "item.combat-use" && d.JsonPath!.EndsWith(".combat_use.spell", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void CharacterExportAndImportPreservesPerCopyEquipmentState()
+    {
+        using TempModules modules = new();
+        WriteFixtureRuleset(modules);
+        modules.Write("art/module.json", """
+            { "format": 1, "id": "art", "kind": "assets", "version": "0.1.0", "title": "Empty Art", "requires": [], "provenance": "Test" }
+            """);
+        modules.Write("tale/module.json", """
+            { "format": 1, "id": "tale", "kind": "campaign", "version": "0.1.0", "title": "Import Equipment Tale",
+              "requires": [{ "id": "rules", "version": "^0.1.0" }, { "id": "art", "version": "^0.1.0" }], "provenance": "Test" }
+            """);
+        modules.Write("tale/campaign.json", """
+            { "type": "campaign", "id": "tale", "name": "Import Equipment Tale",
+              "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 1 } }
+            """);
+        modules.Write("tale/hall.json", """
+            { "type": "area", "id": "hall", "name": "Hall",
+              "map": ["+--+", "|  |", "+--+"],
+              "entries": { "in": { "at": [0, 0], "facing": "east" } } }
+            """);
+        modules.Write("tale/items.json", """
+            [
+              {
+                "type": "item", "id": "charged_staff", "name": "Charged Staff", "kind": "weapon",
+                "unknown_name": "?Staff", "cost": 120, "currency": "rules:gold", "weight": 2,
+                "charges": 3, "parameters": { "damage": "4" },
+                "combat_use": { "spell": "rules:spark" }
+              }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "tale"), [modules.Root]);
+        Assert.Empty(set.Diagnostics);
+        RuleSet rules = set.Rules!;
+
+        List<ModuleDiagnostic> problems = [];
+        Character guard = CharacterRules.Create(
+            rules,
+            Character.StampsOf(set),
+            new CreationRequest("Sera", "rules:guard", null, Attributes: new Dictionary<string, decimal> { ["mind"] = 12 }),
+            new DiceRoller(DeterministicRandom.Shared, 1, "test.guard"),
+            problems)!;
+        Assert.Empty(problems);
+
+        Definition chargedStaff = rules.Find(DefinitionTypes.Item, "tale:charged_staff", out _)!;
+        Definition cursedBand = rules.Find(DefinitionTypes.Item, "rules:cursed_band", out _)!;
+        guard.Equipment.Add(new ItemCopy(chargedStaff, Identified: false, Cursed: false, Charges: 1));
+        guard.Equipment.Add(new ItemCopy(cursedBand, Identified: true, Cursed: false, Charges: null));
+
+        string exported = CharacterFile.ToJson(guard);
+        using JsonDocument doc = JsonDocument.Parse(exported);
+        JsonElement equipmentArray = doc.RootElement.GetProperty("equipment");
+        Assert.Equal(2, equipmentArray.GetArrayLength());
+        Assert.Equal(JsonValueKind.Object, equipmentArray[0].ValueKind);
+        Assert.Equal(JsonValueKind.Object, equipmentArray[1].ValueKind);
+
+        CharacterImportResult imported = CharacterImport.Import(doc.RootElement, "sera.json", set);
+        Assert.True(imported.Succeeded, string.Join("; ", imported.Problems.Select(p => p.Message)));
+        Character importedChar = imported.Character!;
+        Assert.Equal(2, importedChar.Equipment.Count);
+
+        ItemCopy importedStaff = importedChar.Equipment.CopyAt(0);
+        Assert.Equal(chargedStaff, importedStaff.Item);
+        Assert.False(importedStaff.Identified);
+        Assert.False(importedStaff.Cursed);
+        Assert.Equal(1, importedStaff.Charges);
+
+        ItemCopy importedBand = importedChar.Equipment.CopyAt(1);
+        Assert.Equal(cursedBand, importedBand.Item);
+        Assert.True(importedBand.Identified);
+        Assert.False(importedBand.Cursed);
+        Assert.Null(importedBand.Charges);
+
+        // Bare string entries in older character files still import with item defaults.
+        JsonObject legacy = JsonNode.Parse(exported)!.AsObject();
+        legacy["equipment"] = new JsonArray("rules:cursed_band");
+        using JsonDocument legacyDoc = JsonDocument.Parse(legacy.ToJsonString());
+        CharacterImportResult legacyImport = CharacterImport.Import(legacyDoc.RootElement, "legacy.json", set);
+        Assert.True(legacyImport.Succeeded);
+        ItemCopy legacyBand = Assert.Single(legacyImport.Character!.Equipment.Copies);
+        Assert.Equal(cursedBand, legacyBand.Item);
+        Assert.True(legacyBand.Cursed);
+    }
+
+    [Fact]
+    public void EquippedWeaponDecayAndConsumptionRefreshFromItemActionsLiveAndAcrossReload()
+    {
+        using TempModules modules = new();
+        WriteFixtureRuleset(modules);
+        modules.Write("art/module.json", """
+            { "format": 1, "id": "art", "kind": "assets", "version": "0.1.0", "title": "Empty Art", "requires": [], "provenance": "Test" }
+            """);
+        modules.Write("tale/module.json", """
+            { "format": 1, "id": "tale", "kind": "campaign", "version": "0.1.0", "title": "Weapon Decay Tale",
+              "requires": [{ "id": "rules", "version": "^0.1.0" }, { "id": "art", "version": "^0.1.0" }], "provenance": "Test" }
+            """);
+        modules.Write("tale/campaign.json", """
+            { "type": "campaign", "id": "tale", "name": "Weapon Decay Tale",
+              "start": { "area": "hall", "entry": "in" }, "party": { "min": 2, "max": 2 } }
+            """);
+        modules.Write("tale/hall.json", """
+            { "type": "area", "id": "hall", "name": "Hall",
+              "map": ["+--+--+", "|     |", "+--+--+"],
+              "cells": [{ "at": [1, 0], "event": "fight", "once": true }],
+              "entries": { "in": { "at": [0, 0], "facing": "east" } } }
+            """);
+        modules.Write("tale/defs.json", """
+            [
+              {
+                "type": "class", "id": "weapon_master", "name": "Weapon Master",
+                "levels": [{ "xp": 0, "hp": "30" }],
+                "actions": [
+                  { "action": "rules:strike", "from_item": "weapon" },
+                  { "action": "rules:mend", "amount": "1" }
+                ]
+              },
+              {
+                "type": "item", "id": "heavy_decay_staff", "name": "Heavy Decay Staff", "kind": "weapon",
+                "cost": 100, "currency": "rules:gold", "weight": 2,
+                "decay_chance": 1, "decay_to": "rules:plain_staff",
+                "parameters": { "damage": "7" },
+                "combat_use": { "spell": "rules:spark" }
+              },
+              {
+                "type": "item", "id": "fragile_blade", "name": "Fragile Blade", "kind": "weapon",
+                "cost": 100, "currency": "rules:gold", "weight": 2,
+                "charges": 1,
+                "parameters": { "damage": "6" },
+                "combat_use": { "spell": "rules:spark" }
+              },
+              {
+                "type": "monster", "id": "troll", "name": "Troll", "xp": 50,
+                "tracks": { "rules:hp": "60" }, "stats": { "mind": 3 },
+                "actions": [{ "action": "rules:strike", "damage": "1" }]
+              },
+              { "type": "encounter", "id": "troll_pack", "name": "Troll", "monsters": [{ "monster": "troll", "count": "1" }] },
+              { "type": "event", "id": "fight", "kind": "combat", "encounter": "troll_pack", "combat": "rules:standard" }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "tale"), [modules.Root]);
+        Assert.Empty(set.Diagnostics);
+        RuleSet rules = set.Rules!;
+
+        List<ModuleDiagnostic> problems = [];
+        Character hero1 = CharacterRules.Create(
+            rules,
+            Character.StampsOf(set),
+            new CreationRequest("Kael", "tale:weapon_master", null, Attributes: new Dictionary<string, decimal> { ["mind"] = 18 }),
+            new DiceRoller(DeterministicRandom.Shared, 1, "test.hero1"),
+            problems)!;
+        Character hero2 = CharacterRules.Create(
+            rules,
+            Character.StampsOf(set),
+            new CreationRequest("Lyra", "tale:weapon_master", null, Attributes: new Dictionary<string, decimal> { ["mind"] = 14 }),
+            new DiceRoller(DeterministicRandom.Shared, 2, "test.hero2"),
+            problems)!;
+        Assert.Empty(problems);
+
+        Definition heavyStaff = rules.Find(DefinitionTypes.Item, "tale:heavy_decay_staff", out _)!;
+        Definition fragileBlade = rules.Find(DefinitionTypes.Item, "tale:fragile_blade", out _)!;
+        hero1.Equipment.Add(ItemCopy.Default(heavyStaff));
+        hero2.Equipment.Add(ItemCopy.Default(fragileBlade));
+
+        CampaignState state = CampaignRunner.NewState(rules, rules.Find(DefinitionTypes.Campaign, "tale", out _)!, [hero1, hero2], 31);
+        CampaignRunner runner = new(rules, state) { DefaultCombatControl = CombatControlMode.Manual };
+        runner.Begin(DeterministicRandom.Shared);
+        runner.Execute("forward", DeterministicRandom.Shared);
+
+        // Round 1, Hero 1: initially has Strike (Heavy Decay Staff); invokes its combat_use -> decays into Plain Staff.
+        CombatDecision r1Hero1 = runner.ObserveCombat(DeterministicRandom.Shared)!.PendingDecision!;
+        Assert.Contains(r1Hero1.Actions, action => action.Name == "Strike (Heavy Decay Staff)");
+        CombatActionChoice staffUse = Assert.Single(r1Hero1.Actions, action => action.ItemId == "tale:heavy_decay_staff");
+        CampaignCombatCommandResult afterStaffDecay = runner.SubmitCombat(
+            new CombatCommand.UseAction(r1Hero1.ActorId, staffUse.Id, [staffUse.Targets[0].Id]),
+            DeterministicRandom.Shared);
+        Assert.True(afterStaffDecay.Accepted);
+
+        // Round 1, Hero 2: initially has Strike (Fragile Blade); invokes its 1-charge combat_use -> consumed completely.
+        CombatDecision r1Hero2 = afterStaffDecay.Observation.PendingDecision!;
+        Assert.Contains(r1Hero2.Actions, action => action.Name == "Strike (Fragile Blade)");
+        CombatActionChoice bladeUse = Assert.Single(r1Hero2.Actions, action => action.ItemId == "tale:fragile_blade");
+        CampaignCombatCommandResult afterBladeConsume = runner.SubmitCombat(
+            new CombatCommand.UseAction(r1Hero2.ActorId, bladeUse.Id, [bladeUse.Targets[0].Id]),
+            DeterministicRandom.Shared);
+        Assert.True(afterBladeConsume.Accepted);
+
+        // Round 2, Hero 1 (LIVE): old Heavy Decay Staff strike is replaced by Plain Staff strike dealing 1 damage (not 7).
+        CombatDecision r2Hero1 = afterBladeConsume.Observation.PendingDecision!;
+        Assert.DoesNotContain(r2Hero1.Actions, action => action.Name == "Strike (Heavy Decay Staff)");
+        CombatActionChoice plainStrikeLive = Assert.Single(r2Hero1.Actions, action => action.Name == "Strike (Plain Staff)");
+        CampaignCombatCommandResult afterLiveStrike = runner.SubmitCombat(
+            new CombatCommand.UseAction(r2Hero1.ActorId, plainStrikeLive.Id, [plainStrikeLive.Targets[0].Id]),
+            DeterministicRandom.Shared);
+        Assert.True(afterLiveStrike.Accepted);
+        DamageFact liveDamage = afterLiveStrike.Observation.Facts.OfType<DamageFact>().Last();
+        Assert.Equal("Troll", liveDamage.Who);
+        Assert.Equal(1, liveDamage.Amount);
+
+        // Round 2, Hero 2 (LIVE): Fragile Blade strike is gone because the equipped weapon was consumed (only Mend remains).
+        CombatDecision r2Hero2Live = afterLiveStrike.Observation.PendingDecision!;
+        Assert.Equal(r1Hero2.ActorId, r2Hero2Live.ActorId);
+        Assert.DoesNotContain(r2Hero2Live.Actions, action => action.Name.Contains("Strike"));
+        Assert.Contains(r2Hero2Live.Actions, action => action.Name == "Mend");
+
+        // Save and reload mid-combat right on Hero 2's turn.
+        string midSave = SaveFile.ToJson(state, set);
+        List<ModuleDiagnostic> saveProblems = [];
+        CampaignState restoredState = SaveFile.Read(Encoding.UTF8.GetBytes(midSave), "mid-combat.json", set, saveProblems)!;
+        Assert.Empty(saveProblems);
+        CampaignRunner resumed = new(rules, restoredState) { DefaultCombatControl = CombatControlMode.Manual };
+
+        // Round 2, Hero 2 (AFTER RELOAD): Fragile Blade strike is STILL gone.
+        CombatDecision r2Hero2Reloaded = resumed.ObserveCombat(DeterministicRandom.Shared)!.PendingDecision!;
+        Assert.Equal(r1Hero2.ActorId, r2Hero2Reloaded.ActorId);
+        Assert.DoesNotContain(r2Hero2Reloaded.Actions, action => action.Name.Contains("Strike"));
+        Assert.Contains(r2Hero2Reloaded.Actions, action => action.Name == "Mend");
+        CampaignCombatCommandResult afterHero2Pass = resumed.SubmitCombat(
+            new CombatCommand.EndTurn(r2Hero2Reloaded.ActorId),
+            DeterministicRandom.Shared);
+        Assert.True(afterHero2Pass.Accepted);
+
+        // Round 3, Hero 1 (AFTER RELOAD): Heavy Decay Staff strike is STILL gone and Plain Staff strike deals 1 damage.
+        CombatDecision r3Hero1Reloaded = afterHero2Pass.Observation.PendingDecision!;
+        Assert.Equal(r1Hero1.ActorId, r3Hero1Reloaded.ActorId);
+        Assert.DoesNotContain(r3Hero1Reloaded.Actions, action => action.Name == "Strike (Heavy Decay Staff)");
+        CombatActionChoice plainStrikeReloaded = Assert.Single(r3Hero1Reloaded.Actions, action => action.Name == "Strike (Plain Staff)");
+        CampaignCombatCommandResult afterReloadStrike = resumed.SubmitCombat(
+            new CombatCommand.UseAction(r3Hero1Reloaded.ActorId, plainStrikeReloaded.Id, [plainStrikeReloaded.Targets[0].Id]),
+            DeterministicRandom.Shared);
+        Assert.True(afterReloadStrike.Accepted);
+        DamageFact reloadDamage = afterReloadStrike.Observation.Facts.OfType<DamageFact>().Last();
+        Assert.Equal("Troll", reloadDamage.Who);
+        Assert.Equal(1, reloadDamage.Amount);
+    }
+
     private static void WriteFixtureRuleset(TempModules modules)
     {
         modules.Write("rules/module.json", """
