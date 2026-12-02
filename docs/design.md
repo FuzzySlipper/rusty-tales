@@ -672,8 +672,12 @@ Combat is built so that no die convention is assumed:
   and `position.partySpriteId`. `AreaMap`, `ResolvedTilemap`
   and `CombatField` all implement the read-only `IGridTopology` contract and
   share pure-.NET `GridSearch` pathfinding, line-of-sight and flood-fill. A cell
-  can carry zone tags, a backdrop, a prop and an event trigger with a facing or
-  once-only flag. Areas have named entry points. A secret-door edge is drawn as
+  can carry zone tags, a backdrop, a prop (with optional `hidden` and `when`
+  expressions) and an event trigger with optional `when` guard (evaluated before
+  `once` marks the cell fired), facing or once-only flag. Campaign expressions
+  read elapsed exploration time directly as `campaign.steps` and `campaign.days`
+  (alongside `%` remainder and `floor()`), enabling cyclic moon phases, day/night
+  gates and timed cell props/events purely in data. Areas have named entry points. A secret-door edge is drawn as
   a wall until the party's `search [direction]` command succeeds at the area's
   `search` check (or the ruleset check named `search`); the discovered edge is
   kept in the save and then appears as a door in the party map and first-person

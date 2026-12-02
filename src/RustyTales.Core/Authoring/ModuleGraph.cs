@@ -192,7 +192,9 @@ public sealed record GraphCell(
     string Reachability,
     bool Darkness = false,
     bool Antimagic = false,
-    bool Spinner = false);
+    bool Spinner = false,
+    string? When = null,
+    string? PropWhen = null);
 
 public sealed record GraphNavLink(
     string Kind,
@@ -950,7 +952,9 @@ public static class ModuleGraphBuilder
                         reachability,
                         info?.Darkness ?? false,
                         info?.Antimagic ?? false,
-                        info?.Spinner ?? false));
+                        info?.Spinner ?? false,
+                        info?.When,
+                        info?.PropWhen));
 
                     if (hasCampaign && areaReachable && info?.EventId is not null)
                     {
@@ -1413,10 +1417,12 @@ public static class ModuleGraphBuilder
                 string? evtKind = evtDef is not null ? evtDef.Json.GetProperty("kind").GetString() : null;
                 string? evtSummary = evtDef is not null && evtKind is not null ? SummarizeEvent(rules, evtDef, evtKind) : null;
                 string? facing = TryString(cellEl, "facing");
+                string? when = TryString(cellEl, "when");
                 bool once = cellEl.TryGetProperty("once", out JsonElement onceEl) && onceEl.GetBoolean();
                 string? backdrop = TryRef(rules, areaDef, $"$.cells[{idx}].backdrop")?.QualifiedId;
                 string? propSprite = TryRef(rules, areaDef, $"$.cells[{idx}].prop.sprite")?.QualifiedId;
                 string? propHidden = cellEl.TryGetProperty("prop", out JsonElement propEl) ? TryString(propEl, "hidden") : null;
+                string? propWhen = cellEl.TryGetProperty("prop", out JsonElement propEl2) ? TryString(propEl2, "when") : null;
                 bool darkness = cellEl.TryGetProperty("darkness", out JsonElement darkEl) && darkEl.GetBoolean();
                 bool antimagic = cellEl.TryGetProperty("antimagic", out JsonElement antiEl) && antiEl.GetBoolean();
                 bool spinner = cellEl.TryGetProperty("spinner", out JsonElement spinEl) && spinEl.GetBoolean();
@@ -1426,7 +1432,7 @@ public static class ModuleGraphBuilder
                     cellTriggers.Add(new GraphEventTrigger("cell", areaDef.QualifiedId, x, y, null, facing, once));
                 }
 
-                cells[(x, y)] = new CellInfo(x, y, TryString(cellEl, "zone"), evtDef?.QualifiedId, evtKind, evtSummary, facing, once, backdrop, propSprite, propHidden, darkness, antimagic, spinner);
+                cells[(x, y)] = new CellInfo(x, y, TryString(cellEl, "zone"), evtDef?.QualifiedId, evtKind, evtSummary, facing, once, backdrop, propSprite, propHidden, darkness, antimagic, spinner, when, propWhen);
                 idx++;
             }
         }
@@ -1762,7 +1768,7 @@ public static class ModuleGraphBuilder
 
     private sealed record DoorInfo(string Id, int X, int Y, Facing Facing, bool Locked, string? KeyItem, string? PickCheck, string? ForceCheck, string? UnlockEvent);
 
-    private sealed record CellInfo(int X, int Y, string? Zone, string? EventId, string? EventKind, string? EventSummary, string? Facing, bool Once, string? Backdrop, string? PropSprite, string? PropHidden, bool Darkness, bool Antimagic, bool Spinner);
+    private sealed record CellInfo(int X, int Y, string? Zone, string? EventId, string? EventKind, string? EventSummary, string? Facing, bool Once, string? Backdrop, string? PropSprite, string? PropHidden, bool Darkness, bool Antimagic, bool Spinner, string? When = null, string? PropWhen = null);
 
     private sealed record AreaAnalysis(
         string Id,

@@ -43,7 +43,9 @@ public sealed record Scope(
     IReadOnlyDictionary<string, Value>? AreaVariables = null,
     IReadOnlyDictionary<string, Value>? BehaviorValues = null,
     int? PartySize = null,
-    string? PartyFacing = null);
+    string? PartyFacing = null,
+    long? CampaignSteps = null,
+    decimal? CampaignDays = null);
 
 /// <summary>
 /// Evaluates checked expressions against creatures. Dice need a
@@ -496,16 +498,31 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
 
             if (path.Root == "campaign")
             {
-                return scope.Variables is not null && scope.Variables.TryGetValue(path.Name, out Value variable)
+                if (path.Key is null)
+                {
+                    return path.Name switch
+                    {
+                        "steps" => scope.CampaignSteps is long steps
+                            ? Value.Of(steps)
+                            : throw new ExpressionException("campaign.steps has no value here: there is no campaign running.", path.Column),
+                        "days" => scope.CampaignDays is decimal days
+                            ? Value.Of(days)
+                            : throw new ExpressionException("campaign.days has no value here: there is no campaign running.", path.Column),
+                        _ => throw new ExpressionException($"campaign.{path.Name} has no value here.", path.Column),
+                    };
+                }
+
+                return scope.Variables is not null && scope.Variables.TryGetValue(path.Key, out Value variable)
                     ? variable
-                    : throw new ExpressionException($"campaign.var.{path.Name} has no value here: there is no campaign running.", path.Column);
+                    : throw new ExpressionException($"campaign.var.{path.Key} has no value here: there is no campaign running.", path.Column);
             }
 
             if (path.Root == "area")
             {
-                return scope.AreaVariables is not null && scope.AreaVariables.TryGetValue(path.Name, out Value variable)
+                string varName = path.Key ?? path.Name;
+                return scope.AreaVariables is not null && scope.AreaVariables.TryGetValue(varName, out Value variable)
                     ? variable
-                    : throw new ExpressionException($"area.var.{path.Name} has no value here: there is no current area.", path.Column);
+                    : throw new ExpressionException($"area.var.{varName} has no value here: there is no current area.", path.Column);
             }
 
             if (path.Root == "behavior")

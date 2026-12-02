@@ -104,20 +104,30 @@ internal sealed class ExpressionChecker(
 
         if (root is Roots.Campaign or Roots.Area)
         {
+            if (root == Roots.Campaign && path.Key is null)
+            {
+                return path.Name switch
+                {
+                    "steps" or "days" => ExprType.Number,
+                    _ => throw new ExpressionException($"'campaign.{path.Name}' is not something a campaign gives. Read campaign.var.<name>, campaign.steps or campaign.days.", path.Column),
+                };
+            }
+
+            string variableName = path.Key ?? path.Name;
             Dictionary<string, Definition> variables = root == Roots.Campaign ? rules.Variables : rules.AreaVariables;
             string scope = root == Roots.Campaign ? "campaign" : "area";
-            if (!variables.TryGetValue(path.Name, out Definition? variable))
+            if (!variables.TryGetValue(variableName, out Definition? variable))
             {
                 string known = variables.Count == 0 ? $"No {scope} variables are declared." : $"{scope} variables: {string.Join(", ", variables.Keys.Order(StringComparer.Ordinal))}.";
                 string missing = root == Roots.Campaign
-                    ? $"'{path.Name}' is not a declared variable. {known} Declare it with a variable definition whose scope is 'campaign'."
-                    : $"'{path.Name}' is not a declared area variable. {known} Declare it with a variable definition whose scope is 'area'.";
+                    ? $"'{variableName}' is not a declared variable. {known} Declare it with a variable definition whose scope is 'campaign'."
+                    : $"'{variableName}' is not a declared area variable. {known} Declare it with a variable definition whose scope is 'area'.";
                 throw new ExpressionException(missing, path.Column);
             }
 
             if (!rules.VisibleModules[module].Contains(variable.Module))
             {
-                throw new ExpressionException($"Variable '{path.Name}' belongs to module '{variable.Module}', which '{module}' does not require. Add it to requires.", path.Column);
+                throw new ExpressionException($"Variable '{variableName}' belongs to module '{variable.Module}', which '{module}' does not require. Add it to requires.", path.Column);
             }
 
             ExprTypes.TryParse(variable.Json.GetProperty("value_type").GetString()!, out ExprType variableType);

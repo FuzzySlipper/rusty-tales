@@ -599,7 +599,7 @@ public sealed partial class CampaignRunner
         }
     }
 
-    private Scope SceneScope(Creature creature, Creature? target = null)
+    private Scope SceneScope(Creature? creature = null, Creature? target = null)
     {
         return new Scope(
             creature,
@@ -608,7 +608,9 @@ public sealed partial class CampaignRunner
             PartyItems: _state.CarriedItems,
             AreaVariables: _state.ValuesFor(_state.Area),
             PartySize: _state.Party.Count,
-            PartyFacing: Facings.Name(_state.Facing));
+            PartyFacing: Facings.Name(_state.Facing),
+            CampaignSteps: _state.ElapsedSteps,
+            CampaignDays: _state.ElapsedDays);
     }
 
     private static void SyncCharacter(Character character, Creature creature)

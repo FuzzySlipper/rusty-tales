@@ -189,20 +189,38 @@ public static class Parser
 
                 if (token.Text is "campaign" or "area")
                 {
+                    if (token.Text == "campaign" && name.Text is "steps" or "days")
+                    {
+                        if (Peek() is { Kind: TokenKind.Operator, Text: "." } trailing)
+                        {
+                            throw new ExpressionException($"Reads have one level, like campaign.{name.Text}; there is nothing after it to read.", trailing.Column);
+                        }
+
+                        return new PathExpr(token.Column, "campaign", name.Text);
+                    }
+
                     // Scoped variables: campaign.var.<name> or area.var.<name>.
                     if (name.Text != "var" || Peek() is not { Kind: TokenKind.Operator, Text: "." })
                     {
-                        throw new ExpressionException($"Read {token.Text} variables as {token.Text}.var.<name>.", token.Column);
+                        string hint = token.Text == "campaign"
+                            ? "Read campaign variables as campaign.var.<name>, or campaign.steps / campaign.days."
+                            : "Read area variables as area.var.<name>.";
+                        throw new ExpressionException(hint, token.Column);
                     }
 
                     _position++;
                     Token variable = Next();
                     if (variable.Kind != TokenKind.Name || Keywords.Contains(variable.Text))
                     {
-                        throw new ExpressionException("Expected a variable name after 'campaign.var.'.", variable.Column);
+                        throw new ExpressionException($"Expected a variable name after '{token.Text}.var.'.", variable.Column);
                     }
 
-                    name = variable;
+                    if (Peek() is { Kind: TokenKind.Operator, Text: "." } afterVar)
+                    {
+                        throw new ExpressionException($"Reads have one level, like {token.Text}.var.{variable.Text}; there is nothing after it to read.", afterVar.Column);
+                    }
+
+                    return new PathExpr(token.Column, token.Text, "var", variable.Text);
                 }
 
                 // A creature's conditions, check counts and tags (self.condition.<id>, self.rolled.<check>,

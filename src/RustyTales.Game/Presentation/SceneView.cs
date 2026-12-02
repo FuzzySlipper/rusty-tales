@@ -742,7 +742,8 @@ internal sealed class SceneView : IDisposable
         int index = 0;
         foreach (JsonElement cell in cells.EnumerateArray())
         {
-            string path = $"$.cells[{index}]";
+            int cellIndex = index;
+            string path = $"$.cells[{cellIndex}]";
             index++;
             if (!cell.TryGetProperty("prop", out JsonElement prop) || SpriteArtOf(rules, set, rules.Reference(area, $"{path}.prop.sprite")) is not SpriteArt art)
             {
@@ -752,9 +753,8 @@ internal sealed class SceneView : IDisposable
             JsonElement at = cell.GetProperty("at");
             bool overhead = AutoTiler.ViewOf(area) == "overhead";
             Appearance figure = overhead ? art.CreateFigure(BillboardMode.Spherical) : art.CreateFigure();
-            string? hidden = prop.TryGetProperty("hidden", out _) ? $"{path}.prop.hidden" : null;
             Transform placement = new(new Vector3(at[0].GetInt32() + 0.5f, overhead ? 0.04f : 0f, at[1].GetInt32() + 0.5f), Quaternion.Identity, art.Scale(art.FacesRight));
-            _props.Add(new Prop(figure, art.Play(figure, "idle"), placement, hidden));
+            _props.Add(new Prop(figure, art.Play(figure, "idle"), placement, cellIndex));
         }
     }
 
@@ -763,7 +763,7 @@ internal sealed class SceneView : IDisposable
         ulong id = PropObjects;
         foreach (Prop prop in _props)
         {
-            bool there = !dark && (prop.HiddenPath is null || !runner.IsTrue(area, prop.HiddenPath));
+            bool there = !dark && runner.IsCellPropVisible(area, prop.CellIndex);
             facts.Add(new AppearanceFact(id++, false, 0, prop.Placement, prop.Figure, there, RenderLayer.Scene));
         }
     }
@@ -1122,7 +1122,7 @@ internal sealed class SceneView : IDisposable
     }
 
     /// <summary>A cell's prop: its figure and animation, where it stands, and the condition that hides it.</summary>
-    private sealed record Prop(Appearance Figure, SpritePlayback? Playback, Transform Placement, string? HiddenPath);
+    private sealed record Prop(Appearance Figure, SpritePlayback? Playback, Transform Placement, int CellIndex);
 
     /// <summary>An admitted asset: its texture and material, and the picture or figure frames made from it once something shows it so.</summary>
     private sealed class Art(RenderResource texture, Material material)

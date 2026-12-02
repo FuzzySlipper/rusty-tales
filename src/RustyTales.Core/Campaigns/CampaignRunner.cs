@@ -1023,7 +1023,7 @@ public sealed partial class CampaignRunner
         _state.ViewedCharacter = null;
     }
 
-    /// <summary>Runs the event of the cell the party just entered, if its facing and once-only rules allow.</summary>
+    /// <summary>Runs the event of the cell the party just entered, if its facing, guard and once-only rules allow.</summary>
     private bool Trigger(DiceRoller dice, List<PlayFact> facts)
     {
         if (CellOf(_state.Area, _state.X, _state.Y) is not (JsonElement cell, int index) || !cell.TryGetProperty("event", out _))
@@ -1032,6 +1032,11 @@ public sealed partial class CampaignRunner
         }
 
         if (cell.TryGetProperty("facing", out JsonElement facing) && facing.GetString() != Facings.Name(_state.Facing))
+        {
+            return false;
+        }
+
+        if (cell.TryGetProperty("when", out _) && !IsTrue(_state.Area, $"$.cells[{index}].when"))
         {
             return false;
         }
@@ -1416,7 +1421,7 @@ public sealed partial class CampaignRunner
             decimal modifier = evt.Json.TryGetProperty("modifier", out _)
                 ? Located(evt, "$.modifier", () => evaluator.Evaluate(
                     _rules.Expression(evt, "$.modifier"),
-                    new Scope(creature, null, Variables: _state.Variables, PartyItems: _state.CarriedItems, AreaVariables: _state.ValuesFor(_state.Area), PartySize: _state.Party.Count, PartyFacing: Facings.Name(_state.Facing))).Number)
+                    SceneScope(creature)).Number)
                 : 0;
             CheckResult result = Located(evt, "$.check", () => evaluator.Check(check, creature, null, modifier));
             string mode = result.Success ? successMode : failureMode;
@@ -2161,13 +2166,44 @@ public sealed partial class CampaignRunner
 
     /// <summary>
     /// Evaluates a checked boolean expression of <paramref name="owner"/> (a
-    /// cell's prop condition, say) against the campaign variables. It rolls
+    /// cell's prop condition, say) against the campaign variables and clocks. It rolls
     /// nothing, so presentation can ask it at any time.
     /// </summary>
     public bool IsTrue(Definition owner, string path)
     {
         Evaluator evaluator = new(_rules, null);
-        return Located(owner, path, () => evaluator.Evaluate(_rules.Expression(owner, path), new Scope(null, null, Variables: _state.Variables, PartyItems: _state.CarriedItems, AreaVariables: _state.ValuesFor(_state.Area), PartySize: _state.Party.Count, PartyFacing: Facings.Name(_state.Facing)))).Boolean;
+        return Located(owner, path, () => evaluator.Evaluate(_rules.Expression(owner, path), SceneScope())).Boolean;
+    }
+
+    /// <summary>
+    /// Whether the prop declared on <paramref name="area"/>'s cell at <paramref name="cellIndex"/>
+    /// is currently visible (checking both <c>prop.hidden</c> and <c>prop.when</c>).
+    /// </summary>
+    public bool IsCellPropVisible(Definition area, int cellIndex)
+    {
+        if (!area.Json.TryGetProperty("cells", out JsonElement cells) || cellIndex < 0 || cellIndex >= cells.GetArrayLength())
+        {
+            return false;
+        }
+
+        JsonElement cell = cells[cellIndex];
+        if (!cell.TryGetProperty("prop", out JsonElement prop))
+        {
+            return false;
+        }
+
+        string path = $"$.cells[{cellIndex}].prop";
+        if (prop.TryGetProperty("hidden", out _) && IsTrue(area, $"{path}.hidden"))
+        {
+            return false;
+        }
+
+        if (prop.TryGetProperty("when", out _) && !IsTrue(area, $"{path}.when"))
+        {
+            return false;
+        }
+
+        return true;
     }
 
     /// <summary>The waiting menu's options, numbered as <c>choose</c> takes them; empty when no menu waits.</summary>
@@ -2390,7 +2426,7 @@ public sealed partial class CampaignRunner
     private Value Evaluate(Definition owner, string path, DiceRoller? dice)
     {
         Evaluator evaluator = new(_rules, dice);
-        return Located(owner, path, () => evaluator.Evaluate(_rules.Expression(owner, path), new Scope(null, null, Variables: _state.Variables, PartyItems: _state.CarriedItems, AreaVariables: _state.ValuesFor(_state.Area), PartySize: _state.Party.Count, PartyFacing: Facings.Name(_state.Facing))));
+        return Located(owner, path, () => evaluator.Evaluate(_rules.Expression(owner, path), SceneScope()));
     }
 
     private Definition? Next(Definition owner, string path)

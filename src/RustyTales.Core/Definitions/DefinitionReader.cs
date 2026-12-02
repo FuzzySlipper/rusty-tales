@@ -849,6 +849,11 @@ public static class DefinitionReader
                         Error("area.cell", $"$.cells[{index}].at", $"Cell [{x}, {y}] is listed more than once; put all its features in one entry.");
                     }
 
+                    if (cell.TryGetProperty("when", out _) && !cell.TryGetProperty("event", out _))
+                    {
+                        Error("area.cell", $"$.cells[{index}].when", "Cell \"when\" guards a cell's \"event\"; add an \"event\" or move the guard onto \"prop.when\".");
+                    }
+
                     index++;
                 }
             }
