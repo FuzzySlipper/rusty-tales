@@ -45,8 +45,7 @@
     "idle",
     "walk",
     "attack",
-    "recoil",
-    "slash"
+    "recoil"
   ],
   "slots": {
     "body": 0,
