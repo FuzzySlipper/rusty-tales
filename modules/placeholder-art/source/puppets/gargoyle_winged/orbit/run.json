@@ -1,0 +1,18 @@
+{
+  "status": "ok",
+  "prompt_id": "e858aa7f-0f44-4206-8bb7-0d5784a41a75",
+  "seconds": 171.9,
+  "frames": 73,
+  "size": 1088,
+  "seed": 610113050,
+  "steps": 4,
+  "depth_strength": 0.5,
+  "host": "192.168.1.20:8188",
+  "clip": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+  "lora": "minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors",
+  "guide_dir": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/gargoyle_winged/orbit/guide",
+  "refs": [
+    "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/gargoyle_winged/orbit/guide/ref_front.png"
+  ],
+  "prompt": "<Video 1> is a guide to the camera path, viewpoint, timing and studio lighting. The camera orbits smoothly once 360 degrees around one stationary figure from a fixed elevated 25-degree overhead angle, at an even speed and fixed distance: starting at the front view, passing round the right side at one quarter, directly behind at halfway, round the left side at three quarters, and returning smoothly to the opening front view. <Picture 1> is the approved appearance of stone gargoyle demon, cracked grey granite skin, horned snarling demonic head with glowing amber eyes, bat wings, muscular stone arms, clawed stone feet, mossy weathered stone. Keep that exact head, proportions, markings, colours and 2D painted style consistently in every view including the back and sides. crisp dark ink outlines, opaque matte gouache illustration style. The creature crouches perfectly still in the exact stance of <Video 1>, knees bent and feet planted wide, arms held out wide and low, both wings spread open behind its shoulders. The entire figure stays inside the frame. Plain flat solid bright green backdrop, evenly lit from all directions with soft neutral ambient lighting, with no floor, no cast shadow, and no props. Only the camera moves. The figure does not turn, shift, breathe or sway."
+}

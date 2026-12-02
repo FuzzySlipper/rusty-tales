@@ -34,3 +34,19 @@ modules/*/source/**/label_overlay.png
 modules/*/source/**/_staging/
 # Draft previews (rough rigs animated for the review page); `puppet-studio drafts --preview` remakes them.
 modules/*/source/**/candidates/previews/
+
+# VDTM orbit work in a module's source/ folder that `puppet run` remakes or that only records a
+# run: the orbit video's raw frames, the guide's frame dumps and videos, the raw reconstruction and
+# its conditioning views, run logs, the stage manifest (`puppet adopt` rewrites it) and exports.
+modules/*/source/**/orbit/frames/
+modules/*/source/**/orbit/guide/shaded/
+modules/*/source/**/orbit/guide/depth/
+modules/*/source/**/orbit/guide/*.mp4
+modules/*/source/**/orbit/vdtm/proxy_raw.glb
+modules/*/source/**/orbit/vdtm/mv_*.png
+modules/*/source/**/runs/
+modules/*/source/**/export/
+modules/*/source/**/pipeline.json
+# The orbit bank: the 24 cut-out paintings a VDTM figure is textured from, about 30 MB a figure.
+# Kept on disk and out of git until Patch decides whether the repository should carry them.
+modules/*/source/**/orbit/bank/

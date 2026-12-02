@@ -1,0 +1,11 @@
+{
+  "status": "ok",
+  "rig": "winged_biped",
+  "guide_dir": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/gargoyle_winged/orbit/guide",
+  "frames": 73,
+  "size": 1088,
+  "pitch_deg": 25.0,
+  "ortho_scale": 2.5187,
+  "guide_sha": "9e7e39e6ee872375",
+  "prompt_file": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/gargoyle_winged/orbit/prompt.txt"
+}

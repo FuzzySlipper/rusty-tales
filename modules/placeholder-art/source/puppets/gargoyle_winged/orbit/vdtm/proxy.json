@@ -1,0 +1,28 @@
+{
+  "status": "ok",
+  "proxy_glb": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/gargoyle_winged/orbit/vdtm/proxy.glb",
+  "raw_glb": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/gargoyle_winged/orbit/vdtm/proxy_raw.glb",
+  "mesh_seconds": 29.44,
+  "views": [
+    "front",
+    "back",
+    "left",
+    "right"
+  ],
+  "voxel_div": 160.0,
+  "conditioning": {
+    "pitch_deg": 25.0,
+    "pitch_correct": true,
+    "scale_y": 1.10338,
+    "shared_side_px": 1030,
+    "shared_y_span": [
+      99,
+      1006
+    ],
+    "out_size": 518,
+    "pad_factor": 1.1
+  },
+  "host": "192.168.1.20:8188",
+  "rig": "winged_biped",
+  "thicken": 1.0
+}

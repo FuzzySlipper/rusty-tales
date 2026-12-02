@@ -1,0 +1,87 @@
+{
+  "spec": "puppet-audit/1",
+  "character": "Wizardry Delve: Archmage (cloth test)",
+  "id": "archmage",
+  "status": "warn",
+  "measurement": {
+    "max_drift_px": 74.8,
+    "kept_template": [],
+    "grip": "no weapon"
+  },
+  "checks": {
+    "contact": {
+      "upperarm_r": {
+        "px": 108,
+        "ratio": 0.81
+      },
+      "upperarm_l": {
+        "px": 88,
+        "ratio": 0.73
+      },
+      "forearm_r": {
+        "px": 243,
+        "ratio": 1.98
+      },
+      "forearm_l": {
+        "px": 64,
+        "ratio": 0.57
+      }
+    },
+    "bleed": {
+      "upperarm_r": {
+        "px": 167,
+        "share": 0.014
+      },
+      "upperarm_l": {
+        "px": 0,
+        "share": 0.0
+      },
+      "forearm_r": {
+        "px": 1974,
+        "share": 0.109
+      },
+      "forearm_l": {
+        "px": 0,
+        "share": 0.0
+      }
+    },
+    "drift": {
+      "max_px": 74.8,
+      "kept_template": []
+    }
+  },
+  "assertions": {
+    "passed": [
+      "PS01_MODEL_VALID",
+      "PS02_MESH_UVS_UNIT",
+      "PS03_NO_NAN_ON_STEP",
+      "PS04_ZERO_TRIANGLE_FOLDS",
+      "PS05_VIEWPORT_BOUNDS",
+      "PS06_DETERMINISTIC_EMIT"
+    ],
+    "failed": [],
+    "warnings": [
+      "PS08_LIMB_CONTACT: forearm_r lies along the body for 243 px (2.0x its length; limit 1.5) at [230, 370, 303, 539], so moving it shows body that was never painted (backfill smears colour there, which passes in a quick swing, not a long reveal). Fix: brush the pixels that belong to the body (cloth, fringe) to body_legs in `puppet-studio serve`, or regenerate with the limb clear of the body.",
+      "PS09_LIMB_BLEED: 11% of forearm_r (1974 px at [230, 379, 301, 539]) is more than 0.5 bone lengths from its bone and will swing with it (limit 5%): a wing, cape or sleeve labelled as limb, or a misplaced joint. Fix: brush those pixels to body_legs in `puppet-studio serve`, or correct the joint (`pivot_overrides` in character.json, then `puppet-studio measure <char>`)."
+    ]
+  },
+  "orphan_islands": [],
+  "folds": [],
+  "viewport_outside": [],
+  "open_flags": 0,
+  "total_flags": 0,
+  "clips": [
+    "combat_reel",
+    "idle",
+    "attack",
+    "recoil"
+  ],
+  "clm_sha256": "c48acde47af4b17e40cdce73b78ea39e2495b972ed646fd5191c4087c6620c2e",
+  "bake": {
+    "folds": 0,
+    "frames": 48,
+    "out_dir": "baked/combat_reel",
+    "outside": [],
+    "pages": 2
+  }
+}

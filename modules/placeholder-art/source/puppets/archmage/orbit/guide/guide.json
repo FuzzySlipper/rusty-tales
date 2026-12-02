@@ -1,0 +1,14 @@
+{
+  "status": "ok",
+  "guide_dir": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/archmage/orbit/guide",
+  "frames": 73,
+  "size": 1088,
+  "pitch_deg": 25.0,
+  "path": "level",
+  "lighting": "even",
+  "hands": "open",
+  "refs": {
+    "front": "ref_front.png"
+  },
+  "guide_sha": "7002e5c43c70ab5b"
+}

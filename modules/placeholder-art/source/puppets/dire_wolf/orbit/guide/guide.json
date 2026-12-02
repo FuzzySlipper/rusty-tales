@@ -1,0 +1,11 @@
+{
+  "status": "ok",
+  "rig": "quadruped",
+  "guide_dir": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/dire_wolf/orbit/guide",
+  "frames": 73,
+  "size": 1088,
+  "pitch_deg": 25.0,
+  "ortho_scale": 2.3833,
+  "guide_sha": "3e140c0aee83af81",
+  "prompt_file": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/dire_wolf/orbit/prompt.txt"
+}

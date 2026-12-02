@@ -1,0 +1,104 @@
+{
+  "spec": "puppet-generation/1",
+  "name": "Wizardry Delve: Archmage (cloth test)",
+  "template": {
+    "id": "humanoid-armsclear",
+    "template_sha": "79803ad58ba77338",
+    "pose_sha": "0a6039ccc07c9658"
+  },
+  "style": {
+    "id": "retro-dark-fantasy",
+    "description": "1990s dark-fantasy CRPG pen-and-ink and gouache (the poselock-trio and Rusty Tales Wizardry Delve look). Krea 2 Turbo img2img over a template mannequin.",
+    "unet": "krea2_turbo_fp8_scaled.safetensors",
+    "clip": "qwen3vl_4b_fp8_scaled.safetensors",
+    "clip_type": "krea2",
+    "vae": "qwen_image_vae.safetensors",
+    "loras": [
+      [
+        "Retro_Dark_Fantasy_Illustration_krea2_3352765_epoch_8.safetensors",
+        0.75
+      ]
+    ],
+    "steps": 8,
+    "cfg": 1.0,
+    "sampler": "euler",
+    "scheduler": "simple",
+    "denoise": 0.8,
+    "weapon_denoise": 0.78,
+    "prefix": "dark_fantasy_illustration, 1990s VGA CRPG sprite art in the style of Baldur's Gate and Darklands,",
+    "suffix": "crisp dark ink outlines, rich matte gouache shading"
+  },
+  "subject": "tall gaunt elderly archmage with a long grey beard down to his chest and long grey hair past his shoulders, stern lined face, floor-length midnight-blue robe with close-fitting sleeves and a ragged hem that hides his legs and feet, heavy dark crimson cloak clasped at the collar with a brass brooch and hanging wide behind him from his shoulders down to his ankles, visible on both sides of the robe, wide brown leather belt with pouches",
+  "colours": {
+    "head": "#8a8a90",
+    "skin": "#c8a890",
+    "torso": "#1c2448",
+    "belt": "#4a3020",
+    "tabard": "#1c2448",
+    "thigh": "#1a2040",
+    "shin": "#161a36",
+    "upperarm": "#1c2448",
+    "forearm": "#1a2040",
+    "pauldron": "#6a1418"
+  },
+  "prompt": "dark_fantasy_illustration, 1990s VGA CRPG sprite art in the style of Baldur's Gate and Darklands, tall gaunt elderly archmage with a long grey beard down to his chest and long grey hair past his shoulders, stern lined face, floor-length midnight-blue robe with close-fitting sleeves and a ragged hem that hides his legs and feet, heavy dark crimson cloak clasped at the collar with a brass brooch and hanging wide behind him from his shoulders down to his ankles, visible on both sides of the robe, wide brown leather belt with pouches full-body figure facing three-quarters right, standing with both arms held out away from the body and clear empty space between each arm and the torso and hips, legs apart, both hands open with long fingers or claws spread, empty hands holding nothing, isolated on a plain flat solid pure bright green background (#00FF00), no floor shadow, no text, no border crisp dark ink outlines, rich matte gouache shading",
+  "host": "192.168.1.20:8188",
+  "candidates": {
+    "1001": "candidates/seed-1001.png"
+  },
+  "rounds": [
+    {
+      "round": 1,
+      "template": {
+        "id": "humanoid-armsclear",
+        "template_sha": "79803ad58ba77338",
+        "pose_sha": "0a6039ccc07c9658"
+      },
+      "from": null,
+      "strength": null,
+      "denoise": 0.8,
+      "subject": "tall gaunt elderly archmage with a long grey beard down to his chest and long grey hair past his shoulders, stern lined face, floor-length midnight-blue robe with close-fitting sleeves and a ragged hem that hides his legs and feet, heavy dark crimson cloak clasped at the collar with a brass brooch and hanging wide behind him from his shoulders down to his ankles, visible on both sides of the robe, wide brown leather belt with pouches",
+      "prompt": "dark_fantasy_illustration, 1990s VGA CRPG sprite art in the style of Baldur's Gate and Darklands, tall gaunt elderly archmage with a long grey beard down to his chest and long grey hair past his shoulders, stern lined face, floor-length midnight-blue robe with close-fitting sleeves and a ragged hem that hides his legs and feet, heavy dark crimson cloak clasped at the collar with a brass brooch and hanging wide behind him from his shoulders down to his ankles, visible on both sides of the robe, wide brown leather belt with pouches full-body figure facing three-quarters right, standing with both arms held out away from the body and clear empty space between each arm and the torso and hips, legs apart, both hands open with long fingers or claws spread, empty hands holding nothing, isolated on a plain flat solid pure bright green background (#00FF00), no floor shadow, no text, no border crisp dark ink outlines, rich matte gouache shading",
+      "seeds": [
+        1001,
+        1002,
+        1003
+      ],
+      "note": "cloth test: long cloak, floor-length robe, long beard",
+      "audits": {
+        "1001": {
+          "status": "warn",
+          "warnings": [
+            "PS08_LIMB_CONTACT",
+            "PS09_LIMB_BLEED"
+          ],
+          "orphan_islands": 0
+        },
+        "1002": {
+          "status": "warn",
+          "warnings": [
+            "PS09_LIMB_BLEED"
+          ],
+          "orphan_islands": 4
+        },
+        "1003": {
+          "status": "warn",
+          "warnings": [
+            "PS09_LIMB_BLEED"
+          ],
+          "orphan_islands": 0
+        }
+      }
+    }
+  ],
+  "picked": {
+    "seed": 1001,
+    "weapon_seed": null
+  },
+  "pruned": {
+    "figure": [
+      1002,
+      1003
+    ]
+  }
+}
