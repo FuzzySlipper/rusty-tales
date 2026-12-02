@@ -23,8 +23,9 @@ An unarmed, unarmored neutral humanoid base body in the **Rusty Dagger** concept
 | Perforation (`fit.perforation.holes_mean`) | `0.29` (max `3`, max area `0.0021`) |
 | Unseen surface area | `2.94%` (`head 0.74%`, `torso 0.10%`) |
 | Own-view MAE | `7.41` (`fallback 0.0%`) |
-| `walk` stretch / inside-out | `0.10%` / `0.01%` (`p99 = 1.168`) |
-| `attack` stretch / inside-out | `1.55%` / `0.14%` (`p99 = 1.304`) |
+| `walk` stretch / inside-out | `0.15%` / `0.06%` (`p99 = 1.176`) |
+| `attack` stretch / inside-out | `2.60%` / `0.09%` (`p99 = 1.364`) |
+| Mesh-fitted skeleton (`orbit/vdtm/fitted_joints.json`) | Neck `+10.9 cm`, head `+6.7 cm`, shoulders `+7.3 cm`, elbows `+8.6 cm`, wrists `+7.6 cm`, boots aligned |
 | Engine `rusty asset check` (`export/adventurer_base.vdtm.glb`) | `admitted: true`, `diagnostics: []` |
 
 ## Rebuild
