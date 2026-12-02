@@ -759,4 +759,264 @@ public sealed class ActorsAndKeywordDialogueTests
         runner.Execute("bye", DeterministicRandom.Shared);
         Assert.Null(state.PendingAsk);
     }
+
+    [Fact]
+    public void AskContinuationIntoSecondAskNodePreservesDiscoveredTopicsInProjectionAndSave()
+    {
+        using TempModules scratch = new();
+        string campDir = WriteTownFixture(scratch.Root);
+        string worldPath = Path.Combine(campDir, "world.json");
+        string world = File.ReadAllText(worldPath).Replace(
+            """
+                        "health": {
+                          "say": "Hale and hearty!"
+                        },
+            """,
+            """
+                        "health": {
+                          "say": "Hale and hearty!"
+                        },
+                        "lore": {
+                          "goto": "deep_lore"
+                        },
+            """).Replace(
+            """
+                  "mark_rune": {
+                    "set": { "heard_rune": "true" },
+                    "say": "Now that you know of the rune, ask me again of the mantra."
+                  }
+            """,
+            """
+                  "mark_rune": {
+                    "set": { "heard_rune": "true" },
+                    "say": "Now that you know of the rune, ask me again of the mantra."
+                  },
+                  "deep_lore": {
+                    "say": "Speak softly of the [codex] while we are alone.",
+                    "ask": {
+                      "suggested": ["virtue"],
+                      "keywords": {
+                        "virtue": { "say": "Compassion guides the heart." },
+                        "codex": { "say": "The Codex lies in the Abyss." }
+                      },
+                      "bye": { "say": "Go in peace." }
+                    }
+                  }
+            """);
+        File.WriteAllText(worldPath, world);
+
+        string rulesPak = EngineContentTests.Pack(Path.Combine(scratch.Root, "town-rules"), scratch);
+        string artPak = EngineContentTests.Pack(Path.Combine(scratch.Root, "town-art"), scratch);
+        string campPak = EngineContentTests.Pack(campDir, scratch);
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            GameSession session = new(new ModuleLibrary(_ =>
+            [
+                ProductContentBundle.OpenContainer(engine.Content, rulesPak),
+                ProductContentBundle.OpenContainer(engine.Content, artPak),
+                ProductContentBundle.OpenContainer(engine.Content, campPak),
+            ]));
+            session.Refresh();
+            string bundle = Assert.Single(session.Campaigns).Bundle;
+            using (JsonDocument open = JsonDocument.Parse(JsonSerializer.Serialize(new { action = "open", campaign = bundle, seed = "11" })))
+            {
+                GameCommands.Run(session, engine, open.RootElement);
+            }
+
+            using (JsonDocument talk = JsonDocument.Parse("""{ "action": "play", "command": "talk talin" }"""))
+            {
+                GameCommands.Run(session, engine, talk.RootElement);
+            }
+
+            // Transition from greet ask node -> deep_lore ask node whose prompt highlights [codex].
+            using (JsonDocument askLore = JsonDocument.Parse("""{ "action": "play", "command": "ask lore" }"""))
+            {
+                GameCommands.Run(session, engine, askLore.RootElement);
+            }
+
+            // Discovered "codex" chip from deep_lore must be preserved in live projection AND save file!
+            List<string> projectedTopics = SessionProjection.Build(session)["ask"]!["topics"]!.AsArray().Select(n => n!.GetValue<string>()).ToList();
+            Assert.Contains("virtue", projectedTopics, StringComparer.OrdinalIgnoreCase);
+            Assert.Contains("codex", projectedTopics, StringComparer.OrdinalIgnoreCase);
+
+            CampaignState state = session.Runner!.State;
+            string saved = SaveFile.ToJson(state, session.Set!);
+            List<ModuleDiagnostic> problems = [];
+            CampaignState restored = SaveFile.Read(Encoding.UTF8.GetBytes(saved), "chained-ask.json", session.Set!, problems)!;
+            Assert.Empty(problems);
+            CampaignRunner resumed = new(session.Set!.Rules!, restored);
+            Assert.Contains("codex", resumed.AskPrompt()!.Topics, StringComparer.OrdinalIgnoreCase);
+
+            List<PlayFact> codexReply = resumed.Execute("ask codex", DeterministicRandom.Shared);
+            Assert.Contains(codexReply.OfType<TextFact>(), f => f.Text.Contains("Codex lies in the Abyss", StringComparison.Ordinal));
+        });
+    }
+
+    [Fact]
+    public void WanderingActorNeverBlocksTileOnStepTeleportExit()
+    {
+        using TempModules scratch = new();
+        string campDir = WriteTownFixture(scratch.Root);
+        string worldPath = Path.Combine(campDir, "world.json");
+        string world = File.ReadAllText(worldPath).Replace(
+            """
+              {
+                "type": "event",
+                "id": "exit_town",
+                "kind": "text",
+                "text": "The town gate stands open."
+              },
+            """,
+            """
+              {
+                "type": "event",
+                "id": "exit_town",
+                "kind": "teleport",
+                "area": "wilds",
+                "entry": "road"
+              },
+            """).Replace(
+            """
+                  "g": { "name": "Cobbles", "tile": 0 },
+                  "#": { "name": "Wall", "tile": 1, "passable": false }
+            """,
+            """
+                  "g": { "name": "Cobbles", "tile": 0 },
+                  "E": {
+                    "name": "Gate Exit",
+                    "tile": 0,
+                    "on_step": { "event": "exit_town" }
+                  },
+                  "#": { "name": "Wall", "tile": 1, "passable": false }
+            """).Replace(
+            """
+                  "layers": [
+                    [
+                      "ggggg",
+                      "ggggg",
+                      "ggggg",
+                      "ggggg",
+                      "ggggg"
+                    ]
+                  ]
+                },
+                "cells": [
+                  { "at": [0, 4], "event": "exit_town" }
+                ],
+                "actors": [
+                  {
+                    "id": "talin",
+                    "name": "Talin the Bard",
+                    "at": [1, 0],
+                    "sprite": "town-art:bard_sprite",
+                    "movement": "still",
+                    "scene": "bard_talk"
+                  },
+                  {
+                    "id": "watchman",
+                    "name": "Watchman",
+                    "at": [0, 1],
+                    "sprite": "town-art:guard_sprite",
+                    "movement": "still",
+                    "scene": "guard_talk"
+                  },
+                  {
+                    "id": "wanderer",
+                    "name": "Town Crier",
+                    "at": [2, 2],
+                    "sprite": "town-art:guard_sprite",
+                    "movement": "wander",
+                    "event": "herald_event"
+                  },
+                  {
+                    "id": "herald",
+                    "name": "Royal Herald",
+                    "at": [4, 0],
+                    "sprite": "town-art:guard_sprite",
+                    "movement": "still",
+                    "when": "campaign.var.show_herald",
+                    "event": "herald_event"
+                  }
+                ],
+            """,
+            """
+                  "layers": [
+                    [
+                      "gg#E#",
+                      "gg#g#",
+                      "#####",
+                      "#####",
+                      "#####"
+                    ]
+                  ]
+                },
+                "actors": [
+                  {
+                    "id": "talin",
+                    "name": "Talin the Bard",
+                    "at": [1, 0],
+                    "sprite": "town-art:bard_sprite",
+                    "movement": "still",
+                    "scene": "bard_talk"
+                  },
+                  {
+                    "id": "wanderer",
+                    "name": "Gatekeeper",
+                    "at": [3, 1],
+                    "sprite": "town-art:guard_sprite",
+                    "movement": "wander",
+                    "event": "herald_event"
+                  }
+                ],
+            """).Replace(
+            """
+              {
+                "type": "campaign",
+            """,
+            """
+              {
+                "type": "area",
+                "id": "wilds",
+                "name": "Wilds",
+                "view": "overhead",
+                "tilemap": {
+                  "tileset": "town_ts",
+                  "layers": [["gg"]]
+                },
+                "entries": {
+                  "road": { "at": [0, 0], "facing": "north" }
+                }
+              },
+              {
+                "type": "campaign",
+            """);
+        File.WriteAllText(worldPath, world);
+
+        ModuleSet set = ModuleLoader.Load(campDir, [scratch.Root]);
+        Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.Message)));
+
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 13);
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+
+        // Gatekeeper at [3,1] is surrounded by walls on E/S/W and ONLY open to the north [3,0] which is tile 'E' (on_step teleport).
+        // Over 30 party steps, Gatekeeper must NEVER step onto [3,0]!
+        for (int i = 0; i < 30; i++)
+        {
+            runner.Execute(i % 2 == 0 ? "south" : "north", DeterministicRandom.Shared);
+            ActiveActor gatekeeper = Assert.Single(runner.ActorsInArea(), a => a.Id == "wanderer");
+            Assert.Equal((3, 1), (gatekeeper.X, gatekeeper.Y));
+        }
+
+        // And the party can step onto [3,0] and fire the tile on_step teleport exit cleanly.
+        state.X = 3;
+        state.Y = 1;
+        state.SetActorPosition(state.Area, "wanderer", 0, 1);
+        runner.Execute("north", DeterministicRandom.Shared);
+        Assert.Equal("wilds", state.Area.Id);
+    }
 }

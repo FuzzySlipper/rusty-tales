@@ -142,8 +142,8 @@ public sealed partial class CampaignRunner
                 continue;
             }
 
-            // Never step onto doors or authored cell events so actors do not block exits or triggers.
-            if (tilemap is not null && tilemap.HasDoorTile(nx, ny))
+            // Never step onto doors, tile on_step triggers/exits, or authored cell events so actors do not block exits or triggers.
+            if (tilemap is not null && (tilemap.HasDoorTile(nx, ny) || HasTileStepTrigger(tilemap, nx, ny)))
             {
                 continue;
             }
@@ -157,6 +157,27 @@ public sealed partial class CampaignRunner
             occupied.Add((nx, ny));
             _state.SetActorPosition(_state.Area, actor.Id, nx, ny);
         }
+    }
+
+    private static bool HasTileStepTrigger(ResolvedTilemap tilemap, int x, int y)
+    {
+        if (!tilemap.Tileset.HasStepEffects)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < tilemap.Layers.Count; i++)
+        {
+            ResolvedTile tile = tilemap.Layers[i].At(x, y);
+            if (tile.Frame >= 0
+                && tilemap.Tileset.Tiles.TryGetValue(tile.Glyph, out TileGlyph? glyph)
+                && glyph.OnStepPath is not null)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private void Talk(string? target, DiceRoller dice, List<PlayFact> facts)
@@ -395,19 +416,19 @@ public sealed partial class CampaignRunner
         {
             _state.PendingAsk = null;
             RunChain(nextEvent, dice, facts);
-            for (int i = factStart; i < facts.Count; i++)
-            {
-                if (facts[i] is TextFact tf)
-                {
-                    DiscoverKeywordsFromText(ask, tf.Text);
-                }
-            }
-
             if (!_state.Ended && !IsAwaitingInput() && _state.Area == areaBefore)
             {
+                for (int i = factStart; i < facts.Count; i++)
+                {
+                    if (facts[i] is TextFact tf)
+                    {
+                        DiscoverKeywordsFromText(ask, tf.Text);
+                    }
+                }
+
                 _state.PendingAsk = ask;
             }
-            else
+            else if (_state.PendingAsk is null)
             {
                 _state.DiscoveredAskKeywords.Clear();
             }
