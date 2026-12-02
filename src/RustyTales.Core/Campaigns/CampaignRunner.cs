@@ -772,6 +772,7 @@ public sealed partial class CampaignRunner
 
         (_state.X, _state.Y) = (x, y);
         _state.ElapsedSteps++;
+        _state.PendingLootTables.Clear();
         ClearPresentation();
         if (CellFlag(_state.Area, x, y, "spinner"))
         {
@@ -1685,7 +1686,6 @@ public sealed partial class CampaignRunner
             }
 
             bool deferLoot = pending.Event?.Json.TryGetProperty("defer_loot", out JsonElement deferEl) == true && deferEl.GetBoolean();
-            _state.PendingLootTables.Clear();
             if (deferLoot)
             {
                 _state.PendingLootTables.AddRange(lootTables);
@@ -1694,10 +1694,6 @@ public sealed partial class CampaignRunner
             {
                 RollLootTables(lootTables, dice, facts);
             }
-        }
-        else
-        {
-            _state.PendingLootTables.Clear();
         }
 
         pending.Finalized = true;
@@ -1731,6 +1727,7 @@ public sealed partial class CampaignRunner
         }
         if (outcome == FightOutcome.Lost && next is null)
         {
+            _state.PendingLootTables.Clear();
             if (_state.Campaign.Json.TryGetProperty("wipe", out JsonElement wipe))
             {
                 Definition strandedArea = _state.Area;
@@ -2162,6 +2159,7 @@ public sealed partial class CampaignRunner
 
     private static void PlaceAt(CampaignState state, Definition area, JsonElement entry)
     {
+        state.PendingLootTables.Clear();
         state.Area = area;
         state.X = entry.GetProperty("at")[0].GetInt32();
         state.Y = entry.GetProperty("at")[1].GetInt32();

@@ -970,4 +970,109 @@ public sealed class LootAndTrappedChestTests
         Assert.Contains(badMember.Diagnostics, d => d.JsonPath?.EndsWith(".member") == true && d.Message.Contains("choose"));
         Assert.Contains(badMember.Diagnostics, d => d.JsonPath?.EndsWith(".member") == true && d.Message.Contains("selected"));
     }
+
+    [Fact]
+    public void DeferredChestLootSurvivesInterveningAlarmCombatAndSaveResume()
+    {
+        using TempModules modules = new();
+        ModuleSet set = LoadCampaign(
+            modules,
+            """
+            [
+              {
+                "type": "event",
+                "id": "fight_a",
+                "kind": "combat",
+                "encounter": "camp:enc_a",
+                "defer_loot": true,
+                "on_win": "chest_menu"
+              },
+              {
+                "type": "event",
+                "id": "chest_menu",
+                "kind": "menu",
+                "text": "A trapped chest sits behind the fallen guard.",
+                "options": [
+                  { "label": "Force open (triggers alarm!)", "next": "alarm_fight" },
+                  { "label": "Leave it" }
+                ]
+              },
+              {
+                "type": "event",
+                "id": "alarm_fight",
+                "kind": "combat",
+                "encounter": "camp:enc_alarm",
+                "on_win": "claim_chest"
+              },
+              {
+                "type": "event",
+                "id": "claim_chest",
+                "kind": "treasure",
+                "from_combat": true
+              }
+            ]
+            """,
+            """
+            [
+              {
+                "type": "monster",
+                "id": "alarm_rat",
+                "name": "Alarm Rat",
+                "xp": 10,
+                "tracks": { "rules:hit_points": "4" },
+                "actions": [{ "action": "rules:wait" }]
+              },
+              {
+                "type": "encounter",
+                "id": "enc_a",
+                "name": "Vault Guard",
+                "loot_table": "rules:gem_subtable",
+                "monsters": [{ "monster": "camp:alarm_rat", "count": "1" }]
+              },
+              {
+                "type": "encounter",
+                "id": "enc_alarm",
+                "name": "Alarm Patrol",
+                "monsters": [{ "monster": "camp:alarm_rat", "count": "1" }]
+              }
+            ]
+            """);
+
+        Definition campaign = set.Rules!.OfType(DefinitionTypes.Campaign).Single();
+        CampaignState state = CampaignRunner.NewState(set.Rules, campaign, CampaignRunner.StartingParty(set.Rules, campaign)!, seed: 12);
+        CampaignRunner runner = new(set.Rules, state);
+
+        // 1. Win Combat A (defer_loot: true) -> queues enc_a's loot_table without awarding yet, pauses at chest_menu.
+        runner.RunEvent(set.Rules.Find(DefinitionTypes.Event, "camp:fight_a", out _)!, DeterministicRandom.Shared);
+        Assert.NotNull(state.PendingMenu);
+        Assert.Single(state.PendingLootTables);
+        Assert.Equal("rules:gem_subtable", state.PendingLootTables[0].QualifiedId);
+        Assert.Equal(0m, state.Party.Sum(c => c.Balances["gold"]));
+
+        // 2. Save and reload while the chest rewards are pending.
+        CampaignState reloaded = ReadSave(SaveFile.ToJson(state, set), set);
+        Assert.Single(reloaded.PendingLootTables);
+        Assert.Equal("rules:gem_subtable", reloaded.PendingLootTables[0].QualifiedId);
+
+        // 3. Trigger alarm trap -> wins intervening Combat B (no defer_loot, no loot_table) -> B.on_win claims A's chest!
+        CampaignRunner resumed = new(set.Rules, reloaded);
+        IReadOnlyList<PlayFact> alarmFacts = resumed.Execute("choose 1", DeterministicRandom.Shared);
+        Assert.Contains(alarmFacts.OfType<FightFact>(), f => f.Encounter == "Alarm Patrol" && f.Outcome == FightOutcome.Won);
+        Assert.Empty(reloaded.PendingLootTables);
+        Assert.Equal(15m, reloaded.Party.Sum(c => c.Balances["gold"]));
+        Assert.Equal(2, reloaded.Inventory.Copies.Count(c => c.Item.Id == "gem"));
+
+        // 4. Running claim_chest again claims nothing (A's rewards were claimed exactly once).
+        resumed.RunEvent(set.Rules.Find(DefinitionTypes.Event, "camp:claim_chest", out _)!, DeterministicRandom.Shared);
+        Assert.Equal(15m, reloaded.Party.Sum(c => c.Balances["gold"]));
+        Assert.Equal(2, reloaded.Inventory.Copies.Count(c => c.Item.Id == "gem"));
+
+        // 5. Walking away from an unopened chest intentionally abandons its pending loot.
+        resumed.RunEvent(set.Rules.Find(DefinitionTypes.Event, "camp:fight_a", out _)!, DeterministicRandom.Shared);
+        Assert.Single(reloaded.PendingLootTables);
+        resumed.Execute("choose 2", DeterministicRandom.Shared); // Leave it
+        resumed.Execute("right", DeterministicRandom.Shared);
+        resumed.Execute("forward", DeterministicRandom.Shared); // Move to next cell
+        Assert.Empty(reloaded.PendingLootTables);
+    }
 }
