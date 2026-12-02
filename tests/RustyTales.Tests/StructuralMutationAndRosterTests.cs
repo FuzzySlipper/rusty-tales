@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
@@ -1058,30 +1059,18 @@ public sealed class StructuralMutationAndRosterTests
     {
         using TempModules modules = new();
         WriteFixtureCampaign(modules);
-        // Overwrite campaign definition with wipe.event intentionally omitted.
+        // Remove wipe.event cleanly via JSON mutation so the test genuinely exercises the omitted-event path.
         string worldPath = Path.Combine(modules.Root, "tale", "world.json");
-        string updatedWorld = File.ReadAllText(worldPath).Replace(
-            """
-            "wipe": {
-              "area": "town",
-              "entry": "square",
-              "event": "tavern",
-              "text": "The party falls in the maze. Word reaches the tavern."
-            }
-            """,
-            """
-            "wipe": {
-              "area": "town",
-              "entry": "square",
-              "text": "The party falls in the maze."
-            }
-            """);
-        File.WriteAllText(worldPath, updatedWorld);
+        JsonArray worldNodes = JsonNode.Parse(File.ReadAllText(worldPath))!.AsArray();
+        JsonObject campaignNode = worldNodes.First(n => n!["type"]?.GetValue<string>() == "campaign")!.AsObject();
+        Assert.True(campaignNode["wipe"]!.AsObject().Remove("event"));
+        File.WriteAllText(worldPath, worldNodes.ToJsonString());
 
         ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "tale"), [modules.Root]);
         Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(d => d.Message)));
         RuleSet rules = set.Rules!;
         Definition campaign = rules.Find(DefinitionTypes.Campaign, "tale:tale", out _)!;
+        Assert.False(campaign.Json.GetProperty("wipe").TryGetProperty("event", out _));
 
         Character scout = StartingMember(rules, campaign, "Pip");
         CampaignState state = CampaignRunner.NewState(rules, campaign, [scout], 5);
@@ -1110,6 +1099,77 @@ public sealed class StructuralMutationAndRosterTests
         IReadOnlyList<PlayFact> leaveFacts = runner.Execute("leave", DeterministicRandom.Shared);
         Assert.DoesNotContain(leaveFacts, f => f is RefusedFact);
         Assert.Null(state.PendingTavern);
+
+        // Travel back to maze [1, 0] and recover Pip.
+        state.Area = rules.Find(DefinitionTypes.Area, "tale:maze", out _)!;
+        state.X = 0;
+        state.Y = 0;
+        state.Facing = Facing.East;
+        runner.Execute("forward", DeterministicRandom.Shared);
+        IReadOnlyList<PlayFact> rescueFacts = runner.Execute("recover", DeterministicRandom.Shared);
+        Assert.Contains(rescueFacts, f => f is RecoveredFact r && r.Who == "Pip");
+        Assert.Empty(state.Stranded);
+        Assert.Equal(2, state.Party.Count);
+    }
+
+    [Fact]
+    public void WipeWithoutOptionalEventAndTerminalHubEntryTextStillOpensTavernForRescue()
+    {
+        using TempModules modules = new();
+        WriteFixtureCampaign(modules);
+        // Omit wipe.event and attach a terminal text event (no next) to the town entry cell [0, 0].
+        string worldPath = Path.Combine(modules.Root, "tale", "world.json");
+        JsonArray worldNodes = JsonNode.Parse(File.ReadAllText(worldPath))!.AsArray();
+        JsonObject campaignNode = worldNodes.First(n => n!["type"]?.GetValue<string>() == "campaign")!.AsObject();
+        Assert.True(campaignNode["wipe"]!.AsObject().Remove("event"));
+        JsonObject townNode = worldNodes.First(n => n!["type"]?.GetValue<string>() == "area" && n["id"]?.GetValue<string>() == "town")!.AsObject();
+        townNode["cells"]!.AsArray().Insert(0, new JsonObject
+        {
+            ["at"] = new JsonArray(0, 0),
+            ["event"] = "square_banner",
+        });
+        File.WriteAllText(worldPath, worldNodes.ToJsonString());
+        modules.Write("tale/banner.json", """
+        [
+          {
+            "type": "event",
+            "id": "square_banner",
+            "kind": "text",
+            "text": "Rain sweeps across the empty castle square."
+          }
+        ]
+        """);
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "tale"), [modules.Root]);
+        Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(d => d.Message)));
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.Find(DefinitionTypes.Campaign, "tale:tale", out _)!;
+        Assert.False(campaign.Json.GetProperty("wipe").TryGetProperty("event", out _));
+
+        Character scout = StartingMember(rules, campaign, "Pip");
+        CampaignState state = CampaignRunner.NewState(rules, campaign, [scout], 5);
+        state.Roster.Clear();
+        state.Roster.Add(StartingMember(rules, campaign, "Bryn"));
+        state.Area = rules.Find(DefinitionTypes.Area, "tale:maze", out _)!;
+        state.X = 0;
+        state.Y = 0;
+        state.Facing = Facing.East;
+
+        CampaignRunner runner = new(rules, state);
+        IReadOnlyList<PlayFact> wipeFacts = runner.Execute("forward", DeterministicRandom.Shared);
+        Assert.Contains(wipeFacts, f => f is StrandedFact);
+        Assert.Contains(wipeFacts.OfType<TextFact>(), t => t.Text.Contains("Rain sweeps across the empty castle square."));
+        Assert.Empty(state.Party);
+        Assert.Single(state.Stranded);
+        Assert.Equal("town", state.Area.Id);
+        // Even after the terminal entry narration finishes, control must fall back to the hub tavern instead of stranding the player.
+        Assert.NotNull(state.PendingTavern);
+
+        IReadOnlyList<PlayFact> addFacts = runner.Execute("add 1", DeterministicRandom.Shared);
+        Assert.DoesNotContain(addFacts, f => f is RefusedFact);
+        Assert.Single(state.Party);
+        Assert.Equal("Bryn", state.Party[0].Name);
+        Assert.DoesNotContain(runner.Execute("leave", DeterministicRandom.Shared), f => f is RefusedFact);
 
         // Travel back to maze [1, 0] and recover Pip.
         state.Area = rules.Find(DefinitionTypes.Area, "tale:maze", out _)!;

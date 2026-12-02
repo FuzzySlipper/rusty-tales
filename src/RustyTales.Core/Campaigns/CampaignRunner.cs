@@ -1735,6 +1735,10 @@ public sealed partial class CampaignRunner
                 };
             }
         }
+        _state.PendingCombat = null;
+        _combat = null;
+        _combatDice = null;
+
         if (outcome == FightOutcome.Lost && next is null)
         {
             _state.PendingLootTables.Clear();
@@ -1768,7 +1772,25 @@ public sealed partial class CampaignRunner
                 }
                 else
                 {
-                    next = ResolveWipeHubEvent(hubArea, _state.X, _state.Y);
+                    if (CellOf(hubArea, _state.X, _state.Y) is (JsonElement cell, int cellIndex) && cell.TryGetProperty("event", out _))
+                    {
+                        Definition entryEvent = _rules.Reference(hubArea, $"$.cells[{cellIndex}].event");
+                        RunChain(entryEvent, dice, facts);
+                    }
+
+                    if (_state.Party.Count == 0
+                        && !_state.Ended
+                        && _state.PendingTavern is null
+                        && _state.PendingMenu is null
+                        && _state.PendingShop is null
+                        && _state.PendingTemple is null
+                        && _state.PendingTraining is null
+                        && _state.PendingVault is null
+                        && _state.PendingCheck is null
+                        && _state.PendingCombat is null)
+                    {
+                        next = FindWipeFallbackTavern(hubArea);
+                    }
                 }
             }
             else
@@ -1778,19 +1800,11 @@ public sealed partial class CampaignRunner
             }
         }
 
-        _state.PendingCombat = null;
-        _combat = null;
-        _combatDice = null;
         return next;
     }
 
-    private Definition? ResolveWipeHubEvent(Definition hubArea, int x, int y)
+    private Definition? FindWipeFallbackTavern(Definition hubArea)
     {
-        if (CellOf(hubArea, x, y) is (JsonElement cell, int cellIndex) && cell.TryGetProperty("event", out _))
-        {
-            return _rules.Reference(hubArea, $"$.cells[{cellIndex}].event");
-        }
-
         if (hubArea.Json.TryGetProperty("cells", out JsonElement cells))
         {
             for (int index = 0; index < cells.GetArrayLength(); index++)
