@@ -390,12 +390,12 @@ public static class DefinitionReader
                 fields.Add(field.Kind switch
                 {
                     ExpressionKind expression => field with { Kind = expression with { Roots = roots } },
-                    ListKind { Item: OperationKind } => field with { Kind = new ListKind(new OperationKind(roots)) },
+                    ListKind { Item: OperationKind } => field with { Kind = new ListKind(new OperationKind(roots, kind.Allowed)) },
                     MapKind { Value: ExpressionKind valueExpression } map => field with { Kind = map with { Value = valueExpression with { Roots = roots } } },
                     // A check made inside another check's outcomes can also read that one as outer.
                     MapKind { Value: ListKind { Item: OperationKind } } map => field with
                     {
-                        Kind = map with { Value = new ListKind(new OperationKind(roots | Roots.Check | (roots.HasFlag(Roots.Check) ? Roots.Outer : Roots.None))) },
+                        Kind = map with { Value = new ListKind(new OperationKind(roots | Roots.Check | (roots.HasFlag(Roots.Check) ? Roots.Outer : Roots.None), kind.Allowed)) },
                     },
                     _ => field,
                 });

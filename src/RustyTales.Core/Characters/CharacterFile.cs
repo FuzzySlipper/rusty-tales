@@ -188,6 +188,10 @@ public static class CharacterFile
 
                 writer.WriteEndArray();
             }
+            else if (character.Age > 0)
+            {
+                writer.WriteNumber("age", character.Age);
+            }
             writer.WriteStartArray("levels");
             foreach (LevelTaken level in character.Levels)
             {
@@ -737,9 +741,18 @@ public static class CharacterFile
             ReadConditionExpiry(root, character);
             ReadConditionExpirySteps(root, character);
             ReadList(root, "spells", DefinitionTypes.Spell, character.Spells);
+            bool allowRetainedSpells = CharacterMutations.AllowsRetainedSpells(_rules);
             for (int index = 0; index < character.Spells.Count; index++)
             {
-                if (CharacterRules.SpellProblem(_rules, character, character.Spells[index]) is string unknown)
+                Definition spell = character.Spells[index];
+                if (allowRetainedSpells)
+                {
+                    if (!spell.Json.TryGetProperty("effect", out _) && !spell.Json.TryGetProperty("field", out _))
+                    {
+                        Error($"$.spells[{index}]", $"{spell.Name} has no combat effect or field effect to cast.");
+                    }
+                }
+                else if (CharacterRules.SpellProblem(_rules, character, spell) is string unknown)
                 {
                     Error($"$.spells[{index}]", unknown);
                 }
@@ -987,9 +1000,21 @@ public static class CharacterFile
             bool hasTerms = root.TryGetProperty("career_terms", out JsonElement terms);
             if (character.Lifepath is null)
             {
-                if (hasAge || hasTerms)
+                if (hasTerms)
                 {
-                    Error("$.lifepath", "A character with age or career_terms must name its lifepath definition.");
+                    Error("$.lifepath", "A character with career_terms must name its lifepath definition.");
+                }
+
+                if (hasAge)
+                {
+                    if (age.ValueKind != JsonValueKind.Number || !age.TryGetInt32(out int plainAge) || plainAge < 0)
+                    {
+                        Error("$.age", "Character age must be a nonnegative whole number.");
+                    }
+                    else
+                    {
+                        character.Age = plainAge;
+                    }
                 }
 
                 return;

@@ -85,6 +85,7 @@ public sealed partial class RuleSetBuilder
 
                 CheckInventory(definition);
 
+                HashSet<Definition> startingNpcs = [];
                 if (definition.Json.TryGetProperty("starting_party", out JsonElement startingParty))
                 {
                     int count = startingParty.GetArrayLength();
@@ -93,15 +94,39 @@ public sealed partial class RuleSetBuilder
                         Error(definition, "campaign.starting-party", "$.starting_party", $"starting_party has {count} member(s), outside the campaign's party size {min}..{max}.");
                     }
 
-                    HashSet<Definition> seen = [];
                     for (int index = 0; index < count; index++)
                     {
                         string path = $"$.starting_party[{index}]";
-                        if (_rules.References.TryGetValue((definition, path), out Definition? npc) && !seen.Add(npc))
+                        if (_rules.References.TryGetValue((definition, path), out Definition? npc) && !startingNpcs.Add(npc))
                         {
                             Error(definition, "campaign.starting-party", path, $"Duplicate starting_party NPC '{npc.QualifiedId}'. Each starting member must be distinct.");
                         }
                     }
+                }
+
+                if (definition.Json.TryGetProperty("starting_roster", out JsonElement startingRoster))
+                {
+                    HashSet<Definition> rosterNpcs = [];
+                    for (int index = 0; index < startingRoster.GetArrayLength(); index++)
+                    {
+                        string path = $"$.starting_roster[{index}]";
+                        if (_rules.References.TryGetValue((definition, path), out Definition? npc))
+                        {
+                            if (!rosterNpcs.Add(npc))
+                            {
+                                Error(definition, "campaign.starting-roster", path, $"Duplicate starting_roster NPC '{npc.QualifiedId}'. Each reserve member must be distinct.");
+                            }
+                            else if (startingNpcs.Contains(npc))
+                            {
+                                Error(definition, "campaign.starting-roster", path, $"NPC '{npc.QualifiedId}' is already in starting_party; list each NPC in either starting_party or starting_roster.");
+                            }
+                        }
+                    }
+                }
+
+                if (definition.Json.TryGetProperty("wipe", out JsonElement wipe))
+                {
+                    CheckEntry(definition, "$.wipe.area", wipe.GetProperty("entry").GetString()!, "$.wipe.entry");
                 }
             }
         }
@@ -1176,8 +1201,12 @@ public sealed partial class RuleSetBuilder
                 }
 
                 break;
-            case "training" when !Characters.CharacterRules.RequiresTraining(_rules):
-                Error(definition, "event.training", "$", "A training event needs advancement.training with cost and days expressions in its ruleset.");
+            case "training" when !Characters.CharacterRules.RequiresTraining(_rules)
+                && !(_rules.Advancement?.Json.TryGetProperty("reclass", out _) == true):
+                Error(definition, "event.training", "$", "A training event needs advancement.training or advancement.reclass in its ruleset.");
+                break;
+            case "temple":
+                CheckTempleEvent(definition);
                 break;
             case "spell_reward" when definition.Json.TryGetProperty("member", out JsonElement member) && member.GetInt32() < 1:
                 Error(definition, "event.spell-reward", "$.member", "A spell reward member number must be at least 1; omit it to reward every active party member.");
@@ -1278,6 +1307,18 @@ public sealed partial class RuleSetBuilder
         }
     }
 
+    private void CheckTempleEvent(Definition definition)
+    {
+        JsonElement services = definition.Json.GetProperty("services");
+        for (int index = 0; index < services.GetArrayLength(); index++)
+        {
+            JsonElement operations = services[index].GetProperty("operations");
+            string opsPath = $"$.services[{index}].operations";
+            CheckNonCombatOperations(definition, "event.temple", opsPath, operations, "temple services");
+            WalkOperations(definition, operations, opsPath);
+        }
+    }
+
     private void CheckSceneEffect(Definition definition)
     {
         if (definition.Json.TryGetProperty("member", out JsonElement member) && member.GetInt32() < 1)
@@ -1292,31 +1333,8 @@ public sealed partial class RuleSetBuilder
             return;
         }
 
-        for (int index = 0; index < operations.GetArrayLength(); index++)
-        {
-            JsonElement operation = operations[index];
-            string op = operation.GetProperty("op").GetString()!;
-            string path = $"$.operations[{index}]";
-            if (op is ("damage" or "heal") && !operation.TryGetProperty("track", out _))
-            {
-                Error(definition, "event.effect", $"{path}.track", $"A campaign {op} operation needs an explicit track; there is no combat track here.");
-            }
-
-            if (op == "apply_condition")
-            {
-                if (operation.TryGetProperty("rounds", out _))
-                {
-                    Error(definition, "event.effect", $"{path}.rounds", "Timed condition rounds belong to combat turns; campaign effects use a condition's default duration instead.");
-                }
-
-                if (operation.TryGetProperty("values", out _))
-                {
-                    Error(definition, "event.effect", $"{path}.values", "Campaign effects do not keep transient condition values; define the condition's default values instead.");
-                }
-
-                CheckDurableCondition(definition, "event.effect", $"{path}.condition", "campaign effects");
-            }
-        }
+        CheckNonCombatOperations(definition, "event.effect", "$.operations", operations, "campaign effects");
+        WalkOperations(definition, operations, "$.operations");
     }
 
     private void CheckInventory(Definition campaign)
@@ -1424,6 +1442,7 @@ public sealed partial class RuleSetBuilder
         bool hasDurationDays = use.TryGetProperty("duration_days", out _);
         bool hasDurationSteps = use.TryGetProperty("duration_steps", out _);
         bool hasCondition = CheckNonCombatOperations(definition, "item.use", "$.use.operations", operations, "consumable uses");
+        WalkOperations(definition, operations, "$.use.operations");
 
         if (hasDurationDays && !hasCondition)
         {
@@ -1494,24 +1513,40 @@ public sealed partial class RuleSetBuilder
             {
                 Error(definition, rule, $"{path}.track", $"A non-combat {op} operation needs an explicit track; there is no combat track here.");
             }
-
-            if (op != "apply_condition")
+            else if (op == "apply_condition")
             {
-                continue;
-            }
+                hasCondition = true;
+                if (operation.TryGetProperty("rounds", out _))
+                {
+                    Error(definition, rule, $"{path}.rounds", $"Timed condition rounds belong to combat turns; {context} use duration_days or duration_steps.");
+                }
 
-            hasCondition = true;
-            if (operation.TryGetProperty("rounds", out _))
+                if (operation.TryGetProperty("values", out _))
+                {
+                    Error(definition, rule, $"{path}.values", $"Non-combat {context} do not keep transient condition values; define the condition's durable state instead.");
+                }
+
+                CheckDurableCondition(definition, rule, $"{path}.condition", context);
+            }
+            else if (op == "if")
             {
-                Error(definition, rule, $"{path}.rounds", $"Timed condition rounds belong to combat turns; {context} use duration_days or duration_steps.");
-            }
+                if (operation.TryGetProperty("then", out JsonElement thenOps))
+                {
+                    hasCondition |= CheckNonCombatOperations(definition, rule, $"{path}.then", thenOps, context);
+                }
 
-            if (operation.TryGetProperty("values", out _))
+                if (operation.TryGetProperty("else", out JsonElement elseOps))
+                {
+                    hasCondition |= CheckNonCombatOperations(definition, rule, $"{path}.else", elseOps, context);
+                }
+            }
+            else if (op == "check" && operation.TryGetProperty("outcomes", out JsonElement outcomes))
             {
-                Error(definition, rule, $"{path}.values", $"Non-combat {context} do not keep transient condition values; define the condition's durable state instead.");
+                foreach (JsonProperty outcome in outcomes.EnumerateObject())
+                {
+                    hasCondition |= CheckNonCombatOperations(definition, rule, $"{path}.outcomes.{outcome.Name}", outcome.Value, context);
+                }
             }
-
-            CheckDurableCondition(definition, rule, $"{path}.condition", context);
         }
 
         return hasCondition;
@@ -1527,6 +1562,7 @@ public sealed partial class RuleSetBuilder
         string target = field.GetProperty("target").GetString()!;
         bool hasOperations = field.TryGetProperty("operations", out JsonElement operations) && operations.GetArrayLength() > 0;
         bool locate = field.TryGetProperty("locate", out JsonElement locateValue) && locateValue.GetBoolean();
+        bool locateStranded = field.TryGetProperty("locate_stranded", out JsonElement locateStrandedValue) && locateStrandedValue.GetBoolean();
         bool returnToStart = field.TryGetProperty("return_to_start", out JsonElement returnValue) && returnValue.GetBoolean();
         bool hasText = field.TryGetProperty("text", out JsonElement textValue) && !string.IsNullOrWhiteSpace(textValue.GetString());
         bool hasDuration = field.TryGetProperty("duration_days", out _);
@@ -1537,9 +1573,9 @@ public sealed partial class RuleSetBuilder
             Error(definition, "spell.field", "$.field.operations", "field.operations must contain at least one operation, or omit operations for utility spells.");
         }
 
-        if (!hasOperations && !locate && !returnToStart && !hasText)
+        if (!hasOperations && !locate && !locateStranded && !returnToStart && !hasText)
         {
-            Error(definition, "spell.field", "$.field", "A field spell needs at least one effect: operations, locate, return_to_start, or text.");
+            Error(definition, "spell.field", "$.field", "A field spell needs at least one effect: operations, locate, locate_stranded, return_to_start, or text.");
         }
 
         if (target == "none" && hasOperations)
@@ -1548,6 +1584,10 @@ public sealed partial class RuleSetBuilder
         }
 
         bool hasCondition = hasOperations && CheckNonCombatOperations(definition, "spell.field", "$.field.operations", operations, "field spells");
+        if (hasOperations)
+        {
+            WalkOperations(definition, operations, "$.field.operations");
+        }
 
         if (hasDuration && !hasCondition)
         {

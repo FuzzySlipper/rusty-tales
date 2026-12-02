@@ -28,7 +28,7 @@ public static class SaveFile
 
     private static readonly string[] Fields =
     [
-        "format", "modules", "extensions", "campaign", "seed", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "found_secrets", "opened_doors", "fired", "pending_menu", "pending_shop", "pending_temple", "pending_training", "pending_combat", "elapsed_days", "elapsed_steps", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs",
+        "format", "modules", "extensions", "campaign", "seed", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "found_secrets", "opened_doors", "fired", "pending_menu", "pending_shop", "pending_temple", "pending_training", "pending_tavern", "pending_combat", "elapsed_days", "elapsed_steps", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs", "roster", "stranded",
     ];
 
     public static string ToJson(CampaignState state, ModuleSet set) => ToJson(state, set, state.PendingCombat);
@@ -126,6 +126,10 @@ public static class SaveFile
             writer.WriteString("pending_shop", state.PendingShop?.QualifiedId);
             writer.WriteString("pending_temple", state.PendingTemple?.QualifiedId);
             writer.WriteString("pending_training", state.PendingTraining?.QualifiedId);
+            if (state.PendingTavern is Definition pendingTavern)
+            {
+                writer.WriteString("pending_tavern", pendingTavern.QualifiedId);
+            }
             WritePendingCombat(writer, pendingCombat);
             writer.WriteNumber("elapsed_days", state.ElapsedDays);
             if (state.ElapsedSteps > 0)
@@ -164,6 +168,34 @@ public static class SaveFile
             }
 
             writer.WriteEndArray();
+            if (state.Roster.Count > 0)
+            {
+                writer.WriteStartArray("roster");
+                foreach (Character character in state.Roster)
+                {
+                    CharacterFile.Write(writer, character);
+                }
+
+                writer.WriteEndArray();
+            }
+
+            if (state.Stranded.Count > 0)
+            {
+                writer.WriteStartArray("stranded");
+                foreach (StrandedCharacter entry in state.Stranded)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("area", entry.Area.QualifiedId);
+                    writer.WriteNumber("x", entry.X);
+                    writer.WriteNumber("y", entry.Y);
+                    writer.WritePropertyName("character");
+                    CharacterFile.Write(writer, entry.Character);
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndArray();
+            }
+
             writer.WriteEndObject();
         }
 
@@ -661,6 +693,27 @@ public static class SaveFile
                 }
             }
 
+            if (root.TryGetProperty("pending_tavern", out JsonElement tavern))
+            {
+                if (tavern.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
+                {
+                    Error("$.pending_tavern", "pending_tavern must be a tavern event ID, or null.");
+                }
+                else if (tavern.ValueKind == JsonValueKind.String)
+                {
+                    state.PendingTavern = Find(root, "pending_tavern", DefinitionTypes.Event);
+                    if (state.PendingTavern is not null && state.PendingTavern.Json.GetProperty("kind").GetString() != "tavern")
+                    {
+                        Error("$.pending_tavern", "The pending event must have kind tavern.");
+                    }
+
+                    if (state.PendingMenu is not null || state.PendingShop is not null || state.PendingTemple is not null || state.PendingTraining is not null)
+                    {
+                        Error("$.pending_tavern", "A save can wait at only one interactive event.");
+                    }
+                }
+            }
+
             ReadPendingCombat(root, state);
 
             state.Picture = Media(root, "picture");
@@ -730,9 +783,88 @@ public static class SaveFile
                 }
             }
 
-            foreach (var duplicate in state.Party.Concat(state.AbsentNpcs).Where(character => character.Npc is not null).GroupBy(character => character.Npc).Where(group => group.Count() > 1))
+            if (root.TryGetProperty("roster", out JsonElement roster))
             {
-                Error("$.absent_npcs", $"NPC {duplicate.Key!.QualifiedId} appears more than once; keep one copy, in the party or absent.");
+                if (roster.ValueKind != JsonValueKind.Array)
+                {
+                    Error("$.roster", "roster must be an array of waiting characters.");
+                }
+                else
+                {
+                    int index = 0;
+                    foreach (JsonElement data in roster.EnumerateArray())
+                    {
+                        if (CharacterFile.Read(data, path, $"$.roster[{index}]", set, problems) is Character character)
+                        {
+                            state.Roster.Add(character);
+                        }
+
+                        index++;
+                    }
+                }
+            }
+
+            if (root.TryGetProperty("stranded", out JsonElement stranded))
+            {
+                if (stranded.ValueKind != JsonValueKind.Array)
+                {
+                    Error("$.stranded", "stranded must be an array of { area, x, y, character } entries.");
+                }
+                else
+                {
+                    int index = 0;
+                    foreach (JsonElement entry in stranded.EnumerateArray())
+                    {
+                        string at = $"$.stranded[{index}]";
+                        if (entry.ValueKind != JsonValueKind.Object)
+                        {
+                            Error(at, "Each stranded entry must be an object with area, x, y and character.");
+                            index++;
+                            continue;
+                        }
+
+                        Definition? strandedArea = ResolveProperty(entry, "area", $"{at}.area", DefinitionTypes.Area);
+                        int sx = entry.TryGetProperty("x", out JsonElement sxEl) && sxEl.ValueKind == JsonValueKind.Number && sxEl.TryGetInt32(out int sxVal) && sxVal >= 0 ? sxVal : -1;
+                        int sy = entry.TryGetProperty("y", out JsonElement syEl) && syEl.ValueKind == JsonValueKind.Number && syEl.TryGetInt32(out int syVal) && syVal >= 0 ? syVal : -1;
+                        if (sx < 0)
+                        {
+                            Error($"{at}.x", "x must be a nonnegative whole number.");
+                        }
+
+                        if (sy < 0)
+                        {
+                            Error($"{at}.y", "y must be a nonnegative whole number.");
+                        }
+
+                        Character? strandedChar = null;
+                        if (!entry.TryGetProperty("character", out JsonElement charEl))
+                        {
+                            Error($"{at}.character", "Missing stranded character.");
+                        }
+                        else
+                        {
+                            strandedChar = CharacterFile.Read(charEl, path, $"{at}.character", set, problems);
+                        }
+
+                        if (strandedArea is not null && sx >= 0 && sy >= 0 && strandedChar is not null)
+                        {
+                            state.Stranded.Add(new StrandedCharacter(strandedChar, strandedArea, sx, sy));
+                        }
+
+                        index++;
+                    }
+                }
+            }
+
+            foreach (var duplicate in state.Party
+                .Concat(state.AbsentNpcs)
+                .Concat(state.Roster)
+                .Concat(state.Stranded.Select(entry => entry.Character))
+                .Where(character => character.Npc is not null)
+                .GroupBy(character => character.Npc)
+                .Where(group => group.Count() > 1))
+            {
+                Error("$.absent_npcs", $"NPC {duplicate.Key!.QualifiedId} appears more than once; keep one copy across party, roster, absent_npcs and stranded.");
             }
 
             if (state.PendingCombat is PendingCombatState pendingCombat)
@@ -749,7 +881,8 @@ public static class SaveFile
             JsonElement size = state.Campaign.Json.GetProperty("party");
             int min = size.GetProperty("min").GetInt32();
             int max = size.GetProperty("max").GetInt32();
-            if (member < min || member > max)
+            bool allowEmpty = state.PendingTavern is not null || state.Stranded.Count > 0;
+            if ((!allowEmpty && member < min) || member > max)
             {
                 Error("$.party", $"{state.Campaign.Name} takes a party of {min} to {max}; the save has {member}.");
             }

@@ -488,6 +488,20 @@ public sealed partial class RuleSetBuilder
                 Error(definition, "operation.reduce-damage", $"{path}.shield_track", $"'{shield.QualifiedId}' is not a resource track.");
             }
 
+            if (element.TryGetProperty("op", out op) && op.ValueKind == JsonValueKind.String && op.GetString() == "alter_stat"
+                && element.TryGetProperty("stat", out JsonElement alterStat) && alterStat.ValueKind == JsonValueKind.String)
+            {
+                string statName = alterStat.GetString()!;
+                bool validStat = statName == "age"
+                    || (_rules.Stats.TryGetValue(statName, out Stat? targetStat) && targetStat.Type == ExprType.Number)
+                    || (_rules.TryTrack(statName, out _, out bool maximum) && maximum);
+                if (!validStat)
+                {
+                    Error(definition, "operation.alter-stat", $"{path}.stat",
+                        $"'{statName}' cannot be altered by alter_stat. Use \"age\", a numeric stat/attribute, or \"max_<track>\". {_rules.StatList(false)}");
+                }
+            }
+
             foreach (JsonProperty property in element.EnumerateObject())
             {
                 WalkOperations(definition, property.Value, $"{path}.{property.Name}");

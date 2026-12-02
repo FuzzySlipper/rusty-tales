@@ -214,6 +214,24 @@ public sealed record IdentifyEnemiesFact(string Who, IReadOnlyList<string> Revea
         : $"{Who} identifies the foes: {string.Join(", ", RevealedNames)}.";
 }
 
+/// <summary>A creature's stat, track maximum, or age was permanently altered during combat.</summary>
+public sealed record StatAlteredFact(string Who, string Stat, decimal Delta, decimal After) : CombatFact
+{
+    public override string Kind => "stat_altered";
+
+    public override string Describe() => $"{Who}'s {Stat} changes by {(Delta >= 0 ? "+" : "")}{N(Delta)} (now {N(After)}).";
+}
+
+/// <summary>A creature's level was permanently altered (for example drained) during combat.</summary>
+public sealed record LevelAlteredFact(string Who, int Delta, int NewLevel) : CombatFact
+{
+    public override string Kind => "level_altered";
+
+    public override string Describe() => Delta < 0
+        ? $"{Who} loses {-Delta} level{(-Delta == 1 ? "" : "s")} (now level {NewLevel})."
+        : $"{Who} gains {Delta} level{(Delta == 1 ? "" : "s")} (now level {NewLevel}).";
+}
+
 public sealed record EndFact(string? Winner, int Rounds) : CombatFact
 {
     public override string Kind => "end";

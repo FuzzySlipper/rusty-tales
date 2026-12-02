@@ -1563,6 +1563,14 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
                 reason = reward.Reason,
             } : null,
             temple = fact is TempleFact temple ? new { text = temple.Text, services = temple.Services.Select(service => new { number = service.Number, label = service.Label, currency = service.Currency.QualifiedId, prices = service.Prices }) } : null,
+            tavern = fact is TavernFact tavern ? new { text = tavern.Text, party = tavern.Party, roster = tavern.Roster, stranded = tavern.Stranded } : null,
+            roster = fact is RosterFact rosterChange ? new { action = rosterChange.Action, who = rosterChange.Who } : null,
+            currencyTransfer = fact is CurrencyTransferFact transferCurrency ? new { action = transferCurrency.Action, currency = transferCurrency.Currency, total = transferCurrency.Total, recipient = transferCurrency.Recipient } : null,
+            stranded = fact is StrandedFact strandedFact ? new { area = strandedFact.Area, x = strandedFact.X, y = strandedFact.Y, names = strandedFact.Names } : null,
+            recovered = fact is RecoveredFact recoveredFact ? new { who = recoveredFact.Who, area = recoveredFact.Area, x = recoveredFact.X, y = recoveredFact.Y } : null,
+            statAltered = fact is SceneStatAlteredFact statAltered ? new { member = statAltered.Member, who = statAltered.Who, stat = statAltered.Stat, delta = statAltered.Delta, after = statAltered.After } : null,
+            levelAltered = fact is SceneLevelAlteredFact levelAltered ? new { member = levelAltered.Member, who = levelAltered.Who, delta = levelAltered.Delta, newLevel = levelAltered.NewLevel } : null,
+            reclass = fact is ReclassFact reclassFact ? new { member = reclassFact.Member, who = reclassFact.Who, previousClass = reclassFact.PreviousClass.QualifiedId, newClass = reclassFact.NewClass.QualifiedId, previousLevel = reclassFact.PreviousLevel, ageAdded = reclassFact.AgeAdded, newAge = reclassFact.NewAge, unequipped = reclassFact.Unequipped.Select(item => item.QualifiedId) } : null,
             shop = fact is ShopFact shop ? new
             {
                 text = shop.Text,

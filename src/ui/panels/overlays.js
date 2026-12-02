@@ -187,7 +187,7 @@ export function createOverlay(send, ui) {
             send({ action: 'inventory', member: index });
           }, { 'data-focus-key': `member:${index}:inventory` })),
           ...((who.castable?.length || who.memorisable?.length || who.fieldSpells?.length) ? [element('h3', {}, 'Spells')] : []),
-          ...renderFieldSpells(play, who, index, party, !(view.menu || view.shop || view.temple || view.training || view.ended)),
+          ...renderFieldSpells(play, who, index, party, !(view.menu || view.shop || view.temple || view.training || view.tavern || view.ended)),
           ...renderSpells(send, who, index),
           ...renderMemorised(send, who, index))));
   };
@@ -268,7 +268,38 @@ export function createOverlay(send, ui) {
   const training = (view) => frame('Trainer', '',
     element('p', {}, view.training),
     row(...(view.party ?? []).map((who, index) => button(`Train ${who.name}`, play(`train ${index + 1}`), { 'data-focus-key': `training:${index}` }))),
+    ...(view.reclassClasses?.length ? [
+      element('h3', {}, 'Change class'),
+      ...(view.party ?? []).map((who, index) => row(
+        element('span', {}, `${who.name}:`),
+        ...view.reclassClasses.map((cls) => button(cls.name, play(`reclass ${index + 1} ${cls.id}`), { 'data-focus-key': `reclass:${index}:${cls.id}` })))),
+    ] : []),
     row(button('Leave trainer', play('leave'))));
+
+  const tavern = (view) => frame('Tavern', '',
+    element('p', {}, view.tavern.text),
+    element('div', { class: 'gb-columns' },
+      element('div', {},
+        element('h3', {}, 'Active party'),
+        ...(view.tavern.party?.length
+          ? view.tavern.party.map((entry, index) => row(
+            element('span', {}, `${index + 1}. ${entry}`),
+            button('Remove', play(`remove ${index + 1}`), { 'data-focus-key': `tavern:remove:${index}` })))
+          : [element('p', {}, 'Party is empty.')])),
+      element('div', {},
+        element('h3', {}, 'Waiting roster'),
+        ...(view.tavern.roster?.length
+          ? view.tavern.roster.map((entry, index) => row(
+            element('span', {}, `${index + 1}. ${entry}`),
+            button('Add', play(`add ${index + 1}`), { 'data-focus-key': `tavern:add:${index}` })))
+          : [element('p', {}, 'No adventurers waiting.')]))),
+    ...(view.tavern.stranded?.length
+      ? [element('h3', {}, 'Stranded in dungeon'), element('p', {}, view.tavern.stranded.join('; '))]
+      : []),
+    row(
+      button('Pool gold', play('pool'), { 'data-focus-key': 'tavern:pool' }),
+      button('Divvy gold', play('divvy'), { 'data-focus-key': 'tavern:divvy' }),
+      button('Leave tavern', play('leave'), { 'data-focus-key': 'tavern:leave' })));
 
   const render = (view, open) => {
     syncSettings(view);
@@ -294,7 +325,8 @@ export function createOverlay(send, ui) {
       ? `member:${open.index}`
       : view.screen === 'play' && view.shop ? 'shop'
         : view.screen === 'play' && view.temple ? 'temple'
-          : view.screen === 'play' && view.training ? 'training' : '';
+          : view.screen === 'play' && view.training ? 'training'
+            : view.screen === 'play' && view.tavern ? 'tavern' : '';
     const previousShowing = node.dataset.showing;
     const previousBody = node.querySelector('.gb-body');
     const previousFocus = document.activeElement;
@@ -311,7 +343,7 @@ export function createOverlay(send, ui) {
     }
 
     if (!content && view.screen === 'play') {
-      content = view.shop ? shop(view) : view.temple ? temple(view) : view.training ? training(view) : null;
+      content = view.shop ? shop(view) : view.temple ? temple(view) : view.training ? training(view) : view.tavern ? tavern(view) : null;
     }
 
     node.hidden = !content;

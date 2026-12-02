@@ -47,6 +47,9 @@ public sealed class Creature
     /// <summary>Encounter group index on its side (0, 1, ...); read as self.group / target.group.</summary>
     public int Group { get; set; }
 
+    /// <summary>Character age in years (0 when unset); read as self.age / target.age.</summary>
+    public int Age { get; set; }
+
     /// <summary>How many classes a character advances in (self.classes); without a value, its number of classes.</summary>
     public int? AdvancingClasses { get; set; }
 
@@ -208,6 +211,17 @@ public sealed class Creature
                     else
                     {
                         errors.Add($"{at} must be a whole number.");
+                    }
+
+                    break;
+                case "age":
+                    if (property.Value.ValueKind == JsonValueKind.Number && property.Value.TryGetInt32(out int age) && age >= 0)
+                    {
+                        creature.Age = age;
+                    }
+                    else
+                    {
+                        errors.Add($"{at} must be a nonnegative whole number.");
                     }
 
                     break;

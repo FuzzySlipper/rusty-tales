@@ -1520,6 +1520,7 @@ public sealed partial class CombatRunner
             Position = source.Position,
             Row = source.Row,
             Group = source.Group,
+            Age = source.Age,
             AdvancingClasses = source.AdvancingClasses,
             FormerLevel = source.FormerLevel,
         };

@@ -277,6 +277,25 @@ public sealed partial class CampaignRunner
             facts.Add(Look());
         }
 
+        if (field.TryGetProperty("locate_stranded", out JsonElement locateStranded) && locateStranded.GetBoolean())
+        {
+            if (_state.Stranded.Count == 0)
+            {
+                facts.Add(new TextFact("No stranded adventurers are detected in the dungeon."));
+            }
+            else
+            {
+                foreach (var group in _state.Stranded.GroupBy(entry => (entry.Area, entry.X, entry.Y)))
+                {
+                    facts.Add(new StrandedFact(
+                        group.Key.Area.Name,
+                        group.Key.X,
+                        group.Key.Y,
+                        group.Select(entry => entry.Character.Name).ToList()));
+                }
+            }
+        }
+
         if (field.TryGetProperty("return_to_start", out JsonElement returnToStart) && returnToStart.GetBoolean())
         {
             Definition startArea = _rules.Reference(_state.Campaign, "$.start.area");

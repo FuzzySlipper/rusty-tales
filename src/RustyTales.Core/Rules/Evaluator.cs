@@ -436,6 +436,8 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                 return Value.Of(creature.Row);
             case "group":
                 return Value.Of(creature.Group);
+            case "age":
+                return Value.Of(creature.Age);
             case "class":
                 return creature.Class is not null
                     ? Value.Of(creature.Class.Id)

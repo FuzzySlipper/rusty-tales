@@ -248,6 +248,14 @@ public static partial class DefinitionTypes
             new("intro", new ReferenceKind("event"), false, "An event that runs before the first command."),
             new("skin", new ReferenceKind("skin"), false, "How the Game's panels look while this campaign plays, unless the player picks another skin."),
             new("starting_party", new ListKind(new ReferenceKind("npc")), false, "Pre-authored NPC characters who start the campaign as the party. When present, single-player play in the Game skips party creation and `tales play` needs no `--party` files."),
+            new("starting_roster", new ListKind(new ReferenceKind("npc")), false, "Optional pre-authored NPC characters who start in the campaign's reserve roster, ready to be added at a tavern event."),
+            new("wipe", new ObjectKind(
+            [
+                new("area", new ReferenceKind("area"), true, "The hub area to return to after a party wipe."),
+                new("entry", new TextKind(), true, "The entry point in that hub area."),
+                new("event", new ReferenceKind("event"), false, "Optional event to open immediately on return (for example a tavern event to assemble a rescue party)."),
+                new("text", new TextKind(), false, "Optional narration shown when the fallen party is left in the dungeon."),
+            ]), false, "Optional non-fatal party wipe policy: when the party loses a combat without an authored on_lose chain, defeated party members remain stranded at their dungeon cell and control returns to the town hub so a rescue party can recover them."),
             new("combat_presentation", new EnumKind(["tactical", "first_person", "side_view"]), false, "Default combat framing for this campaign (\"tactical\", \"first_person\" or \"side_view\"), overriding the combat definition's presentation when set."),
             new("combat_layout", new EnumKind(["open", "from_area"]), false, "Default battlefield layout source for encounters without explicit terrain/tilemap: \"open\" (default) or \"from_area\" (project local dungeon corridors/doorways or overhead tilemap slices onto the tactical field)."),
             new("import", new ObjectKind(

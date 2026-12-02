@@ -7,6 +7,9 @@ namespace RustyTales.Core.Campaigns;
 /// <summary>A module-authored presentation alternative for a current text event.</summary>
 public sealed record ViewPresentation(string Mode, string Text, Definition? Picture);
 
+/// <summary>A character left stranded or fallen at a dungeon cell after a non-fatal party wipe, awaiting recovery by a rescue party.</summary>
+public sealed record StrandedCharacter(Character Character, Definition Area, int X, int Y);
+
 /// <summary>Everything about a campaign in progress: the one mutable owner of play state.</summary>
 public sealed class CampaignState
 {
@@ -27,6 +30,12 @@ public sealed class CampaignState
 
     /// <summary>NPCs currently outside the party; the same character moves between these two lists.</summary>
     public List<Character> AbsentNpcs { get; } = [];
+
+    /// <summary>Reserve adventurers waiting at the campaign's town tavern, available to add or swap into the active party.</summary>
+    public List<Character> Roster { get; } = [];
+
+    /// <summary>Characters left stranded/fallen at dungeon coordinates after a non-fatal party wipe.</summary>
+    public List<StrandedCharacter> Stranded { get; } = [];
 
     /// <summary>The party's shared pack; empty when the campaign gives each member their own (<see cref="Character.Pack"/>).</summary>
     public Pack Inventory { get; } = new();
@@ -71,6 +80,8 @@ public sealed class CampaignState
     public Definition? PendingTemple { get; set; }
 
     public Definition? PendingTraining { get; set; }
+
+    public Definition? PendingTavern { get; set; }
 
     /// <summary>The event currently suspended by a live combat, if any.</summary>
     public PendingCombatState? PendingCombat { get; set; }

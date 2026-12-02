@@ -780,10 +780,23 @@ definition whose `kind` picks its fields (`tales schema events`).
   `combat.layout` or `campaign.combat_layout`) to project surrounding 3D dungeon
   corridors/doorways or a 2D overhead tilemap slice onto the combat field
   (`AreaCombatProjector`, persisted via `PendingCombatState.AreaOrigin`).
-- **Fixed starting parties.** A campaign may declare `starting_party` as a list
-  of distinct NPC definition references satisfying `party.min`..`party.max`.
-  When present, single-player Game sessions skip party creation and `tales play`
-  needs no `--party` files.
+- **Fixed starting parties & town roster.** A campaign may declare `starting_party` as a list
+  of distinct NPC definition references satisfying `party.min`..`party.max` (so single-player Game
+  sessions skip party creation and `tales play` needs no `--party` files), an optional
+  `starting_roster` of reserve NPCs waiting at the town tavern, and an optional `wipe` policy
+  (`area`, `entry`, optional `event` and `text`) for non-fatal party wipes: defeated characters
+  remain persisted as `stranded` entries at their dungeon cell while control returns to the town
+  hub so a rescue party assembled at a `tavern` event (`add`, `remove`, `swap`, `pool`, `divvy`)
+  can locate them (via `spell.field.locate_stranded`) and bring them back (`recover [n]`).
+- **Structural mutations & branching services.** Permanent character mutations use `alter_stat`
+  (attributes clamped to `[min, max]`, `max_<track>`, numeric derived stats, or `age`, also
+  readable as `self.age`), `alter_level` (level drain lowering `levels`, level-track maximum, and
+  experience floor), and `advancement.reclass` (`reclass <member> <class>` at a `training` event:
+  switches into a qualifying class at level 1, optionally retaining HP and known spells, stowing
+  forbidden equipment, and aging the character). Non-combat `temple`, `effect`, `spell.field`, and
+  `item.use` operation lists support `check` and `if` branches alongside `alter_stat` and
+  `alter_level`, expressing multi-stage death and resurrection escalation (`Dead -> Ashes -> Lost`)
+  purely in ruleset and campaign data.
 
 ## Runtime
 

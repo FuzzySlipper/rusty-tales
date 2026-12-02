@@ -161,6 +161,16 @@ public sealed partial class RuleSetBuilder
             {
                 Error(advancement, "advancement.levels", "$.levels", "With experience \"class\", each class's levels[].xp decide levels; remove \"levels\" or set experience to \"character\".");
             }
+
+            if (advancement.Json.TryGetProperty("reclass", out JsonElement reclass))
+            {
+                bool hasCost = reclass.TryGetProperty("cost", out _);
+                bool hasCurrency = reclass.TryGetProperty("currency", out _);
+                if (hasCost != hasCurrency)
+                {
+                    Error(advancement, "advancement.reclass", "$.reclass", "reclass needs both \"cost\" and \"currency\", or neither for free class changes.");
+                }
+            }
         }
 
         if (!experience)

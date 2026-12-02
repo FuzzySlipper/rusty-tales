@@ -180,6 +180,15 @@ public static partial class DefinitionTypes
                 new("currency", new ReferenceKind("currency"), true, "Currency paid for one level."),
                 new("days", Shared.SelfNumber, true, "Days spent training, evaluated before levelling; may roll dice and must be nonnegative."),
             ]), false, "When present, earned experience waits for paid training at a training event. Each payment gains one level."),
+            new("reclass", new ObjectKind(
+            [
+                new("when", new ExpressionKind(ExprType.Boolean, Roots.Self | Roots.Class), false, "Optional guard evaluated before changing class, with class.id as the target class."),
+                new("keep_hp", new BooleanKind(), false, "If true (the default), the character retains its current level-track maximum after resetting to level 1 in the new class."),
+                new("keep_spells", new BooleanKind(), false, "If true (the default), the character retains its previously learned spells after changing class."),
+                new("age_years", Shared.SelfNumber, false, "Optional age increase in years applied on class change (for example \"1d4 + 3\")."),
+                new("cost", Shared.SelfNumber, false, "Optional currency cost for changing class; requires currency."),
+                new("currency", new ReferenceKind("currency"), false, "Currency charged for changing class; required with cost."),
+            ]), false, "When present, characters meeting a class's requirements may switch into that class at level 1 at a training event (reclass <member> <class>)."),
             new("experience_to", new EnumKind(["survivors", "party", "each"]), false, "Who gets the experience a fight or an experience event awards in play: an even share (rounding down) to the characters still standing (\"survivors\", the default, also without an advancement definition) or to the whole party, or the whole amount to each member (\"each\")."),
             new("grants", new ListKind(new ObjectKind(
             [
@@ -338,8 +347,8 @@ public static partial class DefinitionTypes
             new("each_step", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "identify", "uncurse"])), false, "Operations run on the wearer on each exploration step while this item is equipped (for example healing rings or cursed HP drain); damage and heal need an explicit track."),
             new("use", new ObjectKind(
             [
-                new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "identify", "uncurse"])), true,
-                    "Existing track, condition, identify and uncurse operations performed on the selected party member; damage and heal need an explicit track."),
+                new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "identify", "uncurse", "alter_stat", "alter_level", "check", "if"])), true,
+                    "Non-combat track, condition, identify, uncurse, alter_stat, alter_level, check and if operations performed on the selected party member; damage and heal need an explicit track."),
                 new("duration_days", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false,
                     "Optional nonnegative fictional campaign-day expression for conditions applied by this item; evaluated once on use, with time advancing only through authored rest or training."),
                 new("duration_steps", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false,
@@ -389,11 +398,12 @@ public static partial class DefinitionTypes
             new("effect", Shared.Use, false, "The action casting the spell uses, with its parameters. Without it, the spell can't be cast in combat."),
             new("field", new ObjectKind(
             [
-                new("target", new EnumKind(["self", "ally", "party", "none"]), true, "Who the field spell affects: \"self\" (the caster), \"ally\" (a chosen party member), \"party\" (every active party member), or \"none\" (utility spells such as locate or return_to_start)."),
-                new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Target | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "identify", "uncurse"])), false, "Track, durable-condition, identify and uncurse operations run on each recipient (self is the caster and target is the recipient; damage and heal need an explicit track)."),
+                new("target", new EnumKind(["self", "ally", "party", "none"]), true, "Who the field spell affects: \"self\" (the caster), \"ally\" (a chosen party member), \"party\" (every active party member), or \"none\" (utility spells such as locate, locate_stranded or return_to_start)."),
+                new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Target | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "identify", "uncurse", "alter_stat", "alter_level", "check", "if"])), false, "Track, durable-condition, identify, uncurse, alter_stat, alter_level, check and if operations run on each recipient (self is the caster and target is the recipient; damage and heal need an explicit track)."),
                 new("duration_days", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false, "Optional nonnegative fictional campaign-day expression for durable conditions applied by this spell; evaluated once on cast."),
                 new("duration_steps", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false, "Optional nonnegative exploration-step expression for durable conditions applied by this spell (such as light or ward spells); evaluated once on cast."),
                 new("locate", new BooleanKind(), false, "If true, reports the party's current area, coordinates, facing, zone and adjacent walls/doors."),
+                new("locate_stranded", new BooleanKind(), false, "If true, reports the area and coordinates of any stranded or fallen characters waiting in the dungeon for rescue."),
                 new("return_to_start", new BooleanKind(), false, "If true, teleports the party back to the campaign's start area and entry point."),
                 new("text", new TextKind(), false, "Optional narration printed when the spell is cast outside combat."),
             ]), false, "Out-of-combat casting via cast <member> <spell-id> [target]. Reuses the spell's cost, known list and preparation rules."),

@@ -22,7 +22,7 @@ namespace RustyTales.Core.Campaigns;
 public sealed partial class CampaignRunner
 {
     /// <summary>The commands play understands, for help text and errors.</summary>
-    public const string CommandList = "forward, back, left, right, around, north, east, south, west, search [direction], open [direction], pick [direction], force [direction], choose <n>, buy <n>, sell <n>, identify <n>, uncurse <n>, equip <member> <item-id>, unequip <member> <item-id>, move <from> <to>, discard <place>, use <member> <item-id>, identify <member> [place], cast <member> <spell-id> [target], serve <service> <member>, train <member> [level choices], leave, look, view <member>, status, level <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], milestone <member> [--raise <id>,...] [--swap <from=to>,...] [--feature <id>,...], improve <member>, former <member> on|off";
+    public const string CommandList = "forward, back, left, right, around, north, east, south, west, search [direction], open [direction], pick [direction], force [direction], choose <n>, buy <n>, sell <n>, identify <n>, uncurse <n>, equip <member> <item-id>, unequip <member> <item-id>, move <from> <to>, discard <place>, use <member> <item-id>, identify <member> [place], cast <member> <spell-id> [target], serve <service> <member>, train <member> [level choices], reclass <member> <class>, add <roster>, remove <member>, swap <member> <roster>, pool [member], divvy, recover [n], leave, look, view <member>, status, level <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], milestone <member> [--raise <id>,...] [--swap <from=to>,...] [--feature <id>,...], improve <member>, former <member> on|off";
 
     private const int MaxChainLength = 10_000;
 
@@ -206,6 +206,23 @@ public sealed partial class CampaignRunner
 
             // A new adventure: only a character already calling on a former class forfeits its experience.
             character.ForfeitsExperience = character.UsesFormerClasses;
+        }
+
+        if (campaign.Json.TryGetProperty("starting_roster", out JsonElement startingRoster))
+        {
+            HashSet<Definition> activeNpcs = state.Party.Where(c => c.Npc is not null).Select(c => c.Npc!).ToHashSet();
+            for (int index = 0; index < startingRoster.GetArrayLength(); index++)
+            {
+                Definition npc = rules.Reference(campaign, $"$.starting_roster[{index}]");
+                if (activeNpcs.Contains(npc))
+                {
+                    continue;
+                }
+
+                Character reserve = rules.Npcs[npc].Copy();
+                reserve.Perception = null;
+                state.Roster.Add(reserve);
+            }
         }
 
         PackRules.Of(campaign).Settle(state);
@@ -441,9 +458,24 @@ public sealed partial class CampaignRunner
             return facts;
         }
 
-        if (_state.PendingTraining is not null && verb is not ("train" or "leave" or "look" or "view" or "status"))
+        if (_state.PendingTraining is not null && verb is not ("train" or "reclass" or "leave" or "look" or "view" or "status"))
         {
-            facts.Add(new RefusedFact("leave the trainer first, or use train <member> with level choices."));
+            bool canReclass = _rules.Advancement?.Json.TryGetProperty("reclass", out _) == true;
+            facts.Add(new RefusedFact(canReclass
+                ? "leave the trainer first, or use train <member> or reclass <member> <class>."
+                : "leave the trainer first, or use train <member> with level choices."));
+            return facts;
+        }
+
+        if (_state.PendingTavern is not null && verb is not ("add" or "remove" or "swap" or "pool" or "divvy" or "leave" or "look" or "view" or "status"))
+        {
+            facts.Add(new RefusedFact("leave the tavern first, or use add, remove, swap, pool, divvy."));
+            return facts;
+        }
+
+        if (_state.Party.Count == 0 && _state.PendingTavern is null && verb is not ("look" or "status" or "choose"))
+        {
+            facts.Add(new RefusedFact("the active party is empty; form a party at the tavern first."));
             return facts;
         }
 
@@ -515,6 +547,10 @@ public sealed partial class CampaignRunner
                 {
                     LeaveTemple(dice, facts);
                 }
+                else if (_state.PendingTavern is not null)
+                {
+                    LeaveTavern(dice, facts);
+                }
                 else if (_state.PendingTraining is Definition trainer)
                 {
                     _state.PendingTraining = null;
@@ -528,6 +564,30 @@ public sealed partial class CampaignRunner
                 {
                     LeaveShop(dice, facts);
                 }
+                break;
+            case "add" when words.Length == 2 && int.TryParse(words[1], out int rosterAdd):
+                TavernAdd(rosterAdd, facts);
+                break;
+            case "remove" when words.Length == 2 && int.TryParse(words[1], out int partyRemove):
+                TavernRemove(partyRemove, facts);
+                break;
+            case "swap" when words.Length == 3 && int.TryParse(words[1], out int swapMember) && int.TryParse(words[2], out int swapRoster):
+                TavernSwap(swapMember, swapRoster, facts);
+                break;
+            case "pool" when words.Length == 1:
+                TavernPool(null, facts);
+                break;
+            case "pool" when words.Length == 2 && int.TryParse(words[1], out int poolRecipient):
+                TavernPool(poolRecipient, facts);
+                break;
+            case "divvy" when words.Length == 1:
+                TavernDivvy(facts);
+                break;
+            case "recover" when words.Length == 1:
+                Recover(null, facts);
+                break;
+            case "recover" when words.Length == 2 && int.TryParse(words[1], out int recoverIndex):
+                Recover(recoverIndex, facts);
                 break;
             case "serve" when words.Length == 3 && int.TryParse(words[1], out int service) && int.TryParse(words[2], out int patient):
                 Serve(service, patient, dice, facts);
@@ -555,9 +615,17 @@ public sealed partial class CampaignRunner
                     facts.Add(training);
                 }
 
+                if (Tavern() is TavernFact tavern)
+                {
+                    facts.Add(tavern);
+                }
+
                 break;
             case "train" when words.Length >= 2 && int.TryParse(words[1], out int trainee):
                 Train(trainee, words[2..], dice, facts);
+                break;
+            case "reclass" when words.Length == 3 && int.TryParse(words[1], out int reclassMember):
+                Reclass(reclassMember, words[2], dice, facts);
                 break;
             case "level" when words.Length >= 2 && int.TryParse(words[1], out int member):
                 Level(member, words[2..], dice, facts);
@@ -645,7 +713,8 @@ public sealed partial class CampaignRunner
             || _state.PendingMenu is not null
             || _state.PendingShop is not null
             || _state.PendingTemple is not null
-            || _state.PendingTraining is not null)
+            || _state.PendingTraining is not null
+            || _state.PendingTavern is not null)
         {
             return;
         }
@@ -672,6 +741,12 @@ public sealed partial class CampaignRunner
         }
 
         facts.Add(new MovedFact(x, y, _state.Facing));
+        IReadOnlyList<StrandedCharacter> strandedHere = StrandedHere();
+        if (strandedHere.Count > 0)
+        {
+            facts.Add(new StrandedFact(_state.Area.Name, x, y, strandedHere.Select(entry => entry.Character.Name).ToList()));
+        }
+
         if (CellFlag(_state.Area, x, y, "antimagic"))
         {
             DispelAntiMagicConditions(facts);
@@ -685,7 +760,8 @@ public sealed partial class CampaignRunner
             && _state.PendingMenu is null
             && _state.PendingShop is null
             && _state.PendingTemple is null
-            && _state.PendingTraining is null)
+            && _state.PendingTraining is null
+            && _state.PendingTavern is null)
         {
             RollWandering(dice, facts);
         }
@@ -932,6 +1008,10 @@ public sealed partial class CampaignRunner
             case "training":
                 _state.PendingTraining = evt;
                 facts.Add(Training()!);
+                return null;
+            case "tavern":
+                _state.PendingTavern = evt;
+                facts.Add(Tavern()!);
                 return null;
             case "join" or "dismiss":
                 return ChangeParty(evt, facts);
@@ -1495,8 +1575,40 @@ public sealed partial class CampaignRunner
             };
         if (outcome == FightOutcome.Lost && next is null)
         {
-            _state.Ended = true;
-            facts.Add(new EndedFact("The party has fallen."));
+            if (_state.Campaign.Json.TryGetProperty("wipe", out JsonElement wipe))
+            {
+                Definition strandedArea = _state.Area;
+                int sx = _state.X;
+                int sy = _state.Y;
+                List<string> fallen = [];
+                foreach (Character character in _state.Party)
+                {
+                    _state.Stranded.Add(new StrandedCharacter(character, strandedArea, sx, sy));
+                    fallen.Add(character.Name);
+                }
+
+                _state.Party.Clear();
+                facts.Add(new StrandedFact(strandedArea.Name, sx, sy, fallen));
+                if (wipe.TryGetProperty("text", out JsonElement wipeText) && wipeText.GetString() is string narration && !string.IsNullOrWhiteSpace(narration))
+                {
+                    facts.Add(new TextFact(narration));
+                }
+
+                Definition hubArea = _rules.Reference(_state.Campaign, "$.wipe.area");
+                string hubEntry = wipe.GetProperty("entry").GetString()!;
+                ClearPresentation();
+                PlaceAt(_state, hubArea, hubArea.Json.GetProperty("entries").GetProperty(hubEntry));
+                facts.Add(new ArrivedFact(hubArea.Name, _state.X, _state.Y, _state.Facing));
+                if (wipe.TryGetProperty("event", out _))
+                {
+                    next = _rules.Reference(_state.Campaign, "$.wipe.event");
+                }
+            }
+            else
+            {
+                _state.Ended = true;
+                facts.Add(new EndedFact("The party has fallen."));
+            }
         }
 
         _state.PendingCombat = null;
@@ -1512,6 +1624,19 @@ public sealed partial class CampaignRunner
         {
             Character character = _state.Party[source.PartyIndex!.Value];
             Combatant member = partySide.Members.Single(member => member.Id == source.Id);
+            if (member.PendingLevelDelta < 0)
+            {
+                CharacterMutations.ApplyAlterLevel(_rules, character, member.PendingLevelDelta, out _);
+            }
+
+            foreach ((string stat, decimal delta) in member.PendingStatDeltas)
+            {
+                if (delta != 0 && !(_rules.TryTrack(stat, out _, out bool isMax) && isMax))
+                {
+                    CharacterMutations.ApplyAlterStat(_rules, character, stat, delta, out _);
+                }
+            }
+
             SyncCharacter(character, member.Creature);
             character.Prepared = member.Preparing.Count == 0 ? character.Prepared : member.Prepared.ToList();
 
@@ -1662,6 +1787,12 @@ public sealed partial class CampaignRunner
                 _ => "open",
             };
             sides.Add($"{Facings.Name(side)}: {what}");
+        }
+
+        IReadOnlyList<StrandedCharacter> stranded = StrandedHere();
+        if (stranded.Count > 0)
+        {
+            sides.Add($"Stranded here: {string.Join(", ", stranded.Select(entry => entry.Character.Name))} (use recover)");
         }
 
         return new LookFact(_state.Area.Name, _state.X, _state.Y, _state.Facing, sides, zone);

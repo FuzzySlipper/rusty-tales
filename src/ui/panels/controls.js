@@ -393,7 +393,7 @@ export function createControls(send, ui) {
   const render = (view) => {
     lastView = view;
     const combat = view.screen === 'combat';
-    const busy = Boolean(view.shop || view.temple || view.training);
+    const busy = Boolean(view.shop || view.temple || view.training || view.tavern);
     // A waiting menu, shop, temple or trainer takes a choice first; only Look still works.
     const choosing = (view.menu ?? []).length > 0;
     // At a hosted table only the leader moves the party; anyone may look.
@@ -428,6 +428,7 @@ export function createControls(send, ui) {
       ...passLead,
       button('Status', play('status')),
       ...(busy || choosing ? [] : [button('Search', play('search'))]),
+      ...(!busy && !choosing && view.strandedHere?.length ? [button(`Recover (${view.strandedHere.length})`, play('recover'))] : []),
       ...(view.party?.length ? [button('Party', () => ui.toggle({ kind: 'member', index: 0 }))] : []),
       ...(view.party?.length ? [button('Inventory', () => send({ action: 'inventory', member: typeof view.packs?.open === 'number' ? null : 0 }), { title: 'Gear and pack (I)' })] : []),
       ...(busy ? [button('Leave', play('leave'))] : []));

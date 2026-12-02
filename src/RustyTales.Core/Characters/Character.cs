@@ -302,7 +302,7 @@ public sealed class Character
     /// <summary>The character as a creature expressions can read.</summary>
     public Creature ToCreature(string label = "self")
     {
-        Creature creature = new(label) { Class = Class, Race = Race, Level = Level };
+        Creature creature = new(label) { Class = Class, Race = Race, Level = Level, Age = Age };
         Dictionary<Definition, int> reached = [];
         foreach (LevelTaken taken in Levels.Where(taken => taken.Class is not null))
         {

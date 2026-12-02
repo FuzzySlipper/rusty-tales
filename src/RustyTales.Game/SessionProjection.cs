@@ -136,6 +136,26 @@ internal static partial class SessionProjection
             projection["elapsedDays"] = state.ElapsedDays;
             projection["elapsedSteps"] = state.ElapsedSteps;
             projection["training"] = runner.Training()?.Text;
+            projection["reclassClasses"] = state.PendingTraining is not null
+                && session.Set!.Rules!.Advancement?.Json.TryGetProperty("reclass", out _) == true
+                ? new JsonArray(session.Set.Rules.OfType(DefinitionTypes.Class).Select(cls => (JsonNode)new JsonObject
+                {
+                    ["id"] = cls.Id,
+                    ["name"] = cls.Name,
+                }).ToArray())
+                : null;
+            projection["tavern"] = runner.Tavern() is TavernFact tavern ? new JsonObject
+            {
+                ["text"] = tavern.Text,
+                ["party"] = Strings(tavern.Party),
+                ["roster"] = Strings(tavern.Roster),
+                ["stranded"] = Strings(tavern.Stranded),
+            } : null;
+            projection["strandedHere"] = new JsonArray(runner.StrandedHere().Select((entry, idx) => (JsonNode)new JsonObject
+            {
+                ["number"] = idx + 1,
+                ["name"] = entry.Character.Name,
+            }).ToArray());
             projection["shop"] = runner.Shop() is ShopFact shop ? new JsonObject
             {
                 ["text"] = shop.Text,

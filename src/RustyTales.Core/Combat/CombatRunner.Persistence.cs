@@ -282,6 +282,11 @@ public sealed partial class CombatRunner
             Prepared = member.Prepared.Select(spell => spell.QualifiedId).ToList(),
             CastsLeft = member.CastsLeft.ToDictionary(entry => entry.Key.QualifiedId, entry => entry.Value, StringComparer.Ordinal),
             AppliedThisTurn = member.AppliedThisTurn.Select(condition => condition.QualifiedId).ToList(),
+            Age = member.Creature.Age,
+            Level = member.Creature.Level,
+            AdvancementBonuses = member.Creature.AdvancementBonuses.ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal),
+            PendingStatDeltas = member.PendingStatDeltas.ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal),
+            PendingLevelDelta = member.PendingLevelDelta,
         };
 
         foreach ((string id, TrackValue value) in member.Creature.Tracks)
@@ -340,6 +345,28 @@ public sealed partial class CombatRunner
         member.Escaped = state.Escaped;
         member.SurprisedRounds = state.SurprisedRounds;
         member.Controller = state.Controller;
+        member.Creature.Age = state.Age;
+        if (state.Level is int savedLevel)
+        {
+            member.Creature.Level = savedLevel;
+        }
+
+        if (state.AdvancementBonuses.Count > 0)
+        {
+            member.Creature.AdvancementBonuses.Clear();
+            foreach ((string id, decimal value) in state.AdvancementBonuses)
+            {
+                member.Creature.AdvancementBonuses[id] = value;
+            }
+        }
+
+        member.PendingStatDeltas.Clear();
+        foreach ((string id, decimal delta) in state.PendingStatDeltas)
+        {
+            member.PendingStatDeltas[id] = delta;
+        }
+
+        member.PendingLevelDelta = state.PendingLevelDelta;
 
         member.Budget.Clear();
         foreach ((string id, int value) in state.Budget)

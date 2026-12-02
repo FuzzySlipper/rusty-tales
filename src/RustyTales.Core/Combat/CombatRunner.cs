@@ -1420,6 +1420,33 @@ public sealed partial class CombatRunner
                 break;
             }
 
+            case "alter_stat":
+            {
+                string stat = operation.GetProperty("stat").GetString()!;
+                decimal delta = Number(owner, $"{path}.amount", scope);
+                if (delta != 0 && Characters.CharacterMutations.ApplyAlterStatToCreature(_rules, who.Creature, stat, delta, out decimal after))
+                {
+                    who.PendingStatDeltas[stat] = who.PendingStatDeltas.GetValueOrDefault(stat) + delta;
+                    Record(new StatAlteredFact(who.DisplayName, stat, delta, after), before, actor, [who]);
+                }
+
+                break;
+            }
+
+            case "alter_level":
+            {
+                decimal raw = Number(owner, $"{path}.amount", scope);
+                int delta = (int)decimal.Truncate(raw);
+                int applied = Characters.CharacterMutations.ApplyAlterLevelToCreature(_rules, who.Creature, who.Character, delta, out int newLevel);
+                if (applied != 0)
+                {
+                    who.PendingLevelDelta += applied;
+                    Record(new LevelAlteredFact(who.DisplayName, applied, newLevel), before, actor, [who]);
+                }
+
+                break;
+            }
+
             default:
             {
                 Definition condition = _rules.Reference(owner, $"{path}.condition");

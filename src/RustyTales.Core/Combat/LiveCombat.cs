@@ -543,5 +543,15 @@ public sealed class CombatantState
 
     public List<CombatItemState> Items { get; set; } = [];
 
+    public int Age { get; set; }
+
+    public int? Level { get; set; }
+
+    public Dictionary<string, decimal> AdvancementBonuses { get; set; } = [];
+
+    public Dictionary<string, decimal> PendingStatDeltas { get; set; } = [];
+
+    public int PendingLevelDelta { get; set; }
+
     public CombatControlMode Controller { get; set; }
 }

@@ -78,12 +78,53 @@ public sealed partial class CampaignRunner
         List<PlayFact> facts,
         decimal? durationDays,
         Creature? caster = null,
-        long? durationSteps = null)
+        long? durationSteps = null,
+        bool quietBasic = false)
     {
         Creature creature = character.ToCreature();
         Creature self = caster ?? creature;
         Creature? target = caster is null ? null : creature;
         Evaluator evaluator = new(_rules, dice);
+        ApplySceneOperationList(
+            owner,
+            operationsPath,
+            operations,
+            character,
+            member,
+            creature,
+            self,
+            target,
+            evaluator,
+            dice,
+            facts,
+            durationDays,
+            durationSteps,
+            check: null,
+            outer: null,
+            quietBasic: quietBasic);
+        SyncCharacter(character, creature);
+    }
+
+    private void ApplySceneOperationList(
+        Definition owner,
+        string operationsPath,
+        JsonElement operations,
+        Character character,
+        int member,
+        Creature creature,
+        Creature self,
+        Creature? target,
+        Evaluator evaluator,
+        DiceRoller dice,
+        List<PlayFact> facts,
+        decimal? durationDays,
+        long? durationSteps,
+        CheckResult? check,
+        CheckResult? outer,
+        bool quietBasic)
+    {
+        Scope CurrentScope() => SceneScope(self, target) with { Check = check, Outer = outer };
+
         for (int index = 0; index < operations.GetArrayLength(); index++)
         {
             JsonElement operation = operations[index];
@@ -97,10 +138,10 @@ public sealed partial class CampaignRunner
                     Definition track = _rules.Reference(owner, $"{path}.track");
                     string? damageType = operation.TryGetProperty("damage_type", out JsonElement typeElement) ? typeElement.GetString() : null;
                     decimal amount = Located(owner, $"{path}.amount", () => Math.Max(0, evaluator.Evaluate(
-                        _rules.Expression(owner, $"{path}.amount"), SceneScope(self, target)).Number));
+                        _rules.Expression(owner, $"{path}.amount"), CurrentScope()).Number));
                     if (damageType is not null && amount > 0)
                     {
-                        amount = Located(owner, path, () => evaluator.AdjustDamage(creature, caster, damageType, amount));
+                        amount = Located(owner, path, () => evaluator.AdjustDamage(creature, target is null ? null : self, damageType, amount));
                     }
 
                     decimal applied = Located(owner, path, () => TrackOperations.Damage(evaluator, creature, track, amount));
@@ -114,12 +155,16 @@ public sealed partial class CampaignRunner
                 {
                     Definition track = _rules.Reference(owner, $"{path}.track");
                     decimal amount = Located(owner, $"{path}.amount", () => Math.Max(0, evaluator.Evaluate(
-                        _rules.Expression(owner, $"{path}.amount"), SceneScope(self, target)).Number));
+                        _rules.Expression(owner, $"{path}.amount"), CurrentScope()).Number));
                     decimal applied = Located(owner, path, () => TrackOperations.Heal(evaluator, creature, track, amount));
-                    facts.Add(new SceneHealFact(member, character.Name, track, applied, creature.Track(track.Id).Current ?? 0)
+                    if (!quietBasic)
                     {
-                        Rolls = dice.Rolls.Skip(before).ToList(),
-                    });
+                        facts.Add(new SceneHealFact(member, character.Name, track, applied, creature.Track(track.Id).Current ?? 0)
+                        {
+                            Rolls = dice.Rolls.Skip(before).ToList(),
+                        });
+                    }
+
                     break;
                 }
                 case "apply_condition":
@@ -157,7 +202,7 @@ public sealed partial class CampaignRunner
                     Definition condition = _rules.Reference(owner, $"{path}.condition");
                     character.ConditionExpiryDays.Remove(condition);
                     character.ConditionExpirySteps.Remove(condition);
-                    if (creature.Conditions.Remove(condition))
+                    if (creature.Conditions.Remove(condition) && !quietBasic)
                     {
                         facts.Add(new SceneConditionFact(member, character.Name, condition.Name, false)
                         {
@@ -177,10 +222,124 @@ public sealed partial class CampaignRunner
                     UncurseCharacterItems(character, character.Name, facts);
                     break;
                 }
+                case "alter_stat":
+                {
+                    string stat = operation.GetProperty("stat").GetString()!;
+                    decimal delta = Located(owner, $"{path}.amount", () => evaluator.Evaluate(
+                        _rules.Expression(owner, $"{path}.amount"), CurrentScope()).Number);
+                    if (delta != 0 && CharacterMutations.ApplyAlterStat(_rules, character, stat, delta, out decimal after))
+                    {
+                        CharacterMutations.ApplyAlterStatToCreature(_rules, creature, stat, delta, out _);
+                        facts.Add(new SceneStatAlteredFact(member, character.Name, stat, delta, after)
+                        {
+                            Rolls = dice.Rolls.Skip(before).ToList(),
+                        });
+                    }
+
+                    break;
+                }
+                case "alter_level":
+                {
+                    decimal raw = Located(owner, $"{path}.amount", () => evaluator.Evaluate(
+                        _rules.Expression(owner, $"{path}.amount"), CurrentScope()).Number);
+                    int delta = (int)decimal.Truncate(raw);
+                    int applied = CharacterMutations.ApplyAlterLevel(_rules, character, delta, out int newLevel);
+                    if (applied != 0)
+                    {
+                        CharacterMutations.ApplyAlterLevelToCreature(_rules, creature, null, applied, out _);
+                        // Keep creature's level-track max/current synced with the character's updated track.
+                        if (_rules.LevelTrack is Definition lt && character.Tracks.TryGetValue(lt.Id, out TrackValue? updatedTrack))
+                        {
+                            TrackValue ctv = creature.Track(lt.Id);
+                            ctv.Max = updatedTrack.Max;
+                            ctv.Current = updatedTrack.Current;
+                        }
+
+                        facts.Add(new SceneLevelAlteredFact(member, character.Name, applied, newLevel)
+                        {
+                            Rolls = dice.Rolls.Skip(before).ToList(),
+                        });
+                    }
+
+                    break;
+                }
+                case "if":
+                {
+                    bool holds = Located(owner, $"{path}.when", () => evaluator.Evaluate(
+                        _rules.Expression(owner, $"{path}.when"), CurrentScope()).Boolean);
+                    string branch = holds ? "then" : "else";
+                    if (operation.TryGetProperty(branch, out JsonElement branchOps))
+                    {
+                        ApplySceneOperationList(
+                            owner,
+                            $"{path}.{branch}",
+                            branchOps,
+                            character,
+                            member,
+                            creature,
+                            self,
+                            target,
+                            evaluator,
+                            dice,
+                            facts,
+                            durationDays,
+                            durationSteps,
+                            check,
+                            outer,
+                            quietBasic: false);
+                    }
+
+                    break;
+                }
+                case "check":
+                {
+                    Definition checkDef = _rules.Reference(owner, $"{path}.check");
+                    bool bySelf = target is null
+                        || (operation.TryGetProperty("by", out JsonElement byEl) && byEl.GetString() == "self");
+                    Creature roller = bySelf ? self : target!;
+                    Creature? checkTarget = bySelf ? target : self;
+                    decimal bonus = operation.TryGetProperty("bonus", out _)
+                        ? Located(owner, $"{path}.bonus", () => evaluator.Evaluate(
+                            _rules.Expression(owner, $"{path}.bonus"), CurrentScope()).Number)
+                        : 0;
+                    CheckResult result = Located(owner, $"{path}.check", () => evaluator.Check(checkDef, roller, checkTarget, bonus));
+                    facts.Add(new SceneCheckFact(member, character.Name, checkDef.Name, result)
+                    {
+                        Rolls = dice.Rolls.Skip(before).ToList(),
+                    });
+                    if (operation.TryGetProperty("outcomes", out JsonElement outcomes))
+                    {
+                        string? chosenTier = outcomes.TryGetProperty(result.Tier, out JsonElement tierOps)
+                            ? result.Tier
+                            : outcomes.TryGetProperty(result.Success ? "success" : "failure", out tierOps)
+                                ? (result.Success ? "success" : "failure")
+                                : null;
+                        if (chosenTier is not null)
+                        {
+                            ApplySceneOperationList(
+                                owner,
+                                $"{path}.outcomes.{chosenTier}",
+                                tierOps,
+                                character,
+                                member,
+                                creature,
+                                self,
+                                target,
+                                evaluator,
+                                dice,
+                                facts,
+                                durationDays,
+                                durationSteps,
+                                check: result,
+                                outer: check,
+                                quietBasic: false);
+                        }
+                    }
+
+                    break;
+                }
             }
         }
-
-        SyncCharacter(character, creature);
     }
 
     private void IdentifyCharacterItems(Character character, string who, List<PlayFact> facts)

@@ -158,7 +158,26 @@ public static class OperationTypes
         ],
         """{ "op": "identify_enemies", "scope": "all" }""");
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, ApplyCondition, RemoveCondition, Identify, Uncurse, Summon, IdentifyEnemies, Check, If, Move, Flee, GrantBudget, ReduceDamage];
+    public static DefinitionType AlterStat { get; } = new(
+        "alter_stat",
+        "Permanently adjusts an attribute (clamped to its [min, max]), a track maximum (max_<track>), a numeric derived stat bonus, or character age.",
+        [
+            new("stat", new TextKind(), true, "The stat to alter: an attribute ID, a numeric derived stat ID, \"max_<track>\", or \"age\"."),
+            new("amount", new ExpressionKind(ExprType.Number, ActionRoots), true, "Amount added to the stat; negative values lower it."),
+            To,
+        ],
+        """{ "op": "alter_stat", "stat": "vit", "amount": "-1", "to": "self" }""");
+
+    public static DefinitionType AlterLevel { get; } = new(
+        "alter_level",
+        "Permanently lowers a character's class levels (for example undead level drain), adjusting level-track maximum and experience floor to match.",
+        [
+            new("amount", new ExpressionKind(ExprType.Number, ActionRoots), true, "Whole-number level change (negative to drain levels, for example \"-1\" or \"-1d2\")."),
+            To,
+        ],
+        """{ "op": "alter_level", "amount": "-1" }""");
+
+    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, ApplyCondition, RemoveCondition, Identify, Uncurse, Summon, IdentifyEnemies, AlterStat, AlterLevel, Check, If, Move, Flee, GrantBudget, ReduceDamage];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(operation => operation.Name == name);
 }

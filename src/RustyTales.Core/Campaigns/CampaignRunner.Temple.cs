@@ -85,43 +85,13 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        // Evaluate on the existing creature view before applying a paid service.
-        Creature creature = character.ToCreature();
-        Evaluator evaluator = new(_rules, dice);
-        Scope scope = new(creature, null, Variables: _state.Variables, PartyItems: _state.CarriedItems, AreaVariables: _state.ValuesFor(_state.Area), PartySize: _state.Party.Count);
         int before = dice.Rolls.Count;
         JsonElement operations = services[number - 1].GetProperty("operations");
         List<PlayFact> serviceFacts = [];
-        for (int index = 0; index < operations.GetArrayLength(); index++)
-        {
-            string at = $"{path}.operations[{index}]";
-            Located(temple, at, () =>
-            {
-                switch (operations[index].GetProperty("op").GetString())
-                {
-                    case "heal":
-                        Definition track = _rules.Reference(temple, $"{at}.track");
-                        decimal amount = evaluator.Evaluate(_rules.Expression(temple, $"{at}.amount"), scope).Number;
-                        TrackOperations.Heal(evaluator, creature, track, amount);
-                        break;
-                    case "remove_condition":
-                        creature.Conditions.Remove(_rules.Reference(temple, $"{at}.condition"));
-                        break;
-                    case "identify":
-                        IdentifyCharacterItems(character, character.Name, serviceFacts);
-                        break;
-                    case "uncurse":
-                        UncurseCharacterItems(character, character.Name, serviceFacts);
-                        break;
-                }
-
-                return true;
-            });
-        }
+        ApplySceneOperations(temple, $"{path}.operations", operations, character, member, dice, serviceFacts, null, quietBasic: true);
 
         CurrencyLedger.Pay(_state.Party, currency.Id, price);
-        SyncCharacter(character, creature);
-        facts.Add(new TextFact($"{character.Name} receives {label} for {Fact(price)} {currency.Name.ToLowerInvariant()}.") { Rolls = dice.Rolls.Skip(before).ToList() });
+        facts.Add(new TextFact($"{character.Name} receives {label} for {Fact(price)} {currency.Name.ToLowerInvariant()}.") { Rolls = serviceFacts.Count == 0 ? dice.Rolls.Skip(before).ToList() : [] });
         facts.AddRange(serviceFacts);
         facts.Add(Temple()!);
     }

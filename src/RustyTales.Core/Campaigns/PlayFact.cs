@@ -164,6 +164,46 @@ public sealed record SceneConditionFact(int Member, string Who, string Condition
         : $"{Who} is no longer {Condition}.";
 }
 
+/// <summary>A permanent stat, attribute, track maximum or age mutation applied outside combat.</summary>
+public sealed record SceneStatAlteredFact(int Member, string Who, string Stat, decimal Delta, decimal After) : PlayFact
+{
+    public override string Kind => "stat_altered";
+
+    public override string Describe() =>
+        $"{Who}'s {Stat} changes by {(Delta >= 0 ? "+" : "")}{N(Delta)} (now {N(After)}).";
+}
+
+/// <summary>A permanent level change (such as level drain) applied outside combat.</summary>
+public sealed record SceneLevelAlteredFact(int Member, string Who, int Delta, int NewLevel) : PlayFact
+{
+    public override string Kind => "level_altered";
+
+    public override string Describe() => Delta < 0
+        ? $"{Who} loses {-Delta} level{(-Delta == 1 ? "" : "s")} (now level {NewLevel})."
+        : $"{Who} gains {Delta} level{(Delta == 1 ? "" : "s")} (now level {NewLevel}).";
+}
+
+/// <summary>A party member changed class at a training ground.</summary>
+public sealed record ReclassFact(
+    int Member,
+    string Who,
+    Definition PreviousClass,
+    Definition NewClass,
+    int PreviousLevel,
+    int AgeAdded,
+    int NewAge,
+    IReadOnlyList<Definition> Unequipped) : PlayFact
+{
+    public override string Kind => "reclass";
+
+    public override string Describe()
+    {
+        string aged = AgeAdded > 0 ? $", aging {AgeAdded} year{(AgeAdded == 1 ? "" : "s")} (age {NewAge})" : "";
+        string stowed = Unequipped.Count > 0 ? $"; stowed {string.Join(", ", Unequipped.Select(item => item.Name))}" : "";
+        return $"{Who} changes class from {PreviousClass.Name} {PreviousLevel} to {NewClass.Name} 1{aged}{stowed}.";
+    }
+}
+
 /// <summary>A presentation-only member view selection.</summary>
 public sealed record ViewFact(int Member, string Who, string Mode, string Text, Definition? Picture) : PlayFact
 {
@@ -415,6 +455,72 @@ public sealed record LevelFact(string Who, int Member, int Level, string Class, 
     public override string Describe() => Waiting
         ? $"{Who} has the experience for a new level, which needs choices: level {Member} [--class <id>] [--feature <id>,...] [--boosts <id>,...]."
         : $"{Who} reaches level {Level} ({Class}): +{N(Gain)} {Track}.";
+}
+
+/// <summary>The tavern roster view: active party, waiting reserve roster, and stranded adventurers.</summary>
+public sealed record TavernFact(
+    string Text,
+    IReadOnlyList<string> Party,
+    IReadOnlyList<string> Roster,
+    IReadOnlyList<string> Stranded) : PlayFact
+{
+    public override string Kind => "tavern";
+
+    public override string Describe()
+    {
+        string party = Party.Count == 0
+            ? "Party: (empty)."
+            : $"Party: {string.Join("; ", Party.Select((name, i) => $"[{i + 1}] {name}"))}.";
+        string roster = Roster.Count == 0
+            ? "Roster: (empty)."
+            : $"Roster: {string.Join("; ", Roster.Select((name, i) => $"[{i + 1}] {name}"))}.";
+        string stranded = Stranded.Count == 0
+            ? ""
+            : $" Stranded: {string.Join("; ", Stranded)}.";
+        return $"{Text} {party} {roster}{stranded} Commands: add <roster>, remove <member>, swap <member> <roster>, pool [member], divvy, leave.";
+    }
+}
+
+/// <summary>An adventurer moved between the active party and the campaign roster.</summary>
+public sealed record RosterFact(string Action, string Who) : PlayFact
+{
+    public override string Kind => "roster";
+
+    public override string Describe() => Action switch
+    {
+        "added" => $"{Who} joins the active party from the roster.",
+        "removed" => $"{Who} steps back into the tavern roster.",
+        "swapped" => $"Party roster swapped: {Who}.",
+        _ => $"{Who}: {Action}.",
+    };
+}
+
+/// <summary>Party currency was pooled onto one member or divided evenly across active members.</summary>
+public sealed record CurrencyTransferFact(string Action, string Currency, decimal Total, string? Recipient = null) : PlayFact
+{
+    public override string Kind => "currency_transfer";
+
+    public override string Describe() => Action == "pool"
+        ? $"The party pools {N(Total)} {Currency.ToLowerInvariant()} onto {Recipient}."
+        : $"The party divides {N(Total)} {Currency.ToLowerInvariant()} evenly among the active members.";
+}
+
+/// <summary>One or more characters are stranded/fallen at a dungeon cell awaiting rescue.</summary>
+public sealed record StrandedFact(string Area, int X, int Y, IReadOnlyList<string> Names) : PlayFact
+{
+    public override string Kind => "stranded";
+
+    public override string Describe() =>
+        $"Stranded in {Area} at [{X}, {Y}]: {string.Join(", ", Names)}.";
+}
+
+/// <summary>A stranded character was recovered at their dungeon cell into the rescue party.</summary>
+public sealed record RecoveredFact(string Who, string Area, int X, int Y) : PlayFact
+{
+    public override string Kind => "recovered";
+
+    public override string Describe() =>
+        $"The rescue party recovers {Who} in {Area} at [{X}, {Y}].";
 }
 
 public sealed record EndedFact(string Text) : PlayFact

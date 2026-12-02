@@ -136,6 +136,12 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
     /// <summary>Equipped and carried item copies tracked during this combat.</summary>
     public List<CombatItemCopy> Items { get; } = [];
 
+    /// <summary>Structural stat/age/max deltas accumulated during this combat, applied to <see cref="Character"/> when combat finishes.</summary>
+    public Dictionary<string, decimal> PendingStatDeltas { get; } = [];
+
+    /// <summary>Structural level delta accumulated during this combat (e.g. level drain), applied to <see cref="Character"/> when combat finishes.</summary>
+    public int PendingLevelDelta { get; set; }
+
     /// <summary>Whether it has what casting the spell needs besides its cost: a cast left, or a prepared copy if the spell is one it prepares.</summary>
     public bool CanCast(Definition spell)
     {
@@ -223,6 +229,7 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
         renamed.Equipment.AddRange(Creature.Equipment);
         renamed.Row = Creature.Row;
         renamed.Group = Creature.Group;
+        renamed.Age = Creature.Age;
         Combatant copy = new(newName, renamed, Uses, Id)
         {
             Character = Character,
@@ -231,7 +238,12 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
             Identified = Identified,
             UnknownName = UnknownName,
             Summoned = Summoned,
+            PendingLevelDelta = PendingLevelDelta,
         };
+        foreach ((string stat, decimal delta) in PendingStatDeltas)
+        {
+            copy.PendingStatDeltas[stat] = delta;
+        }
         copy.Reactions.AddRange(Reactions);
         copy.Preparing.UnionWith(Preparing);
         copy.Prepared.AddRange(Prepared);

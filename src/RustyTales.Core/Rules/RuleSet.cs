@@ -29,6 +29,7 @@ public sealed class RuleSet
         ["former_level"] = ExprType.Number,
         ["row"] = ExprType.Number,
         ["group"] = ExprType.Number,
+        ["age"] = ExprType.Number,
     };
 
     /// <summary>Campaign variables by ID.</summary>

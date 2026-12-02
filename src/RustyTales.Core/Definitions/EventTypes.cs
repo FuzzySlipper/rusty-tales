@@ -55,10 +55,10 @@ public static class EventTypes
 
     public static DefinitionType Effect { get; } = new(
         "effect",
-        "Applies existing noncombat track and condition operations to one active party member or every active member, then follows the authored event. Effects have no combat target, round clock or hidden state.",
+        "Applies noncombat track, condition, structural stat/level and branching operations to one active party member or every active member, then follows the authored event.",
         [
             new("member", new IntegerKind(), false, "The 1-based active party member; omit to apply the operations to every active member."),
-            new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "identify", "uncurse"])), true, "Existing track, condition, identify and uncurse operations. Give damage and heal an explicit track; campaign effects use non-timed conditions with their authored defaults."),
+            new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "identify", "uncurse", "alter_stat", "alter_level", "check", "if"])), true, "Non-combat track, condition, identify, uncurse, alter_stat, alter_level, check and if operations. Give damage and heal an explicit track; campaign effects use non-timed conditions with their authored defaults."),
             Next,
         ],
         """{ "type": "event", "id": "fall", "kind": "effect", "member": 1, "operations": [{ "op": "damage", "track": "rules:hit_points", "amount": "1d6" }, { "op": "apply_condition", "condition": "rules:shaken" }], "next": "after_fall" }""");
@@ -273,7 +273,7 @@ public static class EventTypes
                 new("label", new TextKind(), true, "The service name."),
                 new("cost", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), true, "Amount charged in the named currency; may read the chosen character as self and campaign variables. Must evaluate to a nonnegative number."),
                 new("currency", new ReferenceKind("currency"), true, "Currency charged for this service."),
-                new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["heal", "remove_condition", "identify", "uncurse"])), true, "Operations on the chosen character; heal requires a track and to, if given, must be self."),
+                new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["heal", "apply_condition", "remove_condition", "identify", "uncurse", "alter_stat", "alter_level", "check", "if"])), true, "Operations on the chosen character (including check/if branches and alter_stat/alter_level); heal requires a track and to/by, if given, must be self."),
             ])), true, "Services in order, numbered from 1."),
             Next, Picture, Sound, Music,
         ],
@@ -281,9 +281,19 @@ public static class EventTypes
 
     public static DefinitionType Training { get; } = new(
         "training",
-        "Offers the ruleset advancement's training: a declared currency amount and days for one waiting level. Waits for train <member> with the level command's choices, or leave.",
+        "Offers the ruleset advancement's paid training and optional class-change (reclass) services. Waits for train <member>, reclass <member> <class>, or leave.",
         [new("text", new TextKind(), true, "The trainer's greeting."), Next, Picture, Sound, Music],
         """{ "type": "event", "id": "trainer", "kind": "training", "text": "Train here.", "next": "farewell" }""");
+
+    public static DefinitionType Tavern { get; } = new(
+        "tavern",
+        "Manages the campaign's active party and town roster: add/remove/swap adventurers between the party and reserve roster, and pool or divvy party currency. Waits for add, remove, swap, pool, divvy or leave.",
+        [
+            new("text", new TextKind(), true, "The tavern keeper's greeting."),
+            new("currency", new ReferenceKind("currency"), false, "Optional currency targeted by pool and divvy; omit to pool/divvy all declared currencies."),
+            Next, Picture, Sound, Music,
+        ],
+        """{ "type": "event", "id": "gilgamesh", "kind": "tavern", "text": "Welcome to the tavern. Form your party.", "currency": "classic:gold" }""");
 
     public static DefinitionType Join { get; } = new(
         "join",
@@ -321,7 +331,7 @@ public static class EventTypes
         ],
         """{ "type": "event", "id": "camp", "kind": "rest", "text": "You rest and pray.", "tracks": ["classic:spells_1"], "resting": "classic:natural", "periods": 1 }""");
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Text, Perception, Check, Effect, Menu, Combat, Set, Open, Branch, Teleport, Treasure, Rest, Experience, Give, Take, Milestone, Improve, SpellReward, Shop, Temple, Training, Join, Dismiss, End];
+    public static IReadOnlyList<DefinitionType> All { get; } = [Text, Perception, Check, Effect, Menu, Combat, Set, Open, Branch, Teleport, Treasure, Rest, Experience, Give, Take, Milestone, Improve, SpellReward, Shop, Temple, Training, Tavern, Join, Dismiss, End];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(kind => kind.Name == name);
 }
