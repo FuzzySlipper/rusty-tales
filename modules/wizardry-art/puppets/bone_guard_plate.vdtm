@@ -1,0 +1,50 @@
+{
+  "format": "rvdtm-engine-v1",
+  "mesh": "bone_guard_plate.vdtm.glb",
+  "color": "bone_guard_plate.vdtm_color.png",
+  "depth": "bone_guard_plate.vdtm_depth.png",
+  "height_m": 1.695791,
+  "floor_y": -0.018118,
+  "views": 24,
+  "grid": [
+    6,
+    4
+  ],
+  "yaw0_deg": -0.0,
+  "yaw_step_deg": -15.0,
+  "pitch_deg": 25.0,
+  "target": [
+    0.0,
+    0.8525,
+    0.0
+  ],
+  "ortho_scale": 2.017297,
+  "uv_min": [
+    0.256434,
+    0.076287
+  ],
+  "uv_max": [
+    0.738051,
+    0.995404
+  ],
+  "z_min": -1.5,
+  "z_max": 1.5,
+  "bbox_min": [
+    -0.414833,
+    -0.018118,
+    -0.172909
+  ],
+  "bbox_span": 1.695791,
+  "sharpness": 10.0,
+  "clips": [
+    "idle",
+    "walk",
+    "attack",
+    "recoil",
+    "slash"
+  ],
+  "slots": {
+    "body": 0,
+    "head": 1
+  }
+}

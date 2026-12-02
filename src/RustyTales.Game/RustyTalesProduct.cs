@@ -47,6 +47,7 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
 
     public void Start()
     {
+        _view.PrewarmVdtmShader();
         _session.Refresh();
         PlayerSettings.Load(_engine, _session);
         CharacterStable.Load(_engine, _session);

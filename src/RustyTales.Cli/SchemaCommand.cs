@@ -190,6 +190,7 @@ internal static class SchemaCommand
                     "tales puppet orbit wardrobe <wardrobe-dir> --kind outfit|head --id <id> --comfy HOST:PORT [--seed N]",
                     "tales puppet orbit vdtm-proxy <char-dir> --comfy HOST:PORT [--seed 42] [--tris 20000] [--two-view]",
                     "tales puppet orbit vdtm-export <char-dir> [--out <file.rvdtm>] [--clips idle,walk,attack,recoil] [--mocap name=file.glb[:clip[:l|r]]] [--max-vram-mb 4.65]",
+                    "tales puppet orbit vdtm-engine <rvdtm-or-char-dir> --out-dir <module-dir>/puppets [--name <id>] [--sharpness 10.0] [--wardrobe outfit:<choice>=<file.vdtm>]",
                     "tales puppet orbit vdtm-bake <char-dir> [--gpu] [--rvdtm <file.rvdtm>] [--head-rvdtm <file.rvdtm>] [--proxy <glb>] [--outfit-dir <dir>] [--head-dir <dir>] [--clip walk|idle|attack|recoil|turn360] [--facing all8|s|...] [--height 160] [--pitch <deg>] [--weapon <png>] [--weapon-hand l|r] [--mocap <file.glb>] [--mocap-clip <name>] [--out-dir <dir>]",
                 },
                 defaultClips = new[]

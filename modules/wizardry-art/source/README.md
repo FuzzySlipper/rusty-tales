@@ -47,6 +47,14 @@ dotnet run --project src/RustyTales.Cli -- puppet rebuild modules/wizardry-art/s
 dotnet run --project src/RustyTales.Cli -- puppet generate modules/wizardry-art/source/puppets/bone_guard --from-record --comfy 192.168.1.20:8188
 dotnet run --project src/RustyTales.Cli -- puppet pick modules/wizardry-art/source/puppets/bone_guard --score --weapon-seed 9501
 dotnet run --project src/RustyTales.Cli -- puppet pick modules/wizardry-art/source/puppets/bone_guard --seed 9103 --weapon-seed 9501 --prune
+
+# Rebuild live GPU Bone-Local VDTM rigs (bone_guard + bone_guard_plate, cultist, dread_knight, gargoyle):
+dotnet run --project src/RustyTales.Cli -- puppet orbit guide modules/wizardry-art/source/puppets/bone_guard --pitch 25
+dotnet run --project src/RustyTales.Cli -- puppet orbit run modules/wizardry-art/source/puppets/bone_guard --comfy 192.168.1.20:8188
+dotnet run --project src/RustyTales.Cli -- puppet orbit bank modules/wizardry-art/source/puppets/bone_guard
+dotnet run --project src/RustyTales.Cli -- puppet orbit vdtm-proxy modules/wizardry-art/source/puppets/bone_guard --comfy 192.168.1.20:8188
+dotnet run --project src/RustyTales.Cli -- puppet orbit vdtm-export modules/wizardry-art/source/puppets/bone_guard
+dotnet run --project src/RustyTales.Cli -- puppet orbit vdtm-engine modules/wizardry-art/source/puppets/bone_guard --out-dir modules/wizardry-art/puppets --name bone_guard --wardrobe outfit:plate=bone_guard_plate.vdtm --wardrobe head:plate=bone_guard_plate.vdtm
 ```
 
 ## `puppets/adventurer_m`, `adventurer_f`: the party's wardrobes

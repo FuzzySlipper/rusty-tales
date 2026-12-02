@@ -6,6 +6,15 @@
     "sampling": "linear",
     "file": "sprites/bone_guard.png",
     "puppet": "puppets/bone_guard.clm",
+    "vdtm": "puppets/bone_guard.vdtm",
+    "wardrobe": {
+      "outfit": [
+        "plate"
+      ],
+      "head": [
+        "plate"
+      ]
+    },
     "frame_size": [
       206,
       192
@@ -94,6 +103,7 @@
     "sampling": "linear",
     "file": "sprites/gargoyle.png",
     "puppet": "puppets/gargoyle.clm",
+    "vdtm": "puppets/gargoyle.vdtm",
     "frame_size": [
       206,
       192
@@ -182,6 +192,7 @@
     "sampling": "linear",
     "file": "sprites/cultist.png",
     "puppet": "puppets/cultist.clm",
+    "vdtm": "puppets/cultist.vdtm",
     "frame_size": [
       200,
       192
@@ -270,6 +281,7 @@
     "sampling": "linear",
     "file": "sprites/dread_knight.png",
     "puppet": "puppets/dread_knight.clm",
+    "vdtm": "puppets/dread_knight.vdtm",
     "frame_size": [
       203,
       192

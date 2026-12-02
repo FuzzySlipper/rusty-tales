@@ -54,6 +54,7 @@ internal sealed class CombatScene : IDisposable
     private int _acted;
     private int _width = Width;
     private int _depth = Depth;
+    private ulong _nextFigureObjectId = FigureObjects;
 
     public CombatScene(IGraphicsService graphics, Material plain)
     {
@@ -341,7 +342,7 @@ internal sealed class CombatScene : IDisposable
         ulong ground = TerrainObjects;
         foreach (Figure piece in _terrain)
         {
-            facts.Add(new AppearanceFact(ground++, false, 0, piece.Placement, piece.Appearance, true, RenderLayer.Scene));
+            facts.Add(new AppearanceFact(ground++, false, 0, piece.Placement, piece.Appearance!, true, RenderLayer.Scene));
         }
 
         HashSet<string> actingSubjects = [];
@@ -388,7 +389,6 @@ internal sealed class CombatScene : IDisposable
         }
 
         Dictionary<string, CombatantObservation> current = observation.Combatants.ToDictionary(member => member.Id, StringComparer.Ordinal);
-        ulong id = FigureObjects;
         foreach ((string key, Figure figure) in _figures)
         {
             if (current.TryGetValue(key, out CombatantObservation? member))
@@ -411,7 +411,7 @@ internal sealed class CombatScene : IDisposable
                     figure.StandOn(spot + lunge);
                 }
 
-                facts.Add(new AppearanceFact(id++, false, 0, figure.Placement, figure.Appearance, !member.Defeated && !member.Escaped, RenderLayer.Scene));
+                figure.EmitFacts(!member.Defeated && !member.Escaped, facts);
             }
         }
     }
@@ -671,23 +671,53 @@ internal sealed class CombatScene : IDisposable
             Vector3 at = new(cell.X + 0.5f, 0, cell.Y + 0.5f);
             SpriteArt? art = terrainFor(terrain.Key);
             _terrain.Add(art is not null
-                ? new Figure(art, art.CreateFigure(BillboardMode.Spherical), new Transform(at, Quaternion.Identity, art.Scale(faceRight: true)))
+                ? new Figure(0, art, art.CreateFigure(BillboardMode.Spherical), new Transform(at, Quaternion.Identity, art.Scale(faceRight: true)))
                 : terrain.Passable
-                    ? Figure.Box(_graphics, at, RoughColour, new Vector3(0.95f, 0.06f, 0.95f))
-                    : Figure.Box(_graphics, at, BlockingColour, new Vector3(0.9f, 1f, 0.9f)));
+                    ? Figure.Box(_graphics, 0, at, RoughColour, new Vector3(0.95f, 0.06f, 0.95f))
+                    : Figure.Box(_graphics, 0, at, BlockingColour, new Vector3(0.9f, 1f, 0.9f)));
         }
     }
 
     private void AddFigure(CombatantObservation member, Vector3 spot, bool faceRight, Func<string, CombatLook?> lookFor)
     {
+        ulong id = _nextFigureObjectId;
+        _nextFigureObjectId += 2;
+        if (_nextFigureObjectId >= TerrainObjects - 4)
+        {
+            _nextFigureObjectId = FigureObjects;
+        }
+
         CombatLook? drawn = lookFor(member.Id);
         SpriteArt? art = drawn?.Art;
+        if (art?.Vdtm is VdtmArt vdtm)
+        {
+            float yaw = VdtmYawFor(_presentation, spot, faceRight, _width);
+            // Compensate slightly for 60° top-down foreshortening so 3D miniatures match billboard readability on the tactical grid.
+            float standHeight = _presentation == "tactical" ? art.Height * 1.35f : art.Height;
+            VdtmFigure live = vdtm.CreateFigure(id, id + 1, drawn!.Params);
+            _figures[member.Id] = Figure.FromVdtm(art, live, vdtm.PlacementFor(spot, standHeight, yaw));
+            return;
+        }
+
         Appearance? look = art?.Puppet is PuppetArt puppet
             ? puppet.CreateFigure(art.Height, BillboardMode.Spherical, drawn!.Params)
             : art?.CreateFigure(BillboardMode.Spherical);
         _figures[member.Id] = art is null
-            ? Figure.Block(_graphics, spot, SideColours[Math.Min(member.Side, 1)])
-            : new Figure(art, look!, new Transform(spot, Quaternion.Identity, art.Scale(faceRight)));
+            ? Figure.Block(_graphics, id, spot, SideColours[Math.Min(member.Side, 1)])
+            : new Figure(id, art, look!, new Transform(spot, Quaternion.Identity, art.Scale(faceRight)));
+    }
+
+    private static float VdtmYawFor(string presentation, Vector3 spot, bool faceRight, int width)
+    {
+        if (presentation == "first_person")
+        {
+            // Face the player with a gentle natural turn toward the centre of the party.
+            return MathF.Atan2((width / 2f) - spot.X, 2.4f) * 0.45f;
+        }
+
+        // Classic 3/4 combat stance: turned toward the opposing side while keeping torso & face legible to the camera.
+        const float ThreeQuarterRadians = 68f * MathF.PI / 180f;
+        return faceRight ? ThreeQuarterRadians : -ThreeQuarterRadians;
     }
 
     /// <summary>Takes the current fight's scene out of use; it is released after the next publish.</summary>
@@ -726,12 +756,14 @@ internal sealed class CombatScene : IDisposable
     }
 
     /// <summary>One combatant on the field and its current animation.</summary>
-    private sealed class Figure(SpriteArt? art, Appearance appearance, Transform placement)
+    private sealed class Figure(ulong objectId, SpriteArt? art, Appearance? appearance, Transform placement, VdtmFigure? vdtm = null)
     {
-        // A block stands on its centre, raised to half its height; a sprite on its anchor.
+        // A block stands on its centre, raised to half its height; a sprite on its anchor; a VDTM mesh on its floor lift.
         private readonly float _lift = placement.Translation.Y;
 
-        public Appearance Appearance { get; } = appearance;
+        public Appearance? Appearance { get; } = appearance;
+
+        public VdtmFigure? Vdtm { get; } = vdtm;
 
         public Transform Placement { get; private set; } = placement;
 
@@ -741,6 +773,20 @@ internal sealed class CombatScene : IDisposable
             Placement = Placement with { Translation = ground + new Vector3(0, _lift, 0) };
         }
 
+        public void EmitFacts(bool visible, List<AppearanceFact> facts)
+        {
+            if (Vdtm is VdtmFigure live)
+            {
+                live.EmitFacts(Placement, visible, facts);
+                return;
+            }
+
+            if (Appearance is Appearance drawn)
+            {
+                facts.Add(new AppearanceFact(objectId, false, 0, Placement, drawn, visible, RenderLayer.Scene));
+            }
+        }
+
         public SpritePlayback? Playback { get; private set; }
 
         /// <summary>The puppet's playback, when the figure is drawn with its sheet's puppet.</summary>
@@ -748,29 +794,39 @@ internal sealed class CombatScene : IDisposable
 
         private double _puppetTime = double.NaN;
 
-        public static Figure Block(IGraphicsService graphics, Vector3 at, Color colour) => Box(graphics, at, colour, new Vector3(0.35f, 0.7f, 0.35f));
+        public static Figure FromVdtm(SpriteArt art, VdtmFigure live, Transform placement) => new(0, art, null, placement, live);
+
+        public static Figure Block(IGraphicsService graphics, ulong objectId, Vector3 at, Color colour) => Box(graphics, objectId, at, colour, new Vector3(0.35f, 0.7f, 0.35f));
 
         /// <summary>A plain cube of <paramref name="size"/> standing on <paramref name="at"/>.</summary>
-        public static Figure Box(IGraphicsService graphics, Vector3 at, Color colour, Vector3 size)
+        public static Figure Box(IGraphicsService graphics, ulong objectId, Vector3 at, Color colour, Vector3 size)
         {
             Appearance block = graphics.CreatePrimitive(new PrimitiveAppearanceRequest(PrimitiveGeometry.Cube, false, colour));
-            return new Figure(null, block, new Transform(at + new Vector3(0, size.Y / 2, 0), Quaternion.Identity, size));
+            return new Figure(objectId, null, block, new Transform(at + new Vector3(0, size.Y / 2, 0), Quaternion.Identity, size));
         }
 
-        public bool HasAnimation(string animation) => art?.Puppet is PuppetArt puppet
-            ? puppet.HasClip(art.ClipOf(animation))
-            : art?.Animations.Contains(animation) == true;
+        public bool HasAnimation(string animation) => Vdtm is not null
+            ? art!.Vdtm!.HasClip(art.ClipOf(animation))
+            : art?.Puppet is PuppetArt puppet
+                ? puppet.HasClip(art.ClipOf(animation))
+                : art?.Animations.Contains(animation) == true;
 
-        /// <summary>Switches to <paramref name="animation"/> when the sprite (or its puppet) has it.</summary>
+        /// <summary>Switches to <paramref name="animation"/> when the sprite (or its puppet / VDTM rig) has it.</summary>
         public void Play(string animation)
         {
-            if (art?.Puppet is PuppetArt puppet)
+            if (Vdtm is VdtmFigure live && art is not null)
             {
-                PuppetPlayback = puppet.Play(Appearance, PuppetPlayback, art.ClipOf(animation), art.Loops(animation)) ?? PuppetPlayback;
+                live.Play(art.ClipOf(animation), art.Loops(animation));
                 return;
             }
 
-            if (art?.Play(Appearance, animation) is SpritePlayback next)
+            if (art?.Puppet is PuppetArt puppet && Appearance is Appearance puppetLook)
+            {
+                PuppetPlayback = puppet.Play(puppetLook, PuppetPlayback, art.ClipOf(animation), art.Loops(animation)) ?? PuppetPlayback;
+                return;
+            }
+
+            if (Appearance is Appearance spriteLook && art?.Play(spriteLook, animation) is SpritePlayback next)
             {
                 Playback?.Dispose();
                 Playback = next;
@@ -780,6 +836,12 @@ internal sealed class CombatScene : IDisposable
         /// <summary>Advances the figure's animation; true when what it shows changed.</summary>
         public bool Advance(PlaybackFrames frames)
         {
+            if (Vdtm is not null)
+            {
+                // Engine AnimationInstance ticks GPU skinning on its own simulation step.
+                return false;
+            }
+
             if (art?.Puppet is PuppetArt puppet && PuppetPlayback is PuppetPlayback playback)
             {
                 double time = puppet.Advance(playback);
@@ -791,9 +853,19 @@ internal sealed class CombatScene : IDisposable
             return Playback is SpritePlayback sprite && frames.Advance(sprite);
         }
 
-        /// <summary>What the figure owns, playbacks before the appearance they play on.</summary>
+        /// <summary>What the figure owns, disposing VDTM animation instances immediately and returning appearances/playbacks to retire after publish.</summary>
         public IEnumerable<IDisposable> Owned()
         {
+            if (Vdtm is VdtmFigure live)
+            {
+                foreach (IDisposable handle in live.RetireAndReleaseInstances())
+                {
+                    yield return handle;
+                }
+
+                yield break;
+            }
+
             if (PuppetPlayback is not null)
             {
                 yield return PuppetPlayback;
@@ -804,7 +876,10 @@ internal sealed class CombatScene : IDisposable
                 yield return Playback;
             }
 
-            yield return Appearance;
+            if (Appearance is not null)
+            {
+                yield return Appearance;
+            }
         }
     }
 }

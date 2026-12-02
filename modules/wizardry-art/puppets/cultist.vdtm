@@ -1,0 +1,50 @@
+{
+  "format": "rvdtm-engine-v1",
+  "mesh": "cultist.vdtm.glb",
+  "color": "cultist.vdtm_color.png",
+  "depth": "cultist.vdtm_depth.png",
+  "height_m": 1.72263,
+  "floor_y": -0.021004,
+  "views": 24,
+  "grid": [
+    6,
+    4
+  ],
+  "yaw0_deg": -0.0,
+  "yaw_step_deg": -15.0,
+  "pitch_deg": 25.0,
+  "target": [
+    0.0,
+    0.8525,
+    0.0
+  ],
+  "ortho_scale": 2.017297,
+  "uv_min": [
+    0.261949,
+    0.063419
+  ],
+  "uv_max": [
+    0.729779,
+    0.986213
+  ],
+  "z_min": -1.5,
+  "z_max": 1.5,
+  "bbox_min": [
+    -0.378406,
+    -0.021004,
+    -0.240379
+  ],
+  "bbox_span": 1.72263,
+  "sharpness": 10.0,
+  "clips": [
+    "idle",
+    "walk",
+    "attack",
+    "recoil",
+    "slash"
+  ],
+  "slots": {
+    "body": 0,
+    "head": 1
+  }
+}

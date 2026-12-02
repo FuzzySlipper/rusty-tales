@@ -489,12 +489,12 @@ internal static class PuppetCommand
         return EmitToolResult($"wardrobe {args[0]}", wardrobeDir, PuppetBridge.RunTool(exe!, toolArgs, workingDirectory, timeout), output);
     }
 
-    /// <summary>Runs a puppet-studio orbit command (guide, run, bank, interp, build, bake, wardrobe, vdtm-proxy, vdtm-bake), resolving path flags here.</summary>
+    /// <summary>Runs a puppet-studio orbit command (guide, run, bank, interp, build, bake, wardrobe, vdtm-proxy, vdtm-export, vdtm-engine, vdtm-bake), resolving path flags here.</summary>
     private static int Orbit(List<string> args, Output output, string workingDirectory)
     {
-        if (args.Count < 2 || args[0] is not ("guide" or "run" or "bank" or "interp" or "build" or "bake" or "wardrobe" or "vdtm-proxy" or "vdtm-export" or "vdtm-bake") || args[1].StartsWith("--", StringComparison.Ordinal))
+        if (args.Count < 2 || args[0] is not ("guide" or "run" or "bank" or "interp" or "build" or "bake" or "wardrobe" or "vdtm-proxy" or "vdtm-export" or "vdtm-engine" or "vdtm-bake") || args[1].StartsWith("--", StringComparison.Ordinal))
         {
-            return output.UsageError("Usage: tales puppet orbit guide|run|bank|interp|build|bake|wardrobe|vdtm-proxy|vdtm-export|vdtm-bake <char-or-wardrobe-dir> [options]; see `tales puppet --help`.");
+            return output.UsageError("Usage: tales puppet orbit guide|run|bank|interp|build|bake|wardrobe|vdtm-proxy|vdtm-export|vdtm-engine|vdtm-bake <char-or-wardrobe-dir> [options]; see `tales puppet --help`.");
         }
 
         string targetDir = Path.GetFullPath(args[1], workingDirectory);

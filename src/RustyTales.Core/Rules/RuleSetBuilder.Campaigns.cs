@@ -953,9 +953,9 @@ public sealed partial class RuleSetBuilder
             return;
         }
 
-        if (!asset.Json.TryGetProperty("puppet", out _))
+        if (!asset.Json.TryGetProperty("puppet", out _) && !asset.Json.TryGetProperty("vdtm", out _))
         {
-            Error(asset, "asset.wardrobe", "$.wardrobe", "A wardrobe's choices are puppet params, but this sheet has no \"puppet\".");
+            Error(asset, "asset.wardrobe", "$.wardrobe", "A wardrobe's choices drive a puppet or vdtm figure, but this sheet has neither \"puppet\" nor \"vdtm\".");
             return;
         }
 
@@ -978,17 +978,19 @@ public sealed partial class RuleSetBuilder
         }
     }
 
-    /// <summary>A sheet's puppet is a Catchlight model file in the same module.</summary>
+    /// <summary>A sheet's puppet (.clm) and/or Bone-Local VDTM (.vdtm.json) files in the same module.</summary>
     private void CheckPuppet(Definition asset, ModuleSource source)
     {
         CheckWardrobe(asset);
+        CheckVdtm(asset, source);
+        bool hasVdtm = asset.Json.TryGetProperty("vdtm", out _);
         if (!asset.Json.TryGetProperty("puppet", out JsonElement puppet))
         {
-            if (asset.Json.TryGetProperty("animations", out JsonElement animations))
+            if (!hasVdtm && asset.Json.TryGetProperty("animations", out JsonElement animations))
             {
                 foreach (JsonProperty animation in animations.EnumerateObject().Where(animation => animation.Value.TryGetProperty("clip", out _)))
                 {
-                    Error(asset, "asset.puppet", $"$.animations.{animation.Name}.clip", "\"clip\" names a puppet clip, but this sheet has no \"puppet\".");
+                    Error(asset, "asset.puppet", $"$.animations.{animation.Name}.clip", "\"clip\" names a puppet or vdtm clip, but this sheet has neither \"puppet\" nor \"vdtm\".");
                 }
             }
 
@@ -1029,6 +1031,152 @@ public sealed partial class RuleSetBuilder
         {
             Error(asset, "asset.puppet", "$.puppet", "A puppet stands in the world like a figure, so its sheet needs \"faces\" and \"height\".");
         }
+    }
+
+    /// <summary>A sheet's live GPU Bone-Local VDTM descriptor (.vdtm.json) and its referenced GLB and PNG atlases.</summary>
+    private void CheckVdtm(Definition asset, ModuleSource source)
+    {
+        if (!asset.Json.TryGetProperty("vdtm", out JsonElement vdtm))
+        {
+            return;
+        }
+
+        if (!asset.Json.TryGetProperty("faces", out _) || !asset.Json.TryGetProperty("height", out _))
+        {
+            Error(asset, "asset.vdtm", "$.vdtm", "A VDTM figure stands in the world like a figure, so its sheet needs \"faces\" and \"height\".");
+        }
+
+        string file = vdtm.GetString()!;
+        CheckVdtmDescriptor(asset, source, file, "$.vdtm", checkWardrobeVariants: true);
+    }
+
+    private void CheckVdtmDescriptor(Definition asset, ModuleSource source, string file, string jsonPath, bool checkWardrobeVariants)
+    {
+        if (!CheckModuleRelativePath(asset, source, "asset.vdtm", jsonPath, file))
+        {
+            return;
+        }
+
+        JsonDocument doc;
+        try
+        {
+            doc = JsonDocument.Parse(source.Read(file));
+        }
+        catch (JsonException ex)
+        {
+            Error(asset, "asset.vdtm", jsonPath, $"'{file}' is not valid VDTM JSON: {ex.Message}");
+            return;
+        }
+
+        using (doc)
+        {
+            JsonElement root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("format", out JsonElement fmt)
+                || fmt.GetString() != "rvdtm-engine-v1")
+            {
+                Error(asset, "asset.vdtm", jsonPath, $"'{file}' must have \"format\": \"rvdtm-engine-v1\"; export it with `tales puppet orbit vdtm-engine`.");
+                return;
+            }
+
+            string dir = file.Contains('/', StringComparison.Ordinal) ? file[..(file.LastIndexOf('/') + 1)] : string.Empty;
+            CheckVdtmMember(asset, source, root, dir, "mesh", jsonPath, "glTF", "glTF 2.0 .glb");
+            CheckVdtmMember(asset, source, root, dir, "color", jsonPath, "\u0089PNG", "PNG");
+            CheckVdtmMember(asset, source, root, dir, "depth", jsonPath, "\u0089PNG", "PNG");
+
+            if (checkWardrobeVariants && root.TryGetProperty("wardrobe", out JsonElement wardrobe) && wardrobe.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty param in wardrobe.EnumerateObject())
+                {
+                    if (param.Value.ValueKind != JsonValueKind.Object)
+                    {
+                        continue;
+                    }
+
+                    foreach (JsonProperty choice in param.Value.EnumerateObject())
+                    {
+                        if (choice.Value.ValueKind == JsonValueKind.String && choice.Value.GetString() is string variantFile)
+                        {
+                            string resolved = ResolveSibling(dir, variantFile);
+                            CheckVdtmDescriptor(asset, source, resolved, $"{jsonPath}.wardrobe.{param.Name}.{choice.Name}", checkWardrobeVariants: false);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private void CheckVdtmMember(
+        Definition asset,
+        ModuleSource source,
+        JsonElement root,
+        string dir,
+        string property,
+        string jsonPath,
+        string expectedMagic,
+        string formatName)
+    {
+        if (!root.TryGetProperty(property, out JsonElement value) || value.ValueKind != JsonValueKind.String || value.GetString() is not string name)
+        {
+            Error(asset, "asset.vdtm", jsonPath, $"VDTM descriptor is missing string field \"{property}\".");
+            return;
+        }
+
+        string resolved = ResolveSibling(dir, name);
+        if (!CheckModuleRelativePath(asset, source, "asset.vdtm", $"{jsonPath}.{property}", resolved))
+        {
+            return;
+        }
+
+        byte[] bytes = source.Read(resolved);
+        if (expectedMagic == "\u0089PNG")
+        {
+            if (PngImage.Read(bytes, out _, out _) is string pngProblem)
+            {
+                Error(asset, "asset.vdtm", $"{jsonPath}.{property}", $"'{resolved}' {pngProblem}");
+            }
+
+            return;
+        }
+
+        if (!Starts(bytes, expectedMagic))
+        {
+            Error(asset, "asset.vdtm", $"{jsonPath}.{property}", $"'{resolved}' is not a {formatName} file.");
+        }
+    }
+
+    private bool CheckModuleRelativePath(Definition asset, ModuleSource source, string code, string jsonPath, string file)
+    {
+        if (file.Split('/').Any(part => part is "" or "." or "..") || file.Contains('\\', StringComparison.Ordinal) || file.Contains(':', StringComparison.Ordinal))
+        {
+            Error(asset, code, jsonPath, $"'{file}' must be a relative path inside the module, with forward slashes.");
+            return false;
+        }
+
+        if (InSource(file))
+        {
+            Error(asset, code, jsonPath, SourceProblem(file));
+            return false;
+        }
+
+        if (source.Excludes(file))
+        {
+            Error(asset, code, jsonPath, ExcludedProblem(file));
+            return false;
+        }
+
+        if (!source.Contains(file))
+        {
+            Error(asset, code, jsonPath, $"There is no file '{file}' in module '{asset.Module}' ({source.PathOf(file)}).");
+            return false;
+        }
+
+        return true;
+    }
+
+    private static string ResolveSibling(string dir, string path)
+    {
+        return path.Contains('/', StringComparison.Ordinal) || dir.Length == 0 ? path : dir + path;
     }
 
     /// <summary>A sprite sheet is a whole grid of equal frames; its animations play frames it has.</summary>

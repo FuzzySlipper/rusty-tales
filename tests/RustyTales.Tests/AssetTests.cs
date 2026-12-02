@@ -90,6 +90,48 @@ public sealed class AssetTests
     }
 
     [Fact]
+    public void AFigureSheetsVdtmDescriptorAndFilesAreChecked()
+    {
+        using TempModules modules = new();
+        string art = modules.Module("art", "assets");
+        File.Copy(Image("rgba-32x96.png"), Path.Combine(art, "a.png"));
+        Directory.CreateDirectory(Path.Combine(art, "puppets"));
+        File.WriteAllBytes(Path.Combine(art, "puppets", "guard.vdtm.glb"), [.. "glTF"u8, 2, 0, 0, 0]);
+        File.Copy(Image("rgba-32x96.png"), Path.Combine(art, "puppets", "guard.vdtm_color.png"));
+        File.Copy(Image("rgba-32x96.png"), Path.Combine(art, "puppets", "guard.vdtm_depth.png"));
+        File.WriteAllText(Path.Combine(art, "puppets", "guard.vdtm"), """
+            {
+              "format": "rvdtm-engine-v1",
+              "mesh": "guard.vdtm.glb",
+              "color": "guard.vdtm_color.png",
+              "depth": "guard.vdtm_depth.png"
+            }
+            """);
+        File.WriteAllText(Path.Combine(art, "puppets", "badfmt.vdtm"), """{ "format": "wrong" }""");
+        File.WriteAllText(Path.Combine(art, "puppets", "badmesh.vdtm"), """
+            { "format": "rvdtm-engine-v1", "mesh": "missing.glb", "color": "guard.vdtm_color.png", "depth": "guard.vdtm_depth.png" }
+            """);
+
+        modules.Write("art/guard.json", """
+            { "type": "asset", "id": "guard", "media": "sheet", "file": "a.png", "vdtm": "puppets/guard.vdtm", "frame_size": [32, 48], "faces": "right", "height": 1,
+              "wardrobe": { "outfit": ["plate"] },
+              "animations": { "idle": { "frames": [0], "fps": 2 }, "hit": { "frames": [1], "fps": 2, "loop": false, "clip": "recoil" } } }
+            """);
+        Assert.Empty(ModuleLoader.Load(art, []).Diagnostics);
+
+        modules.Write("art/badfmt.json", """{ "type": "asset", "id": "badfmt", "media": "sheet", "file": "a.png", "vdtm": "puppets/badfmt.vdtm", "frame_size": [32, 48], "faces": "right", "height": 1 }""");
+        modules.Write("art/badmesh.json", """{ "type": "asset", "id": "badmesh", "media": "sheet", "file": "a.png", "vdtm": "puppets/badmesh.vdtm", "frame_size": [32, 48], "faces": "right", "height": 1 }""");
+        modules.Write("art/flat.json", """{ "type": "asset", "id": "flat", "media": "sheet", "file": "a.png", "vdtm": "puppets/guard.vdtm", "frame_size": [32, 48] }""");
+        Assert.Equal(
+            [
+                ("asset.vdtm", "badfmt.json", "$.vdtm"),
+                ("asset.vdtm", "badmesh.json", "$.vdtm.mesh"),
+                ("asset.vdtm", "flat.json", "$.vdtm"),
+            ],
+            ModuleLoader.Load(art, []).Diagnostics.Select(diagnostic => (diagnostic.Rule, Path.GetFileName(diagnostic.File!), diagnostic.JsonPath!)).Order());
+    }
+
+    [Fact]
     public void AModulesSourceFolderIsNeverLoadedOrReferenced()
     {
         using TempModules modules = new();

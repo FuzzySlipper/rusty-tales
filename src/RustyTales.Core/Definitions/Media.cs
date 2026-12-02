@@ -25,7 +25,7 @@ public static class Media
     public static IReadOnlyList<string> AudioFormats { get; } = ["Ogg (Vorbis or Opus)", "WAV", "FLAC"];
 
     /// <summary>The fields only a sheet has.</summary>
-    public static IReadOnlyList<string> SheetFields { get; } = ["frame_size", "frame_count", "animations", "faces", "anchor", "height", "puppet", "wardrobe"];
+    public static IReadOnlyList<string> SheetFields { get; } = ["frame_size", "frame_count", "animations", "faces", "anchor", "height", "puppet", "vdtm", "wardrobe"];
 
     /// <summary>The regions a wall set draws an area with; the first two are required.</summary>
     public static IReadOnlyList<string> WallRegions { get; } = ["wall", "door", "floor", "ceiling"];

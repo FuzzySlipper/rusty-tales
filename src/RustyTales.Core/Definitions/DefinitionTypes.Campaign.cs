@@ -63,7 +63,7 @@ public static partial class DefinitionTypes
                 new("frames", new ListKind(new IntegerKind()), true, "Frame numbers in play order, counting from 0."),
                 new("fps", new NumberKind(), true, "Frames per second."),
                 new("loop", new BooleanKind(), false, "Repeat (true, the default) or play once and hold the last frame."),
-                new("clip", new TextKind(), false, "With a \"puppet\": the puppet clip this animation plays, when its name differs (a \"hit\" animation baked from the clip \"recoil\")."),
+                new("clip", new TextKind(), false, "With a \"puppet\" or \"vdtm\": the clip this animation plays, when its name differs (a \"hit\" animation baked from the clip \"recoil\")."),
             ])), false, "sheet only: named animations such as idle, walk, attack, hit or die. A picture plays the first; a figure picks by name. Without any, it shows frame 0."),
             new("faces", new EnumKind(["left", "right"]), false, "sheet only: which way the art faces; the renderer flips it to face the other way. A figure needs it."),
             new("anchor", new ListKind(new IntegerKind(), 2), false, "sheet only: the pixel [x, y] in a frame that stands on the floor. Defaults to the bottom centre."),
@@ -72,9 +72,13 @@ public static partial class DefinitionTypes
                 "sheet only: path of a Catchlight .clm puppet inside this module (from puppet-studio) that animates this figure in the game's combat view. "
                 + "Each animation plays the puppet clip of the same name (or its \"clip\"); everything the clips draw stands \"height\" cells tall on its lowest point at puppet x = 0; "
                 + "the sheet's frames stay the picture, the icon and the fallback where puppets aren't drawn. Bake the sheet from the same puppet with `tales puppet export-sheet`."),
+            new("vdtm", new TextKind(), false,
+                "sheet only: path of an Engine Bone-Local VDTM descriptor (.vdtm, from `tales puppet orbit vdtm-engine`) inside this module. "
+                + "Draws this figure live on the GPU with its 14-bone skinned `.vdtm.glb` mesh and calibrated orbit color/depth atlases (supporting dynamic 3D facing, tactical/overhead pitch, clip cross-fading and modular outfit/head swaps). "
+                + "The sheet's frames stay the picture, the icon and the baked fallback."),
             new("wardrobe", new MapKind(new TextKind(), new ListKind(new TextKind())), false,
-                "sheet only, with a \"puppet\": the puppet's wardrobe params and their choices in order, for example { \"outfit\": [\"leather\", \"plate\", \"robe\"], \"head\": [\"elder\", \"braided\"] }. "
-                + "Wearing a param's nth choice sets the puppet param to n; 0 is the puppet's own (no outfit, the base head). "
+                "sheet only, with a \"puppet\" or \"vdtm\": the figure's wardrobe params and their choices in order, for example { \"outfit\": [\"leather\", \"plate\", \"robe\"], \"head\": [\"elder\", \"braided\"] }. "
+                + "Wearing a param's nth choice sets the puppet param to n (or selects the matching VDTM wardrobe variant); 0 is the figure's own (no outfit, the base head). "
                 + "A character's look and the item figures' wears name choices from it. `tales puppet export-sheet` writes it from a puppet-studio wardrobe."),
             new("tags", new ListKind(new TextKind()), false, "Words that say what the art is meant for, so pickers can offer it: \"portrait\" puts it in the portrait chooser. They don't limit where it can be used."),
         ],

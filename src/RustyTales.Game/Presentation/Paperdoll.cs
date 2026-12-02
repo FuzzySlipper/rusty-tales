@@ -17,6 +17,8 @@ internal sealed class Paperdoll : IDisposable
     public const string Anchor = "paperdoll";
 
     private const ulong FigureObject = 4;
+    private const ulong VdtmFigureObject = 14;
+    private const ulong HeadFigureObject = 15;
 
     // Below the world, out of every other camera's sight, and the world out of this one's.
     private static readonly Vector3 Stage = new(0, -500, 0);
@@ -25,6 +27,7 @@ internal sealed class Paperdoll : IDisposable
     private readonly List<IDisposable> _retired = [];
     private SpriteArt? _art;
     private Appearance? _figure;
+    private VdtmFigure? _vdtmFigure;
     private SpritePlayback? _playback;
     private PuppetPlayback? _puppetPlayback;
     private double _puppetTime = double.NaN;
@@ -50,7 +53,12 @@ internal sealed class Paperdoll : IDisposable
             _held = look?.Params ?? new Dictionary<string, int>();
             if (_art is SpriteArt art)
             {
-                if (art.Puppet is PuppetArt puppet)
+                if (art.Vdtm is VdtmArt vdtm)
+                {
+                    _vdtmFigure = vdtm.CreateFigure(VdtmFigureObject, HeadFigureObject, _held);
+                    _vdtmFigure.Play(art.ClipOf("idle"), loop: true, fadeSeconds: 0f);
+                }
+                else if (art.Puppet is PuppetArt puppet)
                 {
                     _figure = puppet.CreateFigure(art.Height, BillboardMode.Spherical, _held);
                     _puppetPlayback = puppet.Play(_figure, null, art.ClipOf("idle"), loop: true);
@@ -62,9 +70,9 @@ internal sealed class Paperdoll : IDisposable
                 }
             }
         }
-        else if (look is not null && _figure is Appearance figure && !Same(look.Params, _held))
+        else if (look is not null && !Same(look.Params, _held))
         {
-            // A param no longer worn goes back to 0, the puppet's none.
+            // A param no longer worn goes back to 0, the figure's default.
             Dictionary<string, int> set = _held.Keys.Except(look.Params.Keys).ToDictionary(param => param, _ => 0);
             foreach ((string param, int value) in look.Params)
             {
@@ -72,12 +80,26 @@ internal sealed class Paperdoll : IDisposable
             }
 
             _held = look.Params;
-            _art?.Puppet?.Hold(figure, set);
+            if (_vdtmFigure is not null)
+            {
+                _vdtmFigure.ApplyWardrobe(_held, _retired);
+            }
+            else if (_figure is Appearance figure)
+            {
+                _art?.Puppet?.Hold(figure, set);
+            }
         }
 
-        if (_art is SpriteArt shown && _figure is Appearance drawn)
+        if (_art is SpriteArt shown)
         {
-            facts.Add(new AppearanceFact(FigureObject, false, 0, new Transform(Stage, Quaternion.Identity, shown.Scale(faceRight: true)), drawn, true, RenderLayer.Scene));
+            if (_vdtmFigure is not null && shown.Vdtm is VdtmArt vdtm)
+            {
+                _vdtmFigure.EmitFacts(vdtm.PlacementFor(Stage, shown.Height, yawRadians: -0.25f), true, facts);
+            }
+            else if (_figure is Appearance drawn)
+            {
+                facts.Add(new AppearanceFact(FigureObject, false, 0, new Transform(Stage, Quaternion.Identity, shown.Scale(faceRight: true)), drawn, true, RenderLayer.Scene));
+            }
         }
 
         Fit(force: true);
@@ -158,6 +180,12 @@ internal sealed class Paperdoll : IDisposable
 
     private void Retire()
     {
+        if (_vdtmFigure is not null)
+        {
+            _retired.AddRange(_vdtmFigure.RetireAndReleaseInstances());
+            _vdtmFigure = null;
+        }
+
         if (_puppetPlayback is not null)
         {
             _retired.Add(_puppetPlayback);

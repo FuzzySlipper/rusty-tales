@@ -26,6 +26,8 @@ internal sealed class SceneView : IDisposable
     private const ulong AreaObject = 1;
     private const ulong BackdropObject = 2;
     private const ulong PartyLeaderObject = 3;
+    private const ulong PartyLeaderVdtmObject = 16;
+    private const ulong PartyLeaderHeadObject = 17;
     private const ulong PropObjects = 10_000;
     private const ulong HemisphereLightId = 1;
     private const ulong TorchLightId = 2;
@@ -67,10 +69,13 @@ internal sealed class SceneView : IDisposable
     private MeshResource? _mesh;
     private Appearance? _area;
     private Appearance? _partyLeader;
+    private VdtmFigure? _partyLeaderVdtm;
     private SpritePlayback? _partyLeaderPlayback;
     private SpriteArt? _partyLeaderArt;
     private string? _partyLeaderKey;
     private bool _partyLeaderFacingRight = true;
+    private Facing _partyLeaderFacing = Facing.South;
+    private VdtmShader? _vdtmShader;
     private Definition? _shownPicture;
     private SpritePlayback? _picturePlayback;
     private readonly PlaybackFrames _frames;
@@ -112,6 +117,12 @@ internal sealed class SceneView : IDisposable
         _combat = new CombatScene(engine.Graphics, _plain);
         _paperdoll = new Paperdoll(engine);
         _frames = new PlaybackFrames(engine.Graphics);
+    }
+
+    /// <summary>Opens the product's <c>vdtm.wgsl</c> shader early so worker compilation begins before the first fight.</summary>
+    public void PrewarmVdtmShader()
+    {
+        _vdtmShader ??= VdtmShader.Load(_engine.Graphics);
     }
 
     /// <summary>Shows the session: the area around the party while playing, the fight on the combat screen, nothing otherwise.</summary>
@@ -347,6 +358,7 @@ internal sealed class SceneView : IDisposable
 
     private void SetOverheadCamera(string areaId, Vector3 targetGround, Facing facing)
     {
+        _partyLeaderFacing = facing;
         if (facing == Facing.East)
         {
             _partyLeaderFacingRight = true;
@@ -383,23 +395,39 @@ internal sealed class SceneView : IDisposable
     {
         if (!_hasCameraPose || _cameraTweenStep >= CameraTweenSteps)
         {
+            if (_partyLeaderVdtm is not null && _partyLeaderArt is SpriteArt idleArt)
+            {
+                _partyLeaderVdtm.Play(idleArt.ClipOf("idle"), loop: true);
+            }
+
             return false;
         }
 
         _cameraTweenStep++;
         FitOverheadCamera(force: true);
-        if (_partyLeader is not null)
+        if (_partyLeaderVdtm is not null && _partyLeaderArt is SpriteArt walkArt)
+        {
+            string clip = _cameraTweenStep < CameraTweenSteps && walkArt.Vdtm?.HasClip("walk") == true
+                ? "walk"
+                : walkArt.ClipOf("idle");
+            _partyLeaderVdtm.Play(clip, loop: true);
+        }
+
+        if (_partyLeader is not null || _partyLeaderVdtm is not null)
         {
             Vector3 spot = CurrentCameraEye();
             Transform placement = PartyLeaderTransform(spot);
+            bool updated = false;
             for (int i = 0; i < _published.Length; i++)
             {
-                if (_published[i].ObjectId == PartyLeaderObject)
+                if (_published[i].ObjectId is PartyLeaderObject or PartyLeaderVdtmObject or PartyLeaderHeadObject)
                 {
                     _published[i] = _published[i] with { Transform = placement };
-                    return true;
+                    updated = true;
                 }
             }
+
+            return updated;
         }
 
         return false;
@@ -450,7 +478,9 @@ internal sealed class SceneView : IDisposable
 
     private void ShowPartyLeader(RuleSet rules, ModuleSet set, CampaignState state, List<AppearanceFact> facts)
     {
-        Definition? sheet = state.Party.FirstOrDefault() is Character leader ? CharacterFigure.SheetOf(rules, leader) : null;
+        FigureDress? dress = state.Party.FirstOrDefault() is Character leader ? CharacterFigure.Dress(rules, leader) : null;
+        Definition? sheet = dress?.Sheet;
+        IReadOnlyDictionary<string, int> held = dress?.Params ?? new Dictionary<string, int>();
 
         SpriteArt? art = sheet is not null ? SpriteArtOf(rules, set, sheet) : null;
         string key = art is not null ? $"sprite:{sheet!.QualifiedId}" : "fallback:party_leader";
@@ -459,7 +489,12 @@ internal sealed class SceneView : IDisposable
             RetirePartyLeader();
             _partyLeaderKey = key;
             _partyLeaderArt = art;
-            if (art is not null)
+            if (art?.Vdtm is VdtmArt vdtm)
+            {
+                _partyLeaderVdtm = vdtm.CreateFigure(PartyLeaderVdtmObject, PartyLeaderHeadObject, held);
+                _partyLeaderVdtm.Play(art.ClipOf("idle"), loop: true, fadeSeconds: 0f);
+            }
+            else if (art is not null)
             {
                 _partyLeader = art.CreateFigure(BillboardMode.Spherical);
                 _partyLeaderPlayback = art.Play(_partyLeader, "idle");
@@ -472,10 +507,19 @@ internal sealed class SceneView : IDisposable
                     new Color(0.28f, 0.55f, 0.92f, 1f)));
             }
         }
-
-        if (_partyLeader is not null)
+        else if (_partyLeaderVdtm is not null)
         {
-            facts.Add(new AppearanceFact(PartyLeaderObject, false, 0, PartyLeaderTransform(CurrentCameraEye()), _partyLeader, true, RenderLayer.Scene));
+            _partyLeaderVdtm.ApplyWardrobe(held, _retired);
+        }
+
+        Transform placement = PartyLeaderTransform(CurrentCameraEye());
+        if (_partyLeaderVdtm is not null)
+        {
+            _partyLeaderVdtm.EmitFacts(placement, true, facts);
+        }
+        else if (_partyLeader is not null)
+        {
+            facts.Add(new AppearanceFact(PartyLeaderObject, false, 0, placement, _partyLeader, true, RenderLayer.Scene));
         }
     }
 
@@ -483,6 +527,18 @@ internal sealed class SceneView : IDisposable
     {
         if (_partyLeaderArt is SpriteArt art)
         {
+            if (art.Vdtm is VdtmArt vdtm)
+            {
+                float yaw = _partyLeaderFacing switch
+                {
+                    Facing.East => MathF.PI * 0.5f,
+                    Facing.North => MathF.PI,
+                    Facing.West => -MathF.PI * 0.5f,
+                    _ => 0f,
+                };
+                return vdtm.PlacementFor(new Vector3(spot.X, 0.02f, spot.Z), art.Height, yaw);
+            }
+
             return new Transform(new Vector3(spot.X, 0.04f, spot.Z), Quaternion.Identity, art.Scale(_partyLeaderFacingRight));
         }
 
@@ -491,6 +547,12 @@ internal sealed class SceneView : IDisposable
 
     private void RetirePartyLeader()
     {
+        if (_partyLeaderVdtm is not null)
+        {
+            _retired.AddRange(_partyLeaderVdtm.RetireAndReleaseInstances());
+            _partyLeaderVdtm = null;
+        }
+
         if (_partyLeaderPlayback is not null)
         {
             _retired.Add(_partyLeaderPlayback);
@@ -641,6 +703,7 @@ internal sealed class SceneView : IDisposable
             art.Texture.Dispose();
         }
 
+        _vdtmShader?.Dispose();
         _torchLight.Dispose();
         _hemisphereLight.Dispose();
         _plain.Dispose();
@@ -959,9 +1022,15 @@ internal sealed class SceneView : IDisposable
         if (art.Figures is null)
         {
             art.Figures = SpriteArt.Admit(_engine.Graphics, art.Texture, sprite, rules.ImageSizes[sprite]);
+            ModuleSource source = set.LoadOrder.First(loaded => loaded.Manifest.Id == sprite.Module).Manifest.Source;
+            if (sprite.Json.TryGetProperty("vdtm", out JsonElement vdtm))
+            {
+                _vdtmShader ??= VdtmShader.Load(_engine.Graphics);
+                art.Figures.Vdtm = VdtmArt.Load(_engine, _library, source, _vdtmShader, sprite, vdtm.GetString()!);
+            }
+
             if (sprite.Json.TryGetProperty("puppet", out JsonElement puppet))
             {
-                ModuleSource source = set.LoadOrder.First(loaded => loaded.Manifest.Id == sprite.Module).Manifest.Source;
                 byte[]? clm = _library.ReadModule(source.Location, bundle => bundle.ReadBytes(puppet.GetString()!).ToArray());
                 art.Figures.Puppet = clm is null ? null : PuppetArt.Load(_engine.Puppets, clm);
             }

@@ -42,6 +42,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
             "tales.tp <x> <y> [facing]              Teleport within the current area",
             "tales.event <event>                    Trigger an authored event chain immediately",
             "tales.combat-view <mode>               Switch combat view: tactical, first_person, side_view or auto",
+            "tales.look <member> <sprite> [k=v...]  Preview a figure sheet and wardrobe choices on a party member",
             "tales.workbench [url]                  Show or set the local CLI Workbench URL for the in-game debug surface",
             "tales.heal                             Restore every party member's tracks and clear conditions",
             "tales.quit                             Return to the title screen",
@@ -302,6 +303,42 @@ public sealed class TalesDebugModule : IDebugCommandModule
         _session.CombatPresentationOverride = normalized;
         _publish();
         return DebugCommandResult.Success($"Combat presentation set to {normalized}.");
+    }
+
+    [DebugCommand("tales.look", Description = "Set a party member's figure sheet and optional wardrobe choices (e.g. `tales.look 1 wizardry-art:bone_guard outfit=plate`).")]
+    public DebugCommandResult Look(int member, string sprite, string choices = "")
+    {
+        if (_session.Runner is not CampaignRunner runner || _session.Set?.Rules is not RuleSet rules)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, "Start a campaign before using tales.look.");
+        }
+
+        if (member < 1 || member > runner.State.Party.Count)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, $"Member {member} is out of range (1..{runner.State.Party.Count}).");
+        }
+
+        Dictionary<string, string> parsed = new(StringComparer.Ordinal);
+        foreach (string token in choices.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            int eq = token.IndexOf('=');
+            if (eq <= 0 || eq == token.Length - 1)
+            {
+                return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, $"Choice '{token}' must be param=value.");
+            }
+
+            parsed[token[..eq]] = token[(eq + 1)..];
+        }
+
+        Character target = runner.State.Party[member - 1];
+        List<RustyTales.Core.Modules.ModuleDiagnostic> problems = [];
+        if (!CharacterFigure.SetLook(rules, target, sprite, parsed, problems))
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, string.Join(" ", problems.Select(problem => problem.Message)));
+        }
+
+        _publish();
+        return DebugCommandResult.Success($"Set {target.Name}'s look to {sprite}" + (parsed.Count > 0 ? $" ({string.Join(", ", parsed.Select(kv => $"{kv.Key}={kv.Value}"))})" : "") + ".");
     }
 
     [DebugCommand("tales.workbench", Description = "Show or update the local CLI Workbench URL for the in-game debug surface.")]

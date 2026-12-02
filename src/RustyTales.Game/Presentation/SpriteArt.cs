@@ -40,6 +40,9 @@ internal sealed class SpriteArt : IDisposable
     /// <summary>The sheet's Catchlight puppet, when it names one; combat figures are drawn with it instead of the frames.</summary>
     public PuppetArt? Puppet { get; set; }
 
+    /// <summary>The sheet's live GPU Bone-Local VDTM figure, when it names one; drawn in 3D with GPU skinning and calibrated orbit atlases.</summary>
+    public VdtmArt? Vdtm { get; set; }
+
     public IReadOnlyCollection<string> Animations => _animations.Keys;
 
     /// <summary>Admits a checked figure sheet's frames from its <paramref name="texture"/>.</summary>
@@ -125,6 +128,7 @@ internal sealed class SpriteArt : IDisposable
 
     public void Dispose()
     {
+        Vdtm?.Dispose();
         Puppet?.Dispose();
         Atlas.Dispose();
     }
