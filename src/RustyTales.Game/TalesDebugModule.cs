@@ -84,10 +84,12 @@ public sealed class TalesDebugModule : IDebugCommandModule
             readout["party"] = new JsonArray(state.Party.Select(member => (JsonNode)member.Name).ToArray());
             readout["pendingMenu"] = state.PendingMenu?.QualifiedId;
             readout["pendingCheck"] = state.PendingCheck?.QualifiedId;
+            readout["pendingPay"] = state.PendingPay?.QualifiedId;
             readout["pendingShop"] = state.PendingShop?.QualifiedId;
             readout["pendingTemple"] = state.PendingTemple?.QualifiedId;
             readout["pendingTraining"] = state.PendingTraining?.QualifiedId;
             readout["pendingTavern"] = state.PendingTavern?.QualifiedId;
+            readout["pendingVault"] = state.PendingVault?.QualifiedId;
             readout["pendingCombat"] = state.PendingCombat?.Event?.QualifiedId ?? state.PendingCombat?.Encounter.QualifiedId;
             readout["areas"] = new JsonArray(rules.OfType(DefinitionTypes.Area).Select(area => (JsonNode)area.Id).ToArray());
             readout["events"] = new JsonArray(rules.OfType(DefinitionTypes.Event).Select(evt => (JsonNode)evt.Id).ToArray());

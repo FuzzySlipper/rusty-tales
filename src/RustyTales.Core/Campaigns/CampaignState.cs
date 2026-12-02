@@ -77,11 +77,20 @@ public sealed class CampaignState
     /// <summary>A member-selected check event waiting for the player to choose an active party member.</summary>
     public Definition? PendingCheck { get; set; }
 
+    /// <summary>A member-selected pay event waiting for the player to choose an active party member.</summary>
+    public Definition? PendingPay { get; set; }
+
     /// <summary>1-based active party member index last chosen or checked, read by downstream <c>"member": "selected"</c> effects/checks.</summary>
     public int? SelectedMember { get; set; }
 
     /// <summary>Loot tables deferred from a won combat event with <c>defer_loot: true</c> until a downstream treasure event claims them.</summary>
     public List<Definition> PendingLootTables { get; } = [];
+
+    /// <summary>Items deposited in the campaign's town vault, preserving item copy state (identification, charges, curses).</summary>
+    public Pack VaultPack { get; } = new();
+
+    /// <summary>Currency deposited in the campaign's town vault, keyed by local currency ID.</summary>
+    public Dictionary<string, decimal> VaultBalances { get; } = new(StringComparer.Ordinal);
 
     /// <summary>A shop waiting for buy, sell or leave.</summary>
     public Definition? PendingShop { get; set; }
@@ -91,6 +100,8 @@ public sealed class CampaignState
     public Definition? PendingTraining { get; set; }
 
     public Definition? PendingTavern { get; set; }
+
+    public Definition? PendingVault { get; set; }
 
     /// <summary>The event currently suspended by a live combat, if any.</summary>
     public PendingCombatState? PendingCombat { get; set; }

@@ -84,7 +84,7 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        CurrencyLedger.Pay(_state.Party, currency.Id, price);
+        CurrencyLedger.Pay(_state.Party, currency.Id, price, _rules.CurrencyExchange);
         _state.ElapsedDays = elapsed;
         ExpireConditions(facts);
         facts.Add(new TextFact($"{character.Name} trains for {Fact(days)} days and {Fact(price)} {currency.Name.ToLowerInvariant()}. Campaign time: {Fact(elapsed)} days.") { Rolls = dice.Rolls.Skip(before).ToList() });
@@ -142,7 +142,7 @@ public sealed partial class CampaignRunner
 
         if (currency is not null && price > 0)
         {
-            CurrencyLedger.Pay(_state.Party, currency.Id, price);
+            CurrencyLedger.Pay(_state.Party, currency.Id, price, _rules.CurrencyExchange);
         }
 
         facts.Add(new ReclassFact(

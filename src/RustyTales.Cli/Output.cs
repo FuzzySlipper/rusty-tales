@@ -1564,6 +1564,16 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
             } : null,
             temple = fact is TempleFact temple ? new { text = temple.Text, services = temple.Services.Select(service => new { number = service.Number, label = service.Label, currency = service.Currency.QualifiedId, prices = service.Prices }) } : null,
             tavern = fact is TavernFact tavern ? new { text = tavern.Text, party = tavern.Party, roster = tavern.Roster, stranded = tavern.Stranded } : null,
+            vault = fact is VaultFact vault ? new
+            {
+                text = vault.Text,
+                stored = vault.StoredItems.Select(item => new { number = item.Number, name = item.Name, identified = item.Identified, cursed = item.Cursed }),
+                carried = vault.CarriedItems.Select(item => new { member = item.Member, who = item.Who, place = item.Place, name = item.Name, identified = item.Identified, cursed = item.Cursed }),
+                vaultBalances = vault.VaultBalances.ToDictionary(entry => entry.Key.Id, entry => entry.Value),
+                partyBalances = vault.PartyBalances.ToDictionary(entry => entry.Key.Id, entry => entry.Value),
+            } : null,
+            vaultTransfer = fact is VaultTransferFact vaultTransfer ? new { action = vaultTransfer.Action, what = vaultTransfer.What, who = vaultTransfer.Who } : null,
+            pay = fact is PayFact pay ? new { who = pay.Who, paid = pay.Paid, summary = pay.Summary } : null,
             roster = fact is RosterFact rosterChange ? new { action = rosterChange.Action, who = rosterChange.Who } : null,
             currencyTransfer = fact is CurrencyTransferFact transferCurrency ? new { action = transferCurrency.Action, currency = transferCurrency.Currency, total = transferCurrency.Total, recipient = transferCurrency.Recipient } : null,
             stranded = fact is StrandedFact strandedFact ? new { area = strandedFact.Area, x = strandedFact.X, y = strandedFact.Y, names = strandedFact.Names } : null,

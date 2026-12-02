@@ -393,7 +393,7 @@ export function createControls(send, ui) {
   const render = (view) => {
     lastView = view;
     const combat = view.screen === 'combat';
-    const busy = Boolean(view.shop || view.temple || view.training || view.tavern);
+    const busy = Boolean(view.shop || view.temple || view.training || view.tavern || view.vault);
     // A waiting menu, shop, temple or trainer takes a choice first; only Look still works.
     const choosing = (view.menu ?? []).length > 0;
     // At a hosted table only the leader moves the party; anyone may look.

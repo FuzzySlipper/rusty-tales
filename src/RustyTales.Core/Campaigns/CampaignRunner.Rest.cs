@@ -34,8 +34,17 @@ public sealed partial class CampaignRunner
                     return _rules.Reference(evt, "$.wandering.event");
                 }
 
+                if (TryRestAmbush(evt, dice, facts, out Definition? ambushNext))
+                {
+                    return ambushNext;
+                }
+
                 Recover(policy, dice, facts);
             }
+        }
+        else if (TryRestAmbush(evt, dice, facts, out Definition? immediateAmbushNext))
+        {
+            return immediateAmbushNext;
         }
 
         Evaluator evaluator = new(_rules, null);
@@ -68,6 +77,38 @@ public sealed partial class CampaignRunner
         }
 
         return Next(evt, "$.next");
+    }
+
+    private bool TryRestAmbush(Definition evt, DiceRoller dice, List<PlayFact> facts, out Definition? next)
+    {
+        next = null;
+        if (!evt.Json.TryGetProperty("ambush", out JsonElement ambush))
+        {
+            return false;
+        }
+
+        decimal chance = ambush.GetProperty("chance").GetDecimal();
+        if (chance <= 0)
+        {
+            return false;
+        }
+
+        int threshold = (int)Math.Round(chance * 10000m, MidpointRounding.AwayFromZero);
+        if (threshold < 10000 && dice.Roll(1, 10000) > threshold)
+        {
+            return false;
+        }
+
+        string text = ambush.TryGetProperty("text", out JsonElement textEl) && !string.IsNullOrWhiteSpace(textEl.GetString())
+            ? textEl.GetString()!
+            : "Your camp is ambushed!";
+        facts.Add(new TextFact(text));
+        Definition encounter = _rules.Reference(evt, "$.ambush.encounter");
+        Definition combat = ambush.TryGetProperty("combat", out _)
+            ? _rules.Reference(evt, "$.ambush.combat")
+            : _rules.OfType(DefinitionTypes.Combat).Single();
+        next = StartFight(evt, encounter, combat, dice, facts);
+        return true;
     }
 
     private void Recover(Definition policy, DiceRoller dice, List<PlayFact> facts)

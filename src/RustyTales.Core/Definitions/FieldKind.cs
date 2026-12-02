@@ -259,7 +259,7 @@ public sealed record PatchSetKind : FieldKind
 /// <c>"choose"</c> (prompt the player to pick a member) or <c>"selected"</c>
 /// (the last member chosen or checked).
 /// </summary>
-public sealed record MemberSelectorKind(bool AllowChoose, bool AllowSelected) : FieldKind
+public sealed record MemberSelectorKind(bool AllowChoose, bool AllowSelected, bool AllowParty = false) : FieldKind
 {
     public override string Describe()
     {
@@ -272,6 +272,11 @@ public sealed record MemberSelectorKind(bool AllowChoose, bool AllowSelected) : 
         if (AllowSelected)
         {
             options.Add("\"selected\"");
+        }
+
+        if (AllowParty)
+        {
+            options.Add("\"party\"");
         }
 
         return options.Count == 1 ? options[0] : string.Join(", ", options[..^1]) + " or " + options[^1];

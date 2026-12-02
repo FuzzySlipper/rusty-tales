@@ -231,7 +231,9 @@ internal static class GameCommands
 
         // At an event menu or member-selected check a choice is a vote; the party's choice runs once it is settled.
         bool calling = action == "decide";
-        bool awaitingChoice = session.Runner?.State.PendingMenu is not null || session.Runner?.State.PendingCheck is not null;
+        bool awaitingChoice = session.Runner?.State.PendingMenu is not null
+            || session.Runner?.State.PendingCheck is not null
+            || session.Runner?.State.PendingPay is not null;
         if (calling || (action == "play" && awaitingChoice && Choice(Text(payload, "command")) is int))
         {
             if (!calling && table.Vote(session, member, Choice(Text(payload, "command"))!.Value) is string refused)

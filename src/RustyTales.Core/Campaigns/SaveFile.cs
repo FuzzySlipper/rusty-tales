@@ -28,7 +28,7 @@ public static class SaveFile
 
     private static readonly string[] Fields =
     [
-        "format", "modules", "extensions", "campaign", "seed", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "found_secrets", "opened_doors", "fired", "pending_menu", "pending_check", "selected_member", "pending_loot", "pending_shop", "pending_temple", "pending_training", "pending_tavern", "pending_combat", "elapsed_days", "elapsed_steps", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs", "roster", "stranded",
+        "format", "modules", "extensions", "campaign", "seed", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "found_secrets", "opened_doors", "fired", "pending_menu", "pending_check", "pending_pay", "selected_member", "pending_loot", "pending_shop", "pending_temple", "pending_training", "pending_tavern", "pending_vault", "vault_items", "vault_balances", "pending_combat", "elapsed_days", "elapsed_steps", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs", "roster", "stranded",
     ];
 
     public static string ToJson(CampaignState state, ModuleSet set) => ToJson(state, set, state.PendingCombat);
@@ -128,6 +128,11 @@ public static class SaveFile
                 writer.WriteString("pending_check", pendingCheck.QualifiedId);
             }
 
+            if (state.PendingPay is Definition pendingPay)
+            {
+                writer.WriteString("pending_pay", pendingPay.QualifiedId);
+            }
+
             if (state.SelectedMember is int selectedMember)
             {
                 writer.WriteNumber("selected_member", selectedMember);
@@ -150,6 +155,36 @@ public static class SaveFile
             if (state.PendingTavern is Definition pendingTavern)
             {
                 writer.WriteString("pending_tavern", pendingTavern.QualifiedId);
+            }
+
+            if (state.PendingVault is Definition pendingVault)
+            {
+                writer.WriteString("pending_vault", pendingVault.QualifiedId);
+            }
+
+            if (state.VaultPack.Count > 0)
+            {
+                writer.WriteStartArray("vault_items");
+                foreach (ItemCopy copy in state.VaultPack.Copies)
+                {
+                    CharacterFile.WriteItemCopy(writer, copy);
+                }
+
+                writer.WriteEndArray();
+            }
+
+            if (state.VaultBalances.Any(entry => entry.Value > 0))
+            {
+                writer.WriteStartObject("vault_balances");
+                foreach ((string coinId, decimal amount) in state.VaultBalances.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+                {
+                    if (amount > 0)
+                    {
+                        writer.WriteNumber(coinId, amount);
+                    }
+                }
+
+                writer.WriteEndObject();
             }
             WritePendingCombat(writer, pendingCombat);
             writer.WriteNumber("elapsed_days", state.ElapsedDays);
@@ -660,6 +695,27 @@ public static class SaveFile
                 }
             }
 
+            if (root.TryGetProperty("pending_pay", out JsonElement pendingPay))
+            {
+                if (pendingPay.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
+                {
+                    Error("$.pending_pay", "pending_pay must be a pay event ID, or null.");
+                }
+                else if (pendingPay.ValueKind == JsonValueKind.String)
+                {
+                    state.PendingPay = Find(root, "pending_pay", DefinitionTypes.Event);
+                    if (state.PendingPay is not null && state.PendingPay.Json.GetProperty("kind").GetString() != "pay")
+                    {
+                        Error("$.pending_pay", $"{state.PendingPay.QualifiedId} is not a pay event.");
+                    }
+
+                    if (state.PendingMenu is not null || state.PendingCheck is not null)
+                    {
+                        Error("$.pending_pay", "A save can wait at only one interactive event.");
+                    }
+                }
+            }
+
             if (root.TryGetProperty("selected_member", out JsonElement selectedEl) && selectedEl.ValueKind != JsonValueKind.Null)
             {
                 if (selectedEl.ValueKind != JsonValueKind.Number || !selectedEl.TryGetInt32(out int selectedIndex) || selectedIndex < 1)
@@ -710,7 +766,7 @@ public static class SaveFile
                     Error("$.pending_shop", $"{state.PendingShop.QualifiedId} is not a shop event.");
                 }
 
-                if (state.PendingMenu is not null || state.PendingCheck is not null)
+                if (state.PendingMenu is not null || state.PendingCheck is not null || state.PendingPay is not null)
                 {
                     Error("$.pending_shop", "A save cannot wait at a menu and a shop at the same time; clear one pending event.");
                 }
@@ -728,7 +784,7 @@ public static class SaveFile
                     Error("$.pending_temple", "The pending event must have kind temple.");
                 }
 
-                if (state.PendingMenu is not null || state.PendingCheck is not null || state.PendingShop is not null)
+                if (state.PendingMenu is not null || state.PendingCheck is not null || state.PendingPay is not null || state.PendingShop is not null)
                 {
                     Error("$.pending_temple", "A save can wait at only one menu, shop or temple.");
                 }
@@ -767,7 +823,7 @@ public static class SaveFile
                     Error("$.pending_training", "The pending event must have kind training.");
                 }
 
-                if (state.PendingMenu is not null || state.PendingCheck is not null || state.PendingShop is not null || state.PendingTemple is not null)
+                if (state.PendingMenu is not null || state.PendingCheck is not null || state.PendingPay is not null || state.PendingShop is not null || state.PendingTemple is not null)
                 {
                     Error("$.pending_training", "A save can wait at only one interactive event.");
                 }
@@ -787,9 +843,77 @@ public static class SaveFile
                         Error("$.pending_tavern", "The pending event must have kind tavern.");
                     }
 
-                    if (state.PendingMenu is not null || state.PendingCheck is not null || state.PendingShop is not null || state.PendingTemple is not null || state.PendingTraining is not null)
+                    if (state.PendingMenu is not null || state.PendingCheck is not null || state.PendingPay is not null || state.PendingShop is not null || state.PendingTemple is not null || state.PendingTraining is not null)
                     {
                         Error("$.pending_tavern", "A save can wait at only one interactive event.");
+                    }
+                }
+            }
+
+            if (root.TryGetProperty("pending_vault", out JsonElement vaultEl))
+            {
+                if (vaultEl.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
+                {
+                    Error("$.pending_vault", "pending_vault must be a vault event ID, or null.");
+                }
+                else if (vaultEl.ValueKind == JsonValueKind.String)
+                {
+                    state.PendingVault = Find(root, "pending_vault", DefinitionTypes.Event);
+                    if (state.PendingVault is not null && state.PendingVault.Json.GetProperty("kind").GetString() != "vault")
+                    {
+                        Error("$.pending_vault", "The pending event must have kind vault.");
+                    }
+
+                    if (state.PendingMenu is not null || state.PendingCheck is not null || state.PendingPay is not null || state.PendingShop is not null || state.PendingTemple is not null || state.PendingTraining is not null || state.PendingTavern is not null)
+                    {
+                        Error("$.pending_vault", "A save can wait at only one interactive event.");
+                    }
+                }
+            }
+
+            if (root.TryGetProperty("vault_items", out JsonElement vaultItems))
+            {
+                if (vaultItems.ValueKind != JsonValueKind.Array)
+                {
+                    Error("$.vault_items", "vault_items must be an array of item copies.");
+                }
+                else
+                {
+                    int vIdx = 0;
+                    foreach (JsonElement entry in vaultItems.EnumerateArray())
+                    {
+                        if (entry.ValueKind != JsonValueKind.Null && CharacterFile.ReadItemCopy(entry, $"$.vault_items[{vIdx}]", _rules, Error) is ItemCopy copy)
+                        {
+                            state.VaultPack.Add(copy);
+                        }
+
+                        vIdx++;
+                    }
+                }
+            }
+
+            if (root.TryGetProperty("vault_balances", out JsonElement vaultBalances))
+            {
+                if (vaultBalances.ValueKind != JsonValueKind.Object)
+                {
+                    Error("$.vault_balances", "vault_balances must be an object mapping currency IDs to nonnegative numbers.");
+                }
+                else
+                {
+                    foreach (JsonProperty prop in vaultBalances.EnumerateObject())
+                    {
+                        if (!_rules.Currencies.ContainsKey(prop.Name))
+                        {
+                            Error($"$.vault_balances.{prop.Name}", $"'{prop.Name}' is not a declared currency.");
+                        }
+                        else if (prop.Value.ValueKind != JsonValueKind.Number || !prop.Value.TryGetDecimal(out decimal amt) || amt < 0)
+                        {
+                            Error($"$.vault_balances.{prop.Name}", "Vault currency balance must be a nonnegative number.");
+                        }
+                        else
+                        {
+                            state.VaultBalances[prop.Name] = amt;
+                        }
                     }
                 }
             }
@@ -1014,7 +1138,7 @@ public static class SaveFile
                 return;
             }
 
-            if (state.PendingMenu is not null || state.PendingCheck is not null || state.PendingShop is not null || state.PendingTemple is not null || state.PendingTraining is not null || state.PendingTavern is not null)
+            if (state.PendingMenu is not null || state.PendingCheck is not null || state.PendingPay is not null || state.PendingShop is not null || state.PendingTemple is not null || state.PendingTraining is not null || state.PendingTavern is not null || state.PendingVault is not null)
             {
                 Error("$.pending_combat", "A save can wait at only one interactive event or combat.");
             }
@@ -1024,9 +1148,14 @@ public static class SaveFile
                 : null;
             Definition? encounter = ResolveProperty(data, "encounter", "$.pending_combat.encounter", DefinitionTypes.Encounter);
             Definition? combat = ResolveProperty(data, "combat", "$.pending_combat.combat", DefinitionTypes.Combat);
-            if (evt is not null && evt.Json.GetProperty("kind").GetString() != "combat")
+            if (evt is not null)
             {
-                Error("$.pending_combat.event", "The pending event must have kind combat.");
+                string evtKind = evt.Json.GetProperty("kind").GetString()!;
+                bool validRestAmbush = evtKind == "rest" && evt.Json.TryGetProperty("ambush", out _);
+                if (evtKind != "combat" && !validRestAmbush)
+                {
+                    Error("$.pending_combat.event", "The pending event must have kind combat (or rest with ambush).");
+                }
             }
 
             if (!data.TryGetProperty("continuation", out JsonElement continuationData) || continuationData.ValueKind != JsonValueKind.Object)

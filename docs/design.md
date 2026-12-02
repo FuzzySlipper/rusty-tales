@@ -713,6 +713,15 @@ Combat is built so that no die convention is assumed:
   takes `on_failure` without rolling. An `effect` event applies explicit
   track damage/healing or durable condition changes to one member (a 1-based
   slot or `"selected"` for the last chosen/checked member) or the active party.
+  A `pay` event (Gold Box *Who Pays*) requests a currency amount and/or carried
+  item count from `"party"` (default), a 1-based member slot, `"choose"` (pausing
+  and prompting with `choose <n>`), or `"selected"`, following `on_success` (or
+  `next`) when paid and `on_failure` when unaffordable.
+  A `vault` event opens a persistent town storage vault (`deposit`, `withdraw`,
+  `deposit-coin`, `withdraw-coin`, `leave`) preserving item copy state and stored
+  coin balances in `SaveFile`. A `rest` event may declare an optional `ambush`
+  (`chance`, `encounter`, optional `combat`, `text`, `on_win`/`on_lose`/`on_flee`)
+  for camp interruptions on either immediate or timed rest.
   Character tracks and conditions remain their only mutable owners.
   Per-application condition values, durations and combat hooks are rejected
   here; declared condition defaults remain available. The author supplies recovery and defeat branches;
@@ -749,7 +758,10 @@ Combat is built so that no die convention is assumed:
   the offer unlimited. Items sell at cost in their declared currency. A
   ruleset's single `economy` definition declares `sell_fraction` (0 to 1),
   which is the default buying fraction; the classic and fifth-srd economies
-  set it to 0.5. A shop `buying` object requires its currency and may override
+  set it to 0.5. An `economy` may also declare an optional `exchange` map of
+  positive base-unit rates (for example `{ "cp": 1, "sp": 10, "gp": 100, "pp": 500 }`),
+  allowing shops, temples, training, vaults and `pay` events to convert and make
+  exact change across convertible coin denominations automatically. A shop `buying` object requires its currency and may override
   `fraction`, name a numeric `balance` variable (omitting it gives unlimited
   buying cash), and set `max_value` (omitting it gives no item-value limit).
   Carried items, including equipped gear, sell at cost times the selected

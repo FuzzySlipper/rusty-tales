@@ -204,7 +204,9 @@ internal sealed class PartyTable
     }
 
     private static bool HasPendingChoice(GameSession session)
-        => session.Runner?.State.PendingMenu is not null || session.Runner?.State.PendingCheck is not null;
+        => session.Runner?.State.PendingMenu is not null
+            || session.Runner?.State.PendingCheck is not null
+            || session.Runner?.State.PendingPay is not null;
 
     /// <summary>
     /// Notes the host sequence a view went out with, so a choice made against

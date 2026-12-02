@@ -380,9 +380,12 @@ public static partial class DefinitionTypes
 
     public static DefinitionType Economy { get; } = new(
         "economy",
-        "The ruleset's shop resale policy. A module set has at most one; shop events need one. Purchases use each item's declared currency and pooled character balances; proceeds are shared evenly, with the remainder to the first character.",
-        [new("sell_fraction", new NumberKind(), true, "The fraction of item cost paid for a carried item, from 0 to 1. Prices keep fractional currency without rounding.")],
-        """{ "type": "economy", "id": "standard", "sell_fraction": 0.5 }""");
+        "The ruleset's shop resale policy and optional multi-currency coin exchange table. A module set has at most one; shop events need one. Purchases use each item's declared currency and pooled character balances (converting across exchange currencies when declared); proceeds are shared evenly, with the remainder to the first character.",
+        [
+            new("sell_fraction", new NumberKind(), true, "The fraction of item cost paid for a carried item, from 0 to 1. Prices keep fractional currency without rounding."),
+            new("exchange", new MapKind(new ReferenceKind("currency"), new NumberKind()), false, "Optional positive base-unit values for convertible currencies (for example { \"cp\": 1, \"sp\": 10, \"ep\": 50, \"gp\": 100, \"pp\": 500 }). When declared, payments can convert and make change across any currencies listed here."),
+        ],
+        """{ "type": "economy", "id": "standard", "sell_fraction": 0.5, "exchange": { "cp": 1, "sp": 10, "gp": 100 } }""");
 
     public static DefinitionType Spell { get; } = new(
         "spell",

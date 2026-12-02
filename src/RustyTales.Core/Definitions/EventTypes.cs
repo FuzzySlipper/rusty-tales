@@ -300,6 +300,33 @@ public static class EventTypes
         ],
         """{ "type": "event", "id": "gilgamesh", "kind": "tavern", "text": "Welcome to the tavern. Form your party.", "currency": "classic:gold" }""");
 
+    public static DefinitionType Vault { get; } = new(
+        "vault",
+        "Town storage vault or bank where the party can deposit and withdraw carried items and currency. Waits for deposit, withdraw, deposit-coin, withdraw-coin or leave.",
+        [
+            new("text", new TextKind(), true, "The vault keeper's greeting."),
+            new("currencies", new ListKind(new ReferenceKind("currency")), false, "Optional currencies accepted by this vault; omit to accept all declared currencies."),
+            Next, Picture, Sound, Music,
+        ],
+        """{ "type": "event", "id": "town_vault", "kind": "vault", "text": "Your strongbox awaits." }""");
+
+    public static DefinitionType Pay { get; } = new(
+        "pay",
+        "Requests a currency payment and/or item hand-in from the party or a chosen active member (FRUA Who Pays). Follows on_success (or next) when paid, or on_failure when unaffordable.",
+        [
+            new("text", new TextKind(), false, "Optional narration shown before the payment."),
+            new("member", new MemberSelectorKind(AllowChoose: true, AllowSelected: true, AllowParty: true), false, "Who pays: \"party\" (default; pooled across the active party), a 1-based party slot, \"choose\" (prompts the player to pick one member with choose <n>), or \"selected\" (reuses the last chosen/checked member)."),
+            new("prompt", new TextKind(), false, "Prompt shown when member is \"choose\"."),
+            new("currency", new ReferenceKind("currency"), false, "Currency requested; required with amount."),
+            new("amount", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "Amount of currency requested; required with currency."),
+            new("item", new ReferenceKind("item"), false, "Optional item requested."),
+            new("count", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "How many copies of item are requested (defaults to 1 when item is given)."),
+            new("on_success", new ReferenceKind("event"), false, "Event run when the payment succeeds (falls back to next)."),
+            new("on_failure", new ReferenceKind("event"), false, "Event run when the chosen member or party cannot pay."),
+            Next, Picture, Sound, Music,
+        ],
+        """{ "type": "event", "id": "bridge_toll", "kind": "pay", "member": "choose", "prompt": "Who pays the 10 gold bridge toll?", "currency": "classic:gold", "amount": "10", "on_success": "cross_bridge", "on_failure": "turned_away" }""");
+
     public static DefinitionType Join { get; } = new(
         "join",
         "Adds a predefined NPC to the party, within the campaign maximum. An absent NPC rejoins with its existing state; one already present is refused.",
@@ -331,12 +358,22 @@ public static class EventTypes
                 new("when", Guard, true, "Checked once per attempted period; may roll dice. If true, that period grants no recovery, rest stops and the event runs."),
                 new("event", new ReferenceKind("event"), true, "The combat event for the wandering encounter, including its outcome chains."),
             ]), false, "A wandering encounter check during timed rest. The attempted period still advances time."),
+            new("ambush", new ObjectKind(
+            [
+                new("chance", new NumberKind(), true, "Probability (0 to 1) of a camp ambush interrupting rest (checked once on immediate rest, or once per period during timed rest)."),
+                new("encounter", new ReferenceKind("encounter"), true, "The ambushing encounter."),
+                new("combat", new ReferenceKind("combat"), false, "Combat ruleset to use; omit when the ruleset declares a single combat."),
+                new("text", new TextKind(), false, "Optional narration printed when the ambush interrupts rest."),
+                new("on_win", new ReferenceKind("event"), false, "Optional event chained after winning the ambush."),
+                new("on_lose", new ReferenceKind("event"), false, "Optional event chained after losing the ambush."),
+                new("on_flee", new ReferenceKind("event"), false, "Optional event chained after fleeing the ambush."),
+            ]), false, "Optional camp ambush encounter (works on both immediate and timed rest). When triggered, rest stops without recovery and combat begins."),
             new("prepare", new BooleanKind(), false, "If true, characters also prepare their memorised spells again (for classes with prepares_spells). Without it, prepared spells already cast stay spent."),
             Next,
         ],
         """{ "type": "event", "id": "camp", "kind": "rest", "text": "You rest and pray.", "tracks": ["classic:spells_1"], "resting": "classic:natural", "periods": 1 }""");
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Text, Perception, Check, Effect, Menu, Combat, Set, Open, Branch, Teleport, Treasure, Rest, Experience, Give, Take, Milestone, Improve, SpellReward, Shop, Temple, Training, Tavern, Join, Dismiss, End];
+    public static IReadOnlyList<DefinitionType> All { get; } = [Text, Perception, Check, Effect, Menu, Combat, Set, Open, Branch, Teleport, Treasure, Rest, Experience, Give, Take, Pay, Milestone, Improve, SpellReward, Shop, Temple, Training, Tavern, Vault, Join, Dismiss, End];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(kind => kind.Name == name);
 }

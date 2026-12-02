@@ -1140,6 +1140,27 @@ public sealed partial class RuleSetBuilder
         {
             Error(economy, "economy.module", "$", "The economy belongs in the ruleset. Extensions and campaigns can patch its sell_fraction.");
         }
+
+        Dictionary<string, decimal> exchange = new(StringComparer.Ordinal);
+        if (_rules.Economy is Definition activeEconomy && activeEconomy.Json.TryGetProperty("exchange", out JsonElement exchangeEl))
+        {
+            foreach (JsonProperty entry in exchangeEl.EnumerateObject())
+            {
+                string path = $"$.exchange.{entry.Name}";
+                Definition? currency = _rules.TryReference(activeEconomy, path);
+                decimal rate = entry.Value.GetDecimal();
+                if (rate <= 0)
+                {
+                    Error(activeEconomy, "economy.exchange", path, "Each exchange rate must be a positive number.");
+                }
+                else if (currency is not null)
+                {
+                    exchange[currency.Id] = rate;
+                }
+            }
+        }
+
+        _rules.CurrencyExchange = exchange;
     }
 
     private void CheckCurrencies()
@@ -1186,6 +1207,9 @@ public sealed partial class RuleSetBuilder
                 }
 
                 break;
+            case "pay":
+                CheckPayEvent(definition);
+                break;
             case "rest":
                 bool timed = definition.Json.TryGetProperty("resting", out _);
                 if (timed && (!definition.Json.TryGetProperty("periods", out JsonElement count) || count.GetInt32() <= 0))
@@ -1200,6 +1224,20 @@ public sealed partial class RuleSetBuilder
                 if (_rules.References.TryGetValue((definition, "$.wandering.event"), out Definition? roaming) && roaming.Json.GetProperty("kind").GetString() != "combat")
                 {
                     Error(definition, "event.rest", "$.wandering.event", "The wandering event must have kind combat, with an encounter and its outcome chains.");
+                }
+
+                if (definition.Json.TryGetProperty("ambush", out JsonElement ambush))
+                {
+                    decimal chance = ambush.GetProperty("chance").GetDecimal();
+                    if (chance < 0 || chance > 1)
+                    {
+                        Error(definition, "event.rest", "$.ambush.chance", "Camp ambush chance must be between 0 and 1.");
+                    }
+
+                    if (!ambush.TryGetProperty("combat", out _) && _rules.OfType(DefinitionTypes.Combat).Count() != 1)
+                    {
+                        Error(definition, "event.rest", "$.ambush.combat", "Specify ambush.combat when the ruleset declares more than one combat definition.");
+                    }
                 }
 
                 break;
@@ -1754,6 +1792,34 @@ public sealed partial class RuleSetBuilder
             {
                 Error(definition, "event.perception", $"$.{field}", $"{field} must be nonempty text.");
             }
+        }
+    }
+
+    private void CheckPayEvent(Definition definition)
+    {
+        JsonElement json = definition.Json;
+        if (json.TryGetProperty("member", out JsonElement memberEl) && memberEl.ValueKind == JsonValueKind.Number && memberEl.GetInt32() < 1)
+        {
+            Error(definition, "event.pay", "$.member", "A pay event member number must be a positive whole number.");
+        }
+
+        bool hasCurrency = json.TryGetProperty("currency", out _);
+        bool hasAmount = json.TryGetProperty("amount", out _);
+        bool hasItem = json.TryGetProperty("item", out _);
+        bool hasCount = json.TryGetProperty("count", out _);
+        if (hasCurrency != hasAmount)
+        {
+            Error(definition, "event.pay", "$", "A pay event needs both \"currency\" and \"amount\", or neither.");
+        }
+
+        if (hasCount && !hasItem)
+        {
+            Error(definition, "event.pay", "$.count", "count requires item on a pay event.");
+        }
+
+        if (!hasCurrency && !hasItem)
+        {
+            Error(definition, "event.pay", "$", "A pay event must request a currency+amount, an item, or both.");
         }
     }
 

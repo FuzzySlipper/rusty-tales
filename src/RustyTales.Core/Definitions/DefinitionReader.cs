@@ -346,7 +346,9 @@ public static class DefinitionReader
                     if (value.ValueKind == JsonValueKind.String)
                     {
                         string text = value.GetString()!;
-                        if ((selector.AllowChoose && text == "choose") || (selector.AllowSelected && text == "selected"))
+                        if ((selector.AllowChoose && text == "choose")
+                            || (selector.AllowSelected && text == "selected")
+                            || (selector.AllowParty && text == "party"))
                         {
                             break;
                         }

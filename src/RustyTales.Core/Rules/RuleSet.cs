@@ -88,6 +88,12 @@ public sealed class RuleSet
     /// <summary>The ruleset's shop resale policy, when it declares one.</summary>
     public Definition? Economy { get; internal set; }
 
+    /// <summary>
+    /// Optional positive base-unit exchange rates from <c>economy.exchange</c>,
+    /// keyed by local currency ID. Empty when currencies do not convert.
+    /// </summary>
+    public IReadOnlyDictionary<string, decimal> CurrencyExchange { get; internal set; } = new Dictionary<string, decimal>(StringComparer.Ordinal);
+
     /// <summary>The set's equipment slots in declaration order; none means characters equip a plain list.</summary>
     public List<Definition> Slots { get; } = [];
 

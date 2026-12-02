@@ -187,7 +187,7 @@ export function createOverlay(send, ui) {
             send({ action: 'inventory', member: index });
           }, { 'data-focus-key': `member:${index}:inventory` })),
           ...((who.castable?.length || who.memorisable?.length || who.fieldSpells?.length) ? [element('h3', {}, 'Spells')] : []),
-          ...renderFieldSpells(play, who, index, party, !(view.menu || view.shop || view.temple || view.training || view.tavern || view.ended)),
+          ...renderFieldSpells(play, who, index, party, !(view.menu || view.shop || view.temple || view.training || view.tavern || view.vault || view.ended)),
           ...renderSpells(send, who, index),
           ...renderMemorised(send, who, index))));
   };
@@ -301,6 +301,55 @@ export function createOverlay(send, ui) {
       button('Divvy gold', play('divvy'), { 'data-focus-key': 'tavern:divvy' }),
       button('Leave tavern', play('leave'), { 'data-focus-key': 'tavern:leave' })));
 
+  const vault = (view) => {
+    const v = view.vault;
+    const coinRows = Object.keys({ ...(v.vaultBalances ?? {}), ...(v.partyBalances ?? {}) }).map((id) => {
+      const storedAmt = v.vaultBalances?.[id] ?? 0;
+      const partyAmt = v.partyBalances?.[id] ?? 0;
+      const label = currencyName(id);
+      const actions = [];
+      if (partyAmt > 0) {
+        const chunk = Math.min(partyAmt, 10);
+        actions.push(button(`Deposit ${chunk}`, play(`deposit-coin ${chunk} ${id}`), { 'data-focus-key': `vault:dep-coin:${id}` }));
+        if (partyAmt > 10) {
+          actions.push(button('Deposit all', play(`deposit-coin ${partyAmt} ${id}`), { 'data-focus-key': `vault:dep-all:${id}` }));
+        }
+      }
+      if (storedAmt > 0) {
+        const chunk = Math.min(storedAmt, 10);
+        actions.push(button(`Withdraw ${chunk}`, play(`withdraw-coin ${chunk} ${id}`), { 'data-focus-key': `vault:wd-coin:${id}` }));
+        if (storedAmt > 10) {
+          actions.push(button('Withdraw all', play(`withdraw-coin ${storedAmt} ${id}`), { 'data-focus-key': `vault:wd-all:${id}` }));
+        }
+      }
+      return [
+        `${label}: ${storedAmt} stored / ${partyAmt} carried`,
+        { node: actions.length ? row(...actions) : element('span', {}, '—') },
+      ];
+    });
+    return frame('Vault', `Stored: ${formatBalances(v.vaultBalances)}`,
+      element('p', {}, v.text),
+      ...(coinRows.length ? [element('h3', {}, 'Coinage'), table(coinRows)] : []),
+      element('div', { class: 'gb-columns' },
+        element('div', {},
+          element('h3', {}, 'Stored items'),
+          ...(v.stored?.length
+            ? table(v.stored.map((item) => [
+              `${item.number}. ${item.name}`,
+              { node: button('Withdraw', play(`withdraw ${item.number}`), { 'data-focus-key': `vault:wd:${item.number}` }) },
+            ]))
+            : [element('p', {}, 'The vault is empty.')])),
+        element('div', {},
+          element('h3', {}, 'Carried items'),
+          ...(v.carried?.length
+            ? table(v.carried.map((item) => [
+              `${item.who}: ${item.name}`,
+              { node: button('Deposit', play(item.member > 0 ? `deposit ${item.member} ${item.place}` : `deposit ${item.place}`), { 'data-focus-key': `vault:dep:${item.member}:${item.place}` }) },
+            ]))
+            : [element('p', {}, 'Nothing carried in packs.')]))),
+      row(button('Leave vault', play('leave'), { 'data-focus-key': 'vault:leave' })));
+  };
+
   const render = (view, open) => {
     syncSettings(view);
     if (open?.kind === 'menu') {
@@ -326,7 +375,8 @@ export function createOverlay(send, ui) {
       : view.screen === 'play' && view.shop ? 'shop'
         : view.screen === 'play' && view.temple ? 'temple'
           : view.screen === 'play' && view.training ? 'training'
-            : view.screen === 'play' && view.tavern ? 'tavern' : '';
+            : view.screen === 'play' && view.tavern ? 'tavern'
+              : view.screen === 'play' && view.vault ? 'vault' : '';
     const previousShowing = node.dataset.showing;
     const previousBody = node.querySelector('.gb-body');
     const previousFocus = document.activeElement;
@@ -343,7 +393,7 @@ export function createOverlay(send, ui) {
     }
 
     if (!content && view.screen === 'play') {
-      content = view.shop ? shop(view) : view.temple ? temple(view) : view.training ? training(view) : view.tavern ? tavern(view) : null;
+      content = view.shop ? shop(view) : view.temple ? temple(view) : view.training ? training(view) : view.tavern ? tavern(view) : view.vault ? vault(view) : null;
     }
 
     node.hidden = !content;

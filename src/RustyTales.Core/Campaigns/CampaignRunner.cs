@@ -426,9 +426,9 @@ public sealed partial class CampaignRunner
             return facts;
         }
 
-        if ((_state.PendingMenu is not null || _state.PendingCheck is not null) && verb is not ("choose" or "look" or "view" or "status"))
+        if ((_state.PendingMenu is not null || _state.PendingCheck is not null || _state.PendingPay is not null) && verb is not ("choose" or "look" or "view" or "status"))
         {
-            facts.Add(new RefusedFact(_state.PendingCheck is not null
+            facts.Add(new RefusedFact((_state.PendingCheck is not null || _state.PendingPay is not null)
                 ? "choose a party member first (choose <n>)."
                 : "choose an option first (choose <n>)."));
             return facts;
@@ -472,6 +472,12 @@ public sealed partial class CampaignRunner
         if (_state.PendingTavern is not null && verb is not ("add" or "remove" or "swap" or "pool" or "divvy" or "leave" or "look" or "view" or "status"))
         {
             facts.Add(new RefusedFact("leave the tavern first, or use add, remove, swap, pool, divvy."));
+            return facts;
+        }
+
+        if (_state.PendingVault is not null && verb is not ("deposit" or "withdraw" or "deposit-coin" or "withdraw-coin" or "leave" or "look" or "view" or "status"))
+        {
+            facts.Add(new RefusedFact("leave the vault first, or use deposit, withdraw, deposit-coin, withdraw-coin."));
             return facts;
         }
 
@@ -553,6 +559,10 @@ public sealed partial class CampaignRunner
                 {
                     LeaveTavern(dice, facts);
                 }
+                else if (_state.PendingVault is not null)
+                {
+                    LeaveVault(dice, facts);
+                }
                 else if (_state.PendingTraining is Definition trainer)
                 {
                     _state.PendingTraining = null;
@@ -584,6 +594,24 @@ public sealed partial class CampaignRunner
                 break;
             case "divvy" when words.Length == 1:
                 TavernDivvy(facts);
+                break;
+            case "deposit" when words.Length == 2 && int.TryParse(words[1], out int sharedDepositPlace):
+                VaultDeposit(null, sharedDepositPlace, facts);
+                break;
+            case "deposit" when words.Length == 3 && int.TryParse(words[1], out int depositMember) && int.TryParse(words[2], out int depositPlace):
+                VaultDeposit(depositMember, depositPlace, facts);
+                break;
+            case "withdraw" when words.Length == 2 && int.TryParse(words[1], out int withdrawSlot):
+                VaultWithdraw(withdrawSlot, null, facts);
+                break;
+            case "withdraw" when words.Length == 3 && int.TryParse(words[1], out int withdrawSlotMember) && int.TryParse(words[2], out int withdrawMember):
+                VaultWithdraw(withdrawSlotMember, withdrawMember, facts);
+                break;
+            case "deposit-coin" when words.Length is 2 or 3 && decimal.TryParse(words[1], System.Globalization.CultureInfo.InvariantCulture, out decimal depositAmount):
+                VaultDepositCoin(depositAmount, words.Length == 3 ? words[2] : null, facts);
+                break;
+            case "withdraw-coin" when words.Length is 2 or 3 && decimal.TryParse(words[1], System.Globalization.CultureInfo.InvariantCulture, out decimal withdrawAmount):
+                VaultWithdrawCoin(withdrawAmount, words.Length == 3 ? words[2] : null, facts);
                 break;
             case "recover" when words.Length == 1:
                 Recover(null, facts);
@@ -620,6 +648,11 @@ public sealed partial class CampaignRunner
                 if (Tavern() is TavernFact tavern)
                 {
                     facts.Add(tavern);
+                }
+
+                if (Vault() is VaultFact vault)
+                {
+                    facts.Add(vault);
                 }
 
                 break;
@@ -714,10 +747,12 @@ public sealed partial class CampaignRunner
             || _state.Ended
             || _state.PendingMenu is not null
             || _state.PendingCheck is not null
+            || _state.PendingPay is not null
             || _state.PendingShop is not null
             || _state.PendingTemple is not null
             || _state.PendingTraining is not null
-            || _state.PendingTavern is not null)
+            || _state.PendingTavern is not null
+            || _state.PendingVault is not null)
         {
             return;
         }
@@ -762,10 +797,12 @@ public sealed partial class CampaignRunner
             && _state.PendingCombat is null
             && _state.PendingMenu is null
             && _state.PendingCheck is null
+            && _state.PendingPay is null
             && _state.PendingShop is null
             && _state.PendingTemple is null
             && _state.PendingTraining is null
-            && _state.PendingTavern is null)
+            && _state.PendingTavern is null
+            && _state.PendingVault is null)
         {
             RollWandering(dice, facts);
         }
@@ -936,6 +973,24 @@ public sealed partial class CampaignRunner
             return;
         }
 
+        if (_state.PendingPay is Definition pendingPay)
+        {
+            if (number < 1 || number > _state.Party.Count)
+            {
+                facts.Add(new RefusedFact($"{number} is not an active party member: choose 1 to {_state.Party.Count}."));
+                return;
+            }
+
+            _state.PendingPay = null;
+            facts.Add(new ChoseFact(number, _state.Party[number - 1].Name));
+            if (ResolvePay(pendingPay, number, dice, facts) is Definition payNext)
+            {
+                RunChain(payNext, dice, facts);
+            }
+
+            return;
+        }
+
         if (_state.PendingMenu is not Definition menu)
         {
             facts.Add(new RefusedFact("there is nothing to choose."));
@@ -1035,6 +1090,12 @@ public sealed partial class CampaignRunner
                 _state.PendingTavern = evt;
                 facts.Add(Tavern()!);
                 return null;
+            case "vault":
+                _state.PendingVault = evt;
+                facts.Add(Vault()!);
+                return null;
+            case "pay":
+                return RunPay(evt, dice, facts);
             case "join" or "dismiss":
                 return ChangeParty(evt, facts);
             case "set":
@@ -1640,15 +1701,34 @@ public sealed partial class CampaignRunner
         }
 
         pending.Finalized = true;
-        Definition? next = pending.Event is null
-            ? null
-            : outcome switch
+        Definition? next = null;
+        if (pending.Event is Definition combatEvt)
+        {
+            if (combatEvt.Json.GetProperty("kind").GetString() == "rest" && combatEvt.Json.TryGetProperty("ambush", out JsonElement ambushEl))
             {
-                FightOutcome.Won => Next(pending.Event, "$.on_win"),
-                FightOutcome.Undecided => Next(pending.Event, "$.on_draw"),
-                FightOutcome.Fled => Next(pending.Event, "$.on_flee"),
-                _ => pending.Event.Json.TryGetProperty("on_lose", out _) ? Next(pending.Event, "$.on_lose") : null,
-            };
+                string? outcomeField = outcome switch
+                {
+                    FightOutcome.Won => "on_win",
+                    FightOutcome.Fled => "on_flee",
+                    FightOutcome.Lost => "on_lose",
+                    _ => null,
+                };
+                if (outcomeField is not null && ambushEl.TryGetProperty(outcomeField, out _))
+                {
+                    next = _rules.Reference(combatEvt, $"$.ambush.{outcomeField}");
+                }
+            }
+            else
+            {
+                next = outcome switch
+                {
+                    FightOutcome.Won => Next(combatEvt, "$.on_win"),
+                    FightOutcome.Undecided => Next(combatEvt, "$.on_draw"),
+                    FightOutcome.Fled => Next(combatEvt, "$.on_flee"),
+                    _ => combatEvt.Json.TryGetProperty("on_lose", out _) ? Next(combatEvt, "$.on_lose") : null,
+                };
+            }
+        }
         if (outcome == FightOutcome.Lost && next is null)
         {
             if (_state.Campaign.Json.TryGetProperty("wipe", out JsonElement wipe))
@@ -1825,6 +1905,11 @@ public sealed partial class CampaignRunner
         if (_state.PendingCheck is Definition pendingCheck)
         {
             return CheckMemberOptions(pendingCheck);
+        }
+
+        if (_state.PendingPay is Definition pendingPay)
+        {
+            return PayMemberOptions(pendingPay);
         }
 
         return _state.PendingMenu is Definition menu

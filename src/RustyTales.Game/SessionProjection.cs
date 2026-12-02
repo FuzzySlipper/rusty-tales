@@ -151,6 +151,28 @@ internal static partial class SessionProjection
                 ["roster"] = Strings(tavern.Roster),
                 ["stranded"] = Strings(tavern.Stranded),
             } : null;
+            projection["vault"] = runner.Vault() is VaultFact vault ? new JsonObject
+            {
+                ["text"] = vault.Text,
+                ["stored"] = new JsonArray(vault.StoredItems.Select(item => (JsonNode)new JsonObject
+                {
+                    ["number"] = item.Number,
+                    ["name"] = item.Name,
+                    ["identified"] = item.Identified,
+                    ["cursed"] = item.Cursed,
+                }).ToArray()),
+                ["carried"] = new JsonArray(vault.CarriedItems.Select(item => (JsonNode)new JsonObject
+                {
+                    ["member"] = item.Member,
+                    ["who"] = item.Who,
+                    ["place"] = item.Place,
+                    ["name"] = item.Name,
+                    ["identified"] = item.Identified,
+                    ["cursed"] = item.Cursed,
+                }).ToArray()),
+                ["vaultBalances"] = Balances(vault.VaultBalances),
+                ["partyBalances"] = Balances(vault.PartyBalances),
+            } : null;
             projection["strandedHere"] = new JsonArray(runner.StrandedHere().Select((entry, idx) => (JsonNode)new JsonObject
             {
                 ["number"] = idx + 1,
@@ -1441,10 +1463,12 @@ internal static partial class SessionProjection
             ?? state?.PendingCombat?.Encounter.QualifiedId
             ?? state?.PendingMenu?.QualifiedId
             ?? state?.PendingCheck?.QualifiedId
+            ?? state?.PendingPay?.QualifiedId
             ?? state?.PendingShop?.QualifiedId
             ?? state?.PendingTemple?.QualifiedId
             ?? state?.PendingTraining?.QualifiedId
             ?? state?.PendingTavern?.QualifiedId
+            ?? state?.PendingVault?.QualifiedId
             ?? state?.ViewEvent?.QualifiedId;
 
         return new JsonObject

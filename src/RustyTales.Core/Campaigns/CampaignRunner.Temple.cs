@@ -50,9 +50,10 @@ public sealed partial class CampaignRunner
 
     private bool CanPay(Definition owner, string label, Definition currency, decimal price, List<PlayFact> facts)
     {
-        decimal balance = Located(owner, "$", () => CurrencyLedger.Total(_state.Party, currency.Id));
-        if (_state.Party.Count == 0 || balance < price)
+        bool canPay = Located(owner, "$", () => CurrencyLedger.CanPay(_state.Party, currency.Id, price, _rules.CurrencyExchange));
+        if (_state.Party.Count == 0 || !canPay)
         {
+            decimal balance = Located(owner, "$", () => CurrencyLedger.EquivalentTotal(_state.Party, currency.Id, _rules.CurrencyExchange));
             facts.Add(new RefusedFact($"{label} costs {Fact(price)} {currency.Name.ToLowerInvariant()}; the party has {Fact(balance)}."));
             return false;
         }
@@ -90,7 +91,7 @@ public sealed partial class CampaignRunner
         List<PlayFact> serviceFacts = [];
         ApplySceneOperations(temple, $"{path}.operations", operations, character, member, dice, serviceFacts, null, quietBasic: true);
 
-        CurrencyLedger.Pay(_state.Party, currency.Id, price);
+        CurrencyLedger.Pay(_state.Party, currency.Id, price, _rules.CurrencyExchange);
         facts.Add(new TextFact($"{character.Name} receives {label} for {Fact(price)} {currency.Name.ToLowerInvariant()}.") { Rolls = serviceFacts.Count == 0 ? dice.Rolls.Skip(before).ToList() : [] });
         facts.AddRange(serviceFacts);
         facts.Add(Temple()!);

@@ -199,7 +199,7 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        CurrencyLedger.Pay(_state.Party, offer.Currency.Id, offer.Price);
+        CurrencyLedger.Pay(_state.Party, offer.Currency.Id, offer.Price, _rules.CurrencyExchange);
         Packs.Stow(_state, offer.Item);
         if (stockVariable is Definition variable && offer.Remaining is decimal remaining)
         {
@@ -310,7 +310,7 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        CurrencyLedger.Pay(_state.Party, currency.Id, price);
+        CurrencyLedger.Pay(_state.Party, currency.Id, price, _rules.CurrencyExchange);
         held.Replace(held.Copy with { Identified = true });
         facts.Add(new ItemIdentifiedFact("The shop", held.Item, ItemProperties.UnknownName(held.Item)));
         facts.Add(Shop()!);
@@ -351,7 +351,7 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        CurrencyLedger.Pay(_state.Party, currency.Id, price);
+        CurrencyLedger.Pay(_state.Party, currency.Id, price, _rules.CurrencyExchange);
         held.Replace(held.Copy with { Cursed = false });
         facts.Add(new ItemUncursedFact(held.Holder ?? "The party", held.Item));
         facts.Add(Shop()!);
