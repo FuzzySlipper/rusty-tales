@@ -76,7 +76,7 @@ export function mountProductUi(root, context) {
   };
 
   const status = createStatus(ui);
-  const log = createLog(send);
+  const log = createLog(send, ui);
   const portraits = createPortraits(send, ui);
   const controls = createControls(send, ui);
   const map = createMap((targetId) => controls.pickTarget(targetId));

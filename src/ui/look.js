@@ -39,17 +39,17 @@ export const BASE_LOOK = `
 }
 .gb-frame button, .gb-frame input, .gb-frame select { font: inherit; }
 
-/* Play and combat. Standard: the view over the log; portraits, map and controls at the side. */
+/* Play and combat. Standard: art-first view expands to the top edge; status sits over the side column. */
 .gb-frame[data-arrangement="standard"] {
   grid-template-columns: minmax(0, 1fr) calc(var(--gb-side-width) * 1cqw);
   grid-template-rows: auto var(--gb-main-rows);
-  grid-template-areas: "status status" "view side" "log side";
+  grid-template-areas: "view status" "view side" "log side";
 }
-/* Ultrawide: portraits take their own column. */
+/* Ultrawide: portraits take the left column; view expands to the top edge; status sits over map/context. */
 .gb-frame[data-arrangement="ultrawide"] {
-  grid-template-columns: calc(var(--gb-side-width) * .55cqw) minmax(0, 1fr) calc(var(--gb-side-width) * .7cqw);
+  grid-template-columns: calc(var(--gb-side-width) * .55cqw) minmax(0, 1fr) calc(var(--gb-side-width) * .75cqw);
   grid-template-rows: auto var(--gb-main-rows);
-  grid-template-areas: "status status status" "portraits view map" "portraits log controls";
+  grid-template-areas: "portraits view status" "portraits view map" "portraits log controls";
 }
 /* Tall: one column; the map rides on the view, portraits become a strip. */
 .gb-frame[data-arrangement="tall"] {
@@ -306,15 +306,21 @@ img.gb-picture { object-fit: contain; }
 [data-tales-panel] :focus-visible { outline: 2px solid var(--gb-accent); outline-offset: 1px; }
 [data-tales-panel] input, [data-tales-panel] select { background: var(--gb-inset); color: var(--gb-text); border: 1px solid var(--gb-border); padding: .1em .3em; }
 
-/* Status line */
-.gb-status { grid-area: status; flex-direction: row; align-items: center; gap: 1.2em; padding: .15em .6em; white-space: nowrap; overflow: hidden; }
-.gb-status .gb-where { color: var(--gb-accent); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.gb-status .gb-spacer { flex: 1; }
-.gb-compass { display: inline-grid; place-items: center; width: 1.5em; height: 1.5em; border: 1px solid var(--gb-border); border-radius: 50%; color: var(--gb-accent); font-size: .8em; flex: none; }
+/* Status strip (narrowed to the side column in standard/ultrawide) */
+.gb-status { grid-area: status; flex-direction: column; align-items: stretch; gap: .25em; padding: .28em .5em; overflow: hidden; }
+.gb-status-row { display: flex; align-items: center; gap: .45em; min-width: 0; white-space: nowrap; }
+.gb-status .gb-where { flex: 1; color: var(--gb-accent); overflow: hidden; text-overflow: ellipsis; min-width: 0; font-size: .92em; font-weight: 600; }
+.gb-status-menu { flex: none; padding: .12em .48em; font-size: .88em; }
+.gb-status-sub { display: flex; flex-wrap: wrap; align-items: center; gap: .25em .5em; font-size: .78em; line-height: 1.2; padding-top: .15em; border-top: 1px solid color-mix(in srgb, var(--gb-border) 35%, transparent); }
+.gb-status-day { white-space: nowrap; }
+.gb-status-hud { display: flex; flex-wrap: wrap; gap: .22em .35em; align-items: center; }
+.gb-status-pill { display: inline-flex; align-items: baseline; gap: .22em; padding: .04em .38em; border-radius: 3px; background: color-mix(in srgb, var(--gb-inset) 82%, transparent); border: 1px solid color-mix(in srgb, var(--gb-border) 48%, transparent); color: var(--gb-text); white-space: nowrap; }
+.gb-status-pill b { font-weight: 600; color: var(--gb-muted); font-size: .9em; text-transform: uppercase; letter-spacing: .04em; }
+.gb-compass { display: inline-grid; place-items: center; width: 1.45em; height: 1.45em; border: 1px solid var(--gb-border); border-radius: 50%; color: var(--gb-accent); font-size: .78em; flex: none; }
 
 /* The inventory covers the view. Its paperdoll box is clear, where the Engine draws the figure; the box's
    shadow paints the rest of the panel, under everything else in it. */
-.gb-inventory { grid-area: view; z-index: 3; background: transparent; overflow: hidden; isolation: isolate; container-type: size; }
+.gb-inventory { grid-area: view; z-index: 10; background: transparent; overflow: hidden; isolation: isolate; container-type: size; }
 .gb-frame[data-arrangement="tall"] .gb-inventory { grid-area: 2 / 1 / 4 / 2; }
 .gb-inventory > h2 { position: relative; z-index: 2; background: var(--gb-background); }
 .gb-inventory > h2 small { display: flex; gap: .2em; align-items: center; }
@@ -379,10 +385,16 @@ img.gb-picture { object-fit: contain; }
 .gb-view { grid-area: view; background: transparent; box-shadow: 0 0 0 100vmax var(--gb-inset); }
 .gb-view-surface { position: absolute; inset: 0; }
 
-/* The log: a journal page under the view */
+/* The log: a journal page under the view, with exploration icon tools on its tab row */
 .gb-log { grid-area: log; }
-.gb-log .gb-tab { flex: none; align-self: flex-start; margin: .25em .4em 0; padding: .15em .85em; border: 2px solid var(--gb-border); border-bottom: 0; background: var(--gb-page); color: var(--gb-page-text); font-size: .85em; font-weight: 600; letter-spacing: .04em; }
-.gb-log .gb-cmd-toggle { font-family: var(--gb-mono-font); background: var(--gb-button); color: var(--gb-muted); border-color: var(--gb-border); padding: .15em .55em; }
+.gb-log .gb-tab { flex: none; align-self: flex-start; margin: .22em .25em 0; padding: .15em .8em; border: 2px solid var(--gb-border); border-bottom: 0; background: var(--gb-page); color: var(--gb-page-text); font-size: .85em; font-weight: 600; letter-spacing: .04em; }
+.gb-log .gb-journal-tools { display: flex; align-items: flex-end; gap: .18em; flex: none; }
+.gb-log .gb-toolbar-slot { display: inline-flex; align-items: center; margin-bottom: .12em; font-size: .82em; }
+.gb-log .gb-icon-btn { display: inline-grid; place-items: center; margin: .22em 0 0; padding: .22em .42em; min-width: 2em; background: var(--gb-button); color: var(--gb-text); border-color: var(--gb-border); }
+.gb-log .gb-icon-btn:hover { color: var(--gb-accent); border-color: var(--gb-accent); }
+.gb-log .gb-icon-btn[aria-pressed="true"] { background: var(--gb-page); color: var(--gb-page-accent); }
+.gb-log .gb-icon-btn svg { width: 1.05em; height: 1.05em; display: block; }
+.gb-log .gb-cmd-toggle { font-family: var(--gb-mono-font); background: var(--gb-button); color: var(--gb-muted); border-color: var(--gb-border); padding: .15em .52em; margin-inline-start: .22em; margin-inline-end: .3em; }
 .gb-log .gb-cmd-toggle[aria-pressed="true"] { background: var(--gb-page); color: var(--gb-page-accent); }
 .gb-log .gb-tabs .gb-spacer { flex: 1; }
 .gb-log .gb-page { flex: 1; min-height: 0; overflow: auto; background: var(--gb-page); color: var(--gb-page-text); border-top: 2px solid var(--gb-border); padding: .45em .85em; font-family: var(--gb-prose-font); font-size: 1.08em; line-height: 1.42; }
@@ -419,8 +431,9 @@ img.gb-picture { object-fit: contain; }
 .gb-card { display: flex; flex-direction: column; width: 100%; min-width: 0; border: 2px solid var(--gb-border); background: var(--gb-inset); padding: 0; text-align: center; box-shadow: none; }
 .gb-card.gb-acting { outline: 2px solid var(--gb-accent); outline-offset: 1px; }
 .gb-card.gb-down { filter: grayscale(1) brightness(.6); }
-.gb-card .gb-face { aspect-ratio: 1; display: grid; place-items: center; overflow: hidden; font-size: 1.6em; color: var(--gb-muted); }
-.gb-card .gb-face > * { width: 100%; height: 100%; }
+.gb-card .gb-face { aspect-ratio: 1; display: grid; place-items: center; overflow: hidden; font-size: 1.6em; color: var(--gb-muted); padding: 2px; }
+.gb-card .gb-face > * { max-width: 100%; max-height: 100%; }
+.gb-card .gb-face > img.gb-fill { width: 100%; height: 100%; object-fit: contain; }
 .gb-card .gb-name { padding: .05em .2em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: color-mix(in srgb, var(--gb-border) 55%, #000); color: var(--gb-text); }
 .gb-card .gb-flag { color: var(--gb-accent); }
 .gb-card .gb-amount { font-size: .85em; color: var(--gb-muted); font-variant-numeric: tabular-nums; }
@@ -447,12 +460,21 @@ img.gb-picture { object-fit: contain; }
 .gb-foes .gb-num { font-family: var(--gb-mono-font); font-variant-numeric: tabular-nums; font-size: .88em; }
 .gb-foes .gb-bar { grid-column: 1 / -1; }
 
-/* Controls */
-.gb-controls { flex: 0 1 auto; min-height: 0; max-height: min(42cqh, 28em); flex-direction: row; gap: .45em; padding: .45em; align-items: start; font-size: calc(1em * var(--gb-control-scale)); overflow: hidden; }
+/* Controls / bottom-right Context panel */
+.gb-controls { flex: 0 1 auto; min-height: 0; max-height: min(44cqh, 28em); flex-direction: row; gap: .45em; padding: .45em; align-items: start; font-size: calc(1em * var(--gb-control-scale)); overflow: hidden; }
+.gb-controls[data-mode="pad"] { justify-content: center; align-items: center; }
+.gb-controls[data-mode="context"] { flex-direction: column; align-items: stretch; gap: .38em; }
 .gb-pad { display: grid; grid-template-columns: repeat(3, 2.1em); grid-auto-rows: 2.1em; gap: .2em; flex: none; }
 .gb-pad button { padding: 0; }
-.gb-commands { flex: 1; display: flex; flex-direction: column; gap: .25em; min-width: 0; min-height: 0; overflow: auto; }
+.gb-commands { flex: 1; display: flex; flex-direction: column; gap: .32em; min-width: 0; min-height: 0; width: 100%; overflow: auto; }
 .gb-commands button { text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gb-hud-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .26em; }
+.gb-hud-chip { display: flex; flex-direction: column; gap: .05em; padding: .24em .42em; border: 1px solid color-mix(in srgb, var(--gb-border) 55%, transparent); border-radius: 3px; background: color-mix(in srgb, var(--gb-inset) 82%, transparent); min-width: 0; }
+.gb-hud-label { font-size: .68em; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--gb-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gb-hud-value { font-size: .92em; font-weight: 600; color: var(--gb-accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.gb-context-actions { display: flex; flex-wrap: wrap; gap: .26em; }
+.gb-context-btn { flex: 1 1 8.5em; text-align: center !important; padding: .28em .5em; }
+.gb-campaign-action-btn { border-color: color-mix(in srgb, var(--gb-accent) 60%, var(--gb-border)); }
 .gb-combat-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2em .45em; line-height: 1.3; padding-bottom: .2em; border-bottom: 1px solid color-mix(in srgb, var(--gb-border) 45%, transparent); }
 .gb-combat-stat { font-family: var(--gb-mono-font); font-size: .88em; color: var(--gb-good); }
 .gb-combat-budget { font-family: var(--gb-mono-font); font-size: .82em; color: var(--gb-accent); padding: .05em .4em; border: 1px solid color-mix(in srgb, var(--gb-accent) 45%, transparent); border-radius: 2px; }
@@ -529,7 +551,7 @@ img.gb-picture { object-fit: contain; }
 .gb-frame[data-arrangement="tall"] .gb-combat-summary { width: 100%; }
 
 /* Overlays: shop, temple, trainer, a character, the game menu */
-.gb-overlay { z-index: 3; margin: clamp(4px, 3%, 32px); overflow: hidden; box-shadow: 0 0 0 4px var(--gb-inset), 0 12px 40px #000c; }
+.gb-overlay { z-index: 12; margin: clamp(4px, 3%, 32px); overflow: hidden; box-shadow: 0 0 0 4px var(--gb-inset), 0 12px 40px #000c; }
 .gb-overlay .gb-body { flex: 1; min-height: 0; overflow: auto; padding: .4em .7em; }
 .gb-overlay .gb-columns { display: grid; gap: .5em 1em; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14em), 1fr)); align-content: start; }
 .gb-overlay h3 { margin: .3em 0 .2em; font-size: .8em; letter-spacing: .1em; text-transform: uppercase; color: var(--gb-muted); }

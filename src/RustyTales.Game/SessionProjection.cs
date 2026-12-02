@@ -639,8 +639,12 @@ internal static partial class SessionProjection
                 ? unknownIcon
                 : rules.Icons.TryGetValue(kind, out Definition? shown) ? shown : null;
         int? partyIndex = hasMeta ? info.Source.PartyIndex : null;
-        Definition? portrait = partyIndex is int pi && pi < session.Runner!.State.Party.Count
-            ? session.Runner.State.Party[pi].Portrait
+        Character? partyCharacter = partyIndex is int pi && pi < session.Runner!.State.Party.Count
+            ? session.Runner.State.Party[pi]
+            : null;
+        Definition? portrait = partyCharacter?.Portrait;
+        Definition? figureSheet = partyCharacter is not null
+            ? CharacterFigure.SheetOf(rules, partyCharacter)
             : null;
         return new JsonObject
         {
@@ -667,6 +671,7 @@ internal static partial class SessionProjection
             ["icon"] = icon?.QualifiedId,
             ["iconPicture"] = icon is null ? null : Picture(rules, icon, imageUrl),
             ["portraitPicture"] = portrait is null ? null : Picture(rules, portrait, imageUrl),
+            ["figurePicture"] = figureSheet is null ? null : Picture(rules, figureSheet, imageUrl),
         };
     }
 

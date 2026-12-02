@@ -1,4 +1,4 @@
-import { element, button, selectBox } from '../dom.js';
+import { element, button } from '../dom.js';
 import { leading } from '../table.js';
 
 /** The movement pad and the commands that fit what the party is doing. Keys do the same through the product's key mappings. */
@@ -399,9 +399,7 @@ export function createControls(send, ui) {
     const choosing = (view.menu ?? []).length > 0;
     // At a hosted table only the leader moves the party; anyone may look.
     const follower = !leading(view);
-    // Hide the movement pad during combat so actions and targets get the full panel width.
     syncPad(view.position?.view === 'overhead');
-    pad.hidden = combat;
     for (const control of pad.children) {
       const looking = control.getAttribute('aria-label') === 'Look';
       control.disabled = combat || Boolean(view.ended) || ((busy || choosing || follower) && !looking);
@@ -409,36 +407,61 @@ export function createControls(send, ui) {
     pad.title = follower ? 'The leader moves the party' : '';
 
     if (combat) {
+      pad.hidden = true;
+      commands.hidden = false;
+      node.dataset.mode = 'combat';
       renderCombat(view);
       return;
     }
 
-    // The leader may pass the lead to anyone here.
-    const others = (view.table?.seats ?? []).filter((seat) => seat.connected && seat.member !== view.you);
-    const passLead = view.table && leading(view) && others.length
-      ? [selectBox({ 'aria-label': 'Pass the lead', 'data-focus-key': 'controls:pass-lead' },
-        element('option', { value: '' }, 'Pass lead…'),
-        ...others.map((seat) => element('option', { value: String(seat.member) }, seat.name)))]
+    // Exploration Context panel: module-declared HUD readouts, campaign actions,
+    // and contextual world interactions (Talk, Recover, Bye/Leave). When none
+    // are active, fall back to the classic movement arrow pad.
+    const contextHud = (view.hud ?? []).filter((entry) => (entry.slot ?? 'context') !== 'top');
+    const campaignActions = (!busy && !choosing && !view.ended)
+      ? (view.campaignActions ?? [])
       : [];
-    passLead.forEach((select) => select.addEventListener('change', () => {
-      if (select.value) {
-        send({ action: 'pass-lead', to: Number(select.value) });
-      }
-    }));
     const adjacentActors = (!busy && !choosing && !view.ended)
       ? (view.actors ?? []).filter((actor) => actor.adjacent)
       : [];
-    const hasRecipes = (view.recipes ?? []).some((recipe) => recipe.available);
-    commands.replaceChildren(
-      ...passLead,
-      button('Status', play('status')),
-      ...adjacentActors.map((actor) => button(`Talk: ${actor.name}`, play(`talk ${actor.id}`), { title: `Talk to ${actor.name} (${actor.direction})` })),
-      ...(busy || choosing ? [] : [button('Search', play('search'))]),
-      ...(!busy && !choosing && !view.ended && hasRecipes ? [button('Craft', () => ui.toggle({ kind: 'craft' }), { title: 'Mix and craft recipes' })] : []),
-      ...(!busy && !choosing && view.strandedHere?.length ? [button(`Recover (${view.strandedHere.length})`, play('recover'))] : []),
-      ...(view.party?.length ? [button('Party', () => ui.toggle({ kind: 'member', index: 0 }))] : []),
-      ...(view.party?.length ? [button('Inventory', () => send({ action: 'inventory', member: typeof view.packs?.open === 'number' ? null : 0 }), { title: 'Gear and pack (I)' })] : []),
-      ...(asking ? [button('Bye', play('bye'))] : busy ? [button('Leave', play('leave'))] : []));
+    const contextualButtons = [
+      ...adjacentActors.map((actor) => button(`Talk: ${actor.name}`, play(`talk ${actor.id}`), {
+        class: 'gb-context-btn',
+        title: `Talk to ${actor.name} (${actor.direction})`,
+      })),
+      ...(!busy && !choosing && view.strandedHere?.length
+        ? [button(`Recover (${view.strandedHere.length})`, play('recover'), { class: 'gb-context-btn' })]
+        : []),
+      ...(asking ? [button('Bye', play('bye'), { class: 'gb-context-btn' })]
+        : busy ? [button('Leave', play('leave'), { class: 'gb-context-btn' })]
+          : []),
+    ];
+    const actionButtons = campaignActions.map((act) => button(act.label, play(`act ${act.id}`), {
+      class: 'gb-context-btn gb-campaign-action-btn',
+      title: `${act.label} (act ${act.id})`,
+    }));
+
+    const hasContext = contextHud.length > 0 || actionButtons.length > 0 || contextualButtons.length > 0;
+    pad.hidden = hasContext;
+    commands.hidden = !hasContext;
+    node.dataset.mode = hasContext ? 'context' : 'pad';
+
+    if (!hasContext) {
+      commands.replaceChildren();
+      return;
+    }
+
+    const hudGrid = contextHud.length > 0
+      ? [element('div', { class: 'gb-hud-grid', role: 'list', 'aria-label': 'Campaign status' },
+        ...contextHud.map((entry) => element('div', { class: 'gb-hud-chip', role: 'listitem' },
+          element('span', { class: 'gb-hud-label' }, entry.label),
+          element('strong', { class: 'gb-hud-value' }, entry.value))))]
+      : [];
+    const buttonGroup = (actionButtons.length > 0 || contextualButtons.length > 0)
+      ? [element('div', { class: 'gb-context-actions' }, ...contextualButtons, ...actionButtons)]
+      : [];
+
+    commands.replaceChildren(...hudGrid, ...buttonGroup);
   };
 
   const getSelection = () => {

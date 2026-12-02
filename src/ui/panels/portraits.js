@@ -143,7 +143,7 @@ export function createPortraits(send, ui) {
       title.replaceChildren('Party ', element('small', {}, String(members.length)));
       list.replaceChildren(...members.slice(page * pageSize, (page + 1) * pageSize).map((member, index) => card(
         member.name,
-        picture(member.portraitPicture ?? member.iconPicture, `${member.name}'s portrait`, 'fill'),
+        picture(member.portraitPicture ?? member.iconPicture ?? member.figurePicture, `${member.name}'s portrait`, 'fill'),
         member.value,
         member.max,
         {
@@ -179,7 +179,7 @@ export function createPortraits(send, ui) {
       const vital = vitalTrack(member);
       return card(
         member.name,
-        picture(member.portraitPicture, `${member.name}'s portrait`, 'fill'),
+        picture(member.portraitPicture ?? member.figurePicture, `${member.name}'s portrait`, 'fill'),
         vital?.current,
         vital?.max,
         {

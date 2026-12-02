@@ -1,19 +1,80 @@
-import { element, button } from '../dom.js';
+import { element, button, selectBox } from '../dom.js';
 import { leading, votersFor } from '../table.js';
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function svgIcon(paths) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('width', '14');
+  svg.setAttribute('height', '14');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.6');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  for (const d of paths) {
+    const path = document.createElementNS(SVG_NS, 'path');
+    path.setAttribute('d', d);
+    svg.append(path);
+  }
+  return svg;
+}
+
+const ICONS = {
+  // Scroll / summary lines
+  status: () => svgIcon(['M3 3h10v10H3z', 'M5.5 6h5', 'M5.5 8.5h5', 'M5.5 11h3']),
+  // Magnifying glass
+  search: () => svgIcon(['M7 11.5a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9z', 'M10.5 10.5L14 14']),
+  // Alchemy flask / beaker
+  craft: () => svgIcon(['M6 2.5h4', 'M7 2.5v3.2L3.5 12.2A1.2 1.2 0 0 0 4.6 14h6.8a1.2 1.2 0 0 0 1.1-1.8L9 5.7V2.5', 'M5.2 10.5h5.6']),
+  // Party / shield-person
+  party: () => svgIcon(['M8 6.5a2.3 2.3 0 1 0 0-4.6 2.3 2.3 0 0 0 0 4.6z', 'M3.2 13.5c.4-2.6 2.2-4 4.8-4s4.4 1.4 4.8 4']),
+  // Backpack / inventory
+  inventory: () => svgIcon(['M5.5 5V3.8A1.8 1.8 0 0 1 7.3 2h1.4a1.8 1.8 0 0 1 1.8 1.8V5', 'M3.5 5h9a1.5 1.5 0 0 1 1.5 1.5v6A1.5 1.5 0 0 1 12.5 14h-9A1.5 1.5 0 0 1 2 12.5v-6A1.5 1.5 0 0 1 3.5 5z', 'M5.5 9h5']),
+};
+
+function iconButton(iconKey, label, title, onClick) {
+  const btn = element('button', {
+    type: 'button',
+    class: 'gb-tab gb-icon-btn',
+    title,
+    'aria-label': label,
+  }, ICONS[iconKey]());
+  btn.addEventListener('click', onClick);
+  return btn;
+}
 
 /**
  * The log under the view: the story so far as a page of text, the notes the
  * last action left, the waiting menu as numbered choices, and the command line.
- * In combat it shows the fight's lines. At a hosted table a Chat tab sits
- * beside it, and the menu shows who voted for what.
+ * Standard exploration utilities (Status, Search, Craft, Party, Inventory, and
+ * hosted Pass lead) live as compact icon controls on the Journal header row,
+ * freeing the bottom-right Context panel for module-driven HUD and actions.
  */
-export function createLog(send) {
+export function createLog(send, ui) {
   let showing = 'log';
   let promptOpen = false;
   let read = 0;
   let lastView = null;
+  const play = (command) => () => send({ action: 'play', command });
+
   const tab = element('button', { type: 'button', class: 'gb-tab' });
   const chatTab = element('button', { type: 'button', class: 'gb-tab', hidden: '' });
+
+  const statusBtn = iconButton('status', 'Status', 'Party status', play('status'));
+  const searchBtn = iconButton('search', 'Search', 'Search nearby', play('search'));
+  const craftBtn = iconButton('craft', 'Craft', 'Mix and craft recipes', () => ui?.toggle({ kind: 'craft' }));
+  const partyBtn = iconButton('party', 'Party', 'Party and character sheets', () => ui?.toggle({ kind: 'member', index: 0 }));
+  const inventoryBtn = iconButton('inventory', 'Inventory', 'Gear and pack (I)', () => {
+    const openMember = typeof lastView?.packs?.open === 'number' ? null : 0;
+    send({ action: 'inventory', member: openMember });
+  });
+  const passLeadSlot = element('span', { class: 'gb-toolbar-slot', hidden: '' });
+  const toolbar = element('div', { class: 'gb-journal-tools', role: 'toolbar', 'aria-label': 'Exploration tools' },
+    passLeadSlot, statusBtn, searchBtn, craftBtn, partyBtn, inventoryBtn);
+
   const cmdToggle = element('button', {
     type: 'button',
     class: 'gb-tab gb-cmd-toggle',
@@ -21,7 +82,8 @@ export function createLog(send) {
     'aria-label': 'Toggle command line',
     'aria-pressed': 'false',
   }, '>_');
-  const tabs = element('div', { class: 'gb-tabs' }, tab, chatTab, element('span', { class: 'gb-spacer' }), cmdToggle);
+  const tabs = element('div', { class: 'gb-tabs' }, tab, chatTab, element('span', { class: 'gb-spacer' }), toolbar, cmdToggle);
+
   const switchTo = (which) => {
     showing = which;
     shown = '';
@@ -78,6 +140,7 @@ export function createLog(send) {
   const sayPrompt = element('label', { class: 'gb-prompt', hidden: '' }, element('span', {}, 'Say:'), say);
   const node = element('section', { class: 'gb-panel gb-log', 'aria-label': 'Log', 'data-rusty-ui-interactive': '' }, tabs, page, prompt, sayPrompt);
   let shown = '';
+  let shownPassLead = '';
   // The newest line stays in sight when the page changes size, unless the player scrolled back to read.
   let following = true;
   page.addEventListener('scroll', () => {
@@ -89,6 +152,47 @@ export function createLog(send) {
     }
   });
   resized.observe(page);
+
+  const renderToolbar = (view, combat) => {
+    const hideTools = combat || showing === 'chat';
+    toolbar.hidden = hideTools;
+    if (hideTools) {
+      return;
+    }
+
+    const asking = Boolean(view.ask);
+    const busy = Boolean(view.shop || view.temple || view.training || view.tavern || view.vault || asking);
+    const choosing = (view.menu ?? []).length > 0;
+    const hasRecipes = (view.recipes ?? []).some((recipe) => recipe.available);
+    const hasParty = Boolean(view.party?.length);
+
+    searchBtn.hidden = busy || choosing;
+    craftBtn.hidden = busy || choosing || Boolean(view.ended) || !hasRecipes;
+    partyBtn.hidden = !hasParty;
+    inventoryBtn.hidden = !hasParty;
+    inventoryBtn.setAttribute('aria-pressed', String(typeof view.packs?.open === 'number'));
+
+    const others = (view.table?.seats ?? []).filter((seat) => seat.connected && seat.member !== view.you);
+    const canPassLead = Boolean(view.table && leading(view) && others.length);
+    const passKey = canPassLead ? JSON.stringify(others.map((s) => [s.member, s.name])) : '';
+    if (passKey !== shownPassLead) {
+      shownPassLead = passKey;
+      if (canPassLead) {
+        const select = selectBox({ 'aria-label': 'Pass the lead', 'data-focus-key': 'controls:pass-lead' },
+          element('option', { value: '' }, 'Pass lead…'),
+          ...others.map((seat) => element('option', { value: String(seat.member) }, seat.name)));
+        select.addEventListener('change', () => {
+          if (select.value) {
+            send({ action: 'pass-lead', to: Number(select.value) });
+          }
+        });
+        passLeadSlot.replaceChildren(select);
+      } else {
+        passLeadSlot.replaceChildren();
+      }
+    }
+    passLeadSlot.hidden = !canPassLead;
+  };
 
   const render = (view) => {
     lastView = view;
@@ -107,6 +211,7 @@ export function createLog(send) {
     const unread = chat ? Math.max(0, chat.length - read) : 0;
     chatTab.textContent = unread > 0 ? `Chat (${unread})` : 'Chat';
     chatTab.setAttribute('aria-pressed', String(showing === 'chat'));
+    renderToolbar(view, combat);
     cmdToggle.hidden = combat || showing === 'chat';
     prompt.hidden = !promptOpen || combat || showing === 'chat';
     sayPrompt.hidden = showing !== 'chat';

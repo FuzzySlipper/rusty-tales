@@ -1,23 +1,58 @@
 import { element, button } from '../dom.js';
 
-/** The status line: where the party is, which way it faces, the day, and the game menu. */
+/**
+ * Compact status strip above the right side panel: compass facing, current
+ * area/coordinates, Game menu button (which now houses Workbench), and a slim
+ * sub-row for day/turn status plus any `slot: "top"` campaign HUD readouts.
+ */
 export function createStatus(ui) {
   const compass = element('span', { class: 'gb-compass', 'aria-hidden': 'true' });
   const where = element('output', { class: 'gb-where', id: 'rusty-tales-status', 'aria-live': 'polite' });
-  const meta = element('span', { class: 'gb-muted' });
-  const wb = button('⚙ Workbench', () => ui.workbench?.(), { title: 'Open in-game Workbench debug surface (F9)' });
-  const menu = button('≡ Menu', () => ui.toggle({ kind: 'menu' }), { title: 'Save, quit, skin and volume' });
-  const node = element('header', { class: 'gb-panel gb-status', 'data-rusty-ui-interactive': '' },
-    compass, where, meta, element('span', { class: 'gb-spacer' }), wb, menu);
+  const menu = button('≡ Menu', () => ui.toggle({ kind: 'menu' }), {
+    class: 'gb-status-menu',
+    title: 'Save, Workbench, quit, skin and layout',
+  });
+  const topRow = element('div', { class: 'gb-status-row' }, compass, where, menu);
+
+  const meta = element('span', { class: 'gb-muted gb-status-day' });
+  const topHud = element('div', { class: 'gb-status-hud', hidden: '' });
+  const subRow = element('div', { class: 'gb-status-sub' }, meta, topHud);
+
+  const node = element('header', { class: 'gb-panel gb-status', 'data-rusty-ui-interactive': '' }, topRow, subRow);
+  let shownTopHud = '';
 
   const render = (view) => {
-    where.textContent = view.status ?? '';
-    const facing = view.position?.facing;
+    const pos = view.position;
+    const compactWhere = view.screen === 'play' && pos?.name
+      ? `${pos.name} [${pos.x}, ${pos.y}]`
+      : (view.status ?? '');
+    where.textContent = compactWhere;
+    where.title = view.status ?? compactWhere;
+
+    const facing = pos?.facing;
     compass.hidden = !facing;
     compass.textContent = facing ? facing[0].toUpperCase() : '';
+    compass.title = facing ? `Facing ${facing}` : '';
+
     // At a hosted table, who the party is waiting for comes first.
     const day = view.screen === 'play' ? `Day ${(view.elapsedDays ?? 0) + 1}` : view.fight?.done ? 'Fight over' : '';
-    meta.textContent = [view.waiting, day].filter(Boolean).join(' · ');
+    const metaText = [view.waiting, day].filter(Boolean).join(' · ');
+    meta.textContent = metaText;
+    meta.hidden = !metaText;
+
+    const hudItems = view.screen === 'play'
+      ? (view.hud ?? []).filter((entry) => entry.slot === 'top')
+      : [];
+    const hudKey = JSON.stringify(hudItems);
+    if (hudKey !== shownTopHud) {
+      shownTopHud = hudKey;
+      topHud.replaceChildren(...hudItems.map((entry) => element('span', {
+        class: 'gb-status-pill',
+        title: `${entry.label}: ${entry.value}`,
+      }, element('b', {}, entry.label), ' ', entry.value)));
+    }
+    topHud.hidden = hudItems.length === 0;
+    subRow.hidden = meta.hidden && topHud.hidden;
   };
 
   return { node, render };

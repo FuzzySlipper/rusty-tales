@@ -122,6 +122,11 @@ export function createOverlay(send, ui) {
     row(slot, button('Save', () => send({ action: 'save', slot: slot.value }))),
     element('h3', {}, 'Character stable'),
     row(button('Export party to stable', () => send({ action: 'stable-export-party' }))),
+    element('h3', {}, 'Tools'),
+    row(button('⚙ Workbench', () => {
+      ui.close();
+      ui.workbench?.();
+    }, { title: 'Open in-game Workbench debug surface (F9)' })),
     element('h3', {}, 'Leave'),
     row(button('Quit to title', () => send({ action: 'quit' }))));
 
