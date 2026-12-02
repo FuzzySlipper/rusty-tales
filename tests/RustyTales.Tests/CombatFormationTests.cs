@@ -367,9 +367,16 @@ public sealed class CombatFormationTests
         List<CombatantObservation> summoned = obs.Combatants.Where(c => c.Summoned).ToList();
         Assert.Equal(2, summoned.Count);
         Assert.All(summoned, s => Assert.NotNull(s.Position));
+        // Multi-creature tactical summon must place every reinforcement on a distinct, unoccupied cell!
+        List<Cell> allStandingCells = obs.Combatants
+            .Where(c => !c.Defeated && c.Position is not null)
+            .Select(c => c.Position!.Value)
+            .ToList();
+        Assert.Equal(allStandingCells.Count, allStandingCells.Distinct().Count());
+        Assert.NotEqual(summoned[0].Position, summoned[1].Position);
         Assert.Contains(obs.Facts, f => f.Kind == "summon");
 
-        // Save mid-combat WITH summoned reinforcements, reload, and finish cleanly!
+        // Save mid-combat WITH summoned reinforcements, reload, and verify distinct positions persist before finishing cleanly!
         string midSave = SaveFile.ToJson(state, set);
         List<ModuleDiagnostic> saveProblems = [];
         CampaignState restored = SaveFile.Read(Encoding.UTF8.GetBytes(midSave), "summon-mid.json", set, saveProblems)!;
@@ -377,7 +384,15 @@ public sealed class CombatFormationTests
 
         CampaignRunner resumed = new(rules, restored);
         CombatObservation restoredObs = resumed.ObserveCombat(DeterministicRandom.Shared)!;
-        Assert.Equal(2, restoredObs.Combatants.Count(c => c.Summoned));
+        List<CombatantObservation> restoredSummoned = restoredObs.Combatants.Where(c => c.Summoned).ToList();
+        Assert.Equal(2, restoredSummoned.Count);
+        Assert.All(restoredSummoned, s => Assert.NotNull(s.Position));
+        Assert.NotEqual(restoredSummoned[0].Position, restoredSummoned[1].Position);
+        List<Cell> restoredCells = restoredObs.Combatants
+            .Where(c => !c.Defeated && c.Position is not null)
+            .Select(c => c.Position!.Value)
+            .ToList();
+        Assert.Equal(restoredCells.Count, restoredCells.Distinct().Count());
 
         CampaignCombatCommandResult finish = resumed.SetCombatController(restoredObs.PendingDecision!.ActorId, CombatControlMode.Automatic, DeterministicRandom.Shared);
         Assert.True(finish.Accepted);
@@ -397,12 +412,42 @@ public sealed class CombatFormationTests
             { "format": 1, "id": "tale", "kind": "campaign", "version": "0.1.0", "title": "Unknown Tale",
               "requires": [{ "id": "rules", "version": "^0.1.0" }, { "id": "art", "version": "^0.1.0" }], "provenance": "Test" }
             """);
+        modules.Write("rules/shaman.json", """
+            [
+              {
+                "type": "condition", "id": "warded", "name": "Warded",
+                "modifiers": []
+              },
+              {
+                "type": "action", "id": "self_ward", "name": "Dark Ward",
+                "cost": { "action": 1 }, "target": "self",
+                "always": [{ "op": "apply_condition", "condition": "warded", "rounds": "1", "to": "self" }]
+              },
+              {
+                "type": "spell", "id": "cast_ward", "name": "Shadow Ward",
+                "lists": { "mage": 1 }, "cost": { "mp": "1" },
+                "range": "Self", "duration": "1 round", "area": "Self", "casting_time": "1 action",
+                "description": "Applies a 1-round ward.",
+                "effect": { "action": "self_ward" }
+              },
+              {
+                "type": "monster", "id": "shaman", "name": "Goblin Shaman", "unknown_name": "Hooded Figure",
+                "tracks": { "hp": "12", "mp": "1" },
+                "spells": [{ "spell": "cast_ward" }],
+                "actions": [{ "action": "melee", "damage": "1" }],
+                "xp": 40
+              }
+            ]
+            """);
         modules.Write("tale/campaign.json", """
             [
               { "type": "campaign", "id": "tale", "name": "Unknown Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 6 } },
               {
                 "type": "encounter", "id": "ambush", "name": "Unseen Ambush",
-                "monsters": [{ "monster": "rules:goblin", "count": "2" }]
+                "monsters": [
+                  { "monster": "rules:goblin", "count": "1" },
+                  { "monster": "rules:shaman", "count": "1" }
+                ]
               },
               { "type": "event", "id": "fight", "kind": "combat", "encounter": "ambush", "combat": "rules:battle" },
               {
@@ -421,6 +466,8 @@ public sealed class CombatFormationTests
         List<ModuleDiagnostic> problems = [];
         Character mage = CharacterRules.Create(rules, Character.StampsOf(set), new CreationRequest("Orion", "rules:mage", null, Attributes: new Dictionary<string, decimal> { ["power"] = 12 }), new DiceRoller(DeterministicRandom.Shared, 7, "orion"), problems)!;
         Assert.Empty(problems);
+        mage.Tracks["hp"].Current = 50;
+        mage.Tracks["hp"].Max = 50;
         mage.Spells.Add(rules.Find(DefinitionTypes.Spell, "rules:reveal_all", out _)!);
 
         CampaignState state = CampaignRunner.NewState(rules, rules.Find(DefinitionTypes.Campaign, "tale", out _)!, [mage], 15);
@@ -434,8 +481,21 @@ public sealed class CombatFormationTests
         Assert.All(foes, f => Assert.False(f.Identified));
         Assert.Contains(foes, f => f.Name.StartsWith("Small Humanoid", StringComparison.Ordinal));
         Assert.Contains(foes, f => f.Name.StartsWith("Small Shadow", StringComparison.Ordinal));
-        Assert.DoesNotContain(foes, f => f.Name.Contains("Goblin", StringComparison.Ordinal));
+        Assert.Contains(foes, f => f.Name.StartsWith("Hooded Figure", StringComparison.Ordinal));
+
+        // Pass two full rounds BEFORE identifying so the unidentified Goblin Shaman casts its mp-cost spell (SpentFact)
+        // and its 1-round Warded condition expires (ConditionFact). True names MUST NOT leak in ANY transcript fact!
+        for (int round = 0; round < 2 && obs.PendingDecision is CombatDecision waitDec; round++)
+        {
+            CombatActionChoice wait = waitDec.Actions.Single(a => a.Name == "Wait");
+            obs = runner.SubmitCombat(new CombatCommand.UseAction(waitDec.ActorId, wait.Id, [waitDec.ActorId]), DeterministicRandom.Shared).Observation;
+        }
+
+        Assert.Contains(obs.Facts.OfType<SpentFact>(), f => f.Who.StartsWith("Hooded Figure", StringComparison.Ordinal));
+        Assert.Contains(obs.Facts.OfType<ConditionFact>(), f => f.Who.StartsWith("Hooded Figure", StringComparison.Ordinal) && !f.Applied && f.Condition == "Warded");
         Assert.DoesNotContain(obs.Facts, f => f.Describe().Contains("Goblin", StringComparison.Ordinal));
+        Assert.DoesNotContain(obs.Facts, f => f.Describe().Contains("Shaman", StringComparison.Ordinal));
+        Assert.DoesNotContain(obs.Facts, f => f.Describe().Contains("Imp", StringComparison.Ordinal));
 
         // Cast Reveal All (identify_enemies scope: all) and verify all enemy groups reveal their true names.
         CombatDecision decision = obs.PendingDecision!;
@@ -444,6 +504,7 @@ public sealed class CombatFormationTests
         Assert.True(revealed.Accepted);
         Assert.All(revealed.Observation.Combatants.Where(c => c.Side == 1), f => Assert.True(f.Identified));
         Assert.Contains(revealed.Observation.Combatants, c => c.Name.StartsWith("Goblin", StringComparison.Ordinal));
+        Assert.Contains(revealed.Observation.Combatants, c => c.Name.StartsWith("Goblin Shaman", StringComparison.Ordinal));
         Assert.Contains(revealed.Observation.Combatants, c => c.Name.StartsWith("Imp", StringComparison.Ordinal));
         Assert.Contains(revealed.Observation.Facts, f => f.Kind == "identify_enemies");
 

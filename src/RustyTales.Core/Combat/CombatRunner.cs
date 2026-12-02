@@ -304,7 +304,7 @@ public sealed partial class CombatRunner
             .OrderByDescending(entry => entry.Score)
             .ThenBy(entry => entry.Index)
             .First();
-        Record(new InitiativeChoiceFact(last.Name, best.Member.Name, best.Score), before, last, [best.Member]);
+        Record(new InitiativeChoiceFact(last.DisplayName, best.Member.DisplayName, best.Score), before, last, [best.Member]);
         return best.Member;
     }
 
@@ -352,7 +352,7 @@ public sealed partial class CombatRunner
                 if (rounds > 0)
                 {
                     member.SurprisedRounds = rounds;
-                    Record(new SurprisedFact(member.Name, rounds), before);
+                    Record(new SurprisedFact(member.DisplayName, rounds), before);
                 }
             }
 
@@ -474,7 +474,7 @@ public sealed partial class CombatRunner
         foreach ((Definition reaction, UseOption use) in legal)
         {
             Spend(reactor, reaction);
-            Record(new ReactionFact(reactor.Name, reaction.Name, source.Name), subject: reactor, targets: [source]);
+            Record(new ReactionFact(reactor.DisplayName, reaction.Name, source.DisplayName), subject: reactor, targets: [source]);
             _reactions++;
             try
             {
@@ -568,7 +568,7 @@ public sealed partial class CombatRunner
             combatant.ConditionRounds.Remove(condition);
             combatant.Creature.Conditions.Remove(condition);
             combatant.Creature.ConditionValues.Remove(condition);
-            Record(new ConditionFact(combatant.Name, condition.Name, false, null), subject: combatant);
+            Record(new ConditionFact(combatant.DisplayName, condition.Name, false, null), subject: combatant);
         }
     }
 
@@ -913,7 +913,7 @@ public sealed partial class CombatRunner
 
             if (trackedUses)
             {
-                Record(new CombatItemDecayFact(actor.Name, original.Name, null), before, actor);
+                Record(new CombatItemDecayFact(actor.DisplayName, original.Name, null), before, actor);
             }
 
             return;
@@ -934,7 +934,7 @@ public sealed partial class CombatRunner
                 }
             }
 
-            Record(new CombatItemDecayFact(actor.Name, original.Name, replacement.Name), before, actor);
+            Record(new CombatItemDecayFact(actor.DisplayName, original.Name, replacement.Name), before, actor);
         }
     }
 
@@ -1351,7 +1351,7 @@ public sealed partial class CombatRunner
                 }
 
                 value.Current = left - spend;
-                Record(new SpentFact(who.Name, resource, spend, value.Current.Value), before, who);
+                Record(new SpentFact(who.DisplayName, resource, spend, value.Current.Value), before, who);
                 who.Budget[budget] = who.Budget.GetValueOrDefault(budget) + (int)amount;
                 break;
             }
@@ -1401,7 +1401,7 @@ public sealed partial class CombatRunner
                     if (current != lowered)
                     {
                         Combatant shieldSource = source ?? actor;
-                        Record(new DamageFact(who.Name, shield, current - lowered, lowered), before, shieldSource, [who]);
+                        Record(new DamageFact(who.DisplayName, shield, current - lowered, lowered), before, shieldSource, [who]);
                     }
                 }
 
@@ -1471,12 +1471,19 @@ public sealed partial class CombatRunner
     private void ApplySummon(Definition owner, JsonElement operation, string path, Scope scope, Combatant actor, int before)
     {
         Definition monster = _rules.Reference(owner, $"{path}.monster");
+        string groupMode = operation.TryGetProperty("group", out JsonElement groupEl) ? groupEl.GetString()! : "same";
+        string? unknownBase = Combatant.MonsterUnknownName(monster);
+        bool identified = groupMode == "same" && actor.Creature.Monster == monster
+            ? actor.Identified
+            : unknownBase is null;
+        string visibleMonsterName = identified ? monster.Name : (unknownBase ?? monster.Name);
+
         if (operation.TryGetProperty("chance", out _))
         {
             decimal chance = Number(owner, $"{path}.chance", scope);
             if (chance <= 0m || (chance < 1m && !_dice.Chance(chance)))
             {
-                Record(new SummonFact(actor.DisplayName, monster.Name, 0, []), before, actor);
+                Record(new SummonFact(actor.DisplayName, visibleMonsterName, 0, []), before, actor);
                 return;
             }
         }
@@ -1490,11 +1497,10 @@ public sealed partial class CombatRunner
         int count = (int)rawCount;
         if (count == 0)
         {
-            Record(new SummonFact(actor.DisplayName, monster.Name, 0, []), before, actor);
+            Record(new SummonFact(actor.DisplayName, visibleMonsterName, 0, []), before, actor);
             return;
         }
 
-        string groupMode = operation.TryGetProperty("group", out JsonElement groupEl) ? groupEl.GetString()! : "same";
         int? explicitRow = operation.TryGetProperty("row", out JsonElement rowEl) ? rowEl.GetInt32() : null;
         CombatSide side = _sides[actor.Side];
         int targetGroup = groupMode == "new"
@@ -1503,10 +1509,6 @@ public sealed partial class CombatRunner
         int defaultRow = explicitRow ?? (groupMode == "same"
             ? actor.Row
             : (FrontRowSize(_combat) is not null && targetGroup > 0 ? 2 : 1));
-        string? unknownBase = Combatant.MonsterUnknownName(monster);
-        bool identified = groupMode == "same" && actor.Creature.Monster == monster
-            ? actor.Identified
-            : unknownBase is null;
 
         HashSet<string> usedNames = Everyone.Select(member => member.Name).ToHashSet(StringComparer.Ordinal);
         HashSet<string> usedUnknown = Everyone
@@ -1514,6 +1516,12 @@ public sealed partial class CombatRunner
             .Where(name => !string.IsNullOrWhiteSpace(name))
             .Select(name => name!)
             .ToHashSet(StringComparer.Ordinal);
+        HashSet<Cell> occupied = _field is not null && !_field.Zones
+            ? Everyone
+                .Where(member => !member.Defeated && member.Creature.Position is not null)
+                .Select(member => member.Creature.Position!.Value)
+                .ToHashSet()
+            : [];
         List<Combatant> updatedMembers = [.. side.Members];
         List<Combatant> spawned = [];
 
@@ -1538,7 +1546,12 @@ public sealed partial class CombatRunner
                 .Where(common => !newbie.Uses.Any(own => own.Action == common.Action && own.Name == common.Name)));
             if (_field is not null)
             {
-                newbie.Creature.Position = FindSummonCell(actor.Creature.Position);
+                Cell? placed = FindSummonCell(actor.Creature.Position, occupied);
+                newbie.Creature.Position = placed;
+                if (placed is Cell cell && !_field.Zones)
+                {
+                    occupied.Add(cell);
+                }
             }
 
             updatedMembers.Add(newbie);
@@ -1551,7 +1564,7 @@ public sealed partial class CombatRunner
 
         _sides[actor.Side] = new CombatSide(side.Name, updatedMembers);
         AdvanceCollapsedFrontRows();
-        Record(new SummonFact(actor.DisplayName, monster.Name, spawned.Count, spawned.Select(member => member.DisplayName).ToList()), before, actor, spawned);
+        Record(new SummonFact(actor.DisplayName, visibleMonsterName, spawned.Count, spawned.Select(member => member.DisplayName).ToList()), before, actor, spawned);
     }
 
     private static string NextSummonName(string baseName, HashSet<string> taken)
@@ -1571,7 +1584,7 @@ public sealed partial class CombatRunner
         }
     }
 
-    private Cell? FindSummonCell(Cell? origin)
+    private Cell? FindSummonCell(Cell? origin, HashSet<Cell> occupied)
     {
         if (_field is null)
         {
@@ -1583,10 +1596,6 @@ public sealed partial class CombatRunner
             return origin ?? new Cell(0, 0);
         }
 
-        HashSet<Cell> occupied = Everyone
-            .Where(member => !member.Defeated && member.Creature.Position is not null)
-            .Select(member => member.Creature.Position!.Value)
-            .ToHashSet();
         Cell start = origin ?? new Cell(_field.Width - 1, _field.Height / 2);
         Queue<Cell> queue = new();
         HashSet<Cell> visited = [start];
@@ -2174,7 +2183,7 @@ public sealed partial class CombatRunner
             decimal amount = costs[entry.Name];
             TrackValue value = caster.Creature.Track(track.Id);
             value.Current = _evaluator.TrackCurrent(caster.Creature, track) - amount;
-            Record(new SpentFact(caster.Name, track, amount, value.Current.Value), subject: caster);
+            Record(new SpentFact(caster.DisplayName, track, amount, value.Current.Value), subject: caster);
         }
     }
 

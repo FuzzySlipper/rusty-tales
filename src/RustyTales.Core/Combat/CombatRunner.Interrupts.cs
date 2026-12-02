@@ -1188,7 +1188,7 @@ public sealed partial class CombatRunner
             result.Tier,
             null,
             _facts.FindLastIndex(fact => fact is CheckFact { Who: var who, Check: var name }
-                && who == by.Name
+                && (who == by.DisplayName || who == by.Name)
                 && name == check.Name),
             by.Id,
             against.Id);
@@ -1286,7 +1286,7 @@ public sealed partial class CombatRunner
             operation.Path,
             candidates.Select(candidate => new CombatDecisionOption(
                 $"initiative:{candidate.Id}",
-                candidate.Name,
+                candidate.DisplayName,
                 "initiative",
                 candidate.Id,
                 candidate.Id,
@@ -1347,7 +1347,7 @@ public sealed partial class CombatRunner
             try
             {
                 Spend(frame.Reactor, selected.Reaction);
-                Record(new ReactionFact(frame.Reactor.Name, selected.Reaction.Name, frame.Source.Name), subject: frame.Reactor, targets: [frame.Source]);
+                Record(new ReactionFact(frame.Reactor.DisplayName, selected.Reaction.Name, frame.Source.DisplayName), subject: frame.Reactor, targets: [frame.Source]);
                 Act(frame.Reactor, selected.Use, [selected.Use.Action.Json.GetProperty("target").GetString() == "self" ? frame.Reactor : frame.Source]);
                 damage = _pendingDamage?.Amount ?? damage;
             }
@@ -1518,8 +1518,8 @@ public sealed partial class CombatRunner
         _pendingInitiativeFrame = null;
         _suspending = false;
         decimal score = frame.Scores[selected.Id];
-        string who = frame.Last?.Name ?? frame.Chooser.Name;
-        Record(new InitiativeChoiceFact(who, selected.Name, score), subject: frame.Last ?? frame.Chooser, targets: [selected]);
+        string who = frame.Last?.DisplayName ?? frame.Chooser.DisplayName;
+        Record(new InitiativeChoiceFact(who, selected.DisplayName, score), subject: frame.Last ?? frame.Chooser, targets: [selected]);
         _lastActor = selected;
         _lastActorId = selected.Id;
         _resumedInitiative = selected;
@@ -1560,7 +1560,7 @@ public sealed partial class CombatRunner
         if (frame.PendingRolls is IReadOnlyList<DiceRoll> committed)
         {
             Record(
-                new DamageFact(target.Name, track, current - lowered, lowered, frame.DamageType),
+                new DamageFact(target.DisplayName, track, current - lowered, lowered, frame.DamageType),
                 frame.RollsBefore,
                 source,
                 [target],
@@ -1568,7 +1568,7 @@ public sealed partial class CombatRunner
         }
         else
         {
-            Record(new DamageFact(target.Name, track, current - lowered, lowered, frame.DamageType), frame.RollsBefore, source, [target]);
+            Record(new DamageFact(target.DisplayName, track, current - lowered, lowered, frame.DamageType), frame.RollsBefore, source, [target]);
         }
         bool fell = CheckDefeated(target);
         if (amount > 0 && target != source && target.Side != source.Side)
@@ -1663,7 +1663,7 @@ public sealed partial class CombatRunner
         if (movement.Steps > 0)
         {
             movement.Actor.Creature.Position = movement.Here;
-            Record(new MoveFact(movement.Actor.Name, movement.Start, movement.Here, movement.Steps), subject: movement.Actor);
+            Record(new MoveFact(movement.Actor.DisplayName, movement.Start, movement.Here, movement.Steps), subject: movement.Actor);
         }
 
         if (movement.Escape && !movement.Actor.Defeated && movement.Spent < movement.Allowed
@@ -1726,7 +1726,7 @@ public sealed partial class CombatRunner
         if (movement.Steps > 0)
         {
             movement.Actor.Creature.Position = movement.Here;
-            Record(new MoveFact(movement.Actor.Name, movement.Start, movement.Here, movement.Steps), subject: movement.Actor);
+            Record(new MoveFact(movement.Actor.DisplayName, movement.Start, movement.Here, movement.Steps), subject: movement.Actor);
         }
 
         if (!movement.Actor.Defeated
@@ -1922,7 +1922,7 @@ public sealed partial class CombatRunner
     {
         TrackValue resource = by.Creature.Track(selected.Track.Id);
         resource.Current = _evaluator.TrackCurrent(by.Creature, selected.Track) - selected.Cost;
-        Record(new SpentFact(by.Name, selected.Track, selected.Cost, resource.Current.Value), subject: by);
+        Record(new SpentFact(by.DisplayName, selected.Track, selected.Cost, resource.Current.Value), subject: by);
         decimal before = result.Total;
         int rollsBefore = _dice.Rolls.Count;
         CheckResult changed;
@@ -1950,7 +1950,7 @@ public sealed partial class CombatRunner
             effect = $"+{bonus.ToString("0.############", CultureInfo.InvariantCulture)}";
         }
 
-        Record(new PostRollFact(by.Name, check.Name, selected.Name, selected.Track, selected.Cost, effect, before, changed.Total), rollsBefore, by, [against]);
+        Record(new PostRollFact(by.DisplayName, check.Name, selected.Name, selected.Track, selected.Cost, effect, before, changed.Total), rollsBefore, by, [against]);
         int fact = _facts.FindLastIndex(entry => entry is CheckFact { Who: var who, Check: var name } && who == by.Name && name == check.Name);
         if (fact >= 0 && _facts[fact] is CheckFact original)
         {
