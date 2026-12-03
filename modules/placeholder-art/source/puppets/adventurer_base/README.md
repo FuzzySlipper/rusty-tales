@@ -47,9 +47,14 @@ than a faithful one, so drifting from the first orbit is fine.
 The table above this section is the first pass. The first pass's bank and
 alignment are kept on disk in `orbit/pass1/` (git-ignored);
 `puppet run "$CHAR" proxy-mesh -- --restore-first-pass` puts them back.
-Known in the second pass: a pale fringe along some outlines, and flat
-skin-coloured patches between the fingers, where the remeshed proxy's hands
-are mittens.
+The proxy was then remeshed finer (`h/320`, still 32,000 triangles) and the
+second pass run again on it. At `h/160` the remesh turned each hand into a
+mitten; the raw reconstruction's hand is a thumb, a forefinger and a fused
+lump, and `h/320` keeps that much. The figures in the table are from before
+this remesh; after it the fit is `0.907` and the own-view MAE `5.54`.
+
+Still visible: the mesh's hands are a little fatter than the painted hands in
+poses that turn the arm away from every painted view.
 
 ## Rebuild
 
@@ -71,10 +76,13 @@ PUPPET_STUDIO_COMFY=192.168.1.20:8188 ../puppet-studio/bin/puppet run "$CHAR" re
 PUPPET_STUDIO_COMFY=192.168.1.20:8188 ../puppet-studio/bin/puppet-studio orbit run "$CHAR" --comfy 192.168.1.20:8188 --seed 410201
 ../puppet-studio/bin/puppet run "$CHAR" orbit-bank
 
-# 6. Higher-Resolution Proxy Mesh (32k tris, h/160)
+# 6. Higher-Resolution Proxy Mesh (32k tris; remeshed again at h/320 in 6b)
 PUPPET_STUDIO_COMFY=192.168.1.20:8188 ../puppet-studio/bin/puppet run "$CHAR" proxy-mesh -- --tris 32000 --voxel-div 160
 
-# 6b. Second pass: repaint the orbit on the proxy's own shape (keeps the proxy)
+# 6b. Finer remesh of the same reconstruction, so the hands keep their fingers (no GPU)
+../puppet-studio/bin/puppet run "$CHAR" proxy-mesh -- --remesh-only --voxel-div 320 --tris 32000
+
+# 6c. Second pass: repaint the orbit on the proxy's own shape (keeps the proxy)
 PUPPET_STUDIO_COMFY=192.168.1.20:8188 ../puppet-studio/bin/puppet run "$CHAR" proxy-mesh -- --refine-only
 
 # 7. Rig & VDTM Quality Report

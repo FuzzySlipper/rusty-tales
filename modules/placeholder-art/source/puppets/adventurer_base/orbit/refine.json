@@ -3,8 +3,8 @@
   "pass": 2,
   "guide_shape": "proxy",
   "seed": 410201,
-  "fit_before": 0.8602,
-  "fit_after": 0.9145,
-  "orbit_seconds": 202.3,
+  "fit_before": 0.9118,
+  "fit_after": 0.907,
+  "orbit_seconds": 186.6,
   "first_pass_kept_in": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_base/orbit/pass1"
 }

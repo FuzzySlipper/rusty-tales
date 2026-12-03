@@ -9,7 +9,7 @@
     "left",
     "right"
   ],
-  "voxel_div": 160.0,
+  "voxel_div": 320.0,
   "thicken": 1.0,
   "conditioning": {
     "pitch_deg": 25.0,
