@@ -84,9 +84,9 @@ no `--project` flag. Module edits reload as content bundles without a restart.
   own characters in combat.
 - **Dev console & live CLI:** under `rusty dev --live-debug`, `rusty-live-debug`
   exposes `tales.help`, `tales.state`, `tales.observe`, `tales.act`, `tales.wake`,
-  `tales.campaigns`, `tales.start`, `tales.play`, `tales.goto`, `tales.tp`,
-  `tales.event`, `tales.heal`, `tales.combat-view`, and `tales.quit` (also
-  reachable via `tales live list|observe|act|play|wake|watch|cmd`).
+  `tales.seat-*`, `tales.campaigns`, `tales.start`, `tales.play`, `tales.goto`,
+  `tales.tp`, `tales.event`, `tales.heal`, `tales.combat-view`, and `tales.quit`
+  (also reachable via `tales live list|observe|act|play|wake|watch|seat|cmd`).
 
 ---
 

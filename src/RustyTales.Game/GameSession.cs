@@ -247,6 +247,200 @@ internal sealed class GameSession(ModuleLibrary library)
         return Table;
     }
 
+    /// <summary>
+    /// Attaches (or rejoins) a local external-agent seat on <see cref="Table"/>
+    /// without starting an Engine P2P session, optionally claiming party indices.
+    /// </summary>
+    public Seat? ExternalSeatJoin(IEngineContext engine, string rawName, IReadOnlyList<int>? claimIndices, out string? error)
+    {
+        error = ValidateSeatName(rawName, out string name);
+        if (error is not null)
+        {
+            return null;
+        }
+
+        if (Guest)
+        {
+            error = "External seats attach to the host game, not a guest view.";
+            return null;
+        }
+
+        PartyTable table = Table ?? EnsureSoloTable(engine);
+        string key = $"{Seat.ExternalKeyPrefix}{name.ToLowerInvariant()}";
+        Seat? existing = table.Seats.FirstOrDefault(seat => string.Equals(seat.Key, key, StringComparison.Ordinal));
+        uint memberId = existing is { Member: >= PartyTable.ExternalMemberStart }
+            ? existing.Member
+            : NextExternalMemberId(table);
+
+        Seat seat = SeatJoined(engine, memberId, key, name)!;
+        seat.Name = name;
+
+        if (claimIndices is not null)
+        {
+            error = ApplyExternalClaims(engine, table, seat, claimIndices);
+            if (error is not null)
+            {
+                return null;
+            }
+        }
+
+        return seat;
+    }
+
+    /// <summary>Replaces the party indices owned by an attached external-agent seat.</summary>
+    public Seat? ExternalSeatClaim(IEngineContext engine, string rawName, IReadOnlyList<int> claimIndices, out string? error)
+    {
+        error = null;
+        if (FindExternalSeat(rawName) is not Seat seat || Table is not PartyTable table)
+        {
+            error = $"No external seat named '{rawName}' is registered.";
+            return null;
+        }
+
+        error = ApplyExternalClaims(engine, table, seat, claimIndices);
+        return error is null ? seat : null;
+    }
+
+    /// <summary>
+    /// Detaches an external-agent seat: keeps its seat for rejoin and immediately
+    /// hands its owned characters back to Core automatic combat control so play never stalls.
+    /// </summary>
+    public Seat? ExternalSeatLeave(IEngineContext engine, string rawName, out string? error)
+    {
+        error = null;
+        if (FindExternalSeat(rawName) is not Seat seat)
+        {
+            error = $"No external seat named '{rawName}' is registered.";
+            return null;
+        }
+
+        SeatLeft(engine, seat.Member);
+        return seat;
+    }
+
+    /// <summary>
+    /// Detaches and removes an external-agent seat permanently, clearing the solo
+    /// table when no hosted session or other external seats remain.
+    /// </summary>
+    public bool ExternalSeatRemove(IEngineContext engine, string rawName, out string? error)
+    {
+        error = null;
+        if (FindExternalSeat(rawName) is not Seat seat || Table is not PartyTable table)
+        {
+            error = $"No external seat named '{rawName}' is registered.";
+            return false;
+        }
+
+        List<int> owned = [.. seat.Characters];
+        SeatLeft(engine, seat.Member);
+        table.Seats.Remove(seat);
+        foreach (int index in owned)
+        {
+            table.Covered.Remove(index);
+            Control(engine, index, CombatControlMode.Manual);
+        }
+
+        if (!Hosting.Active && table.Seats.All(other => other.Member == PartyTable.HostMember))
+        {
+            Table = null;
+            LocalMember = PartyTable.HostMember;
+        }
+
+        return true;
+    }
+
+    public Seat? FindExternalSeat(string rawName)
+    {
+        if (Table is not PartyTable table || string.IsNullOrWhiteSpace(rawName))
+        {
+            return null;
+        }
+
+        string trimmed = rawName.Trim();
+        string key = $"{Seat.ExternalKeyPrefix}{trimmed.ToLowerInvariant()}";
+        return table.Seats.FirstOrDefault(seat =>
+            seat.External
+            && (string.Equals(seat.Name, trimmed, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(seat.Key, key, StringComparison.Ordinal)));
+    }
+
+    private PartyTable EnsureSoloTable(IEngineContext engine)
+    {
+        PartyTable table = NewTable(engine);
+        LocalMember = PartyTable.HostMember;
+        if (table.SeatOf(PartyTable.HostMember) is null)
+        {
+            table.Join(PartyTable.HostMember, "local-host", "Host");
+        }
+
+        return table;
+    }
+
+    private static uint NextExternalMemberId(PartyTable table)
+    {
+        uint max = PartyTable.ExternalMemberStart - 1;
+        foreach (Seat seat in table.Seats)
+        {
+            if (seat.Member > max)
+            {
+                max = seat.Member;
+            }
+        }
+
+        return max + 1;
+    }
+
+    private string? ApplyExternalClaims(IEngineContext engine, PartyTable table, Seat seat, IReadOnlyList<int> claimIndices)
+    {
+        int partyCount = Screen == Screen.Party ? Party.Count : Runner?.State.Party.Count ?? 0;
+        foreach (int index in claimIndices)
+        {
+            if (index < 0 || index >= partyCount)
+            {
+                return partyCount == 0
+                    ? "Start a campaign or roll a party before claiming party members."
+                    : $"Party member {index + 1} is out of range (1..{partyCount}).";
+            }
+        }
+
+        foreach (int oldIndex in seat.Characters.ToList())
+        {
+            seat.Characters.Remove(oldIndex);
+            if (table.Covered.Remove(oldIndex))
+            {
+                Control(engine, oldIndex, CombatControlMode.Manual);
+            }
+        }
+
+        foreach (int index in claimIndices.Distinct())
+        {
+            table.Claim(seat.Member, index);
+            if (seat.Connected)
+            {
+                table.Covered.Remove(index);
+                Control(engine, index, CombatControlMode.Manual);
+            }
+            else if (Control(engine, index, CombatControlMode.Automatic))
+            {
+                table.Covered.Add(index);
+            }
+        }
+
+        return null;
+    }
+
+    private static string? ValidateSeatName(string rawName, out string normalized)
+    {
+        normalized = (rawName ?? "").Trim();
+        if (normalized.Length is 0 or > 24
+            || !normalized.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_'))
+        {
+            return "Seat name must use 1–24 letters, digits, '-' or '_'.";
+        }
+
+        return null;
+    }
+
     /// <summary>Hosting or joining a game over the Engine session service.</summary>
     public HostedGame Hosting => _hosting ??= new HostedGame(this);
 

@@ -309,7 +309,7 @@ internal sealed class TurnWake : IDisposable
                 string summary = decision?.Options is { Count: > 0 }
                     ? $"Round {combat.Round}: {actorName} decision ({decision.Options.Count} options)"
                     : $"Round {combat.Round}: {actorName}'s turn";
-                string key = $"{kind}:{decision?.Id ?? "none"}:{actor}:{combat.Round}:{combat.Facts.Count}";
+                string key = $"{kind}:{decision?.Id ?? "none"}:{actor}:{seat}:{combat.Round}:{combat.Facts.Count}";
                 return new PendingTurn(0, Instance, screen, kind, seat, actor, campaign, summary, key);
             }
 
@@ -378,7 +378,7 @@ internal sealed class TurnWake : IDisposable
                 }
 
                 int votes = table?.Votes.Count ?? 0;
-                string key = $"{kind}:{state.Area.QualifiedId}:{state.X},{state.Y}:{state.Facing}:{state.Commands}:{votes}";
+                string key = $"{kind}:{seat}:{state.Area.QualifiedId}:{state.X},{state.Y}:{state.Facing}:{state.Commands}:{votes}";
                 return new PendingTurn(0, Instance, screen, kind, seat, null, campaign, summary, key);
             }
 

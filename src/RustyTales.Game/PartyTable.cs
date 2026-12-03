@@ -17,6 +17,11 @@ internal sealed class Seat(uint member, string key, string name)
 
     public bool Connected { get; set; } = true;
 
+    /// <summary>Whether this seat belongs to a local external agent rather than an Engine network peer.</summary>
+    public bool External => Key.StartsWith(ExternalKeyPrefix, StringComparison.Ordinal);
+
+    public const string ExternalKeyPrefix = "agent:";
+
     /// <summary>Party indices this seat plays, in party order.</summary>
     public List<int> Characters { get; } = [];
 }
@@ -30,6 +35,9 @@ internal sealed class Seat(uint member, string key, string name)
 internal sealed class PartyTable
 {
     public const uint HostMember = 1;
+
+    /// <summary>First member number reserved for local external-agent seats so they never collide with Engine peers.</summary>
+    public const uint ExternalMemberStart = 1001;
 
     /// <summary>Character commands whose second word is the 1-based party member they act on.</summary>
     private static readonly HashSet<string> CharacterVerbs = ["equip", "unequip", "use", "cast", "level", "milestone", "former", "improve"];
@@ -74,6 +82,7 @@ internal sealed class PartyTable
             ["key"] = seat.Key,
             ["name"] = seat.Name,
             ["connected"] = seat.Connected,
+            ["external"] = seat.External,
             ["characters"] = new JsonArray(seat.Characters.Select(index => (JsonNode)index).ToArray()),
         }).ToArray()),
     };
@@ -260,6 +269,8 @@ internal sealed class PartyTable
                     ?? (session.Combat?.PendingDecision is { } decision && decision.Id == Text(action, "decision")
                         ? Combatant(session, member, host, decision.ActorId)
                         : "That choice is no longer waiting.");
+            case "chat":
+                return null;
             default:
                 return $"'{name}' isn't something a player at the table sends.";
         }

@@ -188,10 +188,11 @@ internal static class TalesCli
               shows the complete grammar and JSON shape. Use combat control ... auto for a persistent takeover.
               --save writes the state at the end, including a pending fight; --load continues a save exactly.
               --fail-on-refusal turns scripted command refusals into diagnostics and exit code 1.
-          tales live list|observe|act|play|cmd [...] [--origin <url> | --instance <id>] [--json]
-              Experimental proxy-player bridge to a running Game's live-debug endpoint: discovers local
-              `rusty dev` sessions, reads full or section-filtered SessionProjection JSON (`observe`),
-              and dispatches validated `tales.command.v1` JSON payloads (`act`) or play/debug commands.
+          tales live list|observe|act|play|wake|watch|seat|cmd [...] [--origin <url> | --instance <id>] [--json]
+              Experimental proxy-player and external-agent bridge to a running Game's live-debug
+              endpoint: discovers local `rusty dev` sessions, reads SessionProjection JSON (`observe`),
+              dispatches commands (`act`/`play`), subscribes to push turn wakes (`wake`/`watch`), and
+              attaches/drives co-op companion seats on `PartyTable` (`seat`).
 
         Every command accepts --json for structured output.
 

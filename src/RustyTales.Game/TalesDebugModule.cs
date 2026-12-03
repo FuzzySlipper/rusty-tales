@@ -47,6 +47,13 @@ public sealed class TalesDebugModule : IDebugCommandModule
             "tales.look <member> <sprite> [k=v...]  Preview a figure sheet and wardrobe choices on a party member",
             "tales.workbench [url]                  Show or set the local CLI Workbench URL for the in-game debug surface",
             "tales.wake <url|off|status>            Configure or inspect the opt-in loopback turn wake hook (#11365)",
+            "tales.seat-list                        List PartyTable seats, ownership and waiting status (#11366)",
+            "tales.seat-join <name> <chars|none>    Attach/rejoin an external-agent seat and optionally claim party members",
+            "tales.seat-claim <name> <chars|none>   Change which party members an external-agent seat owns",
+            "tales.seat-leave <name>                Detach an external-agent seat (hands its characters to Core auto-control)",
+            "tales.seat-remove <name>               Permanently remove an external-agent seat",
+            "tales.seat-act <name> <json>           Run a tales.command.v1 payload as a seated external agent (via PartyTable)",
+            "tales.seat-play <name> <command>       Run a console/play/combat command as a seated external agent",
             "tales.heal                             Restore every party member's tracks and clear conditions",
             "tales.quit                             Return to the title screen",
         ]));
@@ -315,7 +322,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
                 : [];
 
             GameCommands.Run(_session, _engine, document.RootElement);
-            _publish();
+            PublishAndSyncTurn();
 
             if (_session.Notes.Count > 0 && _session.Notes[0].StartsWith("Ignored a tales.command.v1 payload", StringComparison.Ordinal))
             {
@@ -452,7 +459,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
             return DebugCommandResult.Failure(DebugCommandStatus.Failed, string.Join(" ", _session.Notes));
         }
 
-        _publish();
+        PublishAndSyncTurn();
         return DebugCommandResult.Success($"Started {openCampaign.Name} (seed {parsedSeed}) at {_session.Runner!.State.Area.Id} [{_session.Runner.State.X}, {_session.Runner.State.Y}] facing {Facings.Name(_session.Runner.State.Facing)}.");
     }
 
@@ -501,7 +508,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
             GameCommands.Run(_session, _engine, consolePayload.RootElement);
         }
 
-        _publish();
+        PublishAndSyncTurn();
 
         List<string> lines = [];
         if (_session.Screen == Screen.Combat && _session.Combat is CombatObservation combat)
@@ -605,7 +612,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
             return DebugCommandResult.Failure(DebugCommandStatus.Failed, string.Join(" ", _session.Notes));
         }
 
-        _publish();
+        PublishAndSyncTurn();
         return DebugCommandResult.Success($"Triggered {evt.QualifiedId} (screen: {_session.Screen}).");
     }
 
@@ -702,6 +709,276 @@ public sealed class TalesDebugModule : IDebugCommandModule
 
         _session.Wake.Observe(_session);
         return DebugCommandResult.Success(_session.Wake.StatusJson().ToJsonString());
+    }
+
+    [DebugCommand("tales.seat-list", Description = "List PartyTable seats, ownership and waiting status.")]
+    public DebugCommandResult SeatList()
+    {
+        return DebugCommandResult.Success(BuildSeatTableJson().ToJsonString());
+    }
+
+    [DebugCommand("tales.seat-join", Description = "Attach or rejoin an external-agent seat on PartyTable, optionally claiming comma-separated party members (or 'none').")]
+    public DebugCommandResult SeatJoin(string name, string characters = "none")
+    {
+        IReadOnlyList<int>? claims = null;
+        string trimmedChars = characters.Trim();
+        if (trimmedChars.Length > 0 && !string.Equals(trimmedChars, "none", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!TryParseClaimList(trimmedChars, out List<int> parsedClaims, out string? parseError))
+            {
+                return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, parseError!);
+            }
+
+            claims = parsedClaims;
+        }
+
+        Seat? seat = _session.ExternalSeatJoin(_engine, name, claims, out string? error);
+        if (seat is null)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, error ?? "Could not attach seat.");
+        }
+
+        PublishAndSyncTurn();
+        return DebugCommandResult.Success(new JsonObject
+        {
+            ["seat"] = SeatJson(seat),
+            ["table"] = BuildSeatTableJson(),
+        }.ToJsonString());
+    }
+
+    [DebugCommand("tales.seat-claim", Description = "Assign comma-separated party members (or 'none') to an attached external-agent seat.")]
+    public DebugCommandResult SeatClaim(string name, string characters)
+    {
+        List<int> parsedClaims;
+        string trimmedChars = characters.Trim();
+        if (trimmedChars.Length == 0 || string.Equals(trimmedChars, "none", StringComparison.OrdinalIgnoreCase))
+        {
+            parsedClaims = [];
+        }
+        else if (!TryParseClaimList(trimmedChars, out parsedClaims, out string? parseError))
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, parseError!);
+        }
+
+        Seat? seat = _session.ExternalSeatClaim(_engine, name, parsedClaims, out string? error);
+        if (seat is null)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, error ?? "Could not update seat claims.");
+        }
+
+        PublishAndSyncTurn();
+        return DebugCommandResult.Success(new JsonObject
+        {
+            ["seat"] = SeatJson(seat),
+            ["table"] = BuildSeatTableJson(),
+        }.ToJsonString());
+    }
+
+    [DebugCommand("tales.seat-leave", Description = "Detach an external-agent seat, handing its characters to Core automatic combat control.")]
+    public DebugCommandResult SeatLeave(string name)
+    {
+        Seat? seat = _session.ExternalSeatLeave(_engine, name, out string? error);
+        if (seat is null)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, error ?? "Could not detach seat.");
+        }
+
+        PublishAndSyncTurn();
+        return DebugCommandResult.Success(new JsonObject
+        {
+            ["seat"] = SeatJson(seat),
+            ["table"] = BuildSeatTableJson(),
+        }.ToJsonString());
+    }
+
+    [DebugCommand("tales.seat-remove", Description = "Permanently remove an external-agent seat from PartyTable.")]
+    public DebugCommandResult SeatRemove(string name)
+    {
+        if (!_session.ExternalSeatRemove(_engine, name, out string? error))
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, error ?? "Could not remove seat.");
+        }
+
+        PublishAndSyncTurn();
+        return DebugCommandResult.Success(new JsonObject
+        {
+            ["removed"] = name.Trim(),
+            ["table"] = BuildSeatTableJson(),
+        }.ToJsonString());
+    }
+
+    [DebugCommand("tales.seat-act", Description = "Dispatch a tales.command.v1 JSON payload as a seated external agent through PartyTable rules.")]
+    public DebugCommandResult SeatAct(string name, string payloadJson)
+    {
+        if (string.IsNullOrWhiteSpace(payloadJson))
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, "Provide a tales.command.v1 JSON object.");
+        }
+
+        if (_session.FindExternalSeat(name) is not Seat seat)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, $"No external seat named '{name}' is registered. Join first with `tales.seat-join {name} <chars|none>`.");
+        }
+
+        if (!seat.Connected)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, $"External seat '{seat.Name}' is detached; rejoin first with `tales.seat-join {seat.Name} none`.");
+        }
+
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(payloadJson);
+        }
+        catch (JsonException exception)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, $"Invalid JSON payload: {exception.Message}");
+        }
+
+        using (document)
+        {
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, "The tales.seat-act payload must be a JSON object with an \"action\" field.");
+            }
+
+            ulong seen = ulong.MaxValue;
+            if (document.RootElement.TryGetProperty("seenTurnId", out JsonElement seenEl)
+                && seenEl.ValueKind == JsonValueKind.Number
+                && seenEl.TryGetUInt64(out ulong parsedSeen))
+            {
+                seen = parsedSeen;
+            }
+
+            return RunSeatAction(seat, document.RootElement, seen);
+        }
+    }
+
+    [DebugCommand("tales.seat-play", Description = "Run a play/combat/console command as a seated external agent through PartyTable rules.")]
+    public DebugCommandResult SeatPlay(string name, string command)
+    {
+        if (string.IsNullOrWhiteSpace(command))
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, "Provide a command to run as the seat.");
+        }
+
+        if (_session.FindExternalSeat(name) is not Seat seat)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, $"No external seat named '{name}' is registered.");
+        }
+
+        if (!seat.Connected)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, $"External seat '{seat.Name}' is detached; rejoin first.");
+        }
+
+        using JsonDocument doc = JsonDocument.Parse(new JsonObject
+        {
+            ["action"] = "console",
+            ["command"] = command,
+        }.ToJsonString());
+        return RunSeatAction(seat, doc.RootElement, ulong.MaxValue);
+    }
+
+    private DebugCommandResult RunSeatAction(Seat seat, JsonElement payload, ulong seen)
+    {
+        List<string> logBefore = [.. _session.Log];
+        List<string> combatBefore = _session.Combat is CombatObservation combatSnap
+            ? combatSnap.Facts.Select(fact => fact.Describe()).ToList()
+            : [];
+
+        ActionReply reply = GameCommands.RunFor(_session, _engine, seat.Member, payload, seen);
+        PublishAndSyncTurn();
+
+        List<string> logDelta = DiffSuffix(logBefore, _session.Log);
+        List<string> combatAfter = _session.Combat is CombatObservation combatNow
+            ? combatNow.Facts.Select(fact => fact.Describe()).ToList()
+            : [];
+        List<string> combatDelta = DiffSuffix(combatBefore, combatAfter);
+
+        JsonObject result = new()
+        {
+            ["accepted"] = reply.Accepted,
+            ["seat"] = seat.Name,
+            ["member"] = seat.Member,
+            ["screen"] = _session.Screen.ToString().ToLowerInvariant(),
+            ["message"] = reply.Message,
+            ["logDelta"] = new JsonArray(logDelta.Select(line => (JsonNode)line).ToArray()),
+            ["pendingTurn"] = _session.Wake.Current?.ToJson(),
+        };
+        if (combatDelta.Count > 0 || _session.Screen == Screen.Combat)
+        {
+            result["combatLogDelta"] = new JsonArray(combatDelta.Select(line => (JsonNode)line).ToArray());
+        }
+
+        return DebugCommandResult.Success(result.ToJsonString());
+    }
+
+    private void PublishAndSyncTurn()
+    {
+        PendingTurn turn = _session.Wake.Observe(_session);
+        if (_session.Table is PartyTable table && !_session.Hosting.Active)
+        {
+            table.ViewSent(_session, turn.TurnId);
+        }
+
+        _publish();
+    }
+
+    private bool TryParseClaimList(string text, out List<int> indices, out string? error)
+    {
+        indices = [];
+        error = null;
+        IReadOnlyList<Character> party = _session.Screen == Screen.Party
+            ? _session.Party
+            : _session.Runner?.State.Party ?? [];
+        foreach (string token in text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!CampaignRunner.TryResolveMemberToken(party, token, out int member) || member < 1)
+            {
+                error = $"'{token}' is not a party member (use 1-based numbers, party1, or character names).";
+                return false;
+            }
+
+            indices.Add(member - 1);
+        }
+
+        return true;
+    }
+
+    private JsonObject BuildSeatTableJson()
+    {
+        PartyTable? table = _session.Table;
+        IReadOnlyList<Character> party = _session.Screen == Screen.Party
+            ? _session.Party
+            : _session.Runner?.State.Party ?? [];
+        return new JsonObject
+        {
+            ["active"] = table is not null,
+            ["leader"] = table?.Leader,
+            ["waiting"] = table?.Waiting(_session),
+            ["seats"] = table is null
+                ? new JsonArray()
+                : new JsonArray(table.Seats.Select(seat => (JsonNode)SeatJson(seat, party)).ToArray()),
+        };
+    }
+
+    private JsonObject SeatJson(Seat seat, IReadOnlyList<Character>? party = null)
+    {
+        party ??= _session.Screen == Screen.Party ? _session.Party : _session.Runner?.State.Party ?? [];
+        return new JsonObject
+        {
+            ["member"] = seat.Member,
+            ["key"] = seat.Key,
+            ["name"] = seat.Name,
+            ["connected"] = seat.Connected,
+            ["external"] = seat.External,
+            ["characters"] = new JsonArray(seat.Characters.Select(idx => (JsonNode)idx).ToArray()),
+            ["characterNames"] = new JsonArray(seat.Characters
+                .Where(idx => idx >= 0 && idx < party.Count)
+                .Select(idx => (JsonNode)party[idx].Name)
+                .ToArray()),
+        };
     }
 
     [DebugCommand("tales.heal", Description = "Restore all party tracks to maximum and clear conditions.")]

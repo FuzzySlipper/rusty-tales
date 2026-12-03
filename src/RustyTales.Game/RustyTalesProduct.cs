@@ -137,7 +137,12 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
     private void Publish()
     {
         _view.Show(_session);
-        _session.Wake.Observe(_session);
+        PendingTurn turn = _session.Wake.Observe(_session);
+        if (_session.Table is PartyTable table && !_session.Hosting.Active)
+        {
+            table.ViewSent(_session, turn.TurnId);
+        }
+
         JsonObject projection = SessionProjection.Build(_session, (set, asset) => _images.Url(set, asset));
         projection["hosting"] = _session.Hosting.Readout(_engine);
         UiValue value = SessionProjection.ToUiValue(projection);

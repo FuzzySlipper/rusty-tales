@@ -208,6 +208,30 @@ internal static class GameCommands
                 throw new PayloadException("the payload must be an object with an \"action\"");
             }
 
+            string action = Text(payload, "action");
+            if (action == "console")
+            {
+                string raw = Text(payload, "command").Trim();
+                if (!ConsoleCommands.TryTranslate(session, raw, out System.Text.Json.Nodes.JsonObject? translated, out string? localNotice))
+                {
+                    return new ActionReply(false, localNotice ?? $"Could not run '{raw}'.");
+                }
+
+                if (translated is null)
+                {
+                    return new ActionReply(true, localNotice);
+                }
+
+                using JsonDocument translatedDoc = JsonDocument.Parse(translated.ToJsonString());
+                ActionReply reply = Apply(session, engine, table, member, translatedDoc.RootElement, seen);
+                if (reply.Accepted && string.Equals((string?)translated["action"], "inventory", StringComparison.Ordinal))
+                {
+                    return new ActionReply(true, ConsoleCommands.DescribeInventory(session, session.InventoryMember));
+                }
+
+                return reply;
+            }
+
             return Apply(session, engine, table, member, payload, seen);
         }
         catch (PayloadException exception)
@@ -252,6 +276,19 @@ internal static class GameCommands
         if (action == "pass-lead")
         {
             return table.PassLead((uint)Integer(payload, "to"));
+        }
+
+        if (action == "chat")
+        {
+            string text = Text(payload, "text").Trim();
+            string speaker = table.SeatOf(member)?.Name ?? $"player {member}";
+            if (session.Hosting.Active && member == PartyTable.HostMember)
+            {
+                return session.Hosting.Chat(engine, text);
+            }
+
+            session.Log.Add($"{speaker}: {text}");
+            return null;
         }
 
         // At an event menu or member-selected check a choice is a vote; the party's choice runs once it is settled.
