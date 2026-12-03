@@ -12,16 +12,17 @@ Totally new artwork built with one unified 3D mannequin pose (`hands: "relaxed"`
 - **Mesh & VDTM:** `32,000` tris (`h/320` voxel remesh, `thicken=1.0`), Pass 2 proxy-guided orbit refinement (`--refine-only`, seed `510201`), `768px` max texture dimension (`24` views, `9.12 MB` `.rvdtm`), clips `idle,walk,attack,recoil`, sockets `weapon_l,weapon_r,head_attach`.
 - **Modular parametric hand slots (automatic on every humanoid `vdtm-pack` + `vdtm-export`):** Exact planar wrist slicing at `-6.8 cm` along each forearm (`hand_parts.py`) splits `hand_r`/`hand_l` cleanly for zero-ms switching to Catmull-Clark parametric `fist_r`/`fist_l` and `open_r`/`open_l` (`assets/parametric_hands.npz`, regenerated via `node scripts/bake_parametric_hands.mjs`), auto-centered on the cut-ring centroid, auto-scaled from bilateral baked hand breadth, and shaded with a procedural 3-stop `shadow -> mid -> lit` skin palette sampled from the calibrated orbit cutouts (baked into both `.rvdtm` `skin_palette` and `.vdtm.glb` `COLOR_0` for `RustyTales.Game` `VdtmFigure.SetHands`).
 
-| Metric | Pass 1 (mannequin guide) | Pass 2 (`--refine-only`, shipped) |
+| Metric | Pass 1 (mannequin guide) | Pass 2 (`--refine-only`, matched `ref_front` + head reg) |
 | --- | --- | --- |
-| Alignment IoU (`fit.align_iou`) | `0.8817` | **`0.9346`** |
-| Multi-view agreement (`fit.views_agree.mean`) | `0.9597` (`min 0.9448`) | **`0.9713`** (`min 0.9548`) |
-| Perforation (`fit.perforation.holes_mean`) | `0.21` | **`0.04`** (`max area 0.0003`) |
-| Paint cut off by mesh (`fit.paint_cut_off.mean`) | `5.88%` | **`3.37%`** |
-| Mesh without paint (`fit.proxy_without_paint.mean`) | `5.69%` | **`2.58%`** |
-| Own-view MAE (`own_view.mae`) | `7.69` (`head 4.91`) | **`4.89`** (`head 4.65`, `torso 4.42`) |
+| Alignment IoU (`fit.align_iou`) | `0.8817` | **`0.9400`** |
+| Multi-view agreement (`fit.views_agree.mean`) | `0.9597` (`min 0.9448`) | **`0.9705`** (`min 0.9549`) |
+| Perforation (`fit.perforation.holes_mean`) | `0.21` | **`0.17`** (`max area 0.0001`) |
+| Paint cut off by mesh (`fit.paint_cut_off.mean`) | `5.88%` | **`2.49%`** |
+| Mesh without paint (`fit.proxy_without_paint.mean`) | `5.69%` | **`2.68%`** |
+| Own-view MAE (`own_view.mae`) | `7.69` (`head 4.91`) | **`4.89`** (`worst block 13.03`, `worst view 7.15`) |
+| Rotation `pop_ratio` (`pitch 0°` / `60°`) | — | **`5.97`** / **`3.33`** (`head hard_switch 0.0024` / `0.0002`) |
 | `walk` stretch / inside-out | `0.06%` / `0.01%` (`p99 1.141`) | **`0.06%` / `0.01%`** (`p99 1.139`) |
-| `attack` stretch / inside-out | `1.57%` / `0.04%` (`p99 1.260`) | **`1.58%` / `0.04%`** (`p99 1.259`) |
+| `attack` stretch / inside-out | `1.57%` / `0.04%` (`p99 1.260`) | **`1.58%` / `0.04%`** (`p99 1.258`) |
 | Engine `rusty asset check` | — | **`admitted: true`**, `diagnostics: []` |
 
 ### Rebuild (current pipeline)
