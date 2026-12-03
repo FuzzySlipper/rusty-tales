@@ -57,9 +57,29 @@ internal sealed class VdtmShader : IDisposable
 }
 
 /// <summary>
+internal enum VdtmHandPose
+{
+    BakedOpen,
+    Fist,
+    SculptedOpen,
+    Hidden,
+}
+
+internal readonly record struct VdtmHandSlots(
+    ushort? HandR,
+    ushort? HandL,
+    ushort? FistR,
+    ushort? FistL,
+    ushort? OpenR,
+    ushort? OpenL)
+{
+    public bool HasAny => HandR.HasValue || HandL.HasValue || FistR.HasValue || FistL.HasValue || OpenR.HasValue || OpenL.HasValue;
+}
+
+/// <summary>
 /// One admitted Engine Bone-Local VDTM variant (<c>.vdtm.json</c>): its GPU-skinned
 /// 14-bone <c>.vdtm.glb</c> mesh, calibrated 2D color and 16-bit depth atlases,
-/// and calibrated product-shader material.
+/// calibrated product-shader material, and optional modular hand-slot material.
 /// </summary>
 internal sealed class VdtmVariant : IDisposable
 {
@@ -69,10 +89,12 @@ internal sealed class VdtmVariant : IDisposable
         RenderResource depthAtlas,
         RenderResource? fallbackAtlas,
         Material material,
+        Material? handPartMaterial,
         float heightM,
         float floorY,
         ushort bodySlot,
         ushort headSlot,
+        VdtmHandSlots handSlots,
         HashSet<string> clips)
     {
         Mesh = mesh;
@@ -80,10 +102,12 @@ internal sealed class VdtmVariant : IDisposable
         DepthAtlas = depthAtlas;
         FallbackAtlas = fallbackAtlas;
         Material = material;
+        HandPartMaterial = handPartMaterial;
         HeightM = heightM;
         FloorY = floorY;
         BodySlot = bodySlot;
         HeadSlot = headSlot;
+        HandSlots = handSlots;
         Clips = clips;
     }
 
@@ -97,6 +121,8 @@ internal sealed class VdtmVariant : IDisposable
 
     public Material Material { get; }
 
+    public Material? HandPartMaterial { get; }
+
     public float HeightM { get; }
 
     public float FloorY { get; }
@@ -105,12 +131,15 @@ internal sealed class VdtmVariant : IDisposable
 
     public ushort HeadSlot { get; }
 
+    public VdtmHandSlots HandSlots { get; }
+
     public HashSet<string> Clips { get; }
 
     public bool HasDistinctHeadSlot => HeadSlot != BodySlot;
 
     public void Dispose()
     {
+        HandPartMaterial?.Dispose();
         Material.Dispose();
         FallbackAtlas?.Dispose();
         DepthAtlas.Dispose();
@@ -290,6 +319,7 @@ internal sealed class VdtmArt : IDisposable
         RenderResource? depthAtlas = null;
         RenderResource? fallbackAtlas = null;
         Material? material = null;
+        Material? handPartMaterial = null;
         try
         {
             using (ContentReference meshRef = bundle.OpenReference(meshPath))
@@ -372,6 +402,12 @@ internal sealed class VdtmArt : IDisposable
             float floorY = root.TryGetProperty("floor_y", out JsonElement floorEl) ? (float)floorEl.GetDouble() : 0f;
             ushort bodySlot = 0;
             ushort headSlot = 1;
+            ushort? handRSlot = null;
+            ushort? handLSlot = null;
+            ushort? fistRSlot = null;
+            ushort? fistLSlot = null;
+            ushort? openRSlot = null;
+            ushort? openLSlot = null;
             if (root.TryGetProperty("slots", out JsonElement slotsEl))
             {
                 if (slotsEl.TryGetProperty("body", out JsonElement bEl))
@@ -383,6 +419,61 @@ internal sealed class VdtmArt : IDisposable
                 {
                     headSlot = (ushort)hEl.GetInt32();
                 }
+
+                if (slotsEl.TryGetProperty("hand_r", out JsonElement hrEl))
+                {
+                    handRSlot = (ushort)hrEl.GetInt32();
+                }
+
+                if (slotsEl.TryGetProperty("hand_l", out JsonElement hlEl))
+                {
+                    handLSlot = (ushort)hlEl.GetInt32();
+                }
+
+                if (slotsEl.TryGetProperty("fist_r", out JsonElement frEl))
+                {
+                    fistRSlot = (ushort)frEl.GetInt32();
+                }
+
+                if (slotsEl.TryGetProperty("fist_l", out JsonElement flEl))
+                {
+                    fistLSlot = (ushort)flEl.GetInt32();
+                }
+
+                if (slotsEl.TryGetProperty("open_r", out JsonElement orEl))
+                {
+                    openRSlot = (ushort)orEl.GetInt32();
+                }
+
+                if (slotsEl.TryGetProperty("open_l", out JsonElement olEl))
+                {
+                    openLSlot = (ushort)olEl.GetInt32();
+                }
+            }
+
+            VdtmHandSlots handSlots = new(handRSlot, handLSlot, fistRSlot, fistLSlot, openRSlot, openLSlot);
+            if (fistRSlot.HasValue || fistLSlot.HasValue || openRSlot.HasValue || openLSlot.HasValue)
+            {
+                Color skinColor = new(0.68f, 0.48f, 0.38f, 1f);
+                if (root.TryGetProperty("skin_tint", out JsonElement tintEl) && tintEl.ValueKind == JsonValueKind.Array && tintEl.GetArrayLength() >= 3)
+                {
+                    skinColor = new Color(
+                        (float)tintEl[0].GetDouble(),
+                        (float)tintEl[1].GetDouble(),
+                        (float)tintEl[2].GetDouble(),
+                        1f);
+                }
+
+                handPartMaterial = engine.Graphics.CreateMaterial(new MaterialRequest(
+                    skinColor,
+                    default,
+                    0.92f,
+                    new Color(1, 1, 1, 1),
+                    Vector3.Zero,
+                    0f,
+                    false,
+                    MaterialAlphaMode.Opaque,
+                    0f));
             }
 
             HashSet<string> clips = engine.Animation.ReadClips(mesh).ToArray()
@@ -412,10 +503,11 @@ internal sealed class VdtmArt : IDisposable
                 }
             }
 
-            return (new VdtmVariant(mesh, colorAtlas, depthAtlas, fallbackAtlas, material, heightM, floorY, bodySlot, headSlot, clips), wardrobe);
+            return (new VdtmVariant(mesh, colorAtlas, depthAtlas, fallbackAtlas, material, handPartMaterial, heightM, floorY, bodySlot, headSlot, handSlots, clips), wardrobe);
         }
         catch
         {
+            handPartMaterial?.Dispose();
             material?.Dispose();
             fallbackAtlas?.Dispose();
             depthAtlas?.Dispose();
@@ -457,6 +549,8 @@ internal sealed class VdtmFigure
     private AnimationInstance? _headInstance;
     private string? _clip;
     private bool _loop;
+    private VdtmHandPose _rightHand = VdtmHandPose.BakedOpen;
+    private VdtmHandPose _leftHand = VdtmHandPose.BakedOpen;
 
     public VdtmFigure(IAnimationService animation, VdtmShader shader, VdtmArt art, ulong objectId, ulong headObjectId)
     {
@@ -486,7 +580,7 @@ internal sealed class VdtmFigure
         }
 
         _bodyVariant = nextBody;
-        _animation.UpdateAnimatedMeshMaterials(new(_primary!, Bindings(nextBody, showBody: true, showHead: !splitHead)));
+        _animation.UpdateAnimatedMeshMaterials(new(_primary!, Bindings(nextBody, showBody: true, showHead: !splitHead, _rightHand, _leftHand)));
 
         if (splitHead)
         {
@@ -497,7 +591,7 @@ internal sealed class VdtmFigure
                 _headInstance = _animation.CreateInstance(new(_head, _headObjectId));
             }
 
-            _animation.UpdateAnimatedMeshMaterials(new(_head!, Bindings(nextHead, showBody: false, showHead: true)));
+            _animation.UpdateAnimatedMeshMaterials(new(_head!, Bindings(nextHead, showBody: false, showHead: true, VdtmHandPose.Hidden, VdtmHandPose.Hidden)));
         }
         else
         {
@@ -567,18 +661,69 @@ internal sealed class VdtmFigure
         }
     }
 
-    private MeshMaterialBinding[] Bindings(VdtmVariant variant, bool showBody, bool showHead)
+    /// <summary>Hard-switches either hand slot between baked open, closed fist, sculpted open, or hidden in 0 ms.</summary>
+    public void SetHands(VdtmHandPose right, VdtmHandPose left)
     {
-        if (!variant.HasDistinctHeadSlot)
+        if (_rightHand == right && _leftHand == left)
         {
-            return [new MeshMaterialBinding(variant.BodySlot, showBody || showHead ? variant.Material : _shader.Hidden)];
+            return;
         }
 
-        return
-        [
-            new MeshMaterialBinding(variant.BodySlot, showBody ? variant.Material : _shader.Hidden),
-            new MeshMaterialBinding(variant.HeadSlot, showHead ? variant.Material : _shader.Hidden),
-        ];
+        _rightHand = right;
+        _leftHand = left;
+        if (_primary is not null && _bodyVariant is not null)
+        {
+            bool splitHead = _head is not null;
+            _animation.UpdateAnimatedMeshMaterials(new(_primary, Bindings(_bodyVariant, showBody: true, showHead: !splitHead, _rightHand, _leftHand)));
+        }
+    }
+
+    private MeshMaterialBinding[] Bindings(VdtmVariant variant, bool showBody, bool showHead, VdtmHandPose rightHand, VdtmHandPose leftHand)
+    {
+        List<MeshMaterialBinding> bindings = [];
+        if (!variant.HasDistinctHeadSlot)
+        {
+            bindings.Add(new MeshMaterialBinding(variant.BodySlot, showBody || showHead ? variant.Material : _shader.Hidden));
+        }
+        else
+        {
+            bindings.Add(new MeshMaterialBinding(variant.BodySlot, showBody ? variant.Material : _shader.Hidden));
+            bindings.Add(new MeshMaterialBinding(variant.HeadSlot, showHead ? variant.Material : _shader.Hidden));
+        }
+
+        VdtmHandSlots hs = variant.HandSlots;
+        Material partMat = variant.HandPartMaterial ?? variant.Material;
+        if (hs.HandR is ushort hr)
+        {
+            bindings.Add(new MeshMaterialBinding(hr, showBody && rightHand == VdtmHandPose.BakedOpen ? variant.Material : _shader.Hidden));
+        }
+
+        if (hs.HandL is ushort hl)
+        {
+            bindings.Add(new MeshMaterialBinding(hl, showBody && leftHand == VdtmHandPose.BakedOpen ? variant.Material : _shader.Hidden));
+        }
+
+        if (hs.FistR is ushort fr)
+        {
+            bindings.Add(new MeshMaterialBinding(fr, showBody && rightHand == VdtmHandPose.Fist ? partMat : _shader.Hidden));
+        }
+
+        if (hs.FistL is ushort fl)
+        {
+            bindings.Add(new MeshMaterialBinding(fl, showBody && leftHand == VdtmHandPose.Fist ? partMat : _shader.Hidden));
+        }
+
+        if (hs.OpenR is ushort orSlot)
+        {
+            bindings.Add(new MeshMaterialBinding(orSlot, showBody && rightHand == VdtmHandPose.SculptedOpen ? partMat : _shader.Hidden));
+        }
+
+        if (hs.OpenL is ushort olSlot)
+        {
+            bindings.Add(new MeshMaterialBinding(olSlot, showBody && leftHand == VdtmHandPose.SculptedOpen ? partMat : _shader.Hidden));
+        }
+
+        return [.. bindings];
     }
 
     private void ApplyPlayback(string clip, bool loop, float fadeSeconds)
