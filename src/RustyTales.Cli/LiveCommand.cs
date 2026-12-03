@@ -556,7 +556,7 @@ internal static class LiveCommand
                     break;
                 }
 
-                JsonObject wake = ParseWakeQuery(context.Request, origin!);
+                JsonObject wake = ParseWakeRequest(context.Request, origin!);
                 byte[] okBytes = Encoding.UTF8.GetBytes("{\"ok\":true}\n");
                 context.Response.StatusCode = 200;
                 context.Response.ContentType = "application/json";
@@ -618,22 +618,37 @@ internal static class LiveCommand
         return TalesCli.Ok;
     }
 
-    /// <summary>Parses query parameters from a loopback Game wake request into the canonical wake JSON object.</summary>
-    internal static JsonObject ParseWakeQuery(HttpListenerRequest request, string origin)
+    /// <summary>Parses a loopback JSON POST wake from the Game into the canonical wake JSON object.</summary>
+    internal static JsonObject ParseWakeRequest(HttpListenerRequest request, string origin)
     {
-        string? Get(string name) => request.QueryString[name];
-        ulong turnId = ulong.TryParse(Get("turnId"), NumberStyles.None, CultureInfo.InvariantCulture, out ulong parsed) ? parsed : 0;
+        using StreamReader reader = new(request.InputStream, request.ContentEncoding ?? Encoding.UTF8);
+        string body = reader.ReadToEnd();
+        if (!string.IsNullOrWhiteSpace(body))
+        {
+            try
+            {
+                if (JsonNode.Parse(body) is JsonObject parsed)
+                {
+                    parsed["origin"] = origin;
+                    return parsed;
+                }
+            }
+            catch (JsonException)
+            {
+            }
+        }
+
         return new JsonObject
         {
-            ["turnId"] = turnId,
-            ["instance"] = Get("instance") ?? "rusty-tales",
+            ["turnId"] = 0UL,
+            ["instance"] = "rusty-tales",
             ["origin"] = origin,
-            ["screen"] = Get("screen") ?? "",
-            ["kind"] = Get("kind") ?? "",
-            ["seat"] = string.IsNullOrEmpty(Get("seat")) ? null : Get("seat"),
-            ["actor"] = string.IsNullOrEmpty(Get("actor")) ? null : Get("actor"),
-            ["campaign"] = string.IsNullOrEmpty(Get("campaign")) ? null : Get("campaign"),
-            ["summary"] = Get("summary") ?? "",
+            ["screen"] = "",
+            ["kind"] = "",
+            ["seat"] = null,
+            ["actor"] = null,
+            ["campaign"] = null,
+            ["summary"] = "",
         };
     }
 

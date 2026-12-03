@@ -95,7 +95,7 @@ public sealed class TurnWakeTests
             port = ((IPEndPoint)probe.LocalEndpoint).Port;
         }
 
-        List<string> receivedQueries = [];
+        List<(string Method, string? ContentType, string Body)> receivedPosts = [];
         using HttpListener listener = new();
         listener.Prefixes.Add($"http://127.0.0.1:{port}/");
         listener.Start();
@@ -106,9 +106,11 @@ public sealed class TurnWakeTests
                 try
                 {
                     HttpListenerContext ctx = listener.GetContext();
-                    lock (receivedQueries)
+                    using StreamReader reader = new(ctx.Request.InputStream, ctx.Request.ContentEncoding ?? Encoding.UTF8);
+                    string requestBody = reader.ReadToEnd();
+                    lock (receivedPosts)
                     {
-                        receivedQueries.Add(ctx.Request.Url?.Query ?? "");
+                        receivedPosts.Add((ctx.Request.HttpMethod, ctx.Request.ContentType, requestBody));
                     }
 
                     byte[] body = Encoding.UTF8.GetBytes("{\"ok\":true}");
@@ -164,12 +166,23 @@ public sealed class TurnWakeTests
             Assert.Equal(combatTurn.TurnId, session.Wake.LastDeliveredTurnId);
             Assert.True(session.Wake.DeliveryCount >= 1);
 
-            lock (receivedQueries)
+            lock (receivedPosts)
             {
-                Assert.Contains(receivedQueries, query =>
-                    query.Contains($"turnId={combatTurn.TurnId}", StringComparison.Ordinal)
-                    && query.Contains("kind=combat-action", StringComparison.Ordinal)
-                    && query.Contains("screen=combat", StringComparison.Ordinal));
+                Assert.Contains(receivedPosts, post =>
+                {
+                    if (!string.Equals(post.Method, "POST", StringComparison.OrdinalIgnoreCase)
+                        || post.ContentType is null
+                        || !post.ContentType.Contains("application/json", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return false;
+                    }
+
+                    using JsonDocument doc = JsonDocument.Parse(post.Body);
+                    JsonElement root = doc.RootElement;
+                    return root.GetProperty("turnId").GetUInt64() == combatTurn.TurnId
+                        && root.GetProperty("kind").GetString() == "combat-action"
+                        && root.GetProperty("screen").GetString() == "combat";
+                });
             }
 
             // Unreachable loopback receiver records LastError without throwing or stalling gameplay.

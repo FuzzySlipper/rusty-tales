@@ -1,4 +1,4 @@
-using System.Globalization;
+using System.Text;
 using System.Text.Json.Nodes;
 using Rusty.Engine;
 using RustyTales.Core.Campaigns;
@@ -35,18 +35,14 @@ internal sealed record PendingTurn(
 }
 
 /// <summary>
-/// Tracks monotonic turn transitions on a running <see cref="GameSession"/> and,
-/// when opted in via <c>tales.wake</c> or <c>TALES_WAKE_URL</c>, fires a
-/// non-blocking loopback wake over Engine <see cref="IHttpService"/>.
+/// Tracks monotonic turn transitions and table chat on a running <see cref="GameSession"/>
+/// and, when opted in via <c>tales.wake</c> or <c>TALES_WAKE_URL</c>, posts a non-blocking
+/// loopback JSON wake over Engine <see cref="IHttpService.Send"/>.
 /// </summary>
-/// <remarks>
-/// Uses <c>IHttpService.Get</c> with query parameters today because the pinned
-/// Engine SDK has no <c>Post</c> method yet; once <c>rusty-engine</c> #11368 lands
-/// <c>IHttpService.Post</c>, <see cref="StartTransfer"/> swaps directly to JSON POST.
-/// </remarks>
 internal sealed class TurnWake : IDisposable
 {
     private const string UserAgent = "rusty-tales-wake";
+    private const uint WakeTimeoutMilliseconds = 3_000;
 
     private ulong _nextTurnId;
     private ulong _lastObservedChatSeq;
@@ -238,47 +234,20 @@ internal sealed class TurnWake : IDisposable
         _queuedChat = null;
     }
 
-    /// <summary>Builds the loopback wake URL with query metadata (temporary until rusty-engine #11368 adds IHttpService.Post).</summary>
-    internal static string BuildWakeUrl(string baseUrl, PendingTurn turn)
-    {
-        List<string> pairs =
-        [
-            $"turnId={turn.TurnId.ToString(CultureInfo.InvariantCulture)}",
-            $"instance={Uri.EscapeDataString(turn.Instance)}",
-            $"screen={Uri.EscapeDataString(turn.Screen)}",
-            $"kind={Uri.EscapeDataString(turn.Kind)}",
-        ];
-        if (!string.IsNullOrEmpty(turn.Seat))
-        {
-            pairs.Add($"seat={Uri.EscapeDataString(turn.Seat)}");
-        }
-
-        if (!string.IsNullOrEmpty(turn.Actor))
-        {
-            pairs.Add($"actor={Uri.EscapeDataString(turn.Actor)}");
-        }
-
-        if (!string.IsNullOrEmpty(turn.Campaign))
-        {
-            pairs.Add($"campaign={Uri.EscapeDataString(turn.Campaign)}");
-        }
-
-        if (!string.IsNullOrEmpty(turn.Summary))
-        {
-            string clipped = turn.Summary.Length > 200 ? turn.Summary[..200] : turn.Summary;
-            pairs.Add($"summary={Uri.EscapeDataString(clipped)}");
-        }
-
-        char sep = baseUrl.Contains('?', StringComparison.Ordinal) ? '&' : '?';
-        return $"{baseUrl}{sep}{string.Join('&', pairs)}";
-    }
-
-    private void StartTransfer(IEngineContext engine, string baseUrl, PendingTurn turn)
+    private void StartTransfer(IEngineContext engine, string url, PendingTurn turn)
     {
         try
         {
-            string requestUrl = BuildWakeUrl(baseUrl, turn);
-            _transfer = engine.Http.Get(new HttpGetRequest(requestUrl, UserAgent, "application/json", "", ""));
+            byte[] body = Encoding.UTF8.GetBytes(turn.ToJson().ToJsonString());
+            _transfer = engine.Http.Send(new HttpSendRequest(
+                HttpSendMethod.Post,
+                url,
+                "application/json",
+                body,
+                UserAgent,
+                "application/json",
+                "",
+                WakeTimeoutMilliseconds));
             _inFlightTurnId = turn.TurnId;
             _inFlightKind = turn.Kind;
         }
