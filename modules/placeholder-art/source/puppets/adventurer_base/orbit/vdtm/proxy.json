@@ -2,7 +2,7 @@
   "status": "ok",
   "proxy_glb": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_base/orbit/vdtm/proxy.glb",
   "raw_glb": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_base/orbit/vdtm/proxy_raw.glb",
-  "mesh_seconds": 29.34,
+  "mesh_seconds": 28.3,
   "views": [
     "front",
     "back",
@@ -15,10 +15,10 @@
     "pitch_deg": 25.0,
     "pitch_correct": true,
     "scale_y": 1.10338,
-    "shared_side_px": 1149,
+    "shared_side_px": 1141,
     "shared_y_span": [
-      85,
-      1129
+      88,
+      1125
     ],
     "out_size": 518,
     "pad_factor": 1.1

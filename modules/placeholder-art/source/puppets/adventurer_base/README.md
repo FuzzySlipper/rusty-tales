@@ -36,16 +36,22 @@ earlier builds of this figure and is kept as a record.
 1. `mannequin -- --template modular-base-front --hands relaxed --hand-turn 45 --pitch 25`:
    five-fingered hands hanging palms to the body, turned 45 degrees to match the painting.
    Open it in the Studio's mannequin editor to change the hands, the turn or the body.
-2. `reference -- --over-mannequin --seeds 4121,4122,4123`: drafts painted over that 3D
-   mannequin seen from the front (`mannequin.png`), then `reference -- --pick-source 4121`.
+2. `reference -- --over-mannequin --denoise 0.66 --seeds 4141,4142,4143,4144,4145,4146`: drafts
+   painted over that 3D mannequin seen from the front (`mannequin.png`), with the hands part of
+   the prompt written from the mannequin. Then `reference -- --pick-source 4141`, which writes
+   `reference_check.png`: the painting with the mannequin's outline on it (figure overlap
+   `0.85`, hands `0.76`).
 3. `orbit-guide`, the orbit (`orbit run --seed 410201`, prompt in `orbit/prompt.txt`),
    `orbit-bank`, `proxy-mesh -- --tris 32000 --voxel-div 320`, `rig`,
    `vdtm-pack -- --max-tex-dim 768 --max-vram-mb 40 --clips idle,walk,attack,recoil`, `vdtm-export`.
 
-This is a first pass only (no `--refine-only` yet): alignment IoU `0.860`,
-mesh without paint `6.9%`, own-view MAE `8.49`. In the front view the
-painted hands sit on the mannequin's hands; in other views the orbit still
-moves them. The mannequin's body is much slimmer than the painted figure.
+Earlier rounds in `generation.json` are kept: 4111-4123 were painted with a hand-written
+subject that asked for different hands from the mannequin's, and 4131-4136 at repaint strength
+0.8, which holds the mannequin loosely.
+
+This is a first pass only (no `--refine-only` yet): alignment IoU `0.863`, mesh without paint
+`6.9%`, own-view MAE `8.96`. The orbit's paintings overlap the guide `0.80` over the whole
+figure and `0.61` at the hands (`0.77` and `0.54` before the painting and mannequin agreed).
 
 ## Second pass (2026-12-02)
 
