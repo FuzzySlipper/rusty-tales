@@ -1,45 +1,45 @@
 {
-  "mean_iou": 0.907,
+  "mean_iou": 0.8598,
   "per_facing_iou": [
+    0.898,
+    0.823,
+    0.897,
+    0.857,
+    0.864,
     0.86,
-    0.839,
-    0.915,
-    0.941,
-    0.96,
-    0.949,
-    0.914,
-    0.876
+    0.853,
+    0.827
   ],
   "params": [
-    -9.0,
-    -1.0,
-    1.07,
-    1.045,
-    1.06,
-    0.008,
-    -0.008,
+    -5.0,
+    0.0,
+    0.99,
+    1.01,
+    0.965,
+    0.0,
+    -0.012,
     0.008
   ],
   "facings_tried": [
     {
       "yaw": 0.0,
-      "coarse_iou": 0.7809,
-      "refined_iou": 0.907
+      "coarse_iou": 0.8216,
+      "refined_iou": 0.8598
     },
     {
       "yaw": 90.0,
-      "coarse_iou": 0.5234,
-      "refined_iou": 0.7399
+      "coarse_iou": 0.5025,
+      "refined_iou": 0.7382
     },
     {
       "yaw": 180.0,
-      "coarse_iou": 0.7082,
-      "refined_iou": 0.7399
+      "coarse_iou": 0.7294,
+      "refined_iou": 0.7377
     },
     {
       "yaw": 270.0,
-      "coarse_iou": 0.5241,
-      "refined_iou": 0.9055
+      "coarse_iou": 0.5041,
+      "refined_iou": 0.7387
     }
   ]
 }

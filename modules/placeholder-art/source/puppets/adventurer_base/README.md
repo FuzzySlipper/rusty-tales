@@ -28,6 +28,25 @@ An unarmed, unarmored neutral humanoid base body in the **Rusty Dagger** concept
 | Mesh-fitted skeleton (`orbit/vdtm/fitted_joints.json`) | Neck `+10.9 cm`, head `+6.7 cm`, shoulders `+7.3 cm`, elbows `+8.6 cm`, wrists `+7.6 cm`, boots aligned |
 | Engine `rusty asset check` (`export/adventurer_base.vdtm.glb`) | `admitted: true`, `diagnostics: []` |
 
+## Current build (2026-12-02, late): hands on the mannequin
+
+Rebuilt from the mannequin stage on. Everything below this section describes
+earlier builds of this figure and is kept as a record.
+
+1. `mannequin -- --template modular-base-front --hands relaxed --hand-turn 45 --pitch 25`:
+   five-fingered hands hanging palms to the body, turned 45 degrees to match the painting.
+   Open it in the Studio's mannequin editor to change the hands, the turn or the body.
+2. `reference -- --over-mannequin --seeds 4121,4122,4123`: drafts painted over that 3D
+   mannequin seen from the front (`mannequin.png`), then `reference -- --pick-source 4121`.
+3. `orbit-guide`, the orbit (`orbit run --seed 410201`, prompt in `orbit/prompt.txt`),
+   `orbit-bank`, `proxy-mesh -- --tris 32000 --voxel-div 320`, `rig`,
+   `vdtm-pack -- --max-tex-dim 768 --max-vram-mb 40 --clips idle,walk,attack,recoil`, `vdtm-export`.
+
+This is a first pass only (no `--refine-only` yet): alignment IoU `0.860`,
+mesh without paint `6.9%`, own-view MAE `8.49`. In the front view the
+painted hands sit on the mannequin's hands; in other views the orbit still
+moves them. The mannequin's body is much slimmer than the painted figure.
+
 ## Second pass (2026-12-02)
 
 The orbit was painted twice. The first pass used the capsule mannequin as its

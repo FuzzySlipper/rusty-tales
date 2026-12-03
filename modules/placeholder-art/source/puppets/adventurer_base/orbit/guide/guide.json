@@ -7,9 +7,9 @@
   "pitch_deg": 25.0,
   "path": "level",
   "lighting": "even",
-  "hands": "open",
+  "hands": "relaxed",
   "refs": {
     "front": "ref_front.png"
   },
-  "guide_sha": "2c6e05629afb1799"
+  "guide_sha": "28b6b6571cdf2777"
 }

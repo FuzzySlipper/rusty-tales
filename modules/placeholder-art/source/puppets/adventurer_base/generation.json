@@ -3,7 +3,7 @@
   "name": "Modular Base Adventurer (Rusty Dagger Style)",
   "template": {
     "id": "modular-base-front",
-    "template_sha": "a0aae9bcc86e446b",
+    "template_sha": "3684248859090560",
     "pose_sha": "93991a09c1401763"
   },
   "style": {
@@ -36,14 +36,20 @@
     "prefix": "Painting style of Larry Elmore, Brom style, gothic fantasy illustration, dark_fantasy_illustration.",
     "suffix": "Drawn and painted as a vivid, punchy 1990s PC fantasy role-playing game character sheet: confident dark-umber pen-and-ink contour lines, fine crosshatching only inside cloth folds and overhangs, opaque matte gouache colour planes (4 to 6 distinct value groups per material), well-lit expressive readable face in warm shaded skin tones with no pitch-black shadow obscuring the eyes, avoiding glossy photorealistic airbrushing."
   },
-  "subject": "An athletic medieval fantasy adventurer in his late twenties with short tousled dark-brown hair, clean-shaven strong well-lit face and steady eyes, wearing simple fitted modular base underclothes: a trim oatmeal-linen arming tunic with laced collar and fitted sleeves, a plain dark-brown leather belt with small brass buckle, fitted slate-charcoal wool breeches, and simple mid-calf dark-brown leather boots; no armor, no cape, no cloak, no pauldrons, no helmet, no weapon, natural adult proportions",
+  "subject": "An athletic medieval fantasy adventurer in his late twenties with short tousled dark-brown hair, clean-shaven strong well-lit face and steady eyes, wearing simple fitted modular base underclothes: a trim oatmeal-linen arming tunic with laced collar and fitted sleeves, a plain dark-brown leather belt with small brass buckle, fitted slate-charcoal wool breeches, and simple mid-calf dark-brown leather boots; no armor, no cape, no cloak, no pauldrons, no helmet, no weapon, natural adult proportions, arms hanging relaxed at the sides with the palms turned in toward the thighs, thumbs pointing forward and fingers slightly curled",
   "colours": {},
-  "prompt": "Painting style of Larry Elmore, Brom style, gothic fantasy illustration, dark_fantasy_illustration. An athletic medieval fantasy adventurer in his late twenties with short tousled dark-brown hair, clean-shaven strong well-lit face and steady eyes, wearing simple fitted modular base underclothes: a trim oatmeal-linen arming tunic with laced collar and fitted sleeves, a plain dark-brown leather belt with small brass buckle, fitted slate-charcoal wool breeches, and simple mid-calf dark-brown leather boots; no armor, no cape, no cloak, no pauldrons, no helmet, no weapon, natural adult proportions full-length figure shown as the front view of a costume fitting or character turnaround sheet, standing upright in a symmetrical neutral A-pose facing straight toward the viewer, head level looking straight ahead, feet planted shoulder-width apart with clear empty space between both legs and both boots fully visible, both arms hanging relaxed and straight slightly outward away from the body with a clear wide gap of background between each arm and the torso and hips, both hands open and relaxed with fingers slightly curved, empty hands holding nothing, isolated on a plain flat solid pure bright green background (#00FF00), soft even overhead studio lighting on both sides equally, no floor shadow, no scenery, no text, no border Drawn and painted as a vivid, punchy 1990s PC fantasy role-playing game character sheet: confident dark-umber pen-and-ink contour lines, fine crosshatching only inside cloth folds and overhangs, opaque matte gouache colour planes (4 to 6 distinct value groups per material), well-lit expressive readable face in warm shaded skin tones with no pitch-black shadow obscuring the eyes, avoiding glossy photorealistic airbrushing.",
+  "prompt": "Painting style of Larry Elmore, Brom style, gothic fantasy illustration, dark_fantasy_illustration. An athletic medieval fantasy adventurer in his late twenties with short tousled dark-brown hair, clean-shaven strong well-lit face and steady eyes, wearing simple fitted modular base underclothes: a trim oatmeal-linen arming tunic with laced collar and fitted sleeves, a plain dark-brown leather belt with small brass buckle, fitted slate-charcoal wool breeches, and simple mid-calf dark-brown leather boots; no armor, no cape, no cloak, no pauldrons, no helmet, no weapon, natural adult proportions, arms hanging relaxed at the sides with the palms turned in toward the thighs, thumbs pointing forward and fingers slightly curled full-length figure shown as the front view of a costume fitting or character turnaround sheet, standing upright in a symmetrical neutral A-pose facing straight toward the viewer, head level looking straight ahead, feet planted shoulder-width apart with clear empty space between both legs and both boots fully visible, both arms hanging relaxed and straight slightly outward away from the body with a clear wide gap of background between each arm and the torso and hips, both hands open and relaxed with fingers slightly curved, empty hands holding nothing, isolated on a plain flat solid pure bright green background (#00FF00), soft even overhead studio lighting on both sides equally, no floor shadow, no scenery, no text, no border Drawn and painted as a vivid, punchy 1990s PC fantasy role-playing game character sheet: confident dark-umber pen-and-ink contour lines, fine crosshatching only inside cloth folds and overhangs, opaque matte gouache colour planes (4 to 6 distinct value groups per material), well-lit expressive readable face in warm shaded skin tones with no pitch-black shadow obscuring the eyes, avoiding glossy photorealistic airbrushing.",
   "host": "192.168.1.20:8188",
   "candidates": {
     "4101": "candidates/seed-4101.png",
     "4102": "candidates/seed-4102.png",
-    "4103": "candidates/seed-4103.png"
+    "4103": "candidates/seed-4103.png",
+    "4111": "candidates/seed-4111.png",
+    "4112": "candidates/seed-4112.png",
+    "4113": "candidates/seed-4113.png",
+    "4121": "candidates/seed-4121.png",
+    "4122": "candidates/seed-4122.png",
+    "4123": "candidates/seed-4123.png"
   },
   "rounds": [
     {
@@ -65,7 +71,47 @@
       ],
       "note": "",
       "picked_seed": 4102
+    },
+    {
+      "round": 2,
+      "template": {
+        "id": "modular-base-front",
+        "template_sha": "3684248859090560",
+        "pose_sha": "93991a09c1401763"
+      },
+      "from": null,
+      "strength": null,
+      "denoise": 0.8,
+      "subject": "An athletic medieval fantasy adventurer in his late twenties with short tousled dark-brown hair, clean-shaven strong well-lit face and steady eyes, wearing simple fitted modular base underclothes: a trim oatmeal-linen arming tunic with laced collar and fitted sleeves, a plain dark-brown leather belt with small brass buckle, fitted slate-charcoal wool breeches, and simple mid-calf dark-brown leather boots; no armor, no cape, no cloak, no pauldrons, no helmet, no weapon, natural adult proportions, arms hanging relaxed at the sides with the palms turned in toward the thighs, thumbs pointing forward and fingers slightly curled",
+      "prompt": "Painting style of Larry Elmore, Brom style, gothic fantasy illustration, dark_fantasy_illustration. An athletic medieval fantasy adventurer in his late twenties with short tousled dark-brown hair, clean-shaven strong well-lit face and steady eyes, wearing simple fitted modular base underclothes: a trim oatmeal-linen arming tunic with laced collar and fitted sleeves, a plain dark-brown leather belt with small brass buckle, fitted slate-charcoal wool breeches, and simple mid-calf dark-brown leather boots; no armor, no cape, no cloak, no pauldrons, no helmet, no weapon, natural adult proportions, arms hanging relaxed at the sides with the palms turned in toward the thighs, thumbs pointing forward and fingers slightly curled full-length figure shown as the front view of a costume fitting or character turnaround sheet, standing upright in a symmetrical neutral A-pose facing straight toward the viewer, head level looking straight ahead, feet planted shoulder-width apart with clear empty space between both legs and both boots fully visible, both arms hanging relaxed and straight slightly outward away from the body with a clear wide gap of background between each arm and the torso and hips, both hands open and relaxed with fingers slightly curved, empty hands holding nothing, isolated on a plain flat solid pure bright green background (#00FF00), soft even overhead studio lighting on both sides equally, no floor shadow, no scenery, no text, no border Drawn and painted as a vivid, punchy 1990s PC fantasy role-playing game character sheet: confident dark-umber pen-and-ink contour lines, fine crosshatching only inside cloth folds and overhangs, opaque matte gouache colour planes (4 to 6 distinct value groups per material), well-lit expressive readable face in warm shaded skin tones with no pitch-black shadow obscuring the eyes, avoiding glossy photorealistic airbrushing.",
+      "seeds": [
+        4111,
+        4112,
+        4113
+      ],
+      "note": "painted over the 3D mannequin with relaxed five-fingered hands, so pose and hands match the orbit guide",
+      "over": "mannequin-3d"
+    },
+    {
+      "round": 3,
+      "template": {
+        "id": "modular-base-front",
+        "template_sha": "3684248859090560",
+        "pose_sha": "93991a09c1401763"
+      },
+      "from": null,
+      "strength": null,
+      "denoise": 0.8,
+      "subject": "An athletic medieval fantasy adventurer in his late twenties with short tousled dark-brown hair, clean-shaven strong well-lit face and steady eyes, wearing simple fitted modular base underclothes: a trim oatmeal-linen arming tunic with laced collar and fitted sleeves, a plain dark-brown leather belt with small brass buckle, fitted slate-charcoal wool breeches, and simple mid-calf dark-brown leather boots; no armor, no cape, no cloak, no pauldrons, no helmet, no weapon, natural adult proportions, arms hanging relaxed at the sides with the palms turned in toward the thighs, thumbs pointing forward and fingers slightly curled",
+      "prompt": "Painting style of Larry Elmore, Brom style, gothic fantasy illustration, dark_fantasy_illustration. An athletic medieval fantasy adventurer in his late twenties with short tousled dark-brown hair, clean-shaven strong well-lit face and steady eyes, wearing simple fitted modular base underclothes: a trim oatmeal-linen arming tunic with laced collar and fitted sleeves, a plain dark-brown leather belt with small brass buckle, fitted slate-charcoal wool breeches, and simple mid-calf dark-brown leather boots; no armor, no cape, no cloak, no pauldrons, no helmet, no weapon, natural adult proportions, arms hanging relaxed at the sides with the palms turned in toward the thighs, thumbs pointing forward and fingers slightly curled full-length figure shown as the front view of a costume fitting or character turnaround sheet, standing upright in a symmetrical neutral A-pose facing straight toward the viewer, head level looking straight ahead, feet planted shoulder-width apart with clear empty space between both legs and both boots fully visible, both arms hanging relaxed and straight slightly outward away from the body with a clear wide gap of background between each arm and the torso and hips, both hands open and relaxed with fingers slightly curved, empty hands holding nothing, isolated on a plain flat solid pure bright green background (#00FF00), soft even overhead studio lighting on both sides equally, no floor shadow, no scenery, no text, no border Drawn and painted as a vivid, punchy 1990s PC fantasy role-playing game character sheet: confident dark-umber pen-and-ink contour lines, fine crosshatching only inside cloth folds and overhangs, opaque matte gouache colour planes (4 to 6 distinct value groups per material), well-lit expressive readable face in warm shaded skin tones with no pitch-black shadow obscuring the eyes, avoiding glossy photorealistic airbrushing.",
+      "seeds": [
+        4121,
+        4122,
+        4123
+      ],
+      "note": "painted over the 3D mannequin after fixing its mirrored right hand",
+      "over": "mannequin-3d"
     }
   ],
-  "picked_seed": 4102
+  "picked_seed": 4121
 }

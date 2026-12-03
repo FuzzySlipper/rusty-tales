@@ -3,7 +3,8 @@
   "archetype": "humanoid",
   "source": "template:modular-base-front",
   "height_m": 1.72,
-  "hands": "open",
+  "hands": "relaxed",
+  "hand_turn_deg": 45.0,
   "joints": {
     "head": [
       0.0,
@@ -87,9 +88,9 @@
     ]
   },
   "proportions": {
-    "head_rx": 0.1141,
-    "head_ry": 0.1386,
-    "head_rz": 0.1233,
+    "head_rx": 0.0797,
+    "head_ry": 0.097,
+    "head_rz": 0.0861,
     "neck": 0.0387,
     "chest": 0.155,
     "waist": 0.128,
