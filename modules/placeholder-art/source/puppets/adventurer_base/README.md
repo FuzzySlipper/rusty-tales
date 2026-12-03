@@ -1,8 +1,64 @@
 # adventurer_base (modular base VDTM character)
 
-An unarmed, unarmored neutral humanoid base body in the **Rusty Dagger** concept art style, built end-to-end through all 9 Pipeline Lineage stages (including the 3D `mannequin` stage) on 2026-12-02. It serves as the modular base figure onto which helmets, armor, outfits, and socketed weapons (`weapon_l`, `weapon_r`, `head_attach`) attach at runtime.
+An unarmed, unarmored neutral humanoid base body built end-to-end through all 9 Pipeline Lineage stages (unified 3D `mannequin` with palm-inward 5-fingered hands -> two-stage Qwen-Image 2.1 depth pose-lock + Krea 2 Turbo `rusty-dagger-style-v1-krea2` + BiRefNet matting -> H3 orbit -> fine `h/320` proxy + Pass 2 `--refine-only` -> `768px` 24-view VDTM). It serves as the modular base figure onto which helmets, armor, outfits, and socketed weapons (`weapon_l`, `weapon_r`, `head_attach`) attach at runtime.
 
-## Style & Resolution
+## Current build (2026-12-03): Qwen poselock + `rusty-dagger-style-v1-krea2` + palm-inward hands
+
+Totally new artwork built with one unified 3D mannequin pose (`hands: "relaxed"`, `hand_turn_deg: 0.0` — palms facing straight inward toward the thighs, thumbs forward, gently curled fingers, straight hip-width parallel boots) driving BOTH the initial front painting and the 360° orbit guide:
+
+- **Stage 1 (pose lock):** Qwen-Image 2.1 + Fun ControlNet Union (`qwen_image_2.1_int8_convrot.safetensors` + `qwen_image_2.1_fun_controlnet_union_int8_convrot.safetensors`, `832×1216`, 25 steps, `cfg 1.0`, pure `txt2img`, `strength 0.90`, `end 0.72`) conditioned directly on `mannequin_depth.png` + border-lock `mannequin_mask.png` on `#30343b` slate.
+- **Stage 2 (style & neural matte):** Krea 2 Turbo `img2img` (`8 steps`, `cfg 1.0`, `denoise 0.44`) with house-trained **`rusty-dagger-style-v1-krea2.safetensors` @ `0.60`** (`rd_gouache`) + `Retro_Dark_Fantasy_Illustration_krea2_3352765_epoch_8.safetensors` @ `0.35`, followed by ComfyUI `birefnet.safetensors` background matting so dark-slate breeches and leather never erode during chroma keying.
+- **Picked draft:** Seed `5102` from `5101–5104` (`figure agreement 0.870`, `hands 0.697`: `hand_r 0.687`, `hand_l 0.707`, recorded in `generation.json` and overlaid in `reference_check.png`).
+- **Mesh & VDTM:** `32,000` tris (`h/320` voxel remesh, `thicken=1.0`), Pass 2 proxy-guided orbit refinement (`--refine-only`, seed `510201`), `768px` max texture dimension (`24` views, `7.99 MB` `.rvdtm`), clips `idle,walk,attack,recoil`, sockets `weapon_l,weapon_r,head_attach`.
+
+| Metric | Pass 1 (mannequin guide) | Pass 2 (`--refine-only`, shipped) |
+| --- | --- | --- |
+| Alignment IoU (`fit.align_iou`) | `0.8817` | **`0.9346`** |
+| Multi-view agreement (`fit.views_agree.mean`) | `0.9597` (`min 0.9448`) | **`0.9713`** (`min 0.9548`) |
+| Perforation (`fit.perforation.holes_mean`) | `0.21` | **`0.04`** (`max area 0.0003`) |
+| Paint cut off by mesh (`fit.paint_cut_off.mean`) | `5.88%` | **`3.37%`** |
+| Mesh without paint (`fit.proxy_without_paint.mean`) | `5.69%` | **`2.58%`** |
+| Own-view MAE (`own_view.mae`) | `7.69` (`head 4.91`) | **`4.89`** (`head 4.65`, `torso 4.42`) |
+| `walk` stretch / inside-out | `0.06%` / `0.01%` (`p99 1.141`) | **`0.06%` / `0.01%`** (`p99 1.139`) |
+| `attack` stretch / inside-out | `1.57%` / `0.04%` (`p99 1.260`) | **`1.58%` / `0.04%`** (`p99 1.259`) |
+| Engine `rusty asset check` | — | **`admitted: true`**, `diagnostics: []` |
+
+### Rebuild (current pipeline)
+
+```bash
+CHAR=modules/placeholder-art/source/puppets/adventurer_base
+
+# 1. Verify 3D mannequin with palm-inward 5-fingered hands (mannequin.json)
+../puppet-studio/bin/puppet run "$CHAR" mannequin -- --pitch 25
+
+# 2. Two-stage Qwen poselock -> Krea 2 rusty-dagger-style-v1-krea2 + BiRefNet matte, then pick 5102
+../puppet-studio/bin/puppet run "$CHAR" reference -- --poselock --comfy 192.168.1.20:8188 \
+  --seeds 5101,5102,5103,5104 --finish warm-pulp --denoise 0.44 --style-strength 0.60 --retro-strength 0.35 \
+  --name "Modular Base Adventurer (Rusty Dagger v1)" --subject "<subject in generation.json>"
+../puppet-studio/bin/puppet run "$CHAR" reference -- --pick-source 5102
+
+# 3. Unified mannequin orbit guide, H3 360° orbit (seed 510201), and 24-view cutout bank
+../puppet-studio/bin/puppet run "$CHAR" orbit-guide
+PUPPET_STUDIO_COMFY=192.168.1.20:8188 ../puppet-studio/bin/puppet-studio orbit run "$CHAR" --comfy 192.168.1.20:8188 --seed 510201
+../puppet-studio/bin/puppet run "$CHAR" orbit-bank
+
+# 4. Fine 32k h/320 proxy mesh + Pass 2 proxy-guided orbit refinement
+PUPPET_STUDIO_COMFY=192.168.1.20:8188 ../puppet-studio/bin/puppet run "$CHAR" proxy-mesh -- --tris 32000 --voxel-div 320
+../puppet-studio/bin/puppet run "$CHAR" rig
+PUPPET_STUDIO_COMFY=192.168.1.20:8188 ../puppet-studio/bin/puppet run "$CHAR" proxy-mesh -- --refine-only
+
+# 5. Rig, pack 768px VDTM, export to Engine, and validate
+../puppet-studio/bin/puppet run "$CHAR" rig
+../puppet-studio/bin/puppet run "$CHAR" vdtm-pack -- --max-tex-dim 768 --max-vram-mb 40 --clips idle,walk,attack,recoil
+../puppet-studio/bin/puppet run "$CHAR" vdtm-export -- --name adventurer_base
+rusty asset check "$CHAR/export/adventurer_base.vdtm.glb"
+```
+
+---
+
+## Earlier builds (2026-12-02 archive)
+
+### Style & Resolution (earlier Brom/Elmore mix)
 
 - **Style:** `rusty-dagger-concept` (Krea 2 Turbo + Brom `0.35` + Larry Elmore `0.45` + Retro Dark Fantasy `0.45` LoRA mix — crisp dark-umber ink contour lines, matte 1990s PC RPG gouache planes, and a well-lit readable face).
 - **Template:** `modular-base-front` (symmetrical straight-on A-pose with wide arm-to-hip and leg separation).
