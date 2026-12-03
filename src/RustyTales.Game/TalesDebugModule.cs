@@ -35,6 +35,8 @@ public sealed class TalesDebugModule : IDebugCommandModule
         return DebugCommandResult.Success(string.Join('\n',
         [
             "tales.state                            Show screen, position, party, areas and events as JSON",
+            "tales.observe [sections]               Read full SessionProjection JSON, or comma-separated sections (e.g. position,log,menu,fight)",
+            "tales.act <json>                       Dispatch a tales.command.v1 JSON payload through GameCommands and return screen/notes/log delta",
             "tales.campaigns                        List available campaigns",
             "tales.start [campaign] [seed]          Open a campaign, auto-roll a valid party and enter play",
             "tales.play <command>                   Run an ordinary play command (forward, choose 1, leave, ...)",
@@ -84,6 +86,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
             };
             readout["party"] = new JsonArray(state.Party.Select(member => (JsonNode)member.Name).ToArray());
             readout["pendingMenu"] = state.PendingMenu?.QualifiedId;
+            readout["pendingAsk"] = state.PendingAsk?.QualifiedId;
             readout["pendingCheck"] = state.PendingCheck?.QualifiedId;
             readout["pendingPay"] = state.PendingPay?.QualifiedId;
             readout["pendingShop"] = state.PendingShop?.QualifiedId;
@@ -107,6 +110,165 @@ public sealed class TalesDebugModule : IDebugCommandModule
         }
 
         return DebugCommandResult.Success(readout.ToJsonString());
+    }
+
+    private static readonly HashSet<string> KnownObserveSections = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "screen", "status", "notes", "skin", "skins", "skinPicked", "volumes", "layout", "layoutPicked",
+        "uiScale", "layoutParts", "modules", "stable", "workbench", "table", "you", "waiting", "campaigns",
+        "hosting", "seed", "extensions", "campaignName", "rulesetId", "rulesetTitle", "importPolicy",
+        "partySize", "races", "classes", "creation", "draftScores", "items", "portraits", "party",
+        "fight", "position", "map", "menu", "ask", "actors", "recipes", "hud", "campaignActions",
+        "commands", "elapsedDays", "elapsedSteps", "training", "reclassClasses", "tavern", "vault",
+        "strandedHere", "shop", "temple", "inventory", "packs", "ended", "log", "picture", "music",
+        "viewEvent", "viewOptions", "view",
+    };
+
+    [DebugCommand("tales.observe", Description = "Read the live SessionProjection JSON (full, or filtered by comma-separated section names).")]
+    public DebugCommandResult Observe(string sections = "")
+    {
+        JsonObject projection = SessionProjection.Build(_session);
+        projection["hosting"] = _session.Hosting.Readout(_engine);
+
+        string trimmed = sections.Trim();
+        if (trimmed.Length == 0 || string.Equals(trimmed, "all", StringComparison.OrdinalIgnoreCase))
+        {
+            return DebugCommandResult.Success(projection.ToJsonString());
+        }
+
+        Dictionary<string, string> presentByLower = new(StringComparer.OrdinalIgnoreCase);
+        foreach (KeyValuePair<string, JsonNode?> entry in projection)
+        {
+            presentByLower[entry.Key] = entry.Key;
+        }
+
+        JsonObject filtered = new()
+        {
+            ["screen"] = projection["screen"]?.DeepClone(),
+        };
+        foreach (string rawToken in trimmed.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (presentByLower.TryGetValue(rawToken, out string? actualKey))
+            {
+                filtered[actualKey] = projection[actualKey]?.DeepClone();
+            }
+            else if (KnownObserveSections.Contains(rawToken))
+            {
+                string canonical = KnownObserveSections.First(name => string.Equals(name, rawToken, StringComparison.OrdinalIgnoreCase));
+                filtered[canonical] = null;
+            }
+            else
+            {
+                string available = string.Join(", ", projection.Select(entry => entry.Key));
+                return DebugCommandResult.Failure(
+                    DebugCommandStatus.InvalidArguments,
+                    $"Unknown observe section '{rawToken}'. Available on {_session.Screen.ToString().ToLowerInvariant()}: {available}.");
+            }
+        }
+
+        return DebugCommandResult.Success(filtered.ToJsonString());
+    }
+
+    [DebugCommand("tales.act", Description = "Dispatch a validated tales.command.v1 JSON payload (e.g. {\"action\":\"play\",\"command\":\"forward\"}).")]
+    public DebugCommandResult Act(string payloadJson)
+    {
+        if (string.IsNullOrWhiteSpace(payloadJson))
+        {
+            return DebugCommandResult.Failure(
+                DebugCommandStatus.InvalidArguments,
+                "Provide a tales.command.v1 JSON object, e.g. {\"action\":\"play\",\"command\":\"forward\"}.");
+        }
+
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(payloadJson);
+        }
+        catch (JsonException exception)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, $"Invalid JSON payload: {exception.Message}");
+        }
+
+        using (document)
+        {
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, "The tales.act payload must be a JSON object with an \"action\" field.");
+            }
+
+            List<string> logBefore = [.. _session.Log];
+            List<string> combatBefore = _session.Combat is CombatObservation combatSnap
+                ? combatSnap.Facts.Select(fact => fact.Describe()).ToList()
+                : [];
+
+            GameCommands.Run(_session, _engine, document.RootElement);
+            _publish();
+
+            if (_session.Notes.Count > 0 && _session.Notes[0].StartsWith("Ignored a tales.command.v1 payload", StringComparison.Ordinal))
+            {
+                return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, _session.Notes[0]);
+            }
+
+            List<string> logDelta = DiffSuffix(logBefore, _session.Log);
+            List<string> combatAfter = _session.Combat is CombatObservation combatNow
+                ? combatNow.Facts.Select(fact => fact.Describe()).ToList()
+                : [];
+            List<string> combatDelta = DiffSuffix(combatBefore, combatAfter);
+
+            JsonObject result = new()
+            {
+                ["screen"] = _session.Screen.ToString().ToLowerInvariant(),
+                ["notes"] = new JsonArray(_session.Notes.Select(note => (JsonNode)note).ToArray()),
+                ["logDelta"] = new JsonArray(logDelta.Select(line => (JsonNode)line).ToArray()),
+            };
+            if (combatDelta.Count > 0 || _session.Screen == Screen.Combat)
+            {
+                result["combatLogDelta"] = new JsonArray(combatDelta.Select(line => (JsonNode)line).ToArray());
+            }
+
+            return DebugCommandResult.Success(result.ToJsonString());
+        }
+    }
+
+    private static List<string> DiffSuffix(IReadOnlyList<string> before, IReadOnlyList<string> after)
+    {
+        if (after.Count == 0)
+        {
+            return [];
+        }
+
+        if (before.Count == 0)
+        {
+            return [.. after];
+        }
+
+        int maxOverlap = Math.Min(before.Count, after.Count);
+        for (int overlap = maxOverlap; overlap > 0; overlap--)
+        {
+            bool match = true;
+            int beforeStart = before.Count - overlap;
+            for (int index = 0; index < overlap; index++)
+            {
+                if (!string.Equals(before[beforeStart + index], after[index], StringComparison.Ordinal))
+                {
+                    match = false;
+                    break;
+                }
+            }
+
+            if (match)
+            {
+                List<string> added = [];
+                for (int index = overlap; index < after.Count; index++)
+                {
+                    added.Add(after[index]);
+                }
+
+                return added;
+            }
+        }
+
+        return [.. after];
     }
 
     [DebugCommand("tales.start", Description = "Quickstart a campaign by id/bundle (or default first) with an auto-rolled party.")]

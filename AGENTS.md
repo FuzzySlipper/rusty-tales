@@ -38,6 +38,12 @@ using the CLI**, not someone working in a visual editor. So:
 - Behavior is checked by scripted headless runs (`tales play`,
   `tales sim`) and golden transcripts. Don't build visual or
   human-interactive UI unless a task explicitly asks for it.
+- **No mouse-only play actions.** Every interactive gameplay action in the UI
+  should have a text/CLI equivalent reachable from both `tales` (`tales play`,
+  `tales live`) and the in-game `>_` console (for example, addressing pack
+  grid cells or combat actions by command rather than requiring drag-and-drop
+  or canvas clicks). That keeps agent proxy play and keyboard-first play on
+  the same semantic surface.
 
 ## Ownership
 

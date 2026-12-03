@@ -188,6 +188,10 @@ internal static class TalesCli
               shows the complete grammar and JSON shape. Use combat control ... auto for a persistent takeover.
               --save writes the state at the end, including a pending fight; --load continues a save exactly.
               --fail-on-refusal turns scripted command refusals into diagnostics and exit code 1.
+          tales live list|observe|act|play|cmd [...] [--origin <url> | --instance <id>] [--json]
+              Experimental proxy-player bridge to a running Game's live-debug endpoint: discovers local
+              `rusty dev` sessions, reads full or section-filtered SessionProjection JSON (`observe`),
+              and dispatches validated `tales.command.v1` JSON payloads (`act`) or play/debug commands.
 
         Every command accepts --json for structured output.
 
@@ -235,6 +239,8 @@ internal static class TalesCli
                 return MapCommand.Run(args.Skip(1).ToList(), printer, workingDirectory);
             case "play":
                 return PlayCommand.Run(args.Skip(1), printer, workingDirectory);
+            case "live":
+                return LiveCommand.Run(args.Skip(1).ToList(), printer, workingDirectory);
             case "workbench":
                 return WorkbenchCommand.Run(args.Skip(1), printer, workingDirectory);
             case "review":

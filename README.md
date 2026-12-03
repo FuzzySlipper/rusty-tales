@@ -82,9 +82,11 @@ no `--project` flag. Module edits reload as content bundles without a restart.
 - **Multiplayer:** host from the title screen's **Play together** panel and
   share the invite; the host runs Core, players vote on menus and control their
   own characters in combat.
-- **Dev console:** under `rusty dev --live-debug`, `rusty-live-debug` exposes
-  `tales.help`, `tales.campaigns`, `tales.start`, `tales.play`, `tales.goto`,
-  `tales.tp`, `tales.event`, `tales.heal`, `tales.combat-view`, and `tales.quit`.
+- **Dev console & live CLI:** under `rusty dev --live-debug`, `rusty-live-debug`
+  exposes `tales.help`, `tales.state`, `tales.observe`, `tales.act`,
+  `tales.campaigns`, `tales.start`, `tales.play`, `tales.goto`, `tales.tp`,
+  `tales.event`, `tales.heal`, `tales.combat-view`, and `tales.quit` (also
+  reachable via `tales live list|observe|act|play|cmd`).
 
 ---
 

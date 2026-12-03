@@ -450,7 +450,11 @@ internal sealed class PlaytestSession : IDisposable
 
     private static (int ExitCode, string Stdout, string Stderr) RunLiveDebugRaw(SessionInfo session, string command, int timeoutMs)
     {
-        string origin = LocalOriginFor(session);
+        return RunLiveDebug(LocalOriginFor(session), command, timeoutMs);
+    }
+
+    internal static (int ExitCode, string Stdout, string Stderr) RunLiveDebug(string origin, string command, int timeoutMs = 15_000)
+    {
         return RunProcess(
             ContentPacker.FindLiveDebug(),
             ["--origin", origin, "--command", command],
@@ -459,7 +463,7 @@ internal sealed class PlaytestSession : IDisposable
             timeoutMs: timeoutMs);
     }
 
-    private static string LocalOriginFor(SessionInfo session)
+    internal static string LocalOriginFor(SessionInfo session)
     {
         if (session.Port > 0)
         {
@@ -469,7 +473,7 @@ internal sealed class PlaytestSession : IDisposable
         return session.Url.TrimEnd('/');
     }
 
-    private static List<SessionInfo> DiscoverRunningSessions()
+    internal static List<SessionInfo> DiscoverRunningSessions()
     {
         (int exitCode, string stdout, _) = RunProcess(
             ContentPacker.FindRusty(),
@@ -642,7 +646,7 @@ internal sealed class PlaytestSession : IDisposable
         return null;
     }
 
-    private static string? ExtractJsonPayload(string text)
+    internal static string? ExtractJsonPayload(string text)
     {
         string trimmed = text.Trim();
         if (trimmed.Length == 0)

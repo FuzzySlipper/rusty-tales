@@ -2,6 +2,7 @@ using System.Text.Json;
 using Rusty.Engine;
 using Rusty.Engine.Debugging;
 using Rusty.Engine.Testing;
+using RustyTales.Cli;
 using RustyTales.Core.Campaigns;
 using RustyTales.Game;
 
@@ -195,5 +196,133 @@ public sealed class DebugConsoleTests
             Assert.NotNull(session.DraftScores);
             Assert.False(firstRoll.All(kv => session.DraftScores![kv.Key] == kv.Value));
         });
+    }
+
+    [Fact]
+    public void ObserveAndActDriveRunningGameThroughExplorationAndManualCombat()
+    {
+        using TempModules scratch = new();
+        List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
+            .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+            .ToList();
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(library);
+            TalesDebugModule debug = new(session, engine, () => { });
+
+            // On title screen, observe returns campaigns and allows filtered sections (including absent play/combat sections as null).
+            session.Refresh();
+            DebugCommandResult titleObs = debug.Observe("campaigns,fight,position");
+            Assert.True(titleObs.Succeeded, titleObs.Message);
+            using (JsonDocument doc = JsonDocument.Parse(titleObs.Message))
+            {
+                Assert.Equal("title", doc.RootElement.GetProperty("screen").GetString());
+                Assert.True(doc.RootElement.GetProperty("campaigns").GetArrayLength() >= 1);
+                Assert.Equal(JsonValueKind.Null, doc.RootElement.GetProperty("fight").ValueKind);
+                Assert.Equal(JsonValueKind.Null, doc.RootElement.GetProperty("position").ValueKind);
+            }
+
+            // Unknown section names are refused with InvalidArguments.
+            DebugCommandResult badSection = debug.Observe("definitely_not_a_section");
+            Assert.False(badSection.Succeeded);
+            Assert.Equal(DebugCommandStatus.InvalidArguments, badSection.Status);
+
+            // Quickstart Sample Crypt and inspect filtered play projection.
+            Assert.True(debug.Start("sample-crypt", "3").Succeeded);
+            DebugCommandResult playObs = debug.Observe("position,party,log,menu");
+            Assert.True(playObs.Succeeded, playObs.Message);
+            using (JsonDocument doc = JsonDocument.Parse(playObs.Message))
+            {
+                Assert.Equal("play", doc.RootElement.GetProperty("screen").GetString());
+                Assert.Equal("sample-crypt:entrance", doc.RootElement.GetProperty("position").GetProperty("area").GetString());
+                Assert.True(doc.RootElement.GetProperty("party").GetArrayLength() >= 1);
+            }
+
+            // Dispatch an exploration play action through tales.act and verify delta.
+            DebugCommandResult actTurn = debug.Act("""{"action":"play","command":"left"}""");
+            Assert.True(actTurn.Succeeded, actTurn.Message);
+            Assert.Equal(Facing.West, session.Runner!.State.Facing);
+            using (JsonDocument doc = JsonDocument.Parse(actTurn.Message))
+            {
+                Assert.Equal("play", doc.RootElement.GetProperty("screen").GetString());
+                Assert.Equal(0, doc.RootElement.GetProperty("notes").GetArrayLength());
+            }
+
+            // Trigger combat and inspect the full fight observation via tales.observe.
+            Assert.True(debug.Event("guards").Succeeded);
+            Assert.Equal(Screen.Combat, session.Screen);
+            DebugCommandResult fightObs = debug.Observe("fight");
+            Assert.True(fightObs.Succeeded, fightObs.Message);
+            string actorId;
+            using (JsonDocument doc = JsonDocument.Parse(fightObs.Message))
+            {
+                JsonElement fight = doc.RootElement.GetProperty("fight");
+                Assert.Equal("combat", doc.RootElement.GetProperty("screen").GetString());
+                JsonElement decision = fight.GetProperty("decision");
+                actorId = decision.GetProperty("actorId").GetString()!;
+                Assert.False(string.IsNullOrWhiteSpace(actorId));
+                Assert.True(decision.GetProperty("actions").GetArrayLength() > 0);
+            }
+
+            // End the active fighter's turn via tales.act (manual combat control).
+            DebugCommandResult endTurn = debug.Act(JsonSerializer.Serialize(new { action = "combat-end-turn", actor = actorId }));
+            Assert.True(endTurn.Succeeded, endTurn.Message);
+            using (JsonDocument doc = JsonDocument.Parse(endTurn.Message))
+            {
+                Assert.True(doc.RootElement.TryGetProperty("combatLogDelta", out _));
+            }
+
+            // Invalid JSON, non-object JSON and invalid tales.command.v1 actions return InvalidArguments.
+            Assert.Equal(DebugCommandStatus.InvalidArguments, debug.Act("{not json").Status);
+            Assert.Equal(DebugCommandStatus.InvalidArguments, debug.Act("[1,2,3]").Status);
+            Assert.Equal(DebugCommandStatus.InvalidArguments, debug.Act("""{"action":"bogus-action"}""").Status);
+        });
+    }
+
+    [Fact]
+    public void LiveCommandResolvesOriginsAndQuotesJsonForDebugCommandLine()
+    {
+        List<PlaytestSession.SessionInfo> sessions =
+        [
+            new("sess-1", "http://127.0.0.1:8787", 8787, 1001, "alpha", "workbench:sample-crypt", false),
+            new("sess-2", "http://127.0.0.1:8788", 8788, 1002, "beta", "workbench:ultima-vale", false),
+        ];
+
+        // Explicit origin wins and strips trailing slash.
+        (string? origin, string? err) = LiveCommand.ResolveOrigin("http://127.0.0.1:9000/", null, []);
+        Assert.Null(err);
+        Assert.Equal("http://127.0.0.1:9000", origin);
+
+        // Both --origin and --instance is rejected.
+        Assert.NotNull(LiveCommand.ResolveOrigin("http://127.0.0.1:9000", "alpha", sessions).Error);
+
+        // Zero sessions gives an actionable error.
+        Assert.Contains("rusty dev --live-debug", LiveCommand.ResolveOrigin(null, null, []).Error, StringComparison.Ordinal);
+
+        // Exactly one session auto-selects it.
+        (string? single, string? singleErr) = LiveCommand.ResolveOrigin(null, null, [sessions[0]]);
+        Assert.Null(singleErr);
+        Assert.Equal("http://127.0.0.1:8787", single);
+
+        // Multiple sessions without selector fails clearly; --instance disambiguates by instance, id or label.
+        Assert.Contains("Multiple", LiveCommand.ResolveOrigin(null, null, sessions).Error, StringComparison.Ordinal);
+        Assert.Equal("http://127.0.0.1:8788", LiveCommand.ResolveOrigin(null, "beta", sessions).Origin);
+        Assert.Equal("http://127.0.0.1:8787", LiveCommand.ResolveOrigin(null, "sess-1", sessions).Origin);
+        Assert.Equal("http://127.0.0.1:8788", LiveCommand.ResolveOrigin(null, "workbench:ultima-vale", sessions).Origin);
+
+        // JSON payload quoted with QuoteDebugArg round-trips cleanly through Engine's DebugCommandLine tokenizer.
+        string json = """{"action":"play","command":"say \"hello\\world\""}""";
+        string line = $"tales.act {LiveCommand.QuoteDebugArg(json)}";
+        Assert.True(DebugCommandLine.TryTokenize(line, out string[] tokens, out string? tokenError), tokenError);
+        Assert.Equal(["tales.act", json], tokens);
+
+        // CLI argument validation for `tales live act` rejects malformed JSON before contacting any server.
+        StringWriter buffer = new();
+        int exit = TalesCli.Run(["live", "act", "{bad-json", "--json"], buffer, Rules.RepositoryRoot);
+        Assert.Equal(TalesCli.Usage, exit);
+        Assert.Contains("\"ok\": false", buffer.ToString(), StringComparison.Ordinal);
     }
 }
