@@ -345,14 +345,8 @@ internal static class ConsoleCommands
         switch (verb)
         {
             case "end" or "pass" or "end-turn":
-                if (words.Length > 2)
-                {
-                    notice = "Usage: end [actor] (or combat end-turn [actor])";
-                    return false;
-                }
-
-                string? endActor = words.Length == 2
-                    ? ResolveCombatActor(session, combat, words[1], out notice)
+                string? endActor = words.Length >= 2
+                    ? ResolveCombatActor(session, combat, string.Join(' ', words[1..]), out notice)
                     : decision?.ActorId ?? combat.ActiveActorId;
                 if (endActor is null)
                 {
@@ -368,14 +362,8 @@ internal static class ConsoleCommands
                 return true;
 
             case "auto" or "manual":
-                if (words.Length > 2)
-                {
-                    notice = $"Usage: {verb} [actor|party-member]";
-                    return false;
-                }
-
-                string? ctrlActor = words.Length == 2
-                    ? ResolveCombatActor(session, combat, words[1], out notice)
+                string? ctrlActor = words.Length >= 2
+                    ? ResolveCombatActor(session, combat, string.Join(' ', words[1..]), out notice)
                     : decision?.ActorId ?? combat.ActiveActorId;
                 if (ctrlActor is null)
                 {
@@ -741,10 +729,18 @@ internal static class ConsoleCommands
         }
         else
         {
-            targets = ResolveTargets(session, combat, choice.Targets, targetArgs, out notice);
-            if (notice is not null)
+            string joined = string.Join(' ', targetArgs);
+            if (targetArgs.Length > 1 && TryResolveSingleTarget(combat, choice.Targets, joined, out string? singleTarget))
             {
-                return false;
+                targets = [singleTarget!];
+            }
+            else
+            {
+                targets = ResolveTargets(session, combat, choice.Targets, targetArgs, out notice);
+                if (notice is not null)
+                {
+                    return false;
+                }
             }
         }
 
@@ -943,12 +939,87 @@ internal static class ConsoleCommands
         return colon >= 0 && colon < qualifiedId.Length - 1 ? qualifiedId[(colon + 1)..] : qualifiedId;
     }
 
+    private static bool TryResolveSingleTarget(
+        CombatObservation combat,
+        IReadOnlyList<CombatTargetChoice>? legalTargets,
+        string candidate,
+        out string? resolvedId)
+    {
+        resolvedId = null;
+        if (legalTargets is not null)
+        {
+            List<CombatTargetChoice> byName = legalTargets
+                .Where(target => string.Equals(target.Name, candidate, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (byName.Count == 1)
+            {
+                resolvedId = byName[0].Id;
+                return true;
+            }
+        }
+
+        List<CombatantObservation> allByName = combat.Combatants
+            .Where(member => string.Equals(member.Name, candidate, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (allByName.Count == 1)
+        {
+            resolvedId = allByName[0].Id;
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Concise text readout of one party member's worn gear and pack cells (<c>A1</c>, <c>C5</c>, …) for console callers.</summary>
+    public static string DescribeInventory(GameSession session, int? memberIndex)
+    {
+        if (session.Runner is not CampaignRunner runner)
+        {
+            return "Inventory is available on the exploration screen.";
+        }
+
+        if (memberIndex is not int index)
+        {
+            return "Closed inventory.";
+        }
+
+        if (index < 0 || index >= runner.State.Party.Count)
+        {
+            return "No such party member.";
+        }
+
+        Character character = runner.State.Party[index];
+        List<string> worn = [];
+        for (int i = 0; i < character.Equipment.Count; i++)
+        {
+            worn.Add(character.Equipment.CopyAt(i).DisplayName);
+        }
+
+        PackRules packs = runner.Packs;
+        Pack pack = packs.PackOf(runner.State, character);
+        List<string> packEntries = [];
+        for (int cell = 0; cell < pack.Cells.Count; cell++)
+        {
+            if (pack.CopyAt(cell) is ItemCopy copy)
+            {
+                packEntries.Add($"{packs.FormatCell(cell)}:{copy.DisplayName}");
+            }
+        }
+
+        string wornText = worn.Count == 0 ? "none" : string.Join(", ", worn);
+        string packName = packs.Shared ? "Party pack" : $"{character.Name}'s pack";
+        string packText = packEntries.Count == 0
+            ? $"empty (0/{packs.Spaces})"
+            : $"({packEntries.Count}/{packs.Spaces}): {string.Join(", ", packEntries)}";
+        return $"{character.Name} — Worn: {wornText} | {packName} {packText}";
+    }
+
     private static string HelpFor(GameSession session)
     {
         return session.Screen switch
         {
-            Screen.Combat => "Combat console: inspect, attack [target], act <action> [target], move <x,y>, end, auto [actor], manual [actor], decide <option|decline>, continue, save [slot], load [slot], say <msg>, or full `combat ...` commands.",
-            Screen.Play => "Play console: forward/back/left/right/north/east/south/west, search, look, status, talk, ask <topic>, choose <n>, equip <member> <item|C5>, unequip <member> <item|slot>, move <from> <to>, discard <place>, use <member> <item|C5> [target], cast <member> <spell>, inv [member|close], spells/memorise, save [slot], load [slot], stable save/export, say <msg>.",
+            Screen.Combat => "Combat console: inspect, attack [target name or actor-id e.g. 'attack Skeleton 2' / 'attack side-2-member-1'], act <action> [target], move <x,y>, end [actor], auto [actor], manual [actor], decide <option|decline>, continue (when fight ends), save [slot], load [slot], say <msg>, or full `combat ...` commands.",
+            Screen.Play => "Play console: forward/back/left/right/north/east/south/west, search, look, status, talk [name|dir], ask <topic>, bye, choose <n>, equip <member> <item|C5>, unequip <member> <item|slot>, move <from> <to>, discard <place>, use <member> <item|C5> [target], cast <member> <spell>, inv [member|close], spells/memorise, save [slot], load [slot], stable save/export, say <msg>. (See `observe --section commands` for every ruleset/service verb.)",
             _ => "Console: save [slot], load [slot], spells/memorise, stable save/export, quit.",
         };
     }

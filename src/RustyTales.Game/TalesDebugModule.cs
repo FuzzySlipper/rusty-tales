@@ -35,7 +35,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
         return DebugCommandResult.Success(string.Join('\n',
         [
             "tales.state                            Show screen, position, party, areas and events as JSON",
-            "tales.observe [sections]               Read full SessionProjection JSON, or comma-separated sections (e.g. position,log,menu,fight)",
+            "tales.observe <sections>               Read SessionProjection JSON: 'summary' (compact), 'all' (full), or comma-separated keys (position,log,menu,fight,...)",
             "tales.act <json>                       Dispatch a tales.command.v1 JSON payload through GameCommands and return screen/notes/log delta",
             "tales.campaigns                        List available campaigns",
             "tales.start [campaign] [seed]          Open a campaign, auto-roll a valid party and enter play",
@@ -124,16 +124,21 @@ public sealed class TalesDebugModule : IDebugCommandModule
         "viewEvent", "viewOptions", "view",
     };
 
-    [DebugCommand("tales.observe", Description = "Read the live SessionProjection JSON (full, or filtered by comma-separated section names).")]
-    public DebugCommandResult Observe(string sections = "")
+    [DebugCommand("tales.observe", Description = "Read live SessionProjection JSON ('summary', 'all', or comma-separated section names).")]
+    public DebugCommandResult Observe(string sections = "summary")
     {
         JsonObject projection = SessionProjection.Build(_session);
         projection["hosting"] = _session.Hosting.Readout(_engine);
 
         string trimmed = sections.Trim();
-        if (trimmed.Length == 0 || string.Equals(trimmed, "all", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(trimmed, "all", StringComparison.OrdinalIgnoreCase))
         {
             return DebugCommandResult.Success(projection.ToJsonString());
+        }
+
+        if (trimmed.Length == 0 || string.Equals(trimmed, "summary", StringComparison.OrdinalIgnoreCase))
+        {
+            return DebugCommandResult.Success(BuildSummaryProjection(projection).ToJsonString());
         }
 
         Dictionary<string, string> presentByLower = new(StringComparer.OrdinalIgnoreCase);
@@ -162,11 +167,116 @@ public sealed class TalesDebugModule : IDebugCommandModule
                 string available = string.Join(", ", projection.Select(entry => entry.Key));
                 return DebugCommandResult.Failure(
                     DebugCommandStatus.InvalidArguments,
-                    $"Unknown observe section '{rawToken}'. Available on {_session.Screen.ToString().ToLowerInvariant()}: {available}.");
+                    $"Unknown observe section '{rawToken}'. Use 'summary', 'all', or keys available on {_session.Screen.ToString().ToLowerInvariant()}: {available}.");
             }
         }
 
         return DebugCommandResult.Success(filtered.ToJsonString());
+    }
+
+    /// <summary>
+    /// Compact screen-appropriate summary of <paramref name="projection"/>:
+    /// keeps narrative log tail, prompts, actors, party and compact combat
+    /// choices without multi-kilobyte tactical pathfinding arrays.
+    /// </summary>
+    private JsonObject BuildSummaryProjection(JsonObject projection)
+    {
+        JsonObject summary = new()
+        {
+            ["screen"] = projection["screen"]?.DeepClone(),
+            ["status"] = projection["status"]?.DeepClone(),
+            ["notes"] = projection["notes"]?.DeepClone(),
+            ["waiting"] = projection["waiting"]?.DeepClone(),
+        };
+
+        void Copy(params string[] keys)
+        {
+            foreach (string key in keys)
+            {
+                if (projection.TryGetPropertyValue(key, out JsonNode? value))
+                {
+                    summary[key] = value?.DeepClone();
+                }
+            }
+        }
+
+        switch (_session.Screen)
+        {
+            case Screen.Title:
+                Copy("campaigns", "hosting");
+                break;
+            case Screen.Party:
+                Copy("campaignName", "rulesetTitle", "partySize", "party", "draftScores", "races", "classes", "hosting");
+                break;
+            case Screen.Play:
+                Copy("position", "ended", "menu", "ask", "actors", "shop", "temple", "tavern", "vault", "training", "campaignActions", "party");
+                if (projection["log"] is JsonArray fullLog)
+                {
+                    summary["log"] = new JsonArray(fullLog.TakeLast(12).Select(item => item?.DeepClone()).ToArray());
+                }
+
+                break;
+            case Screen.Combat:
+                if (projection["fight"] is JsonObject fullFight)
+                {
+                    summary["fight"] = CompactFight(fullFight);
+                }
+
+                break;
+        }
+
+        return summary;
+    }
+
+    private static JsonObject CompactFight(JsonObject fight)
+    {
+        JsonObject compact = (JsonObject)fight.DeepClone();
+        if (compact["field"] is JsonObject field)
+        {
+            field.Remove("terrain");
+        }
+
+        compact.Remove("events");
+        if (compact["decision"] is JsonObject decision && decision["actions"] is JsonArray actions)
+        {
+            foreach (JsonNode? node in actions)
+            {
+                if (node is not JsonObject action)
+                {
+                    continue;
+                }
+
+                if (action["freeMoves"] is JsonArray freeMoves && freeMoves.Count > 0)
+                {
+                    List<string> sample = [];
+                    foreach (JsonNode? moveNode in freeMoves.Take(8))
+                    {
+                        if (moveNode is JsonObject moveObj && moveObj["destination"] is JsonObject dest)
+                        {
+                            sample.Add($"{dest["x"]},{dest["y"]}");
+                        }
+                    }
+
+                    action["freeMoves"] = new JsonObject
+                    {
+                        ["count"] = freeMoves.Count,
+                        ["sampleDestinations"] = new JsonArray(sample.Select(text => (JsonNode)text).ToArray()),
+                        ["hint"] = "Use `move x,y` or `tales live observe --section fight` for every path.",
+                    };
+                }
+
+                if (action["moves"] is JsonArray moves && moves.Count > 0)
+                {
+                    action["moves"] = new JsonObject
+                    {
+                        ["count"] = moves.Count,
+                        ["hint"] = "Use `tales live observe --section fight` for full move-and-attack paths.",
+                    };
+                }
+            }
+        }
+
+        return compact;
     }
 
     [DebugCommand("tales.act", Description = "Dispatch a validated tales.command.v1 JSON payload (e.g. {\"action\":\"play\",\"command\":\"forward\"}).")]
@@ -378,25 +488,61 @@ public sealed class TalesDebugModule : IDebugCommandModule
             return DebugCommandResult.Failure(DebugCommandStatus.Failed, $"Not on the play or combat screen (currently {_session.Screen}).");
         }
 
+        List<string> logBefore = [.. _session.Log];
+        List<string> combatBefore = _session.Combat is CombatObservation combatSnap
+            ? combatSnap.Facts.Select(fact => fact.Describe()).ToList()
+            : [];
+
         using (JsonDocument consolePayload = JsonDocument.Parse(new JsonObject { ["action"] = "console", ["command"] = command }.ToJsonString()))
         {
             GameCommands.Run(_session, _engine, consolePayload.RootElement);
         }
 
         _publish();
-        string note = _session.Notes.Count > 0 ? $" ({string.Join(" ", _session.Notes)})" : "";
+
+        List<string> lines = [];
         if (_session.Screen == Screen.Combat && _session.Combat is CombatObservation combat)
         {
-            return DebugCommandResult.Success($"{_session.Screen}: round {combat.Round} actor={combat.ActiveActorId ?? "none"}{note}");
+            string header = combat.Phase == CombatPhase.Ended
+                ? $"{_session.Screen}: ended (round {combat.Round}; run `continue` to return to exploration)"
+                : $"{_session.Screen}: round {combat.Round} actor={combat.ActiveActorId ?? "none"}";
+            lines.Add(header);
+            List<string> combatAfter = combat.Facts.Select(fact => fact.Describe()).ToList();
+            lines.AddRange(DiffSuffix(combatBefore, combatAfter));
         }
-
-        if (_session.Runner is CampaignRunner runner)
+        else if (_session.Runner is CampaignRunner runner)
         {
             CampaignState state = runner.State;
-            return DebugCommandResult.Success($"{_session.Screen}: {state.Area.Id} [{state.X}, {state.Y}] {Facings.Name(state.Facing)}{note}");
+            string ended = state.Ended ? " [ended]" : "";
+            lines.Add($"{_session.Screen}: {state.Area.Id} [{state.X}, {state.Y}] {Facings.Name(state.Facing)}{ended}");
+            lines.AddRange(DiffSuffix(logBefore, _session.Log));
+
+            IReadOnlyList<(int Number, string Label)> menu = runner.MenuOptions();
+            if (menu.Count > 0)
+            {
+                lines.Add($"Menu (choose <n>): {string.Join(" | ", menu.Select(opt => $"{opt.Number}. {opt.Label}"))}");
+            }
+
+            if (runner.AskPrompt() is AskFact ask)
+            {
+                string who = string.IsNullOrWhiteSpace(ask.Speaker) ? "NPC" : ask.Speaker;
+                lines.Add($"Ask {who} (ask <topic> | bye): {string.Join(", ", ask.Topics)}");
+            }
+        }
+        else
+        {
+            lines.Add(_session.Screen.ToString());
         }
 
-        return DebugCommandResult.Success($"{_session.Screen}{note}");
+        foreach (string note in _session.Notes)
+        {
+            if (!lines.Contains(note, StringComparer.Ordinal))
+            {
+                lines.Add(note);
+            }
+        }
+
+        return DebugCommandResult.Success(string.Join('\n', lines));
     }
 
     [DebugCommand("tales.goto", Description = "Teleport to a named area, cell [x, y] and optional facing.")]

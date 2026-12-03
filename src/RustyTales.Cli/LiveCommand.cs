@@ -18,6 +18,25 @@ internal static class LiveCommand
           tales live act (<json> | @<file> | --stdin) [--origin <url> | --instance <id>] [--json]
           tales live play <command...> [--origin <url> | --instance <id>] [--json]
           tales live cmd <debug-command...> [--origin <url> | --instance <id>] [--json]
+
+        Observe sections (--section):
+          summary (default: compact screen-appropriate readout, trimmed combat paths)
+          all     (full SessionProjection JSON)
+          Or comma-separated keys: screen,status,notes,position,map,log,menu,ask,actors,
+          party,packs,inventory,shop,temple,tavern,vault,commands,fight,campaigns,table,hosting
+
+        Play commands (`tales live play`):
+          Works in both exploration and combat, printing the new log/menu/refusal inline:
+          forward, north/east/south/west, look, search, talk, ask <topic>, choose <n>,
+          inv [member|close], equip party1 C5, move A1 1/worn, save [slot], help,
+          inspect, attack Skeleton 2, act <action> <target>, move <x,y>, end, auto, continue
+
+        Act payloads (`tales live act`, tales.command.v1 JSON):
+          {"action":"open","campaign":"ultima-vale","seed":"7"}
+          {"action":"play","command":"choose 1"}
+          {"action":"combat-action","actor":"side-1-member-1","choice":"...","targets":["side-2-member-1"]}
+          {"action":"combat-end-turn","actor":"side-1-member-1"}
+          {"action":"continue"}
         """;
 
     public static int Run(IReadOnlyList<string> args, Output output, string workingDirectory)
@@ -180,9 +199,8 @@ internal static class LiveCommand
         }
 
         string? section = parsed.Single("--section");
-        string debugCommand = string.IsNullOrWhiteSpace(section)
-            ? "tales.observe"
-            : $"tales.observe {QuoteDebugArg(section.Trim())}";
+        string requested = string.IsNullOrWhiteSpace(section) ? "summary" : section.Trim();
+        string debugCommand = $"tales.observe {QuoteDebugArg(requested)}";
         (int exitCode, string stdout, string stderr) = PlaytestSession.RunLiveDebug(origin!, debugCommand);
         if (exitCode != 0)
         {

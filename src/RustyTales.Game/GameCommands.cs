@@ -162,6 +162,11 @@ internal static class GameCommands
 
                 using JsonDocument translatedDoc = JsonDocument.Parse(translated.ToJsonString());
                 Run(session, engine, translatedDoc.RootElement);
+                if (string.Equals((string?)translated["action"], "inventory", StringComparison.Ordinal))
+                {
+                    Note(session, ConsoleCommands.DescribeInventory(session, session.InventoryMember));
+                }
+
                 return;
             }
 

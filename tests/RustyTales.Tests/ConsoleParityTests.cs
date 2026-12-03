@@ -280,4 +280,74 @@ public sealed class ConsoleParityTests
             Assert.Equal(Screen.Play, session.Screen);
         });
     }
+
+    [Fact]
+    public void LivePlaytestFindingsAreFixedCompactSummaryInlineLogInvSummaryAndMultiWordTargets()
+    {
+        using TempModules scratch = new();
+        List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
+            .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+            .ToList();
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(library);
+            TalesDebugModule debug = new(session, engine, () => { });
+            Assert.True(debug.Start("sample-crypt", "3").Succeeded);
+
+            // `inv` reports a concrete text summary of worn items & pack contents, not silent output.
+            DebugCommandResult inv = debug.Play("inv party1");
+            Assert.True(inv.Succeeded, inv.Message);
+            Assert.Contains("Worn:", inv.Message, StringComparison.Ordinal);
+            Assert.Contains("Party pack", inv.Message, StringComparison.Ordinal);
+
+            // Refusals from exploration commands surface inline in `tales.play` output (not hidden in log only).
+            DebugCommandResult blocked = debug.Play("back");
+            Assert.True(blocked.Succeeded, blocked.Message);
+            Assert.Contains("Can't:", blocked.Message, StringComparison.Ordinal);
+
+            // `tales.observe summary` returns compact play state.
+            DebugCommandResult playSummary = debug.Observe("summary");
+            Assert.True(playSummary.Succeeded, playSummary.Message);
+            using (JsonDocument doc = JsonDocument.Parse(playSummary.Message))
+            {
+                Assert.Equal("play", doc.RootElement.GetProperty("screen").GetString());
+                Assert.True(doc.RootElement.TryGetProperty("position", out _));
+                Assert.True(doc.RootElement.TryGetProperty("log", out _));
+            }
+
+            // In combat, `tales.observe summary` compacts freeMoves instead of dumping full path arrays,
+            // while `tales.observe fight` still returns full path arrays.
+            Assert.True(debug.Event("guards").Succeeded);
+            DebugCommandResult fightSummary = debug.Observe("summary");
+            Assert.True(fightSummary.Succeeded, fightSummary.Message);
+            using (JsonDocument doc = JsonDocument.Parse(fightSummary.Message))
+            {
+                JsonElement fight = doc.RootElement.GetProperty("fight");
+                Assert.False(fight.TryGetProperty("events", out _));
+                JsonElement actions = fight.GetProperty("decision").GetProperty("actions");
+                foreach (JsonElement action in actions.EnumerateArray())
+                {
+                    if (action.TryGetProperty("freeMoves", out JsonElement fm) && fm.ValueKind != JsonValueKind.Null)
+                    {
+                        Assert.Equal(JsonValueKind.Object, fm.ValueKind);
+                        Assert.True(fm.TryGetProperty("count", out _));
+                    }
+                }
+            }
+
+            // Unquoted multi-word combatant names (`attack Skeleton 1`) resolve cleanly.
+            CombatActionChoice? melee = session.Combat?.PendingDecision?.Actions
+                .FirstOrDefault(action => !action.IsMoveAction && action.Targets.Any(t => t.Name.Contains(' ', StringComparison.Ordinal)));
+            if (melee is not null)
+            {
+                string multiWordName = melee.Targets.First(t => t.Name.Contains(' ', StringComparison.Ordinal)).Name;
+                DebugCommandResult atk = debug.Play($"attack {multiWordName.ToLowerInvariant()}");
+                Assert.True(atk.Succeeded, atk.Message);
+                Assert.DoesNotContain("No fighter matches", atk.Message, StringComparison.Ordinal);
+            }
+        });
+    }
 }
