@@ -46,6 +46,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
             "tales.combat-view <mode>               Switch combat view: tactical, first_person, side_view or auto",
             "tales.look <member> <sprite> [k=v...]  Preview a figure sheet and wardrobe choices on a party member",
             "tales.workbench [url]                  Show or set the local CLI Workbench URL for the in-game debug surface",
+            "tales.wake <url|off|status>            Configure or inspect the opt-in loopback turn wake hook (#11365)",
             "tales.heal                             Restore every party member's tracks and clear conditions",
             "tales.quit                             Return to the title screen",
         ]));
@@ -109,13 +110,14 @@ public sealed class TalesDebugModule : IDebugCommandModule
             };
         }
 
+        readout["pendingTurn"] = _session.Wake.Observe(_session).ToJson();
         return DebugCommandResult.Success(readout.ToJsonString());
     }
 
     private static readonly HashSet<string> KnownObserveSections = new(StringComparer.OrdinalIgnoreCase)
     {
         "screen", "status", "notes", "skin", "skins", "skinPicked", "volumes", "layout", "layoutPicked",
-        "uiScale", "layoutParts", "modules", "stable", "workbench", "table", "you", "waiting", "campaigns",
+        "uiScale", "layoutParts", "modules", "stable", "workbench", "table", "you", "waiting", "pendingTurn", "campaigns",
         "hosting", "seed", "extensions", "campaignName", "rulesetId", "rulesetTitle", "importPolicy",
         "partySize", "races", "classes", "creation", "draftScores", "items", "portraits", "party",
         "fight", "position", "map", "menu", "ask", "actors", "recipes", "hud", "campaignActions",
@@ -187,6 +189,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
             ["status"] = projection["status"]?.DeepClone(),
             ["notes"] = projection["notes"]?.DeepClone(),
             ["waiting"] = projection["waiting"]?.DeepClone(),
+            ["pendingTurn"] = projection["pendingTurn"]?.DeepClone(),
         };
 
         void Copy(params string[] keys)
@@ -680,6 +683,25 @@ public sealed class TalesDebugModule : IDebugCommandModule
         _session.WorkbenchUrl = trimmed;
         _publish();
         return DebugCommandResult.Success($"Workbench URL set to {trimmed}.");
+    }
+
+    [DebugCommand("tales.wake", Description = "Configure a loopback wake URL (http://127.0.0.1:<port>/wake), 'off' to disable, or 'status' to inspect.")]
+    public DebugCommandResult Wake(string target = "status")
+    {
+        string trimmed = target.Trim();
+        if (trimmed.Length == 0 || string.Equals(trimmed, "status", StringComparison.OrdinalIgnoreCase))
+        {
+            _session.Wake.Observe(_session);
+            return DebugCommandResult.Success(_session.Wake.StatusJson().ToJsonString());
+        }
+
+        if (_session.Wake.Configure(trimmed) is string error)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, error);
+        }
+
+        _session.Wake.Observe(_session);
+        return DebugCommandResult.Success(_session.Wake.StatusJson().ToJsonString());
     }
 
     [DebugCommand("tales.heal", Description = "Restore all party tracks to maximum and clear conditions.")]

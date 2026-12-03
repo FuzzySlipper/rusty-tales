@@ -50,6 +50,7 @@ internal static partial class SessionProjection
             ["table"] = session.Table?.ToJson(),
             ["you"] = session.Table is null ? null : session.LocalMember,
             ["waiting"] = session.Table?.Waiting(session),
+            ["pendingTurn"] = session.Wake.Observe(session).ToJson(),
             ["campaigns"] = new JsonArray(session.Campaigns.Select(campaign => (JsonNode)new JsonObject
             {
                 ["bundle"] = campaign.Bundle,

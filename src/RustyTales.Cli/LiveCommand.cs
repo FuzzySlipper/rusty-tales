@@ -1,3 +1,9 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Net;
+using System.Net.Http;
+using System.Net.Sockets;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -6,8 +12,8 @@ namespace RustyTales.Cli;
 /// <summary>
 /// <c>tales live</c>: thin proxy-player CLI over a running Game's
 /// <c>rusty-live-debug</c> endpoint. Discovers local <c>rusty dev</c> sessions
-/// and forwards <c>tales.observe</c>, <c>tales.act</c>, <c>tales.play</c> and
-/// raw live-debug commands.
+/// and forwards <c>tales.observe</c>, <c>tales.act</c>, <c>tales.play</c>,
+/// <c>tales.wake</c>, push-driven <c>watch</c>, and raw live-debug commands.
 /// </summary>
 internal static class LiveCommand
 {
@@ -17,12 +23,14 @@ internal static class LiveCommand
           tales live observe [--section <keys>] [--origin <url> | --instance <id>] [--json]
           tales live act (<json> | @<file> | --stdin) [--origin <url> | --instance <id>] [--json]
           tales live play <command...> [--origin <url> | --instance <id>] [--json]
+          tales live wake [status | off | <loopback-url>] [--origin <url> | --instance <id>] [--json]
+          tales live watch [--on-turn <cmd>] [--wake-url <url>] [--port <n>] [--timeout <sec>] [--once] [--origin <url> | --instance <id>] [--json]
           tales live cmd <debug-command...> [--origin <url> | --instance <id>] [--json]
 
         Observe sections (--section):
           summary (default: compact screen-appropriate readout, trimmed combat paths)
           all     (full SessionProjection JSON)
-          Or comma-separated keys: screen,status,notes,position,map,log,menu,ask,actors,
+          Or comma-separated keys: screen,status,notes,pendingTurn,position,map,log,menu,ask,actors,
           party,packs,inventory,shop,temple,tavern,vault,commands,fight,campaigns,table,hosting
 
         Play commands (`tales live play`):
@@ -37,6 +45,10 @@ internal static class LiveCommand
           {"action":"combat-action","actor":"side-1-member-1","choice":"...","targets":["side-2-member-1"]}
           {"action":"combat-end-turn","actor":"side-1-member-1"}
           {"action":"continue"}
+
+        Push wakes (`tales live watch`):
+          Binds a local loopback listener, registers it with `tales.wake`, and streams NDJSON
+          turn wakes (plus optional --wake-url JSON POST or --on-turn shell hook) until Ctrl-C or --once.
         """;
 
     public static int Run(IReadOnlyList<string> args, Output output, string workingDirectory)
@@ -60,6 +72,8 @@ internal static class LiveCommand
             "observe" => RunObserve(rest, output),
             "act" => RunAct(rest, output, workingDirectory),
             "play" => RunPlay(rest, output),
+            "wake" => RunWake(rest, output),
+            "watch" => RunWatch(rest, output, workingDirectory),
             "cmd" => RunRaw(rest, output),
             _ => output.UsageError($"Unknown live subcommand '{sub}'.\n{Usage.TrimEnd()}"),
         };
@@ -352,6 +366,292 @@ internal static class LiveCommand
         }
 
         return TalesCli.Ok;
+    }
+
+    private static int RunWake(IEnumerable<string> args, Output output)
+    {
+        (Arguments parsed, string? error) = Arguments.Parse(args, ["--origin", "--instance"], []);
+        if (error is null && parsed.Positionals.Count > 1)
+        {
+            error = "Usage: tales live wake [status | off | <loopback-url>] [--origin <url> | --instance <id>] [--json]";
+        }
+
+        if (error is not null)
+        {
+            return output.UsageError(error);
+        }
+
+        (string? origin, string? resolveError) = ResolveOrigin(
+            parsed.Single("--origin"),
+            parsed.Single("--instance"),
+            PlaytestSession.DiscoverRunningSessions());
+        if (resolveError is not null)
+        {
+            return Fail(output, "session", resolveError);
+        }
+
+        string target = parsed.Positionals.Count == 1 ? parsed.Positionals[0].Trim() : "status";
+        string debugCommand = $"tales.wake {QuoteDebugArg(target)}";
+        (int exitCode, string stdout, string stderr) = PlaytestSession.RunLiveDebug(origin!, debugCommand);
+        if (exitCode != 0)
+        {
+            return Fail(output, "live-debug", CombineError(exitCode, stdout, stderr));
+        }
+
+        string? jsonSlice = PlaytestSession.ExtractJsonPayload(stdout);
+        JsonNode? wake = jsonSlice is not null ? JsonNode.Parse(jsonSlice) : null;
+        if (wake is null)
+        {
+            return Fail(output, "live-debug", $"tales.wake returned non-JSON output: {stdout.Trim()}");
+        }
+
+        if (output.Json)
+        {
+            output.WriteJson(new { ok = true, origin, wake });
+        }
+        else
+        {
+            output.WriteJson(wake);
+        }
+
+        return TalesCli.Ok;
+    }
+
+    private static int RunWatch(IEnumerable<string> args, Output output, string workingDirectory)
+    {
+        (Arguments parsed, string? error) = Arguments.Parse(
+            args,
+            ["--origin", "--instance", "--on-turn", "--wake-url", "--port", "--timeout"],
+            ["--once"]);
+        if (error is null && parsed.Positionals.Count != 0)
+        {
+            error = "Usage: tales live watch [--on-turn <cmd>] [--wake-url <url>] [--port <n>] [--timeout <sec>] [--once] [--origin <url> | --instance <id>] [--json]";
+        }
+
+        int port = 0;
+        if (error is null && parsed.Single("--port") is string portText
+            && (!int.TryParse(portText, NumberStyles.None, CultureInfo.InvariantCulture, out port) || port > 65535))
+        {
+            error = $"--port must be a whole number from 0 to 65535, not '{portText}'.";
+        }
+
+        int? timeoutSeconds = null;
+        if (error is null && parsed.Single("--timeout") is string timeoutText)
+        {
+            if (!int.TryParse(timeoutText, NumberStyles.None, CultureInfo.InvariantCulture, out int parsedTimeout) || parsedTimeout < 1)
+            {
+                error = $"--timeout must be a positive whole number of seconds, not '{timeoutText}'.";
+            }
+            else
+            {
+                timeoutSeconds = parsedTimeout;
+            }
+        }
+
+        string? forwardWakeUrl = parsed.Single("--wake-url")?.Trim();
+        if (error is null && !string.IsNullOrWhiteSpace(forwardWakeUrl)
+            && (!Uri.TryCreate(forwardWakeUrl, UriKind.Absolute, out Uri? fwdUri) || fwdUri.Scheme is not ("http" or "https")))
+        {
+            error = $"--wake-url '{forwardWakeUrl}' must be an http:// or https:// URL.";
+        }
+
+        if (error is not null)
+        {
+            return output.UsageError(error);
+        }
+
+        (string? origin, string? resolveError) = ResolveOrigin(
+            parsed.Single("--origin"),
+            parsed.Single("--instance"),
+            PlaytestSession.DiscoverRunningSessions());
+        if (resolveError is not null)
+        {
+            return Fail(output, "session", resolveError);
+        }
+
+        string? onTurnCmd = parsed.Single("--on-turn");
+        bool once = parsed.Has("--once");
+
+        if (port == 0)
+        {
+            using TcpListener probe = new(IPAddress.Loopback, 0);
+            probe.Start();
+            port = ((IPEndPoint)probe.LocalEndpoint).Port;
+        }
+
+        string listenerUrl = $"http://127.0.0.1:{port}/wake";
+        using HttpListener listener = new();
+        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+        try
+        {
+            listener.Start();
+        }
+        catch (HttpListenerException exception)
+        {
+            return Fail(output, "watch", $"Could not bind local wake listener on {listenerUrl}: {exception.Message}");
+        }
+
+        (int regCode, string regOut, string regErr) = PlaytestSession.RunLiveDebug(origin!, $"tales.wake {QuoteDebugArg(listenerUrl)}");
+        if (regCode != 0)
+        {
+            listener.Stop();
+            return Fail(output, "live-debug", CombineError(regCode, regOut, regErr));
+        }
+
+        using CancellationTokenSource cts = new();
+        if (timeoutSeconds is int seconds)
+        {
+            cts.CancelAfter(TimeSpan.FromSeconds(seconds));
+        }
+
+        ConsoleCancelEventHandler cancelHandler = (_, cancelArgs) =>
+        {
+            cancelArgs.Cancel = true;
+            cts.Cancel();
+        };
+        Console.CancelKeyPress += cancelHandler;
+
+        using HttpClient? forwardClient = string.IsNullOrWhiteSpace(forwardWakeUrl) ? null : new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+        int received = 0;
+
+        try
+        {
+            while (!cts.IsCancellationRequested)
+            {
+                HttpListenerContext context;
+                try
+                {
+                    context = listener.GetContextAsync().WaitAsync(cts.Token).GetAwaiter().GetResult();
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (HttpListenerException)
+                {
+                    break;
+                }
+
+                JsonObject wake = ParseWakeQuery(context.Request, origin!);
+                byte[] okBytes = Encoding.UTF8.GetBytes("{\"ok\":true}\n");
+                context.Response.StatusCode = 200;
+                context.Response.ContentType = "application/json";
+                context.Response.ContentLength64 = okBytes.Length;
+                context.Response.OutputStream.Write(okBytes, 0, okBytes.Length);
+                context.Response.Close();
+
+                received++;
+                string line = wake.ToJsonString();
+                if (once && output.Json)
+                {
+                    output.WriteJson(new { ok = true, origin, wake });
+                }
+                else
+                {
+                    output.Line(line);
+                }
+
+                if (forwardClient is not null && !string.IsNullOrWhiteSpace(forwardWakeUrl))
+                {
+                    try
+                    {
+                        using StringContent body = new(line, Encoding.UTF8, "application/json");
+                        _ = forwardClient.PostAsync(forwardWakeUrl, body, cts.Token).GetAwaiter().GetResult();
+                    }
+                    catch
+                    {
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(onTurnCmd))
+                {
+                    RunTurnHook(onTurnCmd, workingDirectory, origin!, wake, line);
+                }
+
+                if (once)
+                {
+                    break;
+                }
+            }
+        }
+        finally
+        {
+            Console.CancelKeyPress -= cancelHandler;
+            listener.Stop();
+            _ = PlaytestSession.RunLiveDebug(origin!, "tales.wake off", timeoutMs: 3000);
+        }
+
+        if (once && received == 0)
+        {
+            return Fail(output, "timeout", "Timed out waiting for a turn wake.");
+        }
+
+        return TalesCli.Ok;
+    }
+
+    /// <summary>Parses query parameters from a loopback Game wake request into the canonical wake JSON object.</summary>
+    internal static JsonObject ParseWakeQuery(HttpListenerRequest request, string origin)
+    {
+        string? Get(string name) => request.QueryString[name];
+        ulong turnId = ulong.TryParse(Get("turnId"), NumberStyles.None, CultureInfo.InvariantCulture, out ulong parsed) ? parsed : 0;
+        return new JsonObject
+        {
+            ["turnId"] = turnId,
+            ["instance"] = Get("instance") ?? "rusty-tales",
+            ["origin"] = origin,
+            ["screen"] = Get("screen") ?? "",
+            ["kind"] = Get("kind") ?? "",
+            ["seat"] = string.IsNullOrEmpty(Get("seat")) ? null : Get("seat"),
+            ["actor"] = string.IsNullOrEmpty(Get("actor")) ? null : Get("actor"),
+            ["campaign"] = string.IsNullOrEmpty(Get("campaign")) ? null : Get("campaign"),
+            ["summary"] = Get("summary") ?? "",
+        };
+    }
+
+    private static void RunTurnHook(string command, string workingDirectory, string origin, JsonObject wake, string jsonLine)
+    {
+        bool windows = OperatingSystem.IsWindows();
+        ProcessStartInfo start = new(windows ? "cmd.exe" : "/bin/sh")
+        {
+            WorkingDirectory = Directory.Exists(workingDirectory) ? workingDirectory : Environment.CurrentDirectory,
+            RedirectStandardInput = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        if (windows)
+        {
+            start.ArgumentList.Add("/c");
+            start.ArgumentList.Add(command);
+        }
+        else
+        {
+            start.ArgumentList.Add("-c");
+            start.ArgumentList.Add(command);
+        }
+
+        start.Environment["TALES_ORIGIN"] = origin;
+        start.Environment["TALES_INSTANCE"] = (string?)wake["instance"] ?? "";
+        start.Environment["TALES_TURN_ID"] = wake["turnId"]?.ToJsonString() ?? "0";
+        start.Environment["TALES_TURN_SCREEN"] = (string?)wake["screen"] ?? "";
+        start.Environment["TALES_TURN_KIND"] = (string?)wake["kind"] ?? "";
+        start.Environment["TALES_TURN_SEAT"] = (string?)wake["seat"] ?? "";
+        start.Environment["TALES_TURN_ACTOR"] = (string?)wake["actor"] ?? "";
+        start.Environment["TALES_TURN_CAMPAIGN"] = (string?)wake["campaign"] ?? "";
+        start.Environment["TALES_TURN_SUMMARY"] = (string?)wake["summary"] ?? "";
+
+        try
+        {
+            using Process? proc = Process.Start(start);
+            if (proc is not null)
+            {
+                proc.StandardInput.WriteLine(jsonLine);
+                proc.StandardInput.Close();
+                proc.WaitForExit(15_000);
+            }
+        }
+        catch
+        {
+        }
     }
 
     private static int RunRaw(IEnumerable<string> args, Output output)

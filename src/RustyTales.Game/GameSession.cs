@@ -56,6 +56,9 @@ internal sealed class GameSession(ModuleLibrary library)
     /// <summary>Fetching, updating and removing published modules in the module library.</summary>
     public ModuleInstaller Installer { get; } = new(library);
 
+    /// <summary>Monotonic turn tracker and opt-in loopback wake hook for external agent seats (#11365).</summary>
+    public TurnWake Wake { get; } = new();
+
     /// <summary>The module set of the open campaign.</summary>
     public ModuleSet? Set { get; private set; }
 

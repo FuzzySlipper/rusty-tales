@@ -64,6 +64,7 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
 
         changed |= _session.Installer.Tick(_engine);
         changed |= _session.Hosting.Tick(_engine);
+        _session.Wake.Tick(_engine);
         if (_session.Installer.LibraryChanged)
         {
             _session.Installer.LibraryChanged = false;
@@ -103,6 +104,7 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
 
     public void Dispose()
     {
+        _session.Wake.Dispose();
         _view.Dispose();
         _audio.Dispose();
         _images.Dispose();
@@ -135,6 +137,7 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
     private void Publish()
     {
         _view.Show(_session);
+        _session.Wake.Observe(_session);
         JsonObject projection = SessionProjection.Build(_session, (set, asset) => _images.Url(set, asset));
         projection["hosting"] = _session.Hosting.Readout(_engine);
         UiValue value = SessionProjection.ToUiValue(projection);
