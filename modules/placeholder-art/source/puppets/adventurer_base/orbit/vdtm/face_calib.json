@@ -1,10 +1,10 @@
 {
   "center": [
-    -0.007253,
-    1.611042,
+    -0.009748,
+    1.597911,
     0.000571
   ],
-  "ortho_scale": 0.300525,
+  "ortho_scale": 0.312407,
   "raw_center": [
     -0.007253,
     1.611042,
@@ -27,7 +27,7 @@
     "angry",
     "surprised"
   ],
-  "reg_corr": 0.4558,
+  "reg_corr": 1.0,
   "harmonization": {
     "raw_skin_rgb": [
       168.0,

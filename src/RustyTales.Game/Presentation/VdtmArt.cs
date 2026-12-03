@@ -88,7 +88,10 @@ internal sealed class VdtmVariant : IDisposable
         RenderResource colorAtlas,
         RenderResource depthAtlas,
         RenderResource? fallbackAtlas,
+        RenderResource? faceAtlas,
         Material material,
+        Material? headMaterial,
+        Material? stickyHeadMaterial,
         Material? handPartMaterial,
         float heightM,
         float floorY,
@@ -101,7 +104,10 @@ internal sealed class VdtmVariant : IDisposable
         ColorAtlas = colorAtlas;
         DepthAtlas = depthAtlas;
         FallbackAtlas = fallbackAtlas;
+        FaceAtlas = faceAtlas;
         Material = material;
+        HeadMaterial = headMaterial;
+        StickyHeadMaterial = stickyHeadMaterial;
         HandPartMaterial = handPartMaterial;
         HeightM = heightM;
         FloorY = floorY;
@@ -119,7 +125,15 @@ internal sealed class VdtmVariant : IDisposable
 
     public RenderResource? FallbackAtlas { get; }
 
+    public RenderResource? FaceAtlas { get; }
+
     public Material Material { get; }
+
+    /// <summary>Head-slot material with straight-on Face Fusion (standard 9–17° yaw cone), when a face atlas is present.</summary>
+    public Material? HeadMaterial { get; }
+
+    /// <summary>Head-slot material with Sticky Face Mode (wider 22–36° yaw cone for dialogue/portrait turns).</summary>
+    public Material? StickyHeadMaterial { get; }
 
     public Material? HandPartMaterial { get; }
 
@@ -137,10 +151,18 @@ internal sealed class VdtmVariant : IDisposable
 
     public bool HasDistinctHeadSlot => HeadSlot != BodySlot;
 
+    public bool HasFaceFusion => HeadMaterial is not null;
+
+    public Material ResolveHeadMaterial(bool stickyFaceMode) =>
+        stickyFaceMode ? (StickyHeadMaterial ?? HeadMaterial ?? Material) : (HeadMaterial ?? Material);
+
     public void Dispose()
     {
         HandPartMaterial?.Dispose();
+        StickyHeadMaterial?.Dispose();
+        HeadMaterial?.Dispose();
         Material.Dispose();
+        FaceAtlas?.Dispose();
         FallbackAtlas?.Dispose();
         DepthAtlas.Dispose();
         ColorAtlas.Dispose();
@@ -313,12 +335,28 @@ internal sealed class VdtmArt : IDisposable
         string? fallbackPath = root.TryGetProperty("fallback", out JsonElement fbEl) && fbEl.ValueKind == JsonValueKind.String
             ? ResolveSibling(dir, fbEl.GetString()!)
             : null;
+        string? facePath = null;
+        Vector3 faceCenter = Vector3.Zero;
+        float faceOrtho = 0f;
+        float faceSplitV = 0.47f;
+        if (root.TryGetProperty("face", out JsonElement faceEl) && faceEl.ValueKind == JsonValueKind.Object &&
+            faceEl.TryGetProperty("atlas", out JsonElement faceAtlasEl) && faceAtlasEl.ValueKind == JsonValueKind.String &&
+            faceAtlasEl.GetString() is string faceRel)
+        {
+            facePath = ResolveSibling(dir, faceRel);
+            faceCenter = ReadVec3(faceEl.GetProperty("center"));
+            faceOrtho = (float)faceEl.GetProperty("ortho_scale").GetDouble();
+            faceSplitV = faceEl.TryGetProperty("split_v", out JsonElement svEl) ? (float)svEl.GetDouble() : 0.47f;
+        }
 
         RenderResource? mesh = null;
         RenderResource? colorAtlas = null;
         RenderResource? depthAtlas = null;
         RenderResource? fallbackAtlas = null;
+        RenderResource? faceAtlas = null;
         Material? material = null;
+        Material? headMaterial = null;
+        Material? stickyHeadMaterial = null;
         Material? handPartMaterial = null;
         try
         {
@@ -344,6 +382,13 @@ internal sealed class VdtmArt : IDisposable
                 using ContentReference fallbackRef = bundle.OpenReference(fallbackPath);
                 fallbackAtlas = engine.Graphics.OpenResourceFromContent(
                     new RenderResourceContentRequest(fallbackRef, TextureFilter.Linear, TextureWrap.Clamp, TextureColorSpace.Srgb)).Handle;
+            }
+
+            if (facePath is not null && faceOrtho > 1e-4f)
+            {
+                using ContentReference faceRef = bundle.OpenReference(facePath);
+                faceAtlas = engine.Graphics.OpenResourceFromContent(
+                    new RenderResourceContentRequest(faceRef, TextureFilter.Linear, TextureWrap.Clamp, TextureColorSpace.Srgb)).Handle;
             }
 
             Vector3 target = ReadVec3(root.GetProperty("target"));
@@ -376,7 +421,7 @@ internal sealed class VdtmArt : IDisposable
             Vector4 p4 = new(relSpan.X, relSpan.Y, relSpan.Z, views);
             RenderResourceReference fallbackRefHandle = fallbackAtlas is { } fb ? fb : default(RenderResourceReference);
 
-            material = engine.Graphics.CreateMaterial(new MaterialRequest(
+            MaterialRequest baseRequest = new MaterialRequest(
                 new Color(1, 1, 1, 1),
                 colorAtlas,
                 0f,
@@ -396,7 +441,39 @@ internal sealed class VdtmArt : IDisposable
                 TextureScale = new Vector2(cols, rows),
                 TextureOffset = new Vector2(yaw0Rad, yawStepRad),
                 Unlit = true,
-            });
+            };
+            material = engine.Graphics.CreateMaterial(baseRequest);
+
+            if (faceAtlas is { } fAtlas)
+            {
+                Vector4 p5 = new(faceCenter.X, faceCenter.Y, faceCenter.Z, faceOrtho);
+                Vector4 p6 = new(0f, 0f, faceSplitV, 1f);
+                // Normal orbit cone (9..17 deg yaw, 0.42..0.72 normal) vs Sticky Face Mode (22..36 deg yaw, 0.24..0.56 normal)
+                Vector4 p7Normal = new(MathF.Cos(17f * MathF.PI / 180f), MathF.Cos(9f * MathF.PI / 180f), 0.42f, 0.72f);
+                Vector4 p7Sticky = new(MathF.Cos(36f * MathF.PI / 180f), MathF.Cos(22f * MathF.PI / 180f), 0.24f, 0.56f);
+
+                headMaterial = engine.Graphics.CreateMaterial(baseRequest with
+                {
+                    EmissionMap = fAtlas,
+                    Shader = baseRequest.Shader with
+                    {
+                        Parameter5 = p5,
+                        Parameter6 = p6,
+                        Parameter7 = p7Normal,
+                    },
+                });
+
+                stickyHeadMaterial = engine.Graphics.CreateMaterial(baseRequest with
+                {
+                    EmissionMap = fAtlas,
+                    Shader = baseRequest.Shader with
+                    {
+                        Parameter5 = p5,
+                        Parameter6 = p6,
+                        Parameter7 = p7Sticky,
+                    },
+                });
+            }
 
             float heightM = (float)root.GetProperty("height_m").GetDouble();
             float floorY = root.TryGetProperty("floor_y", out JsonElement floorEl) ? (float)floorEl.GetDouble() : 0f;
@@ -503,12 +580,15 @@ internal sealed class VdtmArt : IDisposable
                 }
             }
 
-            return (new VdtmVariant(mesh, colorAtlas, depthAtlas, fallbackAtlas, material, handPartMaterial, heightM, floorY, bodySlot, headSlot, handSlots, clips), wardrobe);
+            return (new VdtmVariant(mesh, colorAtlas, depthAtlas, fallbackAtlas, faceAtlas, material, headMaterial, stickyHeadMaterial, handPartMaterial, heightM, floorY, bodySlot, headSlot, handSlots, clips), wardrobe);
         }
         catch
         {
             handPartMaterial?.Dispose();
+            stickyHeadMaterial?.Dispose();
+            headMaterial?.Dispose();
             material?.Dispose();
+            faceAtlas?.Dispose();
             fallbackAtlas?.Dispose();
             depthAtlas?.Dispose();
             colorAtlas?.Dispose();
@@ -551,6 +631,7 @@ internal sealed class VdtmFigure
     private bool _loop;
     private VdtmHandPose _rightHand = VdtmHandPose.BakedOpen;
     private VdtmHandPose _leftHand = VdtmHandPose.BakedOpen;
+    private bool _stickyFaceMode;
 
     public VdtmFigure(IAnimationService animation, VdtmShader shader, VdtmArt art, ulong objectId, ulong headObjectId)
     {
@@ -678,6 +759,27 @@ internal sealed class VdtmFigure
         }
     }
 
+    /// <summary>Toggles Sticky Face Mode (wider 22–36° yaw hold for close-up dialogue/portrait turns) in 0 ms.</summary>
+    public void SetFaceMode(bool sticky)
+    {
+        if (_stickyFaceMode == sticky)
+        {
+            return;
+        }
+
+        _stickyFaceMode = sticky;
+        if (_primary is not null && _bodyVariant is not null)
+        {
+            bool splitHead = _head is not null;
+            _animation.UpdateAnimatedMeshMaterials(new(_primary, Bindings(_bodyVariant, showBody: true, showHead: !splitHead, _rightHand, _leftHand)));
+        }
+
+        if (_head is not null && _headVariant is not null)
+        {
+            _animation.UpdateAnimatedMeshMaterials(new(_head, Bindings(_headVariant, showBody: false, showHead: true, VdtmHandPose.Hidden, VdtmHandPose.Hidden)));
+        }
+    }
+
     private MeshMaterialBinding[] Bindings(VdtmVariant variant, bool showBody, bool showHead, VdtmHandPose rightHand, VdtmHandPose leftHand)
     {
         List<MeshMaterialBinding> bindings = [];
@@ -688,7 +790,7 @@ internal sealed class VdtmFigure
         else
         {
             bindings.Add(new MeshMaterialBinding(variant.BodySlot, showBody ? variant.Material : _shader.Hidden));
-            bindings.Add(new MeshMaterialBinding(variant.HeadSlot, showHead ? variant.Material : _shader.Hidden));
+            bindings.Add(new MeshMaterialBinding(variant.HeadSlot, showHead ? variant.ResolveHeadMaterial(_stickyFaceMode) : _shader.Hidden));
         }
 
         VdtmHandSlots hs = variant.HandSlots;
