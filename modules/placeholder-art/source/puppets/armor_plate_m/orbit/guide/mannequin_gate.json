@@ -1,0 +1,17 @@
+{
+  "spec": "puppet-mannequin/1",
+  "archetype": "humanoid",
+  "source": "preset:humanoid-neutral",
+  "figure_height_m": 1.6912,
+  "ortho_scale": 1.939,
+  "pitch_deg": 25.0,
+  "fill_y_pct": 82.6,
+  "fill_x_pct": 43.2,
+  "clipped_pixels": 0,
+  "arm_torso_clearance_cm": 20.56,
+  "symmetry_error_cm": 0.0,
+  "primitive_count": 48,
+  "extra_primitives": 0,
+  "warnings": [],
+  "gate": "pass"
+}

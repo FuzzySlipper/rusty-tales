@@ -1,0 +1,494 @@
+[
+  {
+    "name": "armor_plate_m",
+    "rig": "humanoid",
+    "sharpness": 10.0,
+    "triangles": 32000,
+    "views": 24,
+    "fit": {
+      "align_iou": 0.8888,
+      "views_agree": {
+        "mean": 0.9137,
+        "min": 0.8855,
+        "frame": 18
+      },
+      "perforation": {
+        "holes_mean": 0.42,
+        "holes_max": 3,
+        "area_max": 0.0021,
+        "frame": 45
+      },
+      "paint_cut_off": {
+        "mean": 0.0607,
+        "max": 0.08,
+        "frame": 9
+      },
+      "proxy_without_paint": {
+        "mean": 0.0466,
+        "max": 0.0693
+      }
+    },
+    "coverage": {
+      "unseen_area": 0.0691,
+      "by_region": {
+        "head": 0.0082,
+        "torso": 0.0873,
+        "arm_r": 0.0602,
+        "arm_l": 0.062,
+        "leg_r": 0.0645,
+        "leg_l": 0.0646
+      },
+      "worst_region": "torso"
+    },
+    "own_view": {
+      "mae": 12.14,
+      "worst_view_mae": 13.99,
+      "by_region": {
+        "head": 7.04,
+        "torso": 12.09,
+        "arm_r": 15.35,
+        "arm_l": 14.95,
+        "leg_r": 11.13,
+        "leg_l": 11.35
+      },
+      "worst_region": "arm_r",
+      "worst_block": {
+        "mae": 36.3,
+        "frame": 3,
+        "region": "arm_r",
+        "at_uv": [
+          0.344,
+          0.469
+        ]
+      },
+      "fallback": {
+        "area": 0.0037,
+        "mean_weight": 0.0037,
+        "mae": 18.41,
+        "mae_elsewhere": 12.03
+      }
+    },
+    "rotation": [
+      {
+        "pitch_deg": 0.0,
+        "step_deg": 1.0,
+        "steps": 360,
+        "mean": 0.753,
+        "p99": 18.4,
+        "pop_ratio": 2.68,
+        "worst_step": {
+          "at": -1.0,
+          "mean": 1.826
+        },
+        "hard_switch_area": {
+          "mean": 0.0027,
+          "max": 0.0141,
+          "at": -353.0
+        },
+        "by_region": {
+          "head": {
+            "mean": 0.79,
+            "p99": 22.33,
+            "hard_switch_area": 0.0048
+          },
+          "torso": {
+            "mean": 0.859,
+            "p99": 20.2,
+            "hard_switch_area": 0.0035
+          },
+          "arm_r": {
+            "mean": 0.833,
+            "p99": 21.46,
+            "hard_switch_area": 0.0038
+          },
+          "arm_l": {
+            "mean": 0.807,
+            "p99": 20.89,
+            "hard_switch_area": 0.0033
+          },
+          "leg_r": {
+            "mean": 0.619,
+            "p99": 14.95,
+            "hard_switch_area": 0.0013
+          },
+          "leg_l": {
+            "mean": 0.61,
+            "p99": 14.83,
+            "hard_switch_area": 0.0013
+          }
+        },
+        "worst_region": "head"
+      },
+      {
+        "pitch_deg": 60.0,
+        "step_deg": 1.0,
+        "steps": 360,
+        "mean": 0.814,
+        "p99": 21.96,
+        "pop_ratio": 1.89,
+        "worst_step": {
+          "at": -181.0,
+          "mean": 1.475
+        },
+        "hard_switch_area": {
+          "mean": 0.0044,
+          "max": 0.0152,
+          "at": -181.0
+        },
+        "by_region": {
+          "head": {
+            "mean": 0.783,
+            "p99": 13.05,
+            "hard_switch_area": 0.0004
+          },
+          "torso": {
+            "mean": 0.895,
+            "p99": 24.28,
+            "hard_switch_area": 0.0056
+          },
+          "arm_r": {
+            "mean": 0.928,
+            "p99": 27.72,
+            "hard_switch_area": 0.0071
+          },
+          "arm_l": {
+            "mean": 0.91,
+            "p99": 26.98,
+            "hard_switch_area": 0.0062
+          },
+          "leg_r": {
+            "mean": 0.65,
+            "p99": 18.06,
+            "hard_switch_area": 0.0025
+          },
+          "leg_l": {
+            "mean": 0.657,
+            "p99": 18.55,
+            "hard_switch_area": 0.0028
+          }
+        },
+        "worst_region": "arm_r"
+      }
+    ],
+    "clips": [
+      {
+        "clip": "walk",
+        "pitch_deg": 0.0,
+        "az_deg": -20.0,
+        "substeps_per_frame": 4,
+        "no_valid_view": {
+          "mean": 0.005,
+          "max": 0.0063
+        },
+        "no_aligned_view": {
+          "mean": 0.0,
+          "max": 0.0
+        },
+        "baked_fallback": {
+          "mean": 0.0113,
+          "max": 0.0144
+        },
+        "steps": 63,
+        "mean": 0.366,
+        "p99": 9.26,
+        "pop_ratio": 2.65,
+        "worst_step": {
+          "at": 0.406,
+          "mean": 0.881
+        },
+        "hard_switch_area": {
+          "mean": 0.0019,
+          "max": 0.007,
+          "at": 0.391
+        },
+        "by_region": {
+          "head": {
+            "mean": 0.176,
+            "p99": 2.86,
+            "hard_switch_area": 0.0
+          },
+          "torso": {
+            "mean": 0.356,
+            "p99": 10.26,
+            "hard_switch_area": 0.0019
+          },
+          "arm_r": {
+            "mean": 1.271,
+            "p99": 31.67,
+            "hard_switch_area": 0.0095
+          },
+          "arm_l": {
+            "mean": 0.631,
+            "p99": 13.8,
+            "hard_switch_area": 0.0014
+          },
+          "leg_r": {
+            "mean": 0.069,
+            "p99": 0.42,
+            "hard_switch_area": 0.0
+          },
+          "leg_l": {
+            "mean": 0.032,
+            "p99": 0.13,
+            "hard_switch_area": 0.0
+          }
+        },
+        "worst_region": "arm_r"
+      },
+      {
+        "clip": "walk",
+        "pitch_deg": 60.0,
+        "az_deg": -20.0,
+        "substeps_per_frame": 4,
+        "no_valid_view": {
+          "mean": 0.0006,
+          "max": 0.0009
+        },
+        "no_aligned_view": {
+          "mean": 0.0,
+          "max": 0.0
+        },
+        "baked_fallback": {
+          "mean": 0.0008,
+          "max": 0.0015
+        },
+        "steps": 63,
+        "mean": 0.529,
+        "p99": 16.46,
+        "pop_ratio": 2.04,
+        "worst_step": {
+          "at": 0.062,
+          "mean": 0.992
+        },
+        "hard_switch_area": {
+          "mean": 0.0032,
+          "max": 0.0064,
+          "at": 0.062
+        },
+        "by_region": {
+          "head": {
+            "mean": 0.356,
+            "p99": 4.83,
+            "hard_switch_area": 0.0
+          },
+          "torso": {
+            "mean": 0.426,
+            "p99": 13.31,
+            "hard_switch_area": 0.003
+          },
+          "arm_r": {
+            "mean": 0.604,
+            "p99": 19.06,
+            "hard_switch_area": 0.0041
+          },
+          "arm_l": {
+            "mean": 0.766,
+            "p99": 21.86,
+            "hard_switch_area": 0.0033
+          },
+          "leg_r": {
+            "mean": 0.752,
+            "p99": 22.19,
+            "hard_switch_area": 0.0047
+          },
+          "leg_l": {
+            "mean": 0.511,
+            "p99": 16.59,
+            "hard_switch_area": 0.0035
+          }
+        },
+        "worst_region": "leg_r"
+      },
+      {
+        "clip": "attack",
+        "pitch_deg": 0.0,
+        "az_deg": -20.0,
+        "substeps_per_frame": 4,
+        "no_valid_view": {
+          "mean": 0.0121,
+          "max": 0.0682
+        },
+        "no_aligned_view": {
+          "mean": 0.0024,
+          "max": 0.0589
+        },
+        "baked_fallback": {
+          "mean": 0.0141,
+          "max": 0.024
+        },
+        "steps": 71,
+        "mean": 1.022,
+        "p99": 25.36,
+        "pop_ratio": 7.87,
+        "worst_step": {
+          "at": 0.458,
+          "mean": 6.346
+        },
+        "hard_switch_area": {
+          "mean": 0.0064,
+          "max": 0.0547,
+          "at": 0.556
+        },
+        "by_region": {
+          "head": {
+            "mean": 0.65,
+            "p99": 14.69,
+            "hard_switch_area": 0.0035
+          },
+          "torso": {
+            "mean": 1.444,
+            "p99": 31.17,
+            "hard_switch_area": 0.0094
+          },
+          "arm_r": {
+            "mean": 1.759,
+            "p99": 36.75,
+            "hard_switch_area": 0.0133
+          },
+          "arm_l": {
+            "mean": 2.078,
+            "p99": 32.59,
+            "hard_switch_area": 0.0106
+          },
+          "leg_r": {
+            "mean": 0.066,
+            "p99": 0.35,
+            "hard_switch_area": 0.0
+          },
+          "leg_l": {
+            "mean": 0.045,
+            "p99": 0.24,
+            "hard_switch_area": 0.0001
+          }
+        },
+        "worst_region": "arm_r"
+      },
+      {
+        "clip": "attack",
+        "pitch_deg": 60.0,
+        "az_deg": -20.0,
+        "substeps_per_frame": 4,
+        "no_valid_view": {
+          "mean": 0.0024,
+          "max": 0.0114
+        },
+        "no_aligned_view": {
+          "mean": 0.0,
+          "max": 0.0
+        },
+        "baked_fallback": {
+          "mean": 0.0044,
+          "max": 0.0226
+        },
+        "steps": 71,
+        "mean": 1.426,
+        "p99": 33.61,
+        "pop_ratio": 9.54,
+        "worst_step": {
+          "at": 0.556,
+          "mean": 8.893
+        },
+        "hard_switch_area": {
+          "mean": 0.0117,
+          "max": 0.1034,
+          "at": 0.556
+        },
+        "by_region": {
+          "head": {
+            "mean": 1.697,
+            "p99": 33.27,
+            "hard_switch_area": 0.0108
+          },
+          "torso": {
+            "mean": 1.752,
+            "p99": 38.52,
+            "hard_switch_area": 0.0152
+          },
+          "arm_r": {
+            "mean": 1.763,
+            "p99": 45.15,
+            "hard_switch_area": 0.0181
+          },
+          "arm_l": {
+            "mean": 1.544,
+            "p99": 29.79,
+            "hard_switch_area": 0.0084
+          },
+          "leg_r": {
+            "mean": 0.435,
+            "p99": 16.29,
+            "hard_switch_area": 0.0027
+          },
+          "leg_l": {
+            "mean": 0.377,
+            "p99": 13.28,
+            "hard_switch_area": 0.0024
+          }
+        },
+        "worst_region": "arm_r"
+      }
+    ],
+    "stretch": [
+      {
+        "clip": "walk",
+        "limit": 1.5,
+        "zones": {
+          "all": {
+            "share": 1.0,
+            "stretched_max": 0.0008,
+            "p99": 1.16,
+            "flipped_max": 0.0001
+          },
+          "loose": {
+            "share": 0.0,
+            "stretched_max": 0.0,
+            "p99": 1.0,
+            "flipped_max": 0.0
+          },
+          "below_pelvis": {
+            "share": 0.0,
+            "stretched_max": 0.0,
+            "p99": 1.0,
+            "flipped_max": 0.0
+          },
+          "behind_torso": {
+            "share": 0.0,
+            "stretched_max": 0.0,
+            "p99": 1.0,
+            "flipped_max": 0.0
+          }
+        }
+      },
+      {
+        "clip": "attack",
+        "limit": 1.5,
+        "zones": {
+          "all": {
+            "share": 1.0,
+            "stretched_max": 0.0249,
+            "p99": 1.316,
+            "flipped_max": 0.0007
+          },
+          "loose": {
+            "share": 0.0,
+            "stretched_max": 0.0,
+            "p99": 1.0,
+            "flipped_max": 0.0
+          },
+          "below_pelvis": {
+            "share": 0.0,
+            "stretched_max": 0.0,
+            "p99": 1.0,
+            "flipped_max": 0.0
+          },
+          "behind_torso": {
+            "share": 0.0,
+            "stretched_max": 0.0,
+            "p99": 1.0,
+            "flipped_max": 0.0
+          }
+        }
+      }
+    ]
+  }
+]

@@ -1,0 +1,17 @@
+{
+  "id": "longsword",
+  "label": "Steel Longsword",
+  "socket": "weapon_r",
+  "offset": [
+    0.026,
+    0.044,
+    -0.006
+  ],
+  "rot_deg": [
+    52.0,
+    -10.0,
+    -10.0
+  ],
+  "scale": 1.0,
+  "hand_pose": "fist"
+}

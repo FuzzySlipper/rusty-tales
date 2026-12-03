@@ -1,0 +1,15 @@
+{
+  "status": "ok",
+  "guide_dir": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_b/orbit/guide",
+  "mannequin": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_b/orbit/guide/mannequin.json",
+  "frames": 73,
+  "size": 1088,
+  "pitch_deg": 25.0,
+  "path": "level",
+  "lighting": "even",
+  "hands": "relaxed",
+  "refs": {
+    "front": "ref_front.png"
+  },
+  "guide_sha": "d9222139318d8758"
+}

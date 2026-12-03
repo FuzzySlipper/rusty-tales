@@ -1,0 +1,10 @@
+{
+  "status": "ok",
+  "pass": 2,
+  "guide_shape": "proxy",
+  "seed": 520201,
+  "fit_before": 0.8668,
+  "fit_after": 0.9322,
+  "orbit_seconds": 122.6,
+  "first_pass_kept_in": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_b/orbit/pass1"
+}

@@ -1,0 +1,61 @@
+{
+  "center": [
+    0.000461,
+    1.553825,
+    -0.000946
+  ],
+  "ortho_scale": 0.337557,
+  "raw_center": [
+    0.00244,
+    1.57257,
+    -0.000946
+  ],
+  "raw_ortho_scale": 0.286066,
+  "split_v": 0.471,
+  "grid": [
+    4,
+    2
+  ],
+  "cell_res": 128,
+  "cell_names": [
+    "neutral",
+    "blink",
+    "talk_ah",
+    "talk_oh",
+    "talk_ee",
+    "smile",
+    "angry",
+    "surprised"
+  ],
+  "reg_corr": 1.0,
+  "style_pass": {
+    "applied": true,
+    "source": "krea2",
+    "denoise": 0.2,
+    "style_strength": 0.5,
+    "pixel_lora": "k2-pixel128.safetensors",
+    "pixel_strength": 0.45,
+    "seed": 5202
+  },
+  "harmonization": {
+    "raw_skin_rgb": [
+      83.0,
+      57.0,
+      46.0
+    ],
+    "neutral_skin_rgb": [
+      149.0,
+      97.0,
+      67.0
+    ],
+    "skin_gain": [
+      0.84,
+      0.84,
+      0.84
+    ],
+    "laplacian_ratio": 2.183,
+    "blur_sigma_px": 0.0,
+    "detail_match": 0.55,
+    "skin_match": 0.8
+  }
+}

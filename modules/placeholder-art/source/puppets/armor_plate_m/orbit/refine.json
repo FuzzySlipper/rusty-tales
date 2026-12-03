@@ -1,0 +1,10 @@
+{
+  "status": "ok",
+  "pass": 2,
+  "guide_shape": "proxy",
+  "seed": 540401,
+  "fit_before": 0.8603,
+  "fit_after": 0.8888,
+  "orbit_seconds": 121.8,
+  "first_pass_kept_in": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/armor_plate_m/orbit/pass1"
+}

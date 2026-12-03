@@ -76,6 +76,9 @@ internal readonly record struct VdtmHandSlots(
     public bool HasAny => HandR.HasValue || HandL.HasValue || FistR.HasValue || FistL.HasValue || OpenR.HasValue || OpenL.HasValue;
 }
 
+/// <summary>Named 3D equipment attachment socket exported in a <c>.vdtm</c> descriptor.</summary>
+internal readonly record struct VdtmSocket(string Name, int BoneIndex, string BoneName, Vector3 RestPos, Vector3 RestDir);
+
 /// <summary>
 /// One admitted Engine Bone-Local VDTM variant (<c>.vdtm.json</c>): its GPU-skinned
 /// 14-bone <c>.vdtm.glb</c> mesh, calibrated 2D color and 16-bit depth atlases,
@@ -98,7 +101,9 @@ internal sealed class VdtmVariant : IDisposable
         ushort bodySlot,
         ushort headSlot,
         VdtmHandSlots handSlots,
-        HashSet<string> clips)
+        HashSet<string> clips,
+        IReadOnlyDictionary<string, VdtmSocket> sockets,
+        Vector3? neckPos)
     {
         Mesh = mesh;
         ColorAtlas = colorAtlas;
@@ -115,6 +120,8 @@ internal sealed class VdtmVariant : IDisposable
         HeadSlot = headSlot;
         HandSlots = handSlots;
         Clips = clips;
+        Sockets = sockets;
+        NeckPos = neckPos;
     }
 
     public RenderResource Mesh { get; }
@@ -148,6 +155,10 @@ internal sealed class VdtmVariant : IDisposable
     public VdtmHandSlots HandSlots { get; }
 
     public HashSet<string> Clips { get; }
+
+    public IReadOnlyDictionary<string, VdtmSocket> Sockets { get; }
+
+    public Vector3? NeckPos { get; }
 
     public bool HasDistinctHeadSlot => HeadSlot != BodySlot;
 
@@ -580,7 +591,39 @@ internal sealed class VdtmArt : IDisposable
                 }
             }
 
-            return (new VdtmVariant(mesh, colorAtlas, depthAtlas, fallbackAtlas, faceAtlas, material, headMaterial, stickyHeadMaterial, handPartMaterial, heightM, floorY, bodySlot, headSlot, handSlots, clips), wardrobe);
+            Dictionary<string, VdtmSocket> sockets = new(StringComparer.Ordinal);
+            if (root.TryGetProperty("sockets", out JsonElement socksEl) && socksEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement sEl in socksEl.EnumerateArray())
+                {
+                    if (sEl.ValueKind != JsonValueKind.Object || !sEl.TryGetProperty("name", out JsonElement nEl))
+                    {
+                        continue;
+                    }
+
+                    string? sName = nEl.GetString();
+                    if (string.IsNullOrWhiteSpace(sName))
+                    {
+                        continue;
+                    }
+
+                    int boneIdx = sEl.TryGetProperty("bone_index", out JsonElement biEl) ? biEl.GetInt32() : 0;
+                    string boneName = sEl.TryGetProperty("bone", out JsonElement bnEl) ? (bnEl.GetString() ?? "") : "";
+                    Vector3 restPos = sEl.TryGetProperty("rest_pos", out JsonElement rpEl) && rpEl.ValueKind == JsonValueKind.Array
+                        ? ReadVec3(rpEl)
+                        : Vector3.Zero;
+                    Vector3 restDir = sEl.TryGetProperty("rest_dir", out JsonElement rdEl) && rdEl.ValueKind == JsonValueKind.Array
+                        ? ReadVec3(rdEl)
+                        : Vector3.UnitY;
+                    sockets[sName] = new VdtmSocket(sName, boneIdx, boneName, restPos, restDir);
+                }
+            }
+
+            Vector3? neckPos = root.TryGetProperty("neck_pos", out JsonElement neckEl) && neckEl.ValueKind == JsonValueKind.Array
+                ? ReadVec3(neckEl)
+                : null;
+
+            return (new VdtmVariant(mesh, colorAtlas, depthAtlas, fallbackAtlas, faceAtlas, material, headMaterial, stickyHeadMaterial, handPartMaterial, heightM, floorY, bodySlot, headSlot, handSlots, clips, sockets, neckPos), wardrobe);
         }
         catch
         {
@@ -661,7 +704,8 @@ internal sealed class VdtmFigure
         }
 
         _bodyVariant = nextBody;
-        _animation.UpdateAnimatedMeshMaterials(new(_primary!, Bindings(nextBody, showBody: true, showHead: !splitHead, _rightHand, _leftHand)));
+        Material? headHandMat = splitHead ? nextHead.HandPartMaterial : null;
+        _animation.UpdateAnimatedMeshMaterials(new(_primary!, Bindings(nextBody, showBody: true, showHead: !splitHead, _rightHand, _leftHand, headHandMat)));
 
         if (splitHead)
         {
@@ -715,7 +759,14 @@ internal sealed class VdtmFigure
 
         if (_head is not null)
         {
-            facts.Add(new AppearanceFact(_headObjectId, false, 0, placement, _head, visible, RenderLayer.Scene));
+            Transform headPlacement = placement;
+            if (_bodyVariant?.NeckPos is Vector3 bNeck && _headVariant?.NeckPos is Vector3 hNeck)
+            {
+                Vector3 delta = (bNeck - hNeck - new Vector3(0f, 0.008f, 0f)) * placement.Scale;
+                headPlacement = new Transform(placement.Translation + Vector3.Transform(delta, placement.Rotation), placement.Rotation, placement.Scale);
+            }
+
+            facts.Add(new AppearanceFact(_headObjectId, false, 0, headPlacement, _head, visible, RenderLayer.Scene));
         }
     }
 
@@ -755,7 +806,8 @@ internal sealed class VdtmFigure
         if (_primary is not null && _bodyVariant is not null)
         {
             bool splitHead = _head is not null;
-            _animation.UpdateAnimatedMeshMaterials(new(_primary, Bindings(_bodyVariant, showBody: true, showHead: !splitHead, _rightHand, _leftHand)));
+            Material? headHandMat = splitHead ? _headVariant?.HandPartMaterial : null;
+            _animation.UpdateAnimatedMeshMaterials(new(_primary, Bindings(_bodyVariant, showBody: true, showHead: !splitHead, _rightHand, _leftHand, headHandMat)));
         }
     }
 
@@ -771,7 +823,8 @@ internal sealed class VdtmFigure
         if (_primary is not null && _bodyVariant is not null)
         {
             bool splitHead = _head is not null;
-            _animation.UpdateAnimatedMeshMaterials(new(_primary, Bindings(_bodyVariant, showBody: true, showHead: !splitHead, _rightHand, _leftHand)));
+            Material? headHandMat = splitHead ? _headVariant?.HandPartMaterial : null;
+            _animation.UpdateAnimatedMeshMaterials(new(_primary, Bindings(_bodyVariant, showBody: true, showHead: !splitHead, _rightHand, _leftHand, headHandMat)));
         }
 
         if (_head is not null && _headVariant is not null)
@@ -780,7 +833,7 @@ internal sealed class VdtmFigure
         }
     }
 
-    private MeshMaterialBinding[] Bindings(VdtmVariant variant, bool showBody, bool showHead, VdtmHandPose rightHand, VdtmHandPose leftHand)
+    private MeshMaterialBinding[] Bindings(VdtmVariant variant, bool showBody, bool showHead, VdtmHandPose rightHand, VdtmHandPose leftHand, Material? handPartOverride = null)
     {
         List<MeshMaterialBinding> bindings = [];
         if (!variant.HasDistinctHeadSlot)
@@ -794,35 +847,39 @@ internal sealed class VdtmFigure
         }
 
         VdtmHandSlots hs = variant.HandSlots;
-        Material partMat = variant.HandPartMaterial ?? variant.Material;
+        // When a modular head variant supplies a bare-hand skin material, promote BakedOpen hands
+        // to SculptedOpen so the character's hands match their face skin tone on any shared outfit.
+        VdtmHandPose effRight = handPartOverride is not null && rightHand == VdtmHandPose.BakedOpen && hs.OpenR is not null ? VdtmHandPose.SculptedOpen : rightHand;
+        VdtmHandPose effLeft = handPartOverride is not null && leftHand == VdtmHandPose.BakedOpen && hs.OpenL is not null ? VdtmHandPose.SculptedOpen : leftHand;
+        Material partMat = handPartOverride ?? variant.HandPartMaterial ?? variant.Material;
         if (hs.HandR is ushort hr)
         {
-            bindings.Add(new MeshMaterialBinding(hr, showBody && rightHand == VdtmHandPose.BakedOpen ? variant.Material : _shader.Hidden));
+            bindings.Add(new MeshMaterialBinding(hr, showBody && effRight == VdtmHandPose.BakedOpen ? variant.Material : _shader.Hidden));
         }
 
         if (hs.HandL is ushort hl)
         {
-            bindings.Add(new MeshMaterialBinding(hl, showBody && leftHand == VdtmHandPose.BakedOpen ? variant.Material : _shader.Hidden));
+            bindings.Add(new MeshMaterialBinding(hl, showBody && effLeft == VdtmHandPose.BakedOpen ? variant.Material : _shader.Hidden));
         }
 
         if (hs.FistR is ushort fr)
         {
-            bindings.Add(new MeshMaterialBinding(fr, showBody && rightHand == VdtmHandPose.Fist ? partMat : _shader.Hidden));
+            bindings.Add(new MeshMaterialBinding(fr, showBody && effRight == VdtmHandPose.Fist ? partMat : _shader.Hidden));
         }
 
         if (hs.FistL is ushort fl)
         {
-            bindings.Add(new MeshMaterialBinding(fl, showBody && leftHand == VdtmHandPose.Fist ? partMat : _shader.Hidden));
+            bindings.Add(new MeshMaterialBinding(fl, showBody && effLeft == VdtmHandPose.Fist ? partMat : _shader.Hidden));
         }
 
         if (hs.OpenR is ushort orSlot)
         {
-            bindings.Add(new MeshMaterialBinding(orSlot, showBody && rightHand == VdtmHandPose.SculptedOpen ? partMat : _shader.Hidden));
+            bindings.Add(new MeshMaterialBinding(orSlot, showBody && effRight == VdtmHandPose.SculptedOpen ? partMat : _shader.Hidden));
         }
 
         if (hs.OpenL is ushort olSlot)
         {
-            bindings.Add(new MeshMaterialBinding(olSlot, showBody && leftHand == VdtmHandPose.SculptedOpen ? partMat : _shader.Hidden));
+            bindings.Add(new MeshMaterialBinding(olSlot, showBody && effLeft == VdtmHandPose.SculptedOpen ? partMat : _shader.Hidden));
         }
 
         return [.. bindings];

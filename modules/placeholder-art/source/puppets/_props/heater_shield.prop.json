@@ -1,0 +1,17 @@
+{
+  "id": "heater_shield",
+  "label": "Heraldic Heater Shield",
+  "socket": "weapon_l",
+  "offset": [
+    0.015,
+    0.085,
+    0.015
+  ],
+  "rot_deg": [
+    0.0,
+    70.0,
+    -6.0
+  ],
+  "scale": 1.0,
+  "hand_pose": "fist"
+}
