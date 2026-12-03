@@ -44,6 +44,10 @@ modules/*/source/**/orbit/guide/depth/
 modules/*/source/**/orbit/guide/*.mp4
 modules/*/source/**/orbit/vdtm/proxy_raw.glb
 modules/*/source/**/orbit/vdtm/mv_*.png
+modules/*/source/**/orbit/vdtm/face_cells/
+modules/*/source/**/orbit/vdtm/face_mask_*.png
+modules/*/source/**/orbit/vdtm/face_ref_*.png
+modules/*/source/**/orbit/vdtm/face_raw_ortho.png
 modules/*/source/**/runs/
 modules/*/source/**/export/
 modules/*/source/**/pipeline.json

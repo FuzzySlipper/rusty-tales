@@ -1,0 +1,52 @@
+{
+  "center": [
+    -0.007253,
+    1.611042,
+    0.000571
+  ],
+  "ortho_scale": 0.300525,
+  "raw_center": [
+    -0.007253,
+    1.611042,
+    0.000571
+  ],
+  "raw_ortho_scale": 0.316342,
+  "split_v": 0.47,
+  "grid": [
+    4,
+    2
+  ],
+  "cell_res": 256,
+  "cell_names": [
+    "neutral",
+    "blink",
+    "talk_ah",
+    "talk_oh",
+    "talk_ee",
+    "smile",
+    "angry",
+    "surprised"
+  ],
+  "reg_corr": 0.4558,
+  "harmonization": {
+    "raw_skin_rgb": [
+      168.0,
+      123.0,
+      90.0
+    ],
+    "neutral_skin_rgb": [
+      181.0,
+      134.0,
+      96.0
+    ],
+    "skin_gain": [
+      0.943,
+      0.934,
+      0.95
+    ],
+    "laplacian_ratio": 3.216,
+    "blur_sigma_px": 0.37,
+    "detail_match": 0.55,
+    "skin_match": 0.8
+  }
+}

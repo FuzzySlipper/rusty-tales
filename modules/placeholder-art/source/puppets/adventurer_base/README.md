@@ -11,6 +11,7 @@ Totally new artwork built with one unified 3D mannequin pose (`hands: "relaxed"`
 - **Picked draft:** Seed `5102` from `5101–5104` (`figure agreement 0.870`, `hands 0.697`: `hand_r 0.687`, `hand_l 0.707`, recorded in `generation.json` and overlaid in `reference_check.png`).
 - **Mesh & VDTM:** `32,000` tris (`h/320` voxel remesh, `thicken=1.0`), Pass 2 proxy-guided orbit refinement (`--refine-only`, seed `510201`), `768px` max texture dimension (`24` views, `9.12 MB` `.rvdtm`), clips `idle,walk,attack,recoil`, sockets `weapon_l,weapon_r,head_attach`.
 - **Modular parametric hand slots (automatic on every humanoid `vdtm-pack` + `vdtm-export`):** Exact planar wrist slicing at `-6.8 cm` along each forearm (`hand_parts.py`) splits `hand_r`/`hand_l` cleanly for zero-ms switching to Catmull-Clark parametric `fist_r`/`fist_l` and `open_r`/`open_l` (`assets/parametric_hands.npz`, regenerated via `node scripts/bake_parametric_hands.mjs`), auto-centered on the cut-ring centroid, auto-scaled from bilateral baked hand breadth, and shaded with a procedural 3-stop `shadow -> mid -> lit` skin palette sampled from the calibrated orbit cutouts (baked into both `.rvdtm` `skin_palette` and `.vdtm.glb` `COLOR_0` for `RustyTales.Game` `VdtmFigure.SetHands`).
+- **Straight-on Face Fusion (`orbit/vdtm/face_atlas.png` + `face_calib.json`):** Generated via `puppet-studio orbit vdtm-face` (Qwen-Image-2.1, seed `5102`, 8 expression/viseme cells `neutral, blink, talk_ah, talk_oh, talk_ee, smile, angry, surprised`, `1024×512` `280 KB`, auto-bounded interior mouth/eye oval + skin/detail harmonization + decoupled `9–17°` yaw / `-12..+28°` pitch fade cone). Embedded automatically in `build/vdtm.rvdtm` and exported to `export/adventurer_base.vdtm_face.png`.
 
 | Metric | Pass 1 (mannequin guide) | Pass 2 (`--refine-only`, matched `ref_front` + head reg) |
 | --- | --- | --- |
@@ -49,8 +50,9 @@ PUPPET_STUDIO_COMFY=192.168.1.20:8188 ../puppet-studio/bin/puppet run "$CHAR" pr
 ../puppet-studio/bin/puppet run "$CHAR" rig
 PUPPET_STUDIO_COMFY=192.168.1.20:8188 ../puppet-studio/bin/puppet run "$CHAR" proxy-mesh -- --refine-only
 
-# 5. Rig, pack 768px VDTM, export to Engine, and validate
+# 5. Rig, Face Fusion atlas, pack 768px VDTM, export to Engine, and validate
 ../puppet-studio/bin/puppet run "$CHAR" rig
+PUPPET_STUDIO_COMFY=192.168.1.20:8188 ../puppet-studio/bin/puppet-studio orbit vdtm-face "$CHAR" --comfy 192.168.1.20:8188 --seed 5102
 ../puppet-studio/bin/puppet run "$CHAR" vdtm-pack -- --max-tex-dim 768 --max-vram-mb 40 --clips idle,walk,attack,recoil
 ../puppet-studio/bin/puppet run "$CHAR" vdtm-export -- --name adventurer_base
 rusty asset check "$CHAR/export/adventurer_base.vdtm.glb"
