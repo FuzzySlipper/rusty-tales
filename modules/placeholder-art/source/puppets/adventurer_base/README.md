@@ -9,7 +9,7 @@ An unarmed, unarmored neutral humanoid base body in the **Rusty Dagger** concept
 - **Seed:** `4102` picked from candidates `4101–4103` (recorded in `generation.json`).
 - **Resolution:** Higher-fidelity tier than `archmage` (`20k tris / 256px`):
   - Proxy mesh: **32,000 tris** (`16,002` verts), `h/160` voxel remesh (`thicken=1.0`), pitch-corrected 4-view conditioning.
-  - VDTM pack: **384px** max texture dimension (`208×384` color, `104×192` depth, 24 views, `2.356 MB` `.rvdtm`, `8.962 MB` VRAM).
+  - VDTM pack: **768px** max texture dimension (`416×768` color, `208×384` depth, 24 views, `6.3 MB` `.rvdtm`, `33.6 MB` VRAM). Patch chose 768 px with 24 views as the standard on 2026-12-02: the raw orbit cutouts hold a 926 px figure, and at 384 px the face and lacing lost most of that. It was `384px` (`208×384`, `8.962 MB` VRAM) before.
   - Clips: `idle`, `walk`, `attack`, `recoil`.
   - Sockets: `weapon_l`, `weapon_r`, `head_attach`.
 
@@ -54,10 +54,10 @@ PUPPET_STUDIO_COMFY=192.168.1.20:8188 ../puppet-studio/bin/puppet run "$CHAR" pr
 # 7. Rig & VDTM Quality Report
 ../puppet-studio/bin/puppet run "$CHAR" rig
 
-# 8. VDTM Pack (384px) & Preview Strip
-../puppet-studio/bin/puppet run "$CHAR" vdtm-pack -- --max-tex-dim 384 --clips idle,walk,attack,recoil
+# 8. VDTM Pack (768px) & Preview Strip
+../puppet-studio/bin/puppet run "$CHAR" vdtm-pack -- --max-tex-dim 768 --max-vram-mb 40 --clips idle,walk,attack,recoil
 
 # 9. Rusty Engine Export & Admission Check
 ../puppet-studio/bin/puppet run "$CHAR" vdtm-export -- --name adventurer_base
-rusty asset check "$CHAR/export/adventurer_base.vdtm"
+rusty asset check "$CHAR/export/adventurer_base.vdtm.glb"
 ```
