@@ -28,6 +28,29 @@ An unarmed, unarmored neutral humanoid base body in the **Rusty Dagger** concept
 | Mesh-fitted skeleton (`orbit/vdtm/fitted_joints.json`) | Neck `+10.9 cm`, head `+6.7 cm`, shoulders `+7.3 cm`, elbows `+8.6 cm`, wrists `+7.6 cm`, boots aligned |
 | Engine `rusty asset check` (`export/adventurer_base.vdtm.glb`) | `admitted: true`, `diagnostics: []` |
 
+## Second pass (2026-12-02)
+
+The orbit was painted twice. The first pass used the capsule mannequin as its
+guide; the second redrew the guide from the proxy mesh itself and ran the
+orbit again with the same prompt and seed, so the paintings fit the mesh. The
+proxy was kept. Patch's rule for this figure: a coherent result matters more
+than a faithful one, so drifting from the first orbit is fine.
+
+| | First pass | Second pass |
+| --- | --- | --- |
+| Alignment IoU | `0.860` | `0.914` |
+| Multi-view agreement | `0.918` | `0.931` |
+| Paint cut off by the mesh | `6.8%` | `5.5%` |
+| Mesh without paint | `7.3%` | `3.7%` |
+| Own-view MAE | `8.04` | `5.91` |
+
+The table above this section is the first pass. The first pass's bank and
+alignment are kept on disk in `orbit/pass1/` (git-ignored);
+`puppet run "$CHAR" proxy-mesh -- --restore-first-pass` puts them back.
+Known in the second pass: a pale fringe along some outlines, and flat
+skin-coloured patches between the fingers, where the remeshed proxy's hands
+are mittens.
+
 ## Rebuild
 
 From the `rusty-tales` root, with `puppet-studio` checked out beside it (GPU steps ran on `192.168.1.20:8188`):
@@ -50,6 +73,9 @@ PUPPET_STUDIO_COMFY=192.168.1.20:8188 ../puppet-studio/bin/puppet-studio orbit r
 
 # 6. Higher-Resolution Proxy Mesh (32k tris, h/160)
 PUPPET_STUDIO_COMFY=192.168.1.20:8188 ../puppet-studio/bin/puppet run "$CHAR" proxy-mesh -- --tris 32000 --voxel-div 160
+
+# 6b. Second pass: repaint the orbit on the proxy's own shape (keeps the proxy)
+PUPPET_STUDIO_COMFY=192.168.1.20:8188 ../puppet-studio/bin/puppet run "$CHAR" proxy-mesh -- --refine-only
 
 # 7. Rig & VDTM Quality Report
 ../puppet-studio/bin/puppet run "$CHAR" rig

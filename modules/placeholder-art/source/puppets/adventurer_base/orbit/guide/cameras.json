@@ -2369,5 +2369,6 @@
       "ortho_scale": 2.003944,
       "frame": 72
     }
-  ]
+  ],
+  "guide_shape": "proxy"
 }

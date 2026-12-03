@@ -50,3 +50,5 @@ modules/*/source/**/pipeline.json
 # The orbit bank: the 24 cut-out paintings a VDTM figure is textured from, about 30 MB a figure.
 # Patch chose on 2026-12-02 to keep these on disk and out of git while the figures are test figures.
 modules/*/source/**/orbit/bank/
+# The first orbit pass, set aside when a second pass repaints the orbit on the proxy's shape.
+modules/*/source/**/orbit/pass1/
