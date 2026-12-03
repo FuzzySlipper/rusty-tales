@@ -1,5 +1,6 @@
 using System.Text.Json;
 using RustyTales.Core.Authoring;
+using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Expressions;
 using RustyTales.Core.Modules;

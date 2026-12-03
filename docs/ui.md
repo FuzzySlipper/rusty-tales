@@ -26,7 +26,7 @@ changes shape:
 | Class | Panel | Behaviour |
 | --- | --- | --- |
 | hero | view (`.gb-view`) | Shares the main column with the log by the log share |
-| flow | log (`panels/log.js`) | Under the view: the story journal or battle log, the last action's notes, the waiting menu as clickable numbered choices, and a collapsible `>_` command bar (`/` shortcut); the newest line stays in sight as the panel resizes unless the player scrolled back |
+| flow | log (`panels/log.js`) | Under the view: the story journal or battle log, the last action's notes, the waiting menu as clickable numbered choices, and a collapsible `>_` console (`/` shortcut, Up/Down history) active in both exploration and combat |
 | count-driven | portraits (`panels/portraits.js`) | Cards sized by the visible page and portrait scale; previous/next controls reach every member, and the panel scrolls independently; in play a card opens that member's sheet, in combat it shows the party's side and who acts |
 | fill | map (`panels/map.js`) | A vector SVG minimap of the current area (walls, doors and directional player marker) in play; the clickable enemy list in combat (clicking a legal target selects or attacks it) |
 | strip | status (`panels/status.js`), controls (`panels/controls.js`) | Fixed thickness: where the party is and the ≡ Menu; the movement pad and the commands that fit what the party is doing |

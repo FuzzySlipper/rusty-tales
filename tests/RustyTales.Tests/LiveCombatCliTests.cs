@@ -1,5 +1,6 @@
 using System.Text.Json;
 using RustyTales.Cli;
+using RustyTales.Core.Combat;
 
 namespace RustyTales.Tests;
 

@@ -17,16 +17,31 @@ public sealed partial class CampaignRunner
         }
 
         Pack pack = Packs.PackOf(_state, character);
-        if (_rules.Find(DefinitionTypes.Item, itemId, out string? problem) is not Definition item)
+        Definition item;
+        int inventoryIndex;
+        if (_rules.Find(DefinitionTypes.Item, itemId, out string? problem) is Definition foundItem)
         {
-            facts.Add(new RefusedFact($"{problem ?? $"There is no item '{itemId}'."} Use use <member> <item-id> [target] with a usable carried item. Carried: {ItemChoices(pack)}"));
-            return;
+            item = foundItem;
+            inventoryIndex = pack.IndexOf(item);
+            if (inventoryIndex < 0)
+            {
+                facts.Add(new RefusedFact($"{item.Name} is not in {PackLabel(character)}. Use use <member> <item-id> [target] with a usable carried item. Carried: {ItemChoices(pack)}"));
+                return;
+            }
         }
-
-        int inventoryIndex = pack.IndexOf(item);
-        if (inventoryIndex < 0)
+        else if (TryResolvePackSource(character, itemId, "use", facts, out CellPlace? resolvedSource, out ItemCopy? resolvedCopy))
         {
-            facts.Add(new RefusedFact($"{item.Name} is not in {PackLabel(character)}. Use use <member> <item-id> [target] with a usable carried item. Carried: {ItemChoices(pack)}"));
+            pack = resolvedSource!.Pack;
+            inventoryIndex = resolvedSource.Cell!.Value;
+            item = resolvedCopy!.Item;
+        }
+        else
+        {
+            if (facts.Count == 0)
+            {
+                facts.Add(new RefusedFact($"{problem ?? $"There is no item '{itemId}'."} Use use <member> <item-id> [target] with a usable carried item. Carried: {ItemChoices(pack)}"));
+            }
+
             return;
         }
 

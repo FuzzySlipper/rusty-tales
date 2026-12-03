@@ -354,8 +354,9 @@ img.gb-picture { object-fit: contain; }
 .gb-inv-stat b { color: var(--gb-text); }
 .gb-pack-scroll { flex: 1; min-height: 4em; overflow: auto; padding: .3em; border: 1px solid var(--gb-border); border-radius: 3px; background: var(--gb-inset); }
 .gb-pack-grid { display: grid; grid-template-columns: repeat(var(--gb-pack-columns), minmax(2.4em, 1fr)); gap: .25em; }
-.gb-cell { aspect-ratio: 1; display: grid; place-items: stretch; border: 1px solid color-mix(in srgb, var(--gb-border) 55%, transparent); border-radius: 2px;
+.gb-cell { position: relative; aspect-ratio: 1; display: grid; place-items: stretch; border: 1px solid color-mix(in srgb, var(--gb-border) 55%, transparent); border-radius: 2px;
   background: color-mix(in srgb, var(--gb-background) 55%, var(--gb-inset)); box-shadow: inset 0 0 .5em color-mix(in srgb, #000 50%, transparent); }
+.gb-cell-coord { position: absolute; top: 1px; left: 2px; font-size: .56em; line-height: 1; color: var(--gb-muted); opacity: .72; pointer-events: none; z-index: 1; text-shadow: 0 1px 2px #000; }
 .gb-cell-over { border-style: dashed; border-color: var(--gb-bad); }
 .gb-tile { position: relative; display: grid; place-items: center; margin: 2px; border-radius: 2px; cursor: grab; user-select: none; touch-action: none; overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--gb-accent) 45%, var(--gb-border)); background: linear-gradient(160deg, color-mix(in srgb, var(--gb-button) 80%, #fff 8%), var(--gb-button)); }

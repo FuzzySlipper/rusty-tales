@@ -1,0 +1,955 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
+using RustyTales.Core.Combat;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Rules;
+
+namespace RustyTales.Game;
+
+/// <summary>
+/// Translates typed in-game console commands (from the <c>&gt;_</c> bar or
+/// <c>tales.play</c>) into canonical <c>tales.command.v1</c> payloads so
+/// keyboard/agent commands pass through the exact same <see cref="GameCommands"/>
+/// and <see cref="PartyTable"/> rules as UI buttons.
+/// </summary>
+internal static class ConsoleCommands
+{
+    /// <summary>
+    /// Parses <paramref name="rawCommand"/> against <paramref name="session"/>.
+    /// Returns <c>true</c> with a non-null <paramref name="payload"/> to dispatch,
+    /// <c>true</c> with a null <paramref name="payload"/> for a read-only local
+    /// notice (<c>help</c>, <c>combat inspect</c>), or <c>false</c> with an
+    /// explanatory refusal in <paramref name="localNotice"/>.
+    /// </summary>
+    public static bool TryTranslate(
+        GameSession session,
+        string rawCommand,
+        out JsonObject? payload,
+        out string? localNotice)
+    {
+        payload = null;
+        localNotice = null;
+
+        string trimmed = rawCommand.Trim();
+        if (trimmed.Length == 0)
+        {
+            localNotice = HelpFor(session);
+            return true;
+        }
+
+        (List<string>? tokenList, string? tokenError) = CombatScript.Tokenize(trimmed);
+        if (tokenError is not null || tokenList is null || tokenList.Count == 0)
+        {
+            localNotice = tokenError ?? HelpFor(session);
+            return false;
+        }
+
+        string[] words = tokenList.ToArray();
+        string verb = words[0].ToLowerInvariant();
+
+        if (verb is "help" or "?")
+        {
+            localNotice = HelpFor(session);
+            return true;
+        }
+
+        // Session / UI / hosted commands reachable on any active screen.
+        switch (verb)
+        {
+            case "save" when words.Length is 1 or 2:
+                payload = new JsonObject
+                {
+                    ["action"] = "save",
+                    ["slot"] = words.Length == 2 ? words[1] : GameCommands.DefaultSlot,
+                };
+                return true;
+            case "load" when words.Length is 1 or 2:
+                payload = new JsonObject
+                {
+                    ["action"] = "load",
+                    ["slot"] = words.Length == 2 ? words[1] : GameCommands.DefaultSlot,
+                };
+                return true;
+            case "inventory" or "inv":
+                return TryInventory(session, words, out payload, out localNotice);
+            case "spells":
+                return TrySpells(session, words, memorise: false, out payload, out localNotice);
+            case "memorise" or "memorize":
+                return TrySpells(session, words, memorise: true, out payload, out localNotice);
+            case "stable":
+                return TryStable(session, words, out payload, out localNotice);
+            case "chat" or "say":
+                return TryChat(trimmed, words, out payload, out localNotice);
+            case "pass-lead":
+                return TryPassLead(session, words, out payload, out localNotice);
+            case "quit" when words.Length == 1:
+                payload = new JsonObject { ["action"] = "quit" };
+                return true;
+            case "continue" when words.Length == 1 && session.Screen == Screen.Combat:
+                payload = new JsonObject { ["action"] = "continue" };
+                return true;
+            case "decide" when words.Length == 1 && session.Screen == Screen.Play && session.Table is not null:
+                payload = new JsonObject { ["action"] = "decide" };
+                return true;
+        }
+
+        if (session.Screen == Screen.Combat)
+        {
+            return TryCombat(session, trimmed, words, out payload, out localNotice);
+        }
+
+        if (CombatScript.IsCombatCommand(trimmed))
+        {
+            localNotice = "No combat is active right now.";
+            return false;
+        }
+
+        // Ordinary play commands pass straight to CampaignRunner via GameCommands.
+        payload = new JsonObject
+        {
+            ["action"] = "play",
+            ["command"] = trimmed,
+        };
+        return true;
+    }
+
+    private static bool TryInventory(GameSession session, string[] words, out JsonObject? payload, out string? error)
+    {
+        payload = null;
+        error = null;
+        if (session.Screen != Screen.Play || session.Runner is null)
+        {
+            error = "Inventory is available on the exploration screen.";
+            return false;
+        }
+
+        if (words.Length == 1)
+        {
+            payload = new JsonObject
+            {
+                ["action"] = "inventory",
+                ["member"] = session.InventoryMember is null ? 0 : null,
+            };
+            return true;
+        }
+
+        if (words.Length == 2 && words[1].ToLowerInvariant() is "close" or "off" or "none")
+        {
+            payload = new JsonObject
+            {
+                ["action"] = "inventory",
+                ["member"] = null,
+            };
+            return true;
+        }
+
+        if (words.Length == 2 && CampaignRunner.TryResolveMemberToken(session.Runner.State.Party, words[1], out int member)
+            && member >= 1 && member <= session.Runner.State.Party.Count)
+        {
+            payload = new JsonObject
+            {
+                ["action"] = "inventory",
+                ["member"] = member - 1,
+            };
+            return true;
+        }
+
+        error = "Usage: inventory [<member>|close] (e.g. `inventory 1`, `inventory party1`, `inventory close`).";
+        return false;
+    }
+
+    private static bool TrySpells(GameSession session, string[] words, bool memorise, out JsonObject? payload, out string? error)
+    {
+        payload = null;
+        error = null;
+        string verb = memorise ? "memorise" : "spells";
+        IReadOnlyList<Character> party = session.Screen == Screen.Party
+            ? session.Party
+            : session.Runner?.State.Party ?? [];
+        if (party.Count == 0 || session.Set?.Rules is not RuleSet rules)
+        {
+            error = $"Open a campaign with a party before using `{verb}`.";
+            return false;
+        }
+
+        if (words.Length < 3 || !CampaignRunner.TryResolveMemberToken(party, words[1], out int member) || member < 1 || member > party.Count)
+        {
+            error = $"Usage: {verb} <member> <spell-id...> | +<spell-id> | -<spell-id> | none";
+            return false;
+        }
+
+        Character character = party[member - 1];
+        string[] specs = words[2..];
+        bool deltaMode = specs.All(spec => spec.StartsWith('+') || spec.StartsWith('-'));
+        List<string> result = deltaMode
+            ? (memorise ? [.. character.Memorised.Select(spell => spell.QualifiedId)] : [.. character.Spells.Select(spell => spell.QualifiedId)])
+            : [];
+
+        if (!deltaMode && specs.Length == 1 && specs[0].ToLowerInvariant() is "none" or "clear")
+        {
+            specs = [];
+        }
+
+        foreach (string raw in specs)
+        {
+            bool remove = deltaMode && raw.StartsWith('-');
+            string idText = deltaMode ? raw[1..] : raw;
+            if (rules.Find(DefinitionTypes.Spell, idText, out string? problem) is not Definition spell)
+            {
+                error = problem ?? $"There is no spell '{idText}'.";
+                return false;
+            }
+
+            if (remove)
+            {
+                int idx = result.IndexOf(spell.QualifiedId);
+                if (idx >= 0)
+                {
+                    result.RemoveAt(idx);
+                }
+            }
+            else if (memorise || !result.Contains(spell.QualifiedId, StringComparer.Ordinal))
+            {
+                result.Add(spell.QualifiedId);
+            }
+        }
+
+        payload = new JsonObject
+        {
+            ["action"] = memorise ? "memorise" : "spells",
+            ["member"] = member - 1,
+            ["spells"] = new JsonArray(result.Select(id => (JsonNode)id).ToArray()),
+        };
+        return true;
+    }
+
+    private static bool TryStable(GameSession session, string[] words, out JsonObject? payload, out string? error)
+    {
+        payload = null;
+        error = null;
+        if (words.Length == 2 && string.Equals(words[1], "export", StringComparison.OrdinalIgnoreCase))
+        {
+            payload = new JsonObject { ["action"] = "stable-export-party" };
+            return true;
+        }
+
+        if (words.Length == 3 && string.Equals(words[1], "save", StringComparison.OrdinalIgnoreCase))
+        {
+            IReadOnlyList<Character> party = session.Screen == Screen.Party
+                ? session.Party
+                : session.Runner?.State.Party ?? [];
+            if (CampaignRunner.TryResolveMemberToken(party, words[2], out int member) && member >= 1 && member <= party.Count)
+            {
+                payload = new JsonObject
+                {
+                    ["action"] = "stable-save",
+                    ["member"] = member - 1,
+                };
+                return true;
+            }
+        }
+
+        error = "Usage: stable export | stable save <member>";
+        return false;
+    }
+
+    private static bool TryChat(string trimmed, string[] words, out JsonObject? payload, out string? error)
+    {
+        payload = null;
+        error = null;
+        int space = trimmed.IndexOf(' ');
+        string text = space >= 0 ? trimmed[(space + 1)..].Trim() : "";
+        if (text.Length == 0 || words.Length < 2)
+        {
+            error = "Usage: say <message> (or chat <message>)";
+            return false;
+        }
+
+        payload = new JsonObject
+        {
+            ["action"] = "chat",
+            ["text"] = text,
+        };
+        return true;
+    }
+
+    private static bool TryPassLead(GameSession session, string[] words, out JsonObject? payload, out string? error)
+    {
+        payload = null;
+        error = null;
+        if (session.Table is not PartyTable table)
+        {
+            error = "pass-lead is only used in a hosted multiplayer game.";
+            return false;
+        }
+
+        if (words.Length != 2)
+        {
+            error = "Usage: pass-lead <seat-number|player-name>";
+            return false;
+        }
+
+        Seat? target = uint.TryParse(words[1], NumberStyles.None, CultureInfo.InvariantCulture, out uint seatNumber)
+            ? table.SeatOf(seatNumber)
+            : table.Seats.FirstOrDefault(seat => string.Equals(seat.Name, words[1], StringComparison.OrdinalIgnoreCase));
+        if (target is null)
+        {
+            string seats = string.Join(", ", table.Seats.Where(seat => seat.Connected).Select(seat => $"{seat.Member}={seat.Name}"));
+            error = $"No seated player matches '{words[1]}'. Connected seats: {seats}";
+            return false;
+        }
+
+        payload = new JsonObject
+        {
+            ["action"] = "pass-lead",
+            ["to"] = target.Member,
+        };
+        return true;
+    }
+
+    private static bool TryCombat(GameSession session, string trimmed, string[] words, out JsonObject? payload, out string? notice)
+    {
+        payload = null;
+        notice = null;
+        CombatObservation? combat = session.Combat;
+        if (combat is null)
+        {
+            notice = "No combat is active right now.";
+            return false;
+        }
+
+        string verb = words[0].ToLowerInvariant();
+        if (verb is "inspect" or "look" or "status" && words.Length == 1)
+        {
+            notice = DescribeCombat(combat);
+            return true;
+        }
+
+        if (combat.Phase == CombatPhase.Ended)
+        {
+            notice = "The fight has ended. Type `continue` (or press Enter) to return to exploration.";
+            return false;
+        }
+
+        CombatDecision? decision = combat.PendingDecision;
+
+        // Canonical `combat ...` grammar shared with `tales play`.
+        if (verb == "combat")
+        {
+            return TryCombatScript(session, combat, decision, trimmed, words, out payload, out notice);
+        }
+
+        // Ergonomic short combat commands for interactive console play.
+        switch (verb)
+        {
+            case "end" or "pass" or "end-turn":
+                if (words.Length > 2)
+                {
+                    notice = "Usage: end [actor] (or combat end-turn [actor])";
+                    return false;
+                }
+
+                string? endActor = words.Length == 2
+                    ? ResolveCombatActor(session, combat, words[1], out notice)
+                    : decision?.ActorId ?? combat.ActiveActorId;
+                if (endActor is null)
+                {
+                    notice ??= "No active fighter is waiting to end their turn.";
+                    return false;
+                }
+
+                payload = new JsonObject
+                {
+                    ["action"] = "combat-end-turn",
+                    ["actor"] = endActor,
+                };
+                return true;
+
+            case "auto" or "manual":
+                if (words.Length > 2)
+                {
+                    notice = $"Usage: {verb} [actor|party-member]";
+                    return false;
+                }
+
+                string? ctrlActor = words.Length == 2
+                    ? ResolveCombatActor(session, combat, words[1], out notice)
+                    : decision?.ActorId ?? combat.ActiveActorId;
+                if (ctrlActor is null)
+                {
+                    notice ??= "Name which party fighter to switch control for.";
+                    return false;
+                }
+
+                payload = new JsonObject
+                {
+                    ["action"] = "combat-control",
+                    ["actor"] = ctrlActor,
+                    ["mode"] = verb,
+                };
+                return true;
+
+            case "decline":
+                if (decision is null || decision.Options is null)
+                {
+                    notice = "There is no optional combat decision waiting to decline.";
+                    return false;
+                }
+
+                payload = new JsonObject
+                {
+                    ["action"] = "combat-decide",
+                    ["decision"] = decision.Id,
+                    ["option"] = null,
+                };
+                return true;
+
+            case "decide":
+                return TryShortDecide(decision, words, out payload, out notice);
+
+            case "move":
+                return TryShortMove(decision, words, out payload, out notice);
+
+            case "act" or "attack" or "use" or "cast":
+                return TryShortAction(session, combat, decision, verb, words, out payload, out notice);
+
+            default:
+                notice = $"In combat, type `inspect`, `attack [target]`, `act <action> [target]`, `move <x,y>`, `end`, `auto`/`manual`, `decide <option|decline>`, `continue`, or full `combat ...` commands. Type `help` for details.";
+                return false;
+        }
+    }
+
+    private static bool TryCombatScript(
+        GameSession session,
+        CombatObservation combat,
+        CombatDecision? decision,
+        string trimmed,
+        string[] words,
+        out JsonObject? payload,
+        out string? notice)
+    {
+        payload = null;
+        notice = null;
+
+        // Allow `combat end-turn` without actor and `combat decide <option>` without decision ID as console convenience.
+        if (words.Length == 2 && string.Equals(words[1], "end-turn", StringComparison.OrdinalIgnoreCase))
+        {
+            if (decision?.ActorId is null && combat.ActiveActorId is null)
+            {
+                notice = "No active fighter is waiting to end their turn.";
+                return false;
+            }
+
+            payload = new JsonObject
+            {
+                ["action"] = "combat-end-turn",
+                ["actor"] = decision?.ActorId ?? combat.ActiveActorId,
+            };
+            return true;
+        }
+
+        if (words.Length == 3 && string.Equals(words[1], "decide", StringComparison.OrdinalIgnoreCase) && decision is not null && decision.Options is not null)
+        {
+            if (!string.Equals(words[2], decision.Id, StringComparison.Ordinal))
+            {
+                return TryShortDecide(decision, ["decide", words[2]], out payload, out notice);
+            }
+        }
+
+        (CombatScriptCommand? parsed, string? parseError) = CombatScript.Parse(trimmed);
+        if (parseError is not null || parsed is null)
+        {
+            notice = parseError ?? CombatScript.Usage;
+            return false;
+        }
+
+        switch (parsed)
+        {
+            case CombatInspectCommand:
+                notice = DescribeCombat(combat);
+                return true;
+            case CombatAutoStepCommand:
+                notice = "In live play, use `auto [actor]` or `combat control <actor> auto` to let AI take over.";
+                return false;
+            case CombatControlCommand control:
+            {
+                string? actor = ResolveCombatActor(session, combat, control.ActorId, out notice);
+                if (actor is null)
+                {
+                    return false;
+                }
+
+                payload = new JsonObject
+                {
+                    ["action"] = "combat-control",
+                    ["actor"] = actor,
+                    ["mode"] = control.Mode == CombatControlMode.Automatic ? "auto" : "manual",
+                };
+                return true;
+            }
+            case CombatEndTurnCommand endTurn:
+            {
+                string? actor = ResolveCombatActor(session, combat, endTurn.ActorId, out notice);
+                if (actor is null)
+                {
+                    return false;
+                }
+
+                payload = new JsonObject
+                {
+                    ["action"] = "combat-end-turn",
+                    ["actor"] = actor,
+                };
+                return true;
+            }
+            case CombatDecisionCommand decide:
+            {
+                string? option = decide.OptionId;
+                if (option is not null && decision?.Options is not null)
+                {
+                    option = ResolveDecisionOption(decision.Options, option) ?? option;
+                }
+
+                payload = new JsonObject
+                {
+                    ["action"] = "combat-decide",
+                    ["decision"] = decide.DecisionId,
+                    ["option"] = option,
+                };
+                return true;
+            }
+            case CombatUseActionCommand useAction:
+            {
+                string? actor = ResolveCombatActor(session, combat, useAction.ActorId, out notice);
+                if (actor is null)
+                {
+                    return false;
+                }
+
+                CombatActionChoice? matchedChoice = decision is not null && string.Equals(decision.ActorId, actor, StringComparison.Ordinal)
+                    ? ResolveActionChoice(decision.Actions, useAction.ActionId)
+                    : null;
+                string choiceId = matchedChoice?.Id ?? useAction.ActionId;
+                List<string> targets = ResolveTargets(session, combat, matchedChoice?.Targets, useAction.TargetIds, out notice);
+                if (notice is not null)
+                {
+                    return false;
+                }
+
+                payload = BuildCombatActionPayload(actor, choiceId, targets, useAction.Path);
+                return true;
+            }
+            case CombatMoveCommand move:
+            {
+                string? actor = ResolveCombatActor(session, combat, move.ActorId, out notice);
+                if (actor is null)
+                {
+                    return false;
+                }
+
+                CombatActionChoice? matchedChoice = decision is not null && string.Equals(decision.ActorId, actor, StringComparison.Ordinal)
+                    ? ResolveActionChoice(decision.Actions, move.ActionId)
+                    : null;
+                string choiceId = matchedChoice?.Id ?? move.ActionId;
+                List<string> targets = ResolveTargets(session, combat, matchedChoice?.Targets, [move.TargetId], out notice);
+                if (notice is not null)
+                {
+                    return false;
+                }
+
+                payload = BuildCombatActionPayload(actor, choiceId, targets, move.Path);
+                return true;
+            }
+            default:
+                notice = CombatScript.Usage;
+                return false;
+        }
+    }
+
+    private static bool TryShortDecide(CombatDecision? decision, string[] words, out JsonObject? payload, out string? notice)
+    {
+        payload = null;
+        notice = null;
+        if (decision is null || decision.Options is null)
+        {
+            notice = "No optional combat decision is waiting.";
+            return false;
+        }
+
+        if (words.Length != 2)
+        {
+            string options = string.Join(", ", decision.Options.Select(option => $"{option.Name} ({option.Id})"));
+            notice = $"Usage: decide <option|decline>. Options: {options}";
+            return false;
+        }
+
+        if (words[1].Equals("decline", StringComparison.OrdinalIgnoreCase) || words[1].Equals("none", StringComparison.OrdinalIgnoreCase))
+        {
+            payload = new JsonObject
+            {
+                ["action"] = "combat-decide",
+                ["decision"] = decision.Id,
+                ["option"] = null,
+            };
+            return true;
+        }
+
+        string? resolved = ResolveDecisionOption(decision.Options, words[1]);
+        if (resolved is null)
+        {
+            string options = string.Join(", ", decision.Options.Select(option => $"{option.Name} ({option.Id})"));
+            notice = $"'{words[1]}' is not a waiting decision option. Options: {options}, or decline.";
+            return false;
+        }
+
+        payload = new JsonObject
+        {
+            ["action"] = "combat-decide",
+            ["decision"] = decision.Id,
+            ["option"] = resolved,
+        };
+        return true;
+    }
+
+    private static bool TryShortMove(CombatDecision? decision, string[] words, out JsonObject? payload, out string? notice)
+    {
+        payload = null;
+        notice = null;
+        if (decision is null)
+        {
+            notice = "No fighter is waiting for a move.";
+            return false;
+        }
+
+        CombatActionChoice? moveAction = decision.Actions.FirstOrDefault(action => action.IsMoveAction && action.FreeMoves is { Count: > 0 });
+        if (moveAction is null)
+        {
+            notice = "No tactical free-move action is available right now.";
+            return false;
+        }
+
+        int x;
+        int y;
+        if (words.Length == 2)
+        {
+            string[] pair = words[1].Split(',', StringSplitOptions.TrimEntries);
+            if (pair.Length != 2
+                || !int.TryParse(pair[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out x)
+                || !int.TryParse(pair[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out y))
+            {
+                notice = "Usage: move <x,y> (or move <x> <y>).";
+                return false;
+            }
+        }
+        else if (words.Length == 3
+            && int.TryParse(words[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out x)
+            && int.TryParse(words[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out y))
+        {
+        }
+        else
+        {
+            notice = "Usage: move <x,y> (or move <x> <y>).";
+            return false;
+        }
+
+        CombatMoveChoice? step = moveAction.FreeMoves!.FirstOrDefault(move => move.Destination.X == x && move.Destination.Y == y);
+        if (step is null)
+        {
+            string sample = string.Join(", ", moveAction.FreeMoves!.Take(12).Select(move => $"{move.Destination.X},{move.Destination.Y}"));
+            notice = $"Cell ({x},{y}) is not reachable. Reachable: {sample}{(moveAction.FreeMoves!.Count > 12 ? ", …" : "")}.";
+            return false;
+        }
+
+        payload = BuildCombatActionPayload(decision.ActorId, moveAction.Id, [], step.Path);
+        return true;
+    }
+
+    private static bool TryShortAction(
+        GameSession session,
+        CombatObservation combat,
+        CombatDecision? decision,
+        string verb,
+        string[] words,
+        out JsonObject? payload,
+        out string? notice)
+    {
+        payload = null;
+        notice = null;
+        if (decision is null || decision.Actions.Count == 0)
+        {
+            notice = "No combat action is available right now.";
+            return false;
+        }
+
+        CombatActionChoice? choice;
+        string[] targetArgs;
+        if (verb == "attack")
+        {
+            choice = decision.Actions.FirstOrDefault(action => !action.IsMoveAction && action.SpellId is null && action.ItemId is null)
+                ?? decision.Actions.FirstOrDefault(action => !action.IsMoveAction);
+            if (choice is null)
+            {
+                notice = "No attack action is available right now. Type `inspect` to see legal actions.";
+                return false;
+            }
+
+            targetArgs = words[1..];
+        }
+        else
+        {
+            if (words.Length < 2)
+            {
+                string list = string.Join(", ", decision.Actions.Select(action => action.Name));
+                notice = $"Usage: {verb} <action> [target...]. Available: {list}.";
+                return false;
+            }
+
+            choice = ResolveActionChoice(decision.Actions, words[1]);
+            if (choice is null)
+            {
+                string list = string.Join(", ", decision.Actions.Select(action => $"{action.Name} ({ShortActionId(action)})"));
+                notice = $"'{words[1]}' is not a legal action now. Available: {list}.";
+                return false;
+            }
+
+            targetArgs = words[2..];
+        }
+
+        List<string> targets;
+        if (targetArgs.Length == 0)
+        {
+            if (choice.Targets.Count == 0)
+            {
+                targets = [];
+            }
+            else if (choice.TargetMode == "all" || choice.TargetMode == "group")
+            {
+                targets = choice.Targets.Select(target => target.Id).ToList();
+            }
+            else if (choice.Targets.Count == 1)
+            {
+                targets = [choice.Targets[0].Id];
+            }
+            else
+            {
+                string choices = string.Join(", ", choice.Targets.Select(target => $"{target.Name} ({target.Id})"));
+                notice = $"Choose a target for {choice.Name}: {choices}.";
+                return false;
+            }
+        }
+        else
+        {
+            targets = ResolveTargets(session, combat, choice.Targets, targetArgs, out notice);
+            if (notice is not null)
+            {
+                return false;
+            }
+        }
+
+        // If this action requires a move path to reach the chosen target, pick the shortest legal path.
+        IReadOnlyList<Cell>? path = null;
+        if (targets.Count == 1 && choice.Moves.Count > 0)
+        {
+            CombatMoveChoice? move = choice.Moves
+                .Where(option => option.TargetIds is null || option.TargetIds.Contains(targets[0], StringComparer.Ordinal))
+                .OrderBy(option => option.Cost)
+                .FirstOrDefault();
+            path = move?.Path;
+        }
+
+        payload = BuildCombatActionPayload(decision.ActorId, choice.Id, targets, path);
+        return true;
+    }
+
+    private static JsonObject BuildCombatActionPayload(
+        string actorId,
+        string choiceId,
+        IReadOnlyList<string> targets,
+        IReadOnlyList<Cell>? path)
+    {
+        JsonObject payload = new()
+        {
+            ["action"] = "combat-action",
+            ["actor"] = actorId,
+            ["choice"] = choiceId,
+            ["targets"] = new JsonArray(targets.Select(id => (JsonNode)id).ToArray()),
+        };
+        if (path is not null)
+        {
+            payload["path"] = new JsonArray(path.Select(cell => (JsonNode)new JsonObject
+            {
+                ["x"] = cell.X,
+                ["y"] = cell.Y,
+            }).ToArray());
+        }
+
+        return payload;
+    }
+
+    private static string? ResolveCombatActor(GameSession session, CombatObservation combat, string token, out string? error)
+    {
+        error = null;
+        if (combat.Combatants.FirstOrDefault(member => string.Equals(member.Id, token, StringComparison.OrdinalIgnoreCase)) is CombatantObservation exact)
+        {
+            return exact.Id;
+        }
+
+        if (session.Runner is not null
+            && session.CombatMetadata is PendingCombatState pending
+            && CampaignRunner.TryResolveMemberToken(session.Runner.State.Party, token, out int memberNumber)
+            && memberNumber >= 1 && memberNumber <= session.Runner.State.Party.Count)
+        {
+            int partyIndex = memberNumber - 1;
+            if (pending.Participants.FirstOrDefault(source => source.PartyIndex == partyIndex) is PendingCombatantSource participant)
+            {
+                return participant.Id;
+            }
+        }
+
+        List<CombatantObservation> byName = combat.Combatants
+            .Where(member => string.Equals(member.Name, token, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (byName.Count == 1)
+        {
+            return byName[0].Id;
+        }
+
+        string known = string.Join(", ", combat.Combatants.Select(member => $"{member.Name} ({member.Id})"));
+        error = byName.Count > 1
+            ? $"Multiple fighters are named '{token}'; use an ID: {known}."
+            : $"No fighter matches '{token}'. Fighters: {known}.";
+        return null;
+    }
+
+    private static CombatActionChoice? ResolveActionChoice(IReadOnlyList<CombatActionChoice> actions, string token)
+    {
+        return actions.FirstOrDefault(choice => string.Equals(choice.Id, token, StringComparison.OrdinalIgnoreCase))
+            ?? actions.FirstOrDefault(choice => string.Equals(choice.ActionId, token, StringComparison.OrdinalIgnoreCase))
+            ?? actions.FirstOrDefault(choice => string.Equals(ShortActionId(choice), token, StringComparison.OrdinalIgnoreCase))
+            ?? actions.FirstOrDefault(choice => choice.SpellId is not null && (string.Equals(choice.SpellId, token, StringComparison.OrdinalIgnoreCase) || string.Equals(LocalId(choice.SpellId), token, StringComparison.OrdinalIgnoreCase)))
+            ?? actions.FirstOrDefault(choice => choice.ItemId is not null && (string.Equals(choice.ItemId, token, StringComparison.OrdinalIgnoreCase) || string.Equals(LocalId(choice.ItemId), token, StringComparison.OrdinalIgnoreCase)))
+            ?? actions.FirstOrDefault(choice => string.Equals(choice.Name, token, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string? ResolveDecisionOption(IReadOnlyList<CombatDecisionOption> options, string token)
+    {
+        if (int.TryParse(token, NumberStyles.None, CultureInfo.InvariantCulture, out int oneBased)
+            && oneBased >= 1 && oneBased <= options.Count)
+        {
+            return options[oneBased - 1].Id;
+        }
+
+        return options.FirstOrDefault(option => string.Equals(option.Id, token, StringComparison.OrdinalIgnoreCase))?.Id
+            ?? options.FirstOrDefault(option => string.Equals(option.Name, token, StringComparison.OrdinalIgnoreCase))?.Id;
+    }
+
+    private static List<string> ResolveTargets(
+        GameSession session,
+        CombatObservation combat,
+        IReadOnlyList<CombatTargetChoice>? legalTargets,
+        IReadOnlyList<string> rawTargets,
+        out string? error)
+    {
+        error = null;
+        List<string> resolved = [];
+        foreach (string raw in rawTargets)
+        {
+            if (legalTargets is not null)
+            {
+                if (legalTargets.FirstOrDefault(target => string.Equals(target.Id, raw, StringComparison.OrdinalIgnoreCase)) is CombatTargetChoice exact)
+                {
+                    resolved.Add(exact.Id);
+                    continue;
+                }
+
+                List<CombatTargetChoice> byName = legalTargets
+                    .Where(target => string.Equals(target.Name, raw, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                if (byName.Count == 1)
+                {
+                    resolved.Add(byName[0].Id);
+                    continue;
+                }
+
+                if (byName.Count > 1)
+                {
+                    string ids = string.Join(", ", byName.Select(target => $"{target.Name} ({target.Id})"));
+                    error = $"Multiple legal targets are named '{raw}'; specify an ID: {ids}.";
+                    return [];
+                }
+            }
+
+            string? actor = ResolveCombatActor(session, combat, raw, out string? actorError);
+            if (actor is null)
+            {
+                error = actorError;
+                return [];
+            }
+
+            resolved.Add(actor);
+        }
+
+        return resolved;
+    }
+
+    private static string DescribeCombat(CombatObservation combat)
+    {
+        if (combat.Phase == CombatPhase.Ended)
+        {
+            return $"Combat ended (round {combat.Round}). Type `continue` to return to exploration.";
+        }
+
+        CombatDecision? decision = combat.PendingDecision;
+        if (decision is null)
+        {
+            return $"Combat round {combat.Round}: waiting.";
+        }
+
+        CombatantObservation? actor = combat.Combatants.FirstOrDefault(member => member.Id == decision.ActorId);
+        string who = actor is null ? decision.ActorId : $"{actor.Name} ({actor.Id})";
+        if (decision.Options is { Count: > 0 })
+        {
+            string opts = string.Join(", ", decision.Options.Select((opt, idx) => $"{idx + 1}:{opt.Name}"));
+            return $"Round {combat.Round} · {who} decision [{decision.Id}]: {opts} (use `decide <n|name|decline>`).";
+        }
+
+        List<string> parts = [];
+        foreach (CombatActionChoice action in decision.Actions)
+        {
+            if (action.IsMoveAction && action.FreeMoves is { Count: > 0 })
+            {
+                parts.Add($"move ({action.FreeMoves.Count} cells, e.g. move {action.FreeMoves[0].Destination.X},{action.FreeMoves[0].Destination.Y})");
+            }
+            else
+            {
+                string targets = action.Targets.Count == 0
+                    ? ""
+                    : $" -> {string.Join("/", action.Targets.Select(target => $"{target.Name}[{target.Id}]"))}";
+                parts.Add($"{ShortActionId(action)}{targets}");
+            }
+        }
+
+        string endHint = decision.CanEndTurn ? " | end" : "";
+        return $"Round {combat.Round} · {who}: {string.Join("; ", parts)}{endHint}";
+    }
+
+    private static string ShortActionId(CombatActionChoice action) => LocalId(action.ActionId);
+
+    private static string LocalId(string qualifiedId)
+    {
+        int colon = qualifiedId.IndexOf(':');
+        return colon >= 0 && colon < qualifiedId.Length - 1 ? qualifiedId[(colon + 1)..] : qualifiedId;
+    }
+
+    private static string HelpFor(GameSession session)
+    {
+        return session.Screen switch
+        {
+            Screen.Combat => "Combat console: inspect, attack [target], act <action> [target], move <x,y>, end, auto [actor], manual [actor], decide <option|decline>, continue, save [slot], load [slot], say <msg>, or full `combat ...` commands.",
+            Screen.Play => "Play console: forward/back/left/right/north/east/south/west, search, look, status, talk, ask <topic>, choose <n>, equip <member> <item|C5>, unequip <member> <item|slot>, move <from> <to>, discard <place>, use <member> <item|C5> [target], cast <member> <spell>, inv [member|close], spells/memorise, save [slot], load [slot], stable save/export, say <msg>.",
+            _ => "Console: save [slot], load [slot], spells/memorise, stable save/export, quit.",
+        };
+    }
+}

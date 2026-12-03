@@ -145,6 +145,26 @@ internal static class GameCommands
             }
 
             string action = Text(payload, "action");
+            if (action == "console")
+            {
+                string raw = Text(payload, "command").Trim();
+                if (!ConsoleCommands.TryTranslate(session, raw, out System.Text.Json.Nodes.JsonObject? translated, out string? localNotice))
+                {
+                    Refuse(session, localNotice ?? $"Could not run '{raw}'.");
+                    return;
+                }
+
+                if (translated is null)
+                {
+                    Note(session, localNotice);
+                    return;
+                }
+
+                using JsonDocument translatedDoc = JsonDocument.Parse(translated.ToJsonString());
+                Run(session, engine, translatedDoc.RootElement);
+                return;
+            }
+
             if (session.Guest && !LocalActions.Contains(action))
             {
                 // A guest's game choices are the host's to apply.

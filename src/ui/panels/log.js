@@ -96,11 +96,13 @@ export function createLog(send, ui) {
   const page = element('div', { class: 'gb-page', id: 'rusty-tales-log', 'aria-live': 'polite', 'data-rusty-ui-interactive': '' });
   // The command line lives outside the re-rendered page so typing survives updates.
   // Tucked behind the `>_` toggle (or `/` key) by default so play feels like a game, not a terminal.
-  const command = element('input', { 'aria-label': 'Play command', placeholder: 'type a command (e.g. search north, status, use 1 ...)', autocomplete: 'off' });
+  const command = element('input', { 'aria-label': 'Console command', placeholder: 'type a command (e.g. equip party1 A1, search, status, help)', autocomplete: 'off' });
+  const history = [];
+  let historyCursor = -1;
   const setPromptOpen = (open, focus = false) => {
     promptOpen = open;
     cmdToggle.setAttribute('aria-pressed', String(promptOpen));
-    prompt.hidden = !promptOpen || lastView?.screen === 'combat' || showing === 'chat';
+    prompt.hidden = !promptOpen || showing === 'chat';
     if (focus && !prompt.hidden) {
       command.focus();
     }
@@ -108,8 +110,22 @@ export function createLog(send, ui) {
   cmdToggle.addEventListener('click', () => setPromptOpen(!promptOpen, !promptOpen));
   command.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && command.value.trim().length > 0) {
-      send({ action: 'play', command: command.value.trim() });
+      const text = command.value.trim();
+      if (history[history.length - 1] !== text) {
+        history.push(text);
+        if (history.length > 50) history.shift();
+      }
+      historyCursor = -1;
+      send({ action: 'console', command: text });
       command.value = '';
+    } else if (event.key === 'ArrowUp' && history.length > 0) {
+      event.preventDefault();
+      historyCursor = historyCursor < 0 ? history.length - 1 : Math.max(0, historyCursor - 1);
+      command.value = history[historyCursor];
+    } else if (event.key === 'ArrowDown' && historyCursor >= 0) {
+      event.preventDefault();
+      historyCursor = historyCursor + 1 < history.length ? historyCursor + 1 : -1;
+      command.value = historyCursor < 0 ? '' : history[historyCursor];
     } else if (event.key === 'Escape') {
       setPromptOpen(false);
       command.blur();
@@ -123,7 +139,7 @@ export function createLog(send, ui) {
     if (target instanceof HTMLElement && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
       return;
     }
-    if (lastView?.screen === 'play' && showing === 'log') {
+    if ((lastView?.screen === 'play' || lastView?.screen === 'combat') && showing === 'log') {
       event.preventDefault();
       setPromptOpen(true, true);
     }
@@ -212,8 +228,11 @@ export function createLog(send, ui) {
     chatTab.textContent = unread > 0 ? `Chat (${unread})` : 'Chat';
     chatTab.setAttribute('aria-pressed', String(showing === 'chat'));
     renderToolbar(view, combat);
-    cmdToggle.hidden = combat || showing === 'chat';
-    prompt.hidden = !promptOpen || combat || showing === 'chat';
+    cmdToggle.hidden = showing === 'chat';
+    prompt.hidden = !promptOpen || showing === 'chat';
+    command.placeholder = combat
+      ? 'combat command (e.g. inspect, attack, move 2,1, end, continue, help)'
+      : 'type a command (e.g. equip party1 A1, search, status, help)';
     sayPrompt.hidden = showing !== 'chat';
 
     if (showing === 'chat') {

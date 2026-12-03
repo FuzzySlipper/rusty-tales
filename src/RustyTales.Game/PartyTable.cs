@@ -387,7 +387,8 @@ internal sealed class PartyTable
 
         if (CharacterVerbs.Contains(verb) || (verb == "identify" && session.Runner?.State.PendingShop is null))
         {
-            return words.Length > 1 && int.TryParse(words[1], out int number) && Owns(member, number - 1)
+            IReadOnlyList<RustyTales.Core.Characters.Character> party = session.Runner?.State.Party ?? [];
+            return words.Length > 1 && CampaignRunner.TryResolveMemberToken(party, words[1], out int number) && Owns(member, number - 1)
                 ? null
                 : "That character isn't yours.";
         }

@@ -140,7 +140,8 @@ export function createInventory(send, viewport) {
       element('small', {}, item.name));
   };
 
-  const describe = (item) => [
+  const describe = (item, coord = null) => [
+    coord,
     item.name,
     item.identified === false ? 'unidentified' : null,
     item.cursed ? 'cursed' : null,
@@ -150,13 +151,26 @@ export function createInventory(send, viewport) {
     ...(item.effects ?? []),
   ].filter(Boolean).join(' · ');
 
+  const cellCoord = (index, columns) => {
+    const cols = Math.max(1, columns);
+    const row = Math.floor(index / cols) + 1;
+    let col = (index % cols) + 1;
+    let letters = '';
+    while (col > 0) {
+      col--;
+      letters = String.fromCharCode(65 + (col % 26)) + letters;
+      col = Math.floor(col / 26);
+    }
+    return `${letters}${row}`;
+  };
+
   /** An item at a place, which can be picked up, dragged and double-clicked. */
-  const tile = (item, place, quick, enabled) => {
+  const tile = (item, place, quick, enabled, coord = null) => {
     const node = element('div', {
       class: `gb-tile${picked?.from === place ? ' gb-picked' : ''}`,
       'data-kind': item.kind ?? '',
-      title: describe(item),
-      'aria-label': describe(item),
+      title: describe(item, coord),
+      'aria-label': describe(item, coord),
       role: 'button',
       tabindex: '0',
     }, tileFace(item));
@@ -259,9 +273,15 @@ export function createInventory(send, viewport) {
     grid.style.setProperty('--gb-pack-columns', String(columns));
     for (let index = 0; index < count; index++) {
       const item = cells[index] ?? null;
+      const coord = cellCoord(index, columns);
       const at = `${prefix}/${index + 1}`;
       const quick = () => item?.usable ? play(`use ${member + 1} ${item.id}`) : play(`move ${at} ${member + 1}/worn`);
-      grid.append(place({ class: `gb-cell${index >= packs.spaces ? ' gb-cell-over' : ''}` }, at, ...(item ? [tile(item, at, quick, enabled)] : [])));
+      const label = element('span', { class: 'gb-cell-coord', 'aria-hidden': 'true' }, coord);
+      grid.append(place(
+        { class: `gb-cell${index >= packs.spaces ? ' gb-cell-over' : ''}`, 'data-coord': coord, title: item ? undefined : coord },
+        at,
+        label,
+        ...(item ? [tile(item, at, quick, enabled, coord)] : [])));
     }
 
     const scroller = element('div', { class: 'gb-pack-scroll', tabindex: '0', role: 'region', 'aria-label': shared ? 'Party pack' : `${who.name}'s pack` }, grid);

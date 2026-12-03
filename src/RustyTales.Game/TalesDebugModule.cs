@@ -365,24 +365,38 @@ public sealed class TalesDebugModule : IDebugCommandModule
             ?? races[0];
     }
 
-    [DebugCommand("tales.play", Description = "Execute an ordinary play command in the running campaign.")]
+    [DebugCommand("tales.play", Description = "Execute a play or console command (exploration, combat, inventory, save/load, ...).")]
     public DebugCommandResult Play(string command)
     {
         if (string.IsNullOrWhiteSpace(command))
         {
-            return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, "Provide a play command, e.g. `tales.play forward`.");
+            return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, "Provide a command, e.g. `tales.play forward` or `tales.play \"equip party1 C5\"`.");
         }
 
-        if (_session.Screen != Screen.Play)
+        if (_session.Screen is not (Screen.Play or Screen.Combat))
         {
-            return DebugCommandResult.Failure(DebugCommandStatus.Failed, $"Not on the play screen (currently {_session.Screen}).");
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, $"Not on the play or combat screen (currently {_session.Screen}).");
         }
 
-        _session.Execute(_engine, command);
+        using (JsonDocument consolePayload = JsonDocument.Parse(new JsonObject { ["action"] = "console", ["command"] = command }.ToJsonString()))
+        {
+            GameCommands.Run(_session, _engine, consolePayload.RootElement);
+        }
+
         _publish();
         string note = _session.Notes.Count > 0 ? $" ({string.Join(" ", _session.Notes)})" : "";
-        CampaignState state = _session.Runner!.State;
-        return DebugCommandResult.Success($"{_session.Screen}: {state.Area.Id} [{state.X}, {state.Y}] {Facings.Name(state.Facing)}{note}");
+        if (_session.Screen == Screen.Combat && _session.Combat is CombatObservation combat)
+        {
+            return DebugCommandResult.Success($"{_session.Screen}: round {combat.Round} actor={combat.ActiveActorId ?? "none"}{note}");
+        }
+
+        if (_session.Runner is CampaignRunner runner)
+        {
+            CampaignState state = runner.State;
+            return DebugCommandResult.Success($"{_session.Screen}: {state.Area.Id} [{state.X}, {state.Y}] {Facings.Name(state.Facing)}{note}");
+        }
+
+        return DebugCommandResult.Success($"{_session.Screen}{note}");
     }
 
     [DebugCommand("tales.goto", Description = "Teleport to a named area, cell [x, y] and optional facing.")]

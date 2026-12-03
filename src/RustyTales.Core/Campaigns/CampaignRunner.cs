@@ -553,10 +553,10 @@ public sealed partial class CampaignRunner
             case "sell" when words.Length == 2 && int.TryParse(words[1], out int carried):
                 Sell(carried, facts);
                 break;
-            case "equip" when words.Length == 3 && int.TryParse(words[1], out int equipMember):
+            case "equip" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int equipMember):
                 Equip(equipMember, words[2], facts);
                 break;
-            case "unequip" when words.Length == 3 && int.TryParse(words[1], out int unequipMember):
+            case "unequip" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int unequipMember):
                 Unequip(unequipMember, words[2], facts);
                 break;
             case "move" when words.Length == 3:
@@ -565,10 +565,10 @@ public sealed partial class CampaignRunner
             case "discard" when words.Length == 2:
                 Discard(words[1], facts);
                 break;
-            case "use" when words.Length == 3 && int.TryParse(words[1], out int useMember):
+            case "use" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int useMember):
                 Use(useMember, words[2], null, dice, facts);
                 break;
-            case "use" when words.Length == 4 && int.TryParse(words[1], out int useMemberWithTarget) && int.TryParse(words[3], out int useTarget):
+            case "use" when words.Length == 4 && TryResolveMemberToken(_state.Party, words[1], out int useMemberWithTarget) && TryResolveMemberToken(_state.Party, words[3], out int useTarget):
                 Use(useMemberWithTarget, words[2], useTarget, dice, facts);
                 break;
             case "act" when words.Length == 2:
@@ -577,16 +577,16 @@ public sealed partial class CampaignRunner
             case "identify" when _state.PendingShop is not null && words.Length == 2 && int.TryParse(words[1], out int identifyNumber):
                 ShopIdentify(identifyNumber, facts);
                 break;
-            case "identify" when _state.PendingShop is null && words.Length is 2 or 3 && int.TryParse(words[1], out int identifyMember):
+            case "identify" when _state.PendingShop is null && words.Length is 2 or 3 && TryResolveMemberToken(_state.Party, words[1], out int identifyMember):
                 Identify(identifyMember, words.Length == 3 ? words[2] : null, dice, facts);
                 break;
             case "uncurse" when words.Length == 2 && int.TryParse(words[1], out int uncurseNumber):
                 ShopUncurse(uncurseNumber, facts);
                 break;
-            case "cast" when words.Length == 3 && int.TryParse(words[1], out int castMember):
+            case "cast" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int castMember):
                 Cast(castMember, words[2], null, dice, facts);
                 break;
-            case "cast" when words.Length == 4 && int.TryParse(words[1], out int castMemberWithTarget) && int.TryParse(words[3], out int castTarget):
+            case "cast" when words.Length == 4 && TryResolveMemberToken(_state.Party, words[1], out int castMemberWithTarget) && TryResolveMemberToken(_state.Party, words[3], out int castTarget):
                 Cast(castMemberWithTarget, words[2], castTarget, dice, facts);
                 break;
             case "reorder" when words.Length >= 3:
@@ -632,16 +632,16 @@ public sealed partial class CampaignRunner
             case "add" when words.Length == 2 && int.TryParse(words[1], out int rosterAdd):
                 TavernAdd(rosterAdd, facts);
                 break;
-            case "remove" when words.Length == 2 && int.TryParse(words[1], out int partyRemove):
+            case "remove" when words.Length == 2 && TryResolveMemberToken(_state.Party, words[1], out int partyRemove):
                 TavernRemove(partyRemove, facts);
                 break;
-            case "swap" when words.Length == 3 && int.TryParse(words[1], out int swapMember) && int.TryParse(words[2], out int swapRoster):
+            case "swap" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int swapMember) && int.TryParse(words[2], out int swapRoster):
                 TavernSwap(swapMember, swapRoster, facts);
                 break;
             case "pool" when words.Length == 1:
                 TavernPool(null, facts);
                 break;
-            case "pool" when words.Length == 2 && int.TryParse(words[1], out int poolRecipient):
+            case "pool" when words.Length == 2 && TryResolveMemberToken(_state.Party, words[1], out int poolRecipient):
                 TavernPool(poolRecipient, facts);
                 break;
             case "divvy" when words.Length == 1:
@@ -650,13 +650,13 @@ public sealed partial class CampaignRunner
             case "deposit" when words.Length == 2 && int.TryParse(words[1], out int sharedDepositPlace):
                 VaultDeposit(null, sharedDepositPlace, facts);
                 break;
-            case "deposit" when words.Length == 3 && int.TryParse(words[1], out int depositMember) && int.TryParse(words[2], out int depositPlace):
+            case "deposit" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int depositMember) && int.TryParse(words[2], out int depositPlace):
                 VaultDeposit(depositMember, depositPlace, facts);
                 break;
             case "withdraw" when words.Length == 2 && int.TryParse(words[1], out int withdrawSlot):
                 VaultWithdraw(withdrawSlot, null, facts);
                 break;
-            case "withdraw" when words.Length == 3 && int.TryParse(words[1], out int withdrawSlotMember) && int.TryParse(words[2], out int withdrawMember):
+            case "withdraw" when words.Length == 3 && int.TryParse(words[1], out int withdrawSlotMember) && TryResolveMemberToken(_state.Party, words[2], out int withdrawMember):
                 VaultWithdraw(withdrawSlotMember, withdrawMember, facts);
                 break;
             case "deposit-coin" when words.Length is 2 or 3 && decimal.TryParse(words[1], System.Globalization.CultureInfo.InvariantCulture, out decimal depositAmount):
@@ -671,13 +671,13 @@ public sealed partial class CampaignRunner
             case "recover" when words.Length == 2 && int.TryParse(words[1], out int recoverIndex):
                 Recover(recoverIndex, facts);
                 break;
-            case "serve" when words.Length == 3 && int.TryParse(words[1], out int service) && int.TryParse(words[2], out int patient):
+            case "serve" when words.Length == 3 && int.TryParse(words[1], out int service) && TryResolveMemberToken(_state.Party, words[2], out int patient):
                 Serve(service, patient, dice, facts);
                 break;
             case "look" when words.Length == 1:
                 facts.Add(Look());
                 break;
-            case "view" when words.Length == 2 && int.TryParse(words[1], out int viewedMember):
+            case "view" when words.Length == 2 && TryResolveMemberToken(_state.Party, words[1], out int viewedMember):
                 View(viewedMember, facts);
                 break;
             case "status" when words.Length == 1:
@@ -708,22 +708,22 @@ public sealed partial class CampaignRunner
                 }
 
                 break;
-            case "train" when words.Length >= 2 && int.TryParse(words[1], out int trainee):
+            case "train" when words.Length >= 2 && TryResolveMemberToken(_state.Party, words[1], out int trainee):
                 Train(trainee, words[2..], dice, facts);
                 break;
-            case "reclass" when words.Length == 3 && int.TryParse(words[1], out int reclassMember):
+            case "reclass" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int reclassMember):
                 Reclass(reclassMember, words[2], dice, facts);
                 break;
-            case "level" when words.Length >= 2 && int.TryParse(words[1], out int member):
+            case "level" when words.Length >= 2 && TryResolveMemberToken(_state.Party, words[1], out int member):
                 Level(member, words[2..], dice, facts);
                 break;
-            case "milestone" when words.Length >= 2 && int.TryParse(words[1], out int milestoneMember):
+            case "milestone" when words.Length >= 2 && TryResolveMemberToken(_state.Party, words[1], out int milestoneMember):
                 MilestoneCommand(milestoneMember, words[2..], dice, facts);
                 break;
-            case "improve" when words.Length >= 2 && int.TryParse(words[1], out int improveMember):
+            case "improve" when words.Length >= 2 && TryResolveMemberToken(_state.Party, words[1], out int improveMember):
                 ImproveCommand(improveMember, dice, facts);
                 break;
-            case "former" when words.Length == 3 && int.TryParse(words[1], out int caller) && words[2] is "on" or "off":
+            case "former" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int caller) && words[2] is "on" or "off":
                 Former(caller, words[2] == "on", facts);
                 break;
             default:

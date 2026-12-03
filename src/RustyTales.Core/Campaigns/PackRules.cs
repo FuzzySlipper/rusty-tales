@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
@@ -13,6 +15,137 @@ public sealed record PackRules(bool Shared, int Spaces, int Columns)
 {
     public const int DefaultSpaces = 24;
     public const int DefaultColumns = 6;
+
+    /// <summary>
+    /// Whether <paramref name="text"/> has the shape of a column-row grid
+    /// coordinate such as <c>A1</c> or <c>C5</c> (letters followed by a positive row number).
+    /// </summary>
+    public static bool LooksLikeGridCoord(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return false;
+        }
+
+        int split = 0;
+        while (split < text.Length && char.IsAsciiLetter(text[split]))
+        {
+            split++;
+        }
+
+        if (split == 0 || split == text.Length)
+        {
+            return false;
+        }
+
+        for (int index = split; index < text.Length; index++)
+        {
+            if (!char.IsAsciiDigit(text[index]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Parses either a 1-based cell number (<c>3</c>) or a column-row grid
+    /// coordinate (<c>A1</c>, <c>C5</c>) into a 0-based pack cell index.
+    /// </summary>
+    public bool TryParseCell(string text, out int cellIndex, out string? error)
+    {
+        cellIndex = -1;
+        error = null;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        if (int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int numeric))
+        {
+            if (numeric < 1)
+            {
+                error = $"'{text}' isn't a pack cell; cells count from 1.";
+                return false;
+            }
+
+            cellIndex = numeric - 1;
+            return true;
+        }
+
+        if (!LooksLikeGridCoord(text))
+        {
+            return false;
+        }
+
+        int split = 0;
+        while (split < text.Length && char.IsAsciiLetter(text[split]))
+        {
+            split++;
+        }
+
+        int col = 0;
+        for (int index = 0; index < split; index++)
+        {
+            col = checked(col * 26 + (char.ToUpperInvariant(text[index]) - 'A' + 1));
+        }
+
+        col -= 1;
+        int cols = Math.Max(1, Columns);
+        if (col < 0 || col >= cols)
+        {
+            error = $"column '{text[..split].ToUpperInvariant()}' is past this pack's columns ({ColumnRangeDescription()}).";
+            return false;
+        }
+
+        if (!int.TryParse(text[split..], NumberStyles.None, CultureInfo.InvariantCulture, out int row) || row < 1)
+        {
+            error = $"'{text}' isn't a pack cell; rows count from 1 (e.g. A1, C5).";
+            return false;
+        }
+
+        long computed = (long)(row - 1) * cols + col;
+        if (computed > int.MaxValue)
+        {
+            error = $"'{text}' is past this pack's spaces.";
+            return false;
+        }
+
+        cellIndex = (int)computed;
+        return true;
+    }
+
+    /// <summary>Formats a 0-based cell index as a column-row coordinate such as <c>A1</c> or <c>C5</c>.</summary>
+    public string FormatCell(int cellIndex)
+    {
+        int cols = Math.Max(1, Columns);
+        int row = (cellIndex / cols) + 1;
+        int col = cellIndex % cols;
+        return $"{ColumnLabel(col)}{row.ToString(CultureInfo.InvariantCulture)}";
+    }
+
+    /// <summary>Describes valid column letters, e.g. <c>A-F</c>.</summary>
+    public string ColumnRangeDescription()
+    {
+        int cols = Math.Max(1, Columns);
+        return cols == 1 ? "A" : $"A-{ColumnLabel(cols - 1)}";
+    }
+
+    /// <summary>Turns a 0-based column index into spreadsheet-style letters (<c>A</c>, <c>B</c>, …, <c>AA</c>).</summary>
+    public static string ColumnLabel(int columnIndex)
+    {
+        StringBuilder letters = new();
+        int value = columnIndex + 1;
+        while (value > 0)
+        {
+            value--;
+            letters.Insert(0, (char)('A' + (value % 26)));
+            value /= 26;
+        }
+
+        return letters.ToString();
+    }
 
     public static PackRules Of(Definition campaign)
     {
