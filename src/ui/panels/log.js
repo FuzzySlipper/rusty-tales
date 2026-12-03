@@ -139,21 +139,52 @@ export function createLog(send, ui) {
     if (target instanceof HTMLElement && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
       return;
     }
-    if ((lastView?.screen === 'play' || lastView?.screen === 'combat') && showing === 'log') {
-      event.preventDefault();
-      setPromptOpen(true, true);
+    if (lastView?.screen === 'play' || lastView?.screen === 'combat') {
+      if (showing === 'log') {
+        event.preventDefault();
+        setPromptOpen(true, true);
+      } else if (showing === 'chat') {
+        event.preventDefault();
+        if (!say.value) {
+          say.value = '/';
+        }
+        say.focus();
+      }
     }
   };
   window.addEventListener('keydown', onGlobalKey);
   const prompt = element('label', { class: 'gb-prompt', hidden: '' }, element('span', {}, '>_'), command);
-  const say = element('input', { 'aria-label': 'Say to the table', placeholder: 'say something to everyone', autocomplete: 'off', maxlength: '1000' });
+  const say = element('input', { 'aria-label': 'Chat or slash command', placeholder: 'chat with the table, or /command (e.g. /equip party1 C5, /combatmode auto, /help)', autocomplete: 'off', maxlength: '1000' });
+  const sayHistory = [];
+  let sayCursor = -1;
   say.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && say.value.trim().length > 0) {
-      send({ action: 'chat', text: say.value.trim() });
+      const text = say.value.trim();
+      if (sayHistory[sayHistory.length - 1] !== text) {
+        sayHistory.push(text);
+        if (sayHistory.length > 50) sayHistory.shift();
+      }
+      sayCursor = -1;
+      if (text.startsWith('/')) {
+        const cmd = text.slice(1).trim();
+        if (cmd.length > 0) {
+          send({ action: 'console', command: cmd });
+        }
+      } else {
+        send({ action: 'chat', text });
+      }
       say.value = '';
+    } else if (event.key === 'ArrowUp' && sayHistory.length > 0) {
+      event.preventDefault();
+      sayCursor = sayCursor < 0 ? sayHistory.length - 1 : Math.max(0, sayCursor - 1);
+      say.value = sayHistory[sayCursor];
+    } else if (event.key === 'ArrowDown' && sayCursor >= 0) {
+      event.preventDefault();
+      sayCursor = sayCursor + 1 < sayHistory.length ? sayCursor + 1 : -1;
+      say.value = sayCursor < 0 ? '' : sayHistory[sayCursor];
     }
   });
-  const sayPrompt = element('label', { class: 'gb-prompt', hidden: '' }, element('span', {}, 'Say:'), say);
+  const sayPrompt = element('label', { class: 'gb-prompt', hidden: '' }, element('span', {}, 'Chat:'), say);
   const node = element('section', { class: 'gb-panel gb-log', 'aria-label': 'Log', 'data-rusty-ui-interactive': '' }, tabs, page, prompt, sayPrompt);
   let shown = '';
   let shownPassLead = '';
@@ -213,7 +244,7 @@ export function createLog(send, ui) {
   const render = (view) => {
     lastView = view;
     const combat = view.screen === 'combat';
-    const chat = view.hosting?.chat ?? null;
+    const chat = view.hosting?.chat ?? view.tableChat ?? null;
     if (!chat && showing === 'chat') {
       showing = 'log';
     }
@@ -236,16 +267,19 @@ export function createLog(send, ui) {
     sayPrompt.hidden = showing !== 'chat';
 
     if (showing === 'chat') {
-      const chatKey = JSON.stringify(['chat', chat]);
+      const chatNotes = view.notes ?? [];
+      const chatKey = JSON.stringify(['chat', chat, chatNotes]);
       if (chatKey === shown) {
         return;
       }
 
       shown = chatKey;
       // Chat is shown as text only: textContent through element(), never HTML.
-      page.replaceChildren(...chat.map((line) => element('p', { class: line.state === 'failed' ? 'gb-note' : '' },
-        element('b', {}, `${line.from}: `), line.text,
-        ...(line.state === 'pending' ? [element('span', { class: 'gb-muted' }, ' (sending)')] : line.state === 'failed' ? [element('span', {}, ' (not delivered)')] : []))));
+      page.replaceChildren(
+        ...chat.map((line) => element('p', { class: line.state === 'failed' ? 'gb-note' : '' },
+          element('b', {}, `${line.from}: `), line.text,
+          ...(line.state === 'pending' ? [element('span', { class: 'gb-muted' }, ' (sending)')] : line.state === 'failed' ? [element('span', {}, ' (not delivered)')] : []))),
+        ...chatNotes.map((note) => element('p', { class: 'gb-note' }, note)));
       page.scrollTop = page.scrollHeight;
       following = true;
       return;

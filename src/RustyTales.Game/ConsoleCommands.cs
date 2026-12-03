@@ -33,10 +33,23 @@ internal static class ConsoleCommands
         localNotice = null;
 
         string trimmed = rawCommand.Trim();
+        if (trimmed.StartsWith('/'))
+        {
+            trimmed = trimmed[1..].TrimStart();
+        }
+
         if (trimmed.Length == 0)
         {
             localNotice = HelpFor(session);
             return true;
+        }
+
+        // Chat / say messages carry natural prose (apostrophes, quotes, punctuation), so handle before shell tokenization.
+        int firstSpace = trimmed.IndexOf(' ');
+        string firstWord = (firstSpace < 0 ? trimmed : trimmed[..firstSpace]).ToLowerInvariant();
+        if (firstWord is "chat" or "say")
+        {
+            return TryChat(trimmed, out payload, out localNotice);
         }
 
         (List<string>? tokenList, string? tokenError) = CombatScript.Tokenize(trimmed);
@@ -80,8 +93,8 @@ internal static class ConsoleCommands
                 return TrySpells(session, words, memorise: true, out payload, out localNotice);
             case "stable":
                 return TryStable(session, words, out payload, out localNotice);
-            case "chat" or "say":
-                return TryChat(trimmed, words, out payload, out localNotice);
+            case "combatmode" or "combat-mode":
+                return TryCombatMode(session, words, out payload, out localNotice);
             case "pass-lead":
                 return TryPassLead(session, words, out payload, out localNotice);
             case "quit" when words.Length == 1:
@@ -255,13 +268,13 @@ internal static class ConsoleCommands
         return false;
     }
 
-    private static bool TryChat(string trimmed, string[] words, out JsonObject? payload, out string? error)
+    private static bool TryChat(string trimmed, out JsonObject? payload, out string? error)
     {
         payload = null;
         error = null;
         int space = trimmed.IndexOf(' ');
         string text = space >= 0 ? trimmed[(space + 1)..].Trim() : "";
-        if (text.Length == 0 || words.Length < 2)
+        if (text.Length == 0)
         {
             error = "Usage: say <message> (or chat <message>)";
             return false;
@@ -272,6 +285,51 @@ internal static class ConsoleCommands
             ["action"] = "chat",
             ["text"] = text,
         };
+        return true;
+    }
+
+    private static bool TryCombatMode(GameSession session, string[] words, out JsonObject? payload, out string? error)
+    {
+        payload = null;
+        error = null;
+        if (session.Runner is not CampaignRunner runner || runner.State.Party.Count == 0)
+        {
+            error = "Start a campaign before changing combat mode.";
+            return false;
+        }
+
+        if (words.Length is < 2 or > 3)
+        {
+            error = "Usage: combatmode <auto|manual> [member] (e.g. `combatmode auto`, `combatmode manual party1`).";
+            return false;
+        }
+
+        string modeToken = words[1].ToLowerInvariant();
+        if (modeToken is not ("auto" or "automatic" or "manual"))
+        {
+            error = $"Combat mode must be auto or manual, not '{words[1]}'.";
+            return false;
+        }
+
+        JsonObject result = new()
+        {
+            ["action"] = "combat-mode",
+            ["mode"] = modeToken == "manual" ? "manual" : "auto",
+        };
+        if (words.Length == 3)
+        {
+            if (!CampaignRunner.TryResolveMemberToken(runner.State.Party, words[2], out int member)
+                || member < 1
+                || member > runner.State.Party.Count)
+            {
+                error = $"'{words[2]}' is not a party member (use 1..{runner.State.Party.Count}, party1, or character name).";
+                return false;
+            }
+
+            result["member"] = member - 1;
+        }
+
+        payload = result;
         return true;
     }
 
@@ -1018,8 +1076,8 @@ internal static class ConsoleCommands
     {
         return session.Screen switch
         {
-            Screen.Combat => "Combat console: inspect, attack [target name or actor-id e.g. 'attack Skeleton 2' / 'attack side-2-member-1'], act <action> [target], move <x,y>, end [actor], auto [actor], manual [actor], decide <option|decline>, continue (when fight ends), save [slot], load [slot], say <msg>, or full `combat ...` commands.",
-            Screen.Play => "Play console: forward/back/left/right/north/east/south/west, search, look, status, talk [name|dir], ask <topic>, bye, choose <n>, equip <member> <item|C5>, unequip <member> <item|slot>, move <from> <to>, discard <place>, use <member> <item|C5> [target], cast <member> <spell>, inv [member|close], spells/memorise, save [slot], load [slot], stable save/export, say <msg>. (See `observe --section commands` for every ruleset/service verb.)",
+            Screen.Combat => "Combat console: inspect, attack [target name or actor-id e.g. 'attack Skeleton 2' / 'attack side-2-member-1'], act <action> [target], move <x,y>, end [actor], auto [actor], manual [actor], combatmode <auto|manual> [member], decide <option|decline>, continue (when fight ends), save [slot], load [slot], say <msg>, or full `combat ...` commands.",
+            Screen.Play => "Play console: forward/back/left/right/north/east/south/west, search, look, status, talk [name|dir], ask <topic>, bye, choose <n>, equip <member> <item|C5>, unequip <member> <item|slot>, move <from> <to>, discard <place>, use <member> <item|C5> [target], cast <member> <spell>, inv [member|close], combatmode <auto|manual> [member], pass-lead <seat>, spells/memorise, save [slot], load [slot], stable save/export, say <msg>.",
             _ => "Console: save [slot], load [slot], spells/memorise, stable save/export, quit.",
         };
     }

@@ -46,8 +46,18 @@ internal static partial class SessionProjection
             ["modules"] = Modules(session.Installer),
             ["stable"] = StableProjection(session, imageUrl),
             ["workbench"] = Workbench(session),
-            // Hosted play: seats, who plays what and the leader, and which member this player is.
+            // Hosted / companion play: seats, who plays what and the leader, local table chat, and which member this player is.
             ["table"] = session.Table?.ToJson(),
+            ["tableChat"] = session.Table is null
+                ? null
+                : new JsonArray(session.TableChat.Select(line => (JsonNode)new JsonObject
+                {
+                    ["seq"] = line.Sequence,
+                    ["member"] = line.Member,
+                    ["from"] = line.From,
+                    ["text"] = line.Text,
+                    ["state"] = "sent",
+                }).ToArray()),
             ["you"] = session.Table is null ? null : session.LocalMember,
             ["waiting"] = session.Table?.Waiting(session),
             ["pendingTurn"] = session.Wake.Observe(session).ToJson(),

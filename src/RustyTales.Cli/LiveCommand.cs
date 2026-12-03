@@ -26,10 +26,13 @@ internal static class LiveCommand
           tales live wake [status | off | <loopback-url>] [--origin <url> | --instance <id>] [--json]
           tales live watch [--seat <name>] [--on-turn <cmd>] [--wake-url <url>] [--port <n>] [--timeout <sec>] [--once] [--origin <url> | --instance <id>] [--json]
           tales live seat list [--origin <url> | --instance <id>] [--json]
-          tales live seat join <name> [--chars <list>] [--origin <url> | --instance <id>] [--json]
+          tales live seat join <name> [--chars <list>] [--lead] [--origin <url> | --instance <id>] [--json]
           tales live seat claim <name> <chars|none> [--origin <url> | --instance <id>] [--json]
+          tales live seat pass-lead <name|host> [--origin <url> | --instance <id>] [--json]
+          tales live seat observe <name> [--section <keys>] [--origin <url> | --instance <id>] [--json]
           tales live seat leave <name> [--origin <url> | --instance <id>] [--json]
           tales live seat remove <name> [--origin <url> | --instance <id>] [--json]
+          tales live seat say <name> <message...> [--origin <url> | --instance <id>] [--json]
           tales live seat act <name> (<json> | @<file> | --stdin) [--seen <turnId>] [--origin <url> | --instance <id>] [--json]
           tales live seat play <name> <command...> [--origin <url> | --instance <id>] [--json]
           tales live cmd <debug-command...> [--origin <url> | --instance <id>] [--json]
@@ -680,12 +683,20 @@ internal static class LiveCommand
         }
     }
 
-    /// <summary>Returns true when a wake matches an optional <c>--seat</c> filter (exact seat name or shared menu <c>voters</c>).</summary>
+    /// <summary>Returns true when a wake matches an optional <c>--seat</c> filter (exact seat name, shared menu <c>voters</c>, or non-self <c>chat</c>).</summary>
     internal static bool MatchesSeatFilter(string? seatFilter, JsonObject wake)
     {
         if (string.IsNullOrWhiteSpace(seatFilter))
         {
             return true;
+        }
+
+        string wanted = seatFilter.Trim();
+        string? kind = (string?)wake["kind"];
+        if (string.Equals(kind, "chat", StringComparison.OrdinalIgnoreCase))
+        {
+            string? sender = (string?)wake["actor"];
+            return !string.Equals(sender, wanted, StringComparison.OrdinalIgnoreCase);
         }
 
         string? wakeSeat = (string?)wake["seat"];
@@ -694,17 +705,21 @@ internal static class LiveCommand
             return false;
         }
 
-        return string.Equals(wakeSeat, seatFilter.Trim(), StringComparison.OrdinalIgnoreCase)
-            || string.Equals(wakeSeat, "voters", StringComparison.OrdinalIgnoreCase);
+        return string.Equals(wakeSeat, wanted, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(wakeSeat, "voters", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(wakeSeat, "table", StringComparison.OrdinalIgnoreCase);
     }
 
     private const string SeatUsage = """
         Usage:
           tales live seat list [--origin <url> | --instance <id>] [--json]
-          tales live seat join <name> [--chars <list>] [--origin <url> | --instance <id>] [--json]
+          tales live seat join <name> [--chars <list>] [--lead] [--origin <url> | --instance <id>] [--json]
           tales live seat claim <name> <chars|none> [--origin <url> | --instance <id>] [--json]
+          tales live seat pass-lead <name|host> [--origin <url> | --instance <id>] [--json]
+          tales live seat observe <name> [--section <keys>] [--origin <url> | --instance <id>] [--json]
           tales live seat leave <name> [--origin <url> | --instance <id>] [--json]
           tales live seat remove <name> [--origin <url> | --instance <id>] [--json]
+          tales live seat say <name> <message...> [--origin <url> | --instance <id>] [--json]
           tales live seat act <name> (<json> | @<file> | --stdin) [--seen <turnId>] [--origin <url> | --instance <id>] [--json]
           tales live seat play <name> <command...> [--origin <url> | --instance <id>] [--json]
         """;
@@ -729,8 +744,11 @@ internal static class LiveCommand
             "list" => RunSeatList(rest, output),
             "join" => RunSeatJoin(rest, output),
             "claim" => RunSeatClaim(rest, output),
+            "pass-lead" => RunSeatPassLead(rest, output),
+            "observe" => RunSeatObserve(rest, output),
             "leave" => RunSeatLeave(rest, output),
             "remove" => RunSeatRemove(rest, output),
+            "say" => RunSeatSay(rest, output),
             "act" => RunSeatAct(rest, output, workingDirectory),
             "play" => RunSeatPlay(rest, output),
             _ => output.UsageError($"Unknown seat subcommand '{sub}'.\n{SeatUsage.TrimEnd()}"),
@@ -755,10 +773,10 @@ internal static class LiveCommand
 
     private static int RunSeatJoin(IEnumerable<string> args, Output output)
     {
-        (Arguments parsed, string? error) = Arguments.Parse(args, ["--chars", "--origin", "--instance"], []);
+        (Arguments parsed, string? error) = Arguments.Parse(args, ["--chars", "--origin", "--instance"], ["--lead"]);
         if (error is null && parsed.Positionals.Count != 1)
         {
-            error = "Usage: tales live seat join <name> [--chars <list>] [--origin <url> | --instance <id>] [--json]";
+            error = "Usage: tales live seat join <name> [--chars <list>] [--lead] [--origin <url> | --instance <id>] [--json]";
         }
 
         if (error is not null)
@@ -768,7 +786,83 @@ internal static class LiveCommand
 
         string name = parsed.Positionals[0].Trim();
         string chars = parsed.Single("--chars")?.Trim() is { Length: > 0 } c ? c : "none";
-        return RunJsonDebugCommand(parsed, $"tales.seat-join {QuoteDebugArg(name)} {QuoteDebugArg(chars)}", "result", output);
+        if (!parsed.Has("--lead"))
+        {
+            return RunJsonDebugCommand(parsed, $"tales.seat-join {QuoteDebugArg(name)} {QuoteDebugArg(chars)}", "result", output);
+        }
+
+        (string? origin, string? resolveError) = ResolveOrigin(
+            parsed.Single("--origin"),
+            parsed.Single("--instance"),
+            PlaytestSession.DiscoverRunningSessions());
+        if (resolveError is not null)
+        {
+            return Fail(output, "session", resolveError);
+        }
+
+        (int joinCode, string joinOut, string joinErr) = PlaytestSession.RunLiveDebug(
+            origin!,
+            $"tales.seat-join {QuoteDebugArg(name)} {QuoteDebugArg(chars)}");
+        if (joinCode != 0)
+        {
+            return Fail(output, "live-debug", CombineError(joinCode, joinOut, joinErr));
+        }
+
+        return RunJsonDebugCommand(parsed, $"tales.seat-lead {QuoteDebugArg(name)}", "result", output);
+    }
+
+    private static int RunSeatPassLead(IEnumerable<string> args, Output output)
+    {
+        (Arguments parsed, string? error) = Arguments.Parse(args, ["--origin", "--instance"], []);
+        if (error is null && parsed.Positionals.Count != 1)
+        {
+            error = "Usage: tales live seat pass-lead <name|host> [--origin <url> | --instance <id>] [--json]";
+        }
+
+        if (error is not null)
+        {
+            return output.UsageError(error);
+        }
+
+        string target = parsed.Positionals[0].Trim();
+        return RunJsonDebugCommand(parsed, $"tales.seat-lead {QuoteDebugArg(target)}", "result", output);
+    }
+
+    private static int RunSeatObserve(IEnumerable<string> args, Output output)
+    {
+        (Arguments parsed, string? error) = Arguments.Parse(args, ["--section", "--origin", "--instance"], []);
+        if (error is null && parsed.Positionals.Count != 1)
+        {
+            error = "Usage: tales live seat observe <name> [--section <keys>] [--origin <url> | --instance <id>] [--json]";
+        }
+
+        if (error is not null)
+        {
+            return output.UsageError(error);
+        }
+
+        string name = parsed.Positionals[0].Trim();
+        string requested = parsed.Single("--section")?.Trim() is { Length: > 0 } section ? section : "summary";
+        return RunJsonDebugCommand(parsed, $"tales.seat-observe {QuoteDebugArg(name)} {QuoteDebugArg(requested)}", "observation", output);
+    }
+
+    private static int RunSeatSay(IEnumerable<string> args, Output output)
+    {
+        (Arguments parsed, string? error) = Arguments.Parse(args, ["--origin", "--instance"], []);
+        if (error is null && parsed.Positionals.Count < 2)
+        {
+            error = "Usage: tales live seat say <name> <message...> [--origin <url> | --instance <id>] [--json]";
+        }
+
+        if (error is not null)
+        {
+            return output.UsageError(error);
+        }
+
+        string name = parsed.Positionals[0].Trim();
+        string text = string.Join(' ', parsed.Positionals.Skip(1)).Trim();
+        string payload = new JsonObject { ["action"] = "chat", ["text"] = text }.ToJsonString();
+        return RunJsonDebugCommand(parsed, $"tales.seat-act {QuoteDebugArg(name)} {QuoteDebugArg(payload)}", "result", output);
     }
 
     private static int RunSeatClaim(IEnumerable<string> args, Output output)
@@ -944,6 +1038,17 @@ internal static class LiveCommand
         string screen = (string?)result["screen"] ?? "";
         string? message = (string?)result["message"];
         output.Line($"{seat} ({screen}): {(accepted ? "accepted" : "refused")}{(string.IsNullOrWhiteSpace(message) ? "" : $" — {message}")}");
+        if (result["chatDelta"] is JsonArray chatDelta)
+        {
+            foreach (JsonNode? entry in chatDelta)
+            {
+                if (entry is not null)
+                {
+                    output.Line((string?)entry ?? "");
+                }
+            }
+        }
+
         if (result["logDelta"] is JsonArray logDelta)
         {
             foreach (JsonNode? entry in logDelta)

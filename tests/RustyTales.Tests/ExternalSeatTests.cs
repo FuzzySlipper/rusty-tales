@@ -60,12 +60,13 @@ public sealed class ExternalSeatTests
                 Assert.Contains("leader", moveReply.RootElement.GetProperty("message").GetString(), StringComparison.OrdinalIgnoreCase);
             }
 
-            // Table chat (`say`) works without a P2P hosted session and lands in session log.
+            // Table chat (`say`) works without a P2P hosted session and lands in TableChat + chatDelta.
             using (JsonDocument chatReply = JsonDocument.Parse(debug.SeatPlay("companion", "say Ready on the flank.").Message))
             {
                 Assert.True(chatReply.RootElement.GetProperty("accepted").GetBoolean());
-                string delta = Assert.Single(chatReply.RootElement.GetProperty("logDelta").EnumerateArray()).GetString()!;
+                string delta = Assert.Single(chatReply.RootElement.GetProperty("chatDelta").EnumerateArray()).GetString()!;
                 Assert.Equal("companion: Ready on the flank.", delta);
+                Assert.Single(session.TableChat);
             }
 
             // Trigger a fight and verify per-character ownership + stale-turn refusal.

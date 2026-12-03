@@ -50,6 +50,8 @@ public sealed class TalesDebugModule : IDebugCommandModule
             "tales.seat-list                        List PartyTable seats, ownership and waiting status (#11366)",
             "tales.seat-join <name> <chars|none>    Attach/rejoin an external-agent seat and optionally claim party members",
             "tales.seat-claim <name> <chars|none>   Change which party members an external-agent seat owns",
+            "tales.seat-lead <name|host>            Pass party leadership to an external-agent seat or back to host",
+            "tales.seat-observe <name> <sections>   Player-scoped projection for an external seat (no workbench/dev leaks)",
             "tales.seat-leave <name>                Detach an external-agent seat (hands its characters to Core auto-control)",
             "tales.seat-remove <name>               Permanently remove an external-agent seat",
             "tales.seat-act <name> <json>           Run a tales.command.v1 payload as a seated external agent (via PartyTable)",
@@ -124,7 +126,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
     private static readonly HashSet<string> KnownObserveSections = new(StringComparer.OrdinalIgnoreCase)
     {
         "screen", "status", "notes", "skin", "skins", "skinPicked", "volumes", "layout", "layoutPicked",
-        "uiScale", "layoutParts", "modules", "stable", "workbench", "table", "you", "waiting", "pendingTurn", "campaigns",
+        "uiScale", "layoutParts", "modules", "stable", "workbench", "table", "tableChat", "you", "waiting", "pendingTurn", "campaigns",
         "hosting", "seed", "extensions", "campaignName", "rulesetId", "rulesetTitle", "importPolicy",
         "partySize", "races", "classes", "creation", "draftScores", "items", "portraits", "party",
         "fight", "position", "map", "menu", "ask", "actors", "recipes", "hud", "campaignActions",
@@ -774,6 +776,128 @@ public sealed class TalesDebugModule : IDebugCommandModule
         }.ToJsonString());
     }
 
+    [DebugCommand("tales.seat-lead", Description = "Pass party leadership to a seated external agent by name, or back to 'host'.")]
+    public DebugCommandResult SeatLead(string target)
+    {
+        if (_session.ExternalSeatPassLead(target, out Seat? leader) is string error)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, error);
+        }
+
+        PublishAndSyncTurn();
+        return DebugCommandResult.Success(new JsonObject
+        {
+            ["leader"] = SeatJson(leader!),
+            ["table"] = BuildSeatTableJson(),
+        }.ToJsonString());
+    }
+
+    private static readonly HashSet<string> DevOnlyProjectionKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "workbench", "modules", "stable", "skin", "skins", "skinPicked", "volumes",
+        "layout", "layoutPicked", "uiScale", "layoutParts", "campaigns", "hosting",
+    };
+
+    [DebugCommand("tales.seat-observe", Description = "Read a player-scoped projection for an external seat ('summary', 'all', or comma-separated keys; excludes dev/workbench metadata).")]
+    public DebugCommandResult SeatObserve(string name, string sections = "summary")
+    {
+        if (_session.FindExternalSeat(name) is not Seat seat || _session.Table is not PartyTable table)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, $"No external seat named '{name}' is registered.");
+        }
+
+        JsonObject projection = SessionProjection.Build(_session);
+        foreach (string devKey in DevOnlyProjectionKeys)
+        {
+            projection.Remove(devKey);
+        }
+
+        IReadOnlyList<Character> party = _session.Screen == Screen.Party
+            ? _session.Party
+            : _session.Runner?.State.Party ?? [];
+        JsonArray ownedNames = new(seat.Characters
+            .Where(idx => idx >= 0 && idx < party.Count)
+            .Select(idx => (JsonNode)new JsonObject { ["index"] = idx + 1, ["name"] = party[idx].Name })
+            .ToArray());
+        JsonArray chat = new(_session.TableChat.TakeLast(25).Select(line => (JsonNode)new JsonObject
+        {
+            ["seq"] = line.Sequence,
+            ["from"] = line.From,
+            ["text"] = line.Text,
+        }).ToArray());
+
+        projection["seat"] = seat.Name;
+        projection["you"] = seat.Member;
+        projection["isLeader"] = table.Leader == seat.Member;
+        projection["ownedCharacters"] = ownedNames.DeepClone();
+        projection["chat"] = chat.DeepClone();
+        projection.Remove("tableChat");
+
+        string trimmed = sections.Trim();
+        if (string.Equals(trimmed, "all", StringComparison.OrdinalIgnoreCase))
+        {
+            return DebugCommandResult.Success(projection.ToJsonString());
+        }
+
+        if (trimmed.Length == 0 || string.Equals(trimmed, "summary", StringComparison.OrdinalIgnoreCase))
+        {
+            JsonObject summary = BuildSummaryProjection(projection);
+            summary["seat"] = seat.Name;
+            summary["you"] = seat.Member;
+            summary["isLeader"] = table.Leader == seat.Member;
+            summary["ownedCharacters"] = ownedNames;
+            summary["table"] = projection["table"]?.DeepClone();
+            summary["chat"] = chat;
+            if (projection.TryGetPropertyValue("map", out JsonNode? mapNode))
+            {
+                summary["map"] = mapNode?.DeepClone();
+            }
+
+            return DebugCommandResult.Success(summary.ToJsonString());
+        }
+
+        Dictionary<string, string> presentByLower = new(StringComparer.OrdinalIgnoreCase);
+        foreach (KeyValuePair<string, JsonNode?> entry in projection)
+        {
+            presentByLower[entry.Key] = entry.Key;
+        }
+
+        JsonObject filtered = new()
+        {
+            ["screen"] = projection["screen"]?.DeepClone(),
+            ["seat"] = seat.Name,
+            ["you"] = seat.Member,
+            ["isLeader"] = table.Leader == seat.Member,
+        };
+        foreach (string rawToken in trimmed.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (DevOnlyProjectionKeys.Contains(rawToken))
+            {
+                return DebugCommandResult.Failure(
+                    DebugCommandStatus.InvalidArguments,
+                    $"Section '{rawToken}' is dev-only and unavailable on player-scoped seat-observe.");
+            }
+
+            if (presentByLower.TryGetValue(rawToken, out string? actualKey))
+            {
+                filtered[actualKey] = projection[actualKey]?.DeepClone();
+            }
+            else if (KnownObserveSections.Contains(rawToken) || string.Equals(rawToken, "chat", StringComparison.OrdinalIgnoreCase))
+            {
+                filtered[rawToken] = null;
+            }
+            else
+            {
+                string available = string.Join(", ", projection.Select(entry => entry.Key));
+                return DebugCommandResult.Failure(
+                    DebugCommandStatus.InvalidArguments,
+                    $"Unknown seat-observe section '{rawToken}'. Available: {available}.");
+            }
+        }
+
+        return DebugCommandResult.Success(filtered.ToJsonString());
+    }
+
     [DebugCommand("tales.seat-leave", Description = "Detach an external-agent seat, handing its characters to Core automatic combat control.")]
     public DebugCommandResult SeatLeave(string name)
     {
@@ -883,6 +1007,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
     private DebugCommandResult RunSeatAction(Seat seat, JsonElement payload, ulong seen)
     {
         List<string> logBefore = [.. _session.Log];
+        ulong chatSeqBefore = _session.TableChat.Count > 0 ? _session.TableChat[^1].Sequence : 0;
         List<string> combatBefore = _session.Combat is CombatObservation combatSnap
             ? combatSnap.Facts.Select(fact => fact.Describe()).ToList()
             : [];
@@ -891,6 +1016,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
         PublishAndSyncTurn();
 
         List<string> logDelta = DiffSuffix(logBefore, _session.Log);
+        List<TableChatMessage> chatDelta = _session.TableChat.Where(line => line.Sequence > chatSeqBefore).ToList();
         List<string> combatAfter = _session.Combat is CombatObservation combatNow
             ? combatNow.Facts.Select(fact => fact.Describe()).ToList()
             : [];
@@ -906,6 +1032,11 @@ public sealed class TalesDebugModule : IDebugCommandModule
             ["logDelta"] = new JsonArray(logDelta.Select(line => (JsonNode)line).ToArray()),
             ["pendingTurn"] = _session.Wake.Current?.ToJson(),
         };
+        if (chatDelta.Count > 0)
+        {
+            result["chatDelta"] = new JsonArray(chatDelta.Select(line => (JsonNode)$"{line.From}: {line.Text}").ToArray());
+        }
+
         if (combatDelta.Count > 0 || _session.Screen == Screen.Combat)
         {
             result["combatLogDelta"] = new JsonArray(combatDelta.Select(line => (JsonNode)line).ToArray());

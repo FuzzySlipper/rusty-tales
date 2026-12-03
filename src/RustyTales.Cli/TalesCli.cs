@@ -193,6 +193,9 @@ internal static class TalesCli
               endpoint: discovers local `rusty dev` sessions, reads SessionProjection JSON (`observe`),
               dispatches commands (`act`/`play`), subscribes to push turn wakes (`wake`/`watch`), and
               attaches/drives co-op companion seats on `PartyTable` (`seat`).
+          tales notes sessions|list|get|set|tag|delete|search [...] [--session <id>] [--dir <root>] [--json]
+              Optional per-session Markdown mini-wiki for companion/sherpa agents (tagged notes and search;
+              never injected into the Game automatically).
 
         Every command accepts --json for structured output.
 
@@ -242,6 +245,8 @@ internal static class TalesCli
                 return PlayCommand.Run(args.Skip(1), printer, workingDirectory);
             case "live":
                 return LiveCommand.Run(args.Skip(1).ToList(), printer, workingDirectory);
+            case "notes":
+                return NotesCommand.Run(args.Skip(1).ToList(), printer, workingDirectory);
             case "workbench":
                 return WorkbenchCommand.Run(args.Skip(1), printer, workingDirectory);
             case "review":

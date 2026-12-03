@@ -86,7 +86,9 @@ no `--project` flag. Module edits reload as content bundles without a restart.
   exposes `tales.help`, `tales.state`, `tales.observe`, `tales.act`, `tales.wake`,
   `tales.seat-*`, `tales.campaigns`, `tales.start`, `tales.play`, `tales.goto`,
   `tales.tp`, `tales.event`, `tales.heal`, `tales.combat-view`, and `tales.quit`
-  (also reachable via `tales live list|observe|act|play|wake|watch|seat|cmd`).
+  (also reachable via `tales live list|observe|act|play|wake|watch|seat|cmd`,
+  plus optional `tales notes` per-session notebooks; see
+  [docs/pair-gaming-sherpa.md](docs/pair-gaming-sherpa.md)).
 
 ---
 

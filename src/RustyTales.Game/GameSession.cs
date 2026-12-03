@@ -25,6 +25,9 @@ internal enum Screen
     Combat,
 }
 
+/// <summary>One message in local <see cref="PartyTable"/> chat (used for solo + external-agent companion play).</summary>
+internal sealed record TableChatMessage(ulong Sequence, uint Member, string From, string Text);
+
 /// <summary>
 /// What the player is doing: the screen, the loaded module set, the party
 /// being made and the running campaign. The product feeds it commands from
@@ -36,7 +39,29 @@ internal sealed class GameSession(ModuleLibrary library)
     /// <summary>How many log lines the readout keeps; older lines scroll away.</summary>
     public const int LogLines = 60;
 
+    /// <summary>How many local table chat lines the readout keeps.</summary>
+    public const int TableChatLines = 100;
+
     private const string CharacterScope = "tales.character";
+
+    private ulong _nextChatSequence;
+
+    /// <summary>Local table chat history for solo + external-agent companion sessions.</summary>
+    public List<TableChatMessage> TableChat { get; } = [];
+
+    /// <summary>Appends a message to local <see cref="TableChat"/> and returns the stamped entry.</summary>
+    public TableChatMessage AppendTableChat(uint member, string from, string text)
+    {
+        _nextChatSequence++;
+        TableChatMessage entry = new(_nextChatSequence, member, from, text);
+        TableChat.Add(entry);
+        if (TableChat.Count > TableChatLines)
+        {
+            TableChat.RemoveRange(0, TableChat.Count - TableChatLines);
+        }
+
+        return entry;
+    }
 
     private int _rolls;
     private int _draftRolls;
@@ -201,6 +226,9 @@ internal sealed class GameSession(ModuleLibrary library)
         return seat;
     }
 
+    /// <summary>Sets a party member's combat control preference and live combat controller (when fighting).</summary>
+    public bool SetMemberCombatMode(IEngineContext engine, int index, CombatControlMode mode) => Control(engine, index, mode);
+
     /// <summary>Sets a party member's controller: in a live fight through Core, and as their preference for fights to come.</summary>
     private bool Control(IEngineContext engine, int index, CombatControlMode mode)
     {
@@ -349,6 +377,35 @@ internal sealed class GameSession(ModuleLibrary library)
         return true;
     }
 
+    /// <summary>Passes party leadership to an attached external seat by name, or back to <c>host</c>.</summary>
+    public string? ExternalSeatPassLead(string rawTarget, out Seat? leader)
+    {
+        leader = null;
+        if (Table is not PartyTable table)
+        {
+            return "No table is active. Join an external seat first.";
+        }
+
+        string trimmed = (rawTarget ?? "").Trim();
+        Seat? target = string.Equals(trimmed, "host", StringComparison.OrdinalIgnoreCase)
+            ? table.SeatOf(PartyTable.HostMember)
+            : table.Seats.FirstOrDefault(seat =>
+                string.Equals(seat.Name, trimmed, StringComparison.OrdinalIgnoreCase)
+                || (seat.External && string.Equals(seat.Key, $"{Seat.ExternalKeyPrefix}{trimmed.ToLowerInvariant()}", StringComparison.Ordinal)));
+        if (target is null)
+        {
+            return $"No seated player matches '{rawTarget}'.";
+        }
+
+        if (table.PassLead(target.Member) is string problem)
+        {
+            return problem;
+        }
+
+        leader = target;
+        return null;
+    }
+
     public Seat? FindExternalSeat(string rawName)
     {
         if (Table is not PartyTable table || string.IsNullOrWhiteSpace(rawName))
@@ -371,6 +428,17 @@ internal sealed class GameSession(ModuleLibrary library)
         if (table.SeatOf(PartyTable.HostMember) is null)
         {
             table.Join(PartyTable.HostMember, "local-host", "Host");
+        }
+
+        // Explicitly claim unclaimed party members for Host so passing lead to an
+        // external sherpa leaves the human's own characters under human control.
+        int partyCount = Screen == Screen.Party ? Party.Count : Runner?.State.Party.Count ?? 0;
+        for (int index = 0; index < partyCount; index++)
+        {
+            if (!table.Seats.Any(existing => existing.Characters.Contains(index)))
+            {
+                table.Claim(PartyTable.HostMember, index);
+            }
         }
 
         return table;
@@ -409,6 +477,11 @@ internal sealed class GameSession(ModuleLibrary library)
             if (table.Covered.Remove(oldIndex))
             {
                 Control(engine, oldIndex, CombatControlMode.Manual);
+            }
+
+            if (!Hosting.Active && !table.Seats.Any(other => other.Characters.Contains(oldIndex)))
+            {
+                table.Claim(PartyTable.HostMember, oldIndex);
             }
         }
 
@@ -1628,6 +1701,7 @@ internal sealed class GameSession(ModuleLibrary library)
         Campaign = null;
         Party.Clear();
         Log.Clear();
+        TableChat.Clear();
         _sounds.Clear();
     }
 

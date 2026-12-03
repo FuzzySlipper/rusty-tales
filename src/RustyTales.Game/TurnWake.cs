@@ -49,10 +49,13 @@ internal sealed class TurnWake : IDisposable
     private const string UserAgent = "rusty-tales-wake";
 
     private ulong _nextTurnId;
+    private ulong _lastObservedChatSeq;
     private PendingTurn? _current;
     private PendingTurn? _queued;
+    private PendingTurn? _queuedChat;
     private HttpTransfer? _transfer;
     private ulong _inFlightTurnId;
+    private string? _inFlightKind;
 
     public TurnWake()
     {
@@ -74,6 +77,8 @@ internal sealed class TurnWake : IDisposable
 
     public PendingTurn? Current => _current;
 
+    public PendingTurn? LastChatWake { get; private set; }
+
     public ulong LastDeliveredTurnId { get; private set; }
 
     public ulong DeliveryCount { get; private set; }
@@ -89,6 +94,7 @@ internal sealed class TurnWake : IDisposable
         {
             Url = null;
             _queued = null;
+            _queuedChat = null;
             CancelInFlight();
             LastError = null;
             return null;
@@ -107,9 +113,34 @@ internal sealed class TurnWake : IDisposable
         return null;
     }
 
-    /// <summary>Recomputes the waiting turn from <paramref name="session"/> and queues a wake when the turn changed.</summary>
+    /// <summary>Recomputes the waiting turn from <paramref name="session"/> and queues wakes for turn changes or new table chat.</summary>
     public PendingTurn Observe(GameSession session)
     {
+        if (session.TableChat.Count > 0)
+        {
+            TableChatMessage latest = session.TableChat[^1];
+            if (latest.Sequence > _lastObservedChatSeq)
+            {
+                _lastObservedChatSeq = latest.Sequence;
+                _nextTurnId++;
+                PendingTurn chatWake = new(
+                    _nextTurnId,
+                    Instance,
+                    session.Screen.ToString().ToLowerInvariant(),
+                    "chat",
+                    "table",
+                    latest.From,
+                    session.Campaign?.QualifiedId,
+                    $"{latest.From}: {latest.Text}",
+                    $"chat:{latest.Sequence}");
+                LastChatWake = chatWake;
+                if (Url is not null)
+                {
+                    _queuedChat = chatWake;
+                }
+            }
+        }
+
         PendingTurn next = BuildTurn(session);
         if (_current is not null && string.Equals(_current.Key, next.Key, StringComparison.Ordinal))
         {
@@ -126,7 +157,7 @@ internal sealed class TurnWake : IDisposable
         return _current;
     }
 
-    /// <summary>Polls any in-flight Engine HTTP wake and dispatches the newest queued turn without blocking gameplay.</summary>
+    /// <summary>Polls any in-flight Engine HTTP wake and dispatches the newest queued chat or turn wake without blocking gameplay.</summary>
     public void Tick(IEngineContext engine)
     {
         if (_transfer is not null)
@@ -153,10 +184,11 @@ internal sealed class TurnWake : IDisposable
                 _transfer.Dispose();
                 _transfer = null;
                 _inFlightTurnId = 0;
+                _inFlightKind = null;
             }
-            else if (_queued is not null)
+            else if (_queued is not null && _inFlightKind != "chat")
             {
-                // A newer turn superseded the in-flight wake: cancel stale transfer and send the latest turn.
+                // A newer turn superseded an in-flight non-chat wake: cancel stale transfer and send the latest.
                 CancelInFlight();
             }
             else
@@ -165,14 +197,27 @@ internal sealed class TurnWake : IDisposable
             }
         }
 
-        if (_queued is null || Url is null)
+        if (Url is null)
         {
             return;
         }
 
-        PendingTurn toSend = _queued;
-        _queued = null;
-        StartTransfer(engine, Url, toSend);
+        PendingTurn? toSend = null;
+        if (_queuedChat is not null)
+        {
+            toSend = _queuedChat;
+            _queuedChat = null;
+        }
+        else if (_queued is not null)
+        {
+            toSend = _queued;
+            _queued = null;
+        }
+
+        if (toSend is not null)
+        {
+            StartTransfer(engine, Url, toSend);
+        }
     }
 
     public JsonObject StatusJson() => new()
@@ -190,6 +235,7 @@ internal sealed class TurnWake : IDisposable
     {
         CancelInFlight();
         _queued = null;
+        _queuedChat = null;
     }
 
     /// <summary>Builds the loopback wake URL with query metadata (temporary until rusty-engine #11368 adds IHttpService.Post).</summary>
@@ -234,12 +280,14 @@ internal sealed class TurnWake : IDisposable
             string requestUrl = BuildWakeUrl(baseUrl, turn);
             _transfer = engine.Http.Get(new HttpGetRequest(requestUrl, UserAgent, "application/json", "", ""));
             _inFlightTurnId = turn.TurnId;
+            _inFlightKind = turn.Kind;
         }
         catch (EngineCallException exception)
         {
             LastError = exception.Message;
             _transfer = null;
             _inFlightTurnId = 0;
+            _inFlightKind = null;
         }
     }
 
@@ -260,6 +308,7 @@ internal sealed class TurnWake : IDisposable
 
         _transfer = null;
         _inFlightTurnId = 0;
+        _inFlightKind = null;
     }
 
     private PendingTurn BuildTurn(GameSession session)

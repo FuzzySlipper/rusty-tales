@@ -264,6 +264,10 @@ internal sealed class PartyTable
                 return Play(session, member, leader, action, seen);
             case "combat-action" or "combat-end-turn" or "combat-control":
                 return Stale(name, seen) ?? Combatant(session, member, host, Text(action, "actor"));
+            case "combat-mode":
+                return action.TryGetProperty("member", out JsonElement modeMember) && modeMember.ValueKind == JsonValueKind.Number
+                    ? (Owns(member, modeMember.GetInt32()) || host ? null : "That character isn't yours.")
+                    : null;
             case "combat-decide":
                 return Stale(name, seen)
                     ?? (session.Combat?.PendingDecision is { } decision && decision.Id == Text(action, "decision")

@@ -281,14 +281,24 @@ internal static class GameCommands
         if (action == "chat")
         {
             string text = Text(payload, "text").Trim();
+            if (text.Length == 0)
+            {
+                return "Write a message to send.";
+            }
+
             string speaker = table.SeatOf(member)?.Name ?? $"player {member}";
             if (session.Hosting.Active && member == PartyTable.HostMember)
             {
                 return session.Hosting.Chat(engine, text);
             }
 
-            session.Log.Add($"{speaker}: {text}");
+            session.AppendTableChat(member, speaker, text);
             return null;
+        }
+
+        if (action == "combat-mode")
+        {
+            return ApplyCombatMode(session, engine, table, member, payload);
         }
 
         // At an event menu or member-selected check a choice is a vote; the party's choice runs once it is settled.
@@ -445,6 +455,9 @@ internal static class GameCommands
                 case "combat-control":
                     session.SetCombatController(engine, Text(payload, "actor"), CombatMode(payload));
                     break;
+                case "combat-mode":
+                    Note(session, ApplyCombatMode(session, engine, null, PartyTable.HostMember, payload));
+                    break;
                 case "combat-action":
                     session.CombatAction(engine, Text(payload, "actor"), CombatActionId(payload), CombatTargets(payload), CombatPath(payload));
                     break;
@@ -567,12 +580,75 @@ internal static class GameCommands
                     session.Hosting.Leave(engine);
                     break;
                 case "chat":
-                    Note(session, session.Hosting.Chat(engine, Text(payload, "text")));
+                    if (session.Hosting.Active)
+                    {
+                        Note(session, session.Hosting.Chat(engine, Text(payload, "text")));
+                    }
+                    else if (session.Table is PartyTable chatTable)
+                    {
+                        string text = Text(payload, "text").Trim();
+                        if (text.Length > 0)
+                        {
+                            string speaker = chatTable.SeatOf(PartyTable.HostMember)?.Name ?? "Host";
+                            session.AppendTableChat(PartyTable.HostMember, speaker, text);
+                        }
+                    }
+                    else
+                    {
+                        Note(session, session.Hosting.Chat(engine, Text(payload, "text")));
+                    }
+
                     break;
                 default:
-                    throw new PayloadException($"'{action}' is not an action; actions are refresh, open, roll, skills, drop, equip, spells, memorise, begin, play, continue, combat-control, combat-action, combat-end-turn, combat-decide, save, load, quit, volume, skin, layout-config, ui-scale, module-preview, module-install, module-updates, module-remove, module-cancel, host, join, leave, chat, pass-lead, decide");
+                    throw new PayloadException($"'{action}' is not an action; actions are refresh, open, roll, skills, drop, equip, spells, memorise, begin, play, continue, combat-control, combat-mode, combat-action, combat-end-turn, combat-decide, save, load, quit, volume, skin, layout-config, ui-scale, module-preview, module-install, module-updates, module-remove, module-cancel, host, join, leave, chat, pass-lead, decide");
             }
         }
+    }
+
+    private static string? ApplyCombatMode(GameSession session, IEngineContext engine, PartyTable? table, uint member, JsonElement payload)
+    {
+        if (session.Runner is not CampaignRunner runner || runner.State.Party.Count == 0)
+        {
+            return "Start a campaign before changing combat mode.";
+        }
+
+        CombatControlMode mode = CombatMode(payload);
+        string label = mode == CombatControlMode.Automatic ? "automatic" : "manual";
+        if (payload.TryGetProperty("member", out JsonElement memberEl) && memberEl.ValueKind == JsonValueKind.Number)
+        {
+            int index = memberEl.GetInt32();
+            if (index < 0 || index >= runner.State.Party.Count)
+            {
+                return $"Party member {index + 1} is out of range (1..{runner.State.Party.Count}).";
+            }
+
+            session.SetMemberCombatMode(engine, index, mode);
+            session.Notes.Add($"{runner.State.Party[index].Name} combat control set to {label}.");
+            return null;
+        }
+
+        List<int> indices = [];
+        for (int index = 0; index < runner.State.Party.Count; index++)
+        {
+            if (table is null || table.OwnerOf(index) == member)
+            {
+                indices.Add(index);
+            }
+        }
+
+        if (indices.Count == 0)
+        {
+            return "You don't own any party members right now.";
+        }
+
+        foreach (int index in indices)
+        {
+            session.SetMemberCombatMode(engine, index, mode);
+        }
+
+        string names = string.Join(", ", indices.Select(index => runner.State.Party[index].Name));
+        session.Notes.Add($"Combat control set to {label} for {names}.");
+        return null;
     }
 
     private static float Volume(JsonElement payload)
