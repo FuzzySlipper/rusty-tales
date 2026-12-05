@@ -1,0 +1,17 @@
+{
+  "status": "ok",
+  "source": "rusty-human:mpfb-wayfarer",
+  "surface": "mannequin",
+  "guide_dir": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med/orbit/guide",
+  "mannequin": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med/orbit/guide/mannequin.json",
+  "frames": 73,
+  "size": 1088,
+  "pitch_deg": 25.0,
+  "path": "level",
+  "lighting": "even",
+  "hands": "open",
+  "refs": {
+    "front": "ref_front.png"
+  },
+  "guide_sha": "f6f0b7ff6d6b07b3"
+}

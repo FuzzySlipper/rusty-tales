@@ -2,23 +2,29 @@
   "status": "ok",
   "mode": "rusty-human",
   "preset": "mpfb-wayfarer",
-  "pose": "portrait",
+  "pose": {
+    "name": "Portrait",
+    "portrait": {
+      "arms": -7,
+      "legs": -5
+    }
+  },
   "quality": "medium",
   "surface": "styled",
-  "proxy_glb": "/tmp/fem_rh_test/adventurer_f_med/orbit/vdtm/proxy.glb",
-  "parts_json": "/tmp/fem_rh_test/adventurer_f_med/orbit/vdtm/parametric_parts.json",
-  "params_json": "/tmp/fem_rh_test/adventurer_f_med/orbit/vdtm/proxy_params.json",
-  "fit_check_png": "/tmp/fem_rh_test/adventurer_f_med/orbit/vdtm/parametric_fit_check.png",
-  "verts": 28423,
-  "tris": 50996,
+  "proxy_glb": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med/orbit/vdtm/proxy.glb",
+  "parts_json": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med/orbit/vdtm/parametric_parts.json",
+  "params_json": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med/orbit/vdtm/proxy_params.json",
+  "fit_check_png": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med/orbit/vdtm/parametric_fit_check.png",
+  "verts": 28255,
+  "tris": 50676,
   "part_tris": {
-    "body": 27062,
+    "body": 26742,
     "head": 17480,
     "hand_r": 3228,
     "hand_l": 3226
   },
-  "height_m": 1.6905,
-  "mean_iou": 0.8031,
-  "seconds": 6.26,
-  "edit_command": "puppet-studio orbit vdtm-proxy /tmp/fem_rh_test/adventurer_f_med --parametric --backend rusty-human --preset mpfb-wayfarer --pose portrait --quality medium --surface styled --set frame.height=1.66 --set body.gender=0 --set body.hourglass=0.55 --set body.chestShape=0.45 --set body.nippleProjection=0 --set body.muscle=0.35 --set body.fat=0.18 --set outfit.cloak=none --set outfit.armor=none --set outfit.top=tunic --set outfit.bottom=breeches --set outfit.shoes=riding-boots --set outfit.belt=cinched --set outfit.fit=0.72 --set outfit.bootHeight=0.38 --set outfit.bootCuffHeight=0.11 --set outfit.bootFlare=0.28 --set style.hairStyle=bun --set style.hairVolume=0.55 --set style.facialHair=none --set stance.arms=-11 --set stance.legs=-4"
+  "height_m": 1.685,
+  "mean_iou": 0.8465,
+  "seconds": 6.06,
+  "edit_command": "puppet-studio orbit vdtm-proxy /home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med --parametric --backend rusty-human --preset mpfb-wayfarer --quality medium --surface styled"
 }
