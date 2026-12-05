@@ -5,8 +5,10 @@
   "pose": {
     "name": "Portrait",
     "portrait": {
-      "arms": -7,
-      "legs": -5
+      "arms": -16,
+      "legs": -5,
+      "forearms": 8,
+      "armPitch": -11
     }
   },
   "quality": "medium",
@@ -15,16 +17,18 @@
   "parts_json": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med/orbit/vdtm/parametric_parts.json",
   "params_json": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med/orbit/vdtm/proxy_params.json",
   "fit_check_png": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med/orbit/vdtm/parametric_fit_check.png",
-  "verts": 28255,
-  "tris": 50676,
+  "source_fit_check_png": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med/orbit/vdtm/source_fit_check.png",
+  "verts": 28479,
+  "tris": 51112,
   "part_tris": {
-    "body": 26742,
+    "body": 27180,
     "head": 17480,
-    "hand_r": 3228,
+    "hand_r": 3226,
     "hand_l": 3226
   },
-  "height_m": 1.685,
-  "mean_iou": 0.8465,
-  "seconds": 6.06,
+  "height_m": 1.693,
+  "mean_iou": 0.8099,
+  "front_source_iou": 0.8858,
+  "seconds": 6.7,
   "edit_command": "puppet-studio orbit vdtm-proxy /home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med --parametric --backend rusty-human --preset mpfb-wayfarer --quality medium --surface styled"
 }

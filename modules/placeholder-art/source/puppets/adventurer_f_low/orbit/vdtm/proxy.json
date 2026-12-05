@@ -2,23 +2,33 @@
   "status": "ok",
   "mode": "rusty-human",
   "preset": "mpfb-wayfarer",
-  "pose": "portrait",
+  "pose": {
+    "name": "Portrait",
+    "portrait": {
+      "arms": -16,
+      "legs": -5,
+      "forearms": 8,
+      "armPitch": -11
+    }
+  },
   "quality": "low",
   "surface": "styled",
-  "proxy_glb": "/tmp/fem_rh_test/adventurer_f_low/orbit/vdtm/proxy.glb",
-  "parts_json": "/tmp/fem_rh_test/adventurer_f_low/orbit/vdtm/parametric_parts.json",
-  "params_json": "/tmp/fem_rh_test/adventurer_f_low/orbit/vdtm/proxy_params.json",
-  "fit_check_png": "/tmp/fem_rh_test/adventurer_f_low/orbit/vdtm/parametric_fit_check.png",
-  "verts": 9344,
-  "tris": 15588,
+  "proxy_glb": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_low/orbit/vdtm/proxy.glb",
+  "parts_json": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_low/orbit/vdtm/parametric_parts.json",
+  "params_json": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_low/orbit/vdtm/proxy_params.json",
+  "fit_check_png": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_low/orbit/vdtm/parametric_fit_check.png",
+  "source_fit_check_png": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_low/orbit/vdtm/source_fit_check.png",
+  "verts": 9380,
+  "tris": 15656,
   "part_tris": {
-    "body": 10048,
+    "body": 10116,
     "head": 4456,
     "hand_r": 542,
     "hand_l": 542
   },
-  "height_m": 1.687,
-  "mean_iou": 0.7963,
-  "seconds": 4.92,
-  "edit_command": "puppet-studio orbit vdtm-proxy /tmp/fem_rh_test/adventurer_f_low --parametric --backend rusty-human --preset mpfb-wayfarer --pose portrait --quality low --surface styled --set frame.height=1.66 --set body.gender=0 --set body.hourglass=0.55 --set body.chestShape=0.45 --set body.nippleProjection=0 --set body.muscle=0.35 --set body.fat=0.18 --set outfit.cloak=none --set outfit.armor=none --set outfit.top=tunic --set outfit.bottom=breeches --set outfit.shoes=riding-boots --set outfit.belt=cinched --set outfit.fit=0.72 --set outfit.bootHeight=0.38 --set outfit.bootCuffHeight=0.11 --set outfit.bootFlare=0.28 --set style.hairStyle=bun --set style.hairVolume=0.55 --set style.facialHair=none --set stance.arms=-11 --set stance.legs=-4"
+  "height_m": 1.6892,
+  "mean_iou": 0.8745,
+  "front_source_iou": 0.8899,
+  "seconds": 5.27,
+  "edit_command": "puppet-studio orbit vdtm-proxy /home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_low --parametric --backend rusty-human --preset mpfb-wayfarer --quality low --surface styled"
 }

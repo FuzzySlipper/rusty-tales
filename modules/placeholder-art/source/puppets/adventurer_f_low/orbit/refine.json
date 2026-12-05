@@ -3,8 +3,8 @@
   "pass": 2,
   "guide_shape": "proxy",
   "seed": 610101,
-  "fit_before": 0.7963,
-  "fit_after": 0.8753,
-  "orbit_seconds": 146.3,
-  "first_pass_kept_in": "/tmp/fem_rh_test/adventurer_f_low/orbit/pass1"
+  "fit_before": 0.8099,
+  "fit_after": 0.8864,
+  "orbit_seconds": 146.4,
+  "first_pass_kept_in": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med/orbit/pass1"
 }

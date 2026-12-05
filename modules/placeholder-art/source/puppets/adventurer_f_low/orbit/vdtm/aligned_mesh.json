@@ -1,5 +1,8 @@
 {
-  "mode": "parametric",
+  "mode": "rusty-human",
+  "preset": "mpfb-wayfarer",
+  "quality": "low",
+  "surface": "styled",
   "scale": 1.0,
   "yaw_deg": 0.0,
   "translation": [
@@ -8,5 +11,6 @@
     0.0
   ],
   "drift_mm": 0.0,
-  "mean_iou": 0.8753
+  "mean_iou": 0.8745,
+  "front_source_iou": 0.8899
 }
