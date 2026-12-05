@@ -1,0 +1,12 @@
+{
+  "mode": "parametric",
+  "scale": 1.0,
+  "yaw_deg": 0.0,
+  "translation": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "drift_mm": 0.0,
+  "mean_iou": 0.874
+}

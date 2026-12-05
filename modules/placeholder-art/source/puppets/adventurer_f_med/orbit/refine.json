@@ -1,0 +1,10 @@
+{
+  "status": "ok",
+  "pass": 2,
+  "guide_shape": "proxy",
+  "seed": 610101,
+  "fit_before": 0.8031,
+  "fit_after": 0.874,
+  "orbit_seconds": 138.6,
+  "first_pass_kept_in": "/tmp/fem_rh_test/adventurer_f_med/orbit/pass1"
+}
