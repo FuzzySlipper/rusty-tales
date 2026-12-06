@@ -11,6 +11,21 @@
     "id": "oakvale",
     "name": "Oakvale Village",
     "view": "overhead",
+    "atmosphere": {
+      "bloom": { "threshold": 1.15, "intensity": 0.0 },
+      "wind": { "direction": [0.85, 0.35], "strength": 0.35, "gust": 0.2 },
+      "precipitation": {
+        "drops": 24,
+        "shape": "flake",
+        "velocity": [0.22, -0.25, 0.08],
+        "size": 0.03,
+        "color": "#e6f2d866",
+        "radius": 6.5,
+        "height": 3.5,
+        "pixel_size": 2.0
+      },
+      "fx": ["placeholder-art:pixel_spores"]
+    },
     "tilemap": {
       "tileset": "oakvale_tiles",
       "zoom": 10,
@@ -58,6 +73,9 @@
     "name": "Old Barrow (3D Dungeon)",
     "view": "first_person",
     "wall_set": "placeholder-art:stone_wall",
+    "atmosphere": {
+      "fog": { "mode": "linear", "color": "#100e14", "start": 1.4, "end": 4.8 }
+    },
     "map": [
       "+--+--+--+",
       "|        |",
@@ -68,7 +86,7 @@
     "cells": [
       { "at": [0, 0], "event": "leave_barrow" },
       { "at": [1, 1], "event": "barrow_ambush", "once": true },
-      { "at": [2, 1], "prop": { "sprite": "placeholder-art:bones" }, "event": "barrow_relic", "once": true }
+      { "at": [2, 1], "prop": { "sprite": "placeholder-art:bones", "fx": "placeholder-art:pixel_torch_sparks" }, "event": "barrow_relic", "once": true }
     ],
     "entries": {
       "stairs": { "at": [1, 0], "facing": "south" }

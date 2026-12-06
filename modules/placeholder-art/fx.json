@@ -1,0 +1,66 @@
+[
+  {
+    "type": "fx",
+    "id": "pixel_torch_sparks",
+    "name": "Pixel Torch Sparks",
+    "particles": [
+      {
+        "mode": "loop",
+        "blend": "additive",
+        "sampling": "nearest",
+        "rate": 8,
+        "max_particles": 20,
+        "lifetime": [0.45, 1.0],
+        "offset": [0, 0.35, 0],
+        "velocity_min": [-0.14, 0.25, -0.14],
+        "velocity_max": [0.14, 0.6, 0.14],
+        "size_curve": [
+          { "age": 0.0, "value": 0.045 },
+          { "age": 1.0, "value": 0.015 }
+        ],
+        "color_curve": [
+          { "age": 0.0, "color": "#ffe68cff" },
+          { "age": 0.5, "color": "#e5892add" },
+          { "age": 1.0, "color": "#9c351800" }
+        ]
+      }
+    ],
+    "lights": [
+      {
+        "color": "#e5a33a",
+        "intensity": 1.35,
+        "range": 3.5,
+        "offset": [0, 0.55, 0],
+        "flicker_speed": 6.0,
+        "flicker_amount": 0.15
+      }
+    ]
+  },
+  {
+    "type": "fx",
+    "id": "pixel_spores",
+    "name": "Drifting Pixel Spores",
+    "particles": [
+      {
+        "mode": "loop",
+        "blend": "alpha",
+        "sampling": "nearest",
+        "rate": 5,
+        "max_particles": 18,
+        "lifetime": [1.5, 2.6],
+        "offset": [0, 0.4, 0],
+        "velocity_min": [-0.3, 0.02, -0.3],
+        "velocity_max": [0.3, 0.14, 0.3],
+        "size_curve": [
+          { "age": 0.0, "value": 0.03 },
+          { "age": 1.0, "value": 0.02 }
+        ],
+        "color_curve": [
+          { "age": 0.0, "color": "#d9cca800" },
+          { "age": 0.4, "color": "#d9cca8aa" },
+          { "age": 1.0, "color": "#d9cca800" }
+        ]
+      }
+    ]
+  }
+]

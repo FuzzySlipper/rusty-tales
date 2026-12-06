@@ -149,6 +149,11 @@ public sealed partial class RuleSetBuilder
             CheckSkin(skin);
         }
 
+        foreach (Definition fx in _rules.OfType(DefinitionTypes.Fx))
+        {
+            CheckFx(fx);
+        }
+
         CheckTilesetsAndTilemaps();
 
         foreach (Definition area in _rules.OfType(DefinitionTypes.Area))
@@ -156,6 +161,7 @@ public sealed partial class RuleSetBuilder
             CheckAreaActors(area);
             CheckAreaLighting(area);
             CheckAreaSky(area);
+            CheckAreaAtmosphere(area);
             CheckAreaExits(area);
         }
 

@@ -124,6 +124,7 @@ internal sealed class SceneView : IDisposable
     private Definition? _shownPicture;
     private SpritePlayback? _picturePlayback;
     private readonly PlaybackFrames _frames;
+    private readonly EnvironmentalFx _fx;
     private AppearanceFact[] _published = [];
 
     public SceneView(IEngineContext engine, ModuleLibrary library)
@@ -179,6 +180,7 @@ internal sealed class SceneView : IDisposable
         _combat = new CombatScene(engine.Graphics, _plain);
         _paperdoll = new Paperdoll(engine);
         _frames = new PlaybackFrames(engine.Graphics);
+        _fx = new EnvironmentalFx(engine);
     }
 
     /// <summary>Opens the product's <c>vdtm.wgsl</c> shader early so worker compilation begins before the first fight.</summary>
@@ -276,6 +278,15 @@ internal sealed class SceneView : IDisposable
                     _paperdoll.Show(look, facts);
                 }
 
+                if (!paperdoll)
+                {
+                    _fx.Show(rules, session.Set, runner, state.Area, _areaKey ?? state.Area.QualifiedId, (s, asset) => ArtFor(s, asset)?.Texture, dark, lighting, facts);
+                }
+                else
+                {
+                    _fx.Clear();
+                }
+
                 // An event's picture covers the view until the party moves; otherwise the cell's backdrop shows.
                 Definition? shown = paperdoll ? null : state.Picture ?? Backdrop(rules, state);
                 if (shown is not null && PictureOf(rules, session.Set, shown) is PictureArt picture)
@@ -294,6 +305,11 @@ internal sealed class SceneView : IDisposable
                     StopPicture();
                 }
             }
+        }
+
+        if (!_showingArea)
+        {
+            _fx.Clear();
         }
 
         if (!_showingCombat)
@@ -331,6 +347,7 @@ internal sealed class SceneView : IDisposable
         _engine.Graphics.PublishSnapshot(_published);
         _frames.Published();
         _combat.ReleaseRetired();
+        _fx.ReleaseRetired();
         _paperdoll.ReleaseRetired();
         ReleaseRetired();
     }
@@ -389,6 +406,11 @@ internal sealed class SceneView : IDisposable
                 {
                     changed |= _frames.Advance(playback);
                 }
+            }
+
+            if (!_showingPaperdoll)
+            {
+                changed |= _fx.Tick(_frames);
             }
         }
 
@@ -1006,6 +1028,7 @@ internal sealed class SceneView : IDisposable
         _engine.Graphics.PublishSnapshot(Array.Empty<AppearanceFact>());
         _combat.Dispose();
         _paperdoll.Dispose();
+        _fx.Dispose();
         StopPicture();
         RetirePartyLeader();
         RetireArea();

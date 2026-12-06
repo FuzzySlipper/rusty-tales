@@ -2625,6 +2625,27 @@ public sealed partial class CampaignRunner
         return true;
     }
 
+    /// <summary>
+    /// Whether the <c>fx</c> entry at <paramref name="fxIndex"/> on <paramref name="area"/>'s
+    /// cell <paramref name="cellIndex"/> is currently active (evaluating its optional <c>when</c> guard).
+    /// </summary>
+    public bool IsCellFxVisible(Definition area, int cellIndex, int fxIndex)
+    {
+        if (!area.Json.TryGetProperty("cells", out JsonElement cells) || cellIndex < 0 || cellIndex >= cells.GetArrayLength())
+        {
+            return false;
+        }
+
+        JsonElement cell = cells[cellIndex];
+        if (!cell.TryGetProperty("fx", out JsonElement list) || fxIndex < 0 || fxIndex >= list.GetArrayLength())
+        {
+            return false;
+        }
+
+        JsonElement entry = list[fxIndex];
+        return !entry.TryGetProperty("when", out _) || IsTrue(area, $"$.cells[{cellIndex}].fx[{fxIndex}].when");
+    }
+
     /// <summary>The waiting menu's options, numbered as <c>choose</c> takes them; empty when no menu waits.</summary>
     public IReadOnlyList<(int Number, string Label)> MenuOptions()
     {

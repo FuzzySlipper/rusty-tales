@@ -4,6 +4,20 @@
     "id": "catacombs",
     "name": "Catacombs of Ash",
     "wall_set": "wizardry-art:catacomb_wall",
+    "atmosphere": {
+      "fog": { "mode": "linear", "color": "#121016", "start": 1.6, "end": 5.5 },
+      "bloom": { "threshold": 1.05, "intensity": 0.35 },
+      "precipitation": {
+        "drops": 28,
+        "shape": "flake",
+        "velocity": [0.05, -0.18, 0.04],
+        "size": 0.018,
+        "color": "#cfc4b255",
+        "radius": 4.5,
+        "height": 2.2
+      },
+      "fx": ["wizardry-art:ash_motes"]
+    },
     "map": [
       "+--+--+--+--+",
       "|        D  |",
@@ -17,10 +31,30 @@
       { "id": "sanctum_gate", "at": [2, 0], "facing": "east", "key": "wizardry-rules:catacomb_sigil" }
     ],
     "cells": [
-      { "at": [0, 1], "event": "warden_scene" },
+      {
+        "at": [0, 1],
+        "event": "warden_scene",
+        "fx": [
+          { "fx": "wizardry-art:catacomb_embers", "offset": [-0.36, 0.55, 0.0] },
+          { "fx": "wizardry-art:catacomb_embers", "offset": [0.36, 0.55, 0.0] }
+        ]
+      },
       { "at": [1, 0], "event": "patrol_fight", "once": true },
-      { "at": [1, 2], "event": "oracle_shrine" },
-      { "at": [2, 0], "event": "gargoyle_fight", "once": true },
+      {
+        "at": [1, 2],
+        "event": "oracle_shrine",
+        "fx": [
+          { "fx": "wizardry-art:oracle_aura", "offset": [0.0, 0.2, 0.0] }
+        ]
+      },
+      {
+        "at": [2, 0],
+        "event": "gargoyle_fight",
+        "once": true,
+        "fx": [
+          { "fx": "wizardry-art:catacomb_embers", "offset": [0.35, 0.55, 0.0] }
+        ]
+      },
       { "at": [2, 1], "event": "ghoul_lair", "once": true },
       { "at": [3, 0], "backdrop": "wizardry-art:sanctum", "event": "boss_fight", "once": true }
     ],
