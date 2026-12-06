@@ -125,7 +125,8 @@ public sealed partial class CampaignRunner
         return GridSearch.CanSee(grid, new GridCell(_state.X, _state.Y), new GridCell(x, y));
     }
 
-    private Facing PrimaryDirectionTo(int x, int y)
+    /// <summary>Returns the primary cardinal facing from the party's current position toward <c>(x, y)</c>.</summary>
+    public Facing PrimaryDirectionTo(int x, int y)
     {
         int dx = x - _state.X;
         int dy = y - _state.Y;

@@ -170,6 +170,9 @@ internal static partial class SessionProjection
                     && runner.IsCellVisible(entry.Actor.X, entry.Actor.Y, lighting)
                     && mapVisibility.IsVisible(entry.Actor.X, entry.Actor.Y))
                 .ToDictionary(entry => entry.Actor.Id, entry => entry.Direction, StringComparer.Ordinal);
+            IReadOnlyList<VisibleHostile> visibleHostiles = runner.VisibleHostiles(lighting: lighting, mapVisibility: mapVisibility);
+            Dictionary<string, VisibleHostile> hostilesById = visibleHostiles
+                .ToDictionary(h => h.Actor.Id, StringComparer.Ordinal);
             projection["actors"] = new JsonArray(runner.ActorsInArea()
                 .Where(actor => !runner.IsDarkAtParty()
                     && runner.IsCellVisible(actor.X, actor.Y, lighting)
@@ -177,19 +180,36 @@ internal static partial class SessionProjection
                 .Select(actor =>
                 {
                     bool adjacent = adjacentDirections.TryGetValue(actor.Id, out Facing dir);
-                    return (JsonNode)new JsonObject
+                    int distance = Math.Abs(actor.X - state.X) + Math.Abs(actor.Y - state.Y);
+                    string? bearing = distance > 0 ? Facings.Name(runner.PrimaryDirectionTo(actor.X, actor.Y)) : null;
+                    bool isHostile = actor.Monster is not null;
+                    string disposition = isHostile ? "hostile" : actor.Event is not null ? "friendly" : "neutral";
+                    JsonObject entry = new()
                     {
                         ["id"] = actor.Id,
                         ["name"] = actor.Name,
                         ["x"] = actor.X,
                         ["y"] = actor.Y,
+                        ["distance"] = distance,
                         ["adjacent"] = adjacent,
                         ["direction"] = adjacent ? Facings.Name(dir) : null,
-                        ["hostile"] = actor.Monster is not null,
+                        ["bearing"] = bearing,
+                        ["hostile"] = isHostile,
                         ["talkable"] = actor.Event is not null,
+                        ["disposition"] = disposition,
+                        ["iconPicture"] = Picture(playRules, actor.Sprite, imageUrl),
                     };
+                    if (hostilesById.TryGetValue(actor.Id, out VisibleHostile? hostile))
+                    {
+                        entry["count"] = hostile.AliveCount;
+                        entry["totalCount"] = hostile.TotalCount;
+                        entry["hp"] = hostile.AliveCount > 1 ? hostile.TotalHp : hostile.LeadHp;
+                        entry["maxHp"] = hostile.AliveCount > 1 ? hostile.TotalMaxHp : hostile.LeadMaxHp;
+                        entry["track"] = hostile.TrackName;
+                    }
+
+                    return (JsonNode)entry;
                 }).ToArray());
-            IReadOnlyList<VisibleHostile> visibleHostiles = runner.VisibleHostiles(lighting: lighting, mapVisibility: mapVisibility);
             projection["hostiles"] = new JsonArray(visibleHostiles.Select(h => (JsonNode)new JsonObject
             {
                 ["id"] = h.Actor.Id,
@@ -209,6 +229,7 @@ internal static partial class SessionProjection
                 ["in_range"] = h.InRange,
                 ["actionMember"] = h.BestMemberIndex,
                 ["actionVerb"] = h.BestVerb,
+                ["iconPicture"] = Picture(playRules, h.Actor.Sprite, imageUrl),
             }).ToArray());
             AreaSky sky = runner.EvaluateSky(state.Area);
             projection["sky"] = sky.HasSky

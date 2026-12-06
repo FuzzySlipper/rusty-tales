@@ -738,6 +738,17 @@ public sealed partial class CampaignRunner
                 string renderedMap = RenderPlayerMap();
                 facts.Add(new TextFact(string.IsNullOrEmpty(renderedMap) ? "It is too dark to read the map." : renderedMap.TrimEnd('\n')));
                 break;
+            case "inspect" when words.Length == 1:
+                (int aheadX, int aheadY) = Map(_state.Area).StepFrom(_state.X, _state.Y, _state.Facing);
+                InspectCell(aheadX, aheadY, facts);
+                break;
+            case "inspect" when words.Length == 2 && Facings.TryParse(words[1].ToLowerInvariant(), out Facing inspectDir):
+                (int dirX, int dirY) = Map(_state.Area).StepFrom(_state.X, _state.Y, inspectDir);
+                InspectCell(dirX, dirY, facts);
+                break;
+            case "inspect" when words.Length == 3 && int.TryParse(words[1], out int inspectX) && int.TryParse(words[2], out int inspectY):
+                InspectCell(inspectX, inspectY, facts);
+                break;
             case "view" when words.Length == 2 && TryResolveMemberToken(_state.Party, words[1], out int viewedMember):
                 View(viewedMember, facts);
                 break;
@@ -2604,6 +2615,78 @@ public sealed partial class CampaignRunner
         }
 
         return new LookFact(_state.Area.Name, _state.X, _state.Y, _state.Facing, sides, zone);
+    }
+
+    private void InspectCell(int x, int y, List<PlayFact> facts)
+    {
+        AreaMap map = Map(_state.Area);
+        if (!map.Contains(x, y))
+        {
+            facts.Add(new RefusedFact($"[{x}, {y}] is outside {_state.Area.Name} (0..{map.Width - 1}, 0..{map.Height - 1})."));
+            return;
+        }
+
+        if (IsDarkAtParty())
+        {
+            facts.Add(new TextFact("It is too dark to inspect that square."));
+            return;
+        }
+
+        AreaLighting lighting = EvaluateLighting();
+        AreaMapVisibility mapVisibility = EvaluateMapVisibility(_state.Area, lighting);
+        if (!mapVisibility.IsExplored(x, y))
+        {
+            facts.Add(new TextFact($"[{x}, {y}] is shrouded in fog of war (unseen)."));
+            return;
+        }
+
+        if (!mapVisibility.IsVisible(x, y) || !IsCellVisible(x, y, lighting))
+        {
+            facts.Add(new TextFact($"[{x}, {y}] is explored, but not currently in sight."));
+            return;
+        }
+
+        if (x == _state.X && y == _state.Y)
+        {
+            facts.Add(new TextFact($"[{x}, {y}] (party, facing {Facings.Name(_state.Facing)})."));
+            return;
+        }
+
+        int distance = Manhattan(_state.X, _state.Y, x, y);
+        string bearing = Facings.Name(PrimaryDirectionTo(x, y));
+        string distLabel = distance == 1 ? $"1 tile {bearing}" : $"{distance} tiles {bearing}";
+
+        IReadOnlyList<ActiveActor> occupants = ActorsAt(_state.Area, x, y);
+        if (occupants.Count == 0)
+        {
+            facts.Add(new TextFact($"[{x}, {y}] ({distLabel}) is visible and clear."));
+            return;
+        }
+
+        Dictionary<string, VisibleHostile> hostilesById = VisibleHostiles(_state.Area, lighting, mapVisibility)
+            .ToDictionary(h => h.Actor.Id, StringComparer.Ordinal);
+        List<string> entries = new(occupants.Count);
+        foreach (ActiveActor actor in occupants)
+        {
+            if (hostilesById.TryGetValue(actor.Id, out VisibleHostile? hostile))
+            {
+                string packSuffix = hostile.AliveCount > 1 ? $" x{hostile.AliveCount}" : "";
+                decimal hp = hostile.AliveCount > 1 ? hostile.TotalHp : hostile.LeadHp;
+                decimal maxHp = hostile.AliveCount > 1 ? hostile.TotalMaxHp : hostile.LeadMaxHp;
+                entries.Add($"{actor.Name} [{actor.Id}]{packSuffix} (hostile, {hp}/{maxHp} {hostile.TrackName})");
+            }
+            else if (actor.Event is not null)
+            {
+                entries.Add($"{actor.Name} [{actor.Id}] (NPC)");
+            }
+            else
+            {
+                entries.Add($"{actor.Name} [{actor.Id}] (neutral)");
+            }
+        }
+
+        string countLabel = occupants.Count == 1 ? "1 occupant" : $"{occupants.Count} occupants";
+        facts.Add(new TextFact($"[{x}, {y}] ({distLabel}, {countLabel}): {string.Join("; ", entries)}."));
     }
 
     /// <summary>Returns the current area's player-facing map, with discovered secrets revealed.</summary>
