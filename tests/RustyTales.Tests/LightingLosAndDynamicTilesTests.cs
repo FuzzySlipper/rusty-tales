@@ -501,6 +501,150 @@ public sealed class LightingLosAndDynamicTilesTests
     }
 
     [Fact]
+    public void CloseAndToggleCells_OnConditionalPassableWhenGate_PreserveExplicitStateAcrossConditionChangesAndSave()
+    {
+        using TempModules scratch = new();
+        WriteLanternRules(scratch.Root);
+        WriteLanternArt(scratch.Root);
+        string campDir = Path.Combine(scratch.Root, "cond-gate-camp");
+        Directory.CreateDirectory(campDir);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "cond-gate-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Conditional Gate Fixture",
+              "requires": [{ "id": "lantern-rules", "version": "^0.1.0" }, { "id": "lantern-art", "version": "^0.1.0" }],
+              "provenance": "Original test fixture."
+            }
+            """);
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
+            [
+              { "type": "variable", "id": "bridge_down", "value_type": "boolean", "initial": "false" },
+              {
+                "type": "npc",
+                "id": "ranger",
+                "character": {
+                  "name": "Aric",
+                  "creation": "lantern-rules:standard",
+                  "levels": [{ "class": "lantern-rules:ranger", "gain": 20 }],
+                  "experience": 0,
+                  "attributes": { "grit": 12 },
+                  "tracks": { "vitality": { "current": 20, "max": 20 } },
+                  "balances": {},
+                  "equipment": [],
+                  "pack": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "tileset",
+                "id": "cond_tiles",
+                "name": "Cond Tiles",
+                "sheet": "lantern-art:tile_sheet",
+                "tiles": {
+                  ".": { "name": "Floor", "passable": true, "tile": 0 },
+                  "#": { "name": "Wall", "passable": false, "blocks_sight": true, "tile": 1 },
+                  "B": {
+                    "name": "Drawbridge",
+                    "passable": false,
+                    "passable_when": "campaign.var.bridge_down",
+                    "tile": 2,
+                    "tile_when": [
+                      { "when": "campaign.var.bridge_down", "tile": 3 }
+                    ]
+                  }
+                }
+              },
+              {
+                "type": "area",
+                "id": "bridge_hall",
+                "name": "Bridge Hall",
+                "view": "overhead",
+                "tilemap": {
+                  "tileset": "cond_tiles",
+                  "layers": [
+                    [
+                      "#######",
+                      "#.....#",
+                      "#..B..#",
+                      "#.....#",
+                      "#######"
+                    ]
+                  ]
+                },
+                "triggers": [
+                  {
+                    "id": "lock_and_raise_flag",
+                    "at": [2, 2],
+                    "once": false,
+                    "close_cells": [[3, 2]],
+                    "set": { "bridge_down": "true" }
+                  },
+                  {
+                    "id": "toggle_bridge_cell",
+                    "at": [2, 1],
+                    "once": false,
+                    "toggle_cells": [[3, 2]]
+                  }
+                ],
+                "entries": { "start": { "at": [1, 2], "facing": "east" } }
+              },
+              {
+                "type": "campaign",
+                "id": "cond_gate",
+                "name": "Cond Gate",
+                "start": { "area": "bridge_hall", "entry": "start" },
+                "party": { "min": 1, "max": 2 },
+                "starting_party": ["ranger"]
+              }
+            ]
+            """);
+
+        ModuleSet set = LoadValid(campDir, scratch.Root);
+        CampaignRunner runner = Start(set);
+        Definition area = runner.State.Area;
+        string gateKey = runner.State.CellKey(area, 3, 2);
+
+        // 1. While bridge_down == false, step onto [2,2]: close_cells [[3,2]] AND set bridge_down = true on the same trigger.
+        //    Explicit close override must be recorded in ClosedCells and keep [3,2] impassable even though bridge_down is now true!
+        runner.Execute("east", DeterministicRandom.Shared); // onto [2,2]
+        Assert.True(runner.State.Variables["bridge_down"].Boolean);
+        Assert.Contains(gateKey, runner.State.ClosedCells);
+        IReadOnlyList<PlayFact> stillClosed = runner.Execute("east", DeterministicRandom.Shared);
+        Assert.Contains(stillClosed, f => f is RefusedFact);
+        Assert.Equal((2, 2), (runner.State.X, runner.State.Y));
+
+        // Verify closed override survives SaveFile save/restore while bridge_down == true!
+        string closedSave = SaveFile.ToJson(runner.State, set);
+        List<ModuleDiagnostic> closedProblems = [];
+        CampaignRunner restoredClosed = new(set.Rules!, SaveFile.Read(Encoding.UTF8.GetBytes(closedSave), "closed.json", set, closedProblems)!);
+        Assert.Empty(closedProblems);
+        Assert.Contains(restoredClosed.Execute("east", DeterministicRandom.Shared), f => f is RefusedFact);
+
+        // 2. While bridge_down == true and [3,2] is explicitly closed, step north onto [2,1] to toggle [3,2] OPEN.
+        //    Because [3,2] is conditional, toggling it open must record OpenedCells so flipping bridge_down back to false
+        //    keeps [3,2] explicitly OPEN (and survives SaveFile save/restore)!
+        restoredClosed.Execute("north", DeterministicRandom.Shared); // [2,1] -> toggle_cells [[3,2]] opens it!
+        Assert.DoesNotContain(gateKey, restoredClosed.State.ClosedCells);
+        Assert.Contains(gateKey, restoredClosed.State.OpenedCells);
+
+        restoredClosed.State.Variables["bridge_down"] = Value.Of(false);
+        string openedSave = SaveFile.ToJson(restoredClosed.State, set);
+        List<ModuleDiagnostic> openedProblems = [];
+        CampaignRunner restoredOpened = new(set.Rules!, SaveFile.Read(Encoding.UTF8.GetBytes(openedSave), "opened.json", set, openedProblems)!);
+        Assert.Empty(openedProblems);
+        Assert.Contains(gateKey, restoredOpened.State.OpenedCells);
+
+        // Step east to [3,1] then south onto [3,2] while bridge_down == false -> succeeds because OpenedCells was preserved!
+        restoredOpened.Execute("east", DeterministicRandom.Shared); // [3,1]
+        IReadOnlyList<PlayFact> enterOpened = restoredOpened.Execute("south", DeterministicRandom.Shared); // [3,2]
+        Assert.DoesNotContain(enterOpened, f => f is RefusedFact);
+        Assert.Equal((3, 2), (restoredOpened.State.X, restoredOpened.State.Y));
+    }
+
+    [Fact]
     public void ToroidalWrapLighting_AndClassicRulesetLighting_WorkCleanly()
     {
         using TempModules scratch = new();

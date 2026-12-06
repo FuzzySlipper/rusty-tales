@@ -943,6 +943,27 @@ public sealed partial class CampaignRunner
             || _state.PendingVault is not null;
     }
 
+    private bool IsTilemapCellConditional(Definition area, int x, int y)
+    {
+        if (!_rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap)
+            || !tilemap.Tileset.HasConditionalPassability
+            || x < 0 || y < 0 || x >= tilemap.Width || y >= tilemap.Height)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < tilemap.Layers.Count; i++)
+        {
+            ResolvedTile tile = tilemap.Layers[i].At(x, y);
+            if (tile.Frame >= 0 && tilemap.Tileset.Tiles[tile.Glyph].PassableWhenPath is not null)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private bool IsTilemapCellPassableWithoutOverrides(Definition area, int x, int y)
     {
         if (!_rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap))

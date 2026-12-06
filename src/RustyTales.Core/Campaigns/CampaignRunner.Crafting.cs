@@ -145,7 +145,7 @@ public sealed partial class CampaignRunner
                     int cy = cell[1].GetInt32();
                     string cellKey = _state.CellKey(area, cx, cy);
                     _state.OpenedCells.Remove(cellKey);
-                    if (IsTilemapCellPassableWithoutOverrides(area, cx, cy))
+                    if (IsTilemapCellConditional(area, cx, cy) || IsTilemapCellPassableWithoutOverrides(area, cx, cy))
                     {
                         _state.ClosedCells.Add(cellKey);
                     }
@@ -159,13 +159,14 @@ public sealed partial class CampaignRunner
                     int cx = cell[0].GetInt32();
                     int cy = cell[1].GetInt32();
                     string cellKey = _state.CellKey(area, cx, cy);
+                    bool conditional = IsTilemapCellConditional(area, cx, cy);
                     bool defaultPassable = IsTilemapCellPassableWithoutOverrides(area, cx, cy);
                     bool currentlyOpen = !_state.ClosedCells.Contains(cellKey)
                         && (_state.OpenedCells.Contains(cellKey) || defaultPassable);
                     if (currentlyOpen)
                     {
                         _state.OpenedCells.Remove(cellKey);
-                        if (defaultPassable)
+                        if (conditional || defaultPassable)
                         {
                             _state.ClosedCells.Add(cellKey);
                         }
@@ -173,7 +174,7 @@ public sealed partial class CampaignRunner
                     else
                     {
                         _state.ClosedCells.Remove(cellKey);
-                        if (!defaultPassable)
+                        if (conditional || !defaultPassable)
                         {
                             _state.OpenedCells.Add(cellKey);
                         }
