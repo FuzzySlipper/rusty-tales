@@ -551,6 +551,28 @@
       }
     }
 
+    const styleCard = document.getElementById("style-profile-card");
+    const styleList = document.getElementById("style-profile-list");
+    if (styleCard && styleList) {
+      const styles = g.styles || [];
+      styleList.innerHTML = "";
+      styleCard.hidden = styles.length === 0;
+      for (const entry of styles) {
+        const p = entry.profile;
+        const box = el("div", { style: "margin-bottom:8px;font-size:12px" });
+        box.appendChild(el("div", {}, `${entry.module}: ${p.title} (${p.sampling})`));
+        const colors = p.palette?.colors ? Object.entries(p.palette.colors) : [];
+        if (colors.length > 0) {
+          const row = el("div", { style: "display:flex;flex-wrap:wrap;gap:4px;margin-top:4px" });
+          for (const [name, hex] of colors) {
+            row.appendChild(el("span", { title: `${name}: ${hex}`, style: `display:inline-block;width:14px;height:14px;border-radius:3px;border:1px solid rgba(255,255,255,0.25);background:${hex}` }));
+          }
+          box.appendChild(row);
+        }
+        styleList.appendChild(box);
+      }
+    }
+
     const railIssues = document.getElementById("rail-issues-list");
     railIssues.innerHTML = "";
     document.getElementById("rail-issues-count").textContent = String(g.issues.length);

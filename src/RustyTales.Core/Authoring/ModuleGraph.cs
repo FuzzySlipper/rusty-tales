@@ -28,7 +28,13 @@ public sealed record ModuleGraph(
     IReadOnlyList<GraphSkin> Skins,
     IReadOnlyList<GraphIssue> Issues,
     IReadOnlyList<GraphTileset>? Tilesets = null,
-    IReadOnlyList<GraphEncounter>? Encounters = null);
+    IReadOnlyList<GraphEncounter>? Encounters = null,
+    IReadOnlyList<GraphStyle>? Styles = null);
+
+public sealed record GraphStyle(
+    string Module,
+    string File,
+    StyleProfile Profile);
 
 public sealed record GraphModuleInfo(
     string Id,
@@ -1347,6 +1353,28 @@ public static class ModuleGraphBuilder
                 rules.EncounterTilemaps.TryGetValue(enc, out ResolvedTilemap? encTm) ? BuildGraphTilemap(encTm) : null))
             .ToList();
 
+        List<GraphStyle> graphStyles = [];
+        foreach (LoadedModule loaded in set.LoadOrder)
+        {
+            if (loaded.Manifest.Source is not DirectoryModuleSource)
+            {
+                continue;
+            }
+
+            StyleProfileResult styleResult = StyleProfileReader.Load(loaded.Manifest.Source.Location);
+            if (styleResult.IsValid)
+            {
+                graphStyles.Add(new GraphStyle(loaded.Manifest.Id, StyleProfileReader.RelativePath, styleResult.Profile!));
+            }
+            else if (styleResult.Found)
+            {
+                foreach (ModuleDiagnostic diag in styleResult.Diagnostics)
+                {
+                    issues.Add(new GraphIssue("warning", diag.Rule, diag.Message, diag.Module, StyleProfileReader.RelativePath, diag.JsonPath));
+                }
+            }
+        }
+
         GraphCounts counts = new(
             graphAreas.Count,
             graphEvents.Count,
@@ -1377,7 +1405,8 @@ public static class ModuleGraphBuilder
             graphSkins,
             issues,
             graphTilesets,
-            graphEncounters);
+            graphEncounters,
+            graphStyles);
     }
 
     private static GraphAsset BuildGraphAsset(RuleSet rules, Definition asset, HashSet<string> usedBy)

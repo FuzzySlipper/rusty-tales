@@ -1,0 +1,67 @@
+{
+  "format": 1,
+  "id": "jrpg-16bit-pixel",
+  "title": "16-Bit SNES/PS1 Crystal Fantasy Pixel Art",
+  "description": "Crisp nearest-filtered 16-bit side-view JRPG pixel art with royal-blue chrome and luminous twilight crystal accents (Crystal Keep showcase).",
+  "sampling": "nearest",
+  "texel_density": {
+    "wall_px": 128,
+    "figure_px": 96,
+    "portrait_px": 96,
+    "icon_px": 32,
+    "tile_px": 16,
+    "fx_px": 64
+  },
+  "pixelation": {
+    "pixel_art": true,
+    "dither": "ordered",
+    "outline": "black",
+    "snap_fx_texels": true
+  },
+  "palette": {
+    "colors": {
+      "outline": "#10121c",
+      "midnight": "#131b3a",
+      "royal_blue": "#23429c",
+      "silver": "#d8e4f0",
+      "crystal": "#5ec8f2",
+      "gold": "#f2c14e",
+      "crimson": "#d93848",
+      "emerald": "#38b878"
+    },
+    "ramps": {
+      "crystal": ["#16386b", "#2f7ec4", "#6fd4ff", "#e8fbff"],
+      "fire": ["#4a1218", "#c93824", "#f58c2c", "#fff08a"],
+      "heal": ["#144d3c", "#2ca870", "#7ae598", "#ebfff0"],
+      "lightning": ["#2a2468", "#5868d8", "#9cc8ff", "#ffffff"]
+    }
+  },
+  "lighting": {
+    "mood": "twilight-citadel",
+    "temperature": "cool",
+    "ambient_range": [0.35, 0.95],
+    "bloom": {
+      "enabled": false,
+      "threshold": 1.2,
+      "intensity": 0.0
+    }
+  },
+  "references": [
+    {
+      "path": "walls/keep.png",
+      "role": "positive",
+      "rights": "Original module artwork",
+      "note": "Primary crystal keep wall and floor pixel-art reference."
+    },
+    {
+      "path": "backdrops/citadel.png",
+      "role": "positive",
+      "rights": "Original module artwork",
+      "note": "Twilight crystal citadel side-view battle backdrop."
+    }
+  ],
+  "notes": [
+    "Preserve crisp nearest-neighbor pixel edges on every sprite, icon, tile, and FX flipbook.",
+    "Snap animated FX motion and wind sway to whole texels; avoid soft alpha blur or heavy post-process bloom."
+  ]
+}

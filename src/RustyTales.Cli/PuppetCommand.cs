@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using RustyTales.Core.Authoring;
 
 namespace RustyTales.Cli;
 
@@ -408,13 +409,21 @@ internal static class PuppetCommand
             return output.UsageError("Usage: tales puppet new <module-dir> <id> --template <id> --style <id> --subject \"...\" (--seeds 1,2,3 | --count N) [...] --comfy HOST:PORT (<module-dir> holds module.json)");
         }
 
-        string charDir = Path.Combine(Path.GetFullPath(positionals[0], workingDirectory), "source", "puppets", positionals[1]);
+        string moduleDir = Path.GetFullPath(positionals[0], workingDirectory);
+        string charDir = Path.Combine(moduleDir, "source", "puppets", positionals[1]);
         if (!TryRequireExecutable(workingDirectory, output, out string? exe))
         {
             return TalesCli.Invalid;
         }
 
-        List<string> toolArgs = ["generate", charDir, .. args.Skip(2)];
+        List<string> extraArgs = args.Skip(2).ToList();
+        if (!extraArgs.Contains("--style", StringComparer.Ordinal)
+            && StyleProfileReader.TryLoad(moduleDir)?.Generation?.PuppetStyle is string defaultStyle)
+        {
+            extraArgs.AddRange(["--style", defaultStyle]);
+        }
+
+        List<string> toolArgs = ["generate", charDir, .. extraArgs];
         return EmitToolResult("new", charDir, PuppetBridge.RunTool(exe!, toolArgs, workingDirectory, GenerateTimeoutMs), output);
     }
 
@@ -661,7 +670,11 @@ internal static class PuppetCommand
             error = "--module <module-dir> is required.";
         }
 
-        int? targetHeight = 160;
+        StyleProfile? moduleStyle = error is null && !string.IsNullOrWhiteSpace(moduleArg)
+            ? StyleProfileReader.TryLoad(Path.GetFullPath(moduleArg, workingDirectory))
+            : null;
+
+        int? targetHeight = moduleStyle?.TexelDensity?.FigurePx ?? 160;
         if (error is null && parsed.Single("--height") is string hText)
         {
             if (!int.TryParse(hText, NumberStyles.Integer, CultureInfo.InvariantCulture, out int hVal) || hVal < 0)
@@ -694,7 +707,7 @@ internal static class PuppetCommand
             error = $"--faces '{faces}' must be 'left' or 'right'.";
         }
 
-        string sampling = parsed.Single("--sampling") ?? "linear";
+        string sampling = parsed.Single("--sampling") ?? moduleStyle?.Sampling ?? "linear";
         if (error is null && sampling is not ("linear" or "nearest"))
         {
             error = $"--sampling '{sampling}' must be 'linear' or 'nearest'.";

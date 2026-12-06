@@ -1,0 +1,78 @@
+{
+  "format": 1,
+  "id": "dos-vga-pixel",
+  "title": "1990s DOS VGA Dungeon Pixel Art",
+  "description": "Westwood-inspired 1990s DOS VGA dungeon pixel art with crisp nearest filtering, torchlit flagstone and bold silhouettes (Sample Crypt & Ultima Vale base pack).",
+  "sampling": "nearest",
+  "texel_density": {
+    "wall_px": 128,
+    "figure_px": 96,
+    "portrait_px": 96,
+    "icon_px": 32,
+    "tile_px": 16,
+    "fx_px": 48
+  },
+  "pixelation": {
+    "pixel_art": true,
+    "dither": "ordered",
+    "outline": "black",
+    "snap_fx_texels": true
+  },
+  "palette": {
+    "colors": {
+      "outline": "#0f0e12",
+      "crypt_shadow": "#1d1c22",
+      "flagstone": "#5a585e",
+      "parchment": "#d9cca8",
+      "torch_gold": "#e5a33a",
+      "ember": "#cc4b24",
+      "moss": "#46683a",
+      "steel": "#8f98a6"
+    },
+    "ramps": {
+      "torch": ["#3b150c", "#9c3518", "#e5892a", "#ffe68c"],
+      "magic": ["#1a224d", "#3d5cc4", "#7da8ff", "#e8f2ff"],
+      "acid": ["#1c3314", "#447a28", "#88c940", "#dff78a"]
+    }
+  },
+  "lighting": {
+    "mood": "torchlit-dungeon",
+    "temperature": "warm",
+    "ambient_range": [0.22, 0.85],
+    "bloom": {
+      "enabled": false,
+      "threshold": 1.15,
+      "intensity": 0.0
+    }
+  },
+  "generation": {
+    "unet": "krea2_turbo_fp8_scaled.safetensors",
+    "loras": [
+      {
+        "name": "civitai_pixelart_krea2_5x5",
+        "strength": 0.85
+      }
+    ],
+    "prefix": "1990s DOS VGA CRPG pixel art, Westwood dungeon crawler style,",
+    "suffix": "crisp pixel clusters, limited VGA palette, dark outlines",
+    "negative": "smooth anti-aliasing, blurry gradients, modern 3d render, photorealistic"
+  },
+  "references": [
+    {
+      "path": "walls/stone.png",
+      "role": "positive",
+      "rights": "Original module artwork",
+      "note": "Base stone wall, iron-bound door, flagstone floor and vaulted ceiling."
+    },
+    {
+      "path": "backdrops/crypt.png",
+      "role": "positive",
+      "rights": "Original module artwork",
+      "note": "Torchlit stone crypt corridor color and contrast anchor."
+    }
+  ],
+  "notes": [
+    "Keep all sprites, tiles, icons and FX quantized to crisp VGA-era pixel clusters with nearest sampling.",
+    "Use limited ordered dithering rather than smooth translucent gradients."
+  ]
+}

@@ -40,7 +40,7 @@ internal static class SchemaCommand
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--module", "--modules", "--extension"], []);
         if (error is null && parsed.Positionals.Count > 1)
         {
-            error = "Usage: tales schema [type | kits | workspace | module | expressions | operations | events | media | puppets | live-combat | import] | tales schema --module <path> [--modules <dir>]... [--extension <id>]...";
+            error = "Usage: tales schema [type | kits | workspace | module | expressions | operations | events | media | style | puppets | live-combat | import] | tales schema --module <path> [--modules <dir>]... [--extension <id>]...";
         }
 
         string? moduleArg = parsed.Single("--module");
@@ -103,6 +103,11 @@ internal static class SchemaCommand
         if (topic == "media")
         {
             return MediaTopic(output);
+        }
+
+        if (topic == "style")
+        {
+            return StyleTopic(output);
         }
 
         if (topic == "puppets")
@@ -750,6 +755,100 @@ internal static class SchemaCommand
         output.Line($"Example video: {VideoExample}");
         output.Line($"Example audio: {AudioExample}");
         output.Line("Fields: `tales schema asset`.");
+        return TalesCli.Ok;
+    }
+
+    private const string IllustratedStyleExample = """
+        {
+          "format": 1,
+          "id": "wizardry-dark-fantasy",
+          "title": "1990s Dark-Fantasy Pen-and-Ink & Gouache",
+          "sampling": "linear",
+          "texel_density": { "wall_px": 128, "figure_px": 192, "portrait_px": 96, "icon_px": 96 },
+          "pixelation": { "pixel_art": false, "dither": "none", "outline": "dark-ink", "snap_fx_texels": false },
+          "palette": {
+            "colors": { "ink": "#141216", "stone": "#3e3b42", "gold": "#c89d42" },
+            "ramps": { "fire": ["#2a0e08", "#d95b2b", "#f2a944", "#fff0b8"] }
+          },
+          "lighting": { "mood": "candlelit-gothic", "temperature": "warm", "ambient_range": [0.18, 0.72], "bloom": { "enabled": true, "threshold": 1.05, "intensity": 0.35 } },
+          "generation": { "puppet_style": "retro-dark-fantasy", "unet": "krea2_turbo_fp8_scaled.safetensors", "steps": 8, "cfg": 1.0 }
+        }
+        """;
+
+    private const string PixelArtStyleExample = """
+        {
+          "format": 1,
+          "id": "jrpg-16bit-pixel",
+          "title": "16-Bit SNES/PS1 Pixel Art",
+          "sampling": "nearest",
+          "texel_density": { "wall_px": 128, "figure_px": 96, "portrait_px": 96, "icon_px": 32, "tile_px": 16 },
+          "pixelation": { "pixel_art": true, "dither": "ordered", "outline": "black", "snap_fx_texels": true },
+          "palette": {
+            "colors": { "midnight": "#131b3a", "crystal": "#5ec8f2", "silver": "#d8e4f0" },
+            "ramps": { "crystal": ["#16386b", "#2f7ec4", "#6fd4ff", "#e8fbff"] }
+          },
+          "lighting": { "mood": "twilight-citadel", "temperature": "cool", "ambient_range": [0.35, 0.95], "bloom": { "enabled": false } }
+        }
+        """;
+
+    private static int StyleTopic(Output output)
+    {
+        if (output.Json)
+        {
+            output.WriteJson(new
+            {
+                path = StyleProfileReader.RelativePath,
+                format = StyleProfileReader.CurrentFormat,
+                excludedFromBundles = true,
+                requiredFields = new[] { "format", "id", "title", "sampling" },
+                optionalSections = new[] { "description", "texel_density", "pixelation", "palette", "lighting", "generation", "references", "notes" },
+                enums = new
+                {
+                    sampling = Media.SamplingModes,
+                    dither = StyleProfileReader.DitherModes,
+                    outline = StyleProfileReader.OutlineModes,
+                    temperature = StyleProfileReader.Temperatures,
+                    referenceRole = StyleProfileReader.ReferenceRoles,
+                },
+                commands = new[]
+                {
+                    "tales style show <module-dir> [--json]",
+                    "tales style validate <module-dir> [--modules <dir>]... [--json]",
+                    "tales style init <module-dir> [--id <id>] [--title <title>] [--sampling nearest|linear] [--overwrite] [--json]",
+                },
+                examples = new[] { IllustratedStyleExample, PixelArtStyleExample }.Select(ex => JsonDocument.Parse(ex).RootElement),
+            });
+            return TalesCli.Ok;
+        }
+
+        output.Line($"Module Style Profile ({StyleProfileReader.RelativePath}, excluded from bundles by .rusty-exclude):");
+        output.Line("One shared visual contract per art module read by authoring tools (tales puppet, icons, FX) and Workbench.");
+        output.Line();
+        output.Line("Required fields:");
+        output.Line($"  format     integer {StyleProfileReader.CurrentFormat}.");
+        output.Line("  id         lowercase identifier (letters, digits, single hyphens).");
+        output.Line("  title      human-readable style name.");
+        output.Line($"  sampling   default visual scaling: {string.Join(" | ", Media.SamplingModes)}.");
+        output.Line();
+        output.Line("Optional sections:");
+        output.Line("  texel_density  positive pixel targets: wall_px, figure_px, portrait_px, icon_px, tile_px, fx_px.");
+        output.Line($"  pixelation     pixel_art (bool), dither ({string.Join("|", StyleProfileReader.DitherModes)}), outline ({string.Join("|", StyleProfileReader.OutlineModes)}), snap_fx_texels (bool).");
+        output.Line("  palette        colors (name -> #hex) and ramps (name -> [>=2 #hex stops] for FX/shading curves).");
+        output.Line($"  lighting       mood, temperature ({string.Join("|", StyleProfileReader.Temperatures)}), ambient_range [min, max], bloom {{ enabled, threshold, intensity }}.");
+        output.Line("  generation     puppet_style, unet, clip, clip_type, vae, loras [{ name, strength }], steps, cfg, sampler, scheduler, denoise, size, prefix, suffix, negative.");
+        output.Line($"  references     [{{ path, role ({string.Join("|", StyleProfileReader.ReferenceRoles)}), rights?, note? }}] (module-relative files or http(s) URLs).");
+        output.Line("  notes          concise art-direction rules for agents and human reviewers.");
+        output.Line();
+        output.Line("Commands:");
+        output.Line("  tales style show <module-dir> [--json]");
+        output.Line("  tales style validate <module-dir> [--modules <dir>]... [--json]");
+        output.Line("  tales style init <module-dir> [--id <id>] [--title <title>] [--sampling nearest|linear] [--overwrite] [--json]");
+        output.Line();
+        output.Line("Example (illustrated):");
+        output.Line(IllustratedStyleExample);
+        output.Line();
+        output.Line("Example (pixel art):");
+        output.Line(PixelArtStyleExample);
         return TalesCli.Ok;
     }
 

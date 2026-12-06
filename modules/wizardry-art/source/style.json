@@ -1,0 +1,89 @@
+{
+  "format": 1,
+  "id": "wizardry-dark-fantasy",
+  "title": "1990s Dark-Fantasy Pen-and-Ink & Gouache",
+  "description": "Candlelit gothic catacombs painted in crisp dark-ink linework and matte gouache planes (Wizardry Delve showcase).",
+  "sampling": "linear",
+  "texel_density": {
+    "wall_px": 128,
+    "figure_px": 192,
+    "portrait_px": 96,
+    "icon_px": 96,
+    "fx_px": 128
+  },
+  "pixelation": {
+    "pixel_art": false,
+    "dither": "none",
+    "outline": "dark-ink",
+    "snap_fx_texels": false
+  },
+  "palette": {
+    "colors": {
+      "ink": "#141216",
+      "charcoal": "#1e1c22",
+      "stone": "#4b474f",
+      "iron": "#6b7078",
+      "parchment": "#dfd2b4",
+      "gold": "#c89d42",
+      "crimson": "#8e2424",
+      "ember": "#d95b2b",
+      "arcane": "#4c78c8"
+    },
+    "ramps": {
+      "fire": ["#2a0e08", "#7a2310", "#d95b2b", "#f2a944", "#fff0b8"],
+      "arcane": ["#141c38", "#2d4b8e", "#5b89d6", "#a8ccf5", "#edf6ff"],
+      "poison": ["#142412", "#2d5a27", "#5fa336", "#a8d95b"],
+      "holy": ["#4a3814", "#9e7a28", "#e5c158", "#fff6cf"]
+    }
+  },
+  "lighting": {
+    "mood": "candlelit-gothic",
+    "temperature": "warm",
+    "ambient_range": [0.18, 0.72],
+    "bloom": {
+      "enabled": true,
+      "threshold": 1.05,
+      "intensity": 0.35
+    }
+  },
+  "generation": {
+    "puppet_style": "retro-dark-fantasy",
+    "unet": "krea2_turbo_fp8_scaled.safetensors",
+    "clip": "qwen3vl_4b_fp8_scaled.safetensors",
+    "clip_type": "krea2",
+    "vae": "qwen_image_vae.safetensors",
+    "loras": [
+      {
+        "name": "Retro_Dark_Fantasy_Illustration_krea2_3352765_epoch_8.safetensors",
+        "strength": 0.75
+      }
+    ],
+    "steps": 8,
+    "cfg": 1.0,
+    "sampler": "euler",
+    "scheduler": "simple",
+    "denoise": 0.8,
+    "size": 512,
+    "prefix": "dark_fantasy_illustration, 1990s VGA CRPG art in the style of Baldur's Gate and Darklands,",
+    "suffix": "crisp dark ink outlines, rich matte gouache shading",
+    "negative": "3d render, glossy plastic, photorealistic airbrushing, neon anime glow, text, watermark"
+  },
+  "references": [
+    {
+      "path": "walls/catacomb.png",
+      "role": "positive",
+      "rights": "Original module artwork",
+      "note": "Primary catacomb stone wall, door, floor and ceiling anchor."
+    },
+    {
+      "path": "backdrops/sanctum.png",
+      "role": "positive",
+      "rights": "Original module artwork",
+      "note": "Gothic battle backdrop lighting and color mood."
+    }
+  ],
+  "notes": [
+    "Keep dark-ink linework and matte gouache shading consistent across puppets, icons, prefabs and spell FX.",
+    "Avoid smooth neon glow particles; FX should read as painted washes, embers, and parchment-lit ink flourishes with restrained warm bloom."
+  ]
+}

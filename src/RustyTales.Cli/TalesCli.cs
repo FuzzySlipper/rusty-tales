@@ -37,6 +37,10 @@ internal static class TalesCli
           tales puppet status|flags|build|bake|heal|export-sheet [...] [--json]
               Bridges standalone puppet-studio workspaces: inspects audits/review-flags, runs
               build/bake/heal, and exports baked clips as tight-union uniform Rusty Tales sheets.
+          tales style show|validate|init <module-dir> [...] [--json]
+              Reads, validates, or scaffolds a module's shared source/style.json visual style
+              profile (sampling, texel density, pixelation, palette/ramps, lighting/bloom, and
+              generation defaults).
           tales module pack <module-dir> [--output <file>.rpak | --install] [--modules <dir>]...
               Validates the module, then packs it into an Engine content container
               (<id>-<version>.rpak here, or in the Game's module library with --install:
@@ -60,7 +64,7 @@ internal static class TalesCli
               version that satisfies its requirements, and a save keeps the versions it was made with.
           tales module remove <id>@<version>
               Removes one installed version from the module library and its record.
-          tales schema [<type> | kits | workspace | module | expressions | operations | events | media | puppets | live-combat | import]
+          tales schema [<type> | kits | workspace | module | expressions | operations | events | media | style | puppets | live-combat | import]
           tales schema --module <path> [--modules <dir>]... [--extension <id>]...
               The format reference: definition types with fields and examples, genre starter kits,
               or with --module a scoped summary of the active ruleset/campaign's stats, actions,
@@ -253,6 +257,8 @@ internal static class TalesCli
                 return ReviewCommand.Run(args.Skip(1).ToList(), printer, workingDirectory);
             case "puppet":
                 return PuppetCommand.Run(args.Skip(1).ToList(), printer, workingDirectory);
+            case "style":
+                return StyleCommand.Run(args.Skip(1), printer, workingDirectory);
             case "module" when args.Count >= 2:
                 break;
             default:
