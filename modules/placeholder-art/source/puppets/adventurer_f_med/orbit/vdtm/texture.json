@@ -1,33 +1,33 @@
 {
   "status": "ok",
   "spec": "puppet-vdtm-texture/1",
-  "size": 1024,
+  "size": 2048,
   "view_res": 1088,
   "face_on": 0.5,
   "mesh_sha": "fed7b21ee72a3b33",
   "charts": 1045,
-  "texels_per_m": 205.6,
-  "mm_per_texel": 4.86,
-  "head_mm_per_texel": 2.03,
-  "atlas_used": 0.3608,
+  "texels_per_m": 417.8,
+  "mm_per_texel": 2.39,
+  "head_mm_per_texel": 1.0,
+  "atlas_used": 0.3739,
   "surface_unseen": 0.2574,
   "texel_sources": {
-    "face_on": 0.601,
-    "oblique": 0.0219,
+    "face_on": 0.6016,
+    "oblique": 0.0218,
     "grazing": 0.0381,
-    "carried_edge": 0.2357,
-    "vertex_fallback": 0.1031
+    "carried_edge": 0.2359,
+    "vertex_fallback": 0.1026
   },
   "views": [
     {
       "frame": 0,
       "azimuth_deg": -0.0,
-      "share": 0.0314
+      "share": 0.0315
     },
     {
       "frame": 36,
       "azimuth_deg": -180.0,
-      "share": 0.0657
+      "share": 0.0659
     },
     {
       "frame": 18,
@@ -42,7 +42,7 @@
     {
       "frame": 9,
       "azimuth_deg": -45.0,
-      "share": 0.0267
+      "share": 0.0268
     },
     {
       "frame": 27,
@@ -52,12 +52,12 @@
     {
       "frame": 45,
       "azimuth_deg": -225.0,
-      "share": 0.0288
+      "share": 0.0289
     },
     {
       "frame": 63,
       "azimuth_deg": -315.0,
-      "share": 0.0245
+      "share": 0.0246
     },
     {
       "frame": 3,
@@ -72,7 +72,7 @@
     {
       "frame": 12,
       "azimuth_deg": -60.0,
-      "share": 0.0217
+      "share": 0.0216
     },
     {
       "frame": 15,
@@ -97,12 +97,12 @@
     {
       "frame": 33,
       "azimuth_deg": -165.0,
-      "share": 0.0486
+      "share": 0.0487
     },
     {
       "frame": 39,
       "azimuth_deg": -195.0,
-      "share": 0.0502
+      "share": 0.0504
     },
     {
       "frame": 42,
@@ -112,12 +112,12 @@
     {
       "frame": 48,
       "azimuth_deg": -240.0,
-      "share": 0.0214
+      "share": 0.0213
     },
     {
       "frame": 51,
       "azimuth_deg": -255.0,
-      "share": 0.019
+      "share": 0.0191
     },
     {
       "frame": 57,
@@ -132,149 +132,149 @@
     {
       "frame": 66,
       "azimuth_deg": -330.0,
-      "share": 0.0234
+      "share": 0.0233
     },
     {
       "frame": 69,
       "azimuth_deg": -345.0,
-      "share": 0.0228
+      "share": 0.0226
     }
   ],
   "own_view": {
-    "baked_mae": 12.46,
-    "baked_worst_view_mae": 21.29,
-    "baked_best_view_mae": 4.8,
+    "baked_mae": 12.58,
+    "baked_worst_view_mae": 21.48,
+    "baked_best_view_mae": 4.76,
     "worst_view_frame": 12,
     "best_view_frame": 36,
     "vdtm_mae": 3.7,
     "vdtm_worst_view_mae": 5.23,
     "shrunk_by": 4,
-    "baked_mae_shrunk": 11.38,
+    "baked_mae_shrunk": 11.44,
     "vdtm_mae_shrunk": 3.01,
     "as_fallback": {
       "area": 0.0053,
       "vdtm_mae": 18.58,
-      "with_texture_mae": 15.2
+      "with_texture_mae": 15.46
     },
     "per_view": [
       {
         "frame": 0,
-        "baked_mae": 7.56,
+        "baked_mae": 7.37,
         "vdtm_mae": 5.15
       },
       {
         "frame": 3,
-        "baked_mae": 13.2,
+        "baked_mae": 13.41,
         "vdtm_mae": 4.65
       },
       {
         "frame": 6,
-        "baked_mae": 15.85,
+        "baked_mae": 16.06,
         "vdtm_mae": 3.99
       },
       {
         "frame": 9,
-        "baked_mae": 18.31,
+        "baked_mae": 18.52,
         "vdtm_mae": 4.26
       },
       {
         "frame": 12,
-        "baked_mae": 21.29,
+        "baked_mae": 21.48,
         "vdtm_mae": 5.23
       },
       {
         "frame": 15,
-        "baked_mae": 20.17,
+        "baked_mae": 20.33,
         "vdtm_mae": 4.86
       },
       {
         "frame": 18,
-        "baked_mae": 17.65,
+        "baked_mae": 17.8,
         "vdtm_mae": 4.53
       },
       {
         "frame": 21,
-        "baked_mae": 13.46,
+        "baked_mae": 13.6,
         "vdtm_mae": 3.87
       },
       {
         "frame": 24,
-        "baked_mae": 9.43,
+        "baked_mae": 9.53,
         "vdtm_mae": 2.99
       },
       {
         "frame": 27,
-        "baked_mae": 7.84,
+        "baked_mae": 7.92,
         "vdtm_mae": 2.52
       },
       {
         "frame": 30,
-        "baked_mae": 6.62,
+        "baked_mae": 6.67,
         "vdtm_mae": 2.09
       },
       {
         "frame": 33,
-        "baked_mae": 5.65,
+        "baked_mae": 5.68,
         "vdtm_mae": 1.82
       },
       {
         "frame": 36,
-        "baked_mae": 4.8,
+        "baked_mae": 4.76,
         "vdtm_mae": 1.77
       },
       {
         "frame": 39,
-        "baked_mae": 5.57,
+        "baked_mae": 5.62,
         "vdtm_mae": 1.92
       },
       {
         "frame": 42,
-        "baked_mae": 6.86,
+        "baked_mae": 6.95,
         "vdtm_mae": 2.2
       },
       {
         "frame": 45,
-        "baked_mae": 8.3,
+        "baked_mae": 8.43,
         "vdtm_mae": 2.67
       },
       {
         "frame": 48,
-        "baked_mae": 9.49,
+        "baked_mae": 9.62,
         "vdtm_mae": 3.2
       },
       {
         "frame": 51,
-        "baked_mae": 11.5,
+        "baked_mae": 11.65,
         "vdtm_mae": 4.13
       },
       {
         "frame": 54,
-        "baked_mae": 14.46,
+        "baked_mae": 14.57,
         "vdtm_mae": 4.45
       },
       {
         "frame": 57,
-        "baked_mae": 16.58,
+        "baked_mae": 16.71,
         "vdtm_mae": 4.92
       },
       {
         "frame": 60,
-        "baked_mae": 17.83,
+        "baked_mae": 18.01,
         "vdtm_mae": 4.7
       },
       {
         "frame": 63,
-        "baked_mae": 17.44,
+        "baked_mae": 17.67,
         "vdtm_mae": 4.5
       },
       {
         "frame": 66,
-        "baked_mae": 15.34,
+        "baked_mae": 15.57,
         "vdtm_mae": 3.68
       },
       {
         "frame": 69,
-        "baked_mae": 13.76,
+        "baked_mae": 13.98,
         "vdtm_mae": 4.79
       }
     ]
@@ -282,19 +282,19 @@
   "evened": {
     "scale_cm": 3.0,
     "lead": 3.0,
-    "front_view_baked_mae": 7.56,
+    "front_view_baked_mae": 7.37,
     "paintings_disagree": [
       7.58,
       6.44
     ],
-    "paintings_changed": 5.25,
-    "baked_mae_as_painted": 10.59,
-    "baked_mae_shrunk_as_painted": 9.43,
+    "paintings_changed": 5.24,
+    "baked_mae_as_painted": 10.63,
+    "baked_mae_shrunk_as_painted": 9.44,
     "against_evened_paintings": {
-      "baked_mae": 9.83,
-      "baked_worst_view_mae": 16.53,
-      "vdtm_mae": 3.33,
-      "baked_mae_shrunk": 8.59,
+      "baked_mae": 10.01,
+      "baked_worst_view_mae": 16.75,
+      "vdtm_mae": 3.34,
+      "baked_mae_shrunk": 8.69,
       "vdtm_mae_shrunk": 2.64
     }
   },
@@ -302,10 +302,10 @@
     "front_deg": 0.0,
     "direction_cm": 2.5,
     "texels": {
-      "face_on": 0.5698,
+      "face_on": 0.5703,
       "oblique": 0.0,
       "grazing": 0.0,
-      "carried_edge": 0.4302,
+      "carried_edge": 0.4297,
       "vertex_fallback": 0.0
     },
     "front_painting_share": 0.0137,
@@ -315,8 +315,8 @@
         15.71,
         6.89
       ],
-      "moved_mm": 11.19,
-      "moved_mm_most": 19.9,
+      "moved_mm": 11.2,
+      "moved_mm_most": 19.97,
       "steps": [
         {
           "frame": 3,
@@ -324,8 +324,8 @@
           "azimuth_deg": 15.0,
           "overlap_px": 12054,
           "differ": [
-            17.75,
-            9.19
+            17.72,
+            9.17
           ],
           "moved_px": 4.86
         },
@@ -335,8 +335,8 @@
           "azimuth_deg": -15.0,
           "overlap_px": 12194,
           "differ": [
-            22.16,
-            12.57
+            22.13,
+            12.59
           ],
           "moved_px": 6.2
         },
@@ -346,10 +346,10 @@
           "azimuth_deg": 30.0,
           "overlap_px": 12929,
           "differ": [
-            20.32,
-            6.7
+            20.35,
+            6.68
           ],
-          "moved_px": 6.8
+          "moved_px": 6.81
         },
         {
           "frame": 66,
@@ -357,7 +357,7 @@
           "azimuth_deg": -30.0,
           "overlap_px": 13000,
           "differ": [
-            25.73,
+            25.74,
             8.05
           ],
           "moved_px": 6.61
@@ -368,8 +368,8 @@
           "azimuth_deg": 45.0,
           "overlap_px": 14230,
           "differ": [
-            18.69,
-            6.05
+            18.68,
+            6.06
           ],
           "moved_px": 8.32
         },
@@ -379,8 +379,8 @@
           "azimuth_deg": -45.0,
           "overlap_px": 14274,
           "differ": [
-            24.07,
-            7.33
+            24.08,
+            7.34
           ],
           "moved_px": 6.77
         },
@@ -390,10 +390,10 @@
           "azimuth_deg": 60.0,
           "overlap_px": 15291,
           "differ": [
-            16.25,
+            16.27,
             5.08
           ],
-          "moved_px": 9.25
+          "moved_px": 9.26
         },
         {
           "frame": 60,
@@ -401,7 +401,7 @@
           "azimuth_deg": -60.0,
           "overlap_px": 15113,
           "differ": [
-            22.21,
+            22.22,
             5.83
           ],
           "moved_px": 7.13
@@ -413,9 +413,9 @@
           "overlap_px": 15794,
           "differ": [
             13.24,
-            4.4
+            4.42
           ],
-          "moved_px": 10.39
+          "moved_px": 10.41
         },
         {
           "frame": 57,
@@ -423,8 +423,8 @@
           "azimuth_deg": -75.0,
           "overlap_px": 15691,
           "differ": [
-            19.58,
-            6.31
+            19.59,
+            6.32
           ],
           "moved_px": 7.07
         },
@@ -434,10 +434,10 @@
           "azimuth_deg": 90.0,
           "overlap_px": 15821,
           "differ": [
-            11.66,
+            11.67,
             4.86
           ],
-          "moved_px": 10.74
+          "moved_px": 10.78
         },
         {
           "frame": 54,
@@ -445,8 +445,8 @@
           "azimuth_deg": -90.0,
           "overlap_px": 15775,
           "differ": [
-            17.33,
-            6.66
+            17.35,
+            6.67
           ],
           "moved_px": 6.78
         },
@@ -456,10 +456,10 @@
           "azimuth_deg": 105.0,
           "overlap_px": 15312,
           "differ": [
-            10.3,
-            6.57
+            10.31,
+            6.59
           ],
-          "moved_px": 8.44
+          "moved_px": 8.47
         },
         {
           "frame": 51,
@@ -489,8 +489,8 @@
           "azimuth_deg": -120.0,
           "overlap_px": 14647,
           "differ": [
-            9.12,
-            7.43
+            9.11,
+            7.42
           ],
           "moved_px": 1.37
         },
@@ -500,7 +500,7 @@
           "azimuth_deg": 135.0,
           "overlap_px": 13811,
           "differ": [
-            6.05,
+            6.04,
             5.76
           ],
           "moved_px": 0.4
@@ -511,8 +511,8 @@
           "azimuth_deg": -135.0,
           "overlap_px": 13622,
           "differ": [
-            6.53,
-            6.23
+            6.54,
+            6.25
           ],
           "moved_px": 0.21
         }
@@ -525,8 +525,8 @@
     "registered": {
       "paintings": 22,
       "differ": [
-        9.78,
-        6.3
+        9.8,
+        6.31
       ],
       "moved_mm": 8.59,
       "moved_mm_most": 14.88,
@@ -539,10 +539,10 @@
           ],
           "overlap_px": 45641,
           "differ": [
-            14.45,
-            10.91
+            14.46,
+            10.92
           ],
-          "moved_px": 6.37
+          "moved_px": 6.38
         },
         {
           "frame": 54,
@@ -552,8 +552,8 @@
           ],
           "overlap_px": 44363,
           "differ": [
-            11.79,
-            9.41
+            11.82,
+            9.45
           ],
           "moved_px": 4.06
         },
@@ -567,8 +567,8 @@
           ],
           "overlap_px": 100908,
           "differ": [
-            14.37,
-            8.16
+            14.38,
+            8.17
           ],
           "moved_px": 7.17
         },
@@ -583,10 +583,10 @@
           ],
           "overlap_px": 100115,
           "differ": [
-            5.56,
-            3.78
+            5.55,
+            3.79
           ],
-          "moved_px": 3.68
+          "moved_px": 3.67
         },
         {
           "frame": 45,
@@ -600,10 +600,10 @@
           ],
           "overlap_px": 99454,
           "differ": [
-            5.5,
-            4.05
+            5.52,
+            4.06
           ],
-          "moved_px": 3.54
+          "moved_px": 3.55
         },
         {
           "frame": 63,
@@ -618,8 +618,8 @@
           ],
           "overlap_px": 103155,
           "differ": [
-            13.3,
-            8.8
+            13.33,
+            8.84
           ],
           "moved_px": 5.32
         },
@@ -638,9 +638,9 @@
           "overlap_px": 126052,
           "differ": [
             10.23,
-            5.46
+            5.47
           ],
-          "moved_px": 5.15
+          "moved_px": 5.14
         },
         {
           "frame": 6,
@@ -657,9 +657,9 @@
           "overlap_px": 122494,
           "differ": [
             11.74,
-            6.59
+            6.6
           ],
-          "moved_px": 6.73
+          "moved_px": 6.74
         },
         {
           "frame": 12,
@@ -700,7 +700,7 @@
             16.09,
             8.86
           ],
-          "moved_px": 7.52
+          "moved_px": 7.53
         },
         {
           "frame": 21,
@@ -718,8 +718,8 @@
           ],
           "overlap_px": 68885,
           "differ": [
-            10.0,
-            5.28
+            9.99,
+            5.29
           ],
           "moved_px": 5.66
         },
@@ -739,7 +739,7 @@
           ],
           "overlap_px": 87467,
           "differ": [
-            7.01,
+            7.0,
             4.34
           ],
           "moved_px": 4.24
@@ -766,7 +766,7 @@
             4.64,
             3.25
           ],
-          "moved_px": 2.74
+          "moved_px": 2.73
         },
         {
           "frame": 33,
@@ -787,8 +787,8 @@
           ],
           "overlap_px": 118352,
           "differ": [
-            3.38,
-            2.75
+            3.39,
+            2.76
           ],
           "moved_px": 1.66
         },
@@ -812,8 +812,8 @@
           ],
           "overlap_px": 117090,
           "differ": [
-            3.33,
-            2.73
+            3.34,
+            2.74
           ],
           "moved_px": 1.68
         },
@@ -835,10 +835,10 @@
           ],
           "overlap_px": 114683,
           "differ": [
-            4.5,
-            3.46
+            4.51,
+            3.47
           ],
-          "moved_px": 2.79
+          "moved_px": 2.8
         },
         {
           "frame": 48,
@@ -855,10 +855,10 @@
           ],
           "overlap_px": 90491,
           "differ": [
-            6.59,
-            4.54
+            6.61,
+            4.55
           ],
-          "moved_px": 3.93
+          "moved_px": 3.94
         },
         {
           "frame": 51,
@@ -879,10 +879,10 @@
           ],
           "overlap_px": 71315,
           "differ": [
-            8.05,
-            5.45
+            8.08,
+            5.46
           ],
-          "moved_px": 3.74
+          "moved_px": 3.75
         },
         {
           "frame": 57,
@@ -903,10 +903,10 @@
           ],
           "overlap_px": 71977,
           "differ": [
-            12.39,
-            8.5
+            12.44,
+            8.55
           ],
-          "moved_px": 4.3
+          "moved_px": 4.31
         },
         {
           "frame": 60,
@@ -931,10 +931,10 @@
           ],
           "overlap_px": 88346,
           "differ": [
-            13.75,
-            9.01
+            13.79,
+            9.05
           ],
-          "moved_px": 5.39
+          "moved_px": 5.38
         },
         {
           "frame": 66,
@@ -959,10 +959,10 @@
           ],
           "overlap_px": 123241,
           "differ": [
-            11.31,
-            7.1
+            11.34,
+            7.13
           ],
-          "moved_px": 4.49
+          "moved_px": 4.48
         },
         {
           "frame": 69,
@@ -989,8 +989,8 @@
           ],
           "overlap_px": 127601,
           "differ": [
-            10.15,
-            6.27
+            10.17,
+            6.29
           ],
           "moved_px": 3.82
         }
@@ -998,7 +998,7 @@
     }
   },
   "glb": {
-    "vertices": 36442,
+    "vertices": 36414,
     "triangles": 50488
   },
   "files": {
@@ -1007,6 +1007,6 @@
     "preview": "texture_preview.png",
     "glb": "textured.glb"
   },
-  "texture_bytes": 823667,
-  "seconds": 209.18
+  "texture_bytes": 2442006,
+  "seconds": 239.95
 }
