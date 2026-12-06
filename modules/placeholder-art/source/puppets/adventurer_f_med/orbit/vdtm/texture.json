@@ -151,6 +151,11 @@
     "shrunk_by": 4,
     "baked_mae_shrunk": 9.27,
     "vdtm_mae_shrunk": 2.78,
+    "as_fallback": {
+      "area": 0.0046,
+      "vdtm_mae": 18.45,
+      "with_texture_mae": 15.51
+    },
     "per_view": [
       {
         "frame": 0,
@@ -285,5 +290,5 @@
     "glb": "textured.glb"
   },
   "texture_bytes": 863202,
-  "seconds": 21.52
+  "seconds": 47.12
 }
