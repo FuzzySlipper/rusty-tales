@@ -1207,4 +1207,130 @@ public sealed class OnMapCombatTests
             Assert.Equal(4, rat.ConditionRounds[asleep]);
         }
     }
+
+    [Fact]
+    public void PartyStartOfTurnLethalEachTurnTurnStartExpiryAndFullyIncapacitatedQuickRound()
+    {
+        using TempModules scratch = new();
+        WriteFixtureModules(
+            scratch.Root,
+            extraRulesJson: """
+              {
+                "type": "condition",
+                "id": "fatal_burn",
+                "name": "Fatal Burn",
+                "modifiers": [],
+                "each_turn": [
+                  { "op": "damage", "track": "hp", "amount": "50", "damage_type": "fire" }
+                ]
+              },
+              {
+                "type": "condition",
+                "id": "brief_stun",
+                "name": "Brief Stun",
+                "prevents_actions": true,
+                "rounds_end": "turn_start",
+                "modifiers": []
+              },
+              {
+                "type": "condition",
+                "id": "dazed",
+                "name": "Dazed",
+                "prevents_actions": true,
+                "values": { "burn": 1 },
+                "modifiers": [],
+                "end_of_turn": [
+                  { "op": "damage", "track": "hp", "amount": "condition.burn", "damage_type": "fire" }
+                ]
+              }
+            """,
+            hostileActorsJson: """
+              {
+                "id": "adj_slinger",
+                "name": "Adjacent Slinger",
+                "at": [1, 0],
+                "sprite": "corridor-art:goblin_sprite",
+                "movement": "still",
+                "monster": "corridor-rules:slinger",
+                "aggro_range": 4
+              }
+            """);
+
+        ModuleSet set = LoadValid(scratch.Root);
+        Definition fatalBurn = set.Rules!.Find(DefinitionTypes.Condition, "corridor-rules:fatal_burn", out _)!;
+        Definition briefStun = set.Rules!.Find(DefinitionTypes.Condition, "corridor-rules:brief_stun", out _)!;
+        Definition dazed = set.Rules!.Find(DefinitionTypes.Condition, "corridor-rules:dazed", out _)!;
+
+        // 1. Lethal each_turn runs BEFORE the party member's attack: Vex falls at turn start and never damages the slinger!
+        {
+            CampaignRunner runner = Start(set, 31UL);
+            runner.State.Party[0].Conditions.Add(fatalBurn);
+            IReadOnlyList<PlayFact> facts = runner.Execute("attack 1 adj_slinger", DeterministicRandom.Shared);
+            Assert.DoesNotContain(facts, f => f is RefusedFact);
+            Assert.True((runner.State.Party[0].Tracks["hp"].Current ?? 0) <= 0);
+            Assert.Equal(12, runner.VisibleHostiles().Single().LeadHp);
+        }
+
+        // 2. rounds_end: "turn_start" expires BEFORE action when rounds == 1, and still refuses when rounds == 2!
+        {
+            CampaignRunner runner = Start(set, 32UL);
+            runner.State.Party[0].Conditions.Add(briefStun);
+            runner.State.Party[0].ConditionRounds[briefStun] = 2;
+            IReadOnlyList<PlayFact> refused = runner.Execute("attack 1 adj_slinger", DeterministicRandom.Shared);
+            Assert.Contains(refused, f => f is RefusedFact r && r.Reason.Contains("cannot act while brief stun", StringComparison.OrdinalIgnoreCase));
+            Assert.Equal(2, runner.State.Party[0].ConditionRounds[briefStun]);
+            Assert.Equal(12, runner.VisibleHostiles().Single().LeadHp);
+
+            // With rounds == 1, brief_stun expires at turn_start before the attack so Vex strikes for 6 (12 -> 6)!
+            runner.State.Party[0].ConditionRounds[briefStun] = 1;
+            IReadOnlyList<PlayFact> acted = runner.Execute("attack 1 adj_slinger", DeterministicRandom.Shared);
+            Assert.DoesNotContain(acted, f => f is RefusedFact);
+            Assert.DoesNotContain(briefStun, runner.State.Party[0].Conditions);
+            Assert.Equal(6, runner.VisibleHostiles().Single().LeadHp);
+        }
+
+        // 3. Fully incapacitated party advances through a 2-round finite condition via `quick`, including save/load!
+        {
+            CampaignRunner runner = Start(set, 33UL);
+            foreach (Character member in runner.State.Party)
+            {
+                member.Conditions.Add(dazed);
+                member.ConditionRounds[dazed] = 2;
+                member.ConditionValues[dazed] = new Dictionary<string, decimal>(StringComparer.Ordinal) { ["burn"] = 1 };
+            }
+
+            // Round 1 quick: both skip, slinger stays at 12 HP, slinger retaliates (2 dmg), each party member burns 1 & counts 2 -> 1!
+            decimal partyHp0 = runner.State.Party.Sum(c => c.Tracks["hp"].Current ?? 0);
+            IReadOnlyList<PlayFact> r1 = runner.Execute("quick", DeterministicRandom.Shared);
+            Assert.DoesNotContain(r1, f => f is RefusedFact);
+            Assert.Equal(12, runner.VisibleHostiles().Single().LeadHp);
+            Assert.Equal(partyHp0 - 4, runner.State.Party.Sum(c => c.Tracks["hp"].Current ?? 0)); // 2 burn + 2 slinger hit
+            Assert.All(runner.State.Party, c => Assert.Equal(1, c.ConditionRounds[dazed]));
+
+            // Save & load mid-incapacitation!
+            string savedJson = SaveFile.ToJson(runner.State, set);
+            List<ModuleDiagnostic> problems = [];
+            CampaignState? loaded = SaveFile.Read(Encoding.UTF8.GetBytes(savedJson), "party-dazed.json", set, problems);
+            Assert.Empty(problems);
+            Assert.NotNull(loaded);
+            Assert.All(loaded!.Party, c =>
+            {
+                Assert.Contains(dazed, c.Conditions);
+                Assert.Equal(1, c.ConditionRounds[dazed]);
+                Assert.Equal(1, c.ConditionValues[dazed]["burn"]);
+            });
+
+            // Round 2 quick after load: both still skip (slinger stays at 12 HP), dazed expires (1 -> 0) on both, slinger retaliates!
+            CampaignRunner restored = new(set.Rules!, loaded);
+            IReadOnlyList<PlayFact> r2 = restored.Execute("quick", DeterministicRandom.Shared);
+            Assert.DoesNotContain(r2, f => f is RefusedFact);
+            Assert.Equal(12, restored.VisibleHostiles().Single().LeadHp);
+            Assert.All(restored.State.Party, c => Assert.DoesNotContain(dazed, c.Conditions));
+
+            // Round 3 quick: both are now awake and defeat the 12 HP slinger (6 + 6)!
+            IReadOnlyList<PlayFact> r3 = restored.Execute("quick", DeterministicRandom.Shared);
+            Assert.DoesNotContain(r3, f => f is RefusedFact);
+            Assert.Empty(restored.VisibleHostiles());
+        }
+    }
 }
