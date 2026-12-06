@@ -7,7 +7,7 @@
     "portrait": {
       "arms": -16,
       "legs": -5,
-      "forearms": 6,
+      "forearms": 8,
       "armPitch": -1
     }
   },
@@ -18,39 +18,40 @@
   "params_json": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med/orbit/vdtm/proxy_params.json",
   "fit_check_png": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med/orbit/vdtm/parametric_fit_check.png",
   "source_fit_check_png": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med/orbit/vdtm/source_fit_check.png",
-  "verts": 26340,
-  "tris": 51520,
+  "verts": 25984,
+  "tris": 50800,
   "part_tris": {
-    "body": 27588,
+    "body": 26868,
     "head": 17480,
     "hand_r": 3226,
     "hand_l": 3226
   },
-  "height_m": 1.6927,
-  "mean_iou": 0.9,
-  "front_source_iou": 0.9121,
+  "height_m": 1.6934,
+  "mean_iou": 0.8903,
+  "front_source_iou": 0.9046,
   "front_camera": {
     "spec": "puppet-portrait-camera/1",
     "size": [
       832,
       1216
     ],
-    "px_per_m": 705.3640887913849,
+    "px_per_m": 703.3243466007665,
     "origin_px": [
-      416.8850895747786,
+      416.87854563091963,
       1206.0
     ],
     "pitch_deg": 0.0,
     "from": "solved",
     "vs_outline": {
-      "scale": 0.995,
+      "scale": 0.9925,
       "dx_px": 0.0,
       "dy_px": -3.0
     }
   },
-  "mesh_sha": "0a2e18919adad06a",
-  "guide_mesh_sha": "0a2e18919adad06a",
+  "mesh_sha": "5106c43a2d765ea7",
+  "guide_mesh_sha": "5106c43a2d765ea7",
   "guide_matches_proxy": true,
-  "seconds": 21.5,
+  "body_from": "guide",
+  "seconds": 24.73,
   "edit_command": "puppet-studio orbit vdtm-proxy /home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med --parametric --backend rusty-human --preset mpfb-wayfarer --quality medium --surface styled"
 }
