@@ -1679,21 +1679,23 @@
     const skins = g.skins || [];
     const tilesets = g.tilesets || [];
     const soundBanks = g.soundBanks || [];
+    const attachments = g.attachments || [];
     const allItems = [
       ...tilesets.map((t) => ({ kind: "tileset", category: "tileset", id: t.id, title: t.name, subtitle: `${t.id} · ${t.frameWidth}×${t.frameHeight} · ${(t.tiles || []).length} glyphs`, targetKind: "definition", target: `tileset:${t.id}`, data: t })),
+      ...attachments.map((att) => ({ kind: "attachment", category: "attachment", id: att.id, title: att.name || att.localId, subtitle: `${att.socket} · ${att.mediaKind}${att.fx ? ` · fx:${shortId(att.fx)}` : ""}`, targetKind: "definition", target: `attachment:${att.id}`, data: att })),
       ...assets.filter((a) => a.category !== "tileset").map((a) => ({ kind: "asset", category: a.category || "picture", id: a.id, title: a.localId, subtitle: a.file, targetKind: "asset", target: a.id, data: a })),
       ...soundBanks.map((b) => ({ kind: "sound_bank", category: "audio", id: b.id, title: b.name || b.localId, subtitle: `sound_bank · ${(b.clips || []).length} clip${(b.clips || []).length === 1 ? "" : "s"} · pitch ${b.pitchMin.toFixed(2)}–${b.pitchMax.toFixed(2)}×`, targetKind: "definition", target: `sound_bank:${b.id}`, data: b })),
       ...skins.map((s) => ({ kind: "skin", category: "skin", id: s.id, title: s.name, subtitle: `${s.id} · ${s.file}`, targetKind: "definition", target: `skin:${s.id}`, data: s })),
     ];
 
     // Update category pill labels with counts
-    const catCounts = { all: allItems.length, tileset: tilesets.length, wall_set: 0, sprite: 0, portrait: 0, picture: 0, audio: soundBanks.length, skin: skins.length };
+    const catCounts = { all: allItems.length, tileset: tilesets.length, attachment: attachments.length, wall_set: 0, sprite: 0, portrait: 0, picture: 0, audio: soundBanks.length, skin: skins.length };
     for (const a of assets) {
       if (a.category === "tileset") continue;
       const cat = a.category || "picture";
       catCounts[cat] = (catCounts[cat] || 0) + 1;
     }
-    const catNames = { all: "All", tileset: "Tilesets", wall_set: "Wall Sets", sprite: "Sprites", portrait: "Portraits", picture: "Pictures & UI", audio: "Audio", skin: "UI Skins" };
+    const catNames = { all: "All", tileset: "Tilesets", wall_set: "Wall Sets", sprite: "Sprites", attachment: "Attachments", portrait: "Portraits", picture: "Pictures & UI", video: "Video", audio: "Audio", skin: "UI Skins" };
     document.querySelectorAll("#asset-category-pills .pill-btn").forEach((btn) => {
       const c = btn.dataset.assetCat;
       btn.textContent = `${catNames[c] || c} (${catCounts[c] || 0})`;
@@ -1748,6 +1750,17 @@
       const stage = el("div", { class: "asset-card-stage" });
       if (item.kind === "skin") {
         stage.appendChild(buildSkinPreviewElement(item.data, true));
+      } else if (item.kind === "attachment") {
+        const att = item.data;
+        if (att.spriteAsset) {
+          const img = el("img", { src: assetUrl(att.spriteAsset), alt: att.id, class: "sampling-linear" });
+          stage.appendChild(img);
+        } else {
+          const badge = el("div", { class: "audio-stage", style: "align-items:center;justify-content:center" });
+          badge.appendChild(el("div", { style: "font-size:26px" }, "⚔"));
+          badge.appendChild(el("div", { class: "audio-bank-status" }, att.meshFile || att.vdtmFile || att.mediaKind));
+          stage.appendChild(badge);
+        }
       } else if (item.kind === "sound_bank") {
         const audWrap = el("div", { class: "audio-stage" });
         audWrap.appendChild(createSoundBankAuditionWidget(item.data, true));
@@ -1854,6 +1867,9 @@
       const topBadges = el("div", { class: "asset-stage-badges" });
       if (item.kind === "skin") {
         topBadges.appendChild(el("span", { class: "asset-chip" }, item.data.isCampaignSkin ? "★ campaign skin" : "skin"));
+      } else if (item.kind === "attachment") {
+        topBadges.appendChild(el("span", { class: "asset-chip" }, `socket:${item.data.socket}`));
+        if (item.data.fx) topBadges.appendChild(el("span", { class: "asset-chip" }, "✦ fx"));
       } else if (item.kind === "sound_bank") {
         topBadges.appendChild(el("span", { class: "asset-chip" }, `sound_bank · ${(item.data.clips || []).length} clips`));
         if (item.data.bus) topBadges.appendChild(el("span", { class: "asset-chip" }, item.data.bus));
@@ -1907,6 +1923,7 @@
         document.querySelectorAll(".asset-card").forEach((c) => c.classList.remove("selected"));
         card.classList.add("selected");
         if (item.kind === "skin") inspectSkin(item.data);
+        else if (item.kind === "attachment") inspectAttachment(item.data);
         else if (item.kind === "sound_bank") inspectSoundBank(item.data);
         else if (item.kind === "tileset") inspectTileset(item.data);
         else inspectAsset(item.id);
@@ -2429,6 +2446,116 @@
     wrap.appendChild(btnRow);
     wrap.appendChild(statusLbl);
     return wrap;
+  }
+
+  function inspectAttachment(att) {
+    state.lastInspector = () => {
+      const fresh = (state.graph?.attachments || []).find((a) => a.id === att.id);
+      if (fresh) inspectAttachment(fresh);
+    };
+    const sections = [makeReviewPinCard("definition", `attachment:${att.id}`)];
+
+    if (att.spriteAsset) {
+      const prev = makeAssetPreviewSection("Attachment Sprite", att.spriteAsset);
+      if (prev) sections.push(prev);
+    }
+
+    // Direct-fix Grip / Offset / Rotation / Scale / FX Offset Nudge Bench
+    const nudgeSec = el("div", { class: "insp-section" });
+    nudgeSec.appendChild(el("h4", {}, "Socket & Grip Nudge (Direct Fix)"));
+    const grid = el("div", { class: "nudge-grid" });
+
+    const numInput = (val, step) => el("input", { type: "number", step: String(step), value: String(val), class: "nudge-input" });
+    const sockInput = el("input", { type: "text", value: att.socket || "hand_r", class: "nudge-input" });
+    const ox = numInput(att.offset?.[0] ?? 0, 0.01);
+    const oy = numInput(att.offset?.[1] ?? 0, 0.01);
+    const oz = numInput(att.offset?.[2] ?? 0, 0.01);
+    const rx = numInput(att.rotation?.[0] ?? 0, 1);
+    const ry = numInput(att.rotation?.[1] ?? 0, 1);
+    const rz = numInput(att.rotation?.[2] ?? 0, 1);
+    const sc = numInput(att.scale ?? 1, 0.05);
+    const ht = numInput(att.height ?? 0.45, 0.02);
+    const pu = numInput(att.pivot?.[0] ?? 0.5, 0.02);
+    const pv = numInput(att.pivot?.[1] ?? 0.25, 0.02);
+    const fxX = numInput(att.fxOffset?.[0] ?? 0, 0.01);
+    const fxY = numInput(att.fxOffset?.[1] ?? 0.18, 0.01);
+    const fxZ = numInput(att.fxOffset?.[2] ?? 0, 0.01);
+
+    const addRow = (label, ...inputs) => {
+      const r = el("div", { class: "nudge-row" });
+      r.appendChild(el("span", { class: "nudge-label" }, label));
+      const box = el("div", { class: "nudge-inputs" });
+      for (const inp of inputs) box.appendChild(inp);
+      r.appendChild(box);
+      grid.appendChild(r);
+    };
+    addRow("Socket", sockInput);
+    addRow("Offset XYZ", ox, oy, oz);
+    addRow("Rot PYR°", rx, ry, rz);
+    addRow("Scale / H", sc, ht);
+    addRow("Pivot UV", pu, pv);
+    addRow("FX XYZ", fxX, fxY, fxZ);
+    nudgeSec.appendChild(grid);
+
+    const status = el("div", { class: "audio-bank-status", style: "margin-top:6px" }, "Writes directly back to the attachment JSON definition.");
+    const saveBtn = el("button", { class: "btn btn-primary btn-sm", type: "button", style: "margin-top:8px" }, "Save Nudge to Definition");
+    saveBtn.addEventListener("click", async () => {
+      saveBtn.disabled = true;
+      status.textContent = "Saving…";
+      try {
+        const payload = {
+          id: att.id,
+          socket: sockInput.value.trim() || att.socket,
+          offset: [Number(ox.value), Number(oy.value), Number(oz.value)],
+          rotation: [Number(rx.value), Number(ry.value), Number(rz.value)],
+          scale: Number(sc.value),
+          height: Number(ht.value),
+          pivot: [Number(pu.value), Number(pv.value)],
+          fxOffset: [Number(fxX.value), Number(fxY.value), Number(fxZ.value)],
+        };
+        const res = await fetch(apiUrl("attachments/nudge"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          status.textContent = `Error: ${data.error || res.status}`;
+        } else {
+          status.textContent = "Saved to definition JSON & reloaded.";
+          await loadGraph(false);
+        }
+      } catch (err) {
+        status.textContent = `Error: ${err.message}`;
+      } finally {
+        saveBtn.disabled = false;
+      }
+    });
+    nudgeSec.appendChild(saveBtn);
+    nudgeSec.appendChild(status);
+    sections.push(nudgeSec);
+
+    sections.push(makeKvSection("Attachment Metadata", [
+      ["ID", att.id],
+      ["Socket", att.socket],
+      ["Media", att.mediaKind],
+      ["Mesh / VDTM", att.meshFile || att.vdtmFile || null],
+      ["Hand Pose", att.handPose],
+      ["Enchant FX", att.fx || "none"],
+      ["File", att.file],
+    ]));
+
+    if (att.usedBy?.length) {
+      const useSec = el("div", { class: "insp-section" });
+      useSec.appendChild(el("h4", {}, `Bound By (${att.usedBy.length})`));
+      const row = el("div", { class: "insp-actions" });
+      for (const ref of att.usedBy) row.appendChild(el("span", { class: "asset-chip" }, ref));
+      useSec.appendChild(row);
+      sections.push(useSec);
+    }
+
+    sections.push(makeJsonSection(att.id, "attachment"));
+    setInspector("ATTACHMENT", att.id, sections);
   }
 
   function inspectSoundBank(bank) {

@@ -125,7 +125,11 @@ internal sealed class SceneView : IDisposable
     private SpritePlayback? _picturePlayback;
     private readonly PlaybackFrames _frames;
     private readonly EnvironmentalFx _fx;
+    private readonly AttachmentHost _attachmentHost;
+    private readonly SocketAttachments _partyLeaderAttachments;
     private AppearanceFact[] _published = [];
+    private MeshJointAttachment[] _publishedAttachments = [];
+    private HashSet<ulong> _publishedIds = [];
 
     public SceneView(IEngineContext engine, ModuleLibrary library)
     {
@@ -177,10 +181,12 @@ internal sealed class SceneView : IDisposable
                 false,
                 new Vector3(0.76f, 0.68f, 0.60f))));
         _torchLight = engine.Graphics.CreateLight(TorchRequest(false, Vector3.Zero));
-        _combat = new CombatScene(engine.Graphics, _plain);
-        _paperdoll = new Paperdoll(engine);
         _frames = new PlaybackFrames(engine.Graphics);
         _fx = new EnvironmentalFx(engine);
+        _attachmentHost = new AttachmentHost(engine, library, _fx, (set, asset) => ArtFor(set, asset)?.Texture);
+        _combat = new CombatScene(engine.Graphics, _plain, _attachmentHost);
+        _paperdoll = new Paperdoll(engine, _attachmentHost);
+        _partyLeaderAttachments = new SocketAttachments(_attachmentHost, 800_100, 810_100, 850);
     }
 
     /// <summary>Opens the product's <c>vdtm.wgsl</c> shader early so worker compilation begins before the first fight.</summary>
@@ -193,6 +199,7 @@ internal sealed class SceneView : IDisposable
     public void Show(GameSession session)
     {
         List<AppearanceFact> facts = [];
+        List<MeshJointAttachment> jointAttachments = [];
         bool paperdoll = false;
         _showingCombat = false;
         _showingArea = false;
@@ -226,7 +233,8 @@ internal sealed class SceneView : IDisposable
                     CombatBackdrop(rules, session.Set, state, pending.Event),
                     RoomWalls(rules, session.Set, state.Area),
                     facts,
-                    tiledFloor);
+                    tiledFloor,
+                    jointAttachments);
                 FitCombatCamera(force: true);
             }
             else if (session.Screen == Screen.Play)
@@ -256,7 +264,7 @@ internal sealed class SceneView : IDisposable
                     ShowOverheadFog(runner, state.Area, overheadTm!, lighting, facts);
                     SetOverheadCamera(state.Area.QualifiedId, new Vector3(state.X + 0.5f, 0f, state.Y + 0.5f), state.Facing);
                     ConfigureOverheadTorch(dark, lighting, CurrentCameraEye());
-                    ShowPartyLeader(rules, session.Set, runner, state, facts);
+                    ShowPartyLeader(rules, session.Set, runner, state, facts, jointAttachments);
                     FitOverheadCamera(force: true);
                 }
                 else
@@ -273,9 +281,9 @@ internal sealed class SceneView : IDisposable
                     paperdoll = true;
                     Character character = state.Party[member];
                     CombatLook? look = CharacterFigure.Dress(rules, character) is FigureDress dress && SpriteArtOf(rules, session.Set, dress.Sheet) is SpriteArt dressed
-                        ? new CombatLook(dressed, dress.Params)
+                        ? new CombatLook(dressed, dress.Params, dress.MountedAttachments, rules, session.Set)
                         : null;
-                    _paperdoll.Show(look, facts);
+                    _paperdoll.Show(look, facts, jointAttachments);
                 }
 
                 if (!paperdoll)
@@ -343,13 +351,26 @@ internal sealed class SceneView : IDisposable
             _cameraAreaId = null;
         }
 
-        _published = facts.ToArray();
-        _engine.Graphics.PublishSnapshot(_published);
+        PublishScene(facts, jointAttachments);
         _frames.Published();
         _combat.ReleaseRetired();
         _fx.ReleaseRetired();
         _paperdoll.ReleaseRetired();
+        _partyLeaderAttachments.ReleaseRetired();
         ReleaseRetired();
+    }
+
+    private void PublishScene(List<AppearanceFact> facts, List<MeshJointAttachment> jointAttachments)
+    {
+        AppearanceFact[] next = facts.ToArray();
+        MeshJointAttachment[] nextAttachments = jointAttachments.ToArray();
+        HashSet<ulong> nextIds = next.Select(fact => fact.ObjectId).ToHashSet();
+        ulong[] removed = _publishedIds.Where(id => !nextIds.Contains(id)).ToArray();
+
+        _published = next;
+        _publishedAttachments = nextAttachments;
+        _publishedIds = nextIds;
+        _engine.Graphics.PublishChanges(new AppearanceChangesRequest(_published, removed, _publishedAttachments));
     }
 
     /// <summary>
@@ -411,12 +432,16 @@ internal sealed class SceneView : IDisposable
             if (!_showingPaperdoll)
             {
                 changed |= _fx.Tick(_frames);
+                if (_showingOverhead)
+                {
+                    changed |= _partyLeaderAttachments.Tick(_frames, _partyLeaderVdtm, PartyLeaderTransform(CurrentCameraEye()), visible: true);
+                }
             }
         }
 
         if (changed)
         {
-            _engine.Graphics.PublishSnapshot(_published);
+            _engine.Graphics.PublishChanges(new AppearanceChangesRequest(_published, Array.Empty<ulong>(), _publishedAttachments));
         }
     }
 
@@ -590,7 +615,7 @@ internal sealed class SceneView : IDisposable
         return false;
     }
 
-    private void ShowPartyLeader(RuleSet rules, ModuleSet set, CampaignRunner runner, CampaignState state, List<AppearanceFact> facts)
+    private void ShowPartyLeader(RuleSet rules, ModuleSet set, CampaignRunner runner, CampaignState state, List<AppearanceFact> facts, List<MeshJointAttachment> jointAttachments)
     {
         Definition? overrideSheet = runner.ActivePartySprite();
         FigureDress? dress = overrideSheet is null && state.Party.FirstOrDefault() is Character leader
@@ -629,14 +654,19 @@ internal sealed class SceneView : IDisposable
             _partyLeaderVdtm.ApplyWardrobe(held, _retired);
         }
 
+        _partyLeaderAttachments.Sync(rules, set, dress?.MountedAttachments);
+
         Transform placement = PartyLeaderTransform(CurrentCameraEye());
         if (_partyLeaderVdtm is not null)
         {
             _partyLeaderVdtm.EmitFacts(placement, true, facts);
+            _partyLeaderAttachments.EmitFacts(_partyLeaderVdtm, _partyLeaderArt, placement, _partyLeaderFacingRight, true, facts, jointAttachments);
         }
         else if (_partyLeader is not null)
         {
             facts.Add(new AppearanceFact(PartyLeaderObject, false, 0, placement, _partyLeader, true, RenderLayer.Scene));
+            Transform hostTx = new(placement.Translation, Quaternion.Identity, Vector3.One);
+            _partyLeaderAttachments.EmitFacts(null, _partyLeaderArt, hostTx, _partyLeaderFacingRight, true, facts, jointAttachments);
         }
     }
 
@@ -664,6 +694,7 @@ internal sealed class SceneView : IDisposable
 
     private void RetirePartyLeader()
     {
+        _partyLeaderAttachments.Clear();
         if (_partyLeaderVdtm is not null)
         {
             _retired.AddRange(_partyLeaderVdtm.RetireAndReleaseInstances());
@@ -1025,9 +1056,11 @@ internal sealed class SceneView : IDisposable
     public void Dispose()
     {
         // Nothing may still be published when it is released.
-        _engine.Graphics.PublishSnapshot(Array.Empty<AppearanceFact>());
+        _engine.Graphics.PublishChanges(new AppearanceChangesRequest(Array.Empty<AppearanceFact>(), _publishedIds.ToArray(), Array.Empty<MeshJointAttachment>()));
+        _publishedIds.Clear();
         _combat.Dispose();
         _paperdoll.Dispose();
+        _partyLeaderAttachments.Dispose();
         _fx.Dispose();
         StopPicture();
         RetirePartyLeader();
@@ -1850,7 +1883,7 @@ internal sealed class SceneView : IDisposable
         if (source?.PartyIndex is int partyIndex && partyIndex < state.Party.Count)
         {
             return CharacterFigure.Dress(rules, state.Party[partyIndex]) is FigureDress dress && SpriteArtOf(rules, set, dress.Sheet) is SpriteArt dressed
-                ? new CombatLook(dressed, dress.Params)
+                ? new CombatLook(dressed, dress.Params, dress.MountedAttachments, rules, set)
                 : null;
         }
 

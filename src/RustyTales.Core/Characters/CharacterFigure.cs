@@ -5,12 +5,23 @@ using RustyTales.Core.Rules;
 
 namespace RustyTales.Core.Characters;
 
+/// <summary>One decoupled equipment attachment currently mounted on a character's socket.</summary>
+public sealed record EquippedAttachment(string Socket, Definition Attachment, Definition Item, Definition? FxOverride = null);
+
 /// <summary>
 /// What a character's figure wears: the sheet it is drawn with, each wardrobe
-/// choice by param with what chose it, and the puppet param values those
-/// choices set on that sheet's puppet.
+/// choice by param with what chose it, the puppet param values those choices
+/// set on that sheet's puppet, and any decoupled socket attachments from
+/// equipped items.
 /// </summary>
-public sealed record FigureDress(Definition Sheet, IReadOnlyList<WornChoice> Worn, IReadOnlyDictionary<string, int> Params);
+public sealed record FigureDress(
+    Definition Sheet,
+    IReadOnlyList<WornChoice> Worn,
+    IReadOnlyDictionary<string, int> Params,
+    IReadOnlyList<EquippedAttachment>? Attachments = null)
+{
+    public IReadOnlyList<EquippedAttachment> MountedAttachments => Attachments ?? [];
+}
 
 /// <summary>One wardrobe choice on a figure: the param, the choice, and the item that put it on (null for the character's own look).</summary>
 public sealed record WornChoice(string Param, string Choice, Definition? Item);
@@ -50,18 +61,29 @@ public static class CharacterFigure
         }
 
         HashSet<string> byItem = [];
+        HashSet<string> claimedSockets = new(StringComparer.Ordinal);
+        List<EquippedAttachment> attachments = [];
         foreach (Definition item in character.Equipment)
         {
-            if (!rules.Wears.TryGetValue(item, out IReadOnlyDictionary<string, string>? wears))
+            if (rules.Wears.TryGetValue(item, out IReadOnlyDictionary<string, string>? wears))
             {
-                continue;
+                foreach ((string param, string choice) in wears)
+                {
+                    if (byItem.Add(param))
+                    {
+                        worn[param] = new WornChoice(param, choice, item);
+                    }
+                }
             }
 
-            foreach ((string param, string choice) in wears)
+            if (rules.ItemAttachments.TryGetValue(item, out IReadOnlyList<RuleSet.ItemAttachmentBinding>? itemAtts))
             {
-                if (byItem.Add(param))
+                foreach (RuleSet.ItemAttachmentBinding binding in itemAtts)
                 {
-                    worn[param] = new WornChoice(param, choice, item);
+                    if (claimedSockets.Add(binding.Socket))
+                    {
+                        attachments.Add(new EquippedAttachment(binding.Socket, binding.Attachment, item, binding.FxOverride));
+                    }
                 }
             }
         }
@@ -79,7 +101,7 @@ public static class CharacterFigure
             }
         }
 
-        return new FigureDress(sheet, shown, values);
+        return new FigureDress(sheet, shown, values, attachments);
     }
 
     /// <summary>A sheet's wardrobe: each param's choices in order (empty when it has none).</summary>

@@ -676,6 +676,76 @@ internal sealed class VdtmFigure
     private VdtmHandPose _leftHand = VdtmHandPose.BakedOpen;
     private bool _stickyFaceMode;
 
+    public ulong PrimaryObjectId => _objectId;
+
+    public AnimationInstance? PrimaryInstance => _primaryInstance;
+
+    public VdtmVariant? BodyVariant => _bodyVariant;
+
+    /// <summary>
+    /// Resolves a logical socket name (for example <c>hand_r</c>, <c>hand_l</c>, <c>back</c>)
+    /// to a concrete joint on this VDTM figure's skeleton, checking authored <c>sockets</c> first
+    /// and falling back to the standard humanoid rig bone names.
+    /// </summary>
+    public (string BoneName, int BoneIndex, Vector3 RestPos)? ResolveSocket(string socketName)
+    {
+        if (_bodyVariant is null)
+        {
+            return null;
+        }
+
+        string normalized = socketName.Trim().ToLowerInvariant();
+        string[] aliases = normalized switch
+        {
+            "hand_r" => ["hand_r", "weapon_r"],
+            "weapon_r" => ["weapon_r", "hand_r"],
+            "hand_l" or "offhand" => ["hand_l", "weapon_l", "offhand"],
+            "weapon_l" => ["weapon_l", "hand_l"],
+            _ => [normalized],
+        };
+
+        ReadOnlySpan<AnimationJointInfo> joints = _animation.ReadJoints(_bodyVariant.Mesh).Span;
+        foreach (string alias in aliases)
+        {
+            if (_bodyVariant.Sockets.TryGetValue(alias, out VdtmSocket sock))
+            {
+                string bone = sock.BoneName;
+                int index = sock.BoneIndex;
+                if (string.IsNullOrEmpty(bone) && index >= 0 && index < joints.Length)
+                {
+                    bone = joints[index].Id;
+                }
+
+                if (!string.IsNullOrEmpty(bone))
+                {
+                    return (bone, index, sock.RestPos);
+                }
+            }
+        }
+
+        string? fallbackBone = normalized switch
+        {
+            "hand_r" or "weapon_r" => "forearm_r",
+            "hand_l" or "weapon_l" or "offhand" => "forearm_l",
+            "back" => "spine2",
+            "head" => "head",
+            "waist" => "pelvis",
+            _ => null,
+        };
+        if (fallbackBone is not null)
+        {
+            for (int i = 0; i < joints.Length; i++)
+            {
+                if (string.Equals(joints[i].Id, fallbackBone, StringComparison.OrdinalIgnoreCase))
+                {
+                    return (joints[i].Id, i, Vector3.Zero);
+                }
+            }
+        }
+
+        return null;
+    }
+
     public VdtmFigure(IAnimationService animation, VdtmShader shader, VdtmArt art, ulong objectId, ulong headObjectId)
     {
         _animation = animation;

@@ -636,7 +636,7 @@ internal sealed class EnvironmentalFx : IDisposable
         _ownedResources.Clear();
     }
 
-    private RenderResource GetSoftDotTexture()
+    internal RenderResource GetSoftDotTexture()
     {
         if (_softDotTexture is not null)
         {
@@ -649,7 +649,7 @@ internal sealed class EnvironmentalFx : IDisposable
         return _softDotTexture;
     }
 
-    private RenderResource GetPixelSquareTexture()
+    internal RenderResource GetPixelSquareTexture()
     {
         if (_pixelSquareTexture is not null)
         {
@@ -662,7 +662,7 @@ internal sealed class EnvironmentalFx : IDisposable
         return _pixelSquareTexture;
     }
 
-    private static PresentationParticleScalarKey[] ParseSizeCurve(JsonElement p)
+    internal static PresentationParticleScalarKey[] ParseSizeCurve(JsonElement p)
     {
         if (p.TryGetProperty("size_curve", out JsonElement curve) && curve.GetArrayLength() > 0)
         {
@@ -674,7 +674,7 @@ internal sealed class EnvironmentalFx : IDisposable
         return [new PresentationParticleScalarKey(0f, 0.08f), new PresentationParticleScalarKey(1f, 0.01f)];
     }
 
-    private static PresentationParticleColorKey[] ParseColorCurve(JsonElement p)
+    internal static PresentationParticleColorKey[] ParseColorCurve(JsonElement p)
     {
         if (p.TryGetProperty("color_curve", out JsonElement curve) && curve.GetArrayLength() > 0)
         {
@@ -686,7 +686,7 @@ internal sealed class EnvironmentalFx : IDisposable
         return [new PresentationParticleColorKey(0f, new Color(1f, 1f, 1f, 0.9f)), new PresentationParticleColorKey(1f, new Color(1f, 1f, 1f, 0f))];
     }
 
-    private static LightRequest PointLightRequest(ulong id, bool enabled, Vector3 position, Vector3 color, float intensity, float range) =>
+    internal static LightRequest PointLightRequest(ulong id, bool enabled, Vector3 position, Vector3 color, float intensity, float range) =>
         new(id, false, 0, new LightDescriptor(
             LightKind.Point,
             color,
@@ -701,24 +701,24 @@ internal sealed class EnvironmentalFx : IDisposable
             0f,
             LightShadowIntent.Disabled));
 
-    private static float OptionalFloat(JsonElement obj, string name, float fallback) =>
+    internal static float OptionalFloat(JsonElement obj, string name, float fallback) =>
         obj.TryGetProperty(name, out JsonElement el) ? (float)el.GetDouble() : fallback;
 
-    private static int OptionalInt(JsonElement obj, string name, int fallback) =>
+    internal static int OptionalInt(JsonElement obj, string name, int fallback) =>
         obj.TryGetProperty(name, out JsonElement el) ? el.GetInt32() : fallback;
 
-    private static bool OptionalBool(JsonElement obj, string name, bool fallback) =>
+    internal static bool OptionalBool(JsonElement obj, string name, bool fallback) =>
         obj.TryGetProperty(name, out JsonElement el) ? el.GetBoolean() : fallback;
 
-    private static Vector3 OptionalVec3(JsonElement obj, string name, Vector3 fallback) =>
+    internal static Vector3 OptionalVec3(JsonElement obj, string name, Vector3 fallback) =>
         obj.TryGetProperty(name, out JsonElement el)
             ? new Vector3((float)el[0].GetDouble(), (float)el[1].GetDouble(), (float)el[2].GetDouble())
             : fallback;
 
-    private static Color ParseColor(JsonElement obj, string name, Color fallback) =>
+    internal static Color ParseColor(JsonElement obj, string name, Color fallback) =>
         obj.TryGetProperty(name, out JsonElement el) ? ParseHexColor(el.GetString()!) : fallback;
 
-    private static Color ParseHexColor(string hex)
+    internal static Color ParseHexColor(string hex)
     {
         string raw = hex.TrimStart('#');
         if (raw.Length == 3)
@@ -738,7 +738,7 @@ internal sealed class EnvironmentalFx : IDisposable
         return new Color(ToLinear(cr), ToLinear(cg), ToLinear(cb), ca);
     }
 
-    private static Vector3 ParseRgb(string hex)
+    internal static Vector3 ParseRgb(string hex)
     {
         Color c = ParseHexColor(hex);
         return new Vector3(c.R, c.G, c.B);

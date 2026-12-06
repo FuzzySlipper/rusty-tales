@@ -19,22 +19,28 @@ internal sealed class Paperdoll : IDisposable
     private const ulong FigureObject = 4;
     private const ulong VdtmFigureObject = 14;
     private const ulong HeadFigureObject = 15;
+    private const ulong AttachmentObjectBase = 800_000;
+    private const ulong AttachmentEmitterBase = 810_000;
+    private const ulong AttachmentLightBase = 800;
 
     // Below the world, out of every other camera's sight, and the world out of this one's.
     private static readonly Vector3 Stage = new(0, -500, 0);
 
     private readonly IEngineContext _engine;
+    private readonly SocketAttachments _attachments;
     private readonly List<IDisposable> _retired = [];
     private SpriteArt? _art;
     private Appearance? _figure;
     private VdtmFigure? _vdtmFigure;
     private SpritePlayback? _playback;
+    private Transform _lastPlacement = new(Stage, Quaternion.Identity, Vector3.One);
     private IReadOnlyDictionary<string, int> _held = new Dictionary<string, int>();
     private ulong? _fitted;
 
-    public Paperdoll(IEngineContext engine)
+    public Paperdoll(IEngineContext engine, AttachmentHost attachmentHost)
     {
         _engine = engine;
+        _attachments = new SocketAttachments(attachmentHost, AttachmentObjectBase, AttachmentEmitterBase, AttachmentLightBase);
         Camera = engine.CameraView.CreateCamera(Descriptor(1, 1));
         engine.CameraView.SetViewportAnchor(new CameraViewportAnchorRequest(Camera, Anchor));
     }
@@ -42,7 +48,7 @@ internal sealed class Paperdoll : IDisposable
     public Camera Camera { get; }
 
     /// <summary>Draws <paramref name="look"/> (nothing for null: the panel shows the portrait) and adds it to <paramref name="facts"/>.</summary>
-    public void Show(CombatLook? look, List<AppearanceFact> facts)
+    public void Show(CombatLook? look, List<AppearanceFact> facts, List<MeshJointAttachment> jointAttachments)
     {
         if (look?.Art != _art)
         {
@@ -72,15 +78,21 @@ internal sealed class Paperdoll : IDisposable
             }
         }
 
+        _attachments.Sync(look?.Rules, look?.Set, look?.Attachments);
+
         if (_art is SpriteArt shown)
         {
             if (_vdtmFigure is not null && shown.Vdtm is VdtmArt vdtm)
             {
-                _vdtmFigure.EmitFacts(vdtm.PlacementFor(Stage, shown.Height, yawRadians: -0.25f), true, facts);
+                _lastPlacement = vdtm.PlacementFor(Stage, shown.Height, yawRadians: -0.25f);
+                _vdtmFigure.EmitFacts(_lastPlacement, true, facts);
+                _attachments.EmitFacts(_vdtmFigure, shown, _lastPlacement, faceRight: true, visible: true, facts, jointAttachments);
             }
             else if (_figure is Appearance drawn)
             {
-                facts.Add(new AppearanceFact(FigureObject, false, 0, new Transform(Stage, Quaternion.Identity, shown.Scale(faceRight: true)), drawn, true, RenderLayer.Scene));
+                _lastPlacement = new Transform(Stage, Quaternion.Identity, shown.Scale(faceRight: true));
+                facts.Add(new AppearanceFact(FigureObject, false, 0, _lastPlacement, drawn, true, RenderLayer.Scene));
+                _attachments.EmitFacts(null, shown, new Transform(Stage, Quaternion.Identity, Vector3.One), faceRight: true, visible: true, facts, jointAttachments);
             }
         }
 
@@ -96,12 +108,14 @@ internal sealed class Paperdoll : IDisposable
             changed |= frames.Advance(sprite);
         }
 
+        changed |= _attachments.Tick(frames, _vdtmFigure, _lastPlacement, visible: _art is not null);
         return changed;
     }
 
     /// <summary>Lets go of the figure; call when the inventory closes.</summary>
     public void Hide()
     {
+        _attachments.Clear();
         Retire();
         _art = null;
         _fitted = null;
@@ -110,6 +124,7 @@ internal sealed class Paperdoll : IDisposable
     /// <summary>Disposes figures retired since the last call, once nothing published shows them.</summary>
     public void ReleaseRetired()
     {
+        _attachments.ReleaseRetired();
         foreach (IDisposable retired in _retired)
         {
             retired.Dispose();
@@ -177,6 +192,7 @@ internal sealed class Paperdoll : IDisposable
 
     public void Dispose()
     {
+        _attachments.Dispose();
         Retire();
         ReleaseRetired();
         Camera.Dispose();

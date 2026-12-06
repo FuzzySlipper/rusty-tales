@@ -127,6 +127,12 @@ internal sealed class WorkbenchModule : IDisposable
             return;
         }
 
+        if (path == "/api/attachments/nudge" && request.HttpMethod.Equals("POST", StringComparison.OrdinalIgnoreCase))
+        {
+            HandleAttachmentNudge(request, response);
+            return;
+        }
+
         if (path == "/api/graph")
         {
             bool reload = string.Equals(request.QueryString["reload"], "1", StringComparison.Ordinal)
@@ -726,6 +732,76 @@ internal sealed class WorkbenchModule : IDisposable
         }
 
         WriteJson(response, 404, new { ok = false, error = $"Unknown playtest endpoint {method} {path}." });
+    }
+
+    private void HandleAttachmentNudge(HttpListenerRequest request, HttpListenerResponse response)
+    {
+        using StreamReader reader = new(request.InputStream, request.ContentEncoding);
+        string body = reader.ReadToEnd();
+        JsonDocument parsed;
+        try
+        {
+            parsed = JsonDocument.Parse(body);
+        }
+        catch (JsonException exception)
+        {
+            WriteJson(response, 400, new { ok = false, error = $"Invalid JSON: {exception.Message}" });
+            return;
+        }
+
+        using (parsed)
+        {
+            JsonElement root = parsed.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("id", out JsonElement idEl) || idEl.GetString() is not string id)
+            {
+                WriteJson(response, 400, new { ok = false, error = "Expected JSON object with string 'id'." });
+                return;
+            }
+
+            GraphAttachment? att = (CurrentGraph.Attachments ?? [])
+                .FirstOrDefault(a => string.Equals(a.Id, id, StringComparison.Ordinal) || string.Equals(a.LocalId, id, StringComparison.Ordinal));
+            if (att is null)
+            {
+                WriteJson(response, 404, new { ok = false, error = $"Attachment '{id}' not found." });
+                return;
+            }
+
+            static double[]? ReadVec(JsonElement obj, string prop, int len)
+            {
+                if (!obj.TryGetProperty(prop, out JsonElement arr) || arr.ValueKind != JsonValueKind.Array || arr.GetArrayLength() != len)
+                {
+                    return null;
+                }
+
+                double[] res = new double[len];
+                for (int i = 0; i < len; i++)
+                {
+                    res[i] = arr[i].GetDouble();
+                }
+
+                return res;
+            }
+
+            string? socket = root.TryGetProperty("socket", out JsonElement sockEl) && sockEl.ValueKind == JsonValueKind.String ? sockEl.GetString() : null;
+            double[]? offset = ReadVec(root, "offset", 3);
+            double[]? rotation = ReadVec(root, "rotation", 3);
+            double? scale = root.TryGetProperty("scale", out JsonElement scEl) && scEl.ValueKind == JsonValueKind.Number ? scEl.GetDouble() : null;
+            double[]? pivot = ReadVec(root, "pivot", 2);
+            double? height = root.TryGetProperty("height", out JsonElement hEl) && hEl.ValueKind == JsonValueKind.Number ? hEl.GetDouble() : null;
+            string? handPose = root.TryGetProperty("handPose", out JsonElement hpEl) && hpEl.ValueKind == JsonValueKind.String ? hpEl.GetString() : null;
+            double[]? fxOffset = ReadVec(root, "fxOffset", 3);
+
+            string? problem = AttachmentEditor.Nudge(att.File, att.LocalId, new AttachmentNudge(socket, offset, rotation, scale, pivot, height, handPose, null, false, fxOffset));
+            if (problem is not null)
+            {
+                WriteJson(response, 400, new { ok = false, error = problem });
+                return;
+            }
+
+            ModuleGraph fresh = Reload();
+            GraphAttachment? updated = (fresh.Attachments ?? []).FirstOrDefault(a => a.Id == att.Id);
+            WriteJson(response, 200, new { ok = true, attachment = updated });
+        }
     }
 
     private void HandleDefinition(HttpListenerRequest request, HttpListenerResponse response)

@@ -24,6 +24,12 @@ public static partial class DefinitionTypes
                 "With item: the wardrobe choices a character's figure wears while the item is equipped, for example { \"outfit\": \"plate\" }: "
                 + "params and choices of the figure sheets' \"wardrobe\". They take the place of the character's own look choices for those params; "
                 + "when two equipped items set one param, the one listed first in the character's equipment wins. A sheet without that choice draws its own."),
+            new("attachment", new ReferenceKind("attachment"), false,
+                "With item: standalone equipment attachment (weapon, shield, torch, staff) mounted on its socket while the item is equipped."),
+            new("attachments", new MapKind(new TextKind(), new ReferenceKind("attachment")), false,
+                "With item: per-socket attachment map overriding or combining sockets (for example { \"hand_r\": \"art:blade\", \"hand_l\": \"art:buckler\" }). Mutually exclusive with \"attachment\"."),
+            new("fx", new ReferenceKind("fx"), false,
+                "With item (and attachment/attachments): optional looping enchantment fx overlay applied to the mounted attachment(s), overriding the attachment's own fx."),
         ],
         """
         { "type": "figure", "id": "skeleton", "monster": "classic:skeleton", "sprite": "placeholder-art:skeleton", "icon": "placeholder-art:skull" }

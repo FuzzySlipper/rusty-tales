@@ -950,6 +950,37 @@ pre.json-block {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.nudge-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.nudge-row {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  align-items: center;
+  gap: 6px;
+}
+.nudge-label {
+  font-size: 10.5px;
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+}
+.nudge-inputs {
+  display: flex;
+  gap: 4px;
+}
+.nudge-input {
+  width: 100%;
+  min-width: 0;
+  padding: 3px 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-inset, #0e1118);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
 
 .asset-card-body {
   padding: 9px 11px;

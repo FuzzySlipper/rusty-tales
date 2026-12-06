@@ -30,7 +30,29 @@ public sealed record ModuleGraph(
     IReadOnlyList<GraphTileset>? Tilesets = null,
     IReadOnlyList<GraphEncounter>? Encounters = null,
     IReadOnlyList<GraphStyle>? Styles = null,
-    IReadOnlyList<GraphSoundBank>? SoundBanks = null);
+    IReadOnlyList<GraphSoundBank>? SoundBanks = null,
+    IReadOnlyList<GraphAttachment>? Attachments = null);
+
+public sealed record GraphAttachment(
+    string Id,
+    string LocalId,
+    string Name,
+    string Module,
+    string File,
+    string Socket,
+    string MediaKind,
+    string? SpriteAsset,
+    string? MeshFile,
+    string? VdtmFile,
+    double Height,
+    double Scale,
+    double[] Pivot,
+    double[] Offset,
+    double[] Rotation,
+    string HandPose,
+    string? Fx,
+    double[] FxOffset,
+    IReadOnlyList<string> UsedBy);
 
 public sealed record GraphSoundBank(
     string Id,
@@ -1412,6 +1434,26 @@ public static class ModuleGraphBuilder
             .Select(bank => BuildGraphSoundBank(rules, bank, soundBankUsage[bank.QualifiedId]))
             .ToList();
 
+        Dictionary<string, HashSet<string>> attachmentUsage = rules.OfType(DefinitionTypes.Attachment)
+            .ToDictionary(def => def.QualifiedId, _ => new HashSet<string>(StringComparer.Ordinal), StringComparer.Ordinal);
+        foreach (Definition def in rules.Definitions)
+        {
+            foreach (ReferenceSite site in def.References)
+            {
+                if (site.Kind is ReferenceKind { DefinitionType: "attachment" }
+                    && TryRef(rules, def, site.JsonPath) is Definition resolved
+                    && attachmentUsage.TryGetValue(resolved.QualifiedId, out HashSet<string>? users))
+                {
+                    users.Add($"{def.Type.Name}:{def.QualifiedId}");
+                }
+            }
+        }
+
+        List<GraphAttachment> graphAttachments = rules.OfType(DefinitionTypes.Attachment)
+            .OrderBy(def => def.QualifiedId, StringComparer.Ordinal)
+            .Select(att => BuildGraphAttachment(rules, att, attachmentUsage[att.QualifiedId]))
+            .ToList();
+
         GraphCounts counts = new(
             graphAreas.Count,
             graphEvents.Count,
@@ -1444,7 +1486,46 @@ public static class ModuleGraphBuilder
             graphTilesets,
             graphEncounters,
             graphStyles,
-            graphSoundBanks);
+            graphSoundBanks,
+            graphAttachments);
+    }
+
+    private static GraphAttachment BuildGraphAttachment(RuleSet rules, Definition att, HashSet<string> usedBy)
+    {
+        JsonElement j = att.Json;
+        string mediaKind = j.TryGetProperty("sprite", out _) ? "sprite" : j.TryGetProperty("mesh", out _) ? "mesh" : "vdtm";
+        string? spriteAsset = TryRef(rules, att, "$.sprite")?.QualifiedId;
+        string? meshFile = TryString(j, "mesh");
+        string? vdtmFile = TryString(j, "vdtm");
+        double height = j.TryGetProperty("height", out JsonElement h) ? h.GetDouble() : 0.45;
+        double scale = j.TryGetProperty("scale", out JsonElement s) ? s.GetDouble() : 1.0;
+        double[] pivot = j.TryGetProperty("pivot", out JsonElement p) ? [p[0].GetDouble(), p[1].GetDouble()] : [0.5, 0.25];
+        double[] offset = j.TryGetProperty("offset", out JsonElement o) ? [o[0].GetDouble(), o[1].GetDouble(), o[2].GetDouble()] : [0, 0, 0];
+        double[] rotation = j.TryGetProperty("rotation", out JsonElement r) ? [r[0].GetDouble(), r[1].GetDouble(), r[2].GetDouble()] : [0, 0, 0];
+        string handPose = TryString(j, "hand_pose") ?? "auto";
+        string? fx = TryRef(rules, att, "$.fx")?.QualifiedId;
+        double[] fxOffset = j.TryGetProperty("fx_offset", out JsonElement fo) ? [fo[0].GetDouble(), fo[1].GetDouble(), fo[2].GetDouble()] : [0, 0.18, 0];
+
+        return new GraphAttachment(
+            att.QualifiedId,
+            att.Id,
+            TryString(j, "name") ?? att.Id,
+            att.Module,
+            att.File,
+            j.GetProperty("socket").GetString()!,
+            mediaKind,
+            spriteAsset,
+            meshFile,
+            vdtmFile,
+            height,
+            scale,
+            pivot,
+            offset,
+            rotation,
+            handPose,
+            fx,
+            fxOffset,
+            usedBy.OrderBy(x => x, StringComparer.Ordinal).ToList());
     }
 
     private static GraphSoundBank BuildGraphSoundBank(RuleSet rules, Definition bank, HashSet<string> usedBy)

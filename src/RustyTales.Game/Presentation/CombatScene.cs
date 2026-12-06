@@ -1,8 +1,11 @@
 using System.Numerics;
 using Rusty.Engine;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Modules;
+using RustyTales.Core.Rules;
 
 namespace RustyTales.Game.Presentation;
 
@@ -30,6 +33,9 @@ internal sealed class CombatScene : IDisposable
     private const ulong BackdropObject = 101;
     private const ulong FigureObjects = 1000;
     private const ulong TerrainObjects = 100_000;
+    private const ulong AttachmentObjectBase = 820_000;
+    private const ulong AttachmentEmitterBase = 830_000;
+    private const ulong AttachmentLightBase = 900;
 
     // Terrain without a figure: impassable ground as a grey block, rough ground as a low brown slab.
     private static readonly Color BlockingColour = new(0.42f, 0.42f, 0.45f, 1);
@@ -39,6 +45,7 @@ internal sealed class CombatScene : IDisposable
 
     private readonly IGraphicsService _graphics;
     private readonly Material _plain;
+    private readonly AttachmentHost? _attachmentHost;
     private readonly List<IDisposable> _retired = [];
     private readonly Dictionary<string, Figure> _figures = [];
     private readonly Dictionary<string, Vector3> _stageSpots = [];
@@ -55,11 +62,13 @@ internal sealed class CombatScene : IDisposable
     private int _width = Width;
     private int _depth = Depth;
     private ulong _nextFigureObjectId = FigureObjects;
+    private ulong _nextAttachmentSlot;
 
-    public CombatScene(IGraphicsService graphics, Material plain)
+    public CombatScene(IGraphicsService graphics, Material plain, AttachmentHost? attachmentHost = null)
     {
         _graphics = graphics;
         _plain = plain;
+        _attachmentHost = attachmentHost;
     }
 
     /// <summary>Whether the active combat presentation uses an orthographic top-down camera.</summary>
@@ -324,7 +333,8 @@ internal sealed class CombatScene : IDisposable
         (Material Material, UvRect Frame, bool Tile)? backdrop,
         (Material Material, UvRect Wall, UvRect? Cap)? roomWalls,
         List<AppearanceFact> facts,
-        (ResolvedTilemap Tilemap, Material Material, Definition Sheet, (int Width, int Height) Size)? tiledFloor = null)
+        (ResolvedTilemap Tilemap, Material Material, Definition Sheet, (int Width, int Height) Size)? tiledFloor = null,
+        List<MeshJointAttachment>? jointAttachments = null)
     {
         string rosterSignature = string.Join(",", observation.Combatants.Select(member => $"{member.Id}:{(member.Identified ? 1 : 0)}:{member.Row}"));
         string openedSignature = string.Join(",", observation.OpenedCells.OrderBy(c => c.X).ThenBy(c => c.Y).Select(c => $"{c.X}:{c.Y}"));
@@ -412,7 +422,9 @@ internal sealed class CombatScene : IDisposable
                     figure.StandOn(spot + lunge);
                 }
 
-                figure.EmitFacts(!member.Defeated && !member.Escaped, facts);
+                bool alive = !member.Defeated && !member.Escaped;
+                figure.SyncAttachments(lookFor(key));
+                figure.EmitFacts(alive, facts, jointAttachments ?? []);
             }
         }
     }
@@ -424,6 +436,7 @@ internal sealed class CombatScene : IDisposable
         foreach (Figure figure in _figures.Values)
         {
             changed |= figure.Advance(frames);
+            changed |= figure.TickAttachments(frames);
         }
 
         return changed;
@@ -432,6 +445,11 @@ internal sealed class CombatScene : IDisposable
     /// <summary>Releases what earlier fights showed, once a publish has stopped showing it.</summary>
     public void ReleaseRetired()
     {
+        foreach (Figure figure in _figures.Values)
+        {
+            figure.ReleaseRetiredAttachments();
+        }
+
         foreach (IDisposable retired in _retired)
         {
             retired.Dispose();
@@ -693,20 +711,37 @@ internal sealed class CombatScene : IDisposable
 
         CombatLook? drawn = lookFor(member.Id);
         SpriteArt? art = drawn?.Art;
+        SocketAttachments? attachments = null;
+        if (_attachmentHost is not null && art is not null)
+        {
+            ulong attSlot = _nextAttachmentSlot++;
+            if (_nextAttachmentSlot >= 64)
+            {
+                _nextAttachmentSlot = 0;
+            }
+
+            attachments = new SocketAttachments(
+                _attachmentHost,
+                AttachmentObjectBase + (attSlot * 16),
+                AttachmentEmitterBase + (attSlot * 16),
+                AttachmentLightBase + (attSlot * 8));
+            attachments.Sync(drawn?.Rules, drawn?.Set, drawn?.Attachments);
+        }
+
         if (art?.Vdtm is VdtmArt vdtm)
         {
             float yaw = VdtmYawFor(_presentation, spot, faceRight, _width);
             // Compensate slightly for 60° top-down foreshortening so 3D miniatures match billboard readability on the tactical grid.
             float standHeight = _presentation == "tactical" ? art.Height * 1.35f : art.Height;
             VdtmFigure live = vdtm.CreateFigure(id, id + 1, drawn!.Params);
-            _figures[member.Id] = Figure.FromVdtm(art, live, vdtm.PlacementFor(spot, standHeight, yaw));
+            _figures[member.Id] = Figure.FromVdtm(art, live, vdtm.PlacementFor(spot, standHeight, yaw), faceRight, attachments);
             return;
         }
 
         Appearance? look = art?.CreateFigure(BillboardMode.Spherical);
         _figures[member.Id] = art is null
             ? Figure.Block(_graphics, id, spot, SideColours[Math.Min(member.Side, 1)])
-            : new Figure(id, art, look!, new Transform(spot, Quaternion.Identity, art.Scale(faceRight)));
+            : new Figure(id, art, look!, new Transform(spot, Quaternion.Identity, art.Scale(faceRight)), null, faceRight, attachments);
     }
 
     private static float VdtmYawFor(string presentation, Vector3 spot, bool faceRight, int width)
@@ -758,10 +793,18 @@ internal sealed class CombatScene : IDisposable
     }
 
     /// <summary>One combatant on the field and its current animation.</summary>
-    private sealed class Figure(ulong objectId, SpriteArt? art, Appearance? appearance, Transform placement, VdtmFigure? vdtm = null)
+    private sealed class Figure(
+        ulong objectId,
+        SpriteArt? art,
+        Appearance? appearance,
+        Transform placement,
+        VdtmFigure? vdtm = null,
+        bool faceRight = true,
+        SocketAttachments? attachments = null)
     {
         // A block stands on its centre, raised to half its height; a sprite on its anchor; a VDTM mesh on its floor lift.
         private readonly float _lift = placement.Translation.Y;
+        private bool _lastVisible = true;
 
         public Appearance? Appearance { get; } = appearance;
 
@@ -775,23 +818,38 @@ internal sealed class CombatScene : IDisposable
             Placement = Placement with { Translation = ground + new Vector3(0, _lift, 0) };
         }
 
-        public void EmitFacts(bool visible, List<AppearanceFact> facts)
+        public void SyncAttachments(CombatLook? look)
         {
+            attachments?.Sync(look?.Rules, look?.Set, look?.Attachments);
+        }
+
+        public void EmitFacts(bool visible, List<AppearanceFact> facts, List<MeshJointAttachment> jointAttachments)
+        {
+            _lastVisible = visible;
             if (Vdtm is VdtmFigure live)
             {
                 live.EmitFacts(Placement, visible, facts);
+                attachments?.EmitFacts(live, art, Placement, faceRight, visible, facts, jointAttachments);
                 return;
             }
 
             if (Appearance is Appearance drawn)
             {
                 facts.Add(new AppearanceFact(objectId, false, 0, Placement, drawn, visible, RenderLayer.Scene));
+                Transform spriteHost = new(Placement.Translation, Quaternion.Identity, Vector3.One);
+                attachments?.EmitFacts(null, art, spriteHost, faceRight, visible, facts, jointAttachments);
             }
         }
 
+        public bool TickAttachments(PlaybackFrames frames) =>
+            attachments is not null && attachments.Tick(frames, Vdtm, Placement, _lastVisible);
+
+        public void ReleaseRetiredAttachments() => attachments?.ReleaseRetired();
+
         public SpritePlayback? Playback { get; private set; }
 
-        public static Figure FromVdtm(SpriteArt art, VdtmFigure live, Transform placement) => new(0, art, null, placement, live);
+        public static Figure FromVdtm(SpriteArt art, VdtmFigure live, Transform placement, bool faceRight, SocketAttachments? attachments) =>
+            new(0, art, null, placement, live, faceRight, attachments);
 
         public static Figure Block(IGraphicsService graphics, ulong objectId, Vector3 at, Color colour) => Box(graphics, objectId, at, colour, new Vector3(0.35f, 0.7f, 0.35f));
 
@@ -837,6 +895,12 @@ internal sealed class CombatScene : IDisposable
         /// <summary>What the figure owns, disposing VDTM animation instances immediately and returning appearances/playbacks to retire after publish.</summary>
         public IEnumerable<IDisposable> Owned()
         {
+            if (attachments is not null)
+            {
+                attachments.Clear();
+                yield return attachments;
+            }
+
             if (Vdtm is VdtmFigure live)
             {
                 foreach (IDisposable handle in live.RetireAndReleaseInstances())
@@ -860,5 +924,10 @@ internal sealed class CombatScene : IDisposable
     }
 }
 
-/// <summary>What a combatant is drawn with: its sheet, and the puppet params (a wardrobe's choices) its puppet figure wears.</summary>
-internal sealed record CombatLook(SpriteArt Art, IReadOnlyDictionary<string, int> Params);
+/// <summary>What a combatant is drawn with: its sheet, wardrobe params, and optional decoupled socket attachments.</summary>
+internal sealed record CombatLook(
+    SpriteArt Art,
+    IReadOnlyDictionary<string, int> Params,
+    IReadOnlyList<EquippedAttachment>? Attachments = null,
+    RuleSet? Rules = null,
+    ModuleSet? Set = null);

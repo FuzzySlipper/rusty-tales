@@ -1,0 +1,153 @@
+[
+  { "type": "asset", "id": "broadsword_att_img", "media": "image", "sampling": "linear", "file": "attachments/broadsword.png" },
+  { "type": "asset", "id": "war_mace_att_img", "media": "image", "sampling": "linear", "file": "attachments/sanctified_mace.png" },
+  { "type": "asset", "id": "oak_staff_att_img", "media": "image", "sampling": "linear", "file": "attachments/runed_staff.png" },
+  { "type": "asset", "id": "stiletto_att_img", "media": "image", "sampling": "linear", "file": "attachments/stiletto.png" },
+  { "type": "asset", "id": "kite_shield_att_img", "media": "image", "sampling": "linear", "file": "attachments/kite_shield.png" },
+  { "type": "asset", "id": "kite_shield_icon", "media": "image", "sampling": "linear", "file": "attachments/kite_shield.png" },
+  {
+    "type": "fx",
+    "id": "blade_flame",
+    "name": "Blade Flame Enchantment",
+    "particles": [
+      {
+        "mode": "loop",
+        "blend": "additive",
+        "sampling": "linear",
+        "rate": 18,
+        "max_particles": 36,
+        "lifetime": [0.35, 0.75],
+        "velocity_min": [-0.08, 0.16, -0.05],
+        "velocity_max": [0.08, 0.42, 0.05],
+        "acceleration": [0, 0.15, 0],
+        "size_curve": [ { "age": 0, "value": 0.065 }, { "age": 0.6, "value": 0.045 }, { "age": 1, "value": 0.008 } ],
+        "color_curve": [ { "age": 0, "color": "#fff2a8ff" }, { "age": 0.45, "color": "#ff8822ee" }, { "age": 1, "color": "#88110000" } ]
+      }
+    ],
+    "lights": [
+      { "color": "#ff9638", "intensity": 1.3, "range": 2.4, "flicker_speed": 7.0, "flicker_amount": 0.2 }
+    ]
+  },
+  {
+    "type": "fx",
+    "id": "holy_enchant",
+    "name": "Sanctified Gold Radiance",
+    "particles": [
+      {
+        "mode": "loop",
+        "blend": "additive",
+        "sampling": "linear",
+        "rate": 16,
+        "max_particles": 32,
+        "lifetime": [0.45, 0.95],
+        "velocity_min": [-0.09, 0.10, -0.05],
+        "velocity_max": [0.09, 0.34, 0.05],
+        "acceleration": [0, 0.08, 0],
+        "size_curve": [ { "age": 0, "value": 0.07 }, { "age": 0.55, "value": 0.05 }, { "age": 1, "value": 0.01 } ],
+        "color_curve": [ { "age": 0, "color": "#fffffffa" }, { "age": 0.45, "color": "#ffdd66ee" }, { "age": 1, "color": "#d4881000" } ]
+      }
+    ],
+    "lights": [
+      { "color": "#ffdf78", "intensity": 1.4, "range": 2.6, "flicker_speed": 4.2, "flicker_amount": 0.14 }
+    ]
+  },
+  {
+    "type": "fx",
+    "id": "arcane_enchant",
+    "name": "Arcane Sapphire Glow",
+    "particles": [
+      {
+        "mode": "loop",
+        "blend": "additive",
+        "sampling": "linear",
+        "rate": 14,
+        "max_particles": 28,
+        "lifetime": [0.5, 1.0],
+        "velocity_min": [-0.08, 0.08, -0.05],
+        "velocity_max": [0.08, 0.28, 0.05],
+        "size_curve": [ { "age": 0, "value": 0.065 }, { "age": 0.5, "value": 0.045 }, { "age": 1, "value": 0.008 } ],
+        "color_curve": [ { "age": 0, "color": "#d6f6ffff" }, { "age": 0.5, "color": "#55b8ffee" }, { "age": 1, "color": "#3822aa00" } ]
+      }
+    ],
+    "lights": [
+      { "color": "#66c2ff", "intensity": 1.25, "range": 2.4, "flicker_speed": 3.5, "flicker_amount": 0.16 }
+    ]
+  },
+  {
+    "type": "attachment",
+    "id": "broadsword_att",
+    "name": "Gothic Broadsword",
+    "socket": "hand_r",
+    "sprite": "broadsword_att_img",
+    "height": 0.54,
+    "pivot": [0.5, 0.20],
+    "offset": [0.02, 0.02, 0.02],
+    "rotation": [0, 0, -24],
+    "scale": 1.0,
+    "fx_offset": [0.0, 0.26, 0.02]
+  },
+  {
+    "type": "attachment",
+    "id": "war_mace_att",
+    "name": "Sanctified Mace",
+    "socket": "hand_r",
+    "sprite": "war_mace_att_img",
+    "height": 0.50,
+    "pivot": [0.5, 0.20],
+    "offset": [0.02, 0.02, 0.02],
+    "rotation": [0, 0, -20],
+    "scale": 1.0,
+    "fx_offset": [0.0, 0.24, 0.02]
+  },
+  {
+    "type": "attachment",
+    "id": "oak_staff_att",
+    "name": "Runed Staff",
+    "socket": "hand_r",
+    "sprite": "oak_staff_att_img",
+    "height": 0.72,
+    "pivot": [0.5, 0.35],
+    "offset": [0.04, 0.02, 0.02],
+    "rotation": [0, 0, -14],
+    "scale": 1.0,
+    "fx": "arcane_enchant",
+    "fx_offset": [0.0, 0.34, 0.02]
+  },
+  {
+    "type": "attachment",
+    "id": "stiletto_att",
+    "name": "Stiletto Dagger",
+    "socket": "hand_r",
+    "sprite": "stiletto_att_img",
+    "height": 0.36,
+    "pivot": [0.5, 0.22],
+    "offset": [0.02, 0.0, 0.02],
+    "rotation": [0, 0, -32],
+    "scale": 1.0
+  },
+  {
+    "type": "attachment",
+    "id": "kite_shield_att",
+    "name": "Iron Kite Shield",
+    "socket": "hand_l",
+    "sprite": "kite_shield_att_img",
+    "height": 0.44,
+    "pivot": [0.5, 0.50],
+    "offset": [-0.02, 0.0, 0.03],
+    "rotation": [0, 0, 6],
+    "scale": 1.0
+  },
+  {
+    "type": "attachment",
+    "id": "iron_sword_glb",
+    "name": "3D Iron Sword (GLB)",
+    "socket": "hand_r",
+    "mesh": "attachments/iron_sword.glb",
+    "offset": [0.0, 0.0, 0.0],
+    "rotation": [12, 0, -18],
+    "scale": 0.75,
+    "hand_pose": "fist",
+    "fx": "blade_flame",
+    "fx_offset": [0.0, 0.45, 0.0]
+  }
+]

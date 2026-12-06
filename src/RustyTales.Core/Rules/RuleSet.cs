@@ -56,6 +56,12 @@ public sealed class RuleSet
     /// <summary>Each item's icon, from its figure's "icon": the picture inventories draw it with.</summary>
     public Dictionary<Definition, Definition> ItemIcons { get; } = [];
 
+    /// <summary>One socket-mounted attachment declared on an item figure.</summary>
+    public sealed record ItemAttachmentBinding(string Socket, Definition Attachment, Definition? FxOverride);
+
+    /// <summary>Each item's decoupled socket attachments, from its figure's "attachment" or "attachments".</summary>
+    public Dictionary<Definition, IReadOnlyList<ItemAttachmentBinding>> ItemAttachments { get; } = [];
+
     internal Dictionary<Definition, Characters.Character> Npcs { get; } = [];
 
     /// <summary>The sprite each combat field's terrain key is drawn with, by combat definition and key.</summary>

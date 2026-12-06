@@ -41,6 +41,9 @@ internal static class TalesCli
               Reads, validates, or scaffolds a module's shared source/style.json visual style
               profile (sampling, texel density, pixelation, palette/ramps, lighting/bloom, and
               generation defaults).
+          tales attachment list|inspect|nudge <module-dir> [<id>] [...] [--json]
+              Lists, inspects, or directly nudges decoupled equipment attachment definitions
+              (socket, offset, rotation, scale, pivot, height, fx, fx_offset).
           tales module pack <module-dir> [--output <file>.rpak | --install] [--modules <dir>]...
               Validates the module, then packs it into an Engine content container
               (<id>-<version>.rpak here, or in the Game's module library with --install:
@@ -259,6 +262,8 @@ internal static class TalesCli
                 return PuppetCommand.Run(args.Skip(1).ToList(), printer, workingDirectory);
             case "style":
                 return StyleCommand.Run(args.Skip(1), printer, workingDirectory);
+            case "attachment":
+                return AttachmentCommand.Run(args.Skip(1), printer, workingDirectory);
             case "module" when args.Count >= 2:
                 break;
             default:

@@ -12,7 +12,7 @@
       "tracks": { "hp": { "current": 18, "max": 18 }, "mp": { "current": 0 } },
       "balances": { "gold": 40 },
       "equipment": ["wizardry-rules:broadsword", "wizardry-rules:scale_mail"],
-      "pack": ["wizardry-rules:tonic", "wizardry-rules:tonic"],
+      "pack": ["wizardry-rules:kite_shield", "wizardry-rules:war_mace", "wizardry-rules:tonic", "wizardry-rules:tonic"],
       "conditions": [],
       "portrait": "wizardry-art:knight_portrait",
       "look": { "sprite": "wizardry-art:adventurer_m", "choices": { "head": "braided" } }
