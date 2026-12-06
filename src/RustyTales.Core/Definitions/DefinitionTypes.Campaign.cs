@@ -48,11 +48,12 @@ public static partial class DefinitionTypes
         "A logical asset ID mapped to a file in the module, and what media the file is. Other modules refer to it as module:id, never by path. "
         + "An asset says only what it is; each reference names the slot it fills (picture, figure, wall_set) and the slot decides which media fit, "
         + "so anything that shows a picture shows any visual media (see `tales schema media`). Images are 8-bit RGBA PNGs, the format the Engine renderer admits; "
-        + "audio is Ogg (Vorbis or Opus), WAV or FLAC, the formats the Engine decodes.",
+        + "videos are WebM (.webm), the format the Engine video service plays; audio is Ogg (Vorbis or Opus), WAV or FLAC, the formats the Engine decodes.",
         [
-            new("media", new EnumKind(Media.Types), true, "What the file is: \"image\" (one picture, optionally with named regions), \"sheet\" (equal frames, optionally animated) or \"audio\" (a sound or music)."),
+            new("media", new EnumKind(Media.Types), true, "What the file is: \"image\" (one picture, optionally with named regions), \"sheet\" (equal frames, optionally animated), \"video\" (a WebM cutscene) or \"audio\" (a sound or music)."),
             new("sampling", new EnumKind(Media.SamplingModes), false, "Visual scaling: \"nearest\" keeps pixel art sharp (the default), while \"linear\" smoothly scales illustrated art. Omit it for nearest. A linear sheet frame or named region cut from a larger image needs at least 2 pixels on every cropped axis; use nearest for a one-pixel crop."),
-            new("file", new TextKind(), true, "Path of the file inside this module, with forward slashes: a PNG for an image or sheet; an Ogg, WAV or FLAC file for audio."),
+            new("file", new TextKind(), true, "Path of the file inside this module, with forward slashes: a PNG for an image or sheet; a .webm file for video; an Ogg, WAV or FLAC file for audio."),
+            new("fallback", new ReferenceKind("asset", "picture"), false, "video only: optional image or sheet asset shown where video can't play (portraits, icons, backdrops) and after a cutscene finishes or is skipped."),
             new("regions", new MapKind(new TextKind(), new ListKind(new IntegerKind(), 4)), false,
                 "image only: named pixel rectangles [x, y, width, height] inside the image. A wall set needs wall and door, and may have floor and ceiling."),
             new("frame_size", new ListKind(new IntegerKind(), 2), false,

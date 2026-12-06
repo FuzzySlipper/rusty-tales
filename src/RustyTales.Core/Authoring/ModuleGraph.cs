@@ -1468,6 +1468,11 @@ public static class ModuleGraphBuilder
             return "audio";
         }
 
+        if (media == "video")
+        {
+            return "video";
+        }
+
         if (regions is not null && regions.ContainsKey("wall") && regions.ContainsKey("door"))
         {
             return "wall_set";

@@ -120,8 +120,20 @@ export function mountProductUi(root, context) {
   const renderTitle = createTitle(send);
   const renderParty = createParty(send, rerender);
 
+  const videoSkip = element(
+    'button',
+    {
+      type: 'button',
+      class: 'gb-video-skip',
+      'data-rusty-ui-interactive': '',
+      hidden: true,
+      onClick: () => send({ action: 'skip-video' }),
+    },
+    'Skip video (Esc)',
+  );
+
   const frame = element('div', { class: 'gb-frame' });
-  const panel = element('div', { 'aria-label': 'Rusty Tales', 'data-tales-panel': '' }, frame, workbench.node);
+  const panel = element('div', { 'aria-label': 'Rusty Tales', 'data-tales-panel': '' }, frame, videoSkip, workbench.node);
   root.append(skinStyle, panel);
 
   // The player's interface scale is the Engine's UI scale, which the stylesheet multiplies every size by.
@@ -165,6 +177,7 @@ export function mountProductUi(root, context) {
   let shownScreen = null;
   const render = (projection) => {
     lastView = projection;
+    videoSkip.hidden = !projection.video?.active;
     workbench.render(projection);
     applySkin(projection.skin);
     showLayout(projection.layout);
@@ -227,8 +240,16 @@ export function mountProductUi(root, context) {
     }
   };
 
-  const onSpacePause = (ev) => {
-    if (ev.code !== 'Space' || ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) {
+  const onKeyDown = (ev) => {
+    if (ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) {
+      return;
+    }
+    if (lastView?.video?.active && (ev.code === 'Escape' || ev.code === 'Space' || ev.code === 'Enter')) {
+      ev.preventDefault();
+      send({ action: 'skip-video' });
+      return;
+    }
+    if (ev.code !== 'Space') {
       return;
     }
     if (open !== null || lastView?.screen !== 'play' || lastView?.clock?.mode !== 'phased') {
@@ -241,7 +262,7 @@ export function mountProductUi(root, context) {
     ev.preventDefault();
     send({ action: 'pause' });
   };
-  window.addEventListener('keydown', onSpacePause);
+  window.addEventListener('keydown', onKeyDown);
 
   let unsubscribe;
   const projection = context?.projection;
@@ -255,7 +276,7 @@ export function mountProductUi(root, context) {
 
   return Object.freeze({
     dispose: () => {
-      window.removeEventListener('keydown', onSpacePause);
+      window.removeEventListener('keydown', onKeyDown);
       unsubscribe?.();
       resized.disconnect();
       removeAnchor?.();

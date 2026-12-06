@@ -843,6 +843,7 @@ internal sealed class WorkbenchModule : IDisposable
     private static string ContentTypeFor(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {
         ".png" => "image/png",
+        ".webm" => "video/webm",
         ".ogg" or ".oga" or ".opus" => "audio/ogg",
         ".wav" => "audio/wav",
         ".flac" => "audio/flac",

@@ -68,6 +68,10 @@ public sealed partial class RuleSetBuilder
                 {
                     CheckAudio(definition, source, file);
                 }
+                else if (Media.MediaOf(definition) == "video")
+                {
+                    CheckVideo(definition, source, file);
+                }
                 else
                 {
                     CheckImage(definition, source, file);
@@ -747,9 +751,46 @@ public sealed partial class RuleSetBuilder
             Error(asset, "asset.audio", "$.file", $"'{file}' is not audio the Engine decodes; use {string.Join(", ", Media.AudioFormats)}.");
         }
 
+        foreach (string field in Media.SheetFields.Append("regions").Append("sampling").Append("fallback").Where(field => asset.Json.TryGetProperty(field, out _)))
+        {
+            Error(asset, "asset.audio", $"$.{field}", $"\"{field}\" is for visual assets; this asset is audio.");
+        }
+    }
+
+    /// <summary>The asset's file is a WebM video the Engine video service admits, with no image/sheet fields.</summary>
+    private void CheckVideo(Definition asset, ModuleSource source, string file)
+    {
+        if (!file.EndsWith(".webm", StringComparison.OrdinalIgnoreCase))
+        {
+            Error(asset, "asset.video", "$.file", $"'{file}' must use the .webm extension for the Engine video service; use {string.Join(", ", Media.VideoFormats)}.");
+        }
+        else
+        {
+            byte[] bytes;
+            try
+            {
+                bytes = source.Read(file);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                Error(asset, "asset.file", "$.file", $"Can't read '{file}': {exception.Message}");
+                return;
+            }
+
+            if (WebmVideo.Read(bytes) is string problem)
+            {
+                Error(asset, "asset.video", "$.file", $"'{file}' {problem} Save it as a WebM (.webm) video.");
+            }
+        }
+
         foreach (string field in Media.SheetFields.Append("regions").Append("sampling").Where(field => asset.Json.TryGetProperty(field, out _)))
         {
-            Error(asset, "asset.audio", $"$.{field}", $"\"{field}\" is for pictures; this asset is audio.");
+            Error(asset, "asset.video", $"$.{field}", $"\"{field}\" is for images or sheets; this asset is a video.");
+        }
+
+        if (_rules.References.TryGetValue((asset, "$.fallback"), out Definition? fallback) && Media.MediaOf(fallback) == "video")
+        {
+            Error(asset, "asset.video", "$.fallback", $"{fallback.QualifiedId} is a video; a video's \"fallback\" must be a still image or sheet.");
         }
     }
 
@@ -779,6 +820,11 @@ public sealed partial class RuleSetBuilder
         }
 
         _rules.ImageSizes[asset] = (width, height);
+        if (asset.Json.TryGetProperty("fallback", out _))
+        {
+            Error(asset, "asset.video", "$.fallback", "\"fallback\" is only for video assets.");
+        }
+
         bool sheet = Media.MediaOf(asset) == "sheet";
         if (asset.Json.TryGetProperty("regions", out JsonElement regions))
         {

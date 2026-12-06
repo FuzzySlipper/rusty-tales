@@ -676,6 +676,31 @@ internal sealed class GameSession(ModuleLibrary library)
         return sounds;
     }
 
+    private Definition? _pendingVideo;
+    private bool _skipVideoRequested;
+
+    /// <summary>The latest cutscene video asset play triggered since the last call, or null.</summary>
+    public Definition? TakeVideo()
+    {
+        Definition? video = _pendingVideo;
+        _pendingVideo = null;
+        return video;
+    }
+
+    /// <summary>Queues a skip request for any active Engine cutscene video.</summary>
+    public void RequestSkipVideo()
+    {
+        _skipVideoRequested = true;
+    }
+
+    /// <summary>Whether the player requested skipping the active video since the last call.</summary>
+    public bool TakeSkipVideoRequested()
+    {
+        bool requested = _skipVideoRequested;
+        _skipVideoRequested = false;
+        return requested;
+    }
+
     /// <summary>What the last command produced that isn't play: problems and confirmations.</summary>
     public List<string> Notes { get; } = [];
 
@@ -1794,6 +1819,8 @@ internal sealed class GameSession(ModuleLibrary library)
         _shownCombatFacts = 0;
         _shownCombatKey = null;
         _inventoryMember = null;
+        _pendingVideo = null;
+        _skipVideoRequested = false;
         SetClockPaused(false);
         SetOverlayOpen(false);
         Screen = Screen.Title;
@@ -1958,6 +1985,11 @@ internal sealed class GameSession(ModuleLibrary library)
             if (fact is MediaFact { Sound: Definition sound })
             {
                 _sounds.Add(sound);
+            }
+
+            if (fact is MediaFact { Picture: Definition picture } && Media.MediaOf(picture) == "video")
+            {
+                _pendingVideo = picture;
             }
 
             // A finished fight shows on the combat screen, unless the next

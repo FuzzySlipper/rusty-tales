@@ -126,7 +126,7 @@ excluded file.
 | --- | --- | --- |
 | `ruleset` | Attributes, derived values, races, classes and level tables, checks, conditions, item types, spells and abilities, monsters, the combat procedure and character creation | assets modules only; usually nothing |
 | `extension` | Additions to a ruleset (classes, spells, monsters) and declared patches to its definitions (house rules) | exactly one ruleset, plus extensions and assets |
-| `assets` | Logical asset IDs mapped to media files (images, frame sheets and audio; video to come), used for wall sets, backdrops, portraits, icons, figures, event pictures, sounds and music | other assets modules only |
+| `assets` | Logical asset IDs mapped to media files (images, frame sheets, WebM videos and audio), used for wall sets, backdrops, portraits, icons, figures, event pictures/cutscenes, sounds and music | other assets modules only |
 | `campaign` | Areas, maps, events, encounters, NPCs, shops, variables, the starting party rules and the start location | exactly one ruleset, one or more assets modules, any extensions |
 
 No module may require a campaign, and a resolved module set contains at most
@@ -187,7 +187,10 @@ class needs no patch to the ruleset's character creation.
   provides the same IDs. `tales module validate` lists any that are missing.
 - An asset says what its file is, its **media**: `audio` (Ogg Vorbis or Opus,
   WAV or FLAC, the formats the Engine decodes; validation reads each header),
-  an `image` (optionally with named pixel `regions`) or a `sheet` of equal frames (any frame size and
+  `video` (WebM `.webm`, the format the Engine video service plays; validation
+  checks the `.webm` extension and EBML `webm` DocType header, with an optional
+  `fallback` image or sheet shown where video cannot play and after a cutscene
+  ends), an `image` (optionally with named pixel `regions`) or a `sheet` of equal frames (any frame size and
   count) with optional named animations (frames and fps, looping or once),
   and, to stand in the world, the way it faces, the pixel it stands on and its
   height in cells. Image files are 8-bit RGBA PNGs, the format the Engine

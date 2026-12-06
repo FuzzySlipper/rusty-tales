@@ -1804,6 +1804,10 @@
           rightCtrl.appendChild(pauseBtn);
           ctrl.appendChild(rightCtrl);
           stage.appendChild(ctrl);
+        } else if (a.category === "video" || a.media === "video") {
+          const video = el("video", { controls: "controls", muted: "muted", preload: "metadata", src: assetUrl(a.id), style: "max-width:100%;max-height:100%" });
+          video.addEventListener("click", (ev) => ev.stopPropagation());
+          stage.appendChild(video);
         } else if (a.category === "audio") {
           const audWrap = el("div", { class: "audio-stage" });
           audWrap.appendChild(el("div", { style: "font-size:28px" }, "🔊"));
@@ -1832,7 +1836,7 @@
         const a = item.data;
         const dims = a.width && a.height ? `${a.width}×${a.height}` : a.media;
         topBadges.appendChild(el("span", { class: "asset-chip" }, `${a.category} · ${dims}`));
-        if (a.media !== "audio") {
+        if (a.media !== "audio" && a.media !== "video") {
           topBadges.appendChild(el("span", { class: "asset-chip" }, a.sampling));
         }
       }
@@ -2184,7 +2188,10 @@
     const sec = el("div", { class: "insp-section" });
     sec.appendChild(el("h4", {}, `${label}: ${qualifiedAssetId}`));
     const wrap = el("div", { class: "asset-preview" });
-    if (asset?.media === "audio") {
+    if (asset?.media === "video") {
+      const video = el("video", { controls: "controls", preload: "metadata", src: url, style: "max-width:100%;max-height:240px" });
+      wrap.appendChild(video);
+    } else if (asset?.media === "audio") {
       const audio = el("audio", { controls: "controls", src: url });
       wrap.appendChild(audio);
     } else {

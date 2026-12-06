@@ -21,6 +21,7 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
     private readonly SceneView _view;
     private readonly UiImages _images;
     private readonly GameAudio _audio;
+    private readonly GameVideo _video;
     private readonly TalesDebugModule _debug;
 
     public RustyTalesProduct(ProductCreateContext context)
@@ -35,6 +36,7 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
         _view = new SceneView(_engine, library);
         _images = new UiImages(_engine, library);
         _audio = new GameAudio(_engine, library);
+        _video = new GameVideo(_engine, library);
         _debug = new TalesDebugModule(_session, _engine, Publish);
         _uiStream = _engine.Ui.OpenStream(new UiStreamRequest(UiStreamId, UiContract));
     }
@@ -73,6 +75,8 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
             changed = true;
         }
 
+        changed |= _video.Update(_session);
+
         if (changed)
         {
             Publish();
@@ -94,6 +98,7 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
 
     public void Restart()
     {
+        _video.Stop();
         _session.Quit();
         _session.Refresh();
         Publish();
@@ -106,6 +111,7 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
     public void Dispose()
     {
         _session.Wake.Dispose();
+        _video.Dispose();
         _view.Dispose();
         _audio.Dispose();
         _images.Dispose();
@@ -146,6 +152,7 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
 
         JsonObject projection = SessionProjection.Build(_session, (set, asset) => _images.Url(set, asset));
         projection["hosting"] = _session.Hosting.Readout(_engine);
+        projection["video"] = _video.Readout();
         UiValue value = SessionProjection.ToUiValue(projection);
         _engine.Ui.PublishProjection(new UiProjection(_uiStream, value));
     }

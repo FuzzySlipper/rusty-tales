@@ -702,6 +702,8 @@ internal static class SchemaCommand
 
     private const string AudioExample = """{ "type": "asset", "id": "creak", "media": "audio", "file": "sounds/creak.ogg" }""";
 
+    private const string VideoExample = """{ "type": "asset", "id": "intro_cutscene", "media": "video", "file": "videos/intro.webm", "fallback": "tavern" }""";
+
     private const string SheetExample = """{ "type": "asset", "id": "fire", "media": "sheet", "file": "pictures/fire.png", "frame_size": [64, 64], "animations": { "burn": { "frames": [0, 1, 2, 3], "fps": 8 } } }""";
 
     private const string PuppetFigureExample = """{ "type": "asset", "id": "bone_guard", "media": "sheet", "sampling": "linear", "file": "sprites/bone_guard.png", "puppet": "puppets/bone_guard.clm", "frame_size": [150, 160], "faces": "right", "anchor": [60, 159], "height": 1.1, "animations": { "idle": { "frames": [0, 1, 2, 3], "fps": 12 }, "attack": { "frames": [4, 5, 6], "fps": 12, "loop": false } } }""";
@@ -714,8 +716,10 @@ internal static class SchemaCommand
             {
                 media = Media.Types,
                 sampling = new { modes = Media.SamplingModes, defaultMode = Media.SamplingModes[0] },
+                audioFormats = Media.AudioFormats,
+                videoFormats = Media.VideoFormats,
                 slots = Media.Slots.Select(slot => new { name = slot.Name, description = slot.Description, accepts = slot.Accepts }),
-                examples = new[] { ImageExample, IllustratedExample, SheetExample, PuppetFigureExample, AudioExample }.Select(example => System.Text.Json.JsonDocument.Parse(example).RootElement),
+                examples = new[] { ImageExample, IllustratedExample, SheetExample, PuppetFigureExample, VideoExample, AudioExample }.Select(example => System.Text.Json.JsonDocument.Parse(example).RootElement),
             });
             return TalesCli.Ok;
         }
@@ -727,6 +731,7 @@ internal static class SchemaCommand
         output.Line("  image  one picture; optional named \"regions\" (pixel rectangles) for uses that need them.");
         output.Line("  sheet  equal frames (\"frame_size\"), optionally animated; \"faces\", \"anchor\" and \"height\" let it stand in the world.");
         output.Line("         A figure sheet may name a Catchlight \"puppet\" (.clm) that animates it in combat; its frames stay the picture and fallback.");
+        output.Line($"  video  a cutscene video: {string.Join(", ", Media.VideoFormats)}. Plays through Engine video on events; optional \"fallback\" image/sheet shows where video can't play and once playback ends.");
         output.Line("  visual sampling  omit \"sampling\" or use \"nearest\" for pixel art; use \"linear\" for smoothly scaled illustrations.");
         output.Line($"  audio  a sound or music: {string.Join(", ", Media.AudioFormats)}.");
         output.Line();
@@ -742,6 +747,7 @@ internal static class SchemaCommand
         output.Line($"Example illustrated image: {IllustratedExample}");
         output.Line($"Example sheet: {SheetExample}");
         output.Line($"Example puppet figure: {PuppetFigureExample}");
+        output.Line($"Example video: {VideoExample}");
         output.Line($"Example audio: {AudioExample}");
         output.Line("Fields: `tales schema asset`.");
         return TalesCli.Ok;

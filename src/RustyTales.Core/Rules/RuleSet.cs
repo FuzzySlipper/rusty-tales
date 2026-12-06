@@ -73,6 +73,22 @@ public sealed class RuleSet
     /// <summary>Each asset's image size in pixels, read when its PNG was checked.</summary>
     public Dictionary<Definition, (int Width, int Height)> ImageSizes { get; } = [];
 
+    /// <summary>
+    /// The still image or sheet that represents a picture-slot <paramref name="asset"/>
+    /// where video cannot play (portraits, icons, backdrops, skins, or after a cutscene).
+    /// Returns <paramref name="asset"/> itself for images and sheets, the video's
+    /// <c>fallback</c> still when it declares one, or null for a video without a fallback.
+    /// </summary>
+    public Definition? PictureStill(Definition asset)
+    {
+        if (Media.MediaOf(asset) != "video")
+        {
+            return asset;
+        }
+
+        return References.TryGetValue((asset, "$.fallback"), out Definition? fallback) ? fallback : null;
+    }
+
     /// <summary>Compiled reusable 2D tileset definitions.</summary>
     public Dictionary<Definition, Campaigns.TilesetDefinition> Tilesets { get; } = [];
 

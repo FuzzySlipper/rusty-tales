@@ -19,6 +19,11 @@ internal sealed class UiImages(IEngineContext engine, ModuleLibrary library) : I
     /// <summary>The URL the panels show the asset at, or null when its module can't be opened.</summary>
     public string? Url(ModuleSet set, Definition asset)
     {
+        if (Media.MediaOf(asset) is "video" or "audio")
+        {
+            return null;
+        }
+
         ModuleSource source = set.LoadOrder.First(loaded => loaded.Manifest.Id == asset.Module).Manifest.Source;
         string key = $"{asset.QualifiedId}@{source.Identity}";
         if (!_images.TryGetValue(key, out UiImage? image))

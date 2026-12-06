@@ -15,7 +15,7 @@ public static class Media
     public sealed record Slot(string Name, string Description, string Accepts);
 
     /// <summary>The media an asset can be.</summary>
-    public static IReadOnlyList<string> Types { get; } = ["image", "sheet", "audio"];
+    public static IReadOnlyList<string> Types { get; } = ["image", "sheet", "video", "audio"];
 
     /// <summary>How a visual asset is sampled when it is scaled.</summary>
     /// <remarks>Nearest is the default so existing pixel art keeps its authored look.</remarks>
@@ -23,6 +23,9 @@ public static class Media
 
     /// <summary>The audio formats the Engine decodes, by the bytes a file starts with.</summary>
     public static IReadOnlyList<string> AudioFormats { get; } = ["Ogg (Vorbis or Opus)", "WAV", "FLAC"];
+
+    /// <summary>The video formats the Engine video service admits.</summary>
+    public static IReadOnlyList<string> VideoFormats { get; } = ["WebM (.webm)"];
 
     /// <summary>The fields only a sheet has.</summary>
     public static IReadOnlyList<string> SheetFields { get; } = ["frame_size", "frame_count", "animations", "faces", "anchor", "height", "puppet", "vdtm", "wardrobe"];
@@ -32,8 +35,8 @@ public static class Media
 
     public static IReadOnlyList<Slot> Slots { get; } =
     [
-        new("picture", "A picture shown whole: a cell's backdrop, a character's portrait, an icon in a list.",
-            "any visual media: an image, or a sheet (which plays its first animation, or shows its first frame)"),
+        new("picture", "A picture shown whole: an event's cutscene or illustration, a cell's backdrop, a character's portrait, an icon in a list.",
+            "any visual media: an image, a sheet (which plays its first animation, or shows its first frame), or a video (played through Engine video on events, with its optional fallback still where video can't play)"),
         new("figure", "Something standing in the 3D view or in combat: a monster's or class's figure, a cell's prop, a terrain feature.",
             "a sheet with faces and height, so it can stand on the floor and be flipped to face either way"),
         new("wall_set", "The textures the first-person view builds an area from.",
@@ -64,7 +67,14 @@ public static class Media
         string media = MediaOf(asset);
         if (slot is "sound" or "music")
         {
-            return media == "audio" ? null : $"{asset.QualifiedId} is a picture ({media}), but a {slot} is audio.";
+            if (media == "audio")
+            {
+                return null;
+            }
+
+            return media == "video"
+                ? $"{asset.QualifiedId} is a video, but a {slot} is audio."
+                : $"{asset.QualifiedId} is a picture ({media}), but a {slot} is audio.";
         }
 
         if (media == "audio")
@@ -81,7 +91,7 @@ public static class Media
             case "figure":
                 if (media != "sheet")
                 {
-                    return $"{asset.QualifiedId} is an {media}, but a figure is a sheet that stands in the world. Make it a sheet (one frame is fine) with frame_size, faces and height.";
+                    return $"{asset.QualifiedId} is {WithArticle(media)}, but a figure is a sheet that stands in the world. Make it a sheet (one frame is fine) with frame_size, faces and height.";
                 }
 
                 string[] missing = new[] { "faces", "height" }.Where(field => !json.TryGetProperty(field, out _)).ToArray();
@@ -91,7 +101,7 @@ public static class Media
             case "tileset":
                 return media == "sheet"
                     ? null
-                    : $"{asset.QualifiedId} is an {media}, but a tileset needs a sheet with frame_size.";
+                    : $"{asset.QualifiedId} is {WithArticle(media)}, but a tileset needs a sheet with frame_size.";
             case "wall_set":
                 if (media != "image")
                 {
@@ -108,4 +118,6 @@ public static class Media
                 throw new ArgumentOutOfRangeException(nameof(slot), slot, "Not a media slot.");
         }
     }
+
+    private static string WithArticle(string media) => media == "image" ? "an image" : $"a {media}";
 }

@@ -103,6 +103,9 @@ internal static class ConsoleCommands
             case "continue" when words.Length == 1 && session.Screen == Screen.Combat:
                 payload = new JsonObject { ["action"] = "continue" };
                 return true;
+            case "skip" or "skip-video" when words.Length == 1:
+                payload = new JsonObject { ["action"] = "skip-video" };
+                return true;
             case "decide" when words.Length == 1 && session.Screen == Screen.Play && session.Table is not null:
                 payload = new JsonObject { ["action"] = "decide" };
                 return true;

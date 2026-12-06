@@ -1325,17 +1325,17 @@ internal static partial class SessionProjection
     /// </summary>
     private static JsonObject? Picture(RuleSet rules, Definition asset, Func<Definition, string?> imageUrl)
     {
-        if (imageUrl(asset) is not string url)
+        if (rules.PictureStill(asset) is not Definition still || imageUrl(still) is not string url)
         {
             return null;
         }
 
-        (int width, int height) = rules.ImageSizes[asset];
-        JsonArray? frame = Media.MediaOf(asset) == "sheet" && asset.Json.GetProperty("frame_size") is JsonElement size
+        (int width, int height) = rules.ImageSizes[still];
+        JsonArray? frame = Media.MediaOf(still) == "sheet" && still.Json.GetProperty("frame_size") is JsonElement size
             ? new JsonArray(size[0].GetInt32(), size[1].GetInt32())
             : null;
         JsonObject? animation = null;
-        if (frame is not null && asset.Json.TryGetProperty("animations", out JsonElement animations) && animations.EnumerateObject().FirstOrDefault() is { Value.ValueKind: JsonValueKind.Object } first)
+        if (frame is not null && still.Json.TryGetProperty("animations", out JsonElement animations) && animations.EnumerateObject().FirstOrDefault() is { Value.ValueKind: JsonValueKind.Object } first)
         {
             animation = new JsonObject
             {
@@ -1352,7 +1352,7 @@ internal static partial class SessionProjection
             ["height"] = height,
             ["frame"] = frame,
             ["animation"] = animation,
-            ["sampling"] = Media.SamplingOf(asset),
+            ["sampling"] = Media.SamplingOf(still),
         };
     }
 

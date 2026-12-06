@@ -688,6 +688,8 @@ img.gb-picture { object-fit: contain; }
 .gb-wb-offline h3 { margin: 0 0 8px 0; color: #e4a94c; }
 .gb-wb-offline p { margin: 0 0 10px 0; color: #9aa4b6; font-size: 12.5px; }
 .gb-wb-code { margin: 0 0 14px 0; padding: 8px 12px; background: #0c0f14; border: 1px solid #2c3444; border-radius: 6px; color: #ece6d9; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+.gb-video-skip { position: fixed; right: 18px; bottom: 18px; z-index: 40; padding: 8px 14px; font-size: 13px; background: rgba(12, 15, 20, 0.82); color: #ece6d9; border: 1px solid rgba(228, 169, 76, 0.7); border-radius: 4px; cursor: pointer; }
+.gb-video-skip[hidden] { display: none; }
 `;
 
 /** A skin's stylesheet: its colours as theme variables, its panel tile under them, its frame and button faces cut into nine. */

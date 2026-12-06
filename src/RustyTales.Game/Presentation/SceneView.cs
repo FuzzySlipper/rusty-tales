@@ -1601,15 +1601,15 @@ internal sealed class SceneView : IDisposable
         return art;
     }
 
-    /// <summary>The asset as a picture over the view window, admitted once per asset content.</summary>
+    /// <summary>The asset as a picture over the view window, admitted once per asset content (using a video's fallback still where video can't draw).</summary>
     private PictureArt? PictureOf(RuleSet rules, ModuleSet set, Definition asset)
     {
-        if (ArtFor(set, asset) is not Art art)
+        if (rules.PictureStill(asset) is not Definition still || ArtFor(set, still) is not Art art)
         {
             return null;
         }
 
-        art.Picture ??= PictureArt.Admit(_engine.Graphics, art.Texture, asset, rules.ImageSizes[asset]);
+        art.Picture ??= PictureArt.Admit(_engine.Graphics, art.Texture, still, rules.ImageSizes[still]);
         return art.Picture;
     }
 
@@ -1771,7 +1771,8 @@ internal sealed class SceneView : IDisposable
         Definition? picture = combatEvent is not null && combatEvent.Json.TryGetProperty("picture", out _)
             ? rules.Reference(combatEvent, "$.picture")
             : Backdrop(rules, state) ?? (combatEvent is null ? null : EventCellBackdrop(rules, state.Area, combatEvent));
-        if (picture is not null && Media.MediaOf(picture) == "image" && ArtFor(set, picture) is Art pictureArt)
+        Definition? still = picture is null ? null : rules.PictureStill(picture);
+        if (still is not null && Media.MediaOf(still) == "image" && ArtFor(set, still) is Art pictureArt)
         {
             return (pictureArt.Material, new UvRect(0, 0, 1, 1), false);
         }

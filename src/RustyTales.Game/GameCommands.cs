@@ -51,12 +51,32 @@ internal static class GameCommands
     /// <summary>The key intent that continues past a fight on the combat screen.</summary>
     public const string ContinueIntent = "combat.continue";
 
+    /// <summary>The key intent that skips an active cutscene video.</summary>
+    public const string SkipVideoIntent = "video.skip";
+
     /// <summary>Applies one input event; returns whether the session may have changed.</summary>
     public static bool Apply(GameSession session, IEngineContext engine, in ProductInputEvent input)
     {
         string intent = Encoding.UTF8.GetString(input.Intent.Span);
+        if (input.ValueKind == InputValueKind.Digital && intent == SkipVideoIntent)
+        {
+            if (IsPress(input) && engine.Video.Read().Active)
+            {
+                session.RequestSkipVideo();
+                return true;
+            }
+
+            return false;
+        }
+
         if (input.ValueKind == InputValueKind.Digital && intent == ContinueIntent)
         {
+            if (IsPress(input) && engine.Video.Read().Active)
+            {
+                session.RequestSkipVideo();
+                return true;
+            }
+
             if (IsPress(input) && session.Screen == Screen.Combat)
             {
                 session.Continue();
@@ -132,7 +152,7 @@ internal static class GameCommands
 
     /// <summary>Actions that only change this player's own settings or library, which a guest still does itself.</summary>
     private static readonly HashSet<string> LocalActions =
-        ["volume", "skin", "layout-config", "ui-scale", "module-preview", "module-install", "module-updates", "module-remove", "module-cancel", "host", "join", "leave", "chat", "stable-save", "stable-export-party", "stable-remove", "workbench-url", "roll-scores"];
+        ["volume", "skin", "layout-config", "ui-scale", "module-preview", "module-install", "module-updates", "module-remove", "module-cancel", "host", "join", "leave", "chat", "stable-save", "stable-export-party", "stable-remove", "workbench-url", "roll-scores", "skip-video"];
 
     /// <summary>Runs one <c>tales.command.v1</c> payload: <c>{ "action": ..., fields }</c>.</summary>
     public static void Run(GameSession session, IEngineContext engine, JsonElement payload)
@@ -465,6 +485,9 @@ internal static class GameCommands
                     break;
                 case "continue":
                     session.Continue();
+                    break;
+                case "skip-video":
+                    session.RequestSkipVideo();
                     break;
                 case "combat-control":
                     session.SetCombatController(engine, Text(payload, "actor"), CombatMode(payload));

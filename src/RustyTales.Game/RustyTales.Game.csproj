@@ -58,6 +58,8 @@
     <RustyEngineProductInputIntent Include="combat.continue" Value="digital" />
     <RustyEngineProductInputMapping Include="combat.continue.enter" Intent="combat.continue" Trigger="key:enter:pressed" />
     <RustyEngineProductInputMapping Include="combat.continue.space" Intent="combat.continue" Trigger="key:space:pressed" />
+    <RustyEngineProductInputIntent Include="video.skip" Value="digital" />
+    <RustyEngineProductInputMapping Include="video.skip.escape" Intent="video.skip" Trigger="key:escape:pressed" />
   </ItemGroup>
   <ItemGroup>
     <RustyEngineProductInputIntent Include="menu.choose-1" Value="digital" />
