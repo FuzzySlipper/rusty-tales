@@ -45,7 +45,8 @@ public sealed record Scope(
     int? PartySize = null,
     string? PartyFacing = null,
     long? CampaignSteps = null,
-    decimal? CampaignDays = null);
+    decimal? CampaignDays = null,
+    IEnumerable<Creature>? PartyMembers = null);
 
 /// <summary>
 /// Evaluates checked expressions against creatures. Dice need a
@@ -740,6 +741,13 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
             {
                 IEnumerable<Definition> items = scope.PartyItems ?? throw new ExpressionException("carried() needs a running campaign's party items, but none were given.", call.Column);
                 int count = items.Count(item => new Run(evaluator, expression, scope with { Item = item }).Evaluate(call.Arguments[0]).Boolean);
+                return Value.Of(count);
+            }
+
+            if (call.Function == "party_count")
+            {
+                IEnumerable<Creature> members = scope.PartyMembers ?? throw new ExpressionException("party_count() needs a running campaign's active party, but none was given.", call.Column);
+                int count = members.Count(member => new Run(evaluator, expression, scope with { Self = member }).Evaluate(call.Arguments[0]).Boolean);
                 return Value.Of(count);
             }
 

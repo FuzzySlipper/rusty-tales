@@ -351,6 +351,11 @@ internal sealed class ExpressionChecker(
             return CheckEquipped(call, function);
         }
 
+        if (function.Name == "party_count")
+        {
+            return CheckPartyCount(call, function);
+        }
+
         if (function.Name == "party_size")
         {
             if (!roots.HasFlag(Roots.Campaign))
@@ -439,6 +444,29 @@ internal sealed class ExpressionChecker(
         }
 
         ExpressionChecker inner = new(rules, module, roots | Roots.Item, useParameters, conditionValues, derivedType, isInferring, _behaviorParameters);
+        Expect(inner.Check(call.Arguments[0]), ExprType.Boolean, call.Arguments[0].Column, $"{function.Name}()");
+        foreach ((Expr expr, CompiledTable table) in inner.Tables)
+        {
+            Tables[expr] = table;
+        }
+
+        return ExprType.Number;
+    }
+
+    /// <summary>Party member counters check a boolean for each active party member, reading each as self.</summary>
+    private ExprType CheckPartyCount(CallExpr call, ExpressionFunction function)
+    {
+        if (call.Arguments.Count != 1)
+        {
+            throw new ExpressionException($"{function.Signature} takes {function.ArgumentCountText}, but got {call.Arguments.Count}.", call.Column);
+        }
+
+        if (!roots.HasFlag(Roots.Campaign))
+        {
+            throw new ExpressionException("party_count() reads the active campaign party, but this field isn't a campaign expression.", call.Column);
+        }
+
+        ExpressionChecker inner = new(rules, module, roots | Roots.Self, useParameters, conditionValues, derivedType, isInferring, _behaviorParameters);
         Expect(inner.Check(call.Arguments[0]), ExprType.Boolean, call.Arguments[0].Column, $"{function.Name}()");
         foreach ((Expr expr, CompiledTable table) in inner.Tables)
         {

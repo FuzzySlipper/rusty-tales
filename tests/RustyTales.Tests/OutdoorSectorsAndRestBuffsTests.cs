@@ -1037,4 +1037,121 @@ public sealed class OutdoorSectorsAndRestBuffsTests
         ActiveActor checkpointGuard = Assert.Single(guardRun.ActorsInArea());
         Assert.Equal((2, 0), (checkpointGuard.X, checkpointGuard.Y));
     }
+
+    [Fact]
+    public void PartyCountExpressionEnablesConditionGatedWaterCrossingAndExpiresAfterStepDuration()
+    {
+        using TempModules scratch = new();
+        WriteOutdoorFixture(scratch.Root);
+
+        string modDir = Path.Combine(scratch.Root, "party-count-camp");
+        Directory.CreateDirectory(modDir);
+        File.WriteAllText(Path.Combine(modDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "party-count-camp",
+              "kind": "campaign",
+              "version": "1.0.0",
+              "title": "Party Count River Crossing",
+              "provenance": "Original test fixture.",
+              "requires": [
+                { "id": "sky-rules", "version": "^1.0.0" },
+                { "id": "sky-art", "version": "^1.0.0" }
+              ]
+            }
+            """);
+        File.WriteAllText(Path.Combine(modDir, "campaign.json"), """
+            [
+              {
+                "type": "spell",
+                "id": "river_walk",
+                "name": "River Walk",
+                "lists": { "sky-rules:knight": 1 },
+                "range": "Party",
+                "duration": "2 steps",
+                "area": "Party",
+                "casting_time": "Field",
+                "field": {
+                  "target": "party",
+                  "duration_steps": 2,
+                  "operations": [
+                    { "op": "apply_condition", "condition": "sky-rules:blessed" }
+                  ],
+                  "text": "The party walks across the stream."
+                },
+                "description": "Lets the party cross shallow water for 2 steps."
+              },
+              {
+                "type": "npc",
+                "id": "hero",
+                "character": {
+                  "name": "Ari",
+                  "creation": "sky-rules:standard",
+                  "levels": [{ "class": "sky-rules:knight", "gain": 24 }],
+                  "experience": 0,
+                  "attributes": { "might": 12 },
+                  "tracks": { "hp": { "current": 24, "max": 24 } },
+                  "balances": { "coin": 50 },
+                  "equipment": [],
+                  "pack": [],
+                  "spells": ["river_walk"],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "tileset",
+                "id": "stream_tiles",
+                "name": "Stream Tiles",
+                "sheet": "sky-art:outdoor_sheet",
+                "tiles": {
+                  ".": { "name": "Grass", "tile": 0, "passable": true },
+                  "~": {
+                    "name": "Stream",
+                    "tile": 2,
+                    "passable": false,
+                    "blocks_sight": false,
+                    "passable_when": "party_count(self.condition.blessed) > 0"
+                  }
+                }
+              },
+              {
+                "type": "area",
+                "id": "stream_bank",
+                "name": "Stream Bank",
+                "view": "first_person",
+                "sky": { "color": "#5ca4e8" },
+                "tilemap": {
+                  "tileset": "stream_tiles",
+                  "layers": [[".~.", ".~.", "..."]]
+                },
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Party Count River Crossing",
+                "start": { "area": "stream_bank", "entry": "start" },
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["hero"]
+              }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(modDir, [scratch.Root]);
+        Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.ToString())));
+        CampaignRunner runner = Start(set);
+
+        // Before casting river_walk: Stream blocks passage east.
+        Assert.Contains(runner.Execute("east", DeterministicRandom.Shared), f => f is RefusedFact);
+        Assert.Equal((0, 0), (runner.State.X, runner.State.Y));
+
+        // Cast river_walk (duration_steps: 2): party crosses stream to (1,0) and onto far bank (2,0) where condition expires!
+        Assert.DoesNotContain(runner.Execute("cast 1 river_walk", DeterministicRandom.Shared), f => f is RefusedFact);
+        Assert.Contains(runner.Execute("east", DeterministicRandom.Shared), f => f is MovedFact m && m.X == 1 && m.Y == 0);
+        Assert.Contains(runner.Execute("east", DeterministicRandom.Shared), f => f is MovedFact m && m.X == 2 && m.Y == 0);
+
+        // After 2 steps, blessed expired -> attempting to step back west into Stream is refused again!
+        Assert.Contains(runner.Execute("west", DeterministicRandom.Shared), f => f is RefusedFact);
+        Assert.Equal((2, 0), (runner.State.X, runner.State.Y));
+    }
 }

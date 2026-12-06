@@ -610,7 +610,8 @@ public sealed partial class CampaignRunner
             PartySize: _state.Party.Count,
             PartyFacing: Facings.Name(_state.Facing),
             CampaignSteps: _state.ElapsedSteps,
-            CampaignDays: _state.ElapsedDays);
+            CampaignDays: _state.ElapsedDays,
+            PartyMembers: _state.Party.Select(character => character.ToCreature()));
     }
 
     private static void SyncCharacter(Character character, Creature creature)
