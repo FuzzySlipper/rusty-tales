@@ -436,7 +436,7 @@ public sealed partial class CampaignRunner
             return facts;
         }
 
-        if ((_state.PendingMenu is not null || _state.PendingCheck is not null || _state.PendingPay is not null) && verb is not ("choose" or "look" or "view" or "status" or "codex"))
+        if ((_state.PendingMenu is not null || _state.PendingCheck is not null || _state.PendingPay is not null) && verb is not ("choose" or "look" or "view" or "status" or "codex" or "inspect"))
         {
             facts.Add(new RefusedFact((_state.PendingCheck is not null || _state.PendingPay is not null)
                 ? "choose a party member first (choose <n>)."
@@ -444,7 +444,7 @@ public sealed partial class CampaignRunner
             return facts;
         }
 
-        if (_state.PendingShop is not null && verb is not ("buy" or "sell" or "identify" or "uncurse" or "leave" or "look" or "view" or "status" or "codex"))
+        if (_state.PendingShop is not null && verb is not ("buy" or "sell" or "identify" or "uncurse" or "leave" or "look" or "view" or "status" or "codex" or "inspect"))
         {
             List<string> actions = ["buy <n>", "sell <n>"];
             if (_state.PendingShop.Json.TryGetProperty("identify_fraction", out _))
@@ -464,13 +464,13 @@ public sealed partial class CampaignRunner
             return facts;
         }
 
-        if (_state.PendingTemple is not null && verb is not ("serve" or "leave" or "look" or "view" or "status" or "codex"))
+        if (_state.PendingTemple is not null && verb is not ("serve" or "leave" or "look" or "view" or "status" or "codex" or "inspect"))
         {
             facts.Add(new RefusedFact("leave the temple first, or use serve <service> <member>."));
             return facts;
         }
 
-        if (_state.PendingTraining is not null && verb is not ("train" or "reclass" or "leave" or "look" or "view" or "status" or "codex"))
+        if (_state.PendingTraining is not null && verb is not ("train" or "reclass" or "leave" or "look" or "view" or "status" or "codex" or "inspect"))
         {
             bool canReclass = _rules.Advancement?.Json.TryGetProperty("reclass", out _) == true;
             facts.Add(new RefusedFact(canReclass
@@ -479,19 +479,19 @@ public sealed partial class CampaignRunner
             return facts;
         }
 
-        if (_state.PendingTavern is not null && verb is not ("add" or "remove" or "swap" or "pool" or "divvy" or "leave" or "look" or "view" or "status" or "codex"))
+        if (_state.PendingTavern is not null && verb is not ("add" or "remove" or "swap" or "pool" or "divvy" or "leave" or "look" or "view" or "status" or "codex" or "inspect"))
         {
             facts.Add(new RefusedFact("leave the tavern first, or use add, remove, swap, pool, divvy."));
             return facts;
         }
 
-        if (_state.PendingVault is not null && verb is not ("deposit" or "withdraw" or "deposit-coin" or "withdraw-coin" or "leave" or "look" or "view" or "status" or "codex"))
+        if (_state.PendingVault is not null && verb is not ("deposit" or "withdraw" or "deposit-coin" or "withdraw-coin" or "leave" or "look" or "view" or "status" or "codex" or "inspect"))
         {
             facts.Add(new RefusedFact("leave the vault first, or use deposit, withdraw, deposit-coin, withdraw-coin."));
             return facts;
         }
 
-        if (_state.PendingAsk is not null && verb is not ("ask" or "bye" or "leave" or "look" or "view" or "status" or "codex"))
+        if (_state.PendingAsk is not null && verb is not ("ask" or "bye" or "leave" or "look" or "view" or "status" or "codex" or "inspect"))
         {
             facts.Add(new RefusedFact("finish talking first: use ask <topic> or bye."));
             return facts;
@@ -503,7 +503,7 @@ public sealed partial class CampaignRunner
                 || _state.PendingTraining is not null
                 || _state.PendingVault is not null
                 || _state.PendingAsk is not null);
-        if (_state.Party.Count == 0 && _state.PendingTavern is null && !leavingPendingService && verb is not ("look" or "status" or "choose" or "codex"))
+        if (_state.Party.Count == 0 && _state.PendingTavern is null && !leavingPendingService && verb is not ("look" or "status" or "choose" or "codex" or "inspect"))
         {
             facts.Add(new RefusedFact("the active party is empty; form a party at the tavern first."));
             return facts;

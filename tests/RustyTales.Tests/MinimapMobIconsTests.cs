@@ -428,4 +428,151 @@ public sealed class MinimapMobIconsTests
             Assert.Equal("/assets/npc_sprite.png", guidePic["url"]!.GetValue<string>());
         });
     }
+
+    [Fact]
+    public void InspectWorksDuringPendingNonCombatInteractionsWithoutAlteringState()
+    {
+        using TempModules scratch = new();
+        WriteFixture(scratch.Root);
+        string campPath = Path.Combine(scratch.Root, "icon-camp", "campaign.json");
+        File.WriteAllText(campPath, """
+            [
+              {
+                "type": "npc",
+                "id": "hero",
+                "character": {
+                  "name": "Aric",
+                  "creation": "icon-rules:standard",
+                  "levels": [{ "class": "icon-rules:warrior", "gain": 40 }],
+                  "experience": 0,
+                  "attributes": { "might": 16 },
+                  "tracks": { "hp": { "current": 40, "max": 40 }, "mp": { "current": 10, "max": 10 } },
+                  "balances": { "gold": 50 },
+                  "equipment": ["icon-rules:blade"],
+                  "pack": [],
+                  "spells": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "event",
+                "id": "clerk_menu",
+                "kind": "menu",
+                "text": "The quartermaster holds up a ledger.",
+                "options": [
+                  { "label": "Ask for rumors", "next": "clerk_ask" },
+                  { "label": "Step back", "next": "done_note" }
+                ]
+              },
+              {
+                "type": "event",
+                "id": "clerk_ask",
+                "kind": "ask",
+                "speaker": "Quartermaster",
+                "text": "What do you want to know?",
+                "topics": [
+                  { "keywords": ["hall"], "text": "The far alcove is dark." }
+                ]
+              },
+              {
+                "type": "event",
+                "id": "done_note",
+                "kind": "text",
+                "text": "You step away from the ledger."
+              },
+              {
+                "type": "event",
+                "id": "sage_talk",
+                "kind": "text",
+                "text": "The sage nods from across the hall."
+              },
+              {
+                "type": "campaign",
+                "id": "probe",
+                "name": "Probe",
+                "start": { "area": "hall", "entry": "start" },
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["hero"]
+              },
+              {
+                "type": "area",
+                "id": "hall",
+                "name": "Watch Hall",
+                "wall_set": "icon-art:walls",
+                "fog_of_war": "explored",
+                "sight_radius": 2,
+                "max_actors_per_cell": 4,
+                "map": [
+                  "+--+--+--+--+",
+                  "|           |",
+                  "+--+--+--+--+"
+                ],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } },
+                "actors": [
+                  {
+                    "id": "clerk",
+                    "name": "Quartermaster",
+                    "at": [1, 0],
+                    "sprite": "icon-art:npc_sprite",
+                    "movement": "still",
+                    "event": "clerk_menu"
+                  },
+                  {
+                    "id": "distant_sage",
+                    "name": "Distant Sage",
+                    "at": [2, 0],
+                    "sprite": "icon-art:npc_sprite",
+                    "movement": "still",
+                    "event": "sage_talk"
+                  },
+                  {
+                    "id": "far_lurker",
+                    "name": "Shadow Lurker",
+                    "at": [3, 0],
+                    "sprite": "icon-art:mob_sprite",
+                    "movement": "still",
+                    "monster": "icon-rules:orc",
+                    "aggro_range": 0
+                  }
+                ]
+              }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(scratch.Root, "icon-camp"), [scratch.Root]);
+        Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.ToString())));
+
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, 42UL);
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+
+        // Open a pending menu interaction with the adjacent Quartermaster.
+        runner.Execute("talk east", DeterministicRandom.Shared);
+        Assert.Equal(2, runner.MenuOptions().Count);
+
+        // Inspecting the visible non-adjacent NPC [2, 0] works during the pending menu without altering it.
+        IReadOnlyList<PlayFact> duringMenu = runner.Execute("inspect 2 0", DeterministicRandom.Shared);
+        Assert.DoesNotContain(duringMenu, f => f is RefusedFact);
+        TextFact sageFact = Assert.Single(duringMenu.OfType<TextFact>());
+        Assert.Contains("Distant Sage [distant_sage] (NPC)", sageFact.Text, StringComparison.Ordinal);
+        Assert.Equal(2, runner.MenuOptions().Count);
+
+        // Inspecting unseen [3, 0] during the pending menu still obeys FoW.
+        TextFact shroudedDuringMenu = Assert.Single(runner.Execute("inspect 3 0", DeterministicRandom.Shared).OfType<TextFact>());
+        Assert.Contains("shrouded in fog of war", shroudedDuringMenu.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Shadow Lurker", shroudedDuringMenu.Text, StringComparison.Ordinal);
+
+        // Transition into a pending `ask` conversation and confirm `inspect` still works without ending it.
+        runner.Execute("choose 1", DeterministicRandom.Shared);
+        Assert.NotNull(runner.AskPrompt());
+        TextFact duringAsk = Assert.Single(runner.Execute("inspect 2 0", DeterministicRandom.Shared).OfType<TextFact>());
+        Assert.Contains("Distant Sage [distant_sage] (NPC)", duringAsk.Text, StringComparison.Ordinal);
+        Assert.NotNull(runner.AskPrompt());
+
+        // Pending conversation still resolves normally afterwards.
+        runner.Execute("bye", DeterministicRandom.Shared);
+        Assert.Null(runner.AskPrompt());
+    }
 }
