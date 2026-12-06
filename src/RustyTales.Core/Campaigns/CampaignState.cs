@@ -43,6 +43,20 @@ public sealed class ActorCombatantState
     public bool Defeated { get; set; }
 }
 
+/// <summary>An item stack resting on a dungeon floor cell (persisted across saves).</summary>
+public sealed class FloorItem
+{
+    public required Definition Area { get; init; }
+
+    public int X { get; set; }
+
+    public int Y { get; set; }
+
+    public required ItemCopy Copy { get; init; }
+
+    public int Count { get; set; } = 1;
+}
+
 /// <summary>An active corridor projectile advancing 1 cell per phased tick in an area.</summary>
 public sealed class MapProjectile
 {
@@ -134,8 +148,17 @@ public sealed class CampaignState
     /// <summary>Secret doors discovered by search, keyed by area qualified ID and canonical map edge.</summary>
     public HashSet<string> FoundSecrets { get; } = [];
 
+    /// <summary>Illusory walls discovered by walking or throwing through them, keyed by area qualified ID and canonical map edge.</summary>
+    public HashSet<string> FoundIllusions { get; } = [];
+
     /// <summary>Doors opened by a key, check or event, keyed by area qualified ID and canonical map edge.</summary>
     public HashSet<string> OpenedDoors { get; } = [];
+
+    /// <summary>Weighted pressure-plate triggers currently held down, as "module:area@trigger:index".</summary>
+    public HashSet<string> PressedTriggers { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Persistent item stacks resting on dungeon floor cells across areas.</summary>
+    public List<FloorItem> FloorItems { get; } = [];
 
     /// <summary>Wall or barrier cells opened by puzzle-room floor triggers, as "module:area@x,y".</summary>
     public HashSet<string> OpenedCells { get; } = new(StringComparer.Ordinal);

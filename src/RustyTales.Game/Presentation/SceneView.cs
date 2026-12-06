@@ -35,6 +35,8 @@ internal sealed class SceneView : IDisposable
     private const ulong PropObjects = 10_000;
     private const ulong ActorObjects = 20_000;
     private const ulong ProjectileObjects = 30_000;
+    private const ulong PlateObjects = 40_000;
+    private const ulong FloorItemObjects = 50_000;
     private const ulong HemisphereLightId = 1;
     private const ulong TorchLightId = 2;
     private const double EyeHeight = 0.5;
@@ -50,13 +52,23 @@ internal sealed class SceneView : IDisposable
     private readonly ModuleLibrary _library;
     private readonly Camera _camera;
     private readonly Material _plain;
+    private readonly Material _pitMaterial;
     private readonly Material _fogMaterial;
     private readonly Material _partyProjectileMaterial;
     private readonly Material _hostileProjectileMaterial;
+    private readonly Material _floorItemMaterial;
+    private readonly Material _plateMaterial;
+    private readonly Material _platePressedMaterial;
     private readonly MeshResource _partyProjectileMesh;
     private readonly MeshResource _hostileProjectileMesh;
+    private readonly MeshResource _floorItemMesh;
+    private readonly MeshResource _plateMesh;
+    private readonly MeshResource _platePressedMesh;
     private readonly Appearance _partyProjectileAppearance;
     private readonly Appearance _hostileProjectileAppearance;
+    private readonly Appearance _floorItemAppearance;
+    private readonly Appearance _plateAppearance;
+    private readonly Appearance _platePressedAppearance;
     private readonly Light _hemisphereLight;
     private readonly Light _torchLight;
     private readonly Dictionary<string, Art> _art = [];
@@ -124,13 +136,23 @@ internal sealed class SceneView : IDisposable
         engine.CameraView.SetViewportAnchor(new CameraViewportAnchorRequest(_camera, ViewAnchor));
         engine.CameraView.SetBackgroundColor(new SetBackgroundColorRequest(new Color(0.004f, 0.004f, 0.008f, 1)));
         _plain = engine.Graphics.CreateMaterial(new MaterialRequest(new Color(0.25f, 0.24f, 0.22f, 1), default, 0.95f, new Color(1, 1, 1, 1), Vector3.Zero, 0, false));
+        _pitMaterial = engine.Graphics.CreateMaterial(new MaterialRequest(new Color(0.03f, 0.03f, 0.05f, 1), default, 1.0f, new Color(1, 1, 1, 1), Vector3.Zero, 0, false));
         _fogMaterial = engine.Graphics.CreateMaterial(new MaterialRequest(new Color(0.004f, 0.004f, 0.008f, 1), default, 1.0f, new Color(1, 1, 1, 1), Vector3.Zero, 0, false) with { Unlit = true });
         _partyProjectileMaterial = engine.Graphics.CreateMaterial(new MaterialRequest(new Color(0.25f, 0.92f, 1.0f, 1), default, 0.2f, new Color(1, 1, 1, 1), new Vector3(0.25f, 0.92f, 1.0f), 1.4f, false) with { Unlit = true });
         _hostileProjectileMaterial = engine.Graphics.CreateMaterial(new MaterialRequest(new Color(1.0f, 0.34f, 0.18f, 1), default, 0.2f, new Color(1, 1, 1, 1), new Vector3(1.0f, 0.34f, 0.18f), 1.4f, false) with { Unlit = true });
+        _floorItemMaterial = engine.Graphics.CreateMaterial(new MaterialRequest(new Color(0.54f, 0.38f, 0.10f, 1), default, 0.45f, new Color(1, 1, 1, 1), new Vector3(0.54f, 0.38f, 0.10f), 0.12f, false));
+        _plateMaterial = engine.Graphics.CreateMaterial(new MaterialRequest(new Color(0.24f, 0.23f, 0.22f, 1), default, 0.92f, new Color(1, 1, 1, 1), Vector3.Zero, 0, false));
+        _platePressedMaterial = engine.Graphics.CreateMaterial(new MaterialRequest(new Color(0.46f, 0.32f, 0.10f, 1), default, 0.7f, new Color(1, 1, 1, 1), new Vector3(0.46f, 0.32f, 0.10f), 0.15f, false));
         _partyProjectileMesh = CreateProjectileBoltMesh(engine.Graphics, _partyProjectileMaterial);
         _hostileProjectileMesh = CreateProjectileBoltMesh(engine.Graphics, _hostileProjectileMaterial);
+        _floorItemMesh = CreateBoxMesh(engine.Graphics, _floorItemMaterial);
+        _plateMesh = CreateBoxMesh(engine.Graphics, _plateMaterial);
+        _platePressedMesh = CreateBoxMesh(engine.Graphics, _platePressedMaterial);
         _partyProjectileAppearance = engine.Graphics.CreateMeshAppearance(_partyProjectileMesh);
         _hostileProjectileAppearance = engine.Graphics.CreateMeshAppearance(_hostileProjectileMesh);
+        _floorItemAppearance = engine.Graphics.CreateMeshAppearance(_floorItemMesh);
+        _plateAppearance = engine.Graphics.CreateMeshAppearance(_plateMesh);
+        _platePressedAppearance = engine.Graphics.CreateMeshAppearance(_platePressedMesh);
         // Hemisphere lighting illuminates both upward-facing floors and downward-facing dungeon ceilings.
         _hemisphereLight = engine.Graphics.CreateLight(new LightRequest(
             HemisphereLightId,
@@ -223,6 +245,8 @@ internal sealed class SceneView : IDisposable
                 ShowArea(rules, session.Set, runner, state.Area, facts);
                 UpdateOverheadTileTint(lighting);
                 ShowProps(runner, state.Area, facts, dark, lighting);
+                ShowPlates(runner, state.Area, facts, dark, isOverhead, lighting);
+                ShowFloorItems(runner, state.Area, facts, dark, isOverhead, lighting);
                 ShowActors(rules, session.Set, runner, state.Area, facts, dark, lighting);
                 ShowProjectiles(runner, state.Area, facts, dark, isOverhead, lighting);
                 if (isOverhead)
@@ -1001,10 +1025,20 @@ internal sealed class SceneView : IDisposable
         _hemisphereLight.Dispose();
         _partyProjectileAppearance.Dispose();
         _hostileProjectileAppearance.Dispose();
+        _floorItemAppearance.Dispose();
+        _plateAppearance.Dispose();
+        _platePressedAppearance.Dispose();
         _partyProjectileMesh.Dispose();
         _hostileProjectileMesh.Dispose();
+        _floorItemMesh.Dispose();
+        _plateMesh.Dispose();
+        _platePressedMesh.Dispose();
         _partyProjectileMaterial.Dispose();
         _hostileProjectileMaterial.Dispose();
+        _floorItemMaterial.Dispose();
+        _plateMaterial.Dispose();
+        _platePressedMaterial.Dispose();
+        _pitMaterial.Dispose();
         _fogMaterial.Dispose();
         _plain.Dispose();
         _camera.Dispose();
@@ -1023,7 +1057,8 @@ internal sealed class SceneView : IDisposable
         string passabilityKey = passabilityOverrides is { Count: > 0 }
             ? string.Join(',', passabilityOverrides.OrderBy(entry => entry.Key).Select(entry => $"{entry.Key}:{(entry.Value ? '1' : '0')}"))
             : "";
-        return $"{area.QualifiedId}@{set.LoadOrder.First(loaded => loaded.Manifest.Id == area.Module).Manifest.Source.Identity}@{string.Join(',', runner.State.FoundSecrets.Order(StringComparer.Ordinal))}@{string.Join(',', runner.State.OpenedDoors.Order(StringComparer.Ordinal))}@{string.Join(',', runner.State.OpenedCells.Order(StringComparer.Ordinal))}@{string.Join(',', runner.State.ClosedCells.Order(StringComparer.Ordinal))}@{overridesKey}@{passabilityKey}";
+        string pitsKey = string.Join(',', runner.ActivePitsInArea(area).OrderBy(p => p.Y).ThenBy(p => p.X).Select(p => $"{p.X}:{p.Y}"));
+        return $"{area.QualifiedId}@{set.LoadOrder.First(loaded => loaded.Manifest.Id == area.Module).Manifest.Source.Identity}@{string.Join(',', runner.State.FoundSecrets.Order(StringComparer.Ordinal))}@{string.Join(',', runner.State.FoundIllusions.Order(StringComparer.Ordinal))}@{string.Join(',', runner.State.OpenedDoors.Order(StringComparer.Ordinal))}@{string.Join(',', runner.State.OpenedCells.Order(StringComparer.Ordinal))}@{string.Join(',', runner.State.ClosedCells.Order(StringComparer.Ordinal))}@{pitsKey}@{overridesKey}@{passabilityKey}";
     }
 
     private void ShowArea(RuleSet rules, ModuleSet set, CampaignRunner runner, Definition area, List<AppearanceFact> facts)
@@ -1036,6 +1071,10 @@ internal sealed class SceneView : IDisposable
         {
             RetireArea();
             _areaKey = key;
+            IReadOnlyList<ActivePitInfo> activePits = runner.ActivePitsInArea(area);
+            HashSet<(int X, int Y)>? pitCells = activePits.Count > 0
+                ? activePits.Select(p => (p.X, p.Y)).ToHashSet()
+                : null;
             Build(
                 rules,
                 set,
@@ -1045,7 +1084,8 @@ internal sealed class SceneView : IDisposable
                 CellsIn(runner.State.OpenedCells, area),
                 CellsIn(runner.State.ClosedCells, area),
                 frameOverrides,
-                passabilityOverrides);
+                passabilityOverrides,
+                pitCells);
             BuildProps(rules, set, area);
             BuildActors(rules, set, area);
         }
@@ -1317,6 +1357,121 @@ internal sealed class SceneView : IDisposable
         }
     }
 
+    private void ShowPlates(CampaignRunner runner, Definition area, List<AppearanceFact> facts, bool dark, bool isOverhead, AreaLighting lighting)
+    {
+        if (dark)
+        {
+            return;
+        }
+
+        IReadOnlyList<WeightedPlateInfo> plates = runner.ActiveWeightedPlates(area);
+        if (plates.Count == 0)
+        {
+            return;
+        }
+
+        ulong id = PlateObjects;
+        foreach (WeightedPlateInfo plate in plates)
+        {
+            if (!runner.IsCellVisible(plate.X, plate.Y, lighting))
+            {
+                continue;
+            }
+
+            float slabHeight = plate.Pressed ? 0.012f : 0.028f;
+            float baseY = isOverhead ? 0.03f : 0f;
+            Transform placement = new(
+                new Vector3(plate.X + 0.5f, baseY + (slabHeight * 0.5f), plate.Y + 0.5f),
+                Quaternion.Identity,
+                new Vector3(0.56f, slabHeight, 0.56f));
+            Appearance appearance = plate.Pressed ? _platePressedAppearance : _plateAppearance;
+            facts.Add(new AppearanceFact(id++, false, 0, placement, appearance, true, RenderLayer.Scene));
+        }
+    }
+
+    private void ShowFloorItems(CampaignRunner runner, Definition area, List<AppearanceFact> facts, bool dark, bool isOverhead, AreaLighting lighting)
+    {
+        if (dark)
+        {
+            return;
+        }
+
+        IReadOnlyList<FloorItem> items = runner.FloorItemsInArea(area);
+        if (items.Count == 0)
+        {
+            return;
+        }
+
+        ulong id = FloorItemObjects;
+        Dictionary<(int X, int Y), int> cellSlots = [];
+        float baseY = isOverhead ? 0.06f : 0.045f;
+        foreach (FloorItem stack in items)
+        {
+            if (!runner.IsCellVisible(stack.X, stack.Y, lighting))
+            {
+                continue;
+            }
+
+            (int X, int Y) cellKey = (stack.X, stack.Y);
+            int slot = cellSlots.GetValueOrDefault(cellKey);
+            cellSlots[cellKey] = slot + 1;
+            float offsetX = slot switch
+            {
+                0 => 0f,
+                1 => -0.18f,
+                2 => 0.18f,
+                _ => ((slot % 3) - 1) * 0.16f,
+            };
+            float offsetZ = slot == 0 ? 0f : (slot % 2 == 0 ? 0.14f : -0.14f);
+            Transform placement = new(
+                new Vector3(stack.X + 0.5f + offsetX, baseY, stack.Y + 0.5f + offsetZ),
+                Quaternion.Identity,
+                new Vector3(0.14f, 0.06f, 0.14f));
+            facts.Add(new AppearanceFact(id++, false, 0, placement, _floorItemAppearance, true, RenderLayer.Scene));
+        }
+    }
+
+    private static MeshResource CreateBoxMesh(IGraphicsService graphics, Material material)
+    {
+        Vector3[] positions =
+        [
+            // Top (+Y)
+            new(-0.5f, 0.5f, -0.5f), new(0.5f, 0.5f, -0.5f), new(0.5f, 0.5f, 0.5f), new(-0.5f, 0.5f, 0.5f),
+            // North (-Z)
+            new(0.5f, 0.5f, -0.5f), new(-0.5f, 0.5f, -0.5f), new(-0.5f, -0.5f, -0.5f), new(0.5f, -0.5f, -0.5f),
+            // South (+Z)
+            new(-0.5f, 0.5f, 0.5f), new(0.5f, 0.5f, 0.5f), new(0.5f, -0.5f, 0.5f), new(-0.5f, -0.5f, 0.5f),
+            // East (+X)
+            new(0.5f, 0.5f, 0.5f), new(0.5f, 0.5f, -0.5f), new(0.5f, -0.5f, -0.5f), new(0.5f, -0.5f, 0.5f),
+            // West (-X)
+            new(-0.5f, 0.5f, -0.5f), new(-0.5f, 0.5f, 0.5f), new(-0.5f, -0.5f, 0.5f), new(-0.5f, -0.5f, -0.5f),
+        ];
+        Vector3[] normals =
+        [
+            Vector3.UnitY, Vector3.UnitY, Vector3.UnitY, Vector3.UnitY,
+            -Vector3.UnitZ, -Vector3.UnitZ, -Vector3.UnitZ, -Vector3.UnitZ,
+            Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ,
+            Vector3.UnitX, Vector3.UnitX, Vector3.UnitX, Vector3.UnitX,
+            -Vector3.UnitX, -Vector3.UnitX, -Vector3.UnitX, -Vector3.UnitX,
+        ];
+        Vector2[] uvs = new Vector2[positions.Length];
+        uint[] indices =
+        [
+            0, 2, 1, 0, 3, 2,
+            4, 6, 5, 4, 7, 6,
+            8, 10, 9, 8, 11, 10,
+            12, 14, 13, 12, 15, 14,
+            16, 18, 17, 16, 19, 18,
+        ];
+        return graphics.CreateMeshResource(new MeshResourceCreateRequest(
+            positions,
+            normals,
+            uvs,
+            indices,
+            new[] { new MeshGroup(0, 0, (uint)indices.Length) },
+            new[] { new MeshMaterialBinding(0, material) }));
+    }
+
     private static MeshResource CreateProjectileBoltMesh(IGraphicsService graphics, Material material)
     {
         // Compact diamond octahedron scaled per projectile flight axis.
@@ -1454,7 +1609,8 @@ internal sealed class SceneView : IDisposable
         IReadOnlySet<(int X, int Y)>? openedCells = null,
         IReadOnlySet<(int X, int Y)>? closedCells = null,
         IReadOnlyDictionary<char, int>? frameOverrides = null,
-        IReadOnlyDictionary<char, bool>? passabilityOverrides = null)
+        IReadOnlyDictionary<char, bool>? passabilityOverrides = null,
+        IReadOnlySet<(int X, int Y)>? pitCells = null)
     {
         bool isOverhead = AutoTiler.ViewOf(area) == "overhead";
         bool hasSky = area.Json.TryGetProperty("sky", out _);
@@ -1520,7 +1676,7 @@ internal sealed class SceneView : IDisposable
 
         Art? art = wallSet is null ? null : ArtFor(set, wallSet);
         Dictionary<string, UvRect> frames = art is null ? PlainFrames() : Frames(wallSet!, rules.ImageSizes[wallSet!]);
-        AreaGeometry geometry = AreaMesh.Build(map, frames, includeFloor: true, includeCeiling: !hasSky);
+        AreaGeometry geometry = AreaMesh.Build(map, frames, includeFloor: true, includeCeiling: !hasSky, pitCells: pitCells);
         Material textured = art?.Material ?? _plain;
         _mesh = _engine.Graphics.CreateMeshResource(new MeshResourceCreateRequest(
             geometry.Positions,
@@ -1529,7 +1685,12 @@ internal sealed class SceneView : IDisposable
             geometry.Indices,
             geometry.Groups.Select(group => new MeshGroup(group.Slot, group.Start, group.Count)).ToArray(),
             // The Engine wants a binding for each slot the groups use, and no others.
-            geometry.Groups.Select(group => new MeshMaterialBinding(group.Slot, group.Slot == AreaMesh.TexturedSlot ? textured : _plain)).ToArray()));
+            geometry.Groups.Select(group => new MeshMaterialBinding(group.Slot, group.Slot switch
+            {
+                AreaMesh.TexturedSlot => textured,
+                AreaMesh.PitSlot => _pitMaterial,
+                _ => _plain,
+            })).ToArray()));
         _area = _engine.Graphics.CreateMeshAppearance(_mesh);
     }
 

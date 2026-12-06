@@ -171,6 +171,35 @@ internal static partial class SessionProjection
                     ["source"] = proj.SourceName,
                     ["useName"] = proj.UseName,
                 }).ToArray());
+            projection["floorItems"] = new JsonArray(runner.FloorItemsInArea(state.Area)
+                .Where(stack => !runner.IsDarkAtParty()
+                    && runner.IsCellVisible(stack.X, stack.Y, lighting)
+                    && mapVisibility.IsVisible(stack.X, stack.Y))
+                .Select(stack => (JsonNode)new JsonObject
+                {
+                    ["x"] = stack.X,
+                    ["y"] = stack.Y,
+                    ["itemId"] = stack.Copy.Item.Id,
+                    ["name"] = stack.Copy.DisplayName,
+                    ["count"] = stack.Count,
+                    ["atParty"] = stack.X == state.X && stack.Y == state.Y,
+                }).ToArray());
+            projection["pits"] = new JsonArray(runner.ActivePitsInArea(state.Area)
+                .Where(pit => !runner.IsDarkAtParty() && mapVisibility.IsExplored(pit.X, pit.Y))
+                .Select(pit => (JsonNode)new JsonObject
+                {
+                    ["x"] = pit.X,
+                    ["y"] = pit.Y,
+                    ["toArea"] = pit.TargetArea.Name,
+                }).ToArray());
+            projection["plates"] = new JsonArray(runner.ActiveWeightedPlates(state.Area)
+                .Where(plate => !runner.IsDarkAtParty() && mapVisibility.IsExplored(plate.X, plate.Y))
+                .Select(plate => (JsonNode)new JsonObject
+                {
+                    ["x"] = plate.X,
+                    ["y"] = plate.Y,
+                    ["pressed"] = plate.Pressed,
+                }).ToArray());
             projection["menu"] = new JsonArray(runner.MenuOptions().Select(option => (JsonNode)new JsonObject
             {
                 ["number"] = option.Number,

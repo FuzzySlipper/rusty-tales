@@ -478,6 +478,11 @@ img.gb-picture { object-fit: contain; }
 .gb-map-player { fill: var(--gb-accent); stroke: var(--gb-inset); stroke-width: 1; }
 .gb-map-proj-party { fill: #5ef2ff; stroke: #072228; stroke-width: .9; }
 .gb-map-proj-hostile { fill: #ff5e3a; stroke: #290a06; stroke-width: .9; }
+.gb-map-pit { fill: #07070c; stroke: #6b6b84; stroke-width: 1.2; }
+.gb-map-pit-x { stroke: #4e4e66; stroke-width: 1; }
+.gb-map-plate { fill: none; stroke: #a8a496; stroke-width: 1.1; stroke-dasharray: 2 1.5; }
+.gb-map-plate-pressed { fill: rgba(235, 178, 66, 0.35); stroke: #f2be54; stroke-dasharray: none; }
+.gb-map-floor-item { fill: #f7c948; stroke: #3a2604; stroke-width: .8; }
 .gb-map-actor-bg.gb-map-actor-hostile { fill: #3b1218; stroke: #eb5d5d; stroke-width: 1.05; }
 .gb-map-actor-bg.gb-map-actor-friendly { fill: #0f312b; stroke: #47cfa8; stroke-width: 1.05; }
 .gb-map-actor-bg.gb-map-actor-neutral { fill: #2d2410; stroke: var(--gb-accent); stroke-width: 1.05; }

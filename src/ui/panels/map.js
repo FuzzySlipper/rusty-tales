@@ -266,7 +266,7 @@ function renderOverflowBadge(box, overflow) {
  * into a vector SVG minimap with dynamically scaled mob/NPC icons and
  * interactive hit targets for visible occupied squares.
  */
-function renderMinimapSvg(svg, ascii, mapFog, actors, projectiles, onHoverCell, onLeaveCell) {
+function renderMinimapSvg(svg, ascii, mapFog, actors, projectiles, pits, plates, floorItems, onHoverCell, onLeaveCell) {
   const lines = (ascii ?? '').split('\n').filter((line) => line.length > 0);
   if (lines.length < 3 || lines.length % 2 === 0 || (lines[0].length - 1) % 3 !== 0) {
     svg.replaceChildren();
@@ -287,6 +287,7 @@ function renderMinimapSvg(svg, ascii, mapFog, actors, projectiles, onHoverCell, 
 
   const exploredFloors = [];
   const visibleFloors = [];
+  const floorFeatures = [];
   const exploredWalls = [];
   const exploredDoors = [];
   const visibleWalls = [];
@@ -404,7 +405,7 @@ function renderMinimapSvg(svg, ascii, mapFog, actors, projectiles, onHoverCell, 
     const py = pad + y * cell;
     for (let x = 0; x < cols; x++) {
       const token = edgeLine.slice(x * 3 + 1, x * 3 + 3);
-      if (token === '--' || token === 'SS') {
+      if (token === '--' || token === 'SS' || token === 'II') {
         addEdge('wall', edgeState(cellState(x, y - 1), cellState(x, y)), pad + x * cell, py, pad + (x + 1) * cell, py);
       } else if (token === 'DD') {
         addEdge('door', edgeState(cellState(x, y - 1), cellState(x, y)), pad + x * cell, py, pad + (x + 1) * cell, py);
@@ -419,11 +420,86 @@ function renderMinimapSvg(svg, ascii, mapFog, actors, projectiles, onHoverCell, 
     for (let x = 0; x <= cols; x++) {
       const ch = cellLine[x * 3];
       const px = pad + x * cell;
-      if (ch === '|' || ch === 'S') {
+      if (ch === '|' || ch === 'S' || ch === 'I') {
         addEdge('wall', edgeState(cellState(x - 1, y), cellState(x, y)), px, py, px, py + cell);
       } else if (ch === 'D') {
         addEdge('door', edgeState(cellState(x - 1, y), cellState(x, y)), px, py, px, py + cell);
       }
+    }
+  }
+
+  if (Array.isArray(plates)) {
+    for (const plate of plates) {
+      if (!plate || typeof plate.x !== 'number' || typeof plate.y !== 'number') {
+        continue;
+      }
+      const st = cellState(plate.x, plate.y);
+      if (st === 'u') {
+        continue;
+      }
+      const px = pad + plate.x * cell + 5;
+      const py = pad + plate.y * cell + 5;
+      floorFeatures.push(svgElement('rect', {
+        x: px,
+        y: py,
+        width: cell - 10,
+        height: cell - 10,
+        rx: 2,
+        class: plate.pressed ? 'gb-map-plate gb-map-plate-pressed' : 'gb-map-plate',
+        'data-plate-cell': `${plate.x},${plate.y}`,
+      }));
+    }
+  }
+
+  if (Array.isArray(pits)) {
+    for (const pit of pits) {
+      if (!pit || typeof pit.x !== 'number' || typeof pit.y !== 'number') {
+        continue;
+      }
+      const st = cellState(pit.x, pit.y);
+      if (st === 'u') {
+        continue;
+      }
+      const px = pad + pit.x * cell + 4;
+      const py = pad + pit.y * cell + 4;
+      const s = cell - 8;
+      floorFeatures.push(
+        svgElement('rect', {
+          x: px,
+          y: py,
+          width: s,
+          height: s,
+          rx: 1.5,
+          class: 'gb-map-pit',
+          'data-pit-cell': `${pit.x},${pit.y}`,
+        }),
+        svgElement('line', { x1: px + 2, y1: py + 2, x2: px + s - 2, y2: py + s - 2, class: 'gb-map-pit-x' }),
+        svgElement('line', { x1: px + s - 2, y1: py + 2, x2: px + 2, y2: py + s - 2, class: 'gb-map-pit-x' }),
+      );
+    }
+  }
+
+  if (Array.isArray(floorItems)) {
+    const seenItemCells = new Set();
+    for (const item of floorItems) {
+      if (!item || typeof item.x !== 'number' || typeof item.y !== 'number') {
+        continue;
+      }
+      if (cellState(item.x, item.y) !== 'v') {
+        continue;
+      }
+      const cellKey = `${item.x},${item.y}`;
+      if (seenItemCells.has(cellKey)) {
+        continue;
+      }
+      seenItemCells.add(cellKey);
+      const ix = pad + item.x * cell + cell - 6.5;
+      const iy = pad + item.y * cell + 6.5;
+      floorFeatures.push(svgElement('polygon', {
+        points: `${ix},${iy - 3.2} ${ix + 3.2},${iy} ${ix},${iy + 3.2} ${ix - 3.2},${iy}`,
+        class: 'gb-map-floor-item',
+        'data-floor-item-cell': cellKey,
+      }));
     }
   }
 
@@ -450,6 +526,7 @@ function renderMinimapSvg(svg, ascii, mapFog, actors, projectiles, onHoverCell, 
   svg.replaceChildren(
     ...exploredFloors,
     ...visibleFloors,
+    ...floorFeatures,
     ...exploredWalls,
     ...exploredDoors,
     ...visibleWalls,
@@ -593,15 +670,23 @@ export function createMap(onPickTarget = null) {
       const fog = view.mapFog ?? null;
       const actors = Array.isArray(view.actors) ? view.actors : [];
       const projectiles = Array.isArray(view.projectiles) ? view.projectiles : [];
+      const pits = Array.isArray(view.pits) ? view.pits : [];
+      const plates = Array.isArray(view.plates) ? view.plates : [];
+      const floorItems = Array.isArray(view.floorItems) ? view.floorItems : [];
       const fogKey = fog?.enabled && Array.isArray(fog.rows) ? fog.rows.join('\n') : '';
       const actorsKey = actors
         .map((a) => `${a.id}@${a.x},${a.y}:${a.hostile ? 1 : 0}:${a.count ?? 1}:${a.hp ?? ''}/${a.maxHp ?? ''}:${a.iconPicture?.url ?? ''}`)
         .join('|');
       const projKey = projectiles.map((p) => `${p.id}@${p.x},${p.y}:${p.direction}:${p.fromParty ? 1 : 0}`).join('|');
-      const renderKey = `${ascii}\0${fogKey}\0${actorsKey}\0${projKey}`;
+      const puzzleKey = [
+        pits.map((p) => `${p.x},${p.y}`).join(';'),
+        plates.map((p) => `${p.x},${p.y}:${p.pressed ? 1 : 0}`).join(';'),
+        floorItems.map((i) => `${i.x},${i.y}:${i.itemId}:${i.count}`).join(';'),
+      ].join('#');
+      const renderKey = `${ascii}\0${fogKey}\0${actorsKey}\0${projKey}\0${puzzleKey}`;
       if (renderKey !== lastRenderKey) {
         lastRenderKey = renderKey;
-        lastActorsByCell = renderMinimapSvg(map, ascii, fog, actors, projectiles, showTooltip, leaveCell);
+        lastActorsByCell = renderMinimapSvg(map, ascii, fog, actors, projectiles, pits, plates, floorItems, showTooltip, leaveCell);
         if (hoveredCellKey) {
           const nextOccupants = lastActorsByCell.get(hoveredCellKey);
           const nextHit = map.querySelector(`.gb-map-cell-hit[data-cell-x="${hoveredCellKey.split(',')[0]}"][data-cell-y="${hoveredCellKey.split(',')[1]}"]`);

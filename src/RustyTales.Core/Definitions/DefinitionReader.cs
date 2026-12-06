@@ -928,13 +928,16 @@ public static class DefinitionReader
                     }
 
                     bool locked = !door.TryGetProperty("locked", out JsonElement lockedValue) || lockedValue.GetBoolean();
+                    bool openedByTrigger = root.TryGetProperty("triggers", out JsonElement doorTriggers)
+                        && doorTriggers.EnumerateArray().Any(t => t.TryGetProperty("open", out JsonElement openEl) && openEl.GetString() == id);
                     bool hasMechanism = door.TryGetProperty("key", out _)
                         || door.TryGetProperty("pick", out _)
                         || door.TryGetProperty("force", out _)
-                        || door.TryGetProperty("event", out _);
+                        || door.TryGetProperty("event", out _)
+                        || openedByTrigger;
                     if (locked && !hasMechanism)
                     {
-                        Error("area.door", $"$.doors[{index}]", "A locked door needs at least one of \"key\", \"pick\", \"force\" or \"event\".");
+                        Error("area.door", $"$.doors[{index}]", "A locked door needs at least one of \"key\", \"pick\", \"force\", \"event\", or an area trigger with \"open\" naming this door.");
                     }
 
                     index++;
@@ -962,6 +965,19 @@ public static class DefinitionReader
                     if (cell.TryGetProperty("interact", out JsonElement interactEl) && interactEl.GetBoolean() && !cell.TryGetProperty("event", out _))
                     {
                         Error("area.cell", $"$.cells[{index}].interact", "Cell \"interact\": true needs an \"event\".");
+                    }
+
+                    if (cell.TryGetProperty("pit", out JsonElement pitEl))
+                    {
+                        if (pitEl.TryGetProperty("to_at", out _) && pitEl.TryGetProperty("to_entry", out _))
+                        {
+                            Error("area.pit", $"$.cells[{index}].pit", "A cell pit may set \"to_at\" or \"to_entry\", not both.");
+                        }
+
+                        if (!pitEl.TryGetProperty("to_area", out _) && pitEl.TryGetProperty("to_at", out JsonElement toAtEl))
+                        {
+                            CheckInside(width, height, toAtEl[0].GetInt32(), toAtEl[1].GetInt32(), $"$.cells[{index}].pit.to_at");
+                        }
                     }
 
                     index++;
@@ -1123,6 +1139,56 @@ public static class DefinitionReader
                         }
                     }
 
+                    bool isWeighted = trigger.TryGetProperty("weight_triggered", out JsonElement weightEl) && weightEl.GetBoolean();
+                    bool isInteract = trigger.TryGetProperty("interact", out JsonElement trigInteractEl) && trigInteractEl.GetBoolean();
+                    if (isWeighted && isInteract)
+                    {
+                        Error("area.trigger", path, "An area trigger cannot set both \"weight_triggered\": true and \"interact\": true.");
+                    }
+
+                    if (trigger.TryGetProperty("consume_item", out JsonElement consumeEl) && consumeEl.GetBoolean() && !trigger.TryGetProperty("requires_item", out _))
+                    {
+                        Error("area.trigger", $"{path}.consume_item", "\"consume_item\": true requires \"requires_item\".");
+                    }
+
+                    if (trigger.TryGetProperty("on_release", out JsonElement onReleaseEl))
+                    {
+                        if (!isWeighted)
+                        {
+                            Error("area.trigger", $"{path}.on_release", "\"on_release\" is only valid when \"weight_triggered\" is true.");
+                        }
+
+                        if (onReleaseEl.TryGetProperty("open_cells", out JsonElement relOpen))
+                        {
+                            int ci = 0;
+                            foreach (JsonElement cell in relOpen.EnumerateArray())
+                            {
+                                CheckInside(width, height, cell[0].GetInt32(), cell[1].GetInt32(), $"{path}.on_release.open_cells[{ci}]");
+                                ci++;
+                            }
+                        }
+
+                        if (onReleaseEl.TryGetProperty("close_cells", out JsonElement relClose))
+                        {
+                            int ci = 0;
+                            foreach (JsonElement cell in relClose.EnumerateArray())
+                            {
+                                CheckInside(width, height, cell[0].GetInt32(), cell[1].GetInt32(), $"{path}.on_release.close_cells[{ci}]");
+                                ci++;
+                            }
+                        }
+
+                        if (onReleaseEl.TryGetProperty("toggle_cells", out JsonElement relToggle))
+                        {
+                            int ci = 0;
+                            foreach (JsonElement cell in relToggle.EnumerateArray())
+                            {
+                                CheckInside(width, height, cell[0].GetInt32(), cell[1].GetInt32(), $"{path}.on_release.toggle_cells[{ci}]");
+                                ci++;
+                            }
+                        }
+                    }
+
                     if (!trigger.TryGetProperty("open", out _)
                         && !trigger.TryGetProperty("open_cells", out _)
                         && !trigger.TryGetProperty("close_cells", out _)
@@ -1135,6 +1201,23 @@ public static class DefinitionReader
                     }
 
                     ti++;
+                }
+            }
+
+            if (root.TryGetProperty("floor_items", out JsonElement floorItems))
+            {
+                int fi = 0;
+                foreach (JsonElement stack in floorItems.EnumerateArray())
+                {
+                    string path = $"$.floor_items[{fi}]";
+                    JsonElement at = stack.GetProperty("at");
+                    CheckInside(width, height, at[0].GetInt32(), at[1].GetInt32(), $"{path}.at");
+                    if (stack.TryGetProperty("count", out JsonElement countEl) && countEl.GetInt32() < 1)
+                    {
+                        Error("area.floor_items", $"{path}.count", "Floor item stack count must be at least 1.");
+                    }
+
+                    fi++;
                 }
             }
 

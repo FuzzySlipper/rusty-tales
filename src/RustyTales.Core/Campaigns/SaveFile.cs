@@ -28,7 +28,7 @@ public static class SaveFile
 
     private static readonly string[] Fields =
     [
-        "format", "modules", "extensions", "campaign", "seed", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "found_secrets", "opened_doors", "opened_cells", "closed_cells", "explored_cells", "fired", "pending_menu", "pending_ask", "ask_keywords", "actor_positions", "actor_waypoints", "actor_stations", "actor_combatants", "pending_check", "pending_pay", "selected_member", "pending_loot", "pending_events", "pending_shop", "pending_temple", "pending_training", "pending_tavern", "pending_vault", "vault_items", "vault_balances", "pending_combat", "elapsed_days", "elapsed_steps", "elapsed_ticks", "projectile_sequence", "member_cooldowns", "projectiles", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs", "roster", "stranded",
+        "format", "modules", "extensions", "campaign", "seed", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "found_secrets", "found_illusions", "opened_doors", "opened_cells", "closed_cells", "explored_cells", "pressed_triggers", "floor_items", "fired", "pending_menu", "pending_ask", "ask_keywords", "actor_positions", "actor_waypoints", "actor_stations", "actor_combatants", "pending_check", "pending_pay", "selected_member", "pending_loot", "pending_events", "pending_shop", "pending_temple", "pending_training", "pending_tavern", "pending_vault", "vault_items", "vault_balances", "pending_combat", "elapsed_days", "elapsed_steps", "elapsed_ticks", "projectile_sequence", "member_cooldowns", "projectiles", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs", "roster", "stranded",
     ];
 
     public static string ToJson(CampaignState state, ModuleSet set) => ToJson(state, set, state.PendingCombat);
@@ -100,6 +100,17 @@ public static class SaveFile
             }
 
             writer.WriteEndArray();
+            if (state.FoundIllusions.Count > 0)
+            {
+                writer.WriteStartArray("found_illusions");
+                foreach (string found in state.FoundIllusions.Order(StringComparer.Ordinal))
+                {
+                    writer.WriteStringValue(found);
+                }
+
+                writer.WriteEndArray();
+            }
+
             writer.WriteStartArray("opened_doors");
             foreach (string opened in state.OpenedDoors.Order(StringComparer.Ordinal))
             {
@@ -107,6 +118,48 @@ public static class SaveFile
             }
 
             writer.WriteEndArray();
+            if (state.PressedTriggers.Count > 0)
+            {
+                writer.WriteStartArray("pressed_triggers");
+                foreach (string pressed in state.PressedTriggers.Order(StringComparer.Ordinal))
+                {
+                    writer.WriteStringValue(pressed);
+                }
+
+                writer.WriteEndArray();
+            }
+
+            if (state.FloorItems.Count > 0)
+            {
+                writer.WriteStartArray("floor_items");
+                foreach (FloorItem stack in state.FloorItems)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("area", stack.Area.QualifiedId);
+                    writer.WriteNumber("x", stack.X);
+                    writer.WriteNumber("y", stack.Y);
+                    writer.WriteString("item", stack.Copy.Item.QualifiedId);
+                    writer.WriteNumber("count", stack.Count);
+                    if (!stack.Copy.Identified)
+                    {
+                        writer.WriteBoolean("identified", false);
+                    }
+
+                    if (stack.Copy.Cursed)
+                    {
+                        writer.WriteBoolean("cursed", true);
+                    }
+
+                    if (stack.Copy.Charges is int ch)
+                    {
+                        writer.WriteNumber("charges", ch);
+                    }
+
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndArray();
+            }
             if (state.OpenedCells.Count > 0)
             {
                 writer.WriteStartArray("opened_cells");
@@ -3385,11 +3438,94 @@ public static class SaveFile
         private void ReadFoundSecrets(JsonElement root, CampaignState state)
         {
             ReadEdges(root, "found_secrets", Edge.Secret, state.FoundSecrets, "secret doors discovered by searching");
+            if (root.TryGetProperty("found_illusions", out _))
+            {
+                ReadEdges(root, "found_illusions", Edge.Illusory, state.FoundIllusions, "illusory walls discovered by passing through");
+            }
         }
 
         private void ReadOpenedDoors(JsonElement root, CampaignState state)
         {
             ReadEdges(root, "opened_doors", Edge.Door, state.OpenedDoors, "doors opened by the party");
+            if (root.TryGetProperty("pressed_triggers", out JsonElement pressedEl))
+            {
+                if (pressedEl.ValueKind != JsonValueKind.Array)
+                {
+                    Error("$.pressed_triggers", "pressed_triggers must be an array of trigger keys.");
+                }
+                else
+                {
+                    int pi = 0;
+                    foreach (JsonElement entry in pressedEl.EnumerateArray())
+                    {
+                        if (entry.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(entry.GetString()))
+                        {
+                            Error($"$.pressed_triggers[{pi}]", "Each pressed_triggers entry must be a non-empty string.");
+                        }
+                        else
+                        {
+                            state.PressedTriggers.Add(entry.GetString()!);
+                        }
+
+                        pi++;
+                    }
+                }
+            }
+
+            if (root.TryGetProperty("floor_items", out JsonElement floorItemsEl))
+            {
+                if (floorItemsEl.ValueKind != JsonValueKind.Array)
+                {
+                    Error("$.floor_items", "floor_items must be an array of floor item stacks.");
+                }
+                else
+                {
+                    int fi = 0;
+                    foreach (JsonElement entry in floorItemsEl.EnumerateArray())
+                    {
+                        string fPath = $"$.floor_items[{fi}]";
+                        if (entry.ValueKind != JsonValueKind.Object)
+                        {
+                            Error(fPath, "Each floor_items entry must be an object.");
+                            fi++;
+                            continue;
+                        }
+
+                        Definition? fArea = entry.TryGetProperty("area", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.String
+                            ? _rules.Find(DefinitionTypes.Area, aEl.GetString()!, out _)
+                            : null;
+                        Definition? fItem = entry.TryGetProperty("item", out JsonElement iEl) && iEl.ValueKind == JsonValueKind.String
+                            ? _rules.Find(DefinitionTypes.Item, iEl.GetString()!, out _)
+                            : null;
+                        if (fArea is null
+                            || fItem is null
+                            || !entry.TryGetProperty("x", out JsonElement xEl) || xEl.ValueKind != JsonValueKind.Number || !xEl.TryGetInt32(out int fx)
+                            || !entry.TryGetProperty("y", out JsonElement yEl) || yEl.ValueKind != JsonValueKind.Number || !yEl.TryGetInt32(out int fy)
+                            || !entry.TryGetProperty("count", out JsonElement cEl) || cEl.ValueKind != JsonValueKind.Number || !cEl.TryGetInt32(out int fCount) || fCount < 1)
+                        {
+                            Error(fPath, "Invalid floor_items entry.");
+                        }
+                        else
+                        {
+                            bool identified = !entry.TryGetProperty("identified", out JsonElement idEl) || idEl.ValueKind != JsonValueKind.False;
+                            bool cursed = entry.TryGetProperty("cursed", out JsonElement curEl) && curEl.ValueKind == JsonValueKind.True;
+                            int? charges = entry.TryGetProperty("charges", out JsonElement chEl) && chEl.ValueKind == JsonValueKind.Number && chEl.TryGetInt32(out int chVal)
+                                ? chVal
+                                : null;
+                            state.FloorItems.Add(new FloorItem
+                            {
+                                Area = fArea,
+                                X = fx,
+                                Y = fy,
+                                Copy = new ItemCopy(fItem, identified, cursed, charges),
+                                Count = fCount,
+                            });
+                        }
+
+                        fi++;
+                    }
+                }
+            }
             if (root.TryGetProperty("opened_cells", out JsonElement openedCellsEl))
             {
                 if (openedCellsEl.ValueKind != JsonValueKind.Array)
@@ -3522,7 +3658,12 @@ public static class SaveFile
 
                 if (map.EdgeOf(edge.X, edge.Y, edge.Facing) != expected)
                 {
-                    string kind = expected == Edge.Secret ? "a secret door" : "a DD door";
+                    string kind = expected switch
+                    {
+                        Edge.Secret => "a secret door",
+                        Edge.Illusory => "an illusory wall",
+                        _ => "a DD door",
+                    };
                     Error(at, $"{edgeText} is not {kind} in {area.QualifiedId}.");
                     index++;
                     continue;

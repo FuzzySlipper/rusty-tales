@@ -493,10 +493,12 @@ public sealed partial class CampaignRunner
             {
                 RunChain(nearby.Event, dice, facts);
                 EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                SyncWeightedTriggers(_state.Area, dice, facts);
                 return true;
             }
         }
 
+        SyncWeightedTriggers(_state.Area, dice, facts);
         return false;
     }
 

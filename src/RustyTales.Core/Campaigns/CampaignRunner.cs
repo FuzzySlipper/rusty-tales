@@ -22,7 +22,7 @@ namespace RustyTales.Core.Campaigns;
 public sealed partial class CampaignRunner
 {
     /// <summary>The commands play understands, for help text and errors.</summary>
-    public const string CommandList = "forward, back, left, right, around, north, east, south, west, talk [direction|name], ask <topic>, bye, attack [member] [target], shoot [member] [target], quick [target], act <id>, codex [category], mix [member] <recipe>, craft [member] <recipe>, recipes, search [direction], interact [direction], read [direction], press [direction], open [direction], pick [direction], force [direction], choose <n>, buy <n>, sell <n>, identify <n>, uncurse <n>, equip <member> <item-id>, unequip <member> <item-id>, move <from> <to>, discard <place>, use <member> <item-id> [target], identify <member> [place], cast <member> <spell-id> [target], serve <service> <member>, train <member> [level choices], reclass <member> <class>, add <roster>, remove <member>, swap <member> <roster>, pool [member], divvy, recover [n], leave, look, map, view <member>, status, level <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], milestone <member> [--raise <id>,...] [--swap <from=to>,...] [--feature <id>,...], improve <member>, former <member> on|off";
+    public const string CommandList = "forward, back, left, right, around, north, east, south, west, talk [direction|name], ask <topic>, bye, attack [member] [target], shoot [member] [target], quick [target], act <id>, codex [category], mix [member] <recipe>, craft [member] <recipe>, recipes, search [direction], interact [direction], read [direction], press [direction], open [direction], pick [direction], force [direction], choose <n>, buy <n>, sell <n>, identify <n>, uncurse <n>, equip <member> <item-id>, unequip <member> <item-id>, move <from> <to>, discard <place>, drop [member] <item>, take [member] [item], pickup [member] [item], throw [member] <item> [direction], use <member> <item-id> [target], identify <member> [place], cast <member> <spell-id> [target], serve <service> <member>, train <member> [level choices], reclass <member> <class>, add <roster>, remove <member>, swap <member> <roster>, pool [member], divvy, recover [n], leave, look, map, inspect [dir|x y], tick [n], view <member>, status, level <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], milestone <member> [--raise <id>,...] [--swap <from=to>,...] [--feature <id>,...], improve <member>, former <member> on|off";
 
     private const int MaxChainLength = 10_000;
 
@@ -249,6 +249,7 @@ public sealed partial class CampaignRunner
 
         JsonElement entry = area.Json.GetProperty("entries").GetProperty(campaign.Json.GetProperty("start").GetProperty("entry").GetString()!);
         PlaceAt(state, area, entry);
+        SeedFloorItems(rules, state);
         return state;
     }
 
@@ -363,6 +364,11 @@ public sealed partial class CampaignRunner
                 return Edge.Door;
             }
 
+            if (edge == Edge.Illusory && _state.FoundIllusions.Contains(_state.EdgeKey(area, new AreaEdge(x, y, facing))))
+            {
+                return Edge.Open;
+            }
+
             return edge;
         });
     }
@@ -414,6 +420,7 @@ public sealed partial class CampaignRunner
             RunChain(_rules.Reference(_state.Campaign, "$.intro"), dice, facts);
         }
 
+        SyncWeightedTriggers(_state.Area, dice, facts);
         RecordExploredCells();
         return facts;
     }
@@ -613,6 +620,59 @@ public sealed partial class CampaignRunner
                 break;
             case "discard" when words.Length == 2:
                 Discard(words[1], facts);
+                break;
+            case "drop" when words.Length >= 2:
+                if (words.Length >= 3 && TryResolveMemberToken(_state.Party, words[1], out int dropMember))
+                {
+                    DropItem(dropMember, string.Join(" ", words[2..]), dice, facts);
+                }
+                else
+                {
+                    DropItem(null, string.Join(" ", words[1..]), dice, facts);
+                }
+
+                break;
+            case "take" or "pickup":
+                if (words.Length == 1)
+                {
+                    TakeItem(null, null, dice, facts);
+                }
+                else if (words.Length == 2 && TryResolveMemberToken(_state.Party, words[1], out int takeOnlyMember))
+                {
+                    TakeItem(takeOnlyMember, null, dice, facts);
+                }
+                else if (words.Length >= 3 && TryResolveMemberToken(_state.Party, words[1], out int takeMember))
+                {
+                    TakeItem(takeMember, string.Join(" ", words[2..]), dice, facts);
+                }
+                else
+                {
+                    TakeItem(null, string.Join(" ", words[1..]), dice, facts);
+                }
+
+                break;
+            case "throw" when words.Length >= 2:
+                if (words.Length >= 3 && TryResolveMemberToken(_state.Party, words[1], out int throwMember))
+                {
+                    if (words.Length >= 4 && Facings.TryParse(words[^1].ToLowerInvariant(), out _))
+                    {
+                        ThrowItem(throwMember, string.Join(" ", words[2..^1]), words[^1].ToLowerInvariant(), dice, facts);
+                    }
+                    else
+                    {
+                        ThrowItem(throwMember, string.Join(" ", words[2..]), null, dice, facts);
+                    }
+                }
+                else if (words.Length >= 3 && Facings.TryParse(words[^1].ToLowerInvariant(), out _))
+                {
+                    ThrowItem(null, string.Join(" ", words[1..^1]), words[^1].ToLowerInvariant(), dice, facts);
+                }
+                else
+                {
+                    ThrowItem(null, string.Join(" ", words[1..]), null, dice, facts);
+                }
+
+                EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                 break;
             case "use" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int useMember):
                 Use(useMember, words[2], null, dice, facts);
@@ -902,6 +962,7 @@ public sealed partial class CampaignRunner
             return;
         }
 
+        bool passedIllusory = raw == Edge.Illusory && edge == Edge.Illusory;
         if (edge is Edge.Wall or Edge.Secret)
         {
             if (edge == Edge.Wall
@@ -932,6 +993,12 @@ public sealed partial class CampaignRunner
 
             facts.Add(new RefusedFact($"the edge of {_state.Area.Name} is {Facings.Name(direction)}."));
             return;
+        }
+
+        if (passedIllusory)
+        {
+            _state.FoundIllusions.Add(_state.EdgeKey(area, new AreaEdge(_state.X, _state.Y, direction)));
+            facts.Add(new TextFact("You pass straight through an illusory wall!"));
         }
 
         if (area.Json.TryGetProperty("map", out _)
@@ -1015,12 +1082,20 @@ public sealed partial class CampaignRunner
         Definition beforeStepArea = _state.Area;
         int beforeStepX = _state.X;
         int beforeStepY = _state.Y;
-        RunPeriodicStepEvents(dice, facts);
+        SyncWeightedTriggers(beforeStepArea, dice, facts);
         bool steppedAway = _state.Area != beforeStepArea || _state.X != beforeStepX || _state.Y != beforeStepY;
+        bool fellInPit = !steppedAway && !_state.Ended && !IsAwaitingInput() && TryTriggerCellPit(dice, facts);
+        steppedAway = steppedAway || fellInPit || _state.Area != beforeStepArea || _state.X != beforeStepX || _state.Y != beforeStepY;
+        if (!steppedAway)
+        {
+            RunPeriodicStepEvents(dice, facts);
+        }
+
+        steppedAway = steppedAway || _state.Area != beforeStepArea || _state.X != beforeStepX || _state.Y != beforeStepY;
         bool stepEventRan = !steppedAway && TriggerTileStepEffects(dice, facts);
-        steppedAway = _state.Area != beforeStepArea || _state.X != beforeStepX || _state.Y != beforeStepY;
+        steppedAway = steppedAway || _state.Area != beforeStepArea || _state.X != beforeStepX || _state.Y != beforeStepY;
         bool floorTriggerEventRan = !steppedAway && TriggerAreaFloorTriggers(dice, facts);
-        steppedAway = _state.Area != beforeStepArea || _state.X != beforeStepX || _state.Y != beforeStepY;
+        steppedAway = steppedAway || _state.Area != beforeStepArea || _state.X != beforeStepX || _state.Y != beforeStepY;
         bool triggered = !steppedAway
             && !_state.Ended
             && !IsAwaitingInput()
@@ -1625,6 +1700,7 @@ public sealed partial class CampaignRunner
 
                 return Next(evt, "$.otherwise");
             case "teleport":
+                Definition previousArea = _state.Area;
                 Definition area = _rules.Reference(evt, "$.area");
                 ClearPresentation();
                 PlaceAt(_state, area, area.Json.GetProperty("entries").GetProperty(json.GetProperty("entry").GetString()!));
@@ -1639,6 +1715,12 @@ public sealed partial class CampaignRunner
                 if (CellFlag(_state.Area, _state.X, _state.Y, "antimagic"))
                 {
                     DispelAntiMagicConditions(facts);
+                }
+
+                SyncWeightedTriggers(previousArea, dice, facts);
+                if (_state.Area != previousArea)
+                {
+                    SyncWeightedTriggers(_state.Area, dice, facts);
                 }
 
                 return Next(evt, "$.next");
@@ -2591,7 +2673,7 @@ public sealed partial class CampaignRunner
         {
             string what = AreaMap.EffectiveEdge(EdgeFor(map, _state.X, _state.Y, side), side) switch
             {
-                Edge.Wall or Edge.Secret => "wall",
+                Edge.Wall or Edge.Secret or Edge.Illusory => "wall",
                 Edge.Door => "door",
                 _ => "open",
             };
@@ -2628,6 +2710,12 @@ public sealed partial class CampaignRunner
             sides.Add($"Here: {string.Join(", ", interactions.Select(i => i.Direction is Facing d ? $"{i.Label} ({Facings.Name(d)})" : i.Label))} (use read, press, or interact)");
         }
 
+        IReadOnlyList<FloorItem> floorItemsHere = FloorItemsAt(_state.Area, _state.X, _state.Y);
+        if (floorItemsHere.Count > 0)
+        {
+            sides.Add($"On the floor: {string.Join(", ", floorItemsHere.Select(s => s.Count > 1 ? $"{s.Copy.DisplayName} x{s.Count}" : s.Copy.DisplayName))} (use take)");
+        }
+
         return new LookFact(_state.Area.Name, _state.X, _state.Y, _state.Facing, sides, zone);
     }
 
@@ -2660,9 +2748,29 @@ public sealed partial class CampaignRunner
             return;
         }
 
+        List<string> extras = [];
+        IReadOnlyList<FloorItem> floorHere = FloorItemsAt(_state.Area, x, y);
+        if (floorHere.Count > 0)
+        {
+            extras.Add($"floor items: {string.Join(", ", floorHere.Select(s => s.Count > 1 ? $"{s.Copy.DisplayName} x{s.Count}" : s.Copy.DisplayName))}");
+        }
+
+        if (ActivePitAt(_state.Area, x, y) is ActivePitInfo pitHere)
+        {
+            extras.Add($"open pit to {pitHere.TargetArea.Name}");
+        }
+
+        WeightedPlateInfo? plateHere = ActiveWeightedPlates(_state.Area).FirstOrDefault(p => p.X == x && p.Y == y);
+        if (plateHere is not null)
+        {
+            extras.Add(plateHere.Pressed ? "pressure plate (depressed)" : "pressure plate");
+        }
+
+        string extraSuffix = extras.Count > 0 ? $" [{string.Join("; ", extras)}]" : "";
+
         if (x == _state.X && y == _state.Y)
         {
-            facts.Add(new TextFact($"[{x}, {y}] (party, facing {Facings.Name(_state.Facing)})."));
+            facts.Add(new TextFact($"[{x}, {y}] (party, facing {Facings.Name(_state.Facing)}){extraSuffix}."));
             return;
         }
 
@@ -2673,7 +2781,9 @@ public sealed partial class CampaignRunner
         IReadOnlyList<ActiveActor> occupants = ActorsAt(_state.Area, x, y);
         if (occupants.Count == 0)
         {
-            facts.Add(new TextFact($"[{x}, {y}] ({distLabel}) is visible and clear."));
+            facts.Add(new TextFact(extras.Count > 0
+                ? $"[{x}, {y}] ({distLabel}): {string.Join("; ", extras)}."
+                : $"[{x}, {y}] ({distLabel}) is visible and clear."));
             return;
         }
 
@@ -2700,10 +2810,10 @@ public sealed partial class CampaignRunner
         }
 
         string countLabel = occupants.Count == 1 ? "1 occupant" : $"{occupants.Count} occupants";
-        facts.Add(new TextFact($"[{x}, {y}] ({distLabel}, {countLabel}): {string.Join("; ", entries)}."));
+        facts.Add(new TextFact($"[{x}, {y}] ({distLabel}, {countLabel}): {string.Join("; ", entries)}{extraSuffix}."));
     }
 
-    /// <summary>Returns the current area's player-facing map, with discovered secrets revealed.</summary>
+    /// <summary>Returns the current area's player-facing map, with discovered secrets and illusions revealed.</summary>
     public AreaMap PlayerMap(Definition area)
     {
         AreaMap map = Map(area);
@@ -2713,6 +2823,11 @@ public sealed partial class CampaignRunner
             if (edge == Edge.Secret && _state.FoundSecrets.Contains(key))
             {
                 return Edge.Door;
+            }
+
+            if (edge == Edge.Illusory && _state.FoundIllusions.Contains(key))
+            {
+                return Edge.Open;
             }
 
             if (edge == Edge.Door && _state.OpenedDoors.Contains(key))
@@ -2731,6 +2846,7 @@ public sealed partial class CampaignRunner
         return edge switch
         {
             Edge.Secret when _state.FoundSecrets.Contains(key) => Edge.Door,
+            Edge.Illusory when _state.FoundIllusions.Contains(key) => Edge.Open,
             Edge.Door when _state.OpenedDoors.Contains(key) => Edge.Open,
             _ => edge,
         };

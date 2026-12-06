@@ -31,6 +31,7 @@ public sealed partial class RuleSetBuilder
             {
                 CheckAreaWandering(definition);
                 CheckAreaTriggers(definition);
+                CheckAreaPits(definition);
             }
             else if (definition.Type == DefinitionTypes.Encounter)
             {
@@ -2238,6 +2239,78 @@ public sealed partial class RuleSetBuilder
             if (trigger.TryGetProperty("set", out JsonElement setMap))
             {
                 CheckTriggerSetTypes(area, setMap, $"{path}.set");
+            }
+
+            if (trigger.TryGetProperty("on_release", out JsonElement onRelease))
+            {
+                if (onRelease.TryGetProperty("close", out JsonElement closeDoorEl))
+                {
+                    string doorId = closeDoorEl.GetString()!;
+                    if (!doorIds.Contains(doorId))
+                    {
+                        Error(area, "area.trigger", $"{path}.on_release.close", $"Door '{doorId}' is not declared in area '{area.Id}'.");
+                    }
+                }
+
+                if (onRelease.TryGetProperty("set", out JsonElement releaseSetMap))
+                {
+                    CheckTriggerSetTypes(area, releaseSetMap, $"{path}.on_release.set");
+                }
+            }
+
+            index++;
+        }
+    }
+
+    private void CheckAreaPits(Definition area)
+    {
+        if (!area.Json.TryGetProperty("cells", out JsonElement cells))
+        {
+            return;
+        }
+
+        int index = 0;
+        foreach (JsonElement cell in cells.EnumerateArray())
+        {
+            if (cell.TryGetProperty("pit", out JsonElement pit))
+            {
+                string path = $"$.cells[{index}].pit";
+                Definition targetArea = pit.TryGetProperty("to_area", out _)
+                    ? (_rules.TryReference(area, $"{path}.to_area") ?? area)
+                    : area;
+                if (pit.TryGetProperty("to_entry", out JsonElement entryEl))
+                {
+                    string entryName = entryEl.GetString()!;
+                    if (!targetArea.Json.TryGetProperty("entries", out JsonElement entries) || !entries.TryGetProperty(entryName, out _))
+                    {
+                        Error(area, "area.pit", $"{path}.to_entry", $"Area '{targetArea.Id}' has no entry '{entryName}'.");
+                    }
+                }
+                else
+                {
+                    int dx;
+                    int dy;
+                    string coordPath;
+                    if (pit.TryGetProperty("to_at", out JsonElement toAt))
+                    {
+                        dx = toAt[0].GetInt32();
+                        dy = toAt[1].GetInt32();
+                        coordPath = $"{path}.to_at";
+                    }
+                    else
+                    {
+                        JsonElement at = cell.GetProperty("at");
+                        dx = at[0].GetInt32();
+                        dy = at[1].GetInt32();
+                        coordPath = path;
+                    }
+
+                    AreaMap targetMap = AutoTiler.MapOf(_rules, targetArea);
+                    if (!targetMap.Contains(dx, dy))
+                    {
+                        Error(area, "area.pit", coordPath, $"Pit destination [{dx}, {dy}] is outside target area '{targetArea.Id}' ({targetMap.Width}x{targetMap.Height}).");
+                    }
+                }
             }
 
             index++;

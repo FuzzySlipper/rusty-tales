@@ -804,5 +804,7 @@ public sealed partial class CampaignRunner
                 return;
             }
         }
+
+        SyncWeightedTriggers(_state.Area, dice, facts);
     }
 }

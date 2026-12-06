@@ -185,9 +185,11 @@ public sealed partial class CampaignRunner
         return new DoorInfo(direction, -1, edge, default);
     }
 
-    private DoorInfo? DoorById(string id)
+    private DoorInfo? DoorById(string id) => DoorById(_state.Area, id);
+
+    private static DoorInfo? DoorById(Definition area, string id)
     {
-        if (!_state.Area.Json.TryGetProperty("doors", out JsonElement doors))
+        if (!area.Json.TryGetProperty("doors", out JsonElement doors))
         {
             return null;
         }
@@ -211,22 +213,31 @@ public sealed partial class CampaignRunner
 
     private void OpenByEvent(Definition owner, string id, List<PlayFact> facts)
     {
-        DoorInfo? door = DoorById(id);
+        Definition area = owner.Type == DefinitionTypes.Area ? owner : _state.Area;
+        DoorInfo? door = DoorById(area, id);
         if (door is null)
         {
-            throw new RuleFailure(new ModuleDiagnostic("event.open", $"Area {_state.Area.QualifiedId} has no door '{id}'.", owner.Module, owner.File, "$.door"));
+            throw new RuleFailure(new ModuleDiagnostic("event.open", $"Area {area.QualifiedId} has no door '{id}'.", owner.Module, owner.File, "$.door"));
         }
 
-        AreaMap map = Map(_state.Area);
+        AreaMap map = Map(area);
         if (!map.ContainsEdge(door.Edge.X, door.Edge.Y, door.Edge.Facing) || map.EdgeOf(door.Edge.X, door.Edge.Y, door.Edge.Facing) != Edge.Door)
         {
-            throw new RuleFailure(new ModuleDiagnostic("event.open", $"Door '{id}' in {_state.Area.QualifiedId} is not a DD map edge.", owner.Module, owner.File, "$.door"));
+            throw new RuleFailure(new ModuleDiagnostic("event.open", $"Door '{id}' in {area.QualifiedId} is not a DD map edge.", owner.Module, owner.File, "$.door"));
         }
 
-        string key = _state.EdgeKey(_state.Area, door.Edge);
+        string key = _state.EdgeKey(area, door.Edge);
         if (_state.OpenedDoors.Add(key))
         {
             facts.Add(new DoorFact(door.Direction, "event", true));
+        }
+    }
+
+    private void CloseDoorById(Definition area, string id)
+    {
+        if (DoorById(area, id) is DoorInfo door)
+        {
+            _state.OpenedDoors.Remove(_state.EdgeKey(area, door.Edge));
         }
     }
 }

@@ -1382,6 +1382,8 @@ public sealed partial class CampaignRunner
             RunChain(onDefeat, dice, facts);
             EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
         }
+
+        SyncWeightedTriggers(_state.Area, dice, facts);
     }
 
     private void ResolveHostileActorTurns(HashSet<string> provokedActorIds, DiceRoller dice, List<PlayFact> facts)
@@ -1397,6 +1399,7 @@ public sealed partial class CampaignRunner
         }
 
         AdvanceHostileActors(grid, map, tilemap, occupied, provokedActorIds, allowNonAggroMovement: false, dice, facts);
+        SyncWeightedTriggers(_state.Area, dice, facts);
     }
 
     private void AdvanceHostileActors(

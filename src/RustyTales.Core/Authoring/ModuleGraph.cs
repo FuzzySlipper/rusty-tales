@@ -1913,6 +1913,7 @@ public static class ModuleGraphBuilder
                 bool passable = edge switch
                 {
                     Edge.Open => true,
+                    Edge.Illusory => true,
                     Edge.Door => AreaMap.IsOneWay(rawEdge) || allowLockedDoors || !area.LockedEdgeKeys.Contains(new AreaEdge(x, y, facing).Key),
                     Edge.Secret => allowSecretDoors,
                     _ => false,
@@ -2089,6 +2090,7 @@ public static class ModuleGraphBuilder
         Edge.Wall => "wall",
         Edge.Door => "door",
         Edge.Secret => "secret",
+        Edge.Illusory => "illusory",
         Edge.OneWayNorth => "one_way_north",
         Edge.OneWaySouth => "one_way_south",
         Edge.OneWayEast => "one_way_east",

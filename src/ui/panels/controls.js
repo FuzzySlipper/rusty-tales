@@ -454,12 +454,23 @@ export function createControls(send, ui) {
     const interactions = (!busy && !choosing && !view.ended)
       ? (view.interactions ?? [])
       : [];
+    const floorItemsHere = (!busy && !choosing && !view.ended)
+      ? (view.floorItems ?? []).filter((item) => item.atParty)
+      : [];
     const contextualButtons = [
       ...hostileButtons,
       ...interactions.map((item) => button(item.label, play(item.command), {
         class: 'gb-context-btn',
         title: `${item.label}${item.direction ? ` (${item.direction})` : ''} — ${item.command}`,
       })),
+      ...floorItemsHere.map((item) => button(
+        `Take: ${item.name}${item.count > 1 ? ` (×${item.count})` : ''}`,
+        play(`take ${item.itemId}`),
+        {
+          class: 'gb-context-btn',
+          title: `Pick up ${item.name} from the floor — take ${item.itemId}`,
+        },
+      )),
       ...adjacentActors.map((actor) => button(`Talk: ${actor.name}`, play(`talk ${actor.id}`), {
         class: 'gb-context-btn',
         title: `Talk to ${actor.name} (${actor.direction})`,

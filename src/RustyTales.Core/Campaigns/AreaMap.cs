@@ -14,6 +14,9 @@ public enum Edge
     /// <summary>A secret door: it remains hidden and blocks movement until discovered.</summary>
     Secret,
 
+    /// <summary>An illusory wall: renders as stone until walked through, which reveals and opens the passage.</summary>
+    Illusory,
+
     /// <summary>One-way passage passable moving north; solid wall from the north.</summary>
     OneWayNorth,
 
@@ -103,8 +106,8 @@ public static class Facings
 public sealed class AreaMap : IGridTopology
 {
     public const string FormatDescription =
-        "rows of text: corners '+', horizontal edges of two characters ('--' wall, '  ' open, 'DD' door, 'SS' secret door, '^^' one-way north, 'vv' one-way south), " +
-        "vertical edges of one ('|' wall, ' ' open, 'D' door, 'S' secret door, '>' one-way east, '<' one-way west), cell interiors of two characters (ignored). " +
+        "rows of text: corners '+', horizontal edges of two characters ('--' wall, '  ' open, 'DD' door, 'SS' secret door, 'II' illusory wall, '^^' one-way north, 'vv' one-way south), " +
+        "vertical edges of one ('|' wall, ' ' open, 'D' door, 'S' secret door, 'I' illusory wall, '>' one-way east, '<' one-way west), cell interiors of two characters (ignored). " +
         "Rows alternate between edge rows (\"+--+  +\") and cell rows (\"|  D  |\"), starting and ending with an edge row.";
 
     private readonly Edge[,] _horizontal;
@@ -418,13 +421,14 @@ public sealed class AreaMap : IGridTopology
                 "  " => Edge.Open,
                 "DD" => Edge.Door,
                 "SS" => Edge.Secret,
+                "II" => Edge.Illusory,
                 "^^" => Edge.OneWayNorth,
                 "vv" => Edge.OneWaySouth,
                 _ => null,
             };
             if (parsed is null)
             {
-                problems.Add((row, corner + 2, $"'{edge}' is not a horizontal edge. Use '--' wall, '  ' open, 'DD' door, 'SS' secret door, '^^' one-way north or 'vv' one-way south."));
+                problems.Add((row, corner + 2, $"'{edge}' is not a horizontal edge. Use '--' wall, '  ' open, 'DD' door, 'SS' secret door, 'II' illusory wall, '^^' one-way north or 'vv' one-way south."));
             }
             else
             {
@@ -445,13 +449,14 @@ public sealed class AreaMap : IGridTopology
                 ' ' => Edge.Open,
                 'D' => Edge.Door,
                 'S' => Edge.Secret,
+                'I' => Edge.Illusory,
                 '>' => Edge.OneWayEast,
                 '<' => Edge.OneWayWest,
                 _ => null,
             };
             if (parsed is null)
             {
-                problems.Add((row, column + 1, $"'{text[column]}' is not a vertical edge. Use '|' wall, ' ' open, 'D' door, 'S' secret door, '>' one-way east or '<' one-way west."));
+                problems.Add((row, column + 1, $"'{text[column]}' is not a vertical edge. Use '|' wall, ' ' open, 'D' door, 'S' secret door, 'I' illusory wall, '>' one-way east or '<' one-way west."));
             }
             else
             {
@@ -534,6 +539,7 @@ public sealed class AreaMap : IGridTopology
         Edge.Wall => "--",
         Edge.Door => "DD",
         Edge.Secret => playerView ? "--" : "SS",
+        Edge.Illusory => playerView ? "--" : "II",
         Edge.OneWayNorth => playerView ? "--" : "^^",
         Edge.OneWaySouth => playerView ? "--" : "vv",
         _ => "  ",
@@ -544,6 +550,7 @@ public sealed class AreaMap : IGridTopology
         Edge.Wall => '|',
         Edge.Door => 'D',
         Edge.Secret => playerView ? '|' : 'S',
+        Edge.Illusory => playerView ? '|' : 'I',
         Edge.OneWayEast => playerView ? '|' : '>',
         Edge.OneWayWest => playerView ? '|' : '<',
         _ => ' ',

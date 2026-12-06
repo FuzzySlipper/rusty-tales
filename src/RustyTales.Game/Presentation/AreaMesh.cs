@@ -32,15 +32,20 @@ internal static class AreaMesh
     /// <summary>Floors and ceilings a wall set has no frame for.</summary>
     public const uint PlainSlot = 1;
 
+    /// <summary>Dark recessed shaft walls and bottom of active vertical pits.</summary>
+    public const uint PitSlot = 2;
+
     /// <param name="frames">The wall set's frames by name; wall and door are always there.</param>
     public static AreaGeometry Build(
         AreaMap map,
         IReadOnlyDictionary<string, UvRect> frames,
         bool includeFloor = true,
-        bool includeCeiling = true)
+        bool includeCeiling = true,
+        IReadOnlySet<(int X, int Y)>? pitCells = null)
     {
         Builder textured = new();
         Builder plain = new();
+        Builder pit = new();
         UvRect wallFrame = frames["wall"];
         UvRect doorFrame = frames["door"];
         float h = WallHalfThickness;
@@ -107,7 +112,33 @@ internal static class AreaMesh
 
                 if (includeFloor)
                 {
-                    (frames.TryGetValue("floor", out UvRect floor) ? textured : plain).Flat(x, y, 0, Vector3.UnitY, floor);
+                    bool hasFloorFrame = frames.TryGetValue("floor", out UvRect floor);
+                    Builder floorBuilder = hasFloorFrame ? textured : plain;
+                    if (pitCells is not null && pitCells.Contains((x, y)))
+                    {
+                        const float rim = 0.16f;
+                        const float pitDepth = -0.85f;
+                        // Rim border around the pit opening on the cell floor.
+                        floorBuilder.FlatRect(x, x + 1, y, y + rim, 0, Vector3.UnitY, floor);
+                        floorBuilder.FlatRect(x, x + 1, y + 1 - rim, y + 1, 0, Vector3.UnitY, floor);
+                        floorBuilder.FlatRect(x, x + rim, y + rim, y + 1 - rim, 0, Vector3.UnitY, floor);
+                        floorBuilder.FlatRect(x + 1 - rim, x + 1, y + rim, y + 1 - rim, 0, Vector3.UnitY, floor);
+
+                        // Recessed dark shaft walls + dark pit floor.
+                        float px0 = x + rim;
+                        float px1 = x + 1 - rim;
+                        float pz0 = y + rim;
+                        float pz1 = y + 1 - rim;
+                        pit.VerticalQuad(px0, px1, pitDepth, 0, pz0, Vector3.UnitZ, 0, 0, 1, 1);
+                        pit.VerticalQuad(px0, px1, pitDepth, 0, pz1, -Vector3.UnitZ, 0, 0, 1, 1);
+                        pit.SideQuad(px0, pz0, pz1, pitDepth, 0, Vector3.UnitX, 0, 0, 1, 1);
+                        pit.SideQuad(px1, pz0, pz1, pitDepth, 0, -Vector3.UnitX, 0, 0, 1, 1);
+                        pit.FlatRect(px0, px1, pz0, pz1, pitDepth, Vector3.UnitY, default);
+                    }
+                    else
+                    {
+                        floorBuilder.Flat(x, y, 0, Vector3.UnitY, floor);
+                    }
                 }
 
                 if (includeCeiling)
@@ -117,7 +148,7 @@ internal static class AreaMesh
             }
         }
 
-        return Builder.Join(textured, plain);
+        return Builder.Join(textured, plain, pit);
     }
 
     /// <summary>Whether any edge meeting grid vertex (<paramref name="vx"/>, <paramref name="vy"/>) is not open.</summary>
@@ -690,25 +721,46 @@ internal static class AreaMesh
                 : [start, start + 2, start + 1, start, start + 3, start + 2]);
         }
 
-        public static AreaGeometry Join(Builder textured, Builder plain)
+        public static AreaGeometry Join(Builder textured, Builder plain, Builder? pit = null)
         {
             List<(uint, uint, uint)> groups = [];
+            List<Vector3> positions = [.. textured.Positions];
+            List<Vector3> normals = [.. textured.Normals];
+            List<Vector2> uvs = [.. textured.Uvs];
+            List<uint> indices = [.. textured.Indices];
+
             if (textured.Indices.Count > 0)
             {
                 groups.Add((TexturedSlot, 0, (uint)textured.Indices.Count));
             }
 
-            uint offset = (uint)textured.Positions.Count;
             if (plain.Indices.Count > 0)
             {
-                groups.Add((PlainSlot, (uint)textured.Indices.Count, (uint)plain.Indices.Count));
+                uint offset = (uint)positions.Count;
+                uint start = (uint)indices.Count;
+                positions.AddRange(plain.Positions);
+                normals.AddRange(plain.Normals);
+                uvs.AddRange(plain.Uvs);
+                indices.AddRange(plain.Indices.Select(index => index + offset));
+                groups.Add((PlainSlot, start, (uint)plain.Indices.Count));
+            }
+
+            if (pit is not null && pit.Indices.Count > 0)
+            {
+                uint offset = (uint)positions.Count;
+                uint start = (uint)indices.Count;
+                positions.AddRange(pit.Positions);
+                normals.AddRange(pit.Normals);
+                uvs.AddRange(pit.Uvs);
+                indices.AddRange(pit.Indices.Select(index => index + offset));
+                groups.Add((PitSlot, start, (uint)pit.Indices.Count));
             }
 
             return new AreaGeometry(
-                [.. textured.Positions, .. plain.Positions],
-                [.. textured.Normals, .. plain.Normals],
-                [.. textured.Uvs, .. plain.Uvs],
-                [.. textured.Indices, .. plain.Indices.Select(index => index + offset)],
+                positions.ToArray(),
+                normals.ToArray(),
+                uvs.ToArray(),
+                indices.ToArray(),
                 groups);
         }
     }

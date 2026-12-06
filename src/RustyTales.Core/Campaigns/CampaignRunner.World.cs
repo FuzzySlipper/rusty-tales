@@ -137,8 +137,34 @@ public sealed partial class CampaignRunner
                         && (!trigger.TryGetProperty("when", out _) || IsTrue(area, $"{path}.when")))
                     {
                         bool once = !trigger.TryGetProperty("once", out JsonElement onceEl) || onceEl.GetBoolean();
-                        if (!once || _state.Fired.Add($"{area.QualifiedId}@trigger:{index}"))
+                        string triggerKey = $"{area.QualifiedId}@trigger:{index}";
+                        if (!once || !_state.Fired.Contains(triggerKey))
                         {
+                            if (trigger.TryGetProperty("requires_item", out _))
+                            {
+                                Definition requiredItem = _rules.Reference(area, $"{path}.requires_item");
+                                if (!_state.CarriedItems.Contains(requiredItem))
+                                {
+                                    string missingText = trigger.TryGetProperty("missing_item_text", out JsonElement missingEl) && !string.IsNullOrWhiteSpace(missingEl.GetString())
+                                        ? missingEl.GetString()!
+                                        : $"You need {requiredItem.Name}.";
+                                    facts.Add(new RefusedFact(missingText));
+                                    activated = true;
+                                    index++;
+                                    continue;
+                                }
+
+                                if (trigger.TryGetProperty("consume_item", out JsonElement consumeEl) && consumeEl.GetBoolean())
+                                {
+                                    TryConsumeCarriedItem(requiredItem);
+                                }
+                            }
+
+                            if (once)
+                            {
+                                _state.Fired.Add(triggerKey);
+                            }
+
                             activated = true;
                             ApplyFloorTrigger(area, trigger, path, dice, facts);
                         }

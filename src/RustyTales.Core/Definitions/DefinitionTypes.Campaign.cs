@@ -158,15 +158,30 @@ public static partial class DefinitionTypes
         new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; the entry appears in the Codex only while this holds."),
     ]));
 
+    internal static readonly ObjectKind AreaTriggerReleaseFieldKind = new(
+    [
+        new("text", new TextKind(), false, "Optional narration emitted when weight is removed from a weighted pressure plate."),
+        new("close", new TextKind(), false, "Optional area door ID to re-close when weight is removed (when omitted, any door opened by the trigger re-closes automatically)."),
+        new("open_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional cells [x, y] in this area to open when weight is removed."),
+        new("close_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional cells [x, y] in this area to close when weight is removed."),
+        new("toggle_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional cells [x, y] in this area to toggle when weight is removed."),
+        new("set", new MapKind(new ReferenceKind("variable"), new ExpressionKind(null, Roots.Campaign | Roots.Area)), false, "Optional campaign or area variables to set when weight is removed."),
+        new("event", new ReferenceKind("event"), false, "Optional event (or lowered scene) to run when weight is removed."),
+    ]);
+
     internal static readonly ListKind AreaTriggersFieldKind = new(new ObjectKind(
     [
         new("id", new TextKind(), false, "Optional trigger identifier."),
-        new("at", new ListKind(new IntegerKind(), 2), true, "Floor cell [x, y] where stepping or interacting activates this trigger."),
+        new("at", new ListKind(new IntegerKind(), 2), true, "Floor cell [x, y] where stepping, weighting, or interacting activates this trigger."),
         new("facing", new EnumKind(["north", "east", "south", "west"]), false, "Optional facing guard; activates only while the party faces this direction."),
         new("interact", new BooleanKind(), false, "If true, this trigger activates on explicit face interaction (`read`, `press`, `pull`, `examine`, `interact`, or `search`) instead of automatically on stepping onto the cell."),
-        new("label", new TextKind(), false, "Optional short player-facing action label shown in `look` and the Context panel when interact is true (for example \"Read Sign\", \"Pull Lever\", or \"Drink from Well\")."),
+        new("weight_triggered", new BooleanKind(), false, "If true, this trigger is a weighted pressure plate that stays depressed while the party, an actor, or at least one floor item rests on [x, y], and releases when weight is removed."),
+        new("requires_item", new ReferenceKind("item"), false, "Optional item required in party inventory to activate this trigger (for example a keyhole, gem socket, or altar niche)."),
+        new("consume_item", new BooleanKind(), false, "If true (requires requires_item), consumes one copy of requires_item when the trigger activates."),
+        new("missing_item_text", new TextKind(), false, "Optional refusal narration shown when requires_item is missing from party inventory."),
+        new("label", new TextKind(), false, "Optional short player-facing action label shown in `look` and the Context panel when interact is true (for example \"Read Sign\", \"Pull Lever\", or \"Insert Iron Key\")."),
         new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; activates only while true."),
-        new("once", new BooleanKind(), false, "If true (the default), activates only once."),
+        new("once", new BooleanKind(), false, "If true (the default for non-weighted triggers), activates only once."),
         new("text", new TextKind(), false, "Optional narration emitted when the trigger activates."),
         new("open", new TextKind(), false, "Optional area door ID to unlock and open when activated."),
         new("open_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional wall/barrier cells [x, y] in this area to open (make passable) when activated."),
@@ -174,7 +189,28 @@ public static partial class DefinitionTypes
         new("toggle_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional cells [x, y] in this area to toggle between open and closed when activated."),
         new("set", new MapKind(new ReferenceKind("variable"), new ExpressionKind(null, Roots.Campaign | Roots.Area)), false, "Optional campaign or area variables to set when activated."),
         new("event", new ReferenceKind("event"), false, "Optional event (or lowered scene) to run when activated."),
+        new("on_release", AreaTriggerReleaseFieldKind, false, "Optional effects run when weight is removed from a weight_triggered pressure plate (if omitted, doors/cells opened by the plate revert automatically)."),
     ]));
+
+    internal static readonly ListKind AreaFloorItemsFieldKind = new(new ObjectKind(
+    [
+        new("at", new ListKind(new IntegerKind(), 2), true, "Floor cell [x, y] where this item stack starts resting."),
+        new("item", new ReferenceKind("item"), true, "Item definition resting on the floor."),
+        new("count", new IntegerKind(), false, "Number of copies in this floor stack (>= 1, defaults to 1)."),
+        new("identified", new BooleanKind(), false, "Whether the item starts identified (defaults to true)."),
+    ]));
+
+    internal static readonly ObjectKind CellPitFieldKind = new(
+    [
+        new("to_area", new ReferenceKind("area"), false, "Destination area to drop into (defaults to this same area)."),
+        new("to_at", new ListKind(new IntegerKind(), 2), false, "Destination cell [x, y] in to_area (defaults to the pit's own [x, y]). Mutually exclusive with to_entry."),
+        new("to_entry", new TextKind(), false, "Named entry point in to_area to drop into. Mutually exclusive with to_at."),
+        new("damage", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false, "Optional fall damage expression (for example \"1d6\") applied to each living party member."),
+        new("damage_type", new TextKind(), false, "Optional damage type tag for fall damage (defaults to \"physical\")."),
+        new("track", new ReferenceKind("track"), false, "Optional track reduced by fall damage (defaults to the ruleset's primary hit-point/combat track)."),
+        new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; the pit is open and active only while true (defaults to always open)."),
+        new("text", new TextKind(), false, "Optional narration emitted when the party falls through the pit."),
+    ]);
 
     internal static readonly ObjectKind ClockFieldKind = new(
     [
@@ -325,7 +361,8 @@ public static partial class DefinitionTypes
                 new("zones", new MapKind(new TextKind(), new ObjectKind(WanderingPolicyFields)), false, "Optional per-zone overrides (for example higher rates or separate encounter pools inside \"lair\" or \"room\" zones)."),
             ]), false, "Step-based wandering encounter policy checked after movement when no cell event interrupted."),
             new("step_events", StepEventsFieldKind, false, "Optional periodic exploration step events (for example area-specific upkeep, torch countdowns, or hazards) run every N steps while in this area."),
-            new("triggers", AreaTriggersFieldKind, false, "Optional puzzle-room floor triggers (pressure plates, switches) that open doors/secret walls, set variables, or run events when stepped on."),
+            new("triggers", AreaTriggersFieldKind, false, "Optional puzzle-room floor triggers (pressure plates, weighted plates, keyhole sockets, switches) that open doors/secret walls, set variables, or run events."),
+            new("floor_items", AreaFloorItemsFieldKind, false, "Optional initial item stacks resting on dungeon floor cells (can be picked up, dropped, or thrown onto weighted pressure plates)."),
             new("cells", new ListKind(new ObjectKind(
             [
                 new("at", new ListKind(new IntegerKind(), 2), true, "[x, y] of the cell; x west to east and y north to south, from 0."),
@@ -333,6 +370,7 @@ public static partial class DefinitionTypes
                 new("darkness", new BooleanKind(), false, "If true, this cell is pitch dark: distant walls, props and automap are obscured unless any party member has a condition or equipped item tagged \"light\"."),
                 new("antimagic", new BooleanKind(), false, "If true, entering this cell dispels step-timed and \"magic\"-tagged conditions and blocks spellcasting while here."),
                 new("spinner", new BooleanKind(), false, "If true, entering this cell silently randomizes the party's facing."),
+                new("pit", CellPitFieldKind, false, "Optional vertical pit/chute that drops the party (and thrown items) to another level or cell with optional fall damage while active."),
                 new("backdrop", new ReferenceKind("asset", "picture"), false, "The picture shown over the view in the cell (a picture slot)."),
                 new("prop", new ObjectKind(
                 [

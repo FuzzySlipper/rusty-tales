@@ -91,7 +91,8 @@ public sealed partial class CampaignRunner
                 break;
             }
 
-            if (trigger.TryGetProperty("interact", out JsonElement interactEl) && interactEl.GetBoolean())
+            if ((trigger.TryGetProperty("interact", out JsonElement interactEl) && interactEl.GetBoolean())
+                || (trigger.TryGetProperty("weight_triggered", out JsonElement weightEl) && weightEl.GetBoolean()))
             {
                 index++;
                 continue;
@@ -151,62 +152,7 @@ public sealed partial class CampaignRunner
             OpenByEvent(area, doorEl.GetString()!, facts);
         }
 
-        if (trigger.TryGetProperty("open_cells", out JsonElement openCells))
-        {
-            foreach (JsonElement cell in openCells.EnumerateArray())
-            {
-                int cx = cell[0].GetInt32();
-                int cy = cell[1].GetInt32();
-                string cellKey = _state.CellKey(area, cx, cy);
-                _state.ClosedCells.Remove(cellKey);
-                _state.OpenedCells.Add(cellKey);
-            }
-        }
-
-        if (trigger.TryGetProperty("close_cells", out JsonElement closeCells))
-        {
-            foreach (JsonElement cell in closeCells.EnumerateArray())
-            {
-                int cx = cell[0].GetInt32();
-                int cy = cell[1].GetInt32();
-                string cellKey = _state.CellKey(area, cx, cy);
-                _state.OpenedCells.Remove(cellKey);
-                if (IsTilemapCellConditional(area, cx, cy) || IsTilemapCellPassableWithoutOverrides(area, cx, cy))
-                {
-                    _state.ClosedCells.Add(cellKey);
-                }
-            }
-        }
-
-        if (trigger.TryGetProperty("toggle_cells", out JsonElement toggleCells))
-        {
-            foreach (JsonElement cell in toggleCells.EnumerateArray())
-            {
-                int cx = cell[0].GetInt32();
-                int cy = cell[1].GetInt32();
-                string cellKey = _state.CellKey(area, cx, cy);
-                bool conditional = IsTilemapCellConditional(area, cx, cy);
-                bool defaultPassable = IsTilemapCellPassableWithoutOverrides(area, cx, cy);
-                bool currentlyOpen = !_state.ClosedCells.Contains(cellKey)
-                    && (_state.OpenedCells.Contains(cellKey) || defaultPassable);
-                if (currentlyOpen)
-                {
-                    _state.OpenedCells.Remove(cellKey);
-                    if (conditional || defaultPassable)
-                    {
-                        _state.ClosedCells.Add(cellKey);
-                    }
-                }
-                else
-                {
-                    _state.ClosedCells.Remove(cellKey);
-                    if (conditional || !defaultPassable)
-                    {
-                        _state.OpenedCells.Add(cellKey);
-                    }
-                }
-            }
-        }
+        ApplyTriggerCellChanges(area, trigger);
 
         if (trigger.TryGetProperty("set", out JsonElement setMap))
         {
