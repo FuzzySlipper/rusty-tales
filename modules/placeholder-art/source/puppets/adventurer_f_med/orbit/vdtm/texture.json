@@ -12,269 +12,269 @@
   "atlas_used": 0.3608,
   "surface_unseen": 0.2574,
   "texel_sources": {
-    "face_on": 0.5948,
-    "oblique": 0.0291,
-    "grazing": 0.0364,
-    "carried_edge": 0.2391,
-    "vertex_fallback": 0.1005
+    "face_on": 0.601,
+    "oblique": 0.0219,
+    "grazing": 0.0381,
+    "carried_edge": 0.2357,
+    "vertex_fallback": 0.1031
   },
   "views": [
     {
       "frame": 0,
       "azimuth_deg": -0.0,
-      "share": 0.1026
+      "share": 0.0314
     },
     {
       "frame": 36,
       "azimuth_deg": -180.0,
-      "share": 0.1308
+      "share": 0.0657
     },
     {
       "frame": 18,
       "azimuth_deg": -90.0,
-      "share": 0.0371
+      "share": 0.0197
     },
     {
       "frame": 54,
       "azimuth_deg": -270.0,
-      "share": 0.0378
+      "share": 0.0195
     },
     {
       "frame": 9,
       "azimuth_deg": -45.0,
-      "share": 0.0263
+      "share": 0.0267
     },
     {
       "frame": 27,
       "azimuth_deg": -135.0,
-      "share": 0.0224
+      "share": 0.0268
     },
     {
       "frame": 45,
       "azimuth_deg": -225.0,
-      "share": 0.027
+      "share": 0.0288
     },
     {
       "frame": 63,
       "azimuth_deg": -315.0,
-      "share": 0.0213
+      "share": 0.0245
     },
     {
       "frame": 3,
       "azimuth_deg": -15.0,
-      "share": 0.0109
+      "share": 0.0224
     },
     {
       "frame": 6,
       "azimuth_deg": -30.0,
-      "share": 0.011
+      "share": 0.0229
     },
     {
       "frame": 12,
       "azimuth_deg": -60.0,
-      "share": 0.0119
+      "share": 0.0217
     },
     {
       "frame": 15,
       "azimuth_deg": -75.0,
-      "share": 0.0127
+      "share": 0.0184
     },
     {
       "frame": 21,
       "azimuth_deg": -105.0,
-      "share": 0.0118
+      "share": 0.0194
     },
     {
       "frame": 24,
       "azimuth_deg": -120.0,
-      "share": 0.0117
+      "share": 0.021
     },
     {
       "frame": 30,
       "azimuth_deg": -150.0,
-      "share": 0.0257
+      "share": 0.0367
     },
     {
       "frame": 33,
       "azimuth_deg": -165.0,
-      "share": 0.0359
+      "share": 0.0486
     },
     {
       "frame": 39,
       "azimuth_deg": -195.0,
-      "share": 0.0381
+      "share": 0.0502
     },
     {
       "frame": 42,
       "azimuth_deg": -210.0,
-      "share": 0.0281
+      "share": 0.0392
     },
     {
       "frame": 48,
       "azimuth_deg": -240.0,
-      "share": 0.0124
+      "share": 0.0214
     },
     {
       "frame": 51,
       "azimuth_deg": -255.0,
-      "share": 0.0116
+      "share": 0.019
     },
     {
       "frame": 57,
       "azimuth_deg": -285.0,
-      "share": 0.0124
+      "share": 0.0187
     },
     {
       "frame": 60,
       "azimuth_deg": -300.0,
-      "share": 0.0113
+      "share": 0.0204
     },
     {
       "frame": 66,
       "azimuth_deg": -330.0,
-      "share": 0.0118
+      "share": 0.0234
     },
     {
       "frame": 69,
       "azimuth_deg": -345.0,
-      "share": 0.0093
+      "share": 0.0228
     }
   ],
   "own_view": {
-    "baked_mae": 11.33,
-    "baked_worst_view_mae": 18.54,
-    "baked_best_view_mae": 4.24,
+    "baked_mae": 12.46,
+    "baked_worst_view_mae": 21.29,
+    "baked_best_view_mae": 4.8,
     "worst_view_frame": 12,
     "best_view_frame": 36,
     "vdtm_mae": 3.7,
     "vdtm_worst_view_mae": 5.23,
     "shrunk_by": 4,
-    "baked_mae_shrunk": 10.23,
+    "baked_mae_shrunk": 11.38,
     "vdtm_mae_shrunk": 3.01,
     "as_fallback": {
       "area": 0.0053,
       "vdtm_mae": 18.58,
-      "with_texture_mae": 15.63
+      "with_texture_mae": 15.2
     },
     "per_view": [
       {
         "frame": 0,
-        "baked_mae": 5.77,
+        "baked_mae": 7.56,
         "vdtm_mae": 5.15
       },
       {
         "frame": 3,
-        "baked_mae": 12.23,
+        "baked_mae": 13.2,
         "vdtm_mae": 4.65
       },
       {
         "frame": 6,
-        "baked_mae": 14.23,
+        "baked_mae": 15.85,
         "vdtm_mae": 3.99
       },
       {
         "frame": 9,
-        "baked_mae": 16.0,
+        "baked_mae": 18.31,
         "vdtm_mae": 4.26
       },
       {
         "frame": 12,
-        "baked_mae": 18.54,
+        "baked_mae": 21.29,
         "vdtm_mae": 5.23
       },
       {
         "frame": 15,
-        "baked_mae": 17.49,
+        "baked_mae": 20.17,
         "vdtm_mae": 4.86
       },
       {
         "frame": 18,
-        "baked_mae": 14.6,
+        "baked_mae": 17.65,
         "vdtm_mae": 4.53
       },
       {
         "frame": 21,
-        "baked_mae": 11.42,
+        "baked_mae": 13.46,
         "vdtm_mae": 3.87
       },
       {
         "frame": 24,
-        "baked_mae": 8.38,
+        "baked_mae": 9.43,
         "vdtm_mae": 2.99
       },
       {
         "frame": 27,
-        "baked_mae": 7.36,
+        "baked_mae": 7.84,
         "vdtm_mae": 2.52
       },
       {
         "frame": 30,
-        "baked_mae": 6.46,
+        "baked_mae": 6.62,
         "vdtm_mae": 2.09
       },
       {
         "frame": 33,
-        "baked_mae": 5.58,
+        "baked_mae": 5.65,
         "vdtm_mae": 1.82
       },
       {
         "frame": 36,
-        "baked_mae": 4.24,
+        "baked_mae": 4.8,
         "vdtm_mae": 1.77
       },
       {
         "frame": 39,
-        "baked_mae": 5.5,
+        "baked_mae": 5.57,
         "vdtm_mae": 1.92
       },
       {
         "frame": 42,
-        "baked_mae": 6.69,
+        "baked_mae": 6.86,
         "vdtm_mae": 2.2
       },
       {
         "frame": 45,
-        "baked_mae": 7.8,
+        "baked_mae": 8.3,
         "vdtm_mae": 2.67
       },
       {
         "frame": 48,
-        "baked_mae": 8.95,
+        "baked_mae": 9.49,
         "vdtm_mae": 3.2
       },
       {
         "frame": 51,
-        "baked_mae": 10.69,
+        "baked_mae": 11.5,
         "vdtm_mae": 4.13
       },
       {
         "frame": 54,
-        "baked_mae": 12.61,
+        "baked_mae": 14.46,
         "vdtm_mae": 4.45
       },
       {
         "frame": 57,
-        "baked_mae": 15.54,
+        "baked_mae": 16.58,
         "vdtm_mae": 4.92
       },
       {
         "frame": 60,
-        "baked_mae": 16.98,
+        "baked_mae": 17.83,
         "vdtm_mae": 4.7
       },
       {
         "frame": 63,
-        "baked_mae": 16.56,
+        "baked_mae": 17.44,
         "vdtm_mae": 4.5
       },
       {
         "frame": 66,
-        "baked_mae": 14.77,
+        "baked_mae": 15.34,
         "vdtm_mae": 3.68
       },
       {
         "frame": 69,
-        "baked_mae": 13.43,
+        "baked_mae": 13.76,
         "vdtm_mae": 4.79
       }
     ]
@@ -282,19 +282,19 @@
   "evened": {
     "scale_cm": 3.0,
     "lead": 3.0,
-    "front_view_baked_mae": 5.77,
+    "front_view_baked_mae": 7.56,
     "paintings_disagree": [
       7.58,
       6.44
     ],
     "paintings_changed": 5.25,
-    "baked_mae_as_painted": 10.58,
-    "baked_mae_shrunk_as_painted": 9.42,
+    "baked_mae_as_painted": 10.59,
+    "baked_mae_shrunk_as_painted": 9.43,
     "against_evened_paintings": {
-      "baked_mae": 8.78,
-      "baked_worst_view_mae": 14.16,
+      "baked_mae": 9.83,
+      "baked_worst_view_mae": 16.53,
       "vdtm_mae": 3.33,
-      "baked_mae_shrunk": 7.5,
+      "baked_mae_shrunk": 8.59,
       "vdtm_mae_shrunk": 2.64
     }
   },
@@ -308,15 +308,15 @@
       "carried_edge": 0.4302,
       "vertex_fallback": 0.0
     },
-    "front_painting_share": 0.0138,
+    "front_painting_share": 0.0137,
     "registered": {
       "paintings": 18,
       "differ": [
-        15.65,
-        6.85
+        15.71,
+        6.89
       ],
-      "moved_mm": 11.12,
-      "moved_mm_most": 19.6,
+      "moved_mm": 11.19,
+      "moved_mm_most": 19.9,
       "steps": [
         {
           "frame": 3,
@@ -325,7 +325,7 @@
           "overlap_px": 12054,
           "differ": [
             17.75,
-            9.2
+            9.19
           ],
           "moved_px": 4.86
         },
@@ -336,7 +336,7 @@
           "overlap_px": 12194,
           "differ": [
             22.16,
-            12.56
+            12.57
           ],
           "moved_px": 6.2
         },
@@ -346,10 +346,10 @@
           "azimuth_deg": 30.0,
           "overlap_px": 12929,
           "differ": [
-            20.36,
-            6.6
+            20.32,
+            6.7
           ],
-          "moved_px": 6.77
+          "moved_px": 6.8
         },
         {
           "frame": 66,
@@ -357,10 +357,10 @@
           "azimuth_deg": -30.0,
           "overlap_px": 13000,
           "differ": [
-            25.71,
-            8.02
+            25.73,
+            8.05
           ],
-          "moved_px": 6.62
+          "moved_px": 6.61
         },
         {
           "frame": 9,
@@ -368,10 +368,10 @@
           "azimuth_deg": 45.0,
           "overlap_px": 14230,
           "differ": [
-            18.62,
-            5.96
+            18.69,
+            6.05
           ],
-          "moved_px": 8.24
+          "moved_px": 8.32
         },
         {
           "frame": 63,
@@ -379,10 +379,10 @@
           "azimuth_deg": -45.0,
           "overlap_px": 14274,
           "differ": [
-            24.04,
-            7.37
+            24.07,
+            7.33
           ],
-          "moved_px": 6.79
+          "moved_px": 6.77
         },
         {
           "frame": 12,
@@ -390,10 +390,10 @@
           "azimuth_deg": 60.0,
           "overlap_px": 15291,
           "differ": [
-            16.18,
-            5.0
+            16.25,
+            5.08
           ],
-          "moved_px": 9.28
+          "moved_px": 9.25
         },
         {
           "frame": 60,
@@ -401,8 +401,8 @@
           "azimuth_deg": -60.0,
           "overlap_px": 15113,
           "differ": [
-            22.19,
-            5.97
+            22.21,
+            5.83
           ],
           "moved_px": 7.13
         },
@@ -412,10 +412,10 @@
           "azimuth_deg": 75.0,
           "overlap_px": 15794,
           "differ": [
-            13.25,
-            4.45
+            13.24,
+            4.4
           ],
-          "moved_px": 10.33
+          "moved_px": 10.39
         },
         {
           "frame": 57,
@@ -423,10 +423,10 @@
           "azimuth_deg": -75.0,
           "overlap_px": 15691,
           "differ": [
-            19.51,
-            6.46
+            19.58,
+            6.31
           ],
-          "moved_px": 7.16
+          "moved_px": 7.07
         },
         {
           "frame": 18,
@@ -434,10 +434,10 @@
           "azimuth_deg": 90.0,
           "overlap_px": 15821,
           "differ": [
-            11.58,
-            4.88
+            11.66,
+            4.86
           ],
-          "moved_px": 10.58
+          "moved_px": 10.74
         },
         {
           "frame": 54,
@@ -445,10 +445,10 @@
           "azimuth_deg": -90.0,
           "overlap_px": 15775,
           "differ": [
-            16.92,
-            6.33
+            17.33,
+            6.66
           ],
-          "moved_px": 6.91
+          "moved_px": 6.78
         },
         {
           "frame": 21,
@@ -456,10 +456,10 @@
           "azimuth_deg": 105.0,
           "overlap_px": 15312,
           "differ": [
-            10.07,
-            6.43
+            10.3,
+            6.57
           ],
-          "moved_px": 7.98
+          "moved_px": 8.44
         },
         {
           "frame": 51,
@@ -468,9 +468,9 @@
           "overlap_px": 15308,
           "differ": [
             13.33,
-            8.19
+            8.31
           ],
-          "moved_px": 4.32
+          "moved_px": 4.23
         },
         {
           "frame": 24,
@@ -478,10 +478,10 @@
           "azimuth_deg": 120.0,
           "overlap_px": 14654,
           "differ": [
-            8.27,
-            6.56
+            8.39,
+            6.66
           ],
-          "moved_px": 2.89
+          "moved_px": 3.1
         },
         {
           "frame": 48,
@@ -489,10 +489,10 @@
           "azimuth_deg": -120.0,
           "overlap_px": 14647,
           "differ": [
-            9.17,
-            7.46
+            9.12,
+            7.43
           ],
-          "moved_px": 1.4
+          "moved_px": 1.37
         },
         {
           "frame": 27,
@@ -500,10 +500,10 @@
           "azimuth_deg": 135.0,
           "overlap_px": 13811,
           "differ": [
-            5.98,
-            5.7
+            6.05,
+            5.76
           ],
-          "moved_px": 0.39
+          "moved_px": 0.4
         },
         {
           "frame": 45,
@@ -511,10 +511,488 @@
           "azimuth_deg": -135.0,
           "overlap_px": 13622,
           "differ": [
-            6.54,
-            6.24
+            6.53,
+            6.23
           ],
           "moved_px": 0.21
+        }
+      ]
+    }
+  },
+  "body": {
+    "facing_rule": true,
+    "direction_cm": 3.0,
+    "registered": {
+      "paintings": 22,
+      "differ": [
+        9.78,
+        6.3
+      ],
+      "moved_mm": 8.59,
+      "moved_mm_most": 14.88,
+      "steps": [
+        {
+          "frame": 18,
+          "onto": [
+            0,
+            36
+          ],
+          "overlap_px": 45641,
+          "differ": [
+            14.45,
+            10.91
+          ],
+          "moved_px": 6.37
+        },
+        {
+          "frame": 54,
+          "onto": [
+            0,
+            36
+          ],
+          "overlap_px": 44363,
+          "differ": [
+            11.79,
+            9.41
+          ],
+          "moved_px": 4.06
+        },
+        {
+          "frame": 9,
+          "onto": [
+            0,
+            18,
+            36,
+            54
+          ],
+          "overlap_px": 100908,
+          "differ": [
+            14.37,
+            8.16
+          ],
+          "moved_px": 7.17
+        },
+        {
+          "frame": 27,
+          "onto": [
+            0,
+            9,
+            18,
+            36,
+            54
+          ],
+          "overlap_px": 100115,
+          "differ": [
+            5.56,
+            3.78
+          ],
+          "moved_px": 3.68
+        },
+        {
+          "frame": 45,
+          "onto": [
+            0,
+            9,
+            18,
+            27,
+            36,
+            54
+          ],
+          "overlap_px": 99454,
+          "differ": [
+            5.5,
+            4.05
+          ],
+          "moved_px": 3.54
+        },
+        {
+          "frame": 63,
+          "onto": [
+            0,
+            9,
+            18,
+            27,
+            36,
+            45,
+            54
+          ],
+          "overlap_px": 103155,
+          "differ": [
+            13.3,
+            8.8
+          ],
+          "moved_px": 5.32
+        },
+        {
+          "frame": 3,
+          "onto": [
+            0,
+            9,
+            18,
+            27,
+            36,
+            45,
+            54,
+            63
+          ],
+          "overlap_px": 126052,
+          "differ": [
+            10.23,
+            5.46
+          ],
+          "moved_px": 5.15
+        },
+        {
+          "frame": 6,
+          "onto": [
+            0,
+            3,
+            9,
+            18,
+            27,
+            36,
+            54,
+            63
+          ],
+          "overlap_px": 122494,
+          "differ": [
+            11.74,
+            6.59
+          ],
+          "moved_px": 6.73
+        },
+        {
+          "frame": 12,
+          "onto": [
+            0,
+            3,
+            6,
+            9,
+            18,
+            27,
+            36,
+            54,
+            63
+          ],
+          "overlap_px": 88079,
+          "differ": [
+            17.1,
+            9.83
+          ],
+          "moved_px": 8.03
+        },
+        {
+          "frame": 15,
+          "onto": [
+            0,
+            3,
+            6,
+            9,
+            12,
+            18,
+            27,
+            36,
+            45,
+            63
+          ],
+          "overlap_px": 73495,
+          "differ": [
+            16.09,
+            8.86
+          ],
+          "moved_px": 7.52
+        },
+        {
+          "frame": 21,
+          "onto": [
+            0,
+            3,
+            6,
+            9,
+            12,
+            15,
+            18,
+            27,
+            36,
+            45
+          ],
+          "overlap_px": 68885,
+          "differ": [
+            10.0,
+            5.28
+          ],
+          "moved_px": 5.66
+        },
+        {
+          "frame": 24,
+          "onto": [
+            0,
+            3,
+            9,
+            12,
+            15,
+            18,
+            21,
+            27,
+            36,
+            45
+          ],
+          "overlap_px": 87467,
+          "differ": [
+            7.01,
+            4.34
+          ],
+          "moved_px": 4.24
+        },
+        {
+          "frame": 30,
+          "onto": [
+            0,
+            3,
+            6,
+            9,
+            12,
+            15,
+            18,
+            21,
+            24,
+            27,
+            36,
+            45,
+            54
+          ],
+          "overlap_px": 113937,
+          "differ": [
+            4.64,
+            3.25
+          ],
+          "moved_px": 2.74
+        },
+        {
+          "frame": 33,
+          "onto": [
+            0,
+            6,
+            9,
+            12,
+            15,
+            18,
+            24,
+            27,
+            30,
+            36,
+            45,
+            54,
+            63
+          ],
+          "overlap_px": 118352,
+          "differ": [
+            3.38,
+            2.75
+          ],
+          "moved_px": 1.66
+        },
+        {
+          "frame": 39,
+          "onto": [
+            0,
+            6,
+            9,
+            12,
+            15,
+            18,
+            24,
+            27,
+            30,
+            33,
+            36,
+            45,
+            54,
+            63
+          ],
+          "overlap_px": 117090,
+          "differ": [
+            3.33,
+            2.73
+          ],
+          "moved_px": 1.68
+        },
+        {
+          "frame": 42,
+          "onto": [
+            0,
+            3,
+            12,
+            15,
+            18,
+            21,
+            33,
+            36,
+            39,
+            45,
+            54,
+            63
+          ],
+          "overlap_px": 114683,
+          "differ": [
+            4.5,
+            3.46
+          ],
+          "moved_px": 2.79
+        },
+        {
+          "frame": 48,
+          "onto": [
+            0,
+            3,
+            27,
+            36,
+            39,
+            42,
+            45,
+            54,
+            63
+          ],
+          "overlap_px": 90491,
+          "differ": [
+            6.59,
+            4.54
+          ],
+          "moved_px": 3.93
+        },
+        {
+          "frame": 51,
+          "onto": [
+            0,
+            3,
+            6,
+            21,
+            27,
+            30,
+            36,
+            39,
+            42,
+            45,
+            48,
+            54,
+            63
+          ],
+          "overlap_px": 71315,
+          "differ": [
+            8.05,
+            5.45
+          ],
+          "moved_px": 3.74
+        },
+        {
+          "frame": 57,
+          "onto": [
+            0,
+            6,
+            9,
+            30,
+            33,
+            36,
+            39,
+            42,
+            45,
+            48,
+            51,
+            54,
+            63
+          ],
+          "overlap_px": 71977,
+          "differ": [
+            12.39,
+            8.5
+          ],
+          "moved_px": 4.3
+        },
+        {
+          "frame": 60,
+          "onto": [
+            0,
+            9,
+            18,
+            21,
+            24,
+            27,
+            30,
+            33,
+            36,
+            39,
+            42,
+            45,
+            48,
+            51,
+            54,
+            57,
+            63
+          ],
+          "overlap_px": 88346,
+          "differ": [
+            13.75,
+            9.01
+          ],
+          "moved_px": 5.39
+        },
+        {
+          "frame": 66,
+          "onto": [
+            0,
+            3,
+            6,
+            9,
+            15,
+            18,
+            21,
+            36,
+            39,
+            42,
+            45,
+            48,
+            51,
+            54,
+            57,
+            60,
+            63
+          ],
+          "overlap_px": 123241,
+          "differ": [
+            11.31,
+            7.1
+          ],
+          "moved_px": 4.49
+        },
+        {
+          "frame": 69,
+          "onto": [
+            0,
+            3,
+            6,
+            9,
+            12,
+            15,
+            18,
+            21,
+            24,
+            36,
+            39,
+            42,
+            45,
+            48,
+            54,
+            57,
+            60,
+            63,
+            66
+          ],
+          "overlap_px": 127601,
+          "differ": [
+            10.15,
+            6.27
+          ],
+          "moved_px": 3.82
         }
       ]
     }
@@ -529,6 +1007,6 @@
     "preview": "texture_preview.png",
     "glb": "textured.glb"
   },
-  "texture_bytes": 826798,
-  "seconds": 212.32
+  "texture_bytes": 823667,
+  "seconds": 209.18
 }
