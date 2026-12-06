@@ -1,4 +1,5 @@
 using RustyTales.Core.Characters;
+using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Expressions;
 using RustyTales.Core.Rules;
@@ -65,8 +66,18 @@ public sealed class MapProjectile
 
     public Definition? Spell { get; init; }
 
-    /// <summary>1-based party member index that fired this projectile when <see cref="FromParty"/> is true.</summary>
-    public int? ShooterMemberIndex { get; init; }
+    public string? FromItem { get; init; }
+
+    /// <summary>Launched use parameters preserved independently of later equipment swaps or unequipping.</summary>
+    public IReadOnlyDictionary<string, CompiledExpression> Parameters { get; init; } =
+        new Dictionary<string, CompiledExpression>(StringComparer.Ordinal);
+
+    /// <summary>Authored definition/path provenance for <see cref="Parameters"/>, persisted across saves.</summary>
+    public IReadOnlyDictionary<string, ParameterSource> ParameterSources { get; init; } =
+        new Dictionary<string, ParameterSource>(StringComparer.Ordinal);
+
+    /// <summary>Party member reference that fired this projectile when <see cref="FromParty"/> is true (survives party reorder).</summary>
+    public Character? ShooterCharacter { get; init; }
 
     /// <summary>Hostile area actor ID that fired this projectile when <see cref="FromParty"/> is false.</summary>
     public string? ShooterActorId { get; init; }

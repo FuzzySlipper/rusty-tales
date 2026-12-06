@@ -85,7 +85,8 @@ public sealed class PhasedRealTimeTests
         string? extraRulesJson = null,
         string? h4Class = null,
         string? h4Equipment = null,
-        string? h4Spells = null)
+        string? h4Spells = null,
+        string? h4Pack = null)
     {
         string rulesDir = Path.Combine(root, "phased-rules");
         Directory.CreateDirectory(rulesDir);
@@ -265,6 +266,7 @@ public sealed class PhasedRealTimeTests
         string h4ClassRef = h4Class ?? "phased-rules:fighter";
         string h4Equip = h4Equipment ?? """["phased-rules:bow"]""";
         string h4SpellList = h4Spells ?? "[]";
+        string h4PackList = h4Pack ?? "[]";
 
         File.WriteAllText(Path.Combine(campDir, "campaign.json"), $$"""
             [
@@ -331,7 +333,7 @@ public sealed class PhasedRealTimeTests
                   "tracks": { "hp": { "current": 25, "max": 25 }, "mp": { "current": 12, "max": 12 } },
                   "balances": { "gold": 50 },
                   "equipment": {{h4Equip}},
-                  "pack": [],
+                  "pack": {{h4PackList}},
                   "spells": {{h4SpellList}},
                   "conditions": []
                 }
@@ -825,5 +827,60 @@ public sealed class PhasedRealTimeTests
         // Tick 4 (cooldown 2 -> 1), Tick 5 (ready): condition has expired -> goblin strikes front row for 3 damage!
         runner.Execute("tick 2", DeterministicRandom.Shared);
         Assert.Equal(57, (runner.State.Party[0].Tracks["hp"].Current ?? 0) + (runner.State.Party[1].Tracks["hp"].Current ?? 0));
+    }
+
+    [Fact]
+    public void PartyProjectilePreservesShooterAndWeaponParametersAcrossReorderUnequipAndSaveLoad()
+    {
+        using TempModules scratch = new();
+        WriteFixture(
+            scratch.Root,
+            campaignExtra: """ "clock": { "mode": "phased", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 6 }, "front_row_size": 2 """,
+            actorsJson: """
+            [
+              { "id": "skel_archer", "name": "Skeleton Archer", "at": [3, 0], "sprite": "phased-art:mob_sprite", "movement": "still", "monster": "phased-rules:archer", "aggro_range": 5 }
+            ]
+            """,
+            h4Pack: """["phased-rules:sword"]""");
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(scratch.Root, "phased-camp"), [scratch.Root]);
+        Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.ToString())));
+
+        foreach (bool roundTripSave in new[] { false, true })
+        {
+            CampaignRunner runner = Start(set);
+
+            // Dax (slot 4, Short Bow 5 dmg) shoots east at Skeleton Archer (12 HP).
+            Assert.DoesNotContain(runner.Execute("shoot 4 skel_archer", DeterministicRandom.Shared), f => f is RefusedFact);
+            Assert.Single(runner.ProjectilesInArea(), p => p.FromParty);
+
+            // Reorder Dax (4) <-> Alden (1), then unequip Dax's Short Bow and equip Longsword (6 dmg).
+            Assert.DoesNotContain(runner.Execute("reorder 4 1", DeterministicRandom.Shared), f => f is RefusedFact);
+            Assert.Equal("Dax", runner.State.Party[0].Name);
+            Assert.Equal("Alden", runner.State.Party[3].Name);
+            Assert.DoesNotContain(runner.Execute("unequip 1 bow", DeterministicRandom.Shared), f => f is RefusedFact);
+            Assert.DoesNotContain(runner.Execute("equip 1 sword", DeterministicRandom.Shared), f => f is RefusedFact);
+
+            CampaignRunner active = runner;
+            if (roundTripSave)
+            {
+                string savedJson = SaveFile.ToJson(runner.State, set);
+                List<ModuleDiagnostic> loadErrors = [];
+                CampaignState reloaded = SaveFile.Read(Encoding.UTF8.GetBytes(savedJson), "reorder-proj-save.json", set, loadErrors)!;
+                Assert.Empty(loadErrors);
+                active = new CampaignRunner(set.Rules!, reloaded);
+            }
+
+            // Advance 2 ticks: projectile reaches [3, 0] and impacts Skeleton Archer.
+            IReadOnlyList<PlayFact> impactFacts = active.Execute("tick 2", DeterministicRandom.Shared);
+            string log = string.Join('\n', impactFacts.OfType<TextFact>().Select(f => f.Text));
+
+            // Original shooter (Dax) and original bow parameters (5 dmg -> 7 HP, NOT Longsword's 6 dmg -> 6 HP) must survive.
+            Assert.Equal(7, active.VisibleHostiles().Single().LeadHp);
+            Assert.Contains("Dax", log, StringComparison.Ordinal);
+            Assert.Contains("Short Bow", log, StringComparison.Ordinal);
+            Assert.DoesNotContain("Alden", log, StringComparison.Ordinal);
+            Assert.DoesNotContain("Longsword", log, StringComparison.Ordinal);
+        }
     }
 }

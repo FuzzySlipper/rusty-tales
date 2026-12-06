@@ -251,15 +251,14 @@ public sealed partial class CampaignRunner
         return true;
     }
 
-    private static UseOption ResolveProjectileUse(Combatant shooter, MapProjectile proj)
-    {
-        return shooter.Uses.FirstOrDefault(u =>
-                u.Action == proj.Action
-                && u.Spell == proj.Spell
-                && string.Equals(u.Name, proj.UseName, StringComparison.Ordinal))
-            ?? shooter.Uses.FirstOrDefault(u => u.Action == proj.Action && u.Spell == proj.Spell)
-            ?? new UseOption(proj.Action, proj.UseName, new Dictionary<string, CompiledExpression>(StringComparer.Ordinal), Spell: proj.Spell);
-    }
+    private static UseOption BuildProjectileUse(MapProjectile proj) =>
+        new(
+            proj.Action,
+            proj.UseName,
+            proj.Parameters,
+            Spell: proj.Spell,
+            FromItem: proj.FromItem,
+            ParameterSources: proj.ParameterSources);
 
     private void ApplyPartyProjectileToHostile(MapProjectile proj, ActiveActor target, DiceRoller dice, List<PlayFact> facts)
     {
@@ -269,18 +268,56 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        Evaluator evaluator = new(_rules, dice);
-        int memberIndex = proj.ShooterMemberIndex is int idx && idx >= 1 && idx <= _state.Party.Count
-            ? idx
-            : 1;
-        if (memberIndex > _state.Party.Count)
+        UseOption use = BuildProjectileUse(proj);
+        if (proj.ShooterCharacter is Character shooter)
         {
+            int currentSlot = _state.Party.IndexOf(shooter);
+            if (currentSlot >= 0)
+            {
+                ExecutePlayerActionAgainstHostile(currentSlot + 1, use, target, combatDef, appliedThisTurn: [], dice, facts);
+                return;
+            }
+
+            // Shooter left the active party mid-flight: still resolve using the original shooter character & launched use.
+            ActorCombatantState cState = EnsureHostileState(_state.Area, target, dice);
+            if (cState.Members.All(m => m.Defeated))
+            {
+                cState.Defeated = true;
+                return;
+            }
+
+            Evaluator evaluator = new(_rules, dice);
+            Combatant detachedShooter = BuildPartyCombatant(shooter, combatDef, evaluator);
+            List<Combatant> enemySide = cState.Members.Select(m => RebuildMonsterCombatant(target.Monster!, m)).ToList();
+            IReadOnlyList<CombatFact> combatFacts = CombatRunner.ExecuteOnMapAction(
+                _rules,
+                combatDef,
+                detachedShooter,
+                use,
+                explicitTargets: null,
+                [detachedShooter],
+                enemySide,
+                dice);
+            SyncCharacterFromCombatant(shooter, detachedShooter);
+            for (int i = 0; i < cState.Members.Count; i++)
+            {
+                SyncMemberFromCombatant(cState.Members[i], enemySide[i], combatDef, evaluator);
+            }
+
+            EmitCombatFacts(combatFacts, facts);
+            if (cState.Members.All(m => m.Defeated))
+            {
+                cState.Defeated = true;
+                HandleHostilePackDefeated(target, cState, combatDef, dice, facts);
+            }
+
             return;
         }
 
-        Combatant shooterCombatant = BuildPartyCombatant(_state.Party[memberIndex - 1], combatDef, evaluator);
-        UseOption use = ResolveProjectileUse(shooterCombatant, proj);
-        ExecutePlayerActionAgainstHostile(memberIndex, use, target, combatDef, appliedThisTurn: [], dice, facts);
+        if (_state.Party.Count > 0)
+        {
+            ExecutePlayerActionAgainstHostile(1, use, target, combatDef, appliedThisTurn: [], dice, facts);
+        }
     }
 
     private void ApplyEnemyProjectileToParty(MapProjectile proj, DiceRoller dice, List<PlayFact> facts)
@@ -315,7 +352,7 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        UseOption use = ResolveProjectileUse(shooter, proj);
+        UseOption use = BuildProjectileUse(proj);
         string actionTarget = use.Action.Json.TryGetProperty("target", out JsonElement tEl) ? tEl.GetString()! : "enemy";
         IReadOnlyList<Combatant>? explicitTargets = actionTarget is "all_enemies" or "enemy_group"
             || use.Action.Json.TryGetProperty("max_targets", out _)
@@ -377,7 +414,7 @@ public sealed partial class CampaignRunner
         string sourceName,
         UseOption use,
         int maxRange,
-        int? shooterMemberIndex,
+        Character? shooterCharacter,
         string? shooterActorId,
         int? shooterMemberSlot,
         Definition? shooterMonster,
@@ -418,7 +455,12 @@ public sealed partial class CampaignRunner
             Action = use.Action,
             UseName = use.Name,
             Spell = use.Spell,
-            ShooterMemberIndex = shooterMemberIndex,
+            FromItem = use.FromItem,
+            Parameters = new Dictionary<string, CompiledExpression>(use.Parameters, StringComparer.Ordinal),
+            ParameterSources = use.ParameterSources is not null
+                ? new Dictionary<string, ParameterSource>(use.ParameterSources, StringComparer.Ordinal)
+                : new Dictionary<string, ParameterSource>(StringComparer.Ordinal),
+            ShooterCharacter = shooterCharacter,
             ShooterActorId = shooterActorId,
             ShooterMemberSlot = shooterMemberSlot,
             ShooterMonster = shooterMonster,
@@ -634,7 +676,7 @@ public sealed partial class CampaignRunner
                             enemySide[i].DisplayName,
                             use,
                             shotRange,
-                            shooterMemberIndex: null,
+                            shooterCharacter: null,
                             shooterActorId: actor.Id,
                             shooterMemberSlot: i,
                             shooterMonster: actor.Monster,

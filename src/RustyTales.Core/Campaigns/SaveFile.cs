@@ -456,9 +456,33 @@ public static class SaveFile
                         writer.WriteString("spell", proj.Spell.QualifiedId);
                     }
 
-                    if (proj.ShooterMemberIndex is int smi)
+                    if (proj.FromItem is not null)
                     {
-                        writer.WriteNumber("shooter_member", smi);
+                        writer.WriteString("from_item", proj.FromItem);
+                    }
+
+                    if (proj.ParameterSources.Count > 0)
+                    {
+                        writer.WriteStartObject("parameter_sources");
+                        foreach ((string paramName, ParameterSource src) in proj.ParameterSources.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+                        {
+                            writer.WriteStartObject(paramName);
+                            writer.WriteString("type", src.Owner.Type.Name);
+                            writer.WriteString("owner", src.Owner.QualifiedId);
+                            writer.WriteString("path", src.Path);
+                            writer.WriteEndObject();
+                        }
+
+                        writer.WriteEndObject();
+                    }
+
+                    if (proj.ShooterCharacter is not null)
+                    {
+                        int shooterIdx = state.Party.IndexOf(proj.ShooterCharacter);
+                        if (shooterIdx >= 0)
+                        {
+                            writer.WriteNumber("shooter_member", shooterIdx + 1);
+                        }
                     }
 
                     if (proj.ShooterActorId is not null)
@@ -1156,95 +1180,6 @@ public static class SaveFile
                 }
             }
 
-            if (root.TryGetProperty("projectiles", out JsonElement projectilesEl))
-            {
-                if (projectilesEl.ValueKind != JsonValueKind.Array)
-                {
-                    Error("$.projectiles", "projectiles must be an array of active map projectiles.");
-                }
-                else
-                {
-                    int pi = 0;
-                    foreach (JsonElement pEl in projectilesEl.EnumerateArray())
-                    {
-                        string pPath = $"$.projectiles[{pi}]";
-                        if (pEl.ValueKind != JsonValueKind.Object)
-                        {
-                            Error(pPath, "Each projectile must be a JSON object.");
-                            pi++;
-                            continue;
-                        }
-
-                        Definition? pArea = pEl.TryGetProperty("area", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.String
-                            ? set.Rules!.Find(DefinitionTypes.Area, aEl.GetString()!, out _)
-                            : null;
-                        string? pId = pEl.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() : null;
-                        string? pDirStr = pEl.TryGetProperty("direction", out JsonElement dirEl) && dirEl.ValueKind == JsonValueKind.String ? dirEl.GetString() : null;
-                        string? pSrc = pEl.TryGetProperty("source", out JsonElement srcEl) && srcEl.ValueKind == JsonValueKind.String ? srcEl.GetString() : null;
-                        Definition? pAction = pEl.TryGetProperty("action", out JsonElement actEl) && actEl.ValueKind == JsonValueKind.String
-                            ? set.Rules!.Find(DefinitionTypes.Action, actEl.GetString()!, out _)
-                            : null;
-                        string? pUseName = pEl.TryGetProperty("use_name", out JsonElement unEl) && unEl.ValueKind == JsonValueKind.String ? unEl.GetString() : null;
-                        Definition? pSpell = pEl.TryGetProperty("spell", out JsonElement spellEl) && spellEl.ValueKind == JsonValueKind.String
-                            ? set.Rules!.Find(DefinitionTypes.Spell, spellEl.GetString()!, out _)
-                            : null;
-                        int? pShooterMember = pEl.TryGetProperty("shooter_member", out JsonElement smEl) && smEl.ValueKind == JsonValueKind.Number && smEl.TryGetInt32(out int smVal)
-                            ? smVal
-                            : null;
-                        string? pShooterActor = pEl.TryGetProperty("shooter_actor", out JsonElement saEl) && saEl.ValueKind == JsonValueKind.String
-                            ? saEl.GetString()
-                            : null;
-                        int? pShooterSlot = pEl.TryGetProperty("shooter_slot", out JsonElement ssEl) && ssEl.ValueKind == JsonValueKind.Number && ssEl.TryGetInt32(out int ssVal)
-                            ? ssVal
-                            : null;
-                        Definition? pShooterMonster = pEl.TryGetProperty("shooter_monster", out JsonElement monEl) && monEl.ValueKind == JsonValueKind.String
-                            ? set.Rules!.Find(DefinitionTypes.Monster, monEl.GetString()!, out _)
-                            : null;
-                        Definition? pSprite = pEl.TryGetProperty("sprite", out JsonElement spEl) && spEl.ValueKind == JsonValueKind.String
-                            ? set.Rules!.Find(DefinitionTypes.Asset, spEl.GetString()!, out _)
-                            : null;
-
-                        if (pArea is null
-                            || string.IsNullOrWhiteSpace(pId)
-                            || pDirStr is null || !Facings.TryParse(pDirStr, out Facing pDir)
-                            || string.IsNullOrWhiteSpace(pSrc)
-                            || pAction is null
-                            || string.IsNullOrWhiteSpace(pUseName)
-                            || !pEl.TryGetProperty("x", out JsonElement xEl) || xEl.ValueKind != JsonValueKind.Number || !xEl.TryGetInt32(out int px)
-                            || !pEl.TryGetProperty("y", out JsonElement yEl) || yEl.ValueKind != JsonValueKind.Number || !yEl.TryGetInt32(out int py)
-                            || !pEl.TryGetProperty("from_party", out JsonElement fpEl) || fpEl.ValueKind is not (JsonValueKind.True or JsonValueKind.False)
-                            || !pEl.TryGetProperty("range_left", out JsonElement rlEl) || rlEl.ValueKind != JsonValueKind.Number || !rlEl.TryGetInt32(out int pRange) || pRange < 0)
-                        {
-                            Error(pPath, "Invalid map projectile entry.");
-                        }
-                        else
-                        {
-                            state.Projectiles.Add(new MapProjectile
-                            {
-                                Id = pId,
-                                Area = pArea,
-                                X = px,
-                                Y = py,
-                                Direction = pDir,
-                                FromParty = fpEl.GetBoolean(),
-                                SourceName = pSrc,
-                                Action = pAction,
-                                UseName = pUseName,
-                                Spell = pSpell,
-                                ShooterMemberIndex = pShooterMember,
-                                ShooterActorId = pShooterActor,
-                                ShooterMemberSlot = pShooterSlot,
-                                ShooterMonster = pShooterMonster,
-                                RangeLeft = pRange,
-                                Sprite = pSprite,
-                            });
-                        }
-
-                        pi++;
-                    }
-                }
-            }
-
             if (!root.TryGetProperty("pending_training", out JsonElement training) || training.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
             {
                 Error("$.pending_training", "pending_training must be a training event ID, or null.");
@@ -1806,6 +1741,149 @@ public static class SaveFile
                         }
 
                         ci++;
+                    }
+                }
+            }
+
+            if (root.TryGetProperty("projectiles", out JsonElement projectilesEl))
+            {
+                if (projectilesEl.ValueKind != JsonValueKind.Array)
+                {
+                    Error("$.projectiles", "projectiles must be an array of active map projectiles.");
+                }
+                else
+                {
+                    int pi = 0;
+                    foreach (JsonElement pEl in projectilesEl.EnumerateArray())
+                    {
+                        string pPath = $"$.projectiles[{pi}]";
+                        if (pEl.ValueKind != JsonValueKind.Object)
+                        {
+                            Error(pPath, "Each projectile must be a JSON object.");
+                            pi++;
+                            continue;
+                        }
+
+                        Definition? pArea = pEl.TryGetProperty("area", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.String
+                            ? set.Rules!.Find(DefinitionTypes.Area, aEl.GetString()!, out _)
+                            : null;
+                        string? pId = pEl.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() : null;
+                        string? pDirStr = pEl.TryGetProperty("direction", out JsonElement dirEl) && dirEl.ValueKind == JsonValueKind.String ? dirEl.GetString() : null;
+                        string? pSrc = pEl.TryGetProperty("source", out JsonElement srcEl) && srcEl.ValueKind == JsonValueKind.String ? srcEl.GetString() : null;
+                        Definition? pAction = pEl.TryGetProperty("action", out JsonElement actEl) && actEl.ValueKind == JsonValueKind.String
+                            ? set.Rules!.Find(DefinitionTypes.Action, actEl.GetString()!, out _)
+                            : null;
+                        string? pUseName = pEl.TryGetProperty("use_name", out JsonElement unEl) && unEl.ValueKind == JsonValueKind.String ? unEl.GetString() : null;
+                        Definition? pSpell = pEl.TryGetProperty("spell", out JsonElement spellEl) && spellEl.ValueKind == JsonValueKind.String
+                            ? set.Rules!.Find(DefinitionTypes.Spell, spellEl.GetString()!, out _)
+                            : null;
+                        string? pFromItem = pEl.TryGetProperty("from_item", out JsonElement fiEl) && fiEl.ValueKind == JsonValueKind.String
+                            ? fiEl.GetString()
+                            : null;
+                        int? pShooterMember = pEl.TryGetProperty("shooter_member", out JsonElement smEl) && smEl.ValueKind == JsonValueKind.Number && smEl.TryGetInt32(out int smVal)
+                            ? smVal
+                            : null;
+                        string? pShooterActor = pEl.TryGetProperty("shooter_actor", out JsonElement saEl) && saEl.ValueKind == JsonValueKind.String
+                            ? saEl.GetString()
+                            : null;
+                        int? pShooterSlot = pEl.TryGetProperty("shooter_slot", out JsonElement ssEl) && ssEl.ValueKind == JsonValueKind.Number && ssEl.TryGetInt32(out int ssVal)
+                            ? ssVal
+                            : null;
+                        Definition? pShooterMonster = pEl.TryGetProperty("shooter_monster", out JsonElement monEl) && monEl.ValueKind == JsonValueKind.String
+                            ? set.Rules!.Find(DefinitionTypes.Monster, monEl.GetString()!, out _)
+                            : null;
+                        Definition? pSprite = pEl.TryGetProperty("sprite", out JsonElement spEl) && spEl.ValueKind == JsonValueKind.String
+                            ? set.Rules!.Find(DefinitionTypes.Asset, spEl.GetString()!, out _)
+                            : null;
+
+                        Dictionary<string, CompiledExpression> pParams = new(StringComparer.Ordinal);
+                        Dictionary<string, ParameterSource> pParamSources = new(StringComparer.Ordinal);
+                        bool paramSourcesValid = true;
+                        if (pEl.TryGetProperty("parameter_sources", out JsonElement psEl))
+                        {
+                            if (psEl.ValueKind != JsonValueKind.Object)
+                            {
+                                Error($"{pPath}.parameter_sources", "parameter_sources must be an object mapping parameter names to definition/path provenances.");
+                                paramSourcesValid = false;
+                            }
+                            else
+                            {
+                                foreach (JsonProperty entry in psEl.EnumerateObject())
+                                {
+                                    if (entry.Value.ValueKind != JsonValueKind.Object
+                                        || !entry.Value.TryGetProperty("type", out JsonElement tEl) || tEl.ValueKind != JsonValueKind.String
+                                        || !entry.Value.TryGetProperty("owner", out JsonElement oEl) || oEl.ValueKind != JsonValueKind.String
+                                        || !entry.Value.TryGetProperty("path", out JsonElement epEl) || epEl.ValueKind != JsonValueKind.String
+                                        || DefinitionTypes.Find(tEl.GetString()!) is not DefinitionType ownerType
+                                        || set.Rules!.Find(ownerType, oEl.GetString()!, out _) is not Definition ownerDef
+                                        || !set.Rules.TryExpression(ownerDef, epEl.GetString()!, out CompiledExpression? expr)
+                                        || expr is null)
+                                    {
+                                        Error($"{pPath}.parameter_sources.{entry.Name}", "Invalid projectile parameter source provenance.");
+                                        paramSourcesValid = false;
+                                        continue;
+                                    }
+
+                                    pParams[entry.Name] = expr;
+                                    pParamSources[entry.Name] = new ParameterSource(ownerDef, epEl.GetString()!);
+                                }
+                            }
+                        }
+
+                        if (pArea is null
+                            || string.IsNullOrWhiteSpace(pId)
+                            || pDirStr is null || !Facings.TryParse(pDirStr, out Facing pDir)
+                            || string.IsNullOrWhiteSpace(pSrc)
+                            || pAction is null
+                            || string.IsNullOrWhiteSpace(pUseName)
+                            || !pEl.TryGetProperty("x", out JsonElement xEl) || xEl.ValueKind != JsonValueKind.Number || !xEl.TryGetInt32(out int px)
+                            || !pEl.TryGetProperty("y", out JsonElement yEl) || yEl.ValueKind != JsonValueKind.Number || !yEl.TryGetInt32(out int py)
+                            || !pEl.TryGetProperty("from_party", out JsonElement fpEl) || fpEl.ValueKind is not (JsonValueKind.True or JsonValueKind.False)
+                            || !pEl.TryGetProperty("range_left", out JsonElement rlEl) || rlEl.ValueKind != JsonValueKind.Number || !rlEl.TryGetInt32(out int pRange) || pRange < 0)
+                        {
+                            Error(pPath, "Invalid map projectile entry.");
+                        }
+                        else if (paramSourcesValid)
+                        {
+                            bool fromParty = fpEl.GetBoolean();
+                            Character? shooterChar = null;
+                            if (pShooterMember is int sm)
+                            {
+                                if (sm < 1 || sm > state.Party.Count)
+                                {
+                                    Error($"{pPath}.shooter_member", $"shooter_member {sm} is out of range for party of {state.Party.Count}.");
+                                    pi++;
+                                    continue;
+                                }
+
+                                shooterChar = state.Party[sm - 1];
+                            }
+
+                            state.Projectiles.Add(new MapProjectile
+                            {
+                                Id = pId,
+                                Area = pArea,
+                                X = px,
+                                Y = py,
+                                Direction = pDir,
+                                FromParty = fromParty,
+                                SourceName = pSrc,
+                                Action = pAction,
+                                UseName = pUseName,
+                                Spell = pSpell,
+                                FromItem = pFromItem,
+                                Parameters = pParams,
+                                ParameterSources = pParamSources,
+                                ShooterCharacter = shooterChar,
+                                ShooterActorId = pShooterActor,
+                                ShooterMemberSlot = pShooterSlot,
+                                ShooterMonster = pShooterMonster,
+                                RangeLeft = pRange,
+                                Sprite = pSprite,
+                            });
+                        }
+
+                        pi++;
                     }
                 }
             }

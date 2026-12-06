@@ -5,11 +5,15 @@ using RustyTales.Core.Rules;
 
 namespace RustyTales.Core.Combat;
 
+/// <summary>Definition and JSON path that supplied one compiled parameter expression for a <see cref="UseOption"/>.</summary>
+public sealed record ParameterSource(Definition Owner, string Path);
+
 /// <summary>An action a combatant can take, with the parameters it is used with.</summary>
 /// <param name="Spell">When the use casts a spell, the spell, whose cost it also spends.</param>
 /// <param name="FromItem">The authored item kind that supplied missing parameters, when this use came from equipment.</param>
 /// <param name="ItemKey">The <see cref="CombatItemCopy.Key"/> consumed when this use comes from an item's <c>combat_use</c>.</param>
 /// <param name="Item">The item definition whose <c>combat_use</c> produced this option.</param>
+/// <param name="ParameterSources">Authored definition + JSON path provenance for each entry in <paramref name="Parameters"/>.</param>
 public sealed record UseOption(
     Definition Action,
     string Name,
@@ -17,7 +21,8 @@ public sealed record UseOption(
     Definition? Spell = null,
     string? FromItem = null,
     string? ItemKey = null,
-    Definition? Item = null);
+    Definition? Item = null,
+    IReadOnlyDictionary<string, ParameterSource>? ParameterSources = null);
 
 /// <summary>One carried or equipped item copy tracked through a combat for charges, consumption and decay.</summary>
 public sealed class CombatItemCopy
@@ -570,18 +575,21 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
             ? declared.EnumerateArray().Select(parameter => parameter.GetString()!).ToList()
             : [];
         Dictionary<string, CompiledExpression> given = [];
+        Dictionary<string, ParameterSource> givenSources = [];
         foreach (string parameter in parameters)
         {
-            if (rules.TryExpression(owner, $"{at}.{parameter}", out CompiledExpression? expression))
+            string paramPath = $"{at}.{parameter}";
+            if (rules.TryExpression(owner, paramPath, out CompiledExpression? expression))
             {
                 given[parameter] = expression!;
+                givenSources[parameter] = new ParameterSource(owner, paramPath);
             }
         }
 
         string name = use.TryGetProperty("name", out JsonElement named) ? named.GetString()! : action.Name;
         if (!use.TryGetProperty("from_item", out JsonElement kind))
         {
-            options.Add(new UseOption(action, name, given));
+            options.Add(new UseOption(action, name, given, ParameterSources: givenSources));
             return options;
         }
 
@@ -591,18 +599,21 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
         foreach (Definition item in equipment.Where(item => item.Json.GetProperty("kind").GetString() == itemKind))
         {
             Dictionary<string, CompiledExpression> filled = new(given);
+            Dictionary<string, ParameterSource> filledSources = new(givenSources);
             foreach (string parameter in parameters.Where(parameter => !given.ContainsKey(parameter)))
             {
-                if (rules.TryExpression(item, $"$.parameters.{parameter}", out CompiledExpression? fromItem))
+                string itemParamPath = $"$.parameters.{parameter}";
+                if (rules.TryExpression(item, itemParamPath, out CompiledExpression? fromItem))
                 {
                     filled[parameter] = fromItem!;
+                    filledSources[parameter] = new ParameterSource(item, itemParamPath);
                 }
             }
 
             if (filled.Count == parameters.Count)
             {
                 string itemName = use.TryGetProperty("name", out _) ? name : $"{action.Name} ({item.Name})";
-                options.Add(new UseOption(action, itemName, filled, FromItem: itemKind));
+                options.Add(new UseOption(action, itemName, filled, FromItem: itemKind, ParameterSources: filledSources));
             }
         }
 
