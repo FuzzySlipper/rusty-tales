@@ -22,7 +22,7 @@ namespace RustyTales.Core.Campaigns;
 public sealed partial class CampaignRunner
 {
     /// <summary>The commands play understands, for help text and errors.</summary>
-    public const string CommandList = "forward, back, left, right, around, north, east, south, west, talk [direction|name], ask <topic>, bye, attack [member] [target], shoot [member] [target], quick [target], act <id>, codex [category], mix [member] <recipe>, craft [member] <recipe>, recipes, search [direction], interact [direction], read [direction], press [direction], open [direction], pick [direction], force [direction], choose <n>, buy <n>, sell <n>, identify <n>, uncurse <n>, equip <member> <item-id>, unequip <member> <item-id>, move <from> <to>, discard <place>, use <member> <item-id> [target], identify <member> [place], cast <member> <spell-id> [target], serve <service> <member>, train <member> [level choices], reclass <member> <class>, add <roster>, remove <member>, swap <member> <roster>, pool [member], divvy, recover [n], leave, look, view <member>, status, level <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], milestone <member> [--raise <id>,...] [--swap <from=to>,...] [--feature <id>,...], improve <member>, former <member> on|off";
+    public const string CommandList = "forward, back, left, right, around, north, east, south, west, talk [direction|name], ask <topic>, bye, attack [member] [target], shoot [member] [target], quick [target], act <id>, codex [category], mix [member] <recipe>, craft [member] <recipe>, recipes, search [direction], interact [direction], read [direction], press [direction], open [direction], pick [direction], force [direction], choose <n>, buy <n>, sell <n>, identify <n>, uncurse <n>, equip <member> <item-id>, unequip <member> <item-id>, move <from> <to>, discard <place>, use <member> <item-id> [target], identify <member> [place], cast <member> <spell-id> [target], serve <service> <member>, train <member> [level choices], reclass <member> <class>, add <roster>, remove <member>, swap <member> <roster>, pool [member], divvy, recover [n], leave, look, map, view <member>, status, level <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], milestone <member> [--raise <id>,...] [--swap <from=to>,...] [--feature <id>,...], improve <member>, former <member> on|off";
 
     private const int MaxChainLength = 10_000;
 
@@ -281,6 +281,7 @@ public sealed partial class CampaignRunner
         {
             List<PlayFact> facts = [];
             RunChain(evt, dice, facts);
+            RecordExploredCells();
             return facts;
         });
     }
@@ -406,12 +407,14 @@ public sealed partial class CampaignRunner
     {
         SnapScheduledActors(_state.Area);
         InitializeHostileActors(_state.Area, dice);
+        RecordExploredCells();
         List<PlayFact> facts = [new ArrivedFact(_state.Area.Name, _state.X, _state.Y, _state.Facing)];
         if (_state.Campaign.Json.TryGetProperty("intro", out _))
         {
             RunChain(_rules.Reference(_state.Campaign, "$.intro"), dice, facts);
         }
 
+        RecordExploredCells();
         return facts;
     }
 
@@ -731,6 +734,10 @@ public sealed partial class CampaignRunner
             case "look" when words.Length == 1:
                 facts.Add(Look());
                 break;
+            case "map" when words.Length == 1:
+                string renderedMap = RenderPlayerMap();
+                facts.Add(new TextFact(string.IsNullOrEmpty(renderedMap) ? "It is too dark to read the map." : renderedMap.TrimEnd('\n')));
+                break;
             case "view" when words.Length == 2 && TryResolveMemberToken(_state.Party, words[1], out int viewedMember):
                 View(viewedMember, facts);
                 break;
@@ -796,6 +803,7 @@ public sealed partial class CampaignRunner
             EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
         }
 
+        RecordExploredCells();
         return facts;
     }
 
@@ -954,6 +962,7 @@ public sealed partial class CampaignRunner
 
     private void CompleteMovementStep(DiceRoller dice, List<PlayFact> facts)
     {
+        RecordExploredCells();
         IReadOnlyList<StrandedCharacter> strandedHere = StrandedHere();
         if (strandedHere.Count > 0)
         {

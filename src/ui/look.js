@@ -446,10 +446,13 @@ img.gb-picture { object-fit: contain; }
 .gb-frame[data-screen="combat"][data-arrangement="standard"] .gb-map { min-height: 10em; }
 .gb-map-wrap { flex: 1; min-height: 0; padding: .45em; display: grid; place-items: center; overflow: hidden; }
 .gb-map-svg { width: 100%; height: 100%; max-width: 100%; max-height: 100%; display: block; }
-.gb-map-cell { fill: color-mix(in srgb, var(--gb-text) 7%, var(--gb-inset)); stroke: color-mix(in srgb, var(--gb-border) 22%, transparent); stroke-width: .75; }
-.gb-map-here { fill: color-mix(in srgb, var(--gb-accent) 22%, var(--gb-inset)); stroke: color-mix(in srgb, var(--gb-accent) 55%, transparent); }
-.gb-map-wall { stroke: color-mix(in srgb, var(--gb-text) 82%, var(--gb-border)); stroke-width: 3; stroke-linecap: round; }
+.gb-map-cell { fill: color-mix(in srgb, var(--gb-text) 12%, var(--gb-inset)); stroke: color-mix(in srgb, var(--gb-border) 32%, transparent); stroke-width: .75; }
+.gb-map-cell.gb-map-explored { fill: color-mix(in srgb, var(--gb-text) 3.5%, var(--gb-inset)); stroke: color-mix(in srgb, var(--gb-border) 14%, transparent); }
+.gb-map-here { fill: color-mix(in srgb, var(--gb-accent) 26%, var(--gb-inset)); stroke: color-mix(in srgb, var(--gb-accent) 65%, transparent); }
+.gb-map-wall { stroke: color-mix(in srgb, var(--gb-text) 88%, var(--gb-border)); stroke-width: 3; stroke-linecap: round; }
+.gb-map-wall.gb-map-explored { stroke: color-mix(in srgb, var(--gb-text) 32%, var(--gb-inset)); stroke-width: 2.4; }
 .gb-map-door { stroke: var(--gb-accent); stroke-width: 3.5; stroke-linecap: butt; }
+.gb-map-door.gb-map-explored { stroke: color-mix(in srgb, var(--gb-accent) 40%, var(--gb-inset)); stroke-width: 2.8; }
 .gb-map-player { fill: var(--gb-accent); stroke: var(--gb-inset); stroke-width: 1; }
 .gb-foes { list-style: none; margin: 0; padding: .35em .45em; overflow: auto; display: grid; gap: .3em; align-content: start; }
 .gb-foes li.gb-down { opacity: .45; text-decoration: line-through; }

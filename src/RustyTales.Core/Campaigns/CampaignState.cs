@@ -92,7 +92,40 @@ public sealed class CampaignState
     /// <summary>Normally passable cells closed by reversible floor triggers, as "module:area@x,y".</summary>
     public HashSet<string> ClosedCells { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Cells revealed by the party's Fog of War exploration history, as "module:area@x,y".</summary>
+    public HashSet<string> ExploredCells { get; } = new(StringComparer.Ordinal);
+
     public string CellKey(Definition area, int x, int y) => $"{area.QualifiedId}@{x},{y}";
+
+    /// <summary>Returns all explored cell coordinates recorded for <paramref name="area"/>.</summary>
+    public HashSet<(int X, int Y)> ExploredCellsIn(Definition area)
+    {
+        HashSet<(int X, int Y)> coords = [];
+        if (ExploredCells.Count == 0)
+        {
+            return coords;
+        }
+
+        string prefix = $"{area.QualifiedId}@";
+        foreach (string key in ExploredCells)
+        {
+            if (!key.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            ReadOnlySpan<char> rest = key.AsSpan(prefix.Length);
+            int comma = rest.IndexOf(',');
+            if (comma > 0
+                && int.TryParse(rest[..comma], out int x)
+                && int.TryParse(rest[(comma + 1)..], out int y))
+            {
+                coords.Add((x, y));
+            }
+        }
+
+        return coords;
+    }
 
     public bool HasOpenedCellsIn(Definition area)
     {

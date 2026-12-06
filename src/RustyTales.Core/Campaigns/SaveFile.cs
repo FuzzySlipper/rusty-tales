@@ -28,7 +28,7 @@ public static class SaveFile
 
     private static readonly string[] Fields =
     [
-        "format", "modules", "extensions", "campaign", "seed", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "found_secrets", "opened_doors", "opened_cells", "closed_cells", "fired", "pending_menu", "pending_ask", "ask_keywords", "actor_positions", "actor_waypoints", "actor_stations", "actor_combatants", "pending_check", "pending_pay", "selected_member", "pending_loot", "pending_events", "pending_shop", "pending_temple", "pending_training", "pending_tavern", "pending_vault", "vault_items", "vault_balances", "pending_combat", "elapsed_days", "elapsed_steps", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs", "roster", "stranded",
+        "format", "modules", "extensions", "campaign", "seed", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "found_secrets", "opened_doors", "opened_cells", "closed_cells", "explored_cells", "fired", "pending_menu", "pending_ask", "ask_keywords", "actor_positions", "actor_waypoints", "actor_stations", "actor_combatants", "pending_check", "pending_pay", "selected_member", "pending_loot", "pending_events", "pending_shop", "pending_temple", "pending_training", "pending_tavern", "pending_vault", "vault_items", "vault_balances", "pending_combat", "elapsed_days", "elapsed_steps", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs", "roster", "stranded",
     ];
 
     public static string ToJson(CampaignState state, ModuleSet set) => ToJson(state, set, state.PendingCombat);
@@ -123,6 +123,16 @@ public static class SaveFile
                 foreach (string closedCell in state.ClosedCells.Order(StringComparer.Ordinal))
                 {
                     writer.WriteStringValue(closedCell);
+                }
+
+                writer.WriteEndArray();
+            }
+            if (state.ExploredCells.Count > 0)
+            {
+                writer.WriteStartArray("explored_cells");
+                foreach (string exploredCell in state.ExploredCells.Order(StringComparer.Ordinal))
+                {
+                    writer.WriteStringValue(exploredCell);
                 }
 
                 writer.WriteEndArray();
@@ -3134,6 +3144,31 @@ public static class SaveFile
                         else
                         {
                             state.ClosedCells.Add(cellEl.GetString()!);
+                        }
+
+                        ci++;
+                    }
+                }
+            }
+
+            if (root.TryGetProperty("explored_cells", out JsonElement exploredCellsEl))
+            {
+                if (exploredCellsEl.ValueKind != JsonValueKind.Array)
+                {
+                    Error("$.explored_cells", "explored_cells must be an array of \"module:area@x,y\" strings.");
+                }
+                else
+                {
+                    int ci = 0;
+                    foreach (JsonElement cellEl in exploredCellsEl.EnumerateArray())
+                    {
+                        if (cellEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(cellEl.GetString()))
+                        {
+                            Error($"$.explored_cells[{ci}]", "Each explored_cells entry must be a non-empty string.");
+                        }
+                        else
+                        {
+                            state.ExploredCells.Add(cellEl.GetString()!);
                         }
 
                         ci++;

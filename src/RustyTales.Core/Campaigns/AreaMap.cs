@@ -482,16 +482,26 @@ public sealed class AreaMap : IGridTopology
     /// <summary>
     /// Draws the map in the same notation, with a two-character marker inside
     /// cells that have one. With <paramref name="playerView"/>, secret doors draw as walls.
+    /// When <paramref name="revealed"/> is supplied, only cells in <paramref name="revealed"/>
+    /// and edges bordering at least one revealed cell are drawn.
     /// </summary>
-    public string Render(IReadOnlyDictionary<(int X, int Y), string> markers, bool playerView = false)
+    public string Render(
+        IReadOnlyDictionary<(int X, int Y), string> markers,
+        bool playerView = false,
+        IReadOnlySet<(int X, int Y)>? revealed = null)
     {
+        bool IsRevealed(int x, int y) => revealed is null || revealed.Contains((x, y));
+
         StringBuilder text = new();
         for (int y = 0; y <= Height; y++)
         {
             for (int x = 0; x < Width; x++)
             {
                 text.Append('+');
-                text.Append(Horizontal(_horizontal[x, y], playerView));
+                bool showHorizontal = revealed is null
+                    || (y > 0 && IsRevealed(x, y - 1))
+                    || (y < Height && IsRevealed(x, y));
+                text.Append(showHorizontal ? Horizontal(_horizontal[x, y], playerView) : "  ");
             }
 
             text.Append('+').Append('\n');
@@ -502,10 +512,13 @@ public sealed class AreaMap : IGridTopology
 
             for (int x = 0; x <= Width; x++)
             {
-                text.Append(Vertical(_vertical[x, y], playerView));
+                bool showVertical = revealed is null
+                    || (x > 0 && IsRevealed(x - 1, y))
+                    || (x < Width && IsRevealed(x, y));
+                text.Append(showVertical ? Vertical(_vertical[x, y], playerView) : ' ');
                 if (x < Width)
                 {
-                    string marker = markers.TryGetValue((x, y), out string? found) ? found : "  ";
+                    string marker = IsRevealed(x, y) && markers.TryGetValue((x, y), out string? found) ? found : "  ";
                     text.Append(marker.PadRight(2)[..2]);
                 }
             }

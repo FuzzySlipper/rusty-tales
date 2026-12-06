@@ -20,8 +20,24 @@ public sealed record AreaSky(
     string? Color,
     string? Horizon);
 
+/// <summary>Resolved Fog of War visibility for an area's map and minimap.</summary>
+public sealed record AreaMapVisibility(
+    bool Enabled,
+    int Width,
+    int Height,
+    IReadOnlySet<(int X, int Y)> VisibleCells,
+    IReadOnlySet<(int X, int Y)> ExploredCells)
+{
+    public bool IsVisible(int x, int y) => !Enabled || VisibleCells.Contains((x, y));
+
+    public bool IsExplored(int x, int y) => !Enabled || ExploredCells.Contains((x, y)) || VisibleCells.Contains((x, y));
+}
+
 public sealed partial class CampaignRunner
 {
+    private const int DefaultFirstPersonSightRadius = 5;
+    private const int DefaultOverheadSightRadius = 6;
+    private static readonly IReadOnlySet<(int X, int Y)> EmptyCells = new HashSet<(int X, int Y)>();
     /// <summary>Evaluates <c>area.sky</c> (default zenith/horizon colors plus conditional <c>when</c> overrides).</summary>
     public AreaSky EvaluateSky(Definition? area = null)
     {
@@ -131,6 +147,109 @@ public sealed partial class CampaignRunner
     {
         AreaLighting resolved = lighting ?? EvaluateLighting();
         return resolved.VisibleCells is null || resolved.VisibleCells.Contains((x, y));
+    }
+
+    /// <summary>
+    /// Evaluates persistent 3-state Fog of War (<c>unseen</c> / <c>explored</c> / <c>visible</c>)
+    /// for <paramref name="area"/> (defaulting to the active area).
+    /// </summary>
+    public AreaMapVisibility EvaluateMapVisibility(Definition? area = null, AreaLighting? lighting = null)
+    {
+        Definition targetArea = area ?? _state.Area;
+        AreaMap map = Map(targetArea);
+        string mode = FogOfWarMode(targetArea);
+        if (string.Equals(mode, "none", StringComparison.Ordinal))
+        {
+            return new AreaMapVisibility(false, map.Width, map.Height, EmptyCells, EmptyCells);
+        }
+
+        HashSet<(int X, int Y)> explored = _state.ExploredCellsIn(targetArea);
+        if (targetArea != _state.Area || IsDarkAtParty())
+        {
+            return new AreaMapVisibility(true, map.Width, map.Height, EmptyCells, explored);
+        }
+
+        AreaLighting resolvedLighting = lighting ?? EvaluateLighting(targetArea);
+        int radius = resolvedLighting.EffectiveRadius > 0
+            ? resolvedLighting.EffectiveRadius
+            : SightRadiusOf(targetArea);
+        HashSet<(int X, int Y)> visible = ComputeVisibleCells(targetArea, radius, los: true);
+        return new AreaMapVisibility(true, map.Width, map.Height, visible, explored);
+    }
+
+    /// <summary>Records currently visible cells in the active area into persistent <see cref="CampaignState.ExploredCells"/>.</summary>
+    public void RecordExploredCells(AreaLighting? lighting = null)
+    {
+        AreaMapVisibility visibility = EvaluateMapVisibility(_state.Area, lighting);
+        if (!visibility.Enabled || visibility.VisibleCells.Count == 0)
+        {
+            return;
+        }
+
+        foreach ((int x, int y) in visibility.VisibleCells)
+        {
+            _state.ExploredCells.Add(_state.CellKey(_state.Area, x, y));
+        }
+    }
+
+    /// <summary>Renders the active area's player-view ASCII map honoring Fog of War visibility.</summary>
+    public string RenderPlayerMap(AreaMapVisibility? visibility = null)
+    {
+        if (IsDarkAtParty())
+        {
+            return "";
+        }
+
+        AreaMapVisibility resolved = visibility ?? EvaluateMapVisibility(_state.Area);
+        AreaMap map = PlayerMap(_state.Area);
+        string arrow = _state.Facing switch
+        {
+            Facing.North => "^^",
+            Facing.East => ">>",
+            Facing.South => "vv",
+            _ => "<<",
+        };
+        Dictionary<(int X, int Y), string> markers = new() { [(_state.X, _state.Y)] = arrow };
+        if (!resolved.Enabled)
+        {
+            return map.Render(markers, playerView: true);
+        }
+
+        HashSet<(int X, int Y)> revealed = new(resolved.ExploredCells);
+        revealed.UnionWith(resolved.VisibleCells);
+        return map.Render(markers, playerView: true, revealed);
+    }
+
+    private string FogOfWarMode(Definition area)
+    {
+        if (area.Json.TryGetProperty("fog_of_war", out JsonElement areaFow) && areaFow.ValueKind == JsonValueKind.String)
+        {
+            return areaFow.GetString()!;
+        }
+
+        if (_state.Campaign.Json.TryGetProperty("fog_of_war", out JsonElement campFow) && campFow.ValueKind == JsonValueKind.String)
+        {
+            return campFow.GetString()!;
+        }
+
+        return "explored";
+    }
+
+    private int SightRadiusOf(Definition area)
+    {
+        if (area.Json.TryGetProperty("sight_radius", out JsonElement areaRadius))
+        {
+            return areaRadius.GetInt32();
+        }
+
+        if (_state.Campaign.Json.TryGetProperty("sight_radius", out JsonElement campRadius))
+        {
+            return campRadius.GetInt32();
+        }
+
+        return AutoTiler.ViewOf(area) == "overhead"
+            ? DefaultOverheadSightRadius
+            : DefaultFirstPersonSightRadius;
     }
 
     /// <summary>

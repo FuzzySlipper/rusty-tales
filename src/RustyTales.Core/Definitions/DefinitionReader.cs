@@ -144,6 +144,13 @@ public static class DefinitionReader
                 CheckArea(root);
             }
 
+            if (type == DefinitionTypes.Campaign && diagnostics.Count == _errorsBefore
+                && root.TryGetProperty("sight_radius", out JsonElement campSightRadius)
+                && campSightRadius.GetInt32() < 1)
+            {
+                Error("campaign.sight_radius", "$.sight_radius", "Campaign sight_radius must be at least 1.");
+            }
+
             if (type == DefinitionTypes.Item && diagnostics.Count == _errorsBefore)
             {
                 if (root.GetProperty("cost").GetDecimal() < 0)
@@ -943,6 +950,11 @@ public static class DefinitionReader
 
                     index++;
                 }
+            }
+
+            if (root.TryGetProperty("sight_radius", out JsonElement areaSightRadius) && areaSightRadius.GetInt32() < 1)
+            {
+                Error("area.sight_radius", "$.sight_radius", "Area sight_radius must be at least 1.");
             }
 
             if (root.TryGetProperty("exits", out JsonElement exits))

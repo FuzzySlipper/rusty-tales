@@ -15,10 +15,12 @@ function svgElement(tag, attrs = {}, ...children) {
 }
 
 /**
- * Parses the AreaMap.Render ASCII grid into a crisp vector SVG minimap:
- * tiled cells, solid walls, distinct doorway bars, and an oriented party arrow.
+ * Parses the AreaMap.Render ASCII grid and optional 3-state mapFog payload
+ * ('u' unseen, 'e' explored, 'v' visible) into a crisp vector SVG minimap:
+ * shrouded unseen space, dimmed explored memory, bright live sight, walls,
+ * distinct doorway bars, and an oriented party arrow.
  */
-function renderMinimapSvg(svg, ascii) {
+function renderMinimapSvg(svg, ascii, mapFog) {
   const lines = (ascii ?? '').split('\n').filter((line) => line.length > 0);
   if (lines.length < 3 || lines.length % 2 === 0 || (lines[0].length - 1) % 3 !== 0) {
     svg.replaceChildren();
@@ -33,26 +35,56 @@ function renderMinimapSvg(svg, ascii) {
   const height = rows * cell + pad * 2;
   svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
 
-  const floors = [];
-  const walls = [];
-  const doors = [];
+  const fogEnabled = Boolean(mapFog?.enabled && Array.isArray(mapFog.rows) && mapFog.rows.length === rows);
+  const cellState = (x, y) => {
+    if (!fogEnabled) {
+      return 'v';
+    }
+    if (x < 0 || y < 0 || x >= cols || y >= rows) {
+      return 'u';
+    }
+    const row = mapFog.rows[y];
+    return typeof row === 'string' && x < row.length ? row[x] : 'u';
+  };
+  const edgeState = (s1, s2) => (s1 === 'v' || s2 === 'v' ? 'v' : s1 === 'e' || s2 === 'e' ? 'e' : 'u');
+
+  const exploredFloors = [];
+  const visibleFloors = [];
+  const exploredWalls = [];
+  const exploredDoors = [];
+  const visibleWalls = [];
+  const visibleDoors = [];
   const markers = [];
 
   for (let y = 0; y < rows; y++) {
     const cellLine = lines[y * 2 + 1];
     for (let x = 0; x < cols; x++) {
+      const state = cellState(x, y);
+      if (state === 'u') {
+        continue;
+      }
+
       const cx = pad + x * cell;
       const cy = pad + y * cell;
       const interior = cellLine.slice(x * 3 + 1, x * 3 + 3);
       const isPlayer = interior === '^^' || interior === '>>' || interior === 'vv' || interior === '<<';
-      floors.push(svgElement('rect', {
+      const rect = svgElement('rect', {
         x: cx + 1,
         y: cy + 1,
         width: cell - 2,
         height: cell - 2,
         rx: 2,
-        class: isPlayer ? 'gb-map-cell gb-map-here' : 'gb-map-cell',
-      }));
+        class: isPlayer
+          ? 'gb-map-cell gb-map-here'
+          : state === 'e'
+            ? 'gb-map-cell gb-map-explored'
+            : 'gb-map-cell',
+      });
+      if (state === 'e') {
+        exploredFloors.push(rect);
+      } else {
+        visibleFloors.push(rect);
+      }
 
       if (isPlayer) {
         const angle = interior === '^^' ? 0 : interior === '>>' ? 90 : interior === 'vv' ? 180 : 270;
@@ -67,18 +99,25 @@ function renderMinimapSvg(svg, ascii) {
     }
   }
 
-  const addEdge = (kind, x1, y1, x2, y2) => {
+  const addEdge = (kind, state, x1, y1, x2, y2) => {
+    if (state === 'u') {
+      return;
+    }
+    const wallClass = state === 'e' ? 'gb-map-wall gb-map-explored' : 'gb-map-wall';
+    const doorClass = state === 'e' ? 'gb-map-door gb-map-explored' : 'gb-map-door';
+    const wallBucket = state === 'e' ? exploredWalls : visibleWalls;
+    const doorBucket = state === 'e' ? exploredDoors : visibleDoors;
     if (kind === 'wall') {
-      walls.push(svgElement('line', { x1, y1, x2, y2, class: 'gb-map-wall' }));
+      wallBucket.push(svgElement('line', { x1, y1, x2, y2, class: wallClass }));
     } else if (kind === 'door') {
       // Wall stubs framing an accent-colored door bar in the center.
       const mx1 = x1 + (x2 - x1) * 0.22;
       const my1 = y1 + (y2 - y1) * 0.22;
       const mx2 = x1 + (x2 - x1) * 0.78;
       const my2 = y1 + (y2 - y1) * 0.78;
-      walls.push(svgElement('line', { x1, y1, x2: mx1, y2: my1, class: 'gb-map-wall' }));
-      walls.push(svgElement('line', { x1: mx2, y1: my2, x2, y2, class: 'gb-map-wall' }));
-      doors.push(svgElement('line', { x1: mx1, y1: my1, x2: mx2, y2: my2, class: 'gb-map-door' }));
+      wallBucket.push(svgElement('line', { x1, y1, x2: mx1, y2: my1, class: wallClass }));
+      wallBucket.push(svgElement('line', { x1: mx2, y1: my2, x2, y2, class: wallClass }));
+      doorBucket.push(svgElement('line', { x1: mx1, y1: my1, x2: mx2, y2: my2, class: doorClass }));
     }
   };
 
@@ -89,9 +128,9 @@ function renderMinimapSvg(svg, ascii) {
     for (let x = 0; x < cols; x++) {
       const token = edgeLine.slice(x * 3 + 1, x * 3 + 3);
       if (token === '--' || token === 'SS') {
-        addEdge('wall', pad + x * cell, py, pad + (x + 1) * cell, py);
+        addEdge('wall', edgeState(cellState(x, y - 1), cellState(x, y)), pad + x * cell, py, pad + (x + 1) * cell, py);
       } else if (token === 'DD') {
-        addEdge('door', pad + x * cell, py, pad + (x + 1) * cell, py);
+        addEdge('door', edgeState(cellState(x, y - 1), cellState(x, y)), pad + x * cell, py, pad + (x + 1) * cell, py);
       }
     }
   }
@@ -104,14 +143,22 @@ function renderMinimapSvg(svg, ascii) {
       const ch = cellLine[x * 3];
       const px = pad + x * cell;
       if (ch === '|' || ch === 'S') {
-        addEdge('wall', px, py, px, py + cell);
+        addEdge('wall', edgeState(cellState(x - 1, y), cellState(x, y)), px, py, px, py + cell);
       } else if (ch === 'D') {
-        addEdge('door', px, py, px, py + cell);
+        addEdge('door', edgeState(cellState(x - 1, y), cellState(x, y)), px, py, px, py + cell);
       }
     }
   }
 
-  svg.replaceChildren(...floors, ...walls, ...doors, ...markers);
+  svg.replaceChildren(
+    ...exploredFloors,
+    ...visibleFloors,
+    ...exploredWalls,
+    ...exploredDoors,
+    ...visibleWalls,
+    ...visibleDoors,
+    ...markers,
+  );
 }
 
 /** The side column's free space: a rendered vector minimap in play, the other sides of the fight in combat. */
@@ -127,7 +174,7 @@ export function createMap(onPickTarget = null) {
   const mapWrap = element('div', { class: 'gb-map-wrap' }, map);
   const foes = element('ul', { class: 'gb-foes' });
   const node = element('section', { class: 'gb-panel gb-map', 'data-rusty-ui-interactive': '' }, title, mapWrap, foes);
-  let lastAscii = null;
+  let lastRenderKey = null;
 
   const render = (view) => {
     const combat = view.screen === 'combat';
@@ -136,9 +183,12 @@ export function createMap(onPickTarget = null) {
     if (!combat) {
       title.textContent = view.position?.name ?? 'Map';
       const ascii = view.map ?? '';
-      if (ascii !== lastAscii) {
-        lastAscii = ascii;
-        renderMinimapSvg(map, ascii);
+      const fog = view.mapFog ?? null;
+      const fogKey = fog?.enabled && Array.isArray(fog.rows) ? fog.rows.join('\n') : '';
+      const renderKey = `${ascii}\0${fogKey}`;
+      if (renderKey !== lastRenderKey) {
+        lastRenderKey = renderKey;
+        renderMinimapSvg(map, ascii, fog);
       }
       return;
     }

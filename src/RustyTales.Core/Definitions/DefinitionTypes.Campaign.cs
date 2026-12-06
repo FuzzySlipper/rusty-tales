@@ -304,6 +304,8 @@ public static partial class DefinitionTypes
             new("tilemap", TilemapFieldKind, false, "Multi-layer 2D auto-tiled tilemap. Required when map is omitted; also renders the ground plane (and extruded blocks_sight boundaries) in first_person outdoor sectors."),
             new("sky", AreaSkyFieldKind, false, "Optional open sky and horizon backdrop for first_person outdoor sectors (omits the closed dungeon ceiling and supports conditional day/dusk/night sky colors)."),
             new("lighting", AreaLightingFieldKind, false, "Optional dynamic ambient lighting, conditional tint, torch/light radius, and overhead line-of-sight visibility settings."),
+            new("fog_of_war", new EnumKind(["explored", "none"]), false, "Map/minimap Fog of War mode: \"explored\" (the default — tracks unseen, explored, and currently visible cells) or \"none\" (always reveal the full map). Overrides campaign.fog_of_war."),
+            new("sight_radius", new IntegerKind(), false, "Optional positive sight radius in tiles (>= 1) for map Fog of War when lighting does not supply an active light_radius/torch_radius (defaults to campaign.sight_radius, else 5 in first_person or 6 in overhead)."),
             new("party_sprites", PartySpritesFieldKind, false, "Optional conditional figure sheet overrides for the party token in overhead areas (checked before campaign.party_sprites; first matching entry wins)."),
             new("wall_set", new ReferenceKind("asset", "wall_set"), false, "The image the first-person view draws the area with (a wall_set slot: wall and door regions)."),
             new("wandering", new ObjectKind(
@@ -433,6 +435,8 @@ public static partial class DefinitionTypes
             ]), false, "Optional non-fatal party wipe policy: when the party loses a combat without an authored on_lose chain, defeated party members remain stranded at their dungeon cell and control returns to the town hub so a rescue party can recover them."),
             new("combat_presentation", new EnumKind(["tactical", "first_person", "side_view"]), false, "Default combat framing for this campaign (\"tactical\", \"first_person\" or \"side_view\"), overriding the combat definition's presentation when set."),
             new("combat_layout", new EnumKind(["open", "from_area"]), false, "Default battlefield layout source for encounters without explicit terrain/tilemap: \"open\" (default) or \"from_area\" (project local dungeon corridors/doorways or overhead tilemap slices onto the tactical field)."),
+            new("fog_of_war", new EnumKind(["explored", "none"]), false, "Default map/minimap Fog of War mode for areas without an explicit fog_of_war field: \"explored\" (the default) or \"none\"."),
+            new("sight_radius", new IntegerKind(), false, "Default positive sight radius in tiles (>= 1) for map Fog of War in areas without an explicit sight_radius or active lighting radius."),
             new("import", new ObjectKind(
             [
                 new("allow_higher_level", new BooleanKind(), false, "If true, characters imported from the stable or external files may keep levels above 1 (up to max_level when set). Without it or when false, imported characters are scaled down to level 1."),

@@ -79,16 +79,24 @@ public static class GridSearch
             }
             else if (xs.Count == 2 && ys.Count == 2)
             {
-                // Passing exactly through a 4-cell corner: blocked if both orthogonal edge paths around the corner block.
+                // Passing exactly through a 4-cell corner: blocked if both orthogonal edge paths
+                // connecting the ray's entry and exit quadrants are blocked.
                 GridCell a = new(xs[0], ys[0]);
                 GridCell b = new(xs[1], ys[0]);
                 GridCell c = new(xs[0], ys[1]);
                 GridCell d = new(xs[1], ys[1]);
-                bool upperBlocked = !grid.Contains(a) || !grid.Contains(b) || grid.BlocksSightBetween(a, b)
-                    || !grid.Contains(d) || grid.BlocksSightBetween(b, d);
-                bool lowerBlocked = !grid.Contains(a) || !grid.Contains(c) || grid.BlocksSightBetween(a, c)
-                    || !grid.Contains(d) || grid.BlocksSightBetween(c, d);
-                if (upperBlocked && lowerBlocked)
+                bool mainDiagonal = (dx > 0 && dy > 0) || (dx < 0 && dy < 0);
+                bool pathOneBlocked = mainDiagonal
+                    ? !grid.Contains(a) || !grid.Contains(b) || grid.BlocksSightBetween(a, b)
+                        || !grid.Contains(d) || grid.BlocksSightBetween(b, d)
+                    : !grid.Contains(b) || !grid.Contains(a) || grid.BlocksSightBetween(b, a)
+                        || !grid.Contains(c) || grid.BlocksSightBetween(a, c);
+                bool pathTwoBlocked = mainDiagonal
+                    ? !grid.Contains(a) || !grid.Contains(c) || grid.BlocksSightBetween(a, c)
+                        || !grid.Contains(d) || grid.BlocksSightBetween(c, d)
+                    : !grid.Contains(b) || !grid.Contains(d) || grid.BlocksSightBetween(b, d)
+                        || !grid.Contains(c) || grid.BlocksSightBetween(d, c);
+                if (pathOneBlocked && pathTwoBlocked)
                 {
                     return false;
                 }
@@ -115,27 +123,47 @@ public static class GridSearch
             if (xs.Count == 1 && ys.Count == 1)
             {
                 GridCell current = new(xs[0], ys[0]);
-                if (current != previous && Math.Abs(current.X - previous.X) + Math.Abs(current.Y - previous.Y) == 1)
+                if (current != previous && IsTransitionSightBlocked(grid, previous, current))
                 {
-                    if (grid.Contains(previous) && grid.Contains(current) && grid.BlocksSightBetween(previous, current))
-                    {
-                        return false;
-                    }
+                    return false;
                 }
 
                 previous = current;
             }
         }
 
-        if (Math.Abs(to.X - previous.X) + Math.Abs(to.Y - previous.Y) == 1
-            && grid.Contains(previous)
-            && grid.Contains(to)
-            && grid.BlocksSightBetween(previous, to))
+        if (to != previous && IsTransitionSightBlocked(grid, previous, to))
         {
             return false;
         }
 
         return true;
+    }
+
+    private static bool IsTransitionSightBlocked(IGridTopology grid, GridCell from, GridCell to)
+    {
+        if (!grid.Contains(from) || !grid.Contains(to))
+        {
+            return false;
+        }
+
+        int adx = Math.Abs(to.X - from.X);
+        int ady = Math.Abs(to.Y - from.Y);
+        if (adx + ady == 1)
+        {
+            return grid.BlocksSightBetween(from, to);
+        }
+
+        if (adx == 1 && ady == 1)
+        {
+            GridCell cornerA = new(to.X, from.Y);
+            GridCell cornerB = new(from.X, to.Y);
+            bool blockedA = !grid.Contains(cornerA) || grid.BlocksSightBetween(from, cornerA) || grid.BlocksSightBetween(cornerA, to);
+            bool blockedB = !grid.Contains(cornerB) || grid.BlocksSightBetween(from, cornerB) || grid.BlocksSightBetween(cornerB, to);
+            return blockedA && blockedB;
+        }
+
+        return false;
     }
 
     /// <summary>

@@ -141,7 +141,10 @@ internal static partial class SessionProjection
                 ["partySprite"] = partySprite is not null ? Picture(playRules, partySprite, imageUrl) : null,
                 ["partySpriteId"] = partySprite?.QualifiedId,
             };
-            projection["map"] = Map(runner, state);
+            AreaLighting lighting = runner.EvaluateLighting();
+            AreaMapVisibility mapVisibility = runner.EvaluateMapVisibility(state.Area, lighting);
+            projection["map"] = runner.RenderPlayerMap(mapVisibility);
+            projection["mapFog"] = MapFog(runner, mapVisibility);
             projection["menu"] = new JsonArray(runner.MenuOptions().Select(option => (JsonNode)new JsonObject
             {
                 ["number"] = option.Number,
@@ -153,7 +156,6 @@ internal static partial class SessionProjection
                 ["speaker"] = ask.Speaker,
                 ["topics"] = Strings(ask.Topics),
             } : null;
-            AreaLighting lighting = runner.EvaluateLighting();
             projection["lighting"] = new JsonObject
             {
                 ["hasLighting"] = lighting.HasLighting,
@@ -1571,22 +1573,37 @@ internal static partial class SessionProjection
     }
 
     /// <summary>The area as the CLI's player view draws it, with the party as an arrow; hidden while in pitch darkness.</summary>
-    private static string Map(CampaignRunner runner, CampaignState state)
+    private static JsonObject? MapFog(CampaignRunner runner, AreaMapVisibility visibility)
     {
         if (runner.IsDarkAtParty())
         {
-            return "";
+            return null;
         }
 
-        AreaMap map = runner.PlayerMap(state.Area);
-        string arrow = state.Facing switch
+        JsonArray rows = new();
+        if (visibility.Enabled)
         {
-            Facing.North => "^^",
-            Facing.East => ">>",
-            Facing.South => "vv",
-            _ => "<<",
+            char[] row = new char[visibility.Width];
+            for (int y = 0; y < visibility.Height; y++)
+            {
+                for (int x = 0; x < visibility.Width; x++)
+                {
+                    row[x] = visibility.IsVisible(x, y)
+                        ? 'v'
+                        : visibility.IsExplored(x, y) ? 'e' : 'u';
+                }
+
+                rows.Add(new string(row));
+            }
+        }
+
+        return new JsonObject
+        {
+            ["enabled"] = visibility.Enabled,
+            ["width"] = visibility.Width,
+            ["height"] = visibility.Height,
+            ["rows"] = rows,
         };
-        return map.Render(new Dictionary<(int X, int Y), string> { [(state.X, state.Y)] = arrow }, playerView: true);
     }
 
     private static JsonObject Workbench(GameSession session)
