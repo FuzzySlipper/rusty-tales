@@ -141,143 +141,162 @@
     }
   ],
   "own_view": {
-    "baked_mae": 10.97,
-    "baked_worst_view_mae": 18.0,
-    "baked_best_view_mae": 3.2,
+    "baked_mae": 10.88,
+    "baked_worst_view_mae": 18.01,
+    "baked_best_view_mae": 3.85,
     "worst_view_frame": 12,
     "best_view_frame": 36,
     "vdtm_mae": 3.77,
     "vdtm_worst_view_mae": 5.34,
     "shrunk_by": 4,
-    "baked_mae_shrunk": 9.27,
+    "baked_mae_shrunk": 9.29,
     "vdtm_mae_shrunk": 2.78,
     "as_fallback": {
       "area": 0.0046,
       "vdtm_mae": 18.45,
-      "with_texture_mae": 15.51
+      "with_texture_mae": 15.65
     },
     "per_view": [
       {
         "frame": 0,
-        "baked_mae": 4.36,
+        "baked_mae": 4.73,
         "vdtm_mae": 5.18
       },
       {
         "frame": 3,
-        "baked_mae": 12.16,
+        "baked_mae": 11.53,
         "vdtm_mae": 4.7
       },
       {
         "frame": 6,
-        "baked_mae": 14.13,
+        "baked_mae": 13.58,
         "vdtm_mae": 4.03
       },
       {
         "frame": 9,
-        "baked_mae": 15.57,
+        "baked_mae": 15.37,
         "vdtm_mae": 4.31
       },
       {
         "frame": 12,
-        "baked_mae": 18.0,
+        "baked_mae": 18.01,
         "vdtm_mae": 5.34
       },
       {
         "frame": 15,
-        "baked_mae": 16.76,
+        "baked_mae": 17.02,
         "vdtm_mae": 4.97
       },
       {
         "frame": 18,
-        "baked_mae": 13.28,
+        "baked_mae": 14.17,
         "vdtm_mae": 4.67
       },
       {
         "frame": 21,
-        "baked_mae": 10.93,
+        "baked_mae": 11.03,
         "vdtm_mae": 3.94
       },
       {
         "frame": 24,
-        "baked_mae": 8.36,
+        "baked_mae": 8.05,
         "vdtm_mae": 3.03
       },
       {
         "frame": 27,
-        "baked_mae": 7.47,
+        "baked_mae": 7.19,
         "vdtm_mae": 2.58
       },
       {
         "frame": 30,
-        "baked_mae": 6.54,
+        "baked_mae": 6.33,
         "vdtm_mae": 2.12
       },
       {
         "frame": 33,
-        "baked_mae": 5.4,
+        "baked_mae": 5.43,
         "vdtm_mae": 1.89
       },
       {
         "frame": 36,
-        "baked_mae": 3.2,
+        "baked_mae": 3.85,
         "vdtm_mae": 1.79
       },
       {
         "frame": 39,
-        "baked_mae": 5.24,
+        "baked_mae": 5.42,
         "vdtm_mae": 1.99
       },
       {
         "frame": 42,
-        "baked_mae": 6.74,
+        "baked_mae": 6.63,
         "vdtm_mae": 2.2
       },
       {
         "frame": 45,
-        "baked_mae": 7.93,
+        "baked_mae": 7.8,
         "vdtm_mae": 2.65
       },
       {
         "frame": 48,
-        "baked_mae": 9.18,
+        "baked_mae": 8.95,
         "vdtm_mae": 3.22
       },
       {
         "frame": 51,
-        "baked_mae": 10.81,
+        "baked_mae": 10.46,
         "vdtm_mae": 4.22
       },
       {
         "frame": 54,
-        "baked_mae": 11.68,
+        "baked_mae": 11.85,
         "vdtm_mae": 4.56
       },
       {
         "frame": 57,
-        "baked_mae": 14.95,
+        "baked_mae": 14.66,
         "vdtm_mae": 4.98
       },
       {
         "frame": 60,
-        "baked_mae": 16.55,
+        "baked_mae": 16.22,
         "vdtm_mae": 4.78
       },
       {
         "frame": 63,
-        "baked_mae": 16.24,
+        "baked_mae": 15.92,
         "vdtm_mae": 4.59
       },
       {
         "frame": 66,
-        "baked_mae": 14.48,
+        "baked_mae": 14.11,
         "vdtm_mae": 3.75
       },
       {
         "frame": 69,
-        "baked_mae": 13.2,
+        "baked_mae": 12.84,
         "vdtm_mae": 4.9
       }
     ]
+  },
+  "evened": {
+    "scale_cm": 3.0,
+    "lead": 3.0,
+    "front_view_baked_mae": 4.73,
+    "paintings_disagree": [
+      7.03,
+      6.02
+    ],
+    "paintings_changed": 5.26,
+    "baked_mae_as_painted": 10.97,
+    "baked_mae_shrunk_as_painted": 9.27,
+    "against_evened_paintings": {
+      "baked_mae": 8.35,
+      "baked_worst_view_mae": 13.8,
+      "vdtm_mae": 3.4,
+      "baked_mae_shrunk": 6.45,
+      "vdtm_mae_shrunk": 2.41
+    }
   },
   "glb": {
     "vertices": 36488,
@@ -289,6 +308,6 @@
     "preview": "texture_preview.png",
     "glb": "textured.glb"
   },
-  "texture_bytes": 863202,
-  "seconds": 47.12
+  "texture_bytes": 863654,
+  "seconds": 85.72
 }
