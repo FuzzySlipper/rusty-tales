@@ -1047,6 +1047,16 @@
           "text-anchor": "end",
         }, "◆"));
       }
+      if (cell.prefabId) {
+        cellG.appendChild(svgEl("text", {
+          x: cx + CELL - 6,
+          y: cy + CELL - 6,
+          fill: "#5eead4",
+          "font-size": Math.max(9, Math.round(10 * state.mapZoom)),
+          "font-weight": 700,
+          "text-anchor": "end",
+        }, "✦PF"));
+      }
 
       if (cell.eventId) {
         const icon = KIND_ICON[cell.eventKind] || "!";
@@ -1140,6 +1150,7 @@
       if (entriesHere.length) tipLines.push(`entry: ${entriesHere.map((e) => `${e.name} (${e.facing})`).join(", ")}`);
       if (cell.eventId) tipLines.push(`event: ${cell.eventId} (${cell.eventKind})`);
       if (cell.propSprite) tipLines.push(`prop: ${cell.propSprite}`);
+      if (cell.prefabId) tipLines.push(`prefab: ${cell.prefabId}${cell.prefabState ? ` [state=${cell.prefabState}]` : ""}${cell.prefabVar ? ` [var=${cell.prefabVar}]` : ""}`);
       if (cellPin) tipLines.push(`review [${cellPin.stale ? "stale" : cellPin.status}]: ${cellPin.note || "(no note)"}`);
       cellG.appendChild(svgEl("title", {}, tipLines.join("\n")));
 
@@ -3088,6 +3099,7 @@
       ["Trigger", cell.eventId ? `${cell.eventId} (${cell.eventKind})` : "none"],
       ["Trigger Flags", cell.eventId ? `${cell.once ? "once" : "repeatable"}${cell.facing ? `, facing ${cell.facing}` : ""}` : null],
       ["Prop", cell.propSprite ? `${cell.propSprite}${cell.propHidden ? ` (hidden: ${cell.propHidden})` : ""}` : null],
+      ["Prefab", cell.prefabId ? `${cell.prefabId}${cell.prefabState ? ` · state=${cell.prefabState}` : ""}${cell.prefabVar ? ` · var=${cell.prefabVar}` : ""}` : null],
       ["Backdrop", cell.backdrop],
     ]));
 
@@ -3164,6 +3176,48 @@
     if (cell.propSprite) {
       const p = makeAssetPreviewSection("Prop Sprite", cell.propSprite);
       if (p) sections.push(p);
+    }
+    if (cell.prefabId) {
+      const pref = (state.graph?.prefabs || []).find((p) => p.id === cell.prefabId);
+      const pfSec = el("div", { class: "insp-section" });
+      pfSec.appendChild(el("h4", {}, `Stateful Prefab: ${pref ? pref.name : cell.prefabId}`));
+      if (pref) {
+        const meta = [];
+        meta.push(`anchor: ${pref.anchor}`);
+        if (pref.defaultState) meta.push(`default: ${pref.defaultState}`);
+        if (cell.prefabVar) meta.push(`bound var: ${cell.prefabVar}`);
+        if (cell.prefabState) meta.push(`fixed state: ${cell.prefabState}`);
+        if (pref.defaultEvent) meta.push(`event: ${shortId(pref.defaultEvent)}`);
+        pfSec.appendChild(el("div", { style: "font-size:11px;color:var(--muted);margin-bottom:8px" }, meta.join(" · ")));
+
+        if (pref.states && pref.states.length) {
+          const stList = el("div", { style: "display:flex;flex-direction:column;gap:6px" });
+          pref.states.forEach((st) => {
+            const card = el("div", { style: "border:1px solid var(--border);border-radius:6px;padding:6px 8px;background:rgba(255,255,255,0.02);font-size:11px" });
+            const head = el("div", { style: "display:flex;justify-content:space-between;align-items:center;gap:6px" });
+            head.appendChild(el("strong", {}, `${st.id}${st.id === pref.defaultState ? " (default)" : ""}`));
+            const tags = [];
+            if (st.fx && st.fx.length) tags.push(`fx:${st.fx.length}`);
+            if (st.lightColor) tags.push(`light:${st.lightColor}`);
+            if (st.soundAsset) tags.push("audio");
+            if (st.hidden) tags.push("hidden");
+            head.appendChild(el("span", { style: "color:var(--accent);font-family:var(--mono);font-size:10px" }, tags.join(" · ") || "base"));
+            card.appendChild(head);
+            if (st.when) card.appendChild(el("div", { style: "color:var(--muted);font-family:var(--mono);font-size:10px;margin-top:2px" }, `when: ${st.when}`));
+            if (st.spriteAsset || st.meshFile) card.appendChild(el("div", { style: "color:var(--muted);font-size:10px;margin-top:2px" }, `visual: ${st.spriteAsset || st.meshFile}`));
+            if (st.label) card.appendChild(el("div", { style: "color:var(--text);font-size:10px;margin-top:2px" }, `hint: "${st.label}"`));
+            stList.appendChild(card);
+          });
+          pfSec.appendChild(stList);
+        }
+
+        const previewSprite = pref.states?.find((s) => s.spriteAsset)?.spriteAsset || pref.spriteAsset;
+        if (previewSprite) {
+          const p = makeAssetPreviewSection("Prefab Sprite Preview", previewSprite);
+          if (p) sections.push(p);
+        }
+      }
+      sections.push(pfSec);
     }
 
     setInspector("MAP CELL", `${area.name} [${cell.x}, ${cell.y}]`, sections);

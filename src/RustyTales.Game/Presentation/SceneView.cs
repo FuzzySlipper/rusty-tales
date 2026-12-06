@@ -125,6 +125,7 @@ internal sealed class SceneView : IDisposable
     private SpritePlayback? _picturePlayback;
     private readonly PlaybackFrames _frames;
     private readonly EnvironmentalFx _fx;
+    private readonly PrefabRenderer _prefabs;
     private readonly AttachmentHost _attachmentHost;
     private readonly CombatChoreography _combatChoreography;
     private readonly SocketAttachments _partyLeaderAttachments;
@@ -185,6 +186,7 @@ internal sealed class SceneView : IDisposable
         _torchLight = engine.Graphics.CreateLight(TorchRequest(false, Vector3.Zero));
         _frames = new PlaybackFrames(engine.Graphics);
         _fx = new EnvironmentalFx(engine);
+        _prefabs = new PrefabRenderer(engine, library, _fx, SpriteArtOf, (set, asset) => ArtFor(set, asset)?.Texture);
         _attachmentHost = new AttachmentHost(engine, library, _fx, (set, asset) => ArtFor(set, asset)?.Texture);
         _combatChoreography = new CombatChoreography(
             engine,
@@ -197,6 +199,8 @@ internal sealed class SceneView : IDisposable
     }
 
     internal CombatChoreography CombatChoreography => _combatChoreography;
+
+    internal PrefabRenderer Prefabs => _prefabs;
 
     /// <summary>Opens the product's <c>vdtm.wgsl</c> shader early so worker compilation begins before the first fight.</summary>
     public void PrewarmVdtmShader()
@@ -267,6 +271,7 @@ internal sealed class SceneView : IDisposable
                 ShowArea(rules, session.Set, runner, state.Area, facts);
                 UpdateOverheadTileTint(lighting);
                 ShowProps(runner, state.Area, facts, dark, lighting);
+                _prefabs.Sync(rules, session.Set, runner, state.Area, dark, lighting, isOverhead, facts);
                 ShowPlates(runner, state.Area, facts, dark, isOverhead, lighting);
                 ShowFloorItems(runner, state.Area, facts, dark, isOverhead, lighting);
                 ShowActors(rules, session.Set, runner, state.Area, facts, dark, lighting);
@@ -330,6 +335,7 @@ internal sealed class SceneView : IDisposable
         if (!_showingArea)
         {
             _fx.Clear();
+            _prefabs.Clear();
         }
 
         if (!_showingCombat)
@@ -367,6 +373,7 @@ internal sealed class SceneView : IDisposable
         _frames.Published();
         _combat.ReleaseRetired();
         _fx.ReleaseRetired();
+        _prefabs.ReleaseRetired();
         _paperdoll.ReleaseRetired();
         _partyLeaderAttachments.ReleaseRetired();
         ReleaseRetired();
@@ -445,6 +452,7 @@ internal sealed class SceneView : IDisposable
             if (!_showingPaperdoll)
             {
                 changed |= _fx.Tick(_frames);
+                changed |= _prefabs.Tick(_frames);
                 if (_showingOverhead)
                 {
                     changed |= _partyLeaderAttachments.Tick(_frames, _partyLeaderVdtm, PartyLeaderTransform(CurrentCameraEye()), visible: true);
@@ -1087,6 +1095,7 @@ internal sealed class SceneView : IDisposable
         _combatChoreography.Dispose();
         _paperdoll.Dispose();
         _partyLeaderAttachments.Dispose();
+        _prefabs.Dispose();
         _fx.Dispose();
         StopPicture();
         RetirePartyLeader();

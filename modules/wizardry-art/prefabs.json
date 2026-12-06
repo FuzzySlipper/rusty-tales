@@ -1,0 +1,54 @@
+[
+  {
+    "type": "asset",
+    "id": "brazier_unlit",
+    "media": "sheet",
+    "sampling": "linear",
+    "file": "prefabs/brazier_unlit.png",
+    "frame_size": [128, 128],
+    "frame_count": 1,
+    "faces": "right",
+    "anchor": [64, 125],
+    "height": 0.68,
+    "animations": { "idle": { "frames": [0], "fps": 1, "loop": true } }
+  },
+  {
+    "type": "asset",
+    "id": "brazier_lit",
+    "media": "sheet",
+    "sampling": "linear",
+    "file": "prefabs/brazier_lit.png",
+    "frame_size": [128, 128],
+    "frame_count": 1,
+    "faces": "right",
+    "anchor": [64, 125],
+    "height": 0.68,
+    "animations": { "idle": { "frames": [0], "fps": 1, "loop": true } }
+  },
+  {
+    "type": "asset",
+    "id": "shrine_dormant",
+    "media": "sheet",
+    "sampling": "linear",
+    "file": "prefabs/shrine_dormant.png",
+    "frame_size": [128, 128],
+    "frame_count": 1,
+    "faces": "right",
+    "anchor": [64, 125],
+    "height": 0.86,
+    "animations": { "idle": { "frames": [0], "fps": 1, "loop": true } }
+  },
+  {
+    "type": "asset",
+    "id": "shrine_blessed",
+    "media": "sheet",
+    "sampling": "linear",
+    "file": "prefabs/shrine_blessed.png",
+    "frame_size": [128, 128],
+    "frame_count": 1,
+    "faces": "right",
+    "anchor": [64, 125],
+    "height": 0.86,
+    "animations": { "idle": { "frames": [0], "fps": 1, "loop": true } }
+  }
+]

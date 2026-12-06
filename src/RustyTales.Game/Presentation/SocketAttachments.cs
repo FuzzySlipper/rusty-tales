@@ -392,8 +392,12 @@ internal sealed class SocketAttachments : IDisposable
     {
         ModuleSource source = set.LoadOrder.First(loaded => loaded.Manifest.Id == moduleId).Manifest.Source;
         byte[]? bytes = _host.Library.ReadModule(source.Location, bundle => bundle.ReadBytes(file).ToArray());
-        if (bytes is null
-            || bytes.Length < 20
+        return bytes is null ? null : LoadGlbStaticMesh(_host.Engine.Graphics, bytes, tint, graphicsHandles);
+    }
+
+    internal static Appearance? LoadGlbStaticMesh(IGraphicsService graphics, byte[] bytes, Color tint, List<IDisposable> graphicsHandles)
+    {
+        if (bytes.Length < 20
             || bytes[0] != (byte)'g'
             || bytes[1] != (byte)'l'
             || bytes[2] != (byte)'T'
@@ -512,7 +516,7 @@ internal sealed class SocketAttachments : IDisposable
                         }
                     }
 
-                    Material material = _host.Engine.Graphics.CreateMaterial(new MaterialRequest(
+                    Material material = graphics.CreateMaterial(new MaterialRequest(
                         baseColor,
                         default,
                         roughness,
@@ -561,7 +565,7 @@ internal sealed class SocketAttachments : IDisposable
             return null;
         }
 
-        MeshResource mesh = _host.Engine.Graphics.CreateMeshResource(new MeshResourceCreateRequest(
+        MeshResource mesh = graphics.CreateMeshResource(new MeshResourceCreateRequest(
             positions.ToArray(),
             normals.ToArray(),
             uvs.ToArray(),
@@ -570,7 +574,7 @@ internal sealed class SocketAttachments : IDisposable
             groups.ToArray(),
             bindings.ToArray()));
         graphicsHandles.Add(mesh);
-        Appearance appearance = _host.Engine.Graphics.CreateMeshAppearance(mesh);
+        Appearance appearance = graphics.CreateMeshAppearance(mesh);
         graphicsHandles.Add(appearance);
         return appearance;
     }

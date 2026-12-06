@@ -1,0 +1,108 @@
+[
+  {
+    "type": "variable",
+    "id": "brazier_lit",
+    "scope": "campaign",
+    "value_type": "boolean",
+    "initial": false
+  },
+  {
+    "type": "event",
+    "id": "toggle_brazier",
+    "kind": "branch",
+    "branches": [ { "when": "campaign.var.brazier_lit", "next": "snuff_brazier_var" } ],
+    "otherwise": "light_brazier_var"
+  },
+  {
+    "type": "event",
+    "id": "light_brazier_var",
+    "kind": "set",
+    "variable": "brazier_lit",
+    "value": "true",
+    "next": "brazier_lit_text"
+  },
+  {
+    "type": "event",
+    "id": "brazier_lit_text",
+    "kind": "text",
+    "text": "Sparks catch the dry pitch and the iron brazier roars to life, spilling warm amber light across the flagstones."
+  },
+  {
+    "type": "event",
+    "id": "snuff_brazier_var",
+    "kind": "set",
+    "variable": "brazier_lit",
+    "value": "false",
+    "next": "brazier_snuffed_text"
+  },
+  {
+    "type": "event",
+    "id": "brazier_snuffed_text",
+    "kind": "text",
+    "text": "You bank the glowing coals; the iron brazier settles back into cold grey ash."
+  },
+  {
+    "type": "prefab",
+    "id": "catacomb_brazier",
+    "name": "Catacomb Brazier",
+    "anchor": "floor",
+    "default_state": "unlit",
+    "event": "toggle_brazier",
+    "interact": true,
+    "states": [
+      {
+        "id": "lit",
+        "when": "campaign.var.brazier_lit",
+        "sprite": "wizardry-art:brazier_lit",
+        "fx": ["wizardry-art:catacomb_embers"],
+        "light": {
+          "color": "#ff9e42",
+          "intensity": 2.4,
+          "range": 5.0,
+          "offset": [0, 0.72, 0],
+          "flicker_speed": 6.0,
+          "flicker_amount": 0.20
+        },
+        "label": "Snuff Corridor Brazier"
+      },
+      {
+        "id": "unlit",
+        "sprite": "wizardry-art:brazier_unlit",
+        "fx": [],
+        "label": "Light Corridor Brazier"
+      }
+    ]
+  },
+  {
+    "type": "prefab",
+    "id": "oracle_shrine_prefab",
+    "name": "Oracle Reliquary Shrine",
+    "anchor": "floor",
+    "default_state": "dormant",
+    "event": "oracle_shrine",
+    "interact": true,
+    "states": [
+      {
+        "id": "blessed",
+        "when": "campaign.var.shrine_blessed",
+        "sprite": "wizardry-art:shrine_blessed",
+        "fx": ["wizardry-art:oracle_aura"],
+        "light": {
+          "color": "#88ccff",
+          "intensity": 2.2,
+          "range": 4.8,
+          "offset": [0, 0.72, 0],
+          "flicker_speed": 2.2,
+          "flicker_amount": 0.14
+        },
+        "label": "Kneel at Blessed Shrine"
+      },
+      {
+        "id": "dormant",
+        "sprite": "wizardry-art:shrine_dormant",
+        "fx": [],
+        "label": "Consult Oracle Shrine"
+      }
+    ]
+  }
+]

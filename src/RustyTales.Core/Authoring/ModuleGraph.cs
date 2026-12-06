@@ -31,7 +31,38 @@ public sealed record ModuleGraph(
     IReadOnlyList<GraphEncounter>? Encounters = null,
     IReadOnlyList<GraphStyle>? Styles = null,
     IReadOnlyList<GraphSoundBank>? SoundBanks = null,
-    IReadOnlyList<GraphAttachment>? Attachments = null);
+    IReadOnlyList<GraphAttachment>? Attachments = null,
+    IReadOnlyList<GraphPrefab>? Prefabs = null);
+
+public sealed record GraphPrefabState(
+    string Id,
+    string? When,
+    string? SpriteAsset,
+    string? MeshFile,
+    IReadOnlyList<string> Fx,
+    string? LightColor,
+    string? SoundAsset,
+    string? Label,
+    bool Hidden);
+
+public sealed record GraphPrefab(
+    string Id,
+    string LocalId,
+    string Name,
+    string Module,
+    string File,
+    string Anchor,
+    string? DefaultState,
+    string? SpriteAsset,
+    string? MeshFile,
+    IReadOnlyList<string> Fx,
+    string? LightColor,
+    string? SoundAsset,
+    string? DefaultEvent,
+    bool Interact,
+    string? Label,
+    IReadOnlyList<GraphPrefabState> States,
+    IReadOnlyList<string> PlacedIn);
 
 public sealed record GraphAttachment(
     string Id,
@@ -238,7 +269,10 @@ public sealed record GraphCell(
     bool Antimagic = false,
     bool Spinner = false,
     string? When = null,
-    string? PropWhen = null);
+    string? PropWhen = null,
+    string? PrefabId = null,
+    string? PrefabState = null,
+    string? PrefabVar = null);
 
 public sealed record GraphNavLink(
     string Kind,
@@ -1202,7 +1236,10 @@ public static class ModuleGraphBuilder
                         info?.Antimagic ?? false,
                         info?.Spinner ?? false,
                         info?.When,
-                        info?.PropWhen));
+                        info?.PropWhen,
+                        info?.PrefabId,
+                        info?.PrefabState,
+                        info?.PrefabVar));
 
                     if (hasCampaign && areaReachable && info?.EventId is not null)
                     {
@@ -1454,6 +1491,28 @@ public static class ModuleGraphBuilder
             .Select(att => BuildGraphAttachment(rules, att, attachmentUsage[att.QualifiedId]))
             .ToList();
 
+        Dictionary<string, List<string>> prefabPlacements = [];
+        foreach (Definition pref in rules.OfType(DefinitionTypes.Prefab))
+        {
+            prefabPlacements[pref.QualifiedId] = [];
+        }
+
+        foreach (GraphArea ga in graphAreas)
+        {
+            foreach (GraphCell gc in ga.Cells)
+            {
+                if (gc.PrefabId is not null && prefabPlacements.TryGetValue(gc.PrefabId, out List<string>? places))
+                {
+                    places.Add($"{ga.Id}[{gc.X},{gc.Y}]");
+                }
+            }
+        }
+
+        List<GraphPrefab> graphPrefabs = rules.OfType(DefinitionTypes.Prefab)
+            .OrderBy(def => def.QualifiedId, StringComparer.Ordinal)
+            .Select(pref => BuildGraphPrefab(rules, pref, prefabPlacements[pref.QualifiedId]))
+            .ToList();
+
         GraphCounts counts = new(
             graphAreas.Count,
             graphEvents.Count,
@@ -1487,7 +1546,85 @@ public static class ModuleGraphBuilder
             graphEncounters,
             graphStyles,
             graphSoundBanks,
-            graphAttachments);
+            graphAttachments,
+            graphPrefabs);
+    }
+
+    private static GraphPrefab BuildGraphPrefab(RuleSet rules, Definition pref, List<string> placedIn)
+    {
+        JsonElement j = pref.Json;
+        string anchor = TryString(j, "anchor") ?? "floor";
+        string? defaultState = TryString(j, "default_state");
+        string? sprite = TryRef(rules, pref, "$.sprite")?.QualifiedId;
+        string? mesh = TryString(j, "mesh");
+        List<string> baseFx = [];
+        if (j.TryGetProperty("fx", out JsonElement fxEl))
+        {
+            for (int i = 0; i < fxEl.GetArrayLength(); i++)
+            {
+                if (TryRef(rules, pref, $"$.fx[{i}]") is Definition f)
+                {
+                    baseFx.Add(f.QualifiedId);
+                }
+            }
+        }
+
+        string? baseLight = j.TryGetProperty("light", out JsonElement lEl) ? TryString(lEl, "color") : null;
+        string? baseSound = TryRef(rules, pref, "$.sound.sound")?.QualifiedId;
+        string? defaultEvent = TryRef(rules, pref, "$.event")?.QualifiedId;
+        bool interact = j.TryGetProperty("interact", out JsonElement iEl) && iEl.GetBoolean();
+        string? label = TryString(j, "label");
+
+        List<GraphPrefabState> states = [];
+        if (j.TryGetProperty("states", out JsonElement statesEl))
+        {
+            int idx = 0;
+            foreach (JsonElement st in statesEl.EnumerateArray())
+            {
+                string stPath = $"$.states[{idx++}]";
+                List<string> stFx = [];
+                if (st.TryGetProperty("fx", out JsonElement stFxEl))
+                {
+                    for (int k = 0; k < stFxEl.GetArrayLength(); k++)
+                    {
+                        if (TryRef(rules, pref, $"{stPath}.fx[{k}]") is Definition sf)
+                        {
+                            stFx.Add(sf.QualifiedId);
+                        }
+                    }
+                }
+
+                states.Add(new GraphPrefabState(
+                    st.GetProperty("id").GetString()!,
+                    TryString(st, "when"),
+                    TryRef(rules, pref, $"{stPath}.sprite")?.QualifiedId,
+                    TryString(st, "mesh"),
+                    stFx,
+                    st.TryGetProperty("light", out JsonElement slEl) ? TryString(slEl, "color") : null,
+                    TryRef(rules, pref, $"{stPath}.sound.sound")?.QualifiedId,
+                    TryString(st, "label"),
+                    st.TryGetProperty("hidden", out JsonElement hEl) && hEl.GetBoolean()));
+            }
+        }
+
+        return new GraphPrefab(
+            pref.QualifiedId,
+            pref.Id,
+            TryString(j, "name") ?? pref.Id,
+            pref.Module,
+            pref.File,
+            anchor,
+            defaultState,
+            sprite,
+            mesh,
+            baseFx,
+            baseLight,
+            baseSound,
+            defaultEvent,
+            interact,
+            label,
+            states,
+            placedIn);
     }
 
     private static GraphAttachment BuildGraphAttachment(RuleSet rules, Definition att, HashSet<string> usedBy)
@@ -1818,6 +1955,9 @@ public static class ModuleGraphBuilder
                 string? propSprite = TryRef(rules, areaDef, $"$.cells[{idx}].prop.sprite")?.QualifiedId;
                 string? propHidden = cellEl.TryGetProperty("prop", out JsonElement propEl) ? TryString(propEl, "hidden") : null;
                 string? propWhen = cellEl.TryGetProperty("prop", out JsonElement propEl2) ? TryString(propEl2, "when") : null;
+                string? prefabId = TryRef(rules, areaDef, $"$.cells[{idx}].prefab.prefab")?.QualifiedId;
+                string? prefabState = cellEl.TryGetProperty("prefab", out JsonElement prefEl) ? TryString(prefEl, "state") : null;
+                string? prefabVar = cellEl.TryGetProperty("prefab", out JsonElement prefEl2) ? TryString(prefEl2, "var") : null;
                 bool darkness = cellEl.TryGetProperty("darkness", out JsonElement darkEl) && darkEl.GetBoolean();
                 bool antimagic = cellEl.TryGetProperty("antimagic", out JsonElement antiEl) && antiEl.GetBoolean();
                 bool spinner = cellEl.TryGetProperty("spinner", out JsonElement spinEl) && spinEl.GetBoolean();
@@ -1827,7 +1967,7 @@ public static class ModuleGraphBuilder
                     cellTriggers.Add(new GraphEventTrigger("cell", areaDef.QualifiedId, x, y, null, facing, once));
                 }
 
-                cells[(x, y)] = new CellInfo(x, y, TryString(cellEl, "zone"), evtDef?.QualifiedId, evtKind, evtSummary, facing, once, backdrop, propSprite, propHidden, darkness, antimagic, spinner, when, propWhen);
+                cells[(x, y)] = new CellInfo(x, y, TryString(cellEl, "zone"), evtDef?.QualifiedId, evtKind, evtSummary, facing, once, backdrop, propSprite, propHidden, darkness, antimagic, spinner, when, propWhen, prefabId, prefabState, prefabVar);
                 idx++;
             }
         }
@@ -2302,7 +2442,7 @@ public static class ModuleGraphBuilder
 
     private sealed record DoorInfo(string Id, int X, int Y, Facing Facing, bool Locked, string? KeyItem, string? PickCheck, string? ForceCheck, string? UnlockEvent);
 
-    private sealed record CellInfo(int X, int Y, string? Zone, string? EventId, string? EventKind, string? EventSummary, string? Facing, bool Once, string? Backdrop, string? PropSprite, string? PropHidden, bool Darkness, bool Antimagic, bool Spinner, string? When = null, string? PropWhen = null);
+    private sealed record CellInfo(int X, int Y, string? Zone, string? EventId, string? EventKind, string? EventSummary, string? Facing, bool Once, string? Backdrop, string? PropSprite, string? PropHidden, bool Darkness, bool Antimagic, bool Spinner, string? When = null, string? PropWhen = null, string? PrefabId = null, string? PrefabState = null, string? PrefabVar = null);
 
     private sealed record AreaExitInfo(Facing Side, string TargetAreaId, string? EntryName);
 

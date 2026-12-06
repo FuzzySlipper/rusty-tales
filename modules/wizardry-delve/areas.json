@@ -32,20 +32,24 @@
     ],
     "cells": [
       {
+        "at": [0, 2],
+        "event": "toggle_brazier",
+        "interact": true,
+        "label": "Light Corridor Brazier"
+      },
+      {
         "at": [0, 1],
         "event": "warden_scene",
+        "prefab": { "prefab": "catacomb_brazier", "offset": [0.22, 0.0, 0.12] },
         "fx": [
-          { "fx": "wizardry-art:catacomb_embers", "offset": [-0.36, 0.55, 0.0] },
-          { "fx": "wizardry-art:catacomb_embers", "offset": [0.36, 0.55, 0.0] }
+          { "fx": "wizardry-art:catacomb_embers", "offset": [-0.36, 0.55, 0.0] }
         ]
       },
       { "at": [1, 0], "event": "patrol_fight", "once": true },
       {
         "at": [1, 2],
         "event": "oracle_shrine",
-        "fx": [
-          { "fx": "wizardry-art:oracle_aura", "offset": [0.0, 0.2, 0.0] }
-        ]
+        "prefab": { "prefab": "oracle_shrine_prefab" }
       },
       {
         "at": [2, 0],

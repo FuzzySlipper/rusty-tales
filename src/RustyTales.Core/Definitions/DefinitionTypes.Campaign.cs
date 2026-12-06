@@ -389,6 +389,7 @@ public static partial class DefinitionTypes
                     new("fx", new ReferenceKind("fx"), false, "Optional looping fx definition attached to this prop (active only while the prop is visible)."),
                     new("sound", PropSoundFieldKind, false, "Optional looping spatial 3D audio emitter attached to this prop (active only while the prop is visible)."),
                 ]), false, "Something standing in the middle of the cell in the first-person or overhead view. It doesn't block movement."),
+                new("prefab", CellPrefabFieldKind, false, "Optional reusable stateful world prop prefab placed in this cell (sprite/mesh, multi-state guards, attached FX, dynamic light, spatial audio, and optional interaction)."),
                 new("fx", CellFxFieldKind, false, "Optional environmental fx placements anchored in this cell (torches, braziers, mist, portals, decals, dynamic lights)."),
                 new("sounds", CellSoundsFieldKind, false, "Optional looping spatial 3D audio emitters anchored in this cell (crackling fire, fountain, humming portal)."),
                 new("event", new ReferenceKind("event"), false, "The event that runs when the party enters the cell (or interacts with it when interact is true)."),

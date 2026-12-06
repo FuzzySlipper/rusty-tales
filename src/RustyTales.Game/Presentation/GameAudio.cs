@@ -39,6 +39,7 @@ internal sealed class GameAudio(IEngineContext engine, ModuleLibrary library) : 
     private string? _ambientKey;
     private string? _spatialAreaKey;
     private readonly List<SpatialEmitter> _spatialEmitters = [];
+    private readonly Dictionary<int, (string Signature, AudioVoice Voice)> _prefabVoices = [];
     private ulong _signals;
     private (float Music, float Sound, float Ambient, float Ui)? _volumes;
 
@@ -204,6 +205,57 @@ internal sealed class GameAudio(IEngineContext engine, ModuleLibrary library) : 
                 emitter.Voice.Dispose();
                 emitter.Voice = null;
             }
+        }
+
+        UpdatePrefabSpatialVoices(set, runner, area);
+    }
+
+    private void UpdatePrefabSpatialVoices(ModuleSet set, CampaignRunner runner, Definition area)
+    {
+        HashSet<int> activeCells = [];
+        if (area.Json.TryGetProperty("cells", out JsonElement cells))
+        {
+            int count = cells.GetArrayLength();
+            for (int cellIndex = 0; cellIndex < count; cellIndex++)
+            {
+                ResolvedCellPrefab? resolved = runner.ResolveCellPrefab(area, cellIndex);
+                if (resolved is not { Visible: true, Sound: ResolvedPrefabSound ps })
+                {
+                    continue;
+                }
+
+                activeCells.Add(cellIndex);
+                string sig = $"{resolved.Prefab.QualifiedId}|{resolved.StateId}|{ps.Sound.QualifiedId}|{ps.Volume:F2}|{ps.Pitch:F2}|{ps.Range:F2}";
+                if (_prefabVoices.TryGetValue(cellIndex, out (string Signature, AudioVoice Voice) existing))
+                {
+                    if (existing.Signature == sig)
+                    {
+                        continue;
+                    }
+
+                    existing.Voice.Dispose();
+                    _prefabVoices.Remove(cellIndex);
+                }
+
+                if (ResolveLooping(set, ps.Sound, AudioBus.Ambient, ps.Volume, ps.Pitch) is var (clip, bus, vol, pitch))
+                {
+                    Vector3 pos = new(
+                        resolved.X + 0.5f + resolved.OffsetX + ps.OffsetX,
+                        0.5f + resolved.OffsetY + ps.OffsetY,
+                        resolved.Y + 0.5f + resolved.OffsetZ + ps.OffsetZ);
+                    AudioRolloff rolloff = ps.Rolloff == "linear_db" ? AudioRolloff.LinearDecibels : AudioRolloff.Linear;
+                    AudioAcoustics acoustics = ps.Acoustics == "dry" ? AudioAcoustics.Dry : AudioAcoustics.World;
+                    AudioVoice voice = engine.Audio.CreateVoice(SpatialSource(clip, bus, vol, pitch, pos, ps.Range, rolloff, acoustics));
+                    _prefabVoices[cellIndex] = (sig, voice);
+                }
+            }
+        }
+
+        List<int> stale = _prefabVoices.Keys.Where(k => !activeCells.Contains(k)).ToList();
+        foreach (int cellIndex in stale)
+        {
+            _prefabVoices[cellIndex].Voice.Dispose();
+            _prefabVoices.Remove(cellIndex);
         }
     }
 
@@ -437,6 +489,12 @@ internal sealed class GameAudio(IEngineContext engine, ModuleLibrary library) : 
         }
 
         _spatialEmitters.Clear();
+        foreach ((_, AudioVoice voice) in _prefabVoices.Values)
+        {
+            voice.Dispose();
+        }
+
+        _prefabVoices.Clear();
         _spatialAreaKey = null;
     }
 

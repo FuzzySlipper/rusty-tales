@@ -174,6 +174,11 @@ public sealed partial class RuleSetBuilder
             CheckAttachment(attachment);
         }
 
+        foreach (Definition prefab in _rules.OfType(DefinitionTypes.Prefab))
+        {
+            CheckPrefab(prefab);
+        }
+
         CheckTilesetsAndTilemaps();
 
         foreach (Definition area in _rules.OfType(DefinitionTypes.Area))
@@ -183,6 +188,7 @@ public sealed partial class RuleSetBuilder
             CheckAreaSky(area);
             CheckAreaAtmosphere(area);
             CheckAreaAudio(area);
+            CheckAreaPrefabs(area);
             CheckAreaExits(area);
         }
 

@@ -21,23 +21,32 @@ public sealed partial class CampaignRunner
         string facingName = Facings.Name(_state.Facing);
         List<AvailableInteraction> list = [];
 
-        if (CellOf(area, px, py) is (JsonElement cell, int cellIndex)
-            && cell.TryGetProperty("interact", out JsonElement cellInteract) && cellInteract.GetBoolean()
-            && cell.TryGetProperty("event", out _)
-            && (!cell.TryGetProperty("facing", out JsonElement cellFacing) || cellFacing.GetString() == facingName)
-            && (!cell.TryGetProperty("when", out _) || IsTrue(area, $"$.cells[{cellIndex}].when")))
+        if (CellOf(area, px, py) is (JsonElement cell, int cellIndex))
         {
-            bool fired = cell.TryGetProperty("once", out JsonElement cellOnce) && cellOnce.GetBoolean()
-                && _state.Fired.Contains($"{area.QualifiedId}@{px},{py}");
-            if (!fired)
+            ResolvedCellPrefab? prefab = ResolveCellPrefab(area, cellIndex);
+            bool hasCellInteract = cell.TryGetProperty("interact", out JsonElement cellInteract) && cellInteract.GetBoolean()
+                && cell.TryGetProperty("event", out _);
+            bool hasPrefabInteract = !hasCellInteract && !cell.TryGetProperty("event", out _)
+                && prefab is { Visible: true, DefaultInteract: true, DefaultEvent: not null };
+
+            if ((hasCellInteract || hasPrefabInteract)
+                && (!cell.TryGetProperty("facing", out JsonElement cellFacing) || cellFacing.GetString() == facingName)
+                && (!cell.TryGetProperty("when", out _) || IsTrue(area, $"$.cells[{cellIndex}].when")))
             {
-                string label = cell.TryGetProperty("label", out JsonElement labelEl) && !string.IsNullOrWhiteSpace(labelEl.GetString())
-                    ? labelEl.GetString()!
-                    : "Examine";
-                Facing? dir = cell.TryGetProperty("facing", out JsonElement fEl) && Facings.TryParse(fEl.GetString()!, out Facing parsed)
-                    ? parsed
-                    : null;
-                list.Add(new AvailableInteraction(label, dir, dir is Facing d ? $"interact {Facings.Name(d)}" : "interact"));
+                bool fired = cell.TryGetProperty("once", out JsonElement cellOnce) && cellOnce.GetBoolean()
+                    && _state.Fired.Contains($"{area.QualifiedId}@{px},{py}");
+                if (!fired)
+                {
+                    string label = cell.TryGetProperty("label", out JsonElement labelEl) && !string.IsNullOrWhiteSpace(labelEl.GetString())
+                        ? labelEl.GetString()!
+                        : !string.IsNullOrWhiteSpace(prefab?.Label)
+                            ? prefab!.Label!
+                            : "Examine";
+                    Facing? dir = cell.TryGetProperty("facing", out JsonElement fEl) && Facings.TryParse(fEl.GetString()!, out Facing parsed)
+                        ? parsed
+                        : null;
+                    list.Add(new AvailableInteraction(label, dir, dir is Facing d ? $"interact {Facings.Name(d)}" : "interact"));
+                }
             }
         }
 
@@ -102,18 +111,28 @@ public sealed partial class CampaignRunner
         string facingName = Facings.Name(targetFacing);
         bool activated = false;
 
-        if (CellOf(area, px, py) is (JsonElement cell, int cellIndex)
-            && cell.TryGetProperty("interact", out JsonElement cellInteract) && cellInteract.GetBoolean()
-            && cell.TryGetProperty("event", out _)
-            && (!cell.TryGetProperty("facing", out JsonElement cellFacing) || cellFacing.GetString() == facingName)
-            && (!cell.TryGetProperty("when", out _) || IsTrue(area, $"$.cells[{cellIndex}].when")))
+        if (CellOf(area, px, py) is (JsonElement cell, int cellIndex))
         {
-            bool once = cell.TryGetProperty("once", out JsonElement onceEl) && onceEl.GetBoolean();
-            string key = $"{area.QualifiedId}@{px},{py}";
-            if (!once || _state.Fired.Add(key))
+            ResolvedCellPrefab? prefab = ResolveCellPrefab(area, cellIndex);
+            bool hasCellInteract = cell.TryGetProperty("interact", out JsonElement cellInteract) && cellInteract.GetBoolean()
+                && cell.TryGetProperty("event", out _);
+            bool hasPrefabInteract = !hasCellInteract && !cell.TryGetProperty("event", out _)
+                && prefab is { Visible: true, DefaultInteract: true, DefaultEvent: not null };
+
+            if ((hasCellInteract || hasPrefabInteract)
+                && (!cell.TryGetProperty("facing", out JsonElement cellFacing) || cellFacing.GetString() == facingName)
+                && (!cell.TryGetProperty("when", out _) || IsTrue(area, $"$.cells[{cellIndex}].when")))
             {
-                activated = true;
-                RunChain(_rules.Reference(area, $"$.cells[{cellIndex}].event"), dice, facts);
+                bool once = cell.TryGetProperty("once", out JsonElement onceEl) && onceEl.GetBoolean();
+                string key = $"{area.QualifiedId}@{px},{py}";
+                if (!once || _state.Fired.Add(key))
+                {
+                    activated = true;
+                    Definition evt = hasCellInteract
+                        ? _rules.Reference(area, $"$.cells[{cellIndex}].event")
+                        : prefab!.DefaultEvent!;
+                    RunChain(evt, dice, facts);
+                }
             }
         }
 
