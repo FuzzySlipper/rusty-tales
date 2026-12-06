@@ -333,6 +333,263 @@ public sealed class ActorSchedulesPatrolsAndContactTests
     }
 
     [Fact]
+    public void ScheduledWandererWithoutRadius_WalksToNewStation_ThenResumesWandering()
+    {
+        using TempModules scratch = new();
+        WriteFixtureRuleset(scratch.Root);
+        WriteFixtureArt(scratch.Root);
+        string campDir = Path.Combine(scratch.Root, "wander-sched-camp");
+        Directory.CreateDirectory(campDir);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "wander-sched-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Wander Schedule Fixture",
+              "requires": [{ "id": "watch-rules", "version": "^0.1.0" }, { "id": "watch-art", "version": "^0.1.0" }],
+              "provenance": "Original test fixture."
+            }
+            """);
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), $$"""
+            [
+              { "type": "variable", "id": "shift", "value_type": "text", "initial": "'shop'" },
+              {{ScoutNpcJson("scout", "Scout")}},
+              {
+                "type": "tileset",
+                "id": "plaza_tiles",
+                "name": "Plaza Tiles",
+                "sheet": "watch-art:tile_sheet",
+                "tiles": {
+                  ".": { "name": "Cobble", "passable": true, "tile": 0 },
+                  "#": { "name": "Wall", "passable": false, "blocks_sight": true, "tile": 1 }
+                }
+              },
+              { "type": "event", "id": "keeper_talk", "kind": "text", "text": "Welcome!" },
+              {
+                "type": "area",
+                "id": "plaza",
+                "name": "Market Plaza",
+                "view": "overhead",
+                "tilemap": {
+                  "tileset": "plaza_tiles",
+                  "layers": [
+                    [
+                      "#######",
+                      "#.....#",
+                      "#.....#",
+                      "#.....#",
+                      "#######"
+                    ]
+                  ]
+                },
+                "actors": [
+                  {
+                    "id": "keeper",
+                    "name": "Shopkeeper",
+                    "at": [1, 1],
+                    "sprite": "watch-art:awake_sheet",
+                    "movement": "wander",
+                    "event": "keeper_talk",
+                    "schedule": [
+                      { "when": "campaign.var.shift == 'shop'", "at": [1, 1] },
+                      { "when": "campaign.var.shift == 'tavern'", "at": [5, 1] }
+                    ]
+                  }
+                ],
+                "entries": { "start": { "at": [1, 3], "facing": "east" } }
+              },
+              {
+                "type": "campaign",
+                "id": "wander_sched",
+                "name": "Wander Schedule",
+                "start": { "area": "plaza", "entry": "start" },
+                "party": { "min": 1, "max": 2 },
+                "starting_party": ["scout"]
+              }
+            ]
+            """);
+
+        ModuleSet set = LoadValid(campDir, scratch.Root);
+        CampaignRunner runner = StartCampaign(set, seed: 11);
+
+        // Starts snapped at [1, 1] with omitted radius.
+        ActiveActor initial = Assert.Single(runner.ActorsInArea());
+        Assert.Equal((1, 1), (initial.X, initial.Y));
+        Assert.Null(initial.Radius);
+
+        // Switch schedule guard to 'tavern' ([5, 1]) while party remains in the area.
+        // Without a radius, the wanderer must still walk step-by-step directly to [5, 1].
+        runner.State.Variables["shift"] = Value.Of("tavern");
+        for (int step = 1; step <= 4; step++)
+        {
+            runner.Execute(step % 2 == 1 ? "east" : "west", DeterministicRandom.Shared);
+            ActiveActor moving = Assert.Single(runner.ActorsInArea());
+            Assert.Equal((1 + step, 1), (moving.X, moving.Y));
+        }
+
+        // After arriving at [5, 1], ordinary wandering resumes (actor can wander off [5, 1] and is not pinned there).
+        HashSet<(int X, int Y)> visitedAfterArrival = [(5, 1)];
+        for (int i = 0; i < 20; i++)
+        {
+            runner.Execute(i % 2 == 0 ? "east" : "west", DeterministicRandom.Shared);
+            ActiveActor wandering = Assert.Single(runner.ActorsInArea());
+            visitedAfterArrival.Add((wandering.X, wandering.Y));
+        }
+
+        Assert.True(visitedAfterArrival.Count > 1, "Expected shopkeeper to resume wandering after reaching [5, 1].");
+    }
+
+    [Fact]
+    public void OnContactAndChase_RespectWalls_NoContactThroughWall_AndChasesAroundToOpenEdge()
+    {
+        using TempModules scratch = new();
+        WriteFixtureRuleset(scratch.Root);
+        WriteFixtureArt(scratch.Root);
+        string campDir = Path.Combine(scratch.Root, "wall-contact-camp");
+        Directory.CreateDirectory(campDir);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "wall-contact-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Wall Contact Fixture",
+              "requires": [{ "id": "watch-rules", "version": "^0.1.0" }, { "id": "watch-art", "version": "^0.1.0" }],
+              "provenance": "Original test fixture."
+            }
+            """);
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), $$"""
+            [
+              { "type": "variable", "id": "hits", "value_type": "number", "initial": "0" },
+              { "type": "variable", "id": "mode", "value_type": "text", "initial": "'sighted'" },
+              {{ScoutNpcJson("scout", "Scout")}},
+              {
+                "type": "event",
+                "id": "ambush",
+                "kind": "set",
+                "variable": "hits",
+                "value": "campaign.var.hits + 1",
+                "next": "ambush_msg"
+              },
+              { "type": "event", "id": "ambush_msg", "kind": "text", "text": "Ambush!" },
+              {
+                "type": "area",
+                "id": "dungeon",
+                "name": "Partitioned Hall",
+                "map": [
+                  "+--+--+--+",
+                  "|        |",
+                  "+  +  +  +",
+                  "|     |  |",
+                  "+--+--+--+"
+                ],
+                "actors": [
+                  {
+                    "id": "lurker",
+                    "name": "Lurker",
+                    "at": [2, 1],
+                    "sprite": "watch-art:guard_sheet",
+                    "movement": "chase",
+                    "chase_range": 4,
+                    "chase_sight": true,
+                    "on_contact": true,
+                    "event": "ambush",
+                    "schedule": [
+                      { "when": "campaign.var.mode == 'sighted'", "at": [2, 1], "movement": "chase", "chase_sight": true, "on_contact": true },
+                      { "when": "campaign.var.mode == 'flanker'", "at": [2, 1], "movement": "chase", "chase_sight": false, "on_contact": true }
+                    ]
+                  }
+                ],
+                "entries": { "start": { "at": [1, 0], "facing": "south" } }
+              },
+              {
+                "type": "area",
+                "id": "sealed",
+                "name": "Sealed Chamber",
+                "map": [
+                  "+--+--+--+",
+                  "|     |  |",
+                  "+  +  +--+",
+                  "|     |  |",
+                  "+--+--+--+"
+                ],
+                "actors": [
+                  {
+                    "id": "prisoner",
+                    "name": "Sealed Wraith",
+                    "at": [2, 1],
+                    "sprite": "watch-art:guard_sheet",
+                    "movement": "chase",
+                    "chase_range": 4,
+                    "chase_sight": false,
+                    "on_contact": true,
+                    "event": "ambush"
+                  }
+                ],
+                "entries": { "start": { "at": [1, 0], "facing": "south" } }
+              },
+              { "type": "event", "id": "go_dungeon", "kind": "teleport", "area": "dungeon", "entry": "start" },
+              { "type": "event", "id": "go_sealed", "kind": "teleport", "area": "sealed", "entry": "start" },
+              {
+                "type": "campaign",
+                "id": "wall_contact",
+                "name": "Wall Contact",
+                "start": { "area": "dungeon", "entry": "start" },
+                "party": { "min": 1, "max": 2 },
+                "starting_party": ["scout"],
+                "actions": [
+                  { "id": "reset_dungeon", "label": "Reset Dungeon", "event": "go_dungeon" },
+                  { "id": "visit_sealed", "label": "Visit Sealed", "event": "go_sealed" }
+                ]
+              }
+            ]
+            """);
+
+        ModuleSet set = LoadValid(campDir, scratch.Root);
+        CampaignRunner runner = StartCampaign(set, seed: 5);
+
+        // 1. Sighted chaser at [2,1], wall between [1,1] and [2,1]. Party steps [1,0] -> [1,1].
+        //    Wall blocks both sight and physical contact -> no ambush, lurker stays at [2,1].
+        IReadOnlyList<PlayFact> behindWall = runner.Execute("south", DeterministicRandom.Shared);
+        Assert.Equal((1, 1), (runner.State.X, runner.State.Y));
+        Assert.DoesNotContain(behindWall.OfType<TextFact>(), t => t.Text.Contains("Ambush"));
+        Assert.Equal(0m, runner.State.Variables["hits"].Number);
+        ActiveActor sighted = Assert.Single(runner.ActorsInArea());
+        Assert.Equal((2, 1), (sighted.X, sighted.Y));
+
+        // 2. Switch to chase_sight: false ('flanker') and re-enter at [1,0] with lurker snapped to [2,1].
+        //    Party steps [1,0] -> [1,1] (Manhattan distance 1 across the wall!).
+        //    Lurker must NOT treat wall-separated coordinate adjacency as arrival, and must NOT fire contact
+        //    through the wall — instead it steps north to [2,0] seeking the open path around the wall.
+        runner.State.Variables["mode"] = Value.Of("flanker");
+        runner.Execute("act reset_dungeon", DeterministicRandom.Shared);
+        Assert.Equal((1, 0), (runner.State.X, runner.State.Y));
+        IReadOnlyList<PlayFact> flankStep1 = runner.Execute("south", DeterministicRandom.Shared);
+        Assert.Equal((1, 1), (runner.State.X, runner.State.Y));
+        Assert.DoesNotContain(flankStep1.OfType<TextFact>(), t => t.Text.Contains("Ambush"));
+        Assert.Equal(0m, runner.State.Variables["hits"].Number);
+        ActiveActor flanking = Assert.Single(runner.ActorsInArea());
+        Assert.Equal((2, 0), (flanking.X, flanking.Y));
+
+        // 3. Party steps north to [1,0]; now [1,0] and [2,0] share an OPEN edge -> on_contact fires!
+        IReadOnlyList<PlayFact> openEdgeContact = runner.Execute("north", DeterministicRandom.Shared);
+        Assert.Equal((1, 0), (runner.State.X, runner.State.Y));
+        Assert.Contains(openEdgeContact.OfType<TextFact>(), t => t.Text.Contains("Ambush"));
+        Assert.Equal(1m, runner.State.Variables["hits"].Number);
+
+        // 4. Completely sealed room: actor at [2,1] walled off on all sides, chase_sight: false.
+        //    Party steps [1,0] -> [1,1] adjacent across wall -> never triggers contact.
+        runner.Execute("act visit_sealed", DeterministicRandom.Shared);
+        IReadOnlyList<PlayFact> sealedFacts = runner.Execute("south", DeterministicRandom.Shared);
+        Assert.Equal((1, 1), (runner.State.X, runner.State.Y));
+        Assert.DoesNotContain(sealedFacts.OfType<TextFact>(), t => t.Text.Contains("Ambush"));
+        Assert.Equal(1m, runner.State.Variables["hits"].Number);
+        ActiveActor sealedWraith = Assert.Single(runner.ActorsInArea());
+        Assert.Equal((2, 1), (sealedWraith.X, sealedWraith.Y));
+    }
+
+    [Fact]
     public void ActorPatrol_CyclesWaypoints_PersistsInSaveFile_AndValidatesInModuleGraph()
     {
         using TempModules scratch = new();
