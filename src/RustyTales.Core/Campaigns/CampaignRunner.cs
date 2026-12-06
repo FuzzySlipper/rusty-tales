@@ -2587,10 +2587,11 @@ public sealed partial class CampaignRunner
     /// cell's prop condition, say) against the campaign variables and clocks. It rolls
     /// nothing, so presentation can ask it at any time.
     /// </summary>
-    public bool IsTrue(Definition owner, string path)
+    public bool IsTrue(Definition owner, string path, Definition? scopeArea = null)
     {
         Evaluator evaluator = new(_rules, null);
-        return Located(owner, path, () => evaluator.Evaluate(_rules.Expression(owner, path), SceneScope())).Boolean;
+        Definition area = scopeArea ?? (owner.Type == DefinitionTypes.Area ? owner : _state.Area);
+        return Located(owner, path, () => evaluator.Evaluate(_rules.Expression(owner, path), SceneScope(area: area))).Boolean;
     }
 
     /// <summary>
@@ -2976,10 +2977,11 @@ public sealed partial class CampaignRunner
 
     private static string Fact(decimal value) => value.ToString("0.############", System.Globalization.CultureInfo.InvariantCulture);
 
-    private Value Evaluate(Definition owner, string path, DiceRoller? dice)
+    private Value Evaluate(Definition owner, string path, DiceRoller? dice, Definition? scopeArea = null)
     {
         Evaluator evaluator = new(_rules, dice);
-        return Located(owner, path, () => evaluator.Evaluate(_rules.Expression(owner, path), SceneScope()));
+        Definition area = scopeArea ?? (owner.Type == DefinitionTypes.Area ? owner : _state.Area);
+        return Located(owner, path, () => evaluator.Evaluate(_rules.Expression(owner, path), SceneScope(area: area)));
     }
 
     private Definition? Next(Definition owner, string path)

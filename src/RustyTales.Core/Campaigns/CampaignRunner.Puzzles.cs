@@ -291,19 +291,45 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        if (!TryTakePackCopy(member, itemOrPlace, "throw", facts, out Character actor, out Pack pack, out int cellIndex, out ItemCopy copy))
+        if (!TryResolveThrowerAndPackCopy(member, itemOrPlace, dice, facts, out Character actor, out int memberIndex, out Pack pack, out int cellIndex, out ItemCopy copy))
         {
             return;
         }
 
-        pack.RemoveAt(cellIndex);
+        Definition? defaultCombat = CombatDefinitionFor(null);
+        Evaluator readinessEval = new(_rules, dice);
+        if (defaultCombat is not null)
+        {
+            Combatant actorCombatant = BuildPartyCombatant(actor, defaultCombat, readinessEval);
+            if (actorCombatant.Defeated)
+            {
+                facts.Add(new RefusedFact($"{actor.Name} is unable to act."));
+                return;
+            }
+
+            if (IncapacitatingConditionPersistingPastTurnStart(actor) is Definition preventing)
+            {
+                facts.Add(new RefusedFact($"{actor.Name} cannot act while {preventing.Name.ToLowerInvariant()}."));
+                return;
+            }
+        }
+
+        AreaClock clock = EvaluateClock(_state.Area);
+        if (clock.IsPhased && _state.CooldownOf(actor) is int cooldown && cooldown > 0)
+        {
+            facts.Add(new RefusedFact($"{actor.Name} is recovering ({cooldown} {(cooldown == 1 ? "tick" : "ticks")} left)."));
+            return;
+        }
+
+        // Trace flight path before committing item removal / turn lifecycle.
         Definition landArea = _state.Area;
         AreaMap map = Map(landArea);
         int cx = _state.X;
         int cy = _state.Y;
         bool hitWall = false;
-        bool hitHostile = false;
+        ActiveActor? hitHostile = null;
         bool fellInPit = false;
+        List<string> crossedIllusions = [];
 
         for (int step = 0; step < MaxThrowDistance; step++)
         {
@@ -311,9 +337,7 @@ public sealed partial class CampaignRunner
             Edge effectiveEdge = AreaMap.EffectiveEdge(EdgeFor(map, cx, cy, direction), direction);
             if (rawEdge == Edge.Illusory && effectiveEdge == Edge.Illusory)
             {
-                string illusionKey = _state.EdgeKey(landArea, new AreaEdge(cx, cy, direction));
-                _state.FoundIllusions.Add(illusionKey);
-                facts.Add(new TextFact($"The thrown {copy.DisplayName} passes straight through an illusory wall!"));
+                crossedIllusions.Add(_state.EdgeKey(landArea, new AreaEdge(cx, cy, direction)));
             }
             else if (effectiveEdge != Edge.Open)
             {
@@ -342,8 +366,7 @@ public sealed partial class CampaignRunner
             ActiveActor? hostile = occupants.FirstOrDefault(a => a.Monster is not null);
             if (hostile is not null)
             {
-                hitHostile = true;
-                ApplyThrownItemToHostile(actor, copy, hostile, dice, facts);
+                hitHostile = hostile;
                 break;
             }
 
@@ -353,22 +376,84 @@ public sealed partial class CampaignRunner
                 landArea = pit.TargetArea;
                 cx = pit.DestX;
                 cy = pit.DestY;
-                facts.Add(new TextFact($"{actor.Name} throws {copy.DisplayName} {Facings.Name(direction)}; it plunges down an open pit into {landArea.Name}!"));
                 break;
             }
         }
 
-        AddFloorItemToState(_state, landArea, cx, cy, copy);
-        if (!hitHostile && !fellInPit)
+        if (hitHostile is not null && (CombatDefinitionFor(hitHostile) ?? defaultCombat) is Definition hostileCombat)
         {
-            if (hitWall)
+            (bool canAct, bool defeated, HashSet<Definition> appliedThisTurn) = BeginPartyMemberTurn(memberIndex, hostileCombat, dice, facts);
+            HashSet<string> provoked = [];
+            if (canAct && !defeated && !_state.Ended && !IsAwaitingInput())
             {
-                facts.Add(new TextFact($"{actor.Name} throws {copy.DisplayName} {Facings.Name(direction)}; it bounces off a wall and lands at ({cx}, {cy})."));
+                pack.RemoveAt(cellIndex);
+                foreach (string illusionKey in crossedIllusions)
+                {
+                    if (_state.FoundIllusions.Add(illusionKey))
+                    {
+                        facts.Add(new TextFact($"The thrown {copy.DisplayName} passes straight through an illusory wall!"));
+                    }
+                }
+
+                if (clock.IsPhased)
+                {
+                    _state.SetCooldown(actor, clock.PartyCooldownTicks);
+                }
+
+                provoked.Add(hitHostile.Id);
+                ApplyThrownItemToHostile(actor, copy, hitHostile, hostileCombat, dice, facts);
+                AddFloorItemToState(_state, landArea, cx, cy, copy);
+                SyncWeightedTriggers(landArea, dice, facts);
             }
-            else
+
+            if (!defeated && !_state.Ended && !IsAwaitingInput())
             {
-                facts.Add(new TextFact($"{actor.Name} throws {copy.DisplayName} {Facings.Name(direction)}; it lands at ({cx}, {cy})."));
+                FinishPartyMemberTurn(memberIndex, hostileCombat, appliedThisTurn, dice, facts);
             }
+
+            if (!clock.IsPhased && !_state.Ended && !IsAwaitingInput())
+            {
+                TickPartyRoundConditions(hostileCombat, dice, facts, skipMemberIndex: memberIndex);
+            }
+
+            if (!clock.IsPhased && !_state.Ended && !IsAwaitingInput())
+            {
+                ResolveHostileActorTurns(provoked, dice, facts);
+            }
+
+            return;
+        }
+
+        pack.RemoveAt(cellIndex);
+        foreach (string illusionKey in crossedIllusions)
+        {
+            if (_state.FoundIllusions.Add(illusionKey))
+            {
+                facts.Add(new TextFact($"The thrown {copy.DisplayName} passes straight through an illusory wall!"));
+            }
+        }
+
+        if (clock.IsPhased)
+        {
+            _state.SetCooldown(actor, clock.PartyCooldownTicks);
+        }
+
+        AddFloorItemToState(_state, landArea, cx, cy, copy);
+        if (fellInPit)
+        {
+            facts.Add(new TextFact($"{actor.Name} throws {copy.DisplayName} {Facings.Name(direction)}; it plunges down an open pit into {landArea.Name}!"));
+        }
+        else if (hitHostile is not null)
+        {
+            facts.Add(new TextFact($"{actor.Name} throws {copy.DisplayName} at {hitHostile.Name}."));
+        }
+        else if (hitWall)
+        {
+            facts.Add(new TextFact($"{actor.Name} throws {copy.DisplayName} {Facings.Name(direction)}; it bounces off a wall and lands at ({cx}, {cy})."));
+        }
+        else
+        {
+            facts.Add(new TextFact($"{actor.Name} throws {copy.DisplayName} {Facings.Name(direction)}; it lands at ({cx}, {cy})."));
         }
 
         SyncWeightedTriggers(landArea, dice, facts);
@@ -378,15 +463,110 @@ public sealed partial class CampaignRunner
         }
     }
 
-    private void ApplyThrownItemToHostile(Character thrower, ItemCopy copy, ActiveActor hostile, DiceRoller dice, List<PlayFact> facts)
+    private bool TryResolveThrowerAndPackCopy(
+        int? member,
+        string itemOrPlace,
+        DiceRoller dice,
+        List<PlayFact> facts,
+        out Character actor,
+        out int memberIndex,
+        out Pack sourcePack,
+        out int cellIndex,
+        out ItemCopy copy)
     {
-        Definition? combatDef = CombatDefinitionFor(hostile);
-        if (combatDef is null)
+        actor = null!;
+        memberIndex = 0;
+        sourcePack = null!;
+        cellIndex = -1;
+        copy = null!;
+
+        if (member is int explicitMember)
         {
-            facts.Add(new TextFact($"{thrower.Name} throws {copy.DisplayName} at {hostile.Name}."));
-            return;
+            if (!TryTakePackCopy(explicitMember, itemOrPlace, "throw", facts, out actor, out sourcePack, out cellIndex, out copy))
+            {
+                return false;
+            }
+
+            memberIndex = explicitMember;
+            return true;
         }
 
+        if (_state.Party.Count == 0)
+        {
+            facts.Add(new RefusedFact("There is no party member here."));
+            return false;
+        }
+
+        Definition? combatDef = CombatDefinitionFor(null);
+        Evaluator evaluator = new(_rules, dice);
+        AreaClock clock = EvaluateClock(_state.Area);
+
+        bool IsReady(Character c) =>
+            (combatDef is null || (!IsCharacterDefeated(c, combatDef, evaluator) && IncapacitatingConditionPersistingPastTurnStart(c) is null))
+            && (!clock.IsPhased || _state.CooldownOf(c) <= 0);
+
+        if (Packs.Shared)
+        {
+            Character? ready = _state.Party.FirstOrDefault(IsReady) ?? _state.Party[0];
+            if (!TryLocateItemInPack(ready, itemOrPlace, "throw", facts, out sourcePack, out cellIndex, out copy))
+            {
+                return false;
+            }
+
+            actor = ready;
+            memberIndex = _state.Party.IndexOf(ready) + 1;
+            return true;
+        }
+
+        // Prefer a ready member carrying the item; fall back to any carrier so the caller gets the specific refusal (defeated/recovering).
+        Character? fallback = null;
+        Pack? fallbackPack = null;
+        int fallbackCell = -1;
+        ItemCopy? fallbackCopy = null;
+        for (int i = 0; i < _state.Party.Count; i++)
+        {
+            Character candidate = _state.Party[i];
+            List<PlayFact> probe = [];
+            if (!TryLocateItemInPack(candidate, itemOrPlace, "throw", probe, out Pack candPack, out int candCell, out ItemCopy candCopy))
+            {
+                continue;
+            }
+
+            if (IsReady(candidate))
+            {
+                actor = candidate;
+                memberIndex = i + 1;
+                sourcePack = candPack;
+                cellIndex = candCell;
+                copy = candCopy;
+                return true;
+            }
+
+            if (fallback is null)
+            {
+                fallback = candidate;
+                fallbackPack = candPack;
+                fallbackCell = candCell;
+                fallbackCopy = candCopy;
+            }
+        }
+
+        if (fallback is not null)
+        {
+            actor = fallback;
+            memberIndex = _state.Party.IndexOf(fallback) + 1;
+            sourcePack = fallbackPack!;
+            cellIndex = fallbackCell;
+            copy = fallbackCopy!;
+            return true;
+        }
+
+        facts.Add(new RefusedFact($"No party member carries '{itemOrPlace}' in their pack."));
+        return false;
+    }
+
+    private void ApplyThrownItemToHostile(Character thrower, ItemCopy copy, ActiveActor hostile, Definition combatDef, DiceRoller dice, List<PlayFact> facts)
+    {
         ActorCombatantState cState = EnsureHostileState(_state.Area, hostile, dice);
         if (cState.Members.All(m => m.Defeated))
         {
@@ -410,9 +590,10 @@ public sealed partial class CampaignRunner
         }
 
         Definition primaryTrack = _rules.Reference(combatDef, "$.track");
-        TrackOperations.Damage(evaluator, target.Creature, primaryTrack, damage);
+        decimal adjusted = evaluator.AdjustDamage(target.Creature, throwerCombatant.Creature, "physical", damage);
+        TrackOperations.Damage(evaluator, target.Creature, primaryTrack, adjusted);
         decimal afterHp = evaluator.TrackCurrent(target.Creature, primaryTrack);
-        facts.Add(new TextFact($"{thrower.Name} throws {copy.DisplayName}, striking {target.DisplayName} for {damage} damage ({afterHp} {primaryTrack.Name} left)!"));
+        facts.Add(new TextFact($"{thrower.Name} throws {copy.DisplayName}, striking {target.DisplayName} for {adjusted} damage ({afterHp} {primaryTrack.Name} left)!"));
 
         for (int i = 0; i < cState.Members.Count; i++)
         {
@@ -816,7 +997,7 @@ public sealed partial class CampaignRunner
             Combatant combatant = combatDef is not null
                 ? BuildPartyCombatant(member, combatDef, evaluator)
                 : Combatant.FromCharacter(_rules, member);
-            Scope scope = SceneScope(combatant.Creature, null);
+            Scope scope = SceneScope(combatant.Creature, null, area: area);
             decimal raw = Math.Max(0, evaluator.Evaluate(expr, scope).Number);
             decimal adjusted = evaluator.AdjustDamage(combatant.Creature, null, damageType, raw);
             if (adjusted <= 0)

@@ -84,7 +84,9 @@ public sealed class PuzzleDungeonTests
         string? upperMapJson = null,
         string? upperExtras = null,
         string? lowerExtras = null,
-        string? h1Pack = null)
+        string? h1Pack = null,
+        string? extraDefsJson = null,
+        string? campaignExtras = null)
     {
         string rulesDir = Path.Combine(root, "puz-rules");
         Directory.CreateDirectory(rulesDir);
@@ -265,13 +267,15 @@ public sealed class PuzzleDungeonTests
             """;
         string upExtra = string.IsNullOrWhiteSpace(upperExtras) ? "" : $"\n    {upperExtras.Trim().TrimEnd(',')},";
         string lowExtra = string.IsNullOrWhiteSpace(lowerExtras) ? "" : $"\n    {lowerExtras.Trim().TrimEnd(',')},";
+        string campExtra = string.IsNullOrWhiteSpace(campaignExtras) ? "" : $"\n    {campaignExtras.Trim().TrimEnd(',')},";
+        string extraDefs = string.IsNullOrWhiteSpace(extraDefsJson) ? "" : $"\n  {extraDefsJson.Trim().TrimEnd(',')},";
         string packJson = h1Pack ?? """["puz-rules:rock", "puz-rules:dagger"]""";
 
         File.WriteAllText(Path.Combine(campDir, "campaign.json"), $$"""
             [
               { "type": "variable", "id": "gate_open", "scope": "campaign", "value_type": "boolean", "initial": "false" },
               { "type": "variable", "id": "pit_open", "scope": "area", "value_type": "boolean", "initial": "true" },
-              { "type": "variable", "id": "lower_plate_pressed", "scope": "campaign", "value_type": "boolean", "initial": "false" },
+              { "type": "variable", "id": "lower_plate_pressed", "scope": "campaign", "value_type": "boolean", "initial": "false" },{{extraDefs}}
               {
                 "type": "npc",
                 "id": "h1",
@@ -309,7 +313,7 @@ public sealed class PuzzleDungeonTests
               {
                 "type": "campaign",
                 "id": "probe",
-                "name": "Puzzle Probe",
+                "name": "Puzzle Probe",{{campExtra}}
                 "start": { "area": "upper", "entry": "start" },
                 "party": { "min": 1, "max": 4 },
                 "starting_party": ["h1", "h2"]
@@ -698,5 +702,271 @@ public sealed class PuzzleDungeonTests
             JsonArray pits = Assert.IsType<JsonArray>(projection["pits"]);
             Assert.Contains(pits, p => p!["x"]!.GetValue<int>() == 2 && p["toArea"]!.GetValue<string>() == "Sunken Catacombs");
         });
+    }
+
+    [Fact]
+    public void FirstPersonTilemapAreaBuildsRecessedPitGeometry()
+    {
+        using TempModules scratch = new();
+        WriteFixture(scratch.Root);
+        string artDir = Path.Combine(scratch.Root, "puz-art");
+        File.WriteAllBytes(Path.Combine(artDir, "tiles.png"), SolidPng(32, 16, 110, 105, 95));
+        File.WriteAllText(Path.Combine(artDir, "assets.json"), """
+            [
+              {
+                "type": "asset",
+                "id": "walls",
+                "media": "image",
+                "file": "walls.png",
+                "regions": {
+                  "wall": [0, 0, 128, 128],
+                  "door": [128, 0, 128, 128],
+                  "floor": [256, 0, 128, 128],
+                  "ceiling": [384, 0, 128, 128]
+                }
+              },
+              { "type": "asset", "id": "mob_sprite", "media": "sheet", "file": "mob.png", "frame_size": [16, 16], "faces": "right", "height": 1 },
+              { "type": "asset", "id": "tile_sheet", "media": "sheet", "file": "tiles.png", "frame_size": [16, 16], "faces": "right", "height": 1 }
+            ]
+            """);
+
+        string campDir = Path.Combine(scratch.Root, "puz-camp");
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
+            [
+              {
+                "type": "tileset",
+                "id": "dungeon_tiles",
+                "name": "Dungeon Tiles",
+                "sheet": "puz-art:tile_sheet",
+                "tiles": {
+                  ".": { "name": "Stone Floor", "tile": 0, "passable": true },
+                  "#": { "name": "Stone Wall", "tile": 1, "passable": false, "blocks_sight": true }
+                }
+              },
+              {
+                "type": "npc",
+                "id": "h1",
+                "character": {
+                  "name": "Alden",
+                  "creation": "puz-rules:standard",
+                  "levels": [{ "class": "puz-rules:fighter", "gain": 30 }],
+                  "experience": 0,
+                  "attributes": { "might": 15 },
+                  "tracks": { "hp": { "current": 30, "max": 30 } },
+                  "balances": { "gold": 10 },
+                  "equipment": [],
+                  "pack": [],
+                  "spells": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "campaign",
+                "id": "probe",
+                "name": "Tilemap Pit Probe",
+                "start": { "area": "upper", "entry": "start" },
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["h1"]
+              },
+              {
+                "type": "area",
+                "id": "upper",
+                "name": "Upper Tilemap",
+                "view": "first_person",
+                "wall_set": "puz-art:walls",
+                "tilemap": {
+                  "tileset": "dungeon_tiles",
+                  "layers": [
+                    ["####", "#..#", "####"]
+                  ]
+                },
+                "cells": [
+                  { "at": [2, 1], "pit": { "to_area": "lower", "to_at": [1, 0] } }
+                ],
+                "entries": { "start": { "at": [1, 1], "facing": "east" } }
+              },
+              {
+                "type": "area",
+                "id": "lower",
+                "name": "Lower Chamber",
+                "wall_set": "puz-art:walls",
+                "map": [
+                  "+--+--+--+",
+                  "|        |",
+                  "+--+--+--+"
+                ],
+                "entries": { "drop_in": { "at": [1, 0], "facing": "east" } }
+              }
+            ]
+            """);
+
+        string rulesPak = EngineContentTests.Pack(Path.Combine(scratch.Root, "puz-rules"), scratch);
+        string artPak = EngineContentTests.Pack(Path.Combine(scratch.Root, "puz-art"), scratch);
+        string campPak = EngineContentTests.Pack(Path.Combine(scratch.Root, "puz-camp"), scratch);
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ =>
+            [
+                ProductContentBundle.OpenContainer(engine.Content, rulesPak),
+                ProductContentBundle.OpenContainer(engine.Content, artPak),
+                ProductContentBundle.OpenContainer(engine.Content, campPak),
+            ]);
+            GameSession session = new(library);
+            session.Refresh();
+            string bundle = Assert.Single(session.Campaigns).Bundle;
+            using (JsonDocument open = JsonDocument.Parse(JsonSerializer.Serialize(new { action = "open", campaign = bundle, seed = "77" })))
+            {
+                GameCommands.Run(session, engine, open.RootElement);
+            }
+
+            Definition upper = session.Runner!.State.Area;
+            ResolvedTilemap tilemap = session.Set!.Rules!.AreaTilemaps[upper];
+            Definition sheet = tilemap.Tileset.Sheet;
+            AreaGeometry tileGeo = AreaMesh.Tilemap(
+                tilemap,
+                sheet,
+                session.Set.Rules.ImageSizes[sheet],
+                pitCells: new HashSet<(int, int)> { (2, 1) });
+
+            // Tilemap mesh must emit recessed PitSlot geometry and leave pit interior open.
+            Assert.Contains(tileGeo.Groups, g => g.Slot == AreaMesh.PitSlot && g.Count > 0);
+            Assert.Contains(tileGeo.Positions, pos => pos.Y < -0.5f && pos.X > 2f && pos.X < 3f && pos.Z > 1f && pos.Z < 2f);
+
+            // SceneView.Show renders the first-person tilemap area with active pit cleanly end-to-end.
+            using SceneView scene = new(engine, library);
+            scene.Show(session);
+        });
+    }
+
+    [Fact]
+    public void CrossAreaPressurePlatesEvaluateTargetAreaVariablesOnPitThrowAndDeparture()
+    {
+        using TempModules scratch = new();
+        WriteFixture(
+            scratch.Root,
+            extraDefsJson: """
+              { "type": "variable", "id": "enabled", "scope": "area", "value_type": "boolean", "initial": "false" },
+              { "type": "variable", "id": "plate_hits", "scope": "area", "value_type": "number", "initial": "0" }
+            """,
+            upperExtras: """
+            "triggers": [
+              {
+                "id": "upper_plate",
+                "at": [0, 0],
+                "weight_triggered": true,
+                "text": "Upper plate sinks.",
+                "on_release": {
+                  "text": "Upper plate releases.",
+                  "set": { "plate_hits": "area.var.plate_hits + 5" }
+                }
+              }
+            ],
+            "cells": [
+              {
+                "at": [1, 0],
+                "pit": {
+                  "to_area": "lower",
+                  "to_at": [1, 0],
+                  "when": "area.var.pit_open"
+                }
+              }
+            ]
+            """,
+            lowerExtras: """
+            "triggers": [
+              {
+                "id": "lower_plate",
+                "at": [1, 0],
+                "weight_triggered": true,
+                "when": "area.var.enabled",
+                "text": "Lower guarded plate sinks!",
+                "set": { "plate_hits": "area.var.plate_hits + 1" }
+              }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(scratch.Root, "puz-camp"), [scratch.Root]);
+        Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.ToString())));
+        CampaignRunner runner = Start(set);
+
+        Definition upper = set.Rules!.Find(DefinitionTypes.Area, "puz-camp:upper", out _)!;
+        Definition lower = set.Rules.Find(DefinitionTypes.Area, "puz-camp:lower", out _)!;
+
+        // Upper has enabled=false, plate_hits=10; Lower has enabled=true, plate_hits=1.
+        runner.State.ValuesFor(upper)["enabled"] = Value.Of(false);
+        runner.State.ValuesFor(upper)["plate_hits"] = Value.Of(10);
+        runner.State.ValuesFor(lower)["enabled"] = Value.Of(true);
+        runner.State.ValuesFor(lower)["plate_hits"] = Value.Of(1);
+
+        // Throwing rock down the pit onto lower[1, 0] must evaluate lower's `area.var.enabled` (true) and `area.var.plate_hits` (1 -> 2)!
+        IReadOnlyList<PlayFact> throwFacts = runner.Execute("throw 1 rock east", DeterministicRandom.Shared);
+        Assert.Contains(throwFacts.OfType<TextFact>(), t => t.Text.Contains("Lower guarded plate sinks", StringComparison.Ordinal));
+        Assert.True(runner.ActiveWeightedPlates(lower).Single().Pressed);
+        Assert.Equal(2, runner.State.ValuesFor(lower)["plate_hits"].Number);
+        Assert.Equal(10, runner.State.ValuesFor(upper)["plate_hits"].Number);
+
+        // Stepping east into the pit drops the party into lower, releasing upper_plate[0, 0]:
+        // upper_plate's on_release must read upper's `area.var.plate_hits` (10 -> 15), NOT lower's (2)!
+        IReadOnlyList<PlayFact> dropFacts = runner.Execute("east", DeterministicRandom.Shared);
+        Assert.Contains(dropFacts.OfType<TextFact>(), t => t.Text.Contains("Upper plate releases", StringComparison.Ordinal));
+        Assert.Equal("lower", runner.State.Area.Id);
+        Assert.False(runner.ActiveWeightedPlates(upper).Single().Pressed);
+        Assert.Equal(15, runner.State.ValuesFor(upper)["plate_hits"].Number);
+        Assert.Equal(2, runner.State.ValuesFor(lower)["plate_hits"].Number);
+    }
+
+    [Fact]
+    public void ThrownAttacksEnforceDefeatedReadinessPhasedCooldownAndTurnBasedHostileResponse()
+    {
+        // 1. Turn-based mode: defeated member cannot throw; living member's throw triggers hostile turn response.
+        using TempModules turnScratch = new();
+        WriteFixture(
+            turnScratch.Root,
+            upperExtras: """
+            "actors": [
+              { "id": "slime_1", "name": "Sewer Slime", "at": [1, 0], "sprite": "puz-art:mob_sprite", "movement": "still", "monster": "puz-rules:slime", "aggro_range": 4 }
+            ]
+            """);
+        ModuleSet turnSet = ModuleLoader.Load(Path.Combine(turnScratch.Root, "puz-camp"), [turnScratch.Root]);
+        Assert.True(turnSet.IsValid, string.Join('\n', turnSet.Diagnostics.Select(d => d.ToString())));
+        CampaignRunner turnRunner = Start(turnSet);
+
+        // Defeated member 1 (0 HP) while member 2 is alive -> throw 1 dagger is refused and item stays in pack!
+        turnRunner.State.Party[0].Tracks["hp"].Current = 0;
+        RefusedFact defeatedRefusal = Assert.Single(turnRunner.Execute("throw 1 dagger east", DeterministicRandom.Shared).OfType<RefusedFact>());
+        Assert.Contains("unable to act", defeatedRefusal.Reason, StringComparison.Ordinal);
+        Assert.Equal(10, turnRunner.VisibleHostiles().Single().LeadHp);
+        Assert.Contains(turnRunner.State.CarriedItems, i => i.Id == "dagger");
+
+        // Restore member 1 -> throw 1 dagger strikes adjacent slime (10 -> 6 HP) AND slime retaliates for 2 dmg (58 -> 56)!
+        turnRunner.State.Party[0].Tracks["hp"].Current = 30;
+        Assert.DoesNotContain(turnRunner.Execute("throw 1 dagger east", DeterministicRandom.Shared), f => f is RefusedFact);
+        Assert.Equal(6, turnRunner.VisibleHostiles().Single().LeadHp);
+        decimal partyHpAfter = (turnRunner.State.Party[0].Tracks["hp"].Current ?? 0) + (turnRunner.State.Party[1].Tracks["hp"].Current ?? 0);
+        Assert.Equal(56, partyHpAfter);
+
+        // 2. Phased mode: throwing sets cooldown and recovering member cannot throw again until recovered.
+        using TempModules phasedScratch = new();
+        WriteFixture(
+            phasedScratch.Root,
+            campaignExtras: """ "clock": { "mode": "phased", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 4 } """,
+            upperExtras: """
+            "actors": [
+              { "id": "slime_1", "name": "Sewer Slime", "at": [2, 0], "sprite": "puz-art:mob_sprite", "movement": "still", "monster": "puz-rules:slime", "aggro_range": 4 }
+            ]
+            """);
+        ModuleSet phasedSet = ModuleLoader.Load(Path.Combine(phasedScratch.Root, "puz-camp"), [phasedScratch.Root]);
+        Assert.True(phasedSet.IsValid, string.Join('\n', phasedSet.Diagnostics.Select(d => d.ToString())));
+        CampaignRunner phasedRunner = Start(phasedSet);
+
+        Assert.DoesNotContain(phasedRunner.Execute("throw 1 dagger east", DeterministicRandom.Shared), f => f is RefusedFact);
+        Assert.Equal(6, phasedRunner.VisibleHostiles().Single().LeadHp);
+        Assert.Equal(2, phasedRunner.State.CooldownOf(phasedRunner.State.Party[0]));
+
+        RefusedFact cdRefusal = Assert.Single(phasedRunner.Execute("throw 1 rock east", DeterministicRandom.Shared).OfType<RefusedFact>());
+        Assert.Contains("recovering (2 ticks left)", cdRefusal.Reason, StringComparison.Ordinal);
+        Assert.Contains(phasedRunner.State.CarriedItems, i => i.Id == "rock");
     }
 }

@@ -116,24 +116,7 @@ internal static class AreaMesh
                     Builder floorBuilder = hasFloorFrame ? textured : plain;
                     if (pitCells is not null && pitCells.Contains((x, y)))
                     {
-                        const float rim = 0.16f;
-                        const float pitDepth = -0.85f;
-                        // Rim border around the pit opening on the cell floor.
-                        floorBuilder.FlatRect(x, x + 1, y, y + rim, 0, Vector3.UnitY, floor);
-                        floorBuilder.FlatRect(x, x + 1, y + 1 - rim, y + 1, 0, Vector3.UnitY, floor);
-                        floorBuilder.FlatRect(x, x + rim, y + rim, y + 1 - rim, 0, Vector3.UnitY, floor);
-                        floorBuilder.FlatRect(x + 1 - rim, x + 1, y + rim, y + 1 - rim, 0, Vector3.UnitY, floor);
-
-                        // Recessed dark shaft walls + dark pit floor.
-                        float px0 = x + rim;
-                        float px1 = x + 1 - rim;
-                        float pz0 = y + rim;
-                        float pz1 = y + 1 - rim;
-                        pit.VerticalQuad(px0, px1, pitDepth, 0, pz0, Vector3.UnitZ, 0, 0, 1, 1);
-                        pit.VerticalQuad(px0, px1, pitDepth, 0, pz1, -Vector3.UnitZ, 0, 0, 1, 1);
-                        pit.SideQuad(px0, pz0, pz1, pitDepth, 0, Vector3.UnitX, 0, 0, 1, 1);
-                        pit.SideQuad(px1, pz0, pz1, pitDepth, 0, -Vector3.UnitX, 0, 0, 1, 1);
-                        pit.FlatRect(px0, px1, pz0, pz1, pitDepth, Vector3.UnitY, default);
+                        AddPitCell(floorBuilder, pit, x, y, 0f, floor);
                     }
                     else
                     {
@@ -213,6 +196,27 @@ internal static class AreaMesh
         return Builder.Join(textured, plain);
     }
 
+    /// <summary>Builds a floor rim around an open pit cell plus a recessed dark vertical shaft.</summary>
+    private static void AddPitCell(Builder floorBuilder, Builder pitBuilder, int x, int z, float floorY, UvRect floorUv)
+    {
+        const float rim = 0.16f;
+        const float pitDepth = -0.85f;
+        floorBuilder.FlatRect(x, x + 1, z, z + rim, floorY, Vector3.UnitY, floorUv);
+        floorBuilder.FlatRect(x, x + 1, z + 1 - rim, z + 1, floorY, Vector3.UnitY, floorUv);
+        floorBuilder.FlatRect(x, x + rim, z + rim, z + 1 - rim, floorY, Vector3.UnitY, floorUv);
+        floorBuilder.FlatRect(x + 1 - rim, x + 1, z + rim, z + 1 - rim, floorY, Vector3.UnitY, floorUv);
+
+        float px0 = x + rim;
+        float px1 = x + 1 - rim;
+        float pz0 = z + rim;
+        float pz1 = z + 1 - rim;
+        pitBuilder.VerticalQuad(px0, px1, pitDepth, floorY, pz0, Vector3.UnitZ, 0, 0, 1, 1);
+        pitBuilder.VerticalQuad(px0, px1, pitDepth, floorY, pz1, -Vector3.UnitZ, 0, 0, 1, 1);
+        pitBuilder.SideQuad(px0, pz0, pz1, pitDepth, floorY, Vector3.UnitX, 0, 0, 1, 1);
+        pitBuilder.SideQuad(px1, pz0, pz1, pitDepth, floorY, -Vector3.UnitX, 0, 0, 1, 1);
+        pitBuilder.FlatRect(px0, px1, pz0, pz1, pitDepth, Vector3.UnitY, default);
+    }
+
     /// <summary>
     /// Builds a single batched multi-layer 2D tilemap mesh from a compiled
     /// <see cref="ResolvedTilemap"/>: ground layer 0 sits at y = 0 and each
@@ -224,10 +228,12 @@ internal static class AreaMesh
         (int Width, int Height) sheetSize,
         IReadOnlySet<(int X, int Y)>? openedCells = null,
         IReadOnlySet<(int X, int Y)>? closedCells = null,
-        IReadOnlyDictionary<char, int>? frameOverrides = null)
+        IReadOnlyDictionary<char, int>? frameOverrides = null,
+        IReadOnlySet<(int X, int Y)>? pitCells = null)
     {
         Builder textured = new();
         Builder plain = new();
+        Builder pit = new();
         TilesetDefinition ts = tilemap.Tileset;
         int fallbackFloorFrame = -1;
         if (openedCells is { Count: > 0 })
@@ -323,12 +329,22 @@ internal static class AreaMesh
                         ts.FrameWidth,
                         ts.FrameHeight,
                         sheetSize);
-                    textured.Flat(x, z, y, Vector3.UnitY, uv);
+                    if (pitCells is not null && pitCells.Contains((x, z)))
+                    {
+                        if (layerIndex == 0)
+                        {
+                            AddPitCell(textured, pit, x, z, y, uv);
+                        }
+                    }
+                    else
+                    {
+                        textured.Flat(x, z, y, Vector3.UnitY, uv);
+                    }
                 }
             }
         }
 
-        return Builder.Join(textured, plain);
+        return Builder.Join(textured, plain, pit);
     }
 
     /// <summary>

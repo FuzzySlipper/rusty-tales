@@ -263,10 +263,11 @@ public sealed partial class CampaignRunner
         return Next(evt, "$.next");
     }
 
-    private Value EvaluateDeterministic(Definition owner, string path)
+    private Value EvaluateDeterministic(Definition owner, string path, Definition? scopeArea = null)
     {
         Evaluator evaluator = new(_rules, null);
-        return Located(owner, path, () => evaluator.Evaluate(_rules.Expression(owner, path), SceneScope()));
+        Definition area = scopeArea ?? (owner.Type == DefinitionTypes.Area ? owner : _state.Area);
+        return Located(owner, path, () => evaluator.Evaluate(_rules.Expression(owner, path), SceneScope(area: area)));
     }
 
     private static string FormatHudValue(Value value)

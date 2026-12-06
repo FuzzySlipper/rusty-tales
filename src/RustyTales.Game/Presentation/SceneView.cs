@@ -1618,7 +1618,7 @@ internal sealed class SceneView : IDisposable
         {
             Definition sheet = tilemap.Tileset.Sheet;
             Art? tileArt = ArtFor(set, sheet);
-            AreaGeometry tileGeo = AreaMesh.Tilemap(tilemap, sheet, rules.ImageSizes[sheet], openedCells, closedCells, frameOverrides);
+            AreaGeometry tileGeo = AreaMesh.Tilemap(tilemap, sheet, rules.ImageSizes[sheet], openedCells, closedCells, frameOverrides, pitCells);
             Material tileMat;
             if (tileArt is not null && area.Json.TryGetProperty("lighting", out _))
             {
@@ -1647,7 +1647,12 @@ internal sealed class SceneView : IDisposable
                 tileGeo.Uvs,
                 tileGeo.Indices,
                 tileGeo.Groups.Select(group => new MeshGroup(group.Slot, group.Start, group.Count)).ToArray(),
-                tileGeo.Groups.Select(group => new MeshMaterialBinding(group.Slot, group.Slot == AreaMesh.TexturedSlot ? tileMat : _plain)).ToArray()));
+                tileGeo.Groups.Select(group => new MeshMaterialBinding(group.Slot, group.Slot switch
+                {
+                    AreaMesh.TexturedSlot => tileMat,
+                    AreaMesh.PitSlot => _pitMaterial,
+                    _ => _plain,
+                })).ToArray()));
             _area = _engine.Graphics.CreateMeshAppearance(_mesh);
 
             if (!isOverhead)

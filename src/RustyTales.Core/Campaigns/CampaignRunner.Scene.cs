@@ -599,14 +599,14 @@ public sealed partial class CampaignRunner
         }
     }
 
-    private Scope SceneScope(Creature? creature = null, Creature? target = null)
+    private Scope SceneScope(Creature? creature = null, Creature? target = null, Definition? area = null)
     {
         return new Scope(
             creature,
             target,
             Variables: _state.Variables,
             PartyItems: _state.CarriedItems,
-            AreaVariables: _state.ValuesFor(_state.Area),
+            AreaVariables: _state.ValuesFor(area ?? _state.Area),
             PartySize: _state.Party.Count,
             PartyFacing: Facings.Name(_state.Facing),
             CampaignSteps: _state.ElapsedSteps,
