@@ -11,7 +11,7 @@
     0.0
   ],
   "drift_mm": 0.0,
-  "mean_iou": 0.9198,
+  "mean_iou": 0.9206,
   "front_source_iou": 0.8753,
   "front_camera": {
     "spec": "puppet-portrait-camera/1",

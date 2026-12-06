@@ -30,7 +30,7 @@
     "hand_l": 3226
   },
   "height_m": 1.6934,
-  "mean_iou": 0.9198,
+  "mean_iou": 0.9206,
   "front_source_iou": 0.8753,
   "front_camera": {
     "spec": "puppet-portrait-camera/1",
@@ -51,7 +51,7 @@
       "dy_px": -12.0
     }
   },
-  "mesh_sha": "252eb095ec0ddae8",
+  "mesh_sha": "fed7b21ee72a3b33",
   "guide_mesh_sha": "5277f6473d0426bf",
   "guide_matches_proxy": true,
   "body_from": "guide",
@@ -248,5 +248,72 @@
     "seconds": 14.86
   },
   "seconds": 217.39,
-  "edit_command": "puppet-studio orbit vdtm-proxy /home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med --parametric --backend rusty-human --preset mpfb-wayfarer --quality medium --surface styled"
+  "edit_command": "puppet-studio orbit vdtm-proxy /home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med --parametric --backend rusty-human --preset mpfb-wayfarer --quality medium --surface styled",
+  "head": {
+    "status": "carved",
+    "carve": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med/orbit/vdtm/carved_head.npz",
+    "mesh_sha": "fed7b21ee72a3b33",
+    "fit_frames": [
+      0,
+      9,
+      18,
+      27,
+      36,
+      45,
+      54,
+      63
+    ],
+    "held_out_frames": [
+      3,
+      6,
+      12,
+      15,
+      21,
+      24,
+      30,
+      33,
+      39,
+      42,
+      48,
+      51,
+      57,
+      60,
+      66,
+      69
+    ],
+    "misfit_px": {
+      "fit": [
+        {
+          "paint_off": 3053,
+          "bare": 1333,
+          "head": 62648
+        },
+        {
+          "paint_off": 1443,
+          "bare": 1170,
+          "head": 63783
+        }
+      ],
+      "held_out": [
+        {
+          "paint_off": 6429,
+          "bare": 2688,
+          "head": 125336
+        },
+        {
+          "paint_off": 3271,
+          "bare": 2573,
+          "head": 127635
+        }
+      ]
+    },
+    "px_mm": 2.62,
+    "moved_mm": {
+      "mean": 3.96,
+      "most": 14.35
+    },
+    "outline_points": 4035,
+    "base_mesh_sha": "252eb095ec0ddae8",
+    "seconds": 54.84
+  }
 }
