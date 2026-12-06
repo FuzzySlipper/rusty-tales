@@ -1021,13 +1021,35 @@ public static class DefinitionReader
                         }
                     }
 
+                    if (trigger.TryGetProperty("close_cells", out JsonElement closeCells))
+                    {
+                        int ci = 0;
+                        foreach (JsonElement cell in closeCells.EnumerateArray())
+                        {
+                            CheckInside(width, height, cell[0].GetInt32(), cell[1].GetInt32(), $"{path}.close_cells[{ci}]");
+                            ci++;
+                        }
+                    }
+
+                    if (trigger.TryGetProperty("toggle_cells", out JsonElement toggleCells))
+                    {
+                        int ci = 0;
+                        foreach (JsonElement cell in toggleCells.EnumerateArray())
+                        {
+                            CheckInside(width, height, cell[0].GetInt32(), cell[1].GetInt32(), $"{path}.toggle_cells[{ci}]");
+                            ci++;
+                        }
+                    }
+
                     if (!trigger.TryGetProperty("open", out _)
                         && !trigger.TryGetProperty("open_cells", out _)
+                        && !trigger.TryGetProperty("close_cells", out _)
+                        && !trigger.TryGetProperty("toggle_cells", out _)
                         && !trigger.TryGetProperty("set", out _)
                         && !trigger.TryGetProperty("event", out _)
                         && !trigger.TryGetProperty("text", out _))
                     {
-                        Error("area.trigger", path, "An area trigger needs at least one of \"open\", \"open_cells\", \"set\", \"event\", or \"text\".");
+                        Error("area.trigger", path, "An area trigger needs at least one of \"open\", \"open_cells\", \"close_cells\", \"toggle_cells\", \"set\", \"event\", or \"text\".");
                     }
 
                     ti++;

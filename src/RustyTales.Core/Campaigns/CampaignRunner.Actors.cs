@@ -617,7 +617,7 @@ public sealed partial class CampaignRunner
                 return new CellTraits(Passable: false, MoveCost: 1, BlocksSight: true, IsDoor: false);
             }
 
-            bool blocksSight = tilemap is not null && tilemap.TraitsAt(cell).BlocksSight;
+            bool blocksSight = runner.DoesCellBlockSight(area, tilemap, cell.X, cell.Y);
             return new CellTraits(Passable: true, MoveCost: 1, BlocksSight: blocksSight, IsDoor: false);
         }
 

@@ -131,7 +131,53 @@ public sealed partial class CampaignRunner
                 {
                     int cx = cell[0].GetInt32();
                     int cy = cell[1].GetInt32();
-                    _state.OpenedCells.Add(_state.CellKey(area, cx, cy));
+                    string cellKey = _state.CellKey(area, cx, cy);
+                    _state.ClosedCells.Remove(cellKey);
+                    _state.OpenedCells.Add(cellKey);
+                }
+            }
+
+            if (trigger.TryGetProperty("close_cells", out JsonElement closeCells))
+            {
+                foreach (JsonElement cell in closeCells.EnumerateArray())
+                {
+                    int cx = cell[0].GetInt32();
+                    int cy = cell[1].GetInt32();
+                    string cellKey = _state.CellKey(area, cx, cy);
+                    _state.OpenedCells.Remove(cellKey);
+                    if (IsTilemapCellPassableWithoutOverrides(area, cx, cy))
+                    {
+                        _state.ClosedCells.Add(cellKey);
+                    }
+                }
+            }
+
+            if (trigger.TryGetProperty("toggle_cells", out JsonElement toggleCells))
+            {
+                foreach (JsonElement cell in toggleCells.EnumerateArray())
+                {
+                    int cx = cell[0].GetInt32();
+                    int cy = cell[1].GetInt32();
+                    string cellKey = _state.CellKey(area, cx, cy);
+                    bool defaultPassable = IsTilemapCellPassableWithoutOverrides(area, cx, cy);
+                    bool currentlyOpen = !_state.ClosedCells.Contains(cellKey)
+                        && (_state.OpenedCells.Contains(cellKey) || defaultPassable);
+                    if (currentlyOpen)
+                    {
+                        _state.OpenedCells.Remove(cellKey);
+                        if (defaultPassable)
+                        {
+                            _state.ClosedCells.Add(cellKey);
+                        }
+                    }
+                    else
+                    {
+                        _state.ClosedCells.Remove(cellKey);
+                        if (!defaultPassable)
+                        {
+                            _state.OpenedCells.Add(cellKey);
+                        }
+                    }
                 }
             }
 

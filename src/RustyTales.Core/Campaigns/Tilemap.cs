@@ -13,6 +13,9 @@ public sealed record TileAutotileRule(
     IReadOnlySet<char> ConnectsTo,
     bool OutOfBoundsSame);
 
+/// <summary>Conditional rendered frame override declared in a tile's <c>tile_when</c> list.</summary>
+public sealed record TileFrameOverride(string WhenPath, int Frame);
+
 /// <summary>One semantic tile entry in a compiled <see cref="TilesetDefinition"/>.</summary>
 public sealed record TileGlyph(
     char Glyph,
@@ -26,7 +29,8 @@ public sealed record TileGlyph(
     int MoveCost = 1,
     bool BlocksSight = false,
     string? PassableWhenPath = null,
-    string? OnStepPath = null);
+    string? OnStepPath = null,
+    IReadOnlyList<TileFrameOverride>? TileWhen = null);
 
 /// <summary>A validated, compiled tileset definition bound to its sheet asset geometry.</summary>
 public sealed class TilesetDefinition
@@ -55,6 +59,7 @@ public sealed class TilesetDefinition
         Tiles = tiles;
         HasConditionalPassability = tiles.Values.Any(tile => tile.PassableWhenPath is not null);
         HasStepEffects = tiles.Values.Any(tile => tile.OnStepPath is not null);
+        HasDynamicTiles = tiles.Values.Any(tile => tile.TileWhen is { Count: > 0 });
     }
 
     public Definition Definition { get; }
@@ -82,6 +87,9 @@ public sealed class TilesetDefinition
 
     /// <summary>Whether any tile in this tileset declares an <c>on_step</c> effect.</summary>
     public bool HasStepEffects { get; }
+
+    /// <summary>Whether any tile in this tileset declares conditional <c>tile_when</c> frame overrides.</summary>
+    public bool HasDynamicTiles { get; }
 }
 
 /// <summary>One resolved cell on one tilemap layer.</summary>

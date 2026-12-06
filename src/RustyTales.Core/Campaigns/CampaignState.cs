@@ -57,6 +57,9 @@ public sealed class CampaignState
     /// <summary>Wall or barrier cells opened by puzzle-room floor triggers, as "module:area@x,y".</summary>
     public HashSet<string> OpenedCells { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>Normally passable cells closed by reversible floor triggers, as "module:area@x,y".</summary>
+    public HashSet<string> ClosedCells { get; } = new(StringComparer.Ordinal);
+
     public string CellKey(Definition area, int x, int y) => $"{area.QualifiedId}@{x},{y}";
 
     public bool HasOpenedCellsIn(Definition area)
@@ -68,6 +71,17 @@ public sealed class CampaignState
 
         string prefix = $"{area.QualifiedId}@";
         return OpenedCells.Any(key => key.StartsWith(prefix, StringComparison.Ordinal));
+    }
+
+    public bool HasClosedCellsIn(Definition area)
+    {
+        if (ClosedCells.Count == 0)
+        {
+            return false;
+        }
+
+        string prefix = $"{area.QualifiedId}@";
+        return ClosedCells.Any(key => key.StartsWith(prefix, StringComparison.Ordinal));
     }
 
     /// <summary>Values for an area, created by campaign start or save loading.</summary>

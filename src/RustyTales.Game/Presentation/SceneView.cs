@@ -26,6 +26,7 @@ internal sealed class SceneView : IDisposable
     private const ulong AreaObject = 1;
     private const ulong BackdropObject = 2;
     private const ulong PartyLeaderObject = 3;
+    private const ulong FogObject = 4;
     private const ulong PartyLeaderVdtmObject = 16;
     private const ulong PartyLeaderHeadObject = 17;
     private const ulong PropObjects = 10_000;
@@ -45,6 +46,7 @@ internal sealed class SceneView : IDisposable
     private readonly ModuleLibrary _library;
     private readonly Camera _camera;
     private readonly Material _plain;
+    private readonly Material _fogMaterial;
     private readonly Light _hemisphereLight;
     private readonly Light _torchLight;
     private readonly Dictionary<string, Art> _art = [];
@@ -59,8 +61,14 @@ internal sealed class SceneView : IDisposable
     private bool _showingArea;
     private bool _showingOverhead;
     private bool _isDark;
+    private string? _lightKey;
+    private bool _overheadTorchEnabled;
+    private Vector3 _overheadTorchColor = new(1.0f, 0.80f, 0.54f);
+    private float _overheadTorchIntensity = 1.9f;
+    private float _overheadTorchRange = 7.0f;
     private ResolvedTilemap? _overheadTilemap;
     private string? _areaKey;
+    private string? _fogKey;
     private string? _cameraAreaId;
     private Vector3 _cameraFrom;
     private Vector3 _cameraTo;
@@ -70,6 +78,11 @@ internal sealed class SceneView : IDisposable
     private bool _hasCameraPose;
     private MeshResource? _mesh;
     private Appearance? _area;
+    private Material? _overheadTileMaterial;
+    private RenderResource? _overheadTileTexture;
+    private string? _overheadTintKey;
+    private MeshResource? _fogMesh;
+    private Appearance? _fog;
     private Appearance? _partyLeader;
     private VdtmFigure? _partyLeaderVdtm;
     private SpritePlayback? _partyLeaderPlayback;
@@ -93,6 +106,7 @@ internal sealed class SceneView : IDisposable
         engine.CameraView.SetViewportAnchor(new CameraViewportAnchorRequest(_camera, ViewAnchor));
         engine.CameraView.SetBackgroundColor(new SetBackgroundColorRequest(new Color(0.004f, 0.004f, 0.008f, 1)));
         _plain = engine.Graphics.CreateMaterial(new MaterialRequest(new Color(0.25f, 0.24f, 0.22f, 1), default, 0.95f, new Color(1, 1, 1, 1), Vector3.Zero, 0, false));
+        _fogMaterial = engine.Graphics.CreateMaterial(new MaterialRequest(new Color(0.004f, 0.004f, 0.008f, 1), default, 1.0f, new Color(1, 1, 1, 1), Vector3.Zero, 0, false) with { Unlit = true });
         // Hemisphere lighting illuminates both upward-facing floors and downward-facing dungeon ceilings.
         _hemisphereLight = engine.Graphics.CreateLight(new LightRequest(
             HemisphereLightId,
@@ -171,7 +185,8 @@ internal sealed class SceneView : IDisposable
             {
                 _showingArea = true;
                 bool dark = runner.IsDarkAtParty();
-                SetDarkness(dark);
+                AreaLighting lighting = runner.EvaluateLighting(state.Area);
+                ApplyLighting(dark, lighting);
                 ResolvedTilemap? overheadTm = null;
                 bool isOverhead = AutoTiler.ViewOf(state.Area) == "overhead"
                     && rules.AreaTilemaps.TryGetValue(state.Area, out overheadTm);
@@ -179,17 +194,21 @@ internal sealed class SceneView : IDisposable
                 _overheadTilemap = isOverhead ? overheadTm : null;
 
                 ShowArea(rules, session.Set, runner, state.Area, facts);
-                ShowProps(runner, state.Area, facts, dark);
-                ShowActors(rules, session.Set, runner, state.Area, facts, dark);
+                UpdateOverheadTileTint(lighting);
+                ShowProps(runner, state.Area, facts, dark, lighting);
+                ShowActors(rules, session.Set, runner, state.Area, facts, dark, lighting);
                 if (isOverhead)
                 {
-                    UpdateTorch(false, Vector3.Zero);
+                    ShowOverheadFog(runner, state.Area, overheadTm!, lighting, facts);
                     SetOverheadCamera(state.Area.QualifiedId, new Vector3(state.X + 0.5f, 0f, state.Y + 0.5f), state.Facing);
+                    ConfigureOverheadTorch(dark, lighting, CurrentCameraEye());
                     ShowPartyLeader(rules, session.Set, runner, state, facts);
                     FitOverheadCamera(force: true);
                 }
                 else
                 {
+                    _overheadTorchEnabled = false;
+                    RetireFog();
                     RetirePartyLeader();
                     SetFirstPersonCamera(state.Area.QualifiedId, new Vector3(state.X + 0.5f, (float)EyeHeight, state.Y + 0.5f), (int)state.Facing * 90);
                 }
@@ -243,7 +262,9 @@ internal sealed class SceneView : IDisposable
 
         if (!_showingArea)
         {
-            SetDarkness(false);
+            ApplyLighting(false, null);
+            _overheadTorchEnabled = false;
+            RetireFog();
             StopPicture();
             RetirePartyLeader();
             UpdateTorch(false, Vector3.Zero);
@@ -416,6 +437,12 @@ internal sealed class SceneView : IDisposable
 
         _cameraTweenStep++;
         FitOverheadCamera(force: true);
+        Vector3 spot = CurrentCameraEye();
+        if (_overheadTorchEnabled)
+        {
+            UpdateOverheadTorchPosition(spot);
+        }
+
         if (_partyLeaderVdtm is not null && _partyLeaderArt is SpriteArt walkArt)
         {
             string clip = _cameraTweenStep < CameraTweenSteps && walkArt.Vdtm?.HasClip("walk") == true
@@ -426,7 +453,6 @@ internal sealed class SceneView : IDisposable
 
         if (_partyLeader is not null || _partyLeaderVdtm is not null)
         {
-            Vector3 spot = CurrentCameraEye();
             Transform placement = PartyLeaderTransform(spot);
             bool updated = false;
             for (int i = 0; i < _published.Length; i++)
@@ -583,22 +609,60 @@ internal sealed class SceneView : IDisposable
         _partyLeaderKey = null;
     }
 
-    private void SetDarkness(bool dark)
+    private void ApplyLighting(bool dark, AreaLighting? lighting)
     {
-        if (dark == _isDark)
+        _isDark = dark;
+        float intensity;
+        float exposure;
+        Vector3 skyColor;
+        Vector3 groundColor;
+        if (dark)
+        {
+            intensity = 0.02f;
+            exposure = 1.0f;
+            skyColor = new Vector3(0.86f, 0.82f, 0.76f);
+            groundColor = new Vector3(0.76f, 0.68f, 0.60f);
+        }
+        else if (lighting is { HasLighting: true })
+        {
+            float clamped = Math.Clamp(lighting.Ambient, 0f, 1f);
+            intensity = 0.02f + (MathF.Pow(clamped, 1.6f) * 0.63f);
+            exposure = 0.14f + (clamped * 0.86f);
+            if (TryParseHexColor(lighting.Tint, out Vector3 tint))
+            {
+                skyColor = tint;
+                groundColor = tint * 0.85f;
+            }
+            else
+            {
+                skyColor = new Vector3(0.86f, 0.82f, 0.76f);
+                groundColor = new Vector3(0.76f, 0.68f, 0.60f);
+            }
+        }
+        else
+        {
+            intensity = 0.65f;
+            exposure = 1.0f;
+            skyColor = new Vector3(0.86f, 0.82f, 0.76f);
+            groundColor = new Vector3(0.76f, 0.68f, 0.60f);
+        }
+
+        string key = $"{intensity:F3}|{exposure:F3}|{skyColor.X:F3},{skyColor.Y:F3},{skyColor.Z:F3}|{groundColor.X:F3},{groundColor.Y:F3},{groundColor.Z:F3}";
+        if (key == _lightKey)
         {
             return;
         }
 
-        _isDark = dark;
+        _lightKey = key;
+        _engine.CameraView.SetToneMapping(new ToneMappingRequest(ToneMappingOperator.None, exposure));
         _engine.Graphics.UpdateLight(new LightUpdateRequest(_hemisphereLight, new LightRequest(
             HemisphereLightId,
             false,
             0,
             new LightDescriptor(
                 LightKind.Hemisphere,
-                new Vector3(0.86f, 0.82f, 0.76f),
-                dark ? 0.02f : 0.65f,
+                skyColor,
+                intensity,
                 true,
                 Vector3.Zero,
                 -Vector3.UnitY,
@@ -611,7 +675,117 @@ internal sealed class SceneView : IDisposable
                 0,
                 0,
                 false,
-                new Vector3(0.76f, 0.68f, 0.60f)))));
+                groundColor))));
+    }
+
+    private void UpdateOverheadTileTint(AreaLighting lighting)
+    {
+        if (_overheadTileMaterial is null || _overheadTileTexture is null)
+        {
+            return;
+        }
+
+        Color tintColor = new(1, 1, 1, 1);
+        if (lighting.HasLighting && TryParseHexColor(lighting.Tint, out Vector3 tint))
+        {
+            // Blend gently toward the authored tint in linear space so dusk amber / moonlight blue / crimson
+            // read unmistakably on pixel-art tiles without crushing texture detail.
+            float r = 0.25f + (0.75f * tint.X);
+            float g = 0.25f + (0.75f * tint.Y);
+            float b = 0.25f + (0.75f * tint.Z);
+            tintColor = new Color(r, g, b, 1f);
+        }
+
+        string key = $"{tintColor.R:F3},{tintColor.G:F3},{tintColor.B:F3}";
+        if (key == _overheadTintKey)
+        {
+            return;
+        }
+
+        _overheadTintKey = key;
+        _engine.Graphics.UpdateMaterial(new MaterialUpdateRequest(
+            _overheadTileMaterial,
+            new MaterialRequest(
+                tintColor,
+                _overheadTileTexture,
+                0.95f,
+                new Color(1, 1, 1, 1),
+                Vector3.Zero,
+                0,
+                false,
+                MaterialAlphaMode.Mask,
+                0.5f)));
+    }
+
+    private void ConfigureOverheadTorch(bool dark, AreaLighting lighting, Vector3 spot)
+    {
+        if (dark || !lighting.HasLighting || !lighting.HasTorch)
+        {
+            _overheadTorchEnabled = false;
+            UpdateTorch(false, Vector3.Zero);
+            return;
+        }
+
+        _overheadTorchEnabled = true;
+        _overheadTorchColor = new Vector3(1.0f, 0.70f, 0.28f);
+        _overheadTorchIntensity = Math.Clamp(((1f - lighting.Ambient) * 14.0f) + 1.5f, 1.5f, 15.0f);
+        _overheadTorchRange = lighting.EffectiveRadius > 0
+            ? Math.Max(3.5f, (lighting.EffectiveRadius * 1.45f) + 1.0f)
+            : 7.5f;
+
+        UpdateOverheadTorchPosition(spot);
+    }
+
+    private void UpdateOverheadTorchPosition(Vector3 spot)
+    {
+        Vector3 position = new(spot.X, 1.9f, spot.Z);
+        _engine.Graphics.UpdateLight(new LightUpdateRequest(_torchLight, new LightRequest(
+            TorchLightId,
+            false,
+            0,
+            new LightDescriptor(
+                LightKind.Point,
+                _overheadTorchColor,
+                _overheadTorchIntensity,
+                true,
+                position,
+                -Vector3.UnitY,
+                true,
+                _overheadTorchRange,
+                1.5f,
+                0,
+                0,
+                LightShadowIntent.Disabled))));
+    }
+
+    private static bool TryParseHexColor(string? hex, out Vector3 rgb)
+    {
+        rgb = Vector3.One;
+        if (string.IsNullOrWhiteSpace(hex) || hex[0] != '#')
+        {
+            return false;
+        }
+
+        string body = hex[1..];
+        if (body.Length == 3
+            && int.TryParse(body[0..1], System.Globalization.NumberStyles.HexNumber, null, out int r3)
+            && int.TryParse(body[1..2], System.Globalization.NumberStyles.HexNumber, null, out int g3)
+            && int.TryParse(body[2..3], System.Globalization.NumberStyles.HexNumber, null, out int b3))
+        {
+            rgb = new Vector3((r3 * 17) / 255f, (g3 * 17) / 255f, (b3 * 17) / 255f);
+            return true;
+        }
+
+        if ((body.Length == 6 || body.Length == 8)
+            && int.TryParse(body[0..2], System.Globalization.NumberStyles.HexNumber, null, out int r6)
+            && int.TryParse(body[2..4], System.Globalization.NumberStyles.HexNumber, null, out int g6)
+            && int.TryParse(body[4..6], System.Globalization.NumberStyles.HexNumber, null, out int b6))
+        {
+            rgb = new Vector3(r6 / 255f, g6 / 255f, b6 / 255f);
+            return true;
+        }
+
+        return false;
     }
 
     private void UpdateTorch(bool enabled, Vector3 eye)
@@ -720,6 +894,7 @@ internal sealed class SceneView : IDisposable
         _vdtmShader?.Dispose();
         _torchLight.Dispose();
         _hemisphereLight.Dispose();
+        _fogMaterial.Dispose();
         _plain.Dispose();
         _camera.Dispose();
     }
@@ -727,12 +902,24 @@ internal sealed class SceneView : IDisposable
     private void ShowArea(RuleSet rules, ModuleSet set, CampaignRunner runner, Definition area, List<AppearanceFact> facts)
     {
         Definition? wallSet = area.Json.TryGetProperty("wall_set", out _) ? rules.Reference(area, "$.wall_set") : null;
-        string key = $"{area.QualifiedId}@{set.LoadOrder.First(loaded => loaded.Manifest.Id == area.Module).Manifest.Source.Identity}@{string.Join(',', runner.State.FoundSecrets.Order(StringComparer.Ordinal))}@{string.Join(',', runner.State.OpenedDoors.Order(StringComparer.Ordinal))}@{string.Join(',', runner.State.OpenedCells.Order(StringComparer.Ordinal))}";
+        IReadOnlyDictionary<char, int>? frameOverrides = runner.ResolveDynamicTileFrames(area);
+        string overridesKey = frameOverrides is { Count: > 0 }
+            ? string.Join(',', frameOverrides.OrderBy(entry => entry.Key).Select(entry => $"{entry.Key}:{entry.Value}"))
+            : "";
+        string key = $"{area.QualifiedId}@{set.LoadOrder.First(loaded => loaded.Manifest.Id == area.Module).Manifest.Source.Identity}@{string.Join(',', runner.State.FoundSecrets.Order(StringComparer.Ordinal))}@{string.Join(',', runner.State.OpenedDoors.Order(StringComparer.Ordinal))}@{string.Join(',', runner.State.OpenedCells.Order(StringComparer.Ordinal))}@{string.Join(',', runner.State.ClosedCells.Order(StringComparer.Ordinal))}@{overridesKey}";
         if (key != _areaKey)
         {
             RetireArea();
             _areaKey = key;
-            Build(rules, set, runner.PlayerMap(area), area, wallSet, OpenedCellsIn(runner.State, area));
+            Build(
+                rules,
+                set,
+                runner.PlayerMap(area),
+                area,
+                wallSet,
+                CellsIn(runner.State.OpenedCells, area),
+                CellsIn(runner.State.ClosedCells, area),
+                frameOverrides);
             BuildProps(rules, set, area);
             BuildActors(rules, set, area);
         }
@@ -741,6 +928,58 @@ internal sealed class SceneView : IDisposable
         {
             facts.Add(new AppearanceFact(AreaObject, false, 0, Placed, _area, true, RenderLayer.Scene));
         }
+    }
+
+    private void ShowOverheadFog(
+        CampaignRunner runner,
+        Definition area,
+        ResolvedTilemap tilemap,
+        AreaLighting lighting,
+        List<AppearanceFact> facts)
+    {
+        if (lighting.VisibleCells is null)
+        {
+            RetireFog();
+            return;
+        }
+
+        string key = $"{area.QualifiedId}@{runner.State.X},{runner.State.Y}@{lighting.EffectiveRadius}@{lighting.LineOfSight}@{string.Join(',', runner.State.OpenedCells.Order(StringComparer.Ordinal))}@{string.Join(',', runner.State.ClosedCells.Order(StringComparer.Ordinal))}";
+        if (key != _fogKey)
+        {
+            RetireFog();
+            _fogKey = key;
+            float fogY = Math.Max(0.03f, (tilemap.Layers.Count * 0.01f) + 0.01f);
+            AreaGeometry fogGeo = AreaMesh.ShadowMask(tilemap.Width, tilemap.Height, fogY, lighting.VisibleCells);
+            if (fogGeo.Indices.Length > 0)
+            {
+                _fogMesh = _engine.Graphics.CreateMeshResource(new MeshResourceCreateRequest(
+                    fogGeo.Positions,
+                    fogGeo.Normals,
+                    fogGeo.Uvs,
+                    fogGeo.Indices,
+                    fogGeo.Groups.Select(group => new MeshGroup(group.Slot, group.Start, group.Count)).ToArray(),
+                    fogGeo.Groups.Select(group => new MeshMaterialBinding(group.Slot, _fogMaterial)).ToArray()));
+                _fog = _engine.Graphics.CreateMeshAppearance(_fogMesh);
+            }
+        }
+
+        if (_fog is not null)
+        {
+            facts.Add(new AppearanceFact(FogObject, false, 0, Placed, _fog, true, RenderLayer.Scene));
+        }
+    }
+
+    private void RetireFog()
+    {
+        if (_fog is not null)
+        {
+            _retired.Add(_fog);
+            _retired.Add(_fogMesh!);
+        }
+
+        _fog = null;
+        _fogMesh = null;
+        _fogKey = null;
     }
 
     /// <summary>Each cell's prop, standing at the cell's centre as a billboard turned to the camera.</summary>
@@ -763,19 +1002,21 @@ internal sealed class SceneView : IDisposable
             }
 
             JsonElement at = cell.GetProperty("at");
+            int cellX = at[0].GetInt32();
+            int cellY = at[1].GetInt32();
             bool overhead = AutoTiler.ViewOf(area) == "overhead";
             Appearance figure = overhead ? art.CreateFigure(BillboardMode.Spherical) : art.CreateFigure();
-            Transform placement = new(new Vector3(at[0].GetInt32() + 0.5f, overhead ? 0.04f : 0f, at[1].GetInt32() + 0.5f), Quaternion.Identity, art.Scale(art.FacesRight));
-            _props.Add(new Prop(figure, art.Play(figure, "idle"), placement, cellIndex));
+            Transform placement = new(new Vector3(cellX + 0.5f, overhead ? 0.04f : 0f, cellY + 0.5f), Quaternion.Identity, art.Scale(art.FacesRight));
+            _props.Add(new Prop(figure, art.Play(figure, "idle"), placement, cellIndex, cellX, cellY));
         }
     }
 
-    private void ShowProps(CampaignRunner runner, Definition area, List<AppearanceFact> facts, bool dark)
+    private void ShowProps(CampaignRunner runner, Definition area, List<AppearanceFact> facts, bool dark, AreaLighting lighting)
     {
         ulong id = PropObjects;
         foreach (Prop prop in _props)
         {
-            bool there = !dark && runner.IsCellPropVisible(area, prop.CellIndex);
+            bool there = !dark && runner.IsCellPropVisible(area, prop.CellIndex) && runner.IsCellVisible(prop.X, prop.Y, lighting);
             facts.Add(new AppearanceFact(id++, false, 0, prop.Placement, prop.Figure, there, RenderLayer.Scene));
         }
     }
@@ -805,7 +1046,7 @@ internal sealed class SceneView : IDisposable
         }
     }
 
-    private void ShowActors(RuleSet rules, ModuleSet set, CampaignRunner runner, Definition area, List<AppearanceFact> facts, bool dark)
+    private void ShowActors(RuleSet rules, ModuleSet set, CampaignRunner runner, Definition area, List<AppearanceFact> facts, bool dark, AreaLighting lighting)
     {
         if (_actors.Count == 0)
         {
@@ -818,7 +1059,7 @@ internal sealed class SceneView : IDisposable
         for (int i = 0; i < _actors.Count; i++)
         {
             ActorVisual visual = _actors[i];
-            if (!dark && active.TryGetValue(visual.Id, out ActiveActor? actor))
+            if (!dark && active.TryGetValue(visual.Id, out ActiveActor? actor) && runner.IsCellVisible(actor.X, actor.Y, lighting))
             {
                 if (actor.Sprite != visual.Sprite && SpriteArtOf(rules, set, actor.Sprite) is SpriteArt nextArt)
                 {
@@ -871,12 +1112,21 @@ internal sealed class SceneView : IDisposable
         }
 
         _actors.Clear();
+        RetireFog();
         if (_area is not null)
         {
             _retired.Add(_area);
             _retired.Add(_mesh!);
         }
 
+        if (_overheadTileMaterial is not null)
+        {
+            _retired.Add(_overheadTileMaterial);
+            _overheadTileMaterial = null;
+        }
+
+        _overheadTileTexture = null;
+        _overheadTintKey = null;
         _area = null;
         _mesh = null;
     }
@@ -891,16 +1141,16 @@ internal sealed class SceneView : IDisposable
         _retired.Clear();
     }
 
-    private static HashSet<(int X, int Y)>? OpenedCellsIn(CampaignState state, Definition area)
+    private static HashSet<(int X, int Y)>? CellsIn(IReadOnlyCollection<string> cellKeys, Definition area)
     {
-        if (state.OpenedCells.Count == 0)
+        if (cellKeys.Count == 0)
         {
             return null;
         }
 
         string prefix = $"{area.QualifiedId}@";
         HashSet<(int X, int Y)>? coords = null;
-        foreach (string key in state.OpenedCells)
+        foreach (string key in cellKeys)
         {
             if (!key.StartsWith(prefix, StringComparison.Ordinal))
             {
@@ -921,14 +1171,42 @@ internal sealed class SceneView : IDisposable
         return coords;
     }
 
-    private void Build(RuleSet rules, ModuleSet set, AreaMap map, Definition area, Definition? wallSet, IReadOnlySet<(int X, int Y)>? openedCells = null)
+    private void Build(
+        RuleSet rules,
+        ModuleSet set,
+        AreaMap map,
+        Definition area,
+        Definition? wallSet,
+        IReadOnlySet<(int X, int Y)>? openedCells = null,
+        IReadOnlySet<(int X, int Y)>? closedCells = null,
+        IReadOnlyDictionary<char, int>? frameOverrides = null)
     {
         if (AutoTiler.ViewOf(area) == "overhead" && rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap))
         {
             Definition sheet = tilemap.Tileset.Sheet;
             Art? tileArt = ArtFor(set, sheet);
-            AreaGeometry tileGeo = AreaMesh.Tilemap(tilemap, sheet, rules.ImageSizes[sheet], openedCells);
-            Material tileMat = tileArt is not null ? tileArt.GetAlphaMaskMaterial(_engine.Graphics) : _plain;
+            AreaGeometry tileGeo = AreaMesh.Tilemap(tilemap, sheet, rules.ImageSizes[sheet], openedCells, closedCells, frameOverrides);
+            Material tileMat;
+            if (tileArt is not null && area.Json.TryGetProperty("lighting", out _))
+            {
+                _overheadTileTexture = tileArt.Texture;
+                _overheadTintKey = null;
+                _overheadTileMaterial = _engine.Graphics.CreateMaterial(new MaterialRequest(
+                    new Color(1, 1, 1, 1),
+                    tileArt.Texture,
+                    0.95f,
+                    new Color(1, 1, 1, 1),
+                    Vector3.Zero,
+                    0,
+                    false,
+                    MaterialAlphaMode.Mask,
+                    0.5f));
+                tileMat = _overheadTileMaterial;
+            }
+            else
+            {
+                tileMat = tileArt is not null ? tileArt.GetAlphaMaskMaterial(_engine.Graphics) : _plain;
+            }
             _mesh = _engine.Graphics.CreateMeshResource(new MeshResourceCreateRequest(
                 tileGeo.Positions,
                 tileGeo.Normals,
@@ -1235,7 +1513,7 @@ internal sealed class SceneView : IDisposable
     }
 
     /// <summary>A cell's prop: its figure and animation, where it stands, and the condition that hides it.</summary>
-    private sealed record Prop(Appearance Figure, SpritePlayback? Playback, Transform Placement, int CellIndex);
+    private sealed record Prop(Appearance Figure, SpritePlayback? Playback, Transform Placement, int CellIndex, int X, int Y);
 
     private sealed record ActorVisual(string Id, Definition Sprite, Appearance Figure, SpritePlayback? Playback, Vector3 Scale, bool Overhead);
 

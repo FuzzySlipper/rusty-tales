@@ -853,7 +853,7 @@ public sealed partial class CampaignRunner
 
         if (area.Json.TryGetProperty("map", out _)
             && _rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? hybridTilemap)
-            && hybridTilemap.Tileset.HasConditionalPassability
+            && (hybridTilemap.Tileset.HasConditionalPassability || _state.HasOpenedCellsIn(area) || _state.HasClosedCellsIn(area))
             && !IsTilemapCellPassable(area, hybridTilemap, x, y, out TileGlyph? hybridBlocker))
         {
             facts.Add(new RefusedFact(hybridBlocker?.PassableWhenPath is not null
@@ -943,6 +943,39 @@ public sealed partial class CampaignRunner
             || _state.PendingVault is not null;
     }
 
+    private bool IsTilemapCellPassableWithoutOverrides(Definition area, int x, int y)
+    {
+        if (!_rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap))
+        {
+            return true;
+        }
+
+        if (x < 0 || y < 0 || x >= tilemap.Width || y >= tilemap.Height)
+        {
+            return false;
+        }
+
+        for (int i = 0; i < tilemap.Layers.Count; i++)
+        {
+            ResolvedTile tile = tilemap.Layers[i].At(x, y);
+            if (tile.Frame < 0)
+            {
+                continue;
+            }
+
+            TileGlyph glyph = tilemap.Tileset.Tiles[tile.Glyph];
+            bool passable = glyph.PassableWhenPath is string path
+                ? IsTrue(tilemap.Tileset.Definition, path)
+                : glyph.Passable;
+            if (!passable)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private bool IsTilemapCellPassable(Definition area, ResolvedTilemap tilemap, int x, int y, out TileGlyph? blockingGlyph)
     {
         blockingGlyph = null;
@@ -951,7 +984,23 @@ public sealed partial class CampaignRunner
             return false;
         }
 
-        if (_state.OpenedCells.Contains(_state.CellKey(area, x, y)))
+        string cellKey = _state.CellKey(area, x, y);
+        if (_state.ClosedCells.Contains(cellKey))
+        {
+            for (int i = tilemap.Layers.Count - 1; i >= 0; i--)
+            {
+                ResolvedTile tile = tilemap.Layers[i].At(x, y);
+                if (tile.Frame >= 0 && tilemap.Tileset.Tiles.TryGetValue(tile.Glyph, out TileGlyph? glyph))
+                {
+                    blockingGlyph = glyph;
+                    break;
+                }
+            }
+
+            return false;
+        }
+
+        if (_state.OpenedCells.Contains(cellKey))
         {
             return true;
         }
@@ -2406,7 +2455,10 @@ public sealed partial class CampaignRunner
             sides.Add($"Stranded here: {string.Join(", ", stranded.Select(entry => entry.Character.Name))} (use recover)");
         }
 
-        IReadOnlyList<(ActiveActor Actor, Facing Direction)> nearbyActors = AdjacentActors();
+        AreaLighting lighting = EvaluateLighting();
+        List<(ActiveActor Actor, Facing Direction)> nearbyActors = AdjacentActors()
+            .Where(entry => IsCellVisible(entry.Actor.X, entry.Actor.Y, lighting))
+            .ToList();
         if (nearbyActors.Count > 0)
         {
             sides.Add($"Nearby: {string.Join(", ", nearbyActors.Select(entry => $"{entry.Actor.Name} ({Facings.Name(entry.Direction)})"))} (use talk)");
@@ -2636,7 +2688,7 @@ public sealed partial class CampaignRunner
     {
         if (!area.Json.TryGetProperty("map", out _)
             && _rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap)
-            && (tilemap.Tileset.HasConditionalPassability || _state.HasOpenedCellsIn(area)))
+            && (tilemap.Tileset.HasConditionalPassability || _state.HasOpenedCellsIn(area) || _state.HasClosedCellsIn(area)))
         {
             bool wrap = area.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.ValueKind == JsonValueKind.True;
             return AreaMap.FromPassability(

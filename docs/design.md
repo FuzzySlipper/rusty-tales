@@ -659,7 +659,9 @@ Combat is built so that no die convention is assumed:
   synthesize an `AreaMap` from tile `passable`/`door` flags (including toroidal
   outer borders when `wrap: true`) so movement, doors, saves, minimap and
   reachability share one owner. Tileset entries may also declare
-  `passable_when` (a boolean campaign/area expression evaluated dynamically
+  `tile_when` (`[{ "when": expr, "tile": frame }]`, where the first matching
+  entry dynamically overrides the rendered tile frame for drawbridges, braziers,
+  or cleansed shrines), `passable_when` (a boolean campaign/area expression evaluated dynamically
   during exploration movement — for example gating ocean on a ship transport
   variable, mountains on flight, or barriers on carried items — while keeping
   static `passable` for tactical combat) and `on_step` (either an `event`
@@ -700,6 +702,16 @@ Combat is built so that no die convention is assumed:
   `antimagic: true` (dispelling step-timed and `"magic"`-tagged conditions on
   entry and blocking field and combat spells while standing there), and
   `spinner: true` (silently rotating party facing deterministically on entry).
+  Areas may also declare a `lighting` object (`ambient` number expression in
+  `0..1`, conditional `tint` list `[{ "when"?, "color": "#rrggbb" }]`, base
+  `light_radius` number expression, `torch_radius` number expression used while
+  any party member carries a `"light"`-tagged condition or equipped item, and
+  `los: true` for overhead line-of-sight using `blocks_sight` tiles and map
+  walls). Core computes the evaluated `AreaLighting` and visible cell set
+  (including toroidal wrapping when `wrap: true`), hiding occluded actors and
+  props from `Look()`, `SessionProjection` and `SceneView`, while the Game
+  drives hemisphere ambient/tint, an overhead party torch point light, and a
+  batched per-tile shadow mask mesh.
 - **Area actors (`actors`, `schedule`, `talk`, and `move_actor`).** Areas may declare named interactive
   NPCs, patrolling guards, stalking threats, or parked vehicles under `actors` (`id`, `name`, `at`, `sprite`,
   `movement: "still" | "wander" | "patrol" | "chase"`, optional `radius`, `waypoints`, `chase_range`,
@@ -735,10 +747,12 @@ Combat is built so that no die convention is assumed:
   inputs are validated atomically before anything is consumed.
 - **Puzzle-room floor triggers (`triggers`) and sealed-room movement.** Both `area` and `encounter` may
   declare floor `triggers` (`id`?, `at`, `when`?, `once`?, `text`?, `set`?,
-  `event`?, plus `open` door / `open_cells` wall coords on `area` and `side`:
+  `event`?, plus `open` door / `open_cells` / `close_cells` / `toggle_cells`
+  wall coords on `area` and `side`:
   `"party"|"monsters"|"any"` + `open` terrain coords on `encounter`). Stepping
-  onto a trigger in an area opens doors or tilemap/wall cells (persisted in
-  `SaveFile` under `opened_cells`), mutates variables, or runs an event;
+  onto a trigger in an area opens, closes or toggles doors and tilemap/wall cells
+  (persisted in `SaveFile` under `opened_cells` and `closed_cells`, and updating
+  overhead LOS sight-blocking immediately), mutates variables, or runs an event;
   stepping onto a trigger during tactical combat clears obstacle cells on the
   live `CombatField` immediately (and survives live-combat save/restore),
   emits a `FieldTriggerFact`, and applies variable updates and post-combat

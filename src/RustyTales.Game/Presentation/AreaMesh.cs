@@ -180,7 +180,9 @@ internal static class AreaMesh
         ResolvedTilemap tilemap,
         Definition sheetAsset,
         (int Width, int Height) sheetSize,
-        IReadOnlySet<(int X, int Y)>? openedCells = null)
+        IReadOnlySet<(int X, int Y)>? openedCells = null,
+        IReadOnlySet<(int X, int Y)>? closedCells = null,
+        IReadOnlyDictionary<char, int>? frameOverrides = null)
     {
         Builder textured = new();
         Builder plain = new();
@@ -206,6 +208,27 @@ internal static class AreaMesh
             }
         }
 
+        int fallbackWallFrame = -1;
+        if (closedCells is { Count: > 0 })
+        {
+            foreach (TileGlyph candidate in ts.Tiles.Values)
+            {
+                if (candidate.Passable)
+                {
+                    continue;
+                }
+
+                int? frameOption = candidate.Tile
+                    ?? (candidate.Variants.Count > 0 ? candidate.Variants[0] : (int?)null)
+                    ?? candidate.Autotile?.BaseFrame;
+                if (frameOption is int wallTile)
+                {
+                    fallbackWallFrame = wallTile;
+                    break;
+                }
+            }
+        }
+
         for (int layerIndex = 0; layerIndex < tilemap.Layers.Count; layerIndex++)
         {
             ResolvedTileLayer layer = tilemap.Layers[layerIndex];
@@ -221,10 +244,15 @@ internal static class AreaMesh
                         continue;
                     }
 
-                    if (openedCells is { Count: > 0 }
+                    if (frameOverrides is not null
+                        && frameOverrides.TryGetValue(resolved.Glyph, out int overrideFrame))
+                    {
+                        frame = overrideFrame;
+                    }
+                    else if (openedCells is { Count: > 0 }
                         && openedCells.Contains((x, z))
-                        && ts.Tiles.TryGetValue(resolved.Glyph, out TileGlyph? glyph)
-                        && !glyph.Passable)
+                        && ts.Tiles.TryGetValue(resolved.Glyph, out TileGlyph? openGlyph)
+                        && !openGlyph.Passable)
                     {
                         if (layerIndex > 0 || fallbackFloorFrame < 0)
                         {
@@ -232,6 +260,16 @@ internal static class AreaMesh
                         }
 
                         frame = fallbackFloorFrame;
+                    }
+                    else if (closedCells is { Count: > 0 }
+                        && closedCells.Contains((x, z))
+                        && ts.Tiles.TryGetValue(resolved.Glyph, out TileGlyph? closeGlyph)
+                        && closeGlyph.Passable)
+                    {
+                        if (layerIndex == 0 && fallbackWallFrame >= 0)
+                        {
+                            frame = fallbackWallFrame;
+                        }
                     }
 
                     int col = frame % ts.Columns;
@@ -244,6 +282,32 @@ internal static class AreaMesh
                         ts.FrameHeight,
                         sheetSize);
                     textured.Flat(x, z, y, Vector3.UnitY, uv);
+                }
+            }
+        }
+
+        return Builder.Join(textured, plain);
+    }
+
+    /// <summary>
+    /// Builds a single batched plain-material shadow mask quad mesh covering every overhead cell
+    /// not present in <paramref name="visibleCells"/> (out-of-radius or occluded by overhead LOS).
+    /// </summary>
+    public static AreaGeometry ShadowMask(
+        int width,
+        int height,
+        float y,
+        IReadOnlySet<(int X, int Y)> visibleCells)
+    {
+        Builder textured = new();
+        Builder plain = new();
+        for (int z = 0; z < height; z++)
+        {
+            for (int x = 0; x < width; x++)
+            {
+                if (!visibleCells.Contains((x, z)))
+                {
+                    plain.Flat(x, z, y, Vector3.UnitY, default);
                 }
             }
         }

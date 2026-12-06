@@ -153,21 +153,34 @@ internal static partial class SessionProjection
                 ["speaker"] = ask.Speaker,
                 ["topics"] = Strings(ask.Topics),
             } : null;
-            Dictionary<string, Facing> adjacentDirections = runner.AdjacentActors()
-                .ToDictionary(entry => entry.Actor.Id, entry => entry.Direction, StringComparer.Ordinal);
-            projection["actors"] = new JsonArray(runner.ActorsInArea().Select(actor =>
+            AreaLighting lighting = runner.EvaluateLighting();
+            projection["lighting"] = new JsonObject
             {
-                bool adjacent = adjacentDirections.TryGetValue(actor.Id, out Facing dir);
-                return (JsonNode)new JsonObject
+                ["hasLighting"] = lighting.HasLighting,
+                ["ambient"] = Math.Round(lighting.Ambient, 3),
+                ["tint"] = lighting.Tint,
+                ["radius"] = lighting.EffectiveRadius,
+                ["hasTorch"] = lighting.HasTorch,
+                ["los"] = lighting.LineOfSight,
+            };
+            Dictionary<string, Facing> adjacentDirections = runner.AdjacentActors()
+                .Where(entry => !runner.IsDarkAtParty() && runner.IsCellVisible(entry.Actor.X, entry.Actor.Y, lighting))
+                .ToDictionary(entry => entry.Actor.Id, entry => entry.Direction, StringComparer.Ordinal);
+            projection["actors"] = new JsonArray(runner.ActorsInArea()
+                .Where(actor => !runner.IsDarkAtParty() && runner.IsCellVisible(actor.X, actor.Y, lighting))
+                .Select(actor =>
                 {
-                    ["id"] = actor.Id,
-                    ["name"] = actor.Name,
-                    ["x"] = actor.X,
-                    ["y"] = actor.Y,
-                    ["adjacent"] = adjacent,
-                    ["direction"] = adjacent ? Facings.Name(dir) : null,
-                };
-            }).ToArray());
+                    bool adjacent = adjacentDirections.TryGetValue(actor.Id, out Facing dir);
+                    return (JsonNode)new JsonObject
+                    {
+                        ["id"] = actor.Id,
+                        ["name"] = actor.Name,
+                        ["x"] = actor.X,
+                        ["y"] = actor.Y,
+                        ["adjacent"] = adjacent,
+                        ["direction"] = adjacent ? Facings.Name(dir) : null,
+                    };
+                }).ToArray());
             IReadOnlyList<RecipeSummary> recipes = runner.AvailableRecipes();
             projection["recipes"] = recipes.Count > 0
                 ? new JsonArray(recipes.Select(recipe => (JsonNode)new JsonObject

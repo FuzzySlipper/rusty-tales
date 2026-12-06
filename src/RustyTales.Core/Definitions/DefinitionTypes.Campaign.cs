@@ -157,9 +157,24 @@ public static partial class DefinitionTypes
         new("text", new TextKind(), false, "Optional narration emitted when the trigger activates."),
         new("open", new TextKind(), false, "Optional area door ID to unlock and open when stepped on."),
         new("open_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional wall/barrier cells [x, y] in this area to open (make passable) when stepped on."),
+        new("close_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional cells [x, y] in this area to close (restore barrier/impassable state) when stepped on."),
+        new("toggle_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional cells [x, y] in this area to toggle between open and closed when stepped on."),
         new("set", new MapKind(new ReferenceKind("variable"), new ExpressionKind(null, Roots.Campaign | Roots.Area)), false, "Optional campaign or area variables to set when stepped on."),
         new("event", new ReferenceKind("event"), false, "Optional event (or lowered scene) to run when stepped on."),
     ]));
+
+    internal static readonly ObjectKind AreaLightingFieldKind = new(
+    [
+        new("ambient", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "Ambient brightness expression evaluated live (0.0 pitch dark to 1.0 full bright; defaults to 1.0)."),
+        new("tint", new ListKind(new ObjectKind(
+        [
+            new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; first matching entry provides the ambient tint color."),
+            new("color", new TextKind(), true, "Ambient tint color as #rgb, #rrggbb or #rrggbbaa (for example \"#4466aa\" for moonlight or \"#ffaa55\" for dusk)."),
+        ])), false, "Optional conditional ambient tint overrides (first matching entry wins)."),
+        new("light_radius", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "Optional base visibility/light radius in tiles (0 means full map visibility)."),
+        new("torch_radius", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "Optional visibility/light radius used instead of light_radius while any active party member has a \"light\"-tagged condition or equipped item."),
+        new("los", new BooleanKind(), false, "If true, enables tile-based overhead line-of-sight visibility using tile blocks_sight flags and map walls."),
+    ]);
 
     internal static readonly ObjectKind TileOnStepFieldKind = new(
     [
@@ -182,6 +197,11 @@ public static partial class DefinitionTypes
             [
                 new("name", new TextKind(), true, "Display name of this tile kind, for example \"Grass\", \"Cobble Road\" or \"Stone Wall\"."),
                 new("tile", new IntegerKind(), false, "Single frame index in the sheet (0-based), or fallback frame when autotile/variants are omitted."),
+                new("tile_when", new ListKind(new ObjectKind(
+                [
+                    new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), true, "Guard expression; first matching entry overrides this tile's rendered frame."),
+                    new("tile", new IntegerKind(), true, "0-based frame index in the sheet used while when holds."),
+                ])), false, "Optional conditional frame overrides evaluated dynamically (for example raised vs lowered drawbridges or lit vs unlit braziers)."),
                 new("variants", new ListKind(new IntegerKind()), false, "Pool of frame indices chosen deterministically by cell coordinates (repeat indices to weight common variants)."),
                 new("autotile", new ObjectKind(
                 [
@@ -240,6 +260,7 @@ public static partial class DefinitionTypes
             new("map", new ListKind(new TextKind()), false, "The edge-wall grid as " + Campaigns.AreaMap.FormatDescription + " Required for first_person areas; optional for overhead areas that define tilemap."),
             new("wrap", new BooleanKind(), false, "If true, stepping across a passable outer border edge wraps toroidally to the opposite edge of the map."),
             new("tilemap", TilemapFieldKind, false, "Multi-layer 2D auto-tiled tilemap. Required for overhead areas without map; optional on areas with map."),
+            new("lighting", AreaLightingFieldKind, false, "Optional dynamic ambient lighting, conditional tint, torch/light radius, and overhead line-of-sight visibility settings."),
             new("party_sprites", PartySpritesFieldKind, false, "Optional conditional figure sheet overrides for the party token in overhead areas (checked before campaign.party_sprites; first matching entry wins)."),
             new("wall_set", new ReferenceKind("asset", "wall_set"), false, "The image the first-person view draws the area with (a wall_set slot: wall and door regions)."),
             new("wandering", new ObjectKind(

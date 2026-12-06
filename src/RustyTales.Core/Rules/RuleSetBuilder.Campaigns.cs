@@ -149,6 +149,7 @@ public sealed partial class RuleSetBuilder
         foreach (Definition area in _rules.OfType(DefinitionTypes.Area))
         {
             CheckAreaActors(area);
+            CheckAreaLighting(area);
         }
 
         foreach (Definition evt in _rules.OfType(DefinitionTypes.Event))
@@ -518,6 +519,26 @@ public sealed partial class RuleSetBuilder
                 cost = 1;
             }
 
+            List<Campaigns.TileFrameOverride> tileWhen = [];
+            if (obj.TryGetProperty("tile_when", out JsonElement tileWhenEl))
+            {
+                int wi = 0;
+                foreach (JsonElement whenEntry in tileWhenEl.EnumerateArray())
+                {
+                    int overrideFrame = whenEntry.GetProperty("tile").GetInt32();
+                    if (overrideFrame < 0 || overrideFrame >= frameCount)
+                    {
+                        Error(tileset, "tileset.frame", $"{at}.tile_when[{wi}].tile", $"Frame {overrideFrame} is outside sheet '{sheet.QualifiedId}' (0..{frameCount - 1}).");
+                    }
+                    else
+                    {
+                        tileWhen.Add(new Campaigns.TileFrameOverride($"{at}.tile_when[{wi}].when", overrideFrame));
+                    }
+
+                    wi++;
+                }
+            }
+
             bool blocksSight = obj.TryGetProperty("blocks_sight", out JsonElement sightEl) && sightEl.GetBoolean();
             glyphs[ch] = new Campaigns.TileGlyph(
                 ch,
@@ -531,7 +552,8 @@ public sealed partial class RuleSetBuilder
                 cost,
                 blocksSight,
                 passableWhenPath,
-                onStepPath);
+                onStepPath,
+                tileWhen.Count > 0 ? tileWhen : null);
         }
 
         _rules.Tilesets[tileset] = new Campaigns.TilesetDefinition(
@@ -2015,6 +2037,29 @@ public sealed partial class RuleSetBuilder
         if (!resolvedTilemap.IsPotentiallyPassable(x, y))
         {
             Error(area, "area.actor", path, $"Actor '{actorId}' at [{x}, {y}] lands on an impassable tile. Place actors on passable tiles.");
+        }
+    }
+
+    private void CheckAreaLighting(Definition area)
+    {
+        if (!area.Json.TryGetProperty("lighting", out JsonElement lighting))
+        {
+            return;
+        }
+
+        if (lighting.TryGetProperty("tint", out JsonElement tints))
+        {
+            int index = 0;
+            foreach (JsonElement tint in tints.EnumerateArray())
+            {
+                string color = tint.GetProperty("color").GetString()!;
+                if (!IsColor(color))
+                {
+                    Error(area, "area.lighting", $"$.lighting.tint[{index}].color", $"'{color}' is not a colour; write #rgb, #rrggbb or #rrggbbaa.");
+                }
+
+                index++;
+            }
         }
     }
 

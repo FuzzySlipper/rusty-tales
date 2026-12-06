@@ -1,0 +1,280 @@
+using System.Text.Json;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Grids;
+
+namespace RustyTales.Core.Campaigns;
+
+/// <summary>Evaluated lighting and overhead visibility state for an area.</summary>
+public sealed record AreaLighting(
+    bool HasLighting,
+    float Ambient,
+    string? Tint,
+    int EffectiveRadius,
+    bool HasTorch,
+    bool LineOfSight,
+    IReadOnlySet<(int X, int Y)>? VisibleCells);
+
+public sealed partial class CampaignRunner
+{
+    /// <summary>
+    /// Evaluates <c>area.lighting</c> (ambient brightness, optional conditional tint, base/torch light radius,
+    /// and tile/edge line-of-sight visible cells) against the current campaign and area state.
+    /// </summary>
+    public AreaLighting EvaluateLighting(Definition? area = null)
+    {
+        Definition targetArea = area ?? _state.Area;
+        bool hasTorch = HasPartyTag("light");
+        if (!targetArea.Json.TryGetProperty("lighting", out JsonElement lighting))
+        {
+            return new AreaLighting(
+                HasLighting: false,
+                Ambient: 1f,
+                Tint: null,
+                EffectiveRadius: 0,
+                HasTorch: hasTorch,
+                LineOfSight: false,
+                VisibleCells: null);
+        }
+
+        float ambient = 1f;
+        if (lighting.TryGetProperty("ambient", out _))
+        {
+            decimal rawAmbient = Evaluate(targetArea, "$.lighting.ambient", null).Number;
+            ambient = Math.Clamp((float)rawAmbient, 0f, 1f);
+        }
+
+        string? tint = null;
+        if (lighting.TryGetProperty("tint", out JsonElement tints))
+        {
+            int index = 0;
+            foreach (JsonElement entry in tints.EnumerateArray())
+            {
+                string path = $"$.lighting.tint[{index}]";
+                if (!entry.TryGetProperty("when", out _) || IsTrue(targetArea, $"{path}.when"))
+                {
+                    tint = entry.GetProperty("color").GetString();
+                    break;
+                }
+
+                index++;
+            }
+        }
+
+        int effectiveRadius = 0;
+        if (hasTorch && lighting.TryGetProperty("torch_radius", out _))
+        {
+            decimal rawTorch = Evaluate(targetArea, "$.lighting.torch_radius", null).Number;
+            effectiveRadius = Math.Max(0, (int)Math.Round(rawTorch, MidpointRounding.AwayFromZero));
+        }
+        else if (lighting.TryGetProperty("light_radius", out _))
+        {
+            decimal rawLight = Evaluate(targetArea, "$.lighting.light_radius", null).Number;
+            effectiveRadius = Math.Max(0, (int)Math.Round(rawLight, MidpointRounding.AwayFromZero));
+        }
+
+        bool los = lighting.TryGetProperty("los", out JsonElement losEl) && losEl.GetBoolean();
+        IReadOnlySet<(int X, int Y)>? visibleCells = null;
+        if (targetArea == _state.Area && (los || effectiveRadius > 0))
+        {
+            visibleCells = ComputeVisibleCells(targetArea, effectiveRadius, los);
+        }
+
+        return new AreaLighting(
+            HasLighting: true,
+            Ambient: ambient,
+            Tint: tint,
+            EffectiveRadius: effectiveRadius,
+            HasTorch: hasTorch,
+            LineOfSight: los,
+            VisibleCells: visibleCells);
+    }
+
+    /// <summary>Whether cell (<paramref name="x"/>, <paramref name="y"/>) is currently visible under <paramref name="lighting"/>.</summary>
+    public bool IsCellVisible(int x, int y, AreaLighting? lighting = null)
+    {
+        AreaLighting resolved = lighting ?? EvaluateLighting();
+        return resolved.VisibleCells is null || resolved.VisibleCells.Contains((x, y));
+    }
+
+    /// <summary>
+    /// Evaluates any conditional <c>tile_when</c> frame overrides on the area's tileset.
+    /// Returns <see langword="null"/> when the area has no dynamic tile overrides currently matching.
+    /// </summary>
+    public IReadOnlyDictionary<char, int>? ResolveDynamicTileFrames(Definition? area = null)
+    {
+        Definition targetArea = area ?? _state.Area;
+        if (!_rules.AreaTilemaps.TryGetValue(targetArea, out ResolvedTilemap? tilemap)
+            || !tilemap.Tileset.HasDynamicTiles)
+        {
+            return null;
+        }
+
+        Dictionary<char, int>? overrides = null;
+        foreach (TileGlyph glyph in tilemap.Tileset.Tiles.Values)
+        {
+            if (glyph.TileWhen is not { Count: > 0 } rules)
+            {
+                continue;
+            }
+
+            foreach (TileFrameOverride entry in rules)
+            {
+                if (IsTrue(tilemap.Tileset.Definition, entry.WhenPath))
+                {
+                    overrides ??= [];
+                    overrides[glyph.Glyph] = entry.Frame;
+                    break;
+                }
+            }
+        }
+
+        return overrides;
+    }
+
+    internal bool DoesCellBlockSight(Definition area, ResolvedTilemap? tilemap, int x, int y)
+    {
+        string cellKey = _state.CellKey(area, x, y);
+        if (_state.OpenedCells.Contains(cellKey))
+        {
+            return false;
+        }
+
+        if (_state.ClosedCells.Contains(cellKey))
+        {
+            return true;
+        }
+
+        return tilemap is not null && tilemap.TraitsAt(new GridCell(x, y)).BlocksSight;
+    }
+
+    private HashSet<(int X, int Y)> ComputeVisibleCells(Definition area, int radius, bool los)
+    {
+        AreaMap map = Map(area);
+        _rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap);
+        bool hasExplicitEdges = area.Json.TryGetProperty("map", out _);
+        VisibilityGrid grid = new(this, area, map, tilemap, hasExplicitEdges);
+
+        int width = map.Width;
+        int height = map.Height;
+        int px = _state.X;
+        int py = _state.Y;
+        int radiusSq = radius * radius;
+        GridCell origin = new(px, py);
+        HashSet<(int X, int Y)> visible = [(px, py)];
+
+        for (int y = 0; y < height; y++)
+        {
+            for (int x = 0; x < width; x++)
+            {
+                if (x == px && y == py)
+                {
+                    continue;
+                }
+
+                int dx = map.Wrap ? ShortestWrapDelta(px, x, width) : x - px;
+                int dy = map.Wrap ? ShortestWrapDelta(py, y, height) : y - py;
+                if (radius > 0 && ((dx * dx) + (dy * dy)) > radiusSq)
+                {
+                    continue;
+                }
+
+                if (los)
+                {
+                    GridCell target = map.Wrap ? new GridCell(px + dx, py + dy) : new GridCell(x, y);
+                    if (!GridSearch.CanSee(grid, origin, target))
+                    {
+                        continue;
+                    }
+                }
+
+                visible.Add((x, y));
+            }
+        }
+
+        return visible;
+    }
+
+    private static int ShortestWrapDelta(int from, int to, int size)
+    {
+        int delta = to - from;
+        if (delta > size / 2)
+        {
+            delta -= size;
+        }
+        else if (delta < -(size / 2))
+        {
+            delta += size;
+        }
+
+        return delta;
+    }
+
+    private static int WrapCoord(int value, int size)
+    {
+        int wrapped = value % size;
+        return wrapped < 0 ? wrapped + size : wrapped;
+    }
+
+    private sealed class VisibilityGrid(
+        CampaignRunner runner,
+        Definition area,
+        AreaMap map,
+        ResolvedTilemap? tilemap,
+        bool hasExplicitEdges) : IGridTopology
+    {
+        public int Width => map.Width;
+
+        public int Height => map.Height;
+
+        public bool AllowsDiagonal => false;
+
+        public bool Contains(GridCell cell) => map.Wrap || map.Contains(cell);
+
+        public CellTraits TraitsAt(GridCell cell)
+        {
+            if (!Contains(cell))
+            {
+                return new CellTraits(Passable: false, MoveCost: 1, BlocksSight: true, IsDoor: false);
+            }
+
+            int x = map.Wrap ? WrapCoord(cell.X, map.Width) : cell.X;
+            int y = map.Wrap ? WrapCoord(cell.Y, map.Height) : cell.Y;
+            bool blocksSight = runner.DoesCellBlockSight(area, tilemap, x, y);
+            return new CellTraits(Passable: true, MoveCost: 1, BlocksSight: blocksSight, IsDoor: false);
+        }
+
+        public bool CanStep(GridCell from, GridCell to) => Contains(from) && Contains(to);
+
+        public bool BlocksSightBetween(GridCell from, GridCell to)
+        {
+            if (!hasExplicitEdges)
+            {
+                return false;
+            }
+
+            if (!Contains(from) || !Contains(to))
+            {
+                return true;
+            }
+
+            int dx = to.X - from.X;
+            int dy = to.Y - from.Y;
+            Facing? facing = (dx, dy) switch
+            {
+                (0, -1) => Facing.North,
+                (1, 0) => Facing.East,
+                (0, 1) => Facing.South,
+                (-1, 0) => Facing.West,
+                _ => null,
+            };
+            if (facing is not Facing dir)
+            {
+                return true;
+            }
+
+            int fx = map.Wrap ? WrapCoord(from.X, map.Width) : from.X;
+            int fy = map.Wrap ? WrapCoord(from.Y, map.Height) : from.Y;
+            return AreaMap.EffectiveEdge(runner.EdgeFor(map, fx, fy, dir), dir) != Edge.Open;
+        }
+    }
+}
