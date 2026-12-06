@@ -104,6 +104,8 @@ public static class CharacterFile
         new("conditions", new Definitions.ListKind(new Definitions.ReferenceKind("condition")), true, "Held conditions."),
         new("condition_expiry", new Definitions.MapKind(new Definitions.ReferenceKind("condition"), new Definitions.NumberKind()), false, "Absolute fictional campaign days when held durable conditions end; every key must also be in conditions."),
         new("condition_expiry_steps", new Definitions.MapKind(new Definitions.ReferenceKind("condition"), new Definitions.IntegerKind()), false, "Absolute exploration step count when held step-timed durable conditions end; every key must also be in conditions."),
+        new("condition_rounds", new Definitions.MapKind(new Definitions.ReferenceKind("condition"), new Definitions.NumberKind()), false, "Remaining combat rounds for held round-timed conditions; every key must also be in conditions."),
+        new("condition_values", new Definitions.MapKind(new Definitions.ReferenceKind("condition"), new Definitions.MapKind(new Definitions.TextKind(), new Definitions.NumberKind())), false, "Explicit numeric values bound to held conditions; every key must also be in conditions."),
         new("portrait", new Definitions.ReferenceKind("asset", "picture"), false, "Portrait art (a picture slot; use the portrait tag to mark chooser art)."),
         new("look", new Definitions.ObjectKind(
         [
@@ -404,6 +406,34 @@ public static class CharacterFile
                 foreach ((Definition condition, long steps) in character.ConditionExpirySteps.OrderBy(entry => entry.Key.QualifiedId, StringComparer.Ordinal))
                 {
                     writer.WriteNumber(condition.QualifiedId, steps);
+                }
+
+                writer.WriteEndObject();
+            }
+
+            if (character.ConditionRounds.Count > 0)
+            {
+                writer.WriteStartObject("condition_rounds");
+                foreach ((Definition condition, decimal rounds) in character.ConditionRounds.OrderBy(entry => entry.Key.QualifiedId, StringComparer.Ordinal))
+                {
+                    writer.WriteNumber(condition.QualifiedId, rounds);
+                }
+
+                writer.WriteEndObject();
+            }
+
+            if (character.ConditionValues.Count > 0)
+            {
+                writer.WriteStartObject("condition_values");
+                foreach ((Definition condition, Dictionary<string, decimal> values) in character.ConditionValues.OrderBy(entry => entry.Key.QualifiedId, StringComparer.Ordinal))
+                {
+                    writer.WriteStartObject(condition.QualifiedId);
+                    foreach ((string key, decimal val) in values.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+                    {
+                        writer.WriteNumber(key, val);
+                    }
+
+                    writer.WriteEndObject();
                 }
 
                 writer.WriteEndObject();
@@ -740,6 +770,8 @@ public static class CharacterFile
             ReadList(root, "conditions", DefinitionTypes.Condition, character.Conditions);
             ReadConditionExpiry(root, character);
             ReadConditionExpirySteps(root, character);
+            ReadConditionRounds(root, character);
+            ReadConditionValues(root, character);
             ReadList(root, "spells", DefinitionTypes.Spell, character.Spells);
             bool allowRetainedSpells = CharacterMutations.AllowsRetainedSpells(_rules);
             for (int index = 0; index < character.Spells.Count; index++)
@@ -933,6 +965,94 @@ public static class CharacterFile
                 }
 
                 character.ConditionExpirySteps[condition] = steps;
+            }
+        }
+
+        private void ReadConditionRounds(JsonElement root, Character character)
+        {
+            if (!root.TryGetProperty("condition_rounds", out JsonElement roundsEl))
+            {
+                return;
+            }
+
+            if (roundsEl.ValueKind != JsonValueKind.Object)
+            {
+                Error("$.condition_rounds", "condition_rounds must be an object mapping condition IDs to remaining rounds.");
+                return;
+            }
+
+            foreach (JsonProperty entry in roundsEl.EnumerateObject())
+            {
+                string path = $"$.condition_rounds.{entry.Name}";
+                Definition? condition = Resolve(entry.Name, path, DefinitionTypes.Condition);
+                if (condition is null)
+                {
+                    continue;
+                }
+
+                if (entry.Value.ValueKind != JsonValueKind.Number || !entry.Value.TryGetDecimal(out decimal rounds) || rounds <= 0)
+                {
+                    Error(path, "condition_rounds values must be positive numbers.");
+                    continue;
+                }
+
+                if (!character.Conditions.Contains(condition))
+                {
+                    Error(path, $"{condition.QualifiedId} is in condition_rounds but not in conditions.");
+                    continue;
+                }
+
+                character.ConditionRounds[condition] = rounds;
+            }
+        }
+
+        private void ReadConditionValues(JsonElement root, Character character)
+        {
+            if (!root.TryGetProperty("condition_values", out JsonElement valuesEl))
+            {
+                return;
+            }
+
+            if (valuesEl.ValueKind != JsonValueKind.Object)
+            {
+                Error("$.condition_values", "condition_values must be an object mapping condition IDs to value maps.");
+                return;
+            }
+
+            foreach (JsonProperty entry in valuesEl.EnumerateObject())
+            {
+                string path = $"$.condition_values.{entry.Name}";
+                Definition? condition = Resolve(entry.Name, path, DefinitionTypes.Condition);
+                if (condition is null)
+                {
+                    continue;
+                }
+
+                if (entry.Value.ValueKind != JsonValueKind.Object)
+                {
+                    Error(path, "condition_values entries must be objects mapping value names to numbers.");
+                    continue;
+                }
+
+                if (!character.Conditions.Contains(condition))
+                {
+                    Error(path, $"{condition.QualifiedId} is in condition_values but not in conditions.");
+                    continue;
+                }
+
+                Dictionary<string, decimal> parsed = new(StringComparer.Ordinal);
+                foreach (JsonProperty valEntry in entry.Value.EnumerateObject())
+                {
+                    if (valEntry.Value.ValueKind != JsonValueKind.Number || !valEntry.Value.TryGetDecimal(out decimal number))
+                    {
+                        Error($"{path}.{valEntry.Name}", "condition_values values must be numbers.");
+                        continue;
+                    }
+
+                    parsed[valEntry.Name] = number;
+                }
+
+                character.ConditionValues[condition] = parsed;
             }
         }
 

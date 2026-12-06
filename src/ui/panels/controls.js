@@ -430,19 +430,25 @@ export function createControls(send, ui) {
     const hostileChips = visibleHostiles.map((foe) => element('div', { class: 'gb-hud-chip gb-hostile-chip', role: 'listitem' },
       element('span', { class: 'gb-hud-label' }, `${foe.name}${foe.count > 1 ? ` ×${foe.count}` : ''} · ${foe.distance}t ${foe.direction.slice(0, 1).toUpperCase()}`),
       element('strong', { class: 'gb-hud-value' }, `${foe.count > 1 ? foe.totalHp : foe.hp}/${foe.count > 1 ? foe.totalMaxHp : foe.maxHp}`)));
-    const hostileButtons = visibleHostiles.length > 0
+    const reachableHostiles = visibleHostiles.filter((foe) => foe.in_melee || foe.in_range);
+    const hostileButtons = reachableHostiles.length > 0
       ? [
         button('Quick Fight', play('quick'), {
           class: 'gb-context-btn gb-hostile-btn',
           title: 'Party attacks visible hostiles in range (quick)',
         }),
-        ...visibleHostiles.slice(0, 3).map((foe) => button(
-          `${foe.distance > 1 ? 'Shoot' : 'Attack'}: ${foe.name}`,
-          play(foe.distance > 1 ? `shoot 1 ${foe.id}` : `attack 1 ${foe.id}`),
-          {
-            class: 'gb-context-btn gb-hostile-btn',
-            title: `${foe.distance > 1 ? 'Shoot' : 'Attack'} ${foe.name} (${foe.direction}, ${foe.distance} tiles) — ${foe.distance > 1 ? 'shoot' : 'attack'} 1 ${foe.id}`,
-          })),
+        ...reachableHostiles.slice(0, 3).map((foe) => {
+          const verb = foe.in_melee ? 'attack' : 'shoot';
+          const label = foe.in_melee ? 'Attack' : 'Shoot';
+          const member = foe.actionMember ?? 1;
+          return button(
+            `${label}: ${foe.name}`,
+            play(`${verb} ${member} ${foe.id}`),
+            {
+              class: 'gb-context-btn gb-hostile-btn',
+              title: `${label} ${foe.name} (${foe.direction}, ${foe.distance} tiles) — ${verb} ${member} ${foe.id}`,
+            });
+        }),
       ]
       : [];
     const contextualButtons = [

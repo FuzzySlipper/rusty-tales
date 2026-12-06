@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
@@ -21,7 +20,11 @@ public sealed record VisibleHostile(
     decimal LeadMaxHp,
     decimal TotalHp,
     decimal TotalMaxHp,
-    string TrackName);
+    string TrackName,
+    bool InMelee,
+    bool InRange,
+    int? BestMemberIndex,
+    string? BestVerb);
 
 public sealed partial class CampaignRunner
 {
@@ -72,9 +75,9 @@ public sealed partial class CampaignRunner
         return created;
     }
 
-    private Definition? CombatDefinitionFor(ActiveActor actor)
+    private Definition? CombatDefinitionFor(ActiveActor? actor)
     {
-        if (actor.Combat is Definition explicitCombat)
+        if (actor?.Combat is Definition explicitCombat)
         {
             return explicitCombat;
         }
@@ -133,6 +136,8 @@ public sealed partial class CampaignRunner
     {
         Definition targetArea = area ?? _state.Area;
         AreaLighting resolvedLighting = lighting ?? EvaluateLighting(targetArea);
+        AreaMap areaMap = Map(targetArea);
+        Evaluator previewEvaluator = new(_rules, null);
         List<VisibleHostile> list = [];
         foreach (ActiveActor actor in ActorsInArea(targetArea))
         {
@@ -163,6 +168,14 @@ public sealed partial class CampaignRunner
 
             int dist = Manhattan(_state.X, _state.Y, actor.X, actor.Y);
             Facing dir = PrimaryDirectionTo(actor.X, actor.Y);
+            Definition? combatDef = CombatDefinitionFor(actor);
+            (bool inMelee, bool inRange, int? bestMember, string? bestVerb) = EvaluatePartyReachability(
+                targetArea,
+                areaMap,
+                dist,
+                dir,
+                combatDef,
+                previewEvaluator);
             list.Add(new VisibleHostile(
                 actor,
                 dist,
@@ -174,7 +187,11 @@ public sealed partial class CampaignRunner
                 leadMaxHp,
                 totalHp,
                 totalMaxHp,
-                primaryTrack.Name));
+                primaryTrack.Name,
+                inMelee,
+                inRange,
+                bestMember,
+                bestVerb));
         }
 
         list.Sort((a, b) =>
@@ -195,6 +212,55 @@ public sealed partial class CampaignRunner
             return a.Actor.Index.CompareTo(b.Actor.Index);
         });
         return list;
+    }
+
+    private (bool InMelee, bool InRange, int? BestMemberIndex, string? BestVerb) EvaluatePartyReachability(
+        Definition area,
+        AreaMap map,
+        int distance,
+        Facing direction,
+        Definition? combatDef,
+        Evaluator evaluator)
+    {
+        bool meleeEdgeOpen = distance == 1 && CanActorCrossEdge(area, map, _state.X, _state.Y, direction);
+        bool inMelee = false;
+        bool inRange = false;
+        int? bestMeleeMember = null;
+        int? bestRangeMember = null;
+
+        for (int memberIndex = 1; memberIndex <= _state.Party.Count; memberIndex++)
+        {
+            Character member = _state.Party[memberIndex - 1];
+            Combatant combatant = BuildPartyCombatant(member, combatDef, evaluator);
+            if (combatant.Defeated || CombatRunner.PreventingActionCondition(combatant.Creature) is not null)
+            {
+                continue;
+            }
+
+            if (meleeEdgeOpen && PickWeaponUseForDistance(combatant, rangedOnly: false, distance: 1, evaluator, out _) is not null)
+            {
+                inMelee = true;
+                inRange = true;
+                bestMeleeMember ??= memberIndex;
+            }
+            else if (distance > 1 && PickWeaponUseForDistance(combatant, rangedOnly: true, distance: distance, evaluator, out _) is not null)
+            {
+                inRange = true;
+                bestRangeMember ??= memberIndex;
+            }
+        }
+
+        if (inMelee)
+        {
+            return (true, true, bestMeleeMember, "attack");
+        }
+
+        if (inRange)
+        {
+            return (false, true, bestRangeMember, "shoot");
+        }
+
+        return (false, false, null, null);
     }
 
     private (int Alive, int Total, decimal LeadHp, decimal LeadMaxHp, decimal TotalHp, decimal TotalMaxHp) ReadHostileVitals(
@@ -246,6 +312,47 @@ public sealed partial class CampaignRunner
         return (count, count, estHp, estHp, estHp * count, estHp * count);
     }
 
+    private Combatant BuildPartyCombatant(Character character, Definition? combatDef, Evaluator evaluator)
+    {
+        Combatant combatant = Combatant.FromCharacter(_rules, character);
+        combatant.ConditionRounds.Clear();
+        foreach ((Definition condition, decimal rounds) in character.ConditionRounds)
+        {
+            combatant.ConditionRounds[condition] = rounds;
+        }
+
+        combatant.Creature.ConditionValues.Clear();
+        foreach ((Definition condition, Dictionary<string, decimal> values) in character.ConditionValues)
+        {
+            combatant.Creature.ConditionValues[condition] = new Dictionary<string, decimal>(values, StringComparer.Ordinal);
+        }
+
+        combatant.Defeated = IsCreatureDefeated(combatant.Creature, combatDef, evaluator);
+        return combatant;
+    }
+
+    private void SyncCharacterFromCombatant(Character character, Combatant combatant)
+    {
+        SyncCharacter(character, combatant.Creature);
+        character.ConditionRounds.Clear();
+        foreach ((Definition condition, decimal rounds) in combatant.ConditionRounds)
+        {
+            if (character.Conditions.Contains(condition))
+            {
+                character.ConditionRounds[condition] = rounds;
+            }
+        }
+
+        character.ConditionValues.Clear();
+        foreach ((Definition condition, Dictionary<string, decimal> values) in combatant.Creature.ConditionValues)
+        {
+            if (character.Conditions.Contains(condition) && values.Count > 0)
+            {
+                character.ConditionValues[condition] = new Dictionary<string, decimal>(values, StringComparer.Ordinal);
+            }
+        }
+    }
+
     private Combatant RebuildMonsterCombatant(Definition monster, ActorCombatantMember member)
     {
         Combatant combatant = Combatant.FromMonsterState(_rules, monster, member.Name);
@@ -256,6 +363,18 @@ public sealed partial class CampaignRunner
 
         combatant.Creature.Conditions.Clear();
         combatant.Creature.Conditions.AddRange(member.Conditions);
+        combatant.ConditionRounds.Clear();
+        foreach ((Definition condition, decimal rounds) in member.ConditionRounds)
+        {
+            combatant.ConditionRounds[condition] = rounds;
+        }
+
+        combatant.Creature.ConditionValues.Clear();
+        foreach ((Definition condition, Dictionary<string, decimal> values) in member.ConditionValues)
+        {
+            combatant.Creature.ConditionValues[condition] = new Dictionary<string, decimal>(values, StringComparer.Ordinal);
+        }
+
         combatant.CastsLeft.Clear();
         foreach ((Definition spell, int left) in member.CastsLeft)
         {
@@ -276,13 +395,31 @@ public sealed partial class CampaignRunner
 
         member.Conditions.Clear();
         member.Conditions.AddRange(combatant.Creature.Conditions);
+        member.ConditionRounds.Clear();
+        foreach ((Definition condition, decimal rounds) in combatant.ConditionRounds)
+        {
+            if (member.Conditions.Contains(condition))
+            {
+                member.ConditionRounds[condition] = rounds;
+            }
+        }
+
+        member.ConditionValues.Clear();
+        foreach ((Definition condition, Dictionary<string, decimal> values) in combatant.Creature.ConditionValues)
+        {
+            if (member.Conditions.Contains(condition) && values.Count > 0)
+            {
+                member.ConditionValues[condition] = new Dictionary<string, decimal>(values, StringComparer.Ordinal);
+            }
+        }
+
         member.CastsLeft.Clear();
         foreach ((Definition spell, int left) in combatant.CastsLeft)
         {
             member.CastsLeft[spell] = left;
         }
 
-        member.Defeated = IsCreatureDefeated(combatant.Creature, combatDef, evaluator);
+        member.Defeated = combatant.Defeated || IsCreatureDefeated(combatant.Creature, combatDef, evaluator);
     }
 
     private bool IsCreatureDefeated(Creature creature, Definition? combatDef, Evaluator evaluator)
@@ -331,6 +468,32 @@ public sealed partial class CampaignRunner
             ? targetEl.GetString()!
             : "enemy";
         return target is "enemy" or "all_enemies" or "enemy_group";
+    }
+
+    private static bool HasCombatTurnCondition(IReadOnlyList<Definition> conditions, IReadOnlyDictionary<Definition, decimal> rounds)
+    {
+        if (rounds.Count > 0)
+        {
+            return true;
+        }
+
+        foreach (Definition condition in conditions)
+        {
+            if (condition.Json.TryGetProperty("each_turn", out _) || condition.Json.TryGetProperty("end_of_turn", out _))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static void EmitCombatFacts(IReadOnlyList<CombatFact> combatFacts, List<PlayFact> facts)
+    {
+        foreach (CombatFact fact in combatFacts)
+        {
+            facts.Add(new TextFact(fact.Describe()) { Rolls = fact.Rolls });
+        }
     }
 
     private decimal ActionRange(UseOption use, Creature actor, Creature? target, Evaluator evaluator)
@@ -476,14 +639,26 @@ public sealed partial class CampaignRunner
         }
 
         Definition? combatDef = CombatDefinitionFor(target!.Actor);
+        if (combatDef is null)
+        {
+            facts.Add(new RefusedFact("this ruleset has no combat definition to resolve on-map attacks."));
+            return;
+        }
+
         Evaluator evaluator = new(_rules, dice);
-        if (IsCharacterDefeated(attacker, combatDef, evaluator))
+        Combatant attackerCombatant = BuildPartyCombatant(attacker, combatDef, evaluator);
+        if (attackerCombatant.Defeated)
         {
             facts.Add(new RefusedFact($"{attacker.Name} is unable to fight."));
             return;
         }
 
-        Combatant attackerCombatant = Combatant.FromCharacter(_rules, attacker);
+        if (CombatRunner.PreventingActionCondition(attackerCombatant.Creature) is Definition preventing)
+        {
+            facts.Add(new RefusedFact($"{attacker.Name} cannot act while {preventing.Name.ToLowerInvariant()}."));
+            return;
+        }
+
         UseOption? chosenUse = PickWeaponUseForDistance(attackerCombatant, rangedOnly, target.Distance, evaluator, out decimal maxRange);
         if (chosenUse is null)
         {
@@ -506,7 +681,12 @@ public sealed partial class CampaignRunner
         }
 
         HashSet<string> provoked = [target.Actor.Id];
-        ExecutePlayerAttackAgainstHostile(memberIndex, attacker, attackerCombatant, chosenUse, target.Actor, combatDef, dice, facts);
+        ExecutePlayerActionAgainstHostile(memberIndex, chosenUse, target.Actor, combatDef, dice, facts);
+
+        if (!_state.Ended && !IsAwaitingInput())
+        {
+            TickPartyRoundConditions(combatDef, dice, facts);
+        }
 
         if (!_state.Ended && !IsAwaitingInput())
         {
@@ -523,9 +703,17 @@ public sealed partial class CampaignRunner
             return;
         }
 
+        Definition? defaultCombat = CombatDefinitionFor(initialVisible[0].Actor);
+        if (defaultCombat is null)
+        {
+            facts.Add(new RefusedFact("this ruleset has no combat definition to resolve on-map attacks."));
+            return;
+        }
+
         Evaluator evaluator = new(_rules, dice);
         HashSet<string> provoked = [];
         bool anyActed = false;
+        int incapacitatedCount = 0;
 
         for (int memberIndex = 1; memberIndex <= _state.Party.Count; memberIndex++)
         {
@@ -541,13 +729,19 @@ public sealed partial class CampaignRunner
             }
 
             Character attacker = _state.Party[memberIndex - 1];
-            Definition? defaultCombat = CombatDefinitionFor(currentVisible[0].Actor);
-            if (IsCharacterDefeated(attacker, defaultCombat, evaluator))
+            Definition memberCombat = CombatDefinitionFor(currentVisible[0].Actor) ?? defaultCombat;
+            Combatant attackerCombatant = BuildPartyCombatant(attacker, memberCombat, evaluator);
+            if (attackerCombatant.Defeated)
             {
                 continue;
             }
 
-            Combatant attackerCombatant = Combatant.FromCharacter(_rules, attacker);
+            if (CombatRunner.PreventingActionCondition(attackerCombatant.Creature) is not null)
+            {
+                incapacitatedCount++;
+                continue;
+            }
+
             VisibleHostile? target = null;
             UseOption? chosenUse = null;
 
@@ -555,10 +749,15 @@ public sealed partial class CampaignRunner
             {
                 if (TryResolveHostileTarget(targetToken, currentVisible, out VisibleHostile? explicitTarget, out _))
                 {
-                    chosenUse = PickWeaponUseForDistance(attackerCombatant, rangedOnly: false, explicitTarget!.Distance, evaluator, out _);
-                    if (chosenUse is not null)
+                    bool edgeOk = explicitTarget!.Distance > 1
+                        || CanActorCrossEdge(_state.Area, Map(_state.Area), _state.X, _state.Y, explicitTarget.Direction);
+                    if (edgeOk)
                     {
-                        target = explicitTarget;
+                        chosenUse = PickWeaponUseForDistance(attackerCombatant, rangedOnly: explicitTarget.Distance > 1, explicitTarget.Distance, evaluator, out _);
+                        if (chosenUse is not null)
+                        {
+                            target = explicitTarget;
+                        }
                     }
                 }
             }
@@ -571,7 +770,7 @@ public sealed partial class CampaignRunner
                         continue;
                     }
 
-                    UseOption? use = PickWeaponUseForDistance(attackerCombatant, rangedOnly: false, candidate.Distance, evaluator, out _);
+                    UseOption? use = PickWeaponUseForDistance(attackerCombatant, rangedOnly: candidate.Distance > 1, candidate.Distance, evaluator, out _);
                     if (use is not null)
                     {
                         target = candidate;
@@ -588,14 +787,21 @@ public sealed partial class CampaignRunner
 
             anyActed = true;
             provoked.Add(target.Actor.Id);
-            Definition? combatDef = CombatDefinitionFor(target.Actor);
-            ExecutePlayerAttackAgainstHostile(memberIndex, attacker, attackerCombatant, chosenUse, target.Actor, combatDef, dice, facts);
+            Definition targetCombat = CombatDefinitionFor(target.Actor) ?? defaultCombat;
+            ExecutePlayerActionAgainstHostile(memberIndex, chosenUse, target.Actor, targetCombat, dice, facts);
         }
 
         if (!anyActed)
         {
-            facts.Add(new RefusedFact("no party member can reach a visible hostile target. Move closer or cast a ranged spell."));
+            facts.Add(new RefusedFact(incapacitatedCount > 0
+                ? "no conscious party member can reach a visible hostile target."
+                : "no party member can reach a visible hostile target. Move closer or cast a ranged spell."));
             return;
+        }
+
+        if (!_state.Ended && !IsAwaitingInput())
+        {
+            TickPartyRoundConditions(defaultCombat, dice, facts);
         }
 
         if (!_state.Ended && !IsAwaitingInput())
@@ -623,8 +829,8 @@ public sealed partial class CampaignRunner
             return false;
         }
 
-        Combatant casterCombatant = Combatant.FromCharacter(_rules, caster);
-        UseOption? spellUse = casterCombatant.Uses.FirstOrDefault(u => u.Spell == spell);
+        Combatant previewCombatant = Combatant.FromCharacter(_rules, caster);
+        UseOption? spellUse = previewCombatant.Uses.FirstOrDefault(u => u.Spell == spell);
         if (spellUse is null || !TargetsEnemy(spellUse.Action))
         {
             return false;
@@ -642,11 +848,24 @@ public sealed partial class CampaignRunner
             return true;
         }
 
-        Evaluator evaluator = new(_rules, dice);
         Definition? combatDef = CombatDefinitionFor(target!.Actor);
-        if (IsCharacterDefeated(caster, combatDef, evaluator))
+        if (combatDef is null)
+        {
+            facts.Add(new RefusedFact("this ruleset has no combat definition to resolve offensive spells."));
+            return true;
+        }
+
+        Evaluator evaluator = new(_rules, dice);
+        Combatant casterCombatant = BuildPartyCombatant(caster, combatDef, evaluator);
+        if (casterCombatant.Defeated)
         {
             facts.Add(new RefusedFact($"{caster.Name} is unable to cast."));
+            return true;
+        }
+
+        if (CombatRunner.PreventingActionCondition(casterCombatant.Creature) is Definition preventing)
+        {
+            facts.Add(new RefusedFact($"{caster.Name} cannot act while {preventing.Name.ToLowerInvariant()}."));
             return true;
         }
 
@@ -680,10 +899,15 @@ public sealed partial class CampaignRunner
             caster.Prepared = preparedLeft;
         }
 
-        SyncCharacter(caster, casterCreature);
+        SyncCharacterFromCombatant(caster, casterCombatant);
 
         HashSet<string> provoked = [target.Actor.Id];
-        ExecutePlayerAttackAgainstHostile(memberIndex, caster, casterCombatant, spellUse, target.Actor, combatDef, dice, facts);
+        ExecutePlayerActionAgainstHostile(memberIndex, spellUse, target.Actor, combatDef, dice, facts);
+
+        if (!_state.Ended && !IsAwaitingInput())
+        {
+            TickPartyRoundConditions(combatDef, dice, facts);
+        }
 
         if (!_state.Ended && !IsAwaitingInput())
         {
@@ -693,71 +917,109 @@ public sealed partial class CampaignRunner
         return true;
     }
 
-    private void ExecutePlayerAttackAgainstHostile(
+    private void ExecutePlayerActionAgainstHostile(
         int memberIndex,
-        Character attacker,
-        Combatant attackerCombatant,
         UseOption use,
         ActiveActor hostileActor,
-        Definition? combatDef,
+        Definition combatDef,
         DiceRoller dice,
         List<PlayFact> facts)
     {
         ActorCombatantState cState = EnsureHostileState(_state.Area, hostileActor, dice);
-        List<ActorCombatantMember> aliveMembers = cState.Members.Where(m => !m.Defeated).ToList();
-        if (aliveMembers.Count == 0)
+        if (cState.Members.All(m => m.Defeated))
         {
             cState.Defeated = true;
             return;
         }
 
-        string actionTarget = use.Action.Json.TryGetProperty("target", out JsonElement targetEl)
-            ? targetEl.GetString()!
-            : "enemy";
-        bool hitsWholePack = actionTarget is "all_enemies" or "enemy_group" || use.Action.Json.TryGetProperty("area", out _);
-        List<ActorCombatantMember> recipients = hitsWholePack ? aliveMembers : [aliveMembers[0]];
-
         Evaluator evaluator = new(_rules, dice);
-        Definition primaryTrack = PrimaryTrackFor(hostileActor);
-        Creature attackerCreature = attackerCombatant.Creature;
+        List<Combatant> partySide = _state.Party.Select(c => BuildPartyCombatant(c, combatDef, evaluator)).ToList();
+        List<Combatant> enemySide = cState.Members.Select(m => RebuildMonsterCombatant(hostileActor.Monster!, m)).ToList();
+        Combatant attackerCombatant = partySide[memberIndex - 1];
 
-        List<string> newlyDefeatedNames = [];
-        foreach (ActorCombatantMember targetMember in recipients)
+        IReadOnlyList<CombatFact> combatFacts = CombatRunner.ExecuteOnMapAction(
+            _rules,
+            combatDef,
+            attackerCombatant,
+            use,
+            explicitTargets: null,
+            partySide,
+            enemySide,
+            dice);
+
+        for (int i = 0; i < _state.Party.Count; i++)
         {
-            Combatant targetCombatant = RebuildMonsterCombatant(hostileActor.Monster!, targetMember);
-            bool wasDefeated = targetMember.Defeated;
-
-            ResolveOnMapAction(
-                attackerCreature,
-                attacker.Name,
-                attackerMemberIndex: memberIndex,
-                targetCombatant.Creature,
-                targetMember.Name,
-                targetMemberIndex: null,
-                use,
-                primaryTrack,
-                evaluator,
-                dice,
-                facts);
-
-            SyncMemberFromCombatant(targetMember, targetCombatant, combatDef, evaluator);
-            if (!wasDefeated && targetMember.Defeated)
-            {
-                newlyDefeatedNames.Add(targetMember.Name);
-            }
+            SyncCharacterFromCombatant(_state.Party[i], partySide[i]);
         }
 
-        SyncCharacter(attacker, attackerCreature);
-
-        foreach (string slain in newlyDefeatedNames)
+        for (int i = 0; i < cState.Members.Count; i++)
         {
-            facts.Add(new TextFact($"{slain} is defeated!"));
+            SyncMemberFromCombatant(cState.Members[i], enemySide[i], combatDef, evaluator);
+        }
+
+        if (combatFacts.Count == 0)
+        {
+            facts.Add(new TextFact($"{use.Name} has no valid target among {hostileActor.Name}."));
+        }
+        else
+        {
+            EmitCombatFacts(combatFacts, facts);
         }
 
         if (cState.Members.All(m => m.Defeated))
         {
             cState.Defeated = true;
             HandleHostilePackDefeated(hostileActor, cState, combatDef, dice, facts);
+        }
+
+        if (!_state.Ended && LivingPartyMemberIndices(combatDef, evaluator).Count == 0)
+        {
+            HandleOnMapPartyDefeat(dice, facts);
+        }
+    }
+
+    private void TickPartyRoundConditions(Definition combatDef, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (_state.Party.Count == 0)
+        {
+            return;
+        }
+
+        Evaluator evaluator = new(_rules, dice);
+        bool anyToTick = _state.Party.Any(c =>
+            !IsCharacterDefeated(c, combatDef, evaluator) && HasCombatTurnCondition(c.Conditions, c.ConditionRounds));
+        if (!anyToTick)
+        {
+            return;
+        }
+
+        List<Combatant> partySide = _state.Party.Select(c => BuildPartyCombatant(c, combatDef, evaluator)).ToList();
+        List<Combatant> emptyEnemies = [];
+        for (int i = 0; i < partySide.Count; i++)
+        {
+            Combatant member = partySide[i];
+            if (member.Defeated || !HasCombatTurnCondition(member.Creature.Conditions, member.ConditionRounds))
+            {
+                continue;
+            }
+
+            (_, IReadOnlyList<CombatFact> startFacts) = CombatRunner.BeginOnMapTurn(_rules, combatDef, member, partySide, emptyEnemies, dice);
+            EmitCombatFacts(startFacts, facts);
+            if (!member.Defeated)
+            {
+                IReadOnlyList<CombatFact> endFacts = CombatRunner.FinishOnMapTurn(_rules, combatDef, member, partySide, emptyEnemies, dice);
+                EmitCombatFacts(endFacts, facts);
+            }
+        }
+
+        for (int i = 0; i < _state.Party.Count; i++)
+        {
+            SyncCharacterFromCombatant(_state.Party[i], partySide[i]);
+        }
+
+        if (LivingPartyMemberIndices(combatDef, evaluator).Count == 0)
+        {
+            HandleOnMapPartyDefeat(dice, facts);
         }
     }
 
@@ -795,206 +1057,6 @@ public sealed partial class CampaignRunner
         }
     }
 
-    private void ResolveOnMapAction(
-        Creature actor,
-        string actorName,
-        int? attackerMemberIndex,
-        Creature target,
-        string targetName,
-        int? targetMemberIndex,
-        UseOption use,
-        Definition primaryTrack,
-        Evaluator evaluator,
-        DiceRoller dice,
-        List<PlayFact> facts)
-    {
-        Definition action = use.Action;
-        Scope baseScope = new(actor, target, Use: use.Parameters);
-        int before = dice.Rolls.Count;
-
-        CheckResult? check = null;
-        if (action.Json.TryGetProperty("check", out _))
-        {
-            Definition checkDef = _rules.Reference(action, "$.check");
-            check = Located(action, "$.check", () => evaluator.Check(checkDef, actor, target));
-            List<DiceRoll> checkRolls = dice.Rolls.Skip(before).ToList();
-            string outcomeLabel = check.Success
-                ? (check.Tier == "success" ? "hits" : $"{check.Tier} hit")
-                : "misses";
-            facts.Add(new TextFact($"{actorName} uses {use.Name} on {targetName} ({check.Total} vs {check.Target}: {outcomeLabel}).")
-            {
-                Rolls = checkRolls,
-            });
-        }
-        else
-        {
-            facts.Add(new TextFact($"{actorName} uses {use.Name} on {targetName}."));
-        }
-
-        if (action.Json.TryGetProperty("always", out JsonElement alwaysOps))
-        {
-            ExecuteOnMapOperations(action, alwaysOps, "$.always", actor, actorName, attackerMemberIndex, target, targetName, targetMemberIndex, use, primaryTrack, check, outer: null, evaluator, dice, facts);
-        }
-
-        if (check is not null && action.Json.TryGetProperty("outcomes", out JsonElement outcomes))
-        {
-            string? matchedKey = outcomes.TryGetProperty(check.Tier, out _)
-                ? check.Tier
-                : (check.Success && outcomes.TryGetProperty("success", out _) ? "success"
-                    : (!check.Success && outcomes.TryGetProperty("failure", out _) ? "failure" : null));
-            if (matchedKey is not null)
-            {
-                ExecuteOnMapOperations(action, outcomes.GetProperty(matchedKey), $"$.outcomes.{matchedKey}", actor, actorName, attackerMemberIndex, target, targetName, targetMemberIndex, use, primaryTrack, check, outer: null, evaluator, dice, facts);
-            }
-        }
-    }
-
-    private void ExecuteOnMapOperations(
-        Definition owner,
-        JsonElement operations,
-        string operationsPath,
-        Creature actor,
-        string actorName,
-        int? actorMemberIndex,
-        Creature target,
-        string targetName,
-        int? targetMemberIndex,
-        UseOption use,
-        Definition primaryTrack,
-        CheckResult? check,
-        CheckResult? outer,
-        Evaluator evaluator,
-        DiceRoller dice,
-        List<PlayFact> facts)
-    {
-        Scope CurrentScope() => new(actor, target, Check: check, Outer: outer, Use: use.Parameters);
-
-        (Creature Recipient, string Name, int? MemberIndex) ResolveRecipient(JsonElement op)
-        {
-            bool toSelf = op.TryGetProperty("to", out JsonElement toEl) && toEl.GetString() == "self";
-            return toSelf ? (actor, actorName, actorMemberIndex) : (target, targetName, targetMemberIndex);
-        }
-
-        for (int index = 0; index < operations.GetArrayLength(); index++)
-        {
-            JsonElement opEl = operations[index];
-            string path = $"{operationsPath}[{index}]";
-            string op = opEl.GetProperty("op").GetString()!;
-            int before = dice.Rolls.Count;
-
-            switch (op)
-            {
-                case "damage":
-                {
-                    (Creature recipient, string recipientName, int? memberIdx) = ResolveRecipient(opEl);
-                    Definition track = _rules.Reference(owner, $"{path}.track");
-                    string? damageType = opEl.TryGetProperty("damage_type", out JsonElement dtEl) ? dtEl.GetString() : null;
-                    decimal amount = Located(owner, $"{path}.amount", () => Math.Max(0, evaluator.Evaluate(_rules.Expression(owner, $"{path}.amount"), CurrentScope()).Number));
-                    if (damageType is not null && amount > 0)
-                    {
-                        amount = Located(owner, path, () => evaluator.AdjustDamage(recipient, actor, damageType, amount));
-                    }
-
-                    decimal applied = Located(owner, path, () => TrackOperations.Damage(evaluator, recipient, track, amount));
-                    decimal left = recipient.Track(track.Id).Current ?? 0;
-                    List<DiceRoll> rolls = dice.Rolls.Skip(before).ToList();
-                    if (memberIdx is int partyIdx)
-                    {
-                        facts.Add(new SceneDamageFact(partyIdx, recipientName, track, applied, left, damageType) { Rolls = rolls });
-                    }
-                    else
-                    {
-                        string kindSuffix = damageType is null ? string.Empty : $" {damageType}";
-                        facts.Add(new TextFact($"{recipientName} takes {applied}{kindSuffix} damage ({Math.Max(0, left)} {track.Name.ToLowerInvariant()} left).")
-                        {
-                            Rolls = rolls,
-                        });
-                    }
-
-                    break;
-                }
-                case "heal":
-                {
-                    (Creature recipient, string recipientName, int? memberIdx) = ResolveRecipient(opEl);
-                    Definition track = _rules.Reference(owner, $"{path}.track");
-                    decimal amount = Located(owner, $"{path}.amount", () => Math.Max(0, evaluator.Evaluate(_rules.Expression(owner, $"{path}.amount"), CurrentScope()).Number));
-                    decimal applied = Located(owner, path, () => TrackOperations.Heal(evaluator, recipient, track, amount));
-                    decimal now = recipient.Track(track.Id).Current ?? 0;
-                    List<DiceRoll> rolls = dice.Rolls.Skip(before).ToList();
-                    if (memberIdx is int partyIdx)
-                    {
-                        facts.Add(new SceneHealFact(partyIdx, recipientName, track, applied, now) { Rolls = rolls });
-                    }
-                    else
-                    {
-                        facts.Add(new TextFact($"{recipientName} regains {applied} {track.Name.ToLowerInvariant()} ({now}).") { Rolls = rolls });
-                    }
-
-                    break;
-                }
-                case "apply_condition":
-                {
-                    (Creature recipient, string recipientName, int? memberIdx) = ResolveRecipient(opEl);
-                    Definition condition = _rules.Reference(owner, $"{path}.condition");
-                    if (!recipient.Conditions.Contains(condition))
-                    {
-                        recipient.Conditions.Add(condition);
-                    }
-
-                    if (memberIdx is int partyIdx)
-                    {
-                        facts.Add(new SceneConditionFact(partyIdx, recipientName, condition.Name, true));
-                    }
-                    else
-                    {
-                        facts.Add(new TextFact($"{recipientName} is afflicted by {condition.Name}."));
-                    }
-
-                    break;
-                }
-                case "remove_condition":
-                {
-                    (Creature recipient, string recipientName, int? memberIdx) = ResolveRecipient(opEl);
-                    Definition condition = _rules.Reference(owner, $"{path}.condition");
-                    if (recipient.Conditions.Remove(condition))
-                    {
-                        if (memberIdx is int partyIdx)
-                        {
-                            facts.Add(new SceneConditionFact(partyIdx, recipientName, condition.Name, false));
-                        }
-                        else
-                        {
-                            facts.Add(new TextFact($"{recipientName} is no longer {condition.Name}."));
-                        }
-                    }
-
-                    break;
-                }
-                case "check":
-                {
-                    Definition nestedCheck = _rules.Reference(owner, $"{path}.check");
-                    bool againstSelf = opEl.TryGetProperty("against", out JsonElement agEl) && agEl.GetString() == "self";
-                    Creature roller = againstSelf ? actor : target;
-                    Creature opponent = againstSelf ? target : actor;
-                    CheckResult nestedResult = Located(owner, $"{path}.check", () => evaluator.Check(nestedCheck, roller, opponent));
-                    if (opEl.TryGetProperty("outcomes", out JsonElement nestedOutcomes))
-                    {
-                        string? key = nestedOutcomes.TryGetProperty(nestedResult.Tier, out _)
-                            ? nestedResult.Tier
-                            : (nestedResult.Success && nestedOutcomes.TryGetProperty("success", out _) ? "success"
-                                : (!nestedResult.Success && nestedOutcomes.TryGetProperty("failure", out _) ? "failure" : null));
-                        if (key is not null)
-                        {
-                            ExecuteOnMapOperations(owner, nestedOutcomes.GetProperty(key), $"{path}.outcomes.{key}", actor, actorName, actorMemberIndex, target, targetName, targetMemberIndex, use, primaryTrack, nestedResult, outer: check, evaluator, dice, facts);
-                        }
-                    }
-
-                    break;
-                }
-            }
-        }
-    }
-
     private void ResolveHostileActorTurns(HashSet<string> provokedActorIds, DiceRoller dice, List<PlayFact> facts)
     {
         AreaMap map = Map(_state.Area);
@@ -1020,6 +1082,15 @@ public sealed partial class CampaignRunner
         AreaLighting lighting = EvaluateLighting();
         Evaluator evaluator = new(_rules, dice);
 
+        if (allowNonAggroMovement && CombatDefinitionFor(null) is Definition defaultCombat)
+        {
+            TickPartyRoundConditions(defaultCombat, dice, facts);
+            if (_state.Ended || IsAwaitingInput())
+            {
+                return;
+            }
+        }
+
         foreach (ActiveActor actor in ActorsInArea())
         {
             if (actor.Monster is null || _state.Ended || IsAwaitingInput())
@@ -1033,10 +1104,15 @@ public sealed partial class CampaignRunner
                 continue;
             }
 
-            List<ActorCombatantMember> aliveMembers = cState.Members.Where(m => !m.Defeated).ToList();
-            if (aliveMembers.Count == 0)
+            if (cState.Members.All(m => m.Defeated))
             {
                 cState.Defeated = true;
+                continue;
+            }
+
+            Definition? combatDef = CombatDefinitionFor(actor);
+            if (combatDef is null)
+            {
                 continue;
             }
 
@@ -1044,14 +1120,125 @@ public sealed partial class CampaignRunner
             bool inSight = HasLineOfSightTo(_state.Area, actor.X, actor.Y, lighting);
             int aggroRange = actor.AggroRange ?? actor.ChaseRange ?? DefaultHostileAggroRange;
             bool engaged = (inSight && dist <= aggroRange) || provokedActorIds.Contains(actor.Id);
+            bool hasTimedOrPeriodic = cState.Members.Any(m => !m.Defeated && HasCombatTurnCondition(m.Conditions, m.ConditionRounds));
 
-            if (!engaged)
+            if (!engaged && !allowNonAggroMovement && !hasTimedOrPeriodic)
             {
-                if (!allowNonAggroMovement)
+                continue;
+            }
+
+            List<Combatant> partySide = _state.Party.Select(c => BuildPartyCombatant(c, combatDef, evaluator)).ToList();
+            List<Combatant> enemySide = cState.Members.Select(m => RebuildMonsterCombatant(actor.Monster, m)).ToList();
+            bool[] wasAliveAtStart = enemySide.Select(m => !m.Defeated).ToArray();
+            bool[] canAct = new bool[enemySide.Count];
+
+            // Start-of-turn conditions (`rounds_end: "turn_start"`, `each_turn`, `prevents_actions`).
+            for (int i = 0; i < enemySide.Count; i++)
+            {
+                if (!wasAliveAtStart[i])
                 {
                     continue;
                 }
 
+                (bool memberCanAct, IReadOnlyList<CombatFact> startFacts) = CombatRunner.BeginOnMapTurn(
+                    _rules,
+                    combatDef,
+                    enemySide[i],
+                    partySide,
+                    enemySide,
+                    dice);
+                EmitCombatFacts(startFacts, facts);
+                canAct[i] = memberCanAct && !enemySide[i].Defeated;
+            }
+
+            for (int i = 0; i < cState.Members.Count; i++)
+            {
+                SyncMemberFromCombatant(cState.Members[i], enemySide[i], combatDef, evaluator);
+            }
+
+            if (cState.Members.All(m => m.Defeated))
+            {
+                cState.Defeated = true;
+                HandleHostilePackDefeated(actor, cState, combatDef, dice, facts);
+                continue;
+            }
+
+            bool anyCanAct = canAct.Any(flag => flag);
+            if (engaged)
+            {
+                Facing dirFromParty = PrimaryDirectionTo(actor.X, actor.Y);
+                bool meleeReachable = dist == 1 && CanActorCrossEdge(_state.Area, map, actor.X, actor.Y, Facings.Turn(dirFromParty, 2));
+
+                bool anyAttacked = false;
+                for (int i = 0; i < enemySide.Count; i++)
+                {
+                    if (!canAct[i] || enemySide[i].Defeated)
+                    {
+                        continue;
+                    }
+
+                    List<Combatant> livingParty = partySide.Where(p => !p.Defeated).ToList();
+                    if (livingParty.Count == 0)
+                    {
+                        break;
+                    }
+
+                    UseOption? use = PickMonsterUseForDistance(enemySide[i], meleeReachable ? 1 : dist, inSight, meleeReachable, evaluator);
+                    if (use is null)
+                    {
+                        continue;
+                    }
+
+                    anyAttacked = true;
+                    if (use.Spell is Definition monsterSpell)
+                    {
+                        enemySide[i].Cast(monsterSpell);
+                    }
+
+                    string actionTarget = use.Action.Json.TryGetProperty("target", out JsonElement tEl) ? tEl.GetString()! : "enemy";
+                    IReadOnlyList<Combatant>? explicitTargets = actionTarget is "all_enemies" or "enemy_group"
+                        || use.Action.Json.TryGetProperty("max_targets", out _)
+                        ? null
+                        : [livingParty.Count == 1 ? livingParty[0] : livingParty[(int)dice.Roll(1, livingParty.Count) - 1]];
+
+                    IReadOnlyList<CombatFact> attackFacts = CombatRunner.ExecuteOnMapAction(
+                        _rules,
+                        combatDef,
+                        enemySide[i],
+                        use,
+                        explicitTargets,
+                        partySide,
+                        enemySide,
+                        dice);
+                    EmitCombatFacts(attackFacts, facts);
+                }
+
+                if (!anyAttacked && anyCanAct && dist > 1 && actor.Movement != "still")
+                {
+                    // Move 1 step closer toward the party without double-attacking on the same turn.
+                    List<(int X, int Y)> goals = [];
+                    foreach (Facing dir in Enum.GetValues<Facing>())
+                    {
+                        (int ax, int ay) = map.StepFrom(_state.X, _state.Y, dir);
+                        if (map.Contains(ax, ay)
+                            && !occupied.Contains((ax, ay))
+                            && CanActorCrossEdge(_state.Area, map, ax, ay, Facings.Turn(dir, 2)))
+                        {
+                            goals.Add((ax, ay));
+                        }
+                    }
+
+                    (int nx, int ny)? step = goals.Count == 0 ? null : StepActorToward(grid, (actor.X, actor.Y), goals, occupied);
+                    if (step is (int tx, int ty) && !occupied.Contains((tx, ty)))
+                    {
+                        occupied.Remove((actor.X, actor.Y));
+                        occupied.Add((tx, ty));
+                        _state.SetActorPosition(_state.Area, actor.Id, tx, ty);
+                    }
+                }
+            }
+            else if (allowNonAggroMovement && anyCanAct)
+            {
                 (int nx, int ny)? idleStep = actor.Movement switch
                 {
                     "wander" => StepWanderingActor(actor, map, tilemap, grid, occupied, dice),
@@ -1064,97 +1251,47 @@ public sealed partial class CampaignRunner
                     occupied.Add((ix, iy));
                     _state.SetActorPosition(_state.Area, actor.Id, ix, iy);
                 }
+            }
 
+            // End-of-turn conditions (`end_of_turn` and round duration countdown).
+            for (int i = 0; i < enemySide.Count; i++)
+            {
+                if (!wasAliveAtStart[i] || enemySide[i].Defeated)
+                {
+                    continue;
+                }
+
+                IReadOnlyList<CombatFact> endFacts = CombatRunner.FinishOnMapTurn(
+                    _rules,
+                    combatDef,
+                    enemySide[i],
+                    partySide,
+                    enemySide,
+                    dice);
+                EmitCombatFacts(endFacts, facts);
+            }
+
+            for (int i = 0; i < _state.Party.Count; i++)
+            {
+                SyncCharacterFromCombatant(_state.Party[i], partySide[i]);
+            }
+
+            for (int i = 0; i < cState.Members.Count; i++)
+            {
+                SyncMemberFromCombatant(cState.Members[i], enemySide[i], combatDef, evaluator);
+            }
+
+            if (cState.Members.All(m => m.Defeated))
+            {
+                cState.Defeated = true;
+                HandleHostilePackDefeated(actor, cState, combatDef, dice, facts);
                 continue;
             }
 
-            Definition? combatDef = CombatDefinitionFor(actor);
-            Definition primaryTrack = PrimaryTrackFor(actor);
-            Facing dirFromParty = PrimaryDirectionTo(actor.X, actor.Y);
-            bool meleeReachable = dist == 1 && CanActorCrossEdge(_state.Area, map, actor.X, actor.Y, Facings.Turn(dirFromParty, 2));
-
-            // Check if the monster has an attack usable at current distance (melee if adjacent, ranged if in LOS).
-            Combatant sampleCombatant = RebuildMonsterCombatant(actor.Monster, aliveMembers[0]);
-            UseOption? sampleUse = PickMonsterUseForDistance(sampleCombatant, meleeReachable ? 1 : dist, inSight, meleeReachable, evaluator);
-
-            if (sampleUse is not null)
+            if (LivingPartyMemberIndices(combatDef, evaluator).Count == 0)
             {
-                foreach (ActorCombatantMember attackerMember in aliveMembers)
-                {
-                    List<int> livingParty = LivingPartyMemberIndices(combatDef, evaluator);
-                    if (livingParty.Count == 0)
-                    {
-                        break;
-                    }
-
-                    int chosenPartyIndex = livingParty.Count == 1
-                        ? livingParty[0]
-                        : livingParty[(int)dice.Roll(1, livingParty.Count) - 1];
-                    Character victim = _state.Party[chosenPartyIndex - 1];
-                    Creature victimCreature = victim.ToCreature(victim.Name);
-
-                    Combatant monsterCombatant = RebuildMonsterCombatant(actor.Monster, attackerMember);
-                    UseOption? use = PickMonsterUseForDistance(monsterCombatant, meleeReachable ? 1 : dist, inSight, meleeReachable, evaluator);
-                    if (use is null)
-                    {
-                        continue;
-                    }
-
-                    if (use.Spell is Definition monsterSpell)
-                    {
-                        monsterCombatant.Cast(monsterSpell);
-                    }
-
-                    ResolveOnMapAction(
-                        monsterCombatant.Creature,
-                        attackerMember.Name,
-                        attackerMemberIndex: null,
-                        victimCreature,
-                        victim.Name,
-                        targetMemberIndex: chosenPartyIndex,
-                        use,
-                        primaryTrack,
-                        evaluator,
-                        dice,
-                        facts);
-
-                    SyncCharacter(victim, victimCreature);
-                    SyncMemberFromCombatant(attackerMember, monsterCombatant, combatDef, evaluator);
-
-                    if (IsCharacterDefeated(victim, combatDef, evaluator))
-                    {
-                        facts.Add(new TextFact($"{victim.Name} falls!"));
-                    }
-                }
-
-                if (LivingPartyMemberIndices(combatDef, evaluator).Count == 0)
-                {
-                    HandleOnMapPartyDefeat(dice, facts);
-                    return;
-                }
-            }
-            else if (dist > 1 && actor.Movement != "still")
-            {
-                // Move 1 step closer toward the party without double-attacking on the same turn.
-                List<(int X, int Y)> goals = [];
-                foreach (Facing dir in Enum.GetValues<Facing>())
-                {
-                    (int ax, int ay) = map.StepFrom(_state.X, _state.Y, dir);
-                    if (map.Contains(ax, ay)
-                        && !occupied.Contains((ax, ay))
-                        && CanActorCrossEdge(_state.Area, map, ax, ay, Facings.Turn(dir, 2)))
-                    {
-                        goals.Add((ax, ay));
-                    }
-                }
-
-                (int nx, int ny)? step = goals.Count == 0 ? null : StepActorToward(grid, (actor.X, actor.Y), goals, occupied);
-                if (step is (int tx, int ty) && !occupied.Contains((tx, ty)))
-                {
-                    occupied.Remove((actor.X, actor.Y));
-                    occupied.Add((tx, ty));
-                    _state.SetActorPosition(_state.Area, actor.Id, tx, ty);
-                }
+                HandleOnMapPartyDefeat(dice, facts);
+                return;
             }
         }
     }

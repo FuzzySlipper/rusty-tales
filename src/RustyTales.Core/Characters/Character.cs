@@ -211,6 +211,12 @@ public sealed class Character
     /// <summary>Absolute exploration step counts when step-timed durable conditions end, keyed on this character's conditions.</summary>
     public Dictionary<Definition, long> ConditionExpirySteps { get; } = [];
 
+    /// <summary>Rounds remaining for round-timed conditions held across on-map turns, keyed on this character's conditions.</summary>
+    public Dictionary<Definition, decimal> ConditionRounds { get; } = [];
+
+    /// <summary>Explicit numeric values bound when a condition was applied, keyed on this character's conditions.</summary>
+    public Dictionary<Definition, Dictionary<string, decimal>> ConditionValues { get; } = [];
+
     public Definition? Npc { get; set; }
 
     /// <summary>The current expedition perception result, when one was resolved.</summary>
@@ -252,6 +258,16 @@ public sealed class Character
         foreach (var entry in ConditionExpirySteps)
         {
             copy.ConditionExpirySteps.Add(entry.Key, entry.Value);
+        }
+
+        foreach (var entry in ConditionRounds)
+        {
+            copy.ConditionRounds.Add(entry.Key, entry.Value);
+        }
+
+        foreach (var entry in ConditionValues)
+        {
+            copy.ConditionValues.Add(entry.Key, new Dictionary<string, decimal>(entry.Value, StringComparer.Ordinal));
         }
 
         copy.MilestoneFeatures.AddRange(MilestoneFeatures);
@@ -342,6 +358,10 @@ public sealed class Character
         creature.Features.AddRange(Features);
         creature.Equipment.AddRange(Equipment);
         creature.Conditions.AddRange(Conditions);
+        foreach ((Definition cond, Dictionary<string, decimal> vals) in ConditionValues)
+        {
+            creature.ConditionValues[cond] = new Dictionary<string, decimal>(vals, StringComparer.Ordinal);
+        }
         return creature;
     }
 

@@ -7,6 +7,7 @@ using Rusty.Engine.Testing;
 using RustyTales.Cli;
 using RustyTales.Core.Authoring;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
@@ -82,14 +83,17 @@ public sealed class OnMapCombatTests
         string root,
         string? extraAreaJson = null,
         string? campaignOverrides = null,
-        string? hostileActorsJson = null)
+        string? hostileActorsJson = null,
+        string? extraRulesJson = null,
+        string? mapJson = null,
+        string? mageSpellsJson = null)
     {
         string rulesDir = Path.Combine(root, "corridor-rules");
         Directory.CreateDirectory(rulesDir);
         File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
             { "format": 1, "id": "corridor-rules", "kind": "ruleset", "version": "1.0.0", "title": "Corridor Fixture Rules", "requires": [], "provenance": "Original test fixture." }
             """);
-        File.WriteAllText(Path.Combine(rulesDir, "rules.json"), """
+        File.WriteAllText(Path.Combine(rulesDir, "rules.json"), $$"""
             [
               { "type": "attribute", "id": "might", "name": "Might", "min": 1, "max": 30, "default": 12 },
               { "type": "attribute", "id": "aim", "name": "Aim", "min": 1, "max": 30, "default": 12 },
@@ -100,6 +104,7 @@ public sealed class OnMapCombatTests
               { "type": "track", "id": "hp", "name": "Hit Points", "from_levels": true },
               { "type": "track", "id": "mp", "name": "Mana", "max": "12" },
               { "type": "condition", "id": "poisoned", "name": "Poisoned", "tags": ["poison"], "modifiers": [] },
+              {{(extraRulesJson is null ? "" : extraRulesJson + ",")}}
               {
                 "type": "character-creation",
                 "id": "standard",
@@ -379,7 +384,7 @@ public sealed class OnMapCombatTests
                   "balances": { "coin": 20 },
                   "equipment": ["corridor-rules:blade"],
                   "pack": [],
-                  "spells": ["corridor-rules:flame_burst"],
+                  "spells": {{(mageSpellsJson ?? "[\"corridor-rules:flame_burst\"]")}},
                   "conditions": []
                 }
               },
@@ -403,13 +408,15 @@ public sealed class OnMapCombatTests
                 "name": "Stone Corridor",
                 "view": "first_person",
                 "wall_set": "corridor-art:stone_wall",
-                "map": [
-                  "+--+--+--+--+--+",
-                  "|              |",
-                  "+--+--+--+--+  +",
-                  "|  |           |",
-                  "+--+--+--+--+--+"
-                ],
+                "map": {{(mapJson ?? """
+                  [
+                    "+--+--+--+--+--+",
+                    "|              |",
+                    "+--+--+--+--+  +",
+                    "|  |           |",
+                    "+--+--+--+--+--+"
+                  ]
+                  """)}},
                 "entries": {
                   "start": { "at": [0, 0], "facing": "east" }
                 },
@@ -715,5 +722,489 @@ public sealed class OnMapCombatTests
         Assert.Equal("hub", runner.State.Area.Id);
         Assert.Equal(2, runner.State.Stranded.Count);
         Assert.Empty(runner.State.Party);
+    }
+
+    [Fact]
+    public void HostileProjectionReportsMeleeRangeAndOutOfRangeAvailability()
+    {
+        using TempModules scratch = new();
+        WriteFixtureModules(
+            scratch.Root,
+            mapJson: """
+              [
+                "+--+--+--+--+--+--+--+",
+                "|                    |",
+                "+--+--+--+--+--+--+--+"
+              ]
+            """,
+            hostileActorsJson: """
+              {
+                "id": "adj_goblin",
+                "name": "Adjacent Goblin",
+                "at": [1, 0],
+                "sprite": "corridor-art:goblin_sprite",
+                "movement": "still",
+                "monster": "corridor-rules:goblin"
+              },
+              {
+                "id": "mid_goblin",
+                "name": "Corridor Goblin",
+                "at": [3, 0],
+                "sprite": "corridor-art:goblin_sprite",
+                "movement": "still",
+                "monster": "corridor-rules:goblin"
+              },
+              {
+                "id": "far_goblin",
+                "name": "Far Goblin",
+                "at": [6, 0],
+                "sprite": "corridor-art:goblin_sprite",
+                "movement": "still",
+                "monster": "corridor-rules:goblin"
+              }
+            """);
+
+        string rulesPak = EngineContentTests.Pack(Path.Combine(scratch.Root, "corridor-rules"), scratch);
+        string artPak = EngineContentTests.Pack(Path.Combine(scratch.Root, "corridor-art"), scratch);
+        string campPak = EngineContentTests.Pack(Path.Combine(scratch.Root, "corridor-camp"), scratch);
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            GameSession session = new(new ModuleLibrary(_ =>
+            [
+                ProductContentBundle.OpenContainer(engine.Content, rulesPak),
+                ProductContentBundle.OpenContainer(engine.Content, artPak),
+                ProductContentBundle.OpenContainer(engine.Content, campPak),
+            ]));
+            session.Refresh();
+            string bundle = Assert.Single(session.Campaigns).Bundle;
+            using (JsonDocument open = JsonDocument.Parse(JsonSerializer.Serialize(new { action = "open", campaign = bundle, seed = "42" })))
+            {
+                GameCommands.Run(session, engine, open.RootElement);
+            }
+
+            // Vex has Hunting Bow (range 4) + Short Blade (range 1); Lyra has Short Blade (range 1).
+            JsonArray hostiles = Assert.IsType<JsonArray>(SessionProjection.Build(session)["hostiles"]);
+            Assert.Equal(3, hostiles.Count);
+
+            JsonObject adj = Assert.IsType<JsonObject>(hostiles.Single(h => h!["id"]!.GetValue<string>() == "adj_goblin"));
+            Assert.True(adj["in_melee"]!.GetValue<bool>());
+            Assert.True(adj["in_range"]!.GetValue<bool>());
+            Assert.Equal("attack", adj["actionVerb"]!.GetValue<string>());
+            Assert.Equal(1, adj["actionMember"]!.GetValue<int>());
+
+            JsonObject mid = Assert.IsType<JsonObject>(hostiles.Single(h => h!["id"]!.GetValue<string>() == "mid_goblin"));
+            Assert.False(mid["in_melee"]!.GetValue<bool>());
+            Assert.True(mid["in_range"]!.GetValue<bool>());
+            Assert.Equal("shoot", mid["actionVerb"]!.GetValue<string>());
+            Assert.Equal(1, mid["actionMember"]!.GetValue<int>());
+
+            JsonObject far = Assert.IsType<JsonObject>(hostiles.Single(h => h!["id"]!.GetValue<string>() == "far_goblin"));
+            Assert.False(far["in_melee"]!.GetValue<bool>());
+            Assert.False(far["in_range"]!.GetValue<bool>());
+            Assert.Null(far["actionVerb"]);
+            Assert.Null(far["actionMember"]);
+
+            // Unequip Vex's bow -> melee-only party: mid_goblin at distance 3 is no longer in_range!
+            session.Runner!.Execute("unequip 1 bow", DeterministicRandom.Shared);
+            JsonArray meleeOnly = Assert.IsType<JsonArray>(SessionProjection.Build(session)["hostiles"]);
+            JsonObject adjMelee = Assert.IsType<JsonObject>(meleeOnly.Single(h => h!["id"]!.GetValue<string>() == "adj_goblin"));
+            JsonObject midMelee = Assert.IsType<JsonObject>(meleeOnly.Single(h => h!["id"]!.GetValue<string>() == "mid_goblin"));
+            Assert.True(adjMelee["in_melee"]!.GetValue<bool>());
+            Assert.True(adjMelee["in_range"]!.GetValue<bool>());
+            Assert.False(midMelee["in_melee"]!.GetValue<bool>());
+            Assert.False(midMelee["in_range"]!.GetValue<bool>());
+            Assert.Null(midMelee["actionVerb"]);
+        });
+    }
+
+    [Fact]
+    public void CooldownIncapacitationAndTimedConditionsWorkAcrossSaveAndLoad()
+    {
+        using TempModules scratch = new();
+        WriteFixtureModules(
+            scratch.Root,
+            extraRulesJson: """
+              {
+                "type": "condition",
+                "id": "dazed",
+                "name": "Dazed",
+                "prevents_actions": true,
+                "values": { "burn": 1 },
+                "modifiers": [],
+                "end_of_turn": [
+                  { "op": "damage", "track": "hp", "amount": "condition.burn", "damage_type": "fire" }
+                ]
+              },
+              {
+                "type": "action",
+                "id": "daze_action",
+                "name": "Daze Hex",
+                "cost": { "action": 1 },
+                "target": "enemy",
+                "range": "4",
+                "always": [
+                  {
+                    "op": "apply_condition",
+                    "condition": "dazed",
+                    "rounds": "2",
+                    "values": { "burn": "2" }
+                  }
+                ]
+              },
+              {
+                "type": "spell",
+                "id": "daze_hex",
+                "name": "Daze Hex",
+                "lists": { "arcanist": 1 },
+                "range": "4 tiles",
+                "duration": "2 rounds",
+                "area": "one foe",
+                "casting_time": "1 action",
+                "description": "Dazes a foe for 2 rounds and burns for 2 fire damage at the end of each turn.",
+                "cost": { "mp": "2" },
+                "effect": { "action": "daze_action" }
+              }
+            """,
+            mageSpellsJson: """["corridor-rules:flame_burst", "corridor-rules:daze_hex"]""",
+            hostileActorsJson: """
+              {
+                "id": "adj_slinger",
+                "name": "Adjacent Slinger",
+                "at": [1, 0],
+                "sprite": "corridor-art:goblin_sprite",
+                "movement": "still",
+                "monster": "corridor-rules:slinger",
+                "aggro_range": 4
+              }
+            """);
+
+        ModuleSet set = LoadValid(scratch.Root);
+        CampaignRunner runner = Start(set, 55UL);
+        Definition dazed = set.Rules!.Find(DefinitionTypes.Condition, "corridor-rules:dazed", out _)!;
+
+        // 1. Cast daze_hex on adjacent slinger (12 HP):
+        //    - Applies dazed (prevents_actions: true, rounds: 2, values: { burn: 2 }).
+        //    - Slinger's Turn 1 skips retaliation (party takes 0 damage!), end_of_turn burns 2 HP (12 -> 10), rounds counts 2 -> 1!
+        decimal partyHpStart = runner.State.Party.Sum(c => c.Tracks["hp"].Current ?? 0);
+        IReadOnlyList<PlayFact> castFacts = runner.Execute("cast 2 daze_hex adj_slinger", DeterministicRandom.Shared);
+        Assert.DoesNotContain(castFacts, f => f is RefusedFact);
+        Assert.Equal(partyHpStart, runner.State.Party.Sum(c => c.Tracks["hp"].Current ?? 0));
+
+        ActorCombatantMember memberBeforeSave = runner.State.ActorCombatantOf(runner.State.Area, "adj_slinger")!.Members[0];
+        Assert.Equal(10, memberBeforeSave.Tracks["hp"].Current);
+        Assert.Contains(dazed, memberBeforeSave.Conditions);
+        Assert.Equal(1, memberBeforeSave.ConditionRounds[dazed]);
+        Assert.Equal(2, memberBeforeSave.ConditionValues[dazed]["burn"]);
+
+        // 2. Set persisted integer Cooldown and save/load round-trip!
+        memberBeforeSave.Cooldown = 3;
+        string savedJson = SaveFile.ToJson(runner.State, set);
+        List<ModuleDiagnostic> problems = [];
+        CampaignState? loadedState = SaveFile.Read(Encoding.UTF8.GetBytes(savedJson), "daze-save.json", set, problems);
+        Assert.Empty(problems);
+        Assert.NotNull(loadedState);
+
+        ActorCombatantMember memberAfterLoad = loadedState!.ActorCombatantOf(loadedState.Area, "adj_slinger")!.Members[0];
+        Assert.Equal(3, memberAfterLoad.Cooldown);
+        Assert.Contains(dazed, memberAfterLoad.Conditions);
+        Assert.Equal(1, memberAfterLoad.ConditionRounds[dazed]);
+        Assert.Equal(2, memberAfterLoad.ConditionValues[dazed]["burn"]);
+
+        // Reject negative cooldown in save validation.
+        string badCooldownJson = savedJson.Replace("\"cooldown\": 3", "\"cooldown\": -1");
+        List<ModuleDiagnostic> badCooldownProblems = [];
+        Assert.Null(SaveFile.Read(Encoding.UTF8.GetBytes(badCooldownJson), "bad-cooldown.json", set, badCooldownProblems));
+        Assert.Contains(badCooldownProblems, d => d.JsonPath!.EndsWith(".cooldown", StringComparison.Ordinal));
+
+        // 3. Turn 2 after load: party member 1 is dazed too -> refused on attack/shoot/cast, skipped in quick;
+        //    meanwhile healthy member 2 attacks (or shoots) -> slinger STILL cannot retaliate on Turn 2,
+        //    burns 2 more HP via end_of_turn, and dazed expires (1 -> 0)!
+        CampaignRunner restored = new(set.Rules!, loadedState);
+        restored.State.Party[0].Conditions.Add(dazed);
+        restored.State.Party[0].ConditionRounds[dazed] = 1;
+        IReadOnlyList<PlayFact> blockedAttack = restored.Execute("attack 1 adj_slinger", DeterministicRandom.Shared);
+        Assert.Contains(blockedAttack, f => f is RefusedFact r && r.Reason.Contains("cannot act while dazed", StringComparison.OrdinalIgnoreCase));
+
+        // Give slinger extra HP so it survives Lyra's hit and we can observe Turn 2 (skip + expire) and Turn 3 (retaliate!).
+        memberAfterLoad.Tracks["hp"].Current = 30;
+        memberAfterLoad.Tracks["hp"].Max = 30;
+        decimal partyHpBeforeTurn2 = restored.State.Party.Sum(c => c.Tracks["hp"].Current ?? 0);
+        IReadOnlyList<PlayFact> turn2Facts = restored.Execute("quick", DeterministicRandom.Shared);
+        Assert.DoesNotContain(turn2Facts, f => f is RefusedFact);
+        // Quick skipped dazed Vex (no bow/blade from Vex), Lyra hit for 6 (30 -> 24),
+        // Vex's own 1-round dazed burned Vex for default burn=1 via end_of_turn (42 -> 41) and expired,
+        // while the slinger skipped retaliation (0 damage from slinger!), burned 2 via end_of_turn (24 -> 22), and expired!
+        Assert.Equal(partyHpBeforeTurn2 - 1, restored.State.Party.Sum(c => c.Tracks["hp"].Current ?? 0));
+        Assert.Equal(22, memberAfterLoad.Tracks["hp"].Current);
+        Assert.DoesNotContain(dazed, memberAfterLoad.Conditions);
+        Assert.DoesNotContain(dazed, restored.State.Party[0].Conditions);
+
+        // 4. Turn 3: both Vex and slinger are awake -> Vex can attack again AND slinger retaliates for 2 damage!
+        decimal partyHpBeforeTurn3 = restored.State.Party.Sum(c => c.Tracks["hp"].Current ?? 0);
+        IReadOnlyList<PlayFact> turn3Facts = restored.Execute("attack 1 adj_slinger", DeterministicRandom.Shared);
+        Assert.DoesNotContain(turn3Facts, f => f is RefusedFact);
+        Assert.Equal(partyHpBeforeTurn3 - 2, restored.State.Party.Sum(c => c.Tracks["hp"].Current ?? 0));
+    }
+
+    [Fact]
+    public void OnMapActionReusesCombatRunnerForIfCheckBonusAndOutcomesOrder()
+    {
+        using TempModules scratch = new();
+        WriteFixtureModules(
+            scratch.Root,
+            extraRulesJson: """
+              { "type": "condition", "id": "marked", "name": "Marked", "modifiers": [] },
+              {
+                "type": "check",
+                "id": "hard_check",
+                "name": "Hard Check",
+                "roll": "1d20",
+                "bonus": "0",
+                "target": "25",
+                "succeeds": "at-least"
+              },
+              {
+                "type": "action",
+                "id": "mark_and_detonate",
+                "name": "Mark and Detonate",
+                "cost": { "action": 1 },
+                "target": "enemy",
+                "range": "4",
+                "check": "hard_check",
+                "check_bonus": "30",
+                "outcomes": {
+                  "success": [
+                    { "op": "apply_condition", "condition": "marked" }
+                  ]
+                },
+                "always": [
+                  {
+                    "op": "if",
+                    "when": "target.condition.marked",
+                    "then": [
+                      { "op": "damage", "track": "hp", "amount": "7", "damage_type": "arcane" }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "spell",
+                "id": "detonate_mark",
+                "name": "Detonate Mark",
+                "lists": { "arcanist": 1 },
+                "range": "4 tiles",
+                "duration": "instantaneous",
+                "area": "one foe",
+                "casting_time": "1 action",
+                "description": "Applies marked on check success (aided by check_bonus), then always checks if marked to deal 7 damage.",
+                "cost": { "mp": "2" },
+                "effect": { "action": "mark_and_detonate" }
+              }
+            """,
+            mageSpellsJson: """["corridor-rules:flame_burst", "corridor-rules:detonate_mark"]""");
+
+        ModuleSet set = LoadValid(scratch.Root);
+        CampaignRunner runner = Start(set, 19UL);
+
+        // If check_bonus were dropped, 1d20+0 could never hit 25.
+        // If always ran before outcomes, target.condition.marked would still be false.
+        // If `if` were skipped, no damage would be dealt.
+        // All 3 must work together via CombatRunner.ExecuteOnMapAction -> 10 HP - 7 = 3 HP!
+        IReadOnlyList<PlayFact> facts = runner.Execute("cast 2 detonate_mark corridor_goblin", DeterministicRandom.Shared);
+        Assert.DoesNotContain(facts, f => f is RefusedFact);
+        VisibleHostile after = runner.VisibleHostiles().Single();
+        Assert.Equal(3, after.LeadHp);
+    }
+
+    [Fact]
+    public void FirstPartySpellsMagicMissileAndClassicSleepWorkOnMap()
+    {
+        string repoModules = Path.Combine(Rules.RepositoryRoot, "modules");
+
+        // Part A: First-party fifth-srd magic_missile (portions: "3", always -> op: "if", instant condition "hit" with on_apply + values).
+        using (TempModules scratch = new())
+        {
+            string wizPath = Path.Combine(scratch.Root, "ilsa.json");
+            using (StringWriter cliOut = new())
+            {
+                Assert.Equal(TalesCli.Ok, TalesCli.Run(
+                    ["character", "new", "--module", Path.Combine(repoModules, "fifth-srd"), "--class", "wizard", "--race", "elf", "--name", "Ilsa", "--priority", "int,dex,con,wis,cha,str", "--feature", "sage,alert", "--spells", "magic_missile,fire_bolt", "--out", wizPath],
+                    cliOut,
+                    scratch.Root));
+            }
+
+            string campDir = Path.Combine(scratch.Root, "fifth-corridor");
+            Directory.CreateDirectory(campDir);
+            File.WriteAllText(Path.Combine(campDir, "module.json"), """
+                {
+                  "format": 1,
+                  "id": "fifth-corridor",
+                  "kind": "campaign",
+                  "version": "1.0.0",
+                  "title": "Fifth SRD Corridor Probe",
+                  "provenance": "Original test fixture.",
+                  "requires": [
+                    { "id": "fifth-srd", "version": "^0.1.0" },
+                    { "id": "placeholder-art", "version": "^0.1.0" }
+                  ]
+                }
+                """);
+            File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
+                [
+                  {
+                    "type": "area",
+                    "id": "hall",
+                    "name": "Dungeon Hall",
+                    "view": "first_person",
+                    "wall_set": "placeholder-art:stone_wall",
+                    "map": [
+                      "+--+--+--+--+--+",
+                      "|              |",
+                      "+--+--+--+--+--+"
+                    ],
+                    "entries": { "start": { "at": [0, 0], "facing": "east" } },
+                    "actors": [
+                      {
+                        "id": "goblin_pair",
+                        "name": "Goblin Warriors",
+                        "at": [3, 0],
+                        "sprite": "placeholder-art:skeleton",
+                        "movement": "still",
+                        "monster": "fifth-srd:goblin_warrior",
+                        "count": 2,
+                        "aggro_range": 5
+                      }
+                    ]
+                  },
+                  {
+                    "type": "campaign",
+                    "id": "main",
+                    "name": "Fifth SRD Corridor Probe",
+                    "start": { "area": "hall", "entry": "start" },
+                    "party": { "min": 1, "max": 4 }
+                  }
+                ]
+                """);
+
+            ModuleSet fifthSet = ModuleLoader.Load(campDir, [scratch.Root, repoModules]);
+            Assert.True(fifthSet.IsValid, string.Join(Environment.NewLine, fifthSet.Diagnostics.Select(d => d.ToString())));
+            List<ModuleDiagnostic> charProblems = [];
+            Character wizard = CharacterFile.Read(wizPath, fifthSet, charProblems)!;
+            Assert.Empty(charProblems);
+            Definition campaign = fifthSet.Rules!.OfType(DefinitionTypes.Campaign).Single();
+            CampaignState state = CampaignRunner.NewState(fifthSet.Rules, campaign, [wizard], 42UL);
+            CampaignRunner runner = new(fifthSet.Rules, state);
+            runner.Begin(DeterministicRandom.Shared);
+
+            decimal totalBefore = runner.VisibleHostiles().Single().TotalHp;
+            decimal slotsBefore = runner.State.Party[0].Tracks["spells_1"].Current ?? 0;
+            IReadOnlyList<PlayFact> facts = runner.Execute("cast 1 magic_missile goblin_pair", DeterministicRandom.Shared);
+            Assert.DoesNotContain(facts, f => f is RefusedFact);
+            Assert.Equal(slotsBefore - 1, runner.State.Party[0].Tracks["spells_1"].Current);
+
+            // Three darts of 1d4+1 Force damage each deal at least 6 total damage (up to 15), potentially killing goblin 1 and spilling onto goblin 2!
+            decimal totalAfter = runner.VisibleHostiles().FirstOrDefault()?.TotalHp ?? 0;
+            Assert.True(totalBefore - totalAfter >= 6, $"Expected Magic Missile (3x 1d4+1) to deal >= 6 total damage, but HP went {totalBefore} -> {totalAfter}.");
+        }
+
+        // Part B: First-party classic sleep (`classic:asleep` with prevents_actions: true + finite rounds).
+        using (TempModules scratch = new())
+        {
+            string campDir = Path.Combine(scratch.Root, "classic-corridor");
+            Directory.CreateDirectory(campDir);
+            File.WriteAllText(Path.Combine(campDir, "module.json"), """
+                {
+                  "format": 1,
+                  "id": "classic-corridor",
+                  "kind": "campaign",
+                  "version": "1.0.0",
+                  "title": "Classic Sleep Probe",
+                  "provenance": "Original test fixture.",
+                  "requires": [
+                    { "id": "classic", "version": "^0.1.0" },
+                    { "id": "placeholder-art", "version": "^0.1.0" }
+                  ]
+                }
+                """);
+            File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
+                [
+                  {
+                    "type": "npc",
+                    "id": "mage",
+                    "character": {
+                      "name": "Morden",
+                      "race": "classic:human",
+                      "creation": "classic:standard",
+                      "levels": [{ "class": "classic:magic_user", "gain": 6 }],
+                      "experience": 0,
+                      "class_experience": { "classic:magic_user": 0 },
+                      "attributes": { "str": 9, "dex": 12, "con": 12, "int": 16, "wis": 11, "cha": 10 },
+                      "tracks": {
+                        "hit_points": { "current": 6, "max": 6 },
+                        "spells_1": { "current": 1 },
+                        "spells_2": { "current": 0 },
+                        "spells_3": { "current": 0 },
+                        "spells_4": { "current": 0 },
+                        "spells_5": { "current": 0 }
+                      },
+                      "balances": { "gold": 10 },
+                      "equipment": [],
+                      "pack": [],
+                      "spells": ["classic:sleep"],
+                      "memorised": ["classic:sleep"],
+                      "conditions": []
+                    }
+                  },
+                  {
+                    "type": "area",
+                    "id": "hall",
+                    "name": "Crypt Hall",
+                    "view": "first_person",
+                    "wall_set": "placeholder-art:stone_wall",
+                    "map": [
+                      "+--+--+--+",
+                      "|        |",
+                      "+--+--+--+"
+                    ],
+                    "entries": { "start": { "at": [0, 0], "facing": "east" } },
+                    "actors": [
+                      {
+                        "id": "giant_rat",
+                        "name": "Giant Rat",
+                        "at": [1, 0],
+                        "sprite": "placeholder-art:skeleton",
+                        "movement": "still",
+                        "monster": "classic:giant_rat",
+                        "aggro_range": 4
+                      }
+                    ]
+                  },
+                  {
+                    "type": "campaign",
+                    "id": "main",
+                    "name": "Classic Sleep Probe",
+                    "start": { "area": "hall", "entry": "start" },
+                    "party": { "min": 1, "max": 4 },
+                    "starting_party": ["mage"]
+                  }
+                ]
+                """);
+
+            ModuleSet classicSet = ModuleLoader.Load(campDir, [scratch.Root, repoModules]);
+            Assert.True(classicSet.IsValid, string.Join(Environment.NewLine, classicSet.Diagnostics.Select(d => d.ToString())));
+            CampaignRunner runner = Start(classicSet, 13UL);
+            Definition asleep = classicSet.Rules!.Find(DefinitionTypes.Condition, "classic:asleep", out _)!;
+
+            decimal hpBefore = runner.State.Party[0].Tracks["hit_points"].Current ?? 0;
+            IReadOnlyList<PlayFact> facts = runner.Execute("cast 1 sleep giant_rat", DeterministicRandom.Shared);
+            Assert.DoesNotContain(facts, f => f is RefusedFact);
+
+            // Sleeping Giant Rat skips retaliation (mage HP unchanged) and has classic:asleep with remaining rounds (5 -> 4 after Turn 1)!
+            Assert.Equal(hpBefore, runner.State.Party[0].Tracks["hit_points"].Current);
+            ActorCombatantMember rat = runner.State.ActorCombatantOf(runner.State.Area, "giant_rat")!.Members[0];
+            Assert.Contains(asleep, rat.Conditions);
+            Assert.Equal(4, rat.ConditionRounds[asleep]);
+        }
     }
 }

@@ -632,5 +632,15 @@ public sealed partial class CampaignRunner
         {
             character.ConditionExpirySteps.Remove(condition);
         }
+
+        foreach (Definition condition in character.ConditionRounds.Keys.Where(condition => !character.Conditions.Contains(condition)).ToList())
+        {
+            character.ConditionRounds.Remove(condition);
+        }
+
+        foreach (Definition condition in character.ConditionValues.Keys.Where(condition => !character.Conditions.Contains(condition)).ToList())
+        {
+            character.ConditionValues.Remove(condition);
+        }
     }
 }

@@ -20,7 +20,16 @@ public sealed class ActorCombatantMember
 
     public List<Definition> Conditions { get; } = [];
 
+    /// <summary>Remaining rounds for timed conditions on this hostile combatant.</summary>
+    public Dictionary<Definition, decimal> ConditionRounds { get; } = [];
+
+    /// <summary>Explicit numeric values bound when a condition was applied to this hostile combatant.</summary>
+    public Dictionary<Definition, Dictionary<string, decimal>> ConditionValues { get; } = [];
+
     public Dictionary<Definition, int> CastsLeft { get; } = [];
+
+    /// <summary>Integer action cooldown persisted for phased grid simulation (#11430).</summary>
+    public int Cooldown { get; set; }
 
     public bool Defeated { get; set; }
 }

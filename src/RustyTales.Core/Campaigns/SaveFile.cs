@@ -302,6 +302,7 @@ public static class SaveFile
                             writer.WriteStartObject();
                             writer.WriteString("name", member.Name);
                             writer.WriteBoolean("defeated", member.Defeated);
+                            writer.WriteNumber("cooldown", member.Cooldown);
                             writer.WriteStartObject("tracks");
                             foreach ((string trackId, TrackValue tv) in member.Tracks.OrderBy(entry => entry.Key, StringComparer.Ordinal))
                             {
@@ -325,7 +326,25 @@ public static class SaveFile
                                 writer.WriteStartArray("conditions");
                                 foreach (Definition condition in member.Conditions)
                                 {
-                                    writer.WriteStringValue(condition.QualifiedId);
+                                    writer.WriteStartObject();
+                                    writer.WriteString("id", condition.QualifiedId);
+                                    if (member.ConditionRounds.TryGetValue(condition, out decimal rounds))
+                                    {
+                                        writer.WriteNumber("rounds", rounds);
+                                    }
+
+                                    if (member.ConditionValues.TryGetValue(condition, out Dictionary<string, decimal>? condVals) && condVals.Count > 0)
+                                    {
+                                        writer.WriteStartObject("values");
+                                        foreach ((string vk, decimal vv) in condVals.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+                                        {
+                                            writer.WriteNumber(vk, vv);
+                                        }
+
+                                        writer.WriteEndObject();
+                                    }
+
+                                    writer.WriteEndObject();
                                 }
 
                                 writer.WriteEndArray();
@@ -1351,11 +1370,22 @@ public static class SaveFile
                                         continue;
                                     }
 
+                                    int savedCooldown = 0;
+                                    if (mEl.TryGetProperty("cooldown", out JsonElement cooldownEl))
+                                    {
+                                        if (cooldownEl.ValueKind != JsonValueKind.Number || !cooldownEl.TryGetInt32(out savedCooldown) || savedCooldown < 0)
+                                        {
+                                            Error($"{mPath}.cooldown", "Actor combatant member cooldown must be a nonnegative whole number.");
+                                            savedCooldown = 0;
+                                        }
+                                    }
+
                                     ActorCombatantMember savedMember = new()
                                     {
                                         Name = mNameEl.GetString()!,
                                         Defeated = mEl.TryGetProperty("defeated", out JsonElement mDefEl)
                                             && mDefEl.ValueKind == JsonValueKind.True,
+                                        Cooldown = savedCooldown,
                                     };
 
                                     if (mEl.TryGetProperty("tracks", out JsonElement mTracksEl) && mTracksEl.ValueKind == JsonValueKind.Object)
@@ -1385,17 +1415,59 @@ public static class SaveFile
 
                                     if (mEl.TryGetProperty("conditions", out JsonElement mCondsEl) && mCondsEl.ValueKind == JsonValueKind.Array)
                                     {
+                                        int cIdx = 0;
                                         foreach (JsonElement condEl in mCondsEl.EnumerateArray())
                                         {
-                                            if (condEl.ValueKind == JsonValueKind.String
-                                                && _rules.Find(DefinitionTypes.Condition, condEl.GetString()!, out _) is Definition condDef)
+                                            string cPath = $"{mPath}.conditions[{cIdx}]";
+                                            if (condEl.ValueKind != JsonValueKind.Object
+                                                || !condEl.TryGetProperty("id", out JsonElement cIdEl)
+                                                || cIdEl.ValueKind != JsonValueKind.String
+                                                || _rules.Find(DefinitionTypes.Condition, cIdEl.GetString()!, out _) is not Definition condDef)
                                             {
-                                                savedMember.Conditions.Add(condDef);
+                                                Error(cPath, "Saved actor combatant condition must be an object with a known condition \"id\".");
+                                                cIdx++;
+                                                continue;
                                             }
-                                            else
+
+                                            savedMember.Conditions.Add(condDef);
+                                            if (condEl.TryGetProperty("rounds", out JsonElement cRoundsEl))
                                             {
-                                                Error($"{mPath}.conditions", $"Unknown condition in saved actor combatant.");
+                                                if (cRoundsEl.ValueKind == JsonValueKind.Number && cRoundsEl.TryGetDecimal(out decimal cRounds) && cRounds > 0)
+                                                {
+                                                    savedMember.ConditionRounds[condDef] = cRounds;
+                                                }
+                                                else
+                                                {
+                                                    Error($"{cPath}.rounds", "Saved condition rounds must be a positive number.");
+                                                }
                                             }
+
+                                            if (condEl.TryGetProperty("values", out JsonElement cValsEl))
+                                            {
+                                                if (cValsEl.ValueKind != JsonValueKind.Object)
+                                                {
+                                                    Error($"{cPath}.values", "Saved condition values must be an object mapping names to numbers.");
+                                                }
+                                                else
+                                                {
+                                                    Dictionary<string, decimal> parsedVals = new(StringComparer.Ordinal);
+                                                    foreach (JsonProperty vProp in cValsEl.EnumerateObject())
+                                                    {
+                                                        if (vProp.Value.ValueKind == JsonValueKind.Number && vProp.Value.TryGetDecimal(out decimal numVal))
+                                                        {
+                                                            parsedVals[vProp.Name] = numVal;
+                                                        }
+                                                        else
+                                                        {
+                                                            Error($"{cPath}.values.{vProp.Name}", "Saved condition value must be a number.");
+                                                        }
+                                                    }
+
+                                                    savedMember.ConditionValues[condDef] = parsedVals;
+                                                }
+                                            }
+
+                                            cIdx++;
                                         }
                                     }
 

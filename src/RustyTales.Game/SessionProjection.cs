@@ -199,6 +199,10 @@ internal static partial class SessionProjection
                 ["totalHp"] = h.TotalHp,
                 ["totalMaxHp"] = h.TotalMaxHp,
                 ["track"] = h.TrackName,
+                ["in_melee"] = h.InMelee,
+                ["in_range"] = h.InRange,
+                ["actionMember"] = h.BestMemberIndex,
+                ["actionVerb"] = h.BestVerb,
             }).ToArray());
             IReadOnlyList<RecipeSummary> recipes = runner.AvailableRecipes();
             projection["recipes"] = recipes.Count > 0
