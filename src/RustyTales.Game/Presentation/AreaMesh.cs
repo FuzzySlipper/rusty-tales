@@ -312,20 +312,24 @@ internal static class AreaMesh
         IReadOnlyDictionary<string, UvRect>? wallSetFrames = null,
         IReadOnlySet<(int X, int Y)>? openedCells = null,
         IReadOnlySet<(int X, int Y)>? closedCells = null,
-        IReadOnlyDictionary<char, int>? frameOverrides = null)
+        IReadOnlyDictionary<char, int>? frameOverrides = null,
+        IReadOnlyDictionary<char, bool>? passabilityOverrides = null)
     {
         Builder textured = new();
         Builder plain = new();
         TilesetDefinition ts = tilemap.Tileset;
 
+        bool IsGlyphPassable(TileGlyph glyph)
+        {
+            return passabilityOverrides is not null
+                && passabilityOverrides.TryGetValue(glyph.Glyph, out bool dynamicPassable)
+                ? dynamicPassable
+                : glyph.Passable;
+        }
+
         bool IsOpaqueBlock(int cx, int cz)
         {
             if (cx < 0 || cz < 0 || cx >= tilemap.Width || cz >= tilemap.Height)
-            {
-                return false;
-            }
-
-            if (openedCells is { Count: > 0 } && openedCells.Contains((cx, cz)))
             {
                 return false;
             }
@@ -335,13 +339,18 @@ internal static class AreaMesh
                 return true;
             }
 
+            if (openedCells is { Count: > 0 } && openedCells.Contains((cx, cz)))
+            {
+                return false;
+            }
+
             for (int layerIndex = 0; layerIndex < tilemap.Layers.Count; layerIndex++)
             {
                 ResolvedTile cell = tilemap.Layers[layerIndex].At(cx, cz);
                 if (cell.Frame >= 0
                     && ts.Tiles.TryGetValue(cell.Glyph, out TileGlyph? glyph)
                     && glyph.BlocksSight
-                    && !glyph.Passable)
+                    && !IsGlyphPassable(glyph))
                 {
                     return true;
                 }
@@ -360,7 +369,7 @@ internal static class AreaMesh
                     continue;
                 }
 
-                if (glyph.BlocksSight && !glyph.Passable)
+                if (glyph.BlocksSight && !IsGlyphPassable(glyph))
                 {
                     return frameOverrides is not null && frameOverrides.TryGetValue(cell.Glyph, out int ov)
                         ? ov
@@ -369,19 +378,29 @@ internal static class AreaMesh
             }
 
             // Fallback for closedCells overrides: pick first opaque wall tile frame.
+            int? anyOpaque = null;
             foreach (TileGlyph glyph in ts.Tiles.Values)
             {
-                if (!glyph.Passable && glyph.BlocksSight)
+                if (!glyph.BlocksSight)
                 {
-                    int? frame = glyph.Tile ?? (glyph.Variants.Count > 0 ? glyph.Variants[0] : (int?)null) ?? glyph.Autotile?.BaseFrame;
-                    if (frame is int f)
-                    {
-                        return f;
-                    }
+                    continue;
                 }
+
+                int? frame = glyph.Tile ?? (glyph.Variants.Count > 0 ? glyph.Variants[0] : (int?)null) ?? glyph.Autotile?.BaseFrame;
+                if (frame is not int f)
+                {
+                    continue;
+                }
+
+                if (!IsGlyphPassable(glyph))
+                {
+                    return f;
+                }
+
+                anyOpaque ??= f;
             }
 
-            return 0;
+            return anyOpaque ?? 0;
         }
 
         for (int z = 0; z < tilemap.Height; z++)

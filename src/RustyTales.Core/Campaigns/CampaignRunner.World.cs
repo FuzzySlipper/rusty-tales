@@ -236,31 +236,7 @@ public sealed partial class CampaignRunner
         }
 
         facts.Add(new ArrivedFact(targetArea.Name, destX, destY, _state.Facing));
-
-        IReadOnlyList<StrandedCharacter> strandedHere = StrandedHere();
-        if (strandedHere.Count > 0)
-        {
-            facts.Add(new StrandedFact(targetArea.Name, destX, destY, strandedHere.Select(entry => entry.Character.Name).ToList()));
-        }
-
-        if (CellFlag(targetArea, destX, destY, "antimagic"))
-        {
-            DispelAntiMagicConditions(facts);
-        }
-
-        AdvanceStep(dice, facts);
-        RunPeriodicStepEvents(dice, facts);
-        if (!_state.Ended && !IsAwaitingInput() && _state.Area == targetArea && _state.X == destX && _state.Y == destY)
-        {
-            bool tileStepRan = TriggerTileStepEffects(dice, facts);
-            bool floorTriggerRan = !_state.Ended && !IsAwaitingInput() && _state.Area == targetArea && _state.X == destX && _state.Y == destY
-                && TriggerAreaFloorTriggers(dice, facts);
-            if (!tileStepRan && !floorTriggerRan && !_state.Ended && !IsAwaitingInput() && _state.Area == targetArea && _state.X == destX && _state.Y == destY)
-            {
-                Trigger(dice, facts);
-            }
-        }
-
+        CompleteMovementStep(dice, facts);
         return true;
     }
 }

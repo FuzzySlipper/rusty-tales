@@ -949,13 +949,18 @@ public sealed partial class CampaignRunner
         }
 
         facts.Add(new MovedFact(x, y, _state.Facing));
+        CompleteMovementStep(dice, facts);
+    }
+
+    private void CompleteMovementStep(DiceRoller dice, List<PlayFact> facts)
+    {
         IReadOnlyList<StrandedCharacter> strandedHere = StrandedHere();
         if (strandedHere.Count > 0)
         {
-            facts.Add(new StrandedFact(_state.Area.Name, x, y, strandedHere.Select(entry => entry.Character.Name).ToList()));
+            facts.Add(new StrandedFact(_state.Area.Name, _state.X, _state.Y, strandedHere.Select(entry => entry.Character.Name).ToList()));
         }
 
-        if (CellFlag(_state.Area, x, y, "antimagic"))
+        if (CellFlag(_state.Area, _state.X, _state.Y, "antimagic"))
         {
             DispelAntiMagicConditions(facts);
         }
@@ -965,13 +970,16 @@ public sealed partial class CampaignRunner
         int beforeStepX = _state.X;
         int beforeStepY = _state.Y;
         RunPeriodicStepEvents(dice, facts);
-        bool stepEventRan = TriggerTileStepEffects(dice, facts);
-        bool floorTriggerEventRan = TriggerAreaFloorTriggers(dice, facts);
         bool steppedAway = _state.Area != beforeStepArea || _state.X != beforeStepX || _state.Y != beforeStepY;
+        bool stepEventRan = !steppedAway && TriggerTileStepEffects(dice, facts);
+        steppedAway = _state.Area != beforeStepArea || _state.X != beforeStepX || _state.Y != beforeStepY;
+        bool floorTriggerEventRan = !steppedAway && TriggerAreaFloorTriggers(dice, facts);
+        steppedAway = _state.Area != beforeStepArea || _state.X != beforeStepX || _state.Y != beforeStepY;
         bool triggered = !steppedAway
             && !_state.Ended
             && !IsAwaitingInput()
             && Trigger(dice, facts);
+        steppedAway = _state.Area != beforeStepArea || _state.X != beforeStepX || _state.Y != beforeStepY;
         bool contactEventRan = false;
         if (!steppedAway
             && !_state.Ended
@@ -981,6 +989,7 @@ public sealed partial class CampaignRunner
             contactEventRan = AdvanceActors(dice, facts);
         }
 
+        steppedAway = _state.Area != beforeStepArea || _state.X != beforeStepX || _state.Y != beforeStepY;
         if (!stepEventRan
             && !floorTriggerEventRan
             && !contactEventRan

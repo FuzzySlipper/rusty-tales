@@ -168,6 +168,31 @@ public sealed partial class CampaignRunner
         return overrides;
     }
 
+    /// <summary>
+    /// Evaluates any conditional <c>passable_when</c> rules on the area's tileset.
+    /// Returns <see langword="null"/> when the area's tileset has no conditional passability.
+    /// </summary>
+    public IReadOnlyDictionary<char, bool>? ResolveDynamicTilePassability(Definition? area = null)
+    {
+        Definition targetArea = area ?? _state.Area;
+        if (!_rules.AreaTilemaps.TryGetValue(targetArea, out ResolvedTilemap? tilemap)
+            || !tilemap.Tileset.HasConditionalPassability)
+        {
+            return null;
+        }
+
+        Dictionary<char, bool> passability = [];
+        foreach (TileGlyph glyph in tilemap.Tileset.Tiles.Values)
+        {
+            if (glyph.PassableWhenPath is string path)
+            {
+                passability[glyph.Glyph] = IsTrue(tilemap.Tileset.Definition, path);
+            }
+        }
+
+        return passability;
+    }
+
     internal bool DoesCellBlockSight(Definition area, ResolvedTilemap? tilemap, int x, int y)
     {
         string cellKey = _state.CellKey(area, x, y);

@@ -658,4 +658,383 @@ public sealed class OutdoorSectorsAndRestBuffsTests
         Assert.False(badExitSet.IsValid);
         Assert.Contains(badExitSet.Diagnostics, d => d.Rule == "area.exit");
     }
+
+    [Fact]
+    public void TilemapWallsRespectConditionalTilePassabilityAndInvalidateAreaCacheKey()
+    {
+        using TempModules scratch = new();
+        WriteOutdoorFixture(scratch.Root);
+
+        // Add a dedicated module with two conditional opaque barriers (and no open_cells override):
+        // 'G' has static passable:false + passable_when:gate_open;
+        // 'W' has the inverse static passable:true + passable_when:ward_dispelled.
+        string modDir = Path.Combine(scratch.Root, "cond-wall-camp");
+        Directory.CreateDirectory(modDir);
+        File.WriteAllText(Path.Combine(modDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "cond-wall-camp",
+              "kind": "campaign",
+              "version": "1.0.0",
+              "title": "Conditional Wall Test",
+              "provenance": "Original test fixture.",
+              "requires": [
+                { "id": "sky-rules", "version": "^1.0.0" },
+                { "id": "sky-art", "version": "^1.0.0" }
+              ]
+            }
+            """);
+        File.WriteAllText(Path.Combine(modDir, "campaign.json"), """
+            [
+              { "type": "variable", "id": "gate_open", "value_type": "boolean", "initial": "false" },
+              { "type": "variable", "id": "ward_dispelled", "value_type": "boolean", "initial": "false" },
+              {
+                "type": "npc",
+                "id": "hero",
+                "character": {
+                  "name": "Ari",
+                  "creation": "sky-rules:standard",
+                  "levels": [{ "class": "sky-rules:knight", "gain": 24 }],
+                  "experience": 0,
+                  "attributes": { "might": 12 },
+                  "tracks": { "hp": { "current": 24, "max": 24 } },
+                  "balances": { "coin": 50 },
+                  "equipment": [],
+                  "pack": [],
+                  "spells": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "tileset",
+                "id": "barrier_tiles",
+                "name": "Barrier Tiles",
+                "sheet": "sky-art:outdoor_sheet",
+                "tiles": {
+                  ".": { "name": "Grass", "tile": 0, "passable": true },
+                  "G": {
+                    "name": "Iron Gate",
+                    "tile": 1,
+                    "passable": false,
+                    "blocks_sight": true,
+                    "passable_when": "campaign.var.gate_open == true"
+                  },
+                  "W": {
+                    "name": "Force Ward",
+                    "tile": 1,
+                    "passable": true,
+                    "blocks_sight": true,
+                    "passable_when": "campaign.var.ward_dispelled == true"
+                  }
+                }
+              },
+              {
+                "type": "area",
+                "id": "gateyard",
+                "name": "Gateyard",
+                "view": "first_person",
+                "sky": { "color": "#5ca4e8", "horizon": "#d6ecff" },
+                "tilemap": {
+                  "tileset": "barrier_tiles",
+                  "layers": [
+                    [
+                      ".G...",
+                      "..W..",
+                      "....."
+                    ]
+                  ]
+                },
+                "entries": {
+                  "start": { "at": [1, 1], "facing": "north" }
+                }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Conditional Wall Test",
+                "start": { "area": "gateyard", "entry": "start" },
+                "party": { "min": 1, "max": 6 },
+                "starting_party": ["hero"]
+              }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(modDir, [scratch.Root]);
+        Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.ToString())));
+        CampaignRunner runner = Start(set);
+        RuleSet rules = set.Rules!;
+        Definition area = runner.State.Area;
+        ResolvedTilemap tilemap = rules.AreaTilemaps[area];
+        Definition sheet = tilemap.Tileset.Sheet;
+        (int Width, int Height) sheetSize = rules.ImageSizes[sheet];
+
+        // Before either guard flips: both G (1,0) and W (2,1) are impassable opaque blocks -> 2 extruded 1x1 pillars (10 quads = 60 indices).
+        IReadOnlyDictionary<char, bool>? passBefore = runner.ResolveDynamicTilePassability(area);
+        Assert.NotNull(passBefore);
+        Assert.False(passBefore!['G']);
+        Assert.False(passBefore['W']);
+        AreaGeometry wallsBefore = AreaMesh.TilemapWalls(tilemap, sheet, sheetSize, passabilityOverrides: passBefore);
+        Assert.Equal(60, wallsBefore.Indices.Length);
+        string keyBefore = SceneView.AreaMeshCacheKey(set, runner, area, runner.ResolveDynamicTileFrames(area), passBefore);
+
+        Assert.Contains(runner.Execute("north", DeterministicRandom.Shared), f => f is RefusedFact);
+        Assert.Contains(runner.Execute("east", DeterministicRandom.Shared), f => f is RefusedFact);
+
+        // Flip gate_open only (no open_cells override): G stops extruding, W still extrudes (5 quads = 30 indices), cache key invalidates.
+        runner.State.Variables["gate_open"] = Value.Of(true);
+        IReadOnlyDictionary<char, bool>? passMid = runner.ResolveDynamicTilePassability(area);
+        Assert.NotNull(passMid);
+        Assert.True(passMid!['G']);
+        Assert.False(passMid['W']);
+        AreaGeometry wallsMid = AreaMesh.TilemapWalls(tilemap, sheet, sheetSize, passabilityOverrides: passMid);
+        Assert.Equal(30, wallsMid.Indices.Length);
+        string keyMid = SceneView.AreaMeshCacheKey(set, runner, area, runner.ResolveDynamicTileFrames(area), passMid);
+        Assert.NotEqual(keyBefore, keyMid);
+
+        // Flip ward_dispelled as well: both G and W are now passable -> zero walls extruded, cache key invalidates again.
+        runner.State.Variables["ward_dispelled"] = Value.Of(true);
+        IReadOnlyDictionary<char, bool>? passAfter = runner.ResolveDynamicTilePassability(area);
+        Assert.NotNull(passAfter);
+        Assert.True(passAfter!['G']);
+        Assert.True(passAfter['W']);
+        AreaGeometry wallsAfter = AreaMesh.TilemapWalls(tilemap, sheet, sheetSize, passabilityOverrides: passAfter);
+        Assert.Empty(wallsAfter.Indices);
+        string keyAfter = SceneView.AreaMeshCacheKey(set, runner, area, runner.ResolveDynamicTileFrames(area), passAfter);
+        Assert.NotEqual(keyMid, keyAfter);
+        Assert.NotEqual(keyBefore, keyAfter);
+
+        // Both cells are now passable in movement without any open_cells override.
+        Assert.Contains(runner.Execute("north", DeterministicRandom.Shared), f => f is MovedFact m && m.X == 1 && m.Y == 0);
+        Assert.Contains(runner.Execute("south", DeterministicRandom.Shared), f => f is MovedFact m && m.X == 1 && m.Y == 1);
+        Assert.Contains(runner.Execute("east", DeterministicRandom.Shared), f => f is MovedFact m && m.X == 2 && m.Y == 1);
+    }
+
+    [Fact]
+    public void SectorCrossingRunsDestinationActorsAndWanderingWithOrdinaryMoveGuards()
+    {
+        using TempModules scratch = new();
+        WriteOutdoorFixture(scratch.Root);
+
+        string modDir = Path.Combine(scratch.Root, "cross-step-camp");
+        Directory.CreateDirectory(modDir);
+        File.WriteAllText(Path.Combine(modDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "cross-step-camp",
+              "kind": "campaign",
+              "version": "1.0.0",
+              "title": "Sector Crossing Step Semantics",
+              "provenance": "Original test fixture.",
+              "requires": [
+                { "id": "sky-rules", "version": "^1.0.0" },
+                { "id": "sky-art", "version": "^1.0.0" }
+              ]
+            }
+            """);
+        File.WriteAllText(Path.Combine(modDir, "campaign.json"), """
+            [
+              { "type": "variable", "id": "guard_acted", "value_type": "boolean", "initial": "false" },
+              { "type": "variable", "id": "wandering_fired", "value_type": "boolean", "initial": "false" },
+              {
+                "type": "npc",
+                "id": "hero",
+                "character": {
+                  "name": "Ari",
+                  "creation": "sky-rules:standard",
+                  "levels": [{ "class": "sky-rules:knight", "gain": 24 }],
+                  "experience": 0,
+                  "attributes": { "might": 12 },
+                  "tracks": { "hp": { "current": 24, "max": 24 } },
+                  "balances": { "coin": 50 },
+                  "equipment": [],
+                  "pack": [],
+                  "spells": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "tileset",
+                "id": "step_tiles",
+                "name": "Step Tiles",
+                "sheet": "sky-art:outdoor_sheet",
+                "tiles": {
+                  ".": { "name": "Grass", "tile": 0, "passable": true }
+                }
+              },
+              {
+                "type": "event",
+                "id": "guard_contact_text",
+                "kind": "text",
+                "text": "The border scout intercepts you!"
+              },
+              {
+                "type": "event",
+                "id": "guard_contact",
+                "kind": "set",
+                "variable": "guard_acted",
+                "value": "true",
+                "next": "guard_contact_text"
+              },
+              {
+                "type": "encounter",
+                "id": "wild_wolves",
+                "name": "Wild Wolves",
+                "monsters": [{ "monster": "sky-rules:wolf", "count": 1 }]
+              },
+              {
+                "type": "event",
+                "id": "wild_ambush",
+                "kind": "combat",
+                "encounter": "wild_wolves",
+                "combat": "sky-rules:skirmish"
+              },
+              {
+                "type": "event",
+                "id": "landing_menu",
+                "kind": "menu",
+                "text": "Halt at the border post.",
+                "options": [{ "label": "Continue" }]
+              },
+              {
+                "type": "area",
+                "id": "west_field",
+                "name": "West Field",
+                "view": "first_person",
+                "sky": { "color": "#5ca4e8" },
+                "tilemap": {
+                  "tileset": "step_tiles",
+                  "layers": [["...", "...", "..."]]
+                },
+                "exits": {
+                  "east": { "area": "guard_sector", "preserve": true },
+                  "north": { "area": "wild_sector", "preserve": true },
+                  "south": { "area": "checkpoint_sector", "preserve": true }
+                },
+                "entries": { "start": { "at": [2, 1], "facing": "east" } }
+              },
+              {
+                "type": "area",
+                "id": "guard_sector",
+                "name": "Guard Sector",
+                "view": "first_person",
+                "sky": { "color": "#5ca4e8" },
+                "tilemap": {
+                  "tileset": "step_tiles",
+                  "layers": [["...", "...", "..."]]
+                },
+                "exits": {
+                  "west": { "area": "west_field", "preserve": true }
+                },
+                "actors": [
+                  {
+                    "id": "border_scout",
+                    "name": "Border Scout",
+                    "sprite": "sky-art:sign_sprite",
+                    "at": [2, 1],
+                    "movement": "chase",
+                    "on_contact": true,
+                    "event": "guard_contact"
+                  }
+                ],
+                "entries": { "from_west": { "at": [0, 1], "facing": "east" } }
+              },
+              {
+                "type": "area",
+                "id": "wild_sector",
+                "name": "Wild Sector",
+                "view": "first_person",
+                "sky": { "color": "#5ca4e8" },
+                "tilemap": {
+                  "tileset": "step_tiles",
+                  "layers": [["...", "...", "..."]]
+                },
+                "exits": {
+                  "south": { "area": "west_field", "preserve": true }
+                },
+                "wandering": {
+                  "every": 1,
+                  "chance": 1.0,
+                  "event": "wild_ambush"
+                },
+                "entries": { "from_south": { "at": [1, 2], "facing": "north" } }
+              },
+              {
+                "type": "area",
+                "id": "checkpoint_sector",
+                "name": "Checkpoint Sector",
+                "view": "first_person",
+                "sky": { "color": "#5ca4e8" },
+                "tilemap": {
+                  "tileset": "step_tiles",
+                  "layers": [["...", "...", "..."]]
+                },
+                "exits": {
+                  "north": { "area": "west_field", "preserve": true }
+                },
+                "cells": [
+                  { "at": [1, 0], "event": "landing_menu" }
+                ],
+                "actors": [
+                  {
+                    "id": "checkpoint_guard",
+                    "name": "Checkpoint Guard",
+                    "sprite": "sky-art:sign_sprite",
+                    "at": [2, 0],
+                    "movement": "chase",
+                    "on_contact": true,
+                    "event": "guard_contact"
+                  }
+                ],
+                "wandering": {
+                  "every": 1,
+                  "chance": 1.0,
+                  "event": "wild_ambush"
+                },
+                "entries": { "from_north": { "at": [1, 0], "facing": "south" } }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Sector Crossing Step Semantics",
+                "start": { "area": "west_field", "entry": "start" },
+                "party": { "min": 1, "max": 6 },
+                "starting_party": ["hero"]
+              }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(modDir, [scratch.Root]);
+        Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.ToString())));
+
+        // 1. Crossing east into guard_sector advances the chasing actor from (2,1) -> (1,1) and fires its on_contact event!
+        CampaignRunner actorRun = Start(set);
+        IReadOnlyList<PlayFact> eastFacts = actorRun.Execute("east", DeterministicRandom.Shared);
+        Assert.Contains(eastFacts, f => f is ArrivedFact a && a.Area == "Guard Sector" && a.X == 0 && a.Y == 1);
+        Assert.Contains(eastFacts, f => f is TextFact t && t.Text.Contains("border scout intercepts you", StringComparison.Ordinal));
+        Assert.True(actorRun.State.Variables["guard_acted"].Boolean);
+        ActiveActor scout = Assert.Single(actorRun.ActorsInArea());
+        Assert.Equal((1, 1), (scout.X, scout.Y));
+
+        // 2. Crossing north into wild_sector rolls the destination's wandering encounter on the crossing step!
+        CampaignRunner wanderRun = Start(set);
+        wanderRun.Execute("north", DeterministicRandom.Shared); // (2, 0) inside west_field
+        IReadOnlyList<PlayFact> northFacts = wanderRun.Execute("north", DeterministicRandom.Shared); // crosses into wild_sector (2, 2)
+        Assert.Contains(northFacts, f => f is ArrivedFact a && a.Area == "Wild Sector" && a.X == 2 && a.Y == 2);
+        Assert.Contains(northFacts, f => f is FightFact c && c.Encounter == "Wild Wolves");
+        Assert.Equal(1L, wanderRun.State.CombatSequence);
+
+        // 3. Crossing south onto a cell with a menu event preserves the pending-input guard: neither actor nor wandering runs.
+        CampaignRunner guardRun = Start(set);
+        guardRun.Execute("west", DeterministicRandom.Shared);  // (1, 1)
+        guardRun.Execute("south", DeterministicRandom.Shared); // (1, 2)
+        IReadOnlyList<PlayFact> southFacts = guardRun.Execute("south", DeterministicRandom.Shared); // crosses into checkpoint_sector (1, 0)
+        Assert.Contains(southFacts, f => f is ArrivedFact a && a.Area == "Checkpoint Sector" && a.X == 1 && a.Y == 0);
+        Assert.NotNull(guardRun.State.PendingMenu);
+        Assert.Null(guardRun.State.PendingCombat);
+        Assert.DoesNotContain(southFacts, f => f is FightFact);
+        Assert.Equal(0L, guardRun.State.CombatSequence);
+        Assert.False(guardRun.State.Variables["guard_acted"].Boolean);
+        ActiveActor checkpointGuard = Assert.Single(guardRun.ActorsInArea());
+        Assert.Equal((2, 0), (checkpointGuard.X, checkpointGuard.Y));
+    }
 }

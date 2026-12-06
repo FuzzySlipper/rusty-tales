@@ -990,14 +990,28 @@ internal sealed class SceneView : IDisposable
         _camera.Dispose();
     }
 
+    internal static string AreaMeshCacheKey(
+        ModuleSet set,
+        CampaignRunner runner,
+        Definition area,
+        IReadOnlyDictionary<char, int>? frameOverrides,
+        IReadOnlyDictionary<char, bool>? passabilityOverrides)
+    {
+        string overridesKey = frameOverrides is { Count: > 0 }
+            ? string.Join(',', frameOverrides.OrderBy(entry => entry.Key).Select(entry => $"{entry.Key}:{entry.Value}"))
+            : "";
+        string passabilityKey = passabilityOverrides is { Count: > 0 }
+            ? string.Join(',', passabilityOverrides.OrderBy(entry => entry.Key).Select(entry => $"{entry.Key}:{(entry.Value ? '1' : '0')}"))
+            : "";
+        return $"{area.QualifiedId}@{set.LoadOrder.First(loaded => loaded.Manifest.Id == area.Module).Manifest.Source.Identity}@{string.Join(',', runner.State.FoundSecrets.Order(StringComparer.Ordinal))}@{string.Join(',', runner.State.OpenedDoors.Order(StringComparer.Ordinal))}@{string.Join(',', runner.State.OpenedCells.Order(StringComparer.Ordinal))}@{string.Join(',', runner.State.ClosedCells.Order(StringComparer.Ordinal))}@{overridesKey}@{passabilityKey}";
+    }
+
     private void ShowArea(RuleSet rules, ModuleSet set, CampaignRunner runner, Definition area, List<AppearanceFact> facts)
     {
         Definition? wallSet = area.Json.TryGetProperty("wall_set", out _) ? rules.Reference(area, "$.wall_set") : null;
         IReadOnlyDictionary<char, int>? frameOverrides = runner.ResolveDynamicTileFrames(area);
-        string overridesKey = frameOverrides is { Count: > 0 }
-            ? string.Join(',', frameOverrides.OrderBy(entry => entry.Key).Select(entry => $"{entry.Key}:{entry.Value}"))
-            : "";
-        string key = $"{area.QualifiedId}@{set.LoadOrder.First(loaded => loaded.Manifest.Id == area.Module).Manifest.Source.Identity}@{string.Join(',', runner.State.FoundSecrets.Order(StringComparer.Ordinal))}@{string.Join(',', runner.State.OpenedDoors.Order(StringComparer.Ordinal))}@{string.Join(',', runner.State.OpenedCells.Order(StringComparer.Ordinal))}@{string.Join(',', runner.State.ClosedCells.Order(StringComparer.Ordinal))}@{overridesKey}";
+        IReadOnlyDictionary<char, bool>? passabilityOverrides = runner.ResolveDynamicTilePassability(area);
+        string key = AreaMeshCacheKey(set, runner, area, frameOverrides, passabilityOverrides);
         if (key != _areaKey)
         {
             RetireArea();
@@ -1010,7 +1024,8 @@ internal sealed class SceneView : IDisposable
                 wallSet,
                 CellsIn(runner.State.OpenedCells, area),
                 CellsIn(runner.State.ClosedCells, area),
-                frameOverrides);
+                frameOverrides,
+                passabilityOverrides);
             BuildProps(rules, set, area);
             BuildActors(rules, set, area);
         }
@@ -1283,7 +1298,8 @@ internal sealed class SceneView : IDisposable
         Definition? wallSet,
         IReadOnlySet<(int X, int Y)>? openedCells = null,
         IReadOnlySet<(int X, int Y)>? closedCells = null,
-        IReadOnlyDictionary<char, int>? frameOverrides = null)
+        IReadOnlyDictionary<char, int>? frameOverrides = null,
+        IReadOnlyDictionary<char, bool>? passabilityOverrides = null)
     {
         bool isOverhead = AutoTiler.ViewOf(area) == "overhead";
         bool hasSky = area.Json.TryGetProperty("sky", out _);
@@ -1329,7 +1345,7 @@ internal sealed class SceneView : IDisposable
                 Dictionary<string, UvRect>? wallFrames = wallArt is null ? null : Frames(wallSet!, rules.ImageSizes[wallSet!]);
                 AreaGeometry wallGeo = area.Json.TryGetProperty("map", out _)
                     ? AreaMesh.Build(map, wallFrames ?? PlainFrames(), includeFloor: false, includeCeiling: !hasSky)
-                    : AreaMesh.TilemapWalls(tilemap, sheet, rules.ImageSizes[sheet], wallFrames, openedCells, closedCells, frameOverrides);
+                    : AreaMesh.TilemapWalls(tilemap, sheet, rules.ImageSizes[sheet], wallFrames, openedCells, closedCells, frameOverrides, passabilityOverrides);
                 if (wallGeo.Indices.Length > 0)
                 {
                     Material wallMat = wallArt?.Material ?? (area.Json.TryGetProperty("map", out _) ? _plain : tileMat);
