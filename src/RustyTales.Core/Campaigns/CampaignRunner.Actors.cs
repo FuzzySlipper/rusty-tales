@@ -206,6 +206,95 @@ public sealed partial class CampaignRunner
     }
 
     /// <summary>
+    /// Returns the maximum number of distinct actors allowed to share a single map cell in
+    /// <paramref name="area"/> (falling back to <c>campaign.max_actors_per_cell</c>, or <c>1</c>).
+    /// </summary>
+    public int MaxActorsPerCell(Definition? area = null)
+    {
+        Definition targetArea = area ?? _state.Area;
+        if (targetArea.Json.TryGetProperty("max_actors_per_cell", out JsonElement areaMax))
+        {
+            return Math.Max(1, areaMax.GetInt32());
+        }
+
+        if (_state.Campaign.Json.TryGetProperty("max_actors_per_cell", out JsonElement campaignMax))
+        {
+            return Math.Max(1, campaignMax.GetInt32());
+        }
+
+        return 1;
+    }
+
+    private sealed class CellOccupancy
+    {
+        private readonly Dictionary<(int X, int Y), int> _counts = [];
+        private readonly (int X, int Y) _partyCell;
+        private readonly int _maxPerCell;
+
+        public CellOccupancy((int X, int Y) partyCell, int maxPerCell)
+        {
+            _partyCell = partyCell;
+            _maxPerCell = Math.Max(1, maxPerCell);
+        }
+
+        public bool IsBlocked(int x, int y)
+        {
+            if ((x, y) == _partyCell)
+            {
+                return true;
+            }
+
+            return _counts.TryGetValue((x, y), out int count) && count >= _maxPerCell;
+        }
+
+        public void Add(int x, int y)
+        {
+            _counts[(x, y)] = _counts.GetValueOrDefault((x, y)) + 1;
+        }
+
+        public void Remove(int x, int y)
+        {
+            if (_counts.TryGetValue((x, y), out int count))
+            {
+                if (count <= 1)
+                {
+                    _counts.Remove((x, y));
+                }
+                else
+                {
+                    _counts[(x, y)] = count - 1;
+                }
+            }
+        }
+
+        public void Move((int X, int Y) from, (int X, int Y) to)
+        {
+            Remove(from.X, from.Y);
+            Add(to.X, to.Y);
+        }
+
+        public HashSet<GridCell> BlockedCells(GridCell exceptStart)
+        {
+            HashSet<GridCell> blocked = [];
+            GridCell party = new(_partyCell.X, _partyCell.Y);
+            if (party != exceptStart)
+            {
+                blocked.Add(party);
+            }
+
+            foreach (((int ox, int oy), int count) in _counts)
+            {
+                if (count >= _maxPerCell && (ox != exceptStart.X || oy != exceptStart.Y))
+                {
+                    blocked.Add(new GridCell(ox, oy));
+                }
+            }
+
+            return blocked;
+        }
+    }
+
+    /// <summary>
     /// Snaps every actor declaring a <c>schedule</c> in <paramref name="area"/> directly to its
     /// currently active slot's anchor cell upon area entry, avoiding any off-screen simulation.
     /// Non-scheduled actors (such as parked vehicles placed by <c>move_actor</c>) are left untouched.
@@ -219,12 +308,12 @@ public sealed partial class CampaignRunner
         }
 
         AreaMap map = Map(area);
-        HashSet<(int X, int Y)> taken = [(_state.X, _state.Y)];
+        CellOccupancy taken = new((_state.X, _state.Y), MaxActorsPerCell(area));
         foreach (ActiveActor actor in actors)
         {
             if (!actor.HasSchedule)
             {
-                taken.Add((actor.X, actor.Y));
+                taken.Add(actor.X, actor.Y);
             }
         }
 
@@ -236,7 +325,7 @@ public sealed partial class CampaignRunner
             }
 
             (int tx, int ty) = (actor.HomeX, actor.HomeY);
-            if (taken.Contains((tx, ty)))
+            if (taken.IsBlocked(tx, ty))
             {
                 foreach (Facing dir in Enum.GetValues<Facing>())
                 {
@@ -247,7 +336,7 @@ public sealed partial class CampaignRunner
                     }
 
                     (int nx, int ny) = map.StepFrom(tx, ty, dir);
-                    if (map.Contains(nx, ny) && !taken.Contains((nx, ny)))
+                    if (map.Contains(nx, ny) && !taken.IsBlocked(nx, ny))
                     {
                         (tx, ty) = (nx, ny);
                         break;
@@ -257,7 +346,7 @@ public sealed partial class CampaignRunner
 
             _state.SetActorPosition(area, actor.Id, tx, ty);
             _state.SetActorStation(area, actor.Id, actor.HomeX, actor.HomeY);
-            taken.Add((tx, ty));
+            taken.Add(tx, ty);
             if (actor.Movement == "patrol")
             {
                 _state.SetActorWaypoint(area, actor.Id, 0);
@@ -296,17 +385,38 @@ public sealed partial class CampaignRunner
         return nearby;
     }
 
-    private ActiveActor? ActorAt(Definition area, int x, int y)
+    /// <summary>Returns all active actors currently occupying <c>(x, y)</c> in <paramref name="area"/> in deterministic order.</summary>
+    public IReadOnlyList<ActiveActor> ActorsAt(Definition area, int x, int y)
     {
+        List<ActiveActor>? matches = null;
         foreach (ActiveActor actor in ActorsInArea(area))
         {
             if (actor.X == x && actor.Y == y)
             {
-                return actor;
+                matches ??= [];
+                matches.Add(actor);
             }
         }
 
-        return null;
+        return matches is null ? [] : matches;
+    }
+
+    /// <summary>Returns all active actors currently occupying <c>(x, y)</c> in the current area in deterministic order.</summary>
+    public IReadOnlyList<ActiveActor> ActorsAt(int x, int y) => ActorsAt(_state.Area, x, y);
+
+    private static string FormatActorNames(IReadOnlyList<ActiveActor> actors)
+    {
+        if (actors.Count == 1)
+        {
+            return actors[0].Name;
+        }
+
+        if (actors.Count == 2)
+        {
+            return $"{actors[0].Name} and {actors[1].Name}";
+        }
+
+        return $"{string.Join(", ", actors.Take(actors.Count - 1).Select(a => a.Name))}, and {actors[^1].Name}";
     }
 
     /// <summary>
@@ -326,8 +436,11 @@ public sealed partial class CampaignRunner
         AreaMap map = Map(_state.Area);
         _rules.AreaTilemaps.TryGetValue(_state.Area, out ResolvedTilemap? tilemap);
         ActorGrid grid = new(this, _state.Area, map, tilemap);
-        HashSet<(int X, int Y)> occupied = actors.Select(a => (a.X, a.Y)).ToHashSet();
-        occupied.Add((_state.X, _state.Y));
+        CellOccupancy occupied = new((_state.X, _state.Y), MaxActorsPerCell(_state.Area));
+        foreach (ActiveActor actor in actors)
+        {
+            occupied.Add(actor.X, actor.Y);
+        }
 
         bool hasHostileActors = false;
         foreach (ActiveActor actor in actors)
@@ -353,10 +466,9 @@ public sealed partial class CampaignRunner
                 _ => null,
             };
 
-            if (step is (int targetX, int targetY) && !occupied.Contains((targetX, targetY)))
+            if (step is (int targetX, int targetY) && !occupied.IsBlocked(targetX, targetY))
             {
-                occupied.Remove((actor.X, actor.Y));
-                occupied.Add((targetX, targetY));
+                occupied.Move((actor.X, actor.Y), (targetX, targetY));
                 _state.SetActorPosition(_state.Area, actor.Id, targetX, targetY);
                 if (actor.HasSchedule && (targetX, targetY) == (actor.HomeX, actor.HomeY))
                 {
@@ -393,7 +505,7 @@ public sealed partial class CampaignRunner
         AreaMap map,
         ResolvedTilemap? tilemap,
         ActorGrid grid,
-        HashSet<(int X, int Y)> occupied,
+        CellOccupancy occupied,
         DiceRoller dice)
     {
         if (actor.HasSchedule)
@@ -434,7 +546,7 @@ public sealed partial class CampaignRunner
         }
 
         (int nx, int ny) = map.StepFrom(actor.X, actor.Y, dir);
-        if (!map.Contains(nx, ny) || occupied.Contains((nx, ny)))
+        if (!map.Contains(nx, ny) || occupied.IsBlocked(nx, ny))
         {
             return null;
         }
@@ -461,7 +573,7 @@ public sealed partial class CampaignRunner
     private (int X, int Y)? StepPatrollingActor(
         ActiveActor actor,
         ActorGrid grid,
-        HashSet<(int X, int Y)> occupied)
+        CellOccupancy occupied)
     {
         IReadOnlyList<(int X, int Y)> waypoints = actor.Waypoints ?? [];
         if (waypoints.Count == 0)
@@ -490,7 +602,7 @@ public sealed partial class CampaignRunner
         ActiveActor actor,
         AreaMap map,
         ActorGrid grid,
-        HashSet<(int X, int Y)> occupied)
+        CellOccupancy occupied)
     {
         if (CanContactParty(_state.Area, map, actor.X, actor.Y))
         {
@@ -508,7 +620,7 @@ public sealed partial class CampaignRunner
             {
                 (int ax, int ay) = map.StepFrom(_state.X, _state.Y, dir);
                 if (map.Contains(ax, ay)
-                    && !occupied.Contains((ax, ay))
+                    && !occupied.IsBlocked(ax, ay)
                     && CanActorCrossEdge(_state.Area, map, ax, ay, Facings.Turn(dir, 2)))
                 {
                     adjacentToParty.Add((ax, ay));
@@ -561,7 +673,7 @@ public sealed partial class CampaignRunner
         ActorGrid grid,
         (int X, int Y) from,
         IReadOnlyList<(int X, int Y)> goals,
-        HashSet<(int X, int Y)> occupied)
+        CellOccupancy occupied)
     {
         if (goals.Count == 0)
         {
@@ -569,14 +681,7 @@ public sealed partial class CampaignRunner
         }
 
         GridCell start = new(from.X, from.Y);
-        HashSet<GridCell> blocked = [];
-        foreach ((int ox, int oy) in occupied)
-        {
-            if (ox != from.X || oy != from.Y)
-            {
-                blocked.Add(new GridCell(ox, oy));
-            }
-        }
+        HashSet<GridCell> blocked = occupied.BlockedCells(start);
 
         List<GridCell> goalCells = [];
         foreach ((int gx, int gy) in goals)
@@ -756,13 +861,29 @@ public sealed partial class CampaignRunner
                 return;
             }
 
-            foreach ((ActiveActor actor, Facing dir) in adjacent)
+            List<(ActiveActor Actor, Facing Direction)> facingActors = adjacent
+                .Where(entry => entry.Direction == _state.Facing)
+                .ToList();
+            if (facingActors.Count > 0)
             {
-                if (dir == _state.Facing)
+                List<(ActiveActor Actor, Facing Direction)> facingTalkable = facingActors
+                    .Where(entry => entry.Actor.Event is not null)
+                    .ToList();
+                if (facingTalkable.Count == 1)
                 {
-                    BeginTalk(actor, dir, dice, facts);
+                    BeginTalk(facingTalkable[0].Actor, facingTalkable[0].Direction, dice, facts);
                     return;
                 }
+
+                if (facingTalkable.Count > 1)
+                {
+                    string facingOptions = string.Join(", ", facingTalkable.Select(entry => $"{entry.Actor.Name} [{entry.Actor.Id}]"));
+                    facts.Add(new RefusedFact($"several people are {Facings.Name(_state.Facing)}: {facingOptions}. Use `talk <name>`."));
+                    return;
+                }
+
+                BeginTalk(facingActors[0].Actor, facingActors[0].Direction, dice, facts);
+                return;
             }
 
             string options = string.Join(", ", adjacent.Select(entry => $"{entry.Actor.Name} ({Facings.Name(entry.Direction)})"));
@@ -773,24 +894,48 @@ public sealed partial class CampaignRunner
         string trimmed = target.Trim();
         if (Facings.TryParse(trimmed.ToLowerInvariant(), out Facing requestedDir))
         {
-            foreach ((ActiveActor actor, Facing dir) in adjacent)
+            List<(ActiveActor Actor, Facing Direction)> inDirection = adjacent
+                .Where(entry => entry.Direction == requestedDir)
+                .ToList();
+            if (inDirection.Count == 0)
             {
-                if (dir == requestedDir)
-                {
-                    BeginTalk(actor, dir, dice, facts);
-                    return;
-                }
+                facts.Add(new RefusedFact($"there is no one {Facings.Name(requestedDir)} to talk to."));
+                return;
             }
 
-            facts.Add(new RefusedFact($"there is no one {Facings.Name(requestedDir)} to talk to."));
+            List<(ActiveActor Actor, Facing Direction)> talkableInDir = inDirection
+                .Where(entry => entry.Actor.Event is not null)
+                .ToList();
+            if (talkableInDir.Count == 1)
+            {
+                BeginTalk(talkableInDir[0].Actor, requestedDir, dice, facts);
+                return;
+            }
+
+            if (talkableInDir.Count > 1)
+            {
+                string dirOptions = string.Join(", ", talkableInDir.Select(entry => $"{entry.Actor.Name} [{entry.Actor.Id}]"));
+                facts.Add(new RefusedFact($"several people are {Facings.Name(requestedDir)}: {dirOptions}. Use `talk <name>`."));
+                return;
+            }
+
+            BeginTalk(inDirection[0].Actor, requestedDir, dice, facts);
             return;
         }
 
         foreach ((ActiveActor actor, Facing dir) in adjacent)
         {
             if (string.Equals(actor.Id, trimmed, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(actor.Name, trimmed, StringComparison.OrdinalIgnoreCase)
-                || actor.Name.StartsWith(trimmed, StringComparison.OrdinalIgnoreCase))
+                || string.Equals(actor.Name, trimmed, StringComparison.OrdinalIgnoreCase))
+            {
+                BeginTalk(actor, dir, dice, facts);
+                return;
+            }
+        }
+
+        foreach ((ActiveActor actor, Facing dir) in adjacent)
+        {
+            if (actor.Name.StartsWith(trimmed, StringComparison.OrdinalIgnoreCase))
             {
                 BeginTalk(actor, dir, dice, facts);
                 return;

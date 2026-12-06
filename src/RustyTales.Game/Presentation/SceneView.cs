@@ -1157,6 +1157,51 @@ internal sealed class SceneView : IDisposable
         }
     }
 
+    /// <summary>
+    /// Computes deterministic world-space sub-cell offset and scale factor for an actor occupying
+    /// slot <paramref name="slotIndex"/> of <paramref name="slotCount"/> co-located visible actors
+    /// in a 1×1 map cell (1 centered at full scale, 2 staggered side-by-side, 3–4 in a 2×2 quadrant,
+    /// 5+ in a ring within the cell bounds).
+    /// </summary>
+    internal static (float OffsetX, float OffsetZ, float ScaleFactor) ActorSubCellSlot(int slotIndex, int slotCount)
+    {
+        if (slotCount <= 1)
+        {
+            return (0f, 0f, 1f);
+        }
+
+        if (slotCount == 2)
+        {
+            return slotIndex == 0
+                ? (-0.24f, -0.20f, 0.74f)
+                : (0.24f, 0.20f, 0.74f);
+        }
+
+        if (slotCount == 3)
+        {
+            return slotIndex switch
+            {
+                0 => (-0.28f, -0.22f, 0.58f),
+                1 => (0.04f, 0.28f, 0.58f),
+                _ => (0.26f, -0.04f, 0.58f),
+            };
+        }
+
+        if (slotCount == 4)
+        {
+            return slotIndex switch
+            {
+                0 => (-0.27f, -0.14f, 0.56f),
+                1 => (0.14f, -0.27f, 0.56f),
+                2 => (-0.14f, 0.27f, 0.56f),
+                _ => (0.27f, 0.14f, 0.56f),
+            };
+        }
+
+        float angle = (2f * MathF.PI * slotIndex / slotCount) + (MathF.PI / 7f);
+        return (MathF.Cos(angle) * 0.27f, MathF.Sin(angle) * 0.27f, 0.52f);
+    }
+
     private void ShowActors(RuleSet rules, ModuleSet set, CampaignRunner runner, Definition area, List<AppearanceFact> facts, bool dark, AreaLighting lighting)
     {
         if (_actors.Count == 0)
@@ -1166,6 +1211,20 @@ internal sealed class SceneView : IDisposable
 
         Dictionary<string, ActiveActor> active = runner.ActorsInArea(area)
             .ToDictionary(actor => actor.Id, StringComparer.Ordinal);
+        Dictionary<(int X, int Y), int> cellTotals = [];
+        if (!dark)
+        {
+            for (int i = 0; i < _actors.Count; i++)
+            {
+                if (active.TryGetValue(_actors[i].Id, out ActiveActor? actor) && runner.IsCellVisible(actor.X, actor.Y, lighting))
+                {
+                    (int X, int Y) key = (actor.X, actor.Y);
+                    cellTotals[key] = cellTotals.GetValueOrDefault(key) + 1;
+                }
+            }
+        }
+
+        Dictionary<(int X, int Y), int> cellSlots = [];
         ulong id = ActorObjects;
         for (int i = 0; i < _actors.Count; i++)
         {
@@ -1185,10 +1244,16 @@ internal sealed class SceneView : IDisposable
                     _actors[i] = visual;
                 }
 
+                (int X, int Y) cellKey = (actor.X, actor.Y);
+                int slotIndex = cellSlots.GetValueOrDefault(cellKey);
+                cellSlots[cellKey] = slotIndex + 1;
+                int slotCount = cellTotals.GetValueOrDefault(cellKey, 1);
+                (float offsetX, float offsetZ, float scaleFactor) = ActorSubCellSlot(slotIndex, slotCount);
+
                 Transform placement = new(
-                    new Vector3(actor.X + 0.5f, visual.Overhead ? 0.04f : 0f, actor.Y + 0.5f),
+                    new Vector3(actor.X + 0.5f + offsetX, visual.Overhead ? 0.04f : 0f, actor.Y + 0.5f + offsetZ),
                     Quaternion.Identity,
-                    visual.Scale);
+                    visual.Scale * scaleFactor);
                 facts.Add(new AppearanceFact(id++, false, 0, placement, visual.Figure, true, RenderLayer.Scene));
             }
             else

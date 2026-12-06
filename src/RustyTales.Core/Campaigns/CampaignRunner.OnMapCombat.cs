@@ -1255,8 +1255,11 @@ public sealed partial class CampaignRunner
         _rules.AreaTilemaps.TryGetValue(_state.Area, out ResolvedTilemap? tilemap);
         ActorGrid grid = new(this, _state.Area, map, tilemap);
         IReadOnlyList<ActiveActor> allActors = ActorsInArea();
-        HashSet<(int X, int Y)> occupied = allActors.Select(a => (a.X, a.Y)).ToHashSet();
-        occupied.Add((_state.X, _state.Y));
+        CellOccupancy occupied = new((_state.X, _state.Y), MaxActorsPerCell(_state.Area));
+        foreach (ActiveActor actor in allActors)
+        {
+            occupied.Add(actor.X, actor.Y);
+        }
 
         AdvanceHostileActors(grid, map, tilemap, occupied, provokedActorIds, allowNonAggroMovement: false, dice, facts);
     }
@@ -1265,7 +1268,7 @@ public sealed partial class CampaignRunner
         ActorGrid grid,
         AreaMap map,
         ResolvedTilemap? tilemap,
-        HashSet<(int X, int Y)> occupied,
+        CellOccupancy occupied,
         HashSet<string> provokedActorIds,
         bool allowNonAggroMovement,
         DiceRoller dice,
@@ -1344,6 +1347,7 @@ public sealed partial class CampaignRunner
                 canAct[i] = memberCanAct && !enemySide[i].Defeated;
             }
 
+            (int curX, int curY) = (actor.X, actor.Y);
             for (int i = 0; i < cState.Members.Count; i++)
             {
                 SyncMemberFromCombatant(cState.Members[i], enemySide[i], combatDef, evaluator);
@@ -1352,6 +1356,7 @@ public sealed partial class CampaignRunner
             if (cState.Members.All(m => m.Defeated))
             {
                 cState.Defeated = true;
+                occupied.Remove(curX, curY);
                 HandleHostilePackDefeated(actor, cState, combatDef, dice, facts);
                 continue;
             }
@@ -1414,7 +1419,7 @@ public sealed partial class CampaignRunner
                     {
                         (int ax, int ay) = map.StepFrom(_state.X, _state.Y, dir);
                         if (map.Contains(ax, ay)
-                            && !occupied.Contains((ax, ay))
+                            && !occupied.IsBlocked(ax, ay)
                             && CanActorCrossEdge(_state.Area, map, ax, ay, Facings.Turn(dir, 2)))
                         {
                             goals.Add((ax, ay));
@@ -1422,10 +1427,10 @@ public sealed partial class CampaignRunner
                     }
 
                     (int nx, int ny)? step = goals.Count == 0 ? null : StepActorToward(grid, (actor.X, actor.Y), goals, occupied);
-                    if (step is (int tx, int ty) && !occupied.Contains((tx, ty)))
+                    if (step is (int tx, int ty) && !occupied.IsBlocked(tx, ty))
                     {
-                        occupied.Remove((actor.X, actor.Y));
-                        occupied.Add((tx, ty));
+                        occupied.Move((curX, curY), (tx, ty));
+                        (curX, curY) = (tx, ty);
                         _state.SetActorPosition(_state.Area, actor.Id, tx, ty);
                     }
                 }
@@ -1438,10 +1443,10 @@ public sealed partial class CampaignRunner
                     "patrol" => StepPatrollingActor(actor, grid, occupied),
                     _ => null,
                 };
-                if (idleStep is (int ix, int iy) && !occupied.Contains((ix, iy)))
+                if (idleStep is (int ix, int iy) && !occupied.IsBlocked(ix, iy))
                 {
-                    occupied.Remove((actor.X, actor.Y));
-                    occupied.Add((ix, iy));
+                    occupied.Move((curX, curY), (ix, iy));
+                    (curX, curY) = (ix, iy);
                     _state.SetActorPosition(_state.Area, actor.Id, ix, iy);
                 }
             }
@@ -1477,6 +1482,7 @@ public sealed partial class CampaignRunner
             if (cState.Members.All(m => m.Defeated))
             {
                 cState.Defeated = true;
+                occupied.Remove(curX, curY);
                 HandleHostilePackDefeated(actor, cState, combatDef, dice, facts);
                 continue;
             }

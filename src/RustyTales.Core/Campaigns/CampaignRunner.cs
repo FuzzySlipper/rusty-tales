@@ -928,22 +928,36 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        if (ActorAt(_state.Area, x, y) is ActiveActor blockingActor)
+        IReadOnlyList<ActiveActor> blockingActors = ActorsAt(_state.Area, x, y);
+        if (blockingActors.Count > 0)
         {
-            if (blockingActor.Monster is not null && !blockingActor.OnContact)
+            List<ActiveActor> hostilesBlocking = blockingActors
+                .Where(a => a.Monster is not null && !a.OnContact)
+                .ToList();
+            if (hostilesBlocking.Count > 0)
             {
-                facts.Add(new RefusedFact($"{blockingActor.Name} blocks the way {Facings.Name(direction)}; use `attack 1 {blockingActor.Id}`, `shoot`, `cast`, or `quick` to fight."));
+                string verb = hostilesBlocking.Count == 1 ? "blocks" : "block";
+                facts.Add(new RefusedFact($"{FormatActorNames(hostilesBlocking)} {verb} the way {Facings.Name(direction)}; use `attack 1 {hostilesBlocking[0].Id}`, `shoot`, `cast`, or `quick` to fight."));
                 return;
             }
 
-            if (blockingActor.OnContact && blockingActor.Event is not null)
+            ActiveActor? contactActor = blockingActors.FirstOrDefault(a => a.OnContact && a.Event is not null);
+            if (contactActor is not null)
             {
-                RunChain(blockingActor.Event, dice, facts);
+                RunChain(contactActor.Event!, dice, facts);
                 EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                 return;
             }
 
-            facts.Add(new RefusedFact($"{blockingActor.Name} is standing {Facings.Name(direction)}; use `talk {Facings.Name(direction)}` to speak with them."));
+            if (blockingActors.Count == 1)
+            {
+                facts.Add(new RefusedFact($"{blockingActors[0].Name} is standing {Facings.Name(direction)}; use `talk {Facings.Name(direction)}` to speak with them."));
+            }
+            else
+            {
+                facts.Add(new RefusedFact($"{FormatActorNames(blockingActors)} are standing {Facings.Name(direction)}; use `talk <name>` to speak with them."));
+            }
+
             return;
         }
 

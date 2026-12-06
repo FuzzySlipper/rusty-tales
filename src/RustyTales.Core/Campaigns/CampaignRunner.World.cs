@@ -214,9 +214,11 @@ public sealed partial class CampaignRunner
             return true;
         }
 
-        if (ActorAt(targetArea, destX, destY) is ActiveActor blockingActor)
+        IReadOnlyList<ActiveActor> blockingActors = ActorsAt(targetArea, destX, destY);
+        if (blockingActors.Count > 0)
         {
-            facts.Add(new RefusedFact($"{blockingActor.Name} blocks the way {sideName} into {targetArea.Name}."));
+            string verb = blockingActors.Count == 1 ? "blocks" : "block";
+            facts.Add(new RefusedFact($"{FormatActorNames(blockingActors)} {verb} the way {sideName} into {targetArea.Name}."));
             return true;
         }
 
