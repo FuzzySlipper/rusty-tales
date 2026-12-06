@@ -1,0 +1,35 @@
+{
+  "mode": "rusty-human",
+  "preset": "mpfb-dancer-clad",
+  "quality": "medium",
+  "surface": "styled",
+  "scale": 1.0,
+  "yaw_deg": 0.0,
+  "translation": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "drift_mm": 0.0,
+  "mean_iou": 0.957,
+  "front_source_iou": 0.8058,
+  "front_camera": {
+    "spec": "puppet-portrait-camera/1",
+    "size": [
+      832,
+      1216
+    ],
+    "px_per_m": 602.5630802528906,
+    "origin_px": [
+      416.0,
+      1128.7048858005355
+    ],
+    "pitch_deg": 0.0,
+    "from": "recorded",
+    "vs_outline": {
+      "scale": 0.9836,
+      "dx_px": -1.0,
+      "dy_px": -17.3
+    }
+  }
+}

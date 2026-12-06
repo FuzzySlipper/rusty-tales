@@ -1,0 +1,211 @@
+{
+  "status": "ok",
+  "mode": "rusty-human",
+  "preset": "mpfb-dancer-clad",
+  "pose": {
+    "name": "Portrait",
+    "portrait": {
+      "arms": -11.5,
+      "legs": -5,
+      "forearms": 8,
+      "armPitch": -4,
+      "elbowFlex": 0,
+      "armsL": -10,
+      "armsR": -8.5,
+      "forearmsR": 6
+    }
+  },
+  "quality": "medium",
+  "surface": "styled",
+  "proxy_glb": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/duelist_f/orbit/vdtm/proxy.glb",
+  "parts_json": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/duelist_f/orbit/vdtm/parametric_parts.json",
+  "params_json": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/duelist_f/orbit/vdtm/proxy_params.json",
+  "fit_check_png": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/duelist_f/orbit/vdtm/parametric_fit_check.png",
+  "source_fit_check_png": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/duelist_f/orbit/vdtm/source_fit_check.png",
+  "verts": 27268,
+  "tris": 53192,
+  "part_tris": {
+    "body": 30206,
+    "head": 16540,
+    "hand_r": 3224,
+    "hand_l": 3222
+  },
+  "height_m": 1.755,
+  "mean_iou": 0.957,
+  "front_source_iou": 0.8058,
+  "front_camera": {
+    "spec": "puppet-portrait-camera/1",
+    "size": [
+      832,
+      1216
+    ],
+    "px_per_m": 602.5630802528906,
+    "origin_px": [
+      416.0,
+      1128.7048858005355
+    ],
+    "pitch_deg": 0.0,
+    "from": "recorded",
+    "vs_outline": {
+      "scale": 0.9836,
+      "dx_px": -1.0,
+      "dy_px": -17.3
+    }
+  },
+  "mesh_sha": "f15107432718fe9a",
+  "guide_mesh_sha": "cf6b2c002a011578",
+  "guide_matches_proxy": true,
+  "body_from": "guide",
+  "body_mesh_sha": "cf6b2c002a011578",
+  "source_build": {
+    "commit": "43772d4ac46c",
+    "dirty": false
+  },
+  "arms": {
+    "status": "fitted",
+    "config": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/duelist_f/orbit/vdtm/fitted_body.json",
+    "mesh_sha": "f15107432718fe9a",
+    "fit_frames": [
+      0,
+      9,
+      18,
+      27,
+      36,
+      45,
+      54,
+      63
+    ],
+    "held_out_frames": [
+      3,
+      6,
+      12,
+      15,
+      21,
+      24,
+      30,
+      33,
+      39,
+      42,
+      48,
+      51,
+      57,
+      60,
+      66,
+      69
+    ],
+    "fit_iou": [
+      0.953,
+      0.957
+    ],
+    "held_out_iou": [
+      0.9519,
+      0.9563
+    ],
+    "moved": {
+      "armsL": [
+        null,
+        -10.0
+      ],
+      "armsR": [
+        null,
+        -8.5
+      ],
+      "forearmsR": [
+        null,
+        6.0
+      ]
+    },
+    "portrait": {
+      "arms": -11.5,
+      "legs": -5,
+      "forearms": 8.0,
+      "armPitch": -4.0,
+      "elbowFlex": 0.0,
+      "armsL": -10.0,
+      "armsR": -8.5,
+      "forearmsR": 6.0
+    },
+    "base_mesh_sha": "cf6b2c002a011578",
+    "seconds": 34.4
+  },
+  "shape": {
+    "status": "kept_as_built",
+    "why": "no change to the shape fitted the paintings better",
+    "seconds": 26.18
+  },
+  "cloth": {
+    "status": "kept_uncarved",
+    "why": "the views held back fit no better carved (0.9563 to 0.9577)",
+    "fit_frames": [
+      0,
+      9,
+      18,
+      27,
+      36,
+      45,
+      54,
+      63
+    ],
+    "held_out_frames": [
+      3,
+      6,
+      12,
+      15,
+      21,
+      24,
+      30,
+      33,
+      39,
+      42,
+      48,
+      51,
+      57,
+      60,
+      66,
+      69
+    ],
+    "fit_iou": [
+      0.957,
+      0.9594
+    ],
+    "held_out_iou": [
+      0.9563,
+      0.9577
+    ],
+    "garments": [
+      {
+        "name": "garment.skirt",
+        "vertices": 2471,
+        "moved": 640,
+        "mean_mm": 6.04,
+        "max_mm": 17.99,
+        "min_mm": 0
+      },
+      {
+        "name": "garment.jerkin",
+        "vertices": 1232,
+        "moved": 264,
+        "mean_mm": 4.19,
+        "max_mm": 18.6,
+        "min_mm": -5.71
+      },
+      {
+        "name": "garment.boots",
+        "vertices": 992,
+        "moved": 6,
+        "mean_mm": 1.29,
+        "max_mm": 0,
+        "min_mm": -1.74
+      }
+    ],
+    "hanging_detected": {
+      "cape": false,
+      "robe_skirt": false
+    },
+    "base_mesh_sha": "f15107432718fe9a",
+    "seconds": 18.24
+  },
+  "head": null,
+  "seconds": 87.34,
+  "edit_command": "puppet-studio orbit vdtm-proxy /home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/duelist_f --parametric --backend rusty-human --preset mpfb-dancer-clad --quality medium --surface styled"
+}

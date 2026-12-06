@@ -1,0 +1,18 @@
+{
+  "status": "ok",
+  "prompt_id": "2901d5fc-9877-4c13-ade2-3bbf157713c6",
+  "seconds": 138.5,
+  "frames": 73,
+  "size": 1088,
+  "seed": 730401,
+  "steps": 4,
+  "depth_strength": 0.5,
+  "host": "192.168.1.20:8188",
+  "clip": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+  "lora": "minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors",
+  "guide_dir": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/duelist_f/orbit/guide",
+  "refs": [
+    "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/duelist_f/orbit/guide/ref_front.png"
+  ],
+  "prompt": "<Video 1> is a guide to the camera path, viewpoint, timing and studio lighting. The camera orbits smoothly once 360 degrees around one stationary figure from a fixed elevated 25-degree overhead angle, at an even speed and fixed distance: starting at the front view, passing round the right side at one quarter, directly behind at halfway, round the left side at three quarters, and returning smoothly to the opening front view. <Picture 1> is the approved front appearance of A lithe medieval fantasy sword-dancer woman in her early thirties with warm tan skin, dark brown hair with wispy bangs drawn back into one long thick braid hanging straight down the middle of her back, dark amber eyes and a composed confident face, wearing a fitted sleeveless deep-crimson leather jerkin with a plain round neckline, bare athletic arms and empty relaxed hands, a wide ochre-gold cloth sash wrapped flat around the waist, a flared mid-calf A-line skirt of heavy dark plum wool, and sturdy dark-brown leather calf boots; no armor, no cape, no cloak, no sleeves, no gloves, no jewellery, no weapon, natural grounded adult female proportions. Keep that exact face, proportions, costume, colours and 2D painted style consistently in every view including the back and sides. classic 1980s/1990s paperback pulp fantasy opaque matte gouache and dry-brush oil painting style with subtle soft dark-umber painted edges and warm painterly tonal modeling. The figure stands perfectly still in the exact stance of <Video 1>, feet planted apart, arms held clear of the torso with empty relaxed hands hanging with palms facing inward toward the thighs, thumbs pointing forward, and fingers together and gently curled exactly as in <Video 1> and <Picture 1>. The entire figure stays inside the frame. Plain flat solid bright green backdrop, evenly lit from all directions with soft neutral ambient lighting, with no floor, no cast shadow, and no props. Only the camera moves. The figure does not turn, shift, breathe or sway."
+}

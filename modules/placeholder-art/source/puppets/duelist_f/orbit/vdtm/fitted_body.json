@@ -1,0 +1,37 @@
+{
+  "schema": "puppet-rusty-human/1",
+  "enabled": true,
+  "preset": "mpfb-dancer-clad",
+  "quality": "medium",
+  "mannequin_surface": "mannequin",
+  "proxy_surface": "styled",
+  "pose": {
+    "name": "Portrait",
+    "portrait": {
+      "arms": -11.5,
+      "legs": -5,
+      "forearms": 8.0,
+      "armPitch": -4.0,
+      "elbowFlex": 0.0,
+      "armsL": -10.0,
+      "armsR": -8.5,
+      "forearmsR": 6.0
+    }
+  },
+  "params": {
+    "frame.legLength": 0.94,
+    "frame.torsoLength": 1.05,
+    "outfit.fullness": 0.95,
+    "outfit.bootHeight": 1.18,
+    "outfit.bootCuffHeight": 0.34,
+    "outfit.bootFlare": 1.25,
+    "body.waistWidth": 0.84,
+    "body.hipWidth": 0.88,
+    "body.armGirth": 1.1,
+    "body.legGirth": 1.15,
+    "frame.headSize": 1.06,
+    "outfit.neckDepth": -0.035,
+    "outfit.hemFlare": 0.0473
+  },
+  "updated_at": "2026-12-06T14:17:34Z"
+}

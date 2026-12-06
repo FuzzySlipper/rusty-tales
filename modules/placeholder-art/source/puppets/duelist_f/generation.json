@@ -1,0 +1,150 @@
+{
+  "spec": "puppet-generation/1",
+  "name": "Duelist",
+  "template": {
+    "id": "modular-base-front",
+    "size": [
+      832,
+      1216
+    ],
+    "mannequin_sha": "068f396efc0109c5"
+  },
+  "style": {
+    "id": "rusty-dagger-style-v1-poselock",
+    "description": "Two-stage Qwen-Image 2.1 depth pose-lock (0.9/0.72) -> Krea 2 Turbo img2img (denoise 0.44) with house-trained rusty-dagger-style-v1-krea2.safetensors @ 0.6 + RetroInk @ 0.35",
+    "orbit_style": "classic 1980s/1990s paperback pulp fantasy opaque matte gouache and dry-brush oil painting style with subtle soft dark-umber painted edges and warm painterly tonal modeling",
+    "stage1_unet": "qwen_image_2.1_int8_convrot.safetensors",
+    "stage1_controlnet": "qwen_image_2.1_fun_controlnet_union_int8_convrot.safetensors",
+    "unet": "krea2_turbo_fp8_scaled.safetensors",
+    "clip": "qwen3vl_4b_fp8_scaled.safetensors",
+    "clip_type": "krea2",
+    "vae": "qwen_image_vae.safetensors",
+    "loras": [
+      [
+        "rusty-dagger-style-v1-krea2.safetensors",
+        0.6
+      ],
+      [
+        "Retro_Dark_Fantasy_Illustration_krea2_3352765_epoch_8.safetensors",
+        0.35
+      ]
+    ],
+    "denoise": 0.44,
+    "finish": "warm-pulp"
+  },
+  "subject": "A lithe medieval fantasy sword-dancer woman in her early thirties with warm tan skin, dark brown hair with wispy bangs combed smoothly back from the face into a single long braid that hangs entirely behind her back and is hidden from the front (no braid or loose hair over either shoulder or on the chest), dark amber eyes and a composed confident face, wearing a fitted sleeveless deep-crimson leather jerkin with a plain round neckline, bare athletic arms and empty relaxed hands, a wide ochre-gold cloth sash wrapped flat around the waist with no hanging ends, a full opaque flared A-line skirt of heavy dark plum wool that closes all the way round with no slit and covers both legs completely down to mid-calf just above the boots, and sturdy dark-brown leather calf boots; no armor, no cape, no cloak, no sleeves, no gloves, no jewellery, no apron, no weapon, natural grounded adult female proportions",
+  "prompt": "rd_gouache, dark_fantasy_illustration. Painted in the lush, warm tradition of classic 1980s and 1990s paperback pulp fantasy novel cover art: rich dry-brush oil and opaque matte gouache brushwork, painterly tonal modeling with warm luminous skin and weathered fabric and leather textures, subtle soft dark-umber painted edges rather than hard comic-book ink outlines, vivid grounded local pigments, soft even overhead daylight equal on both sides, well-lit expressive face. Plain flat dark slate-grey background, RGB 48,52,59, no floor, no scenery, no cast shadow, no border.\n\nSubject and composition: A lithe medieval fantasy sword-dancer woman in her early thirties with warm tan skin, dark brown hair with wispy bangs combed smoothly back from the face into a single long braid that hangs entirely behind her back and is hidden from the front (no braid or loose hair over either shoulder or on the chest), dark amber eyes and a composed confident face, wearing a fitted sleeveless deep-crimson leather jerkin with a plain round neckline, bare athletic arms and empty relaxed hands, a wide ochre-gold cloth sash wrapped flat around the waist with no hanging ends, a full opaque flared A-line skirt of heavy dark plum wool that closes all the way round with no slit and covers both legs completely down to mid-calf just above the boots, and sturdy dark-brown leather calf boots; no armor, no cape, no cloak, no sleeves, no gloves, no jewellery, no apron, no weapon, natural grounded adult female proportions. Standing straight and symmetric facing directly forward, head level and looking straight ahead, shoulders level. Both arms hang down and slightly away from her sides at about 20 to 22 degrees with a clear gap of background between each arm, hand and her hips, elbows softly bent slightly forward, wrists straight, both hands empty, relaxed and open. Legs straight and slightly apart, feet flat and parallel pointing straight ahead about hip-width apart with a clear gap between the legs from mid-thigh down.",
+  "stage1_prompt": "Task: Paint a full-length high-resolution dark-fantasy RPG character turnaround sheet from the front, following the exact 3D depth pose control map.\n\nCRITICAL POSE LOCK: Match the exact head size, shoulder width, arm spread, elbow bend, relaxed palm-inward thumb-forward gently curled hanging hands, and straight parallel hip-width feet of the 3D depth guide\u2014do NOT turn the palms toward the camera, do NOT spread the fingers wide, and do NOT twist the hips or feet.\n\nSubject and composition: A lithe medieval fantasy sword-dancer woman in her early thirties with warm tan skin, dark brown hair with wispy bangs combed smoothly back from the face into a single long braid that hangs entirely behind her back and is hidden from the front (no braid or loose hair over either shoulder or on the chest), dark amber eyes and a composed confident face, wearing a fitted sleeveless deep-crimson leather jerkin with a plain round neckline, bare athletic arms and empty relaxed hands, a wide ochre-gold cloth sash wrapped flat around the waist with no hanging ends, a full opaque flared A-line skirt of heavy dark plum wool that closes all the way round with no slit and covers both legs completely down to mid-calf just above the boots, and sturdy dark-brown leather calf boots; no armor, no cape, no cloak, no sleeves, no gloves, no jewellery, no apron, no weapon, natural grounded adult female proportions. Standing straight and symmetric facing directly forward, head level and looking straight ahead, shoulders level. Both arms hang down and slightly away from her sides at about 20 to 22 degrees with a clear gap of background between each arm, hand and her hips, elbows softly bent slightly forward, wrists straight, both hands empty, relaxed and open. Legs straight and slightly apart, feet flat and parallel pointing straight ahead about hip-width apart with a clear gap between the legs from mid-thigh down.\n\nStyle: ART DIRECTION \u2014 CLASSIC 1980s AND 1990s PAPERBACK PULP FANTASY OIL & MATTE GOUACHE\n\nPaint the character in the lush, warm tradition of classic 1980s and 1990s paperback pulp fantasy novel cover art: rich dry-brush oil and opaque matte gouache brushwork, painterly tonal modeling with warm luminous skin and weathered fabric and leather textures, subtle soft dark-umber painted edges rather than hard comic-book ink outlines, zero comic-book crosshatching, vivid grounded local pigments, well-lit expressive readable face with clear eyes (no glossy 3D shading, no anime or cartoon stylization).\n\nPresentation: Full-length isolated standing figure from top of hair to boot soles filling ~87% of the vertical 832x1216 portrait frame on a perfectly flat solid dark slate grey background, RGB 48,52,59. Soft even overhead daylight equal on both sides. No floor, no scenery, no cast shadow, no text, no border.",
+  "host": "192.168.1.20:8188",
+  "candidates": {
+    "7301": "candidates/seed-7301.png",
+    "7302": "candidates/seed-7302.png",
+    "7303": "candidates/seed-7303.png",
+    "7304": "candidates/seed-7304.png",
+    "7305": "candidates/seed-7305.png",
+    "7306": "candidates/seed-7306.png",
+    "7307": "candidates/seed-7307.png"
+  },
+  "rounds": [
+    {
+      "round": 1,
+      "mode": "qwen-poselock-krea2",
+      "over": "mannequin_depth",
+      "mannequin_sha": "068f396efc0109c5",
+      "camera": {
+        "spec": "puppet-portrait-camera/1",
+        "size": [
+          832,
+          1216
+        ],
+        "px_per_m": 602.5630802528906,
+        "origin_px": [
+          416.0,
+          1128.7048858005355
+        ],
+        "pitch_deg": 0.0
+      },
+      "size": [
+        832,
+        1216
+      ],
+      "s1_strength": 0.9,
+      "s1_end": 0.72,
+      "denoise": 0.44,
+      "finish": "warm-pulp",
+      "subject": "A lithe medieval fantasy sword-dancer woman in her early thirties with warm tan skin, dark brown hair with wispy bangs drawn back into one long thick braid hanging straight down the middle of her back, dark amber eyes and a composed confident face, wearing a fitted sleeveless deep-crimson leather jerkin with a plain round neckline, bare athletic arms and empty relaxed hands, a wide ochre-gold cloth sash wrapped flat around the waist, a flared mid-calf A-line skirt of heavy dark plum wool, and sturdy dark-brown leather calf boots; no armor, no cape, no cloak, no sleeves, no gloves, no jewellery, no weapon, natural grounded adult female proportions",
+      "stage1_prompt": "Task: Paint a full-length high-resolution dark-fantasy RPG character turnaround sheet from the front, following the exact 3D depth pose control map.\n\nCRITICAL POSE LOCK: Match the exact head size, shoulder width, arm spread, elbow bend, relaxed palm-inward thumb-forward gently curled hanging hands, and straight parallel hip-width feet of the 3D depth guide\u2014do NOT turn the palms toward the camera, do NOT spread the fingers wide, and do NOT twist the hips or feet.\n\nSubject and composition: A lithe medieval fantasy sword-dancer woman in her early thirties with warm tan skin, dark brown hair with wispy bangs drawn back into one long thick braid hanging straight down the middle of her back, dark amber eyes and a composed confident face, wearing a fitted sleeveless deep-crimson leather jerkin with a plain round neckline, bare athletic arms and empty relaxed hands, a wide ochre-gold cloth sash wrapped flat around the waist, a flared mid-calf A-line skirt of heavy dark plum wool, and sturdy dark-brown leather calf boots; no armor, no cape, no cloak, no sleeves, no gloves, no jewellery, no weapon, natural grounded adult female proportions. Standing straight and symmetric facing directly forward, head level and looking straight ahead, shoulders level. Both arms hang down and slightly away from her sides at about 20 to 22 degrees with a clear gap of background between each arm, hand and her hips, elbows softly bent slightly forward, wrists straight, both hands empty, relaxed and open. Legs straight and slightly apart, feet flat and parallel pointing straight ahead about hip-width apart with a clear gap between the legs from mid-thigh down.\n\nStyle: ART DIRECTION \u2014 CLASSIC 1980s AND 1990s PAPERBACK PULP FANTASY OIL & MATTE GOUACHE\n\nPaint the character in the lush, warm tradition of classic 1980s and 1990s paperback pulp fantasy novel cover art: rich dry-brush oil and opaque matte gouache brushwork, painterly tonal modeling with warm luminous skin and weathered fabric and leather textures, subtle soft dark-umber painted edges rather than hard comic-book ink outlines, zero comic-book crosshatching, vivid grounded local pigments, well-lit expressive readable face with clear eyes (no glossy 3D shading, no anime or cartoon stylization).\n\nPresentation: Full-length isolated standing figure from top of hair to boot soles filling ~87% of the vertical 832x1216 portrait frame on a perfectly flat solid dark slate grey background, RGB 48,52,59. Soft even overhead daylight equal on both sides. No floor, no scenery, no cast shadow, no text, no border.",
+      "prompt": "rd_gouache, dark_fantasy_illustration. Painted in the lush, warm tradition of classic 1980s and 1990s paperback pulp fantasy novel cover art: rich dry-brush oil and opaque matte gouache brushwork, painterly tonal modeling with warm luminous skin and weathered fabric and leather textures, subtle soft dark-umber painted edges rather than hard comic-book ink outlines, vivid grounded local pigments, soft even overhead daylight equal on both sides, well-lit expressive face. Plain flat dark slate-grey background, RGB 48,52,59, no floor, no scenery, no cast shadow, no border.\n\nSubject and composition: A lithe medieval fantasy sword-dancer woman in her early thirties with warm tan skin, dark brown hair with wispy bangs drawn back into one long thick braid hanging straight down the middle of her back, dark amber eyes and a composed confident face, wearing a fitted sleeveless deep-crimson leather jerkin with a plain round neckline, bare athletic arms and empty relaxed hands, a wide ochre-gold cloth sash wrapped flat around the waist, a flared mid-calf A-line skirt of heavy dark plum wool, and sturdy dark-brown leather calf boots; no armor, no cape, no cloak, no sleeves, no gloves, no jewellery, no weapon, natural grounded adult female proportions. Standing straight and symmetric facing directly forward, head level and looking straight ahead, shoulders level. Both arms hang down and slightly away from her sides at about 20 to 22 degrees with a clear gap of background between each arm, hand and her hips, elbows softly bent slightly forward, wrists straight, both hands empty, relaxed and open. Legs straight and slightly apart, feet flat and parallel pointing straight ahead about hip-width apart with a clear gap between the legs from mid-thigh down.",
+      "seeds": [
+        7301,
+        7302,
+        7303
+      ],
+      "agreement": {
+        "7301": {
+          "figure": 0.69
+        },
+        "7302": {
+          "figure": 0.798
+        },
+        "7303": {
+          "figure": 0.818
+        }
+      }
+    },
+    {
+      "round": 2,
+      "mode": "qwen-poselock-krea2",
+      "over": "mannequin_depth",
+      "mannequin_sha": "068f396efc0109c5",
+      "camera": {
+        "spec": "puppet-portrait-camera/1",
+        "size": [
+          832,
+          1216
+        ],
+        "px_per_m": 602.5630802528906,
+        "origin_px": [
+          416.0,
+          1128.7048858005355
+        ],
+        "pitch_deg": 0.0
+      },
+      "size": [
+        832,
+        1216
+      ],
+      "s1_strength": 0.9,
+      "s1_end": 0.72,
+      "denoise": 0.44,
+      "finish": "warm-pulp",
+      "subject": "A lithe medieval fantasy sword-dancer woman in her early thirties with warm tan skin, dark brown hair with wispy bangs combed smoothly back from the face into a single long braid that hangs entirely behind her back and is hidden from the front (no braid or loose hair over either shoulder or on the chest), dark amber eyes and a composed confident face, wearing a fitted sleeveless deep-crimson leather jerkin with a plain round neckline, bare athletic arms and empty relaxed hands, a wide ochre-gold cloth sash wrapped flat around the waist with no hanging ends, a full opaque flared A-line skirt of heavy dark plum wool that closes all the way round with no slit and covers both legs completely down to mid-calf just above the boots, and sturdy dark-brown leather calf boots; no armor, no cape, no cloak, no sleeves, no gloves, no jewellery, no apron, no weapon, natural grounded adult female proportions",
+      "stage1_prompt": "Task: Paint a full-length high-resolution dark-fantasy RPG character turnaround sheet from the front, following the exact 3D depth pose control map.\n\nCRITICAL POSE LOCK: Match the exact head size, shoulder width, arm spread, elbow bend, relaxed palm-inward thumb-forward gently curled hanging hands, and straight parallel hip-width feet of the 3D depth guide\u2014do NOT turn the palms toward the camera, do NOT spread the fingers wide, and do NOT twist the hips or feet.\n\nSubject and composition: A lithe medieval fantasy sword-dancer woman in her early thirties with warm tan skin, dark brown hair with wispy bangs combed smoothly back from the face into a single long braid that hangs entirely behind her back and is hidden from the front (no braid or loose hair over either shoulder or on the chest), dark amber eyes and a composed confident face, wearing a fitted sleeveless deep-crimson leather jerkin with a plain round neckline, bare athletic arms and empty relaxed hands, a wide ochre-gold cloth sash wrapped flat around the waist with no hanging ends, a full opaque flared A-line skirt of heavy dark plum wool that closes all the way round with no slit and covers both legs completely down to mid-calf just above the boots, and sturdy dark-brown leather calf boots; no armor, no cape, no cloak, no sleeves, no gloves, no jewellery, no apron, no weapon, natural grounded adult female proportions. Standing straight and symmetric facing directly forward, head level and looking straight ahead, shoulders level. Both arms hang down and slightly away from her sides at about 20 to 22 degrees with a clear gap of background between each arm, hand and her hips, elbows softly bent slightly forward, wrists straight, both hands empty, relaxed and open. Legs straight and slightly apart, feet flat and parallel pointing straight ahead about hip-width apart with a clear gap between the legs from mid-thigh down.\n\nStyle: ART DIRECTION \u2014 CLASSIC 1980s AND 1990s PAPERBACK PULP FANTASY OIL & MATTE GOUACHE\n\nPaint the character in the lush, warm tradition of classic 1980s and 1990s paperback pulp fantasy novel cover art: rich dry-brush oil and opaque matte gouache brushwork, painterly tonal modeling with warm luminous skin and weathered fabric and leather textures, subtle soft dark-umber painted edges rather than hard comic-book ink outlines, zero comic-book crosshatching, vivid grounded local pigments, well-lit expressive readable face with clear eyes (no glossy 3D shading, no anime or cartoon stylization).\n\nPresentation: Full-length isolated standing figure from top of hair to boot soles filling ~87% of the vertical 832x1216 portrait frame on a perfectly flat solid dark slate grey background, RGB 48,52,59. Soft even overhead daylight equal on both sides. No floor, no scenery, no cast shadow, no text, no border.",
+      "prompt": "rd_gouache, dark_fantasy_illustration. Painted in the lush, warm tradition of classic 1980s and 1990s paperback pulp fantasy novel cover art: rich dry-brush oil and opaque matte gouache brushwork, painterly tonal modeling with warm luminous skin and weathered fabric and leather textures, subtle soft dark-umber painted edges rather than hard comic-book ink outlines, vivid grounded local pigments, soft even overhead daylight equal on both sides, well-lit expressive face. Plain flat dark slate-grey background, RGB 48,52,59, no floor, no scenery, no cast shadow, no border.\n\nSubject and composition: A lithe medieval fantasy sword-dancer woman in her early thirties with warm tan skin, dark brown hair with wispy bangs combed smoothly back from the face into a single long braid that hangs entirely behind her back and is hidden from the front (no braid or loose hair over either shoulder or on the chest), dark amber eyes and a composed confident face, wearing a fitted sleeveless deep-crimson leather jerkin with a plain round neckline, bare athletic arms and empty relaxed hands, a wide ochre-gold cloth sash wrapped flat around the waist with no hanging ends, a full opaque flared A-line skirt of heavy dark plum wool that closes all the way round with no slit and covers both legs completely down to mid-calf just above the boots, and sturdy dark-brown leather calf boots; no armor, no cape, no cloak, no sleeves, no gloves, no jewellery, no apron, no weapon, natural grounded adult female proportions. Standing straight and symmetric facing directly forward, head level and looking straight ahead, shoulders level. Both arms hang down and slightly away from her sides at about 20 to 22 degrees with a clear gap of background between each arm, hand and her hips, elbows softly bent slightly forward, wrists straight, both hands empty, relaxed and open. Legs straight and slightly apart, feet flat and parallel pointing straight ahead about hip-width apart with a clear gap between the legs from mid-thigh down.",
+      "seeds": [
+        7304,
+        7305,
+        7306,
+        7307
+      ],
+      "agreement": {
+        "7304": {
+          "figure": 0.665
+        },
+        "7305": {
+          "figure": 0.684
+        },
+        "7306": {
+          "figure": 0.895
+        },
+        "7307": {
+          "figure": 0.7
+        }
+      }
+    }
+  ],
+  "picked_seed": 7304,
+  "agreement": {
+    "figure": 0.665
+  }
+}

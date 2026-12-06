@@ -1,0 +1,10 @@
+{
+  "gate": "pass",
+  "source": "rusty-human:mpfb-dancer-clad",
+  "surface": "mannequin",
+  "verts": 3580,
+  "tris": 6912,
+  "clipped_pixels": 0,
+  "pitch_deg": 25.0,
+  "height_m": 1.7449
+}
