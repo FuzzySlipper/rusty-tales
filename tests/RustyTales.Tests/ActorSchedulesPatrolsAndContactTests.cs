@@ -295,7 +295,7 @@ public sealed class ActorSchedulesPatrolsAndContactTests
         runner.State.Variables["phase"] = Value.Of("night");
         ActiveActor nightStart = runner.ActorsInArea().Single(a => a.Id == "baker");
         Assert.Equal("asleep_sheet", nightStart.Sprite.Id);
-        Assert.Equal("baker_night", nightStart.Event.Id);
+        Assert.Equal("baker_night", nightStart.Event!.Id);
         Assert.Equal((1, 1), (nightStart.X, nightStart.Y));
 
         string[] pacing = ["east", "west", "east", "west"];
@@ -314,7 +314,7 @@ public sealed class ActorSchedulesPatrolsAndContactTests
 
         ActiveActor duskBaker = runner.ActorsInArea().Single(a => a.Id == "baker");
         Assert.Equal((3, 2), (duskBaker.X, duskBaker.Y));
-        Assert.Equal("baker_dusk", duskBaker.Event.Id);
+        Assert.Equal("baker_dusk", duskBaker.Event!.Id);
         ActiveActor parkedCart = runner.ActorsInArea().Single(a => a.Id == "cart");
         Assert.Equal((5, 3), (parkedCart.X, parkedCart.Y));
 

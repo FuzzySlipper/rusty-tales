@@ -422,9 +422,31 @@ export function createControls(send, ui) {
       ? (view.campaignActions ?? [])
       : [];
     const adjacentActors = (!busy && !choosing && !view.ended)
-      ? (view.actors ?? []).filter((actor) => actor.adjacent)
+      ? (view.actors ?? []).filter((actor) => actor.adjacent && actor.talkable !== false)
+      : [];
+    const visibleHostiles = (!busy && !choosing && !view.ended)
+      ? (view.hostiles ?? [])
+      : [];
+    const hostileChips = visibleHostiles.map((foe) => element('div', { class: 'gb-hud-chip gb-hostile-chip', role: 'listitem' },
+      element('span', { class: 'gb-hud-label' }, `${foe.name}${foe.count > 1 ? ` ×${foe.count}` : ''} · ${foe.distance}t ${foe.direction.slice(0, 1).toUpperCase()}`),
+      element('strong', { class: 'gb-hud-value' }, `${foe.count > 1 ? foe.totalHp : foe.hp}/${foe.count > 1 ? foe.totalMaxHp : foe.maxHp}`)));
+    const hostileButtons = visibleHostiles.length > 0
+      ? [
+        button('Quick Fight', play('quick'), {
+          class: 'gb-context-btn gb-hostile-btn',
+          title: 'Party attacks visible hostiles in range (quick)',
+        }),
+        ...visibleHostiles.slice(0, 3).map((foe) => button(
+          `${foe.distance > 1 ? 'Shoot' : 'Attack'}: ${foe.name}`,
+          play(foe.distance > 1 ? `shoot 1 ${foe.id}` : `attack 1 ${foe.id}`),
+          {
+            class: 'gb-context-btn gb-hostile-btn',
+            title: `${foe.distance > 1 ? 'Shoot' : 'Attack'} ${foe.name} (${foe.direction}, ${foe.distance} tiles) — ${foe.distance > 1 ? 'shoot' : 'attack'} 1 ${foe.id}`,
+          })),
+      ]
       : [];
     const contextualButtons = [
+      ...hostileButtons,
       ...adjacentActors.map((actor) => button(`Talk: ${actor.name}`, play(`talk ${actor.id}`), {
         class: 'gb-context-btn',
         title: `Talk to ${actor.name} (${actor.direction})`,
@@ -441,7 +463,7 @@ export function createControls(send, ui) {
       title: `${act.label} (act ${act.id})`,
     }));
 
-    const hasContext = contextHud.length > 0 || actionButtons.length > 0 || contextualButtons.length > 0;
+    const hasContext = contextHud.length > 0 || hostileChips.length > 0 || actionButtons.length > 0 || contextualButtons.length > 0;
     pad.hidden = hasContext;
     commands.hidden = !hasContext;
     node.dataset.mode = hasContext ? 'context' : 'pad';
@@ -451,8 +473,9 @@ export function createControls(send, ui) {
       return;
     }
 
-    const hudGrid = contextHud.length > 0
+    const hudGrid = (contextHud.length > 0 || hostileChips.length > 0)
       ? [element('div', { class: 'gb-hud-grid', role: 'list', 'aria-label': 'Campaign status' },
+        ...hostileChips,
         ...contextHud.map((entry) => element('div', { class: 'gb-hud-chip', role: 'listitem' },
           element('span', { class: 'gb-hud-label' }, entry.label),
           element('strong', { class: 'gb-hud-value' }, entry.value))))]

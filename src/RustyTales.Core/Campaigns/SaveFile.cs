@@ -28,7 +28,7 @@ public static class SaveFile
 
     private static readonly string[] Fields =
     [
-        "format", "modules", "extensions", "campaign", "seed", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "found_secrets", "opened_doors", "opened_cells", "closed_cells", "fired", "pending_menu", "pending_ask", "ask_keywords", "actor_positions", "actor_waypoints", "actor_stations", "pending_check", "pending_pay", "selected_member", "pending_loot", "pending_events", "pending_shop", "pending_temple", "pending_training", "pending_tavern", "pending_vault", "vault_items", "vault_balances", "pending_combat", "elapsed_days", "elapsed_steps", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs", "roster", "stranded",
+        "format", "modules", "extensions", "campaign", "seed", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "found_secrets", "opened_doors", "opened_cells", "closed_cells", "fired", "pending_menu", "pending_ask", "ask_keywords", "actor_positions", "actor_waypoints", "actor_stations", "actor_combatants", "pending_check", "pending_pay", "selected_member", "pending_loot", "pending_events", "pending_shop", "pending_temple", "pending_training", "pending_tavern", "pending_vault", "vault_items", "vault_balances", "pending_combat", "elapsed_days", "elapsed_steps", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs", "roster", "stranded",
     ];
 
     public static string ToJson(CampaignState state, ModuleSet set) => ToJson(state, set, state.PendingCombat);
@@ -273,6 +273,80 @@ public static class SaveFile
                         writer.WriteNumberValue(sx);
                         writer.WriteNumberValue(sy);
                         writer.WriteEndArray();
+                    }
+
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndObject();
+            }
+
+            if (state.ActorCombatants.Values.Any(actors => actors.Count > 0))
+            {
+                writer.WriteStartObject("actor_combatants");
+                foreach ((string areaId, Dictionary<string, ActorCombatantState> actors) in state.ActorCombatants.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+                {
+                    if (actors.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    writer.WriteStartObject(areaId);
+                    foreach ((string actorId, ActorCombatantState combatantState) in actors.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+                    {
+                        writer.WriteStartObject(actorId);
+                        writer.WriteBoolean("defeated", combatantState.Defeated);
+                        writer.WriteStartArray("members");
+                        foreach (ActorCombatantMember member in combatantState.Members)
+                        {
+                            writer.WriteStartObject();
+                            writer.WriteString("name", member.Name);
+                            writer.WriteBoolean("defeated", member.Defeated);
+                            writer.WriteStartObject("tracks");
+                            foreach ((string trackId, TrackValue tv) in member.Tracks.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+                            {
+                                writer.WriteStartObject(trackId);
+                                if (tv.Current is decimal cur)
+                                {
+                                    writer.WriteNumber("current", cur);
+                                }
+
+                                if (tv.Max is decimal max)
+                                {
+                                    writer.WriteNumber("max", max);
+                                }
+
+                                writer.WriteEndObject();
+                            }
+
+                            writer.WriteEndObject();
+                            if (member.Conditions.Count > 0)
+                            {
+                                writer.WriteStartArray("conditions");
+                                foreach (Definition condition in member.Conditions)
+                                {
+                                    writer.WriteStringValue(condition.QualifiedId);
+                                }
+
+                                writer.WriteEndArray();
+                            }
+
+                            if (member.CastsLeft.Count > 0)
+                            {
+                                writer.WriteStartObject("casts_left");
+                                foreach ((Definition spell, int left) in member.CastsLeft.OrderBy(entry => entry.Key.QualifiedId, StringComparer.Ordinal))
+                                {
+                                    writer.WriteNumber(spell.QualifiedId, left);
+                                }
+
+                                writer.WriteEndObject();
+                            }
+
+                            writer.WriteEndObject();
+                        }
+
+                        writer.WriteEndArray();
+                        writer.WriteEndObject();
                     }
 
                     writer.WriteEndObject();
@@ -1205,6 +1279,148 @@ public static class SaveFile
                             }
 
                             state.SetActorStation(targetArea, actorEntry.Name, sx, sy);
+                        }
+                    }
+                }
+            }
+
+            if (root.TryGetProperty("actor_combatants", out JsonElement actorCombatantsEl))
+            {
+                if (actorCombatantsEl.ValueKind != JsonValueKind.Object)
+                {
+                    Error("$.actor_combatants", "actor_combatants must be an object mapping area IDs to actor combatant states.");
+                }
+                else
+                {
+                    foreach (JsonProperty areaEntry in actorCombatantsEl.EnumerateObject())
+                    {
+                        if (_rules.Find(DefinitionTypes.Area, areaEntry.Name, out _) is not Definition targetArea)
+                        {
+                            Error($"$.actor_combatants.{areaEntry.Name}", $"'{areaEntry.Name}' is not a known area.");
+                            continue;
+                        }
+
+                        if (areaEntry.Value.ValueKind != JsonValueKind.Object)
+                        {
+                            Error($"$.actor_combatants.{areaEntry.Name}", "Actor combatants for an area must be an object mapping actor IDs to combatant state.");
+                            continue;
+                        }
+
+                        HashSet<string> declaredIds = targetArea.Json.TryGetProperty("actors", out JsonElement areaActors)
+                            ? areaActors.EnumerateArray().Select(a => a.GetProperty("id").GetString()!).ToHashSet(StringComparer.Ordinal)
+                            : [];
+                        foreach (JsonProperty actorEntry in areaEntry.Value.EnumerateObject())
+                        {
+                            string path = $"$.actor_combatants.{areaEntry.Name}.{actorEntry.Name}";
+                            if (!declaredIds.Contains(actorEntry.Name))
+                            {
+                                Error(path, $"'{actorEntry.Name}' is not a declared actor in area '{targetArea.QualifiedId}'.");
+                                continue;
+                            }
+
+                            if (actorEntry.Value.ValueKind != JsonValueKind.Object)
+                            {
+                                Error(path, "Actor combatant state must be an object.");
+                                continue;
+                            }
+
+                            ActorCombatantState cState = new()
+                            {
+                                Defeated = actorEntry.Value.TryGetProperty("defeated", out JsonElement defEl)
+                                    && defEl.ValueKind == JsonValueKind.True,
+                            };
+
+                            if (actorEntry.Value.TryGetProperty("members", out JsonElement membersEl))
+                            {
+                                if (membersEl.ValueKind != JsonValueKind.Array)
+                                {
+                                    Error($"{path}.members", "Actor combatant members must be an array.");
+                                    continue;
+                                }
+
+                                int mIdx = 0;
+                                foreach (JsonElement mEl in membersEl.EnumerateArray())
+                                {
+                                    string mPath = $"{path}.members[{mIdx}]";
+                                    if (mEl.ValueKind != JsonValueKind.Object
+                                        || !mEl.TryGetProperty("name", out JsonElement mNameEl)
+                                        || mNameEl.ValueKind != JsonValueKind.String)
+                                    {
+                                        Error(mPath, "Actor combatant member must be an object with a string \"name\".");
+                                        mIdx++;
+                                        continue;
+                                    }
+
+                                    ActorCombatantMember savedMember = new()
+                                    {
+                                        Name = mNameEl.GetString()!,
+                                        Defeated = mEl.TryGetProperty("defeated", out JsonElement mDefEl)
+                                            && mDefEl.ValueKind == JsonValueKind.True,
+                                    };
+
+                                    if (mEl.TryGetProperty("tracks", out JsonElement mTracksEl) && mTracksEl.ValueKind == JsonValueKind.Object)
+                                    {
+                                        foreach (JsonProperty tProp in mTracksEl.EnumerateObject())
+                                        {
+                                            if (tProp.Value.ValueKind != JsonValueKind.Object)
+                                            {
+                                                Error($"{mPath}.tracks.{tProp.Name}", "Track state must be an object.");
+                                                continue;
+                                            }
+
+                                            TrackValue tv = new();
+                                            if (tProp.Value.TryGetProperty("current", out JsonElement curEl) && curEl.TryGetDecimal(out decimal curVal))
+                                            {
+                                                tv.Current = curVal;
+                                            }
+
+                                            if (tProp.Value.TryGetProperty("max", out JsonElement maxEl) && maxEl.TryGetDecimal(out decimal maxVal))
+                                            {
+                                                tv.Max = maxVal;
+                                            }
+
+                                            savedMember.Tracks[tProp.Name] = tv;
+                                        }
+                                    }
+
+                                    if (mEl.TryGetProperty("conditions", out JsonElement mCondsEl) && mCondsEl.ValueKind == JsonValueKind.Array)
+                                    {
+                                        foreach (JsonElement condEl in mCondsEl.EnumerateArray())
+                                        {
+                                            if (condEl.ValueKind == JsonValueKind.String
+                                                && _rules.Find(DefinitionTypes.Condition, condEl.GetString()!, out _) is Definition condDef)
+                                            {
+                                                savedMember.Conditions.Add(condDef);
+                                            }
+                                            else
+                                            {
+                                                Error($"{mPath}.conditions", $"Unknown condition in saved actor combatant.");
+                                            }
+                                        }
+                                    }
+
+                                    if (mEl.TryGetProperty("casts_left", out JsonElement mCastsEl) && mCastsEl.ValueKind == JsonValueKind.Object)
+                                    {
+                                        foreach (JsonProperty castProp in mCastsEl.EnumerateObject())
+                                        {
+                                            if (_rules.Find(DefinitionTypes.Spell, castProp.Name, out _) is Definition spellDef
+                                                && castProp.Value.TryGetInt32(out int left) && left >= 0)
+                                            {
+                                                savedMember.CastsLeft[spellDef] = left;
+                                            }
+                                            else
+                                            {
+                                                Error($"{mPath}.casts_left.{castProp.Name}", "Invalid spell or cast count in saved actor combatant.");
+                                            }
+                                        }
+                                    }
+
+                                    cState.Members.Add(savedMember);
+                                    mIdx++;
+                                }
+                            }
+
+                            state.SetActorCombatant(targetArea, actorEntry.Name, cState);
                         }
                     }
                 }

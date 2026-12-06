@@ -70,7 +70,7 @@ public sealed partial class CampaignRunner
         return null;
     }
 
-    private void Cast(int member, string spellId, int? targetMember, DiceRoller dice, List<PlayFact> facts)
+    private void Cast(int member, string spellId, int? targetMember, DiceRoller dice, List<PlayFact> facts, string? targetToken = null)
     {
         if (IsAntiMagicAtParty())
         {
@@ -100,6 +100,11 @@ public sealed partial class CampaignRunner
 
         if (!spell.Json.TryGetProperty("field", out JsonElement field))
         {
+            if (TryCastOnMapSpell(member, caster, spell, targetToken, dice, facts))
+            {
+                return;
+            }
+
             facts.Add(new RefusedFact($"{spell.Name} can't be cast outside combat."));
             return;
         }

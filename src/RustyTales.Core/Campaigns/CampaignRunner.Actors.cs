@@ -14,7 +14,7 @@ public sealed record ActiveActor(
     int Y,
     Definition Sprite,
     string Movement,
-    Definition Event,
+    Definition? Event,
     int Index,
     int HomeX = 0,
     int HomeY = 0,
@@ -23,7 +23,12 @@ public sealed record ActiveActor(
     int? ChaseRange = null,
     bool ChaseSight = false,
     bool OnContact = false,
-    bool HasSchedule = false);
+    bool HasSchedule = false,
+    Definition? Monster = null,
+    int Count = 1,
+    Definition? Combat = null,
+    int? AggroRange = null,
+    Definition? OnDefeat = null);
 
 public sealed partial class CampaignRunner
 {
@@ -80,6 +85,26 @@ public sealed partial class CampaignRunner
             string id = actor.GetProperty("id").GetString()!;
             string name = actor.GetProperty("name").GetString()!;
 
+            Definition? monster = actor.TryGetProperty("monster", out _)
+                ? _rules.Reference(targetArea, $"{path}.monster")
+                : null;
+            if (monster is not null && _state.ActorCombatantOf(targetArea, id)?.Defeated == true)
+            {
+                index++;
+                continue;
+            }
+
+            int count = actor.TryGetProperty("count", out JsonElement countEl) ? countEl.GetInt32() : 1;
+            Definition? combat = actor.TryGetProperty("combat", out _)
+                ? _rules.Reference(targetArea, $"{path}.combat")
+                : null;
+            int? aggroRange = actor.TryGetProperty("aggro_range", out JsonElement aggroEl)
+                ? aggroEl.GetInt32()
+                : null;
+            Definition? onDefeat = actor.TryGetProperty("on_defeat", out _)
+                ? _rules.Reference(targetArea, $"{path}.on_defeat")
+                : null;
+
             JsonElement homeAt = activeSlot is JsonElement slotForAt && slotForAt.TryGetProperty("at", out JsonElement slotAt)
                 ? slotAt
                 : actor.GetProperty("at");
@@ -123,7 +148,7 @@ public sealed partial class CampaignRunner
                 ? slotContactEl.GetBoolean()
                 : actor.TryGetProperty("on_contact", out JsonElement contactEl) && contactEl.GetBoolean();
 
-            Definition evt;
+            Definition? evt = null;
             if (activeSlot is JsonElement slotForEvt && slotForEvt.TryGetProperty("event", out _))
             {
                 evt = _rules.Reference(targetArea, $"{activeSlotPath}.event");
@@ -132,10 +157,13 @@ public sealed partial class CampaignRunner
             {
                 evt = _rules.Reference(targetArea, $"{activeSlotPath}.scene");
             }
-            else
+            else if (actor.TryGetProperty("event", out _))
             {
-                string eventField = actor.TryGetProperty("event", out _) ? "event" : "scene";
-                evt = _rules.Reference(targetArea, $"{path}.{eventField}");
+                evt = _rules.Reference(targetArea, $"{path}.event");
+            }
+            else if (actor.TryGetProperty("scene", out _))
+            {
+                evt = _rules.Reference(targetArea, $"{path}.scene");
             }
 
             list.Add(new ActiveActor(
@@ -154,7 +182,12 @@ public sealed partial class CampaignRunner
                 chaseRange,
                 chaseSight,
                 onContact,
-                hasSchedule));
+                hasSchedule,
+                monster,
+                count,
+                combat,
+                aggroRange,
+                onDefeat));
             index++;
         }
 
@@ -296,8 +329,15 @@ public sealed partial class CampaignRunner
         HashSet<(int X, int Y)> occupied = actors.Select(a => (a.X, a.Y)).ToHashSet();
         occupied.Add((_state.X, _state.Y));
 
+        bool hasHostileActors = false;
         foreach (ActiveActor actor in actors)
         {
+            if (actor.Monster is not null)
+            {
+                hasHostileActors = true;
+                continue;
+            }
+
             if (actor.HasSchedule && (actor.X, actor.Y) == (actor.HomeX, actor.HomeY))
             {
                 _state.SetActorStation(_state.Area, actor.Id, actor.HomeX, actor.HomeY);
@@ -325,6 +365,11 @@ public sealed partial class CampaignRunner
             }
         }
 
+        if (hasHostileActors && !_state.Ended && !IsAwaitingInput())
+        {
+            AdvanceHostileActors(grid, map, tilemap, occupied, provokedActorIds: [], allowNonAggroMovement: true, dice, facts);
+        }
+
         if (_state.Ended || IsAwaitingInput())
         {
             return false;
@@ -332,7 +377,7 @@ public sealed partial class CampaignRunner
 
         foreach ((ActiveActor nearby, Facing dir) in AdjacentActors())
         {
-            if (nearby.OnContact && CanActorCrossEdge(_state.Area, map, nearby.X, nearby.Y, Facings.Turn(dir, 2)))
+            if (nearby.OnContact && nearby.Event is not null && CanActorCrossEdge(_state.Area, map, nearby.X, nearby.Y, Facings.Turn(dir, 2)))
             {
                 RunChain(nearby.Event, dice, facts);
                 EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
@@ -769,6 +814,12 @@ public sealed partial class CampaignRunner
     private void BeginTalk(ActiveActor actor, Facing direction, DiceRoller dice, List<PlayFact> facts)
     {
         _state.Facing = direction;
+        if (actor.Event is null)
+        {
+            facts.Add(new RefusedFact($"{actor.Name} is hostile and will not parley; use `attack 1 {actor.Id}`, `shoot`, `cast`, or `quick` to fight."));
+            return;
+        }
+
         RunChain(actor.Event, dice, facts);
     }
 

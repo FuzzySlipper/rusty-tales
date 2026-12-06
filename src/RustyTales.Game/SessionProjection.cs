@@ -179,8 +179,27 @@ internal static partial class SessionProjection
                         ["y"] = actor.Y,
                         ["adjacent"] = adjacent,
                         ["direction"] = adjacent ? Facings.Name(dir) : null,
+                        ["hostile"] = actor.Monster is not null,
+                        ["talkable"] = actor.Event is not null,
                     };
                 }).ToArray());
+            IReadOnlyList<VisibleHostile> visibleHostiles = runner.VisibleHostiles(lighting: lighting);
+            projection["hostiles"] = new JsonArray(visibleHostiles.Select(h => (JsonNode)new JsonObject
+            {
+                ["id"] = h.Actor.Id,
+                ["name"] = h.Actor.Name,
+                ["x"] = h.Actor.X,
+                ["y"] = h.Actor.Y,
+                ["distance"] = h.Distance,
+                ["direction"] = Facings.Name(h.Direction),
+                ["count"] = h.AliveCount,
+                ["totalCount"] = h.TotalCount,
+                ["hp"] = h.LeadHp,
+                ["maxHp"] = h.LeadMaxHp,
+                ["totalHp"] = h.TotalHp,
+                ["totalMaxHp"] = h.TotalMaxHp,
+                ["track"] = h.TrackName,
+            }).ToArray());
             IReadOnlyList<RecipeSummary> recipes = runner.AvailableRecipes();
             projection["recipes"] = recipes.Count > 0
                 ? new JsonArray(recipes.Select(recipe => (JsonNode)new JsonObject

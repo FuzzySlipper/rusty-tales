@@ -1556,13 +1556,24 @@ public static class ModuleGraphBuilder
                 JsonElement baseAt = actorEl.GetProperty("at");
                 int baseAx = baseAt[0].GetInt32();
                 int baseAy = baseAt[1].GetInt32();
-                string field = actorEl.TryGetProperty("event", out _) ? "event" : "scene";
-                if (TryRef(rules, areaDef, $"$.actors[{idx}].{field}") is Definition actorEvt)
+                string? field = actorEl.TryGetProperty("event", out _) ? "event"
+                    : actorEl.TryGetProperty("scene", out _) ? "scene"
+                    : null;
+                if (field is not null && TryRef(rules, areaDef, $"$.actors[{idx}].{field}") is Definition actorEvt)
                 {
                     actorEventIds.Add(actorEvt.QualifiedId);
                     if (triggersByEvent.TryGetValue(actorEvt.QualifiedId, out List<GraphEventTrigger>? actorTriggers))
                     {
                         actorTriggers.Add(new GraphEventTrigger("actor", areaDef.QualifiedId, baseAx, baseAy, actorId, TryString(actorEl, "when"), false));
+                    }
+                }
+
+                if (actorEl.TryGetProperty("on_defeat", out _) && TryRef(rules, areaDef, $"$.actors[{idx}].on_defeat") is Definition defeatEvt)
+                {
+                    actorEventIds.Add(defeatEvt.QualifiedId);
+                    if (triggersByEvent.TryGetValue(defeatEvt.QualifiedId, out List<GraphEventTrigger>? defeatTriggers))
+                    {
+                        defeatTriggers.Add(new GraphEventTrigger("actor_defeat", areaDef.QualifiedId, baseAx, baseAy, actorId, TryString(actorEl, "when"), false));
                     }
                 }
 

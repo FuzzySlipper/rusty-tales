@@ -22,7 +22,7 @@ namespace RustyTales.Core.Campaigns;
 public sealed partial class CampaignRunner
 {
     /// <summary>The commands play understands, for help text and errors.</summary>
-    public const string CommandList = "forward, back, left, right, around, north, east, south, west, talk [direction|name], ask <topic>, bye, act <id>, codex [category], mix [member] <recipe>, craft [member] <recipe>, recipes, search [direction], open [direction], pick [direction], force [direction], choose <n>, buy <n>, sell <n>, identify <n>, uncurse <n>, equip <member> <item-id>, unequip <member> <item-id>, move <from> <to>, discard <place>, use <member> <item-id> [target], identify <member> [place], cast <member> <spell-id> [target], serve <service> <member>, train <member> [level choices], reclass <member> <class>, add <roster>, remove <member>, swap <member> <roster>, pool [member], divvy, recover [n], leave, look, view <member>, status, level <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], milestone <member> [--raise <id>,...] [--swap <from=to>,...] [--feature <id>,...], improve <member>, former <member> on|off";
+    public const string CommandList = "forward, back, left, right, around, north, east, south, west, talk [direction|name], ask <topic>, bye, attack [member] [target], shoot [member] [target], quick [target], act <id>, codex [category], mix [member] <recipe>, craft [member] <recipe>, recipes, search [direction], open [direction], pick [direction], force [direction], choose <n>, buy <n>, sell <n>, identify <n>, uncurse <n>, equip <member> <item-id>, unequip <member> <item-id>, move <from> <to>, discard <place>, use <member> <item-id> [target], identify <member> [place], cast <member> <spell-id> [target], serve <service> <member>, train <member> [level choices], reclass <member> <class>, add <roster>, remove <member>, swap <member> <roster>, pool [member], divvy, recover [n], leave, look, view <member>, status, level <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], milestone <member> [--raise <id>,...] [--swap <from=to>,...] [--feature <id>,...], improve <member>, former <member> on|off";
 
     private const int MaxChainLength = 10_000;
 
@@ -405,6 +405,7 @@ public sealed partial class CampaignRunner
     private List<PlayFact> Begin(DiceRoller dice)
     {
         SnapScheduledActors(_state.Area);
+        InitializeHostileActors(_state.Area, dice);
         List<PlayFact> facts = [new ArrivedFact(_state.Area.Name, _state.X, _state.Y, _state.Facing)];
         if (_state.Campaign.Json.TryGetProperty("intro", out _))
         {
@@ -532,6 +533,42 @@ public sealed partial class CampaignRunner
                 LeaveAsk(dice, facts);
                 EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                 break;
+            case "attack" or "strike" when words.Length is >= 1 and <= 3:
+                if (words.Length >= 2 && TryResolveMemberToken(_state.Party, words[1], out int atkMember))
+                {
+                    AttackOnMap(atkMember, rangedOnly: false, words.Length == 3 ? words[2] : null, dice, facts);
+                }
+                else if (words.Length <= 2)
+                {
+                    AttackOnMap(1, rangedOnly: false, words.Length == 2 ? words[1] : null, dice, facts);
+                }
+                else
+                {
+                    facts.Add(new RefusedFact($"'{words[1]}' is not a party member. Use attack [member] [target]."));
+                }
+
+                EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                break;
+            case "shoot" when words.Length is >= 1 and <= 3:
+                if (words.Length >= 2 && TryResolveMemberToken(_state.Party, words[1], out int shootMember))
+                {
+                    AttackOnMap(shootMember, rangedOnly: true, words.Length == 3 ? words[2] : null, dice, facts);
+                }
+                else if (words.Length <= 2)
+                {
+                    AttackOnMap(1, rangedOnly: true, words.Length == 2 ? words[1] : null, dice, facts);
+                }
+                else
+                {
+                    facts.Add(new RefusedFact($"'{words[1]}' is not a party member. Use shoot [member] [target]."));
+                }
+
+                EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                break;
+            case "quick" or "fight" when words.Length is 1 or 2:
+                QuickFightOnMap(words.Length == 2 ? words[1] : null, dice, facts);
+                EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                break;
             case "mix" or "craft":
                 Craft(words[1..], dice, facts);
                 break;
@@ -588,10 +625,18 @@ public sealed partial class CampaignRunner
                 ShopUncurse(uncurseNumber, facts);
                 break;
             case "cast" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int castMember):
-                Cast(castMember, words[2], null, dice, facts);
+                Cast(castMember, words[2], null, dice, facts, null);
                 break;
-            case "cast" when words.Length == 4 && TryResolveMemberToken(_state.Party, words[1], out int castMemberWithTarget) && TryResolveMemberToken(_state.Party, words[3], out int castTarget):
-                Cast(castMemberWithTarget, words[2], castTarget, dice, facts);
+            case "cast" when words.Length == 4 && TryResolveMemberToken(_state.Party, words[1], out int castMemberWithTarget):
+                if (TryResolveMemberToken(_state.Party, words[3], out int castTarget))
+                {
+                    Cast(castMemberWithTarget, words[2], castTarget, dice, facts, words[3]);
+                }
+                else
+                {
+                    Cast(castMemberWithTarget, words[2], null, dice, facts, words[3]);
+                }
+
                 break;
             case "reorder" when words.Length >= 3:
                 Reorder(words[1..], facts);
@@ -867,7 +912,13 @@ public sealed partial class CampaignRunner
 
         if (ActorAt(_state.Area, x, y) is ActiveActor blockingActor)
         {
-            if (blockingActor.OnContact)
+            if (blockingActor.Monster is not null && !blockingActor.OnContact)
+            {
+                facts.Add(new RefusedFact($"{blockingActor.Name} blocks the way {Facings.Name(direction)}; use `attack 1 {blockingActor.Id}`, `shoot`, `cast`, or `quick` to fight."));
+                return;
+            }
+
+            if (blockingActor.OnContact && blockingActor.Event is not null)
             {
                 RunChain(blockingActor.Event, dice, facts);
                 EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
@@ -1506,6 +1557,7 @@ public sealed partial class CampaignRunner
                 ClearPresentation();
                 PlaceAt(_state, area, area.Json.GetProperty("entries").GetProperty(json.GetProperty("entry").GetString()!));
                 SnapScheduledActors(_state.Area);
+                InitializeHostileActors(_state.Area, dice);
                 if (CellFlag(_state.Area, _state.X, _state.Y, "spinner"))
                 {
                     _state.Facing = (Facing)(dice.Roll(1, 4) - 1);
@@ -2187,6 +2239,7 @@ public sealed partial class CampaignRunner
                 ClearPresentation();
                 PlaceAt(_state, hubArea, hubArea.Json.GetProperty("entries").GetProperty(hubEntry));
                 SnapScheduledActors(_state.Area);
+                InitializeHostileActors(_state.Area, dice);
                 facts.Add(new ArrivedFact(hubArea.Name, _state.X, _state.Y, _state.Facing));
                 if (wipe.TryGetProperty("event", out _))
                 {
@@ -2481,11 +2534,17 @@ public sealed partial class CampaignRunner
 
         AreaLighting lighting = EvaluateLighting();
         List<(ActiveActor Actor, Facing Direction)> nearbyActors = AdjacentActors()
-            .Where(entry => IsCellVisible(entry.Actor.X, entry.Actor.Y, lighting))
+            .Where(entry => entry.Actor.Event is not null && IsCellVisible(entry.Actor.X, entry.Actor.Y, lighting))
             .ToList();
         if (nearbyActors.Count > 0)
         {
             sides.Add($"Nearby: {string.Join(", ", nearbyActors.Select(entry => $"{entry.Actor.Name} ({Facings.Name(entry.Direction)})"))} (use talk)");
+        }
+
+        IReadOnlyList<VisibleHostile> hostiles = VisibleHostiles(_state.Area, lighting);
+        if (hostiles.Count > 0)
+        {
+            sides.Add($"Hostiles: {string.Join(", ", hostiles.Select(h => h.AliveCount > 1 ? $"{h.Actor.Name} [{h.Actor.Id}] x{h.AliveCount} ({Facings.Name(h.Direction)}, {h.Distance}, {h.TotalHp}/{h.TotalMaxHp} {h.TrackName})" : $"{h.Actor.Name} [{h.Actor.Id}] ({Facings.Name(h.Direction)}, {h.Distance}, {h.LeadHp}/{h.LeadMaxHp} {h.TrackName})"))} (use attack, shoot, cast, or quick)");
         }
 
         return new LookFact(_state.Area.Name, _state.X, _state.Y, _state.Facing, sides, zone);

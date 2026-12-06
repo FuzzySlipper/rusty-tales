@@ -476,6 +476,9 @@ img.gb-picture { object-fit: contain; }
 .gb-context-actions { display: flex; flex-wrap: wrap; gap: .26em; }
 .gb-context-btn { flex: 1 1 8.5em; text-align: center !important; padding: .28em .5em; }
 .gb-campaign-action-btn { border-color: color-mix(in srgb, var(--gb-accent) 60%, var(--gb-border)); }
+.gb-hostile-chip { border-color: color-mix(in srgb, var(--gb-bad, #d65858) 72%, var(--gb-border)); background: color-mix(in srgb, var(--gb-bad, #d65858) 14%, var(--gb-inset)); }
+.gb-hostile-chip .gb-hud-value { color: #f6b2a8; }
+.gb-hostile-btn { border-color: color-mix(in srgb, var(--gb-bad, #d65858) 78%, var(--gb-border)); }
 .gb-combat-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2em .45em; line-height: 1.3; padding-bottom: .2em; border-bottom: 1px solid color-mix(in srgb, var(--gb-border) 45%, transparent); }
 .gb-combat-stat { font-family: var(--gb-mono-font); font-size: .88em; color: var(--gb-good); }
 .gb-combat-budget { font-family: var(--gb-mono-font); font-size: .82em; color: var(--gb-accent); padding: .05em .4em; border: 1px solid color-mix(in srgb, var(--gb-accent) 45%, transparent); border-radius: 2px; }

@@ -963,9 +963,37 @@ public static class DefinitionReader
 
                     bool hasEvent = actor.TryGetProperty("event", out _);
                     bool hasScene = actor.TryGetProperty("scene", out _);
-                    if (hasEvent == hasScene)
+                    bool hasMonster = actor.TryGetProperty("monster", out _);
+                    if (!hasMonster && hasEvent == hasScene)
                     {
-                        Error("area.actor", $"$.actors[{index}]", "An area actor needs exactly one of \"event\" or \"scene\".");
+                        Error("area.actor", $"$.actors[{index}]", "An area actor needs exactly one of \"event\" or \"scene\" (or \"monster\" for a hostile on-map combatant).");
+                    }
+                    else if (hasMonster && hasEvent && hasScene)
+                    {
+                        Error("area.actor", $"$.actors[{index}]", "An area actor cannot set both \"event\" and \"scene\"; give at most one.");
+                    }
+
+                    if (hasMonster)
+                    {
+                        if (actor.TryGetProperty("count", out JsonElement countEl) && countEl.GetInt32() < 1)
+                        {
+                            Error("area.actor", $"$.actors[{index}].count", $"Hostile actor '{actorId}' count must be at least 1.");
+                        }
+
+                        if (actor.TryGetProperty("aggro_range", out JsonElement aggroEl) && aggroEl.GetInt32() < 0)
+                        {
+                            Error("area.actor", $"$.actors[{index}].aggro_range", $"Hostile actor '{actorId}' aggro_range must be at least 0.");
+                        }
+                    }
+                    else
+                    {
+                        foreach (string hostileField in (string[])["count", "combat", "aggro_range", "on_defeat"])
+                        {
+                            if (actor.TryGetProperty(hostileField, out _))
+                            {
+                                Error("area.actor", $"$.actors[{index}].{hostileField}", $"Actor '{actorId}' sets \"{hostileField}\", which requires \"monster\".");
+                            }
+                        }
                     }
 
                     string baseMovement = actor.TryGetProperty("movement", out JsonElement moveEl) ? moveEl.GetString()! : "still";

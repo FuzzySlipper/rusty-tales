@@ -1,6 +1,7 @@
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Expressions;
+using RustyTales.Core.Rules;
 
 namespace RustyTales.Core.Campaigns;
 
@@ -9,6 +10,28 @@ public sealed record ViewPresentation(string Mode, string Text, Definition? Pict
 
 /// <summary>A character left stranded or fallen at a dungeon cell after a non-fatal party wipe, awaiting recovery by a rescue party.</summary>
 public sealed record StrandedCharacter(Character Character, Definition Area, int X, int Y);
+
+/// <summary>One monster member inside an on-map hostile actor's pack.</summary>
+public sealed class ActorCombatantMember
+{
+    public required string Name { get; init; }
+
+    public Dictionary<string, TrackValue> Tracks { get; } = new(StringComparer.Ordinal);
+
+    public List<Definition> Conditions { get; } = [];
+
+    public Dictionary<Definition, int> CastsLeft { get; } = [];
+
+    public bool Defeated { get; set; }
+}
+
+/// <summary>Live persisted state of one hostile on-map combatant actor (pack members and defeat status).</summary>
+public sealed class ActorCombatantState
+{
+    public List<ActorCombatantMember> Members { get; } = [];
+
+    public bool Defeated { get; set; }
+}
 
 /// <summary>Everything about a campaign in progress: the one mutable owner of play state.</summary>
 public sealed class CampaignState
@@ -193,6 +216,30 @@ public sealed class CampaignState
                 ActorStations.Remove(area.QualifiedId);
             }
         }
+    }
+
+    /// <summary>Live combatant state for hostile on-map actors, keyed by area qualified ID then actor ID.</summary>
+    public Dictionary<string, Dictionary<string, ActorCombatantState>> ActorCombatants { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Returns the persisted combatant state for a hostile area actor, or <see langword="null"/> if uninitialized.</summary>
+    public ActorCombatantState? ActorCombatantOf(Definition area, string actorId)
+    {
+        return ActorCombatants.TryGetValue(area.QualifiedId, out Dictionary<string, ActorCombatantState>? map)
+            && map.TryGetValue(actorId, out ActorCombatantState? state)
+            ? state
+            : null;
+    }
+
+    /// <summary>Stores the live combatant state for a hostile area actor.</summary>
+    public void SetActorCombatant(Definition area, string actorId, ActorCombatantState combatantState)
+    {
+        if (!ActorCombatants.TryGetValue(area.QualifiedId, out Dictionary<string, ActorCombatantState>? map))
+        {
+            map = new Dictionary<string, ActorCombatantState>(StringComparer.Ordinal);
+            ActorCombatants[area.QualifiedId] = map;
+        }
+
+        map[actorId] = combatantState;
     }
 
     /// <summary>A member-selected check event waiting for the player to choose an active party member.</summary>
