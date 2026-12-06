@@ -451,8 +451,15 @@ export function createControls(send, ui) {
         }),
       ]
       : [];
+    const interactions = (!busy && !choosing && !view.ended)
+      ? (view.interactions ?? [])
+      : [];
     const contextualButtons = [
       ...hostileButtons,
+      ...interactions.map((item) => button(item.label, play(item.command), {
+        class: 'gb-context-btn',
+        title: `${item.label}${item.direction ? ` (${item.direction})` : ''} — ${item.command}`,
+      })),
       ...adjacentActors.map((actor) => button(`Talk: ${actor.name}`, play(`talk ${actor.id}`), {
         class: 'gb-context-btn',
         title: `Talk to ${actor.name} (${actor.direction})`,

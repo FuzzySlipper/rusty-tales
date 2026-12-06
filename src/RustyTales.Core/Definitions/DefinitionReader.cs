@@ -846,7 +846,7 @@ public static class DefinitionReader
                 width = map.Width;
                 height = map.Height;
             }
-            else if (view == "overhead" && hasTilemap)
+            else if (hasTilemap)
             {
                 if (!TryReadTilemapSize(tilemapEl, "$.tilemap", out width, out height))
                 {
@@ -855,9 +855,7 @@ public static class DefinitionReader
             }
             else
             {
-                Error("area.map", "$", view == "overhead"
-                    ? "An overhead area needs \"tilemap\" (or \"map\")."
-                    : "A first_person area needs \"map\" (or set \"view\": \"overhead\" with \"tilemap\").");
+                Error("area.map", "$", "An area needs \"map\" or \"tilemap\".");
                 return;
             }
 
@@ -938,7 +936,25 @@ public static class DefinitionReader
                         Error("area.cell", $"$.cells[{index}].when", "Cell \"when\" guards a cell's \"event\"; add an \"event\" or move the guard onto \"prop.when\".");
                     }
 
+                    if (cell.TryGetProperty("interact", out JsonElement interactEl) && interactEl.GetBoolean() && !cell.TryGetProperty("event", out _))
+                    {
+                        Error("area.cell", $"$.cells[{index}].interact", "Cell \"interact\": true needs an \"event\".");
+                    }
+
                     index++;
+                }
+            }
+
+            if (root.TryGetProperty("exits", out JsonElement exits))
+            {
+                foreach (JsonProperty side in exits.EnumerateObject())
+                {
+                    if (side.Value.TryGetProperty("entry", out _)
+                        && side.Value.TryGetProperty("preserve", out JsonElement preserveEl)
+                        && preserveEl.GetBoolean())
+                    {
+                        Error("area.exit", $"$.exits.{side.Name}", "An area exit may set \"entry\" or \"preserve\": true, not both.");
+                    }
                 }
             }
 

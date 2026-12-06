@@ -76,7 +76,28 @@ public sealed partial class CampaignRunner
             }
         }
 
+        ClearRestConditions(facts);
         return Next(evt, "$.next");
+    }
+
+    private void ClearRestConditions(List<PlayFact> facts)
+    {
+        for (int index = 0; index < _state.Party.Count; index++)
+        {
+            Character character = _state.Party[index];
+            List<Definition> cleared = character.Conditions
+                .Where(condition => condition.Json.TryGetProperty("clear_on_rest", out JsonElement flag) && flag.GetBoolean())
+                .ToList();
+            foreach (Definition condition in cleared)
+            {
+                character.Conditions.Remove(condition);
+                character.ConditionExpiryDays.Remove(condition);
+                character.ConditionExpirySteps.Remove(condition);
+                character.ConditionRounds.Remove(condition);
+                character.ConditionValues.Remove(condition);
+                facts.Add(new SceneConditionFact(index + 1, character.Name, condition.Name, false));
+            }
+        }
     }
 
     private bool TryRestAmbush(Definition evt, DiceRoller dice, List<PlayFact> facts, out Definition? next)

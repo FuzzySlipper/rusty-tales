@@ -22,7 +22,7 @@ namespace RustyTales.Core.Campaigns;
 public sealed partial class CampaignRunner
 {
     /// <summary>The commands play understands, for help text and errors.</summary>
-    public const string CommandList = "forward, back, left, right, around, north, east, south, west, talk [direction|name], ask <topic>, bye, attack [member] [target], shoot [member] [target], quick [target], act <id>, codex [category], mix [member] <recipe>, craft [member] <recipe>, recipes, search [direction], open [direction], pick [direction], force [direction], choose <n>, buy <n>, sell <n>, identify <n>, uncurse <n>, equip <member> <item-id>, unequip <member> <item-id>, move <from> <to>, discard <place>, use <member> <item-id> [target], identify <member> [place], cast <member> <spell-id> [target], serve <service> <member>, train <member> [level choices], reclass <member> <class>, add <roster>, remove <member>, swap <member> <roster>, pool [member], divvy, recover [n], leave, look, view <member>, status, level <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], milestone <member> [--raise <id>,...] [--swap <from=to>,...] [--feature <id>,...], improve <member>, former <member> on|off";
+    public const string CommandList = "forward, back, left, right, around, north, east, south, west, talk [direction|name], ask <topic>, bye, attack [member] [target], shoot [member] [target], quick [target], act <id>, codex [category], mix [member] <recipe>, craft [member] <recipe>, recipes, search [direction], interact [direction], read [direction], press [direction], open [direction], pick [direction], force [direction], choose <n>, buy <n>, sell <n>, identify <n>, uncurse <n>, equip <member> <item-id>, unequip <member> <item-id>, move <from> <to>, discard <place>, use <member> <item-id> [target], identify <member> [place], cast <member> <spell-id> [target], serve <service> <member>, train <member> [level choices], reclass <member> <class>, add <roster>, remove <member>, swap <member> <roster>, pool [member], divvy, recover [n], leave, look, view <member>, status, level <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], milestone <member> [--raise <id>,...] [--swap <from=to>,...] [--feature <id>,...], improve <member>, former <member> on|off";
 
     private const int MaxChainLength = 10_000;
 
@@ -580,6 +580,11 @@ public sealed partial class CampaignRunner
                 break;
             case "search" when words.Length is 1 or 2:
                 Search(words.Length == 2 ? words[1] : null, dice, facts);
+                EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                break;
+            case "interact" or "read" or "press" or "pull" or "examine" when words.Length is 1 or 2:
+                Interact(words.Length == 2 ? words[1] : null, dice, facts);
+                EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                 break;
             case "open" or "pick" or "force" when words.Length is 1 or 2:
                 Open(words[0], words.Length == 2 ? words[1] : null, dice, facts);
@@ -895,6 +900,11 @@ public sealed partial class CampaignRunner
         (int x, int y) = map.StepFrom(_state.X, _state.Y, direction);
         if (!map.Wrap && !map.Contains(x, y))
         {
+            if (TryCrossSectorExit(area, direction, dice, facts))
+            {
+                return;
+            }
+
             facts.Add(new RefusedFact($"the edge of {_state.Area.Name} is {Facings.Name(direction)}."));
             return;
         }
@@ -1239,6 +1249,11 @@ public sealed partial class CampaignRunner
     private bool Trigger(DiceRoller dice, List<PlayFact> facts)
     {
         if (CellOf(_state.Area, _state.X, _state.Y) is not (JsonElement cell, int index) || !cell.TryGetProperty("event", out _))
+        {
+            return false;
+        }
+
+        if (cell.TryGetProperty("interact", out JsonElement interactEl) && interactEl.GetBoolean())
         {
             return false;
         }
@@ -2547,6 +2562,12 @@ public sealed partial class CampaignRunner
             sides.Add($"Hostiles: {string.Join(", ", hostiles.Select(h => h.AliveCount > 1 ? $"{h.Actor.Name} [{h.Actor.Id}] x{h.AliveCount} ({Facings.Name(h.Direction)}, {h.Distance}, {h.TotalHp}/{h.TotalMaxHp} {h.TrackName})" : $"{h.Actor.Name} [{h.Actor.Id}] ({Facings.Name(h.Direction)}, {h.Distance}, {h.LeadHp}/{h.LeadMaxHp} {h.TrackName})"))} (use attack, shoot, cast, or quick)");
         }
 
+        IReadOnlyList<AvailableInteraction> interactions = AvailableInteractions();
+        if (interactions.Count > 0)
+        {
+            sides.Add($"Here: {string.Join(", ", interactions.Select(i => i.Direction is Facing d ? $"{i.Label} ({Facings.Name(d)})" : i.Label))} (use read, press, or interact)");
+        }
+
         return new LookFact(_state.Area.Name, _state.X, _state.Y, _state.Facing, sides, zone);
     }
 
@@ -2605,6 +2626,11 @@ public sealed partial class CampaignRunner
             && !_state.FoundSecrets.Contains(_state.EdgeKey(_state.Area, new AreaEdge(_state.X, _state.Y, side)))).Cast<Facing?>().FirstOrDefault();
         if (target is null)
         {
+            if (TryInteract(direction, dice, facts, quietRefusal: true))
+            {
+                return;
+            }
+
             facts.Add(new TextFact("The party finds no undiscovered secret door here."));
             return;
         }
@@ -2774,12 +2800,17 @@ public sealed partial class CampaignRunner
             && (tilemap.Tileset.HasConditionalPassability || _state.HasOpenedCellsIn(area) || _state.HasClosedCellsIn(area)))
         {
             bool wrap = area.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.ValueKind == JsonValueKind.True;
+            (bool openN, bool openE, bool openS, bool openW) = AutoTiler.ExitBordersOf(area);
             return AreaMap.FromPassability(
                 tilemap.Width,
                 tilemap.Height,
                 (x, y) => (area == _state.Area && x == _state.X && y == _state.Y) || IsTilemapCellPassable(area, tilemap, x, y, out _),
                 tilemap.HasDoorTile,
-                wrap);
+                wrap,
+                openN,
+                openE,
+                openS,
+                openW);
         }
 
         if (!_maps.TryGetValue(area, out AreaMap? map))

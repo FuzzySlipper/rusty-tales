@@ -316,6 +316,7 @@ public static partial class DefinitionTypes
             new("each_step", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "identify", "uncurse"])), false, "Operations run on the character on each exploration step while this durable condition lasts (for example poison HP drain); damage and heal need an explicit track."),
             new("on_apply", new ListKind(new OperationKind(Roots.Self | Roots.Condition | Roots.Combat)), false, "Operations when the condition is applied, on its holder (\"to\" must be self), reading the values it was applied with."),
             new("rounds_end", new EnumKind(["turn_end", "turn_start"]), false, "When its rounds count down: at the end of each of the holder's turns (\"turn_end\", the default; 1 round covers the holder's next turn) or at the start (\"turn_start\"; 1 round lasts until the holder's next turn begins, as a raised shield or a dodge does)."),
+            new("clear_on_rest", new BooleanKind(), false, "If true, this condition is automatically cleared from party members whenever they complete a rest event (for example temporary fountain, well, or shrine stat buffs)."),
             new("instant", new BooleanKind(), false, "If true, applying it only runs its on_apply operations: the creature never has it, and no one sees it come and go. A shared procedure such as absorbing a hit, applied with values like { \"shifts\": \"check.margin\" }."),
         ],
         """

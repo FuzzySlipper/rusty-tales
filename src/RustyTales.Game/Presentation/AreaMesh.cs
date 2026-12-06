@@ -33,7 +33,11 @@ internal static class AreaMesh
     public const uint PlainSlot = 1;
 
     /// <param name="frames">The wall set's frames by name; wall and door are always there.</param>
-    public static AreaGeometry Build(AreaMap map, IReadOnlyDictionary<string, UvRect> frames)
+    public static AreaGeometry Build(
+        AreaMap map,
+        IReadOnlyDictionary<string, UvRect> frames,
+        bool includeFloor = true,
+        bool includeCeiling = true)
     {
         Builder textured = new();
         Builder plain = new();
@@ -101,8 +105,15 @@ internal static class AreaMesh
                     textured.Wall(x, y, Facing.West, 0, h, h, wallFrame);
                 }
 
-                (frames.TryGetValue("floor", out UvRect floor) ? textured : plain).Flat(x, y, 0, Vector3.UnitY, floor);
-                (frames.TryGetValue("ceiling", out UvRect ceiling) ? textured : plain).Flat(x, y, 1, -Vector3.UnitY, ceiling);
+                if (includeFloor)
+                {
+                    (frames.TryGetValue("floor", out UvRect floor) ? textured : plain).Flat(x, y, 0, Vector3.UnitY, floor);
+                }
+
+                if (includeCeiling)
+                {
+                    (frames.TryGetValue("ceiling", out UvRect ceiling) ? textured : plain).Flat(x, y, 1, -Vector3.UnitY, ceiling);
+                }
             }
         }
 
@@ -286,6 +297,165 @@ internal static class AreaMesh
             }
         }
 
+        return Builder.Join(textured, plain);
+    }
+
+    /// <summary>
+    /// Builds 1-cell-tall vertical 3D walls around opaque (<c>blocks_sight</c>) impassable tiles
+    /// in a first-person tilemap area, facing adjacent open or sight-through tiles (so rivers and
+    /// water remain flat on the ground while cliffs, castle walls, and dense forest extrude).
+    /// </summary>
+    public static AreaGeometry TilemapWalls(
+        ResolvedTilemap tilemap,
+        Definition sheetAsset,
+        (int Width, int Height) sheetSize,
+        IReadOnlyDictionary<string, UvRect>? wallSetFrames = null,
+        IReadOnlySet<(int X, int Y)>? openedCells = null,
+        IReadOnlySet<(int X, int Y)>? closedCells = null,
+        IReadOnlyDictionary<char, int>? frameOverrides = null)
+    {
+        Builder textured = new();
+        Builder plain = new();
+        TilesetDefinition ts = tilemap.Tileset;
+
+        bool IsOpaqueBlock(int cx, int cz)
+        {
+            if (cx < 0 || cz < 0 || cx >= tilemap.Width || cz >= tilemap.Height)
+            {
+                return false;
+            }
+
+            if (openedCells is { Count: > 0 } && openedCells.Contains((cx, cz)))
+            {
+                return false;
+            }
+
+            if (closedCells is { Count: > 0 } && closedCells.Contains((cx, cz)))
+            {
+                return true;
+            }
+
+            for (int layerIndex = 0; layerIndex < tilemap.Layers.Count; layerIndex++)
+            {
+                ResolvedTile cell = tilemap.Layers[layerIndex].At(cx, cz);
+                if (cell.Frame >= 0
+                    && ts.Tiles.TryGetValue(cell.Glyph, out TileGlyph? glyph)
+                    && glyph.BlocksSight
+                    && !glyph.Passable)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        int TopOpaqueFrame(int cx, int cz)
+        {
+            for (int layerIndex = tilemap.Layers.Count - 1; layerIndex >= 0; layerIndex--)
+            {
+                ResolvedTile cell = tilemap.Layers[layerIndex].At(cx, cz);
+                if (cell.Frame < 0 || !ts.Tiles.TryGetValue(cell.Glyph, out TileGlyph? glyph))
+                {
+                    continue;
+                }
+
+                if (glyph.BlocksSight && !glyph.Passable)
+                {
+                    return frameOverrides is not null && frameOverrides.TryGetValue(cell.Glyph, out int ov)
+                        ? ov
+                        : cell.Frame;
+                }
+            }
+
+            // Fallback for closedCells overrides: pick first opaque wall tile frame.
+            foreach (TileGlyph glyph in ts.Tiles.Values)
+            {
+                if (!glyph.Passable && glyph.BlocksSight)
+                {
+                    int? frame = glyph.Tile ?? (glyph.Variants.Count > 0 ? glyph.Variants[0] : (int?)null) ?? glyph.Autotile?.BaseFrame;
+                    if (frame is int f)
+                    {
+                        return f;
+                    }
+                }
+            }
+
+            return 0;
+        }
+
+        for (int z = 0; z < tilemap.Height; z++)
+        {
+            for (int x = 0; x < tilemap.Width; x++)
+            {
+                if (!IsOpaqueBlock(x, z))
+                {
+                    continue;
+                }
+
+                UvRect uv;
+                if (wallSetFrames is not null)
+                {
+                    uv = tilemap.HasDoorTile(x, z) ? wallSetFrames["door"] : wallSetFrames["wall"];
+                }
+                else
+                {
+                    int frame = TopOpaqueFrame(x, z);
+                    int col = frame % ts.Columns;
+                    int row = frame / ts.Columns;
+                    uv = TextureSampling.Region(
+                        sheetAsset,
+                        col * ts.FrameWidth,
+                        row * ts.FrameHeight,
+                        ts.FrameWidth,
+                        ts.FrameHeight,
+                        sheetSize);
+                }
+
+                if (!IsOpaqueBlock(x, z - 1))
+                {
+                    textured.VerticalQuad(x, x + 1, 0f, 1f, z, -Vector3.UnitZ, uv.U0, uv.V0, uv.U1, uv.V1);
+                }
+
+                if (!IsOpaqueBlock(x, z + 1))
+                {
+                    textured.VerticalQuad(x, x + 1, 0f, 1f, z + 1, Vector3.UnitZ, uv.U0, uv.V0, uv.U1, uv.V1);
+                }
+
+                if (!IsOpaqueBlock(x - 1, z))
+                {
+                    textured.SideQuad(x, z, z + 1, 0f, 1f, -Vector3.UnitX, uv.U0, uv.V0, uv.U1, uv.V1);
+                }
+
+                if (!IsOpaqueBlock(x + 1, z))
+                {
+                    textured.SideQuad(x + 1, z, z + 1, 0f, 1f, Vector3.UnitX, uv.U0, uv.V0, uv.U1, uv.V1);
+                }
+
+                textured.Flat(x, z, 1f, Vector3.UnitY, uv);
+            }
+        }
+
+        return Builder.Join(textured, plain);
+    }
+
+    /// <summary>
+    /// Builds an inward-facing unlit perimeter horizon band surrounding an open-sky outdoor sector
+    /// so the lower sky shows a distinct horizon tint meeting the upper zenith clear color.
+    /// </summary>
+    public static AreaGeometry HorizonBand(int width, int height, float margin = 20f, float bottomY = -8.0f, float topY = 3.2f)
+    {
+        Builder textured = new();
+        Builder plain = new();
+        float minX = -margin;
+        float maxX = width + margin;
+        float minZ = -margin;
+        float maxZ = height + margin;
+        // North wall (faces +Z inward), South wall (faces -Z inward), West wall (faces +X inward), East wall (faces -X inward).
+        plain.VerticalQuad(minX, maxX, bottomY, topY, minZ, Vector3.UnitZ, 0, 0, 1, 1);
+        plain.VerticalQuad(minX, maxX, bottomY, topY, maxZ, -Vector3.UnitZ, 0, 0, 1, 1);
+        plain.SideQuad(minX, minZ, maxZ, bottomY, topY, Vector3.UnitX, 0, 0, 1, 1);
+        plain.SideQuad(maxX, minZ, maxZ, bottomY, topY, -Vector3.UnitX, 0, 0, 1, 1);
         return Builder.Join(textured, plain);
     }
 

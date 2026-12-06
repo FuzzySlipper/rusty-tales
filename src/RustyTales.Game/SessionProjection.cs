@@ -204,6 +204,20 @@ internal static partial class SessionProjection
                 ["actionMember"] = h.BestMemberIndex,
                 ["actionVerb"] = h.BestVerb,
             }).ToArray());
+            AreaSky sky = runner.EvaluateSky(state.Area);
+            projection["sky"] = sky.HasSky
+                ? new JsonObject
+                {
+                    ["color"] = sky.Color,
+                    ["horizon"] = sky.Horizon,
+                }
+                : null;
+            projection["interactions"] = new JsonArray(runner.AvailableInteractions().Select(i => (JsonNode)new JsonObject
+            {
+                ["label"] = i.Label,
+                ["direction"] = i.Direction is Facing d ? Facings.Name(d) : null,
+                ["command"] = i.Command,
+            }).ToArray());
             IReadOnlyList<RecipeSummary> recipes = runner.AvailableRecipes();
             projection["recipes"] = recipes.Count > 0
                 ? new JsonArray(recipes.Select(recipe => (JsonNode)new JsonObject

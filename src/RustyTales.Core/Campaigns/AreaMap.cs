@@ -266,25 +266,58 @@ public sealed class AreaMap : IGridTopology
     /// tile-first 2D overhead areas so movement, doors, minimap, saves, and reachability
     /// reuse one shared topology owner.
     /// </summary>
-    public static AreaMap FromPassability(int width, int height, Func<int, int, bool> isPassable, Func<int, int, bool> isDoor, bool wrap = false)
+    public static AreaMap FromPassability(
+        int width,
+        int height,
+        Func<int, int, bool> isPassable,
+        Func<int, int, bool> isDoor,
+        bool wrap = false,
+        bool openNorth = false,
+        bool openEast = false,
+        bool openSouth = false,
+        bool openWest = false)
     {
         AreaMap map = new(Math.Max(1, width), Math.Max(1, height), wrap);
         for (int x = 0; x < map.Width; x++)
         {
-            Edge border = wrap && isPassable(x, 0) && isPassable(x, map.Height - 1)
-                ? ((isDoor(x, 0) || isDoor(x, map.Height - 1)) ? Edge.Door : Edge.Open)
-                : Edge.Wall;
-            map._horizontal[x, 0] = border;
-            map._horizontal[x, map.Height] = border;
+            if (wrap)
+            {
+                Edge border = isPassable(x, 0) && isPassable(x, map.Height - 1)
+                    ? ((isDoor(x, 0) || isDoor(x, map.Height - 1)) ? Edge.Door : Edge.Open)
+                    : Edge.Wall;
+                map._horizontal[x, 0] = border;
+                map._horizontal[x, map.Height] = border;
+            }
+            else
+            {
+                map._horizontal[x, 0] = openNorth && isPassable(x, 0)
+                    ? (isDoor(x, 0) ? Edge.Door : Edge.Open)
+                    : Edge.Wall;
+                map._horizontal[x, map.Height] = openSouth && isPassable(x, map.Height - 1)
+                    ? (isDoor(x, map.Height - 1) ? Edge.Door : Edge.Open)
+                    : Edge.Wall;
+            }
         }
 
         for (int y = 0; y < map.Height; y++)
         {
-            Edge border = wrap && isPassable(0, y) && isPassable(map.Width - 1, y)
-                ? ((isDoor(0, y) || isDoor(map.Width - 1, y)) ? Edge.Door : Edge.Open)
-                : Edge.Wall;
-            map._vertical[0, y] = border;
-            map._vertical[map.Width, y] = border;
+            if (wrap)
+            {
+                Edge border = isPassable(0, y) && isPassable(map.Width - 1, y)
+                    ? ((isDoor(0, y) || isDoor(map.Width - 1, y)) ? Edge.Door : Edge.Open)
+                    : Edge.Wall;
+                map._vertical[0, y] = border;
+                map._vertical[map.Width, y] = border;
+            }
+            else
+            {
+                map._vertical[0, y] = openWest && isPassable(0, y)
+                    ? (isDoor(0, y) ? Edge.Door : Edge.Open)
+                    : Edge.Wall;
+                map._vertical[map.Width, y] = openEast && isPassable(map.Width - 1, y)
+                    ? (isDoor(map.Width - 1, y) ? Edge.Door : Edge.Open)
+                    : Edge.Wall;
+            }
         }
 
         for (int y = 0; y < map.Height; y++)

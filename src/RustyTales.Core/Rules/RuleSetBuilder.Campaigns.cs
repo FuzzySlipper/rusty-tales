@@ -150,6 +150,8 @@ public sealed partial class RuleSetBuilder
         {
             CheckAreaActors(area);
             CheckAreaLighting(area);
+            CheckAreaSky(area);
+            CheckAreaExits(area);
         }
 
         foreach (Definition evt in _rules.OfType(DefinitionTypes.Event))
@@ -2096,6 +2098,69 @@ public sealed partial class RuleSetBuilder
                 }
 
                 index++;
+            }
+        }
+    }
+
+    private void CheckAreaSky(Definition area)
+    {
+        if (!area.Json.TryGetProperty("sky", out JsonElement sky))
+        {
+            return;
+        }
+
+        string color = sky.GetProperty("color").GetString()!;
+        if (!IsColor(color))
+        {
+            Error(area, "area.sky", "$.sky.color", $"'{color}' is not a colour; write #rgb, #rrggbb or #rrggbbaa.");
+        }
+
+        if (sky.TryGetProperty("horizon", out JsonElement horizonEl))
+        {
+            string horizon = horizonEl.GetString()!;
+            if (!IsColor(horizon))
+            {
+                Error(area, "area.sky", "$.sky.horizon", $"'{horizon}' is not a colour; write #rgb, #rrggbb or #rrggbbaa.");
+            }
+        }
+
+        if (sky.TryGetProperty("when", out JsonElement overrides))
+        {
+            int index = 0;
+            foreach (JsonElement entry in overrides.EnumerateArray())
+            {
+                string c = entry.GetProperty("color").GetString()!;
+                if (!IsColor(c))
+                {
+                    Error(area, "area.sky", $"$.sky.when[{index}].color", $"'{c}' is not a colour; write #rgb, #rrggbb or #rrggbbaa.");
+                }
+
+                if (entry.TryGetProperty("horizon", out JsonElement hEl))
+                {
+                    string h = hEl.GetString()!;
+                    if (!IsColor(h))
+                    {
+                        Error(area, "area.sky", $"$.sky.when[{index}].horizon", $"'{h}' is not a colour; write #rgb, #rrggbb or #rrggbbaa.");
+                    }
+                }
+
+                index++;
+            }
+        }
+    }
+
+    private void CheckAreaExits(Definition area)
+    {
+        if (!area.Json.TryGetProperty("exits", out JsonElement exits))
+        {
+            return;
+        }
+
+        foreach (JsonProperty side in exits.EnumerateObject())
+        {
+            if (side.Value.TryGetProperty("entry", out JsonElement entryEl))
+            {
+                CheckEntry(area, $"$.exits.{side.Name}.area", entryEl.GetString()!, $"$.exits.{side.Name}.entry");
             }
         }
     }

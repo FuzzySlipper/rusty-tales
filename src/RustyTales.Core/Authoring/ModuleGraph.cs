@@ -662,6 +662,7 @@ public static class ModuleGraphBuilder
         // Iterative fixed-point reachability across areas, entries, walkable cells, doors, and event chains.
         HashSet<string> reachableAreas = new(StringComparer.Ordinal);
         HashSet<(string AreaId, string EntryName)> reachableEntries = [];
+        HashSet<(string AreaId, int X, int Y)> reachableBorderSeeds = [];
         HashSet<string> reachableEvents = new(StringComparer.Ordinal);
         Dictionary<string, HashSet<string>> eventAreas = eventDefs.ToDictionary(def => def.QualifiedId, _ => new HashSet<string>(StringComparer.Ordinal), StringComparer.Ordinal);
 
@@ -743,6 +744,8 @@ public static class ModuleGraphBuilder
                 List<(int X, int Y)> seeds = area.Entries
                     .Where(entry => reachableEntries.Contains((areaId, entry.Name)))
                     .Select(entry => (entry.X, entry.Y))
+                    .Concat(reachableBorderSeeds.Where(seed => seed.AreaId == areaId).Select(seed => (seed.X, seed.Y)))
+                    .Distinct()
                     .ToList();
                 if (seeds.Count == 0)
                 {
@@ -750,6 +753,65 @@ public static class ModuleGraphBuilder
                 }
 
                 HashSet<(int X, int Y)> allWalkable = WalkArea(area, seeds, allowLockedDoors: true, allowSecretDoors: true);
+                foreach (AreaExitInfo exit in area.Exits)
+                {
+                    if (!areaAnalyses.TryGetValue(exit.TargetAreaId, out AreaAnalysis? targetAnalysis))
+                    {
+                        continue;
+                    }
+
+                    bool borderReachable = false;
+                    foreach ((int wx, int wy) in allWalkable)
+                    {
+                        bool onSide = exit.Side switch
+                        {
+                            Facing.North => wy == 0,
+                            Facing.South => wy == area.Map.Height - 1,
+                            Facing.West => wx == 0,
+                            Facing.East => wx == area.Map.Width - 1,
+                            _ => false,
+                        };
+                        if (!onSide)
+                        {
+                            continue;
+                        }
+
+                        Edge borderEdge = AreaMap.EffectiveEdge(area.Map.EdgeOf(wx, wy, exit.Side), exit.Side);
+                        if (borderEdge is Edge.Wall or Edge.Secret)
+                        {
+                            continue;
+                        }
+
+                        borderReachable = true;
+                        if (exit.EntryName is null)
+                        {
+                            (int dx, int dy) = exit.Side switch
+                            {
+                                Facing.North => (Math.Clamp(wx, 0, targetAnalysis.Map.Width - 1), targetAnalysis.Map.Height - 1),
+                                Facing.South => (Math.Clamp(wx, 0, targetAnalysis.Map.Width - 1), 0),
+                                Facing.West => (targetAnalysis.Map.Width - 1, Math.Clamp(wy, 0, targetAnalysis.Map.Height - 1)),
+                                _ => (0, Math.Clamp(wy, 0, targetAnalysis.Map.Height - 1)),
+                            };
+                            if (reachableBorderSeeds.Add((exit.TargetAreaId, dx, dy)))
+                            {
+                                changed = true;
+                            }
+                        }
+                    }
+
+                    if (borderReachable)
+                    {
+                        if (reachableAreas.Add(exit.TargetAreaId))
+                        {
+                            changed = true;
+                        }
+
+                        if (exit.EntryName is not null && reachableEntries.Add((exit.TargetAreaId, exit.EntryName)))
+                        {
+                            changed = true;
+                        }
+                    }
+                }
                 foreach (CellInfo cell in area.Cells.Values)
                 {
                     if (cell.EventId is not null && allWalkable.Contains((cell.X, cell.Y)))
@@ -929,6 +991,39 @@ public static class ModuleGraphBuilder
                 if (fromArea != destArea)
                 {
                     outgoingAreasByArea[fromArea].Add(destArea);
+                }
+            }
+        }
+
+        foreach (AreaAnalysis area in areaAnalyses.Values)
+        {
+            foreach (AreaExitInfo exit in area.Exits)
+            {
+                if (!areaAnalyses.TryGetValue(exit.TargetAreaId, out AreaAnalysis? destAnalysis))
+                {
+                    continue;
+                }
+
+                string sideLabel = Facings.Name(exit.Side);
+                navLinks.Add(new GraphNavLink(
+                    "exit",
+                    area.Id,
+                    exit.TargetAreaId,
+                    exit.EntryName,
+                    null,
+                    null,
+                    null,
+                    $"→ {destAnalysis.Name} ({sideLabel})",
+                    []));
+                if (exit.EntryName is not null)
+                {
+                    incomingTeleportsByEntry[(exit.TargetAreaId, exit.EntryName)] =
+                        incomingTeleportsByEntry.GetValueOrDefault((exit.TargetAreaId, exit.EntryName)) + 1;
+                }
+
+                if (area.Id != exit.TargetAreaId)
+                {
+                    outgoingAreasByArea[area.Id].Add(exit.TargetAreaId);
                 }
             }
         }
@@ -1669,7 +1764,20 @@ public static class ModuleGraphBuilder
             }
         }
 
-        return new AreaAnalysis(areaDef.QualifiedId, areaDef.Id, areaDef.Name, areaDef.Module, areaDef.File, wallSet, areaDef.QualifiedId == startAreaId, map, view, tilemap, resolvedTm, entries, doors, lockedEdgeKeys, cells, actorEventIds);
+        List<AreaExitInfo> exits = [];
+        if (areaDef.Json.TryGetProperty("exits", out JsonElement exitsEl))
+        {
+            foreach (JsonProperty sideProp in exitsEl.EnumerateObject())
+            {
+                if (Facings.TryParse(sideProp.Name, out Facing exitSide)
+                    && TryRef(rules, areaDef, $"$.exits.{sideProp.Name}.area") is Definition targetArea)
+                {
+                    exits.Add(new AreaExitInfo(exitSide, targetArea.QualifiedId, TryString(sideProp.Value, "entry")));
+                }
+            }
+        }
+
+        return new AreaAnalysis(areaDef.QualifiedId, areaDef.Id, areaDef.Name, areaDef.Module, areaDef.File, wallSet, areaDef.QualifiedId == startAreaId, map, view, tilemap, resolvedTm, entries, doors, lockedEdgeKeys, cells, actorEventIds, exits);
     }
 
     private static GraphTileset BuildGraphTileset(TilesetDefinition ts, HashSet<string> usedBy)
@@ -2003,6 +2111,8 @@ public static class ModuleGraphBuilder
 
     private sealed record CellInfo(int X, int Y, string? Zone, string? EventId, string? EventKind, string? EventSummary, string? Facing, bool Once, string? Backdrop, string? PropSprite, string? PropHidden, bool Darkness, bool Antimagic, bool Spinner, string? When = null, string? PropWhen = null);
 
+    private sealed record AreaExitInfo(Facing Side, string TargetAreaId, string? EntryName);
+
     private sealed record AreaAnalysis(
         string Id,
         string LocalId,
@@ -2019,5 +2129,6 @@ public static class ModuleGraphBuilder
         List<DoorInfo> Doors,
         HashSet<string> LockedEdgeKeys,
         Dictionary<(int X, int Y), CellInfo> Cells,
-        List<string> ActorEventIds);
+        List<string> ActorEventIds,
+        List<AreaExitInfo> Exits);
 }

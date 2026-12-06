@@ -14,8 +14,45 @@ public sealed record AreaLighting(
     bool LineOfSight,
     IReadOnlySet<(int X, int Y)>? VisibleCells);
 
+/// <summary>Evaluated open-sky backdrop state for a first-person outdoor area.</summary>
+public sealed record AreaSky(
+    bool HasSky,
+    string? Color,
+    string? Horizon);
+
 public sealed partial class CampaignRunner
 {
+    /// <summary>Evaluates <c>area.sky</c> (default zenith/horizon colors plus conditional <c>when</c> overrides).</summary>
+    public AreaSky EvaluateSky(Definition? area = null)
+    {
+        Definition targetArea = area ?? _state.Area;
+        if (!targetArea.Json.TryGetProperty("sky", out JsonElement sky))
+        {
+            return new AreaSky(false, null, null);
+        }
+
+        string color = sky.GetProperty("color").GetString()!;
+        string? horizon = sky.TryGetProperty("horizon", out JsonElement horizonEl) ? horizonEl.GetString() : null;
+        if (sky.TryGetProperty("when", out JsonElement overrides))
+        {
+            int index = 0;
+            foreach (JsonElement entry in overrides.EnumerateArray())
+            {
+                if (IsTrue(targetArea, $"$.sky.when[{index}].when"))
+                {
+                    color = entry.GetProperty("color").GetString()!;
+                    horizon = entry.TryGetProperty("horizon", out JsonElement overrideHorizon)
+                        ? overrideHorizon.GetString()
+                        : null;
+                    break;
+                }
+
+                index++;
+            }
+        }
+
+        return new AreaSky(true, color, horizon);
+    }
     /// <summary>
     /// Evaluates <c>area.lighting</c> (ambient brightness, optional conditional tint, base/torch light radius,
     /// and tile/edge line-of-sight visible cells) against the current campaign and area state.

@@ -303,9 +303,24 @@ public sealed class ResolvedTilemap : IGridTopology
     /// tile-first overhead areas reuse Core movement, doors, minimap, saves, and BFS
     /// reachability without a parallel map topology system.
     /// </summary>
-    public AreaMap SynthesizeAreaMap(bool wrap = false, bool allowConditional = false)
+    public AreaMap SynthesizeAreaMap(
+        bool wrap = false,
+        bool allowConditional = false,
+        bool openNorth = false,
+        bool openEast = false,
+        bool openSouth = false,
+        bool openWest = false)
     {
-        return AreaMap.FromPassability(Width, Height, allowConditional ? IsPotentiallyPassable : IsPassable, HasDoorTile, wrap);
+        return AreaMap.FromPassability(
+            Width,
+            Height,
+            allowConditional ? IsPotentiallyPassable : IsPassable,
+            HasDoorTile,
+            wrap,
+            openNorth,
+            openEast,
+            openSouth,
+            openWest);
     }
 }
 
@@ -536,6 +551,21 @@ public static class AutoTiler
             ? view.GetString()!
             : "first_person";
 
+    /// <summary>Returns the declared seamless border exit sides on <paramref name="area"/>.</summary>
+    public static (bool North, bool East, bool South, bool West) ExitBordersOf(Definition area)
+    {
+        if (!area.Json.TryGetProperty("exits", out JsonElement exits) || exits.ValueKind != JsonValueKind.Object)
+        {
+            return (false, false, false, false);
+        }
+
+        return (
+            exits.TryGetProperty("north", out _),
+            exits.TryGetProperty("east", out _),
+            exits.TryGetProperty("south", out _),
+            exits.TryGetProperty("west", out _));
+    }
+
     /// <summary>Returns the canonical <see cref="AreaMap"/> for <paramref name="area"/>, parsing <c>map</c> or synthesizing from its tilemap.</summary>
     public static AreaMap MapOf(RuleSet rules, Definition area)
     {
@@ -550,7 +580,8 @@ public static class AutoTiler
 
         if (rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap))
         {
-            return tilemap.SynthesizeAreaMap(wrap, allowConditional: true);
+            (bool openN, bool openE, bool openS, bool openW) = ExitBordersOf(area);
+            return tilemap.SynthesizeAreaMap(wrap, allowConditional: true, openN, openE, openS, openW);
         }
 
         throw new InvalidOperationException($"Area '{area.QualifiedId}' has neither a map nor a compiled tilemap.");

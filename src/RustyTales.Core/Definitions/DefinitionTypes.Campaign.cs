@@ -160,17 +160,49 @@ public static partial class DefinitionTypes
     internal static readonly ListKind AreaTriggersFieldKind = new(new ObjectKind(
     [
         new("id", new TextKind(), false, "Optional trigger identifier."),
-        new("at", new ListKind(new IntegerKind(), 2), true, "Floor cell [x, y] where stepping activates this trigger."),
+        new("at", new ListKind(new IntegerKind(), 2), true, "Floor cell [x, y] where stepping or interacting activates this trigger."),
+        new("facing", new EnumKind(["north", "east", "south", "west"]), false, "Optional facing guard; activates only while the party faces this direction."),
+        new("interact", new BooleanKind(), false, "If true, this trigger activates on explicit face interaction (`read`, `press`, `pull`, `examine`, `interact`, or `search`) instead of automatically on stepping onto the cell."),
+        new("label", new TextKind(), false, "Optional short player-facing action label shown in `look` and the Context panel when interact is true (for example \"Read Sign\", \"Pull Lever\", or \"Drink from Well\")."),
         new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; activates only while true."),
         new("once", new BooleanKind(), false, "If true (the default), activates only once."),
         new("text", new TextKind(), false, "Optional narration emitted when the trigger activates."),
-        new("open", new TextKind(), false, "Optional area door ID to unlock and open when stepped on."),
-        new("open_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional wall/barrier cells [x, y] in this area to open (make passable) when stepped on."),
-        new("close_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional cells [x, y] in this area to close (restore barrier/impassable state) when stepped on."),
-        new("toggle_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional cells [x, y] in this area to toggle between open and closed when stepped on."),
-        new("set", new MapKind(new ReferenceKind("variable"), new ExpressionKind(null, Roots.Campaign | Roots.Area)), false, "Optional campaign or area variables to set when stepped on."),
-        new("event", new ReferenceKind("event"), false, "Optional event (or lowered scene) to run when stepped on."),
+        new("open", new TextKind(), false, "Optional area door ID to unlock and open when activated."),
+        new("open_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional wall/barrier cells [x, y] in this area to open (make passable) when activated."),
+        new("close_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional cells [x, y] in this area to close (restore barrier/impassable state) when activated."),
+        new("toggle_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional cells [x, y] in this area to toggle between open and closed when activated."),
+        new("set", new MapKind(new ReferenceKind("variable"), new ExpressionKind(null, Roots.Campaign | Roots.Area)), false, "Optional campaign or area variables to set when activated."),
+        new("event", new ReferenceKind("event"), false, "Optional event (or lowered scene) to run when activated."),
     ]));
+
+    internal static readonly ObjectKind AreaSkyFieldKind = new(
+    [
+        new("color", new TextKind(), true, "Default zenith sky color as #rgb, #rrggbb or #rrggbbaa (for example \"#5ca4e8\"); setting sky on a first_person area omits the dungeon ceiling and renders an open sky."),
+        new("horizon", new TextKind(), false, "Optional horizon band color as #rgb, #rrggbb or #rrggbbaa (for example \"#c8e4ff\")."),
+        new("when", new ListKind(new ObjectKind(
+        [
+            new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), true, "Guard expression; first matching entry overrides the sky and optional horizon color."),
+            new("color", new TextKind(), true, "Sky zenith color as #rgb, #rrggbb or #rrggbbaa."),
+            new("horizon", new TextKind(), false, "Optional horizon band color as #rgb, #rrggbb or #rrggbbaa."),
+        ])), false, "Optional conditional sky overrides evaluated live (for example day, dusk, and night skies)."),
+    ]);
+
+    internal static readonly ObjectKind AreaExitSideKind = new(
+    [
+        new("area", new ReferenceKind("area"), true, "Target area crossed into when stepping past this border."),
+        new("preserve", new BooleanKind(), false, "If true (the default when entry is omitted), arrives at the opposite border of the target area while preserving the orthogonal coordinate (x for north/south, y for east/west), clamped to target dimensions."),
+        new("entry", new TextKind(), false, "Optional named entry point in the target area (alternative to preserve)."),
+        new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; crossing is allowed only while true."),
+        new("blocked_text", new TextKind(), false, "Optional refusal narration shown when when is false."),
+    ]);
+
+    internal static readonly ObjectKind AreaExitsFieldKind = new(
+    [
+        new("north", AreaExitSideKind, false, "Sector crossed into when stepping past the north border (y < 0)."),
+        new("east", AreaExitSideKind, false, "Sector crossed into when stepping past the east border (x >= width)."),
+        new("south", AreaExitSideKind, false, "Sector crossed into when stepping past the south border (y >= height)."),
+        new("west", AreaExitSideKind, false, "Sector crossed into when stepping past the west border (x < 0)."),
+    ]);
 
     internal static readonly ObjectKind AreaLightingFieldKind = new(
     [
@@ -265,10 +297,12 @@ public static partial class DefinitionTypes
         "A map: either a first-person edge-wall grid (\"map\") or an Ultima-style 2D overhead tilemap (\"view\": \"overhead\" with \"tilemap\", and optional \"map\"), plus cell features, optional step wandering policy and named entry points.",
         [
             new("name", new TextKind(), true, "Display name."),
-            new("view", new EnumKind(["first_person", "overhead"]), false, "How this area is explored: \"first_person\" (3D dungeon corridor view, the default) or \"overhead\" (2D top-down tilemap view with cardinal movement)."),
-            new("map", new ListKind(new TextKind()), false, "The edge-wall grid as " + Campaigns.AreaMap.FormatDescription + " Required for first_person areas; optional for overhead areas that define tilemap."),
+            new("view", new EnumKind(["first_person", "overhead"]), false, "How this area is explored: \"first_person\" (3D first-person dungeon or outdoor view, the default) or \"overhead\" (2D top-down tilemap view with cardinal movement)."),
+            new("map", new ListKind(new TextKind()), false, "The edge-wall grid as " + Campaigns.AreaMap.FormatDescription + " Optional when tilemap is provided."),
             new("wrap", new BooleanKind(), false, "If true, stepping across a passable outer border edge wraps toroidally to the opposite edge of the map."),
-            new("tilemap", TilemapFieldKind, false, "Multi-layer 2D auto-tiled tilemap. Required for overhead areas without map; optional on areas with map."),
+            new("exits", AreaExitsFieldKind, false, "Optional seamless border exits (north/east/south/west) for multi-sector worlds, preserving the orthogonal coordinate across borders."),
+            new("tilemap", TilemapFieldKind, false, "Multi-layer 2D auto-tiled tilemap. Required when map is omitted; also renders the ground plane (and extruded blocks_sight boundaries) in first_person outdoor sectors."),
+            new("sky", AreaSkyFieldKind, false, "Optional open sky and horizon backdrop for first_person outdoor sectors (omits the closed dungeon ceiling and supports conditional day/dusk/night sky colors)."),
             new("lighting", AreaLightingFieldKind, false, "Optional dynamic ambient lighting, conditional tint, torch/light radius, and overhead line-of-sight visibility settings."),
             new("party_sprites", PartySpritesFieldKind, false, "Optional conditional figure sheet overrides for the party token in overhead areas (checked before campaign.party_sprites; first matching entry wins)."),
             new("wall_set", new ReferenceKind("asset", "wall_set"), false, "The image the first-person view draws the area with (a wall_set slot: wall and door regions)."),
@@ -295,9 +329,11 @@ public static partial class DefinitionTypes
                     new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false,
                         "Show the prop only while this holds, for example \"floor(campaign.steps / 16) % 8 == 3\"; may read campaign.var, area.var, campaign.steps, campaign.days or carried(...). Combined with hidden when both are present."),
                 ]), false, "Something standing in the middle of the cell in the first-person or overhead view. It doesn't block movement."),
-                new("event", new ReferenceKind("event"), false, "The event that runs when the party enters the cell."),
+                new("event", new ReferenceKind("event"), false, "The event that runs when the party enters the cell (or interacts with it when interact is true)."),
                 new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Run the cell's event only while this holds, for example \"floor(campaign.steps / 16) % 8 == 3\" or \"carried(item.tag.rune) > 0\"; checked before once-only marks the cell fired."),
-                new("facing", new EnumKind(["north", "east", "south", "west"]), false, "Run the event only when the party enters facing this way."),
+                new("facing", new EnumKind(["north", "east", "south", "west"]), false, "Run the event only when the party faces this way."),
+                new("interact", new BooleanKind(), false, "If true, the cell's event runs on explicit interaction (`read`, `press`, `pull`, `examine`, `interact`, or `search`) instead of automatically on stepping onto the cell."),
+                new("label", new TextKind(), false, "Optional short player-facing action label shown in `look` and the Context panel when interact is true (for example \"Read Sign\" or \"Drink from Well\")."),
                 new("once", new BooleanKind(), false, "If true, the event runs only the first time."),
             ])), false, "Cells with features."),
             new("actors", new ListKind(new ObjectKind(

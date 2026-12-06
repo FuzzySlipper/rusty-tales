@@ -80,6 +80,7 @@ public sealed partial class CampaignRunner
         Definition area = _state.Area;
         int px = _state.X;
         int py = _state.Y;
+        string facingName = Facings.Name(_state.Facing);
         bool ranEvent = false;
 
         int index = 0;
@@ -90,9 +91,21 @@ public sealed partial class CampaignRunner
                 break;
             }
 
+            if (trigger.TryGetProperty("interact", out JsonElement interactEl) && interactEl.GetBoolean())
+            {
+                index++;
+                continue;
+            }
+
             string path = $"$.triggers[{index}]";
             JsonElement at = trigger.GetProperty("at");
             if (at[0].GetInt32() != px || at[1].GetInt32() != py)
+            {
+                index++;
+                continue;
+            }
+
+            if (trigger.TryGetProperty("facing", out JsonElement trigFacing) && trigFacing.GetString() != facingName)
             {
                 index++;
                 continue;
@@ -115,97 +128,8 @@ public sealed partial class CampaignRunner
                 }
             }
 
-            if (trigger.TryGetProperty("text", out JsonElement textEl))
+            if (ApplyFloorTrigger(area, trigger, path, dice, facts))
             {
-                facts.Add(new TextFact(textEl.GetString()!));
-            }
-
-            if (trigger.TryGetProperty("open", out JsonElement doorEl))
-            {
-                OpenByEvent(area, doorEl.GetString()!, facts);
-            }
-
-            if (trigger.TryGetProperty("open_cells", out JsonElement openCells))
-            {
-                foreach (JsonElement cell in openCells.EnumerateArray())
-                {
-                    int cx = cell[0].GetInt32();
-                    int cy = cell[1].GetInt32();
-                    string cellKey = _state.CellKey(area, cx, cy);
-                    _state.ClosedCells.Remove(cellKey);
-                    _state.OpenedCells.Add(cellKey);
-                }
-            }
-
-            if (trigger.TryGetProperty("close_cells", out JsonElement closeCells))
-            {
-                foreach (JsonElement cell in closeCells.EnumerateArray())
-                {
-                    int cx = cell[0].GetInt32();
-                    int cy = cell[1].GetInt32();
-                    string cellKey = _state.CellKey(area, cx, cy);
-                    _state.OpenedCells.Remove(cellKey);
-                    if (IsTilemapCellConditional(area, cx, cy) || IsTilemapCellPassableWithoutOverrides(area, cx, cy))
-                    {
-                        _state.ClosedCells.Add(cellKey);
-                    }
-                }
-            }
-
-            if (trigger.TryGetProperty("toggle_cells", out JsonElement toggleCells))
-            {
-                foreach (JsonElement cell in toggleCells.EnumerateArray())
-                {
-                    int cx = cell[0].GetInt32();
-                    int cy = cell[1].GetInt32();
-                    string cellKey = _state.CellKey(area, cx, cy);
-                    bool conditional = IsTilemapCellConditional(area, cx, cy);
-                    bool defaultPassable = IsTilemapCellPassableWithoutOverrides(area, cx, cy);
-                    bool currentlyOpen = !_state.ClosedCells.Contains(cellKey)
-                        && (_state.OpenedCells.Contains(cellKey) || defaultPassable);
-                    if (currentlyOpen)
-                    {
-                        _state.OpenedCells.Remove(cellKey);
-                        if (conditional || defaultPassable)
-                        {
-                            _state.ClosedCells.Add(cellKey);
-                        }
-                    }
-                    else
-                    {
-                        _state.ClosedCells.Remove(cellKey);
-                        if (conditional || !defaultPassable)
-                        {
-                            _state.OpenedCells.Add(cellKey);
-                        }
-                    }
-                }
-            }
-
-            if (trigger.TryGetProperty("set", out JsonElement setMap))
-            {
-                foreach (JsonProperty prop in setMap.EnumerateObject())
-                {
-                    string valuePath = $"{path}.set.{prop.Name}";
-                    Definition variable = _rules.Reference(area, valuePath);
-                    Value value = Evaluate(area, valuePath, dice);
-                    bool areaScoped = variable.Json.TryGetProperty("scope", out JsonElement scope) && scope.GetString() == "area";
-                    if (areaScoped)
-                    {
-                        _state.ValuesFor(area)[variable.Id] = value;
-                    }
-                    else
-                    {
-                        _state.Variables[variable.Id] = value;
-                    }
-
-                    facts.Add(new VariableFact(variable.Id, value));
-                }
-            }
-
-            if (trigger.TryGetProperty("event", out _))
-            {
-                RunChain(_rules.Reference(area, $"{path}.event"), dice, facts);
                 ranEvent = true;
             }
 
@@ -213,6 +137,105 @@ public sealed partial class CampaignRunner
         }
 
         return ranEvent;
+    }
+
+    private bool ApplyFloorTrigger(Definition area, JsonElement trigger, string path, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (trigger.TryGetProperty("text", out JsonElement textEl))
+        {
+            facts.Add(new TextFact(textEl.GetString()!));
+        }
+
+        if (trigger.TryGetProperty("open", out JsonElement doorEl))
+        {
+            OpenByEvent(area, doorEl.GetString()!, facts);
+        }
+
+        if (trigger.TryGetProperty("open_cells", out JsonElement openCells))
+        {
+            foreach (JsonElement cell in openCells.EnumerateArray())
+            {
+                int cx = cell[0].GetInt32();
+                int cy = cell[1].GetInt32();
+                string cellKey = _state.CellKey(area, cx, cy);
+                _state.ClosedCells.Remove(cellKey);
+                _state.OpenedCells.Add(cellKey);
+            }
+        }
+
+        if (trigger.TryGetProperty("close_cells", out JsonElement closeCells))
+        {
+            foreach (JsonElement cell in closeCells.EnumerateArray())
+            {
+                int cx = cell[0].GetInt32();
+                int cy = cell[1].GetInt32();
+                string cellKey = _state.CellKey(area, cx, cy);
+                _state.OpenedCells.Remove(cellKey);
+                if (IsTilemapCellConditional(area, cx, cy) || IsTilemapCellPassableWithoutOverrides(area, cx, cy))
+                {
+                    _state.ClosedCells.Add(cellKey);
+                }
+            }
+        }
+
+        if (trigger.TryGetProperty("toggle_cells", out JsonElement toggleCells))
+        {
+            foreach (JsonElement cell in toggleCells.EnumerateArray())
+            {
+                int cx = cell[0].GetInt32();
+                int cy = cell[1].GetInt32();
+                string cellKey = _state.CellKey(area, cx, cy);
+                bool conditional = IsTilemapCellConditional(area, cx, cy);
+                bool defaultPassable = IsTilemapCellPassableWithoutOverrides(area, cx, cy);
+                bool currentlyOpen = !_state.ClosedCells.Contains(cellKey)
+                    && (_state.OpenedCells.Contains(cellKey) || defaultPassable);
+                if (currentlyOpen)
+                {
+                    _state.OpenedCells.Remove(cellKey);
+                    if (conditional || defaultPassable)
+                    {
+                        _state.ClosedCells.Add(cellKey);
+                    }
+                }
+                else
+                {
+                    _state.ClosedCells.Remove(cellKey);
+                    if (conditional || !defaultPassable)
+                    {
+                        _state.OpenedCells.Add(cellKey);
+                    }
+                }
+            }
+        }
+
+        if (trigger.TryGetProperty("set", out JsonElement setMap))
+        {
+            foreach (JsonProperty prop in setMap.EnumerateObject())
+            {
+                string valuePath = $"{path}.set.{prop.Name}";
+                Definition variable = _rules.Reference(area, valuePath);
+                Value value = Evaluate(area, valuePath, dice);
+                bool areaScoped = variable.Json.TryGetProperty("scope", out JsonElement scope) && scope.GetString() == "area";
+                if (areaScoped)
+                {
+                    _state.ValuesFor(area)[variable.Id] = value;
+                }
+                else
+                {
+                    _state.Variables[variable.Id] = value;
+                }
+
+                facts.Add(new VariableFact(variable.Id, value));
+            }
+        }
+
+        if (trigger.TryGetProperty("event", out _))
+        {
+            RunChain(_rules.Reference(area, $"{path}.event"), dice, facts);
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>Returns all recipes declared in the module set with live availability and craftability for <paramref name="member"/>.</summary>

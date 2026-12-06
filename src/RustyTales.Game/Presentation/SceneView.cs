@@ -27,6 +27,9 @@ internal sealed class SceneView : IDisposable
     private const ulong BackdropObject = 2;
     private const ulong PartyLeaderObject = 3;
     private const ulong FogObject = 4;
+    private const ulong WallOverlayObject = 5;
+    private const ulong HorizonObject = 6;
+    private static readonly Color DefaultBackgroundColor = new(0.004f, 0.004f, 0.008f, 1);
     private const ulong PartyLeaderVdtmObject = 16;
     private const ulong PartyLeaderHeadObject = 17;
     private const ulong PropObjects = 10_000;
@@ -61,7 +64,9 @@ internal sealed class SceneView : IDisposable
     private bool _showingArea;
     private bool _showingOverhead;
     private bool _isDark;
+    private bool _firstPersonDaylight;
     private string? _lightKey;
+    private string? _skyKey;
     private bool _overheadTorchEnabled;
     private Vector3 _overheadTorchColor = new(1.0f, 0.80f, 0.54f);
     private float _overheadTorchIntensity = 1.9f;
@@ -69,6 +74,7 @@ internal sealed class SceneView : IDisposable
     private ResolvedTilemap? _overheadTilemap;
     private string? _areaKey;
     private string? _fogKey;
+    private string? _horizonKey;
     private string? _cameraAreaId;
     private Vector3 _cameraFrom;
     private Vector3 _cameraTo;
@@ -78,6 +84,11 @@ internal sealed class SceneView : IDisposable
     private bool _hasCameraPose;
     private MeshResource? _mesh;
     private Appearance? _area;
+    private MeshResource? _wallOverlayMesh;
+    private Appearance? _wallOverlay;
+    private MeshResource? _horizonMesh;
+    private Appearance? _horizon;
+    private Material? _horizonMaterial;
     private Material? _overheadTileMaterial;
     private RenderResource? _overheadTileTexture;
     private string? _overheadTintKey;
@@ -186,13 +197,16 @@ internal sealed class SceneView : IDisposable
                 _showingArea = true;
                 bool dark = runner.IsDarkAtParty();
                 AreaLighting lighting = runner.EvaluateLighting(state.Area);
+                AreaSky sky = runner.EvaluateSky(state.Area);
                 ApplyLighting(dark, lighting);
                 ResolvedTilemap? overheadTm = null;
                 bool isOverhead = AutoTiler.ViewOf(state.Area) == "overhead"
                     && rules.AreaTilemaps.TryGetValue(state.Area, out overheadTm);
                 _showingOverhead = isOverhead;
                 _overheadTilemap = isOverhead ? overheadTm : null;
+                _firstPersonDaylight = !isOverhead && sky.HasSky && !dark && (!lighting.HasLighting || lighting.Ambient >= 0.7f);
 
+                ApplySky(dark, isOverhead, sky, runner.PlayerMap(state.Area), facts);
                 ShowArea(rules, session.Set, runner, state.Area, facts);
                 UpdateOverheadTileTint(lighting);
                 ShowProps(runner, state.Area, facts, dark, lighting);
@@ -263,8 +277,11 @@ internal sealed class SceneView : IDisposable
         if (!_showingArea)
         {
             ApplyLighting(false, null);
+            ApplySky(false, true, new AreaSky(false, null, null), null, facts);
+            _firstPersonDaylight = false;
             _overheadTorchEnabled = false;
             RetireFog();
+            RetireHorizon();
             StopPicture();
             RetirePartyLeader();
             UpdateTorch(false, Vector3.Zero);
@@ -788,9 +805,82 @@ internal sealed class SceneView : IDisposable
         return false;
     }
 
+    private void ApplySky(bool dark, bool isOverhead, AreaSky sky, AreaMap? map, List<AppearanceFact> facts)
+    {
+        Vector3 skySrgb = default;
+        bool openSky = !dark && !isOverhead && sky.HasSky && TryParseHexColor(sky.Color, out skySrgb);
+        Color targetBg = openSky
+            ? new Color(SrgbToLinear(skySrgb.X), SrgbToLinear(skySrgb.Y), SrgbToLinear(skySrgb.Z), 1f)
+            : DefaultBackgroundColor;
+        string bgKey = $"{targetBg.R:F4},{targetBg.G:F4},{targetBg.B:F4}";
+        if (bgKey != _skyKey)
+        {
+            _skyKey = bgKey;
+            _engine.CameraView.SetBackgroundColor(new SetBackgroundColorRequest(targetBg));
+        }
+
+        if (openSky && map is not null && TryParseHexColor(sky.Horizon, out Vector3 horizonSrgb))
+        {
+            Color horColor = new(SrgbToLinear(horizonSrgb.X), SrgbToLinear(horizonSrgb.Y), SrgbToLinear(horizonSrgb.Z), 1f);
+            string hKey = $"{map.Width}x{map.Height}|{horColor.R:F4},{horColor.G:F4},{horColor.B:F4}";
+            if (hKey != _horizonKey)
+            {
+                RetireHorizon();
+                _horizonKey = hKey;
+                AreaGeometry horGeo = AreaMesh.HorizonBand(map.Width, map.Height);
+                _horizonMaterial = _engine.Graphics.CreateMaterial(new MaterialRequest(
+                    horColor,
+                    default,
+                    1.0f,
+                    new Color(1, 1, 1, 1),
+                    Vector3.Zero,
+                    0,
+                    false) with { Unlit = true });
+                _horizonMesh = _engine.Graphics.CreateMeshResource(new MeshResourceCreateRequest(
+                    horGeo.Positions,
+                    horGeo.Normals,
+                    horGeo.Uvs,
+                    horGeo.Indices,
+                    horGeo.Groups.Select(group => new MeshGroup(group.Slot, group.Start, group.Count)).ToArray(),
+                    horGeo.Groups.Select(group => new MeshMaterialBinding(group.Slot, _horizonMaterial)).ToArray()));
+                _horizon = _engine.Graphics.CreateMeshAppearance(_horizonMesh);
+            }
+
+            if (_horizon is not null)
+            {
+                facts.Add(new AppearanceFact(HorizonObject, false, 0, Placed, _horizon, true, RenderLayer.Scene));
+            }
+        }
+        else
+        {
+            RetireHorizon();
+        }
+    }
+
+    private void RetireHorizon()
+    {
+        if (_horizon is not null)
+        {
+            _retired.Add(_horizon);
+            _retired.Add(_horizonMesh!);
+        }
+
+        if (_horizonMaterial is not null)
+        {
+            _retired.Add(_horizonMaterial);
+        }
+
+        _horizon = null;
+        _horizonMesh = null;
+        _horizonMaterial = null;
+        _horizonKey = null;
+    }
+
+    private static float SrgbToLinear(float c) => c <= 0.04045f ? c / 12.92f : MathF.Pow((c + 0.055f) / 1.055f, 2.4f);
+
     private void UpdateTorch(bool enabled, Vector3 eye)
     {
-        bool lit = enabled && !_isDark;
+        bool lit = enabled && !_isDark && !_firstPersonDaylight;
         Vector3 position = lit ? eye + new Vector3(0, 0.1f, 0) : Vector3.Zero;
         _engine.Graphics.UpdateLight(new LightUpdateRequest(_torchLight, TorchRequest(lit, position)));
     }
@@ -881,6 +971,7 @@ internal sealed class SceneView : IDisposable
         StopPicture();
         RetirePartyLeader();
         RetireArea();
+        RetireHorizon();
         ReleaseRetired();
         foreach (Art art in _art.Values)
         {
@@ -927,6 +1018,11 @@ internal sealed class SceneView : IDisposable
         if (_area is not null)
         {
             facts.Add(new AppearanceFact(AreaObject, false, 0, Placed, _area, true, RenderLayer.Scene));
+        }
+
+        if (_wallOverlay is not null)
+        {
+            facts.Add(new AppearanceFact(WallOverlayObject, false, 0, Placed, _wallOverlay, true, RenderLayer.Scene));
         }
     }
 
@@ -1119,6 +1215,12 @@ internal sealed class SceneView : IDisposable
             _retired.Add(_mesh!);
         }
 
+        if (_wallOverlay is not null)
+        {
+            _retired.Add(_wallOverlay);
+            _retired.Add(_wallOverlayMesh!);
+        }
+
         if (_overheadTileMaterial is not null)
         {
             _retired.Add(_overheadTileMaterial);
@@ -1129,6 +1231,8 @@ internal sealed class SceneView : IDisposable
         _overheadTintKey = null;
         _area = null;
         _mesh = null;
+        _wallOverlay = null;
+        _wallOverlayMesh = null;
     }
 
     private void ReleaseRetired()
@@ -1181,7 +1285,9 @@ internal sealed class SceneView : IDisposable
         IReadOnlySet<(int X, int Y)>? closedCells = null,
         IReadOnlyDictionary<char, int>? frameOverrides = null)
     {
-        if (AutoTiler.ViewOf(area) == "overhead" && rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap))
+        bool isOverhead = AutoTiler.ViewOf(area) == "overhead";
+        bool hasSky = area.Json.TryGetProperty("sky", out _);
+        if (rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap))
         {
             Definition sheet = tilemap.Tileset.Sheet;
             Art? tileArt = ArtFor(set, sheet);
@@ -1207,6 +1313,7 @@ internal sealed class SceneView : IDisposable
             {
                 tileMat = tileArt is not null ? tileArt.GetAlphaMaskMaterial(_engine.Graphics) : _plain;
             }
+
             _mesh = _engine.Graphics.CreateMeshResource(new MeshResourceCreateRequest(
                 tileGeo.Positions,
                 tileGeo.Normals,
@@ -1215,12 +1322,34 @@ internal sealed class SceneView : IDisposable
                 tileGeo.Groups.Select(group => new MeshGroup(group.Slot, group.Start, group.Count)).ToArray(),
                 tileGeo.Groups.Select(group => new MeshMaterialBinding(group.Slot, group.Slot == AreaMesh.TexturedSlot ? tileMat : _plain)).ToArray()));
             _area = _engine.Graphics.CreateMeshAppearance(_mesh);
+
+            if (!isOverhead)
+            {
+                Art? wallArt = wallSet is null ? null : ArtFor(set, wallSet);
+                Dictionary<string, UvRect>? wallFrames = wallArt is null ? null : Frames(wallSet!, rules.ImageSizes[wallSet!]);
+                AreaGeometry wallGeo = area.Json.TryGetProperty("map", out _)
+                    ? AreaMesh.Build(map, wallFrames ?? PlainFrames(), includeFloor: false, includeCeiling: !hasSky)
+                    : AreaMesh.TilemapWalls(tilemap, sheet, rules.ImageSizes[sheet], wallFrames, openedCells, closedCells, frameOverrides);
+                if (wallGeo.Indices.Length > 0)
+                {
+                    Material wallMat = wallArt?.Material ?? (area.Json.TryGetProperty("map", out _) ? _plain : tileMat);
+                    _wallOverlayMesh = _engine.Graphics.CreateMeshResource(new MeshResourceCreateRequest(
+                        wallGeo.Positions,
+                        wallGeo.Normals,
+                        wallGeo.Uvs,
+                        wallGeo.Indices,
+                        wallGeo.Groups.Select(group => new MeshGroup(group.Slot, group.Start, group.Count)).ToArray(),
+                        wallGeo.Groups.Select(group => new MeshMaterialBinding(group.Slot, group.Slot == AreaMesh.TexturedSlot ? wallMat : _plain)).ToArray()));
+                    _wallOverlay = _engine.Graphics.CreateMeshAppearance(_wallOverlayMesh);
+                }
+            }
+
             return;
         }
 
         Art? art = wallSet is null ? null : ArtFor(set, wallSet);
         Dictionary<string, UvRect> frames = art is null ? PlainFrames() : Frames(wallSet!, rules.ImageSizes[wallSet!]);
-        AreaGeometry geometry = AreaMesh.Build(map, frames);
+        AreaGeometry geometry = AreaMesh.Build(map, frames, includeFloor: true, includeCeiling: !hasSky);
         Material textured = art?.Material ?? _plain;
         _mesh = _engine.Graphics.CreateMeshResource(new MeshResourceCreateRequest(
             geometry.Positions,
