@@ -11,6 +11,6 @@
     0.0
   ],
   "drift_mm": 0.0,
-  "mean_iou": 0.8745,
-  "front_source_iou": 0.8899
+  "mean_iou": 0.8835,
+  "front_source_iou": 0.8917
 }

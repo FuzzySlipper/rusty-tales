@@ -18,17 +18,17 @@
   "params_json": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_low/orbit/vdtm/proxy_params.json",
   "fit_check_png": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_low/orbit/vdtm/parametric_fit_check.png",
   "source_fit_check_png": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_low/orbit/vdtm/source_fit_check.png",
-  "verts": 9380,
-  "tris": 15656,
+  "verts": 8419,
+  "tris": 16004,
   "part_tris": {
-    "body": 10116,
+    "body": 10464,
     "head": 4456,
     "hand_r": 542,
     "hand_l": 542
   },
-  "height_m": 1.6892,
-  "mean_iou": 0.8745,
-  "front_source_iou": 0.8899,
-  "seconds": 5.27,
+  "height_m": 1.6889,
+  "mean_iou": 0.8835,
+  "front_source_iou": 0.8917,
+  "seconds": 5.44,
   "edit_command": "puppet-studio orbit vdtm-proxy /home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_low --parametric --backend rusty-human --preset mpfb-wayfarer --quality low --surface styled"
 }
