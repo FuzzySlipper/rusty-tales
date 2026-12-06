@@ -120,6 +120,30 @@ public sealed class CampaignState
         positions[actorId] = (x, y);
     }
 
+    /// <summary>Current patrol waypoint indices for patrolling area actors, keyed by area qualified ID then actor ID.</summary>
+    public Dictionary<string, Dictionary<string, int>> ActorWaypoints { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Returns the persisted or initial (0) waypoint index of a patrolling area actor.</summary>
+    public int ActorWaypointOf(Definition area, string actorId)
+    {
+        return ActorWaypoints.TryGetValue(area.QualifiedId, out Dictionary<string, int>? waypoints)
+            && waypoints.TryGetValue(actorId, out int index)
+            ? index
+            : 0;
+    }
+
+    /// <summary>Updates the persisted waypoint index of a patrolling area actor.</summary>
+    public void SetActorWaypoint(Definition area, string actorId, int index)
+    {
+        if (!ActorWaypoints.TryGetValue(area.QualifiedId, out Dictionary<string, int>? waypoints))
+        {
+            waypoints = new Dictionary<string, int>(StringComparer.Ordinal);
+            ActorWaypoints[area.QualifiedId] = waypoints;
+        }
+
+        waypoints[actorId] = index;
+    }
+
     /// <summary>A member-selected check event waiting for the player to choose an active party member.</summary>
     public Definition? PendingCheck { get; set; }
 

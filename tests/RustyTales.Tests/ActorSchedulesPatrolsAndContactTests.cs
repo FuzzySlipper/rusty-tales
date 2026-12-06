@@ -1,0 +1,759 @@
+using System.IO.Compression;
+using System.Text;
+using RustyTales.Cli;
+using RustyTales.Core.Authoring;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Expressions;
+using RustyTales.Core.Modules;
+using RustyTales.Core.Rules;
+
+namespace RustyTales.Tests;
+
+public sealed class ActorSchedulesPatrolsAndContactTests
+{
+    private static byte[] SolidPng(int width, int height, byte r, byte g, byte b)
+    {
+        using MemoryStream raw = new();
+        for (int y = 0; y < height; y++)
+        {
+            raw.WriteByte(0);
+            for (int x = 0; x < width; x++)
+            {
+                raw.Write([r, g, b, 255]);
+            }
+        }
+
+        using MemoryStream compressed = new();
+        using (ZLibStream zlib = new(compressed, CompressionLevel.Fastest, leaveOpen: true))
+        {
+            raw.Position = 0;
+            raw.CopyTo(zlib);
+        }
+
+        using MemoryStream png = new();
+        png.Write([137, 80, 78, 71, 13, 10, 26, 10]);
+        WriteChunk(png, "IHDR", [
+            (byte)(width >> 24), (byte)(width >> 16), (byte)(width >> 8), (byte)width,
+            (byte)(height >> 24), (byte)(height >> 16), (byte)(height >> 8), (byte)height,
+            8, 6, 0, 0, 0,
+        ]);
+        WriteChunk(png, "IDAT", compressed.ToArray());
+        WriteChunk(png, "IEND", []);
+        return png.ToArray();
+    }
+
+    private static void WriteChunk(Stream dst, string type, byte[] data)
+    {
+        byte[] typeBytes = Encoding.ASCII.GetBytes(type);
+        dst.Write([(byte)(data.Length >> 24), (byte)(data.Length >> 16), (byte)(data.Length >> 8), (byte)data.Length]);
+        dst.Write(typeBytes);
+        dst.Write(data);
+        uint crc = 0xFFFFFFFFu;
+        foreach (byte b in typeBytes.Concat(data))
+        {
+            crc ^= b;
+            for (int i = 0; i < 8; i++)
+            {
+                crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320u : crc >> 1;
+            }
+        }
+
+        crc ^= 0xFFFFFFFFu;
+        dst.Write([(byte)(crc >> 24), (byte)(crc >> 16), (byte)(crc >> 8), (byte)crc]);
+    }
+
+    private static string WriteFixtureRuleset(string root)
+    {
+        string rulesDir = Path.Combine(root, "watch-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "watch-rules",
+              "kind": "ruleset",
+              "version": "0.1.0",
+              "title": "Town Watch Fixture Rules",
+              "requires": [],
+              "provenance": "Original test fixture."
+            }
+            """);
+        File.WriteAllText(Path.Combine(rulesDir, "rules.json"), """
+            [
+              { "type": "attribute", "id": "grit", "name": "Grit", "min": 1, "max": 20, "default": 10 },
+              { "type": "track", "id": "vitality", "name": "Vitality", "from_levels": true },
+              { "type": "currency", "id": "coin", "name": "Coin" },
+              { "type": "economy", "id": "standard", "sell_fraction": 0.5 },
+              { "type": "class", "id": "scout", "name": "Scout", "levels": [{ "xp": 0, "hp": "20" }] },
+              { "type": "character-creation", "id": "standard", "name": "Standard", "attributes": ["grit"], "attribute_roll": "3d6", "assignment": "in-order" }
+            ]
+            """);
+        return rulesDir;
+    }
+
+    private static string WriteFixtureArt(string root)
+    {
+        string artDir = Path.Combine(root, "watch-art");
+        Directory.CreateDirectory(artDir);
+        File.WriteAllText(Path.Combine(artDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "watch-art",
+              "kind": "assets",
+              "version": "0.1.0",
+              "title": "Town Watch Fixture Art",
+              "requires": [],
+              "provenance": "Original test fixture."
+            }
+            """);
+        File.WriteAllBytes(Path.Combine(artDir, "awake.png"), SolidPng(16, 16, 60, 140, 220));
+        File.WriteAllBytes(Path.Combine(artDir, "asleep.png"), SolidPng(16, 16, 110, 90, 160));
+        File.WriteAllBytes(Path.Combine(artDir, "guard.png"), SolidPng(16, 16, 200, 60, 60));
+        File.WriteAllBytes(Path.Combine(artDir, "tiles.png"), SolidPng(32, 16, 70, 130, 80));
+        File.WriteAllText(Path.Combine(artDir, "assets.json"), """
+            [
+              { "type": "asset", "id": "awake_sheet", "media": "sheet", "file": "awake.png", "frame_size": [16, 16], "faces": "right", "height": 1 },
+              { "type": "asset", "id": "asleep_sheet", "media": "sheet", "file": "asleep.png", "frame_size": [16, 16], "faces": "right", "height": 1 },
+              { "type": "asset", "id": "guard_sheet", "media": "sheet", "file": "guard.png", "frame_size": [16, 16], "faces": "right", "height": 1 },
+              { "type": "asset", "id": "tile_sheet", "media": "sheet", "file": "tiles.png", "frame_size": [16, 16] }
+            ]
+            """);
+        return artDir;
+    }
+
+    private static string ScoutNpcJson(string id, string name) => $$"""
+        {
+          "type": "npc",
+          "id": "{{id}}",
+          "character": {
+            "name": "{{name}}",
+            "creation": "watch-rules:standard",
+            "levels": [{ "class": "watch-rules:scout", "gain": 20 }],
+            "experience": 0,
+            "attributes": { "grit": 12 },
+            "tracks": { "vitality": { "current": 20, "max": 20 } },
+            "balances": {},
+            "equipment": [],
+            "pack": [],
+            "conditions": []
+          }
+        }
+        """;
+
+    private static ModuleSet LoadValid(string campaignDir, params string[] searchRoots)
+    {
+        ModuleSet set = ModuleLoader.Load(campaignDir, searchRoots);
+        Assert.True(set.IsValid, string.Join(Environment.NewLine, set.Diagnostics.Select(d => d.ToString())));
+        return set;
+    }
+
+    private static CampaignRunner StartCampaign(ModuleSet set, ulong seed = 42)
+    {
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed);
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+        return runner;
+    }
+
+    [Fact]
+    public void ActorSchedules_SnapOnAreaEnter_WalkOnLiveTransition_AndOverrideSpriteEventAndPresence()
+    {
+        using TempModules scratch = new();
+        WriteFixtureRuleset(scratch.Root);
+        WriteFixtureArt(scratch.Root);
+        string campDir = Path.Combine(scratch.Root, "schedule-camp");
+        Directory.CreateDirectory(campDir);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "schedule-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Schedule Fixture",
+              "requires": [{ "id": "watch-rules", "version": "^0.1.0" }, { "id": "watch-art", "version": "^0.1.0" }],
+              "provenance": "Original test fixture."
+            }
+            """);
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), $$"""
+            [
+              { "type": "variable", "id": "phase", "value_type": "text", "initial": "'day'" },
+              {{ScoutNpcJson("scout", "Scout")}},
+              {
+                "type": "tileset",
+                "id": "town_tiles",
+                "name": "Town Tiles",
+                "sheet": "watch-art:tile_sheet",
+                "tiles": {
+                  ".": { "name": "Cobble", "passable": true, "tile": 0 },
+                  "#": { "name": "Wall", "passable": false, "blocks_sight": true, "tile": 1 }
+                }
+              },
+              { "type": "event", "id": "baker_day", "kind": "text", "text": "Fresh loaves at the shop!" },
+              { "type": "event", "id": "baker_dusk", "kind": "text", "text": "A pint at the tavern after sunset." },
+              { "type": "event", "id": "baker_night", "kind": "text", "text": "Zzz... come back at dawn." },
+              { "type": "event", "id": "cart_talk", "kind": "text", "text": "Your handcart waits where you left it." },
+              { "type": "event", "id": "park_cart", "kind": "move_actor", "actor": "cart", "area": "town", "at": [5, 3] },
+              { "type": "event", "id": "go_road", "kind": "teleport", "area": "road", "entry": "start" },
+              { "type": "event", "id": "go_town", "kind": "teleport", "area": "town", "entry": "start" },
+              {
+                "type": "area",
+                "id": "town",
+                "name": "Clockwork Town",
+                "view": "overhead",
+                "tilemap": {
+                  "tileset": "town_tiles",
+                  "layers": [
+                    [
+                      "#######",
+                      "#.....#",
+                      "#.....#",
+                      "#.....#",
+                      "#######"
+                    ]
+                  ]
+                },
+                "actors": [
+                  {
+                    "id": "baker",
+                    "name": "Baker",
+                    "at": [1, 1],
+                    "sprite": "watch-art:awake_sheet",
+                    "movement": "still",
+                    "event": "baker_day",
+                    "schedule": [
+                      {
+                        "when": "campaign.var.phase == 'away'",
+                        "present": false
+                      },
+                      {
+                        "when": "campaign.var.phase == 'night'",
+                        "at": [5, 1],
+                        "movement": "still",
+                        "sprite": "watch-art:asleep_sheet",
+                        "event": "baker_night"
+                      },
+                      {
+                        "when": "campaign.var.phase == 'dusk'",
+                        "at": [3, 2],
+                        "movement": "wander",
+                        "radius": 1,
+                        "event": "baker_dusk"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "cart",
+                    "name": "Handcart",
+                    "at": [1, 3],
+                    "sprite": "watch-art:guard_sheet",
+                    "movement": "still",
+                    "event": "cart_talk"
+                  }
+                ],
+                "entries": { "start": { "at": [1, 2], "facing": "north" } }
+              },
+              {
+                "type": "area",
+                "id": "road",
+                "name": "Town Road",
+                "map": ["+--+", "|  |", "+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "north" } }
+              },
+              {
+                "type": "campaign",
+                "id": "clockwork",
+                "name": "Clockwork",
+                "start": { "area": "town", "entry": "start" },
+                "party": { "min": 1, "max": 2 },
+                "starting_party": ["scout"],
+                "actions": [
+                  { "id": "leave_town", "label": "Leave Town", "event": "go_road" },
+                  { "id": "enter_town", "label": "Enter Town", "event": "go_town" },
+                  { "id": "park", "label": "Park Cart", "event": "park_cart" }
+                ]
+              }
+            ]
+            """);
+
+        ModuleSet set = LoadValid(campDir, scratch.Root);
+        CampaignRunner runner = StartCampaign(set, seed: 7);
+
+        // 1. Day slot: Baker starts at [1, 1] with awake_sheet and baker_day
+        ActiveActor dayBaker = runner.ActorsInArea().Single(a => a.Id == "baker");
+        Assert.Equal((1, 1), (dayBaker.X, dayBaker.Y));
+        Assert.Equal("awake_sheet", dayBaker.Sprite.Id);
+        Assert.Contains(runner.Execute("talk baker", DeterministicRandom.Shared).OfType<TextFact>(), t => t.Text.Contains("Fresh loaves"));
+
+        // Park non-scheduled handcart at [5, 3]
+        runner.Execute("act park", DeterministicRandom.Shared);
+        Assert.Equal((5, 3), (runner.ActorsInArea().Single(a => a.Id == "cart").X, runner.ActorsInArea().Single(a => a.Id == "cart").Y));
+
+        // 2. Live transition to night while party is in town: sprite & event flip immediately,
+        // and Baker walks 1 cell per party step from [1, 1] -> [5, 1] (4 steps)!
+        runner.State.Variables["phase"] = Value.Of("night");
+        ActiveActor nightStart = runner.ActorsInArea().Single(a => a.Id == "baker");
+        Assert.Equal("asleep_sheet", nightStart.Sprite.Id);
+        Assert.Equal("baker_night", nightStart.Event.Id);
+        Assert.Equal((1, 1), (nightStart.X, nightStart.Y));
+
+        string[] pacing = ["east", "west", "east", "west"];
+        for (int step = 1; step <= 4; step++)
+        {
+            runner.Execute(pacing[step - 1], DeterministicRandom.Shared);
+            ActiveActor walking = runner.ActorsInArea().Single(a => a.Id == "baker");
+            Assert.Equal((1 + step, 1), (walking.X, walking.Y));
+        }
+
+        // 3. Snap on Area Enter: leave town, switch to dusk, re-enter town -> Baker snaps straight to [3, 2],
+        // while non-scheduled parked Handcart stays at [5, 3]!
+        runner.Execute("act leave_town", DeterministicRandom.Shared);
+        runner.State.Variables["phase"] = Value.Of("dusk");
+        runner.Execute("act enter_town", DeterministicRandom.Shared);
+
+        ActiveActor duskBaker = runner.ActorsInArea().Single(a => a.Id == "baker");
+        Assert.Equal((3, 2), (duskBaker.X, duskBaker.Y));
+        Assert.Equal("baker_dusk", duskBaker.Event.Id);
+        ActiveActor parkedCart = runner.ActorsInArea().Single(a => a.Id == "cart");
+        Assert.Equal((5, 3), (parkedCart.X, parkedCart.Y));
+
+        // 4. Bounded wander radius: over 12 steps at dusk, Baker never strays beyond Manhattan distance 1 of [3, 2]
+        for (int i = 0; i < 12; i++)
+        {
+            runner.Execute(i % 2 == 0 ? "east" : "west", DeterministicRandom.Shared);
+            ActiveActor wandering = runner.ActorsInArea().Single(a => a.Id == "baker");
+            Assert.True(Math.Abs(wandering.X - 3) + Math.Abs(wandering.Y - 2) <= 1,
+                $"Baker wandered to ({wandering.X},{wandering.Y}), exceeding radius 1 from (3,2).");
+        }
+
+        // 5. present: false hides the actor cleanly
+        runner.State.Variables["phase"] = Value.Of("away");
+        Assert.DoesNotContain(runner.ActorsInArea(), a => a.Id == "baker");
+    }
+
+    [Fact]
+    public void ActorPatrol_CyclesWaypoints_PersistsInSaveFile_AndValidatesInModuleGraph()
+    {
+        using TempModules scratch = new();
+        WriteFixtureRuleset(scratch.Root);
+        WriteFixtureArt(scratch.Root);
+        string campDir = Path.Combine(scratch.Root, "patrol-camp");
+        Directory.CreateDirectory(campDir);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "patrol-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Patrol Fixture",
+              "requires": [{ "id": "watch-rules", "version": "^0.1.0" }, { "id": "watch-art", "version": "^0.1.0" }],
+              "provenance": "Original test fixture."
+            }
+            """);
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), $$"""
+            [
+              { "type": "variable", "id": "curfew", "value_type": "boolean", "initial": "false" },
+              {{ScoutNpcJson("scout", "Scout")}},
+              {
+                "type": "tileset",
+                "id": "fort_tiles",
+                "name": "Fort Tiles",
+                "sheet": "watch-art:tile_sheet",
+                "tiles": {
+                  ".": { "name": "Floor", "passable": true, "tile": 0 },
+                  "#": { "name": "Wall", "passable": false, "blocks_sight": true, "tile": 1 }
+                }
+              },
+              { "type": "event", "id": "guard_day", "kind": "text", "text": "Move along, citizen." },
+              { "type": "event", "id": "guard_curfew", "kind": "text", "text": "Curfew is in effect!" },
+              {
+                "type": "area",
+                "id": "fort",
+                "name": "Fort Yard",
+                "view": "overhead",
+                "tilemap": {
+                  "tileset": "fort_tiles",
+                  "layers": [
+                    [
+                      "#######",
+                      "#.....#",
+                      "#.....#",
+                      "#.....#",
+                      "#.....#",
+                      "#######"
+                    ]
+                  ]
+                },
+                "actors": [
+                  {
+                    "id": "sentry",
+                    "name": "Wall Sentry",
+                    "at": [3, 1],
+                    "sprite": "watch-art:guard_sheet",
+                    "movement": "patrol",
+                    "waypoints": [[3, 1], [5, 1], [5, 3], [3, 3]],
+                    "event": "guard_day",
+                    "schedule": [
+                      { "when": "campaign.var.curfew", "event": "guard_curfew" }
+                    ]
+                  }
+                ],
+                "entries": { "start": { "at": [1, 4], "facing": "north" } }
+              },
+              {
+                "type": "campaign",
+                "id": "fort_watch",
+                "name": "Fort Watch",
+                "start": { "area": "fort", "entry": "start" },
+                "party": { "min": 1, "max": 2 },
+                "starting_party": ["scout"]
+              }
+            ]
+            """);
+
+        ModuleSet set = LoadValid(campDir, scratch.Root);
+
+        // ModuleGraph marks schedule slot event reachable with 0 unreachable_event warnings!
+        ModuleGraph graph = ModuleGraphBuilder.Build(set);
+        Assert.DoesNotContain(graph.Issues, i => i.Code == "unreachable_event");
+        Assert.True(graph.Events.Single(e => e.Id == "patrol-camp:guard_curfew").Reachable);
+
+        CampaignRunner runner = StartCampaign(set, seed: 9);
+
+        // Sentry starts at [3, 1] and patrols: [4,1] -> [5,1] -> [5,2] -> [5,3]
+        (int X, int Y)[] expectedAfter = [(4, 1), (5, 1), (5, 2)];
+        for (int i = 0; i < expectedAfter.Length; i++)
+        {
+            runner.Execute(i % 2 == 0 ? "east" : "west", DeterministicRandom.Shared);
+            ActiveActor sentry = Assert.Single(runner.ActorsInArea());
+            Assert.Equal(expectedAfter[i], (sentry.X, sentry.Y));
+        }
+
+        // Save mid-patrol at (5, 2) heading to waypoint (5, 3); verify SaveFile round-trip preserves exact waypoint progress!
+        string saved = SaveFile.ToJson(runner.State, set);
+        Assert.Contains("\"actor_waypoints\"", saved);
+        List<ModuleDiagnostic> saveProblems = [];
+        CampaignState restoredState = SaveFile.Read(Encoding.UTF8.GetBytes(saved), "patrol.json", set, saveProblems)!;
+        Assert.Empty(saveProblems);
+
+        CampaignRunner restored = new(set.Rules!, restoredState);
+        // Next 3 steps: (5,3) -> (4,3) -> (3,3)
+        (int X, int Y)[] resumedSteps = [(5, 3), (4, 3), (3, 3)];
+        for (int i = 0; i < resumedSteps.Length; i++)
+        {
+            restored.Execute(i % 2 == 0 ? "east" : "west", DeterministicRandom.Shared);
+            ActiveActor sentry = Assert.Single(restored.ActorsInArea());
+            Assert.Equal(resumedSteps[i], (sentry.X, sentry.Y));
+        }
+    }
+
+    [Fact]
+    public void ActorChaseAndOnContact_RespectsRangeAndSight_TriggersOnAdjacencyAndBump_InFixtureAndClassic()
+    {
+        using TempModules scratch = new();
+        WriteFixtureRuleset(scratch.Root);
+        WriteFixtureArt(scratch.Root);
+        string campDir = Path.Combine(scratch.Root, "stalker-camp");
+        Directory.CreateDirectory(campDir);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "stalker-camp",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Stalker Fixture",
+              "requires": [{ "id": "watch-rules", "version": "^0.1.0" }, { "id": "watch-art", "version": "^0.1.0" }],
+              "provenance": "Original test fixture."
+            }
+            """);
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), $$"""
+            [
+              { "type": "variable", "id": "caught_count", "value_type": "number", "initial": "0" },
+              {{ScoutNpcJson("scout", "Scout")}},
+              {
+                "type": "tileset",
+                "id": "hall_tiles",
+                "name": "Hall Tiles",
+                "sheet": "watch-art:tile_sheet",
+                "tiles": {
+                  ".": { "name": "Floor", "passable": true, "tile": 0 },
+                  "#": { "name": "Pillar", "passable": false, "blocks_sight": true, "tile": 1 }
+                }
+              },
+              {
+                "type": "event",
+                "id": "shadow_touch",
+                "kind": "set",
+                "variable": "caught_count",
+                "value": "campaign.var.caught_count + 1",
+                "next": "shadow_msg"
+              },
+              { "type": "event", "id": "shadow_msg", "kind": "text", "text": "A cold shadow grips your shoulder!" },
+              {
+                "type": "area",
+                "id": "hall",
+                "name": "Shadowed Hall",
+                "view": "overhead",
+                "tilemap": {
+                  "tileset": "hall_tiles",
+                  "layers": [
+                    [
+                      "#########",
+                      "#..#....#",
+                      "#.......#",
+                      "#########"
+                    ]
+                  ]
+                },
+                "actors": [
+                  {
+                    "id": "shadow",
+                    "name": "Shadow Wraith",
+                    "at": [6, 1],
+                    "sprite": "watch-art:guard_sheet",
+                    "movement": "chase",
+                    "chase_range": 5,
+                    "chase_sight": true,
+                    "on_contact": true,
+                    "event": "shadow_touch"
+                  }
+                ],
+                "entries": { "start": { "at": [1, 1], "facing": "east" } }
+              },
+              {
+                "type": "campaign",
+                "id": "stalker",
+                "name": "Stalker",
+                "start": { "area": "hall", "entry": "start" },
+                "party": { "min": 1, "max": 2 },
+                "starting_party": ["scout"]
+              }
+            ]
+            """);
+
+        ModuleSet set = LoadValid(campDir, scratch.Root);
+        CampaignRunner runner = StartCampaign(set, seed: 3);
+
+        // 1. Party steps from [1,1] to [2,1]: pillar at [3,1] blocks sight to Shadow at [6,1] -> Shadow stays put!
+        runner.Execute("east", DeterministicRandom.Shared);
+        ActiveActor hiddenShadow = Assert.Single(runner.ActorsInArea());
+        Assert.Equal((6, 1), (hiddenShadow.X, hiddenShadow.Y));
+        Assert.Equal(0m, runner.State.Variables["caught_count"].Number);
+
+        // 2. Party steps south to [2,2], then east to [3,2] (within range 5 and clear LOS to [6,1]!) -> Shadow chases!
+        runner.Execute("south", DeterministicRandom.Shared);
+        runner.Execute("east", DeterministicRandom.Shared);
+        ActiveActor chasing = Assert.Single(runner.ActorsInArea());
+        Assert.True(Math.Abs(chasing.X - runner.State.X) + Math.Abs(chasing.Y - runner.State.Y) < Math.Abs(6 - runner.State.X) + Math.Abs(1 - runner.State.Y),
+            $"Expected Shadow to close distance from (6,1), now at ({chasing.X},{chasing.Y}).");
+
+        // 3. Keep stepping east until Shadow closes to adjacency and fires on_contact automatically!
+        bool contacted = false;
+        for (int i = 0; i < 4 && !contacted; i++)
+        {
+            IReadOnlyList<PlayFact> stepFacts = runner.Execute("east", DeterministicRandom.Shared);
+            if (stepFacts.OfType<TextFact>().Any(t => t.Text.Contains("cold shadow")))
+            {
+                contacted = true;
+            }
+        }
+
+        Assert.True(contacted);
+        Assert.True(runner.State.Variables["caught_count"].Number >= 1m);
+
+        // 4. Bumping directly into the on_contact actor fires its event instead of refusing with `use talk`!
+        ActiveActor adjacentShadow = Assert.Single(runner.ActorsInArea());
+        decimal beforeBump = runner.State.Variables["caught_count"].Number;
+        string bumpDir = adjacentShadow.X > runner.State.X ? "east"
+            : adjacentShadow.X < runner.State.X ? "west"
+            : adjacentShadow.Y > runner.State.Y ? "south"
+            : "north";
+        IReadOnlyList<PlayFact> bumpFacts = runner.Execute(bumpDir, DeterministicRandom.Shared);
+        Assert.DoesNotContain(bumpFacts, f => f is RefusedFact);
+        Assert.Contains(bumpFacts.OfType<TextFact>(), t => t.Text.Contains("cold shadow"));
+        Assert.Equal(beforeBump + 1m, runner.State.Variables["caught_count"].Number);
+
+        // 5. Also prove scheduled patrol + contact in modules/classic (second ruleset shape!)
+        string classicDir = Path.Combine(scratch.Root, "classic-watch");
+        Directory.CreateDirectory(classicDir);
+        File.WriteAllText(Path.Combine(classicDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "classic-watch",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Classic Watch",
+              "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "watch-art", "version": "^0.1.0" }],
+              "provenance": "Original test fixture."
+            }
+            """);
+        File.WriteAllText(Path.Combine(classicDir, "campaign.json"), """
+            [
+              { "type": "variable", "id": "night", "value_type": "boolean", "initial": "true" },
+              {
+                "type": "npc",
+                "id": "delver",
+                "character": {
+                  "name": "Delver",
+                  "race": "classic:human",
+                  "creation": "classic:standard",
+                  "levels": [{ "class": "classic:fighter", "gain": 8 }],
+                  "experience": 0,
+                  "attributes": { "str": 14, "dex": 12, "con": 12, "int": 10, "wis": 10, "cha": 10 },
+                  "tracks": {
+                    "hit_points": { "current": 8, "max": 8 },
+                    "spells_1": { "current": 0, "max": 0 },
+                    "spells_2": { "current": 0, "max": 0 },
+                    "spells_3": { "current": 0, "max": 0 },
+                    "spells_4": { "current": 0, "max": 0 },
+                    "spells_5": { "current": 0, "max": 0 }
+                  },
+                  "balances": {},
+                  "equipment": [],
+                  "pack": [],
+                  "conditions": []
+                }
+              },
+              { "type": "event", "id": "watch_day", "kind": "text", "text": "Good day." },
+              { "type": "event", "id": "watch_halt", "kind": "text", "text": "Halt! Who goes there?" },
+              {
+                "type": "area",
+                "id": "corridor",
+                "name": "Castle Corridor",
+                "map": [
+                  "+--+--+--+--+",
+                  "|           |",
+                  "+--+--+--+--+"
+                ],
+                "actors": [
+                  {
+                    "id": "watchman",
+                    "name": "Watchman",
+                    "at": [3, 0],
+                    "sprite": "watch-art:guard_sheet",
+                    "movement": "still",
+                    "event": "watch_day",
+                    "schedule": [
+                      {
+                        "when": "campaign.var.night",
+                        "at": [3, 0],
+                        "movement": "chase",
+                        "chase_range": 4,
+                        "on_contact": true,
+                        "event": "watch_halt"
+                      }
+                    ]
+                  }
+                ],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "campaign",
+                "id": "classic_watch_run",
+                "name": "Classic Watch Run",
+                "start": { "area": "corridor", "entry": "start" },
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["delver"]
+              }
+            ]
+            """);
+
+        ModuleSet classicSet = LoadValid(classicDir, scratch.Root, Path.Combine(Rules.RepositoryRoot, "modules"));
+        CampaignRunner classicRunner = StartCampaign(classicSet, seed: 5);
+        // Step east from [0,0] -> [1,0]; watchman chases from [3,0] -> [2,0] (adjacent!) and triggers watch_halt!
+        IReadOnlyList<PlayFact> classicFacts = classicRunner.Execute("forward", DeterministicRandom.Shared);
+        Assert.Contains(classicFacts.OfType<TextFact>(), t => t.Text.Contains("Halt! Who goes there?"));
+    }
+
+    [Fact]
+    public void ActorScheduleValidation_AndSchemaCommand()
+    {
+        using TempModules scratch = new();
+        WriteFixtureRuleset(scratch.Root);
+        WriteFixtureArt(scratch.Root);
+        string badDir = Path.Combine(scratch.Root, "bad-actors");
+        Directory.CreateDirectory(badDir);
+        File.WriteAllText(Path.Combine(badDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "bad-actors",
+              "kind": "campaign",
+              "version": "0.1.0",
+              "title": "Bad Actors Fixture",
+              "requires": [{ "id": "watch-rules", "version": "^0.1.0" }, { "id": "watch-art", "version": "^0.1.0" }],
+              "provenance": "Original test fixture."
+            }
+            """);
+        File.WriteAllText(Path.Combine(badDir, "campaign.json"), """
+            [
+              { "type": "event", "id": "hi", "kind": "text", "text": "Hi." },
+              {
+                "type": "area",
+                "id": "room",
+                "name": "Room",
+                "map": [
+                  "+--+--+",
+                  "|     |",
+                  "+--+--+"
+                ],
+                "actors": [
+                  {
+                    "id": "dup",
+                    "name": "First",
+                    "at": [0, 0],
+                    "sprite": "watch-art:awake_sheet",
+                    "movement": "patrol",
+                    "radius": -1,
+                    "chase_range": 0,
+                    "event": "hi",
+                    "schedule": [
+                      {
+                        "when": "true",
+                        "at": [9, 9],
+                        "event": "hi",
+                        "scene": "hi"
+                      }
+                    ]
+                  },
+                  {
+                    "id": "dup",
+                    "name": "Second",
+                    "at": [1, 0],
+                    "sprite": "watch-art:awake_sheet",
+                    "event": "hi"
+                  }
+                ],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "campaign",
+                "id": "bad",
+                "name": "Bad",
+                "start": { "area": "room", "entry": "start" },
+                "party": { "min": 1, "max": 1 }
+              }
+            ]
+            """);
+
+        ModuleSet badSet = ModuleLoader.Load(badDir, [scratch.Root]);
+        Assert.False(badSet.IsValid);
+        Assert.Contains(badSet.Diagnostics, d => d.Rule == "area.actor" && d.JsonPath!.EndsWith(".actors[0].waypoints"));
+        Assert.Contains(badSet.Diagnostics, d => d.Rule == "area.actor" && d.JsonPath!.EndsWith(".actors[0].radius"));
+        Assert.Contains(badSet.Diagnostics, d => d.Rule == "area.actor" && d.JsonPath!.EndsWith(".actors[0].chase_range"));
+        Assert.Contains(badSet.Diagnostics, d => d.Rule == "area.actor" && d.JsonPath!.EndsWith(".actors[0].schedule[0]"));
+        Assert.Contains(badSet.Diagnostics, d => d.Rule == "area.cell" && d.JsonPath!.EndsWith(".actors[0].schedule[0].at"));
+        Assert.Contains(badSet.Diagnostics, d => d.Rule == "area.actor" && d.JsonPath!.EndsWith(".actors[1].id"));
+
+        // Verify tales schema area --json documents the new actor schedule/patrol/chase/contact fields
+        StringWriter areaOut = new();
+        Assert.Equal(TalesCli.Ok, TalesCli.Run(["schema", "area", "--json"], areaOut, scratch.Root));
+        string schema = areaOut.ToString();
+        Assert.Contains("\"schedule\"", schema);
+        Assert.Contains("\"waypoints\"", schema);
+        Assert.Contains("\"radius\"", schema);
+        Assert.Contains("\"chase_range\"", schema);
+        Assert.Contains("\"chase_sight\"", schema);
+        Assert.Contains("\"on_contact\"", schema);
+    }
+}

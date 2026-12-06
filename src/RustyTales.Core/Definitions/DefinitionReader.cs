@@ -968,6 +968,31 @@ public static class DefinitionReader
                         Error("area.actor", $"$.actors[{index}]", "An area actor needs exactly one of \"event\" or \"scene\".");
                     }
 
+                    string baseMovement = actor.TryGetProperty("movement", out JsonElement moveEl) ? moveEl.GetString()! : "still";
+                    bool hasBaseWaypoints = CheckActorMovementFields(actor, actorId, $"$.actors[{index}]", baseMovement, hasInheritedWaypoints: false, width, height);
+
+                    if (actor.TryGetProperty("schedule", out JsonElement schedule))
+                    {
+                        int slotIndex = 0;
+                        foreach (JsonElement slot in schedule.EnumerateArray())
+                        {
+                            string slotPath = $"$.actors[{index}].schedule[{slotIndex}]";
+                            if (slot.TryGetProperty("event", out _) && slot.TryGetProperty("scene", out _))
+                            {
+                                Error("area.actor", slotPath, $"Schedule slot {slotIndex} on actor '{actorId}' cannot set both \"event\" and \"scene\"; give at most one.");
+                            }
+
+                            if (slot.TryGetProperty("at", out JsonElement slotAt))
+                            {
+                                CheckInside(width, height, slotAt[0].GetInt32(), slotAt[1].GetInt32(), $"{slotPath}.at");
+                            }
+
+                            string slotMovement = slot.TryGetProperty("movement", out JsonElement slotMoveEl) ? slotMoveEl.GetString()! : baseMovement;
+                            CheckActorMovementFields(slot, actorId, slotPath, slotMovement, hasBaseWaypoints, width, height);
+                            slotIndex++;
+                        }
+                    }
+
                     index++;
                 }
             }
@@ -1032,6 +1057,52 @@ public static class DefinitionReader
                 JsonElement at = entry.Value.GetProperty("at");
                 CheckInside(width, height, at[0].GetInt32(), at[1].GetInt32(), $"$.entries.{entry.Name}.at");
             }
+        }
+
+        private bool CheckActorMovementFields(
+            JsonElement container,
+            string actorId,
+            string path,
+            string effectiveMovement,
+            bool hasInheritedWaypoints,
+            int width,
+            int height)
+        {
+            if (container.TryGetProperty("radius", out JsonElement radiusEl) && radiusEl.GetInt32() < 0)
+            {
+                Error("area.actor", $"{path}.radius", $"Actor '{actorId}' wander radius must be at least 0.");
+            }
+
+            if (container.TryGetProperty("chase_range", out JsonElement rangeEl) && rangeEl.GetInt32() < 1)
+            {
+                Error("area.actor", $"{path}.chase_range", $"Actor '{actorId}' chase_range must be at least 1.");
+            }
+
+            bool hasLocalWaypoints = false;
+            if (container.TryGetProperty("waypoints", out JsonElement waypoints))
+            {
+                int count = waypoints.GetArrayLength();
+                if (count == 0)
+                {
+                    Error("area.actor", $"{path}.waypoints", $"Actor '{actorId}' waypoints list cannot be empty.");
+                }
+                else
+                {
+                    hasLocalWaypoints = true;
+                    for (int wpIdx = 0; wpIdx < count; wpIdx++)
+                    {
+                        JsonElement pt = waypoints[wpIdx];
+                        CheckInside(width, height, pt[0].GetInt32(), pt[1].GetInt32(), $"{path}.waypoints[{wpIdx}]");
+                    }
+                }
+            }
+
+            if (effectiveMovement == "patrol" && !hasLocalWaypoints && !hasInheritedWaypoints)
+            {
+                Error("area.actor", $"{path}.waypoints", $"Actor '{actorId}' uses movement \"patrol\" and needs at least one waypoint in \"waypoints\".");
+            }
+
+            return hasLocalWaypoints;
         }
 
         private void CheckStepEvents(JsonElement stepEvents, string rule)

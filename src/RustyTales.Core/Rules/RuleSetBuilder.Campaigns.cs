@@ -146,6 +146,11 @@ public sealed partial class RuleSetBuilder
 
         CheckTilesetsAndTilemaps();
 
+        foreach (Definition area in _rules.OfType(DefinitionTypes.Area))
+        {
+            CheckAreaActors(area);
+        }
+
         foreach (Definition evt in _rules.OfType(DefinitionTypes.Event))
         {
             CheckEvent(evt);
@@ -270,24 +275,6 @@ public sealed partial class RuleSetBuilder
                         {
                             Error(area, "area.entry", $"$.entries.{entry.Name}.at",
                                 $"Entry '{entry.Name}' at [{ex}, {ey}] lands on an impassable tile. Place entries on passable tiles.");
-                        }
-                    }
-
-                    if (area.Json.TryGetProperty("actors", out JsonElement actorsEl))
-                    {
-                        int actorIdx = 0;
-                        foreach (JsonElement actor in actorsEl.EnumerateArray())
-                        {
-                            JsonElement at = actor.GetProperty("at");
-                            int ax = at[0].GetInt32();
-                            int ay = at[1].GetInt32();
-                            if (!resolved.IsPotentiallyPassable(ax, ay))
-                            {
-                                Error(area, "area.actor", $"$.actors[{actorIdx}].at",
-                                    $"Actor '{actor.GetProperty("id").GetString()}' at [{ax}, {ay}] starts on an impassable tile. Place actors on passable tiles.");
-                            }
-
-                            actorIdx++;
                         }
                     }
 
@@ -1966,6 +1953,68 @@ public sealed partial class RuleSetBuilder
         if (definition.Json.TryGetProperty("each_step", out JsonElement stepOps))
         {
             CheckNonCombatOperations(definition, "condition.each-step", "$.each_step", stepOps, "condition step ticks");
+        }
+    }
+
+    private void CheckAreaActors(Definition area)
+    {
+        if (area.Json.TryGetProperty("map", out _)
+            || !_rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? resolvedTilemap)
+            || !area.Json.TryGetProperty("actors", out JsonElement actors))
+        {
+            return;
+        }
+
+        int index = 0;
+        foreach (JsonElement actor in actors.EnumerateArray())
+        {
+            string path = $"$.actors[{index}]";
+            string id = actor.GetProperty("id").GetString()!;
+            CheckActorTilePassable(area, id, actor.GetProperty("at"), $"{path}.at", resolvedTilemap);
+            CheckActorWaypointsPassable(area, id, actor, path, resolvedTilemap);
+
+            if (actor.TryGetProperty("schedule", out JsonElement schedule))
+            {
+                int slotIdx = 0;
+                foreach (JsonElement slot in schedule.EnumerateArray())
+                {
+                    string slotPath = $"{path}.schedule[{slotIdx}]";
+                    if (slot.TryGetProperty("at", out JsonElement slotAt))
+                    {
+                        CheckActorTilePassable(area, id, slotAt, $"{slotPath}.at", resolvedTilemap);
+                    }
+
+                    CheckActorWaypointsPassable(area, id, slot, slotPath, resolvedTilemap);
+                    slotIdx++;
+                }
+            }
+
+            index++;
+        }
+    }
+
+    private void CheckActorWaypointsPassable(Definition area, string actorId, JsonElement container, string path, ResolvedTilemap resolvedTilemap)
+    {
+        if (!container.TryGetProperty("waypoints", out JsonElement waypoints))
+        {
+            return;
+        }
+
+        int wpIdx = 0;
+        foreach (JsonElement point in waypoints.EnumerateArray())
+        {
+            CheckActorTilePassable(area, actorId, point, $"{path}.waypoints[{wpIdx}]", resolvedTilemap);
+            wpIdx++;
+        }
+    }
+
+    private void CheckActorTilePassable(Definition area, string actorId, JsonElement at, string path, ResolvedTilemap resolvedTilemap)
+    {
+        int x = at[0].GetInt32();
+        int y = at[1].GetInt32();
+        if (!resolvedTilemap.IsPotentiallyPassable(x, y))
+        {
+            Error(area, "area.actor", path, $"Actor '{actorId}' at [{x}, {y}] lands on an impassable tile. Place actors on passable tiles.");
         }
     }
 

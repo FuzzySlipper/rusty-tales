@@ -1,11 +1,12 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Grids;
 using RustyTales.Core.Rules;
 
 namespace RustyTales.Core.Campaigns;
 
-/// <summary>An active named NPC currently present on an area map.</summary>
+/// <summary>An active named NPC currently present on an area map, with its active schedule slot resolved.</summary>
 public sealed record ActiveActor(
     string Id,
     string Name,
@@ -14,13 +15,21 @@ public sealed record ActiveActor(
     Definition Sprite,
     string Movement,
     Definition Event,
-    int Index);
+    int Index,
+    int HomeX = 0,
+    int HomeY = 0,
+    int? Radius = null,
+    IReadOnlyList<(int X, int Y)>? Waypoints = null,
+    int? ChaseRange = null,
+    bool ChaseSight = false,
+    bool OnContact = false,
+    bool HasSchedule = false);
 
 public sealed partial class CampaignRunner
 {
     private static readonly Regex BracketTopicPattern = new(@"\[([^\[\]]{1,40})\]", RegexOptions.Compiled);
 
-    /// <summary>Returns all currently active actors in <paramref name="area"/> (or the current area when omitted).</summary>
+    /// <summary>Returns all currently active actors in <paramref name="area"/> (or the current area when omitted), resolving any active schedule slot.</summary>
     public IReadOnlyList<ActiveActor> ActorsInArea(Definition? area = null)
     {
         Definition targetArea = area ?? _state.Area;
@@ -40,21 +49,186 @@ public sealed partial class CampaignRunner
                 continue;
             }
 
+            bool hasSchedule = actor.TryGetProperty("schedule", out JsonElement scheduleEl);
+            JsonElement? activeSlot = null;
+            string? activeSlotPath = null;
+            if (hasSchedule)
+            {
+                int slotIndex = 0;
+                foreach (JsonElement slot in scheduleEl.EnumerateArray())
+                {
+                    string slotPath = $"{path}.schedule[{slotIndex}]";
+                    if (IsTrue(targetArea, $"{slotPath}.when"))
+                    {
+                        activeSlot = slot;
+                        activeSlotPath = slotPath;
+                        break;
+                    }
+
+                    slotIndex++;
+                }
+            }
+
+            if (activeSlot is JsonElement matchedSlot
+                && matchedSlot.TryGetProperty("present", out JsonElement presentEl)
+                && !presentEl.GetBoolean())
+            {
+                index++;
+                continue;
+            }
+
             string id = actor.GetProperty("id").GetString()!;
             string name = actor.GetProperty("name").GetString()!;
-            JsonElement at = actor.GetProperty("at");
-            (int x, int y) = _state.ActorPositionOf(targetArea, id, at[0].GetInt32(), at[1].GetInt32());
-            Definition sprite = _rules.Reference(targetArea, $"{path}.sprite");
-            string movement = actor.TryGetProperty("movement", out JsonElement moveEl)
-                ? moveEl.GetString()!
-                : "still";
-            string eventField = actor.TryGetProperty("event", out _) ? "event" : "scene";
-            Definition evt = _rules.Reference(targetArea, $"{path}.{eventField}");
-            list.Add(new ActiveActor(id, name, x, y, sprite, movement, evt, index));
+
+            JsonElement homeAt = activeSlot is JsonElement slotForAt && slotForAt.TryGetProperty("at", out JsonElement slotAt)
+                ? slotAt
+                : actor.GetProperty("at");
+            int homeX = homeAt[0].GetInt32();
+            int homeY = homeAt[1].GetInt32();
+            (int x, int y) = _state.ActorPositionOf(targetArea, id, homeX, homeY);
+
+            Definition sprite = activeSlot is JsonElement slotForSprite && slotForSprite.TryGetProperty("sprite", out _)
+                ? _rules.Reference(targetArea, $"{activeSlotPath}.sprite")
+                : _rules.Reference(targetArea, $"{path}.sprite");
+
+            string movement = activeSlot is JsonElement slotForMove && slotForMove.TryGetProperty("movement", out JsonElement slotMoveEl)
+                ? slotMoveEl.GetString()!
+                : actor.TryGetProperty("movement", out JsonElement moveEl)
+                    ? moveEl.GetString()!
+                    : "still";
+
+            int? radius = activeSlot is JsonElement slotForRadius && slotForRadius.TryGetProperty("radius", out JsonElement slotRadiusEl)
+                ? slotRadiusEl.GetInt32()
+                : actor.TryGetProperty("radius", out JsonElement radiusEl)
+                    ? radiusEl.GetInt32()
+                    : null;
+
+            IReadOnlyList<(int X, int Y)> waypoints = activeSlot is JsonElement slotForWp && slotForWp.TryGetProperty("waypoints", out JsonElement slotWpEl)
+                ? ReadWaypoints(slotWpEl)
+                : actor.TryGetProperty("waypoints", out JsonElement baseWpEl)
+                    ? ReadWaypoints(baseWpEl)
+                    : [];
+
+            int? chaseRange = activeSlot is JsonElement slotForChase && slotForChase.TryGetProperty("chase_range", out JsonElement slotChaseEl)
+                ? slotChaseEl.GetInt32()
+                : actor.TryGetProperty("chase_range", out JsonElement chaseEl)
+                    ? chaseEl.GetInt32()
+                    : null;
+
+            bool chaseSight = activeSlot is JsonElement slotForSight && slotForSight.TryGetProperty("chase_sight", out JsonElement slotSightEl)
+                ? slotSightEl.GetBoolean()
+                : actor.TryGetProperty("chase_sight", out JsonElement sightEl) && sightEl.GetBoolean();
+
+            bool onContact = activeSlot is JsonElement slotForContact && slotForContact.TryGetProperty("on_contact", out JsonElement slotContactEl)
+                ? slotContactEl.GetBoolean()
+                : actor.TryGetProperty("on_contact", out JsonElement contactEl) && contactEl.GetBoolean();
+
+            Definition evt;
+            if (activeSlot is JsonElement slotForEvt && slotForEvt.TryGetProperty("event", out _))
+            {
+                evt = _rules.Reference(targetArea, $"{activeSlotPath}.event");
+            }
+            else if (activeSlot is JsonElement slotForScene && slotForScene.TryGetProperty("scene", out _))
+            {
+                evt = _rules.Reference(targetArea, $"{activeSlotPath}.scene");
+            }
+            else
+            {
+                string eventField = actor.TryGetProperty("event", out _) ? "event" : "scene";
+                evt = _rules.Reference(targetArea, $"{path}.{eventField}");
+            }
+
+            list.Add(new ActiveActor(
+                id,
+                name,
+                x,
+                y,
+                sprite,
+                movement,
+                evt,
+                index,
+                homeX,
+                homeY,
+                radius,
+                waypoints,
+                chaseRange,
+                chaseSight,
+                onContact,
+                hasSchedule));
             index++;
         }
 
         return list;
+    }
+
+    private static IReadOnlyList<(int X, int Y)> ReadWaypoints(JsonElement waypointsEl)
+    {
+        List<(int X, int Y)> points = new(waypointsEl.GetArrayLength());
+        foreach (JsonElement point in waypointsEl.EnumerateArray())
+        {
+            points.Add((point[0].GetInt32(), point[1].GetInt32()));
+        }
+
+        return points;
+    }
+
+    /// <summary>
+    /// Snaps every actor declaring a <c>schedule</c> in <paramref name="area"/> directly to its
+    /// currently active slot's anchor cell upon area entry, avoiding any off-screen simulation.
+    /// Non-scheduled actors (such as parked vehicles placed by <c>move_actor</c>) are left untouched.
+    /// </summary>
+    private void SnapScheduledActors(Definition area)
+    {
+        IReadOnlyList<ActiveActor> actors = ActorsInArea(area);
+        if (actors.Count == 0)
+        {
+            return;
+        }
+
+        AreaMap map = Map(area);
+        HashSet<(int X, int Y)> taken = [(_state.X, _state.Y)];
+        foreach (ActiveActor actor in actors)
+        {
+            if (!actor.HasSchedule)
+            {
+                taken.Add((actor.X, actor.Y));
+            }
+        }
+
+        foreach (ActiveActor actor in actors)
+        {
+            if (!actor.HasSchedule)
+            {
+                continue;
+            }
+
+            (int tx, int ty) = (actor.HomeX, actor.HomeY);
+            if (taken.Contains((tx, ty)))
+            {
+                foreach (Facing dir in Enum.GetValues<Facing>())
+                {
+                    Edge edge = EdgeFor(map, tx, ty, dir);
+                    if (AreaMap.EffectiveEdge(edge, dir) != Edge.Open)
+                    {
+                        continue;
+                    }
+
+                    (int nx, int ny) = map.StepFrom(tx, ty, dir);
+                    if (map.Contains(nx, ny) && !taken.Contains((nx, ny)))
+                    {
+                        (tx, ty) = (nx, ny);
+                        break;
+                    }
+                }
+            }
+
+            _state.SetActorPosition(area, actor.Id, tx, ty);
+            taken.Add((tx, ty));
+            if (actor.Movement == "patrol")
+            {
+                _state.SetActorWaypoint(area, actor.Id, 0);
+            }
+        }
     }
 
     /// <summary>Returns active actors adjacent to the party in the current area, along with the facing direction toward each.</summary>
@@ -101,62 +275,330 @@ public sealed partial class CampaignRunner
         return null;
     }
 
-    /// <summary>Advances wandering actors in the current area deterministically by up to one cardinal step.</summary>
-    private void StepWanderingActors(DiceRoller dice)
+    /// <summary>
+    /// Advances actors in the current area by up to one step (schedule transitions,
+    /// bounded wandering, waypoint patrols, and party-chasing threats), then triggers
+    /// any <c>on_contact</c> actor that is now orthogonally adjacent to the party.
+    /// Returns <see langword="true"/> when a contact event ran.
+    /// </summary>
+    private bool AdvanceActors(DiceRoller dice, List<PlayFact> facts)
     {
         IReadOnlyList<ActiveActor> actors = ActorsInArea();
         if (actors.Count == 0)
         {
-            return;
+            return false;
         }
 
         AreaMap map = Map(_state.Area);
         _rules.AreaTilemaps.TryGetValue(_state.Area, out ResolvedTilemap? tilemap);
+        ActorGrid grid = new(this, _state.Area, map, tilemap);
         HashSet<(int X, int Y)> occupied = actors.Select(a => (a.X, a.Y)).ToHashSet();
         occupied.Add((_state.X, _state.Y));
 
         foreach (ActiveActor actor in actors)
         {
-            if (actor.Movement != "wander")
+            (int nx, int ny)? step = actor.Movement switch
             {
-                continue;
-            }
+                "still" when actor.HasSchedule && (actor.X, actor.Y) != (actor.HomeX, actor.HomeY) =>
+                    StepActorToward(grid, (actor.X, actor.Y), [(actor.HomeX, actor.HomeY)], occupied),
+                "wander" => StepWanderingActor(actor, map, tilemap, grid, occupied, dice),
+                "patrol" => StepPatrollingActor(actor, grid, occupied),
+                "chase" => StepChasingActor(actor, map, grid, occupied),
+                _ => null,
+            };
 
-            // Roll 1..5: 5 stays put, 1..4 attempts N/E/S/W.
-            int choice = (int)dice.Roll(1, 5);
-            if (choice == 5)
+            if (step is (int targetX, int targetY) && !occupied.Contains((targetX, targetY)))
             {
-                continue;
+                occupied.Remove((actor.X, actor.Y));
+                occupied.Add((targetX, targetY));
+                _state.SetActorPosition(_state.Area, actor.Id, targetX, targetY);
             }
-
-            Facing dir = (Facing)(choice - 1);
-            Edge edge = map.EdgeOf(actor.X, actor.Y, dir);
-            if (edge != Edge.Open)
-            {
-                continue;
-            }
-
-            (int nx, int ny) = map.StepFrom(actor.X, actor.Y, dir);
-            if (!map.Contains(nx, ny) || occupied.Contains((nx, ny)))
-            {
-                continue;
-            }
-
-            // Never step onto doors, tile on_step triggers/exits, or authored cell events so actors do not block exits or triggers.
-            if (tilemap is not null && (tilemap.HasDoorTile(nx, ny) || HasTileStepTrigger(tilemap, nx, ny)))
-            {
-                continue;
-            }
-
-            if (CellOf(_state.Area, nx, ny) is (JsonElement cell, _) && cell.TryGetProperty("event", out _))
-            {
-                continue;
-            }
-
-            occupied.Remove((actor.X, actor.Y));
-            occupied.Add((nx, ny));
-            _state.SetActorPosition(_state.Area, actor.Id, nx, ny);
         }
+
+        if (_state.Ended || IsAwaitingInput())
+        {
+            return false;
+        }
+
+        foreach ((ActiveActor nearby, _) in AdjacentActors())
+        {
+            if (nearby.OnContact)
+            {
+                RunChain(nearby.Event, dice, facts);
+                EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private (int X, int Y)? StepWanderingActor(
+        ActiveActor actor,
+        AreaMap map,
+        ResolvedTilemap? tilemap,
+        ActorGrid grid,
+        HashSet<(int X, int Y)> occupied,
+        DiceRoller dice)
+    {
+        if (actor.Radius is int maxRadius
+            && Manhattan(actor.X, actor.Y, actor.HomeX, actor.HomeY) > maxRadius)
+        {
+            return StepActorToward(grid, (actor.X, actor.Y), [(actor.HomeX, actor.HomeY)], occupied);
+        }
+
+        // Roll 1..5: 5 stays put, 1..4 attempts N/E/S/W.
+        int choice = (int)dice.Roll(1, 5);
+        if (choice == 5)
+        {
+            return null;
+        }
+
+        Facing dir = (Facing)(choice - 1);
+        Edge edge = map.EdgeOf(actor.X, actor.Y, dir);
+        if (edge != Edge.Open)
+        {
+            return null;
+        }
+
+        (int nx, int ny) = map.StepFrom(actor.X, actor.Y, dir);
+        if (!map.Contains(nx, ny) || occupied.Contains((nx, ny)))
+        {
+            return null;
+        }
+
+        if (actor.Radius is int radius && Manhattan(nx, ny, actor.HomeX, actor.HomeY) > radius)
+        {
+            return null;
+        }
+
+        // Never step onto doors, tile on_step triggers/exits, or authored cell events so wandering actors do not block exits or triggers.
+        if (tilemap is not null && (tilemap.HasDoorTile(nx, ny) || HasTileStepTrigger(tilemap, nx, ny)))
+        {
+            return null;
+        }
+
+        if (CellOf(_state.Area, nx, ny) is (JsonElement cell, _) && cell.TryGetProperty("event", out _))
+        {
+            return null;
+        }
+
+        return (nx, ny);
+    }
+
+    private (int X, int Y)? StepPatrollingActor(
+        ActiveActor actor,
+        ActorGrid grid,
+        HashSet<(int X, int Y)> occupied)
+    {
+        IReadOnlyList<(int X, int Y)> waypoints = actor.Waypoints ?? [];
+        if (waypoints.Count == 0)
+        {
+            return null;
+        }
+
+        int wpIndex = _state.ActorWaypointOf(_state.Area, actor.Id) % waypoints.Count;
+        if ((actor.X, actor.Y) == waypoints[wpIndex])
+        {
+            wpIndex = (wpIndex + 1) % waypoints.Count;
+            _state.SetActorWaypoint(_state.Area, actor.Id, wpIndex);
+        }
+
+        (int X, int Y) goal = waypoints[wpIndex];
+        (int X, int Y)? next = StepActorToward(grid, (actor.X, actor.Y), [goal], occupied);
+        if (next is (int nx, int ny) && (nx, ny) == goal)
+        {
+            _state.SetActorWaypoint(_state.Area, actor.Id, (wpIndex + 1) % waypoints.Count);
+        }
+
+        return next;
+    }
+
+    private (int X, int Y)? StepChasingActor(
+        ActiveActor actor,
+        AreaMap map,
+        ActorGrid grid,
+        HashSet<(int X, int Y)> occupied)
+    {
+        int dist = Manhattan(actor.X, actor.Y, _state.X, _state.Y);
+        if (dist <= 1)
+        {
+            return null;
+        }
+
+        bool inRange = actor.ChaseRange is null || dist <= actor.ChaseRange.Value;
+        bool hasSight = !actor.ChaseSight
+            || GridSearch.CanSee(grid, new GridCell(actor.X, actor.Y), new GridCell(_state.X, _state.Y));
+        if (inRange && hasSight)
+        {
+            List<(int X, int Y)> adjacentToParty = [];
+            foreach (Facing dir in Enum.GetValues<Facing>())
+            {
+                (int ax, int ay) = map.StepFrom(_state.X, _state.Y, dir);
+                if (map.Contains(ax, ay) && !occupied.Contains((ax, ay)))
+                {
+                    adjacentToParty.Add((ax, ay));
+                }
+            }
+
+            if (adjacentToParty.Count > 0)
+            {
+                return StepActorToward(grid, (actor.X, actor.Y), adjacentToParty, occupied);
+            }
+
+            return null;
+        }
+
+        if (actor.HasSchedule && (actor.X, actor.Y) != (actor.HomeX, actor.HomeY))
+        {
+            return StepActorToward(grid, (actor.X, actor.Y), [(actor.HomeX, actor.HomeY)], occupied);
+        }
+
+        return null;
+    }
+
+    private static (int X, int Y)? StepActorToward(
+        ActorGrid grid,
+        (int X, int Y) from,
+        IReadOnlyList<(int X, int Y)> goals,
+        HashSet<(int X, int Y)> occupied)
+    {
+        if (goals.Count == 0)
+        {
+            return null;
+        }
+
+        GridCell start = new(from.X, from.Y);
+        HashSet<GridCell> blocked = [];
+        foreach ((int ox, int oy) in occupied)
+        {
+            if (ox != from.X || oy != from.Y)
+            {
+                blocked.Add(new GridCell(ox, oy));
+            }
+        }
+
+        List<GridCell> goalCells = [];
+        foreach ((int gx, int gy) in goals)
+        {
+            GridCell cell = new(gx, gy);
+            if (!blocked.Contains(cell) && grid.Contains(cell))
+            {
+                goalCells.Add(cell);
+            }
+        }
+
+        if (goalCells.Count == 0)
+        {
+            return null;
+        }
+
+        Dictionary<GridCell, int> costs = GridSearch.CostsToGoals(grid, goalCells, blocked);
+        if (!costs.TryGetValue(start, out int currentCost) || currentCost == 0)
+        {
+            return null;
+        }
+
+        GridCell? best = null;
+        int bestCost = currentCost;
+        foreach (GridCell neighbour in GridSearch.Neighbours(grid, start))
+        {
+            if (!blocked.Contains(neighbour)
+                && grid.CanStep(start, neighbour)
+                && costs.TryGetValue(neighbour, out int nextCost)
+                && nextCost < bestCost)
+            {
+                bestCost = nextCost;
+                best = neighbour;
+            }
+        }
+
+        return best is GridCell step ? (step.X, step.Y) : null;
+    }
+
+    private static int Manhattan(int x1, int y1, int x2, int y2) => Math.Abs(x1 - x2) + Math.Abs(y1 - y2);
+
+    private bool IsDoorLockedForActor(Definition area, int x, int y, Facing facing)
+    {
+        if (!area.Json.TryGetProperty("doors", out JsonElement doors))
+        {
+            return false;
+        }
+
+        AreaEdge canonical = new AreaEdge(x, y, facing).Canonical;
+        string key = _state.EdgeKey(area, canonical);
+        if (_state.OpenedDoors.Contains(key))
+        {
+            return false;
+        }
+
+        foreach (JsonElement door in doors.EnumerateArray())
+        {
+            JsonElement at = door.GetProperty("at");
+            Facing doorFacing = Enum.Parse<Facing>(door.GetProperty("facing").GetString()!, ignoreCase: true);
+            if (new AreaEdge(at[0].GetInt32(), at[1].GetInt32(), doorFacing).Canonical == canonical)
+            {
+                return !door.TryGetProperty("locked", out JsonElement lockedEl) || lockedEl.GetBoolean();
+            }
+        }
+
+        return false;
+    }
+
+    private sealed class ActorGrid(CampaignRunner runner, Definition area, AreaMap map, ResolvedTilemap? tilemap) : IGridTopology
+    {
+        public int Width => map.Width;
+
+        public int Height => map.Height;
+
+        public bool AllowsDiagonal => false;
+
+        public bool Contains(GridCell cell) => map.Contains(cell);
+
+        public CellTraits TraitsAt(GridCell cell)
+        {
+            if (!map.Contains(cell))
+            {
+                return new CellTraits(Passable: false, MoveCost: 1, BlocksSight: true, IsDoor: false);
+            }
+
+            bool blocksSight = tilemap is not null && tilemap.TraitsAt(cell).BlocksSight;
+            return new CellTraits(Passable: true, MoveCost: 1, BlocksSight: blocksSight, IsDoor: false);
+        }
+
+        public bool CanStep(GridCell from, GridCell to)
+        {
+            if (!map.Contains(from) || !map.Contains(to))
+            {
+                return false;
+            }
+
+            int dx = to.X - from.X;
+            int dy = to.Y - from.Y;
+            Facing? facing = (dx, dy) switch
+            {
+                (0, -1) => Facing.North,
+                (1, 0) => Facing.East,
+                (0, 1) => Facing.South,
+                (-1, 0) => Facing.West,
+                _ => null,
+            };
+            if (facing is not Facing dir)
+            {
+                return false;
+            }
+
+            Edge raw = runner.EdgeFor(map, from.X, from.Y, dir);
+            Edge effective = AreaMap.EffectiveEdge(raw, dir);
+            if (effective == Edge.Open)
+            {
+                return true;
+            }
+
+            return effective == Edge.Door && !runner.IsDoorLockedForActor(area, from.X, from.Y, dir);
+        }
+
+        public bool BlocksSightBetween(GridCell from, GridCell to) => map.BlocksSightBetween(from, to);
     }
 
     private static bool HasTileStepTrigger(ResolvedTilemap tilemap, int x, int y)

@@ -404,6 +404,7 @@ public sealed partial class CampaignRunner
 
     private List<PlayFact> Begin(DiceRoller dice)
     {
+        SnapScheduledActors(_state.Area);
         List<PlayFact> facts = [new ArrivedFact(_state.Area.Name, _state.X, _state.Y, _state.Facing)];
         if (_state.Campaign.Json.TryGetProperty("intro", out _))
         {
@@ -863,6 +864,13 @@ public sealed partial class CampaignRunner
 
         if (ActorAt(_state.Area, x, y) is ActiveActor blockingActor)
         {
+            if (blockingActor.OnContact)
+            {
+                RunChain(blockingActor.Event, dice, facts);
+                EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                return;
+            }
+
             facts.Add(new RefusedFact($"{blockingActor.Name} is standing {Facings.Name(direction)}; use `talk {Facings.Name(direction)}` to speak with them."));
             return;
         }
@@ -900,16 +908,18 @@ public sealed partial class CampaignRunner
             && !_state.Ended
             && !IsAwaitingInput()
             && Trigger(dice, facts);
+        bool contactEventRan = false;
         if (!steppedAway
             && !_state.Ended
             && !IsAwaitingInput()
             && _state.Area == beforeStepArea)
         {
-            StepWanderingActors(dice);
+            contactEventRan = AdvanceActors(dice, facts);
         }
 
         if (!stepEventRan
             && !floorTriggerEventRan
+            && !contactEventRan
             && !steppedAway
             && !triggered
             && !_state.Ended
@@ -1422,6 +1432,7 @@ public sealed partial class CampaignRunner
                 Definition area = _rules.Reference(evt, "$.area");
                 ClearPresentation();
                 PlaceAt(_state, area, area.Json.GetProperty("entries").GetProperty(json.GetProperty("entry").GetString()!));
+                SnapScheduledActors(_state.Area);
                 if (CellFlag(_state.Area, _state.X, _state.Y, "spinner"))
                 {
                     _state.Facing = (Facing)(dice.Roll(1, 4) - 1);
@@ -2102,6 +2113,7 @@ public sealed partial class CampaignRunner
                 string hubEntry = wipe.GetProperty("entry").GetString()!;
                 ClearPresentation();
                 PlaceAt(_state, hubArea, hubArea.Json.GetProperty("entries").GetProperty(hubEntry));
+                SnapScheduledActors(_state.Area);
                 facts.Add(new ArrivedFact(hubArea.Name, _state.X, _state.Y, _state.Facing));
                 if (wipe.TryGetProperty("event", out _))
                 {

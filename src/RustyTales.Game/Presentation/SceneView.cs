@@ -180,7 +180,7 @@ internal sealed class SceneView : IDisposable
 
                 ShowArea(rules, session.Set, runner, state.Area, facts);
                 ShowProps(runner, state.Area, facts, dark);
-                ShowActors(runner, state.Area, facts, dark);
+                ShowActors(rules, session.Set, runner, state.Area, facts, dark);
                 if (isOverhead)
                 {
                     UpdateTorch(false, Vector3.Zero);
@@ -793,18 +793,19 @@ internal sealed class SceneView : IDisposable
         {
             string path = $"$.actors[{index}]";
             index++;
-            if (SpriteArtOf(rules, set, rules.Reference(area, $"{path}.sprite")) is not SpriteArt art)
+            Definition sprite = rules.Reference(area, $"{path}.sprite");
+            if (SpriteArtOf(rules, set, sprite) is not SpriteArt art)
             {
                 continue;
             }
 
             string id = actor.GetProperty("id").GetString()!;
             Appearance figure = overhead ? art.CreateFigure(BillboardMode.Spherical) : art.CreateFigure();
-            _actors.Add(new ActorVisual(id, figure, art.Play(figure, "idle"), art.Scale(art.FacesRight), overhead));
+            _actors.Add(new ActorVisual(id, sprite, figure, art.Play(figure, "idle"), art.Scale(art.FacesRight), overhead));
         }
     }
 
-    private void ShowActors(CampaignRunner runner, Definition area, List<AppearanceFact> facts, bool dark)
+    private void ShowActors(RuleSet rules, ModuleSet set, CampaignRunner runner, Definition area, List<AppearanceFact> facts, bool dark)
     {
         if (_actors.Count == 0)
         {
@@ -814,10 +815,24 @@ internal sealed class SceneView : IDisposable
         Dictionary<string, ActiveActor> active = runner.ActorsInArea(area)
             .ToDictionary(actor => actor.Id, StringComparer.Ordinal);
         ulong id = ActorObjects;
-        foreach (ActorVisual visual in _actors)
+        for (int i = 0; i < _actors.Count; i++)
         {
+            ActorVisual visual = _actors[i];
             if (!dark && active.TryGetValue(visual.Id, out ActiveActor? actor))
             {
+                if (actor.Sprite != visual.Sprite && SpriteArtOf(rules, set, actor.Sprite) is SpriteArt nextArt)
+                {
+                    if (visual.Playback is not null)
+                    {
+                        _retired.Add(visual.Playback);
+                    }
+
+                    _retired.Add(visual.Figure);
+                    Appearance nextFigure = visual.Overhead ? nextArt.CreateFigure(BillboardMode.Spherical) : nextArt.CreateFigure();
+                    visual = new ActorVisual(visual.Id, actor.Sprite, nextFigure, nextArt.Play(nextFigure, "idle"), nextArt.Scale(nextArt.FacesRight), visual.Overhead);
+                    _actors[i] = visual;
+                }
+
                 Transform placement = new(
                     new Vector3(actor.X + 0.5f, visual.Overhead ? 0.04f : 0f, actor.Y + 0.5f),
                     Quaternion.Identity,
@@ -1222,7 +1237,7 @@ internal sealed class SceneView : IDisposable
     /// <summary>A cell's prop: its figure and animation, where it stands, and the condition that hides it.</summary>
     private sealed record Prop(Appearance Figure, SpritePlayback? Playback, Transform Placement, int CellIndex);
 
-    private sealed record ActorVisual(string Id, Appearance Figure, SpritePlayback? Playback, Vector3 Scale, bool Overhead);
+    private sealed record ActorVisual(string Id, Definition Sprite, Appearance Figure, SpritePlayback? Playback, Vector3 Scale, bool Overhead);
 
     /// <summary>An admitted asset: its texture and material, and the picture or figure frames made from it once something shows it so.</summary>
     private sealed class Art(RenderResource texture, Material material)

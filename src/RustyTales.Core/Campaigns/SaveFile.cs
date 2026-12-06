@@ -28,7 +28,7 @@ public static class SaveFile
 
     private static readonly string[] Fields =
     [
-        "format", "modules", "extensions", "campaign", "seed", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "found_secrets", "opened_doors", "opened_cells", "fired", "pending_menu", "pending_ask", "ask_keywords", "actor_positions", "pending_check", "pending_pay", "selected_member", "pending_loot", "pending_events", "pending_shop", "pending_temple", "pending_training", "pending_tavern", "pending_vault", "vault_items", "vault_balances", "pending_combat", "elapsed_days", "elapsed_steps", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs", "roster", "stranded",
+        "format", "modules", "extensions", "campaign", "seed", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "found_secrets", "opened_doors", "opened_cells", "fired", "pending_menu", "pending_ask", "ask_keywords", "actor_positions", "actor_waypoints", "pending_check", "pending_pay", "selected_member", "pending_loot", "pending_events", "pending_shop", "pending_temple", "pending_training", "pending_tavern", "pending_vault", "vault_items", "vault_balances", "pending_combat", "elapsed_days", "elapsed_steps", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs", "roster", "stranded",
     ];
 
     public static string ToJson(CampaignState state, ModuleSet set) => ToJson(state, set, state.PendingCombat);
@@ -216,6 +216,28 @@ public static class SaveFile
                         writer.WriteNumberValue(ax);
                         writer.WriteNumberValue(ay);
                         writer.WriteEndArray();
+                    }
+
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndObject();
+            }
+
+            if (state.ActorWaypoints.Count > 0)
+            {
+                writer.WriteStartObject("actor_waypoints");
+                foreach ((string areaId, Dictionary<string, int> actors) in state.ActorWaypoints.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+                {
+                    if (actors.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    writer.WriteStartObject(areaId);
+                    foreach ((string actorId, int waypointIndex) in actors.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+                    {
+                        writer.WriteNumber(actorId, waypointIndex);
                     }
 
                     writer.WriteEndObject();
@@ -1051,6 +1073,52 @@ public static class SaveFile
                             }
 
                             state.SetActorPosition(targetArea, actorEntry.Name, ax, ay);
+                        }
+                    }
+                }
+            }
+
+            if (root.TryGetProperty("actor_waypoints", out JsonElement actorWaypoints))
+            {
+                if (actorWaypoints.ValueKind != JsonValueKind.Object)
+                {
+                    Error("$.actor_waypoints", "actor_waypoints must be an object mapping area IDs to actor waypoint indices.");
+                }
+                else
+                {
+                    foreach (JsonProperty areaEntry in actorWaypoints.EnumerateObject())
+                    {
+                        if (_rules.Find(DefinitionTypes.Area, areaEntry.Name, out _) is not Definition targetArea)
+                        {
+                            Error($"$.actor_waypoints.{areaEntry.Name}", $"Unknown area '{areaEntry.Name}' in actor_waypoints.");
+                            continue;
+                        }
+
+                        if (areaEntry.Value.ValueKind != JsonValueKind.Object)
+                        {
+                            Error($"$.actor_waypoints.{areaEntry.Name}", "Area entry in actor_waypoints must be an object.");
+                            continue;
+                        }
+
+                        HashSet<string> declaredIds = targetArea.Json.TryGetProperty("actors", out JsonElement actorsEl)
+                            ? actorsEl.EnumerateArray().Select(a => a.GetProperty("id").GetString()!).ToHashSet(StringComparer.Ordinal)
+                            : [];
+                        foreach (JsonProperty actorEntry in areaEntry.Value.EnumerateObject())
+                        {
+                            string path = $"$.actor_waypoints.{areaEntry.Name}.{actorEntry.Name}";
+                            if (!declaredIds.Contains(actorEntry.Name))
+                            {
+                                Error(path, $"'{actorEntry.Name}' is not a declared actor in area '{targetArea.QualifiedId}'.");
+                                continue;
+                            }
+
+                            if (!actorEntry.Value.TryGetInt32(out int wpIdx) || wpIdx < 0)
+                            {
+                                Error(path, "Actor waypoint index must be a nonnegative whole number.");
+                                continue;
+                            }
+
+                            state.SetActorWaypoint(targetArea, actorEntry.Name, wpIdx);
                         }
                     }
                 }

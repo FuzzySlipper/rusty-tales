@@ -700,17 +700,20 @@ Combat is built so that no die convention is assumed:
   `antimagic: true` (dispelling step-timed and `"magic"`-tagged conditions on
   entry and blocking field and combat spells while standing there), and
   `spinner: true` (silently rotating party facing deterministically on entry).
-- **Area actors (`actors`, `talk`, and `move_actor`).** Areas may declare named interactive
-  NPCs or parked vehicles under `actors` (`id`, `name`, `at`, `sprite`, `movement: "still" |
-  "wander"`, optional `when`, and `event` or `scene`). Active actors render on
-  the map, block stepping onto their cell, take deterministic cardinal steps on
-  party movement when `movement == "wander"` without blocking doors or cell
-  events, persist positions in `SaveFile`, and respond to `talk [direction|name]`
-  (plus clickable `Talk` controls in the Game UI). A `move_actor` event
-  (`actor`, optional `area`, optional `at: [x, y]`, `next`?) moves or parks a
-  declared actor at explicit coordinates or at the party's current cell (saved
-  in `SaveFile` under `actor_positions`), enabling park-anywhere ships, mounts,
-  or mobile NPCs purely in data.
+- **Area actors (`actors`, `schedule`, `talk`, and `move_actor`).** Areas may declare named interactive
+  NPCs, patrolling guards, stalking threats, or parked vehicles under `actors` (`id`, `name`, `at`, `sprite`,
+  `movement: "still" | "wander" | "patrol" | "chase"`, optional `radius`, `waypoints`, `chase_range`,
+  `chase_sight`, `on_contact`, `when`, `event` or `scene`, and optional `schedule`). Active actors render on
+  the map, block stepping onto their cell (or trigger their event directly when `on_contact: true`), respond
+  to `talk [direction|name]` (plus clickable `Talk` controls in the Game UI), and persist positions and patrol
+  progress in `SaveFile` (`actor_positions`, `actor_waypoints`). Optional `schedule` entries
+  (`{ "when": expr, "present"?, "at"?, "movement"?, "radius"?, "waypoints"?, "chase_range"?, "chase_sight"?, "sprite"?, "event"?|"scene"?, "on_contact"? }`)
+  evaluate first-match boolean expressions with zero hardcoded clock authority: scheduled actors snap cleanly
+  to their active slot's `at` cell on area entry (zero off-screen simulation) and walk 1 cell per party step
+  toward their new station or patrol/chase goal via `GridSearch` while the party is present, live-swapping
+  their rendered sprite when overridden. A `move_actor` event (`actor`, optional `area`, optional `at: [x, y]`,
+  `next`?) moves or parks a declared actor at explicit coordinates or at the party's current cell, enabling
+  park-anywhere ships, mounts, or mobile NPCs purely in data.
 - **Declarative campaign HUD and actions (`hud`, `actions`).** Campaigns may
   declare `hud` readouts (`id`?, `label`, `value` expression, `when`?, `slot`:
   `"context" | "top"`) evaluated live against campaign and area variables and

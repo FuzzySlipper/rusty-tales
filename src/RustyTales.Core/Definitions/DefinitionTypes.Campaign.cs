@@ -115,6 +115,22 @@ public static partial class DefinitionTypes
         new("event", new ReferenceKind("event"), true, "Event (or lowered scene) to run when the step interval matches."),
     ]));
 
+    internal static readonly ObjectKind ActorScheduleEntryKind = new(
+    [
+        new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), true, "Guard expression for this schedule slot; the first matching slot wins."),
+        new("present", new BooleanKind(), false, "If false, the actor is absent/indoors during this slot (default true)."),
+        new("at", new ListKind(new IntegerKind(), 2), false, "Target anchor cell [x, y] during this slot (overrides the base actor's at)."),
+        new("movement", new EnumKind(["still", "wander", "patrol", "chase"]), false, "Movement mode during this slot: \"still\", \"wander\", \"patrol\", or \"chase\"."),
+        new("radius", new IntegerKind(), false, "Optional Manhattan wander radius (>= 0) around the active at cell when movement is \"wander\"."),
+        new("waypoints", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Patrol waypoint cells [[x, y], ...] cycled in order when movement is \"patrol\"."),
+        new("chase_range", new IntegerKind(), false, "Optional maximum Manhattan distance (>= 1) within which a \"chase\" actor pursues the party."),
+        new("chase_sight", new BooleanKind(), false, "If true, a \"chase\" actor pursues only while it has line of sight to the party."),
+        new("sprite", new ReferenceKind("asset", "figure"), false, "Optional figure sheet asset override during this slot (for example a sleeping or alerted sprite)."),
+        new("event", new ReferenceKind("event"), false, "Optional event (or lowered scene ID) override when interacting during this slot (give at most one of event or scene)."),
+        new("scene", new ReferenceKind("event"), false, "Optional scene ID override during this slot (alias for event; give at most one of event or scene)."),
+        new("on_contact", new BooleanKind(), false, "If true, automatically fires this slot's event when the actor ends a step adjacent to the party or the party bumps into it."),
+    ]);
+
     internal static readonly ListKind HudFieldKind = new(new ObjectKind(
     [
         new("id", new TextKind(), false, "Optional stable identifier for this HUD readout (defaults to hud_<index>)."),
@@ -258,13 +274,19 @@ public static partial class DefinitionTypes
             [
                 new("id", new TextKind(), true, "Unique local actor ID within this area."),
                 new("name", new TextKind(), true, "Display name shown when talking or looking."),
-                new("at", new ListKind(new IntegerKind(), 2), true, "Starting cell [x, y] in this area."),
+                new("at", new ListKind(new IntegerKind(), 2), true, "Starting anchor cell [x, y] in this area."),
                 new("sprite", new ReferenceKind("asset", "figure"), true, "Figure sheet asset drawn for this actor."),
-                new("movement", new EnumKind(["still", "wander"]), false, "How this actor moves when the party steps: \"still\" (default) or \"wander\" (one deterministic cardinal step onto a passable, non-exit, unoccupied cell)."),
+                new("movement", new EnumKind(["still", "wander", "patrol", "chase"]), false, "How this actor moves when the party steps: \"still\" (default), \"wander\" (one deterministic cardinal step, optionally bounded by radius), \"patrol\" (cycles through waypoints), or \"chase\" (pursues the party within chase_range)."),
+                new("radius", new IntegerKind(), false, "Optional Manhattan wander radius (>= 0) around at when movement is \"wander\"."),
+                new("waypoints", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Patrol waypoint cells [[x, y], ...] cycled in order when movement is \"patrol\"."),
+                new("chase_range", new IntegerKind(), false, "Optional maximum Manhattan distance (>= 1) within which a \"chase\" actor pursues the party."),
+                new("chase_sight", new BooleanKind(), false, "If true, a \"chase\" actor pursues only while it has line of sight to the party."),
+                new("on_contact", new BooleanKind(), false, "If true, automatically fires the actor's event when it ends a step adjacent to the party or the party bumps into it."),
                 new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; the actor is present and talkable only while true."),
-                new("event", new ReferenceKind("event"), false, "Event (or lowered scene ID) run when the party talks to this actor (give exactly one of event or scene)."),
-                new("scene", new ReferenceKind("event"), false, "Scene ID run when the party talks to this actor (alias for event; give exactly one of event or scene)."),
-            ])), false, "Interactive named NPCs standing or wandering in this area, talked to with `talk [direction|name]`."),
+                new("event", new ReferenceKind("event"), false, "Event (or lowered scene ID) run when the party interacts with this actor (give exactly one of event or scene)."),
+                new("scene", new ReferenceKind("event"), false, "Scene ID run when the party interacts with this actor (alias for event; give exactly one of event or scene)."),
+                new("schedule", new ListKind(ActorScheduleEntryKind), false, "Optional conditional schedule slots evaluated in order (first matching when wins). Slots snap on area enter and walk 1 cell per step while the party is present."),
+            ])), false, "Interactive named NPCs standing, wandering, patrolling, chasing or following schedules in this area, talked to with `talk [direction|name]`."),
             new("search", new ReferenceKind("check"), false, "The ruleset check used by the search command to discover secret doors around the party; when omitted, a check named search is used if the ruleset provides one."),
             new("doors", new ListKind(new ObjectKind(
             [

@@ -1552,14 +1552,40 @@ public static class ModuleGraphBuilder
             int idx = 0;
             foreach (JsonElement actorEl in actorsEl.EnumerateArray())
             {
+                string actorId = actorEl.GetProperty("id").GetString()!;
+                JsonElement baseAt = actorEl.GetProperty("at");
+                int baseAx = baseAt[0].GetInt32();
+                int baseAy = baseAt[1].GetInt32();
                 string field = actorEl.TryGetProperty("event", out _) ? "event" : "scene";
                 if (TryRef(rules, areaDef, $"$.actors[{idx}].{field}") is Definition actorEvt)
                 {
                     actorEventIds.Add(actorEvt.QualifiedId);
                     if (triggersByEvent.TryGetValue(actorEvt.QualifiedId, out List<GraphEventTrigger>? actorTriggers))
                     {
-                        JsonElement at = actorEl.GetProperty("at");
-                        actorTriggers.Add(new GraphEventTrigger("actor", areaDef.QualifiedId, at[0].GetInt32(), at[1].GetInt32(), actorEl.GetProperty("id").GetString(), null, false));
+                        actorTriggers.Add(new GraphEventTrigger("actor", areaDef.QualifiedId, baseAx, baseAy, actorId, TryString(actorEl, "when"), false));
+                    }
+                }
+
+                if (actorEl.TryGetProperty("schedule", out JsonElement scheduleEl))
+                {
+                    int slotIdx = 0;
+                    foreach (JsonElement slotEl in scheduleEl.EnumerateArray())
+                    {
+                        string? slotField = slotEl.TryGetProperty("event", out _) ? "event"
+                            : slotEl.TryGetProperty("scene", out _) ? "scene"
+                            : null;
+                        if (slotField is not null && TryRef(rules, areaDef, $"$.actors[{idx}].schedule[{slotIdx}].{slotField}") is Definition slotEvt)
+                        {
+                            actorEventIds.Add(slotEvt.QualifiedId);
+                            if (triggersByEvent.TryGetValue(slotEvt.QualifiedId, out List<GraphEventTrigger>? slotTriggers))
+                            {
+                                int sx = slotEl.TryGetProperty("at", out JsonElement slotAt) ? slotAt[0].GetInt32() : baseAx;
+                                int sy = slotEl.TryGetProperty("at", out JsonElement slotAtY) ? slotAtY[1].GetInt32() : baseAy;
+                                slotTriggers.Add(new GraphEventTrigger("actor_schedule", areaDef.QualifiedId, sx, sy, actorId, TryString(slotEl, "when"), false));
+                            }
+                        }
+
+                        slotIdx++;
                     }
                 }
 
