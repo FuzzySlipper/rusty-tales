@@ -34,6 +34,7 @@ internal sealed class SceneView : IDisposable
     private const ulong PartyLeaderHeadObject = 17;
     private const ulong PropObjects = 10_000;
     private const ulong ActorObjects = 20_000;
+    private const ulong ProjectileObjects = 30_000;
     private const ulong HemisphereLightId = 1;
     private const ulong TorchLightId = 2;
     private const double EyeHeight = 0.5;
@@ -50,6 +51,12 @@ internal sealed class SceneView : IDisposable
     private readonly Camera _camera;
     private readonly Material _plain;
     private readonly Material _fogMaterial;
+    private readonly Material _partyProjectileMaterial;
+    private readonly Material _hostileProjectileMaterial;
+    private readonly MeshResource _partyProjectileMesh;
+    private readonly MeshResource _hostileProjectileMesh;
+    private readonly Appearance _partyProjectileAppearance;
+    private readonly Appearance _hostileProjectileAppearance;
     private readonly Light _hemisphereLight;
     private readonly Light _torchLight;
     private readonly Dictionary<string, Art> _art = [];
@@ -118,6 +125,12 @@ internal sealed class SceneView : IDisposable
         engine.CameraView.SetBackgroundColor(new SetBackgroundColorRequest(new Color(0.004f, 0.004f, 0.008f, 1)));
         _plain = engine.Graphics.CreateMaterial(new MaterialRequest(new Color(0.25f, 0.24f, 0.22f, 1), default, 0.95f, new Color(1, 1, 1, 1), Vector3.Zero, 0, false));
         _fogMaterial = engine.Graphics.CreateMaterial(new MaterialRequest(new Color(0.004f, 0.004f, 0.008f, 1), default, 1.0f, new Color(1, 1, 1, 1), Vector3.Zero, 0, false) with { Unlit = true });
+        _partyProjectileMaterial = engine.Graphics.CreateMaterial(new MaterialRequest(new Color(0.25f, 0.92f, 1.0f, 1), default, 0.2f, new Color(1, 1, 1, 1), new Vector3(0.25f, 0.92f, 1.0f), 1.4f, false) with { Unlit = true });
+        _hostileProjectileMaterial = engine.Graphics.CreateMaterial(new MaterialRequest(new Color(1.0f, 0.34f, 0.18f, 1), default, 0.2f, new Color(1, 1, 1, 1), new Vector3(1.0f, 0.34f, 0.18f), 1.4f, false) with { Unlit = true });
+        _partyProjectileMesh = CreateProjectileBoltMesh(engine.Graphics, _partyProjectileMaterial);
+        _hostileProjectileMesh = CreateProjectileBoltMesh(engine.Graphics, _hostileProjectileMaterial);
+        _partyProjectileAppearance = engine.Graphics.CreateMeshAppearance(_partyProjectileMesh);
+        _hostileProjectileAppearance = engine.Graphics.CreateMeshAppearance(_hostileProjectileMesh);
         // Hemisphere lighting illuminates both upward-facing floors and downward-facing dungeon ceilings.
         _hemisphereLight = engine.Graphics.CreateLight(new LightRequest(
             HemisphereLightId,
@@ -211,6 +224,7 @@ internal sealed class SceneView : IDisposable
                 UpdateOverheadTileTint(lighting);
                 ShowProps(runner, state.Area, facts, dark, lighting);
                 ShowActors(rules, session.Set, runner, state.Area, facts, dark, lighting);
+                ShowProjectiles(runner, state.Area, facts, dark, isOverhead, lighting);
                 if (isOverhead)
                 {
                     ShowOverheadFog(runner, state.Area, overheadTm!, lighting, facts);
@@ -985,6 +999,12 @@ internal sealed class SceneView : IDisposable
         _vdtmShader?.Dispose();
         _torchLight.Dispose();
         _hemisphereLight.Dispose();
+        _partyProjectileAppearance.Dispose();
+        _hostileProjectileAppearance.Dispose();
+        _partyProjectileMesh.Dispose();
+        _hostileProjectileMesh.Dispose();
+        _partyProjectileMaterial.Dispose();
+        _hostileProjectileMaterial.Dispose();
         _fogMaterial.Dispose();
         _plain.Dispose();
         _camera.Dispose();
@@ -1261,6 +1281,76 @@ internal sealed class SceneView : IDisposable
                 facts.Add(new AppearanceFact(id++, false, 0, Placed, visual.Figure, false, RenderLayer.Scene));
             }
         }
+    }
+
+    private void ShowProjectiles(CampaignRunner runner, Definition area, List<AppearanceFact> facts, bool dark, bool isOverhead, AreaLighting lighting)
+    {
+        if (dark)
+        {
+            return;
+        }
+
+        IReadOnlyList<MapProjectile> projectiles = runner.ProjectilesInArea(area);
+        if (projectiles.Count == 0)
+        {
+            return;
+        }
+
+        ulong id = ProjectileObjects;
+        float height = isOverhead ? 0.18f : 0.48f;
+        foreach (MapProjectile proj in projectiles)
+        {
+            if (!runner.IsCellVisible(proj.X, proj.Y, lighting))
+            {
+                continue;
+            }
+
+            Vector3 scale = proj.Direction is Facing.East or Facing.West
+                ? new Vector3(0.32f, 0.14f, 0.14f)
+                : new Vector3(0.14f, 0.14f, 0.32f);
+            Transform placement = new(
+                new Vector3(proj.X + 0.5f, height, proj.Y + 0.5f),
+                Quaternion.Identity,
+                scale);
+            Appearance appearance = proj.FromParty ? _partyProjectileAppearance : _hostileProjectileAppearance;
+            facts.Add(new AppearanceFact(id++, false, 0, placement, appearance, true, RenderLayer.Scene));
+        }
+    }
+
+    private static MeshResource CreateProjectileBoltMesh(IGraphicsService graphics, Material material)
+    {
+        // Compact diamond octahedron scaled per projectile flight axis.
+        Vector3[] positions =
+        [
+            new(0f, 0.5f, 0f),
+            new(0.5f, 0f, 0f),
+            new(0f, 0f, 0.5f),
+            new(-0.5f, 0f, 0f),
+            new(0f, 0f, -0.5f),
+            new(0f, -0.5f, 0f),
+        ];
+        Vector3[] normals =
+        [
+            Vector3.UnitY,
+            Vector3.UnitX,
+            Vector3.UnitZ,
+            -Vector3.UnitX,
+            -Vector3.UnitZ,
+            -Vector3.UnitY,
+        ];
+        Vector2[] uvs = new Vector2[6];
+        uint[] indices =
+        [
+            0, 2, 1,  0, 3, 2,  0, 4, 3,  0, 1, 4,
+            5, 1, 2,  5, 2, 3,  5, 3, 4,  5, 4, 1,
+        ];
+        return graphics.CreateMeshResource(new MeshResourceCreateRequest(
+            positions,
+            normals,
+            uvs,
+            indices,
+            new[] { new MeshGroup(0, 0, (uint)indices.Length) },
+            new[] { new MeshMaterialBinding(0, material) }));
     }
 
     /// <summary>Takes the current area's mesh, props and actors out of use; they are released after the next publish.</summary>

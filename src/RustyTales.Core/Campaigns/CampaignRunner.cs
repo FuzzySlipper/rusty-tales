@@ -749,6 +749,12 @@ public sealed partial class CampaignRunner
             case "inspect" when words.Length == 3 && int.TryParse(words[1], out int inspectX) && int.TryParse(words[2], out int inspectY):
                 InspectCell(inspectX, inspectY, facts);
                 break;
+            case "tick" when words.Length == 1:
+                TickSimulation(1, dice, facts);
+                break;
+            case "tick" when words.Length == 2 && int.TryParse(words[1], out int tickCount) && tickCount >= 1:
+                TickSimulation(tickCount, dice, facts);
+                break;
             case "view" when words.Length == 2 && TryResolveMemberToken(_state.Party, words[1], out int viewedMember):
                 View(viewedMember, facts);
                 break;
@@ -999,6 +1005,12 @@ public sealed partial class CampaignRunner
             DispelAntiMagicConditions(facts);
         }
 
+        ResolveProjectilesAtPartyCell(dice, facts);
+        if (_state.Ended || IsAwaitingInput())
+        {
+            return;
+        }
+
         AdvanceStep(dice, facts);
         Definition beforeStepArea = _state.Area;
         int beforeStepX = _state.X;
@@ -1018,7 +1030,8 @@ public sealed partial class CampaignRunner
         if (!steppedAway
             && !_state.Ended
             && !IsAwaitingInput()
-            && _state.Area == beforeStepArea)
+            && _state.Area == beforeStepArea
+            && !EvaluateClock(_state.Area).IsPhased)
         {
             contactEventRan = AdvanceActors(dice, facts);
         }
@@ -1036,7 +1049,8 @@ public sealed partial class CampaignRunner
         }
     }
 
-    private bool IsAwaitingInput()
+    /// <summary>Returns <see langword="true"/> while the campaign is waiting on a modal menu, shop, temple, training, tavern, vault, conversation, or combat prompt.</summary>
+    public bool IsAwaitingInput()
     {
         return _state.PendingCombat is not null
             || _state.PendingMenu is not null

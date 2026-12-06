@@ -64,6 +64,7 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
 
         changed |= _session.Installer.Tick(_engine);
         changed |= _session.Hosting.Tick(_engine);
+        changed |= _session.AdvancePhasedClock(_engine, update.Facts.HostElapsedSeconds);
         _session.Wake.Tick(_engine);
         if (_session.Installer.LibraryChanged)
         {

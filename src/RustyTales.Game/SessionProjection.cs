@@ -143,8 +143,34 @@ internal static partial class SessionProjection
             };
             AreaLighting lighting = runner.EvaluateLighting();
             AreaMapVisibility mapVisibility = runner.EvaluateMapVisibility(state.Area, lighting);
+            AreaClock clock = runner.EvaluateClock(state.Area);
+            int? frontRowSize = runner.FrontRowSize();
             projection["map"] = runner.RenderPlayerMap(mapVisibility);
             projection["mapFog"] = MapFog(runner, mapVisibility);
+            projection["clock"] = new JsonObject
+            {
+                ["mode"] = clock.Mode,
+                ["tickMs"] = clock.TickMs,
+                ["partyCooldownTicks"] = clock.PartyCooldownTicks,
+                ["hostileCooldownTicks"] = clock.HostileCooldownTicks,
+                ["paused"] = session.ClockPaused,
+                ["elapsedTicks"] = state.ElapsedTicks,
+                ["frontRowSize"] = frontRowSize,
+            };
+            projection["projectiles"] = new JsonArray(runner.ProjectilesInArea(state.Area)
+                .Where(proj => !runner.IsDarkAtParty()
+                    && runner.IsCellVisible(proj.X, proj.Y, lighting)
+                    && mapVisibility.IsVisible(proj.X, proj.Y))
+                .Select(proj => (JsonNode)new JsonObject
+                {
+                    ["id"] = proj.Id,
+                    ["x"] = proj.X,
+                    ["y"] = proj.Y,
+                    ["direction"] = Facings.Name(proj.Direction),
+                    ["fromParty"] = proj.FromParty,
+                    ["source"] = proj.SourceName,
+                    ["damageType"] = proj.DamageType,
+                }).ToArray());
             projection["menu"] = new JsonArray(runner.MenuOptions().Select(option => (JsonNode)new JsonObject
             {
                 ["number"] = option.Number,
@@ -348,7 +374,18 @@ internal static partial class SessionProjection
                     ["prices"] = new JsonArray(service.Prices.Select(price => (JsonNode)JsonValue.Create(price)!).ToArray()),
                 }).ToArray()),
             } : null;
-            projection["party"] = new JsonArray(state.Party.Select(character => (JsonNode)Member(session.Set!.Rules!, character, imageUrl, runner)).ToArray());
+            projection["party"] = new JsonArray(state.Party.Select((character, index) =>
+            {
+                JsonObject m = Member(session.Set!.Rules!, character, imageUrl, runner);
+                m["cooldown"] = state.CooldownOf(character);
+                m["maxCooldown"] = clock.IsPhased ? clock.PartyCooldownTicks : 0;
+                if (frontRowSize is int front)
+                {
+                    m["row"] = index < front ? "front" : "back";
+                }
+
+                return (JsonNode)m;
+            }).ToArray());
             projection["inventory"] = new JsonArray(state.Inventory.Copies
                 .GroupBy(copy => (copy.Item.QualifiedId, copy.DisplayName, copy.Identified))
                 .Select(copies => (JsonNode)new JsonObject

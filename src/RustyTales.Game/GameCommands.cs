@@ -440,6 +440,17 @@ internal static class GameCommands
                 case "play":
                     session.Execute(engine, Text(payload, "command"));
                     break;
+                case "pause":
+                    if (payload.TryGetProperty("paused", out JsonElement pausedEl) && pausedEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                    {
+                        session.SetClockPaused(pausedEl.GetBoolean());
+                    }
+                    else
+                    {
+                        session.ToggleClockPaused();
+                    }
+
+                    break;
                 case "inventory":
                     session.ShowInventory(payload.TryGetProperty("member", out JsonElement shown) && shown.ValueKind == JsonValueKind.Number ? shown.GetInt32() : null);
                     break;

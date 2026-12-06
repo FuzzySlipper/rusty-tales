@@ -5,14 +5,20 @@ import { element, button } from '../dom.js';
  * area/coordinates, Game menu button (which now houses Workbench), and a slim
  * sub-row for day/turn status plus any `slot: "top"` campaign HUD readouts.
  */
-export function createStatus(ui) {
+export function createStatus(ui, send) {
   const compass = element('span', { class: 'gb-compass', 'aria-hidden': 'true' });
   const where = element('output', { class: 'gb-where', id: 'rusty-tales-status', 'aria-live': 'polite' });
+  const clockBtn = button('▶ Live', () => send?.({ action: 'pause' }), {
+    id: 'rusty-tales-clock-toggle',
+    class: 'gb-clock-btn',
+    title: 'Pause or resume phased real-time clock (Space)',
+    hidden: '',
+  });
   const menu = button('≡ Menu', () => ui.toggle({ kind: 'menu' }), {
     class: 'gb-status-menu',
     title: 'Save, Workbench, quit, skin and layout',
   });
-  const topRow = element('div', { class: 'gb-status-row' }, compass, where, menu);
+  const topRow = element('div', { class: 'gb-status-row' }, compass, where, clockBtn, menu);
 
   const meta = element('span', { class: 'gb-muted gb-status-day' });
   const topHud = element('div', { class: 'gb-status-hud', hidden: '' });
@@ -33,6 +39,15 @@ export function createStatus(ui) {
     compass.hidden = !facing;
     compass.textContent = facing ? facing[0].toUpperCase() : '';
     compass.title = facing ? `Facing ${facing}` : '';
+
+    const phased = view.screen === 'play' && view.clock?.mode === 'phased';
+    clockBtn.hidden = !phased;
+    if (phased) {
+      const paused = Boolean(view.clock?.paused);
+      clockBtn.textContent = paused ? '⏸ Paused' : '▶ Live';
+      clockBtn.dataset.state = paused ? 'paused' : 'live';
+      clockBtn.title = paused ? 'Resume phased real-time clock (Space)' : 'Pause phased real-time clock (Space)';
+    }
 
     // At a hosted table, who the party is waiting for comes first.
     const day = view.screen === 'play' ? `Day ${(view.elapsedDays ?? 0) + 1}` : view.fight?.done ? 'Fight over' : '';

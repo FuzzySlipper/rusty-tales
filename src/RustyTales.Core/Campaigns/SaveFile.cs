@@ -28,7 +28,7 @@ public static class SaveFile
 
     private static readonly string[] Fields =
     [
-        "format", "modules", "extensions", "campaign", "seed", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "found_secrets", "opened_doors", "opened_cells", "closed_cells", "explored_cells", "fired", "pending_menu", "pending_ask", "ask_keywords", "actor_positions", "actor_waypoints", "actor_stations", "actor_combatants", "pending_check", "pending_pay", "selected_member", "pending_loot", "pending_events", "pending_shop", "pending_temple", "pending_training", "pending_tavern", "pending_vault", "vault_items", "vault_balances", "pending_combat", "elapsed_days", "elapsed_steps", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs", "roster", "stranded",
+        "format", "modules", "extensions", "campaign", "seed", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "found_secrets", "opened_doors", "opened_cells", "closed_cells", "explored_cells", "fired", "pending_menu", "pending_ask", "ask_keywords", "actor_positions", "actor_waypoints", "actor_stations", "actor_combatants", "pending_check", "pending_pay", "selected_member", "pending_loot", "pending_events", "pending_shop", "pending_temple", "pending_training", "pending_tavern", "pending_vault", "vault_items", "vault_balances", "pending_combat", "elapsed_days", "elapsed_steps", "elapsed_ticks", "projectile_sequence", "member_cooldowns", "projectiles", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs", "roster", "stranded",
     ];
 
     public static string ToJson(CampaignState state, ModuleSet set) => ToJson(state, set, state.PendingCombat);
@@ -413,6 +413,54 @@ public static class SaveFile
             if (state.ElapsedSteps > 0)
             {
                 writer.WriteNumber("elapsed_steps", state.ElapsedSteps);
+            }
+
+            if (state.ElapsedTicks > 0)
+            {
+                writer.WriteNumber("elapsed_ticks", state.ElapsedTicks);
+            }
+
+            if (state.ProjectileSequence > 0)
+            {
+                writer.WriteNumber("projectile_sequence", state.ProjectileSequence);
+            }
+
+            if (state.Party.Any(member => state.CooldownOf(member) > 0))
+            {
+                writer.WriteStartArray("member_cooldowns");
+                foreach (Character partyMember in state.Party)
+                {
+                    writer.WriteNumberValue(state.CooldownOf(partyMember));
+                }
+
+                writer.WriteEndArray();
+            }
+
+            if (state.Projectiles.Count > 0)
+            {
+                writer.WriteStartArray("projectiles");
+                foreach (MapProjectile proj in state.Projectiles)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("id", proj.Id);
+                    writer.WriteString("area", proj.Area.QualifiedId);
+                    writer.WriteNumber("x", proj.X);
+                    writer.WriteNumber("y", proj.Y);
+                    writer.WriteString("direction", Facings.Name(proj.Direction));
+                    writer.WriteBoolean("from_party", proj.FromParty);
+                    writer.WriteString("source", proj.SourceName);
+                    writer.WriteNumber("damage", proj.Damage);
+                    writer.WriteString("damage_type", proj.DamageType);
+                    writer.WriteNumber("range_left", proj.RangeLeft);
+                    if (proj.Sprite is not null)
+                    {
+                        writer.WriteString("sprite", proj.Sprite.QualifiedId);
+                    }
+
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndArray();
             }
             writer.WriteString("picture", state.Picture?.QualifiedId);
             writer.WriteString("music", state.Music?.QualifiedId);
@@ -1059,6 +1107,95 @@ public static class SaveFile
                 }
             }
 
+            if (root.TryGetProperty("elapsed_ticks", out JsonElement elapsedTicks))
+            {
+                if (elapsedTicks.ValueKind != JsonValueKind.Number || !elapsedTicks.TryGetInt64(out long ticks) || ticks < 0)
+                {
+                    Error("$.elapsed_ticks", "elapsed_ticks must be a nonnegative whole number of ticks.");
+                }
+                else
+                {
+                    state.ElapsedTicks = ticks;
+                }
+            }
+
+            if (root.TryGetProperty("projectile_sequence", out JsonElement projSeq))
+            {
+                if (projSeq.ValueKind != JsonValueKind.Number || !projSeq.TryGetInt64(out long seq) || seq < 0)
+                {
+                    Error("$.projectile_sequence", "projectile_sequence must be a nonnegative whole number.");
+                }
+                else
+                {
+                    state.ProjectileSequence = seq;
+                }
+            }
+
+            if (root.TryGetProperty("projectiles", out JsonElement projectilesEl))
+            {
+                if (projectilesEl.ValueKind != JsonValueKind.Array)
+                {
+                    Error("$.projectiles", "projectiles must be an array of active map projectiles.");
+                }
+                else
+                {
+                    int pi = 0;
+                    foreach (JsonElement pEl in projectilesEl.EnumerateArray())
+                    {
+                        string pPath = $"$.projectiles[{pi}]";
+                        if (pEl.ValueKind != JsonValueKind.Object)
+                        {
+                            Error(pPath, "Each projectile must be a JSON object.");
+                            pi++;
+                            continue;
+                        }
+
+                        Definition? pArea = pEl.TryGetProperty("area", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.String
+                            ? set.Rules!.Find(DefinitionTypes.Area, aEl.GetString()!, out _)
+                            : null;
+                        string? pId = pEl.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() : null;
+                        string? pDirStr = pEl.TryGetProperty("direction", out JsonElement dirEl) && dirEl.ValueKind == JsonValueKind.String ? dirEl.GetString() : null;
+                        string? pSrc = pEl.TryGetProperty("source", out JsonElement srcEl) && srcEl.ValueKind == JsonValueKind.String ? srcEl.GetString() : null;
+                        string pDmgType = pEl.TryGetProperty("damage_type", out JsonElement dtEl) && dtEl.ValueKind == JsonValueKind.String ? dtEl.GetString()! : "physical";
+                        Definition? pSprite = pEl.TryGetProperty("sprite", out JsonElement spEl) && spEl.ValueKind == JsonValueKind.String
+                            ? set.Rules!.Find(DefinitionTypes.Asset, spEl.GetString()!, out _)
+                            : null;
+
+                        if (pArea is null
+                            || string.IsNullOrWhiteSpace(pId)
+                            || pDirStr is null || !Facings.TryParse(pDirStr, out Facing pDir)
+                            || string.IsNullOrWhiteSpace(pSrc)
+                            || !pEl.TryGetProperty("x", out JsonElement xEl) || xEl.ValueKind != JsonValueKind.Number || !xEl.TryGetInt32(out int px)
+                            || !pEl.TryGetProperty("y", out JsonElement yEl) || yEl.ValueKind != JsonValueKind.Number || !yEl.TryGetInt32(out int py)
+                            || !pEl.TryGetProperty("from_party", out JsonElement fpEl) || fpEl.ValueKind is not (JsonValueKind.True or JsonValueKind.False)
+                            || !pEl.TryGetProperty("damage", out JsonElement dmgEl) || dmgEl.ValueKind != JsonValueKind.Number || !dmgEl.TryGetDecimal(out decimal pDmg) || pDmg < 0
+                            || !pEl.TryGetProperty("range_left", out JsonElement rlEl) || rlEl.ValueKind != JsonValueKind.Number || !rlEl.TryGetInt32(out int pRange) || pRange < 0)
+                        {
+                            Error(pPath, "Invalid map projectile entry.");
+                        }
+                        else
+                        {
+                            state.Projectiles.Add(new MapProjectile
+                            {
+                                Id = pId,
+                                Area = pArea,
+                                X = px,
+                                Y = py,
+                                Direction = pDir,
+                                FromParty = fpEl.GetBoolean(),
+                                SourceName = pSrc,
+                                Damage = pDmg,
+                                DamageType = pDmgType,
+                                RangeLeft = pRange,
+                                Sprite = pSprite,
+                            });
+                        }
+
+                        pi++;
+                    }
+                }
+            }
+
             if (!root.TryGetProperty("pending_training", out JsonElement training) || training.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
             {
                 Error("$.pending_training", "pending_training must be a training event ID, or null.");
@@ -1597,6 +1734,31 @@ public static class SaveFile
                 }
 
                 member++;
+            }
+
+            if (root.TryGetProperty("member_cooldowns", out JsonElement memberCooldowns))
+            {
+                if (memberCooldowns.ValueKind != JsonValueKind.Array)
+                {
+                    Error("$.member_cooldowns", "member_cooldowns must be an array of nonnegative tick counts.");
+                }
+                else
+                {
+                    int ci = 0;
+                    foreach (JsonElement cdEl in memberCooldowns.EnumerateArray())
+                    {
+                        if (cdEl.ValueKind != JsonValueKind.Number || !cdEl.TryGetInt32(out int cd) || cd < 0)
+                        {
+                            Error($"$.member_cooldowns[{ci}]", "Each member cooldown must be a nonnegative whole number.");
+                        }
+                        else if (ci < state.Party.Count && cd > 0)
+                        {
+                            state.SetCooldown(state.Party[ci], cd);
+                        }
+
+                        ci++;
+                    }
+                }
             }
 
             if (!root.TryGetProperty("absent_npcs", out JsonElement absent) || absent.ValueKind != JsonValueKind.Array)

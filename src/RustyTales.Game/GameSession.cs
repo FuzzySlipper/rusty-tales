@@ -118,6 +118,76 @@ internal sealed class GameSession(ModuleLibrary library)
 
     private int? _inventoryMember;
 
+    /// <summary>Whether automatic phased real-time ticking is paused by the player.</summary>
+    public bool ClockPaused { get; private set; }
+
+    private double _tickAccumulator;
+
+    public void SetClockPaused(bool paused)
+    {
+        ClockPaused = paused;
+        if (paused)
+        {
+            _tickAccumulator = 0;
+        }
+    }
+
+    public void ToggleClockPaused() => SetClockPaused(!ClockPaused);
+
+    /// <summary>
+    /// Advances the phased real-time clock from Engine-admitted update elapsed time.
+    /// Returns <see langword="true"/> when at least one discrete Core tick ran.
+    /// </summary>
+    public bool AdvancePhasedClock(IEngineContext engine, double hostElapsedSeconds)
+    {
+        if (Screen != Screen.Play
+            || Runner is not CampaignRunner runner
+            || ClockPaused
+            || InventoryMember is not null
+            || runner.IsAwaitingInput()
+            || runner.State.Ended
+            || hostElapsedSeconds <= 0)
+        {
+            _tickAccumulator = 0;
+            return false;
+        }
+
+        AreaClock clock = runner.EvaluateClock();
+        if (!clock.IsPhased)
+        {
+            _tickAccumulator = 0;
+            return false;
+        }
+
+        double interval = clock.TickMs / 1000.0;
+        _tickAccumulator += Math.Min(hostElapsedSeconds, 0.25);
+        bool ticked = false;
+        int guard = 0;
+        while (_tickAccumulator >= interval && guard < 2)
+        {
+            _tickAccumulator -= interval;
+            guard++;
+            if (Screen != Screen.Play || runner.IsAwaitingInput() || runner.State.Ended)
+            {
+                break;
+            }
+
+            try
+            {
+                Record(null, runner.Execute("tick", DeterministicRandom.Shared));
+                SyncCombat(engine);
+                ticked = true;
+            }
+            catch (RuleFailure failure)
+            {
+                Notes.Add(Describe(failure.Diagnostic));
+                break;
+            }
+        }
+
+        return ticked;
+    }
+
     /// <summary>Opens the inventory on a party member, or closes it with null.</summary>
     public void ShowInventory(int? member)
     {
@@ -1288,6 +1358,22 @@ internal sealed class GameSession(ModuleLibrary library)
             return;
         }
 
+        string trimmed = command.Trim();
+        if (string.Equals(trimmed, "pause", StringComparison.OrdinalIgnoreCase))
+        {
+            SetClockPaused(true);
+            Log.Add("Phased clock paused.");
+            return;
+        }
+
+        if (string.Equals(trimmed, "resume", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "unpause", StringComparison.OrdinalIgnoreCase))
+        {
+            SetClockPaused(false);
+            Log.Add("Phased clock resumed.");
+            return;
+        }
+
         try
         {
             Record(command, Runner!.Execute(command, DeterministicRandom.Shared));
@@ -1695,6 +1781,7 @@ internal sealed class GameSession(ModuleLibrary library)
         _shownCombatFacts = 0;
         _shownCombatKey = null;
         _inventoryMember = null;
+        SetClockPaused(false);
         Screen = Screen.Title;
         Runner = null;
         Set = null;

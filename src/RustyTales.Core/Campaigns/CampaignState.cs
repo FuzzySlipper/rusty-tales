@@ -42,6 +42,32 @@ public sealed class ActorCombatantState
     public bool Defeated { get; set; }
 }
 
+/// <summary>An active corridor projectile advancing 1 cell per phased tick in an area.</summary>
+public sealed class MapProjectile
+{
+    public required string Id { get; init; }
+
+    public required Definition Area { get; init; }
+
+    public int X { get; set; }
+
+    public int Y { get; set; }
+
+    public Facing Direction { get; init; }
+
+    public bool FromParty { get; init; }
+
+    public required string SourceName { get; init; }
+
+    public decimal Damage { get; init; }
+
+    public string DamageType { get; init; } = "physical";
+
+    public int RangeLeft { get; set; }
+
+    public Definition? Sprite { get; init; }
+}
+
 /// <summary>Everything about a campaign in progress: the one mutable owner of play state.</summary>
 public sealed class CampaignState
 {
@@ -324,6 +350,32 @@ public sealed class CampaignState
 
     /// <summary>Total exploration steps taken across areas, used for step-duration conditions and wandering checks.</summary>
     public long ElapsedSteps { get; set; }
+
+    /// <summary>Total discrete phased real-time ticks elapsed in this campaign.</summary>
+    public long ElapsedTicks { get; set; }
+
+    /// <summary>Monotonic sequence for deterministic on-map projectile IDs.</summary>
+    public long ProjectileSequence { get; set; }
+
+    /// <summary>Per-character integer action cooldowns (in phased ticks), preserved across party reorders.</summary>
+    public Dictionary<Character, int> MemberCooldowns { get; } = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>Active on-map corridor projectiles currently in flight.</summary>
+    public List<MapProjectile> Projectiles { get; } = [];
+
+    public int CooldownOf(Character character) => MemberCooldowns.TryGetValue(character, out int cd) && cd > 0 ? cd : 0;
+
+    public void SetCooldown(Character character, int ticks)
+    {
+        if (ticks <= 0)
+        {
+            MemberCooldowns.Remove(character);
+        }
+        else
+        {
+            MemberCooldowns[character] = ticks;
+        }
+    }
 
     /// <summary>The picture the latest event showed, until the party moves or another replaces it.</summary>
     public Definition? Picture { get; set; }

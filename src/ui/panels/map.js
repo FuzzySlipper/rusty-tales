@@ -266,7 +266,7 @@ function renderOverflowBadge(box, overflow) {
  * into a vector SVG minimap with dynamically scaled mob/NPC icons and
  * interactive hit targets for visible occupied squares.
  */
-function renderMinimapSvg(svg, ascii, mapFog, actors, onHoverCell, onLeaveCell) {
+function renderMinimapSvg(svg, ascii, mapFog, actors, projectiles, onHoverCell, onLeaveCell) {
   const lines = (ascii ?? '').split('\n').filter((line) => line.length > 0);
   if (lines.length < 3 || lines.length % 2 === 0 || (lines[0].length - 1) % 3 !== 0) {
     svg.replaceChildren();
@@ -292,6 +292,7 @@ function renderMinimapSvg(svg, ascii, mapFog, actors, onHoverCell, onLeaveCell) 
   const visibleWalls = [];
   const visibleDoors = [];
   const actorIcons = [];
+  const projectileMarkers = [];
   const markers = [];
   const hitTargets = [];
 
@@ -426,6 +427,26 @@ function renderMinimapSvg(svg, ascii, mapFog, actors, onHoverCell, onLeaveCell) 
     }
   }
 
+  if (Array.isArray(projectiles)) {
+    for (const proj of projectiles) {
+      if (!proj || typeof proj.x !== 'number' || typeof proj.y !== 'number') {
+        continue;
+      }
+      if (cellState(proj.x, proj.y) !== 'v') {
+        continue;
+      }
+      const mx = pad + proj.x * cell + cell / 2;
+      const my = pad + proj.y * cell + cell / 2;
+      const angle = proj.direction === 'north' ? 0 : proj.direction === 'east' ? 90 : proj.direction === 'south' ? 180 : 270;
+      projectileMarkers.push(svgElement('polygon', {
+        points: `${mx},${my - 4.6} ${mx + 3.4},${my + 3.6} ${mx},${my + 1.6} ${mx - 3.4},${my + 3.6}`,
+        transform: angle === 0 ? undefined : `rotate(${angle} ${mx} ${my})`,
+        class: proj.fromParty ? 'gb-map-proj gb-map-proj-party' : 'gb-map-proj gb-map-proj-hostile',
+        'data-projectile-id': proj.id ?? '',
+      }));
+    }
+  }
+
   svg.replaceChildren(
     ...exploredFloors,
     ...visibleFloors,
@@ -434,6 +455,7 @@ function renderMinimapSvg(svg, ascii, mapFog, actors, onHoverCell, onLeaveCell) 
     ...visibleWalls,
     ...visibleDoors,
     ...actorIcons,
+    ...projectileMarkers,
     ...markers,
     ...hitTargets,
   );
@@ -570,14 +592,16 @@ export function createMap(onPickTarget = null) {
       const ascii = view.map ?? '';
       const fog = view.mapFog ?? null;
       const actors = Array.isArray(view.actors) ? view.actors : [];
+      const projectiles = Array.isArray(view.projectiles) ? view.projectiles : [];
       const fogKey = fog?.enabled && Array.isArray(fog.rows) ? fog.rows.join('\n') : '';
       const actorsKey = actors
         .map((a) => `${a.id}@${a.x},${a.y}:${a.hostile ? 1 : 0}:${a.count ?? 1}:${a.hp ?? ''}/${a.maxHp ?? ''}:${a.iconPicture?.url ?? ''}`)
         .join('|');
-      const renderKey = `${ascii}\0${fogKey}\0${actorsKey}`;
+      const projKey = projectiles.map((p) => `${p.id}@${p.x},${p.y}:${p.direction}:${p.fromParty ? 1 : 0}`).join('|');
+      const renderKey = `${ascii}\0${fogKey}\0${actorsKey}\0${projKey}`;
       if (renderKey !== lastRenderKey) {
         lastRenderKey = renderKey;
-        lastActorsByCell = renderMinimapSvg(map, ascii, fog, actors, showTooltip, leaveCell);
+        lastActorsByCell = renderMinimapSvg(map, ascii, fog, actors, projectiles, showTooltip, leaveCell);
         if (hoveredCellKey) {
           const nextOccupants = lastActorsByCell.get(hoveredCellKey);
           const nextHit = map.querySelector(`.gb-map-cell-hit[data-cell-x="${hoveredCellKey.split(',')[0]}"][data-cell-y="${hoveredCellKey.split(',')[1]}"]`);

@@ -155,6 +155,16 @@ public static class DefinitionReader
                 {
                     Error("campaign.max_actors_per_cell", "$.max_actors_per_cell", "Campaign max_actors_per_cell must be at least 1.");
                 }
+
+                if (root.TryGetProperty("front_row_size", out JsonElement campFrontRow) && campFrontRow.GetInt32() < 1)
+                {
+                    Error("campaign.front_row_size", "$.front_row_size", "Campaign front_row_size must be at least 1.");
+                }
+
+                if (root.TryGetProperty("clock", out JsonElement campClock))
+                {
+                    CheckClock(campClock, "campaign.clock");
+                }
             }
 
             if (type == DefinitionTypes.Item && diagnostics.Count == _errorsBefore)
@@ -968,6 +978,11 @@ public static class DefinitionReader
                 Error("area.max_actors_per_cell", "$.max_actors_per_cell", "Area max_actors_per_cell must be at least 1.");
             }
 
+            if (root.TryGetProperty("clock", out JsonElement areaClock))
+            {
+                CheckClock(areaClock, "area.clock");
+            }
+
             if (root.TryGetProperty("exits", out JsonElement exits))
             {
                 foreach (JsonProperty side in exits.EnumerateObject())
@@ -1145,6 +1160,24 @@ public static class DefinitionReader
 
                 JsonElement at = entry.Value.GetProperty("at");
                 CheckInside(width, height, at[0].GetInt32(), at[1].GetInt32(), $"$.entries.{entry.Name}.at");
+            }
+        }
+
+        private void CheckClock(JsonElement clock, string rule)
+        {
+            if (clock.TryGetProperty("tick_ms", out JsonElement tickMs) && tickMs.GetInt32() < 100)
+            {
+                Error(rule, "$.clock.tick_ms", "Clock tick_ms must be at least 100 ms.");
+            }
+
+            if (clock.TryGetProperty("party_cooldown_ticks", out JsonElement partyCd) && partyCd.GetInt32() < 1)
+            {
+                Error(rule, "$.clock.party_cooldown_ticks", "Clock party_cooldown_ticks must be at least 1.");
+            }
+
+            if (clock.TryGetProperty("hostile_cooldown_ticks", out JsonElement hostileCd) && hostileCd.GetInt32() < 1)
+            {
+                Error(rule, "$.clock.hostile_cooldown_ticks", "Clock hostile_cooldown_ticks must be at least 1.");
             }
         }
 

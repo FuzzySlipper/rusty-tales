@@ -307,7 +307,7 @@ img.gb-picture { object-fit: contain; }
 [data-tales-panel] input, [data-tales-panel] select { background: var(--gb-inset); color: var(--gb-text); border: 1px solid var(--gb-border); padding: .1em .3em; }
 
 /* Status strip (narrowed to the side column in standard/ultrawide) */
-.gb-status { grid-area: status; flex-direction: column; align-items: stretch; gap: .25em; padding: .28em .5em; overflow: hidden; }
+.gb-status { grid-area: status; z-index: 1; flex-direction: column; align-items: stretch; gap: .25em; padding: .28em .5em; overflow: hidden; }
 .gb-status-row { display: flex; align-items: center; gap: .45em; min-width: 0; white-space: nowrap; }
 .gb-status .gb-where { flex: 1; color: var(--gb-accent); overflow: hidden; text-overflow: ellipsis; min-width: 0; font-size: .92em; font-weight: 600; }
 .gb-status-menu { flex: none; padding: .12em .48em; font-size: .88em; }
@@ -432,7 +432,28 @@ img.gb-picture { object-fit: contain; }
 .gb-card { display: flex; flex-direction: column; width: 100%; min-width: 0; border: 2px solid var(--gb-border); background: var(--gb-inset); padding: 0; text-align: center; box-shadow: none; }
 .gb-card.gb-acting { outline: 2px solid var(--gb-accent); outline-offset: 1px; }
 .gb-card.gb-down { filter: grayscale(1) brightness(.6); }
-.gb-card .gb-face { aspect-ratio: 1; display: grid; place-items: center; overflow: hidden; font-size: 1.6em; color: var(--gb-muted); padding: 2px; }
+.gb-card .gb-face { position: relative; aspect-ratio: 1; display: grid; place-items: center; overflow: hidden; font-size: 1.6em; color: var(--gb-muted); padding: 2px; }
+.gb-card-row-badge {
+  position: absolute; top: 2px; left: 2px; font-size: 9px; font-weight: 800; line-height: 1;
+  padding: 2px 4px; border-radius: 2px; font-family: var(--gb-mono-font);
+  border: 1px solid rgba(255, 255, 255, 0.25); pointer-events: none;
+}
+.gb-card-row-front { background: rgba(230, 180, 80, 0.28); color: #ffe49e; border-color: rgba(230, 180, 80, 0.72); }
+.gb-card-row-back { background: rgba(94, 180, 242, 0.24); color: #b9e3ff; border-color: rgba(94, 180, 242, 0.65); }
+.gb-card-cd-pill {
+  position: absolute; bottom: 2px; right: 2px; font-size: 9px; font-weight: 800; line-height: 1;
+  padding: 2px 4px; border-radius: 2px; font-family: var(--gb-mono-font);
+  background: rgba(22, 14, 6, 0.88); color: #ffd166; border: 1px solid rgba(230, 180, 80, 0.75); pointer-events: none;
+}
+.gb-card.gb-recovering .gb-face > img { filter: brightness(0.72) saturate(0.75); }
+.gb-cd-bar { height: .22em; background: rgba(255, 209, 102, 0.14); flex: none; }
+.gb-cd-bar i { display: block; height: 100%; background: var(--gb-warn); transition: width .15s linear; }
+.gb-clock-btn {
+  flex: none; padding: .14em .5em; font-size: .78em; font-weight: 700; border-radius: 3px;
+  font-family: var(--gb-mono-font); letter-spacing: .02em;
+}
+.gb-clock-btn[data-state="live"] { color: #63e6be; border-color: rgba(71, 207, 168, 0.65); background: rgba(15, 49, 43, 0.82); }
+.gb-clock-btn[data-state="paused"] { color: #ffd166; border-color: rgba(230, 180, 80, 0.75); background: rgba(45, 34, 12, 0.88); }
 .gb-card .gb-face > * { max-width: 100%; max-height: 100%; }
 .gb-card .gb-face > img.gb-fill { width: 100%; height: 100%; object-fit: contain; }
 .gb-card .gb-name { padding: .05em .2em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: color-mix(in srgb, var(--gb-border) 55%, #000); color: var(--gb-text); }
@@ -455,6 +476,8 @@ img.gb-picture { object-fit: contain; }
 .gb-map-door { stroke: var(--gb-accent); stroke-width: 3.5; stroke-linecap: butt; }
 .gb-map-door.gb-map-explored { stroke: color-mix(in srgb, var(--gb-accent) 40%, var(--gb-inset)); stroke-width: 2.8; }
 .gb-map-player { fill: var(--gb-accent); stroke: var(--gb-inset); stroke-width: 1; }
+.gb-map-proj-party { fill: #5ef2ff; stroke: #072228; stroke-width: .9; }
+.gb-map-proj-hostile { fill: #ff5e3a; stroke: #290a06; stroke-width: .9; }
 .gb-map-actor-bg.gb-map-actor-hostile { fill: #3b1218; stroke: #eb5d5d; stroke-width: 1.05; }
 .gb-map-actor-bg.gb-map-actor-friendly { fill: #0f312b; stroke: #47cfa8; stroke-width: 1.05; }
 .gb-map-actor-bg.gb-map-actor-neutral { fill: #2d2410; stroke: var(--gb-accent); stroke-width: 1.05; }

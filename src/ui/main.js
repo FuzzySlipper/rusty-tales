@@ -75,7 +75,7 @@ export function mountProductUi(root, context) {
     }
   };
 
-  const status = createStatus(ui);
+  const status = createStatus(ui, send);
   const log = createLog(send, ui);
   const portraits = createPortraits(send, ui);
   const controls = createControls(send, ui);
@@ -215,6 +215,22 @@ export function mountProductUi(root, context) {
     }
   };
 
+  const onSpacePause = (ev) => {
+    if (ev.code !== 'Space' || ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) {
+      return;
+    }
+    if (open !== null || lastView?.screen !== 'play' || lastView?.clock?.mode !== 'phased') {
+      return;
+    }
+    const tag = ev.target?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON' || ev.target?.isContentEditable) {
+      return;
+    }
+    ev.preventDefault();
+    send({ action: 'pause' });
+  };
+  window.addEventListener('keydown', onSpacePause);
+
   let unsubscribe;
   const projection = context?.projection;
   if (projection?.subscribe !== undefined) {
@@ -227,6 +243,7 @@ export function mountProductUi(root, context) {
 
   return Object.freeze({
     dispose: () => {
+      window.removeEventListener('keydown', onSpacePause);
       unsubscribe?.();
       resized.disconnect();
       removeAnchor?.();

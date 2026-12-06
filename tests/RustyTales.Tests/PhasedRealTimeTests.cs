@@ -1,0 +1,588 @@
+using System.IO.Compression;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Rusty.Engine;
+using Rusty.Engine.Testing;
+using RustyTales.Cli;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Modules;
+using RustyTales.Core.Rules;
+using RustyTales.Game;
+using Xunit;
+
+namespace RustyTales.Tests;
+
+public sealed class PhasedRealTimeTests
+{
+    private static byte[] SolidPng(int width, int height, byte r, byte g, byte b)
+    {
+        using MemoryStream raw = new();
+        for (int y = 0; y < height; y++)
+        {
+            raw.WriteByte(0);
+            for (int x = 0; x < width; x++)
+            {
+                raw.Write([r, g, b, 255]);
+            }
+        }
+
+        using MemoryStream compressed = new();
+        using (ZLibStream zlib = new(compressed, CompressionLevel.Fastest, leaveOpen: true))
+        {
+            zlib.Write(raw.ToArray());
+        }
+
+        using MemoryStream png = new();
+        png.Write([137, 80, 78, 71, 13, 10, 26, 10]);
+        WriteChunk(png, "IHDR",
+        [
+            (byte)(width >> 24), (byte)(width >> 16), (byte)(width >> 8), (byte)width,
+            (byte)(height >> 24), (byte)(height >> 16), (byte)(height >> 8), (byte)height,
+            8, 6, 0, 0, 0,
+        ]);
+        WriteChunk(png, "IDAT", compressed.ToArray());
+        WriteChunk(png, "IEND", []);
+        return png.ToArray();
+    }
+
+    private static void WriteChunk(Stream dst, string type, byte[] data)
+    {
+        byte[] typeBytes = Encoding.ASCII.GetBytes(type);
+        dst.Write([(byte)(data.Length >> 24), (byte)(data.Length >> 16), (byte)(data.Length >> 8), (byte)data.Length]);
+        dst.Write(typeBytes);
+        dst.Write(data);
+        uint crc = 0xFFFFFFFFu;
+        foreach (byte b in typeBytes.Concat(data))
+        {
+            crc ^= b;
+            for (int i = 0; i < 8; i++)
+            {
+                crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320u : crc >> 1;
+            }
+        }
+
+        crc ^= 0xFFFFFFFFu;
+        dst.Write([(byte)(crc >> 24), (byte)(crc >> 16), (byte)(crc >> 8), (byte)crc]);
+    }
+
+    private static CampaignRunner Start(ModuleSet set, ulong seed = 42UL)
+    {
+        RuleSet rules = set.Rules!;
+        Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
+        CampaignState state = CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed);
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+        return runner;
+    }
+
+    private static void WriteFixture(
+        string root,
+        string? campaignExtra = null,
+        string? areaExtra = null,
+        string? actorsJson = null)
+    {
+        string rulesDir = Path.Combine(root, "phased-rules");
+        Directory.CreateDirectory(rulesDir);
+        File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
+            { "format": 1, "id": "phased-rules", "kind": "ruleset", "version": "1.0.0", "title": "Phased Rules", "requires": [], "provenance": "Original test fixture." }
+            """);
+        File.WriteAllText(Path.Combine(rulesDir, "rules.json"), """
+            [
+              { "type": "attribute", "id": "might", "name": "Might", "min": 1, "max": 30, "default": 14 },
+              { "type": "currency", "id": "gold", "name": "Gold" },
+              { "type": "economy", "id": "standard", "sell_fraction": 0.5 },
+              { "type": "derived", "id": "defense", "name": "Defense", "value": "10" },
+              { "type": "derived", "id": "move_speed", "name": "Speed", "value": "3" },
+              { "type": "track", "id": "hp", "name": "Hit Points", "from_levels": true },
+              { "type": "track", "id": "mp", "name": "Mana", "max": "12" },
+              {
+                "type": "character-creation",
+                "id": "standard",
+                "name": "Standard",
+                "default": true,
+                "attributes": ["might"],
+                "attribute_roll": "3d6",
+                "assignment": "in-order"
+              },
+              {
+                "type": "advancement",
+                "id": "xp_levels",
+                "name": "XP",
+                "kind": "experience",
+                "experience": "class",
+                "experience_to": "survivors",
+                "training": { "cost": "0", "currency": "gold", "days": "1" }
+              },
+              {
+                "type": "check",
+                "id": "sure_hit",
+                "name": "Strike",
+                "roll": "1d20",
+                "bonus": "100",
+                "target": "target.defense",
+                "succeeds": "at-least"
+              },
+              {
+                "type": "action",
+                "id": "weapon_strike",
+                "name": "Weapon Strike",
+                "cost": { "action": 1 },
+                "target": "enemy",
+                "range": "use.range",
+                "parameters": ["damage", "range"],
+                "check": "sure_hit",
+                "outcomes": {
+                  "success": [{ "op": "damage", "track": "hp", "amount": "use.damage", "damage_type": "physical" }]
+                }
+              },
+              {
+                "type": "action",
+                "id": "monster_attack",
+                "name": "Monster Attack",
+                "cost": { "action": 1 },
+                "target": "enemy",
+                "range": "use.range",
+                "parameters": ["damage", "range"],
+                "always": [{ "op": "damage", "track": "hp", "amount": "use.damage", "damage_type": "physical" }]
+              },
+              {
+                "type": "item",
+                "id": "sword",
+                "name": "Longsword",
+                "kind": "weapon",
+                "cost": 15,
+                "currency": "gold",
+                "weight": 3,
+                "parameters": { "damage": "6", "range": "1" }
+              },
+              {
+                "type": "item",
+                "id": "bow",
+                "name": "Short Bow",
+                "kind": "weapon",
+                "cost": 20,
+                "currency": "gold",
+                "weight": 2,
+                "parameters": { "damage": "5", "range": "4" }
+              },
+              {
+                "type": "class",
+                "id": "fighter",
+                "name": "Fighter",
+                "levels": [
+                  { "xp": 0, "hp": "30" },
+                  { "xp": 500, "hp": "1d10" }
+                ],
+                "actions": [{ "action": "weapon_strike", "from_item": "weapon" }]
+              },
+              {
+                "type": "monster",
+                "id": "goblin",
+                "name": "Goblin",
+                "xp": 15,
+                "tracks": { "hp": "20", "mp": "0" },
+                "stats": { "might": 10, "defense": 10, "move_speed": 3 },
+                "actions": [{ "action": "monster_attack", "name": "Dirk", "damage": "3", "range": "1" }]
+              },
+              {
+                "type": "monster",
+                "id": "archer",
+                "name": "Skeleton Archer",
+                "xp": 25,
+                "tracks": { "hp": "12", "mp": "0" },
+                "stats": { "might": 10, "defense": 10, "move_speed": 3 },
+                "actions": [{ "action": "monster_attack", "name": "Bone Bow", "damage": "4", "range": "4" }]
+              },
+              {
+                "type": "combat",
+                "id": "skirmish",
+                "name": "Skirmish",
+                "initiative": "1d10",
+                "initiative_by": "creature",
+                "initiative_order": "highest-first",
+                "initiative_each": "combat",
+                "round_seconds": 6,
+                "budget": [{ "id": "action", "per_turn": 1 }],
+                "track": "hp",
+                "defeated": "self.hp <= 0",
+                "presentation": "first_person"
+              }
+            ]
+            """);
+
+        string artDir = Path.Combine(root, "phased-art");
+        Directory.CreateDirectory(artDir);
+        File.WriteAllBytes(Path.Combine(artDir, "walls.png"), SolidPng(512, 128, 100, 100, 110));
+        File.WriteAllBytes(Path.Combine(artDir, "mob.png"), SolidPng(16, 16, 180, 60, 60));
+        File.WriteAllText(Path.Combine(artDir, "module.json"), """
+            { "format": 1, "id": "phased-art", "kind": "assets", "version": "1.0.0", "title": "Phased Art", "requires": [], "provenance": "Original test fixture." }
+            """);
+        File.WriteAllText(Path.Combine(artDir, "assets.json"), """
+            [
+              {
+                "type": "asset",
+                "id": "walls",
+                "media": "image",
+                "file": "walls.png",
+                "regions": {
+                  "wall": [0, 0, 128, 128],
+                  "door": [128, 0, 128, 128],
+                  "floor": [256, 0, 128, 128],
+                  "ceiling": [384, 0, 128, 128]
+                }
+              },
+              { "type": "asset", "id": "mob_sprite", "media": "sheet", "file": "mob.png", "frame_size": [16, 16], "faces": "right", "height": 1 }
+            ]
+            """);
+
+        string campDir = Path.Combine(root, "phased-camp");
+        Directory.CreateDirectory(campDir);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "phased-camp",
+              "kind": "campaign",
+              "version": "1.0.0",
+              "title": "Phased Probe",
+              "requires": [
+                { "id": "phased-rules", "version": "^1.0.0" },
+                { "id": "phased-art", "version": "^1.0.0" }
+              ],
+              "provenance": "Original test fixture."
+            }
+            """);
+
+        string campProps = string.IsNullOrWhiteSpace(campaignExtra) ? "" : $"\n    {campaignExtra.Trim().TrimEnd(',')},";
+        string areaProps = string.IsNullOrWhiteSpace(areaExtra) ? "" : $"\n    {areaExtra.Trim().TrimEnd(',')},";
+        string actors = actorsJson ?? "[]";
+
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), $$"""
+            [
+              {
+                "type": "npc",
+                "id": "h1",
+                "character": {
+                  "name": "Alden",
+                  "creation": "phased-rules:standard",
+                  "levels": [{ "class": "phased-rules:fighter", "gain": 30 }],
+                  "experience": 0,
+                  "attributes": { "might": 16 },
+                  "tracks": { "hp": { "current": 30, "max": 30 }, "mp": { "current": 12, "max": 12 } },
+                  "balances": { "gold": 50 },
+                  "equipment": ["phased-rules:sword"],
+                  "pack": [],
+                  "spells": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "npc",
+                "id": "h2",
+                "character": {
+                  "name": "Bryn",
+                  "creation": "phased-rules:standard",
+                  "levels": [{ "class": "phased-rules:fighter", "gain": 30 }],
+                  "experience": 0,
+                  "attributes": { "might": 15 },
+                  "tracks": { "hp": { "current": 30, "max": 30 }, "mp": { "current": 12, "max": 12 } },
+                  "balances": { "gold": 50 },
+                  "equipment": ["phased-rules:sword"],
+                  "pack": [],
+                  "spells": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "npc",
+                "id": "h3",
+                "character": {
+                  "name": "Cora",
+                  "creation": "phased-rules:standard",
+                  "levels": [{ "class": "phased-rules:fighter", "gain": 25 }],
+                  "experience": 0,
+                  "attributes": { "might": 12 },
+                  "tracks": { "hp": { "current": 25, "max": 25 }, "mp": { "current": 12, "max": 12 } },
+                  "balances": { "gold": 50 },
+                  "equipment": ["phased-rules:sword"],
+                  "pack": [],
+                  "spells": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "npc",
+                "id": "h4",
+                "character": {
+                  "name": "Dax",
+                  "creation": "phased-rules:standard",
+                  "levels": [{ "class": "phased-rules:fighter", "gain": 25 }],
+                  "experience": 0,
+                  "attributes": { "might": 12 },
+                  "tracks": { "hp": { "current": 25, "max": 25 }, "mp": { "current": 12, "max": 12 } },
+                  "balances": { "gold": 50 },
+                  "equipment": ["phased-rules:bow"],
+                  "pack": [],
+                  "spells": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "campaign",
+                "id": "probe",
+                "name": "Probe",{{campProps}}
+                "start": { "area": "sewer", "entry": "start" },
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["h1", "h2", "h3", "h4"]
+              },
+              {
+                "type": "area",
+                "id": "sewer",
+                "name": "Upper Sewer",
+                "wall_set": "phased-art:walls",
+                "max_actors_per_cell": 4,{{areaProps}}
+                "map": [
+                  "+--+--+--+--+--+",
+                  "|              |",
+                  "+  +  +  +  +  +",
+                  "|              |",
+                  "+--+--+--+--+--+"
+                ],
+                "entries": { "start": { "at": [0, 0], "facing": "east" } },
+                "actors": {{actors}}
+              }
+            ]
+            """);
+    }
+
+    [Fact]
+    public void SchemaDescribesAndValidatesClockAndFrontRowSize()
+    {
+        using StringWriter areaOut = new();
+        Assert.Equal(TalesCli.Ok, TalesCli.Run(["schema", "area"], areaOut, Rules.RepositoryRoot));
+        Assert.Contains("clock", areaOut.ToString(), StringComparison.Ordinal);
+
+        using StringWriter campOut = new();
+        Assert.Equal(TalesCli.Ok, TalesCli.Run(["schema", "campaign"], campOut, Rules.RepositoryRoot));
+        string campText = campOut.ToString();
+        Assert.Contains("clock", campText, StringComparison.Ordinal);
+        Assert.Contains("front_row_size", campText, StringComparison.Ordinal);
+
+        using TempModules badTick = new();
+        WriteFixture(badTick.Root, campaignExtra: """ "clock": { "mode": "phased", "tick_ms": 50 } """);
+        ModuleSet badTickSet = ModuleLoader.Load(Path.Combine(badTick.Root, "phased-camp"), [badTick.Root]);
+        Assert.Contains(badTickSet.Diagnostics, d => d.Rule == "campaign.clock");
+
+        using TempModules badFront = new();
+        WriteFixture(badFront.Root, campaignExtra: """ "front_row_size": 0 """);
+        ModuleSet badFrontSet = ModuleLoader.Load(Path.Combine(badFront.Root, "phased-camp"), [badFront.Root]);
+        Assert.Contains(badFrontSet.Diagnostics, d => d.Rule == "campaign.front_row_size");
+
+        using TempModules overridden = new();
+        WriteFixture(
+            overridden.Root,
+            campaignExtra: """ "clock": { "mode": "phased", "tick_ms": 700, "party_cooldown_ticks": 3 }, "front_row_size": 2 """,
+            areaExtra: """ "clock": { "mode": "phased", "tick_ms": 450, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 4 } """);
+        ModuleSet set = ModuleLoader.Load(Path.Combine(overridden.Root, "phased-camp"), [overridden.Root]);
+        Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.ToString())));
+        CampaignRunner runner = Start(set);
+        AreaClock clock = runner.EvaluateClock();
+        Assert.True(clock.IsPhased);
+        Assert.Equal(450, clock.TickMs);
+        Assert.Equal(2, clock.PartyCooldownTicks);
+        Assert.Equal(4, clock.HostileCooldownTicks);
+        Assert.Equal(2, runner.FrontRowSize());
+    }
+
+    [Fact]
+    public void PhasedModeCooldownsAndFrontBackRowReachWorkDeterministically()
+    {
+        using TempModules scratch = new();
+        WriteFixture(
+            scratch.Root,
+            campaignExtra: """ "clock": { "mode": "phased", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 3 }, "front_row_size": 2 """,
+            actorsJson: """
+            [
+              { "id": "goblin_1", "name": "Sewer Goblin", "at": [1, 0], "sprite": "phased-art:mob_sprite", "movement": "still", "monster": "phased-rules:goblin", "aggro_range": 4 }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(scratch.Root, "phased-camp"), [scratch.Root]);
+        Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.ToString())));
+        CampaignRunner runner = Start(set);
+
+        // Front-row member 1 (Alden) strikes immediately without triggering global goblin retaliation.
+        Assert.DoesNotContain(runner.Execute("attack 1 goblin_1", DeterministicRandom.Shared), f => f is RefusedFact);
+        Assert.Equal(2, runner.State.CooldownOf(runner.State.Party[0]));
+        Assert.Equal(0, runner.State.CooldownOf(runner.State.Party[1]));
+        Assert.Equal(30, runner.State.Party[0].Tracks["hp"].Current);
+        Assert.Equal(14, runner.VisibleHostiles().Single().LeadHp);
+
+        // Member 1 cannot double-strike while recovering.
+        RefusedFact recovering = Assert.Single(runner.Execute("attack 1 goblin_1", DeterministicRandom.Shared).OfType<RefusedFact>());
+        Assert.Contains("recovering (2 ticks left)", recovering.Reason, StringComparison.Ordinal);
+
+        // Front-row member 2 (Bryn) is ready and strikes immediately!
+        Assert.DoesNotContain(runner.Execute("attack 2 goblin_1", DeterministicRandom.Shared), f => f is RefusedFact);
+        Assert.Equal(2, runner.State.CooldownOf(runner.State.Party[1]));
+        Assert.Equal(8, runner.VisibleHostiles().Single().LeadHp);
+
+        // Back-row member 3 (Cora, melee-only) cannot melee from row 3.
+        RefusedFact backRow = Assert.Single(runner.Execute("attack 3 goblin_1", DeterministicRandom.Shared).OfType<RefusedFact>());
+        Assert.Contains("back row", backRow.Reason, StringComparison.Ordinal);
+
+        // Back-row member 4 (Dax, bow) CAN attack adjacent target with ranged weapon!
+        Assert.DoesNotContain(runner.Execute("attack 4 goblin_1", DeterministicRandom.Shared), f => f is RefusedFact);
+        Assert.Equal(3, runner.VisibleHostiles().Single().LeadHp);
+
+        // Advancing 2 ticks recovers cooldowns to 0 AND lets ready goblin strike once (setting goblin cooldown to 3).
+        runner.Execute("tick 2", DeterministicRandom.Shared);
+        Assert.Equal(2, runner.State.ElapsedTicks);
+        Assert.Equal(0, runner.State.CooldownOf(runner.State.Party[0]));
+        decimal frontHpSum = (runner.State.Party[0].Tracks["hp"].Current ?? 0) + (runner.State.Party[1].Tracks["hp"].Current ?? 0);
+        Assert.Equal(57, frontHpSum); // Goblin struck once for 3 dmg on tick 1, then on cooldown for tick 2!
+    }
+
+    [Fact]
+    public void CorridorProjectilesAdvanceOneTilePerTickCanBeSidestepDodgedAndSurviveSaveLoad()
+    {
+        using TempModules scratch = new();
+        WriteFixture(
+            scratch.Root,
+            campaignExtra: """ "clock": { "mode": "phased", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 4 }, "front_row_size": 2 """,
+            actorsJson: """
+            [
+              { "id": "skel_archer", "name": "Skeleton Archer", "at": [3, 0], "sprite": "phased-art:mob_sprite", "movement": "still", "monster": "phased-rules:archer", "aggro_range": 5 }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(scratch.Root, "phased-camp"), [scratch.Root]);
+        Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.ToString())));
+        CampaignRunner runner = Start(set);
+
+        // Tick 1: Skeleton Archer at [3, 0] fires west -> spawns projectile at [2, 0] heading west.
+        runner.Execute("tick", DeterministicRandom.Shared);
+        MapProjectile enemyShot = Assert.Single(runner.ProjectilesInArea());
+        Assert.False(enemyShot.FromParty);
+        Assert.Equal((2, 0), (enemyShot.X, enemyShot.Y));
+        Assert.Equal(Facing.West, enemyShot.Direction);
+
+        // Save and reload with projectile mid-flight!
+        string savedJson = SaveFile.ToJson(runner.State, set);
+        List<ModuleDiagnostic> loadErrors = [];
+        CampaignState reloaded = SaveFile.Read(Encoding.UTF8.GetBytes(savedJson), "phased-save.json", set, loadErrors)!;
+        Assert.Empty(loadErrors);
+        CampaignRunner resumed = new(set.Rules!, reloaded);
+        MapProjectile restoredShot = Assert.Single(resumed.ProjectilesInArea());
+        Assert.Equal((2, 0), (restoredShot.X, restoredShot.Y));
+        Assert.Equal(Facing.West, restoredShot.Direction);
+
+        // Tick 2: enemy arrow advances [2, 0] -> [1, 0]. Party sidesteps south to [0, 1] to dodge!
+        resumed.Execute("tick", DeterministicRandom.Shared);
+        Assert.Equal((1, 0), (resumed.ProjectilesInArea().Single().X, resumed.ProjectilesInArea().Single().Y));
+        resumed.Execute("south", DeterministicRandom.Shared);
+        Assert.Equal((0, 1), (resumed.State.X, resumed.State.Y));
+
+        // Tick 3: enemy arrow passes harmlessly through [0, 0]; Tick 4: hits west wall and vanishes! Party took 0 damage!
+        resumed.Execute("tick", DeterministicRandom.Shared);
+        Assert.Equal((0, 0), (resumed.ProjectilesInArea().Single().X, resumed.ProjectilesInArea().Single().Y));
+        resumed.Execute("tick", DeterministicRandom.Shared);
+        Assert.Empty(resumed.ProjectilesInArea());
+        Assert.Equal(30, resumed.State.Party[0].Tracks["hp"].Current);
+        Assert.Equal(30, resumed.State.Party[1].Tracks["hp"].Current);
+
+        // Step back to [0, 0] and fire Dax's bow east at [3, 0] -> spawns party projectile at [1, 0] heading east!
+        resumed.Execute("north", DeterministicRandom.Shared);
+        Assert.DoesNotContain(resumed.Execute("shoot 4 skel_archer", DeterministicRandom.Shared), f => f is RefusedFact);
+        MapProjectile partyShot = Assert.Single(resumed.ProjectilesInArea(), p => p.FromParty);
+        Assert.Equal((1, 0), (partyShot.X, partyShot.Y));
+        Assert.Equal(Facing.East, partyShot.Direction);
+
+        // Advance 2 ticks: [1, 0] -> [2, 0] -> [3, 0] impacting Skeleton Archer (12 -> 7 HP)!
+        resumed.Execute("tick 2", DeterministicRandom.Shared);
+        Assert.Equal(7, resumed.VisibleHostiles().Single().LeadHp);
+    }
+
+    [Fact]
+    public void GameSessionPhasedClockPauseAndProjectionExposeClockCooldownsAndProjectiles()
+    {
+        using TempModules scratch = new();
+        WriteFixture(
+            scratch.Root,
+            campaignExtra: """ "clock": { "mode": "phased", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 4 }, "front_row_size": 2 """,
+            actorsJson: """
+            [
+              { "id": "skel_archer", "name": "Skeleton Archer", "at": [3, 0], "sprite": "phased-art:mob_sprite", "movement": "still", "monster": "phased-rules:archer", "aggro_range": 5 }
+            ]
+            """);
+
+        string rulesPak = EngineContentTests.Pack(Path.Combine(scratch.Root, "phased-rules"), scratch);
+        string artPak = EngineContentTests.Pack(Path.Combine(scratch.Root, "phased-art"), scratch);
+        string campPak = EngineContentTests.Pack(Path.Combine(scratch.Root, "phased-camp"), scratch);
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            GameSession session = new(new ModuleLibrary(_ =>
+            [
+                ProductContentBundle.OpenContainer(engine.Content, rulesPak),
+                ProductContentBundle.OpenContainer(engine.Content, artPak),
+                ProductContentBundle.OpenContainer(engine.Content, campPak),
+            ]));
+            session.Refresh();
+            string bundle = Assert.Single(session.Campaigns).Bundle;
+            using (JsonDocument open = JsonDocument.Parse(JsonSerializer.Serialize(new { action = "open", campaign = bundle, seed = "42" })))
+            {
+                GameCommands.Run(session, engine, open.RootElement);
+            }
+
+            // Pause via command -> Engine elapsed time does not advance ticks!
+            using (JsonDocument pauseCmd = JsonDocument.Parse("""{"action":"pause","paused":true}"""))
+            {
+                GameCommands.Run(session, engine, pauseCmd.RootElement);
+            }
+
+            Assert.True(session.ClockPaused);
+            Assert.False(session.AdvancePhasedClock(engine, 0.25));
+            Assert.False(session.AdvancePhasedClock(engine, 0.25));
+            Assert.False(session.AdvancePhasedClock(engine, 0.25));
+            Assert.Equal(0, session.Runner!.State.ElapsedTicks);
+
+            // Resume -> 0.50s (two 0.25s updates) triggers 1 phased tick -> enemy fires projectile at [2, 0]!
+            using (JsonDocument resumeCmd = JsonDocument.Parse("""{"action":"pause","paused":false}"""))
+            {
+                GameCommands.Run(session, engine, resumeCmd.RootElement);
+            }
+
+            Assert.False(session.ClockPaused);
+            Assert.False(session.AdvancePhasedClock(engine, 0.25));
+            Assert.True(session.AdvancePhasedClock(engine, 0.25));
+            Assert.Equal(1, session.Runner.State.ElapsedTicks);
+
+            // Shoot with Dax (member 4, back row) -> cooldown 2 & party projectile at [1, 0].
+            session.Execute(engine, "shoot 4 skel_archer");
+
+            JsonObject projection = SessionProjection.Build(session);
+            JsonObject clock = Assert.IsType<JsonObject>(projection["clock"]);
+            Assert.Equal("phased", clock["mode"]!.GetValue<string>());
+            Assert.Equal(500, clock["tickMs"]!.GetValue<int>());
+            Assert.False(clock["paused"]!.GetValue<bool>());
+            Assert.Equal(1, clock["elapsedTicks"]!.GetValue<long>());
+            Assert.Equal(2, clock["frontRowSize"]!.GetValue<int>());
+
+            JsonArray party = Assert.IsType<JsonArray>(projection["party"]);
+            Assert.Equal("front", party[0]!["row"]!.GetValue<string>());
+            Assert.Equal("front", party[1]!["row"]!.GetValue<string>());
+            Assert.Equal("back", party[2]!["row"]!.GetValue<string>());
+            Assert.Equal("back", party[3]!["row"]!.GetValue<string>());
+            Assert.Equal(2, party[3]!["cooldown"]!.GetValue<int>());
+            Assert.Equal(2, party[3]!["maxCooldown"]!.GetValue<int>());
+
+            JsonArray projectiles = Assert.IsType<JsonArray>(projection["projectiles"]);
+            Assert.Equal(2, projectiles.Count);
+            Assert.Contains(projectiles, p => p!["fromParty"]!.GetValue<bool>() && p["x"]!.GetValue<int>() == 1);
+            Assert.Contains(projectiles, p => !p!["fromParty"]!.GetValue<bool>() && p["x"]!.GetValue<int>() == 2);
+        });
+    }
+}
