@@ -13,16 +13,16 @@
   },
   "quality": "medium",
   "surface": "styled",
-  "mean_iou": 0.8903,
+  "mean_iou": 0.9059,
   "per_view_iou": {
-    "f00_0deg": 0.8755,
-    "f09_-45deg": 0.8535,
-    "f18_-90deg": 0.8637,
-    "f27_-135deg": 0.9235,
-    "f36_-180deg": 0.8972,
-    "f45_-225deg": 0.9128,
-    "f54_-270deg": 0.8865,
-    "f63_-315deg": 0.9094
+    "f00_0deg": 0.8936,
+    "f09_-45deg": 0.8721,
+    "f18_-90deg": 0.8933,
+    "f27_-135deg": 0.9309,
+    "f36_-180deg": 0.9128,
+    "f45_-225deg": 0.9224,
+    "f54_-270deg": 0.9063,
+    "f63_-315deg": 0.9162
   },
   "params": {
     "frame.basis": "mpfb",
@@ -95,8 +95,8 @@
     "outfit.bootFlare": 0.25,
     "outfit.fit": 0.88,
     "outfit.fullness": 0.2,
-    "outfit.hemLength": -0.0806,
-    "outfit.sleeveLength": 1.0705,
+    "outfit.hemLength": -0.1076,
+    "outfit.sleeveLength": 1.0578,
     "outfit.neckDepth": 0,
     "outfit.hemFlare": 0,
     "hand_scale": 0.9651

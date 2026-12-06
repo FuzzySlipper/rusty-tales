@@ -53,8 +53,8 @@
     "style.hairVolume": 0.65,
     "style.skinTone": "#d69c78",
     "outfit.fullness": 0.2,
-    "outfit.sleeveLength": 1.0705,
-    "outfit.hemLength": -0.0806
+    "outfit.sleeveLength": 1.0578,
+    "outfit.hemLength": -0.1076
   },
   "pose": {
     "name": "Portrait",
@@ -69,5 +69,5 @@
   "proxy_surface": "styled",
   "quality": "medium",
   "schema": "puppet-rusty-human/1",
-  "updated_at": "2026-12-06T04:26:49Z"
+  "updated_at": "2026-12-06T05:54:18Z"
 }

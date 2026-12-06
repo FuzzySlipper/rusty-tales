@@ -1,23 +1,29 @@
 {
-  "body_key": "765d74995e6e798c",
-  "mesh_sha": "5106c43a2d765ea7",
+  "body_key": "dca84e216736e7b6",
+  "mesh_sha": "5277f6473d0426bf",
   "build": {
     "status": "ok",
     "backend": "rusty-human",
     "preset": "mpfb-wayfarer",
     "quality": "medium",
     "surfaceMode": "styled",
-    "verts": 25984,
-    "tris": 50800,
+    "verts": 25828,
+    "tris": 50488,
     "part_tris": {
-      "body": 26868,
+      "body": 26556,
       "head": 17480,
       "hand_r": 3226,
       "hand_l": 3226
     },
     "height_m": 1.6934,
+    "shift": [
+      0.00015298689974844136,
+      0.00011747262033168226,
+      0.13585111647203843
+    ],
+    "outfit": null,
     "out": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med/orbit/guide/body.glb",
     "parts_out": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med/orbit/guide/body_parts.json",
-    "ms": 5428.8
+    "ms": 7116.1
   }
 }

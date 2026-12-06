@@ -4,9 +4,9 @@
   "surface": "styled",
   "guide_shape": "body",
   "guide_quality": "medium",
-  "guide_mesh_sha": "5106c43a2d765ea7",
-  "verts": 25984,
-  "tris": 50800,
+  "guide_mesh_sha": "5277f6473d0426bf",
+  "verts": 25828,
+  "tris": 50488,
   "clipped_pixels": 0,
   "guide_dir": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med/orbit/guide",
   "mannequin": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med/orbit/guide/mannequin.json",
@@ -19,23 +19,22 @@
   "refs": {
     "front": "ref_front.png"
   },
-  "guide_sha": "a68caf4edfb46af1",
+  "guide_sha": "f887e7fb698fea43",
   "source_fit": {
-    "iou_before": 0.9075,
-    "front_source_iou": 0.9016,
+    "iou_before": 0.9149,
+    "front_source_iou": 0.906,
     "changed": [
-      "pose.portrait.forearms=8.0",
-      "body.waistWidth=1.08",
-      "body.armGirth=1.02"
+      "outfit.sleeveLength=1.0578",
+      "outfit.hemLength=-0.1076"
     ],
-    "seconds": 513.06,
+    "seconds": 521.34,
     "source_fit_check_png": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med/orbit/vdtm/source_fit_check.png",
     "garment_lines": {
       "status": "ok",
       "tolerance_cm": 1.5,
       "before": {
-        "boundary_score": 0.8691,
-        "silhouette_iou": 0.9015,
+        "boundary_score": 0.8525,
+        "silhouette_iou": 0.9093,
         "lines": {
           "neckline": {
             "model_cm": 135.02,
@@ -48,9 +47,9 @@
             "offset_cm": 0
           },
           "hem": {
-            "model_cm": 87.09,
+            "model_cm": 73.59,
             "painting_cm": 78.99,
-            "offset_cm": 8.1
+            "offset_cm": -5.4
           },
           "sleeveEnd": {
             "model_cm": 105.99,
@@ -63,9 +62,9 @@
             "offset_cm": 0
           },
           "hemWidth": {
-            "model_cm": 37.13,
+            "model_cm": 41.86,
             "painting_cm": 37.13,
-            "offset_cm": 0
+            "offset_cm": 4.73
           },
           "bootCuffWidth": {
             "model_cm": 41.86,
@@ -75,8 +74,8 @@
         }
       },
       "after": {
-        "boundary_score": 0.8691,
-        "silhouette_iou": 0.9015,
+        "boundary_score": 0.8925,
+        "silhouette_iou": 0.9066,
         "lines": {
           "neckline": {
             "model_cm": 135.02,
@@ -89,14 +88,14 @@
             "offset_cm": 0
           },
           "hem": {
-            "model_cm": 87.09,
+            "model_cm": 75.61,
             "painting_cm": 78.99,
-            "offset_cm": 8.1
+            "offset_cm": -3.38
           },
           "sleeveEnd": {
-            "model_cm": 105.99,
+            "model_cm": 109.03,
             "painting_cm": 109.37,
-            "offset_cm": -3.38
+            "offset_cm": -0.34
           },
           "bootCuff": {
             "model_cm": 40.51,
@@ -104,9 +103,9 @@
             "offset_cm": 0
           },
           "hemWidth": {
-            "model_cm": 37.13,
+            "model_cm": 41.86,
             "painting_cm": 37.13,
-            "offset_cm": 0
+            "offset_cm": 4.73
           },
           "bootCuffWidth": {
             "model_cm": 41.86,
@@ -115,14 +114,29 @@
           }
         }
       },
-      "moves": [],
-      "unmoved": [
+      "moves": [
         {
           "handle": "outfit.sleeveLength",
           "line": "sleeveEnd",
-          "offset_cm": -3.38,
-          "why": "the handle did not bring the line closer"
+          "from": 1.0705,
+          "to": 1.0578,
+          "offset_cm": [
+            -3.38,
+            -1.01
+          ]
         },
+        {
+          "handle": "outfit.hemLength",
+          "line": "hem",
+          "from": -0.0806,
+          "to": -0.1076,
+          "offset_cm": [
+            -5.4,
+            -3.38
+          ]
+        }
+      ],
+      "unmoved": [
         {
           "handle": "outfit.neckDepth",
           "line": "neckline",
@@ -130,9 +144,9 @@
           "why": "the handle did not bring the line closer"
         },
         {
-          "handle": "outfit.hemLength",
-          "line": "hem",
-          "offset_cm": 8.1,
+          "handle": "outfit.hemFlare",
+          "line": "hemWidth",
+          "offset_cm": 4.73,
           "why": "the handle did not bring the line closer"
         }
       ]
