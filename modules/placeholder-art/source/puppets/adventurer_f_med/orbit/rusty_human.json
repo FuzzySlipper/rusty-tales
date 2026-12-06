@@ -15,7 +15,7 @@
     "body.heroicMuscle": 0,
     "body.hipWidth": 0.98,
     "body.hourglass": 0.55,
-    "body.legGirth": 1.0,
+    "body.legGirth": 1.02,
     "body.muscle": 0.6,
     "body.neckGirth": 0.96,
     "body.nippleProjection": 0,
@@ -33,8 +33,8 @@
     "outfit.armor": "none",
     "outfit.belt": "cinched",
     "outfit.bootCuffHeight": 0.24,
-    "outfit.bootFlare": 0.45,
-    "outfit.bootHeight": 1.13,
+    "outfit.bootFlare": 0.25,
+    "outfit.bootHeight": 1.18,
     "outfit.bottom": "breeches",
     "outfit.bottomColor": "#272221",
     "outfit.cloak": "none",
@@ -51,20 +51,21 @@
     "style.hairPart": "center",
     "style.hairStyle": "bun",
     "style.hairVolume": 0.65,
-    "style.skinTone": "#d69c78"
+    "style.skinTone": "#d69c78",
+    "outfit.fullness": 0.4
   },
   "pose": {
     "name": "Portrait",
     "portrait": {
       "arms": -16.0,
       "legs": -5,
-      "forearms": 8.0,
-      "armPitch": -11.0
+      "forearms": 6.0,
+      "armPitch": -1.0
     }
   },
   "preset": "mpfb-wayfarer",
   "proxy_surface": "styled",
   "quality": "medium",
   "schema": "puppet-rusty-human/1",
-  "updated_at": "2026-12-06T00:10:49Z"
+  "updated_at": "2026-12-06T02:23:56Z"
 }

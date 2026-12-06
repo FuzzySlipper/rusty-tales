@@ -1,7 +1,13 @@
 {
   "status": "ok",
   "source": "rusty-human:mpfb-wayfarer",
-  "surface": "mannequin",
+  "surface": "styled",
+  "guide_shape": "body",
+  "guide_quality": "medium",
+  "guide_mesh_sha": "0a2e18919adad06a",
+  "verts": 26340,
+  "tris": 51520,
+  "clipped_pixels": 0,
   "guide_dir": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med/orbit/guide",
   "mannequin": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med/orbit/guide/mannequin.json",
   "frames": 73,
@@ -13,5 +19,19 @@
   "refs": {
     "front": "ref_front.png"
   },
-  "guide_sha": "71137e4b9e7c64f3"
+  "guide_sha": "6c67fbb69306f98e",
+  "source_fit": {
+    "iou_before": 0.8925,
+    "front_source_iou": 0.9063,
+    "changed": [
+      "pose.portrait.armPitch=-1.0",
+      "outfit.fullness=0.4",
+      "body.legGirth=1.02",
+      "pose.portrait.forearms=6.0",
+      "outfit.bootHeight=1.18",
+      "outfit.bootFlare=0.25"
+    ],
+    "seconds": 290.59,
+    "source_fit_check_png": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med/orbit/vdtm/source_fit_check.png"
+  }
 }

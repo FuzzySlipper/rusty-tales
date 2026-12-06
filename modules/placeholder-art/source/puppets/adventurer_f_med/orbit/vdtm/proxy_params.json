@@ -7,22 +7,22 @@
     "portrait": {
       "arms": -16,
       "legs": -5,
-      "forearms": 8,
-      "armPitch": -11
+      "forearms": 6,
+      "armPitch": -1
     }
   },
   "quality": "medium",
   "surface": "styled",
-  "mean_iou": 0.8896,
+  "mean_iou": 0.9,
   "per_view_iou": {
-    "f00_0deg": 0.8804,
-    "f09_-45deg": 0.841,
-    "f18_-90deg": 0.8781,
-    "f27_-135deg": 0.906,
-    "f36_-180deg": 0.8971,
-    "f45_-225deg": 0.8953,
-    "f54_-270deg": 0.905,
-    "f63_-315deg": 0.9138
+    "f00_0deg": 0.885,
+    "f09_-45deg": 0.8634,
+    "f18_-90deg": 0.8778,
+    "f27_-135deg": 0.9298,
+    "f36_-180deg": 0.9129,
+    "f45_-225deg": 0.914,
+    "f54_-270deg": 0.9041,
+    "f63_-315deg": 0.9129
   },
   "params": {
     "frame.basis": "mpfb",
@@ -49,7 +49,7 @@
     "body.belly": 0.18,
     "body.glutes": 0.48,
     "body.armGirth": 1.15,
-    "body.legGirth": 1,
+    "body.legGirth": 1.02,
     "body.neckGirth": 0.96,
     "body.shoulderSlope": 0.62,
     "head.width": 1,
@@ -90,11 +90,15 @@
     "outfit.shoes": "riding-boots",
     "outfit.shoeColor": "#5b321b",
     "outfit.accentColor": "#8d5228",
-    "outfit.bootHeight": 1.13,
+    "outfit.bootHeight": 1.18,
     "outfit.bootCuffHeight": 0.24,
-    "outfit.bootFlare": 0.45,
+    "outfit.bootFlare": 0.25,
     "outfit.fit": 0.88,
-    "outfit.fullness": 0.5,
+    "outfit.fullness": 0.4,
+    "outfit.hemLength": 0,
+    "outfit.sleeveLength": 1,
+    "outfit.neckDepth": 0,
+    "outfit.hemFlare": 0,
     "hand_scale": 0.9651
   },
   "overrides": [],
