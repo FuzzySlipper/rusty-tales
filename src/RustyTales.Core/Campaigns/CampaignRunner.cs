@@ -2566,15 +2566,18 @@ public sealed partial class CampaignRunner
         }
 
         AreaLighting lighting = EvaluateLighting();
+        AreaMapVisibility mapVisibility = EvaluateMapVisibility(_state.Area, lighting);
         List<(ActiveActor Actor, Facing Direction)> nearbyActors = AdjacentActors()
-            .Where(entry => entry.Actor.Event is not null && IsCellVisible(entry.Actor.X, entry.Actor.Y, lighting))
+            .Where(entry => entry.Actor.Event is not null
+                && IsCellVisible(entry.Actor.X, entry.Actor.Y, lighting)
+                && mapVisibility.IsVisible(entry.Actor.X, entry.Actor.Y))
             .ToList();
         if (nearbyActors.Count > 0)
         {
             sides.Add($"Nearby: {string.Join(", ", nearbyActors.Select(entry => $"{entry.Actor.Name} ({Facings.Name(entry.Direction)})"))} (use talk)");
         }
 
-        IReadOnlyList<VisibleHostile> hostiles = VisibleHostiles(_state.Area, lighting);
+        IReadOnlyList<VisibleHostile> hostiles = VisibleHostiles(_state.Area, lighting, mapVisibility);
         if (hostiles.Count > 0)
         {
             sides.Add($"Hostiles: {string.Join(", ", hostiles.Select(h => h.AliveCount > 1 ? $"{h.Actor.Name} [{h.Actor.Id}] x{h.AliveCount} ({Facings.Name(h.Direction)}, {h.Distance}, {h.TotalHp}/{h.TotalMaxHp} {h.TrackName})" : $"{h.Actor.Name} [{h.Actor.Id}] ({Facings.Name(h.Direction)}, {h.Distance}, {h.LeadHp}/{h.LeadMaxHp} {h.TrackName})"))} (use attack, shoot, cast, or quick)");

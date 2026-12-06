@@ -95,7 +95,7 @@ public sealed partial class CampaignRunner
         return _rules.Tracks.Values.First();
     }
 
-    private bool HasLineOfSightTo(Definition area, int x, int y, AreaLighting? lighting = null)
+    private bool HasLineOfSightTo(Definition area, int x, int y, AreaLighting? lighting = null, AreaMapVisibility? mapVisibility = null)
     {
         if (IsDarkAtParty())
         {
@@ -104,6 +104,12 @@ public sealed partial class CampaignRunner
 
         AreaLighting resolvedLighting = lighting ?? EvaluateLighting(area);
         if (!IsCellVisible(x, y, resolvedLighting))
+        {
+            return false;
+        }
+
+        AreaMapVisibility resolvedFog = mapVisibility ?? EvaluateMapVisibility(area, resolvedLighting);
+        if (!resolvedFog.IsVisible(x, y))
         {
             return false;
         }
@@ -132,10 +138,11 @@ public sealed partial class CampaignRunner
     }
 
     /// <summary>Returns all living, visible hostile on-map actors in <paramref name="area"/> (or the current area), ordered by proximity.</summary>
-    public IReadOnlyList<VisibleHostile> VisibleHostiles(Definition? area = null, AreaLighting? lighting = null)
+    public IReadOnlyList<VisibleHostile> VisibleHostiles(Definition? area = null, AreaLighting? lighting = null, AreaMapVisibility? mapVisibility = null)
     {
         Definition targetArea = area ?? _state.Area;
         AreaLighting resolvedLighting = lighting ?? EvaluateLighting(targetArea);
+        AreaMapVisibility resolvedFog = mapVisibility ?? EvaluateMapVisibility(targetArea, resolvedLighting);
         AreaMap areaMap = Map(targetArea);
         Evaluator previewEvaluator = new(_rules, null);
         List<VisibleHostile> list = [];
@@ -152,7 +159,7 @@ public sealed partial class CampaignRunner
                 continue;
             }
 
-            bool inSight = HasLineOfSightTo(targetArea, actor.X, actor.Y, resolvedLighting);
+            bool inSight = HasLineOfSightTo(targetArea, actor.X, actor.Y, resolvedLighting, resolvedFog);
             if (!inSight)
             {
                 continue;
@@ -1265,6 +1272,7 @@ public sealed partial class CampaignRunner
         List<PlayFact> facts)
     {
         AreaLighting lighting = EvaluateLighting();
+        AreaMapVisibility mapVisibility = EvaluateMapVisibility(_state.Area, lighting);
         Evaluator evaluator = new(_rules, dice);
 
         if (allowNonAggroMovement && CombatDefinitionFor(null) is Definition defaultCombat)
@@ -1302,7 +1310,7 @@ public sealed partial class CampaignRunner
             }
 
             int dist = Manhattan(_state.X, _state.Y, actor.X, actor.Y);
-            bool inSight = HasLineOfSightTo(_state.Area, actor.X, actor.Y, lighting);
+            bool inSight = HasLineOfSightTo(_state.Area, actor.X, actor.Y, lighting, mapVisibility);
             int aggroRange = actor.AggroRange ?? actor.ChaseRange ?? DefaultHostileAggroRange;
             bool engaged = (inSight && dist <= aggroRange) || provokedActorIds.Contains(actor.Id);
             bool hasTimedOrPeriodic = cState.Members.Any(m => !m.Defeated && HasCombatTurnCondition(m.Conditions, m.ConditionRounds));

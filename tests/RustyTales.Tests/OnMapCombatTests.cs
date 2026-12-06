@@ -757,6 +757,14 @@ public sealed class OnMapCombatTests
               {
                 "id": "far_goblin",
                 "name": "Far Goblin",
+                "at": [5, 0],
+                "sprite": "corridor-art:goblin_sprite",
+                "movement": "still",
+                "monster": "corridor-rules:goblin"
+              },
+              {
+                "id": "shrouded_goblin",
+                "name": "Shrouded Goblin",
                 "at": [6, 0],
                 "sprite": "corridor-art:goblin_sprite",
                 "movement": "still",
@@ -784,8 +792,12 @@ public sealed class OnMapCombatTests
             }
 
             // Vex has Hunting Bow (range 4) + Short Blade (range 1); Lyra has Short Blade (range 1).
-            JsonArray hostiles = Assert.IsType<JsonArray>(SessionProjection.Build(session)["hostiles"]);
+            // shrouded_goblin at [6, 0] is beyond default first-person sight radius (5) so fog hides it.
+            JsonObject projection = SessionProjection.Build(session);
+            JsonArray hostiles = Assert.IsType<JsonArray>(projection["hostiles"]);
             Assert.Equal(3, hostiles.Count);
+            JsonArray actors = Assert.IsType<JsonArray>(projection["actors"]);
+            Assert.DoesNotContain(actors, a => a!["id"]!.GetValue<string>() == "shrouded_goblin");
 
             JsonObject adj = Assert.IsType<JsonObject>(hostiles.Single(h => h!["id"]!.GetValue<string>() == "adj_goblin"));
             Assert.True(adj["in_melee"]!.GetValue<bool>());

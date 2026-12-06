@@ -166,10 +166,14 @@ internal static partial class SessionProjection
                 ["los"] = lighting.LineOfSight,
             };
             Dictionary<string, Facing> adjacentDirections = runner.AdjacentActors()
-                .Where(entry => !runner.IsDarkAtParty() && runner.IsCellVisible(entry.Actor.X, entry.Actor.Y, lighting))
+                .Where(entry => !runner.IsDarkAtParty()
+                    && runner.IsCellVisible(entry.Actor.X, entry.Actor.Y, lighting)
+                    && mapVisibility.IsVisible(entry.Actor.X, entry.Actor.Y))
                 .ToDictionary(entry => entry.Actor.Id, entry => entry.Direction, StringComparer.Ordinal);
             projection["actors"] = new JsonArray(runner.ActorsInArea()
-                .Where(actor => !runner.IsDarkAtParty() && runner.IsCellVisible(actor.X, actor.Y, lighting))
+                .Where(actor => !runner.IsDarkAtParty()
+                    && runner.IsCellVisible(actor.X, actor.Y, lighting)
+                    && mapVisibility.IsVisible(actor.X, actor.Y))
                 .Select(actor =>
                 {
                     bool adjacent = adjacentDirections.TryGetValue(actor.Id, out Facing dir);
@@ -185,7 +189,7 @@ internal static partial class SessionProjection
                         ["talkable"] = actor.Event is not null,
                     };
                 }).ToArray());
-            IReadOnlyList<VisibleHostile> visibleHostiles = runner.VisibleHostiles(lighting: lighting);
+            IReadOnlyList<VisibleHostile> visibleHostiles = runner.VisibleHostiles(lighting: lighting, mapVisibility: mapVisibility);
             projection["hostiles"] = new JsonArray(visibleHostiles.Select(h => (JsonNode)new JsonObject
             {
                 ["id"] = h.Actor.Id,
