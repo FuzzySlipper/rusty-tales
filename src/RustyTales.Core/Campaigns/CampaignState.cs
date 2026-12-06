@@ -144,6 +144,43 @@ public sealed class CampaignState
         waypoints[actorId] = index;
     }
 
+    /// <summary>Last settled scheduled station <c>(HomeX, HomeY)</c> for scheduled actors, keyed by area qualified ID then actor ID.</summary>
+    public Dictionary<string, Dictionary<string, (int X, int Y)>> ActorStations { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Returns the settled scheduled station of an area actor, or <see langword="null"/> if none is recorded or the actor is in transit.</summary>
+    public (int X, int Y)? ActorStationOf(Definition area, string actorId)
+    {
+        return ActorStations.TryGetValue(area.QualifiedId, out Dictionary<string, (int X, int Y)>? stations)
+            && stations.TryGetValue(actorId, out (int X, int Y) station)
+            ? station
+            : null;
+    }
+
+    /// <summary>Records the settled scheduled station of an area actor.</summary>
+    public void SetActorStation(Definition area, string actorId, int x, int y)
+    {
+        if (!ActorStations.TryGetValue(area.QualifiedId, out Dictionary<string, (int X, int Y)>? stations))
+        {
+            stations = new Dictionary<string, (int X, int Y)>(StringComparer.Ordinal);
+            ActorStations[area.QualifiedId] = stations;
+        }
+
+        stations[actorId] = (x, y);
+    }
+
+    /// <summary>Clears the settled scheduled station of an area actor while it is in transit to a new station.</summary>
+    public void ClearActorStation(Definition area, string actorId)
+    {
+        if (ActorStations.TryGetValue(area.QualifiedId, out Dictionary<string, (int X, int Y)>? stations))
+        {
+            stations.Remove(actorId);
+            if (stations.Count == 0)
+            {
+                ActorStations.Remove(area.QualifiedId);
+            }
+        }
+    }
+
     /// <summary>A member-selected check event waiting for the player to choose an active party member.</summary>
     public Definition? PendingCheck { get; set; }
 

@@ -28,7 +28,7 @@ public static class SaveFile
 
     private static readonly string[] Fields =
     [
-        "format", "modules", "extensions", "campaign", "seed", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "found_secrets", "opened_doors", "opened_cells", "fired", "pending_menu", "pending_ask", "ask_keywords", "actor_positions", "actor_waypoints", "pending_check", "pending_pay", "selected_member", "pending_loot", "pending_events", "pending_shop", "pending_temple", "pending_training", "pending_tavern", "pending_vault", "vault_items", "vault_balances", "pending_combat", "elapsed_days", "elapsed_steps", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs", "roster", "stranded",
+        "format", "modules", "extensions", "campaign", "seed", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "found_secrets", "opened_doors", "opened_cells", "fired", "pending_menu", "pending_ask", "ask_keywords", "actor_positions", "actor_waypoints", "actor_stations", "pending_check", "pending_pay", "selected_member", "pending_loot", "pending_events", "pending_shop", "pending_temple", "pending_training", "pending_tavern", "pending_vault", "vault_items", "vault_balances", "pending_combat", "elapsed_days", "elapsed_steps", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs", "roster", "stranded",
     ];
 
     public static string ToJson(CampaignState state, ModuleSet set) => ToJson(state, set, state.PendingCombat);
@@ -238,6 +238,31 @@ public static class SaveFile
                     foreach ((string actorId, int waypointIndex) in actors.OrderBy(entry => entry.Key, StringComparer.Ordinal))
                     {
                         writer.WriteNumber(actorId, waypointIndex);
+                    }
+
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndObject();
+            }
+
+            if (state.ActorStations.Values.Any(actors => actors.Count > 0))
+            {
+                writer.WriteStartObject("actor_stations");
+                foreach ((string areaId, Dictionary<string, (int X, int Y)> actors) in state.ActorStations.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+                {
+                    if (actors.Count == 0)
+                    {
+                        continue;
+                    }
+
+                    writer.WriteStartObject(areaId);
+                    foreach ((string actorId, (int sx, int sy)) in actors.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+                    {
+                        writer.WriteStartArray(actorId);
+                        writer.WriteNumberValue(sx);
+                        writer.WriteNumberValue(sy);
+                        writer.WriteEndArray();
                     }
 
                     writer.WriteEndObject();
@@ -1119,6 +1144,57 @@ public static class SaveFile
                             }
 
                             state.SetActorWaypoint(targetArea, actorEntry.Name, wpIdx);
+                        }
+                    }
+                }
+            }
+
+            if (root.TryGetProperty("actor_stations", out JsonElement actorStations))
+            {
+                if (actorStations.ValueKind != JsonValueKind.Object)
+                {
+                    Error("$.actor_stations", "actor_stations must be an object mapping area IDs to settled actor station coordinates.");
+                }
+                else
+                {
+                    foreach (JsonProperty areaEntry in actorStations.EnumerateObject())
+                    {
+                        if (_rules.Find(DefinitionTypes.Area, areaEntry.Name, out _) is not Definition targetArea)
+                        {
+                            Error($"$.actor_stations.{areaEntry.Name}", $"'{areaEntry.Name}' is not an area in this module set.");
+                            continue;
+                        }
+
+                        if (areaEntry.Value.ValueKind != JsonValueKind.Object)
+                        {
+                            Error($"$.actor_stations.{areaEntry.Name}", "Actor stations for an area must be an object mapping actor IDs to [x, y].");
+                            continue;
+                        }
+
+                        AreaMap targetMap = AutoTiler.MapOf(_rules, targetArea);
+                        HashSet<string> declaredIds = targetArea.Json.TryGetProperty("actors", out JsonElement areaActors)
+                            ? areaActors.EnumerateArray().Select(a => a.GetProperty("id").GetString()!).ToHashSet(StringComparer.Ordinal)
+                            : [];
+                        foreach (JsonProperty actorEntry in areaEntry.Value.EnumerateObject())
+                        {
+                            string path = $"$.actor_stations.{areaEntry.Name}.{actorEntry.Name}";
+                            if (!declaredIds.Contains(actorEntry.Name))
+                            {
+                                Error(path, $"'{actorEntry.Name}' is not a declared actor in area '{targetArea.QualifiedId}'.");
+                                continue;
+                            }
+
+                            if (actorEntry.Value.ValueKind != JsonValueKind.Array
+                                || actorEntry.Value.GetArrayLength() != 2
+                                || !actorEntry.Value[0].TryGetInt32(out int sx)
+                                || !actorEntry.Value[1].TryGetInt32(out int sy)
+                                || !targetMap.Contains(sx, sy))
+                            {
+                                Error(path, $"Actor station must be [x, y] inside area '{targetArea.QualifiedId}'.");
+                                continue;
+                            }
+
+                            state.SetActorStation(targetArea, actorEntry.Name, sx, sy);
                         }
                     }
                 }

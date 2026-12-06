@@ -421,23 +421,67 @@ public sealed class ActorSchedulesPatrolsAndContactTests
         // Switch schedule guard to 'tavern' ([5, 1]) while party remains in the area.
         // Without a radius, the wanderer must still walk step-by-step directly to [5, 1].
         runner.State.Variables["shift"] = Value.Of("tavern");
-        for (int step = 1; step <= 4; step++)
+        for (int step = 1; step <= 2; step++)
         {
             runner.Execute(step % 2 == 1 ? "east" : "west", DeterministicRandom.Shared);
             ActiveActor moving = Assert.Single(runner.ActorsInArea());
             Assert.Equal((1 + step, 1), (moving.X, moving.Y));
         }
 
-        // After arriving at [5, 1], ordinary wandering resumes (actor can wander off [5, 1] and is not pinned there).
-        HashSet<(int X, int Y)> visitedAfterArrival = [(5, 1)];
-        for (int i = 0; i < 20; i++)
+        // 1. Mid-transit save/load continuation: at [3, 1] en route to [5, 1], restored runner
+        //    must continue walking directly to [5, 1] and produce the exact same continuation.
+        string midTransitSave = SaveFile.ToJson(runner.State, set);
+        List<ModuleDiagnostic> midProblems = [];
+        CampaignState midState = SaveFile.Read(Encoding.UTF8.GetBytes(midTransitSave), "mid.json", set, midProblems)!;
+        Assert.Empty(midProblems);
+        CampaignRunner midRestored = new(set.Rules!, midState);
+
+        for (int step = 3; step <= 4; step++)
         {
-            runner.Execute(i % 2 == 0 ? "east" : "west", DeterministicRandom.Shared);
-            ActiveActor wandering = Assert.Single(runner.ActorsInArea());
-            visitedAfterArrival.Add((wandering.X, wandering.Y));
+            string cmd = step % 2 == 1 ? "east" : "west";
+            runner.Execute(cmd, DeterministicRandom.Shared);
+            midRestored.Execute(cmd, DeterministicRandom.Shared);
+            ActiveActor origMoving = Assert.Single(runner.ActorsInArea());
+            ActiveActor copyMoving = Assert.Single(midRestored.ActorsInArea());
+            Assert.Equal((1 + step, 1), (origMoving.X, origMoving.Y));
+            Assert.Equal((origMoving.X, origMoving.Y), (copyMoving.X, copyMoving.Y));
         }
 
-        Assert.True(visitedAfterArrival.Count > 1, "Expected shopkeeper to resume wandering after reaching [5, 1].");
+        // After arriving at [5, 1], ordinary wandering resumes until the keeper wanders away from [5, 1].
+        ActiveActor wanderedAway = Assert.Single(runner.ActorsInArea());
+        for (int i = 0; i < 20 && (wanderedAway.X, wanderedAway.Y) == (5, 1); i++)
+        {
+            string cmd = i % 2 == 0 ? "east" : "west";
+            runner.Execute(cmd, DeterministicRandom.Shared);
+            midRestored.Execute(cmd, DeterministicRandom.Shared);
+            wanderedAway = Assert.Single(runner.ActorsInArea());
+            ActiveActor copyWander = Assert.Single(midRestored.ActorsInArea());
+            Assert.Equal((wanderedAway.X, wanderedAway.Y), (copyWander.X, copyWander.Y));
+        }
+
+        Assert.NotEqual((5, 1), (wanderedAway.X, wanderedAway.Y));
+
+        // 2. Post-arrival wandered-away save/load continuation: saving while the keeper has wandered
+        //    off [5, 1] must persist its settled station so a freshly constructed runner continues
+        //    wandering identically (same positions and RNG stream) rather than walking back to [5, 1].
+        string settledSave = SaveFile.ToJson(runner.State, set);
+        Assert.Contains("\"actor_stations\"", settledSave);
+        List<ModuleDiagnostic> settledProblems = [];
+        CampaignState settledState = SaveFile.Read(Encoding.UTF8.GetBytes(settledSave), "settled.json", set, settledProblems)!;
+        Assert.Empty(settledProblems);
+        CampaignRunner settledRestored = new(set.Rules!, settledState);
+
+        for (int i = 0; i < 12; i++)
+        {
+            string cmd = i % 2 == 0 ? "east" : "west";
+            runner.Execute(cmd, DeterministicRandom.Shared);
+            settledRestored.Execute(cmd, DeterministicRandom.Shared);
+            ActiveActor origActor = Assert.Single(runner.ActorsInArea());
+            ActiveActor copyActor = Assert.Single(settledRestored.ActorsInArea());
+            Assert.Equal((origActor.X, origActor.Y), (copyActor.X, copyActor.Y));
+        }
+
+        Assert.Equal(SaveFile.ToJson(runner.State, set), SaveFile.ToJson(settledRestored.State, set));
     }
 
     [Fact]

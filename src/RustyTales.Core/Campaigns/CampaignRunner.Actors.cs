@@ -29,13 +29,6 @@ public sealed partial class CampaignRunner
 {
     private static readonly Regex BracketTopicPattern = new(@"\[([^\[\]]{1,40})\]", RegexOptions.Compiled);
 
-    /// <summary>
-    /// Last scheduled station <c>(HomeX, HomeY)</c> each scheduled actor has settled at in an area
-    /// (via area-entry snap or walking onto the station). Used so a scheduled <c>wander</c> actor
-    /// without a <c>radius</c> walks directly to a newly active station before resuming ordinary wandering.
-    /// </summary>
-    private readonly Dictionary<(string AreaId, string ActorId), (int X, int Y)> _actorArrivedStations = [];
-
     /// <summary>Returns all currently active actors in <paramref name="area"/> (or the current area when omitted), resolving any active schedule slot.</summary>
     public IReadOnlyList<ActiveActor> ActorsInArea(Definition? area = null)
     {
@@ -230,7 +223,7 @@ public sealed partial class CampaignRunner
             }
 
             _state.SetActorPosition(area, actor.Id, tx, ty);
-            _actorArrivedStations[(area.QualifiedId, actor.Id)] = (actor.HomeX, actor.HomeY);
+            _state.SetActorStation(area, actor.Id, actor.HomeX, actor.HomeY);
             taken.Add((tx, ty));
             if (actor.Movement == "patrol")
             {
@@ -307,7 +300,7 @@ public sealed partial class CampaignRunner
         {
             if (actor.HasSchedule && (actor.X, actor.Y) == (actor.HomeX, actor.HomeY))
             {
-                _actorArrivedStations[(_state.Area.QualifiedId, actor.Id)] = (actor.HomeX, actor.HomeY);
+                _state.SetActorStation(_state.Area, actor.Id, actor.HomeX, actor.HomeY);
             }
 
             (int nx, int ny)? step = actor.Movement switch
@@ -327,7 +320,7 @@ public sealed partial class CampaignRunner
                 _state.SetActorPosition(_state.Area, actor.Id, targetX, targetY);
                 if (actor.HasSchedule && (targetX, targetY) == (actor.HomeX, actor.HomeY))
                 {
-                    _actorArrivedStations[(_state.Area.QualifiedId, actor.Id)] = (actor.HomeX, actor.HomeY);
+                    _state.SetActorStation(_state.Area, actor.Id, actor.HomeX, actor.HomeY);
                 }
             }
         }
@@ -360,18 +353,16 @@ public sealed partial class CampaignRunner
     {
         if (actor.HasSchedule)
         {
-            (string AreaId, string ActorId) key = (_state.Area.QualifiedId, actor.Id);
-            bool settledAtHome = _actorArrivedStations.TryGetValue(key, out (int X, int Y) arrived)
-                && arrived == (actor.HomeX, actor.HomeY);
+            bool settledAtHome = _state.ActorStationOf(_state.Area, actor.Id) == (actor.HomeX, actor.HomeY);
             if (!settledAtHome)
             {
                 if ((actor.X, actor.Y) == (actor.HomeX, actor.HomeY))
                 {
-                    _actorArrivedStations[key] = (actor.HomeX, actor.HomeY);
+                    _state.SetActorStation(_state.Area, actor.Id, actor.HomeX, actor.HomeY);
                 }
                 else
                 {
-                    _actorArrivedStations.Remove(key);
+                    _state.ClearActorStation(_state.Area, actor.Id);
                     return StepActorToward(grid, (actor.X, actor.Y), [(actor.HomeX, actor.HomeY)], occupied);
                 }
             }
