@@ -384,4 +384,75 @@ public sealed class CampaignCodexTests
         Assert.Equal(TalesCli.Ok, TalesCli.Run(["schema", "campaign", "--json"], schemaOut, scratch.Root));
         Assert.Contains("\"codex\"", schemaOut.ToString());
     }
+
+    [Fact]
+    public void NonLeaderSeat_CanQueryCodexThroughPartyTable_WhileMovementRemainsLeaderOnly()
+    {
+        using TempModules scratch = new();
+        string rulesDir = WriteLoreRules(scratch.Root);
+        string artDir = WriteLoreArt(scratch.Root);
+        string campDir = WriteLoreCampaign(scratch.Root);
+        string rulesPak = EngineContentTests.Pack(rulesDir, scratch);
+        string artPak = EngineContentTests.Pack(artDir, scratch);
+        string campPak = EngineContentTests.Pack(campDir, scratch);
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            GameSession session = new(new ModuleLibrary(_ =>
+            [
+                ProductContentBundle.OpenContainer(engine.Content, rulesPak),
+                ProductContentBundle.OpenContainer(engine.Content, artPak),
+                ProductContentBundle.OpenContainer(engine.Content, campPak),
+            ]));
+            session.Refresh();
+            string bundle = Assert.Single(session.Campaigns).Bundle;
+            using (JsonDocument open = JsonDocument.Parse(JsonSerializer.Serialize(new { action = "open", campaign = bundle, seed = "42" })))
+            {
+                GameCommands.Run(session, engine, open.RootElement);
+            }
+
+            PartyTable table = new();
+            session.Table = table;
+            table.Join(PartyTable.HostMember, "host-key", "Hana");
+            const uint guestSeat = 2;
+            table.Join(guestSeat, "guest-key", "Bram");
+
+            // Unlock entries across two categories.
+            session.Runner!.State.Variables["found_deceit_word"] = Value.Of(true);
+            session.Runner.State.Variables["heard_shadow_name"] = Value.Of(true);
+
+            // Non-leader still cannot move the party.
+            using (JsonDocument moveDoc = JsonDocument.Parse(JsonSerializer.Serialize(new { action = "play", command = "forward" })))
+            {
+                ActionReply refused = GameCommands.RunFor(session, engine, guestSeat, moveDoc.RootElement, ulong.MaxValue);
+                Assert.False(refused.Accepted);
+                Assert.Equal("Only the leader moves the party and deals for it.", refused.Message);
+            }
+
+            // Non-leader CAN query all Codex entries through GameCommands.RunFor.
+            int logBeforeAll = session.Log.Count;
+            using (JsonDocument allDoc = JsonDocument.Parse(JsonSerializer.Serialize(new { action = "play", command = "codex" })))
+            {
+                ActionReply reply = GameCommands.RunFor(session, engine, guestSeat, allDoc.RootElement, ulong.MaxValue);
+                Assert.True(reply.Accepted, reply.Message);
+            }
+
+            List<string> allLines = session.Log.Skip(logBeforeAll).ToList();
+            Assert.Contains(allLines, line => line.Contains("[Words of Power] Dungeon Deceit: FALLAX"));
+            Assert.Contains(allLines, line => line.Contains("[Shadowlords] Falsehood: True name: FAULINEI."));
+
+            // Non-leader CAN query a specific multi-word Codex category through GameCommands.RunFor.
+            int logBeforeCat = session.Log.Count;
+            using (JsonDocument catDoc = JsonDocument.Parse(JsonSerializer.Serialize(new { action = "play", command = "codex Words of Power" })))
+            {
+                ActionReply reply = GameCommands.RunFor(session, engine, guestSeat, catDoc.RootElement, ulong.MaxValue);
+                Assert.True(reply.Accepted, reply.Message);
+            }
+
+            List<string> catLines = session.Log.Skip(logBeforeCat).ToList();
+            Assert.Contains(catLines, line => line.Contains("[Words of Power] Dungeon Deceit: FALLAX"));
+            Assert.DoesNotContain(catLines, line => line.Contains("FAULINEI"));
+        });
+    }
 }
