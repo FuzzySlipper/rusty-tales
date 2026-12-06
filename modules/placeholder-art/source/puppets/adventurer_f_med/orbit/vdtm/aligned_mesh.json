@@ -11,25 +11,25 @@
     0.0
   ],
   "drift_mm": 0.0,
-  "mean_iou": 0.9144,
-  "front_source_iou": 0.8804,
+  "mean_iou": 0.9198,
+  "front_source_iou": 0.8753,
   "front_camera": {
     "spec": "puppet-portrait-camera/1",
     "size": [
       832,
       1216
     ],
-    "px_per_m": 694.4576110312123,
+    "px_per_m": 692.7214670036343,
     "origin_px": [
       416.0611720878091,
-      1199.999999999765
+      1196.999999999765
     ],
     "pitch_deg": 0.0,
     "from": "solved",
     "vs_outline": {
-      "scale": 0.98,
+      "scale": 0.9776,
       "dx_px": -9.0,
-      "dy_px": -9.0
+      "dy_px": -12.0
     }
   }
 }

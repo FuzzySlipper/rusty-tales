@@ -50751,7 +50751,7 @@
     "outfit.shoes": "riding-boots",
     "outfit.shoeColor": "#5b321b",
     "outfit.accentColor": "#8d5228",
-    "outfit.bootHeight": 1.18,
+    "outfit.bootHeight": 1.03,
     "outfit.bootCuffHeight": 0.24,
     "outfit.bootFlare": 0.25,
     "outfit.fit": 0.88,
@@ -50762,7 +50762,7 @@
     "outfit.hemFlare": 0,
     "hand_scale": 0.9651
   },
-  "verts": 25962,
+  "verts": 25964,
   "tris": 50488,
   "height_m": 1.6934
 }
