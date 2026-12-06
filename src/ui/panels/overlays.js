@@ -25,6 +25,8 @@ export function createOverlay(send, ui) {
   };
   const musicVolume = slider('music', 'Music');
   const soundVolume = slider('sound', 'Sound');
+  const ambientVolume = slider('ambient', 'Ambient');
+  const uiVolume = slider('ui', 'UI');
   const skinPick = selectBox({ 'aria-label': 'Skin' });
   skinPick.addEventListener('change', () => send({ action: 'skin', skin: skinPick.value || null }));
   const uiScale = element('input', { type: 'range', min: '0.5', max: '2.5', step: '0.05', value: '1', 'aria-label': 'Interface scale' });
@@ -84,7 +86,12 @@ export function createOverlay(send, ui) {
       skinPick.value = view.skinPicked ?? '';
     }
 
-    for (const [{ input, shown }, value] of [[musicVolume, view.volumes?.music], [soundVolume, view.volumes?.sound]]) {
+    for (const [{ input, shown }, value] of [
+      [musicVolume, view.volumes?.music],
+      [soundVolume, view.volumes?.sound],
+      [ambientVolume, view.volumes?.ambient],
+      [uiVolume, view.volumes?.ui],
+    ]) {
       if (value !== undefined && document.activeElement !== input) {
         input.value = String(value);
         shown.textContent = `${Math.round(Number(value) * 100)}%`;
@@ -98,6 +105,8 @@ export function createOverlay(send, ui) {
     element('div', { class: 'gb-slider-grid' },
       element('label', { class: 'gb-slider-field' }, element('span', { class: 'gb-slider-label' }, 'Music'), musicVolume.input, musicVolume.shown),
       element('label', { class: 'gb-slider-field' }, element('span', { class: 'gb-slider-label' }, 'Sound'), soundVolume.input, soundVolume.shown),
+      element('label', { class: 'gb-slider-field' }, element('span', { class: 'gb-slider-label' }, 'Ambient'), ambientVolume.input, ambientVolume.shown),
+      element('label', { class: 'gb-slider-field' }, element('span', { class: 'gb-slider-label' }, 'UI'), uiVolume.input, uiVolume.shown),
       element('label', { class: 'gb-slider-field' }, element('span', { class: 'gb-slider-label' }, 'Interface scale'), uiScale, uiScaleShown),
       element('label', { class: 'gb-slider-field gb-slider-select' }, element('span', { class: 'gb-slider-label' }, 'Skin'), skinPick)),
     element('h3', {}, 'Layout'),

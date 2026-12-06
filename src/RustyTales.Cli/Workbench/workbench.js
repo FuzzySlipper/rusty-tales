@@ -1678,14 +1678,16 @@
     const assets = g.assets || [];
     const skins = g.skins || [];
     const tilesets = g.tilesets || [];
+    const soundBanks = g.soundBanks || [];
     const allItems = [
       ...tilesets.map((t) => ({ kind: "tileset", category: "tileset", id: t.id, title: t.name, subtitle: `${t.id} · ${t.frameWidth}×${t.frameHeight} · ${(t.tiles || []).length} glyphs`, targetKind: "definition", target: `tileset:${t.id}`, data: t })),
       ...assets.filter((a) => a.category !== "tileset").map((a) => ({ kind: "asset", category: a.category || "picture", id: a.id, title: a.localId, subtitle: a.file, targetKind: "asset", target: a.id, data: a })),
+      ...soundBanks.map((b) => ({ kind: "sound_bank", category: "audio", id: b.id, title: b.name || b.localId, subtitle: `sound_bank · ${(b.clips || []).length} clip${(b.clips || []).length === 1 ? "" : "s"} · pitch ${b.pitchMin.toFixed(2)}–${b.pitchMax.toFixed(2)}×`, targetKind: "definition", target: `sound_bank:${b.id}`, data: b })),
       ...skins.map((s) => ({ kind: "skin", category: "skin", id: s.id, title: s.name, subtitle: `${s.id} · ${s.file}`, targetKind: "definition", target: `skin:${s.id}`, data: s })),
     ];
 
     // Update category pill labels with counts
-    const catCounts = { all: allItems.length, tileset: tilesets.length, wall_set: 0, sprite: 0, portrait: 0, picture: 0, audio: 0, skin: skins.length };
+    const catCounts = { all: allItems.length, tileset: tilesets.length, wall_set: 0, sprite: 0, portrait: 0, picture: 0, audio: soundBanks.length, skin: skins.length };
     for (const a of assets) {
       if (a.category === "tileset") continue;
       const cat = a.category || "picture";
@@ -1746,6 +1748,10 @@
       const stage = el("div", { class: "asset-card-stage" });
       if (item.kind === "skin") {
         stage.appendChild(buildSkinPreviewElement(item.data, true));
+      } else if (item.kind === "sound_bank") {
+        const audWrap = el("div", { class: "audio-stage" });
+        audWrap.appendChild(createSoundBankAuditionWidget(item.data, true));
+        stage.appendChild(audWrap);
       } else if (item.kind === "tileset") {
         const ts = item.data;
         const strip = el("div", { class: "tileset-card-strip" });
@@ -1832,10 +1838,7 @@
           stage.appendChild(video);
         } else if (a.category === "audio") {
           const audWrap = el("div", { class: "audio-stage" });
-          audWrap.appendChild(el("div", { style: "font-size:28px" }, "🔊"));
-          const audio = el("audio", { controls: "controls", src: assetUrl(a.id) });
-          audio.addEventListener("click", (ev) => ev.stopPropagation());
-          audWrap.appendChild(audio);
+          audWrap.appendChild(createAudioAuditionWidget(assetUrl(a.id), { compact: true }));
           stage.appendChild(audWrap);
         } else {
           const img = el("img", {
@@ -1851,6 +1854,9 @@
       const topBadges = el("div", { class: "asset-stage-badges" });
       if (item.kind === "skin") {
         topBadges.appendChild(el("span", { class: "asset-chip" }, item.data.isCampaignSkin ? "★ campaign skin" : "skin"));
+      } else if (item.kind === "sound_bank") {
+        topBadges.appendChild(el("span", { class: "asset-chip" }, `sound_bank · ${(item.data.clips || []).length} clips`));
+        if (item.data.bus) topBadges.appendChild(el("span", { class: "asset-chip" }, item.data.bus));
       } else if (item.kind === "tileset") {
         topBadges.appendChild(el("span", { class: "asset-chip" }, `tileset · ${item.data.frameWidth}×${item.data.frameHeight}`));
         topBadges.appendChild(el("span", { class: "asset-chip" }, `${item.data.frameCount} frames`));
@@ -1901,6 +1907,7 @@
         document.querySelectorAll(".asset-card").forEach((c) => c.classList.remove("selected"));
         card.classList.add("selected");
         if (item.kind === "skin") inspectSkin(item.data);
+        else if (item.kind === "sound_bank") inspectSoundBank(item.data);
         else if (item.kind === "tileset") inspectTileset(item.data);
         else inspectAsset(item.id);
       });
@@ -2203,6 +2210,280 @@
     return card;
   }
 
+  // Shared Web Audio audition engine for inline audio & sound_bank previews (gain, pitch, loop).
+  let sharedAudioCtx = null;
+  const decodedAudioCache = new Map();
+  function getAudioContext() {
+    if (!sharedAudioCtx) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (Ctx) sharedAudioCtx = new Ctx();
+    }
+    if (sharedAudioCtx && sharedAudioCtx.state === "suspended") {
+      sharedAudioCtx.resume().catch(() => {});
+    }
+    return sharedAudioCtx;
+  }
+  async function loadAudioBuffer(url) {
+    if (decodedAudioCache.has(url)) return decodedAudioCache.get(url);
+    const ctx = getAudioContext();
+    if (!ctx) return null;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const arr = await res.arrayBuffer();
+    const buf = await ctx.decodeAudioData(arr);
+    decodedAudioCache.set(url, buf);
+    return buf;
+  }
+
+  function createAudioAuditionWidget(url, opts = {}) {
+    const wrap = el("div", { class: "audio-audition" });
+    wrap.addEventListener("click", (ev) => ev.stopPropagation());
+    let loop = Boolean(opts.loop);
+    let gain = typeof opts.gain === "number" ? opts.gain : 1.0;
+    let pitch = typeof opts.pitch === "number" ? opts.pitch : 1.0;
+    let activeSource = null;
+    let activeGain = null;
+
+    const btnRow = el("div", { class: "audio-btn-row" });
+    const playBtn = el("button", { class: "mini-pill", type: "button", title: "Audition audio clip" }, "▶ Play");
+    const loopBtn = el("button", { class: `mini-pill${loop ? " active" : ""}`, type: "button", title: "Toggle loop playback" }, "⟳ Loop");
+    const statusLbl = el("span", { class: "audio-bank-status" }, "");
+
+    const stopPlayback = () => {
+      if (activeSource) {
+        try { activeSource.stop(); } catch {}
+        try { activeSource.disconnect(); } catch {}
+        activeSource = null;
+      }
+      if (activeGain) {
+        try { activeGain.disconnect(); } catch {}
+        activeGain = null;
+      }
+      playBtn.textContent = "▶ Play";
+      playBtn.classList.remove("playing");
+    };
+
+    const startPlayback = async () => {
+      stopPlayback();
+      const ctx = getAudioContext();
+      if (!ctx || !url) {
+        statusLbl.textContent = "Web Audio unavailable";
+        return;
+      }
+      playBtn.textContent = "…";
+      try {
+        const buffer = await loadAudioBuffer(url);
+        if (!buffer) return;
+        const src = ctx.createBufferSource();
+        const gNode = ctx.createGain();
+        src.buffer = buffer;
+        src.loop = loop;
+        src.playbackRate.value = pitch;
+        gNode.gain.value = gain;
+        src.connect(gNode);
+        gNode.connect(ctx.destination);
+        activeSource = src;
+        activeGain = gNode;
+        playBtn.textContent = "■ Stop";
+        playBtn.classList.add("playing");
+        statusLbl.textContent = `${buffer.duration.toFixed(2)}s · ${buffer.sampleRate}Hz`;
+        src.onended = () => {
+          if (activeSource === src) {
+            activeSource = null;
+            activeGain = null;
+            playBtn.textContent = "▶ Play";
+            playBtn.classList.remove("playing");
+          }
+        };
+        src.start(0);
+      } catch (err) {
+        playBtn.textContent = "▶ Play";
+        playBtn.classList.remove("playing");
+        statusLbl.textContent = `decode failed (${err.message})`;
+      }
+    };
+
+    playBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (activeSource) stopPlayback();
+      else startPlayback();
+    });
+    loopBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      loop = !loop;
+      loopBtn.classList.toggle("active", loop);
+      if (activeSource) activeSource.loop = loop;
+    });
+
+    btnRow.appendChild(playBtn);
+    btnRow.appendChild(loopBtn);
+    btnRow.appendChild(statusLbl);
+    wrap.appendChild(btnRow);
+
+    const gainOut = el("span", { class: "audio-readout" }, `${Math.round(gain * 100)}%`);
+    const gainInput = el("input", { type: "range", min: "0", max: "2", step: "0.05", value: String(gain), "aria-label": "Preview gain" });
+    gainInput.addEventListener("input", (ev) => {
+      ev.stopPropagation();
+      gain = Number(gainInput.value);
+      gainOut.textContent = `${Math.round(gain * 100)}%`;
+      if (activeGain) activeGain.gain.value = gain;
+    });
+    const gainRow = el("label", { class: "audio-slider-row" });
+    gainRow.append(el("span", {}, "Gain"), gainInput, gainOut);
+
+    const pitchOut = el("span", { class: "audio-readout" }, `${pitch.toFixed(2)}×`);
+    const pitchInput = el("input", { type: "range", min: "0.5", max: "2", step: "0.05", value: String(pitch), "aria-label": "Preview pitch" });
+    pitchInput.addEventListener("input", (ev) => {
+      ev.stopPropagation();
+      pitch = Number(pitchInput.value);
+      pitchOut.textContent = `${pitch.toFixed(2)}×`;
+      if (activeSource) activeSource.playbackRate.value = pitch;
+    });
+    const pitchRow = el("label", { class: "audio-slider-row" });
+    pitchRow.append(el("span", {}, "Pitch"), pitchInput, pitchOut);
+
+    wrap.appendChild(gainRow);
+    wrap.appendChild(pitchRow);
+    return wrap;
+  }
+
+  function createSoundBankAuditionWidget(bank, compact) {
+    const wrap = el("div", { class: "audio-audition" });
+    wrap.addEventListener("click", (ev) => ev.stopPropagation());
+    let loop = false;
+    let activeSource = null;
+    let activeGain = null;
+    let lastClipIdx = -1;
+
+    const btnRow = el("div", { class: "audio-btn-row" });
+    const rollBtn = el("button", { class: "mini-pill", type: "button", title: "Audition random clip with bank pitch & gain variation" }, "🎲 Audition");
+    const stopBtn = el("button", { class: "mini-pill", type: "button", title: "Stop playback" }, "■");
+    const loopBtn = el("button", { class: "mini-pill", type: "button", title: "Toggle loop" }, "⟳ Loop");
+    const statusLbl = el("div", { class: "audio-bank-status" }, `vol ${bank.volumeMin.toFixed(2)}–${bank.volumeMax.toFixed(2)} · pitch ${bank.pitchMin.toFixed(2)}–${bank.pitchMax.toFixed(2)}×`);
+
+    const stopPlayback = () => {
+      if (activeSource) {
+        try { activeSource.stop(); } catch {}
+        activeSource = null;
+      }
+      if (activeGain) {
+        try { activeGain.disconnect(); } catch {}
+        activeGain = null;
+      }
+      rollBtn.classList.remove("playing");
+    };
+
+    const auditionRandom = async () => {
+      stopPlayback();
+      const clips = bank.clips || [];
+      if (clips.length === 0) return;
+      let idx = Math.floor(Math.random() * clips.length);
+      if (clips.length > 1 && idx === lastClipIdx) idx = (idx + 1) % clips.length;
+      lastClipIdx = idx;
+      const clipId = clips[idx];
+      const url = assetUrl(clipId);
+      const gain = bank.volumeMin + Math.random() * Math.max(0, bank.volumeMax - bank.volumeMin);
+      const pitch = bank.pitchMin + Math.random() * Math.max(0, bank.pitchMax - bank.pitchMin);
+      const ctx = getAudioContext();
+      if (!ctx || !url) return;
+      try {
+        const buffer = await loadAudioBuffer(url);
+        if (!buffer) return;
+        const src = ctx.createBufferSource();
+        const gNode = ctx.createGain();
+        src.buffer = buffer;
+        src.loop = loop;
+        src.playbackRate.value = pitch;
+        gNode.gain.value = gain;
+        src.connect(gNode);
+        gNode.connect(ctx.destination);
+        activeSource = src;
+        activeGain = gNode;
+        rollBtn.classList.add("playing");
+        statusLbl.textContent = `${shortId(clipId)} · ${pitch.toFixed(2)}× · ${Math.round(gain * 100)}%`;
+        src.onended = () => {
+          if (activeSource === src) {
+            activeSource = null;
+            activeGain = null;
+            rollBtn.classList.remove("playing");
+          }
+        };
+        src.start(0);
+      } catch (err) {
+        statusLbl.textContent = `decode failed (${err.message})`;
+      }
+    };
+
+    rollBtn.addEventListener("click", (ev) => { ev.stopPropagation(); auditionRandom(); });
+    stopBtn.addEventListener("click", (ev) => { ev.stopPropagation(); stopPlayback(); });
+    loopBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      loop = !loop;
+      loopBtn.classList.toggle("active", loop);
+      if (activeSource) activeSource.loop = loop;
+    });
+
+    btnRow.appendChild(rollBtn);
+    btnRow.appendChild(loopBtn);
+    if (!compact) btnRow.appendChild(stopBtn);
+    wrap.appendChild(btnRow);
+    wrap.appendChild(statusLbl);
+    return wrap;
+  }
+
+  function inspectSoundBank(bank) {
+    state.lastInspector = () => {
+      const fresh = (state.graph?.soundBanks || []).find((b) => b.id === bank.id);
+      if (fresh) inspectSoundBank(fresh);
+    };
+    const sections = [makeReviewPinCard("definition", `sound_bank:${bank.id}`)];
+
+    const audSec = el("div", { class: "insp-section" });
+    audSec.appendChild(el("h4", {}, "Sound Bank Audition"));
+    audSec.appendChild(createSoundBankAuditionWidget(bank, false));
+    sections.push(audSec);
+
+    sections.push(makeKvSection("Sound Bank Settings", [
+      ["ID", bank.id],
+      ["File", bank.file],
+      ["Bus", bank.bus || "default (slot)"],
+      ["Volume Range", `${bank.volumeMin.toFixed(2)} – ${bank.volumeMax.toFixed(2)}`],
+      ["Pitch Range", `${bank.pitchMin.toFixed(2)}× – ${bank.pitchMax.toFixed(2)}×`],
+      ["Cooldown", `${bank.cooldownMs} ms`],
+    ]));
+
+    if (bank.clips?.length) {
+      const clipSec = el("div", { class: "insp-section" });
+      clipSec.appendChild(el("h4", {}, `Clips (${bank.clips.length})`));
+      for (const clipId of bank.clips) {
+        const row = el("div", { style: "margin-bottom:8px;padding:6px;border:1px solid var(--border);border-radius:6px" });
+        const head = el("div", { style: "display:flex;justify-content:space-between;align-items:center;margin-bottom:4px" });
+        const btn = el("button", { class: "btn btn-sm", type: "button" }, clipId);
+        btn.addEventListener("click", () => inspectAsset(clipId));
+        head.appendChild(btn);
+        row.appendChild(head);
+        const url = assetUrl(clipId);
+        if (url) row.appendChild(createAudioAuditionWidget(url, { compact: true }));
+        clipSec.appendChild(row);
+      }
+      sections.push(clipSec);
+    }
+
+    if (bank.usedBy?.length) {
+      const useSec = el("div", { class: "insp-section" });
+      useSec.appendChild(el("h4", {}, `Used By (${bank.usedBy.length})`));
+      const row = el("div", { class: "insp-actions" });
+      for (const ref of bank.usedBy) {
+        row.appendChild(el("span", { class: "asset-chip" }, ref));
+      }
+      useSec.appendChild(row);
+      sections.push(useSec);
+    }
+
+    sections.push(makeJsonSection(bank.id, "sound_bank"));
+    setInspector("SOUND BANK", bank.id, sections);
+  }
+
   function makeAssetPreviewSection(label, qualifiedAssetId) {
     const asset = findAsset(qualifiedAssetId);
     const url = assetUrl(qualifiedAssetId);
@@ -2214,6 +2495,7 @@
       const video = el("video", { controls: "controls", preload: "metadata", src: url, style: "max-width:100%;max-height:240px" });
       wrap.appendChild(video);
     } else if (asset?.media === "audio") {
+      wrap.appendChild(createAudioAuditionWidget(url, { compact: false }));
       const audio = el("audio", { controls: "controls", src: url });
       wrap.appendChild(audio);
     } else {

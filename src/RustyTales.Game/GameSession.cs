@@ -137,10 +137,16 @@ internal sealed class GameSession(ModuleLibrary library)
 
     public void SetOverlayOpen(bool open)
     {
+        bool changed = OverlayOpen != open;
         OverlayOpen = open;
         if (open)
         {
             _tickAccumulator = 0;
+        }
+
+        if (changed)
+        {
+            QueueUiSound(open ? "menu_open" : "menu_close");
         }
     }
 
@@ -204,9 +210,22 @@ internal sealed class GameSession(ModuleLibrary library)
     /// <summary>Opens the inventory on a party member, or closes it with null.</summary>
     public void ShowInventory(int? member)
     {
+        int? previous = _inventoryMember;
         _inventoryMember = Screen == Screen.Play && Runner is CampaignRunner runner && member is int index && index >= 0 && index < runner.State.Party.Count
             ? index
             : null;
+        if (previous is null && _inventoryMember is not null)
+        {
+            QueueUiSound("menu_open");
+        }
+        else if (previous is not null && _inventoryMember is null)
+        {
+            QueueUiSound("menu_close");
+        }
+        else if (previous is not null && _inventoryMember is not null && previous != _inventoryMember)
+        {
+            QueueUiSound("page_turn");
+        }
     }
 
     /// <summary>Optional dev-console override for combat framing ("tactical", "first_person" or "side_view").</summary>
@@ -238,7 +257,9 @@ internal sealed class GameSession(ModuleLibrary library)
         return "tactical";
     }
 
-    private readonly List<Definition> _sounds = [];
+    internal sealed record QueuedSound(Definition Sound, ModuleSet SourceSet, AudioBus? BusOverride = null);
+
+    private readonly List<QueuedSound> _sounds = [];
 
     public CampaignRunner? Runner { get; private set; }
 
@@ -641,10 +662,16 @@ internal sealed class GameSession(ModuleLibrary library)
     /// <summary>The Music bus volume, from 0 (silent) to 1.</summary>
     public float MusicVolume { get; private set; } = 1;
 
-    /// <summary>The Sfx bus volume (event sounds), from 0 (silent) to 1.</summary>
+    /// <summary>The Sfx bus volume (event &amp; combat sounds), from 0 (silent) to 1.</summary>
     public float SoundVolume { get; private set; } = 1;
 
-    /// <summary>Sets a bus volume: "music" or "sound", from 0 to 1.</summary>
+    /// <summary>The Ambient bus volume (area soundscapes &amp; spatial emitters), from 0 (silent) to 1.</summary>
+    public float AmbientVolume { get; private set; } = 1;
+
+    /// <summary>The UI bus volume (skin clicks, menus, shop trades, refusals), from 0 (silent) to 1.</summary>
+    public float UiVolume { get; private set; } = 1;
+
+    /// <summary>Sets a bus volume: "music", "sound", "ambient", or "ui", from 0 to 1.</summary>
     public void SetVolume(string bus, float volume)
     {
         Notes.Clear();
@@ -662,16 +689,36 @@ internal sealed class GameSession(ModuleLibrary library)
             case "sound":
                 SoundVolume = volume;
                 break;
+            case "ambient":
+                AmbientVolume = volume;
+                break;
+            case "ui":
+                UiVolume = volume;
+                break;
             default:
-                Notes.Add($"'{bus}' is not a volume; volumes are music and sound.");
+                Notes.Add($"'{bus}' is not a volume; volumes are music, sound, ambient, and ui.");
                 break;
         }
     }
 
-    /// <summary>The sounds play brought since the last call, in order, to be played once each.</summary>
-    public List<Definition> TakeSounds()
+    /// <summary>Queues a named UI sound cue from the active skin (<c>skin.sounds.&lt;cue&gt;</c>).</summary>
+    public void QueueUiSound(string cue)
     {
-        List<Definition> sounds = [.. _sounds];
+        if (ActiveSkin is not var (skinSet, skin) || skinSet.Rules is not RuleSet skinRules)
+        {
+            return;
+        }
+
+        if (skinRules.TryReference(skin, $"$.sounds.{cue}") is Definition sound)
+        {
+            _sounds.Add(new QueuedSound(sound, skinSet, AudioBus.Ui));
+        }
+    }
+
+    /// <summary>The sounds play brought since the last call, in order, to be played once each.</summary>
+    internal List<QueuedSound> TakeSounds()
+    {
+        List<QueuedSound> sounds = [.. _sounds];
         _sounds.Clear();
         return sounds;
     }
@@ -1525,15 +1572,132 @@ internal sealed class GameSession(ModuleLibrary library)
         }
 
         IReadOnlyList<CombatFact> facts = observation.Facts;
-        foreach (CombatFact fact in facts.Skip(_shownCombatFacts))
+        List<CombatFact> fresh = facts.Skip(_shownCombatFacts).ToList();
+        foreach (CombatFact fact in fresh)
         {
             Log.Add(fact.Describe());
         }
+
+        QueueCombatSounds(fresh);
 
         _shownCombatFacts = facts.Count;
         if (Log.Count > LogLines)
         {
             Log.RemoveRange(0, Log.Count - LogLines);
+        }
+    }
+
+    private void QueueCombatSounds(IReadOnlyList<CombatFact> facts)
+    {
+        if (Set is not ModuleSet set || set.Rules is not RuleSet rules || facts.Count == 0)
+        {
+            return;
+        }
+
+        // Fast-forwarded auto-combat can emit dozens of facts at once; cap queued SFX per batch to avoid clipping walls.
+        const int MaxCuesPerBatch = 6;
+        int queued = 0;
+        ActionFact? currentAction = null;
+        bool checkHitPlayed = false;
+
+        bool TryQueue(Definition? cueDef, params string[] slots)
+        {
+            if (queued >= MaxCuesPerBatch || cueDef is null)
+            {
+                return false;
+            }
+
+            foreach (string slot in slots)
+            {
+                if (rules.TryReference(cueDef, $"$.{slot}") is Definition sound)
+                {
+                    _sounds.Add(new QueuedSound(sound, set, AudioBus.Sfx));
+                    queued++;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        Definition? CueFor(Dictionary<Definition, Definition> map, Definition? key) =>
+            key is not null && map.TryGetValue(key, out Definition? cue) ? cue : null;
+
+        foreach (CombatFact fact in facts)
+        {
+            if (queued >= MaxCuesPerBatch)
+            {
+                break;
+            }
+
+            switch (fact)
+            {
+                case ActionFact act:
+                    currentAction = act;
+                    checkHitPlayed = false;
+                    _ = TryQueue(CueFor(rules.SpellSoundCues, act.SpellDefinition), "cast", "play")
+                        || TryQueue(CueFor(rules.ItemSoundCues, act.ItemDefinition), "swing", "use", "play")
+                        || TryQueue(CueFor(rules.ActionSoundCues, act.ActionDefinition), "play", "swing", "cast")
+                        || TryQueue(rules.DefaultSoundCue, act.SpellDefinition is not null ? "cast" : "swing");
+                    break;
+                case CheckFact chk:
+                    if (!chk.Result.Success)
+                    {
+                        _ = TryQueue(CueFor(rules.SpellSoundCues, currentAction?.SpellDefinition), "miss")
+                            || TryQueue(CueFor(rules.ItemSoundCues, currentAction?.ItemDefinition), "miss")
+                            || TryQueue(CueFor(rules.ActionSoundCues, currentAction?.ActionDefinition), "miss")
+                            || TryQueue(rules.DefaultSoundCue, "miss");
+                    }
+                    else if (chk.Result.Tier.Contains("crit", StringComparison.OrdinalIgnoreCase))
+                    {
+                        checkHitPlayed = TryQueue(CueFor(rules.ItemSoundCues, currentAction?.ItemDefinition), "crit", "hit")
+                            || TryQueue(CueFor(rules.ActionSoundCues, currentAction?.ActionDefinition), "crit", "hit")
+                            || TryQueue(rules.DefaultSoundCue, "crit", "hit");
+                    }
+                    else
+                    {
+                        checkHitPlayed = TryQueue(CueFor(rules.SpellSoundCues, currentAction?.SpellDefinition), "impact", "hit")
+                            || TryQueue(CueFor(rules.ItemSoundCues, currentAction?.ItemDefinition), "hit", "impact")
+                            || TryQueue(CueFor(rules.ActionSoundCues, currentAction?.ActionDefinition), "hit", "impact")
+                            || TryQueue(rules.DefaultSoundCue, "hit");
+                    }
+
+                    break;
+                case DamageFact dmg:
+                    if (!string.IsNullOrWhiteSpace(dmg.DamageType)
+                        && rules.DamageTypeSoundCues.TryGetValue(dmg.DamageType.Trim(), out Definition? dmgCue))
+                    {
+                        _ = TryQueue(dmgCue, "impact", "hit");
+                    }
+                    else if (!checkHitPlayed)
+                    {
+                        _ = TryQueue(CueFor(rules.SpellSoundCues, currentAction?.SpellDefinition), "impact", "hit")
+                            || TryQueue(CueFor(rules.ItemSoundCues, currentAction?.ItemDefinition), "hit", "impact")
+                            || TryQueue(CueFor(rules.ActionSoundCues, currentAction?.ActionDefinition), "hit", "impact")
+                            || TryQueue(rules.DefaultSoundCue, "hit");
+                    }
+
+                    break;
+                case HealFact:
+                    TryQueue(rules.DefaultSoundCue, "heal");
+                    break;
+                case ConditionFact cond:
+                    TryQueue(CueFor(rules.ConditionSoundCues, cond.ConditionDefinition), cond.Applied ? "apply" : "end");
+                    break;
+                case DefeatedFact:
+                    TryQueue(rules.DefaultSoundCue, "defeat");
+                    break;
+                case EscapedFact:
+                    TryQueue(rules.DefaultSoundCue, "flee");
+                    break;
+                case EndFact end:
+                    if (end.Winner is not null && end.Winner.Contains("party", StringComparison.OrdinalIgnoreCase))
+                    {
+                        TryQueue(rules.DefaultSoundCue, "victory");
+                    }
+
+                    break;
+            }
         }
     }
 
@@ -1982,9 +2146,13 @@ internal sealed class GameSession(ModuleLibrary library)
 
         foreach (PlayFact fact in facts)
         {
-            if (fact is MediaFact { Sound: Definition sound })
+            if (fact is MediaFact { Sound: Definition sound } && Set is ModuleSet mediaSet)
             {
-                _sounds.Add(sound);
+                _sounds.Add(new QueuedSound(sound, mediaSet, AudioBus.Sfx));
+            }
+            else
+            {
+                QueuePlayFactSound(fact);
             }
 
             if (fact is MediaFact { Picture: Definition picture } && Media.MediaOf(picture) == "video")
@@ -2016,6 +2184,61 @@ internal sealed class GameSession(ModuleLibrary library)
         if (Log.Count > LogLines)
         {
             Log.RemoveRange(0, Log.Count - LogLines);
+        }
+    }
+
+    private void QueuePlayFactSound(PlayFact fact)
+    {
+        if (Set is not ModuleSet set || set.Rules is not RuleSet rules)
+        {
+            return;
+        }
+
+        bool TryQueue(Definition? cueDef, AudioBus bus, params string[] slots)
+        {
+            if (cueDef is null)
+            {
+                return false;
+            }
+
+            foreach (string slot in slots)
+            {
+                if (rules.TryReference(cueDef, $"$.{slot}") is Definition sound)
+                {
+                    _sounds.Add(new QueuedSound(sound, set, bus));
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        switch (fact)
+        {
+            case MovedFact:
+                TryQueue(rules.DefaultSoundCue, AudioBus.Sfx, "footstep");
+                break;
+            case DoorFact { Opened: true }:
+                TryQueue(rules.DefaultSoundCue, AudioBus.Sfx, "door");
+                break;
+            case EquipmentFact eq:
+                _ = (rules.ItemSoundCues.TryGetValue(eq.Item, out Definition? eqCue) && TryQueue(eqCue, AudioBus.Sfx, eq.Equipped ? "equip" : "unequip"))
+                    || TryQueue(rules.DefaultSoundCue, AudioBus.Sfx, eq.Equipped ? "equip" : "unequip");
+                break;
+            case ItemUseFact used:
+                _ = (rules.ItemSoundCues.TryGetValue(used.Item, out Definition? useCue) && TryQueue(useCue, AudioBus.Sfx, "use"))
+                    || TryQueue(rules.DefaultSoundCue, AudioBus.Sfx, "use");
+                break;
+            case SpellCastFact cast:
+                _ = (rules.SpellSoundCues.TryGetValue(cast.Spell, out Definition? spellCue) && TryQueue(spellCue, AudioBus.Sfx, "cast"))
+                    || TryQueue(rules.DefaultSoundCue, AudioBus.Sfx, "cast");
+                break;
+            case TradeFact trade:
+                QueueUiSound(trade.Bought ? "buy" : "sell");
+                break;
+            case RefusedFact:
+                QueueUiSound("refuse");
+                break;
         }
     }
 

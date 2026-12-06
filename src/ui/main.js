@@ -31,6 +31,17 @@ export function mountProductUi(root, context) {
   const send = (data) => {
     context?.intents?.claim(COMMAND_INTENT, { kind: 'product-payload', contract: COMMAND_CONTRACT, data });
   };
+  const playUiCue = (cue) => {
+    if (lastView?.skin?.hasSounds) {
+      send({ action: 'ui-sound', cue });
+    }
+  };
+  root.addEventListener('click', (event) => {
+    const target = event.target?.closest?.('button');
+    if (target && !target.disabled) {
+      playUiCue('click');
+    }
+  });
 
   // The overlay the player opened (the game menu or a member's sheet), if any: presentation only.
   let open = null;
@@ -51,12 +62,21 @@ export function mountProductUi(root, context) {
   const workbench = createWorkbench(send);
   const ui = {
     open: (what) => {
+      const switched = open !== null && JSON.stringify(open) !== JSON.stringify(what);
       open = what;
+      if (switched) {
+        playUiCue('page_turn');
+      }
       syncOverlayPause();
       rerender();
     },
     toggle: (what) => {
-      open = JSON.stringify(open) === JSON.stringify(what) ? null : what;
+      const closing = JSON.stringify(open) === JSON.stringify(what);
+      const switched = !closing && open !== null;
+      open = closing ? null : what;
+      if (switched) {
+        playUiCue('page_turn');
+      }
       syncOverlayPause();
       rerender();
     },

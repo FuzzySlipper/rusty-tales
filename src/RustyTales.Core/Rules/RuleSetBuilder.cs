@@ -208,11 +208,11 @@ public sealed partial class RuleSetBuilder
                 switch (site.Kind)
                 {
                     case ReferenceKind reference:
-                        Definition? target = Resolve(definition, site.SourceModule ?? definition.Module, DefinitionTypes.Find(reference.DefinitionType)!, site.Text, site.JsonPath);
+                        Definition? target = ResolveReference(definition, site.SourceModule ?? definition.Module, reference, site.Text, site.JsonPath);
                         if (target is not null)
                         {
                             _rules.References[(definition, site.JsonPath)] = target;
-                            if (reference.Slot is string slot && Media.Problem(slot, target) is string unfit)
+                            if (reference.Slot is string slot && target.Type == DefinitionTypes.Asset && Media.Problem(slot, target) is string unfit)
                             {
                                 Error(definition, "reference.media", site.JsonPath, unfit);
                             }
@@ -237,6 +237,42 @@ public sealed partial class RuleSetBuilder
         {
             Error(definition, "reference.stat", site.JsonPath, $"'{site.Text}' is a derived value, but an attribute is needed here. {StatList(true)}");
         }
+    }
+
+    private Definition? ResolveReference(Definition from, string sourceModule, ReferenceKind reference, string text, string path)
+    {
+        if (reference.DefinitionType == "asset" && reference.Slot == "sound")
+        {
+            int colon = text.IndexOf(':', StringComparison.Ordinal);
+            string module = colon < 0 ? sourceModule : text[..colon];
+            string id = colon < 0 ? text : text[(colon + 1)..];
+            if (!_rules.VisibleModules[sourceModule].Contains(module))
+            {
+                Error(from, "reference.module", path,
+                    $"'{text}' refers to module '{module}', which '{sourceModule}' does not require. A module can refer only to itself and the modules in its own requires; add {{ \"id\": \"{module}\", \"version\": \"...\" }} to requires.");
+                return null;
+            }
+
+            if (_rules.ByKey.TryGetValue(("asset", module, id), out Definition? assetFound))
+            {
+                return assetFound;
+            }
+
+            if (_rules.ByKey.TryGetValue(("sound_bank", module, id), out Definition? bankFound))
+            {
+                return bankFound;
+            }
+
+            List<string> known = _rules.OfType(DefinitionTypes.Asset).Where(d => d.Module == module && Media.MediaOf(d) == "audio").Select(d => d.Id)
+                .Concat(_rules.OfType(DefinitionTypes.SoundBank).Where(d => d.Module == module).Select(d => d.Id))
+                .ToList();
+            string list = known.Count == 0 ? $"'{module}' has no audio asset or sound_bank definitions." : $"audio asset / sound_bank IDs in '{module}': {string.Join(", ", known)}.";
+            string hint = colon < 0 ? " To refer to another module's definition, write module:id." : "";
+            Error(from, "reference.not-found", path, $"There is no audio asset or sound_bank '{id}' in module '{module}'. {list}{hint}");
+            return null;
+        }
+
+        return Resolve(from, sourceModule, DefinitionTypes.Find(reference.DefinitionType)!, text, path);
     }
 
     private Definition? Resolve(Definition from, string sourceModule, DefinitionType type, string text, string path)

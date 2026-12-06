@@ -149,6 +149,16 @@ public sealed partial class RuleSetBuilder
             CheckSkin(skin);
         }
 
+        foreach (Definition bank in _rules.OfType(DefinitionTypes.SoundBank))
+        {
+            CheckSoundBank(bank);
+        }
+
+        foreach (Definition cue in _rules.OfType(DefinitionTypes.SoundCue))
+        {
+            CheckSoundCue(cue);
+        }
+
         foreach (Definition fx in _rules.OfType(DefinitionTypes.Fx))
         {
             CheckFx(fx);
@@ -162,6 +172,7 @@ public sealed partial class RuleSetBuilder
             CheckAreaLighting(area);
             CheckAreaSky(area);
             CheckAreaAtmosphere(area);
+            CheckAreaAudio(area);
             CheckAreaExits(area);
         }
 

@@ -44,7 +44,7 @@ public static class Media
         new("tileset", "A grid of equal-sized tiles used by a tileset definition to draw 2D overhead areas and tiled combat arenas.",
             "a sheet with frame_size"),
         new("border", "A border or button face cut into nine by a skin's slice.", "an image, drawn whole (no frames, no animation)"),
-        new("sound", "A sound played once: an event's sound effect.", "audio"),
+        new("sound", "A sound played once or looped in a cue/emitter: an event's sound effect, combat cue, UI cue, or ambient emitter.", "audio asset or sound_bank"),
         new("music", "Music that loops until something else changes it: an event's music.", "audio"),
     ];
 

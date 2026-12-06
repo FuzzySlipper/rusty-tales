@@ -1,0 +1,51 @@
+[
+  { "type": "asset", "id": "swing_1", "media": "audio", "file": "sounds/swing_1.wav" },
+  { "type": "asset", "id": "swing_2", "media": "audio", "file": "sounds/swing_2.wav" },
+  { "type": "asset", "id": "hit_1", "media": "audio", "file": "sounds/hit_1.wav" },
+  { "type": "asset", "id": "hit_2", "media": "audio", "file": "sounds/hit_2.wav" },
+  { "type": "asset", "id": "miss", "media": "audio", "file": "sounds/miss.wav" },
+  { "type": "asset", "id": "crit", "media": "audio", "file": "sounds/crit.wav" },
+  { "type": "asset", "id": "cast", "media": "audio", "file": "sounds/cast.wav" },
+  { "type": "asset", "id": "defeat", "media": "audio", "file": "sounds/defeat.wav" },
+  { "type": "asset", "id": "step_1", "media": "audio", "file": "sounds/step_1.wav" },
+  { "type": "asset", "id": "step_2", "media": "audio", "file": "sounds/step_2.wav" },
+  { "type": "asset", "id": "ui_click", "media": "audio", "file": "sounds/ui_click.wav" },
+  { "type": "asset", "id": "ui_open", "media": "audio", "file": "sounds/ui_open.wav" },
+  { "type": "asset", "id": "ui_close", "media": "audio", "file": "sounds/ui_close.wav" },
+  { "type": "asset", "id": "ui_coin", "media": "audio", "file": "sounds/ui_coin.wav" },
+  { "type": "asset", "id": "ui_refuse", "media": "audio", "file": "sounds/ui_refuse.wav" },
+  { "type": "asset", "id": "amb_village", "media": "audio", "file": "sounds/amb_village.wav" },
+  { "type": "asset", "id": "amb_barrow", "media": "audio", "file": "sounds/amb_barrow.wav" },
+  { "type": "asset", "id": "fire_crackle", "media": "audio", "file": "sounds/fire_crackle.wav" },
+  { "type": "asset", "id": "brook_flow", "media": "audio", "file": "sounds/brook_flow.wav" },
+  {
+    "type": "sound_bank",
+    "id": "weapon_swing",
+    "name": "Weapon Swing",
+    "clips": ["swing_1", "swing_2"],
+    "volume": [0.85, 1.0],
+    "pitch": [0.92, 1.1],
+    "bus": "sfx",
+    "cooldown_ms": 50
+  },
+  {
+    "type": "sound_bank",
+    "id": "weapon_hit",
+    "name": "Weapon Hit",
+    "clips": ["hit_1", "hit_2"],
+    "volume": [0.88, 1.0],
+    "pitch": [0.9, 1.12],
+    "bus": "sfx",
+    "cooldown_ms": 50
+  },
+  {
+    "type": "sound_bank",
+    "id": "footsteps",
+    "name": "Footsteps",
+    "clips": ["step_1", "step_2"],
+    "volume": [0.35, 0.48],
+    "pitch": [0.9, 1.12],
+    "bus": "sfx",
+    "cooldown_ms": 80
+  }
+]

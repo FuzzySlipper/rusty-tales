@@ -2646,6 +2646,24 @@ public sealed partial class CampaignRunner
         return !entry.TryGetProperty("when", out _) || IsTrue(area, $"$.cells[{cellIndex}].fx[{fxIndex}].when");
     }
 
+    /// <summary>Whether the spatial audio emitter at <c>area.cells[cellIndex].sounds[soundIndex]</c> is currently active.</summary>
+    public bool IsCellSoundVisible(Definition area, int cellIndex, int soundIndex)
+    {
+        if (!area.Json.TryGetProperty("cells", out JsonElement cells) || cellIndex < 0 || cellIndex >= cells.GetArrayLength())
+        {
+            return false;
+        }
+
+        JsonElement cell = cells[cellIndex];
+        if (!cell.TryGetProperty("sounds", out JsonElement list) || soundIndex < 0 || soundIndex >= list.GetArrayLength())
+        {
+            return false;
+        }
+
+        JsonElement entry = list[soundIndex];
+        return !entry.TryGetProperty("when", out _) || IsTrue(area, $"$.cells[{cellIndex}].sounds[{soundIndex}].when");
+    }
+
     /// <summary>The waiting menu's options, numbered as <c>choose</c> takes them; empty when no menu waits.</summary>
     public IReadOnlyList<(int Number, string Label)> MenuOptions()
     {

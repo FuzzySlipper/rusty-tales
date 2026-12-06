@@ -581,7 +581,7 @@ public sealed partial class CombatRunner
             combatant.ConditionRounds.Remove(condition);
             combatant.Creature.Conditions.Remove(condition);
             combatant.Creature.ConditionValues.Remove(condition);
-            Record(new ConditionFact(combatant.DisplayName, condition.Name, false, null), subject: combatant);
+            Record(new ConditionFact(combatant.DisplayName, condition.Name, false, null, condition), subject: combatant);
         }
     }
 
@@ -835,6 +835,10 @@ public sealed partial class CombatRunner
             targets = selectedTargets.ToList();
         }
 
+        Definition? itemDef = use.Item
+            ?? (use.FromItem is string fromKind
+                ? actor.Creature.Equipment.FirstOrDefault(item => item.Json.TryGetProperty("kind", out JsonElement kindEl) && kindEl.GetString() == fromKind)
+                : null);
         if (action.Json.TryGetProperty("max_targets", out _))
         {
             int before = rollsBefore ?? _dice.Rolls.Count;
@@ -845,11 +849,11 @@ public sealed partial class CombatRunner
                 ? targets.OrderByDescending(target => Number(action, "$.prefer", new Scope(actor.Creature, target.Creature, use.Parameters)))
                 : targets;
             targets = ranked.Take((int)Math.Clamp(decimal.Floor(most), 0, targets.Count)).ToList();
-            Record(new ActionFact(actor.DisplayName, use.Name, string.Join(", ", targets.Select(target => target.DisplayName))), before, actor, targets, committedRolls);
+            Record(new ActionFact(actor.DisplayName, use.Name, string.Join(", ", targets.Select(target => target.DisplayName)), use.Action, use.Spell, itemDef), before, actor, targets, committedRolls);
         }
         else
         {
-            Record(new ActionFact(actor.DisplayName, use.Name, string.Join(", ", targets.Select(target => target.DisplayName))), subject: actor, targets: targets);
+            Record(new ActionFact(actor.DisplayName, use.Name, string.Join(", ", targets.Select(target => target.DisplayName)), use.Action, use.Spell, itemDef), subject: actor, targets: targets);
         }
 
         if (!alreadyPaid)
@@ -1358,7 +1362,7 @@ public sealed partial class CombatRunner
                     who.ConditionRounds.Remove(condition);
                 }
 
-                Record(new ConditionFact(who.DisplayName, condition.Name, true, rounds), before, who);
+                Record(new ConditionFact(who.DisplayName, condition.Name, true, rounds, condition), before, who);
                 break;
             }
 
@@ -1488,7 +1492,7 @@ public sealed partial class CombatRunner
                 {
                     who.ConditionRounds.Remove(condition);
                     who.Creature.ConditionValues.Remove(condition);
-                    Record(new ConditionFact(who.DisplayName, condition.Name, false, null), subject: who);
+                    Record(new ConditionFact(who.DisplayName, condition.Name, false, null, condition), subject: who);
                 }
 
                 break;

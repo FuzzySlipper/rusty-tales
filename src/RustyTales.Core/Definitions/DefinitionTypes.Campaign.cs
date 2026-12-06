@@ -381,8 +381,10 @@ public static partial class DefinitionTypes
                     new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false,
                         "Show the prop only while this holds, for example \"floor(campaign.steps / 16) % 8 == 3\"; may read campaign.var, area.var, campaign.steps, campaign.days or carried(...). Combined with hidden when both are present."),
                     new("fx", new ReferenceKind("fx"), false, "Optional looping fx definition attached to this prop (active only while the prop is visible)."),
+                    new("sound", PropSoundFieldKind, false, "Optional looping spatial 3D audio emitter attached to this prop (active only while the prop is visible)."),
                 ]), false, "Something standing in the middle of the cell in the first-person or overhead view. It doesn't block movement."),
                 new("fx", CellFxFieldKind, false, "Optional environmental fx placements anchored in this cell (torches, braziers, mist, portals, decals, dynamic lights)."),
+                new("sounds", CellSoundsFieldKind, false, "Optional looping spatial 3D audio emitters anchored in this cell (crackling fire, fountain, humming portal)."),
                 new("event", new ReferenceKind("event"), false, "The event that runs when the party enters the cell (or interacts with it when interact is true)."),
                 new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Run the cell's event only while this holds, for example \"floor(campaign.steps / 16) % 8 == 3\" or \"carried(item.tag.rune) > 0\"; checked before once-only marks the cell fired."),
                 new("facing", new EnumKind(["north", "east", "south", "west"]), false, "Run the event only when the party faces this way."),
@@ -766,6 +768,7 @@ public static partial class DefinitionTypes
             new("layout", new ObjectKind(SkinLayout.Parts.Select(part => new Field(
                 part.Name, new NumberKind(), false, $"{part.Description}; {part.Minimum} to {part.Maximum}, {part.Default} when left out.")).ToList()), false,
                 "The panels' proportions for this skin; any left out keep the Game's own. The player's own layout overrides them."),
+            new("sounds", SkinSoundsFieldKind, false, "Optional UI sound cues (click, menu_open, menu_close, buy, sell, page_turn, refuse) played on the UI audio bus while this skin is active."),
         ],
         """
         {

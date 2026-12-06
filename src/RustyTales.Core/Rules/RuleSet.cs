@@ -67,6 +67,24 @@ public sealed class RuleSet
     /// <summary>Optional unidentified icon asset for monsters before their group is identified.</summary>
     public Dictionary<Definition, Definition> UnknownIcons { get; } = [];
 
+    /// <summary>Sound cue definitions bound to ruleset actions.</summary>
+    public Dictionary<Definition, Definition> ActionSoundCues { get; } = [];
+
+    /// <summary>Sound cue definitions bound to ruleset spells.</summary>
+    public Dictionary<Definition, Definition> SpellSoundCues { get; } = [];
+
+    /// <summary>Sound cue definitions bound to ruleset items.</summary>
+    public Dictionary<Definition, Definition> ItemSoundCues { get; } = [];
+
+    /// <summary>Sound cue definitions bound to normalized lowercase damage type tags.</summary>
+    public Dictionary<string, Definition> DamageTypeSoundCues { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Sound cue definitions bound to ruleset conditions.</summary>
+    public Dictionary<Definition, Definition> ConditionSoundCues { get; } = [];
+
+    /// <summary>Optional module-set fallback sound cue definition (<c>defaults: true</c>).</summary>
+    public Definition? DefaultSoundCue { get; internal set; }
+
     /// <summary>Checked, reusable combat policies keyed by their module definition.</summary>
     public Dictionary<Definition, CombatBehaviorProfile> CombatBehaviors { get; } = [];
 

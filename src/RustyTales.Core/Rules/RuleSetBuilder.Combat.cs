@@ -232,7 +232,9 @@ public sealed partial class RuleSetBuilder
         {
             foreach (ReferenceSite site in definition.References)
             {
-                if (site.Kind is ReferenceKind { DefinitionType: "action" } && site.JsonPath.EndsWith(".action", StringComparison.Ordinal)
+                if (definition.Type != DefinitionTypes.SoundCue
+                    && site.Kind is ReferenceKind { DefinitionType: "action" }
+                    && site.JsonPath.EndsWith(".action", StringComparison.Ordinal)
                     && _rules.References.TryGetValue((definition, site.JsonPath), out Definition? action))
                 {
                     string usePath = site.JsonPath[..^".action".Length];

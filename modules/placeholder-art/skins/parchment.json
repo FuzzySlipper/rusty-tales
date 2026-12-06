@@ -24,5 +24,14 @@
   "layout": {
     "log_share": 0.42,
     "text_scale": 1.05
+  },
+  "sounds": {
+    "click": "ui_click",
+    "menu_open": "ui_open",
+    "menu_close": "ui_close",
+    "buy": "ui_coin",
+    "sell": "ui_coin",
+    "page_turn": "ui_click",
+    "refuse": "ui_refuse"
   }
 }

@@ -31,7 +31,13 @@ internal static partial class SessionProjection
             ["skin"] = session.ActiveSkin is var (skinSet, skin) ? Skin(skinSet, skin, asset => imageUrls(skinSet, asset)) : null,
             ["skins"] = new JsonArray(session.Skins.Select(choice => (JsonNode)new JsonObject { ["id"] = choice.Id, ["name"] = choice.Name }).ToArray()),
             ["skinPicked"] = session.PickedSkin?.Choice.Id,
-            ["volumes"] = new JsonObject { ["music"] = session.MusicVolume, ["sound"] = session.SoundVolume },
+            ["volumes"] = new JsonObject
+            {
+                ["music"] = session.MusicVolume,
+                ["sound"] = session.SoundVolume,
+                ["ambient"] = session.AmbientVolume,
+                ["ui"] = session.UiVolume,
+            },
             // The panels' proportions in force, whether the player set their own, and what may be set.
             ["layout"] = new JsonObject(session.Layout.Select(part => KeyValuePair.Create(part.Key, (JsonNode?)part.Value))),
             ["layoutPicked"] = session.LayoutPicked is not null,
@@ -1344,6 +1350,7 @@ internal static partial class SessionProjection
             ["frame"] = Nine("frame"),
             ["button"] = Nine("button"),
             ["title"] = Whole("title"),
+            ["hasSounds"] = skin.Json.TryGetProperty("sounds", out _),
         };
     }
 

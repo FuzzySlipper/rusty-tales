@@ -165,6 +165,7 @@ public static partial class DefinitionTypes
                 new("pixel_size", new NumberKind(), false, "Optional screen pixel snapping size (>= 0; > 0 snaps drops for crisp pixel art)."),
             ]), false, "Area-wide weather particles (rain, snow, ash, dungeon dust, glowing spores) via Engine PrecipitationRequest."),
             new("fx", new ListKind(new ReferenceKind("fx")), false, "Looping environmental FX anchored around the party while exploring this area."),
+            new("ambient", AreaAmbientFieldKind, false, "Optional looping area ambient soundscape played on the Ambient bus while exploring this area."),
         ]);
 
         public static readonly ListKind CellFx = new(new ObjectKind(

@@ -29,7 +29,23 @@ public sealed record ModuleGraph(
     IReadOnlyList<GraphIssue> Issues,
     IReadOnlyList<GraphTileset>? Tilesets = null,
     IReadOnlyList<GraphEncounter>? Encounters = null,
-    IReadOnlyList<GraphStyle>? Styles = null);
+    IReadOnlyList<GraphStyle>? Styles = null,
+    IReadOnlyList<GraphSoundBank>? SoundBanks = null);
+
+public sealed record GraphSoundBank(
+    string Id,
+    string LocalId,
+    string Name,
+    string Module,
+    string File,
+    IReadOnlyList<string> Clips,
+    double VolumeMin,
+    double VolumeMax,
+    double PitchMin,
+    double PitchMax,
+    string? Bus,
+    int CooldownMs,
+    IReadOnlyList<string> UsedBy);
 
 public sealed record GraphStyle(
     string Module,
@@ -1375,6 +1391,27 @@ public static class ModuleGraphBuilder
             }
         }
 
+        Dictionary<string, HashSet<string>> soundBankUsage = rules.OfType(DefinitionTypes.SoundBank)
+            .ToDictionary(def => def.QualifiedId, _ => new HashSet<string>(StringComparer.Ordinal), StringComparer.Ordinal);
+        foreach (Definition def in rules.Definitions)
+        {
+            foreach (ReferenceSite site in def.References)
+            {
+                if (site.Kind is ReferenceKind { DefinitionType: "asset", Slot: "sound" }
+                    && TryRef(rules, def, site.JsonPath) is Definition resolved
+                    && resolved.Type == DefinitionTypes.SoundBank
+                    && soundBankUsage.TryGetValue(resolved.QualifiedId, out HashSet<string>? users))
+                {
+                    users.Add($"{def.Type.Name}:{def.QualifiedId}");
+                }
+            }
+        }
+
+        List<GraphSoundBank> graphSoundBanks = rules.OfType(DefinitionTypes.SoundBank)
+            .OrderBy(def => def.QualifiedId, StringComparer.Ordinal)
+            .Select(bank => BuildGraphSoundBank(rules, bank, soundBankUsage[bank.QualifiedId]))
+            .ToList();
+
         GraphCounts counts = new(
             graphAreas.Count,
             graphEvents.Count,
@@ -1406,7 +1443,46 @@ public static class ModuleGraphBuilder
             issues,
             graphTilesets,
             graphEncounters,
-            graphStyles);
+            graphStyles,
+            graphSoundBanks);
+    }
+
+    private static GraphSoundBank BuildGraphSoundBank(RuleSet rules, Definition bank, HashSet<string> usedBy)
+    {
+        JsonElement json = bank.Json;
+        List<string> clips = [];
+        if (json.TryGetProperty("clips", out JsonElement clipsEl))
+        {
+            for (int i = 0; i < clipsEl.GetArrayLength(); i++)
+            {
+                if (TryRef(rules, bank, $"$.clips[{i}]") is Definition clip)
+                {
+                    clips.Add(clip.QualifiedId);
+                }
+            }
+        }
+
+        double volMin = json.TryGetProperty("volume", out JsonElement volEl) ? volEl[0].GetDouble() : 1.0;
+        double volMax = json.TryGetProperty("volume", out volEl) ? volEl[1].GetDouble() : 1.0;
+        double pitchMin = json.TryGetProperty("pitch", out JsonElement pitchEl) ? pitchEl[0].GetDouble() : 1.0;
+        double pitchMax = json.TryGetProperty("pitch", out pitchEl) ? pitchEl[1].GetDouble() : 1.0;
+        string? bus = TryString(json, "bus");
+        int cooldownMs = json.TryGetProperty("cooldown_ms", out JsonElement cdEl) ? cdEl.GetInt32() : 0;
+
+        return new GraphSoundBank(
+            bank.QualifiedId,
+            bank.Id,
+            TryString(json, "name") ?? bank.Id,
+            bank.Module,
+            bank.File,
+            clips,
+            volMin,
+            volMax,
+            pitchMin,
+            pitchMax,
+            bus,
+            cooldownMs,
+            usedBy.OrderBy(x => x, StringComparer.Ordinal).ToList());
     }
 
     private static GraphAsset BuildGraphAsset(RuleSet rules, Definition asset, HashSet<string> usedBy)

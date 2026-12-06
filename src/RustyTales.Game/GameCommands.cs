@@ -152,7 +152,7 @@ internal static class GameCommands
 
     /// <summary>Actions that only change this player's own settings or library, which a guest still does itself.</summary>
     private static readonly HashSet<string> LocalActions =
-        ["volume", "skin", "layout-config", "ui-scale", "module-preview", "module-install", "module-updates", "module-remove", "module-cancel", "host", "join", "leave", "chat", "stable-save", "stable-export-party", "stable-remove", "workbench-url", "roll-scores", "skip-video"];
+        ["volume", "ui-sound", "skin", "layout-config", "ui-scale", "module-preview", "module-install", "module-updates", "module-remove", "module-cancel", "host", "join", "leave", "chat", "stable-save", "stable-export-party", "stable-remove", "workbench-url", "roll-scores", "skip-video"];
 
     /// <summary>Runs one <c>tales.command.v1</c> payload: <c>{ "action": ..., fields }</c>.</summary>
     public static void Run(GameSession session, IEngineContext engine, JsonElement payload)
@@ -576,6 +576,9 @@ internal static class GameCommands
                 case "volume":
                     session.SetVolume(Text(payload, "bus"), Volume(payload));
                     SaveSettings(session, engine);
+                    break;
+                case "ui-sound":
+                    session.QueueUiSound(Text(payload, "cue"));
                     break;
                 case "skin":
                     session.PickSkin(payload.TryGetProperty("skin", out JsonElement skin) && skin.ValueKind != JsonValueKind.Null ? Text(payload, "skin") : null);

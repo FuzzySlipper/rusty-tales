@@ -24,7 +24,8 @@
         "height": 3.5,
         "pixel_size": 2.0
       },
-      "fx": ["placeholder-art:pixel_spores"]
+      "fx": ["placeholder-art:pixel_spores"],
+      "ambient": { "sound": "placeholder-art:amb_village", "volume": 0.45 }
     },
     "tilemap": {
       "tileset": "oakvale_tiles",
@@ -59,7 +60,14 @@
     "cells": [
       { "at": [2, 3], "event": "inn_scene" },
       { "at": [5, 3], "event": "signpost_text" },
-      { "at": [8, 5], "event": "bridge_ambush", "once": true },
+      {
+        "at": [8, 5],
+        "sounds": [
+          { "sound": "placeholder-art:brook_flow", "volume": 0.75, "range": 6.0, "rolloff": "linear_db", "acoustics": "dry" }
+        ],
+        "event": "bridge_ambush",
+        "once": true
+      },
       { "at": [12, 2], "event": "enter_barrow" }
     ],
     "entries": {
@@ -74,7 +82,8 @@
     "view": "first_person",
     "wall_set": "placeholder-art:stone_wall",
     "atmosphere": {
-      "fog": { "mode": "linear", "color": "#100e14", "start": 1.4, "end": 4.8 }
+      "fog": { "mode": "linear", "color": "#100e14", "start": 1.4, "end": 4.8 },
+      "ambient": { "sound": "placeholder-art:amb_barrow", "volume": 0.55 }
     },
     "map": [
       "+--+--+--+",
@@ -86,7 +95,16 @@
     "cells": [
       { "at": [0, 0], "event": "leave_barrow" },
       { "at": [1, 1], "event": "barrow_ambush", "once": true },
-      { "at": [2, 1], "prop": { "sprite": "placeholder-art:bones", "fx": "placeholder-art:pixel_torch_sparks" }, "event": "barrow_relic", "once": true }
+      {
+        "at": [2, 1],
+        "prop": {
+          "sprite": "placeholder-art:bones",
+          "fx": "placeholder-art:pixel_torch_sparks",
+          "sound": { "sound": "placeholder-art:fire_crackle", "volume": 0.85, "range": 5.0, "rolloff": "linear_db", "acoustics": "world", "offset": [0, 0.35, 0] }
+        },
+        "event": "barrow_relic",
+        "once": true
+      }
     ],
     "entries": {
       "stairs": { "at": [1, 0], "facing": "south" }

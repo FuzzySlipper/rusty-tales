@@ -25,6 +25,8 @@ internal static class PlayerSettings
         {
             ["music"] = session.MusicVolume,
             ["sound"] = session.SoundVolume,
+            ["ambient"] = session.AmbientVolume,
+            ["ui"] = session.UiVolume,
             ["skin"] = session.PickedSkin?.Choice.Id,
             ["ui_scale"] = session.UiScale,
             ["layout"] = session.LayoutPicked is { } layout ? new JsonObject(layout.Select(part => KeyValuePair.Create(part.Key, (JsonNode?)part.Value))) : null,
@@ -66,7 +68,7 @@ internal static class PlayerSettings
         {
             using JsonDocument document = JsonDocument.Parse(bytes);
             JsonElement root = document.RootElement;
-            foreach (string bus in new[] { "music", "sound" })
+            foreach (string bus in new[] { "music", "sound", "ambient", "ui" })
             {
                 if (root.TryGetProperty(bus, out JsonElement volume) && volume.ValueKind == JsonValueKind.Number)
                 {

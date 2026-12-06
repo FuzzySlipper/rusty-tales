@@ -62,7 +62,13 @@ public sealed record TurnSkippedFact(string Who, string Reason) : CombatFact
     public override string Describe() => $"{Who} doesn't act ({Reason}).";
 }
 
-public sealed record ActionFact(string Who, string Action, string Target) : CombatFact
+public sealed record ActionFact(
+    string Who,
+    string Action,
+    string Target,
+    Definition? ActionDefinition = null,
+    Definition? SpellDefinition = null,
+    Definition? ItemDefinition = null) : CombatFact
 {
     public override string Kind => "action";
 
@@ -125,7 +131,7 @@ public sealed record HealFact(string Who, Definition Track, decimal Amount, deci
     public override string Describe() => $"{Who} regains {N(Amount)} {Track.Name.ToLowerInvariant()} ({N(Now)}).";
 }
 
-public sealed record ConditionFact(string Who, string Condition, bool Applied, decimal? Rounds) : CombatFact
+public sealed record ConditionFact(string Who, string Condition, bool Applied, decimal? Rounds, Definition? ConditionDefinition = null) : CombatFact
 {
     public override string Kind => Applied ? "condition_applied" : "condition_ended";
 

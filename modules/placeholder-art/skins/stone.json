@@ -21,5 +21,14 @@
     "picture": "stone_button",
     "slice": 4
   },
-  "title": "stone_title"
+  "title": "stone_title",
+  "sounds": {
+    "click": "ui_click",
+    "menu_open": "ui_open",
+    "menu_close": "ui_close",
+    "buy": "ui_coin",
+    "sell": "ui_coin",
+    "page_turn": "ui_click",
+    "refuse": "ui_refuse"
+  }
 }
