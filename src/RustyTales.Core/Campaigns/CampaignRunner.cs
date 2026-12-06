@@ -22,7 +22,7 @@ namespace RustyTales.Core.Campaigns;
 public sealed partial class CampaignRunner
 {
     /// <summary>The commands play understands, for help text and errors.</summary>
-    public const string CommandList = "forward, back, left, right, around, north, east, south, west, talk [direction|name], ask <topic>, bye, act <id>, mix [member] <recipe>, craft [member] <recipe>, recipes, search [direction], open [direction], pick [direction], force [direction], choose <n>, buy <n>, sell <n>, identify <n>, uncurse <n>, equip <member> <item-id>, unequip <member> <item-id>, move <from> <to>, discard <place>, use <member> <item-id> [target], identify <member> [place], cast <member> <spell-id> [target], serve <service> <member>, train <member> [level choices], reclass <member> <class>, add <roster>, remove <member>, swap <member> <roster>, pool [member], divvy, recover [n], leave, look, view <member>, status, level <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], milestone <member> [--raise <id>,...] [--swap <from=to>,...] [--feature <id>,...], improve <member>, former <member> on|off";
+    public const string CommandList = "forward, back, left, right, around, north, east, south, west, talk [direction|name], ask <topic>, bye, act <id>, codex [category], mix [member] <recipe>, craft [member] <recipe>, recipes, search [direction], open [direction], pick [direction], force [direction], choose <n>, buy <n>, sell <n>, identify <n>, uncurse <n>, equip <member> <item-id>, unequip <member> <item-id>, move <from> <to>, discard <place>, use <member> <item-id> [target], identify <member> [place], cast <member> <spell-id> [target], serve <service> <member>, train <member> [level choices], reclass <member> <class>, add <roster>, remove <member>, swap <member> <roster>, pool [member], divvy, recover [n], leave, look, view <member>, status, level <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], milestone <member> [--raise <id>,...] [--swap <from=to>,...] [--feature <id>,...], improve <member>, former <member> on|off";
 
     private const int MaxChainLength = 10_000;
 
@@ -432,7 +432,7 @@ public sealed partial class CampaignRunner
             return facts;
         }
 
-        if ((_state.PendingMenu is not null || _state.PendingCheck is not null || _state.PendingPay is not null) && verb is not ("choose" or "look" or "view" or "status"))
+        if ((_state.PendingMenu is not null || _state.PendingCheck is not null || _state.PendingPay is not null) && verb is not ("choose" or "look" or "view" or "status" or "codex"))
         {
             facts.Add(new RefusedFact((_state.PendingCheck is not null || _state.PendingPay is not null)
                 ? "choose a party member first (choose <n>)."
@@ -440,7 +440,7 @@ public sealed partial class CampaignRunner
             return facts;
         }
 
-        if (_state.PendingShop is not null && verb is not ("buy" or "sell" or "identify" or "uncurse" or "leave" or "look" or "view" or "status"))
+        if (_state.PendingShop is not null && verb is not ("buy" or "sell" or "identify" or "uncurse" or "leave" or "look" or "view" or "status" or "codex"))
         {
             List<string> actions = ["buy <n>", "sell <n>"];
             if (_state.PendingShop.Json.TryGetProperty("identify_fraction", out _))
@@ -460,13 +460,13 @@ public sealed partial class CampaignRunner
             return facts;
         }
 
-        if (_state.PendingTemple is not null && verb is not ("serve" or "leave" or "look" or "view" or "status"))
+        if (_state.PendingTemple is not null && verb is not ("serve" or "leave" or "look" or "view" or "status" or "codex"))
         {
             facts.Add(new RefusedFact("leave the temple first, or use serve <service> <member>."));
             return facts;
         }
 
-        if (_state.PendingTraining is not null && verb is not ("train" or "reclass" or "leave" or "look" or "view" or "status"))
+        if (_state.PendingTraining is not null && verb is not ("train" or "reclass" or "leave" or "look" or "view" or "status" or "codex"))
         {
             bool canReclass = _rules.Advancement?.Json.TryGetProperty("reclass", out _) == true;
             facts.Add(new RefusedFact(canReclass
@@ -475,19 +475,19 @@ public sealed partial class CampaignRunner
             return facts;
         }
 
-        if (_state.PendingTavern is not null && verb is not ("add" or "remove" or "swap" or "pool" or "divvy" or "leave" or "look" or "view" or "status"))
+        if (_state.PendingTavern is not null && verb is not ("add" or "remove" or "swap" or "pool" or "divvy" or "leave" or "look" or "view" or "status" or "codex"))
         {
             facts.Add(new RefusedFact("leave the tavern first, or use add, remove, swap, pool, divvy."));
             return facts;
         }
 
-        if (_state.PendingVault is not null && verb is not ("deposit" or "withdraw" or "deposit-coin" or "withdraw-coin" or "leave" or "look" or "view" or "status"))
+        if (_state.PendingVault is not null && verb is not ("deposit" or "withdraw" or "deposit-coin" or "withdraw-coin" or "leave" or "look" or "view" or "status" or "codex"))
         {
             facts.Add(new RefusedFact("leave the vault first, or use deposit, withdraw, deposit-coin, withdraw-coin."));
             return facts;
         }
 
-        if (_state.PendingAsk is not null && verb is not ("ask" or "bye" or "leave" or "look" or "view" or "status"))
+        if (_state.PendingAsk is not null && verb is not ("ask" or "bye" or "leave" or "look" or "view" or "status" or "codex"))
         {
             facts.Add(new RefusedFact("finish talking first: use ask <topic> or bye."));
             return facts;
@@ -499,7 +499,7 @@ public sealed partial class CampaignRunner
                 || _state.PendingTraining is not null
                 || _state.PendingVault is not null
                 || _state.PendingAsk is not null);
-        if (_state.Party.Count == 0 && _state.PendingTavern is null && !leavingPendingService && verb is not ("look" or "status" or "choose"))
+        if (_state.Party.Count == 0 && _state.PendingTavern is null && !leavingPendingService && verb is not ("look" or "status" or "choose" or "codex"))
         {
             facts.Add(new RefusedFact("the active party is empty; form a party at the tavern first."));
             return facts;
@@ -537,6 +537,9 @@ public sealed partial class CampaignRunner
                 break;
             case "recipes" when words.Length == 1:
                 ListRecipes(facts);
+                break;
+            case "codex":
+                ShowCodex(words.Length > 1 ? string.Join(" ", words[1..]) : null, facts);
                 break;
             case "search" when words.Length is 1 or 2:
                 Search(words.Length == 2 ? words[1] : null, dice, facts);

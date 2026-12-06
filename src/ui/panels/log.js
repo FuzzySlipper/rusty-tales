@@ -29,6 +29,8 @@ const ICONS = {
   search: () => svgIcon(['M7 11.5a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9z', 'M10.5 10.5L14 14']),
   // Alchemy flask / beaker
   craft: () => svgIcon(['M6 2.5h4', 'M7 2.5v3.2L3.5 12.2A1.2 1.2 0 0 0 4.6 14h6.8a1.2 1.2 0 0 0 1.1-1.8L9 5.7V2.5', 'M5.2 10.5h5.6']),
+  // Open book / codex
+  codex: () => svgIcon(['M2.2 3.4h4.3A1.5 1.5 0 0 1 8 4.9v8.4a1.4 1.4 0 0 0-1.4-1.2H2.2z', 'M13.8 3.4H9.5A1.5 1.5 0 0 0 8 4.9v8.4a1.4 1.4 0 0 1 1.4-1.2h4.4z']),
   // Party / shield-person
   party: () => svgIcon(['M8 6.5a2.3 2.3 0 1 0 0-4.6 2.3 2.3 0 0 0 0 4.6z', 'M3.2 13.5c.4-2.6 2.2-4 4.8-4s4.4 1.4 4.8 4']),
   // Backpack / inventory
@@ -65,6 +67,7 @@ export function createLog(send, ui) {
 
   const statusBtn = iconButton('status', 'Status', 'Party status', play('status'));
   const searchBtn = iconButton('search', 'Search', 'Search nearby', play('search'));
+  const codexBtn = iconButton('codex', 'Codex', 'Codex & quest notes', () => ui?.toggle({ kind: 'codex' }));
   const craftBtn = iconButton('craft', 'Craft', 'Mix and craft recipes', () => ui?.toggle({ kind: 'craft' }));
   const partyBtn = iconButton('party', 'Party', 'Party and character sheets', () => ui?.toggle({ kind: 'member', index: 0 }));
   const inventoryBtn = iconButton('inventory', 'Inventory', 'Gear and pack (I)', () => {
@@ -73,7 +76,7 @@ export function createLog(send, ui) {
   });
   const passLeadSlot = element('span', { class: 'gb-toolbar-slot', hidden: '' });
   const toolbar = element('div', { class: 'gb-journal-tools', role: 'toolbar', 'aria-label': 'Exploration tools' },
-    passLeadSlot, statusBtn, searchBtn, craftBtn, partyBtn, inventoryBtn);
+    passLeadSlot, statusBtn, searchBtn, codexBtn, craftBtn, partyBtn, inventoryBtn);
 
   const cmdToggle = element('button', {
     type: 'button',
@@ -211,9 +214,11 @@ export function createLog(send, ui) {
     const busy = Boolean(view.shop || view.temple || view.training || view.tavern || view.vault || asking);
     const choosing = (view.menu ?? []).length > 0;
     const hasRecipes = (view.recipes ?? []).some((recipe) => recipe.available);
+    const hasCodex = Boolean(view.codex?.length);
     const hasParty = Boolean(view.party?.length);
 
     searchBtn.hidden = busy || choosing;
+    codexBtn.hidden = !hasCodex;
     craftBtn.hidden = busy || choosing || Boolean(view.ended) || !hasRecipes;
     partyBtn.hidden = !hasParty;
     inventoryBtn.hidden = !hasParty;

@@ -1916,6 +1916,43 @@ public sealed partial class RuleSetBuilder
                 }
             }
         }
+
+        if (campaign.Json.TryGetProperty("codex", out JsonElement codex))
+        {
+            HashSet<string> ids = new(StringComparer.OrdinalIgnoreCase);
+            for (int index = 0; index < codex.GetArrayLength(); index++)
+            {
+                JsonElement entry = codex[index];
+                string path = $"$.codex[{index}]";
+                if (entry.TryGetProperty("id", out JsonElement idEl))
+                {
+                    string id = idEl.GetString()!;
+                    if (string.IsNullOrWhiteSpace(id))
+                    {
+                        Error(campaign, "campaign.codex", $"{path}.id", "A codex entry id cannot be blank.");
+                    }
+                    else if (!ids.Add(id))
+                    {
+                        Error(campaign, "campaign.codex", $"{path}.id", $"Duplicate campaign codex id '{id}'.");
+                    }
+                }
+
+                if (string.IsNullOrWhiteSpace(entry.GetProperty("category").GetString()))
+                {
+                    Error(campaign, "campaign.codex", $"{path}.category", "A codex entry needs a non-empty category.");
+                }
+
+                if (string.IsNullOrWhiteSpace(entry.GetProperty("title").GetString()))
+                {
+                    Error(campaign, "campaign.codex", $"{path}.title", "A codex entry needs a non-empty title.");
+                }
+
+                if (string.IsNullOrWhiteSpace(entry.GetProperty("text").GetString()))
+                {
+                    Error(campaign, "campaign.codex", $"{path}.text", "A codex entry needs non-empty text.");
+                }
+            }
+        }
     }
 
     private void CheckMoveActorEvent(Definition definition)

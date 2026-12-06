@@ -403,6 +403,49 @@ export function createOverlay(send, ui) {
       recipes.length > 0 ? table(rows) : element('p', {}, 'No recipes are available right now.'));
   };
 
+  let codexCategory = '';
+  const codex = (view, open) => {
+    const entries = view.codex ?? [];
+    const groups = new Map();
+    for (const entry of entries) {
+      const cat = entry.category || 'Notes';
+      if (!groups.has(cat)) {
+        groups.set(cat, []);
+      }
+      groups.get(cat).push(entry);
+    }
+
+    const categories = [...groups.keys()];
+    if (codexCategory && !groups.has(codexCategory)) {
+      codexCategory = '';
+    }
+
+    const filters = categories.length > 1
+      ? [element('div', { class: 'gb-codex-filters', role: 'tablist', 'aria-label': 'Codex categories' },
+        button(`All (${entries.length})`, () => {
+          codexCategory = '';
+          render(view, open);
+        }, { class: codexCategory === '' ? 'gb-codex-tab gb-selected' : 'gb-codex-tab', 'aria-selected': String(codexCategory === ''), 'data-focus-key': 'codex:cat:all' }),
+        ...categories.map((cat) => button(`${cat} (${groups.get(cat).length})`, () => {
+          codexCategory = cat;
+          render(view, open);
+        }, { class: codexCategory === cat ? 'gb-codex-tab gb-selected' : 'gb-codex-tab', 'aria-selected': String(codexCategory === cat), 'data-focus-key': `codex:cat:${cat}` })))]
+      : [];
+
+    const visibleCategories = codexCategory ? [codexCategory] : categories;
+    const sections = visibleCategories.flatMap((cat) => [
+      element('h3', {}, cat),
+      element('div', { class: 'gb-codex-list' },
+        ...groups.get(cat).map((entry) => element('article', { class: 'gb-codex-entry' },
+          element('div', { class: 'gb-codex-title' }, entry.title),
+          element('p', { class: 'gb-codex-text' }, entry.text)))),
+    ]);
+
+    return frame('Codex', `${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}`,
+      ...filters,
+      ...(sections.length > 0 ? sections : [element('p', {}, 'No discovered codex entries yet.')]));
+  };
+
   const render = (view, open) => {
     syncSettings(view);
     if (open?.kind === 'menu') {
@@ -427,11 +470,13 @@ export function createOverlay(send, ui) {
       ? `member:${open.index}`
       : open?.kind === 'craft' && view.screen === 'play'
         ? 'craft'
-        : view.screen === 'play' && view.shop ? 'shop'
-          : view.screen === 'play' && view.temple ? 'temple'
-            : view.screen === 'play' && view.training ? 'training'
-              : view.screen === 'play' && view.tavern ? 'tavern'
-                : view.screen === 'play' && view.vault ? 'vault' : '';
+        : open?.kind === 'codex' && view.screen === 'play'
+          ? 'codex'
+          : view.screen === 'play' && view.shop ? 'shop'
+            : view.screen === 'play' && view.temple ? 'temple'
+              : view.screen === 'play' && view.training ? 'training'
+                : view.screen === 'play' && view.tavern ? 'tavern'
+                  : view.screen === 'play' && view.vault ? 'vault' : '';
     const previousShowing = node.dataset.showing;
     const previousBody = node.querySelector('.gb-body');
     const previousFocus = document.activeElement;
@@ -447,6 +492,8 @@ export function createOverlay(send, ui) {
       content = member(view, open.index);
     } else if (open?.kind === 'craft' && view.screen === 'play') {
       content = craft(view, open);
+    } else if (open?.kind === 'codex' && view.screen === 'play') {
+      content = codex(view, open);
     }
 
     if (!content && view.screen === 'play') {

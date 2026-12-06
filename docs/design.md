@@ -726,12 +726,15 @@ Combat is built so that no die convention is assumed:
   their rendered sprite when overridden. A `move_actor` event (`actor`, optional `area`, optional `at: [x, y]`,
   `next`?) moves or parks a declared actor at explicit coordinates or at the party's current cell, enabling
   park-anywhere ships, mounts, or mobile NPCs purely in data.
-- **Declarative campaign HUD and actions (`hud`, `actions`).** Campaigns may
+- **Declarative campaign HUD, actions, and Codex (`hud`, `actions`, `codex`).** Campaigns may
   declare `hud` readouts (`id`?, `label`, `value` expression, `when`?, `slot`:
   `"context" | "top"`) evaluated live against campaign and area variables and
-  projected in `SessionProjection`, and `actions` (`id`, `label`, `when`?,
+  projected in `SessionProjection`, `actions` (`id`, `label`, `when`?,
   `event`) exposed both as CLI commands (`act <id>` or direct `<id>`) and as UI
-  buttons in the Game's context panel.
+  buttons in the Game's context panel, and `codex` entries (`id`?, `category`,
+  `title`, `text`, `when`?) surfaced as their guard holds, inspectable via
+  `codex [category]` (including during active dialogue or menus) and the
+  Game's Journal toolbar book icon and grouped Codex overlay drawer.
 - **Periodic step events (`step_events`).** Both `campaign` and `area` may
   declare `step_events` (`{ "every": N, "when"?: expr, "event": id }`) that run
   deterministically whenever `campaign.steps % every == 0` after an exploration

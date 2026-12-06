@@ -13,6 +13,9 @@ public sealed record HudEntry(string Id, string Label, string Value, string Slot
 /// <summary>An available campaign exploration action projected to the UI and CLI.</summary>
 public sealed record CampaignActionSummary(string Id, string Label);
 
+/// <summary>An unlocked campaign Codex / Quest Notes entry projected to the UI and CLI.</summary>
+public sealed record CodexEntry(string Id, string Category, string Title, string Text);
+
 public sealed partial class CampaignRunner
 {
     /// <summary>
@@ -80,6 +83,75 @@ public sealed partial class CampaignRunner
         }
 
         return available;
+    }
+
+    /// <summary>
+    /// Evaluates the campaign's declarative <c>codex</c> entries against current campaign and area state,
+    /// returning unlocked entries whose optional <c>when</c> guard holds in authored order.
+    /// </summary>
+    public IReadOnlyList<CodexEntry> EvaluateCodex()
+    {
+        if (!_state.Campaign.Json.TryGetProperty("codex", out JsonElement codex))
+        {
+            return [];
+        }
+
+        List<CodexEntry> entries = [];
+        int index = 0;
+        foreach (JsonElement item in codex.EnumerateArray())
+        {
+            string path = $"$.codex[{index}]";
+            if (item.TryGetProperty("when", out _) && !IsTrue(_state.Campaign, $"{path}.when"))
+            {
+                index++;
+                continue;
+            }
+
+            string id = item.TryGetProperty("id", out JsonElement idEl)
+                ? idEl.GetString()!
+                : $"codex_{index + 1}";
+            string category = item.GetProperty("category").GetString()!;
+            string title = item.GetProperty("title").GetString()!;
+            string text = item.GetProperty("text").GetString()!;
+            entries.Add(new CodexEntry(id, category, title, text));
+            index++;
+        }
+
+        return entries;
+    }
+
+    private void ShowCodex(string? categoryFilter, List<PlayFact> facts)
+    {
+        IReadOnlyList<CodexEntry> all = EvaluateCodex();
+        if (all.Count == 0)
+        {
+            facts.Add(new TextFact("Your codex has no discovered entries yet."));
+            return;
+        }
+
+        IReadOnlyList<CodexEntry> selected = all;
+        if (!string.IsNullOrWhiteSpace(categoryFilter))
+        {
+            string query = categoryFilter.Trim();
+            List<CodexEntry> exact = all
+                .Where(entry => string.Equals(entry.Category, query, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            selected = exact.Count > 0
+                ? exact
+                : all.Where(entry => entry.Category.Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
+
+            if (selected.Count == 0)
+            {
+                List<string> categories = all.Select(entry => entry.Category).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                facts.Add(new TextFact($"No codex entries match '{query}'. Categories: {string.Join(", ", categories)}."));
+                return;
+            }
+        }
+
+        foreach (CodexEntry entry in selected)
+        {
+            facts.Add(new TextFact($"[{entry.Category}] {entry.Title}: {entry.Text}"));
+        }
     }
 
     private void Act(string actionId, DiceRoller dice, List<PlayFact> facts)

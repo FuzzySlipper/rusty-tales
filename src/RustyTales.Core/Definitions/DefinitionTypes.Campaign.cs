@@ -148,6 +148,15 @@ public static partial class DefinitionTypes
         new("event", new ReferenceKind("event"), true, "Event (or lowered scene) run when the player invokes this action."),
     ]));
 
+    internal static readonly ListKind CodexFieldKind = new(new ObjectKind(
+    [
+        new("id", new TextKind(), false, "Optional unique identifier for this codex entry (defaults to codex_<index>)."),
+        new("category", new TextKind(), true, "Category grouping shown in the Codex drawer and `codex <category>` (for example \"Words of Power\", \"Mantras\", or \"Clues\")."),
+        new("title", new TextKind(), true, "Entry heading (for example \"Dungeon Deceit\" or \"Shadowlord of Falsehood\")."),
+        new("text", new TextKind(), true, "Discovered note or lore text displayed when this entry's guard holds."),
+        new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; the entry appears in the Codex only while this holds."),
+    ]));
+
     internal static readonly ListKind AreaTriggersFieldKind = new(new ObjectKind(
     [
         new("id", new TextKind(), false, "Optional trigger identifier."),
@@ -371,6 +380,7 @@ public static partial class DefinitionTypes
             new("step_events", StepEventsFieldKind, false, "Optional periodic exploration step events (for example food upkeep or torch countdowns) run every N steps across the campaign."),
             new("hud", HudFieldKind, false, "Optional declarative HUD readouts evaluated live against campaign/area variables (for example wind, moons, torches, or quest counters) and projected into the UI."),
             new("actions", ActionsFieldKind, false, "Optional declarative exploration actions invoked via `act <id>` or `<id>` (and rendered as UI buttons) whenever their guard holds, running an authored event or scene."),
+            new("codex", CodexFieldKind, false, "Optional declarative Codex / Quest Notes entries surfaced whenever their guard holds, inspectable via `codex [category]` and the Game's Codex drawer."),
             new("starting_party", new ListKind(new ReferenceKind("npc")), false, "Pre-authored NPC characters who start the campaign as the party. When present, single-player play in the Game skips party creation and `tales play` needs no `--party` files."),
             new("starting_roster", new ListKind(new ReferenceKind("npc")), false, "Optional pre-authored NPC characters who start in the campaign's reserve roster, ready to be added at a tavern event."),
             new("wipe", new ObjectKind(
