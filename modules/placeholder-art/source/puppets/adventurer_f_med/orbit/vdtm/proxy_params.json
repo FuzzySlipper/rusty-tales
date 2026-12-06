@@ -8,21 +8,24 @@
       "arms": -16,
       "legs": -5,
       "forearms": 8,
-      "armPitch": -1
+      "armPitch": -1,
+      "armsL": -14.5,
+      "armsR": -13,
+      "elbowFlexR": -4
     }
   },
   "quality": "medium",
   "surface": "styled",
-  "mean_iou": 0.9059,
+  "mean_iou": 0.9144,
   "per_view_iou": {
-    "f00_0deg": 0.8936,
-    "f09_-45deg": 0.8721,
-    "f18_-90deg": 0.8933,
-    "f27_-135deg": 0.9309,
-    "f36_-180deg": 0.9128,
-    "f45_-225deg": 0.9224,
-    "f54_-270deg": 0.9063,
-    "f63_-315deg": 0.9162
+    "f00_0deg": 0.8998,
+    "f09_-45deg": 0.8968,
+    "f18_-90deg": 0.91,
+    "f27_-135deg": 0.9262,
+    "f36_-180deg": 0.9242,
+    "f45_-225deg": 0.9281,
+    "f54_-270deg": 0.908,
+    "f63_-315deg": 0.9223
   },
   "params": {
     "frame.basis": "mpfb",

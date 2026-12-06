@@ -8,7 +8,10 @@
       "arms": -16,
       "legs": -5,
       "forearms": 8,
-      "armPitch": -1
+      "armPitch": -1,
+      "armsL": -14.5,
+      "armsR": -13,
+      "elbowFlexR": -4
     }
   },
   "quality": "medium",
@@ -18,7 +21,7 @@
   "params_json": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med/orbit/vdtm/proxy_params.json",
   "fit_check_png": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med/orbit/vdtm/parametric_fit_check.png",
   "source_fit_check_png": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med/orbit/vdtm/source_fit_check.png",
-  "verts": 25970,
+  "verts": 25962,
   "tris": 50488,
   "part_tris": {
     "body": 26556,
@@ -26,32 +29,103 @@
     "hand_r": 3226,
     "hand_l": 3226
   },
-  "height_m": 1.6939,
-  "mean_iou": 0.9059,
-  "front_source_iou": 0.9113,
+  "height_m": 1.6934,
+  "mean_iou": 0.9144,
+  "front_source_iou": 0.8804,
   "front_camera": {
     "spec": "puppet-portrait-camera/1",
     "size": [
       832,
       1216
     ],
-    "px_per_m": 704.8552653739916,
+    "px_per_m": 694.4576110312123,
     "origin_px": [
-      416.87857945776966,
-      1208.6657821341755
+      416.0611720878091,
+      1199.999999999765
     ],
     "pitch_deg": 0.0,
     "from": "solved",
     "vs_outline": {
-      "scale": 0.995,
-      "dx_px": 0.0,
-      "dy_px": 0.0
+      "scale": 0.98,
+      "dx_px": -9.0,
+      "dy_px": -9.0
     }
   },
-  "mesh_sha": "8510a4dfaeacf14e",
+  "mesh_sha": "118fdbd4011aa1c9",
   "guide_mesh_sha": "5277f6473d0426bf",
   "guide_matches_proxy": true,
   "body_from": "guide",
+  "body_mesh_sha": "5277f6473d0426bf",
+  "source_build": {
+    "commit": "a3fabaeca1f1",
+    "dirty": true
+  },
+  "arms": {
+    "status": "fitted",
+    "config": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med/orbit/vdtm/fitted_body.json",
+    "mesh_sha": "167c8802b4b126c1",
+    "fit_frames": [
+      0,
+      9,
+      18,
+      27,
+      36,
+      45,
+      54,
+      63
+    ],
+    "held_out_frames": [
+      3,
+      6,
+      12,
+      15,
+      21,
+      24,
+      30,
+      33,
+      39,
+      42,
+      48,
+      51,
+      57,
+      60,
+      66,
+      69
+    ],
+    "fit_iou": [
+      0.8932,
+      0.9033
+    ],
+    "held_out_iou": [
+      0.898,
+      0.9079
+    ],
+    "moved": {
+      "armsL": [
+        null,
+        -14.5
+      ],
+      "armsR": [
+        null,
+        -13.0
+      ],
+      "elbowFlexR": [
+        null,
+        -4.0
+      ]
+    },
+    "portrait": {
+      "arms": -16.0,
+      "legs": -5,
+      "forearms": 8.0,
+      "armPitch": -1.0,
+      "armsL": -14.5,
+      "armsR": -13.0,
+      "elbowFlexR": -4.0
+    },
+    "base_mesh_sha": "5277f6473d0426bf",
+    "seconds": 40.57
+  },
   "cloth": {
     "status": "carved",
     "outfit": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med/orbit/vdtm/carved_outfit.json",
@@ -84,35 +158,35 @@
       69
     ],
     "fit_iou": [
-      0.8932,
-      0.9012
+      0.9033,
+      0.9101
     ],
     "held_out_iou": [
-      0.898,
-      0.9038
+      0.9079,
+      0.9127
     ],
     "garments": [
       {
         "name": "garment.breeches",
         "vertices": 1156,
-        "moved": 200,
-        "mean_mm": 4.81,
+        "moved": 199,
+        "mean_mm": 4.95,
         "max_mm": 14.67,
         "min_mm": -2.81
       },
       {
         "name": "garment.tunic",
         "vertices": 1664,
-        "moved": 563,
-        "mean_mm": 5.65,
+        "moved": 543,
+        "mean_mm": 5.64,
         "max_mm": 23.88,
-        "min_mm": -14.9
+        "min_mm": -18.11
       },
       {
         "name": "garment.boots",
         "vertices": 992,
-        "moved": 152,
-        "mean_mm": 3.54,
+        "moved": 140,
+        "mean_mm": 3.63,
         "max_mm": 7.36,
         "min_mm": -11.44
       }
@@ -121,9 +195,9 @@
       "cape": false,
       "robe_skirt": false
     },
-    "base_mesh_sha": "5277f6473d0426bf",
-    "seconds": 33.55
+    "base_mesh_sha": "167c8802b4b126c1",
+    "seconds": 15.88
   },
-  "seconds": 53.35,
+  "seconds": 84.08,
   "edit_command": "puppet-studio orbit vdtm-proxy /home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/adventurer_f_med --parametric --backend rusty-human --preset mpfb-wayfarer --quality medium --surface styled"
 }
