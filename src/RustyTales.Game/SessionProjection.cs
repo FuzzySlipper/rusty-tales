@@ -169,7 +169,7 @@ internal static partial class SessionProjection
                     ["direction"] = Facings.Name(proj.Direction),
                     ["fromParty"] = proj.FromParty,
                     ["source"] = proj.SourceName,
-                    ["damageType"] = proj.DamageType,
+                    ["useName"] = proj.UseName,
                 }).ToArray());
             projection["menu"] = new JsonArray(runner.MenuOptions().Select(option => (JsonNode)new JsonObject
             {

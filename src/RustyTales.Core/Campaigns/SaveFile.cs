@@ -449,8 +449,33 @@ public static class SaveFile
                     writer.WriteString("direction", Facings.Name(proj.Direction));
                     writer.WriteBoolean("from_party", proj.FromParty);
                     writer.WriteString("source", proj.SourceName);
-                    writer.WriteNumber("damage", proj.Damage);
-                    writer.WriteString("damage_type", proj.DamageType);
+                    writer.WriteString("action", proj.Action.QualifiedId);
+                    writer.WriteString("use_name", proj.UseName);
+                    if (proj.Spell is not null)
+                    {
+                        writer.WriteString("spell", proj.Spell.QualifiedId);
+                    }
+
+                    if (proj.ShooterMemberIndex is int smi)
+                    {
+                        writer.WriteNumber("shooter_member", smi);
+                    }
+
+                    if (proj.ShooterActorId is not null)
+                    {
+                        writer.WriteString("shooter_actor", proj.ShooterActorId);
+                    }
+
+                    if (proj.ShooterMemberSlot is int sms)
+                    {
+                        writer.WriteNumber("shooter_slot", sms);
+                    }
+
+                    if (proj.ShooterMonster is not null)
+                    {
+                        writer.WriteString("shooter_monster", proj.ShooterMonster.QualifiedId);
+                    }
+
                     writer.WriteNumber("range_left", proj.RangeLeft);
                     if (proj.Sprite is not null)
                     {
@@ -1156,7 +1181,25 @@ public static class SaveFile
                         string? pId = pEl.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() : null;
                         string? pDirStr = pEl.TryGetProperty("direction", out JsonElement dirEl) && dirEl.ValueKind == JsonValueKind.String ? dirEl.GetString() : null;
                         string? pSrc = pEl.TryGetProperty("source", out JsonElement srcEl) && srcEl.ValueKind == JsonValueKind.String ? srcEl.GetString() : null;
-                        string pDmgType = pEl.TryGetProperty("damage_type", out JsonElement dtEl) && dtEl.ValueKind == JsonValueKind.String ? dtEl.GetString()! : "physical";
+                        Definition? pAction = pEl.TryGetProperty("action", out JsonElement actEl) && actEl.ValueKind == JsonValueKind.String
+                            ? set.Rules!.Find(DefinitionTypes.Action, actEl.GetString()!, out _)
+                            : null;
+                        string? pUseName = pEl.TryGetProperty("use_name", out JsonElement unEl) && unEl.ValueKind == JsonValueKind.String ? unEl.GetString() : null;
+                        Definition? pSpell = pEl.TryGetProperty("spell", out JsonElement spellEl) && spellEl.ValueKind == JsonValueKind.String
+                            ? set.Rules!.Find(DefinitionTypes.Spell, spellEl.GetString()!, out _)
+                            : null;
+                        int? pShooterMember = pEl.TryGetProperty("shooter_member", out JsonElement smEl) && smEl.ValueKind == JsonValueKind.Number && smEl.TryGetInt32(out int smVal)
+                            ? smVal
+                            : null;
+                        string? pShooterActor = pEl.TryGetProperty("shooter_actor", out JsonElement saEl) && saEl.ValueKind == JsonValueKind.String
+                            ? saEl.GetString()
+                            : null;
+                        int? pShooterSlot = pEl.TryGetProperty("shooter_slot", out JsonElement ssEl) && ssEl.ValueKind == JsonValueKind.Number && ssEl.TryGetInt32(out int ssVal)
+                            ? ssVal
+                            : null;
+                        Definition? pShooterMonster = pEl.TryGetProperty("shooter_monster", out JsonElement monEl) && monEl.ValueKind == JsonValueKind.String
+                            ? set.Rules!.Find(DefinitionTypes.Monster, monEl.GetString()!, out _)
+                            : null;
                         Definition? pSprite = pEl.TryGetProperty("sprite", out JsonElement spEl) && spEl.ValueKind == JsonValueKind.String
                             ? set.Rules!.Find(DefinitionTypes.Asset, spEl.GetString()!, out _)
                             : null;
@@ -1165,10 +1208,11 @@ public static class SaveFile
                             || string.IsNullOrWhiteSpace(pId)
                             || pDirStr is null || !Facings.TryParse(pDirStr, out Facing pDir)
                             || string.IsNullOrWhiteSpace(pSrc)
+                            || pAction is null
+                            || string.IsNullOrWhiteSpace(pUseName)
                             || !pEl.TryGetProperty("x", out JsonElement xEl) || xEl.ValueKind != JsonValueKind.Number || !xEl.TryGetInt32(out int px)
                             || !pEl.TryGetProperty("y", out JsonElement yEl) || yEl.ValueKind != JsonValueKind.Number || !yEl.TryGetInt32(out int py)
                             || !pEl.TryGetProperty("from_party", out JsonElement fpEl) || fpEl.ValueKind is not (JsonValueKind.True or JsonValueKind.False)
-                            || !pEl.TryGetProperty("damage", out JsonElement dmgEl) || dmgEl.ValueKind != JsonValueKind.Number || !dmgEl.TryGetDecimal(out decimal pDmg) || pDmg < 0
                             || !pEl.TryGetProperty("range_left", out JsonElement rlEl) || rlEl.ValueKind != JsonValueKind.Number || !rlEl.TryGetInt32(out int pRange) || pRange < 0)
                         {
                             Error(pPath, "Invalid map projectile entry.");
@@ -1184,8 +1228,13 @@ public static class SaveFile
                                 Direction = pDir,
                                 FromParty = fpEl.GetBoolean(),
                                 SourceName = pSrc,
-                                Damage = pDmg,
-                                DamageType = pDmgType,
+                                Action = pAction,
+                                UseName = pUseName,
+                                Spell = pSpell,
+                                ShooterMemberIndex = pShooterMember,
+                                ShooterActorId = pShooterActor,
+                                ShooterMemberSlot = pShooterSlot,
+                                ShooterMonster = pShooterMonster,
                                 RangeLeft = pRange,
                                 Sprite = pSprite,
                             });

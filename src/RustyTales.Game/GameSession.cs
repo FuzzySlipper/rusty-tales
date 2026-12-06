@@ -121,12 +121,24 @@ internal sealed class GameSession(ModuleLibrary library)
     /// <summary>Whether automatic phased real-time ticking is paused by the player.</summary>
     public bool ClockPaused { get; private set; }
 
+    /// <summary>Whether a presentation-only DOM modal overlay (game menu or character sheet) is open, auto-pausing phased ticks without altering <see cref="ClockPaused"/>.</summary>
+    public bool OverlayOpen { get; private set; }
+
     private double _tickAccumulator;
 
     public void SetClockPaused(bool paused)
     {
         ClockPaused = paused;
         if (paused)
+        {
+            _tickAccumulator = 0;
+        }
+    }
+
+    public void SetOverlayOpen(bool open)
+    {
+        OverlayOpen = open;
+        if (open)
         {
             _tickAccumulator = 0;
         }
@@ -143,6 +155,7 @@ internal sealed class GameSession(ModuleLibrary library)
         if (Screen != Screen.Play
             || Runner is not CampaignRunner runner
             || ClockPaused
+            || OverlayOpen
             || InventoryMember is not null
             || runner.IsAwaitingInput()
             || runner.State.Ended
@@ -1782,6 +1795,7 @@ internal sealed class GameSession(ModuleLibrary library)
         _shownCombatKey = null;
         _inventoryMember = null;
         SetClockPaused(false);
+        SetOverlayOpen(false);
         Screen = Screen.Title;
         Runner = null;
         Set = null;

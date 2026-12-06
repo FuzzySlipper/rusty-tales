@@ -34,7 +34,15 @@ export function mountProductUi(root, context) {
 
   // The overlay the player opened (the game menu or a member's sheet), if any: presentation only.
   let open = null;
+  let reportedOverlayOpen = false;
   let lastView = null;
+  const syncOverlayPause = () => {
+    const isOpen = open !== null;
+    if (isOpen !== reportedOverlayOpen) {
+      reportedOverlayOpen = isOpen;
+      send({ action: 'overlay', open: isOpen });
+    }
+  };
   const rerender = () => {
     if (lastView) {
       render(lastView);
@@ -44,14 +52,17 @@ export function mountProductUi(root, context) {
   const ui = {
     open: (what) => {
       open = what;
+      syncOverlayPause();
       rerender();
     },
     toggle: (what) => {
       open = JSON.stringify(open) === JSON.stringify(what) ? null : what;
+      syncOverlayPause();
       rerender();
     },
     close: () => {
       open = null;
+      syncOverlayPause();
       rerender();
     },
     workbench: () => workbench.toggle(),
@@ -165,6 +176,7 @@ export function mountProductUi(root, context) {
       frame.dataset.screen = screen;
       // The menu may stay open over a fight; anything else closes with its screen.
       open = screen === 'combat' && open?.kind === 'menu' ? open : null;
+      syncOverlayPause();
 
       // The settings move back into the menu when play starts; nothing is focused on them at a screen change.
       overlay.node.replaceChildren();

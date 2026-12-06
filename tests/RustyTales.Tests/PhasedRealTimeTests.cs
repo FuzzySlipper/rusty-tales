@@ -81,14 +81,19 @@ public sealed class PhasedRealTimeTests
         string root,
         string? campaignExtra = null,
         string? areaExtra = null,
-        string? actorsJson = null)
+        string? actorsJson = null,
+        string? extraRulesJson = null,
+        string? h4Class = null,
+        string? h4Equipment = null,
+        string? h4Spells = null)
     {
         string rulesDir = Path.Combine(root, "phased-rules");
         Directory.CreateDirectory(rulesDir);
         File.WriteAllText(Path.Combine(rulesDir, "module.json"), """
             { "format": 1, "id": "phased-rules", "kind": "ruleset", "version": "1.0.0", "title": "Phased Rules", "requires": [], "provenance": "Original test fixture." }
             """);
-        File.WriteAllText(Path.Combine(rulesDir, "rules.json"), """
+        string extraRules = string.IsNullOrWhiteSpace(extraRulesJson) ? "" : $",\n{extraRulesJson.Trim().TrimStart(',').TrimEnd(',')}";
+        File.WriteAllText(Path.Combine(rulesDir, "rules.json"), $$"""
             [
               { "type": "attribute", "id": "might", "name": "Might", "min": 1, "max": 30, "default": 14 },
               { "type": "currency", "id": "gold", "name": "Gold" },
@@ -208,7 +213,7 @@ public sealed class PhasedRealTimeTests
                 "track": "hp",
                 "defeated": "self.hp <= 0",
                 "presentation": "first_person"
-              }
+              }{{extraRules}}
             ]
             """);
 
@@ -257,6 +262,9 @@ public sealed class PhasedRealTimeTests
         string campProps = string.IsNullOrWhiteSpace(campaignExtra) ? "" : $"\n    {campaignExtra.Trim().TrimEnd(',')},";
         string areaProps = string.IsNullOrWhiteSpace(areaExtra) ? "" : $"\n    {areaExtra.Trim().TrimEnd(',')},";
         string actors = actorsJson ?? "[]";
+        string h4ClassRef = h4Class ?? "phased-rules:fighter";
+        string h4Equip = h4Equipment ?? """["phased-rules:bow"]""";
+        string h4SpellList = h4Spells ?? "[]";
 
         File.WriteAllText(Path.Combine(campDir, "campaign.json"), $$"""
             [
@@ -317,14 +325,14 @@ public sealed class PhasedRealTimeTests
                 "character": {
                   "name": "Dax",
                   "creation": "phased-rules:standard",
-                  "levels": [{ "class": "phased-rules:fighter", "gain": 25 }],
+                  "levels": [{ "class": "{{h4ClassRef}}", "gain": 25 }],
                   "experience": 0,
                   "attributes": { "might": 12 },
                   "tracks": { "hp": { "current": 25, "max": 25 }, "mp": { "current": 12, "max": 12 } },
                   "balances": { "gold": 50 },
-                  "equipment": ["phased-rules:bow"],
+                  "equipment": {{h4Equip}},
                   "pack": [],
-                  "spells": [],
+                  "spells": {{h4SpellList}},
                   "conditions": []
                 }
               },
@@ -583,6 +591,239 @@ public sealed class PhasedRealTimeTests
             Assert.Equal(2, projectiles.Count);
             Assert.Contains(projectiles, p => p!["fromParty"]!.GetValue<bool>() && p["x"]!.GetValue<int>() == 1);
             Assert.Contains(projectiles, p => !p!["fromParty"]!.GetValue<bool>() && p["x"]!.GetValue<int>() == 2);
+
+            // R11463-1: Opening a DOM menu/sheet overlay halts the phased clock without clobbering ClockPaused.
+            using (JsonDocument openOverlay = JsonDocument.Parse("""{"action":"overlay","open":true}"""))
+            {
+                GameCommands.Run(session, engine, openOverlay.RootElement);
+            }
+
+            Assert.True(session.OverlayOpen);
+            Assert.False(session.ClockPaused);
+            Assert.False(session.AdvancePhasedClock(engine, 1.0));
+            Assert.Equal(1, session.Runner.State.ElapsedTicks);
+
+            // Closing the overlay resumes ticking when not explicitly paused.
+            using (JsonDocument closeOverlay = JsonDocument.Parse("""{"action":"overlay","open":false}"""))
+            {
+                GameCommands.Run(session, engine, closeOverlay.RootElement);
+            }
+
+            Assert.False(session.OverlayOpen);
+            Assert.False(session.AdvancePhasedClock(engine, 0.25));
+            Assert.True(session.AdvancePhasedClock(engine, 0.25));
+            Assert.Equal(2, session.Runner.State.ElapsedTicks);
+
+            // Opening and closing an overlay while explicitly paused preserves explicit ClockPaused = true.
+            using (JsonDocument pauseAgain = JsonDocument.Parse("""{"action":"pause","paused":true}"""))
+            {
+                GameCommands.Run(session, engine, pauseAgain.RootElement);
+            }
+
+            using (JsonDocument openOverlay2 = JsonDocument.Parse("""{"action":"overlay","open":true}"""))
+            {
+                GameCommands.Run(session, engine, openOverlay2.RootElement);
+            }
+
+            using (JsonDocument closeOverlay2 = JsonDocument.Parse("""{"action":"overlay","open":false}"""))
+            {
+                GameCommands.Run(session, engine, closeOverlay2.RootElement);
+            }
+
+            Assert.True(session.ClockPaused);
+            Assert.False(session.AdvancePhasedClock(engine, 1.0));
+            Assert.Equal(2, session.Runner.State.ElapsedTicks);
         });
+    }
+
+    [Fact]
+    public void CorridorProjectilesResolveAuthoredChecksAndFullCombatOperationsAcrossSaveLoad()
+    {
+        using TempModules scratch = new();
+        WriteFixture(
+            scratch.Root,
+            campaignExtra: """ "clock": { "mode": "phased", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 4 }, "front_row_size": 2 """,
+            actorsJson: """
+            [
+              { "id": "wild_archer", "name": "Wild Archer", "at": [3, 0], "sprite": "phased-art:mob_sprite", "movement": "still", "monster": "phased-rules:wild_archer", "aggro_range": 5 }
+            ]
+            """,
+            extraRulesJson: """
+              {
+                "type": "check",
+                "id": "always_miss",
+                "name": "Wild Shot",
+                "roll": "1d20",
+                "bonus": "-100",
+                "target": "target.defense",
+                "succeeds": "at-least"
+              },
+              {
+                "type": "condition",
+                "id": "venom",
+                "name": "Venom",
+                "modifiers": [],
+                "end_of_turn": [
+                  { "op": "damage", "track": "hp", "amount": "2", "damage_type": "poison" }
+                ]
+              },
+              {
+                "type": "action",
+                "id": "wild_bow",
+                "name": "Wild Bow",
+                "cost": { "action": 1 },
+                "target": "enemy",
+                "range": "4",
+                "check": "always_miss",
+                "outcomes": {
+                  "success": [{ "op": "damage", "track": "hp", "amount": "10", "damage_type": "physical" }]
+                }
+              },
+              {
+                "type": "action",
+                "id": "venom_arrow",
+                "name": "Venom Arrow",
+                "cost": { "action": 1 },
+                "target": "enemy",
+                "range": "4",
+                "check": "sure_hit",
+                "outcomes": {
+                  "success": [
+                    { "op": "damage", "track": "hp", "amount": "3", "damage_type": "poison" },
+                    { "op": "apply_condition", "condition": "venom", "rounds": "2" }
+                  ]
+                }
+              },
+              {
+                "type": "class",
+                "id": "ranger",
+                "name": "Ranger",
+                "levels": [
+                  { "xp": 0, "hp": "25" },
+                  { "xp": 500, "hp": "1d8" }
+                ],
+                "actions": [{ "action": "venom_arrow", "from_item": "weapon" }]
+              },
+              {
+                "type": "monster",
+                "id": "wild_archer",
+                "name": "Wild Archer",
+                "xp": 25,
+                "tracks": { "hp": "20", "mp": "0" },
+                "stats": { "might": 10, "defense": 10, "move_speed": 3 },
+                "actions": [{ "action": "wild_bow", "name": "Crooked Bow" }]
+              }
+            """,
+            h4Class: "phased-rules:ranger");
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(scratch.Root, "phased-camp"), [scratch.Root]);
+        Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.ToString())));
+        CampaignRunner runner = Start(set);
+
+        // Tick 1: Wild Archer fires guaranteed-miss Crooked Bow -> projectile spawns at [2, 0].
+        runner.Execute("tick", DeterministicRandom.Shared);
+        // Dax fires Venom Arrow east -> projectile spawns at [1, 0].
+        Assert.DoesNotContain(runner.Execute("shoot 4 wild_archer", DeterministicRandom.Shared), f => f is RefusedFact);
+        Assert.Equal(2, runner.ProjectilesInArea().Count);
+
+        // Save and reload with both projectiles mid-flight to verify authored action identity round-trips.
+        string savedJson = SaveFile.ToJson(runner.State, set);
+        List<ModuleDiagnostic> loadErrors = [];
+        CampaignState reloaded = SaveFile.Read(Encoding.UTF8.GetBytes(savedJson), "proj-ops-save.json", set, loadErrors)!;
+        Assert.Empty(loadErrors);
+        CampaignRunner resumed = new(set.Rules!, reloaded);
+
+        // Advance 2 ticks: enemy arrow reaches [0, 0] and misses (0 dmg!); Dax's Venom Arrow hits [3, 0] for 3 dmg + Venom!
+        resumed.Execute("tick 2", DeterministicRandom.Shared);
+        Assert.Empty(resumed.ProjectilesInArea());
+        Assert.Equal(30, resumed.State.Party[0].Tracks["hp"].Current);
+        Assert.Equal(30, resumed.State.Party[1].Tracks["hp"].Current);
+        Assert.Equal(17, resumed.VisibleHostiles().Single().LeadHp);
+        ActorCombatantState archerState = resumed.State.ActorCombatantOf(resumed.State.Area, "wild_archer")!;
+        Definition venomCond = Assert.Single(archerState.Members[0].Conditions, c => c.Id == "venom");
+        Assert.Equal(2, archerState.Members[0].ConditionRounds[venomCond]);
+    }
+
+    [Fact]
+    public void PhasedHostileTurnsEnforcePreventsActionsPeriodicDamageAndTimedConditionExpiry()
+    {
+        using TempModules scratch = new();
+        WriteFixture(
+            scratch.Root,
+            campaignExtra: """ "clock": { "mode": "phased", "tick_ms": 500, "party_cooldown_ticks": 1, "hostile_cooldown_ticks": 2 }, "front_row_size": 2 """,
+            actorsJson: """
+            [
+              { "id": "goblin_1", "name": "Sewer Goblin", "at": [1, 0], "sprite": "phased-art:mob_sprite", "movement": "still", "monster": "phased-rules:goblin", "aggro_range": 4 }
+            ]
+            """,
+            extraRulesJson: """
+              {
+                "type": "condition",
+                "id": "searing_hold",
+                "name": "Paralyzed",
+                "modifiers": [],
+                "prevents_actions": true,
+                "end_of_turn": [
+                  { "op": "damage", "track": "hp", "amount": "4", "damage_type": "fire" }
+                ]
+              },
+              {
+                "type": "action",
+                "id": "hold_bolt",
+                "name": "Hold Bolt",
+                "cost": { "action": 1 },
+                "target": "enemy",
+                "range": "4",
+                "check": "sure_hit",
+                "outcomes": {
+                  "success": [
+                    { "op": "apply_condition", "condition": "searing_hold", "rounds": "2" }
+                  ]
+                }
+              },
+              {
+                "type": "class",
+                "id": "hexer",
+                "name": "Hexer",
+                "levels": [
+                  { "xp": 0, "hp": "25" },
+                  { "xp": 500, "hp": "1d6" }
+                ],
+                "actions": [{ "action": "hold_bolt", "from_item": "weapon" }]
+              }
+            """,
+            h4Class: "phased-rules:hexer");
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(scratch.Root, "phased-camp"), [scratch.Root]);
+        Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.ToString())));
+        CampaignRunner runner = Start(set);
+
+        // Apply searing_hold (prevents_actions: true, 4 fire dmg end_of_turn, 2 rounds) to adjacent goblin.
+        Assert.DoesNotContain(runner.Execute("attack 4 goblin_1", DeterministicRandom.Shared), f => f is RefusedFact);
+        ActorCombatantState goblinState = runner.State.ActorCombatantOf(runner.State.Area, "goblin_1")!;
+        Definition holdCond = Assert.Single(goblinState.Members[0].Conditions, c => c.Id == "searing_hold");
+        Assert.Equal(2, goblinState.Members[0].ConditionRounds[holdCond]);
+
+        // Tick 1 (goblin ready): prevented from attacking party, takes 4 end_of_turn DoT (20 -> 16), rounds 2 -> 1, cooldown = 2.
+        runner.Execute("tick", DeterministicRandom.Shared);
+        Assert.Equal(60, (runner.State.Party[0].Tracks["hp"].Current ?? 0) + (runner.State.Party[1].Tracks["hp"].Current ?? 0));
+        Assert.Equal(16, runner.VisibleHostiles().Single().LeadHp);
+        Assert.Equal(1, goblinState.Members[0].ConditionRounds[holdCond]);
+        Assert.Equal(2, goblinState.Members[0].Cooldown);
+
+        // Tick 2 (goblin on cooldown 2 -> 1): no DoT, no attack.
+        runner.Execute("tick", DeterministicRandom.Shared);
+        Assert.Equal(16, runner.VisibleHostiles().Single().LeadHp);
+        Assert.Equal(1, goblinState.Members[0].Cooldown);
+
+        // Tick 3 (goblin ready): still prevented from attacking, takes 4 DoT (16 -> 12), condition expires!
+        runner.Execute("tick", DeterministicRandom.Shared);
+        Assert.Equal(60, (runner.State.Party[0].Tracks["hp"].Current ?? 0) + (runner.State.Party[1].Tracks["hp"].Current ?? 0));
+        Assert.Equal(12, runner.VisibleHostiles().Single().LeadHp);
+        Assert.DoesNotContain(goblinState.Members[0].Conditions, c => c.Id == "searing_hold");
+
+        // Tick 4 (cooldown 2 -> 1), Tick 5 (ready): condition has expired -> goblin strikes front row for 3 damage!
+        runner.Execute("tick 2", DeterministicRandom.Shared);
+        Assert.Equal(57, (runner.State.Party[0].Tracks["hp"].Current ?? 0) + (runner.State.Party[1].Tracks["hp"].Current ?? 0));
     }
 }

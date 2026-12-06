@@ -836,9 +836,11 @@ public sealed partial class CampaignRunner
                     fromParty: true,
                     attacker.Name,
                     chosenUse,
-                    attackerCombatant.Creature,
                     (int)Math.Max(target.Distance, maxRange),
-                    evaluator,
+                    shooterMemberIndex: memberIndex,
+                    shooterActorId: null,
+                    shooterMemberSlot: null,
+                    shooterMonster: null,
                     dice,
                     facts);
                 if (!launched)
@@ -983,9 +985,11 @@ public sealed partial class CampaignRunner
                             fromParty: true,
                             attacker.Name,
                             chosenUse,
-                            attackerCombatant.Creature,
                             maxRange,
-                            evaluator,
+                            shooterMemberIndex: memberIndex,
+                            shooterActorId: null,
+                            shooterMemberSlot: null,
+                            shooterMonster: null,
                             dice,
                             facts);
                         if (!launched)
@@ -1175,9 +1179,11 @@ public sealed partial class CampaignRunner
                         fromParty: true,
                         caster.Name,
                         spellUse,
-                        liveCasterCombatant.Creature,
                         (int)Math.Max(target.Distance, range),
-                        evaluator,
+                        shooterMemberIndex: memberIndex,
+                        shooterActorId: null,
+                        shooterMemberSlot: null,
+                        shooterMonster: null,
                         dice,
                         facts);
                 if (!launched)

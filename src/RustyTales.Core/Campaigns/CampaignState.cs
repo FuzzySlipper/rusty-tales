@@ -59,9 +59,23 @@ public sealed class MapProjectile
 
     public required string SourceName { get; init; }
 
-    public decimal Damage { get; init; }
+    public required Definition Action { get; init; }
 
-    public string DamageType { get; init; } = "physical";
+    public required string UseName { get; init; }
+
+    public Definition? Spell { get; init; }
+
+    /// <summary>1-based party member index that fired this projectile when <see cref="FromParty"/> is true.</summary>
+    public int? ShooterMemberIndex { get; init; }
+
+    /// <summary>Hostile area actor ID that fired this projectile when <see cref="FromParty"/> is false.</summary>
+    public string? ShooterActorId { get; init; }
+
+    /// <summary>0-based hostile pack member slot that fired this projectile when <see cref="FromParty"/> is false.</summary>
+    public int? ShooterMemberSlot { get; init; }
+
+    /// <summary>Monster definition of the hostile shooter (preserved even if the shooter falls before impact).</summary>
+    public Definition? ShooterMonster { get; init; }
 
     public int RangeLeft { get; set; }
 

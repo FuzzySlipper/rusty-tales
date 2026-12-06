@@ -451,6 +451,9 @@ internal static class GameCommands
                     }
 
                     break;
+                case "overlay":
+                    session.SetOverlayOpen(payload.TryGetProperty("open", out JsonElement openEl) && openEl.ValueKind == JsonValueKind.True);
+                    break;
                 case "inventory":
                     session.ShowInventory(payload.TryGetProperty("member", out JsonElement shown) && shown.ValueKind == JsonValueKind.Number ? shown.GetInt32() : null);
                     break;
