@@ -126,7 +126,9 @@ internal sealed class SceneView : IDisposable
     private readonly PlaybackFrames _frames;
     private readonly EnvironmentalFx _fx;
     private readonly AttachmentHost _attachmentHost;
+    private readonly CombatChoreography _combatChoreography;
     private readonly SocketAttachments _partyLeaderAttachments;
+    private GameSession? _activeSession;
     private AppearanceFact[] _published = [];
     private MeshJointAttachment[] _publishedAttachments = [];
     private HashSet<ulong> _publishedIds = [];
@@ -184,10 +186,17 @@ internal sealed class SceneView : IDisposable
         _frames = new PlaybackFrames(engine.Graphics);
         _fx = new EnvironmentalFx(engine);
         _attachmentHost = new AttachmentHost(engine, library, _fx, (set, asset) => ArtFor(set, asset)?.Texture);
-        _combat = new CombatScene(engine.Graphics, _plain, _attachmentHost);
+        _combatChoreography = new CombatChoreography(
+            engine,
+            _fx,
+            (set, asset) => ArtFor(set, asset)?.Texture,
+            (set, sound) => _activeSession?.EnqueueSfx(set, sound));
+        _combat = new CombatScene(engine.Graphics, _plain, _attachmentHost, _combatChoreography);
         _paperdoll = new Paperdoll(engine, _attachmentHost);
         _partyLeaderAttachments = new SocketAttachments(_attachmentHost, 800_100, 810_100, 850);
     }
+
+    internal CombatChoreography CombatChoreography => _combatChoreography;
 
     /// <summary>Opens the product's <c>vdtm.wgsl</c> shader early so worker compilation begins before the first fight.</summary>
     public void PrewarmVdtmShader()
@@ -198,6 +207,7 @@ internal sealed class SceneView : IDisposable
     /// <summary>Shows the session: the area around the party while playing, the fight on the combat screen, nothing otherwise.</summary>
     public void Show(GameSession session)
     {
+        _activeSession = session;
         List<AppearanceFact> facts = [];
         List<MeshJointAttachment> jointAttachments = [];
         bool paperdoll = false;
@@ -234,7 +244,9 @@ internal sealed class SceneView : IDisposable
                     RoomWalls(rules, session.Set, state.Area),
                     facts,
                     tiledFloor,
-                    jointAttachments);
+                    jointAttachments,
+                    rules,
+                    session.Set);
                 FitCombatCamera(force: true);
             }
             else if (session.Screen == Screen.Play)
@@ -381,10 +393,11 @@ internal sealed class SceneView : IDisposable
     public void Tick()
     {
         bool changed = false;
+        bool rebuildCombat = false;
         if (_showingCombat)
         {
-            changed |= FitCombatCamera();
-            changed |= _combat.Tick(_frames);
+            changed |= _combat.Tick(_frames, out rebuildCombat);
+            changed |= FitCombatCamera(force: _combat.NeedsCameraShakeUpdate);
         }
 
         if (_showingPaperdoll)
@@ -439,7 +452,16 @@ internal sealed class SceneView : IDisposable
             }
         }
 
-        if (changed)
+        if (rebuildCombat)
+        {
+            List<AppearanceFact> facts = [];
+            List<MeshJointAttachment> jointAttachments = [];
+            _combat.RebuildFacts(facts, jointAttachments);
+            PublishScene(facts, jointAttachments);
+            _frames.Published();
+            _combat.ReleaseRetired();
+        }
+        else if (changed)
         {
             _engine.Graphics.PublishChanges(new AppearanceChangesRequest(_published, Array.Empty<ulong>(), _publishedAttachments));
         }
@@ -1046,9 +1068,12 @@ internal sealed class SceneView : IDisposable
         double width = (anchor.Reported ? anchor.Width : 1) * surface.CssWidth;
         double height = (anchor.Reported ? anchor.Height : 1) * surface.CssHeight;
         double aspect = width > 0 && height > 0 ? width / height : 16.0 / 9;
+        CameraPose basePose = _combat.PoseIn(aspect);
+        Vector3 shake = _combat.CameraShakeOffset;
+        CameraPose posed = shake == Vector3.Zero ? basePose : basePose with { Position = basePose.Position + shake };
         CameraDescriptor descriptor = _combat.IsOrthographic
-            ? OrthographicCamera(_combat.PoseIn(aspect), _combat.OrthographicHeightIn(aspect))
-            : Camera(_combat.PoseIn(aspect), _combat.ActiveFieldOfView);
+            ? OrthographicCamera(posed, _combat.OrthographicHeightIn(aspect))
+            : Camera(posed, _combat.ActiveFieldOfView);
         _engine.CameraView.UpdateCamera(new CameraUpdateRequest(_camera, descriptor));
         return true;
     }
@@ -1059,6 +1084,7 @@ internal sealed class SceneView : IDisposable
         _engine.Graphics.PublishChanges(new AppearanceChangesRequest(Array.Empty<AppearanceFact>(), _publishedIds.ToArray(), Array.Empty<MeshJointAttachment>()));
         _publishedIds.Clear();
         _combat.Dispose();
+        _combatChoreography.Dispose();
         _paperdoll.Dispose();
         _partyLeaderAttachments.Dispose();
         _fx.Dispose();

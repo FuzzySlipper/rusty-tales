@@ -315,7 +315,8 @@ public sealed record CombatantObservation(
     int Row = 1,
     bool Identified = true,
     string? MonsterId = null,
-    bool Summoned = false);
+    bool Summoned = false,
+    IReadOnlyList<string>? Conditions = null);
 
 /// <summary>A command submitted to the one live combat owner.</summary>
 public abstract record CombatCommand

@@ -1,0 +1,94 @@
+[
+  {
+    "type": "fx_cue",
+    "id": "delve_combat_defaults",
+    "defaults": true,
+    "impact": {
+      "fx": "wizardry-art:melee_hit_sparks",
+      "duration": 0.26,
+      "hit_stop": 0.06,
+      "shake": 0.14,
+      "flash_color": "#ffbb66"
+    },
+    "heal": {
+      "fx": "wizardry-art:heal_burst",
+      "duration": 0.38,
+      "hit_stop": 0.0,
+      "flash_color": "#74f2a8"
+    }
+  },
+  {
+    "type": "fx_cue",
+    "id": "firebolt_cue",
+    "spell": "wizardry-rules:firebolt",
+    "cast": {
+      "fx": "wizardry-art:firebolt_cast",
+      "socket": "hand_r",
+      "duration": 0.18
+    },
+    "travel": {
+      "fx": "wizardry-art:firebolt_trail",
+      "style": "projectile",
+      "speed": 7.5,
+      "color": "#ff7a22",
+      "size": 0.20
+    },
+    "impact": {
+      "fx": "wizardry-art:firebolt_impact",
+      "duration": 0.36,
+      "hit_stop": 0.08,
+      "shake": 0.36,
+      "flash_color": "#ff7820",
+      "decal_duration": 8.0
+    }
+  },
+  {
+    "type": "fx_cue",
+    "id": "smite_cue",
+    "spell": "wizardry-rules:smite",
+    "cast": {
+      "fx": "wizardry-art:smite_cast",
+      "socket": "hand_r",
+      "duration": 0.18
+    },
+    "travel": {
+      "style": "beam",
+      "duration": 0.28,
+      "color": "#ffe478",
+      "size": 0.18
+    },
+    "impact": {
+      "fx": "wizardry-art:smite_impact",
+      "duration": 0.34,
+      "hit_stop": 0.07,
+      "shake": 0.28,
+      "flash_color": "#ffe488",
+      "decal_duration": 8.0
+    }
+  },
+  {
+    "type": "fx_cue",
+    "id": "mend_cue",
+    "spell": "wizardry-rules:mend",
+    "cast": {
+      "fx": "wizardry-art:smite_cast",
+      "socket": "hand_r",
+      "duration": 0.16
+    },
+    "heal": {
+      "fx": "wizardry-art:heal_burst",
+      "duration": 0.38,
+      "hit_stop": 0.0,
+      "flash_color": "#74f2a8"
+    }
+  },
+  {
+    "type": "fx_cue",
+    "id": "guarding_aura_cue",
+    "condition": "wizardry-rules:guarding",
+    "aura": {
+      "fx": "wizardry-art:guarding_aura",
+      "offset": [0, 0.05, 0]
+    }
+  }
+]

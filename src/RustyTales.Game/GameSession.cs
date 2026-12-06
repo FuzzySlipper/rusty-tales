@@ -715,6 +715,9 @@ internal sealed class GameSession(ModuleLibrary library)
         }
     }
 
+    /// <summary>Queues a presentation-only combat/prop SFX clip or sound bank on the Sfx bus.</summary>
+    internal void EnqueueSfx(ModuleSet set, Definition sound) => _sounds.Add(new QueuedSound(sound, set, AudioBus.Sfx));
+
     /// <summary>The sounds play brought since the last call, in order, to be played once each.</summary>
     internal List<QueuedSound> TakeSounds()
     {

@@ -91,6 +91,24 @@ public sealed class RuleSet
     /// <summary>Optional module-set fallback sound cue definition (<c>defaults: true</c>).</summary>
     public Definition? DefaultSoundCue { get; internal set; }
 
+    /// <summary>Combat FX cue definitions bound to ruleset actions.</summary>
+    public Dictionary<Definition, Definition> ActionFxCues { get; } = [];
+
+    /// <summary>Combat FX cue definitions bound to ruleset spells.</summary>
+    public Dictionary<Definition, Definition> SpellFxCues { get; } = [];
+
+    /// <summary>Combat FX cue definitions bound to ruleset items.</summary>
+    public Dictionary<Definition, Definition> ItemFxCues { get; } = [];
+
+    /// <summary>Combat FX cue definitions bound to normalized lowercase damage type tags.</summary>
+    public Dictionary<string, Definition> DamageTypeFxCues { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Combat FX cue definitions bound to ruleset conditions (auras &amp; apply impacts).</summary>
+    public Dictionary<Definition, Definition> ConditionFxCues { get; } = [];
+
+    /// <summary>Optional module-set fallback combat FX cue definition (<c>defaults: true</c>).</summary>
+    public Definition? DefaultFxCue { get; internal set; }
+
     /// <summary>Checked, reusable combat policies keyed by their module definition.</summary>
     public Dictionary<Definition, CombatBehaviorProfile> CombatBehaviors { get; } = [];
 

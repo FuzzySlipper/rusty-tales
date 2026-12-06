@@ -46,9 +46,11 @@ internal sealed class CombatScene : IDisposable
     private readonly IGraphicsService _graphics;
     private readonly Material _plain;
     private readonly AttachmentHost? _attachmentHost;
+    private readonly CombatChoreography? _choreography;
     private readonly List<IDisposable> _retired = [];
     private readonly Dictionary<string, Figure> _figures = [];
     private readonly Dictionary<string, Vector3> _stageSpots = [];
+    private readonly Dictionary<string, (int Side, bool Alive, Cell? Position)> _lastCombatantState = [];
     private readonly List<Figure> _terrain = [];
     private string? _fightKey;
     private string _presentation = "tactical";
@@ -63,12 +65,43 @@ internal sealed class CombatScene : IDisposable
     private int _depth = Depth;
     private ulong _nextFigureObjectId = FigureObjects;
     private ulong _nextAttachmentSlot;
+    private bool _hadShake;
 
-    public CombatScene(IGraphicsService graphics, Material plain, AttachmentHost? attachmentHost = null)
+    public CombatScene(
+        IGraphicsService graphics,
+        Material plain,
+        AttachmentHost? attachmentHost = null,
+        CombatChoreography? choreography = null)
     {
         _graphics = graphics;
         _plain = plain;
         _attachmentHost = attachmentHost;
+        _choreography = choreography;
+    }
+
+    /// <summary>Current subtle combat impact camera shake offset (zero when idle).</summary>
+    public Vector3 CameraShakeOffset => _choreography?.CameraShakeOffset ?? Vector3.Zero;
+
+    /// <summary>Whether combat camera shake is currently active or settling back to rest.</summary>
+    public bool NeedsCameraShakeUpdate
+    {
+        get
+        {
+            bool shaking = CameraShakeOffset != Vector3.Zero;
+            if (shaking)
+            {
+                _hadShake = true;
+                return true;
+            }
+
+            if (_hadShake)
+            {
+                _hadShake = false;
+                return true;
+            }
+
+            return false;
+        }
     }
 
     /// <summary>Whether the active combat presentation uses an orthographic top-down camera.</summary>
@@ -334,7 +367,9 @@ internal sealed class CombatScene : IDisposable
         (Material Material, UvRect Wall, UvRect? Cap)? roomWalls,
         List<AppearanceFact> facts,
         (ResolvedTilemap Tilemap, Material Material, Definition Sheet, (int Width, int Height) Size)? tiledFloor = null,
-        List<MeshJointAttachment>? jointAttachments = null)
+        List<MeshJointAttachment>? jointAttachments = null,
+        RuleSet? rules = null,
+        ModuleSet? set = null)
     {
         string rosterSignature = string.Join(",", observation.Combatants.Select(member => $"{member.Id}:{(member.Identified ? 1 : 0)}:{member.Row}"));
         string openedSignature = string.Join(",", observation.OpenedCells.OrderBy(c => c.X).ThenBy(c => c.Y).Select(c => $"{c.X}:{c.Y}"));
@@ -342,18 +377,6 @@ internal sealed class CombatScene : IDisposable
         if (sceneKey != _fightKey)
         {
             Build(sceneKey, presentation, observation, lookFor, terrainFor, field, floor, backdrop, roomWalls, tiledFloor);
-        }
-
-        facts.Add(new AppearanceFact(FloorObject, false, 0, _floorPlacement, _floor!, true, RenderLayer.Scene));
-        if (_backdrop is not null)
-        {
-            facts.Add(new AppearanceFact(BackdropObject, false, 0, _backdropPlacement, _backdrop, true, RenderLayer.Scene));
-        }
-
-        ulong ground = TerrainObjects;
-        foreach (Figure piece in _terrain)
-        {
-            facts.Add(new AppearanceFact(ground++, false, 0, piece.Placement, piece.Appearance!, true, RenderLayer.Scene));
         }
 
         HashSet<string> actingSubjects = [];
@@ -383,7 +406,46 @@ internal sealed class CombatScene : IDisposable
             }
         }
 
-        if (observation.Facts.Count != _acted)
+        Dictionary<string, CombatantObservation> current = observation.Combatants.ToDictionary(member => member.Id, StringComparer.Ordinal);
+        _lastCombatantState.Clear();
+        foreach ((string key, Figure figure) in _figures)
+        {
+            if (current.TryGetValue(key, out CombatantObservation? member))
+            {
+                bool alive = !member.Defeated && !member.Escaped;
+                _lastCombatantState[key] = (member.Side, alive, member.Position);
+                if (_presentation == "tactical" && member.Position is Cell cell)
+                {
+                    figure.StandOn(new Vector3(cell.X + 0.5f, 0, cell.Y + 0.5f));
+                }
+                else if (_stageSpots.TryGetValue(key, out Vector3 spot))
+                {
+                    figure.StandOn(spot);
+                }
+
+                figure.SyncAttachments(lookFor(key));
+            }
+        }
+
+        if (_choreography is not null)
+        {
+            _acted = observation.Facts.Count;
+            _choreography.Observe(
+                fightKey,
+                _presentation,
+                rules,
+                set,
+                observation,
+                ResolveFigureAnchor,
+                PoseIn(16.0 / 9.0).Position,
+                _width,
+                _depth);
+            if (_choreography.QueuedBeats > 0 && !_choreography.HasActiveMotion)
+            {
+                _choreography.Tick(0f, null, PlayFigureAnimation);
+            }
+        }
+        else if (observation.Facts.Count != _acted)
         {
             _acted = observation.Facts.Count;
             foreach ((string key, Figure figure) in _figures)
@@ -399,40 +461,31 @@ internal sealed class CombatScene : IDisposable
             }
         }
 
-        Dictionary<string, CombatantObservation> current = observation.Combatants.ToDictionary(member => member.Id, StringComparer.Ordinal);
-        foreach ((string key, Figure figure) in _figures)
-        {
-            if (current.TryGetValue(key, out CombatantObservation? member))
-            {
-                if (_presentation == "tactical")
-                {
-                    if (member.Position is Cell cell)
-                    {
-                        figure.StandOn(new Vector3(cell.X + 0.5f, 0, cell.Y + 0.5f));
-                    }
-                }
-                else if (_stageSpots.TryGetValue(key, out Vector3 spot))
-                {
-                    // Step slightly forward during an attack so the acting combatant pops visually.
-                    Vector3 lunge = actingSubjects.Contains(key)
-                        ? _presentation == "first_person"
-                            ? new Vector3(0, 0, 0.32f)
-                            : new Vector3(member.Side == 0 ? -0.45f : 0.45f, 0, 0)
-                        : Vector3.Zero;
-                    figure.StandOn(spot + lunge);
-                }
-
-                bool alive = !member.Defeated && !member.Escaped;
-                figure.SyncAttachments(lookFor(key));
-                figure.EmitFacts(alive, facts, jointAttachments ?? []);
-            }
-        }
+        EmitSceneFacts(facts, jointAttachments ?? [], _choreography is null ? actingSubjects : null);
     }
 
-    /// <summary>Advances the figures' animations; call in every update while the scene shows. True when a figure's frame changed.</summary>
-    public bool Tick(PlaybackFrames frames)
+    /// <summary>Rebuilds the active combat scene's appearance facts (used when choreography beats advance on Tick).</summary>
+    public void RebuildFacts(List<AppearanceFact> facts, List<MeshJointAttachment> jointAttachments)
+    {
+        if (_floor is null)
+        {
+            return;
+        }
+
+        EmitSceneFacts(facts, jointAttachments, fallbackActing: null);
+    }
+
+    /// <summary>Advances figure animations and the combat choreography beat queue; sets <paramref name="choreographyChanged"/> when dynamic facts or lunges changed.</summary>
+    public bool Tick(PlaybackFrames frames, out bool choreographyChanged)
     {
         bool changed = false;
+        choreographyChanged = false;
+        if (_choreography is not null)
+        {
+            choreographyChanged = _choreography.Tick(1f / 30f, frames, PlayFigureAnimation);
+            changed |= choreographyChanged;
+        }
+
         foreach (Figure figure in _figures.Values)
         {
             changed |= figure.Advance(frames);
@@ -442,6 +495,9 @@ internal sealed class CombatScene : IDisposable
         return changed;
     }
 
+    /// <summary>Advances the figures' animations; call in every update while the scene shows. True when a figure's frame changed.</summary>
+    public bool Tick(PlaybackFrames frames) => Tick(frames, out _);
+
     /// <summary>Releases what earlier fights showed, once a publish has stopped showing it.</summary>
     public void ReleaseRetired()
     {
@@ -449,6 +505,8 @@ internal sealed class CombatScene : IDisposable
         {
             figure.ReleaseRetiredAttachments();
         }
+
+        _choreography?.ReleaseRetired();
 
         foreach (IDisposable retired in _retired)
         {
@@ -465,6 +523,7 @@ internal sealed class CombatScene : IDisposable
     /// </summary>
     public void Leave()
     {
+        _choreography?.Reset();
         if (_fightKey is not null)
         {
             Retire();
@@ -473,8 +532,81 @@ internal sealed class CombatScene : IDisposable
 
     public void Dispose()
     {
+        _choreography?.Reset();
         Retire();
         ReleaseRetired();
+    }
+
+    private void EmitSceneFacts(List<AppearanceFact> facts, List<MeshJointAttachment> jointAttachments, HashSet<string>? fallbackActing)
+    {
+        facts.Add(new AppearanceFact(FloorObject, false, 0, _floorPlacement, _floor!, true, RenderLayer.Scene));
+        if (_backdrop is not null)
+        {
+            facts.Add(new AppearanceFact(BackdropObject, false, 0, _backdropPlacement, _backdrop, true, RenderLayer.Scene));
+        }
+
+        ulong ground = TerrainObjects;
+        foreach (Figure piece in _terrain)
+        {
+            facts.Add(new AppearanceFact(ground++, false, 0, piece.Placement, piece.Appearance!, true, RenderLayer.Scene));
+        }
+
+        foreach ((string key, Figure figure) in _figures)
+        {
+            if (!_lastCombatantState.TryGetValue(key, out (int Side, bool Alive, Cell? Position) state))
+            {
+                continue;
+            }
+
+            if (_presentation == "tactical")
+            {
+                if (state.Position is Cell cell)
+                {
+                    figure.StandOn(new Vector3(cell.X + 0.5f, 0, cell.Y + 0.5f));
+                }
+            }
+            else if (_stageSpots.TryGetValue(key, out Vector3 spot))
+            {
+                bool lunging = _choreography is not null
+                    ? _choreography.IsActorLunging(key)
+                    : fallbackActing?.Contains(key) == true;
+                Vector3 lunge = lunging
+                    ? _presentation == "first_person"
+                        ? new Vector3(0, 0, 0.32f)
+                        : new Vector3(state.Side == 0 ? -0.45f : 0.45f, 0, 0)
+                    : Vector3.Zero;
+                figure.StandOn(spot + lunge);
+            }
+
+            figure.EmitFacts(state.Alive, facts, jointAttachments);
+        }
+
+        _choreography?.EmitFacts(facts);
+    }
+
+    private void PlayFigureAnimation(string combatantId, string animation)
+    {
+        if (!_figures.TryGetValue(combatantId, out Figure? figure))
+        {
+            return;
+        }
+
+        if (animation == "hit" && !figure.HasAnimation("hit"))
+        {
+            return;
+        }
+
+        figure.Play(animation);
+    }
+
+    private Vector3? ResolveFigureAnchor(string combatantId, string? socket)
+    {
+        if (!_figures.TryGetValue(combatantId, out Figure? figure))
+        {
+            return null;
+        }
+
+        return figure.WorldAnchor(socket);
     }
 
     private void Build(
@@ -816,6 +948,26 @@ internal sealed class CombatScene : IDisposable
         public void StandOn(Vector3 ground)
         {
             Placement = Placement with { Translation = ground + new Vector3(0, _lift, 0) };
+        }
+
+        /// <summary>World-space anchor for combat FX (resolving a VDTM socket when available, else scaled body/hand height).</summary>
+        public Vector3 WorldAnchor(string? socket)
+        {
+            if (Vdtm is VdtmFigure live && !string.IsNullOrEmpty(socket) && live.ResolveSocket(socket) is var (_, _, restPos))
+            {
+                return Placement.Translation + Vector3.Transform(restPos * Placement.Scale, Placement.Rotation);
+            }
+
+            float h = art?.Height ?? 0.9f;
+            float sign = faceRight ? 1f : -1f;
+            Vector3 local = (socket?.Trim().ToLowerInvariant()) switch
+            {
+                "hand_r" or "weapon_r" => new Vector3(sign * h * 0.24f, h * 0.56f, 0.04f),
+                "hand_l" or "weapon_l" or "offhand" => new Vector3(-sign * h * 0.22f, h * 0.54f, 0.04f),
+                "head" => new Vector3(0f, h * 0.86f, 0.02f),
+                _ => new Vector3(0f, h * 0.55f, 0.02f),
+            };
+            return new Vector3(Placement.Translation.X, 0f, Placement.Translation.Z) + local;
         }
 
         public void SyncAttachments(CombatLook? look)

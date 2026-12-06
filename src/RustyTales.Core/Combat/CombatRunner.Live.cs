@@ -179,7 +179,10 @@ public sealed partial class CombatRunner
                 member.Row,
                 member.Identified,
                 member.Creature.Monster?.QualifiedId,
-                member.Summoned)).ToList(),
+                member.Summoned,
+                member.Creature.Conditions.Count == 0
+                    ? null
+                    : member.Creature.Conditions.Select(condition => condition.QualifiedId).ToList())).ToList(),
             _lastBehaviorTrace is null || !CollectBehaviorTraces ? null : _lastBehaviorTrace) with
         {
             BehaviorTraces = CollectBehaviorTraces ? _behaviorTraces.ToArray() : [],

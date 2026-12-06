@@ -1,0 +1,78 @@
+[
+  {
+    "type": "fx_cue",
+    "id": "crypt_combat_defaults",
+    "defaults": true,
+    "impact": {
+      "fx": "placeholder-art:pixel_slash_sparks",
+      "duration": 0.24,
+      "hit_stop": 0.05,
+      "shake": 0.12,
+      "flash_color": "#ffbb55"
+    },
+    "heal": {
+      "fx": "placeholder-art:pixel_heal_burst",
+      "duration": 0.35,
+      "hit_stop": 0.0,
+      "flash_color": "#66ee99"
+    }
+  },
+  {
+    "type": "fx_cue",
+    "id": "magic_missile_cue",
+    "spell": "classic:magic_missile",
+    "cast": {
+      "fx": "placeholder-art:pixel_arcane_cast",
+      "socket": "hand_r",
+      "duration": 0.15
+    },
+    "travel": {
+      "fx": "placeholder-art:pixel_arcane_trail",
+      "style": "arc",
+      "speed": 8.0,
+      "arc_height": 0.55,
+      "color": "#66c2ff",
+      "size": 0.16
+    },
+    "impact": {
+      "fx": "placeholder-art:pixel_arcane_impact",
+      "duration": 0.30,
+      "hit_stop": 0.06,
+      "shake": 0.22,
+      "flash_color": "#66c2ff"
+    }
+  },
+  {
+    "type": "fx_cue",
+    "id": "cure_light_wounds_cue",
+    "spell": "classic:cure_light_wounds",
+    "cast": {
+      "fx": "placeholder-art:pixel_arcane_cast",
+      "socket": "hand_r",
+      "duration": 0.15
+    },
+    "heal": {
+      "fx": "placeholder-art:pixel_heal_burst",
+      "duration": 0.36,
+      "flash_color": "#66ee99"
+    }
+  },
+  {
+    "type": "fx_cue",
+    "id": "blessed_aura_cue",
+    "condition": "classic:blessed",
+    "aura": {
+      "fx": "placeholder-art:pixel_bless_aura",
+      "offset": [0, 0.05, 0]
+    }
+  },
+  {
+    "type": "fx_cue",
+    "id": "asleep_aura_cue",
+    "condition": "classic:asleep",
+    "aura": {
+      "fx": "placeholder-art:pixel_sleep_aura",
+      "socket": "head"
+    }
+  }
+]

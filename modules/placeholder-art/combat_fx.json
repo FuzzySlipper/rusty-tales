@@ -1,0 +1,158 @@
+[
+  {
+    "type": "fx",
+    "id": "pixel_slash_sparks",
+    "name": "Pixel Slash Sparks",
+    "duration": 0.30,
+    "particles": [
+      {
+        "mode": "burst",
+        "burst": 14,
+        "max_particles": 20,
+        "blend": "additive",
+        "sampling": "nearest",
+        "lifetime": [0.16, 0.36],
+        "velocity_min": [-0.8, 0.2, -0.8],
+        "velocity_max": [0.8, 1.2, 0.8],
+        "acceleration": [0, -2.0, 0],
+        "size_curve": [ { "age": 0, "value": 0.06 }, { "age": 1, "value": 0.015 } ],
+        "color_curve": [ { "age": 0, "color": "#fff8ccff" }, { "age": 0.5, "color": "#ffaa33ee" }, { "age": 1, "color": "#aa220800" } ]
+      }
+    ],
+    "lights": [
+      { "color": "#ffbb55", "intensity": 1.6, "range": 2.8 }
+    ]
+  },
+  {
+    "type": "fx",
+    "id": "pixel_arcane_cast",
+    "name": "Pixel Arcane Cast",
+    "duration": 0.26,
+    "particles": [
+      {
+        "mode": "burst",
+        "burst": 14,
+        "max_particles": 20,
+        "blend": "additive",
+        "sampling": "nearest",
+        "lifetime": [0.20, 0.42],
+        "velocity_min": [-0.3, 0.2, -0.3],
+        "velocity_max": [0.3, 0.8, 0.3],
+        "size_curve": [ { "age": 0, "value": 0.06 }, { "age": 1, "value": 0.015 } ],
+        "color_curve": [ { "age": 0, "color": "#e6f6ffff" }, { "age": 0.5, "color": "#66b8ffee" }, { "age": 1, "color": "#3822aa00" } ]
+      }
+    ],
+    "lights": [
+      { "color": "#66b8ff", "intensity": 1.8, "range": 3.2 }
+    ]
+  },
+  {
+    "type": "fx",
+    "id": "pixel_arcane_trail",
+    "name": "Pixel Arcane Bolt Trail",
+    "particles": [
+      {
+        "mode": "loop",
+        "rate": 32,
+        "max_particles": 40,
+        "blend": "additive",
+        "sampling": "nearest",
+        "lifetime": [0.16, 0.34],
+        "velocity_min": [-0.2, 0.0, -0.2],
+        "velocity_max": [0.2, 0.35, 0.2],
+        "size_curve": [ { "age": 0, "value": 0.075 }, { "age": 1, "value": 0.015 } ],
+        "color_curve": [ { "age": 0, "color": "#fffffffa" }, { "age": 0.45, "color": "#55b8ffee" }, { "age": 1, "color": "#4422cc00" } ]
+      }
+    ],
+    "lights": [
+      { "color": "#55b8ff", "intensity": 2.0, "range": 3.5 }
+    ]
+  },
+  {
+    "type": "fx",
+    "id": "pixel_arcane_impact",
+    "name": "Pixel Arcane Burst",
+    "duration": 0.45,
+    "particles": [
+      {
+        "mode": "burst",
+        "burst": 26,
+        "max_particles": 36,
+        "blend": "additive",
+        "sampling": "nearest",
+        "lifetime": [0.24, 0.55],
+        "velocity_min": [-1.0, 0.2, -1.0],
+        "velocity_max": [1.0, 1.5, 1.0],
+        "size_curve": [ { "age": 0, "value": 0.085 }, { "age": 1, "value": 0.015 } ],
+        "color_curve": [ { "age": 0, "color": "#ffffffff" }, { "age": 0.45, "color": "#77c8ffee" }, { "age": 1, "color": "#3818aa00" } ]
+      }
+    ],
+    "lights": [
+      { "color": "#66c2ff", "intensity": 2.5, "range": 4.2 }
+    ]
+  },
+  {
+    "type": "fx",
+    "id": "pixel_heal_burst",
+    "name": "Pixel Heal Glow",
+    "duration": 0.55,
+    "particles": [
+      {
+        "mode": "burst",
+        "burst": 22,
+        "max_particles": 30,
+        "blend": "additive",
+        "sampling": "nearest",
+        "lifetime": [0.4, 0.85],
+        "velocity_min": [-0.35, 0.35, -0.35],
+        "velocity_max": [0.35, 1.25, 0.35],
+        "size_curve": [ { "age": 0, "value": 0.065 }, { "age": 1, "value": 0.015 } ],
+        "color_curve": [ { "age": 0, "color": "#e8fff0ff" }, { "age": 0.5, "color": "#66ee99ee" }, { "age": 1, "color": "#22995500" } ]
+      }
+    ],
+    "lights": [
+      { "color": "#66ee99", "intensity": 2.0, "range": 3.4 }
+    ]
+  },
+  {
+    "type": "fx",
+    "id": "pixel_bless_aura",
+    "name": "Pixel Blessed Aura",
+    "particles": [
+      {
+        "mode": "loop",
+        "rate": 10,
+        "max_particles": 24,
+        "blend": "additive",
+        "sampling": "nearest",
+        "lifetime": [0.6, 1.2],
+        "velocity_min": [-0.2, 0.2, -0.2],
+        "velocity_max": [0.2, 0.6, 0.2],
+        "size_curve": [ { "age": 0, "value": 0.04 }, { "age": 0.5, "value": 0.055 }, { "age": 1, "value": 0.015 } ],
+        "color_curve": [ { "age": 0, "color": "#fff8cc00" }, { "age": 0.35, "color": "#ffe270ee" }, { "age": 1, "color": "#cc881800" } ]
+      }
+    ],
+    "lights": [
+      { "color": "#ffdf70", "intensity": 1.2, "range": 2.4 }
+    ]
+  },
+  {
+    "type": "fx",
+    "id": "pixel_sleep_aura",
+    "name": "Pixel Sleep Motes",
+    "particles": [
+      {
+        "mode": "loop",
+        "rate": 8,
+        "max_particles": 20,
+        "blend": "additive",
+        "sampling": "nearest",
+        "lifetime": [0.8, 1.5],
+        "velocity_min": [-0.15, 0.15, -0.15],
+        "velocity_max": [0.15, 0.45, 0.15],
+        "size_curve": [ { "age": 0, "value": 0.045 }, { "age": 1, "value": 0.015 } ],
+        "color_curve": [ { "age": 0, "color": "#e0ccff00" }, { "age": 0.4, "color": "#aa77ffee" }, { "age": 1, "color": "#44228800" } ]
+      }
+    ]
+  }
+]

@@ -164,6 +164,11 @@ public sealed partial class RuleSetBuilder
             CheckFx(fx);
         }
 
+        foreach (Definition fxCue in _rules.OfType(DefinitionTypes.FxCue))
+        {
+            CheckFxCue(fxCue);
+        }
+
         foreach (Definition attachment in _rules.OfType(DefinitionTypes.Attachment))
         {
             CheckAttachment(attachment);
