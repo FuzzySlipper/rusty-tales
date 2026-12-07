@@ -11,8 +11,8 @@
     0.0
   ],
   "drift_mm": 0.0,
-  "mean_iou": 0.9621,
-  "front_source_iou": 0.8166,
+  "mean_iou": 0.9491,
+  "front_source_iou": 0.882,
   "front_camera": {
     "spec": "puppet-portrait-camera/1",
     "size": [
@@ -27,8 +27,8 @@
     "pitch_deg": 0.0,
     "from": "recorded",
     "vs_outline": {
-      "scale": 0.9839,
-      "dx_px": -2.0,
+      "scale": 0.9844,
+      "dx_px": -5.9,
       "dy_px": -17.3
     }
   }

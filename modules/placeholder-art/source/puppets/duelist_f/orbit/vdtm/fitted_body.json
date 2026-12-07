@@ -9,9 +9,12 @@
     "name": "Portrait",
     "portrait": {
       "arms": -13.0,
-      "forearms": 10.0,
-      "legs": -5.0,
-      "forearmsL": 8.0
+      "forearms": 8.0,
+      "legs": -6.5,
+      "armsL": -11.5,
+      "armsR": -10.0,
+      "forearmsR": 8.0,
+      "elbowFlexR": -4.0
     }
   },
   "params": {
@@ -19,13 +22,12 @@
     "frame.torsoLength": 1.05,
     "frame.headSize": 1.06,
     "outfit.neckDepth": -0.035,
-    "outfit.hemLength": 0.1577,
-    "body.fat": 0.45,
-    "body.shoulderWidth": 1.04,
+    "outfit.hemLength": 0.1104,
+    "body.muscle": 0.4,
+    "body.shoulderWidth": 1.01,
     "body.waistWidth": 0.84,
     "body.hipWidth": 0.88,
-    "body.armGirth": 1.1,
-    "outfit.hemFlare": 0.2838
+    "body.armGirth": 1.13
   },
-  "updated_at": "2026-12-07T00:54:58Z"
+  "updated_at": "2026-12-07T01:57:23Z"
 }

@@ -1,25 +1,25 @@
 {
-  "body_key": "e14f0d59f8d7fa5d",
-  "mesh_sha": "14dfb7cf38fa666a",
+  "body_key": "ae0b8d3a2fc92579",
+  "mesh_sha": "0cf43de210d3ac63",
   "build": {
     "status": "ok",
     "backend": "rusty-human",
     "preset": "mpfb-dancer-clad",
     "quality": "medium",
     "surfaceMode": "styled",
-    "verts": 28330,
-    "tris": 55336,
+    "verts": 26628,
+    "tris": 51996,
     "part_tris": {
-      "body": 32350,
+      "body": 29012,
       "head": 16540,
-      "hand_r": 3224,
+      "hand_r": 3222,
       "hand_l": 3222
     },
-    "height_m": 1.7555,
+    "height_m": 1.7563,
     "shift": [
-      0.0001926189431498448,
-      0.00013987082638777792,
-      0.13333118279341397
+      0.00019263594016554326,
+      0.00033717232872731984,
+      0.13146538189172075
     ],
     "outfit": null,
     "source_build": {
@@ -28,6 +28,6 @@
     },
     "out": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/duelist_f/orbit/guide/body.glb",
     "parts_out": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/duelist_f/orbit/guide/body_parts.json",
-    "ms": 6554.5
+    "ms": 9824.8
   }
 }
