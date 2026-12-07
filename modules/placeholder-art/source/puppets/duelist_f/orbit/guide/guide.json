@@ -4,9 +4,9 @@
   "surface": "styled",
   "guide_shape": "body",
   "guide_quality": "medium",
-  "guide_mesh_sha": "cf6b2c002a011578",
-  "verts": 27268,
-  "tris": 53192,
+  "guide_mesh_sha": "14dfb7cf38fa666a",
+  "verts": 28330,
+  "tris": 55336,
   "clipped_pixels": 0,
   "guide_dir": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/duelist_f/orbit/guide",
   "mannequin": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/duelist_f/orbit/guide/mannequin.json",
@@ -19,51 +19,49 @@
   "refs": {
     "front": "ref_front.png"
   },
-  "guide_sha": "f151467c43bf54f7",
+  "guide_sha": "6364cf2683caaf4e",
   "source_fit": {
-    "iou_before": 0.7511,
-    "front_source_iou": 0.8228,
+    "iou_before": 0.648,
+    "front_source_iou": 0.8223,
     "changed": [
-      "pose.portrait.elbowFlex=0.0",
-      "pose.portrait.arms=-11.5",
-      "pose.portrait.armPitch=-4.0",
+      "pose.portrait.arms=-14.5",
+      "pose.portrait.forearms=10.0",
+      "pose.portrait.legs=-5.0",
       "frame.legLength=0.94",
       "frame.torsoLength=1.05",
-      "outfit.fullness=0.95",
-      "outfit.bootHeight=1.18",
-      "outfit.bootCuffHeight=0.34",
-      "outfit.bootFlare=1.25",
+      "frame.headSize=1.06",
+      "outfit.neckDepth=-0.035",
+      "outfit.hemLength=0.1577",
+      "body.fat=0.45",
+      "body.shoulderWidth=1.04",
       "body.waistWidth=0.84",
       "body.hipWidth=0.88",
       "body.armGirth=1.1",
-      "body.legGirth=1.15",
-      "frame.headSize=1.06",
-      "outfit.neckDepth=-0.035",
-      "outfit.hemFlare=0.0473"
+      "outfit.hemFlare=0.2838"
     ],
-    "seconds": 251.79,
+    "seconds": 219.76,
     "source_fit_check_png": "/home/agent/dev/rusty-tales/modules/placeholder-art/source/puppets/duelist_f/orbit/vdtm/source_fit_check.png",
     "garment_lines": {
       "status": "ok",
       "tolerance_cm": 1.5,
       "before": {
-        "boundary_score": 0.5642,
-        "silhouette_iou": 0.8232,
+        "boundary_score": 0.5328,
+        "silhouette_iou": 0.7779,
         "lines": {
           "neckline": {
-            "model_cm": 139.53,
+            "model_cm": 137.16,
             "painting_cm": 143.47,
-            "offset_cm": -3.94
+            "offset_cm": -6.31
           },
           "belt": {
-            "model_cm": 95.38,
+            "model_cm": 104.06,
             "painting_cm": 95.38,
-            "offset_cm": 0
+            "offset_cm": 8.68
           },
           "hem": {
-            "model_cm": 40.99,
+            "model_cm": 38.63,
             "painting_cm": 22.86,
-            "offset_cm": 18.13
+            "offset_cm": 15.77
           },
           "sleeveEnd": {
             "model_cm": null,
@@ -71,40 +69,41 @@
             "offset_cm": null
           },
           "bootCuff": {
-            "model_cm": 40.2,
+            "model_cm": 30.74,
             "painting_cm": 70.95,
-            "offset_cm": -30.75
+            "offset_cm": null
           },
           "hemWidth": {
-            "model_cm": 47.3,
+            "model_cm": 42.57,
             "painting_cm": 50.45,
-            "offset_cm": -3.15
+            "offset_cm": -7.88
           },
           "bootCuffWidth": {
-            "model_cm": 55.18,
+            "model_cm": 37.84,
             "painting_cm": 36.26,
-            "offset_cm": 18.92
+            "offset_cm": null
           }
-        }
+        },
+        "boot_tops_hidden": true
       },
       "after": {
-        "boundary_score": 0.5898,
-        "silhouette_iou": 0.8233,
+        "boundary_score": 0.6739,
+        "silhouette_iou": 0.8222,
         "lines": {
           "neckline": {
-            "model_cm": 141.89,
+            "model_cm": 141.11,
             "painting_cm": 143.47,
-            "offset_cm": -1.58
+            "offset_cm": -2.36
           },
           "belt": {
-            "model_cm": 95.38,
+            "model_cm": 104.06,
             "painting_cm": 95.38,
-            "offset_cm": 0
+            "offset_cm": 8.68
           },
           "hem": {
-            "model_cm": 41.78,
+            "model_cm": 24.44,
             "painting_cm": 22.86,
-            "offset_cm": 18.92
+            "offset_cm": 1.58
           },
           "sleeveEnd": {
             "model_cm": null,
@@ -112,21 +111,22 @@
             "offset_cm": null
           },
           "bootCuff": {
-            "model_cm": 40.2,
+            "model_cm": 23.65,
             "painting_cm": 70.95,
-            "offset_cm": -30.75
+            "offset_cm": null
           },
           "hemWidth": {
-            "model_cm": 48.09,
+            "model_cm": 45.72,
             "painting_cm": 50.45,
-            "offset_cm": -2.36
+            "offset_cm": -4.73
           },
           "bootCuffWidth": {
-            "model_cm": 55.18,
+            "model_cm": 34.69,
             "painting_cm": 36.26,
-            "offset_cm": 18.92
+            "offset_cm": null
           }
-        }
+        },
+        "boot_tops_hidden": true
       },
       "moves": [
         {
@@ -135,29 +135,33 @@
           "from": 0.0,
           "to": -0.035,
           "offset_cm": [
-            -3.94,
-            -1.58
+            -6.31,
+            -3.15
+          ]
+        },
+        {
+          "handle": "outfit.hemLength",
+          "line": "hem",
+          "from": 0.0,
+          "to": 0.1577,
+          "offset_cm": [
+            15.77,
+            -6.31
           ]
         },
         {
           "handle": "outfit.hemFlare",
           "line": "hemWidth",
           "from": 0.0,
-          "to": 0.0473,
+          "to": 0.2838,
           "offset_cm": [
-            -3.15,
-            -2.36
+            -9.46,
+            -4.73
           ]
         }
       ],
-      "unmoved": [
-        {
-          "handle": "outfit.hemLength",
-          "line": "hem",
-          "offset_cm": 18.13,
-          "why": "the handle did not bring the line closer"
-        }
-      ]
+      "unmoved": [],
+      "boot_tops_hidden": true
     }
   }
 }
