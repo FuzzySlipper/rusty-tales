@@ -179,6 +179,16 @@ public sealed partial class RuleSetBuilder
             CheckPrefab(prefab);
         }
 
+        foreach (Definition vignette in _rules.OfType(DefinitionTypes.Vignette))
+        {
+            CheckVignette(vignette);
+        }
+
+        foreach (Definition asset in _rules.OfType(DefinitionTypes.Asset))
+        {
+            CheckAssetPortraitMaps(asset);
+        }
+
         CheckTilesetsAndTilemaps();
 
         foreach (Definition area in _rules.OfType(DefinitionTypes.Area))
@@ -991,6 +1001,8 @@ public sealed partial class RuleSetBuilder
         {
             _rules.Icons[subject] = icon;
         }
+
+        CheckFigurePortraits(figure, subject);
 
         if (!monster && (figure.Json.TryGetProperty("unknown_sprite", out _) || figure.Json.TryGetProperty("unknown_icon", out _)))
         {

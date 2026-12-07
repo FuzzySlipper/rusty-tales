@@ -432,6 +432,23 @@ img.gb-picture { object-fit: contain; }
 .gb-card { display: flex; flex-direction: column; width: 100%; min-width: 0; border: 2px solid var(--gb-border); background: var(--gb-inset); padding: 0; text-align: center; box-shadow: none; }
 .gb-card.gb-acting { outline: 2px solid var(--gb-accent); outline-offset: 1px; }
 .gb-card.gb-down { filter: grayscale(1) brightness(.6); }
+.gb-card[data-portrait-state="hurt"] { border-color: #c24b3a; }
+.gb-card[data-portrait-state="critical"] { border-color: #ef3b2d; box-shadow: inset 0 0 10px rgba(239, 59, 45, 0.35); }
+.gb-card[data-portrait-state="guarding"], .gb-card[data-portrait-state="parrying"] { border-color: #62aef2; box-shadow: inset 0 0 8px rgba(98, 174, 242, 0.32); }
+.gb-card[data-portrait-state="poisoned"] { border-color: #54cf6e; box-shadow: inset 0 0 8px rgba(84, 207, 110, 0.3); }
+.gb-card[data-portrait-state="speaking"] { border-color: #f0be59; }
+.gb-card-state-badge {
+  position: absolute; bottom: 2px; left: 2px; font-size: 8px; font-weight: 800; line-height: 1;
+  padding: 2px 4px; border-radius: 2px; font-family: var(--gb-mono-font); letter-spacing: .04em;
+  background: rgba(20, 14, 24, 0.86); color: #f2e8d5; border: 1px solid rgba(255, 255, 255, 0.35);
+  pointer-events: none; text-transform: uppercase;
+}
+.gb-card-state-badge.gb-state-hurt { background: rgba(112, 24, 18, 0.9); color: #ffcac2; border-color: rgba(224, 92, 74, 0.85); }
+.gb-card-state-badge.gb-state-critical { background: rgba(162, 18, 14, 0.94); color: #ffe0dc; border-color: #ff5b4d; }
+.gb-card-state-badge.gb-state-dead { background: rgba(22, 24, 32, 0.92); color: #b8c2d4; border-color: rgba(155, 168, 190, 0.65); }
+.gb-card-state-badge.gb-state-guarding, .gb-card-state-badge.gb-state-parrying { background: rgba(18, 52, 92, 0.92); color: #cbe6ff; border-color: rgba(112, 188, 255, 0.88); }
+.gb-card-state-badge.gb-state-poisoned { background: rgba(16, 68, 28, 0.92); color: #c4ffd0; border-color: rgba(94, 224, 120, 0.85); }
+.gb-card-state-badge.gb-state-speaking { background: rgba(82, 56, 12, 0.9); color: #ffe7a8; border-color: rgba(240, 190, 89, 0.85); }
 .gb-card .gb-face { position: relative; aspect-ratio: 1; display: grid; place-items: center; overflow: hidden; font-size: 1.6em; color: var(--gb-muted); padding: 2px; }
 .gb-card-row-badge {
   position: absolute; top: 2px; left: 2px; font-size: 9px; font-weight: 800; line-height: 1;

@@ -36,7 +36,7 @@ public static class Media
     public static IReadOnlyList<Slot> Slots { get; } =
     [
         new("picture", "A picture shown whole: an event's cutscene or illustration, a cell's backdrop, a character's portrait, an icon in a list.",
-            "any visual media: an image, a sheet (which plays its first animation, or shows its first frame), or a video (played through Engine video on events, with its optional fallback still where video can't play)"),
+            "any visual media: an image, a sheet (which plays its first animation, or shows its first frame), a video (played through Engine video on events, with its optional fallback still where video can't play), or a vignette (layered motion plate with parallax pan/zoom/fade, ambient fx, and optional fallback still)"),
         new("figure", "Something standing in the 3D view or in combat: a monster's or class's figure, a cell's prop, a terrain feature.",
             "a sheet with faces and height, so it can stand on the floor and be flipped to face either way"),
         new("wall_set", "The textures the first-person view builds an area from.",
@@ -50,7 +50,10 @@ public static class Media
 
     public static Slot? FindSlot(string name) => Slots.FirstOrDefault(slot => slot.Name == name);
 
-    public static string MediaOf(Definition asset) => asset.Json.GetProperty("media").GetString()!;
+    public static string MediaOf(Definition asset) =>
+        asset.Type == DefinitionTypes.Vignette
+            ? "vignette"
+            : asset.Json.GetProperty("media").GetString()!;
 
     /// <summary>The authored sampling mode, defaulting to nearest for existing assets.</summary>
     public static string SamplingOf(Definition asset)

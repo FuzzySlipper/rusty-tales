@@ -30,6 +30,12 @@ public static partial class DefinitionTypes
                 "With item: per-socket attachment map overriding or combining sockets (for example { \"hand_r\": \"art:blade\", \"hand_l\": \"art:buckler\" }). Mutually exclusive with \"attachment\"."),
             new("fx", new ReferenceKind("fx"), false,
                 "With item (and attachment/attachments): optional looping enchantment fx overlay applied to the mounted attachment(s), overriding the attachment's own fx."),
+            new("portrait", new ReferenceKind("asset", "picture"), false,
+                "With class or monster: optional default portrait image or sheet asset used when a character does not specify its own portrait."),
+            new("portrait_states", new MapKind(new TextKind(), new ReferenceKind("asset", "picture")), false,
+                "With class or monster: optional state/condition portrait overrides (for example { \"hurt\": \"art:knight_hurt\", \"critical\": \"art:knight_crit\", \"dead\": \"art:knight_dead\", \"guarding\": \"art:knight_guard\" })."),
+            new("wardrobe_portraits", new MapKind(new TextKind(), new ReferenceKind("asset", "picture")), false,
+                "With class: optional wardrobe-synced portrait overrides keyed by \"param=choice\" (for example { \"outfit=plate\": \"art:knight_plate_portrait\" })."),
         ],
         """
         { "type": "figure", "id": "skeleton", "monster": "classic:skeleton", "sprite": "placeholder-art:skeleton", "icon": "placeholder-art:skull" }
@@ -88,6 +94,10 @@ public static partial class DefinitionTypes
                 + "Wearing a param's nth choice sets the puppet param to n (or selects the matching VDTM wardrobe variant); 0 is the figure's own (no outfit, the base head). "
                 + "A character's look and the item figures' wears name choices from it. `tales puppet export-sheet` writes it from a puppet-studio wardrobe."),
             new("tags", new ListKind(new TextKind()), false, "Words that say what the art is meant for, so pickers can offer it: \"portrait\" puts it in the portrait chooser. They don't limit where it can be used."),
+            new("portrait_states", new MapKind(new TextKind(), new ReferenceKind("asset", "picture")), false,
+                "image or sheet only: optional dynamic portrait variants keyed by state or condition ID (such as \"hurt\", \"critical\", \"dead\", \"speaking\", \"guarding\", \"poisoned\"). Resolved automatically from live campaign and combat state with fallback to this base portrait."),
+            new("wardrobe_portraits", new MapKind(new TextKind(), new ReferenceKind("asset", "picture")), false,
+                "image or sheet only: optional wardrobe-synced base portrait overrides keyed by \"param=choice\" (for example { \"outfit=scale_mail\": \"art:knight_scale\", \"head=braided\": \"art:knight_braided\" })."),
         ],
         """
         {

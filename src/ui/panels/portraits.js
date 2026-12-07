@@ -98,9 +98,20 @@ export function createPortraits(send, ui) {
     const maxCd = typeof flags.maxCooldown === 'number' && flags.maxCooldown > 0 ? flags.maxCooldown : flags.cooldown;
     const cdPct = hasCooldown ? Math.min(100, Math.round((flags.cooldown / maxCd) * 100)) : 0;
     const rowBadge = flags.row === 'front' ? 'F' : flags.row === 'back' ? 'B' : '';
+    const portraitState = typeof flags.portraitState === 'string' && flags.portraitState !== 'normal'
+      ? flags.portraitState
+      : null;
+    const stateLabel = portraitState === 'critical' ? 'CRIT'
+      : portraitState === 'hurt' ? 'HURT'
+      : portraitState === 'dead' ? 'DOWN'
+      : portraitState === 'guarding' || portraitState === 'parrying' ? 'GUARD'
+      : portraitState === 'poisoned' ? 'POISON'
+      : portraitState === 'speaking' ? 'TALK'
+      : portraitState ? portraitState.toUpperCase().slice(0, 6) : '';
     const item = element(onClick ? 'button' : 'div', {
       ...(onClick ? { type: 'button' } : {}),
       ...(flags.drop ? { 'data-drop': flags.drop } : {}),
+      ...(portraitState ? { 'data-portrait-state': portraitState } : {}),
       class: `gb-card${flags.acting ? ' gb-acting' : ''}${flags.down ? ' gb-down' : ''}${flags.current ? ' gb-current' : ''}${hasCooldown ? ' gb-recovering' : ''}`,
       'data-roster-index': index,
       ...(id ? { 'data-combat-id': id } : {}),
@@ -110,6 +121,7 @@ export function createPortraits(send, ui) {
       element('span', { class: 'gb-face' },
         ...(face.length ? face : [name[0] ?? '?']),
         ...(rowBadge ? [element('span', { class: `gb-card-row-badge gb-card-row-${flags.row}`, title: flags.row === 'front' ? 'Front row (melee & ranged)' : 'Back row (ranged & spells)' }, rowBadge)] : []),
+        ...(stateLabel ? [element('span', { class: `gb-card-state-badge gb-state-${portraitState}`, title: `State: ${portraitState}` }, stateLabel)] : []),
         ...(hasCooldown ? [element('span', { class: 'gb-card-cd-pill', title: `Recovering (${flags.cooldown} ticks left)` }, `CD ${flags.cooldown}`)] : [])),
       element('span', { class: 'gb-name' }, name, ...(flags.ready ? [element('span', { class: 'gb-flag' }, ' ▲')] : [])),
       ...(flags.mark ?? []),
@@ -158,6 +170,7 @@ export function createPortraits(send, ui) {
           acting: member.acting,
           controller: member.controller,
           down: member.defeated,
+          portraitState: member.portraitState,
           track: view.fight?.track,
           showAmount: true,
           mark: member.partyIndex === null || member.partyIndex === undefined ? [] : ownerMark(view, member.partyIndex),
@@ -193,6 +206,7 @@ export function createPortraits(send, ui) {
         {
           ready: member.levelReady,
           down: vital ? (vital.current ?? 0) <= 0 && vital.max > 0 : false,
+          portraitState: member.portraitState,
           track: vital?.name,
           mark: ownerMark(view, rosterIndex),
           current: inventory && shown === rosterIndex,

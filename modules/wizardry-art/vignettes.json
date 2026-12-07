@@ -1,0 +1,91 @@
+[
+  {
+    "type": "asset",
+    "id": "vignette_catacomb_vault",
+    "media": "image",
+    "sampling": "linear",
+    "file": "vignettes/catacomb_vault.png"
+  },
+  {
+    "type": "asset",
+    "id": "vignette_catacomb_mist",
+    "media": "image",
+    "sampling": "linear",
+    "file": "vignettes/catacomb_mist.png"
+  },
+  {
+    "type": "asset",
+    "id": "vignette_catacomb_knight",
+    "media": "image",
+    "sampling": "linear",
+    "file": "vignettes/catacomb_knight.png"
+  },
+  {
+    "type": "asset",
+    "id": "vignette_catacomb_glow",
+    "media": "image",
+    "sampling": "linear",
+    "file": "vignettes/catacomb_glow.png"
+  },
+  {
+    "type": "vignette",
+    "id": "catacomb_intro_vignette",
+    "name": "Catacombs of Ash — Descent",
+    "duration": 7.5,
+    "loop": true,
+    "fade_in": 0.5,
+    "fallback": "sanctum",
+    "fx": ["catacomb_embers"],
+    "layers": [
+      {
+        "asset": "vignette_catacomb_vault",
+        "depth": 0.12,
+        "zoom_from": 1.06,
+        "zoom_to": 1.14,
+        "pan_from": [-0.018, 0.004],
+        "pan_to": [0.018, -0.006],
+        "opacity_from": 1.0,
+        "opacity_to": 1.0,
+        "easing": "ease_in_out",
+        "fit": "cover"
+      },
+      {
+        "asset": "vignette_catacomb_mist",
+        "depth": 0.38,
+        "zoom_from": 1.08,
+        "zoom_to": 1.15,
+        "pan_from": [0.042, 0.008],
+        "pan_to": [-0.042, -0.006],
+        "opacity_from": 0.72,
+        "opacity_to": 0.94,
+        "easing": "ease_in_out",
+        "fit": "cover"
+      },
+      {
+        "asset": "vignette_catacomb_knight",
+        "depth": 0.75,
+        "zoom_from": 1.04,
+        "zoom_to": 1.16,
+        "pan_from": [-0.026, 0.014],
+        "pan_to": [0.024, -0.012],
+        "opacity_from": 1.0,
+        "opacity_to": 1.0,
+        "easing": "ease_in_out",
+        "fit": "cover"
+      },
+      {
+        "asset": "vignette_catacomb_glow",
+        "depth": 0.95,
+        "zoom_from": 1.02,
+        "zoom_to": 1.09,
+        "pan_from": [0.012, -0.008],
+        "pan_to": [-0.012, 0.008],
+        "opacity_from": 0.55,
+        "opacity_to": 0.92,
+        "blend": "additive",
+        "easing": "ease_in_out",
+        "fit": "cover"
+      }
+    ]
+  }
+]

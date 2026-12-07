@@ -272,6 +272,37 @@ public sealed partial class RuleSetBuilder
             return null;
         }
 
+        if (reference.DefinitionType == "asset" && reference.Slot == "picture")
+        {
+            int colon = text.IndexOf(':', StringComparison.Ordinal);
+            string module = colon < 0 ? sourceModule : text[..colon];
+            string id = colon < 0 ? text : text[(colon + 1)..];
+            if (!_rules.VisibleModules[sourceModule].Contains(module))
+            {
+                Error(from, "reference.module", path,
+                    $"'{text}' refers to module '{module}', which '{sourceModule}' does not require. A module can refer only to itself and the modules in its own requires; add {{ \"id\": \"{module}\", \"version\": \"...\" }} to requires.");
+                return null;
+            }
+
+            if (_rules.ByKey.TryGetValue(("asset", module, id), out Definition? assetFound))
+            {
+                return assetFound;
+            }
+
+            if (_rules.ByKey.TryGetValue(("vignette", module, id), out Definition? vignetteFound))
+            {
+                return vignetteFound;
+            }
+
+            List<string> known = _rules.OfType(DefinitionTypes.Asset).Where(d => d.Module == module && Media.MediaOf(d) != "audio").Select(d => d.Id)
+                .Concat(_rules.OfType(DefinitionTypes.Vignette).Where(d => d.Module == module).Select(d => d.Id))
+                .ToList();
+            string list = known.Count == 0 ? $"'{module}' has no visual asset or vignette definitions." : $"visual asset / vignette IDs in '{module}': {string.Join(", ", known)}.";
+            string hint = colon < 0 ? " To refer to another module's definition, write module:id." : "";
+            Error(from, "reference.not-found", path, $"There is no visual asset or vignette '{id}' in module '{module}'. {list}{hint}");
+            return null;
+        }
+
         return Resolve(from, sourceModule, DefinitionTypes.Find(reference.DefinitionType)!, text, path);
     }
 

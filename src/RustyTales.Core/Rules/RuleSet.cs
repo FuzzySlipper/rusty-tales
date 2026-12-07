@@ -73,6 +73,15 @@ public sealed class RuleSet
     /// <summary>Optional unidentified icon asset for monsters before their group is identified.</summary>
     public Dictionary<Definition, Definition> UnknownIcons { get; } = [];
 
+    /// <summary>Optional default portrait asset declared on a class or monster figure.</summary>
+    public Dictionary<Definition, Definition> FigurePortraits { get; } = [];
+
+    /// <summary>Optional state/condition portrait variant maps declared on a class or monster figure.</summary>
+    public Dictionary<Definition, IReadOnlyDictionary<string, Definition>> FigurePortraitStates { get; } = [];
+
+    /// <summary>Optional wardrobe-synced portrait override maps declared on a class figure.</summary>
+    public Dictionary<Definition, IReadOnlyDictionary<string, Definition>> FigureWardrobePortraits { get; } = [];
+
     /// <summary>Sound cue definitions bound to ruleset actions.</summary>
     public Dictionary<Definition, Definition> ActionSoundCues { get; } = [];
 
@@ -117,12 +126,28 @@ public sealed class RuleSet
 
     /// <summary>
     /// The still image or sheet that represents a picture-slot <paramref name="asset"/>
-    /// where video cannot play (portraits, icons, backdrops, skins, or after a cutscene).
-    /// Returns <paramref name="asset"/> itself for images and sheets, the video's
-    /// <c>fallback</c> still when it declares one, or null for a video without a fallback.
+    /// where video or animated vignettes cannot play (portraits, icons, backdrops, skins, or after a cutscene).
+    /// Returns <paramref name="asset"/> itself for images and sheets, the vignette's <c>fallback</c>
+    /// or first layer asset for vignettes, the video's <c>fallback</c> still when it declares one,
+    /// or null for a video without a fallback.
     /// </summary>
     public Definition? PictureStill(Definition asset)
     {
+        if (asset.Type == DefinitionTypes.Vignette)
+        {
+            if (References.TryGetValue((asset, "$.fallback"), out Definition? vignetteFallback))
+            {
+                return PictureStill(vignetteFallback);
+            }
+
+            if (References.TryGetValue((asset, "$.layers[0].asset"), out Definition? firstLayer))
+            {
+                return PictureStill(firstLayer);
+            }
+
+            return null;
+        }
+
         if (Media.MediaOf(asset) != "video")
         {
             return asset;

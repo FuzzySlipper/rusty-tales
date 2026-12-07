@@ -32,7 +32,24 @@ public sealed record ModuleGraph(
     IReadOnlyList<GraphStyle>? Styles = null,
     IReadOnlyList<GraphSoundBank>? SoundBanks = null,
     IReadOnlyList<GraphAttachment>? Attachments = null,
-    IReadOnlyList<GraphPrefab>? Prefabs = null);
+    IReadOnlyList<GraphPrefab>? Prefabs = null,
+    IReadOnlyList<GraphVignette>? Vignettes = null);
+
+public sealed record GraphVignette(
+    string Id,
+    string LocalId,
+    string Name,
+    string Module,
+    string File,
+    double Duration,
+    bool Loop,
+    double FadeIn,
+    string? FallbackAsset,
+    IReadOnlyList<string> LayerAssets,
+    IReadOnlyList<string> Fx,
+    string? SoundAsset,
+    string? MusicAsset,
+    IReadOnlyList<string> UsedBy);
 
 public sealed record GraphPrefabState(
     string Id,
@@ -1513,6 +1530,11 @@ public static class ModuleGraphBuilder
             .Select(pref => BuildGraphPrefab(rules, pref, prefabPlacements[pref.QualifiedId]))
             .ToList();
 
+        List<GraphVignette> graphVignettes = rules.OfType(DefinitionTypes.Vignette)
+            .OrderBy(def => def.QualifiedId, StringComparer.Ordinal)
+            .Select(v => BuildGraphVignette(rules, v))
+            .ToList();
+
         GraphCounts counts = new(
             graphAreas.Count,
             graphEvents.Count,
@@ -1547,7 +1569,81 @@ public static class ModuleGraphBuilder
             graphStyles,
             graphSoundBanks,
             graphAttachments,
-            graphPrefabs);
+            graphPrefabs,
+            graphVignettes);
+    }
+
+    private static GraphVignette BuildGraphVignette(RuleSet rules, Definition v)
+    {
+        JsonElement j = v.Json;
+        string name = TryString(j, "name") ?? v.Id;
+        double duration = j.TryGetProperty("duration", out JsonElement dur) ? dur.GetDouble() : 6.0;
+        bool loop = !j.TryGetProperty("loop", out JsonElement loopEl) || loopEl.GetBoolean();
+        double fadeIn = j.TryGetProperty("fade_in", out JsonElement fi) ? fi.GetDouble() : 0.45;
+        string? fallback = TryRef(rules, v, "$.fallback")?.QualifiedId;
+        List<string> layers = [];
+        if (j.TryGetProperty("layers", out JsonElement layersEl) && layersEl.ValueKind == JsonValueKind.Array)
+        {
+            for (int i = 0; i < layersEl.GetArrayLength(); i++)
+            {
+                if (TryRef(rules, v, $"$.layers[{i}].asset") is Definition la)
+                {
+                    layers.Add(la.QualifiedId);
+                }
+            }
+        }
+
+        List<string> fxList = [];
+        if (j.TryGetProperty("fx", out JsonElement fxEl) && fxEl.ValueKind == JsonValueKind.Array)
+        {
+            for (int i = 0; i < fxEl.GetArrayLength(); i++)
+            {
+                if (TryRef(rules, v, $"$.fx[{i}]") is Definition f)
+                {
+                    fxList.Add(f.QualifiedId);
+                }
+            }
+        }
+
+        string? sound = TryRef(rules, v, "$.sound")?.QualifiedId;
+        string? music = TryRef(rules, v, "$.music")?.QualifiedId;
+
+        List<string> usedBy = [];
+        foreach (Definition def in rules.Definitions)
+        {
+            if (def == v)
+            {
+                continue;
+            }
+
+            foreach (ReferenceSite site in def.References)
+            {
+                if (rules.TryReference(def, site.JsonPath) == v)
+                {
+                    string tag = $"{def.Type.Name}:{def.QualifiedId}";
+                    if (!usedBy.Contains(tag, StringComparer.Ordinal))
+                    {
+                        usedBy.Add(tag);
+                    }
+                }
+            }
+        }
+
+        return new GraphVignette(
+            v.QualifiedId,
+            v.Id,
+            name,
+            v.Module,
+            v.File,
+            duration,
+            loop,
+            fadeIn,
+            fallback,
+            layers,
+            fxList,
+            sound,
+            music,
+            usedBy);
     }
 
     private static GraphPrefab BuildGraphPrefab(RuleSet rules, Definition pref, List<string> placedIn)

@@ -125,6 +125,7 @@ internal sealed class SceneView : IDisposable
     private SpritePlayback? _picturePlayback;
     private readonly PlaybackFrames _frames;
     private readonly EnvironmentalFx _fx;
+    private readonly VignettePlayer _vignette;
     private readonly PrefabRenderer _prefabs;
     private readonly AttachmentHost _attachmentHost;
     private readonly CombatChoreography _combatChoreography;
@@ -186,6 +187,7 @@ internal sealed class SceneView : IDisposable
         _torchLight = engine.Graphics.CreateLight(TorchRequest(false, Vector3.Zero));
         _frames = new PlaybackFrames(engine.Graphics);
         _fx = new EnvironmentalFx(engine);
+        _vignette = new VignettePlayer(engine, _fx);
         _prefabs = new PrefabRenderer(engine, library, _fx, SpriteArtOf, (set, asset) => ArtFor(set, asset)?.Texture);
         _attachmentHost = new AttachmentHost(engine, library, _fx, (set, asset) => ArtFor(set, asset)?.Texture);
         _combatChoreography = new CombatChoreography(
@@ -201,6 +203,8 @@ internal sealed class SceneView : IDisposable
     internal CombatChoreography CombatChoreography => _combatChoreography;
 
     internal PrefabRenderer Prefabs => _prefabs;
+
+    internal VignettePlayer Vignette => _vignette;
 
     /// <summary>Opens the product's <c>vdtm.wgsl</c> shader early so worker compilation begins before the first fight.</summary>
     public void PrewarmVdtmShader()
@@ -314,20 +318,29 @@ internal sealed class SceneView : IDisposable
 
                 // An event's picture covers the view until the party moves; otherwise the cell's backdrop shows.
                 Definition? shown = paperdoll ? null : state.Picture ?? Backdrop(rules, state);
-                if (shown is not null && PictureOf(rules, session.Set, shown) is PictureArt picture)
+                if (shown is not null && shown.Type == DefinitionTypes.Vignette)
                 {
-                    if (shown != _shownPicture)
-                    {
-                        StopPicture();
-                        _shownPicture = shown;
-                        _picturePlayback = picture.Play();
-                    }
-
-                    facts.Add(new AppearanceFact(BackdropObject, false, 0, Placed, picture.Sprite, true, RenderLayer.Ui));
+                    StopPicture();
+                    _vignette.Show(rules, session.Set, shown, (s, asset) => ArtFor(s, asset)?.Texture, facts);
                 }
                 else
                 {
-                    StopPicture();
+                    _vignette.Stop();
+                    if (shown is not null && PictureOf(rules, session.Set, shown) is PictureArt picture)
+                    {
+                        if (shown != _shownPicture)
+                        {
+                            StopPicture();
+                            _shownPicture = shown;
+                            _picturePlayback = picture.Play();
+                        }
+
+                        facts.Add(new AppearanceFact(BackdropObject, false, 0, Placed, picture.Sprite, true, RenderLayer.Ui));
+                    }
+                    else
+                    {
+                        StopPicture();
+                    }
                 }
             }
         }
@@ -363,6 +376,7 @@ internal sealed class SceneView : IDisposable
             RetireFog();
             RetireHorizon();
             StopPicture();
+            _vignette.Stop();
             RetirePartyLeader();
             UpdateTorch(false, Vector3.Zero);
             _hasCameraPose = false;
@@ -373,6 +387,7 @@ internal sealed class SceneView : IDisposable
         _frames.Published();
         _combat.ReleaseRetired();
         _fx.ReleaseRetired();
+        _vignette.ReleaseRetired();
         _prefabs.ReleaseRetired();
         _paperdoll.ReleaseRetired();
         _partyLeaderAttachments.ReleaseRetired();
@@ -431,6 +446,11 @@ internal sealed class SceneView : IDisposable
             if (_picturePlayback is SpritePlayback picture)
             {
                 changed |= _frames.Advance(picture);
+            }
+
+            if (_vignette.IsActive)
+            {
+                changed |= _vignette.Tick(_frames);
             }
 
             foreach (Prop prop in _props)
@@ -1096,6 +1116,7 @@ internal sealed class SceneView : IDisposable
         _paperdoll.Dispose();
         _partyLeaderAttachments.Dispose();
         _prefabs.Dispose();
+        _vignette.Dispose();
         _fx.Dispose();
         StopPicture();
         RetirePartyLeader();

@@ -11,10 +11,74 @@
       "ceiling": [384, 0, 128, 128]
     }
   },
-  { "type": "asset", "id": "knight_portrait", "media": "image", "file": "portraits/knight.png", "tags": ["portrait"] },
-  { "type": "asset", "id": "priest_portrait", "media": "image", "file": "portraits/priest.png", "tags": ["portrait"] },
-  { "type": "asset", "id": "mage_portrait", "media": "image", "file": "portraits/mage.png", "tags": ["portrait"] },
-  { "type": "asset", "id": "rogue_portrait", "media": "image", "file": "portraits/rogue.png", "tags": ["portrait"] },
+  {
+    "type": "asset",
+    "id": "knight_portrait",
+    "media": "image",
+    "file": "portraits/knight.png",
+    "tags": ["portrait"],
+    "portrait_states": {
+      "hurt": "knight_portrait_hurt",
+      "critical": "knight_portrait_critical",
+      "dead": "knight_portrait_dead",
+      "guarding": "knight_portrait_guarding"
+    }
+  },
+  { "type": "asset", "id": "knight_portrait_hurt", "media": "image", "file": "portraits/knight_hurt.png" },
+  { "type": "asset", "id": "knight_portrait_critical", "media": "image", "file": "portraits/knight_critical.png" },
+  { "type": "asset", "id": "knight_portrait_dead", "media": "image", "file": "portraits/knight_dead.png" },
+  { "type": "asset", "id": "knight_portrait_guarding", "media": "image", "file": "portraits/knight_guarding.png" },
+  {
+    "type": "asset",
+    "id": "priest_portrait",
+    "media": "image",
+    "file": "portraits/priest.png",
+    "tags": ["portrait"],
+    "portrait_states": {
+      "hurt": "priest_portrait_hurt",
+      "critical": "priest_portrait_critical",
+      "dead": "priest_portrait_dead",
+      "guarding": "priest_portrait_guarding"
+    }
+  },
+  { "type": "asset", "id": "priest_portrait_hurt", "media": "image", "file": "portraits/priest_hurt.png" },
+  { "type": "asset", "id": "priest_portrait_critical", "media": "image", "file": "portraits/priest_critical.png" },
+  { "type": "asset", "id": "priest_portrait_dead", "media": "image", "file": "portraits/priest_dead.png" },
+  { "type": "asset", "id": "priest_portrait_guarding", "media": "image", "file": "portraits/priest_guarding.png" },
+  {
+    "type": "asset",
+    "id": "mage_portrait",
+    "media": "image",
+    "file": "portraits/mage.png",
+    "tags": ["portrait"],
+    "portrait_states": {
+      "hurt": "mage_portrait_hurt",
+      "critical": "mage_portrait_critical",
+      "dead": "mage_portrait_dead",
+      "guarding": "mage_portrait_guarding"
+    }
+  },
+  { "type": "asset", "id": "mage_portrait_hurt", "media": "image", "file": "portraits/mage_hurt.png" },
+  { "type": "asset", "id": "mage_portrait_critical", "media": "image", "file": "portraits/mage_critical.png" },
+  { "type": "asset", "id": "mage_portrait_dead", "media": "image", "file": "portraits/mage_dead.png" },
+  { "type": "asset", "id": "mage_portrait_guarding", "media": "image", "file": "portraits/mage_guarding.png" },
+  {
+    "type": "asset",
+    "id": "rogue_portrait",
+    "media": "image",
+    "file": "portraits/rogue.png",
+    "tags": ["portrait"],
+    "portrait_states": {
+      "hurt": "rogue_portrait_hurt",
+      "critical": "rogue_portrait_critical",
+      "dead": "rogue_portrait_dead",
+      "guarding": "rogue_portrait_guarding"
+    }
+  },
+  { "type": "asset", "id": "rogue_portrait_hurt", "media": "image", "file": "portraits/rogue_hurt.png" },
+  { "type": "asset", "id": "rogue_portrait_critical", "media": "image", "file": "portraits/rogue_critical.png" },
+  { "type": "asset", "id": "rogue_portrait_dead", "media": "image", "file": "portraits/rogue_dead.png" },
+  { "type": "asset", "id": "rogue_portrait_guarding", "media": "image", "file": "portraits/rogue_guarding.png" },
   { "type": "asset", "id": "skull_icon", "media": "image", "file": "icons/skull.png" },
   { "type": "asset", "id": "broadsword_icon", "media": "image", "file": "icons/broadsword.png", "sampling": "linear" },
   { "type": "asset", "id": "war_mace_icon", "media": "image", "file": "icons/war_mace.png", "sampling": "linear" },

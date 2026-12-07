@@ -3,6 +3,7 @@
     "type": "event",
     "id": "intro",
     "kind": "text",
+    "picture": "wizardry-art:catacomb_intro_vignette",
     "text": "Torchlight trembles across the Catacombs of Ash. The iron seal of the inner sanctum waits to the northeast; step north to speak with the Gate Warden."
   },
   {

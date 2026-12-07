@@ -445,6 +445,13 @@ internal static partial class SessionProjection
             projection["ended"] = state.Ended;
             projection["log"] = Strings(session.Log);
             projection["picture"] = state.Picture is Definition shown ? Picture(session.Set!.Rules!, shown, imageUrl) : null;
+            projection["vignette"] = state.Picture is Definition { Type.Name: "vignette" } activeVignette
+                ? new JsonObject
+                {
+                    ["id"] = activeVignette.QualifiedId,
+                    ["name"] = activeVignette.Json.TryGetProperty("name", out JsonElement vn) ? vn.GetString() : activeVignette.Id,
+                }
+                : null;
             projection["music"] = state.Music?.QualifiedId;
             projection["viewEvent"] = state.ViewEvent?.QualifiedId;
             projection["viewOptions"] = new JsonArray(runner.CurrentViews().Select(view => (JsonNode)Presentation(session.Set!.Rules!, view, imageUrl)).ToArray());
@@ -809,7 +816,18 @@ internal static partial class SessionProjection
         Character? partyCharacter = partyIndex is int pi && pi < session.Runner!.State.Party.Count
             ? session.Runner.State.Party[pi]
             : null;
-        Definition? portrait = partyCharacter?.Portrait;
+        decimal? maxVital = hasMeta && info.Member?.Max is decimal maxNum ? maxNum : null;
+        ResolvedPortrait? resolvedPortrait = PortraitResolver.Resolve(
+            rules,
+            partyCharacter,
+            partyCharacter?.Portrait,
+            defeated: member.Defeated,
+            vitalCurrent: value,
+            vitalMax: maxVital,
+            activeConditions: member.Conditions,
+            acting: member.Id == highlightedActorId);
+        Definition? portrait = resolvedPortrait?.Asset ?? partyCharacter?.Portrait;
+        string portraitState = resolvedPortrait?.State ?? (member.Defeated ? "dead" : "normal");
         Definition? figureSheet = partyCharacter is not null
             ? CharacterFigure.SheetOf(rules, partyCharacter)
             : null;
@@ -829,7 +847,8 @@ internal static partial class SessionProjection
             ["acting"] = member.Id == highlightedActorId,
             ["turning"] = member.Id == observation.ActiveActorId,
             ["value"] = value is decimal valueNumber ? (double)valueNumber : null,
-            ["max"] = hasMeta && info.Member?.Max is decimal maximum ? (double)maximum : null,
+            ["max"] = maxVital is decimal maximum ? (double)maximum : null,
+            ["conditions"] = member.Conditions is not null ? Strings(member.Conditions) : new JsonArray(),
             ["budget"] = new JsonObject(member.Budget.Select(entry => KeyValuePair.Create(entry.Key, (JsonNode?)entry.Value))),
             ["position"] = member.Position is Cell position ? new JsonObject { ["x"] = position.X, ["y"] = position.Y } : null,
             ["worldPos"] = worldSpots.TryGetValue(member.Id, out System.Numerics.Vector3 spot)
@@ -838,6 +857,7 @@ internal static partial class SessionProjection
             ["icon"] = icon?.QualifiedId,
             ["iconPicture"] = icon is null ? null : Picture(rules, icon, imageUrl),
             ["portraitPicture"] = portrait is null ? null : Picture(rules, portrait, imageUrl),
+            ["portraitState"] = portraitState,
             ["figurePicture"] = figureSheet is null ? null : Picture(rules, figureSheet, imageUrl),
         };
     }
@@ -1434,6 +1454,11 @@ internal static partial class SessionProjection
         List<ModuleDiagnostic> skillProblems = [];
         SkillPointOptions? skillPoints = CharacterRules.GetSkillPointOptions(rules, character, skillProblems);
         ViewPresentation? view = runner?.ViewFor(character);
+        bool speaking = runner?.AskPrompt()?.Speaker is string askSpeaker
+            && string.Equals(askSpeaker, character.Name, StringComparison.OrdinalIgnoreCase);
+        ResolvedPortrait? resolvedPortrait = PortraitResolver.Resolve(rules, character, speaking: speaking);
+        Definition? activePortrait = resolvedPortrait?.Asset ?? character.Portrait;
+        string activePortraitState = resolvedPortrait?.State ?? "normal";
         JsonObject member = new()
         {
             ["name"] = character.Name,
@@ -1499,8 +1524,9 @@ internal static partial class SessionProjection
             ["experience"] = (double)character.Experience,
             ["levelReady"] = CharacterRules.ReadyToLevel(rules, character),
             ["formerClasses"] = !character.HasDormantClasses() ? null : character.UsesFormerClasses ? "called" : "waiting",
-            ["portrait"] = character.Portrait?.QualifiedId,
-            ["portraitPicture"] = character.Portrait is Definition portrait ? Picture(rules, portrait, imageUrl) : null,
+            ["portrait"] = activePortrait?.QualifiedId,
+            ["portraitPicture"] = activePortrait is Definition portrait ? Picture(rules, portrait, imageUrl) : null,
+            ["portraitState"] = activePortraitState,
             ["figurePicture"] = CharacterFigure.SheetOf(rules, character) is Definition figureSheet ? Picture(rules, figureSheet, imageUrl) : null,
             ["perception"] = character.Perception is PerceptionState perception ? new JsonObject
             {

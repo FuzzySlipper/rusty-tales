@@ -2162,6 +2162,21 @@ internal sealed class GameSession(ModuleLibrary library)
             {
                 _pendingVideo = picture;
             }
+            else if (fact is MediaFact { Picture: Definition vignette }
+                && vignette.Type == DefinitionTypes.Vignette
+                && Set is ModuleSet vignetteSet
+                && vignetteSet.Rules is RuleSet vignetteRules)
+            {
+                if (vignetteRules.TryReference(vignette, "$.sound") is Definition vignetteSound)
+                {
+                    _sounds.Add(new QueuedSound(vignetteSound, vignetteSet, AudioBus.Sfx));
+                }
+
+                if (vignetteRules.TryReference(vignette, "$.music") is Definition vignetteMusic && Runner is CampaignRunner vignetteRunner)
+                {
+                    vignetteRunner.State.Music = vignetteMusic;
+                }
+            }
 
             // A finished fight shows on the combat screen, unless the next
             // fight it led to is already waiting there.
