@@ -47,6 +47,10 @@ internal static class TalesCli
           tales portrait crop|states|sync [...] [--json]
               Crops head/bust portraits from figure sheets or VDTM atlases and generates
               style-consistent reactive portrait state variants (hurt, critical, dead, guarding, poisoned).
+          tales icon init|export|check <module-dir> [...] [--json]
+              Style-linked icon authoring workflow reading source/style.json defaults: scaffolds
+              source/icons/icons.json, deterministically exports RGBA PNGs, and audits display-size
+              readability (silhouette fill, contrast, edge sharpness, margin).
           tales module pack <module-dir> [--output <file>.rpak | --install] [--modules <dir>]...
               Validates the module, then packs it into an Engine content container
               (<id>-<version>.rpak here, or in the Game's module library with --install:
@@ -269,6 +273,8 @@ internal static class TalesCli
                 return AttachmentCommand.Run(args.Skip(1), printer, workingDirectory);
             case "portrait":
                 return PortraitCommand.Run(args.Skip(1), printer, workingDirectory);
+            case "icon":
+                return IconCommand.Run(args.Skip(1), printer, workingDirectory);
             case "module" when args.Count >= 2:
                 break;
             default:

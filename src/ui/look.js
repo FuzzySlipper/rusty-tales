@@ -25,6 +25,7 @@ export const BASE_LOOK = `
   --gb-bad: #e0604f;
   --gb-foe: #d58ce0;
   --gb-font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --gb-heading-font: var(--gb-font);
   --gb-prose-font: Georgia, "Iowan Old Style", "Liberation Serif", serif;
   --gb-mono-font: ui-monospace, "DejaVu Sans Mono", "Cascadia Mono", Consolas, monospace;
   position: absolute; inset: 0; container-type: size; overflow: hidden;
@@ -63,8 +64,14 @@ export const BASE_LOOK = `
 .gb-sheet-body { display: flex; flex-direction: column; gap: .85em; }
 .gb-notes { flex: none; color: var(--gb-accent); max-height: 7.5em; overflow: auto; margin: 0; padding: .45em .85em .45em 1.75em; border: 1px solid color-mix(in srgb, var(--gb-accent) 65%, transparent); border-left: 3px solid var(--gb-accent); background: color-mix(in srgb, var(--gb-accent) 10%, var(--gb-inset)); border-radius: 3px; overflow-wrap: anywhere; font-size: .92em; line-height: 1.35; }
 .gb-notes[hidden] { display: none; }
-.gb-sheet h1 { margin: 0; font-size: 1.55em; letter-spacing: .02em; color: var(--gb-accent); line-height: 1.15; }
-.gb-sheet h2 { margin: 0; font-size: 1.02em; letter-spacing: .06em; text-transform: uppercase; color: var(--gb-accent); }
+.gb-sheet h1 { margin: 0; font-size: 1.55em; letter-spacing: .02em; color: var(--gb-accent); line-height: 1.15; font-family: var(--gb-heading-font); }
+.gb-sheet h2 { margin: 0; font-size: 1.02em; letter-spacing: .06em; text-transform: uppercase; color: var(--gb-accent); font-family: var(--gb-heading-font); }
+.gb-panel > h2, .gb-status strong, .gb-combat-summary strong, .gb-log-tab { font-family: var(--gb-heading-font); }
+.gb-action-btn { display: inline-flex; align-items: center; gap: .45em; text-align: left; }
+.gb-inline-icon { width: 1.3em; height: 1.3em; flex: none; object-fit: contain; border-radius: 2px; vertical-align: middle; }
+.gb-card-cond-strip { position: absolute; top: 2px; right: 2px; display: flex; flex-direction: column; gap: 2px; pointer-events: none; z-index: 2; }
+.gb-cond-icon { width: 18px; height: 18px; object-fit: contain; border-radius: 2px; background: rgba(12, 10, 18, 0.82); border: 1px solid rgba(255, 255, 255, 0.35); padding: 1px; }
+.gb-sheet-icon-row { display: inline-flex; align-items: center; gap: .35em; }
 .gb-sheet h3 { margin: .4em 0 .25em; font-size: .82em; letter-spacing: .08em; text-transform: uppercase; color: var(--gb-muted); }
 
 /* Shared sheet structure: header, cards, badges, drawers, forms and steppers */
@@ -714,7 +721,7 @@ img.gb-picture { object-fit: contain; }
 .gb-video-skip[hidden] { display: none; }
 `;
 
-/** A skin's stylesheet: its colours as theme variables, its panel tile under them, its frame and button faces cut into nine. */
+/** A skin's stylesheet: its colours, custom Engine-loaded @font-face fonts, panel tile, frame and button faces cut into nine. */
 export function skinLook(skin) {
   if (!skin) {
     return '';
@@ -722,7 +729,25 @@ export function skinLook(skin) {
 
   const imageRendering = (picture) => picture?.sampling === 'linear' ? 'auto' : 'pixelated';
   const colors = Object.entries(skin.colors ?? {}).map(([name, value]) => `--gb-${name.replace('_', '-')}:${value};`).join('');
-  let css = `[data-tales-panel]{${colors}}`;
+  let fontFaces = '';
+  let fontVars = '';
+  const fonts = skin.fonts ?? {};
+  const addFontFace = (slot, cssVar, fallback) => {
+    if (!slot?.url || !slot?.family) {
+      return;
+    }
+    const fmt = slot.format ? ` format("${slot.format}")` : '';
+    fontFaces += `@font-face{font-family:"${slot.family}";src:url("${slot.url}")${fmt};font-display:swap;}`;
+    fontVars += `${cssVar}:"${slot.family}",${fallback};`;
+  };
+  addFontFace(fonts.body, '--gb-font', 'system-ui,-apple-system,"Segoe UI",Roboto,sans-serif');
+  if (fonts.body?.url && fonts.body?.family) {
+    fontVars += `--gb-prose-font:"${fonts.body.family}",Georgia,"Liberation Serif",serif;`;
+  }
+  addFontFace(fonts.heading, '--gb-heading-font', 'var(--gb-font)');
+  addFontFace(fonts.mono, '--gb-mono-font', 'ui-monospace,"DejaVu Sans Mono",Consolas,monospace');
+
+  let css = `${fontFaces}[data-tales-panel]{${colors}${fontVars}}`;
   if (skin.panel?.url) {
     css += '[data-tales-panel] .gb-panel:not(.gb-view):not(.gb-inventory){background:linear-gradient(var(--gb-background),var(--gb-background)),'
       + `url("${skin.panel.url}") 0 0 / ${skin.panel.width * 2}px ${skin.panel.height * 2}px repeat;image-rendering:${imageRendering(skin.panel)}}`;

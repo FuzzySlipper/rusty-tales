@@ -15,3 +15,8 @@ cut out cleanly against flat slate ground, and packed as 8-bit RGBA PNGs).
 | `citadel` | `backdrops/citadel.png` | 320 × 200 twilight crystal citadel battle backdrop |
 | `crystal_shrine` | `pictures/crystal_shrine.png` | 1280 × 200 animated 4-frame guardian crystal (320 × 200 frames, 4 fps) |
 | `crystal_*` | `skins/crystal_*.png` | Royal-blue & silver classic JRPG window skin (`crystal`) |
+
+## Custom UI Fonts & Combat Iconography (#11449)
+
+- **Fonts (`fonts/*.ttf`, SIL OFL 1.1 — see `LICENSE-FONTS.txt`):** `SpaceGrotesk-Bold.ttf` (`crystal_heading_font`) and `SpaceGrotesk-Regular.ttf` (`crystal_body_font`) by Florian Karsten, plus `DMMono-Regular.ttf` (`crystal_mono_font`) by Colophon Foundry, all under the SIL Open Font License 1.1.
+- **Spell, Action & Reticle Icons (`icons/*.png`):** Original crystal JRPG emblems generated via `source/icons/generate_jrpg_icons.py` and exported/checked via `tales icon export` / `tales icon check` (`source/icons/icons.json`).

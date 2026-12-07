@@ -46,3 +46,8 @@ painting on the same GPU lab: each outfit was painted on both bodies in one
 side-by-side edit so they share one design, then cut into a layer with a second
 edit that marks bare skin. Prompts, seeds and steps are in
 [`source/`](source/README.md).
+
+## Custom UI Fonts & Combat Iconography (#11449)
+
+- **Fonts (`fonts/KaTeX_*.ttf`, MIT/Expat — see `LICENSE-FONTS.txt`):** `KaTeX_Fraktur-Bold.ttf` (`grimoire_heading_font`), `KaTeX_Main-Regular.ttf` (`grimoire_body_font`), and `KaTeX_Typewriter-Regular.ttf` (`grimoire_mono_font`) from the KaTeX font collection (Khan Academy, Expat/MIT license).
+- **Combat, Spell, Condition, Track, Currency & Reticle Icons (`icons/*.png`):** Original gothic emblems generated via `source/icons/generate_combat_icons.py` and exported/checked via `tales icon export` / `tales icon check` (`source/icons/combat_icons.json`).

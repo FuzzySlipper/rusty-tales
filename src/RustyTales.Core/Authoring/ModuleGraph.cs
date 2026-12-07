@@ -378,7 +378,13 @@ public sealed record GraphSkin(
     string? ButtonAsset,
     int? ButtonSlice,
     string? TitleAsset,
-    IReadOnlyDictionary<string, double>? Layout);
+    IReadOnlyDictionary<string, double>? Layout,
+    string? BodyFont = null,
+    string? HeadingFont = null,
+    string? MonoFont = null,
+    string? ReticleAsset = null,
+    string? CursorAsset = null,
+    string? MarkerAsset = null);
 
 public sealed record GraphIssue(
     string Severity,
@@ -1892,6 +1898,11 @@ public static class ModuleGraphBuilder
             return "video";
         }
 
+        if (media == "font")
+        {
+            return "font";
+        }
+
         if (regions is not null && regions.ContainsKey("wall") && regions.ContainsKey("door"))
         {
             return "wall_set";
@@ -1944,6 +1955,12 @@ public static class ModuleGraphBuilder
             ? bSlice.GetInt32()
             : null;
         string? titleAsset = TryRef(rules, skin, "$.title")?.QualifiedId;
+        string? bodyFont = TryRef(rules, skin, "$.body_font")?.QualifiedId;
+        string? headingFont = TryRef(rules, skin, "$.heading_font")?.QualifiedId;
+        string? monoFont = TryRef(rules, skin, "$.mono_font")?.QualifiedId;
+        string? reticleAsset = TryRef(rules, skin, "$.reticle")?.QualifiedId;
+        string? cursorAsset = TryRef(rules, skin, "$.cursor")?.QualifiedId;
+        string? markerAsset = TryRef(rules, skin, "$.marker")?.QualifiedId;
 
         Dictionary<string, double>? layout = null;
         if (skin.Json.TryGetProperty("layout", out JsonElement layoutEl) && layoutEl.ValueKind == JsonValueKind.Object)
@@ -1972,7 +1989,13 @@ public static class ModuleGraphBuilder
             buttonAsset,
             buttonSlice,
             titleAsset,
-            layout);
+            layout,
+            bodyFont,
+            headingFont,
+            monoFont,
+            reticleAsset,
+            cursorAsset,
+            markerAsset);
     }
 
     private static AreaAnalysis ParseArea(

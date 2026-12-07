@@ -73,6 +73,10 @@ public sealed partial class RuleSetBuilder
                 {
                     CheckVideo(definition, source, file);
                 }
+                else if (Media.MediaOf(definition) == "font")
+                {
+                    CheckFont(definition, source, file);
+                }
                 else
                 {
                     CheckImage(definition, source, file);
@@ -276,6 +280,16 @@ public sealed partial class RuleSetBuilder
             if (slice < 1 || slice * 2 >= size.Width || slice * 2 >= size.Height)
             {
                 Error(skin, "skin.slice", $"$.{part}.slice", $"A slice of {slice} doesn't cut the {size.Width} x {size.Height} image into nine; it must be at least 1 and under half of each side.");
+            }
+        }
+
+        foreach (string micro in new[] { "reticle", "cursor", "marker" })
+        {
+            string path = $"$.{micro}";
+            if (_rules.References.TryGetValue((skin, path), out Definition? asset)
+                && (asset.Type != DefinitionTypes.Asset || Media.MediaOf(asset) is not ("image" or "sheet")))
+            {
+                Error(skin, "skin.media", path, $"Skin \"{micro}\" must reference an image or sheet asset (got {asset.Type.Name} '{asset.QualifiedId}').");
             }
         }
     }
@@ -838,6 +852,37 @@ public sealed partial class RuleSetBuilder
         }
     }
 
+    private void CheckFont(Definition asset, ModuleSource source, string file)
+    {
+        byte[] bytes;
+        try
+        {
+            bytes = source.Read(file);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Error(asset, "asset.file", "$.file", $"Can't read '{file}': {exception.Message}");
+            return;
+        }
+
+        bool validMagic = bytes.Length >= 4
+            && ((bytes[0] == 0x00 && bytes[1] == 0x01 && bytes[2] == 0x00 && bytes[3] == 0x00)
+                || Starts(bytes, "true")
+                || Starts(bytes, "typ1")
+                || Starts(bytes, "OTTO")
+                || Starts(bytes, "wOFF")
+                || Starts(bytes, "wOF2"));
+        if (!validMagic)
+        {
+            Error(asset, "asset.font", "$.file", $"'{file}' is not a valid font file; expected {string.Join(", ", Media.FontFormats)}.");
+        }
+
+        foreach (string field in Media.SheetFields.Append("regions").Append("sampling").Append("fallback").Append("portrait_states").Append("wardrobe_portraits").Where(field => asset.Json.TryGetProperty(field, out _)))
+        {
+            Error(asset, "asset.font", $"$.{field}", $"\"{field}\" is not valid on a font asset.");
+        }
+    }
+
     private static bool Starts(byte[] bytes, string magic)
     {
         return bytes.Length >= magic.Length && System.Text.Encoding.ASCII.GetString(bytes, 0, magic.Length) == magic;
@@ -939,16 +984,37 @@ public sealed partial class RuleSetBuilder
         }
     }
 
-    /// <summary>A figure draws exactly one monster, class, item or terrain key, and nothing has two figures.</summary>
+    /// <summary>A figure draws or icons exactly one subject, and nothing has two figures.</summary>
     private void CheckFigure(Definition figure)
     {
         bool monster = figure.Json.TryGetProperty("monster", out _);
         bool characterClass = figure.Json.TryGetProperty("class", out _);
         bool item = figure.Json.TryGetProperty("item", out _);
         bool terrain = figure.Json.TryGetProperty("terrain", out _);
-        if ((monster ? 1 : 0) + (characterClass ? 1 : 0) + (item ? 1 : 0) + (terrain ? 1 : 0) != 1)
+        bool spell = figure.Json.TryGetProperty("spell", out _);
+        bool condition = figure.Json.TryGetProperty("condition", out _);
+        bool action = figure.Json.TryGetProperty("action", out _);
+        bool track = figure.Json.TryGetProperty("track", out _);
+        bool currency = figure.Json.TryGetProperty("currency", out _);
+        bool evt = figure.Json.TryGetProperty("event", out _);
+        int subjects = (monster ? 1 : 0) + (characterClass ? 1 : 0) + (item ? 1 : 0) + (terrain ? 1 : 0)
+            + (spell ? 1 : 0) + (condition ? 1 : 0) + (action ? 1 : 0) + (track ? 1 : 0) + (currency ? 1 : 0) + (evt ? 1 : 0);
+        if (subjects != 1)
         {
-            Error(figure, "figure.subject", "$", "A figure draws exactly one thing: give \"monster\", \"class\", \"item\" or \"terrain\" (with \"combat\"), not several or none.");
+            Error(figure, "figure.subject", "$", "A figure binds exactly one subject: give one of \"monster\", \"class\", \"item\", \"terrain\" (with \"combat\"), \"spell\", \"condition\", \"action\", \"track\", \"currency\" or \"event\".");
+            return;
+        }
+
+        if (spell || condition || action || track || currency || evt)
+        {
+            string kindName = spell ? "spell" : condition ? "condition" : action ? "action" : track ? "track" : currency ? "currency" : "event";
+            Dictionary<Definition, Definition> targetMap = spell ? _rules.SpellIcons
+                : condition ? _rules.ConditionIcons
+                : action ? _rules.ActionIcons
+                : track ? _rules.TrackIcons
+                : currency ? _rules.CurrencyIcons
+                : _rules.EventIcons;
+            CheckIconFigure(figure, kindName, targetMap);
             return;
         }
 
@@ -1020,6 +1086,48 @@ public sealed partial class RuleSetBuilder
                 _rules.UnknownIcons[subject] = unknownIcon;
             }
         }
+    }
+
+    /// <summary>An icon-only figure binds an icon asset to a spell, condition, action, track, currency, or event.</summary>
+    private void CheckIconFigure(Definition figure, string kindName, Dictionary<Definition, Definition> targetMap)
+    {
+        foreach (string forbidden in new[] { "sprite", "wears", "attachment", "attachments", "fx", "unknown_sprite", "unknown_icon", "portrait", "portrait_states", "wardrobe_portraits", "combat" })
+        {
+            if (figure.Json.TryGetProperty(forbidden, out _))
+            {
+                Error(figure, "figure.icon-only", $"$.{forbidden}", $"A {kindName} figure binds only \"icon\"; remove \"{forbidden}\".");
+            }
+        }
+
+        if (!figure.Json.TryGetProperty("icon", out _))
+        {
+            Error(figure, "figure.icon", "$.icon", $"A {kindName} figure needs an \"icon\" asset (picture slot).");
+            return;
+        }
+
+        string subjectPath = $"$.{kindName}";
+        if (!_rules.References.TryGetValue((figure, subjectPath), out Definition? subject)
+            || !_rules.References.TryGetValue((figure, "$.icon"), out Definition? icon))
+        {
+            return;
+        }
+
+        if (icon.Type != DefinitionTypes.Asset || Media.MediaOf(icon) is not ("image" or "sheet"))
+        {
+            Error(figure, "figure.icon", "$.icon", $"Icon '{icon.QualifiedId}' must be an image or sheet asset.");
+            return;
+        }
+
+        Definition? earlier = _rules.OfType(DefinitionTypes.Figure)
+            .TakeWhile(other => other != figure)
+            .FirstOrDefault(other => _rules.References.TryGetValue((other, subjectPath), out Definition? bound) && bound == subject);
+        if (earlier is not null)
+        {
+            Error(figure, "figure.duplicate", subjectPath, $"{subject.QualifiedId} already has a figure ({earlier.QualifiedId}); a module set has one figure for each {kindName}.");
+            return;
+        }
+
+        targetMap[subject] = icon;
     }
 
     /// <summary>

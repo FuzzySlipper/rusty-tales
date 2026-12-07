@@ -7,13 +7,19 @@ public static partial class DefinitionTypes
 {
     public static DefinitionType Figure { get; } = new(
         "figure",
-        "How a monster, a class, an item or a kind of combat terrain looks: the sprite drawn for it in combat and in the 3D view, or for an item what it puts on "
-        + "the figure of a character who has it equipped. Rulesets carry no art, so figures live in a campaign or extension that requires both the ruleset and an assets module. "
-        + "Give exactly one of monster, class, item and terrain (with its combat); a module set has at most one figure for each.",
+        "How a monster, class, item, terrain, spell, condition, action, track, currency or event looks: the sprite drawn for it in combat and in the 3D view, what an item puts on "
+        + "a character's figure, or the UI icon drawn for a spell, condition, action, track, currency or map event. Rulesets carry no art, so figures live in a campaign or extension that requires both the ruleset and an assets module. "
+        + "Give exactly one subject field (monster, class, item, terrain with combat, spell, condition, action, track, currency, or event); a module set has at most one figure for each.",
         [
             new("monster", new ReferenceKind("monster"), false, "The monster it draws."),
             new("class", new ReferenceKind("class"), false, "The class it draws (for every character of the class, unless the character's look names its own sheet)."),
             new("item", new ReferenceKind("item"), false, "The item it shows: with wears, what it dresses its wearer in; with icon, how inventories draw it. An item figure has no sprite."),
+            new("spell", new ReferenceKind("spell"), false, "The spell it binds an icon to (displayed on combat action buttons, spellbooks, and sheets)."),
+            new("condition", new ReferenceKind("condition"), false, "The status condition it binds an icon to (displayed on party cards, combat rosters, and sheets)."),
+            new("action", new ReferenceKind("action"), false, "The combat action it binds an icon to (displayed on the combat action bar)."),
+            new("track", new ReferenceKind("track"), false, "The vital or resource track it binds an icon to (for example HP or MP)."),
+            new("currency", new ReferenceKind("currency"), false, "The currency it binds an icon to (displayed beside balances and shop prices)."),
+            new("event", new ReferenceKind("event"), false, "The campaign event it binds a map/journal marker icon to."),
             new("combat", new ReferenceKind("combat"), false, "With terrain: the combat definition whose field declares it."),
             new("terrain", new TextKind(), false, "A terrain key the combat's field declares, for example \"#\": the sprite stands on every cell of it."),
             new("sprite", new ReferenceKind("asset", "figure"), false, "The sheet that draws it (a figure slot). Monster, class and terrain figures need it."),
@@ -60,11 +66,12 @@ public static partial class DefinitionTypes
         "A logical asset ID mapped to a file in the module, and what media the file is. Other modules refer to it as module:id, never by path. "
         + "An asset says only what it is; each reference names the slot it fills (picture, figure, wall_set) and the slot decides which media fit, "
         + "so anything that shows a picture shows any visual media (see `tales schema media`). Images are 8-bit RGBA PNGs, the format the Engine renderer admits; "
-        + "videos are WebM (.webm), the format the Engine video service plays; audio is Ogg (Vorbis or Opus), WAV or FLAC, the formats the Engine decodes.",
+        + "videos are WebM (.webm), the format the Engine video service plays; audio is Ogg (Vorbis or Opus), WAV or FLAC, the formats the Engine decodes; "
+        + "fonts are TrueType (.ttf), OpenType (.otf), WOFF (.woff) or WOFF2 (.woff2), loaded for UI skins through Engine UiFontRequest.",
         [
-            new("media", new EnumKind(Media.Types), true, "What the file is: \"image\" (one picture, optionally with named regions), \"sheet\" (equal frames, optionally animated), \"video\" (a WebM cutscene) or \"audio\" (a sound or music)."),
+            new("media", new EnumKind(Media.Types), true, "What the file is: \"image\" (one picture, optionally with named regions), \"sheet\" (equal frames, optionally animated), \"video\" (a WebM cutscene), \"audio\" (a sound or music) or \"font\" (a UI typeface)."),
             new("sampling", new EnumKind(Media.SamplingModes), false, "Visual scaling: \"nearest\" keeps pixel art sharp (the default), while \"linear\" smoothly scales illustrated art. Omit it for nearest. A linear sheet frame or named region cut from a larger image needs at least 2 pixels on every cropped axis; use nearest for a one-pixel crop."),
-            new("file", new TextKind(), true, "Path of the file inside this module, with forward slashes: a PNG for an image or sheet; a .webm file for video; an Ogg, WAV or FLAC file for audio."),
+            new("file", new TextKind(), true, "Path of the file inside this module, with forward slashes: a PNG for an image or sheet; a .webm file for video; an Ogg, WAV or FLAC file for audio; a .ttf, .otf, .woff or .woff2 file for a font."),
             new("fallback", new ReferenceKind("asset", "picture"), false, "video only: optional image or sheet asset shown where video can't play (portraits, icons, backdrops) and after a cutscene finishes or is skipped."),
             new("regions", new MapKind(new TextKind(), new ListKind(new IntegerKind(), 4)), false,
                 "image only: named pixel rectangles [x, y, width, height] inside the image. A wall set needs wall and door, and may have floor and ceiling."),
@@ -782,6 +789,12 @@ public static partial class DefinitionTypes
             new("frame", NineSlice, false, "A border drawn around the panels."),
             new("button", NineSlice, false, "The face of every button."),
             new("title", new ReferenceKind("asset", "picture"), false, "Art shown at the top of the panels in place of the product's name."),
+            new("body_font", new ReferenceKind("asset", "font"), false, "Optional custom font asset for panel body copy and journal prose (falls back to system serif/sans when omitted)."),
+            new("heading_font", new ReferenceKind("asset", "font"), false, "Optional custom display font asset for panel titles, sheet headings, and banners (falls back to body_font/system)."),
+            new("mono_font", new ReferenceKind("asset", "font"), false, "Optional custom monospace font asset for numbers, dice readouts, and the console (falls back to system monospace)."),
+            new("reticle", new ReferenceKind("asset", "picture"), false, "Optional themeable targeting reticle graphic overlaid on combat targets."),
+            new("cursor", new ReferenceKind("asset", "picture"), false, "Optional themeable tactical tile cursor / AoE highlight graphic."),
+            new("marker", new ReferenceKind("asset", "picture"), false, "Optional themeable minimap / compass marker graphic."),
             new("layout", new ObjectKind(SkinLayout.Parts.Select(part => new Field(
                 part.Name, new NumberKind(), false, $"{part.Description}; {part.Minimum} to {part.Maximum}, {part.Default} when left out.")).ToList()), false,
                 "The panels' proportions for this skin; any left out keep the Game's own. The player's own layout overrides them."),

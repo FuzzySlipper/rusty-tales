@@ -56,6 +56,24 @@ public sealed class RuleSet
     /// <summary>Each item's icon, from its figure's "icon": the picture inventories draw it with.</summary>
     public Dictionary<Definition, Definition> ItemIcons { get; } = [];
 
+    /// <summary>Each spell's icon, from its figure's "icon".</summary>
+    public Dictionary<Definition, Definition> SpellIcons { get; } = [];
+
+    /// <summary>Each condition's icon, from its figure's "icon".</summary>
+    public Dictionary<Definition, Definition> ConditionIcons { get; } = [];
+
+    /// <summary>Each combat action's icon, from its figure's "icon".</summary>
+    public Dictionary<Definition, Definition> ActionIcons { get; } = [];
+
+    /// <summary>Each track's icon, from its figure's "icon".</summary>
+    public Dictionary<Definition, Definition> TrackIcons { get; } = [];
+
+    /// <summary>Each currency's icon, from its figure's "icon".</summary>
+    public Dictionary<Definition, Definition> CurrencyIcons { get; } = [];
+
+    /// <summary>Each event's map/journal marker icon, from its figure's "icon".</summary>
+    public Dictionary<Definition, Definition> EventIcons { get; } = [];
+
     /// <summary>One socket-mounted attachment declared on an item figure.</summary>
     public sealed record ItemAttachmentBinding(string Socket, Definition Attachment, Definition? FxOverride);
 

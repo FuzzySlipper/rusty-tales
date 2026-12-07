@@ -108,6 +108,18 @@ export function createPortraits(send, ui) {
       : portraitState === 'poisoned' ? 'POISON'
       : portraitState === 'speaking' ? 'TALK'
       : portraitState ? portraitState.toUpperCase().slice(0, 6) : '';
+    const condIcons = (flags.conditionIcons ?? []).filter((c) => c?.iconPicture?.url);
+    const condStrip = condIcons.length
+      ? [element('span', { class: 'gb-card-cond-strip', 'aria-hidden': 'true' },
+        ...condIcons.slice(0, 3).flatMap((cond) => {
+          const imgs = picture(cond.iconPicture, cond.name ?? '', 18);
+          for (const img of imgs) {
+            img.classList.add('gb-cond-icon');
+            img.title = cond.name ?? '';
+          }
+          return imgs;
+        }))]
+      : [];
     const item = element(onClick ? 'button' : 'div', {
       ...(onClick ? { type: 'button' } : {}),
       ...(flags.drop ? { 'data-drop': flags.drop } : {}),
@@ -121,6 +133,7 @@ export function createPortraits(send, ui) {
       element('span', { class: 'gb-face' },
         ...(face.length ? face : [name[0] ?? '?']),
         ...(rowBadge ? [element('span', { class: `gb-card-row-badge gb-card-row-${flags.row}`, title: flags.row === 'front' ? 'Front row (melee & ranged)' : 'Back row (ranged & spells)' }, rowBadge)] : []),
+        ...condStrip,
         ...(stateLabel ? [element('span', { class: `gb-card-state-badge gb-state-${portraitState}`, title: `State: ${portraitState}` }, stateLabel)] : []),
         ...(hasCooldown ? [element('span', { class: 'gb-card-cd-pill', title: `Recovering (${flags.cooldown} ticks left)` }, `CD ${flags.cooldown}`)] : [])),
       element('span', { class: 'gb-name' }, name, ...(flags.ready ? [element('span', { class: 'gb-flag' }, ' ▲')] : [])),
@@ -171,6 +184,7 @@ export function createPortraits(send, ui) {
           controller: member.controller,
           down: member.defeated,
           portraitState: member.portraitState,
+          conditionIcons: member.conditionIcons,
           track: view.fight?.track,
           showAmount: true,
           mark: member.partyIndex === null || member.partyIndex === undefined ? [] : ownerMark(view, member.partyIndex),
@@ -207,6 +221,7 @@ export function createPortraits(send, ui) {
           ready: member.levelReady,
           down: vital ? (vital.current ?? 0) <= 0 && vital.max > 0 : false,
           portraitState: member.portraitState,
+          conditionIcons: member.conditionIcons,
           track: vital?.name,
           mark: ownerMark(view, rosterIndex),
           current: inventory && shown === rosterIndex,

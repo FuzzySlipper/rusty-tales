@@ -20,6 +20,7 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
     private readonly GameSession _session;
     private readonly SceneView _view;
     private readonly UiImages _images;
+    private readonly UiFonts _fonts;
     private readonly GameAudio _audio;
     private readonly GameVideo _video;
     private readonly TalesDebugModule _debug;
@@ -35,6 +36,7 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
         _session = new GameSession(library);
         _view = new SceneView(_engine, library);
         _images = new UiImages(_engine, library);
+        _fonts = new UiFonts(_engine, library);
         _audio = new GameAudio(_engine, library);
         _video = new GameVideo(_engine, library);
         _debug = new TalesDebugModule(_session, _engine, Publish);
@@ -114,6 +116,7 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
         _video.Dispose();
         _view.Dispose();
         _audio.Dispose();
+        _fonts.Dispose();
         _images.Dispose();
         _uiStream.Dispose();
     }
@@ -150,7 +153,7 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
             table.ViewSent(_session, turn.TurnId);
         }
 
-        JsonObject projection = SessionProjection.Build(_session, (set, asset) => _images.Url(set, asset));
+        JsonObject projection = SessionProjection.Build(_session, (set, asset) => _images.Url(set, asset), (set, asset) => _fonts.Url(set, asset));
         projection["hosting"] = _session.Hosting.Readout(_engine);
         projection["video"] = _video.Readout();
         UiValue value = SessionProjection.ToUiValue(projection);

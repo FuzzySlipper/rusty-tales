@@ -19,16 +19,18 @@ namespace RustyTales.Game;
 internal static partial class SessionProjection
 {
     /// <param name="imageUrls">Where the panels can show an image asset of a module set, when it can be shown.</param>
-    public static JsonObject Build(GameSession session, Func<ModuleSet, Definition, string?>? imageUrls = null)
+    /// <param name="fontUrls">Where the panels can load a custom font asset of a module set via Engine UiFontRequest.</param>
+    public static JsonObject Build(GameSession session, Func<ModuleSet, Definition, string?>? imageUrls = null, Func<ModuleSet, Definition, string?>? fontUrls = null)
     {
         imageUrls ??= (_, _) => null;
+        fontUrls ??= (_, _) => null;
         Func<Definition, string?> imageUrl = asset => session.Set is ModuleSet set ? imageUrls(set, asset) : null;
         JsonObject projection = new()
         {
             ["screen"] = session.Screen.ToString().ToLowerInvariant(),
             ["status"] = Status(session),
             ["notes"] = Strings(session.Notes),
-            ["skin"] = session.ActiveSkin is var (skinSet, skin) ? Skin(skinSet, skin, asset => imageUrls(skinSet, asset)) : null,
+            ["skin"] = session.ActiveSkin is var (skinSet, skin) ? Skin(skinSet, skin, asset => imageUrls(skinSet, asset), asset => fontUrls(skinSet, asset)) : null,
             ["skins"] = new JsonArray(session.Skins.Select(choice => (JsonNode)new JsonObject { ["id"] = choice.Id, ["name"] = choice.Name }).ToArray()),
             ["skinPicked"] = session.PickedSkin?.Choice.Id,
             ["volumes"] = new JsonObject
@@ -615,7 +617,7 @@ internal static partial class SessionProjection
             ["winner"] = observation.Winner,
             ["fledSide"] = observation.FledSide,
             ["members"] = members,
-            ["decision"] = observation.PendingDecision is CombatDecision decision ? Decision(decision, rules) : null,
+            ["decision"] = observation.PendingDecision is CombatDecision decision ? Decision(decision, rules, imageUrl) : null,
             ["events"] = CombatFeedbackEvents(observation, track),
             ["log"] = Strings(observation.Facts.TakeLast(14).Select(fact => fact.Describe())),
         };
@@ -849,6 +851,7 @@ internal static partial class SessionProjection
             ["value"] = value is decimal valueNumber ? (double)valueNumber : null,
             ["max"] = maxVital is decimal maximum ? (double)maximum : null,
             ["conditions"] = member.Conditions is not null ? Strings(member.Conditions) : new JsonArray(),
+            ["conditionIcons"] = ConditionIconsFor(rules, member.Conditions, imageUrl),
             ["budget"] = new JsonObject(member.Budget.Select(entry => KeyValuePair.Create(entry.Key, (JsonNode?)entry.Value))),
             ["position"] = member.Position is Cell position ? new JsonObject { ["x"] = position.X, ["y"] = position.Y } : null,
             ["worldPos"] = worldSpots.TryGetValue(member.Id, out System.Numerics.Vector3 spot)
@@ -862,7 +865,7 @@ internal static partial class SessionProjection
         };
     }
 
-    private static JsonObject Decision(CombatDecision decision, RuleSet rules)
+    private static JsonObject Decision(CombatDecision decision, RuleSet rules, Func<Definition, string?> imageUrl)
     {
         return new JsonObject
         {
@@ -870,7 +873,7 @@ internal static partial class SessionProjection
             ["kind"] = decision.Kind.ToString().ToLowerInvariant(),
             ["actorId"] = decision.ActorId,
             ["round"] = decision.Round,
-            ["actions"] = new JsonArray(decision.Actions.Select(choice => ActionChoice(choice, rules)).ToArray()),
+            ["actions"] = new JsonArray(decision.Actions.Select(choice => ActionChoice(choice, rules, imageUrl)).ToArray()),
             ["unavailableActions"] = decision.UnavailableActions is null
                 ? null
                 : new JsonArray(decision.UnavailableActions.Select(u => (JsonNode)new JsonObject
@@ -879,6 +882,7 @@ internal static partial class SessionProjection
                     ["actionId"] = u.ActionId,
                     ["name"] = u.Name,
                     ["spellId"] = u.SpellId,
+                    ["iconPicture"] = ActionIcon(rules, u.ActionId, u.SpellId, null, imageUrl),
                     ["cost"] = new JsonObject(u.Cost.Select(entry => KeyValuePair.Create(entry.Key, (JsonNode?)entry.Value))),
                     ["targetKind"] = u.TargetKind,
                     ["range"] = u.Range is decimal r ? (double)r : null,
@@ -903,7 +907,7 @@ internal static partial class SessionProjection
         };
     }
 
-    private static JsonObject ActionChoice(CombatActionChoice choice, RuleSet rules)
+    private static JsonObject ActionChoice(CombatActionChoice choice, RuleSet rules, Func<Definition, string?> imageUrl)
     {
         return new JsonObject
         {
@@ -913,6 +917,7 @@ internal static partial class SessionProjection
             ["spellId"] = choice.SpellId,
             ["itemId"] = choice.ItemId,
             ["itemCharges"] = choice.ItemCharges,
+            ["iconPicture"] = ActionIcon(rules, choice.ActionId, choice.SpellId, choice.ItemId, imageUrl),
             ["cost"] = new JsonObject(choice.Cost.Select(entry => KeyValuePair.Create(entry.Key, (JsonNode?)entry.Value))),
             ["spellCosts"] = choice.SpellCosts is null ? null : new JsonArray(choice.SpellCosts.Select(entry => (JsonNode)new JsonObject
             {
@@ -1344,8 +1349,8 @@ internal static partial class SessionProjection
                 : [])).ToArray());
     }
 
-    /// <summary>A skin as the panels apply it: its colours, and its pictures as media objects with their slices.</summary>
-    private static JsonObject Skin(ModuleSet set, Definition skin, Func<Definition, string?> imageUrl)
+    /// <summary>A skin as the panels apply it: its colours, fonts, micro-assets, and pictures as media objects with their slices.</summary>
+    private static JsonObject Skin(ModuleSet set, Definition skin, Func<Definition, string?> imageUrl, Func<Definition, string?> fontUrl)
     {
         RuleSet rules = set.Rules!;
         JsonObject colors = [];
@@ -1361,17 +1366,124 @@ internal static partial class SessionProjection
             ? new JsonObject { ["picture"] = Picture(rules, rules.Reference(skin, $"$.{part}.picture"), imageUrl), ["slice"] = nine.GetProperty("slice").GetInt32() }
             : null;
         JsonObject? Whole(string part) => skin.Json.TryGetProperty(part, out _) ? Picture(rules, rules.Reference(skin, $"$.{part}"), imageUrl) : null;
+        JsonObject? FontSlot(string part)
+        {
+            if (!skin.Json.TryGetProperty(part, out _)
+                || rules.TryReference(skin, $"$.{part}") is not Definition fontAsset
+                || fontUrl(fontAsset) is not string url)
+            {
+                return null;
+            }
+
+            string file = fontAsset.Json.GetProperty("file").GetString()!;
+            string format = Path.GetExtension(file).ToLowerInvariant() switch
+            {
+                ".woff2" => "woff2",
+                ".woff" => "woff",
+                ".otf" => "opentype",
+                _ => "truetype",
+            };
+            string family = $"tales-font-{SanitizeCssIdent(fontAsset.QualifiedId)}";
+            return new JsonObject
+            {
+                ["id"] = fontAsset.QualifiedId,
+                ["family"] = family,
+                ["url"] = url,
+                ["format"] = format,
+            };
+        }
+
+        JsonObject fonts = new()
+        {
+            ["body"] = FontSlot("body_font"),
+            ["heading"] = FontSlot("heading_font"),
+            ["mono"] = FontSlot("mono_font"),
+        };
+
         return new JsonObject
         {
             ["id"] = skin.QualifiedId,
             ["name"] = skin.Json.GetProperty("name").GetString(),
             ["colors"] = colors,
+            ["fonts"] = fonts,
             ["panel"] = Whole("panel"),
             ["frame"] = Nine("frame"),
             ["button"] = Nine("button"),
             ["title"] = Whole("title"),
+            ["reticle"] = Whole("reticle"),
+            ["cursor"] = Whole("cursor"),
+            ["marker"] = Whole("marker"),
             ["hasSounds"] = skin.Json.TryGetProperty("sounds", out _),
         };
+    }
+
+    private static string SanitizeCssIdent(string raw)
+    {
+        StringBuilder sb = new(raw.Length);
+        foreach (char c in raw)
+        {
+            sb.Append(char.IsAsciiLetterOrDigit(c) ? char.ToLowerInvariant(c) : '-');
+        }
+
+        return sb.ToString();
+    }
+
+    private static JsonObject? ActionIcon(RuleSet rules, string? actionId, string? spellId, string? itemId, Func<Definition, string?> imageUrl)
+    {
+        if (!string.IsNullOrEmpty(spellId)
+            && rules.Find(DefinitionTypes.Spell, spellId, out _) is Definition spellDef
+            && rules.SpellIcons.TryGetValue(spellDef, out Definition? spellIcon))
+        {
+            return Picture(rules, spellIcon, imageUrl);
+        }
+
+        if (!string.IsNullOrEmpty(itemId)
+            && rules.Find(DefinitionTypes.Item, itemId, out _) is Definition itemDef
+            && rules.ItemIcons.TryGetValue(itemDef, out Definition? itemIcon))
+        {
+            return Picture(rules, itemIcon, imageUrl);
+        }
+
+        if (!string.IsNullOrEmpty(actionId)
+            && rules.Find(DefinitionTypes.Action, actionId, out _) is Definition actionDef
+            && rules.ActionIcons.TryGetValue(actionDef, out Definition? actionIcon))
+        {
+            return Picture(rules, actionIcon, imageUrl);
+        }
+
+        return null;
+    }
+
+    private static JsonArray ConditionIconsFor(RuleSet rules, IReadOnlyList<string>? conditionNames, Func<Definition, string?> imageUrl)
+    {
+        if (conditionNames is null || conditionNames.Count == 0 || rules.ConditionIcons.Count == 0)
+        {
+            return [];
+        }
+
+        List<JsonNode> list = [];
+        foreach (string raw in conditionNames)
+        {
+            Definition? cond = rules.Find(DefinitionTypes.Condition, raw, out _)
+                ?? rules.OfType(DefinitionTypes.Condition).FirstOrDefault(c =>
+                    string.Equals(c.Id, raw, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(c.Name, raw, StringComparison.OrdinalIgnoreCase));
+            if (cond is not null && rules.ConditionIcons.TryGetValue(cond, out Definition? icon))
+            {
+                JsonObject? pic = Picture(rules, icon, imageUrl);
+                if (pic is not null)
+                {
+                    list.Add(new JsonObject
+                    {
+                        ["id"] = cond.QualifiedId,
+                        ["name"] = cond.Name,
+                        ["iconPicture"] = pic,
+                    });
+                }
+            }
+        }
+
+        return new JsonArray(list.ToArray());
     }
 
     /// <summary>
@@ -1429,7 +1541,7 @@ internal static partial class SessionProjection
             }).ToArray());
     }
 
-    private static JsonArray Tracks(RuleSet rules, Character character)
+    private static JsonArray Tracks(RuleSet rules, Character character, Func<Definition, string?> imageUrl)
     {
         HashSet<Definition> fought = rules.OfType(DefinitionTypes.Combat)
             .Select(combat => rules.Reference(combat, "$.track"))
@@ -1441,12 +1553,18 @@ internal static partial class SessionProjection
             ["current"] = track.Current is decimal current ? (double)current : null,
             ["max"] = track.Max is decimal max ? (double)max : null,
             ["vital"] = fought.Contains(track.Track),
+            ["iconPicture"] = rules.TrackIcons.TryGetValue(track.Track, out Definition? icon) ? Picture(rules, icon, imageUrl) : null,
         }).ToArray());
     }
 
-    private static JsonArray Spells(IEnumerable<Definition> spells)
+    private static JsonArray Spells(RuleSet rules, IEnumerable<Definition> spells, Func<Definition, string?> imageUrl)
     {
-        return new JsonArray(spells.Select(spell => (JsonNode)new JsonObject { ["id"] = spell.QualifiedId, ["name"] = spell.Name }).ToArray());
+        return new JsonArray(spells.Select(spell => (JsonNode)new JsonObject
+        {
+            ["id"] = spell.QualifiedId,
+            ["name"] = spell.Name,
+            ["iconPicture"] = rules.SpellIcons.TryGetValue(spell, out Definition? icon) ? Picture(rules, icon, imageUrl) : null,
+        }).ToArray());
     }
 
     private static JsonObject Member(RuleSet rules, Character character, Func<Definition, string?> imageUrl, CampaignRunner? runner = null)
@@ -1466,10 +1584,11 @@ internal static partial class SessionProjection
             ["race"] = character.Race?.Name,
             ["class"] = character.ClassLevels().Count > 1 ? character.ClassText : character.Class?.Name,
             ["level"] = character.Level,
-            ["tracks"] = Tracks(rules, character),
+            ["tracks"] = Tracks(rules, character, imageUrl),
             ["attributes"] = Strings(character.Attributes.Select(attribute => $"{attribute.Key} {Number(attribute.Value)}")),
             ["derived"] = SheetValues(rules, character),
             ["conditions"] = Strings(character.Conditions.Select(condition => condition.Name)),
+            ["conditionIcons"] = ConditionIconsFor(rules, character.Conditions.Select(c => c.QualifiedId).ToList(), imageUrl),
             ["skillPoints"] = skillPoints is null ? null : new JsonObject
             {
                 ["profession"] = (double)skillPoints.Profession,
@@ -1504,22 +1623,23 @@ internal static partial class SessionProjection
                     .Select(item => (JsonNode)item.QualifiedId)
                     .ToArray())
                 : null,
-            ["spells"] = new JsonArray(character.Spells.Select(spell => (JsonNode)new JsonObject { ["id"] = spell.QualifiedId, ["name"] = spell.Name }).ToArray()),
-            ["memorisable"] = Spells(character.Spells.Where(spell => CharacterRules.NeedsPreparing(rules, character, spell))),
-            ["memorised"] = Spells(CharacterRules.MemorisedPlan(rules, character)),
+            ["spells"] = Spells(rules, character.Spells, imageUrl),
+            ["memorisable"] = Spells(rules, character.Spells.Where(spell => CharacterRules.NeedsPreparing(rules, character, spell)), imageUrl),
+            ["memorised"] = Spells(rules, CharacterRules.MemorisedPlan(rules, character), imageUrl),
             ["memorisedChosen"] = character.Memorised.Count > 0,
-            ["prepared"] = Spells(CharacterRules.PreparedLeft(rules, character)),
+            ["prepared"] = Spells(rules, CharacterRules.PreparedLeft(rules, character), imageUrl),
             ["fieldSpells"] = runner is null
                 ? null
                 : new JsonArray(runner.FieldSpellsOf(character).Select(offer => (JsonNode)new JsonObject
                 {
                     ["id"] = offer.Spell.QualifiedId,
                     ["name"] = offer.Spell.Name,
+                    ["iconPicture"] = rules.SpellIcons.TryGetValue(offer.Spell, out Definition? icon) ? Picture(rules, icon, imageUrl) : null,
                     ["target"] = offer.Target,
                     ["canCast"] = offer.CanCast,
                     ["reason"] = offer.Reason,
                 }).ToArray()),
-            ["castable"] = new JsonArray(CharacterRules.CastableSpells(rules, character).Select(spell => (JsonNode)new JsonObject { ["id"] = spell.QualifiedId, ["name"] = spell.Name }).ToArray()),
+            ["castable"] = Spells(rules, CharacterRules.CastableSpells(rules, character), imageUrl),
             ["balances"] = Balances(character.Balances, rules),
             ["experience"] = (double)character.Experience,
             ["levelReady"] = CharacterRules.ReadyToLevel(rules, character),

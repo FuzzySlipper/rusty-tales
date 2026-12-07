@@ -186,8 +186,14 @@ export function createOverlay(send, ui) {
       element('div', { class: 'gb-columns' },
         element('div', {},
           ...picture(who.portraitPicture, `${who.name}'s portrait`, 96),
-          element('h3', {}, 'Tracks'), table((who.tracks ?? []).map((track) => [trackText(track)])),
-          ...(who.conditions?.length ? [element('div', {}, who.conditions.join(', '))] : []),
+          element('h3', {}, 'Tracks'), table((who.tracks ?? []).map((track) => [
+            track.iconPicture?.url
+              ? element('span', { class: 'gb-sheet-icon-row' }, ...picture(track.iconPicture, '', 16).map((n) => { n.classList.add('gb-inline-icon'); return n; }), trackText(track))
+              : trackText(track),
+          ])),
+          ...(who.conditionIcons?.length
+            ? [element('div', { class: 'gb-badge-row' }, ...who.conditionIcons.map((c) => element('span', { class: 'gb-pill gb-sheet-icon-row' }, ...picture(c.iconPicture, '', 16).map((n) => { n.classList.add('gb-inline-icon'); return n; }), c.name)))]
+            : who.conditions?.length ? [element('div', {}, who.conditions.join(', '))] : []),
           element('h3', {}, 'Money'), element('div', {}, formatBalances(who.balances))),
         element('div', {},
           element('h3', {}, 'Attributes'), table((who.attributes ?? []).map((attribute) => [attribute])),

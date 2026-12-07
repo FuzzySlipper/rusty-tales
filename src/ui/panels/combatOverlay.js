@@ -574,7 +574,7 @@ export function createCombatOverlay(surface, controls, onPortraitFloat = null, o
         'pointer-events': isMoveMode ? 'none' : 'all',
       });
 
-      // Subtle ground ring for active unit or legal target
+      // Subtle ground ring for active unit or legal target, plus optional skin reticle graphic
       if (isActing || isLegal || isSelected) {
         const ringR = fight.presentation === 'tactical' ? Math.max(14, hitW * 0.44) : Math.max(22, hitW * 0.42);
         g.append(svgEl('ellipse', {
@@ -587,6 +587,21 @@ export function createCombatOverlay(surface, controls, onPortraitFloat = null, o
             : isLegal
               ? (member.side === 0 ? 'gb-ring-ally' : 'gb-ring-enemy')
               : 'gb-ring-active',
+        }));
+      }
+
+      const reticleUrl = lastView?.skin?.reticle?.url;
+      if (reticleUrl && (isLegal || isSelected)) {
+        const retSize = Math.max(28, Math.min(54, hitW * 0.56));
+        g.append(svgEl('image', {
+          href: reticleUrl,
+          x: (cx - retSize / 2).toFixed(1),
+          y: (cy - retSize / 2).toFixed(1),
+          width: retSize.toFixed(1),
+          height: retSize.toFixed(1),
+          opacity: isSelected ? '0.96' : '0.78',
+          'pointer-events': 'none',
+          style: `image-rendering:${lastView.skin.reticle.sampling === 'linear' ? 'auto' : 'pixelated'}`,
         }));
       }
 

@@ -1,4 +1,4 @@
-import { element, button } from '../dom.js';
+import { element, button, picture } from '../dom.js';
 import { leading } from '../table.js';
 
 /** The movement pad and the commands that fit what the party is doing. Keys do the same through the product's key mappings. */
@@ -133,9 +133,23 @@ export function createControls(send, ui) {
     const orderedActions = fight.presentation === 'tactical'
       ? [...actions.filter((c) => c.isMove), ...actions.filter((c) => !c.isMove)]
       : actions;
-    const actionButtons = orderedActions.map((choice) => button(
-      `${choice.isMove ? '🦶 ' : ''}${choice.name}${Object.keys(choice.cost ?? {}).length ? ` · ${budgetText(choice.cost)}` : ''}${choice.spellCosts?.length ? ` · ${choice.spellCosts.map((cost) => `${cost.name} ${cost.cost}`).join(', ')}` : ''}`,
-      () => {
+    const iconNode = (pic, alt) => {
+      const nodes = picture(pic, alt, 20);
+      for (const n of nodes) {
+        n.classList.add('gb-inline-icon');
+      }
+      return nodes;
+    };
+    const actionButtons = orderedActions.map((choice) => {
+      const textLabel = `${choice.isMove && !choice.iconPicture ? '🦶 ' : ''}${choice.name}${Object.keys(choice.cost ?? {}).length ? ` · ${budgetText(choice.cost)}` : ''}${choice.spellCosts?.length ? ` · ${choice.spellCosts.map((cost) => `${cost.name} ${cost.cost}`).join(', ')}` : ''}`;
+      const btn = element('button', {
+        type: 'button',
+        'aria-pressed': String(choice.id === selectedAction && !selectedUnavailable),
+        class: `gb-action-btn${choice.isMove ? ' gb-move-action-btn' : ''}${choice.id === selectedAction && !selectedUnavailable ? ' gb-selected' : ''}`,
+        'data-focus-key': `combat:action:${choice.id}`,
+        title: choice.actionId ?? choice.id,
+      }, ...iconNode(choice.iconPicture, ''), element('span', {}, textLabel));
+      btn.addEventListener('click', () => {
         selectedAction = choice.id;
         selectedUnavailable = null;
         selectedTargets = [];
@@ -143,16 +157,19 @@ export function createControls(send, ui) {
         previewMove = null;
         render(view);
         notifySelection();
-      },
-      {
-        'aria-pressed': String(choice.id === selectedAction && !selectedUnavailable),
-        class: `${choice.isMove ? 'gb-move-action-btn ' : ''}${choice.id === selectedAction && !selectedUnavailable ? 'gb-selected' : ''}`.trim(),
-        'data-focus-key': `combat:action:${choice.id}`,
-        title: choice.actionId ?? choice.id,
-      }));
-    const unavailableButtons = unavailableActions.map((choice) => button(
-      `${choice.name}${choice.range !== null && choice.range !== undefined ? ` (rng ${choice.range})` : ''} · ${choice.reason}`,
-      () => {
+      });
+      return btn;
+    });
+    const unavailableButtons = unavailableActions.map((choice) => {
+      const textLabel = `${choice.name}${choice.range !== null && choice.range !== undefined ? ` (rng ${choice.range})` : ''} · ${choice.reason}`;
+      const btn = element('button', {
+        type: 'button',
+        'aria-pressed': String(choice.id === selectedUnavailable),
+        class: `gb-action-btn gb-action-unavailable${choice.id === selectedUnavailable ? ' gb-selected' : ''}`,
+        'data-focus-key': `combat:unavail:${choice.id}`,
+        title: choice.reason,
+      }, ...iconNode(choice.iconPicture, ''), element('span', {}, textLabel));
+      btn.addEventListener('click', () => {
         selectedAction = null;
         selectedUnavailable = choice.id;
         selectedTargets = [];
@@ -160,13 +177,9 @@ export function createControls(send, ui) {
         previewMove = null;
         render(view);
         notifySelection();
-      },
-      {
-        'aria-pressed': String(choice.id === selectedUnavailable),
-        class: `gb-action-unavailable${choice.id === selectedUnavailable ? ' gb-selected' : ''}`,
-        'data-focus-key': `combat:unavail:${choice.id}`,
-        title: choice.reason,
-      }));
+      });
+      return btn;
+    });
 
     // Tactical grid move guidance + optional button confirmation alongside clicking the square twice
     const tacticalMoveControls = isTacticalMove

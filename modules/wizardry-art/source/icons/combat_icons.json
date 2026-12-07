@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "style_profile": "source/style.json",
+  "export": 48,
+  "display_check_px": 24,
+  "sampling": "linear",
+  "margin_ratio": 0.04,
+  "icons": {
+    "spell_firebolt": { "kind": "spell", "describe": "blazing crimson-gold fireball medallion", "source": "paintings/spell_firebolt.png" },
+    "spell_mend": { "kind": "spell", "describe": "emerald-gold healing lantern cross", "source": "paintings/spell_mend.png" },
+    "spell_smite": { "kind": "spell", "describe": "radiant pale-gold lightning bolt and halo", "source": "paintings/spell_smite.png" },
+    "action_strike": { "kind": "action", "describe": "gothic steel broadsword diagonal slash", "source": "paintings/action_strike.png" },
+    "action_parry": { "kind": "action", "describe": "iron heater shield with golden cross", "source": "paintings/action_parry.png" },
+    "cond_guarding": { "kind": "condition", "describe": "azure-rimmed iron ward shield", "source": "paintings/cond_guarding.png" },
+    "track_hp": { "kind": "track", "describe": "crimson vital heart emblem", "source": "paintings/track_hp.png" },
+    "track_mp": { "kind": "track", "describe": "cobalt arcane mana crystal", "source": "paintings/track_mp.png" },
+    "curr_gold": { "kind": "currency", "describe": "stamped gold sovereign coin", "source": "paintings/curr_gold.png" },
+    "reticle_grimoire": { "kind": "reticle", "size": 64, "describe": "ornate gothic crimson-gold diamond crosshair", "source": "paintings/reticle_grimoire.png" }
+  }
+}

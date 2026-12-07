@@ -233,6 +233,8 @@ public sealed partial class RuleSetBuilder
             foreach (ReferenceSite site in definition.References)
             {
                 if (definition.Type != DefinitionTypes.SoundCue
+                    && definition.Type != DefinitionTypes.FxCue
+                    && definition.Type != DefinitionTypes.Figure
                     && site.Kind is ReferenceKind { DefinitionType: "action" }
                     && site.JsonPath.EndsWith(".action", StringComparison.Ordinal)
                     && _rules.References.TryGetValue((definition, site.JsonPath), out Definition? action))

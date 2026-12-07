@@ -1,0 +1,8 @@
+[
+  { "type": "figure", "id": "flare_icon_fig", "spell": "jrpg-rules:flare", "icon": "jrpg-art:spell_flare_icon" },
+  { "type": "figure", "id": "curaga_icon_fig", "spell": "jrpg-rules:curaga", "icon": "jrpg-art:spell_curaga_icon" },
+  { "type": "figure", "id": "radiance_icon_fig", "spell": "jrpg-rules:radiance", "icon": "jrpg-art:spell_radiance_icon" },
+  { "type": "figure", "id": "attack_icon_fig", "action": "jrpg-rules:attack", "icon": "jrpg-art:action_attack_icon" },
+  { "type": "figure", "id": "spell_strike_icon_fig", "action": "jrpg-rules:spell_strike", "icon": "jrpg-art:action_spell_icon" },
+  { "type": "figure", "id": "spell_heal_icon_fig", "action": "jrpg-rules:spell_heal", "icon": "jrpg-art:action_heal_icon" }
+]

@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "style_profile": "source/style.json",
+  "export": 48,
+  "display_check_px": 24,
+  "sampling": "linear",
+  "margin_ratio": 0.04,
+  "icons": {
+    "spell_flare": { "kind": "spell", "describe": "bright starburst crystal fire burst", "source": "paintings/spell_flare.png" },
+    "spell_curaga": { "kind": "spell", "describe": "mint crystal healing star", "source": "paintings/spell_curaga.png" },
+    "spell_radiance": { "kind": "spell", "describe": "luminous cyan-gold sunbeam prism", "source": "paintings/spell_radiance.png" },
+    "action_attack": { "kind": "action", "describe": "gleaming silver-azure crystal saber", "source": "paintings/action_attack.png" },
+    "action_spell": { "kind": "action", "describe": "prismatic sapphire arcane orb", "source": "paintings/action_spell.png" },
+    "action_heal": { "kind": "action", "describe": "glowing crystal chalice", "source": "paintings/action_heal.png" },
+    "reticle_crystal": { "kind": "reticle", "size": 64, "describe": "cyan-gold geometric diamond targeting reticle", "source": "paintings/reticle_crystal.png" }
+  }
+}

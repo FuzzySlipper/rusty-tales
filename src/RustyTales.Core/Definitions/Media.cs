@@ -15,7 +15,7 @@ public static class Media
     public sealed record Slot(string Name, string Description, string Accepts);
 
     /// <summary>The media an asset can be.</summary>
-    public static IReadOnlyList<string> Types { get; } = ["image", "sheet", "video", "audio"];
+    public static IReadOnlyList<string> Types { get; } = ["image", "sheet", "video", "audio", "font"];
 
     /// <summary>How a visual asset is sampled when it is scaled.</summary>
     /// <remarks>Nearest is the default so existing pixel art keeps its authored look.</remarks>
@@ -26,6 +26,9 @@ public static class Media
 
     /// <summary>The video formats the Engine video service admits.</summary>
     public static IReadOnlyList<string> VideoFormats { get; } = ["WebM (.webm)"];
+
+    /// <summary>The font formats the Engine UI font service admits, by magic header.</summary>
+    public static IReadOnlyList<string> FontFormats { get; } = ["TrueType (.ttf)", "OpenType (.otf)", "WOFF (.woff)", "WOFF2 (.woff2)"];
 
     /// <summary>The fields only a sheet has.</summary>
     public static IReadOnlyList<string> SheetFields { get; } = ["frame_size", "frame_count", "animations", "faces", "anchor", "height", "puppet", "vdtm", "wardrobe"];
@@ -46,6 +49,7 @@ public static class Media
         new("border", "A border or button face cut into nine by a skin's slice.", "an image, drawn whole (no frames, no animation)"),
         new("sound", "A sound played once or looped in a cue/emitter: an event's sound effect, combat cue, UI cue, or ambient emitter.", "audio asset or sound_bank"),
         new("music", "Music that loops until something else changes it: an event's music.", "audio"),
+        new("font", "A custom UI typeface loaded by a skin (body_font, heading_font, mono_font).", "TrueType (.ttf), OpenType (.otf), WOFF (.woff), or WOFF2 (.woff2) font"),
     ];
 
     public static Slot? FindSlot(string name) => Slots.FirstOrDefault(slot => slot.Name == name);
@@ -68,6 +72,18 @@ public static class Media
     {
         JsonElement json = asset.Json;
         string media = MediaOf(asset);
+        if (slot == "font")
+        {
+            return media == "font"
+                ? null
+                : $"{asset.QualifiedId} is a {media}, but a font slot needs a font asset (.ttf, .otf, .woff, or .woff2).";
+        }
+
+        if (media == "font")
+        {
+            return $"{asset.QualifiedId} is a font, but a {slot} expects visual or audio media.";
+        }
+
         if (slot is "sound" or "music")
         {
             if (media == "audio")

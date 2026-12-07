@@ -1,0 +1,11 @@
+[
+  { "type": "figure", "id": "firebolt_icon_fig", "spell": "wizardry-rules:firebolt", "icon": "wizardry-art:spell_firebolt_icon" },
+  { "type": "figure", "id": "mend_icon_fig", "spell": "wizardry-rules:mend", "icon": "wizardry-art:spell_mend_icon" },
+  { "type": "figure", "id": "smite_icon_fig", "spell": "wizardry-rules:smite", "icon": "wizardry-art:spell_smite_icon" },
+  { "type": "figure", "id": "strike_icon_fig", "action": "wizardry-rules:strike", "icon": "wizardry-art:action_strike_icon" },
+  { "type": "figure", "id": "guard_icon_fig", "action": "wizardry-rules:guard", "icon": "wizardry-art:action_parry_icon" },
+  { "type": "figure", "id": "guarding_cond_fig", "condition": "wizardry-rules:guarding", "icon": "wizardry-art:cond_guarding_icon" },
+  { "type": "figure", "id": "hp_track_fig", "track": "wizardry-rules:hp", "icon": "wizardry-art:track_hp_icon" },
+  { "type": "figure", "id": "mp_track_fig", "track": "wizardry-rules:mp", "icon": "wizardry-art:track_mp_icon" },
+  { "type": "figure", "id": "gold_curr_fig", "currency": "wizardry-rules:gold", "icon": "wizardry-art:curr_gold_icon" }
+]
