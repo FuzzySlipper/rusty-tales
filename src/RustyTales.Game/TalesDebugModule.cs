@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Rusty.Engine;
@@ -8,6 +9,7 @@ using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
+using RustyTales.Game.Presentation;
 
 namespace RustyTales.Game;
 
@@ -21,12 +23,14 @@ public sealed class TalesDebugModule : IDebugCommandModule
     private readonly GameSession _session;
     private readonly IEngineContext _engine;
     private readonly Action _publish;
+    private readonly SceneView? _view;
 
-    internal TalesDebugModule(GameSession session, IEngineContext engine, Action publish)
+    internal TalesDebugModule(GameSession session, IEngineContext engine, Action publish, SceneView? view = null)
     {
         _session = session;
         _engine = engine;
         _publish = publish;
+        _view = view;
     }
 
     [DebugCommand("tales.help", Description = "List Rusty Tales dev console shortcuts.")]
@@ -57,6 +61,14 @@ public sealed class TalesDebugModule : IDebugCommandModule
             "tales.seat-act <name> <json>           Run a tales.command.v1 payload as a seated external agent (via PartyTable)",
             "tales.seat-play <name> <command>       Run a console/play/combat command as a seated external agent",
             "tales.heal                             Restore every party member's tracks and clear conditions",
+            "tales.fx.preview <b64|json> [stage] [bloom] [threshold]  Preview a live FX recipe on the Engine FX Preview Stage",
+            "tales.fx.stage <dungeon_cell|first_person|side_view|tactical>  Switch the FX Preview Stage backdrop and camera",
+            "tales.fx.timescale <scale>             Set FX Preview timescale (1.0 normal, 0.25 slow-mo, 0 pause)",
+            "tales.fx.bloom <intensity> [threshold] Set FX Preview post-process bloom",
+            "tales.fx.trigger                       Replay burst / projectile flight on the FX Preview Stage",
+            "tales.fx.step [frames]                 Step FX Preview forward by N frames (default 1)",
+            "tales.fx.clear                         Exit FX Preview Stage back to normal game view",
+            "tales.fx.status                        Read current FX Preview Stage status as JSON",
             "tales.quit                             Return to the title screen",
         ]));
     }
@@ -1122,6 +1134,183 @@ public sealed class TalesDebugModule : IDebugCommandModule
 
         _publish();
         return DebugCommandResult.Success("Healed party.");
+    }
+
+    [DebugCommand("tales.fx.preview", Description = "Preview an editable FX JSON recipe (raw JSON or b64:<base64>) on the live Engine FX Preview Stage.")]
+    public DebugCommandResult FxPreview(string payload, string? stage = null, string? bloomIntensity = null, string? bloomThreshold = null)
+    {
+        if (_view is null)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, "FX Preview Stage is unavailable in this session.");
+        }
+
+        if (string.IsNullOrWhiteSpace(payload))
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, "Provide an FX JSON object or b64:<base64> payload.");
+        }
+
+        string json;
+        string trimmed = payload.Trim();
+        if (trimmed.StartsWith("b64:", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                byte[] bytes = Convert.FromBase64String(trimmed[4..]);
+                json = Encoding.UTF8.GetString(bytes);
+            }
+            catch (FormatException ex)
+            {
+                return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, $"Invalid base64 FX payload: {ex.Message}");
+            }
+        }
+        else
+        {
+            json = trimmed;
+        }
+
+        float? bloom = null;
+        if (!string.IsNullOrWhiteSpace(bloomIntensity)
+            && float.TryParse(bloomIntensity, NumberStyles.Float, CultureInfo.InvariantCulture, out float bi))
+        {
+            bloom = bi;
+        }
+
+        float? threshold = null;
+        if (!string.IsNullOrWhiteSpace(bloomThreshold)
+            && float.TryParse(bloomThreshold, NumberStyles.Float, CultureInfo.InvariantCulture, out float bt))
+        {
+            threshold = bt;
+        }
+
+        try
+        {
+            _view.FxPreview.SetPreview(
+                json,
+                stage,
+                bloom,
+                threshold,
+                _session.Set,
+                _view.PreviewTextureFor);
+            _publish();
+            return DebugCommandResult.Success(_view.FxPreview.Readout().ToJsonString());
+        }
+        catch (Exception ex)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, $"FX preview failed: {ex.Message}");
+        }
+    }
+
+    [DebugCommand("tales.fx.stage", Description = "Switch the FX Preview Stage mode (dungeon_cell, first_person, side_view, tactical).")]
+    public DebugCommandResult FxStage(string stage)
+    {
+        if (_view is null)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, "FX Preview Stage is unavailable.");
+        }
+
+        _view.FxPreview.SetStage(stage);
+        _publish();
+        return DebugCommandResult.Success(_view.FxPreview.Readout().ToJsonString());
+    }
+
+    [DebugCommand("tales.fx.timescale", Description = "Set FX Preview Stage playback speed (1.0 normal, 0.25 slow-mo, 0 pause).")]
+    public DebugCommandResult FxTimeScale(string scale)
+    {
+        if (_view is null)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, "FX Preview Stage is unavailable.");
+        }
+
+        if (!float.TryParse(scale, NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed))
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, $"Invalid timescale '{scale}'. Use a number like 1.0, 0.25, or 0.");
+        }
+
+        _view.FxPreview.SetTimeScale(parsed);
+        _publish();
+        return DebugCommandResult.Success(_view.FxPreview.Readout().ToJsonString());
+    }
+
+    [DebugCommand("tales.fx.bloom", Description = "Set FX Preview Stage bloom intensity and optional threshold.")]
+    public DebugCommandResult FxBloom(string intensity, string? threshold = null)
+    {
+        if (_view is null)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, "FX Preview Stage is unavailable.");
+        }
+
+        if (!float.TryParse(intensity, NumberStyles.Float, CultureInfo.InvariantCulture, out float bi))
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, $"Invalid bloom intensity '{intensity}'.");
+        }
+
+        float bt = _view.FxPreview.BloomThreshold;
+        if (!string.IsNullOrWhiteSpace(threshold)
+            && !float.TryParse(threshold, NumberStyles.Float, CultureInfo.InvariantCulture, out bt))
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, $"Invalid bloom threshold '{threshold}'.");
+        }
+
+        _view.FxPreview.SetBloom(bi, bt);
+        _publish();
+        return DebugCommandResult.Success(_view.FxPreview.Readout().ToJsonString());
+    }
+
+    [DebugCommand("tales.fx.trigger", Description = "Replay burst emitters / projectile flight on the FX Preview Stage.")]
+    public DebugCommandResult FxTrigger()
+    {
+        if (_view is null || !_view.FxPreview.IsActive)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, "FX Preview Stage is not active.");
+        }
+
+        _view.FxPreview.Trigger(_session.Set, _view.PreviewTextureFor);
+        _publish();
+        return DebugCommandResult.Success(_view.FxPreview.Readout().ToJsonString());
+    }
+
+    [DebugCommand("tales.fx.step", Description = "Advance FX Preview Stage by N frames (default 1).")]
+    public DebugCommandResult FxStep(string? frames = null)
+    {
+        if (_view is null || !_view.FxPreview.IsActive)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, "FX Preview Stage is not active.");
+        }
+
+        int count = 1;
+        if (!string.IsNullOrWhiteSpace(frames)
+            && (!int.TryParse(frames, NumberStyles.Integer, CultureInfo.InvariantCulture, out count) || count < 1))
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, $"Invalid frame count '{frames}'.");
+        }
+
+        _view.FxPreview.Step(count);
+        _publish();
+        return DebugCommandResult.Success(_view.FxPreview.Readout().ToJsonString());
+    }
+
+    [DebugCommand("tales.fx.clear", Description = "Exit FX Preview Stage back to normal game view.")]
+    public DebugCommandResult FxClear()
+    {
+        if (_view is null)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, "FX Preview Stage is unavailable.");
+        }
+
+        _view.FxPreview.Clear();
+        _publish();
+        return DebugCommandResult.Success(_view.FxPreview.Readout().ToJsonString());
+    }
+
+    [DebugCommand("tales.fx.status", Description = "Inspect current FX Preview Stage status as JSON.")]
+    public DebugCommandResult FxStatus()
+    {
+        if (_view is null)
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.Failed, "FX Preview Stage is unavailable.");
+        }
+
+        return DebugCommandResult.Success(_view.FxPreview.Readout().ToJsonString());
     }
 
     [DebugCommand("tales.quit", Description = "Return to the title screen.")]

@@ -39,7 +39,7 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
         _fonts = new UiFonts(_engine, library);
         _audio = new GameAudio(_engine, library);
         _video = new GameVideo(_engine, library);
-        _debug = new TalesDebugModule(_session, _engine, Publish);
+        _debug = new TalesDebugModule(_session, _engine, Publish, _view);
         _uiStream = _engine.Ui.OpenStream(new UiStreamRequest(UiStreamId, UiContract));
     }
 
@@ -156,6 +156,7 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
         JsonObject projection = SessionProjection.Build(_session, (set, asset) => _images.Url(set, asset), (set, asset) => _fonts.Url(set, asset));
         projection["hosting"] = _session.Hosting.Readout(_engine);
         projection["video"] = _video.Readout();
+        projection["fxPreview"] = _view.FxPreview.Readout();
         UiValue value = SessionProjection.ToUiValue(projection);
         _engine.Ui.PublishProjection(new UiProjection(_uiStream, value));
     }

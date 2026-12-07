@@ -125,6 +125,7 @@ internal sealed class SceneView : IDisposable
     private SpritePlayback? _picturePlayback;
     private readonly PlaybackFrames _frames;
     private readonly EnvironmentalFx _fx;
+    private readonly FxPreviewStage _fxPreview;
     private readonly VignettePlayer _vignette;
     private readonly PrefabRenderer _prefabs;
     private readonly AttachmentHost _attachmentHost;
@@ -187,6 +188,7 @@ internal sealed class SceneView : IDisposable
         _torchLight = engine.Graphics.CreateLight(TorchRequest(false, Vector3.Zero));
         _frames = new PlaybackFrames(engine.Graphics);
         _fx = new EnvironmentalFx(engine);
+        _fxPreview = new FxPreviewStage(engine, _fx);
         _vignette = new VignettePlayer(engine, _fx);
         _prefabs = new PrefabRenderer(engine, library, _fx, SpriteArtOf, (set, asset) => ArtFor(set, asset)?.Texture);
         _attachmentHost = new AttachmentHost(engine, library, _fx, (set, asset) => ArtFor(set, asset)?.Texture);
@@ -206,6 +208,10 @@ internal sealed class SceneView : IDisposable
 
     internal VignettePlayer Vignette => _vignette;
 
+    internal FxPreviewStage FxPreview => _fxPreview;
+
+    internal RenderResource? PreviewTextureFor(ModuleSet set, Definition asset) => ArtFor(set, asset)?.Texture;
+
     /// <summary>Opens the product's <c>vdtm.wgsl</c> shader early so worker compilation begins before the first fight.</summary>
     public void PrewarmVdtmShader()
     {
@@ -223,6 +229,45 @@ internal sealed class SceneView : IDisposable
         _showingArea = false;
         _showingOverhead = false;
         _overheadTilemap = null;
+        if (_fxPreview.IsActive)
+        {
+            _fx.Clear();
+            _prefabs.Clear();
+            _combat.Leave();
+            if (_showingPaperdoll)
+            {
+                _showingPaperdoll = false;
+                _engine.CameraView.SetActiveCamera(_camera);
+                _paperdoll.Hide();
+            }
+
+            ApplyLighting(false, null);
+            ApplySky(false, true, new AreaSky(false, null, null), null, facts);
+            _firstPersonDaylight = false;
+            _overheadTorchEnabled = false;
+            RetireFog();
+            RetireHorizon();
+            StopPicture();
+            _vignette.Stop();
+            RetirePartyLeader();
+            UpdateTorch(false, Vector3.Zero);
+            _hasCameraPose = false;
+            _cameraAreaId = null;
+
+            _fxPreview.Show(_camera, facts);
+            PublishScene(facts, jointAttachments);
+            _frames.Published();
+            _combat.ReleaseRetired();
+            _fx.ReleaseRetired();
+            _fxPreview.ReleaseRetired();
+            _vignette.ReleaseRetired();
+            _prefabs.ReleaseRetired();
+            _paperdoll.ReleaseRetired();
+            _partyLeaderAttachments.ReleaseRetired();
+            ReleaseRetired();
+            return;
+        }
+
         if (session.Runner is CampaignRunner runner && session.Set?.Rules is RuleSet rules)
         {
             CampaignState state = runner.State;
@@ -414,6 +459,12 @@ internal sealed class SceneView : IDisposable
     /// </summary>
     public void Tick()
     {
+        if (_fxPreview.IsActive)
+        {
+            _fxPreview.Tick(_frames);
+            return;
+        }
+
         bool changed = false;
         bool rebuildCombat = false;
         if (_showingCombat)
@@ -1117,6 +1168,7 @@ internal sealed class SceneView : IDisposable
         _partyLeaderAttachments.Dispose();
         _prefabs.Dispose();
         _vignette.Dispose();
+        _fxPreview.Dispose();
         _fx.Dispose();
         StopPicture();
         RetirePartyLeader();
@@ -1543,7 +1595,7 @@ internal sealed class SceneView : IDisposable
         }
     }
 
-    private static MeshResource CreateBoxMesh(IGraphicsService graphics, Material material)
+    internal static MeshResource CreateBoxMesh(IGraphicsService graphics, Material material)
     {
         Vector3[] positions =
         [

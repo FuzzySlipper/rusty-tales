@@ -124,6 +124,8 @@ export function mountProductUi(root, context) {
   );
   const unsubSelection = controls.onSelectionChange(() => combatOverlay.refresh());
   const view = element('section', { class: 'gb-panel gb-view', 'aria-label': 'View' }, viewSurface);
+  const fxPreviewBadge = element('div', { class: 'gb-fx-preview-badge' });
+  const fxPreviewFrame = element('section', { class: 'gb-fx-preview', 'aria-label': 'FX Preview Stage' }, fxPreviewBadge);
   const side = element('div', { class: 'gb-side' }, portraits.node, map.node, controls.node);
   const playPanels = [status.node, view, log.node, side, overlay.node, inventory.node];
 
@@ -202,8 +204,9 @@ export function mountProductUi(root, context) {
     applySkin(projection.skin);
     showLayout(projection.layout);
     applyUiScale(projection.uiScale);
-    const screen = projection.screen;
-    const playing = screen === 'play' || screen === 'combat';
+    const fxActive = Boolean(projection.fxPreview?.active);
+    const screen = fxActive ? 'fx-preview' : projection.screen;
+    const playing = !fxActive && (screen === 'play' || screen === 'combat');
     if (screen !== shownScreen) {
       shownScreen = screen;
       frame.dataset.screen = screen;
@@ -214,10 +217,25 @@ export function mountProductUi(root, context) {
       // The settings move back into the menu when play starts; nothing is focused on them at a screen change.
       overlay.node.replaceChildren();
       overlay.node.dataset.showing = '';
-      frame.replaceChildren(...(playing ? playPanels : [sheet]));
-      if (!playing) {
-        settingsDrawerBody.append(overlay.settings);
+      if (fxActive) {
+        fxPreviewFrame.replaceChildren(viewSurface, fxPreviewBadge);
+        frame.replaceChildren(fxPreviewFrame);
+      } else {
+        if (viewSurface.parentNode !== view) {
+          view.replaceChildren(viewSurface);
+        }
+        frame.replaceChildren(...(playing ? playPanels : [sheet]));
+        if (!playing) {
+          settingsDrawerBody.append(overlay.settings);
+        }
       }
+    }
+
+    if (fxActive) {
+      const fx = projection.fxPreview;
+      const scaleText = typeof fx.timeScale === 'number' ? `${fx.timeScale}×` : '1×';
+      fxPreviewBadge.textContent = `ENGINE FX STAGE · ${fx.fxName || fx.fxId || 'fx'} · ${fx.stage || 'dungeon_cell'} · ${scaleText} · bloom ${fx.bloomIntensity ?? 0}`;
+      return;
     }
 
     if (playing) {

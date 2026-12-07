@@ -50,6 +50,17 @@ internal sealed class PlaytestSession : IDisposable
     private SessionInfo? _active;
     private bool _disposed;
 
+    public SessionInfo? ActiveSession
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _active;
+            }
+        }
+    }
+
     public PlaytestSession(
         string modulePath,
         string moduleId,

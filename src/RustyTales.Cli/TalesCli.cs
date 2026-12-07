@@ -51,6 +51,9 @@ internal static class TalesCli
               Style-linked icon authoring workflow reading source/style.json defaults: scaffolds
               source/icons/icons.json, deterministically exports RGBA PNGs, and audits display-size
               readability (silhouette fill, contrast, edge sharpness, margin).
+          tales fx new|list|validate|drafts|flags|export|rebuild <module-dir> [...] [--json]
+              Authoring, validation, draft selection, review-flag inspection, and deterministic
+              zero-GPU export/rebuild for modules/<id>/source/fx/<fx-id>/ workspaces.
           tales module pack <module-dir> [--output <file>.rpak | --install] [--modules <dir>]...
               Validates the module, then packs it into an Engine content container
               (<id>-<version>.rpak here, or in the Game's module library with --install:
@@ -275,6 +278,8 @@ internal static class TalesCli
                 return PortraitCommand.Run(args.Skip(1), printer, workingDirectory);
             case "icon":
                 return IconCommand.Run(args.Skip(1), printer, workingDirectory);
+            case "fx":
+                return FxCommand.Run(args.Skip(1), printer, workingDirectory);
             case "module" when args.Count >= 2:
                 break;
             default:

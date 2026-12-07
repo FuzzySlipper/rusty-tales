@@ -60,6 +60,10 @@ export const BASE_LOOK = `
 }
 /* Title and party screens: one framed sheet over the whole stage (after the arrangements, which it overrides). */
 .gb-frame[data-screen="title"], .gb-frame[data-screen="party"] { background: var(--gb-inset); grid-template: minmax(0, 1fr) / minmax(0, 1fr); grid-template-areas: none; }
+.gb-frame[data-screen="fx-preview"] { background: transparent; grid-template: minmax(0, 1fr) / minmax(0, 1fr); grid-template-areas: none; padding: 0; gap: 0; }
+.gb-fx-preview { position: relative; width: 100%; height: 100%; min-width: 0; min-height: 0; background: transparent; }
+.gb-fx-preview .gb-view-surface { position: absolute; inset: 0; width: 100%; height: 100%; }
+.gb-fx-preview-badge { position: absolute; left: 10px; top: 10px; z-index: 4; padding: 4px 10px; border-radius: 999px; font: 600 11px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .04em; color: #f0e6cf; background: rgba(10, 12, 20, 0.72); border: 1px solid rgba(212, 168, 83, 0.45); pointer-events: none; }
 .gb-sheet { overflow: auto; padding: .9em 1.25em 1.2em; width: min(100%, 76em); justify-self: center; gap: .75em; }
 .gb-sheet-body { display: flex; flex-direction: column; gap: .85em; }
 .gb-notes { flex: none; color: var(--gb-accent); max-height: 7.5em; overflow: auto; margin: 0; padding: .45em .85em .45em 1.75em; border: 1px solid color-mix(in srgb, var(--gb-accent) 65%, transparent); border-left: 3px solid var(--gb-accent); background: color-mix(in srgb, var(--gb-accent) 10%, var(--gb-inset)); border-radius: 3px; overflow-wrap: anywhere; font-size: .92em; line-height: 1.35; }

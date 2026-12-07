@@ -28,6 +28,7 @@
         <button class="tab" data-tab="events" role="tab">Events &amp; Scenes <span id="tab-events-count" class="badge">0</span></button>
         <button class="tab" data-tab="assets" role="tab">Art &amp; Assets <span id="tab-assets-count" class="badge">0</span></button>
         <button class="tab tab-puppets" data-tab="puppets" role="tab">Puppets <span id="tab-puppets-badge" class="badge">off</span></button>
+        <button class="tab tab-fx" data-tab="fx" role="tab">✨ FX Studio <span id="tab-fx-count" class="badge">0</span></button>
         <button class="tab" data-tab="reviews" role="tab">Review Queue <span id="tab-reviews-count" class="badge badge-ok">0</span></button>
         <button class="tab" data-tab="issues" role="tab">Diagnostics <span id="tab-issues-count" class="badge badge-ok">0</span></button>
         <button class="tab tab-playtest" data-tab="playtest" role="tab">▶ Playtest <span id="tab-playtest-badge" class="badge">off</span></button>
@@ -401,6 +402,129 @@
             <div id="puppets-frame-wrap" class="playtest-frame-wrap" hidden>
               <iframe id="puppets-iframe" class="playtest-iframe" title="Puppet Studio Embedded UI"></iframe>
             </div>
+          </div>
+        </section>
+
+        <!-- TAB 9: FX STUDIO (ENGINE-BACKED LIVE PREVIEW) -->
+        <section id="view-fx" class="view">
+          <div class="toolbar playtest-toolbar">
+            <div class="toolbar-group">
+              <strong>FX Studio</strong>
+              <span id="fx-engine-pill" class="pill pill-muted">engine idle</span>
+              <span id="fx-active-meta" class="toolbar-hint"></span>
+            </div>
+            <div class="toolbar-group fx-playback-bar">
+              <select id="fx-stage-select" class="select-input playtest-select" title="Preview stage backdrop and camera">
+                <option value="dungeon_cell">Stage: Dungeon Cell</option>
+                <option value="first_person">Stage: First-Person</option>
+                <option value="side_view">Stage: Side-View (Caster → Target)</option>
+                <option value="tactical">Stage: Tactical Grid</option>
+              </select>
+              <button id="btn-fx-speed-1x" class="btn btn-sm fx-speed-btn active" type="button" data-scale="1">▶ 1×</button>
+              <button id="btn-fx-speed-slow" class="btn btn-sm fx-speed-btn" type="button" data-scale="0.25">🐢 0.25×</button>
+              <button id="btn-fx-speed-pause" class="btn btn-sm fx-speed-btn" type="button" data-scale="0">⏸ Pause</button>
+              <button id="btn-fx-step" class="btn btn-sm" type="button" title="Step preview forward 1 frame">⏭ Step</button>
+              <button id="btn-fx-trigger" class="btn btn-sm" type="button" title="Replay one-shot burst or projectile flight">🔁 Replay Burst</button>
+              <button id="btn-fx-export" class="btn btn-sm btn-primary" type="button" title="Export source/fx/<id>/fx.json into runtime module">Export → Module</button>
+              <button id="btn-fx-exit-stage" class="btn btn-sm" type="button" title="Leave Engine FX preview stage back to normal game" hidden>Exit Stage</button>
+            </div>
+          </div>
+
+          <div class="fx-studio-grid">
+            <!-- LEFT RAIL: FX WORKSPACES -->
+            <aside class="fx-sidebar">
+              <div class="sidebar-head fx-sidebar-head">
+                <h2>FX Recipes</h2>
+                <button id="btn-fx-new-toggle" class="btn btn-sm btn-primary" type="button">+ New FX</button>
+              </div>
+              <form id="fx-new-form" class="fx-new-form" hidden>
+                <input id="fx-new-id" class="search-input" type="text" placeholder="fx_id (e.g. frost_nova)" required />
+                <div class="fx-new-row">
+                  <select id="fx-new-template" class="select-input">
+                    <option value="embers">Template: Embers</option>
+                    <option value="impact">Template: Impact Burst</option>
+                    <option value="projectile">Template: Projectile Trail</option>
+                    <option value="aura">Template: Aura</option>
+                    <option value="beam">Template: Beam</option>
+                  </select>
+                  <select id="fx-new-module" class="select-input"></select>
+                </div>
+                <input id="fx-new-target" class="search-input" type="text" value="fx.json" placeholder="Target file (fx.json or combat_fx.json)" />
+                <div class="fx-new-actions">
+                  <button class="btn btn-sm btn-primary" type="submit">Create</button>
+                  <button id="btn-fx-new-cancel" class="btn btn-sm" type="button">Cancel</button>
+                </div>
+              </form>
+              <ul id="fx-workspace-list" class="item-list fx-workspace-list"></ul>
+            </aside>
+
+            <!-- CENTER: REAL ENGINE STREAM VIEWPORT + DRAFTS + FLAGS -->
+            <div class="fx-stage-col">
+              <div class="fx-viewport-wrap">
+                <div id="fx-launch-card" class="playtest-launch-card fx-launch-card">
+                  <div class="playtest-launch-icon">✨</div>
+                  <h2>Engine-Backed Live FX Preview</h2>
+                  <p class="playtest-launch-copy">
+                    Renders your editable <code>source/fx/&lt;id&gt;/fx.json</code> through the real Rusty Engine
+                    particle emitters, flickering point lights, softness, decals, and post-process bloom — no fake browser preview.
+                  </p>
+                  <div class="playtest-launch-actions">
+                    <button id="btn-fx-launch" class="btn btn-primary" type="button">▶ Start Live Engine Preview</button>
+                  </div>
+                  <div id="fx-launch-msg" class="playtest-launch-msg"></div>
+                </div>
+                <iframe id="fx-engine-iframe" class="playtest-iframe fx-engine-iframe" title="Rusty Engine Live FX Preview" allow="autoplay; fullscreen" hidden></iframe>
+              </div>
+
+              <div id="fx-status-bar" class="fx-status-bar">
+                <span id="fx-feedback-text" class="toolbar-hint">Select an FX workspace to inspect or tweak live.</span>
+                <span id="fx-validation-pill" class="pill pill-muted">—</span>
+              </div>
+
+              <div class="fx-bottom-panels">
+                <div id="fx-drafts-panel" class="fx-subpanel" hidden>
+                  <div class="fx-subpanel-head">
+                    <h3>Generated Drafts (<code>generation.json</code>)</h3>
+                    <span id="fx-drafts-meta" class="toolbar-hint"></span>
+                  </div>
+                  <div id="fx-drafts-grid" class="fx-drafts-grid"></div>
+                </div>
+
+                <div class="fx-subpanel fx-flags-panel">
+                  <div class="fx-subpanel-head">
+                    <h3>Flag for Agent (<code>review-flags.json</code>)</h3>
+                    <span id="fx-flags-count" class="badge">0 open</span>
+                  </div>
+                  <form id="fx-flag-form" class="fx-flag-form">
+                    <select id="fx-flag-tag" class="select-input">
+                      <option value="too-noisy">too-noisy</option>
+                      <option value="style-drift">style-drift</option>
+                      <option value="bad-timing">bad-timing</option>
+                      <option value="regen-flipbook">regen-flipbook</option>
+                      <option value="color-off">color-off</option>
+                      <option value="scale-off">scale-off</option>
+                    </select>
+                    <input id="fx-flag-note" class="search-input" type="text" placeholder="Tell the agent what to fix or regenerate…" />
+                    <button class="btn btn-sm btn-pin-fix" type="submit">Flag</button>
+                  </form>
+                  <ul id="fx-flags-list" class="compact-list fx-flags-list"></ul>
+                </div>
+              </div>
+            </div>
+
+            <!-- RIGHT RAIL: DIRECT LIVE TWEAK CONTROLS -->
+            <aside class="fx-controls-col" id="fx-controls-panel">
+              <div class="fx-controls-head">
+                <div>
+                  <div class="inspector-kind">LIVE RECIPE CONTROLS</div>
+                  <h3 id="fx-editor-title">No FX selected</h3>
+                </div>
+                <span id="fx-save-state" class="pill pill-muted">saved</span>
+              </div>
+              <div id="fx-controls-body" class="fx-controls-body">
+                <p class="empty-hint">Select an FX workspace on the left to adjust colors, bloom, particle rate, velocity, softness, lights, and timing live.</p>
+              </div>
+            </aside>
           </div>
         </section>
       </main>

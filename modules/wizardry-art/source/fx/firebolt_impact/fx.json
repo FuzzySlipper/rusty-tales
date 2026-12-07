@@ -1,0 +1,82 @@
+{
+  "type": "fx",
+  "id": "firebolt_impact",
+  "name": "Firebolt Explosion & Scorch",
+  "duration": 0.55,
+  "particles": [
+    {
+      "mode": "burst",
+      "burst": 36,
+      "max_particles": 48,
+      "blend": "additive",
+      "sampling": "linear",
+      "lifetime": [
+        0.28,
+        0.68
+      ],
+      "velocity_min": [
+        -1.2,
+        0.2,
+        -1.2
+      ],
+      "velocity_max": [
+        1.2,
+        1.8,
+        1.2
+      ],
+      "acceleration": [
+        0,
+        -1.6,
+        0
+      ],
+      "size_curve": [
+        {
+          "age": 0,
+          "value": 0.15
+        },
+        {
+          "age": 0.5,
+          "value": 0.1
+        },
+        {
+          "age": 1,
+          "value": 0.01
+        }
+      ],
+      "color_curve": [
+        {
+          "age": 0,
+          "color": "#ffffd0ff"
+        },
+        {
+          "age": 0.4,
+          "color": "#ff7820ee"
+        },
+        {
+          "age": 1,
+          "color": "#38080000"
+        }
+      ]
+    }
+  ],
+  "lights": [
+    {
+      "color": "#ff6e1c",
+      "intensity": 3.2,
+      "range": 5.0
+    }
+  ],
+  "decals": [
+    {
+      "asset": "scorch_mark_tex",
+      "size": [
+        1.05,
+        0.4,
+        1.05
+      ],
+      "color": "#ffffffdd",
+      "emission": "#ff5a14",
+      "emission_intensity": 0.65
+    }
+  ]
+}

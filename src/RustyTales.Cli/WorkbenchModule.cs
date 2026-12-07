@@ -14,7 +14,7 @@ namespace RustyTales.Cli;
 /// it. <see cref="WorkbenchServer"/> opens one on first use and routes
 /// <c>/m/&lt;id&gt;/api/...</c> to it.
 /// </summary>
-internal sealed class WorkbenchModule : IDisposable
+internal sealed partial class WorkbenchModule : IDisposable
 {
     private readonly string _modulePath;
     private readonly IReadOnlyList<string> _searchDirectories;
@@ -124,6 +124,12 @@ internal sealed class WorkbenchModule : IDisposable
         if (path.StartsWith("/api/puppets/", StringComparison.Ordinal))
         {
             HandlePuppets(request, response, path);
+            return;
+        }
+
+        if (path == "/api/fx" || path.StartsWith("/api/fx/", StringComparison.Ordinal))
+        {
+            HandleFx(request, response, path);
             return;
         }
 

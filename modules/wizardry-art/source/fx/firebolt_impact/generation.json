@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "fx_id": "firebolt_impact",
+  "kind": "decal",
+  "selected": "scorch-v1",
+  "drafts": [
+    {
+      "id": "scorch-v1",
+      "label": "Scorch Crater v1",
+      "file": "drafts/scorch_v1.png",
+      "round": 1,
+      "seed": 4101,
+      "verdict": "picked",
+      "note": "Matches dungeon floor grain with glowing ember rim."
+    },
+    {
+      "id": "slash-alt",
+      "label": "Directional Blast Alt",
+      "file": "drafts/blast_alt.png",
+      "round": 1,
+      "seed": 4102,
+      "verdict": "pending",
+      "note": "Sharper directional scorch variant for high-speed bolts."
+    }
+  ]
+}

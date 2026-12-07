@@ -48,6 +48,22 @@
       autoBaked: new Set(),
       bakeTimer: null,
     },
+    fx: {
+      workspaces: [],
+      modules: [],
+      defaultModule: null,
+      selectedModule: null,
+      selectedId: null,
+      detail: null,
+      stage: "dungeon_cell",
+      timeScale: 1,
+      bloomIntensity: 0.45,
+      bloomThreshold: 0.95,
+      iframeUrl: null,
+      saveTimer: null,
+      bloomTimer: null,
+      busy: false,
+    },
   };
 
   if (state.embedMode) {
@@ -435,7 +451,7 @@
 
   function switchTab(tab) {
     state.activeTab = tab;
-    document.body.classList.toggle("playtest-wide", tab === "playtest" || tab === "puppets");
+    document.body.classList.toggle("playtest-wide", tab === "playtest" || tab === "puppets" || tab === "fx");
     document.querySelectorAll(".tab").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.tab === tab);
     });
@@ -450,6 +466,7 @@
     if (tab === "issues") renderIssues();
     if (tab === "playtest") refreshPlaytestStatus(true);
     if (tab === "puppets") refreshPuppetsStatus(true);
+    if (tab === "fx") refreshFxList(true);
   }
 
   function populateFilters() {
@@ -3623,6 +3640,7 @@
       state.playtest.status = data;
       if (data.state) applyPlaytestDebugState(data.state);
       renderPlaytest();
+      syncFxEngineFrame();
       return data;
     } catch {
       return null;
@@ -4097,6 +4115,884 @@
   });
 
 
+  // =========================================================================
+  // FX STUDIO TAB (Engine-backed live preview, direct parameter editing,
+  //                 draft picker, structured flags & one-click module export)
+  // =========================================================================
+  function fxEl(tag, attrs = {}, ...children) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v === null || v === undefined || v === false) continue;
+      if (k === "class") node.className = v;
+      else if (k.startsWith("on") && typeof v === "function") node.addEventListener(k.slice(2).toLowerCase(), v);
+      else if (v === true) node.setAttribute(k, "");
+      else node.setAttribute(k, String(v));
+    }
+    for (const child of children.flat()) {
+      if (child === null || child === undefined || child === false) continue;
+      node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+    }
+    return node;
+  }
+
+  function setFxFeedback(msg, isError = false) {
+    const elFeedback = document.getElementById("fx-feedback-text");
+    if (elFeedback) {
+      elFeedback.textContent = msg || "";
+      elFeedback.style.color = isError ? "var(--red)" : "";
+    }
+  }
+
+  function setFxSavePill(text, cls = "pill-muted") {
+    const pill = document.getElementById("fx-save-state");
+    if (!pill) return;
+    pill.textContent = text;
+    pill.className = `pill ${cls}`;
+  }
+
+  function fxSplitHexAlpha(hex) {
+    const raw = (hex || "#ffaa44ff").replace(/^#/, "");
+    if (raw.length === 3) {
+      const rgb = `#${raw[0]}${raw[0]}${raw[1]}${raw[1]}${raw[2]}${raw[2]}`;
+      return { rgb, alpha: 1 };
+    }
+    if (raw.length === 6) {
+      return { rgb: `#${raw.toLowerCase()}`, alpha: 1 };
+    }
+    if (raw.length === 8) {
+      const a = parseInt(raw.slice(6, 8), 16) / 255;
+      return { rgb: `#${raw.slice(0, 6).toLowerCase()}`, alpha: Number.isFinite(a) ? a : 1 };
+    }
+    return { rgb: "#ffaa44", alpha: 1 };
+  }
+
+  function fxJoinHexAlpha(rgb, alpha) {
+    const base = (rgb || "#ffaa44").replace(/^#/, "").slice(0, 6).padEnd(6, "0");
+    const byte = Math.max(0, Math.min(255, Math.round((Number(alpha) || 0) * 255)));
+    return `#${base}${byte.toString(16).padStart(2, "0")}`.toLowerCase();
+  }
+
+  async function refreshFxList(selectIfNeeded = false) {
+    try {
+      const res = await fetch("api/fx/list");
+      if (!res.ok) return;
+      const data = await res.json();
+      state.fx.workspaces = data.workspaces || [];
+      state.fx.modules = data.modules || [];
+      state.fx.defaultModule = data.defaultModule || null;
+
+      const badge = document.getElementById("tab-fx-count");
+      if (badge) {
+        badge.textContent = String(state.fx.workspaces.length);
+      }
+
+      const modSel = document.getElementById("fx-new-module");
+      if (modSel) {
+        modSel.replaceChildren();
+        for (const m of state.fx.modules) {
+          const opt = new Option(`${m.id} (${m.kind})`, m.id);
+          opt.selected = m.id === state.fx.defaultModule;
+          modSel.appendChild(opt);
+        }
+      }
+
+      renderFxWorkspaceList();
+      syncFxEngineFrame();
+
+      if (selectIfNeeded && state.fx.workspaces.length > 0) {
+        const stillExists = state.fx.workspaces.some(
+          (w) => w.id === state.fx.selectedId && w.moduleId === state.fx.selectedModule
+        );
+        if (!stillExists) {
+          const first = state.fx.workspaces[0];
+          await selectFxWorkspace(first.moduleId, first.id, false);
+        } else {
+          await selectFxWorkspace(state.fx.selectedModule, state.fx.selectedId, false);
+        }
+      }
+    } catch (err) {
+      setFxFeedback(`Failed to list FX workspaces: ${err.message}`, true);
+    }
+  }
+
+  function renderFxWorkspaceList() {
+    const ul = document.getElementById("fx-workspace-list");
+    if (!ul) return;
+    ul.replaceChildren();
+    if (state.fx.workspaces.length === 0) {
+      ul.appendChild(fxEl("li", { class: "empty-hint" }, "No source/fx/ workspaces yet. Click + New FX to create one."));
+      return;
+    }
+    for (const ws of state.fx.workspaces) {
+      const active = ws.id === state.fx.selectedId && ws.moduleId === state.fx.selectedModule;
+      const statusBadge = !ws.hasExport
+        ? fxEl("span", { class: "pill pill-muted" }, "new")
+        : ws.isDirty
+          ? fxEl("span", { class: "pill pill-warn" }, "dirty")
+          : fxEl("span", { class: "pill pill-ok" }, "synced");
+
+      const li = fxEl(
+        "li",
+        {
+          class: `item-row${active ? " active" : ""}`,
+          onClick: () => selectFxWorkspace(ws.moduleId, ws.id, true),
+        },
+        fxEl(
+          "div",
+          { class: "fx-ws-row" },
+          fxEl(
+            "div",
+            { class: "fx-ws-top" },
+            fxEl("span", { class: "fx-ws-id" }, ws.id),
+            statusBadge
+          ),
+          fxEl(
+            "div",
+            { class: "fx-ws-meta" },
+            fxEl("span", {}, ws.moduleId),
+            fxEl("span", {}, `→ ${ws.targetFile}`),
+            ws.openFlags > 0 ? fxEl("span", { class: "badge badge-err" }, `${ws.openFlags} flag${ws.openFlags === 1 ? "" : "s"}`) : null,
+            ws.draftCount > 0 ? fxEl("span", { class: "badge" }, `${ws.draftCount} drafts`) : null
+          )
+        )
+      );
+      ul.appendChild(li);
+    }
+  }
+
+  async function selectFxWorkspace(moduleId, fxId, pushIfRunning = true) {
+    state.fx.selectedModule = moduleId;
+    state.fx.selectedId = fxId;
+    renderFxWorkspaceList();
+    try {
+      const res = await fetch(`api/fx/show?module=${encodeURIComponent(moduleId)}&id=${encodeURIComponent(fxId)}`);
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setFxFeedback(data.error || `Could not load FX '${fxId}'.`, true);
+        return;
+      }
+      state.fx.detail = data.detail;
+      if (data.detail?.style?.lighting?.bloom?.enabled) {
+        const sb = data.detail.style.lighting.bloom;
+        if (typeof sb.intensity === "number") state.fx.bloomIntensity = sb.intensity;
+        if (typeof sb.threshold === "number") state.fx.bloomThreshold = sb.threshold;
+      }
+      renderFxDetail();
+      setFxSavePill(data.detail.summary.isDirty ? "unexported" : "synced", data.detail.summary.isDirty ? "pill-warn" : "pill-ok");
+
+      if (pushIfRunning && state.playtest.status?.running) {
+        await pushFxPreview(false);
+      }
+    } catch (err) {
+      setFxFeedback(`Failed to load FX '${fxId}': ${err.message}`, true);
+    }
+  }
+
+  function syncFxEngineFrame() {
+    const running = Boolean(state.playtest.status?.running && state.playtest.status?.session?.url);
+    const pill = document.getElementById("fx-engine-pill");
+    const card = document.getElementById("fx-launch-card");
+    const iframe = document.getElementById("fx-engine-iframe");
+    const exitBtn = document.getElementById("btn-fx-exit-stage");
+
+    if (pill) {
+      pill.textContent = running ? "engine live" : "engine idle";
+      pill.className = `pill ${running ? "pill-ok" : "pill-muted"}`;
+    }
+    if (card) card.hidden = running;
+    if (iframe) {
+      iframe.hidden = !running;
+      if (running) {
+        const url = state.playtest.status.session.url;
+        if (state.fx.iframeUrl !== url) {
+          state.fx.iframeUrl = url;
+          iframe.src = url;
+        }
+      } else {
+        state.fx.iframeUrl = null;
+        iframe.removeAttribute("src");
+      }
+    }
+    if (exitBtn) exitBtn.hidden = !running;
+  }
+
+  async function pushFxPreview(autoStart = false) {
+    if (!state.fx.detail) return;
+    if (autoStart) {
+      state.fx.busy = true;
+      const msg = document.getElementById("fx-launch-msg");
+      if (msg) msg.textContent = "Starting real Rusty Engine stream (rusty dev --output stream --live-debug)…";
+    }
+    try {
+      const res = await fetch("api/fx/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          module: state.fx.selectedModule,
+          id: state.fx.selectedId,
+          fx: state.fx.detail.fx,
+          stage: state.fx.stage,
+          bloomIntensity: state.fx.bloomIntensity,
+          bloomThreshold: state.fx.bloomThreshold,
+          autoStart,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        const err = data.error || `Preview failed (HTTP ${res.status})`;
+        setFxFeedback(err, true);
+        const msg = document.getElementById("fx-launch-msg");
+        if (msg && autoStart) msg.textContent = err;
+        return;
+      }
+      if (data.session) {
+        state.playtest.status = { ...(state.playtest.status || {}), running: true, session: data.session };
+        syncFxEngineFrame();
+      }
+      setFxFeedback(`Live Engine preview active: ${state.fx.selectedId} (${state.fx.stage})`);
+    } catch (err) {
+      setFxFeedback(`Preview failed: ${err.message}`, true);
+    } finally {
+      state.fx.busy = false;
+    }
+  }
+
+  function scheduleFxSave() {
+    setFxSavePill("saving…", "pill-warn");
+    clearTimeout(state.fx.saveTimer);
+    state.fx.saveTimer = setTimeout(async () => {
+      if (!state.fx.detail) return;
+      try {
+        const res = await fetch("api/fx/save", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            module: state.fx.selectedModule,
+            id: state.fx.selectedId,
+            fx: state.fx.detail.fx,
+            pushPreview: true,
+            stage: state.fx.stage,
+            bloomIntensity: state.fx.bloomIntensity,
+            bloomThreshold: state.fx.bloomThreshold,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          setFxSavePill("error", "pill-err");
+          setFxFeedback(data.error || "Save failed", true);
+          return;
+        }
+        state.fx.detail = data.detail;
+        updateFxSummaryInList(data.detail.summary);
+        renderFxValidation();
+        setFxSavePill(data.detail.summary.isDirty ? "saved · dirty" : "synced", data.detail.summary.isDirty ? "pill-warn" : "pill-ok");
+        setFxFeedback(
+          data.previewPushed
+            ? `Saved source/fx/${state.fx.selectedId}/fx.json & hot-reloaded Engine preview.`
+            : `Saved source/fx/${state.fx.selectedId}/fx.json.`
+        );
+      } catch (err) {
+        setFxSavePill("error", "pill-err");
+        setFxFeedback(`Save failed: ${err.message}`, true);
+      }
+    }, 130);
+  }
+
+  function scheduleFxBloom() {
+    clearTimeout(state.fx.bloomTimer);
+    state.fx.bloomTimer = setTimeout(async () => {
+      if (!state.playtest.status?.running) return;
+      await fetch("api/fx/bloom", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          intensity: state.fx.bloomIntensity,
+          threshold: state.fx.bloomThreshold,
+        }),
+      });
+    }, 90);
+  }
+
+  function updateFxSummaryInList(summary) {
+    const idx = state.fx.workspaces.findIndex((w) => w.id === summary.id && w.moduleId === summary.moduleId);
+    if (idx >= 0) state.fx.workspaces[idx] = summary;
+    renderFxWorkspaceList();
+  }
+
+  function renderFxValidation() {
+    const pill = document.getElementById("fx-validation-pill");
+    const v = state.fx.detail?.validation;
+    if (!pill || !v) return;
+    if (v.ok) {
+      const adv = (v.advisories || []).length;
+      pill.textContent = adv > 0 ? `valid · ${adv} style note${adv === 1 ? "" : "s"}` : "valid";
+      pill.className = `pill ${adv > 0 ? "pill-warn" : "pill-ok"}`;
+    } else {
+      pill.textContent = `${(v.diagnostics || []).length} error${(v.diagnostics || []).length === 1 ? "" : "s"}`;
+      pill.className = "pill pill-err";
+    }
+  }
+
+  function renderFxDetail() {
+    const detail = state.fx.detail;
+    const titleEl = document.getElementById("fx-editor-title");
+    const metaEl = document.getElementById("fx-active-meta");
+    const bodyEl = document.getElementById("fx-controls-body");
+    if (!detail || !bodyEl) return;
+
+    if (titleEl) titleEl.textContent = `${detail.summary.name} (${detail.summary.id})`;
+    if (metaEl) metaEl.textContent = `${detail.summary.moduleId} · source/fx/${detail.summary.id}/fx.json → ${detail.summary.targetFile}`;
+    renderFxValidation();
+    renderFxDrafts();
+    renderFxFlags();
+
+    const fx = detail.fx;
+    bodyEl.replaceChildren();
+
+    const makeRange = (label, value, min, max, step, fmt, onChange) => {
+      const valSpan = fxEl("span", { class: "fx-field-val" }, fmt(value));
+      const input = fxEl("input", {
+        type: "range",
+        min: String(min),
+        max: String(max),
+        step: String(step),
+        value: String(value),
+      });
+      input.addEventListener("input", () => {
+        const num = Number(input.value);
+        valSpan.textContent = fmt(num);
+        onChange(num);
+      });
+      return fxEl("label", { class: "fx-field" }, fxEl("span", {}, label), input, valSpan);
+    };
+
+    // 1. Stage Bloom group
+    const bloomGroup = fxEl(
+      "div",
+      { class: "fx-group" },
+      fxEl("div", { class: "fx-group-title" }, "Engine Bloom Budget"),
+      makeRange("Intensity", state.fx.bloomIntensity, 0, 2.0, 0.05, (v) => v.toFixed(2), (v) => {
+        state.fx.bloomIntensity = v;
+        scheduleFxBloom();
+      }),
+      makeRange("Threshold", state.fx.bloomThreshold, 0.2, 2.0, 0.05, (v) => v.toFixed(2), (v) => {
+        state.fx.bloomThreshold = v;
+        scheduleFxBloom();
+      })
+    );
+    bodyEl.appendChild(bloomGroup);
+
+    // 2. Particle Layer 0 controls
+    if (Array.isArray(fx.particles) && fx.particles.length > 0) {
+      const p = fx.particles[0];
+      p.lifetime = Array.isArray(p.lifetime) && p.lifetime.length === 2 ? p.lifetime : [0.5, 1.2];
+      p.velocity_min = Array.isArray(p.velocity_min) && p.velocity_min.length === 3 ? p.velocity_min : [-0.2, 0.2, -0.2];
+      p.velocity_max = Array.isArray(p.velocity_max) && p.velocity_max.length === 3 ? p.velocity_max : [0.2, 0.6, 0.2];
+      p.acceleration = Array.isArray(p.acceleration) && p.acceleration.length === 3 ? p.acceleration : [0, 0, 0];
+      p.size_curve = Array.isArray(p.size_curve) && p.size_curve.length > 0 ? p.size_curve : [{ age: 0, value: 0.08 }, { age: 1, value: 0.01 }];
+      p.color_curve = Array.isArray(p.color_curve) && p.color_curve.length > 0 ? p.color_curve : [{ age: 0, color: "#fff0b8ff" }, { age: 1, color: "#ff662200" }];
+
+      const modeSel = fxEl(
+        "select",
+        { class: "select-input" },
+        fxEl("option", { value: "loop" }, "loop (continuous)"),
+        fxEl("option", { value: "burst" }, "burst (one-shot)")
+      );
+      modeSel.value = p.mode || "loop";
+      modeSel.addEventListener("change", () => {
+        p.mode = modeSel.value;
+        if (p.mode === "burst" && !(p.burst > 0)) p.burst = 24;
+        if (p.mode === "loop" && !(p.rate > 0)) p.rate = 14;
+        scheduleFxSave();
+        renderFxDetail();
+      });
+
+      const blendSel = fxEl(
+        "select",
+        { class: "select-input" },
+        fxEl("option", { value: "additive" }, "additive (glow/fire/magic)"),
+        fxEl("option", { value: "alpha" }, "alpha (smoke/ash/dust)")
+      );
+      blendSel.value = p.blend || "alpha";
+      blendSel.addEventListener("change", () => {
+        p.blend = blendSel.value;
+        scheduleFxSave();
+      });
+
+      const sampSel = fxEl(
+        "select",
+        { class: "select-input" },
+        fxEl("option", { value: "linear" }, "linear (soft dot)"),
+        fxEl("option", { value: "nearest" }, "nearest (crisp pixel)")
+      );
+      sampSel.value = p.sampling || "linear";
+      sampSel.addEventListener("change", () => {
+        p.sampling = sampSel.value;
+        scheduleFxSave();
+      });
+
+      const pGroup = fxEl(
+        "div",
+        { class: "fx-group" },
+        fxEl("div", { class: "fx-group-title" }, "Particles (Layer 0)"),
+        fxEl("label", { class: "fx-field-2col" }, fxEl("span", {}, "Mode"), modeSel),
+        fxEl("label", { class: "fx-field-2col" }, fxEl("span", {}, "Blend"), blendSel),
+        fxEl("label", { class: "fx-field-2col" }, fxEl("span", {}, "Sampling"), sampSel),
+        p.mode === "burst"
+          ? makeRange("Burst Count", p.burst ?? 24, 1, 160, 1, (v) => `${Math.round(v)}`, (v) => {
+              p.burst = Math.round(v);
+              p.max_particles = Math.max(p.max_particles || 32, p.burst + 8);
+              scheduleFxSave();
+            })
+          : makeRange("Rate (/sec)", p.rate ?? 14, 0, 120, 1, (v) => `${Math.round(v)}/s`, (v) => {
+              p.rate = Math.round(v);
+              scheduleFxSave();
+            }),
+        makeRange("Life Min", p.lifetime[0], 0.05, 3.0, 0.05, (v) => `${v.toFixed(2)}s`, (v) => {
+          p.lifetime[0] = Number(v.toFixed(2));
+          if (p.lifetime[1] < p.lifetime[0]) p.lifetime[1] = p.lifetime[0];
+          scheduleFxSave();
+        }),
+        makeRange("Life Max", p.lifetime[1], 0.1, 4.5, 0.05, (v) => `${v.toFixed(2)}s`, (v) => {
+          p.lifetime[1] = Math.max(p.lifetime[0], Number(v.toFixed(2)));
+          scheduleFxSave();
+        }),
+        makeRange("Rise Vel Y", p.velocity_max[1], -2.0, 3.5, 0.05, (v) => v.toFixed(2), (v) => {
+          p.velocity_max[1] = Number(v.toFixed(2));
+          if (p.velocity_min[1] > p.velocity_max[1]) p.velocity_min[1] = p.velocity_max[1] - 0.15;
+          scheduleFxSave();
+        }),
+        makeRange("Gravity Y", p.acceleration[1], -4.0, 2.5, 0.05, (v) => v.toFixed(2), (v) => {
+          p.acceleration[1] = Number(v.toFixed(2));
+          scheduleFxSave();
+        }),
+        makeRange("Softness", p.softness ?? 0.12, 0, 0.8, 0.02, (v) => `${v.toFixed(2)}m`, (v) => {
+          p.softness = Number(v.toFixed(2));
+          scheduleFxSave();
+        }),
+        makeRange("Start Size", p.size_curve[0].value, 0.01, 0.45, 0.005, (v) => v.toFixed(3), (v) => {
+          p.size_curve[0].value = Number(v.toFixed(3));
+          scheduleFxSave();
+        })
+      );
+
+      // Color ramp swatches
+      const rampHead = fxEl("div", { class: "fx-group-title", style: "margin-top:4px" }, "Color Ramp (color_curve)");
+      pGroup.appendChild(rampHead);
+      for (let i = 0; i < p.color_curve.length; i++) {
+        const key = p.color_curve[i];
+        const parts = fxSplitHexAlpha(key.color);
+        const hexLbl = fxEl("span", { class: "fx-ramp-hex" }, key.color);
+        const colorInput = fxEl("input", { type: "color", value: parts.rgb, title: `Color at age ${key.age}` });
+        const alphaInput = fxEl("input", {
+          type: "range",
+          min: "0",
+          max: "1",
+          step: "0.05",
+          value: String(Number(parts.alpha.toFixed(2))),
+          style: "flex:1",
+          title: "Alpha opacity",
+        });
+        const syncColor = () => {
+          key.color = fxJoinHexAlpha(colorInput.value, alphaInput.value);
+          hexLbl.textContent = key.color;
+          scheduleFxSave();
+        };
+        colorInput.addEventListener("input", syncColor);
+        alphaInput.addEventListener("input", syncColor);
+        pGroup.appendChild(
+          fxEl(
+            "div",
+            { class: "fx-ramp-row" },
+            fxEl("span", { style: "width:34px;color:var(--text-muted)" }, `${Math.round((key.age || 0) * 100)}%`),
+            colorInput,
+            alphaInput,
+            hexLbl
+          )
+        );
+      }
+      bodyEl.appendChild(pGroup);
+    }
+
+    // 3. Dynamic Light Layer 0 controls
+    const lightGroup = fxEl("div", { class: "fx-group" });
+    const hasLight = Array.isArray(fx.lights) && fx.lights.length > 0;
+    lightGroup.appendChild(
+      fxEl(
+        "div",
+        { class: "fx-group-title" },
+        fxEl("span", {}, "Dynamic Point Light"),
+        !hasLight
+          ? fxEl("button", {
+              class: "btn btn-sm",
+              type: "button",
+              onClick: () => {
+                fx.lights = [{ color: "#ff9e42", intensity: 1.6, range: 4.0, offset: [0, 0.3, 0], flicker_speed: 4.5, flicker_amount: 0.15 }];
+                scheduleFxSave();
+                renderFxDetail();
+              },
+            }, "+ Add Light")
+          : null
+      )
+    );
+    if (hasLight) {
+      const l = fx.lights[0];
+      const rgb = fxSplitHexAlpha(l.color || "#ff9e42").rgb;
+      const colorInput = fxEl("input", { type: "color", value: rgb });
+      const hexSpan = fxEl("span", { class: "fx-ramp-hex" }, rgb);
+      colorInput.addEventListener("input", () => {
+        l.color = colorInput.value.toLowerCase();
+        hexSpan.textContent = l.color;
+        scheduleFxSave();
+      });
+      lightGroup.appendChild(
+        fxEl("div", { class: "fx-ramp-row" }, fxEl("span", { style: "width:64px" }, "Color"), colorInput, hexSpan)
+      );
+      lightGroup.appendChild(
+        makeRange("Intensity", l.intensity ?? 1.5, 0, 6.0, 0.1, (v) => v.toFixed(1), (v) => {
+          l.intensity = Number(v.toFixed(2));
+          scheduleFxSave();
+        })
+      );
+      lightGroup.appendChild(
+        makeRange("Range", l.range ?? 4.0, 0.5, 10.0, 0.2, (v) => `${v.toFixed(1)}c`, (v) => {
+          l.range = Number(v.toFixed(2));
+          scheduleFxSave();
+        })
+      );
+      lightGroup.appendChild(
+        makeRange("Flicker Hz", l.flicker_speed ?? 0, 0, 16, 0.25, (v) => `${v.toFixed(1)}Hz`, (v) => {
+          l.flicker_speed = Number(v.toFixed(2));
+          scheduleFxSave();
+        })
+      );
+      lightGroup.appendChild(
+        makeRange("Flicker Amp", l.flicker_amount ?? 0, 0, 0.8, 0.02, (v) => `${Math.round(v * 100)}%`, (v) => {
+          l.flicker_amount = Number(v.toFixed(2));
+          scheduleFxSave();
+        })
+      );
+    }
+    bodyEl.appendChild(lightGroup);
+
+    // 4. Timing, Audio & Raw JSON
+    const timingGroup = fxEl("div", { class: "fx-group" }, fxEl("div", { class: "fx-group-title" }, "Timing, Audio & Raw JSON"));
+    const soundInput = fxEl("input", {
+      class: "search-input",
+      type: "text",
+      value: fx.sound || "",
+      placeholder: "Optional sound asset ID (e.g. sfx_fire_impact)",
+    });
+    soundInput.addEventListener("change", () => {
+      const val = soundInput.value.trim();
+      if (val) fx.sound = val;
+      else delete fx.sound;
+      scheduleFxSave();
+    });
+    timingGroup.appendChild(fxEl("label", { class: "fx-field-2col" }, fxEl("span", {}, "Audio Sync"), soundInput));
+
+    if (typeof fx.duration === "number" || detail.summary.isBurst) {
+      timingGroup.appendChild(
+        makeRange("Duration", fx.duration ?? 0.55, 0.1, 3.0, 0.05, (v) => `${v.toFixed(2)}s`, (v) => {
+          fx.duration = Number(v.toFixed(2));
+          scheduleFxSave();
+        })
+      );
+    }
+
+    const rawDetails = fxEl("details", { class: "fx-raw-details" });
+    rawDetails.appendChild(fxEl("summary", { style: "cursor:pointer;color:var(--text-dim);font-size:11.5px" }, "Edit raw fx.json"));
+    const rawTa = fxEl("textarea", { class: "fx-raw-json" });
+    rawTa.value = JSON.stringify(fx, null, 2);
+    const applyRawBtn = fxEl(
+      "button",
+      {
+        class: "btn btn-sm",
+        type: "button",
+        style: "margin-top:6px",
+        onClick: () => {
+          try {
+            const parsed = JSON.parse(rawTa.value);
+            state.fx.detail.fx = parsed;
+            scheduleFxSave();
+            renderFxDetail();
+          } catch (err) {
+            setFxFeedback(`Invalid JSON: ${err.message}`, true);
+          }
+        },
+      },
+      "Apply Raw JSON"
+    );
+    rawDetails.appendChild(rawTa);
+    rawDetails.appendChild(applyRawBtn);
+    timingGroup.appendChild(rawDetails);
+    bodyEl.appendChild(timingGroup);
+  }
+
+  function renderFxDrafts() {
+    const panel = document.getElementById("fx-drafts-panel");
+    const grid = document.getElementById("fx-drafts-grid");
+    const meta = document.getElementById("fx-drafts-meta");
+    const gen = state.fx.detail?.generation;
+    if (!panel || !grid) return;
+    if (!gen || !Array.isArray(gen.drafts) || gen.drafts.length === 0) {
+      panel.hidden = true;
+      return;
+    }
+    panel.hidden = false;
+    if (meta) meta.textContent = `${gen.kind || "flipbook"} · ${gen.drafts.length} candidates · picked: ${gen.selected || "none"}`;
+    grid.replaceChildren();
+    for (const d of gen.drafts) {
+      const isPicked = d.id === gen.selected || d.verdict === "picked";
+      const fileUrl = `api/fx/file?module=${encodeURIComponent(state.fx.selectedModule)}&id=${encodeURIComponent(state.fx.selectedId)}&file=${encodeURIComponent(d.file)}`;
+      const card = fxEl(
+        "div",
+        { class: `fx-draft-card${isPicked ? " picked" : ""}` },
+        fxEl("img", { class: "fx-draft-thumb", src: fileUrl, alt: d.label || d.id }),
+        fxEl("div", { class: "fx-draft-meta" }, `${d.label || d.id}${d.seed ? ` · #${d.seed}` : ""}`),
+        fxEl(
+          "button",
+          {
+            class: `btn btn-sm${isPicked ? " btn-primary" : ""}`,
+            type: "button",
+            onClick: () => pickFxDraft(d.id),
+          },
+          isPicked ? "✓ Picked" : "Pick Draft"
+        )
+      );
+      grid.appendChild(card);
+    }
+  }
+
+  async function pickFxDraft(draftId) {
+    if (!state.fx.detail) return;
+    const res = await fetch("api/fx/draft-pick", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        module: state.fx.selectedModule,
+        id: state.fx.selectedId,
+        draftId,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      setFxFeedback(data.error || "Could not pick draft", true);
+      return;
+    }
+    state.fx.detail = data.detail;
+    updateFxSummaryInList(data.detail.summary);
+    renderFxDrafts();
+    setFxFeedback(`Picked draft '${draftId}' in generation.json.`);
+  }
+
+  function renderFxFlags() {
+    const list = document.getElementById("fx-flags-list");
+    const countBadge = document.getElementById("fx-flags-count");
+    const flags = state.fx.detail?.flags || [];
+    const openCount = flags.filter((f) => f.status === "open").length;
+    if (countBadge) {
+      countBadge.textContent = `${openCount} open`;
+      countBadge.className = `badge ${openCount > 0 ? "badge-err" : "badge-ok"}`;
+    }
+    if (!list) return;
+    list.replaceChildren();
+    if (flags.length === 0) {
+      list.appendChild(fxEl("li", { class: "empty-hint" }, "No review flags on this FX."));
+      return;
+    }
+    for (const f of flags) {
+      const resolved = f.status !== "open";
+      list.appendChild(
+        fxEl(
+          "li",
+          { class: `fx-flag-item${resolved ? " resolved" : ""}` },
+          fxEl(
+            "div",
+            {},
+            fxEl("span", { class: `pill ${resolved ? "pill-ok" : "pill-err"}` }, f.tag),
+            fxEl("span", { style: "margin-left:6px" }, f.note)
+          ),
+          !resolved
+            ? fxEl(
+                "button",
+                {
+                  class: "btn btn-sm",
+                  type: "button",
+                  onClick: () => resolveFxFlag(f.id),
+                },
+                "Resolve"
+              )
+            : fxEl("span", { class: "toolbar-hint" }, "resolved")
+        )
+      );
+    }
+  }
+
+  async function resolveFxFlag(flagId) {
+    const res = await fetch("api/fx/flags", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        module: state.fx.selectedModule,
+        id: state.fx.selectedId,
+        action: "resolve",
+        flagId,
+        resolution: "Resolved in FX Studio",
+      }),
+    });
+    const data = await res.json();
+    if (res.ok && data.ok) {
+      state.fx.detail = data.detail;
+      updateFxSummaryInList(data.detail.summary);
+      renderFxFlags();
+      setFxFeedback(`Resolved flag ${flagId}.`);
+    }
+  }
+
+  document.getElementById("btn-fx-launch")?.addEventListener("click", () => pushFxPreview(true));
+  document.getElementById("btn-fx-new-toggle")?.addEventListener("click", () => {
+    const form = document.getElementById("fx-new-form");
+    if (form) form.hidden = !form.hidden;
+  });
+  document.getElementById("btn-fx-new-cancel")?.addEventListener("click", () => {
+    const form = document.getElementById("fx-new-form");
+    if (form) form.hidden = true;
+  });
+  document.getElementById("fx-new-form")?.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const id = document.getElementById("fx-new-id")?.value?.trim();
+    const template = document.getElementById("fx-new-template")?.value || "embers";
+    const module = document.getElementById("fx-new-module")?.value || state.fx.defaultModule;
+    const targetFile = document.getElementById("fx-new-target")?.value?.trim() || "fx.json";
+    if (!id) return;
+    const res = await fetch("api/fx/new", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ module, id, template, targetFile }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      setFxFeedback(data.error || "Could not create FX", true);
+      return;
+    }
+    document.getElementById("fx-new-id").value = "";
+    document.getElementById("fx-new-form").hidden = true;
+    await refreshFxList(false);
+    await selectFxWorkspace(data.detail.summary.moduleId, data.detail.summary.id, true);
+    setFxFeedback(`Created FX workspace '${id}' (${template}).`);
+  });
+
+  document.getElementById("fx-stage-select")?.addEventListener("change", async (ev) => {
+    state.fx.stage = ev.target.value;
+    if (state.playtest.status?.running) {
+      await fetch("api/fx/stage", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ stage: state.fx.stage }),
+      });
+    }
+  });
+
+  for (const btn of document.querySelectorAll(".fx-speed-btn")) {
+    btn.addEventListener("click", async () => {
+      const scale = Number(btn.dataset.scale);
+      state.fx.timeScale = scale;
+      for (const b of document.querySelectorAll(".fx-speed-btn")) {
+        b.classList.toggle("active", b === btn);
+      }
+      if (state.playtest.status?.running) {
+        await fetch("api/fx/timescale", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ scale }),
+        });
+      }
+    });
+  }
+
+  document.getElementById("btn-fx-step")?.addEventListener("click", async () => {
+    if (!state.playtest.status?.running) return;
+    await fetch("api/fx/step", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ frames: 1 }),
+    });
+  });
+
+  document.getElementById("btn-fx-trigger")?.addEventListener("click", async () => {
+    if (!state.playtest.status?.running) return;
+    await fetch("api/fx/trigger", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    setFxFeedback(`Replayed FX burst for '${state.fx.selectedId}'.`);
+  });
+
+  document.getElementById("btn-fx-exit-stage")?.addEventListener("click", async () => {
+    if (!state.playtest.status?.running) return;
+    await fetch("api/fx/clear", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    setFxFeedback("Exited Engine FX Preview Stage.");
+  });
+
+  document.getElementById("btn-fx-export")?.addEventListener("click", async () => {
+    if (!state.fx.detail) return;
+    setFxFeedback(`Exporting '${state.fx.selectedId}' → ${state.fx.detail.summary.targetFile}…`);
+    const res = await fetch("api/fx/export", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        module: state.fx.selectedModule,
+        id: state.fx.selectedId,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      setFxFeedback(data.error || "Export failed", true);
+      return;
+    }
+    state.fx.detail = data.detail;
+    updateFxSummaryInList(data.detail.summary);
+    setFxSavePill("synced", "pill-ok");
+    setFxFeedback(`Exported '${data.exported.fxId}' → ${data.exported.targetFile} (${data.exported.sourceHash.slice(0, 12)}).`);
+    await loadGraph(true);
+  });
+
+  document.getElementById("fx-flag-form")?.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    if (!state.fx.detail) return;
+    const tag = document.getElementById("fx-flag-tag")?.value || "too-noisy";
+    const noteEl = document.getElementById("fx-flag-note");
+    const note = noteEl?.value?.trim();
+    if (!note) return;
+    const res = await fetch("api/fx/flags", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        module: state.fx.selectedModule,
+        id: state.fx.selectedId,
+        action: "add",
+        tag,
+        note,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      setFxFeedback(data.error || "Could not add flag", true);
+      return;
+    }
+    noteEl.value = "";
+    state.fx.detail = data.detail;
+    updateFxSummaryInList(data.detail.summary);
+    renderFxFlags();
+    setFxFeedback(`Pinned flag ${data.flag.id} [${data.flag.tag}] to review-flags.json.`);
+  });
+
   loadGraph(false).then(() => {
     const openingTab = location.hash.slice(1);
     if (openingTab && document.querySelector(`.tab[data-tab="${CSS.escape(openingTab)}"]`)) {
@@ -4106,6 +5002,7 @@
       loadModuleMenu();
       refreshPlaytestStatus(false);
       refreshPuppetsStatus();
+      refreshFxList(false);
     }
   });
 })();
