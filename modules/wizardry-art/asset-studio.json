@@ -1,0 +1,56 @@
+{
+  "schema": "asset-studio/1",
+  "project": "wizardry-art",
+  "title": "Rusty Tales — Wizardry Catacombs Art",
+  "mounts": {
+    "runtime": { "path": "." },
+    "source": { "path": "source" }
+  },
+  "stores": {
+    "sqlite": "source/.asset-studio/studio.sqlite3",
+    "conceptImages": "source/.asset-studio/concept-images"
+  },
+  "style": "source/style.json",
+  "feed": {
+    "url": "http://192.168.1.10:8960/feed"
+  },
+  "catalog": {
+    "enforceFullCoverage": false,
+    "ignore": [
+      ".asset-studio",
+      "source/.asset-studio",
+      ".tales",
+      "build",
+      "baked",
+      "runs"
+    ],
+    "categories": [
+      { "id": "puppets", "label": "Puppets & VDTM", "runtime": "puppets", "authoring": "source/puppets" },
+      { "id": "portraits", "label": "Portraits", "runtime": "portraits" },
+      { "id": "icons", "label": "Icons", "runtime": "icons", "authoring": "source/icons" },
+      { "id": "backdrops", "label": "Backdrops", "runtime": "backdrops" },
+      { "id": "walls", "label": "Walls & Tiles", "runtime": "walls" },
+      { "id": "pictures", "label": "Pictures", "runtime": "pictures" },
+      { "id": "vignettes", "label": "Vignettes", "runtime": "vignettes", "authoring": "source/vignettes" },
+      { "id": "sprites", "label": "Sprites", "runtime": "sprites" },
+      { "id": "skins", "label": "UI Skins", "runtime": "skins" },
+      { "id": "prefabs", "label": "Prefabs", "runtime": "prefabs", "authoring": "source/prefabs" },
+      { "id": "attachments", "label": "Attachments", "runtime": "attachments", "authoring": "source/attachments" },
+      { "id": "fx", "label": "Spell & Combat FX", "runtime": "fx", "authoring": "source/fx" }
+    ]
+  },
+  "pipelines": {
+    "workspace": "source/puppets"
+  },
+  "plugins": [
+    {
+      "id": "rusty-tales",
+      "label": "Rusty Tales Workbench Bridge",
+      "slots": ["inspector", "live-stage"],
+      "apiProxy": {
+        "prefix": "/ext/rusty-tales",
+        "targetUrl": "http://127.0.0.1:4173/m/wizardry-art"
+      }
+    }
+  ]
+}

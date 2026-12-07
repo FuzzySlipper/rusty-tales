@@ -51,5 +51,25 @@
   "picked": {
     "seed": 1203,
     "weapon_seed": null
-  }
+  },
+  "rounds": [
+    {
+      "round": 1,
+      "from": null,
+      "strength": null,
+      "subject": "a plain human woman, a base figure to be dressed later: dark brown hair tied back in a tight bun, calm neutral face, average lean athletic build, wearing only a plain undyed sleeveless linen undershirt and short linen breeches to mid-thigh, bare arms, bare legs, barefoot",
+      "prompt": "dark_fantasy_illustration, 1990s VGA CRPG sprite art in the style of Baldur's Gate and Darklands, a plain human woman, a base figure to be dressed later: dark brown hair tied back in a tight bun, calm neutral face, average lean athletic build, wearing only a plain undyed sleeveless linen undershirt and short linen breeches to mid-thigh, bare arms, bare legs, barefoot full-body figure facing three-quarters right, standing with both arms held out away from the body and clear empty space between each arm and the torso and hips, legs apart, both hands open with long fingers or claws spread, empty hands holding nothing, isolated on a plain flat solid pure bright green background (#00FF00), no floor shadow, no text, no border crisp dark ink outlines, rich matte gouache shading",
+      "seeds": [
+        1201,
+        1202,
+        1203
+      ],
+      "note": "",
+      "review": {
+        "marks": {
+          "1203": "bad"
+        }
+      }
+    }
+  ]
 }

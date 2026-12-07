@@ -1,0 +1,145 @@
+{
+  "schema": "puppet-rusty-human/1",
+  "enabled": true,
+  "preset": "mpfb-paladin",
+  "quality": "medium",
+  "mannequin_surface": "mannequin",
+  "proxy_surface": "styled",
+  "surface_mode": "mannequin",
+  "params": {
+    "frame.basis": "mpfb",
+    "frame.height": 1.9,
+    "frame.headSize": 1,
+    "frame.legLength": 1,
+    "frame.torsoLength": 1,
+    "frame.armLength": 1,
+    "body.archetype": "heroic-warrior",
+    "body.gender": 1,
+    "body.age": 0.55,
+    "body.proportions": 0.9,
+    "body.muscle": 1,
+    "body.heroicMuscle": 0.85,
+    "body.hourglass": 0,
+    "body.chestShape": 0.18,
+    "body.nippleProjection": 0.5,
+    "body.fat": 0.3,
+    "body.shoulderWidth": 1.06,
+    "body.chestWidth": 1,
+    "body.chestDepth": 1.08,
+    "body.waistWidth": 0.96,
+    "body.hipWidth": 1,
+    "body.belly": 0.2,
+    "body.glutes": 0.45,
+    "body.armGirth": 1.08,
+    "body.legGirth": 1.06,
+    "body.neckGirth": 1.08,
+    "body.shoulderSlope": 0.5,
+    "head.width": 1,
+    "head.height": 1,
+    "head.depth": 1,
+    "head.jawWidth": 1.08,
+    "head.chin": 1,
+    "head.cheekbones": 0.45,
+    "head.brow": 0.4,
+    "head.noseWidth": 1,
+    "head.noseLength": 1,
+    "head.noseTip": 0.5,
+    "head.eyeSize": 1,
+    "head.eyeSpacing": 1,
+    "head.eyeTilt": 0,
+    "head.mouthWidth": 1,
+    "head.lipThickness": 1,
+    "head.earSize": 1,
+    "head.earPointed": 0,
+    "style.skinTone": "#c58e67",
+    "style.hairColor": "#4a3324",
+    "style.eyeColor": "#6a4b34",
+    "style.hairStyle": "crop",
+    "style.hairPart": "left",
+    "style.hairBangs": "none",
+    "style.hairLength": 1,
+    "style.hairVolume": 0.5,
+    "style.facialHair": "beard",
+    "outfit.top": "tunic",
+    "outfit.topColor": "#3f4f61",
+    "outfit.belt": "cinched",
+    "outfit.cloak": "long",
+    "outfit.cloakColor": "#6b2a2a",
+    "outfit.armor": "none",
+    "outfit.armorColor": "#9aa3af",
+    "outfit.bottom": "trousers",
+    "outfit.bottomColor": "#262930",
+    "outfit.shoes": "riding-boots",
+    "outfit.shoeColor": "#3b291e",
+    "outfit.accentColor": "#8f673b",
+    "outfit.bootHeight": 0.95,
+    "outfit.bootCuffHeight": 0.2,
+    "outfit.bootFlare": 0.22,
+    "outfit.fit": 0.45
+  },
+  "pose": {
+    "name": "Custom pose",
+    "rotations": {
+      "upperarm.L": [
+        1.8228771153866597e-15,
+        5.2927107298642755e-15,
+        -5.000000000118885
+      ],
+      "upperarm.R": [
+        -1.5454094207641275e-15,
+        -1.062344265675876e-15,
+        4.999999992076545
+      ],
+      "forearm.L": [
+        -8.349056835970446,
+        11.049032416608481,
+        -14.085780444858994
+      ],
+      "forearm.R": [
+        -8.288692161258618,
+        -11.07689800716906,
+        14.149314014690699
+      ],
+      "hand.L": [
+        -2.915476631684681,
+        3.2626454612701132,
+        -4.599954655349065
+      ],
+      "hand.R": [
+        -2.898514146564681,
+        -3.272025645518925,
+        4.619012273816518
+      ],
+      "thigh.L": [
+        -4.76792576023091e-15,
+        -1.6649963642678968e-16,
+        3.999999999999982
+      ],
+      "thigh.R": [
+        2.050963607261848e-15,
+        -9.619101338675083e-15,
+        -3.9999999999998703
+      ],
+      "foot.L": [
+        0.9964016200403144,
+        13.965204012838532,
+        -4.1220386553732125
+      ],
+      "foot.R": [
+        0.996401620040336,
+        -13.965204012838749,
+        4.122038655373277
+      ]
+    },
+    "handCurl": {
+      "L": 0.18,
+      "R": 0.18
+    },
+    "rootOffset": [
+      0,
+      -0.01021587766452331,
+      0
+    ]
+  },
+  "updated_at": "2026-12-05T13:09:36Z"
+}

@@ -1,0 +1,46 @@
+{
+  "schema": "asset-studio-embed-export/1",
+  "exportedAt": "2026-12-07T06:13:12Z",
+  "source": {
+    "commit": "a609ef78b456",
+    "dirty": true
+  },
+  "bundles": [
+    "media",
+    "mesh",
+    "vdtm"
+  ],
+  "targetDir": "/home/agent/dev/rusty-tales/src/RustyTales.Cli/Workbench/vendor/asset-studio",
+  "files": [
+    {
+      "name": "media-viewer.bundle.mjs",
+      "bytes": 23803,
+      "sha256": "f214f88e47410a3cc8a57ca34ec1331b2b715197899990254262b1e1ac5af0ac"
+    },
+    {
+      "name": "media-viewer.css",
+      "bytes": 3178,
+      "sha256": "801dd3b826c0d703622edf6c12005212dad2459a3c069849ef4cccd23abe3dc0"
+    },
+    {
+      "name": "mesh-viewer.bundle.mjs",
+      "bytes": 830240,
+      "sha256": "a3eaeed9162a02ef828316df1f6fe18fa9ec3c37053337aa3843850bc894d93a"
+    },
+    {
+      "name": "mesh-viewer.css",
+      "bytes": 969,
+      "sha256": "3db0266dc5a11d05e8fc72a2a433402fe1828f92b18189ad570b7270ef192161"
+    },
+    {
+      "name": "vdtm-viewer.bundle.mjs",
+      "bytes": 76704,
+      "sha256": "49237be3fca7153814977bd1b6cd6b36e7a7e41207eb0f724fdb50674b553c0c"
+    },
+    {
+      "name": "vdtm-viewer.css",
+      "bytes": 969,
+      "sha256": "e3ef83f1db99d28347bb37f9dde3daf9bcdf2af79cce7078253c4f950c97a65c"
+    }
+  ]
+}

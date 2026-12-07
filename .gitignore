@@ -20,6 +20,7 @@ __pycache__/
 **/.tales/party/
 **/.tales/game/
 **/.tales/reviews/
+**/.asset-studio/
 **/exports/
 
 # Windows Explorer generated thumbnail caches.

@@ -325,6 +325,24 @@ internal sealed class WorkbenchServer : IDisposable
                     return;
             }
 
+            const string vendorPrefix = "/vendor/asset-studio/";
+            if (path.StartsWith(vendorPrefix, StringComparison.Ordinal))
+            {
+                string fileName = path[vendorPrefix.Length..];
+                if (!string.IsNullOrEmpty(fileName) && !fileName.Contains('/') && !fileName.Contains(".."))
+                {
+                    string ct = Path.GetExtension(fileName).ToLowerInvariant() switch
+                    {
+                        ".mjs" or ".js" => "text/javascript; charset=utf-8",
+                        ".css" => "text/css; charset=utf-8",
+                        ".json" => "application/json; charset=utf-8",
+                        _ => "application/octet-stream",
+                    };
+                    WriteEmbedded(response, $"vendor.asset-studio.{fileName}", ct);
+                    return;
+                }
+            }
+
             if (path.StartsWith("/api/", StringComparison.Ordinal))
             {
                 module.Handle(request, response, path);

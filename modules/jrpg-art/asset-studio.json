@@ -1,0 +1,39 @@
+{
+  "schema": "asset-studio/1",
+  "project": "jrpg-art",
+  "title": "Rusty Tales — Crystal Keep JRPG Art",
+  "mounts": {
+    "runtime": { "path": "." },
+    "source": { "path": "source" }
+  },
+  "stores": {
+    "sqlite": "source/.asset-studio/studio.sqlite3",
+    "conceptImages": "source/.asset-studio/concept-images"
+  },
+  "feed": {
+    "url": "http://192.168.1.10:8960/feed"
+  },
+  "catalog": {
+    "ignore": [".asset-studio", "source/.asset-studio", ".tales", "runs"],
+    "categories": [
+      { "id": "portraits", "label": "Portraits", "runtime": "portraits" },
+      { "id": "icons", "label": "Icons", "runtime": "icons" },
+      { "id": "backdrops", "label": "Backdrops", "runtime": "backdrops" },
+      { "id": "walls", "label": "Walls & Tiles", "runtime": "walls" },
+      { "id": "pictures", "label": "Pictures", "runtime": "pictures" },
+      { "id": "sprites", "label": "Sprites", "runtime": "sprites" },
+      { "id": "skins", "label": "UI Skins", "runtime": "skins" }
+    ]
+  },
+  "plugins": [
+    {
+      "id": "rusty-tales",
+      "label": "Rusty Tales Workbench Bridge",
+      "slots": ["inspector"],
+      "apiProxy": {
+        "prefix": "/ext/rusty-tales",
+        "targetUrl": "http://127.0.0.1:4173/m/jrpg-art"
+      }
+    }
+  ]
+}

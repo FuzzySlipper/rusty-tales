@@ -2,4 +2,6 @@
 # (the Engine's .rusty-exclude rule): what made the module but never runs, and
 # Windows thumbnail caches.
 source/**
+.asset-studio/**
+asset-studio.json
 **/Thumbs.db
