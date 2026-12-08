@@ -155,6 +155,27 @@ internal static partial class SessionProjection
             int? frontRowSize = runner.FrontRowSize();
             projection["map"] = runner.RenderPlayerMap(mapVisibility);
             projection["mapFog"] = MapFog(runner, mapVisibility);
+            if (runner.RenderPlayerTerrainMap(mapVisibility) is PlayerTerrainMap terrainMap)
+            {
+                projection["terrainMap"] = new JsonObject
+                {
+                    ["width"] = terrainMap.Width,
+                    ["height"] = terrainMap.Height,
+                    ["wrap"] = terrainMap.Wrap,
+                    ["party"] = new JsonObject
+                    {
+                        ["x"] = terrainMap.PartyX,
+                        ["y"] = terrainMap.PartyY,
+                        ["facing"] = Facings.Name(terrainMap.PartyFacing),
+                    },
+                    ["rows"] = new JsonArray(terrainMap.Rows.Select(r => (JsonNode)r).ToArray()),
+                    ["legend"] = new JsonObject(terrainMap.Legend.Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)kv.Value))),
+                };
+            }
+            else
+            {
+                projection["terrainMap"] = null;
+            }
             projection["clock"] = new JsonObject
             {
                 ["mode"] = clock.Mode,

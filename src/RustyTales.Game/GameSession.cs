@@ -858,7 +858,9 @@ internal sealed class GameSession(ModuleLibrary library)
     public void Open(string bundle, ulong seed, IReadOnlyList<string>? extensions = null)
     {
         Notes.Clear();
-        if (Campaigns.FirstOrDefault(campaign => campaign.Bundle == bundle) is not CampaignChoice choice)
+        if (Campaigns.FirstOrDefault(campaign =>
+            string.Equals(campaign.Bundle, bundle, StringComparison.Ordinal)
+            || string.Equals(campaign.Id, bundle, StringComparison.OrdinalIgnoreCase)) is not CampaignChoice choice)
         {
             Notes.Add($"'{bundle}' is not one of the campaigns offered.");
             return;
@@ -872,7 +874,7 @@ internal sealed class GameSession(ModuleLibrary library)
             return;
         }
 
-        if (LoadSet(bundle, extensions) is not ModuleSet set)
+        if (LoadSet(choice.Bundle, extensions) is not ModuleSet set)
         {
             return;
         }

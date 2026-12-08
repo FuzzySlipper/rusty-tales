@@ -33,6 +33,46 @@ public sealed record AreaMapVisibility(
     public bool IsExplored(int x, int y) => !Enabled || ExploredCells.Contains((x, y)) || VisibleCells.Contains((x, y));
 }
 
+/// <summary>Player-filtered 2D terrain grid with glyph legend for tilemap areas.</summary>
+public sealed record PlayerTerrainMap(
+    int Width,
+    int Height,
+    bool Wrap,
+    int PartyX,
+    int PartyY,
+    Facing PartyFacing,
+    IReadOnlyList<string> Rows,
+    IReadOnlyDictionary<string, string> Legend)
+{
+    /// <summary>Formats the terrain map with coordinate rulers and legend for console/CLI callers.</summary>
+    public string FormatText()
+    {
+        System.Text.StringBuilder sb = new();
+        sb.Append("    ");
+        for (int x = 0; x < Width; x++)
+        {
+            sb.Append((x % 10).ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        sb.AppendLine();
+        for (int y = 0; y < Rows.Count; y++)
+        {
+            sb.Append(y.ToString("D2", System.Globalization.CultureInfo.InvariantCulture));
+            sb.Append("  ");
+            sb.AppendLine(Rows[y]);
+        }
+
+        sb.Append("Legend: ");
+        sb.Append(string.Join(" | ", Legend.Select(kv => $"{kv.Key}={kv.Value}")));
+        if (Wrap)
+        {
+            sb.Append(" (wraps edges)");
+        }
+
+        return sb.ToString();
+    }
+}
+
 public sealed partial class CampaignRunner
 {
     private const int DefaultFirstPersonSightRadius = 5;
@@ -218,6 +258,77 @@ public sealed partial class CampaignRunner
         HashSet<(int X, int Y)> revealed = new(resolved.ExploredCells);
         revealed.UnionWith(resolved.VisibleCells);
         return map.Render(markers, playerView: true, revealed);
+    }
+
+    /// <summary>
+    /// Player-filtered terrain map for tilemap areas (respecting fog of war and darkness),
+    /// exposing revealed terrain/landmark glyphs and a human/agent-readable legend.
+    /// </summary>
+    public PlayerTerrainMap? RenderPlayerTerrainMap(AreaMapVisibility? visibility = null)
+    {
+        if (IsDarkAtParty() || !_rules.AreaTilemaps.TryGetValue(_state.Area, out ResolvedTilemap? tilemap))
+        {
+            return null;
+        }
+
+        AreaMapVisibility resolved = visibility ?? EvaluateMapVisibility(_state.Area);
+        bool wrap = _state.Area.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.GetBoolean();
+        List<string> rows = new(tilemap.Height);
+        Dictionary<char, TileGlyph> seen = [];
+
+        for (int y = 0; y < tilemap.Height; y++)
+        {
+            char[] row = new char[tilemap.Width];
+            for (int x = 0; x < tilemap.Width; x++)
+            {
+                bool revealed = !resolved.Enabled || resolved.IsExplored(x, y) || resolved.IsVisible(x, y);
+                if (!revealed)
+                {
+                    row[x] = ' ';
+                    continue;
+                }
+
+                TileGlyph? top = TopTileGlyphAt(tilemap, x, y);
+                if (top is not null)
+                {
+                    seen.TryAdd(top.Glyph, top);
+                }
+
+                row[x] = x == _state.X && y == _state.Y
+                    ? '@'
+                    : top?.Glyph ?? '.';
+            }
+
+            rows.Add(new string(row));
+        }
+
+        Dictionary<string, string> legend = new(StringComparer.Ordinal)
+        {
+            ["@"] = $"Party at [{_state.X}, {_state.Y}] facing {Facings.Name(_state.Facing)}",
+        };
+        foreach (TileGlyph glyph in seen.Values.OrderBy(g => g.Glyph))
+        {
+            bool passable = glyph.PassableWhenPath is string path
+                ? IsTrue(tilemap.Tileset.Definition, path)
+                : glyph.Passable;
+            legend[glyph.Glyph.ToString()] = passable ? glyph.Name : $"{glyph.Name} (blocked)";
+        }
+
+        return new PlayerTerrainMap(tilemap.Width, tilemap.Height, wrap, _state.X, _state.Y, _state.Facing, rows, legend);
+    }
+
+    private static TileGlyph? TopTileGlyphAt(ResolvedTilemap tilemap, int x, int y)
+    {
+        for (int i = tilemap.Layers.Count - 1; i >= 0; i--)
+        {
+            ResolvedTile tile = tilemap.Layers[i].At(x, y);
+            if (tile.Frame >= 0 && tilemap.Tileset.Tiles.TryGetValue(tile.Glyph, out TileGlyph? glyph))
+            {
+                return glyph;
+            }
+        }
+
+        return null;
     }
 
     private string FogOfWarMode(Definition area)

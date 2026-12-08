@@ -423,6 +423,16 @@ internal static class ConsoleCommands
                 return true;
 
             case "auto" or "manual":
+                if (words.Length == 2 && string.Equals(words[1], "all", StringComparison.OrdinalIgnoreCase))
+                {
+                    payload = new JsonObject
+                    {
+                        ["action"] = "combat-mode",
+                        ["mode"] = verb == "manual" ? "manual" : "auto",
+                    };
+                    return true;
+                }
+
                 string? ctrlActor = words.Length >= 2
                     ? ResolveCombatActor(session, combat, string.Join(' ', words[1..]), out notice)
                     : decision?.ActorId ?? combat.ActiveActorId;

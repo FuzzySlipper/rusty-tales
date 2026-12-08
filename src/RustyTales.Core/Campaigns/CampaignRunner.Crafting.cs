@@ -248,6 +248,50 @@ public sealed partial class CampaignRunner
         return labels;
     }
 
+    private Definition? FindRecipe(string query)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return null;
+        }
+
+        List<Definition> recipes = _rules.OfType(DefinitionTypes.Recipe).ToList();
+        if (recipes.FirstOrDefault(r =>
+            string.Equals(r.Id, query, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(r.QualifiedId, query, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(r.Name, query, StringComparison.OrdinalIgnoreCase)) is Definition exact)
+        {
+            return exact;
+        }
+
+        static string StripPrefix(string text)
+        {
+            foreach (string prefix in (string[])["mix_", "craft_", "mix ", "craft "])
+            {
+                if (text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && text.Length > prefix.Length)
+                {
+                    return text[prefix.Length..].Trim();
+                }
+            }
+
+            return text;
+        }
+
+        string normalized = query.Trim().Replace(' ', '_');
+        List<Definition> strippedMatches = recipes.Where(r =>
+            string.Equals(StripPrefix(r.Id), normalized, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(StripPrefix(r.Name), query.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+        if (strippedMatches.Count == 1)
+        {
+            return strippedMatches[0];
+        }
+
+        List<Definition> prefixMatches = recipes.Where(r =>
+            StripPrefix(r.Id).StartsWith(normalized, StringComparison.OrdinalIgnoreCase)
+            || StripPrefix(r.Name).StartsWith(query.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+        return prefixMatches.Count == 1 ? prefixMatches[0] : null;
+    }
+
     private void ListRecipes(List<PlayFact> facts)
     {
         IReadOnlyList<RecipeSummary> recipes = AvailableRecipes();
@@ -278,8 +322,9 @@ public sealed partial class CampaignRunner
         }
 
         int member = 1;
-        string query;
-        if (args.Length >= 2 && int.TryParse(args[0], out int parsedMember))
+        string fullQuery = string.Join(" ", args).Trim();
+        string query = fullQuery;
+        if (args.Length >= 2 && FindRecipe(fullQuery) is null && TryResolveMemberToken(_state.Party, args[0], out int parsedMember))
         {
             if (parsedMember < 1 || parsedMember > _state.Party.Count)
             {
@@ -290,15 +335,13 @@ public sealed partial class CampaignRunner
             member = parsedMember;
             query = string.Join(" ", args[1..]).Trim();
         }
-        else
+        else if (args.Length >= 2 && int.TryParse(args[0], out int rawNumber))
         {
-            query = string.Join(" ", args).Trim();
+            facts.Add(new RefusedFact($"{rawNumber} is not an active party member; members are 1 to {_state.Party.Count}."));
+            return;
         }
 
-        Definition? recipe = _rules.OfType(DefinitionTypes.Recipe).FirstOrDefault(r =>
-            string.Equals(r.Id, query, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(r.QualifiedId, query, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(r.Name, query, StringComparison.OrdinalIgnoreCase));
+        Definition? recipe = FindRecipe(query);
         if (recipe is null)
         {
             facts.Add(new RefusedFact($"there is no recipe '{query}'. Use `recipes` to list available recipes."));

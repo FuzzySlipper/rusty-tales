@@ -606,6 +606,9 @@ public sealed partial class CampaignRunner
             case "buy" when words.Length == 2 && int.TryParse(words[1], out int stock):
                 Buy(stock, facts);
                 break;
+            case "buy" when words.Length == 3 && int.TryParse(words[1], out int stockBatch) && int.TryParse(words[2], out int buyQty) && buyQty >= 1:
+                Buy(stockBatch, facts, buyQty);
+                break;
             case "sell" when words.Length == 2 && int.TryParse(words[1], out int carried):
                 Sell(carried, facts);
                 break;
@@ -795,8 +798,16 @@ public sealed partial class CampaignRunner
                 facts.Add(Look());
                 break;
             case "map" when words.Length == 1:
-                string renderedMap = RenderPlayerMap();
-                facts.Add(new TextFact(string.IsNullOrEmpty(renderedMap) ? "It is too dark to read the map." : renderedMap.TrimEnd('\n')));
+                if (RenderPlayerTerrainMap() is PlayerTerrainMap terrainMap)
+                {
+                    facts.Add(new TextFact(terrainMap.FormatText()));
+                }
+                else
+                {
+                    string renderedMap = RenderPlayerMap();
+                    facts.Add(new TextFact(string.IsNullOrEmpty(renderedMap) ? "It is too dark to read the map." : renderedMap.TrimEnd('\n')));
+                }
+
                 break;
             case "inspect" when words.Length == 1:
                 (int aheadX, int aheadY) = Map(_state.Area).StepFrom(_state.X, _state.Y, _state.Facing);
@@ -2821,6 +2832,26 @@ public sealed partial class CampaignRunner
         IReadOnlyList<ActiveActor> occupants = ActorsAt(_state.Area, x, y);
         if (occupants.Count == 0)
         {
+            if (_rules.AreaTilemaps.TryGetValue(_state.Area, out ResolvedTilemap? inspectTilemap))
+            {
+                bool passable = IsTilemapCellPassable(_state.Area, inspectTilemap, x, y, out TileGlyph? blocker);
+                TileGlyph? topGlyph = TopTileGlyphAt(inspectTilemap, x, y);
+                if (!passable)
+                {
+                    string blockedName = blocker?.Name ?? topGlyph?.Name ?? "blocked";
+                    facts.Add(new TextFact($"[{x}, {y}] ({distLabel}): {blockedName} (impassable){extraSuffix}."));
+                    return;
+                }
+
+                if (topGlyph is not null)
+                {
+                    facts.Add(new TextFact(extras.Count > 0
+                        ? $"[{x}, {y}] ({distLabel}): {topGlyph.Name}; {string.Join("; ", extras)}."
+                        : $"[{x}, {y}] ({distLabel}) is visible and clear ({topGlyph.Name})."));
+                    return;
+                }
+            }
+
             facts.Add(new TextFact(extras.Count > 0
                 ? $"[{x}, {y}] ({distLabel}): {string.Join("; ", extras)}."
                 : $"[{x}, {y}] ({distLabel}) is visible and clear."));

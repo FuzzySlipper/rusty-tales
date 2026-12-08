@@ -1,0 +1,150 @@
+# Solo Agent Playthrough Guide (Experimental)
+
+This guide covers pointing an external AI agent (or human keyboard-only
+playtester) at a running Rusty Tales campaign to play **solo** from start to
+finish through the `tales live` CLI — useful for blind playtesting, UX/feedback
+sweeps, and cross-provider evaluation.
+
+For co-op pair-gaming where a human shares the table with a seated companion,
+see [pair-gaming-sherpa.md](pair-gaming-sherpa.md).
+
+---
+
+## 1. Launch the Game (Operator / Host side)
+
+Start the Game with `--live-debug` and an explicit `--instance` name. If you
+want to load campaigns from another workspace (such as `../classic-tales`),
+pass `TALES_WORKSPACES`:
+
+```bash
+# Start the Game (bundled modules + optional extra workspace)
+TALES_WORKSPACES=/home/agent/dev/classic-tales \
+  rusty dev start --output stream --live-debug --instance solo-play --port 0
+
+# Optional: inspect available campaigns and pre-start one before handing off
+tales live list
+tales live act '{"action":"open","campaign":"britannia-cover","seed":"7"}' --instance solo-play
+# Or auto-roll a valid party and jump straight into play:
+tales live cmd --instance solo-play tales.start sample-crypt 3
+```
+
+- **Opening campaigns:** `{"action":"open","campaign":"<id>","seed":"<n>"}`
+  accepts either a campaign's short `id` (e.g. `britannia-cover`,
+  `sample-crypt`) or its full `bundle` path.
+- **Fast CLI calls:** During long playthroughs (100+ commands), invoke the
+  built CLI binary directly (`src/RustyTales.Cli/bin/Debug/net10.0/tales`)
+  instead of `dotnet run` so each turn takes milliseconds instead of seconds.
+- **Teardown:** Stop the instance cleanly when done:
+  `rusty dev stop --instance solo-play`.
+
+---
+
+## 2. Player-facing CLI surface
+
+Give a blind playtesting agent **only** these commands — keep dev/authoring
+shortcuts (`tales live cmd`, `tales.goto`, `tales.tp`, `tales.event`,
+`tales.heal`, `tales.state`) strictly out of the agent's toolkit:
+
+| Purpose | Command |
+| --- | --- |
+| Discover running Game instances | `tales live list [--json]` |
+| Read compact screen summary (default) | `tales live observe --instance <id> [--json]` |
+| Read specific sections | `tales live observe --section <keys> --instance <id> [--json]` |
+| Run any exploration, shop, inventory, or combat command | `tales live play "<command>" --instance <id> [--json]` |
+| Dispatch a structured `tales.command.v1` JSON payload | `tales live act '<json>' --instance <id> [--json]` |
+| Optional per-session scratchpad / mini-wiki | `tales notes list\|get\|set\|tag\|search\|delete --session <name> [--json]` |
+
+### Key `observe --section` keys
+
+- **`summary` (default):** screen, status, notes, `hud`, `position`,
+  `terrainMap` (on 2D tilemap areas), `menu`, `ask`, `actors`, active
+  shop/temple/tavern/vault/training, `campaignActions`, `party`, recent `log`,
+  and compact `fight` (trimmed pathfinding arrays).
+- **Navigation & sight:** `position`, `terrainMap` (2D overhead terrain &
+  landmark glyphs with fog-of-war and a legend), `map` (3D edge-wall ASCII map),
+  `mapFog`, `actors`, `interactions`.
+- **State & progression:** `hud`, `party`, `packs`, `recipes`, `codex`,
+  `commands`, `campaignActions`, `elapsedSteps`, `ended`.
+- **Combat:** `fight` (full tactical grid, terrain, combatants, legal actions,
+  targets, and movement paths).
+
+### Common `tales live play` commands
+
+- **Explore:** `north`/`south`/`east`/`west` (2D overhead),
+  `forward`/`back`/`left`/`right`/`around` (3D first-person), `look`, `map`,
+  `inspect [dir | x y]`, `search [dir]`, `open [dir]`, `interact [dir]`.
+- **NPCs & choices:** `talk [name|dir]`, `ask <topic>`, `bye`, `choose <n>`,
+  `act <campaign-action-id>` (e.g. `act camp`, `act disembark`).
+- **Gear, shops & crafting:** `inv [member|close]`, `equip <member> <item|C5>`,
+  `unequip <member> <item|slot>`, `move <from> <to>`, `use <member> <item>`,
+  `cast <member> <spell> [target]`, `buy <n> [qty]`, `sell <n>`, `leave`,
+  `recipes`, `mix <recipe>` (supports full ID, display name, or unique
+  shorthand like `mix light`).
+- **Combat:** `inspect`, `attack <target>`, `act <action> [target]`,
+  `move <x,y>`, `end`, `auto [actor|all]`, `manual [actor|all]`,
+  `combatmode <auto|manual> [member]`, `continue` (once combat ends).
+- **Saves:** `save <slot>` and `load <slot>` (lowercase letters, digits, and
+  hyphens, starting with a letter — e.g. `slot-1`, `before-boss`).
+
+---
+
+## 3. Baseline solo virtual-player prompt (mechanics only)
+
+Use this minimal prompt for blind solo playthroughs. It defines the rules and
+CLI contract without prescribing strategy, personality, or spoilers:
+
+```text
+You are an independent blind playtester playing a live Rusty Tales campaign
+solo through the CLI.
+
+Setup:
+- Live instance: `--instance <instance>`
+- CLI binary: `<path-to-tales> live ... --instance <instance>`
+- Start by running `tales live --help` and `tales live observe --instance <instance>`.
+- Optional scratchpad (never injected automatically):
+  `tales notes list|get|set|tag|search|delete --session <notes-session>`
+
+Strict blind-play rules:
+- Do NOT read, search, or list module JSON, source code, tests, or docs.
+- Do NOT use dev cheat commands (`tales.goto`, `tales.tp`, `tales.event`,
+  `tales.heal`, `tales.state`). Play strictly through `observe`, `play`, and `act`.
+
+Operating loop:
+- Observe first (`observe` / `observe --section ...`). On 2D overhead maps,
+  check `terrainMap` (or `play map`) for revealed terrain, landmarks, and
+  coordinates. On 3D dungeons, use `map`, `look`, and `inspect`.
+- Act with `tales live play "<cmd>"` (or `tales live act '<json>'`).
+- Read the output and refusals carefully; never retry a refused command blindly.
+  Re-observe after consequential actions (area transitions, menus, combat).
+- Use `save <slot>` before risky encounters or dungeons so you can recover
+  cleanly if the party wipes.
+
+Goal:
+<state the concrete campaign completion target or playtest objective here>
+```
+
+---
+
+## 4. Optional exit interview template
+
+When running a solo playthrough to evaluate controls, CLI ergonomics, or module
+design, ask the agent to drop a candid Markdown writeup at the end (which can
+then be posted to the `rusty-tales` feedback thread):
+
+```markdown
+## 1. Outcome & Final State
+- Cleared goal or stopped where (with final `hud`, `party`, `elapsedSteps`,
+  key items/relics, combats fought).
+
+## 2. What Worked Smoothly
+- Commands, `observe` sections, map/NPC/shop/recipe/combat readouts that were
+  clear on the first try.
+
+## 3. Difficulties, Friction & Bugs Encountered
+- Exact moments of confusion, guessed syntax, missing information in `observe`
+  or `play`, navigation/combat friction, or bugs (quoting exact commands and
+  outputs).
+
+## 4. Prioritized Suggestions for Polish
+- P0 (blockers/bugs), P1 (major friction), P2/P3 (quality-of-life).
+```

@@ -141,7 +141,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
         "uiScale", "layoutParts", "modules", "stable", "workbench", "table", "tableChat", "you", "waiting", "pendingTurn", "campaigns",
         "hosting", "seed", "extensions", "campaignName", "rulesetId", "rulesetTitle", "importPolicy",
         "partySize", "races", "classes", "creation", "draftScores", "items", "portraits", "party",
-        "fight", "position", "map", "mapFog", "clock", "projectiles", "menu", "ask", "actors", "hostiles", "sky", "interactions", "lighting", "recipes", "hud", "campaignActions", "codex",
+        "fight", "position", "map", "mapFog", "terrainMap", "clock", "projectiles", "menu", "ask", "actors", "hostiles", "sky", "interactions", "lighting", "recipes", "hud", "campaignActions", "codex",
         "commands", "elapsedDays", "elapsedSteps", "training", "reclassClasses", "tavern", "vault",
         "strandedHere", "shop", "temple", "inventory", "packs", "ended", "log", "picture", "music",
         "viewEvent", "viewOptions", "view",
@@ -233,7 +233,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
                 Copy("campaignName", "rulesetTitle", "partySize", "party", "draftScores", "races", "classes", "hosting");
                 break;
             case Screen.Play:
-                Copy("position", "ended", "menu", "ask", "actors", "shop", "temple", "tavern", "vault", "training", "campaignActions", "party");
+                Copy("position", "ended", "hud", "terrainMap", "menu", "ask", "actors", "shop", "temple", "tavern", "vault", "training", "campaignActions", "party");
                 if (projection["log"] is JsonArray fullLog)
                 {
                     summary["log"] = new JsonArray(fullLog.TakeLast(12).Select(item => item?.DeepClone()).ToArray());

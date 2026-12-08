@@ -166,7 +166,7 @@ public sealed partial class CampaignRunner
         return carried;
     }
 
-    private void Buy(int number, List<PlayFact> facts)
+    private void Buy(int number, List<PlayFact> facts, int quantity = 1)
     {
         if (_state.PendingShop is not Definition shop)
         {
@@ -174,40 +174,49 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        List<(ShopOffer Offer, Definition? StockVariable)> stock = StockEntries(shop);
-        if (number < 1 || number > stock.Count)
+        int bought = 0;
+        for (int i = 0; i < quantity; i++)
         {
-            facts.Add(new RefusedFact($"{number} is not stock offered by this shop; use status to see buy numbers."));
-            return;
+            List<(ShopOffer Offer, Definition? StockVariable)> stock = StockEntries(shop);
+            if (number < 1 || number > stock.Count)
+            {
+                facts.Add(new RefusedFact($"{number} is not stock offered by this shop; use status to see buy numbers."));
+                return;
+            }
+
+            (ShopOffer offer, Definition? stockVariable) = stock[number - 1];
+            if (offer.Remaining is 0)
+            {
+                facts.Add(new RefusedFact($"{offer.Item.Name} is sold out."));
+                break;
+            }
+
+            if (!HasRoom())
+            {
+                facts.Add(new RefusedFact($"there is no room for {offer.Item.Name}: {RoomGuidance()}"));
+                break;
+            }
+
+            if (!CanPay(shop, offer.Item.Name, offer.Currency, offer.Price, facts))
+            {
+                break;
+            }
+
+            CurrencyLedger.Pay(_state.Party, offer.Currency.Id, offer.Price, _rules.CurrencyExchange);
+            Packs.Stow(_state, offer.Item);
+            if (stockVariable is Definition variable && offer.Remaining is decimal remaining)
+            {
+                DecrementStock(variable, remaining);
+            }
+
+            bought++;
+            facts.Add(new TradeFact(true, offer.Item.Name, offer.Currency, offer.Price));
         }
 
-        (ShopOffer offer, Definition? stockVariable) = stock[number - 1];
-        if (offer.Remaining is 0)
+        if (bought > 0)
         {
-            facts.Add(new RefusedFact($"{offer.Item.Name} is sold out."));
-            return;
+            facts.Add(Shop()!);
         }
-
-        if (!HasRoom())
-        {
-            facts.Add(new RefusedFact($"there is no room for {offer.Item.Name}: {RoomGuidance()}"));
-            return;
-        }
-
-        if (!CanPay(shop, offer.Item.Name, offer.Currency, offer.Price, facts))
-        {
-            return;
-        }
-
-        CurrencyLedger.Pay(_state.Party, offer.Currency.Id, offer.Price, _rules.CurrencyExchange);
-        Packs.Stow(_state, offer.Item);
-        if (stockVariable is Definition variable && offer.Remaining is decimal remaining)
-        {
-            DecrementStock(variable, remaining);
-        }
-
-        facts.Add(new TradeFact(true, offer.Item.Name, offer.Currency, offer.Price));
-        facts.Add(Shop()!);
     }
 
     private void Sell(int number, List<PlayFact> facts)

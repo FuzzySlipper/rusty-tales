@@ -40,14 +40,15 @@ internal static class LiveCommand
         Observe sections (--section):
           summary (default: compact screen-appropriate readout, trimmed combat paths)
           all     (full SessionProjection JSON)
-          Or comma-separated keys: screen,status,notes,pendingTurn,position,map,log,menu,ask,actors,
+          Or comma-separated keys: screen,status,notes,pendingTurn,hud,position,map,terrainMap,log,menu,ask,actors,
           party,packs,inventory,shop,temple,tavern,vault,commands,fight,campaigns,table,hosting
 
         Play commands (`tales live play`):
           Works in both exploration and combat, printing the new log/menu/refusal inline:
-          forward, north/east/south/west, look, search, talk, ask <topic>, choose <n>,
-          inv [member|close], equip party1 C5, move A1 1/worn, save [slot], say <msg>, help,
-          inspect, attack Skeleton 2, act <action> <target>, move <x,y>, end, auto, continue
+          forward, north/east/south/west, look, map, inspect [dir|x y], search, talk, ask <topic>, choose <n>,
+          recipes, mix <recipe>, buy <n> [qty], inv [member|close], equip party1 C5, move A1 1/worn,
+          combatmode <auto|manual> [member], save [slot], load [slot], say <msg>, help,
+          attack Skeleton 2, act <action> <target>, move <x,y>, end, auto [actor|all], continue
 
         Act payloads (`tales live act`, tales.command.v1 JSON):
           {"action":"open","campaign":"ultima-vale","seed":"7"}
