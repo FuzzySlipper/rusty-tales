@@ -1,8 +1,8 @@
 {
   "schema": "asset-studio-embed-export/1",
-  "exportedAt": "2026-12-07T06:13:12Z",
+  "exportedAt": "2026-12-08T00:50:04Z",
   "source": {
-    "commit": "a609ef78b456",
+    "commit": "205bcc92295e",
     "dirty": true
   },
   "bundles": [
@@ -14,8 +14,8 @@
   "files": [
     {
       "name": "media-viewer.bundle.mjs",
-      "bytes": 23803,
-      "sha256": "f214f88e47410a3cc8a57ca34ec1331b2b715197899990254262b1e1ac5af0ac"
+      "bytes": 24564,
+      "sha256": "b88f1bd32d24055ab04423de874835671b6f793c81eec89fe6e2d685c399c173"
     },
     {
       "name": "media-viewer.css",
@@ -24,8 +24,8 @@
     },
     {
       "name": "mesh-viewer.bundle.mjs",
-      "bytes": 830240,
-      "sha256": "a3eaeed9162a02ef828316df1f6fe18fa9ec3c37053337aa3843850bc894d93a"
+      "bytes": 830522,
+      "sha256": "bfea88890b93ba94565fa616c0d9e5cd17bcce87245d8d72017535f1bb067676"
     },
     {
       "name": "mesh-viewer.css",

@@ -90,6 +90,15 @@ desktop Game and any future web client produce identical seeded rolls and saves.
   `tales schema puppets` (`tales puppet new`, `pick`, `export-sheet --puppet`,
   `rebuild`). Ship rigs whose audit is `ok`; record fixes with `pick --pivot`
   instead of editing measured numbers.
+- **Asset Studio (`studio` CLI & Unified Hub)**: Art modules (`wizardry-art`,
+  `jrpg-art`, `placeholder-art`) include an `asset-studio.json` manifest (excluded
+  from `.rpak` bundles via `.rusty-exclude`) for the unified Asset Studio Hub
+  (`http://192.168.1.10:7860/`) and `studio` CLI (`studio style`, `studio icon`,
+  `studio portrait`, `studio attachment`, `studio fx`, `studio serve`).
+  `tales workbench` embeds zero-server Asset Studio viewers (`<as-vdtm-viewer>`,
+  `<as-mesh-viewer>`, `<as-sprite-player>`, `<as-tileset-tester>`) vendored under
+  `src/RustyTales.Cli/Workbench/vendor/asset-studio/` (updated via
+  `studio export-embed`).
 - Rules belong in ruleset data, not in C#. If Core code mentions a specific
   class, spell, stat name or edition, that's a bug unless it's a fixture.
 - First-party modules may adapt content released under an open licence that

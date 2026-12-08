@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Rusty Tales Workbench</title>
   <link rel="stylesheet" href="workbench.css" />
+  <link rel="stylesheet" href="vendor/asset-studio/vdtm-viewer.css" />
+  <link rel="stylesheet" href="vendor/asset-studio/mesh-viewer.css" />
+  <link rel="stylesheet" href="vendor/asset-studio/media-viewer.css" />
 </head>
 <body>
   <div class="app">
@@ -40,6 +43,7 @@
           <select id="module-switch" class="select-input module-switch-select" aria-label="Module"></select>
         </label>
         <span id="reload-status" class="reload-status"></span>
+        <a id="btn-asset-studio-hub" class="btn btn-sm" href="http://192.168.1.10:7860/" target="_blank" rel="noopener" title="Open this module's art &amp; pipelines in the unified Asset Studio Hub">Asset Studio ↗</a>
         <button id="btn-reload" class="btn btn-primary" title="Reload module files from disk">↻ Reload</button>
       </div>
     </header>
@@ -388,7 +392,8 @@
                 </label>
               </div>
               <div class="playtest-launch-actions">
-                <button id="btn-pup-launch" class="btn btn-primary" type="button">▶ Launch Puppet Studio</button>
+                <a id="btn-pup-hub" class="btn btn-primary" href="http://192.168.1.10:7860/?tab=pipelines" target="_blank" rel="noopener">✦ Open in Asset Studio Hub ↗</a>
+                <button id="btn-pup-launch" class="btn" type="button">▶ Launch Legacy Puppet Studio</button>
                 <button id="btn-pup-refresh" class="btn" type="button">↻ Rescan</button>
                 <button class="btn pup-bake" type="button">Bake previews</button>
               </div>
@@ -545,6 +550,9 @@
       </aside>
     </div>
   </div>
+  <script type="module" src="vendor/asset-studio/vdtm-viewer.bundle.mjs"></script>
+  <script type="module" src="vendor/asset-studio/mesh-viewer.bundle.mjs"></script>
+  <script type="module" src="vendor/asset-studio/media-viewer.bundle.mjs"></script>
   <script src="workbench.js"></script>
 </body>
 </html>

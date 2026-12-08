@@ -22,7 +22,8 @@
       { "id": "walls", "label": "Walls & Tiles", "runtime": "walls" },
       { "id": "pictures", "label": "Pictures", "runtime": "pictures" },
       { "id": "sprites", "label": "Sprites", "runtime": "sprites" },
-      { "id": "skins", "label": "UI Skins", "runtime": "skins" }
+      { "id": "skins", "label": "UI Skins", "runtime": "skins" },
+      { "id": "fonts", "label": "Fonts", "runtime": "fonts" }
     ]
   },
   "plugins": [

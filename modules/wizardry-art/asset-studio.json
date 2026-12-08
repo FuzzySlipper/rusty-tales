@@ -36,7 +36,8 @@
       { "id": "skins", "label": "UI Skins", "runtime": "skins" },
       { "id": "prefabs", "label": "Prefabs", "runtime": "prefabs", "authoring": "source/prefabs" },
       { "id": "attachments", "label": "Attachments", "runtime": "attachments", "authoring": "source/attachments" },
-      { "id": "fx", "label": "Spell & Combat FX", "runtime": "fx", "authoring": "source/fx" }
+      { "id": "fx", "label": "Spell & Combat FX", "runtime": "fx", "authoring": "source/fx" },
+      { "id": "fonts", "label": "Fonts", "runtime": "fonts" }
     ]
   },
   "pipelines": {

@@ -167,6 +167,12 @@ internal sealed partial class WorkbenchModule : IDisposable
             return;
         }
 
+        if (path.StartsWith("/api/module-file/", StringComparison.Ordinal))
+        {
+            HandleModuleFile(path["/api/module-file/".Length..], response);
+            return;
+        }
+
         WriteJson(response, 404, new { ok = false, error = $"Unknown endpoint '{path}'." });
     }
 
@@ -922,13 +928,69 @@ internal sealed partial class WorkbenchModule : IDisposable
         response.OutputStream.Write(bytes, 0, bytes.Length);
     }
 
+    private void HandleModuleFile(string tail, HttpListenerResponse response)
+    {
+        string[] parts = tail.Split('/', 2, StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length != 2)
+        {
+            WriteJson(response, 400, new { ok = false, error = "Expected /api/module-file/<module>/<relative-path>." });
+            return;
+        }
+
+        string moduleId = Uri.UnescapeDataString(parts[0]);
+        string relativeFile = Uri.UnescapeDataString(parts[1]).Replace('\\', '/').TrimStart('/');
+        if (string.IsNullOrEmpty(relativeFile) || relativeFile.Contains("..", StringComparison.Ordinal))
+        {
+            WriteJson(response, 400, new { ok = false, error = "Invalid relative file path." });
+            return;
+        }
+
+        ModuleSet set;
+        lock (_stateLock)
+        {
+            set = _set;
+        }
+
+        ModuleManifest? manifest = set.LoadOrder.Select(m => m.Manifest).FirstOrDefault(m => m.Id == moduleId);
+        if (manifest is null)
+        {
+            WriteJson(response, 404, new { ok = false, error = $"Module '{moduleId}' was not found." });
+            return;
+        }
+
+        byte[] bytes;
+        try
+        {
+            bytes = manifest.Source.Read(relativeFile);
+        }
+        catch (Exception exception) when (exception is IOException or FileNotFoundException)
+        {
+            WriteJson(response, 404, new { ok = false, error = exception.Message });
+            return;
+        }
+
+        response.StatusCode = 200;
+        response.ContentType = ContentTypeFor(relativeFile);
+        response.Headers["Cache-Control"] = "no-cache";
+        response.ContentLength64 = bytes.Length;
+        response.OutputStream.Write(bytes, 0, bytes.Length);
+    }
+
     private static string ContentTypeFor(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {
         ".png" => "image/png",
+        ".webp" => "image/webp",
+        ".jpg" or ".jpeg" => "image/jpeg",
         ".webm" => "video/webm",
         ".ogg" or ".oga" or ".opus" => "audio/ogg",
         ".wav" => "audio/wav",
         ".flac" => "audio/flac",
+        ".glb" => "model/gltf-binary",
+        ".gltf" => "model/gltf+json",
+        ".ttf" => "font/ttf",
+        ".otf" => "font/otf",
+        ".woff" => "font/woff",
+        ".woff2" => "font/woff2",
         ".json" => "application/json; charset=utf-8",
         _ => "application/octet-stream",
     };

@@ -499,9 +499,37 @@
     renderIssues();
   }
 
+  function resolveAssetStudioProject() {
+    const g = state.graph;
+    if (!g) return "";
+    if (g.module?.kind === "asset") return g.module.id;
+    const artDep = (g.dependencies || []).find((d) => d.kind === "asset");
+    return artDep ? artDep.id : (g.module?.id || "");
+  }
+
+  function assetStudioHubUrl(tab) {
+    const pid = resolveAssetStudioProject();
+    const base = `${window.location.protocol}//${window.location.hostname}:7860/`;
+    const params = new URLSearchParams();
+    if (pid) params.set("p", pid);
+    if (tab) params.set("tab", tab);
+    const qs = params.toString();
+    return qs ? `${base}?${qs}` : base;
+  }
+
+  function moduleFileUrl(moduleId, relPath) {
+    if (!moduleId || !relPath) return "";
+    const clean = relPath.replace(/^\/+/, "");
+    return `api/module-file/${encodeURIComponent(moduleId)}/${clean.split("/").map(encodeURIComponent).join("/")}`;
+  }
+
   function renderHeader() {
     const g = state.graph;
     document.title = `${g.module.title} — Rusty Tales Workbench`;
+    const hubLink = document.getElementById("btn-asset-studio-hub");
+    if (hubLink) hubLink.href = assetStudioHubUrl();
+    const pupHubLink = document.getElementById("btn-pup-hub");
+    if (pupHubLink) pupHubLink.href = assetStudioHubUrl("pipelines");
     document.getElementById("module-title").textContent = g.module.title;
     document.getElementById("module-kind").textContent = g.module.kind;
     document.getElementById("module-version").textContent = `${g.module.id} ${g.module.version}`;
@@ -2486,6 +2514,26 @@
     if (att.spriteAsset) {
       const prev = makeAssetPreviewSection("Attachment Sprite", att.spriteAsset);
       if (prev) sections.push(prev);
+    }
+
+    const attMod = att.id.includes(":") ? att.id.split(":", 1)[0] : (state.graph?.module?.id || "");
+    if (att.meshFile && att.meshFile.toLowerCase().endsWith(".glb")) {
+      const meshSec = el("div", { class: "insp-section" });
+      meshSec.appendChild(el("h4", {}, "3D Mesh Preview (Zero-Server Asset Studio Viewer)"));
+      const viewer = document.createElement("as-mesh-viewer");
+      viewer.setAttribute("src", moduleFileUrl(attMod, att.meshFile));
+      viewer.style.cssText = "display:block;width:100%;height:260px;border-radius:6px;overflow:hidden;border:1px solid var(--border)";
+      meshSec.appendChild(viewer);
+      sections.push(meshSec);
+    }
+    if (att.vdtmFile) {
+      const vdtmSec = el("div", { class: "insp-section" });
+      vdtmSec.appendChild(el("h4", {}, "VDTM Puppet Preview (Zero-Server Asset Studio Viewer)"));
+      const viewer = document.createElement("as-vdtm-viewer");
+      viewer.setAttribute("src", moduleFileUrl(attMod, att.vdtmFile));
+      viewer.style.cssText = "display:block;width:100%;height:280px;border-radius:6px;overflow:hidden;border:1px solid var(--border)";
+      vdtmSec.appendChild(viewer);
+      sections.push(vdtmSec);
     }
 
     // Direct-fix Grip / Offset / Rotation / Scale / FX Offset Nudge Bench
