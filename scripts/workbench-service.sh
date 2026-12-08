@@ -24,10 +24,12 @@ case "${1:-}" in
     shift
     port=4173
     host=0.0.0.0
+    extra_modules=()
     while [[ $# -gt 0 ]]; do
       case "$1" in
         --port) port=$2; shift 2 ;;
         --host) host=$2; shift 2 ;;
+        --modules) extra_modules+=(--modules "$2"); shift 2 ;;
         *) echo "Unknown option '$1'." >&2; exit 2 ;;
       esac
     done
@@ -43,7 +45,7 @@ Type=simple
 Environment=DOTNET_ROOT=%h/.dotnet
 Environment=PATH=%h/.dotnet:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 WorkingDirectory=$repo
-ExecStart=$repo/scripts/workbench-service.sh run --modules $repo/modules --host $host --port $port
+ExecStart=$repo/scripts/workbench-service.sh run --modules $repo/modules ${extra_modules[*]} --host $host --port $port
 Restart=on-failure
 RestartSec=5
 

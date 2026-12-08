@@ -424,5 +424,13 @@ public sealed class WorkbenchGraphTests
         using JsonDocument stopJson = JsonDocument.Parse(await stopResp.Content.ReadAsStringAsync());
         Assert.True(stopJson.RootElement.GetProperty("ok").GetBoolean());
         Assert.False(stopJson.RootElement.GetProperty("stopped").GetBoolean());
+
+        // 5. Asset Studio Hub playtest plugin ESM module is served under /m/<id>/plugin/playtest.mjs
+        using HttpResponseMessage pluginResp = await http.GetAsync("/m/sample-crypt/plugin/playtest.mjs");
+        Assert.Equal(HttpStatusCode.OK, pluginResp.StatusCode);
+        Assert.Equal("text/javascript", pluginResp.Content.Headers.ContentType?.MediaType);
+        string pluginJs = await pluginResp.Content.ReadAsStringAsync();
+        Assert.Contains("export function mount(", pluginJs, StringComparison.Ordinal);
+        Assert.Contains("/api/playtest/status", pluginJs, StringComparison.Ordinal);
     }
 }

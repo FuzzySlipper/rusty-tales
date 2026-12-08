@@ -47,7 +47,10 @@
     {
       "id": "rusty-tales",
       "label": "Rusty Tales Workbench Bridge",
-      "slots": ["inspector", "live-stage"],
+      "tabLabel": "Playtest",
+      "icon": "🎮",
+      "uiModule": "plugin/playtest.mjs",
+      "slots": ["inspector", "live-stage", "tab", "playtest"],
       "apiProxy": {
         "prefix": "/ext/rusty-tales",
         "targetUrl": "http://127.0.0.1:4173/m/wizardry-art"

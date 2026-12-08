@@ -28,6 +28,10 @@
     <EmbeddedResource Include="Workbench/vendor/asset-studio/*">
       <LogicalName>RustyTales.Cli.Workbench.vendor.asset-studio.%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
+    <!-- Asset Studio Hub plugin UI modules served by `tales workbench`. -->
+    <EmbeddedResource Include="Workbench/plugin/*">
+      <LogicalName>RustyTales.Cli.Workbench.plugin.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
     <!-- module pack runs the pinned pair's own rusty when it is installed here. -->
     <AssemblyMetadata Include="RustyEnginePairRusty" Value="$(RustyEngineCache)/pairs/$(RustyEnginePackageVersion)/runtime-pack/bin/rusty" />
     <PackageReference Include="Rusty.Engine" Version="[$(RustyEnginePackageVersion)]" />

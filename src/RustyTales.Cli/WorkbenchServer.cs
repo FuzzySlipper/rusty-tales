@@ -343,6 +343,25 @@ internal sealed class WorkbenchServer : IDisposable
                 }
             }
 
+            const string pluginPrefix = "/plugin/";
+            if (path.StartsWith(pluginPrefix, StringComparison.Ordinal))
+            {
+                string fileName = path[pluginPrefix.Length..];
+                if (!string.IsNullOrEmpty(fileName) && !fileName.Contains('/') && !fileName.Contains(".."))
+                {
+                    string ct = Path.GetExtension(fileName).ToLowerInvariant() switch
+                    {
+                        ".mjs" or ".js" => "text/javascript; charset=utf-8",
+                        ".css" => "text/css; charset=utf-8",
+                        ".json" => "application/json; charset=utf-8",
+                        _ => "application/octet-stream",
+                    };
+                    response.Headers["Access-Control-Allow-Origin"] = "*";
+                    WriteEmbedded(response, $"plugin.{fileName}", ct);
+                    return;
+                }
+            }
+
             if (path.StartsWith("/api/", StringComparison.Ordinal))
             {
                 module.Handle(request, response, path);
@@ -391,6 +410,7 @@ internal sealed class WorkbenchServer : IDisposable
                 kind = entry.Manifest.Kind.ToString().ToLowerInvariant(),
                 title = entry.Manifest.Title,
                 version = entry.Manifest.Version.ToString(),
+                requires = entry.Manifest.Requires.Select(r => r.Id),
                 path = entry.Path,
                 url = ModuleUrl(entry.Manifest.Id),
                 open = open.Contains(entry.Manifest.Id),
