@@ -502,9 +502,14 @@
   function resolveAssetStudioProject() {
     const g = state.graph;
     if (!g) return "";
-    if (g.module?.kind === "asset") return g.module.id;
-    const artDep = (g.dependencies || []).find((d) => d.kind === "asset");
-    return artDep ? artDep.id : (g.module?.id || "");
+    if (g.module?.kind === "assets") return g.module.id;
+    const artDeps = (g.dependencies || []).filter((d) => d.kind === "assets");
+    if (artDeps.length > 0) {
+      const stem = (g.module?.id || "").replace(/-(?:cover|delve|rules)$/, "");
+      const matched = artDeps.find((d) => d.id === `${stem}-art`) || artDeps[artDeps.length - 1];
+      return matched.id;
+    }
+    return g.module?.id || "";
   }
 
   function assetStudioHubUrl(tab) {
