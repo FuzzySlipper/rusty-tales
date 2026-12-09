@@ -152,7 +152,19 @@ public static class GenerationTypes
         ],
         """{ "id": "exit", "step": "place", "feature": "exit", "pick": "best", "weight": "cell.distance.entry" }""");
 
-    public static IReadOnlyList<DefinitionType> Steps { get; } = [Fill, Noise, Cellular, Regions, Rooms, Connect, Stamp, Scatter, Place];
+    public static DefinitionType Wfc { get; } = new(
+        "wfc",
+        "Wave function collapse (the simple tiled model): fills the cells where \"where\" holds with tiles, which are terrains, so that every two cells side by side are a pair the rules allow. The cell with the fewest tiles left is decided first (ties drawn at random), its tile drawn by weight, and the choice narrows the cells around it. Cells it doesn't fill, locked ones included, keep their terrain, and those holding one of its tiles narrow their neighbours too. When the rules leave a cell no tile it starts again with fresh draws; when every try fails, so does the attempt.",
+        [
+            new("example", new ListKind(new TextKind()), false, "Rows of terrain glyphs to learn from: every two glyphs side by side, or one above the other, are a pair the layer may place the same way round. A space is no tile and teaches nothing. Rows are as wide as each other."),
+            new("neighbours", new MapKind(new TextKind(), new ListKind(new TextKind())), false, "Terrains that may sit next to each other either way round and in any direction, such as { \"water\": [\"water\", \"reeds\"] }; a terrain next to itself is listed too. Adds to what example teaches."),
+            new("weights", new MapKind(new TextKind(), CellNumber), false, "How likely each tile is when a cell is decided, read per cell before the layer starts, such as { \"water\": \"if cell.value.wet > 0.6 then 8 else 0\" }. Without an entry, a tile weighs the number of times example shows it (1 if it doesn't). A tile weighing 0 or less is never placed on that cell."),
+            new("tries", new IntegerKind(), false, "Fresh starts after a contradiction before the attempt fails (default 10)."),
+            Where,
+        ],
+        """{ "id": "shore", "step": "wfc", "example": ["~~ff gg", "~ffggTT", "ffgggTT"], "weights": { "water": "if cell.value.wet > 0.6 then 6 else 0" } }""");
+
+    public static IReadOnlyList<DefinitionType> Steps { get; } = [Fill, Noise, Cellular, Regions, Rooms, Connect, Stamp, Scatter, Place, Wfc];
 
     public static DefinitionType ValueNoise { get; } = new(
         "value",

@@ -163,3 +163,54 @@ $ tales gen run wildwood --module modules/ultima-vale --seed 3 --param depth=2
 error[usage] 'depth' is not a parameter of ultima-vale:wildwood. It declares: density.
 [exit 2]
 
+$ tales gen run brookside --module modules/ultima-vale --seed 1 --through meadow
+ultima-vale:brookside, seed 1, instance main: attempt 1, through layer meadow
+
+canvas:
+  gggggggf~fgggggfgTTgfg
+  ggggggggfgggggfgTTgffg
+  TgggggggfffggggggTTgfg
+  Tgggggggf~~fffffggTTgg
+  gggggfffgf~~fgfggTTggg
+  ggggfgfggfffgTggTTTggg
+  ggfggTgTTgggTTTTTTTggg
+  ggfggggggTTTgTTTTTTggg
+  gggggggfgTTgfgTTTggfff
+  gTTgggggggggffgggggggf
+  gTTTTggggggggfgggfffgf
+  gTTgggggfffgfgggffffgg
+  gggggTTggggfggggffffgg
+  ggggggTTTggggggggggfgg
+  terrain: g grass, f flowers, T pine (solid), ~ water (solid); 0 regions
+  channel wet (tenths, 0-9):
+    5554444566433455544555
+    4544345566444455555566
+    4444455676655555556666
+    4444456776666666556545
+    4444556677667665555543
+    4445555556666655554554
+    4444555455566545444554
+    5433455454555544454455
+    5422344444555544444555
+    4322334444545554455776
+    4333455444555545566776
+    4444555566665555666665
+    3444555566666555567665
+    4444445555555554455654
+  channel wood (tenths, 0-9):
+    5554444445532345666654
+    5555544445532445676655
+    6545433333322333566654
+    6433333323322332456654
+    5333445444434444566544
+    3344566555445655666544
+    3456666666556766776544
+    4456555557667877776655
+    5555433446667876655766
+    5665533334556765554555
+    5766643224555554444344
+    5665554335554454432234
+    3444566555454454432344
+    3333457765455555543355
+[exit 0]
+

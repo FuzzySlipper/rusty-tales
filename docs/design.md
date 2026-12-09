@@ -1014,8 +1014,8 @@ ordinary definition JSON ──► same reader and checks
   example) and one C# method; a layer is `{ "id", "step", ...fields }`. Adding
   a step is one shape and one method, with no registry or discovery. The first
   steps are `fill`, `noise`, `cellular`, `regions`, `rooms`, `connect`,
-  `stamp`, `scatter` and `place`; `wfc` follows. A new step lands when a
-  module needs it.
+  `stamp`, `scatter`, `place` and `wfc`. A new step lands when a module
+  needs it.
 - **Noise is composable and pluggable.** A `noise` step writes a channel
   from a noise object: a basis (`value`, `gradient`, `cellular`, `white`)
   or a combinator (`fbm` with standard, ridged or billow octaves, `warp`)
@@ -1047,7 +1047,9 @@ ordinary definition JSON ──► same reader and checks
   `connected` (features reachable from each other over passable cells) and
   `holds` (a `gen` expression, such as `gen.count.room >= 4`). A failure
   starts the next attempt; the generator declares how many attempts it gets,
-  and running out is an error naming the check, seed and instance.
+  and running out is an error naming the check, seed and instance. A layer
+  that can't finish (a `wfc` layer out of tries) fails its attempt the same
+  way, and running out then names the layer.
 - **Emitting.** `emit.view` picks the output. `first_person` writes an edge
   map: walls between solid and passable cells and between different regions,
   openings or doors where layers marked them. `overhead` writes a `tilemap`
@@ -1163,13 +1165,38 @@ by depth, stock keyed by `campaign.days`).
 deeper and its entry one up (back to the crypt from floor 1), and the
 ossuary branches on a picked `relic_floor`.
 
-**Wave function collapse.** A `wfc` step fills unlocked cells of a terrain
-or tile channel from adjacency rules, learned from an example grid of glyph
-rows or declared as allowed neighbour pairs, with weights. Locked cells and
-earlier layers constrain it, collapse order and choices draw from the layer's
-keyed scope, and a contradiction starts the next attempt. It starts at the
-simple tiled model over tileset glyphs; overlapping patterns come only if a
-module needs them.
+**Wave function collapse.** A `wfc` step is the simple tiled model with
+the generator's terrains as its tiles; for overhead output a terrain already
+is a tileset glyph (its own or `emit.tiles`'), so one vocabulary serves both
+emitters.
+
+- **Rules.** Which tiles may sit side by side comes from `example`, rows of
+  terrain glyphs where every horizontal and vertical pair is allowed the same
+  way round, from `neighbours`, terrain to terrains allowed beside it in any
+  direction, or from both.
+- **Weights.** `weights` are per-cell expressions read before the layer
+  starts, so earlier layers steer it (`"water": "if cell.value.wet > 0.6 then
+  40 else 0"`). A tile weighing 0 is never placed on that cell; without an
+  entry a tile weighs the number of times the example shows it.
+- **Fixed cells.** The cells it fills are those `where` holds, less locked
+  ones. Every other cell keeps its terrain, and one holding a tile narrows
+  its neighbours.
+- **Order.** The cell with the fewest tiles left goes first (ties drawn), its
+  tile is drawn by weight, and the choice is propagated. Using the fewest
+  tiles left rather than Shannon entropy keeps the arithmetic integer.
+- **Tries.** A cell left with no tile is a contradiction. The layer starts
+  again from the same start with the next try's scope (`<layer>.try.<n>`), so
+  raising `tries` never changes a result that an earlier try already made.
+  When the start itself leaves a cell nothing, the layer fails at once and
+  names the cell and the kept cells beside it, since no draw can help.
+- **Structure.** Large-scale structure comes from earlier layers through
+  weights. `ultima-vale`'s `brookside` meadow shows the shape:
+  - noise channels mark wet and wooded ground;
+  - `wfc` keeps water among flowers and pines among grass;
+  - a `fill` grows over water cells too small to be a pond.
+
+Overlapping patterns (N × N windows) come only when a module needs structures
+that adjacency alone can't hold, such as cottages.
 
 **Workbench.** The Studio Workbench has a procedural generation view for
 watching and tuning a generator: pick a generator, seed and instance; step

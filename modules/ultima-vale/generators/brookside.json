@@ -1,0 +1,85 @@
+{
+  "type": "generator",
+  "id": "brookside",
+  "name": "Brookside meadow",
+  "size": [22, 14],
+  "terrain": {
+    "grass": { "glyph": "g" },
+    "flowers": { "glyph": "f" },
+    "pine": { "glyph": "T", "solid": true },
+    "water": { "glyph": "~", "solid": true }
+  },
+  "attempts": 8,
+  "layers": [
+    {
+      "id": "damp",
+      "step": "noise",
+      "note": "Where the ground holds water.",
+      "channel": "wet",
+      "noise": { "kind": "fbm", "octaves": 3, "base": { "kind": "gradient", "scale": 7 } }
+    },
+    {
+      "id": "copse",
+      "step": "noise",
+      "note": "Where pines take hold.",
+      "channel": "wood",
+      "noise": { "kind": "fbm", "octaves": 2, "base": { "kind": "gradient", "scale": 5 } }
+    },
+    {
+      "id": "meadow",
+      "step": "wfc",
+      "note": "Tiles side by side only as the example shows them: water ringed by flowers, pines only beside grass or pines. Water goes only where it is wet and pines where the copse is.",
+      "example": [
+        "TTTgggggggggggTT",
+        "TTggggfffgggggTT",
+        "Tggggff~~fgggggT",
+        "gggff~~~~~ffgggg",
+        "ggf~~~~~~~~fgggg",
+        "ggff~~~~~~ffgggT",
+        "ggggfff~~fggggTT",
+        "TggggggffgggTTTT",
+        "TTgggggggggTTTTT"
+      ],
+      "weights": {
+        "grass": "if cell.value.wet > 0.6 or cell.value.wood > 0.6 then 1 else 12",
+        "flowers": "if cell.value.wet > 0.55 then 4 else 0.6",
+        "water": "if cell.value.wet > 0.58 then 40 else 0",
+        "pine": "if cell.value.wood > 0.6 then 40 else 0"
+      }
+    },
+    {
+      "id": "puddles",
+      "step": "fill",
+      "note": "One tile at a time can't see that a pond is more than a cell, so water with at most one water cell around it grows over with flowers.",
+      "terrain": "flowers",
+      "where": "cell.is.water and cell.near.water < 2"
+    },
+    {
+      "id": "path_in",
+      "step": "place",
+      "note": "Where the party comes in: as far south as open ground reaches.",
+      "feature": "path_in",
+      "pick": "best",
+      "weight": "cell.y * 4 + 1 - cell.near.pine"
+    },
+    {
+      "id": "spring",
+      "step": "place",
+      "note": "Somewhere to stop, beside the water and far from the way in.",
+      "feature": "spring",
+      "pick": "best",
+      "weight": "if cell.near.water > 0 then cell.distance.path_in else 0"
+    }
+  ],
+  "require": [
+    { "connected": ["path_in", "spring"], "message": "The spring has to be reachable from the way in." },
+    { "holds": "gen.cells.water >= 8", "message": "A brookside meadow needs some water." }
+  ],
+  "emit": {
+    "view": "overhead",
+    "tileset": "oakvale_tiles",
+    "ground": "g",
+    "zoom": 10,
+    "entries": { "path": "path_in" }
+  }
+}

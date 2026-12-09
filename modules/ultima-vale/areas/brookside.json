@@ -1,0 +1,50 @@
+{
+  "type": "area",
+  "id": "brookside",
+  "name": "Brookside meadow",
+  "view": "overhead",
+  "tilemap": {
+    "tileset": "oakvale_tiles",
+    "layers": [
+      [
+        "gggggggggggggggggggggg",
+        "gggggggggggggggggggggg",
+        "gggggggggggggggggggggg",
+        "gggggggggggggggggggggg",
+        "gggggggggggggggggggggg",
+        "gggggggggggggggggggggg",
+        "gggggggggggggggggggggg",
+        "gggggggggggggggggggggg",
+        "gggggggggggggggggggggg",
+        "gggggggggggggggggggggg",
+        "gggggggggggggggggggggg",
+        "gggggggggggggggggggggg",
+        "gggggggggggggggggggggg",
+        "gggggggggggggggggggggg"
+      ],
+      [
+        "       fff  f      f  ",
+        "      T  f  f   f     ",
+        "    TT ff~ff~f ff  f  ",
+        "  TTT ff~~~~~~ff      ",
+        " f  T   f~~~~~ff      ",
+        "   f    f~~fff     T  ",
+        "        f~f           ",
+        "         ff   ff  fff ",
+        "     f ffff     T f ff",
+        "           T  f TT T f",
+        " f      ff T    TTT  f",
+        "   f      TT    TT f f",
+        "    fff T  T      f   ",
+        "   f  ff   TT     fff "
+      ]
+    ],
+    "zoom": 10
+  },
+  "entries": {
+    "path": {
+      "at": [2, 13],
+      "facing": "north"
+    }
+  }
+}

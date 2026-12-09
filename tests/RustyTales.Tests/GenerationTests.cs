@@ -340,6 +340,146 @@ public sealed class GenerationTests
             Assert.True(reached.Contains(new GridCell(chamber.X, chamber.Y)), $"the room at ({chamber.X}, {chamber.Y}) is cut off"));
     }
 
+    private static readonly string[] TileExample = ["##..##", "#.mm.#", "#.mm.#", "##..##"];
+
+    private static string Colours(int tries) => $$"""
+        { "id": "edge", "step": "fill", "terrain": "rock", "where": "cell.border == 0" },
+        { "id": "tiles", "step": "wfc", "neighbours": { "rock": ["floor", "moss"], "floor": ["moss"] }, "where": "cell.border >= 1", "tries": {{tries}} }
+        """;
+
+    /// <summary>Every two glyphs side by side (Across) or one above the other in the rows.</summary>
+    private static HashSet<(char First, char Second, bool Across)> Pairs(IReadOnlyList<string> rows)
+    {
+        HashSet<(char, char, bool)> pairs = [];
+        for (int y = 0; y < rows.Count; y++)
+        {
+            for (int x = 0; x < rows[y].Length; x++)
+            {
+                if (x + 1 < rows[y].Length)
+                {
+                    pairs.Add((rows[y][x], rows[y][x + 1], true));
+                }
+
+                if (y + 1 < rows.Count)
+                {
+                    pairs.Add((rows[y][x], rows[y + 1][x], false));
+                }
+            }
+        }
+
+        return pairs;
+    }
+
+    [Fact]
+    public void Wfc_places_only_pairs_its_example_shows_and_a_seed_always_places_the_same_tiles()
+    {
+        using TempModules modules = new();
+        (RuleSet rules, Definition generator) = Load(modules, "dungeon", $$"""
+            { "id": "tiles", "step": "wfc", "example": {{JsonSerializer.Serialize(TileExample)}}, "weights": { "moss": "if cell.x < 10 then 4 else 0" } }
+            """);
+
+        GenCanvas canvas = Run(rules, generator, 5).Canvas;
+        List<string> rows = canvas.GlyphRows();
+
+        Assert.Equal(rows, Run(rules, generator, 5).Canvas.GlyphRows());
+        Assert.NotEqual(rows, Run(rules, generator, 5, "floor_2").Canvas.GlyphRows());
+        HashSet<(char, char, bool)> shown = Pairs(TileExample);
+        Assert.DoesNotContain(Pairs(rows), pair => !shown.Contains(pair));
+        Assert.Contains(rows, row => row[..10].Contains('m'));
+        Assert.DoesNotContain(rows, row => row[10..].Contains('m'));
+        JsonObject area = GenEmitter.Area(generator, canvas);
+        Assert.Equal(canvas.Height * 2 + 1, area["map"]!.AsArray().Count);
+    }
+
+    [Fact]
+    public void Wfc_fits_around_kept_and_locked_cells_and_starts_again_after_a_contradiction()
+    {
+        using TempModules modules = new();
+        (RuleSet once, Definition oneTry) = Load(modules, "once", Colours(1));
+        (RuleSet ten, Definition tenTries) = Load(modules, "ten", Colours(10));
+        (RuleSet twenty, Definition twentyTries) = Load(modules, "twenty", Colours(20));
+
+        // The first seed whose first try runs into a cell with no colour left.
+        ulong seed = Enumerable.Range(1, 100).Select(n => (ulong)n).First(n =>
+        {
+            try
+            {
+                Run(once, oneTry, n);
+                return false;
+            }
+            catch (RuleFailure)
+            {
+                return true;
+            }
+        });
+        RuleFailure failure = Assert.Throws<RuleFailure>(() => Run(once, oneTry, seed));
+        Assert.Equal("gen.layer", failure.Diagnostic.Rule);
+        Assert.Equal("$.layers[1]", failure.Diagnostic.JsonPath);
+        Assert.Contains($"seed {seed}, instance 'main'", failure.Diagnostic.Message);
+        Assert.Contains("Layer 'tiles' hit a contradiction in each of its 1 try;", failure.Diagnostic.Message);
+
+        // Tries are keyed: allowing more of them changes nothing once one succeeds.
+        List<string> rows = Run(ten, tenTries, seed).Canvas.GlyphRows();
+        Assert.Equal(rows, Run(twenty, twentyTries, seed).Canvas.GlyphRows());
+        Assert.Equal(new string('#', 20), rows[0]);
+        for (int y = 1; y < 13; y++)
+        {
+            for (int x = 1; x < 19; x++)
+            {
+                Assert.NotEqual(rows[y][x], rows[y][x + 1]);
+                Assert.NotEqual(rows[y][x], rows[y + 1][x]);
+            }
+        }
+
+        // A locked moss cell stays, and nothing beside it is moss.
+        GenCanvas onto = new(20, 14, GeneratorRunner.Terrains(tenTries));
+        onto.SetTerrain(6, 6, onto.Terrains[2]);
+        onto.Lock(6, 6);
+        List<string> locked = GeneratorRunner.Run(ten, new GenRequest(tenTries, seed, Onto: onto), DeterministicRandom.Shared).Canvas.GlyphRows();
+        Assert.Equal('m', locked[6][6]);
+        Assert.All(new[] { locked[5][6], locked[7][6], locked[6][5], locked[6][7] }, glyph => Assert.NotEqual('m', glyph));
+    }
+
+    [Fact]
+    public void Wfc_says_where_kept_cells_leave_no_tile_and_load_checks_its_rules()
+    {
+        using TempModules modules = new();
+        (RuleSet rules, Definition generator) = Load(modules, "dungeon", """
+            { "id": "edge", "step": "fill", "terrain": "moss", "where": "cell.x == 0" },
+            { "id": "tiles", "step": "wfc", "neighbours": { "moss": ["floor"], "rock": ["rock"], "floor": ["floor"] }, "where": "cell.x == 1", "tries": 50 }
+            """);
+
+        RuleFailure failure = Assert.Throws<RuleFailure>(() => Run(rules, generator, 3));
+        Assert.Equal("gen.layer", failure.Diagnostic.Rule);
+        Assert.Contains("Layer 'tiles' can't fill (1, 0) (beside the rock to the east and the moss to the west): no tile its rules and weights allow fits there, before any draw", failure.Diagnostic.Message);
+
+        modules.Write("dungeon/cave.json", $$"""
+            {
+              "type": "generator",
+              "id": "cave",
+              "size": [10, 10],
+              {{Terrain}},
+              "layers": [
+                { "id": "nothing", "step": "wfc" },
+                { "id": "ragged", "step": "wfc", "example": ["#.", "#x."], "weights": { "lava": 1, "moss": 2 }, "tries": 0 },
+                { "id": "declared", "step": "wfc", "neighbours": { "lava": ["floor"] }, "weights": { "floor": "cell.value.heat" } }
+              ],
+              "emit": { "view": "first_person" }
+            }
+            """);
+        ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "dungeon"), []);
+        List<string> found = set.Diagnostics.Select(diagnostic => $"{diagnostic.Rule} {diagnostic.JsonPath}").ToList();
+
+        Assert.Contains("generator.wfc $.layers[0]", found);
+        Assert.Contains("generator.wfc $.layers[1].example[1]", found);
+        Assert.Contains(set.Diagnostics, diagnostic => diagnostic.JsonPath == "$.layers[1].example[1]" && diagnostic.Message.Contains("Glyph 'x'"));
+        Assert.Contains("generator.wfc $.layers[1].weights.lava", found);
+        Assert.Contains("generator.wfc $.layers[1].weights.moss", found);
+        Assert.Contains("generator.layer $.layers[1].tries", found);
+        Assert.Contains("generator.terrain $.layers[2].neighbours.lava", found);
+        Assert.Contains(set.Diagnostics, diagnostic => diagnostic.JsonPath == "$.layers[2].weights.floor" && diagnostic.Message.Contains("heat"));
+    }
+
     [Fact]
     public void Gen_commands_run_bake_and_sample_the_first_party_generators()
     {
@@ -348,7 +488,8 @@ public sealed class GenerationTests
             ["gen", "run", "catacombs", "--module", "modules/sample-crypt", "--seed", "7", "--through", "halls", "--trace"],
             ["gen", "sample", "catacombs", "--module", "modules/sample-crypt", "--seeds", "1..12", "--check"],
             ["gen", "run", "wildwood", "--module", "modules/ultima-vale", "--seed", "3"],
-            ["gen", "run", "wildwood", "--module", "modules/ultima-vale", "--seed", "3", "--param", "depth=2"]);
+            ["gen", "run", "wildwood", "--module", "modules/ultima-vale", "--seed", "3", "--param", "depth=2"],
+            ["gen", "run", "brookside", "--module", "modules/ultima-vale", "--seed", "1", "--through", "meadow"]);
 
         Golden.Verify("gen-commands.txt", transcript);
     }
@@ -356,7 +497,7 @@ public sealed class GenerationTests
     [Fact]
     public void Baked_areas_match_their_recipes()
     {
-        foreach ((string module, string area) in new[] { ("sample-crypt", "catacombs"), ("ultima-vale", "wildwood") })
+        foreach ((string module, string area) in new[] { ("sample-crypt", "catacombs"), ("ultima-vale", "wildwood"), ("ultima-vale", "brookside") })
         {
             string directory = Path.Combine(Rules.RepositoryRoot, "modules", module);
             using JsonDocument recipe = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory, "source", "gen", $"{area}.json")));

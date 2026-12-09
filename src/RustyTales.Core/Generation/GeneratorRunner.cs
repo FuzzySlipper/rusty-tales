@@ -30,8 +30,12 @@ public sealed record GenRequest(
 /// <summary>The canvas after one layer, when a run is traced.</summary>
 public sealed record GenLayerTrace(string Id, string Step, bool Skipped, GenCanvas Canvas);
 
-/// <summary>A required check that failed on one attempt.</summary>
-public sealed record GenCheckFailure(int Attempt, string Check, string Message);
+/// <summary>
+/// A required check, or a layer that couldn't finish (a <c>wfc</c> layer out
+/// of tries), that failed one attempt; <paramref name="Path"/> is where in the
+/// generator.
+/// </summary>
+public sealed record GenCheckFailure(int Attempt, string Check, string Message, string Path);
 
 /// <summary>A finished run: the canvas, the attempt (from 0) that passed, and what failed before it.</summary>
 public sealed record GenResult(
@@ -43,7 +47,9 @@ public sealed record GenResult(
 
 /// <summary>
 /// Runs a generator: the layers in order on a fresh canvas, then its required
-/// checks, attempt after attempt until one passes. Every draw is scoped
+/// checks, attempt after attempt until one passes. A layer that can't finish
+/// (a <c>wfc</c> layer out of tries) fails its attempt as a check would.
+/// Every draw is scoped
 /// <c>tales.gen.&lt;generator&gt;.&lt;instance&gt;.&lt;attempt&gt;.&lt;layer id&gt;</c>.
 /// </summary>
 /// <exception cref="RuleFailure">A rule failed while running, or every attempt failed a check; it names the generator and path.</exception>
@@ -63,6 +69,7 @@ public static class GeneratorRunner
             List<GenLayerTrace> trace = [];
             JsonElement layers = generator.Json.GetProperty("layers");
             bool stopped = false;
+            GenCheckFailure? unfinished = null;
             for (int index = 0; index < layers.GetArrayLength(); index++)
             {
                 JsonElement layer = layers[index];
@@ -75,6 +82,12 @@ public static class GeneratorRunner
                     GenSteps.Run(step, run);
                 }
 
+                if (run.Failure is string failure)
+                {
+                    unfinished = new GenCheckFailure(attempt, $"layer '{id}'", failure, $"$.layers[{index}]");
+                    break;
+                }
+
                 if (request.Trace)
                 {
                     trace.Add(new GenLayerTrace(id, step, skipped, canvas.Copy()));
@@ -85,6 +98,12 @@ public static class GeneratorRunner
                     stopped = true;
                     break;
                 }
+            }
+
+            if (unfinished is not null)
+            {
+                failures.Add(unfinished);
+                continue;
             }
 
             if (request.Through is not null && !stopped)
@@ -103,10 +122,14 @@ public static class GeneratorRunner
 
         GenCheckFailure last = failures[^1];
         string summary = string.Join("; ", failures.GroupBy(failure => failure.Check).Select(group => $"{group.Key} failed {group.Count()} time{(group.Count() == 1 ? "" : "s")}"));
-        (string module, string file, string path) = generator.DiagnosticLocation("$.require");
+        bool layerFailed = last.Path != "$.require";
+        (string module, string file, string path) = generator.DiagnosticLocation(last.Path);
+        string ending = layerFailed
+            ? "Raise \"attempts\" or change the layer."
+            : "Raise \"attempts\", loosen the check, or change the layers it depends on.";
         throw new RuleFailure(new ModuleDiagnostic(
-            "gen.require",
-            $"{generator.QualifiedId} made nothing that passed its checks with seed {request.Seed}, instance '{request.Instance}', in {attempts} attempt{(attempts == 1 ? "" : "s")} ({summary}). Last: {last.Message} Raise \"attempts\", loosen the check, or change the layers it depends on.",
+            layerFailed ? "gen.layer" : "gen.require",
+            $"{generator.QualifiedId} made nothing that passed its {(layerFailed ? "layers and checks" : "checks")} with seed {request.Seed}, instance '{request.Instance}', in {attempts} attempt{(attempts == 1 ? "" : "s")} ({summary}). Last: {last.Message} {ending}",
             module,
             file,
             path));
@@ -176,7 +199,7 @@ public static class GeneratorRunner
                 string label = $"connected [{string.Join(", ", kinds)}]";
                 if (Connected(canvas, kinds) is string problem)
                 {
-                    failures.Add(new GenCheckFailure(attempt, label, message is null ? problem : $"{message} ({problem})"));
+                    failures.Add(new GenCheckFailure(attempt, label, message is null ? problem : $"{message} ({problem})", "$.require"));
                 }
             }
 
@@ -187,7 +210,7 @@ public static class GeneratorRunner
                 bool passed = LayerRun.Located(generator, $"{path}.holds", () => new Evaluator(rules, null).Evaluate(holds, new Scope(null, null, Gen: scope)).Boolean);
                 if (!passed)
                 {
-                    failures.Add(new GenCheckFailure(attempt, $"holds '{holds.Text}'", message ?? $"'{holds.Text}' does not hold."));
+                    failures.Add(new GenCheckFailure(attempt, $"holds '{holds.Text}'", message ?? $"'{holds.Text}' does not hold.", "$.require"));
                 }
             }
         }
@@ -241,6 +264,12 @@ public sealed class LayerRun(RuleSet rules, Definition generator, string path, J
     public GenCanvas Canvas => canvas;
 
     public GenRandom Random => random;
+
+    /// <summary>Why the layer couldn't finish, when it couldn't; the attempt then fails.</summary>
+    public string? Failure { get; private set; }
+
+    /// <summary>Ends the layer unfinished: the runner stops this attempt and starts the next.</summary>
+    public void Fail(string message) => Failure = message;
 
     public bool Has(string field) => json.TryGetProperty(field, out _);
 

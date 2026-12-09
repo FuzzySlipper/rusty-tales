@@ -8,9 +8,10 @@ namespace RustyTales.Core.Generation;
 /// The steps a generator layer can run (<c>tales schema gen-steps</c>). Each
 /// reads its fields from the <see cref="LayerRun"/>, draws only from the
 /// layer's scope and changes only the canvas. Adding a step is its shape in
-/// <see cref="GenerationTypes"/>, a method here and a case in <see cref="Run"/>.
+/// <see cref="GenerationTypes"/>, a method here (or in its own part, such as
+/// <c>GenSteps.Wfc.cs</c>) and a case in <see cref="Run"/>.
 /// </summary>
-public static class GenSteps
+public static partial class GenSteps
 {
     public static void Run(string step, LayerRun run)
     {
@@ -42,6 +43,9 @@ public static class GenSteps
                 break;
             case "place":
                 Place(run);
+                break;
+            case "wfc":
+                Wfc(run);
                 break;
             default:
                 throw new ArgumentException($"'{step}' is not a generator step.");

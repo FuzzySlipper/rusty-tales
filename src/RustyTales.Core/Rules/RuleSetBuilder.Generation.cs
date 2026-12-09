@@ -283,6 +283,85 @@ public sealed partial class RuleSetBuilder
                 }
 
                 break;
+            case "wfc":
+                CheckWfc(generator, layer, at, terrains);
+                break;
+        }
+    }
+
+    private void CheckWfc(Definition generator, JsonElement layer, string at, Dictionary<string, bool> terrains)
+    {
+        HashSet<string> tiles = new(StringComparer.Ordinal);
+        bool example = layer.TryGetProperty("example", out JsonElement rows);
+        bool neighbours = layer.TryGetProperty("neighbours", out JsonElement pairs);
+        if (!example && !neighbours)
+        {
+            Error(generator, "generator.wfc", at, "A wfc layer learns which tiles may sit together from \"example\" (rows of terrain glyphs), \"neighbours\" (terrain to the terrains beside it) or both; give one.");
+            return;
+        }
+
+        if (example)
+        {
+            Dictionary<char, string> glyphs = generator.Json.GetProperty("terrain").EnumerateObject()
+                .Select(entry => (Name: entry.Name, Glyph: entry.Value.GetProperty("glyph").GetString()!))
+                .Where(entry => entry.Glyph.Length == 1)
+                .GroupBy(entry => entry.Glyph[0])
+                .ToDictionary(group => group.Key, group => group.First().Name);
+            int width = rows.GetArrayLength() == 0 ? 0 : rows[0].GetString()!.Length;
+            if (width == 0)
+            {
+                Error(generator, "generator.wfc", $"{at}.example", "An example needs at least one row of at least one glyph.");
+            }
+
+            for (int index = 0; index < rows.GetArrayLength(); index++)
+            {
+                string row = rows[index].GetString()!;
+                if (row.Length != width)
+                {
+                    Error(generator, "generator.wfc", $"{at}.example[{index}]", $"Every row must be as wide as row 0 ({width} glyphs); this one has {row.Length}.");
+                }
+
+                foreach (char glyph in row.Where(glyph => glyph != ' ').Distinct())
+                {
+                    if (glyphs.TryGetValue(glyph, out string? terrain))
+                    {
+                        tiles.Add(terrain);
+                    }
+                    else
+                    {
+                        Error(generator, "generator.wfc", $"{at}.example[{index}]", $"Glyph '{glyph}' is not a terrain's glyph. Its terrains: {string.Join(", ", glyphs.Select(entry => $"{entry.Value} '{entry.Key}'"))}; a space is no tile.");
+                    }
+                }
+            }
+        }
+
+        if (neighbours)
+        {
+            foreach (JsonProperty entry in pairs.EnumerateObject())
+            {
+                Terrain(generator, $"{at}.neighbours.{entry.Name}", entry.Name, terrains);
+                tiles.Add(entry.Name);
+                for (int index = 0; index < entry.Value.GetArrayLength(); index++)
+                {
+                    string other = entry.Value[index].GetString()!;
+                    Terrain(generator, $"{at}.neighbours.{entry.Name}[{index}]", other, terrains);
+                    tiles.Add(other);
+                }
+            }
+        }
+
+        if (layer.TryGetProperty("weights", out JsonElement weights))
+        {
+            foreach (JsonProperty entry in weights.EnumerateObject().Where(entry => !tiles.Contains(entry.Name)))
+            {
+                string known = tiles.Count == 0 ? "" : $" Its tiles: {string.Join(", ", tiles.Order(StringComparer.Ordinal))}.";
+                Error(generator, "generator.wfc", $"{at}.weights.{entry.Name}", $"'{entry.Name}' is not one of this layer's tiles: it appears in neither \"example\" nor \"neighbours\".{known}");
+            }
+        }
+
+        if (layer.TryGetProperty("tries", out JsonElement tries) && tries.GetInt32() < 1)
+        {
+            Error(generator, "generator.layer", $"{at}.tries", "tries is at least 1.");
         }
     }
 

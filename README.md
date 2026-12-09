@@ -36,7 +36,8 @@ or host them in the desktop/browser runtime.
   `tactical-expedition`, `wizardry-delve`, `crystal-keep`, `ultima-vale`).
 - **Layered procedural generation (`tales gen`):** `generator` definitions
   stack steps (rooms, corridors, cellular caves, fixed-point noise channels,
-  hand-made `fragment` stamps, scatter and placement) with expression rules,
+  hand-made `fragment` stamps, scatter, placement and wave function collapse
+  over terrain tiles) with expression rules,
   retry until their required checks pass, and emit ordinary first-person or
   overhead areas. Draws are keyed by seed, instance and layer, so
   `tales gen run|bake|sample` reproduce exactly; baked areas keep a recipe in
