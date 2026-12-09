@@ -84,6 +84,19 @@ internal sealed class GameSession(ModuleLibrary library)
     /// <summary>Monotonic turn tracker and opt-in loopback wake hook for external agent seats (#11365).</summary>
     public TurnWake Wake { get; } = new();
 
+    /// <summary>Per-session command recorder for <c>tales.history</c> and <c>tales replay export</c> (#11491).</summary>
+    public SessionRecorder Recorder { get; } = new();
+
+    /// <summary>The bundle path/name of the open campaign (recorded in session logs for replay).</summary>
+    public string? CampaignBundle { get; private set; }
+
+    /// <summary>Refusal reason from the most recent command, or null when accepted.</summary>
+    public string? LastRefusal { get; private set; }
+
+    internal void ClearLastRefusal() => LastRefusal = null;
+
+    internal void NoteRefusal(string? reason) => LastRefusal = reason;
+
     /// <summary>The module set of the open campaign.</summary>
     public ModuleSet? Set { get; private set; }
 
@@ -193,13 +206,24 @@ internal sealed class GameSession(ModuleLibrary library)
 
             try
             {
+                LastRefusal = null;
                 Record(null, runner.Execute("tick", DeterministicRandom.Shared));
                 SyncCombat(engine);
+                Recorder.Record(
+                    this,
+                    seat: "clock",
+                    source: "clock",
+                    action: "play",
+                    payload: new System.Text.Json.Nodes.JsonObject { ["action"] = "play", ["command"] = "tick" },
+                    scriptLines: ["tick"],
+                    accepted: LastRefusal is null,
+                    refusal: LastRefusal);
                 ticked = true;
             }
             catch (RuleFailure failure)
             {
-                Notes.Add(Describe(failure.Diagnostic));
+                LastRefusal = Describe(failure.Diagnostic);
+                Notes.Add(LastRefusal);
                 break;
             }
         }
@@ -331,11 +355,18 @@ internal sealed class GameSession(ModuleLibrary library)
     }
 
     /// <summary>Sets a party member's combat control preference and live combat controller (when fighting).</summary>
-    public bool SetMemberCombatMode(IEngineContext engine, int index, CombatControlMode mode) => Control(engine, index, mode);
+    public bool SetMemberCombatMode(IEngineContext engine, int index, CombatControlMode mode) => Control(engine, index, mode, out _);
+
+    /// <summary>Sets a party member's combat control preference and reports the live combatant ID updated, if any.</summary>
+    internal bool SetMemberCombatMode(IEngineContext engine, int index, CombatControlMode mode, out string? liveActorId) =>
+        Control(engine, index, mode, out liveActorId);
 
     /// <summary>Sets a party member's controller: in a live fight through Core, and as their preference for fights to come.</summary>
-    private bool Control(IEngineContext engine, int index, CombatControlMode mode)
+    private bool Control(IEngineContext engine, int index, CombatControlMode mode) => Control(engine, index, mode, out _);
+
+    private bool Control(IEngineContext engine, int index, CombatControlMode mode, out string? liveActorId)
     {
+        liveActorId = null;
         if (Runner?.State.Party is not List<Character> party || index < 0 || index >= party.Count)
         {
             return false;
@@ -344,6 +375,7 @@ internal sealed class GameSession(ModuleLibrary library)
         party[index].CombatControlPreference = mode;
         if (Runner.State.PendingCombat?.Participants.FirstOrDefault(participant => participant.PartyIndex == index) is PendingCombatantSource fighter)
         {
+            liveActorId = fighter.Id;
             SetCombatController(engine, fighter.Id, mode);
         }
 
@@ -880,6 +912,7 @@ internal sealed class GameSession(ModuleLibrary library)
         }
 
         Set = set;
+        CampaignBundle = choice.Bundle;
         Campaign = set.Rules!.OfType(DefinitionTypes.Campaign).Single(definition => definition.Module == set.Root!.Id);
         Seed = seed;
         _rolls = 0;
@@ -1412,6 +1445,9 @@ internal sealed class GameSession(ModuleLibrary library)
         RuleSet rules = Set!.Rules!;
         try
         {
+            List<string>? initialPartyJson = !HasFixedStartingParty
+                ? Party.Select(CharacterFile.ToJson).ToList()
+                : null;
             Runner = new CampaignRunner(rules, CampaignRunner.NewState(rules, Campaign, Party, Seed));
             // The Game is the ordinary player-facing host, so party actors
             // wait for a visible choice. Core still owns every rule and
@@ -1423,9 +1459,11 @@ internal sealed class GameSession(ModuleLibrary library)
             _shownCombatKey = null;
             Log.Clear();
             _inventoryMember = null;
+            LastRefusal = null;
             Screen = Screen.Play;
             Record(null, Runner.Begin(DeterministicRandom.Shared));
             SyncCombat(engine);
+            Recorder.StartSession(this, initialPartyJson);
         }
         catch (RuleFailure failure)
         {
@@ -1437,14 +1475,17 @@ internal sealed class GameSession(ModuleLibrary library)
     public void Execute(IEngineContext engine, string command)
     {
         Notes.Clear();
+        LastRefusal = null;
         if (Screen == Screen.Combat)
         {
-            Notes.Add("Continue past the fight first.");
+            LastRefusal = "Continue past the fight first.";
+            Notes.Add(LastRefusal);
             return;
         }
 
         if (Screen != Screen.Play)
         {
+            LastRefusal = $"Cannot run play commands on the {Screen.ToString().ToLowerInvariant()} screen.";
             return;
         }
 
@@ -1471,7 +1512,8 @@ internal sealed class GameSession(ModuleLibrary library)
         }
         catch (RuleFailure failure)
         {
-            Notes.Add(Describe(failure.Diagnostic));
+            LastRefusal = Describe(failure.Diagnostic);
+            Notes.Add(LastRefusal);
         }
     }
 
@@ -1479,9 +1521,11 @@ internal sealed class GameSession(ModuleLibrary library)
     public void SetCombatController(IEngineContext engine, string actorId, CombatControlMode mode)
     {
         Notes.Clear();
+        LastRefusal = null;
         if (Screen != Screen.Combat || Runner?.State.PendingCombat is null)
         {
-            Notes.Add("No live combat is waiting for a controller choice.");
+            LastRefusal = "No live combat is waiting for a controller choice.";
+            Notes.Add(LastRefusal);
             return;
         }
 
@@ -1492,7 +1536,8 @@ internal sealed class GameSession(ModuleLibrary library)
         }
         catch (RuleFailure failure)
         {
-            Notes.Add(Describe(failure.Diagnostic));
+            LastRefusal = Describe(failure.Diagnostic);
+            Notes.Add(LastRefusal);
         }
     }
 
@@ -1517,9 +1562,11 @@ internal sealed class GameSession(ModuleLibrary library)
     private void SubmitCombat(IEngineContext engine, CombatCommand command)
     {
         Notes.Clear();
+        LastRefusal = null;
         if (Screen != Screen.Combat || Runner?.State.PendingCombat is null)
         {
-            Notes.Add("No live combat is waiting for a command.");
+            LastRefusal = "No live combat is waiting for a command.";
+            Notes.Add(LastRefusal);
             return;
         }
 
@@ -1530,7 +1577,8 @@ internal sealed class GameSession(ModuleLibrary library)
         }
         catch (RuleFailure failure)
         {
-            Notes.Add(Describe(failure.Diagnostic));
+            LastRefusal = Describe(failure.Diagnostic);
+            Notes.Add(LastRefusal);
         }
     }
 
@@ -1540,6 +1588,7 @@ internal sealed class GameSession(ModuleLibrary library)
         Record(null, result.Facts);
         if (!result.Accepted && result.Reason is string reason)
         {
+            LastRefusal = reason;
             Notes.Add(reason);
         }
 
@@ -1709,8 +1758,10 @@ internal sealed class GameSession(ModuleLibrary library)
     public void Save(IEngineContext engine, string slot)
     {
         Notes.Clear();
+        LastRefusal = null;
         if (Screen is not (Screen.Play or Screen.Combat) || Runner is null)
         {
+            LastRefusal = "Start a campaign before saving.";
             return;
         }
 
@@ -1733,13 +1784,15 @@ internal sealed class GameSession(ModuleLibrary library)
         catch (Exception exception) when (exception is PersistenceStorageException or EngineCallException)
         {
             // EngineCallException: the host was started without a persistence root.
-            Notes.Add($"Can't save: {exception.Message}");
+            LastRefusal = $"Can't save: {exception.Message}";
+            Notes.Add(LastRefusal);
         }
     }
 
     public void Load(IEngineContext engine, string slot)
     {
         Notes.Clear();
+        LastRefusal = null;
         byte[]? json;
         try
         {
@@ -1748,30 +1801,35 @@ internal sealed class GameSession(ModuleLibrary library)
         }
         catch (Exception exception) when (exception is PersistenceStorageException or EngineCallException)
         {
-            Notes.Add($"Can't read {SaveSlots.Location(slot)}: {exception.Message}");
+            LastRefusal = $"Can't read {SaveSlots.Location(slot)}: {exception.Message}";
+            Notes.Add(LastRefusal);
             return;
         }
 
         if (json is null)
         {
-            Notes.Add($"{SaveSlots.Location(slot)} is empty.");
+            LastRefusal = $"{SaveSlots.Location(slot)} is empty.";
+            Notes.Add(LastRefusal);
             return;
         }
 
         if (CampaignModule(json) is not (string module, string version, string identity, List<string> extensions))
         {
-            Notes.Add($"{SaveSlots.Location(slot)} isn't a campaign save.");
+            LastRefusal = $"{SaveSlots.Location(slot)} isn't a campaign save.";
+            Notes.Add(LastRefusal);
             return;
         }
 
         if (library.BundleOf(module, version, identity) is not string bundle)
         {
-            Notes.Add($"{SaveSlots.Location(slot)} was made with {module} {version} as it was then; the product has no module with that content.");
+            LastRefusal = $"{SaveSlots.Location(slot)} was made with {module} {version} as it was then; the product has no module with that content.";
+            Notes.Add(LastRefusal);
             return;
         }
 
         if (LoadSet(bundle, extensions, SaveFile.Modules(json)) is not ModuleSet set)
         {
+            LastRefusal = Notes.Count > 0 ? string.Join(" ", Notes) : "Could not load campaign module set.";
             return;
         }
 
@@ -1779,10 +1837,12 @@ internal sealed class GameSession(ModuleLibrary library)
         if (SaveFile.Read(json, SaveSlots.Location(slot), set, problems) is not CampaignState state)
         {
             Notes.AddRange(problems.Select(Describe));
+            LastRefusal = string.Join(" ", Notes);
             return;
         }
 
         Set = set;
+        CampaignBundle = bundle;
         Campaign = state.Campaign;
         Seed = state.Seed;
         Runner = new CampaignRunner(set.Rules!, state);
@@ -1811,6 +1871,15 @@ internal sealed class GameSession(ModuleLibrary library)
             {
                 Notes.Add(Describe(failure.Diagnostic));
             }
+        }
+
+        if (Recorder.Active)
+        {
+            Recorder.MarkBranch("load", slot);
+        }
+        else
+        {
+            Recorder.StartSession(this, initialPartyJson: null, loadedFromSlot: slot);
         }
     }
 
@@ -1961,6 +2030,7 @@ internal sealed class GameSession(ModuleLibrary library)
     public void Continue()
     {
         Notes.Clear();
+        LastRefusal = null;
         if (Screen != Screen.Combat)
         {
             return;
@@ -1971,7 +2041,8 @@ internal sealed class GameSession(ModuleLibrary library)
         // the player or consumes a future roll.
         if (Runner?.State.PendingCombat is not null)
         {
-            Notes.Add("Choose a combat action first; committed facts are already shown.");
+            LastRefusal = "Choose a combat action first; committed facts are already shown.";
+            Notes.Add(LastRefusal);
             return;
         }
 
@@ -1983,6 +2054,8 @@ internal sealed class GameSession(ModuleLibrary library)
     public void Quit()
     {
         Notes.Clear();
+        LastRefusal = null;
+        Recorder.EndSession();
         _completedCombat = null;
         _completedCombatMetadata = null;
         _shownCombatFacts = 0;
@@ -1995,6 +2068,7 @@ internal sealed class GameSession(ModuleLibrary library)
         Screen = Screen.Title;
         Runner = null;
         Set = null;
+        CampaignBundle = null;
         Campaign = null;
         Party.Clear();
         Log.Clear();
@@ -2151,6 +2225,11 @@ internal sealed class GameSession(ModuleLibrary library)
 
         foreach (PlayFact fact in facts)
         {
+            if (fact is RefusedFact refused)
+            {
+                LastRefusal = refused.Reason;
+            }
+
             if (fact is MediaFact { Sound: Definition sound } && Set is ModuleSet mediaSet)
             {
                 _sounds.Add(new QueuedSound(sound, mediaSet, AudioBus.Sfx));

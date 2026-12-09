@@ -34,6 +34,12 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
             problems => OpenModules(context.Content, context.Engine.Content, workspaces, problems),
             problems => workspaces.Prepare(context.Engine.Content, problems));
         _session = new GameSession(library);
+        string? envSessionDir = Environment.GetEnvironmentVariable("TALES_SESSION_LOG_DIR");
+        _session.Recorder.LogDirectory = string.Equals(envSessionDir, "off", StringComparison.OrdinalIgnoreCase)
+            ? null
+            : !string.IsNullOrWhiteSpace(envSessionDir)
+                ? envSessionDir
+                : Path.Combine(Environment.CurrentDirectory, ".runtime", "sessions");
         _view = new SceneView(_engine, library);
         _images = new UiImages(_engine, library);
         _fonts = new UiFonts(_engine, library);

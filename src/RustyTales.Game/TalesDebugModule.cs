@@ -44,6 +44,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
             "tales.campaigns                        List available campaigns",
             "tales.start [campaign] [seed]          Open a campaign, auto-roll a valid party and enter play",
             "tales.play <command>                   Run an ordinary play command (forward, choose 1, leave, ...)",
+            "tales.history <tail> <all|refusals>    Inspect the per-session recorded command history and JSONL log path (#11491)",
             "tales.goto <area> <x> <y> [facing]     Teleport to an area, cell and facing (north|east|south|west)",
             "tales.tp <x> <y> [facing]              Teleport within the current area",
             "tales.event <event>                    Trigger an authored event chain immediately",
@@ -335,7 +336,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
                 ? combatSnap.Facts.Select(fact => fact.Describe()).ToList()
                 : [];
 
-            GameCommands.Run(_session, _engine, document.RootElement);
+            GameCommands.Run(_session, _engine, document.RootElement, "live-act");
             PublishAndSyncTurn();
 
             if (_session.Notes.Count > 0 && _session.Notes[0].StartsWith("Ignored a tales.command.v1 payload", StringComparison.Ordinal))
@@ -519,7 +520,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
 
         using (JsonDocument consolePayload = JsonDocument.Parse(new JsonObject { ["action"] = "console", ["command"] = command }.ToJsonString()))
         {
-            GameCommands.Run(_session, _engine, consolePayload.RootElement);
+            GameCommands.Run(_session, _engine, consolePayload.RootElement, "live-play");
         }
 
         PublishAndSyncTurn();
@@ -704,6 +705,33 @@ public sealed class TalesDebugModule : IDebugCommandModule
         _session.WorkbenchUrl = trimmed;
         _publish();
         return DebugCommandResult.Success($"Workbench URL set to {trimmed}.");
+    }
+
+    [DebugCommand("tales.history", Description = "Inspect recorded commands and JSONL log path for the active session.")]
+    public DebugCommandResult History(string tail = "20", string filter = "all")
+    {
+        int count = 20;
+        string trimmedTail = (tail ?? "").Trim();
+        if (trimmedTail.Length > 0
+            && !string.Equals(trimmedTail, "all", StringComparison.OrdinalIgnoreCase)
+            && (!int.TryParse(trimmedTail, NumberStyles.Integer, CultureInfo.InvariantCulture, out count) || count < 0))
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, $"tail must be a non-negative whole number or 'all', not '{tail}'.");
+        }
+
+        if (string.Equals(trimmedTail, "all", StringComparison.OrdinalIgnoreCase))
+        {
+            count = 0;
+        }
+
+        string normalizedFilter = (filter ?? "all").Trim().ToLowerInvariant();
+        if (normalizedFilter is not ("" or "all" or "refusals"))
+        {
+            return DebugCommandResult.Failure(DebugCommandStatus.InvalidArguments, $"filter must be 'all' or 'refusals', not '{filter}'.");
+        }
+
+        bool refusalsOnly = normalizedFilter == "refusals";
+        return DebugCommandResult.Success(_session.Recorder.StatusJson(count, refusalsOnly).ToJsonString());
     }
 
     [DebugCommand("tales.wake", Description = "Configure a loopback wake URL (http://127.0.0.1:<port>/wake), 'off' to disable, or 'status' to inspect.")]
@@ -986,7 +1014,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
                 seen = parsedSeen;
             }
 
-            return RunSeatAction(seat, document.RootElement, seen);
+            return RunSeatAction(seat, document.RootElement, seen, "seat-act");
         }
     }
 
@@ -1013,10 +1041,10 @@ public sealed class TalesDebugModule : IDebugCommandModule
             ["action"] = "console",
             ["command"] = command,
         }.ToJsonString());
-        return RunSeatAction(seat, doc.RootElement, ulong.MaxValue);
+        return RunSeatAction(seat, doc.RootElement, ulong.MaxValue, "seat-play");
     }
 
-    private DebugCommandResult RunSeatAction(Seat seat, JsonElement payload, ulong seen)
+    private DebugCommandResult RunSeatAction(Seat seat, JsonElement payload, ulong seen, string source)
     {
         List<string> logBefore = [.. _session.Log];
         ulong chatSeqBefore = _session.TableChat.Count > 0 ? _session.TableChat[^1].Sequence : 0;
@@ -1024,7 +1052,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
             ? combatSnap.Facts.Select(fact => fact.Describe()).ToList()
             : [];
 
-        ActionReply reply = GameCommands.RunFor(_session, _engine, seat.Member, payload, seen);
+        ActionReply reply = GameCommands.RunFor(_session, _engine, seat.Member, payload, seen, source);
         PublishAndSyncTurn();
 
         List<string> logDelta = DiffSuffix(logBefore, _session.Log);

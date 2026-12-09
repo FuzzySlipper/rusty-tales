@@ -23,6 +23,7 @@ internal static class LiveCommand
           tales live observe [--section <keys>] [--origin <url> | --instance <id>] [--json]
           tales live act (<json> | @<file> | --stdin) [--origin <url> | --instance <id>] [--json]
           tales live play <command...> [--origin <url> | --instance <id>] [--json]
+          tales live history [--tail <n|all>] [--refusals] [--origin <url> | --instance <id>] [--json]
           tales live wake [status | off | <loopback-url>] [--origin <url> | --instance <id>] [--json]
           tales live watch [--seat <name>] [--on-turn <cmd>] [--wake-url <url>] [--port <n>] [--timeout <sec>] [--once] [--origin <url> | --instance <id>] [--json]
           tales live seat list [--origin <url> | --instance <id>] [--json]
@@ -90,6 +91,7 @@ internal static class LiveCommand
             "observe" => RunObserve(rest, output),
             "act" => RunAct(rest, output, workingDirectory),
             "play" => RunPlay(rest, output),
+            "history" => RunHistory(rest, output),
             "wake" => RunWake(rest, output),
             "watch" => RunWatch(rest, output, workingDirectory),
             "seat" => RunSeat(rest.ToList(), output, workingDirectory),
@@ -382,6 +384,95 @@ internal static class LiveCommand
         else
         {
             output.Line(text);
+        }
+
+        return TalesCli.Ok;
+    }
+
+    private static int RunHistory(IEnumerable<string> args, Output output)
+    {
+        (Arguments parsed, string? error) = Arguments.Parse(args, ["--tail", "--origin", "--instance"], ["--refusals"]);
+        if (error is null && parsed.Positionals.Count != 0)
+        {
+            error = "Usage: tales live history [--tail <n|all>] [--refusals] [--origin <url> | --instance <id>] [--json]";
+        }
+
+        string tail = (parsed.Single("--tail") ?? "20").Trim();
+        if (error is null
+            && !string.Equals(tail, "all", StringComparison.OrdinalIgnoreCase)
+            && (!int.TryParse(tail, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedTail) || parsedTail < 0))
+        {
+            error = $"--tail must be a non-negative whole number or 'all', not '{tail}'.";
+        }
+
+        if (error is not null)
+        {
+            return output.UsageError(error);
+        }
+
+        (string? origin, string? resolveError) = ResolveOrigin(
+            parsed.Single("--origin"),
+            parsed.Single("--instance"),
+            PlaytestSession.DiscoverRunningSessions());
+        if (resolveError is not null)
+        {
+            return Fail(output, "session", resolveError);
+        }
+
+        string filter = parsed.Has("--refusals") ? "refusals" : "all";
+        string debugCommand = $"tales.history {QuoteDebugArg(tail)} {QuoteDebugArg(filter)}";
+        (int exitCode, string stdout, string stderr) = PlaytestSession.RunLiveDebug(origin!, debugCommand);
+        if (exitCode != 0)
+        {
+            return Fail(output, "live-debug", CombineError(exitCode, stdout, stderr));
+        }
+
+        string? jsonSlice = PlaytestSession.ExtractJsonPayload(stdout);
+        JsonObject? result = jsonSlice is not null ? JsonNode.Parse(jsonSlice) as JsonObject : null;
+        if (result is null)
+        {
+            return Fail(output, "live-debug", $"tales.history returned non-JSON output: {stdout.Trim()}");
+        }
+
+        if (output.Json)
+        {
+            output.WriteJson(new { ok = true, origin, history = result });
+            return TalesCli.Ok;
+        }
+
+        string sessionId = result["sessionId"]?.GetValue<string>() ?? "(no active session)";
+        string? logPath = result["logPath"]?.GetValue<string>();
+        int total = result["total"]?.GetValue<int>() ?? 0;
+        int refusals = result["refusals"]?.GetValue<int>() ?? 0;
+        int branch = result["branch"]?.GetValue<int>() ?? 0;
+        output.Line($"Session: {sessionId} (branch {branch}, total {total}, refusals {refusals})");
+        if (!string.IsNullOrWhiteSpace(logPath))
+        {
+            output.Line($"Log: {logPath}");
+        }
+
+        if (result["entries"] is JsonArray entries)
+        {
+            foreach (JsonNode? node in entries)
+            {
+                if (node is not JsonObject entry)
+                {
+                    continue;
+                }
+
+                ulong seq = entry["seq"]?.GetValue<ulong>() ?? 0;
+                int entryBranch = entry["branch"]?.GetValue<int>() ?? 0;
+                string seat = entry["seat"]?.GetValue<string>() ?? "host";
+                string source = entry["source"]?.GetValue<string>() ?? "";
+                string action = entry["action"]?.GetValue<string>() ?? "";
+                bool accepted = entry["accepted"]?.GetValue<bool>() ?? true;
+                string? refusal = entry["refusal"]?.GetValue<string>();
+                string status = accepted ? "ok" : $"REFUSED ({refusal})";
+                string detail = entry["script"] is JsonArray scriptArr && scriptArr.Count > 0
+                    ? string.Join(" ; ", scriptArr.Select(item => item?.GetValue<string>() ?? ""))
+                    : action;
+                output.Line($"  #{seq} [b{entryBranch}] {seat}/{source}: {detail} -> {status}");
+            }
         }
 
         return TalesCli.Ok;

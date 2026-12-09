@@ -250,8 +250,16 @@ dotnet run --project src/RustyTales.Cli -- authoring list --json   # embedded ca
 - **Saves & slots:** saves use Core's `IStateStore` (`SaveSlots` and
   `CharacterStableStore`, backed by Engine persistence in `.runtime/persistence`
   under `rusty dev` and reachable from the CLI via `tales play --store`).
+- **Live session recording & synthetic replay:** running the Game under
+  `rusty dev` automatically records per-session gameplay commands to
+  `.runtime/sessions/<session>.jsonl` (override with `$TALES_SESSION_LOG_DIR`,
+  or `off` to disable). Inspect a live session with `tales live history` or
+  export any recorded playthrough into a deterministic `tales play` test script
+  with `tales replay list` and `tales replay export <latest|session> --out test.script`.
 - **Additional docs:** [docs/authoring-workspaces.md](docs/authoring-workspaces.md),
-  [docs/combat-authoring.md](docs/combat-authoring.md), and
+  [docs/combat-authoring.md](docs/combat-authoring.md),
+  [docs/solo-agent-play.md](docs/solo-agent-play.md),
+  [docs/pair-gaming-sherpa.md](docs/pair-gaming-sherpa.md), and
   [docs/ui.md](docs/ui.md).
 
 ---

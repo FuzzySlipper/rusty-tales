@@ -125,7 +125,35 @@ Goal:
 
 ---
 
-## 4. Optional exit interview template
+## 4. Session recording & deterministic replay export
+
+Every campaign run in the live Game is automatically logged (independently of
+which agent harness drives it) to `.runtime/sessions/<session-id>.jsonl`
+(override with `TALES_SESSION_LOG_DIR`, or set `TALES_SESSION_LOG_DIR=off` to
+disable). For campaigns without a fixed `starting_party`, the initial rolled
+party is also snapshotted beside the log in `<session-id>.party/member-*.json`.
+
+```bash
+# Inspect commands and refusals in a running session
+tales live history --tail 30 --instance solo-play
+tales live history --refusals --instance solo-play
+
+# List recorded sessions on disk
+tales replay list
+
+# Export the latest recorded session (skipping refused commands by default)
+# into a runnable deterministic `tales play --fail-on-refusal` script
+tales replay export latest --out playtest-replay.script
+```
+
+Save reloads increment the session's `branch` counter so `--branch latest`
+(the default) exports only the latest branch, while `--branch all` or
+`--branch 0` selects earlier branches and `--include-refused` keeps refused
+commands for regression tests.
+
+---
+
+## 5. Optional exit interview template
 
 When running a solo playthrough to evaluate controls, CLI ergonomics, or module
 design, ask the agent to drop a candid Markdown writeup at the end (which can

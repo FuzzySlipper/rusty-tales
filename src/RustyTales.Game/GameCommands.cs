@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Rusty.Engine;
 using Rusty.Engine.Persistence;
 using RustyTales.Core.Campaigns;
@@ -80,6 +81,19 @@ internal static class GameCommands
             if (IsPress(input) && session.Screen == Screen.Combat)
             {
                 session.Continue();
+                if (session.Recorder.Active)
+                {
+                    session.Recorder.Record(
+                        session,
+                        SeatLabel(session, session.LocalMember),
+                        "key",
+                        "continue",
+                        new JsonObject { ["action"] = "continue" },
+                        [],
+                        session.LastRefusal is null,
+                        session.LastRefusal);
+                }
+
                 return true;
             }
 
@@ -115,6 +129,19 @@ internal static class GameCommands
                 }
 
                 session.Execute(engine, command);
+                if (session.Recorder.Active)
+                {
+                    session.Recorder.Record(
+                        session,
+                        SeatLabel(session, session.LocalMember),
+                        "key",
+                        "play",
+                        new JsonObject { ["action"] = "play", ["command"] = command },
+                        [command],
+                        session.LastRefusal is null,
+                        session.LastRefusal);
+                }
+
                 return true;
             }
 
@@ -131,7 +158,7 @@ internal static class GameCommands
         try
         {
             using JsonDocument payload = JsonDocument.Parse(input.PayloadData);
-            Run(session, engine, payload.RootElement);
+            Run(session, engine, payload.RootElement, "ui");
         }
         catch (JsonException exception)
         {
@@ -154,8 +181,12 @@ internal static class GameCommands
     private static readonly HashSet<string> LocalActions =
         ["volume", "ui-sound", "skin", "layout-config", "ui-scale", "module-preview", "module-install", "module-updates", "module-remove", "module-cancel", "host", "join", "leave", "chat", "stable-save", "stable-export-party", "stable-remove", "workbench-url", "roll-scores", "skip-video"];
 
+    /// <summary>Gameplay and table actions captured in <see cref="SessionRecorder"/> once a campaign is active.</summary>
+    private static readonly HashSet<string> RecordedActions =
+        ["play", "reorder", "combat-control", "combat-mode", "combat-action", "combat-end-turn", "combat-decide", "continue", "save", "load", "chat", "pass-lead", "decide", "console", "debug-goto", "debug-event"];
+
     /// <summary>Runs one <c>tales.command.v1</c> payload: <c>{ "action": ..., fields }</c>.</summary>
-    public static void Run(GameSession session, IEngineContext engine, JsonElement payload)
+    public static void Run(GameSession session, IEngineContext engine, JsonElement payload, string source = "ui")
     {
         try
         {
@@ -168,20 +199,23 @@ internal static class GameCommands
             if (action == "console")
             {
                 string raw = Text(payload, "command").Trim();
-                if (!ConsoleCommands.TryTranslate(session, raw, out System.Text.Json.Nodes.JsonObject? translated, out string? localNotice))
+                if (!ConsoleCommands.TryTranslate(session, raw, out JsonObject? translated, out string? localNotice))
                 {
-                    Refuse(session, localNotice ?? $"Could not run '{raw}'.");
+                    string refusal = localNotice ?? $"Could not run '{raw}'.";
+                    Refuse(session, refusal);
+                    RecordIfActive(session, session.LocalMember, source == "ui" ? "console" : source, "console", payload, [], false, refusal);
                     return;
                 }
 
                 if (translated is null)
                 {
                     Note(session, localNotice);
+                    RecordIfActive(session, session.LocalMember, source == "ui" ? "console" : source, "console", payload, [], true, null);
                     return;
                 }
 
                 using JsonDocument translatedDoc = JsonDocument.Parse(translated.ToJsonString());
-                Run(session, engine, translatedDoc.RootElement);
+                Run(session, engine, translatedDoc.RootElement, source == "ui" ? "console" : source);
                 if (string.Equals((string?)translated["action"], "inventory", StringComparison.Ordinal))
                 {
                     Note(session, ConsoleCommands.DescribeInventory(session, session.InventoryMember));
@@ -200,11 +234,19 @@ internal static class GameCommands
             if (session.Table is PartyTable table && !LocalActions.Contains(action))
             {
                 // The host plays at its own table by the same rules as its guests.
-                Apply(session, engine, table, PartyTable.HostMember, payload, ulong.MaxValue);
+                Apply(session, engine, table, PartyTable.HostMember, payload, ulong.MaxValue, source);
                 return;
             }
 
-            Dispatch(session, engine, payload, action);
+            Screen screenBefore = session.Screen;
+            session.ClearLastRefusal();
+            IReadOnlyList<string>? overrideLines = Dispatch(session, engine, payload, action);
+            if (RecordedActions.Contains(action))
+            {
+                string? refusal = session.LastRefusal;
+                IReadOnlyList<string> scriptLines = SessionRecorder.ScriptLinesFor(screenBefore, action, payload, overrideLines);
+                RecordIfActive(session, session.LocalMember, source, action, payload, scriptLines, refusal is null, refusal);
+            }
         }
         catch (PayloadException exception)
         {
@@ -219,7 +261,7 @@ internal static class GameCommands
     /// action noted goes back to that player, not into the host's notes.
     /// </summary>
     /// <param name="seen">The last host sequence that player had received.</param>
-    public static ActionReply RunFor(GameSession session, IEngineContext engine, uint member, JsonElement payload, ulong seen)
+    public static ActionReply RunFor(GameSession session, IEngineContext engine, uint member, JsonElement payload, ulong seen, string source = "seat")
     {
         try
         {
@@ -232,18 +274,21 @@ internal static class GameCommands
             if (action == "console")
             {
                 string raw = Text(payload, "command").Trim();
-                if (!ConsoleCommands.TryTranslate(session, raw, out System.Text.Json.Nodes.JsonObject? translated, out string? localNotice))
+                if (!ConsoleCommands.TryTranslate(session, raw, out JsonObject? translated, out string? localNotice))
                 {
-                    return new ActionReply(false, localNotice ?? $"Could not run '{raw}'.");
+                    string refusal = localNotice ?? $"Could not run '{raw}'.";
+                    RecordIfActive(session, member, source, "console", payload, [], false, refusal);
+                    return new ActionReply(false, refusal);
                 }
 
                 if (translated is null)
                 {
+                    RecordIfActive(session, member, source, "console", payload, [], true, null);
                     return new ActionReply(true, localNotice);
                 }
 
                 using JsonDocument translatedDoc = JsonDocument.Parse(translated.ToJsonString());
-                ActionReply reply = Apply(session, engine, table, member, translatedDoc.RootElement, seen);
+                ActionReply reply = Apply(session, engine, table, member, translatedDoc.RootElement, seen, source);
                 if (reply.Accepted && string.Equals((string?)translated["action"], "inventory", StringComparison.Ordinal))
                 {
                     return new ActionReply(true, ConsoleCommands.DescribeInventory(session, session.InventoryMember));
@@ -252,7 +297,7 @@ internal static class GameCommands
                 return reply;
             }
 
-            return Apply(session, engine, table, member, payload, seen);
+            return Apply(session, engine, table, member, payload, seen, source);
         }
         catch (PayloadException exception)
         {
@@ -260,15 +305,27 @@ internal static class GameCommands
         }
     }
 
-    private static ActionReply Apply(GameSession session, IEngineContext engine, PartyTable table, uint member, JsonElement payload, ulong seen)
+    private static ActionReply Apply(GameSession session, IEngineContext engine, PartyTable table, uint member, JsonElement payload, ulong seen, string source)
     {
         List<string> hostNotes = [.. session.Notes];
         session.Notes.Clear();
-        string? refusal = Decide(session, engine, table, member, payload, seen);
+        session.ClearLastRefusal();
+        Screen screenBefore = session.Screen;
+        string action = Text(payload, "action");
+        string? refusal = Decide(session, engine, table, member, payload, seen, out IReadOnlyList<string>? scriptLinesOverride);
         List<string> noted = [.. session.Notes];
         if (refusal is not null)
         {
             noted = [refusal];
+        }
+
+        string? recordedRefusal = refusal ?? session.LastRefusal;
+        if (RecordedActions.Contains(action))
+        {
+            IReadOnlyList<string> scriptLines = refusal is not null
+                ? []
+                : SessionRecorder.ScriptLinesFor(screenBefore, action, payload, scriptLinesOverride);
+            RecordIfActive(session, member, source, action, payload, scriptLines, recordedRefusal is null, recordedRefusal);
         }
 
         session.Notes.Clear();
@@ -285,8 +342,16 @@ internal static class GameCommands
         return new ActionReply(refusal is null, noted.Count == 0 ? null : string.Join(" ", noted));
     }
 
-    private static string? Decide(GameSession session, IEngineContext engine, PartyTable table, uint member, JsonElement payload, ulong seen)
+    private static string? Decide(
+        GameSession session,
+        IEngineContext engine,
+        PartyTable table,
+        uint member,
+        JsonElement payload,
+        ulong seen,
+        out IReadOnlyList<string>? scriptLinesOverride)
     {
+        scriptLinesOverride = null;
         string action = Text(payload, "action");
         if (table.Allows(session, member, payload, seen) is string refusal)
         {
@@ -318,7 +383,9 @@ internal static class GameCommands
 
         if (action == "combat-mode")
         {
-            return ApplyCombatMode(session, engine, table, member, payload);
+            string? modeRefusal = ApplyCombatMode(session, engine, table, member, payload, out List<string> emittedControlLines);
+            scriptLinesOverride = emittedControlLines;
+            return modeRefusal;
         }
 
         // At an event menu or member-selected check a choice is a vote; the party's choice runs once it is settled.
@@ -328,6 +395,7 @@ internal static class GameCommands
             || session.Runner?.State.PendingPay is not null;
         if (calling || (action == "play" && awaitingChoice && Choice(Text(payload, "command")) is int))
         {
+            scriptLinesOverride = [];
             if (!calling && table.Vote(session, member, Choice(Text(payload, "command"))!.Value) is string refused)
             {
                 return refused;
@@ -342,11 +410,12 @@ internal static class GameCommands
             table.VoteClosed();
             using JsonDocument chosen = JsonDocument.Parse(JsonSerializer.Serialize(new { action = "play", command = $"choose {choice}" }));
             Dispatch(session, engine, chosen.RootElement, "play");
+            scriptLinesOverride = [$"choose {choice}"];
             return null;
         }
 
         int partyBefore = session.Party.Count;
-        Dispatch(session, engine, payload, action);
+        scriptLinesOverride = Dispatch(session, engine, payload, action);
         if ((action is "roll" or "stable-import" or "stable-import-json") && session.Party.Count > partyBefore)
         {
             table.Claim(member, session.Party.Count - 1);
@@ -361,6 +430,35 @@ internal static class GameCommands
         }
 
         return null;
+    }
+
+    private static void RecordIfActive(
+        GameSession session,
+        uint member,
+        string source,
+        string action,
+        JsonElement payload,
+        IReadOnlyList<string> scriptLines,
+        bool accepted,
+        string? refusal)
+    {
+        if (!session.Recorder.Active)
+        {
+            return;
+        }
+
+        JsonObject payloadObject = JsonNode.Parse(payload.GetRawText())?.AsObject() ?? new JsonObject();
+        session.Recorder.Record(session, SeatLabel(session, member), source, action, payloadObject, scriptLines, accepted, refusal);
+    }
+
+    private static string SeatLabel(GameSession session, uint member)
+    {
+        if (session.Table?.SeatOf(member) is Seat seat)
+        {
+            return seat.Name;
+        }
+
+        return member == PartyTable.HostMember ? "host" : $"member-{member}";
     }
 
     private static void Note(GameSession session, string? refusal)
@@ -382,7 +480,7 @@ internal static class GameCommands
         return words is ["choose", string number] && int.TryParse(number, out int option) ? option : null;
     }
 
-    private static void Dispatch(GameSession session, IEngineContext engine, JsonElement payload, string action)
+    private static IReadOnlyList<string>? Dispatch(GameSession session, IEngineContext engine, JsonElement payload, string action)
     {
         {
             switch (action)
@@ -493,8 +591,16 @@ internal static class GameCommands
                     session.SetCombatController(engine, Text(payload, "actor"), CombatMode(payload));
                     break;
                 case "combat-mode":
-                    Note(session, ApplyCombatMode(session, engine, null, PartyTable.HostMember, payload));
-                    break;
+                {
+                    session.Notes.Clear();
+                    string? refusal = ApplyCombatMode(session, engine, null, PartyTable.HostMember, payload, out List<string> emittedControlLines);
+                    if (refusal is not null)
+                    {
+                        Refuse(session, refusal);
+                    }
+
+                    return emittedControlLines;
+                }
                 case "combat-action":
                     session.CombatAction(engine, Text(payload, "actor"), CombatActionId(payload), CombatTargets(payload), CombatPath(payload));
                     break;
@@ -642,11 +748,20 @@ internal static class GameCommands
                 default:
                     throw new PayloadException($"'{action}' is not an action; actions are refresh, open, roll, skills, drop, equip, spells, memorise, begin, play, continue, combat-control, combat-mode, combat-action, combat-end-turn, combat-decide, save, load, quit, volume, skin, layout-config, ui-scale, module-preview, module-install, module-updates, module-remove, module-cancel, host, join, leave, chat, pass-lead, decide");
             }
+
+            return null;
         }
     }
 
-    private static string? ApplyCombatMode(GameSession session, IEngineContext engine, PartyTable? table, uint member, JsonElement payload)
+    private static string? ApplyCombatMode(
+        GameSession session,
+        IEngineContext engine,
+        PartyTable? table,
+        uint member,
+        JsonElement payload,
+        out List<string> emittedControlLines)
     {
+        emittedControlLines = [];
         if (session.Runner is not CampaignRunner runner || runner.State.Party.Count == 0)
         {
             return "Start a campaign before changing combat mode.";
@@ -654,6 +769,7 @@ internal static class GameCommands
 
         CombatControlMode mode = CombatMode(payload);
         string label = mode == CombatControlMode.Automatic ? "automatic" : "manual";
+        string modeToken = mode == CombatControlMode.Automatic ? "auto" : "manual";
         if (payload.TryGetProperty("member", out JsonElement memberEl) && memberEl.ValueKind == JsonValueKind.Number)
         {
             int index = memberEl.GetInt32();
@@ -662,7 +778,12 @@ internal static class GameCommands
                 return $"Party member {index + 1} is out of range (1..{runner.State.Party.Count}).";
             }
 
-            session.SetMemberCombatMode(engine, index, mode);
+            session.SetMemberCombatMode(engine, index, mode, out string? liveActorId);
+            if (liveActorId is not null && session.LastRefusal is null)
+            {
+                emittedControlLines.Add($"combat control {SessionRecorder.QuoteToken(liveActorId)} {modeToken}");
+            }
+
             session.Notes.Add($"{runner.State.Party[index].Name} combat control set to {label}.");
             return null;
         }
@@ -683,7 +804,11 @@ internal static class GameCommands
 
         foreach (int index in indices)
         {
-            session.SetMemberCombatMode(engine, index, mode);
+            session.SetMemberCombatMode(engine, index, mode, out string? liveActorId);
+            if (liveActorId is not null && session.LastRefusal is null)
+            {
+                emittedControlLines.Add($"combat control {SessionRecorder.QuoteToken(liveActorId)} {modeToken}");
+            }
         }
 
         string names = string.Join(", ", indices.Select(index => runner.State.Party[index].Name));
@@ -924,6 +1049,7 @@ internal static class GameCommands
     {
         session.Notes.Clear();
         session.Notes.Add(note);
+        session.NoteRefusal(note);
     }
 
     private sealed class PayloadException(string message) : Exception(message);
