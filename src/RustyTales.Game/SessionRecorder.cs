@@ -86,6 +86,8 @@ internal sealed record RecordedCommand(
 /// </summary>
 internal sealed class SessionRecorder
 {
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+
     private static readonly JsonSerializerOptions LineOptions = new()
     {
         WriteIndented = false,
@@ -148,7 +150,7 @@ internal sealed class SessionRecorder
                     for (int index = 0; index < initialPartyJson.Count; index++)
                     {
                         string fileName = $"member-{index + 1}.json";
-                        File.WriteAllText(Path.Combine(partyFolderPath, fileName), initialPartyJson[index], Encoding.UTF8);
+                        File.WriteAllText(Path.Combine(partyFolderPath, fileName), initialPartyJson[index], Utf8NoBom);
                         _partyFiles.Add($"{partyFolderName}/{fileName}");
                     }
                 }
@@ -431,7 +433,7 @@ internal sealed class SessionRecorder
 
         try
         {
-            File.AppendAllText(LogPath, entry.ToJsonString(LineOptions) + "\n", Encoding.UTF8);
+            File.AppendAllText(LogPath, entry.ToJsonString(LineOptions) + "\n", Utf8NoBom);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
