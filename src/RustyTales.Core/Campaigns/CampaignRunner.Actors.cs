@@ -1024,7 +1024,7 @@ public sealed partial class CampaignRunner
     {
         if (_state.PendingAsk is not Definition ask)
         {
-            facts.Add(new RefusedFact("you are not in a conversation right now."));
+            facts.Add(new RefusedFact("you are not in a conversation right now. Use `talk <name|dir>` first, then `ask <topic>`."));
             return;
         }
 
@@ -1150,7 +1150,7 @@ public sealed partial class CampaignRunner
     {
         if (_state.PendingAsk is not Definition ask)
         {
-            facts.Add(new RefusedFact("you are not in a conversation right now."));
+            facts.Add(new RefusedFact("you are not in a conversation right now. Use `talk <name|dir>` first, then `ask <topic>`."));
             return;
         }
 

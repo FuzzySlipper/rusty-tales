@@ -373,6 +373,11 @@ public sealed partial class CampaignRunner
             return $"{held.Copy.DisplayName} is cursed and cannot be removed.";
         }
 
+        if (ItemCost(held.Item) <= 0)
+        {
+            return $"{held.Copy.DisplayName} cannot be sold.";
+        }
+
         if (buyingCurrency is null)
         {
             return null;

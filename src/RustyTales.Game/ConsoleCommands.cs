@@ -75,14 +75,14 @@ internal static class ConsoleCommands
                 payload = new JsonObject
                 {
                     ["action"] = "save",
-                    ["slot"] = words.Length == 2 ? words[1] : GameCommands.DefaultSlot,
+                    ["slot"] = NormalizeSaveSlot(words.Length == 2 ? words[1] : GameCommands.DefaultSlot),
                 };
                 return true;
             case "load" when words.Length is 1 or 2:
                 payload = new JsonObject
                 {
                     ["action"] = "load",
-                    ["slot"] = words.Length == 2 ? words[1] : GameCommands.DefaultSlot,
+                    ["slot"] = NormalizeSaveSlot(words.Length == 2 ? words[1] : GameCommands.DefaultSlot),
                 };
                 return true;
             case "inventory" or "inv":
@@ -129,6 +129,14 @@ internal static class ConsoleCommands
             ["command"] = trimmed,
         };
         return true;
+    }
+
+    private static string NormalizeSaveSlot(string raw)
+    {
+        string trimmed = raw.Trim();
+        return trimmed.Length > 0 && trimmed.All(char.IsAsciiDigit)
+            ? $"slot-{trimmed}"
+            : trimmed;
     }
 
     private static bool TryInventory(GameSession session, string[] words, out JsonObject? payload, out string? error)

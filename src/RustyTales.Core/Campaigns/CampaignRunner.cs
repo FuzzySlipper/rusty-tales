@@ -1859,13 +1859,13 @@ public sealed partial class CampaignRunner
             return;
         }
 
+        Character character = _state.Party[member - 1];
         if (_state.ViewEvent is null)
         {
-            facts.Add(new RefusedFact("there is no member-specific view to select."));
+            facts.Add(new TextFact(DescribeMemberSheet(character, member)));
             return;
         }
 
-        Character character = _state.Party[member - 1];
         if (character.Perception is null)
         {
             facts.Add(new RefusedFact($"{character.Name} has no perception result for this view."));
@@ -1882,6 +1882,38 @@ public sealed partial class CampaignRunner
         _state.ViewedCharacter = character;
         _state.Picture = view.Picture;
         facts.Add(new ViewFact(member, character.Name, view.Mode, view.Text, view.Picture));
+    }
+
+    private string DescribeMemberSheet(Character character, int member)
+    {
+        string classes = character.Levels.Count == 0
+            ? "Adventurer"
+            : string.Join("/", character.Levels.GroupBy(l => l.Class?.Name ?? "Adventurer").Select(g => $"{g.Key} {g.Count()}"));
+        List<string> tracks = CharacterSheet.Tracks(_rules, character)
+            .Where(t => t.Max is not null || (t.Current is decimal c && c > 0))
+            .Select(t => t.Max is decimal max ? $"{t.Track.Name} {t.Current ?? 0}/{max}" : $"{t.Track.Name} {t.Current ?? 0}")
+            .ToList();
+        string attrs = string.Join(", ", character.Attributes.Select(kv => $"{kv.Key.ToUpperInvariant()} {kv.Value}"));
+        string worn = character.Equipment.Count == 0
+            ? "none"
+            : string.Join(", ", Enumerable.Range(0, character.Equipment.Count).Select(i => character.Equipment.CopyAt(i).DisplayName));
+        string conditions = character.Conditions.Count == 0
+            ? "none"
+            : string.Join(", ", character.Conditions.Select(c => c.Name));
+        string balances = character.Balances.Count == 0
+            ? "none"
+            : string.Join(", ", character.Balances.Select(kv => $"{kv.Value} {kv.Key}"));
+        List<string> parts =
+        [
+            $"#{member} {character.Name} ({classes}, XP {character.Experience})",
+            tracks.Count > 0 ? $"Vitals: {string.Join(", ", tracks)}" : null!,
+            attrs.Length > 0 ? $"Stats: {attrs}" : null!,
+            $"Worn: {worn}",
+            conditions != "none" ? $"Conditions: {conditions}" : null!,
+            character.Spells.Count > 0 ? $"Spells: {string.Join(", ", character.Spells.Select(s => s.Name))}" : null!,
+            balances != "none" ? $"Balances: {balances}" : null!,
+        ];
+        return string.Join(" | ", parts.Where(p => !string.IsNullOrEmpty(p)));
     }
 
     private Definition? Treasure(Definition evt, DiceRoller dice, List<PlayFact> facts)

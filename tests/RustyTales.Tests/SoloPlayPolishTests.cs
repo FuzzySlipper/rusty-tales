@@ -154,6 +154,7 @@ public sealed class SoloPlayPolishTests
             [
               { "type": "item", "id": "ash", "name": "Ash", "kind": "gear", "cost": 2, "currency": "classic:gold", "weight": 0.1 },
               { "type": "item", "id": "glow_vial", "name": "Glow Vial", "kind": "gear", "cost": 5, "currency": "classic:gold", "weight": 0.1 },
+              { "type": "item", "id": "quest_rune", "name": "Quest Rune", "kind": "gear", "cost": 0, "currency": "classic:gold", "weight": 0.1 },
               {
                 "type": "recipe",
                 "id": "mix_light",
@@ -200,6 +201,7 @@ public sealed class SoloPlayPolishTests
                   },
                   "balances": { "gold": 10 },
                   "equipment": [],
+                  "pack": [{ "item": "quest_rune" }],
                   "spells": [],
                   "conditions": []
                 }
@@ -234,6 +236,10 @@ public sealed class SoloPlayPolishTests
             runner.Execute("choose 1", DeterministicRandom.Shared);
         }
 
+        // Zero-cost quest item is marked unsellable and refused if `sell 1` is attempted.
+        RefusedFact unsellable = Assert.Single(runner.Execute("sell 1", DeterministicRandom.Shared).OfType<RefusedFact>());
+        Assert.Contains("cannot be sold", unsellable.Reason, StringComparison.OrdinalIgnoreCase);
+
         // Batch `buy 1 3` buys 3 Ash in one command and emits ShopFact once at the end.
         IReadOnlyList<PlayFact> bought = runner.Execute("buy 1 3", DeterministicRandom.Shared);
         Assert.Equal(3, bought.OfType<TradeFact>().Count());
@@ -241,6 +247,15 @@ public sealed class SoloPlayPolishTests
         Assert.Equal(4m, hero.Balances["gold"]);
 
         runner.Execute("leave", DeterministicRandom.Shared);
+
+        // `view Aria` returns a member sheet summary when no perception view event is active.
+        TextFact sheet = Assert.Single(runner.Execute("view Aria", DeterministicRandom.Shared).OfType<TextFact>());
+        Assert.Contains("#1 Aria", sheet.Text, StringComparison.Ordinal);
+        Assert.Contains("Fighter 1", sheet.Text, StringComparison.Ordinal);
+
+        // `ask` outside a conversation includes an actionable `talk` hint.
+        RefusedFact askRefusal = Assert.Single(runner.Execute("ask name", DeterministicRandom.Shared).OfType<RefusedFact>());
+        Assert.Contains("talk <name|dir>", askRefusal.Reason, StringComparison.Ordinal);
 
         // Shorthand `mix light` resolves to `mix_light`.
         IReadOnlyList<PlayFact> mixed1 = runner.Execute("mix light", DeterministicRandom.Shared);
@@ -250,7 +265,8 @@ public sealed class SoloPlayPolishTests
         IReadOnlyList<PlayFact> mixed2 = runner.Execute("mix Aria light", DeterministicRandom.Shared);
         Assert.Single(mixed2.OfType<CraftFact>(), f => f.Succeeded);
 
-        // `auto all` / `manual all` in combat console translates to whole-side `combat-mode`.
+        // `auto all` / `manual all` in combat console translates to whole-side `combat-mode`,
+        // and numeric `save 1` / `load 2` normalize to `slot-1` / `slot-2`.
         using TempModules gameScratch = new();
         List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
             .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), gameScratch))
@@ -262,6 +278,12 @@ public sealed class SoloPlayPolishTests
             GameSession session = new(library);
             TalesDebugModule debug = new(session, engine, () => { });
             Assert.True(debug.Start("sample-crypt", "3").Succeeded);
+
+            Assert.True(ConsoleCommands.TryTranslate(session, "save 1", out var savePayload, out _));
+            Assert.Equal("slot-1", (string?)savePayload!["slot"]);
+            Assert.True(ConsoleCommands.TryTranslate(session, "load 2", out var loadPayload, out _));
+            Assert.Equal("slot-2", (string?)loadPayload!["slot"]);
+
             Assert.True(debug.Event("guards").Succeeded);
             Assert.True(ConsoleCommands.TryTranslate(session, "auto all", out var payload, out _));
             Assert.Equal("combat-mode", (string?)payload!["action"]);
