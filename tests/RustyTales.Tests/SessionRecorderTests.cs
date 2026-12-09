@@ -253,11 +253,21 @@ public sealed class SessionRecorderTests
             Assert.Equal(["right", "forward"], lines);
         }
 
-        // --branch 0 skips the refusal by default.
+        // --branch 0 substitutes `status` for the refused play command by default (preserving RNG scope).
         using (StringWriter b0Out = new())
         {
             Assert.Equal(TalesCli.Ok, TalesCli.Run(["replay", "export", logPath!, "--branch", "0", "--json"], b0Out, Rules.RepositoryRoot));
             using JsonDocument doc = JsonDocument.Parse(b0Out.ToString());
+            Assert.Equal(1, doc.RootElement.GetProperty("skippedRefusals").GetInt32());
+            string[] lines = doc.RootElement.GetProperty("scriptLines").EnumerateArray().Select(el => el.GetString()!).ToArray();
+            Assert.Equal(["look", "left", "status"], lines);
+        }
+
+        // --branch 0 --no-preserve-rng strips the refusal completely.
+        using (StringWriter b0RawOut = new())
+        {
+            Assert.Equal(TalesCli.Ok, TalesCli.Run(["replay", "export", logPath!, "--branch", "0", "--no-preserve-rng", "--json"], b0RawOut, Rules.RepositoryRoot));
+            using JsonDocument doc = JsonDocument.Parse(b0RawOut.ToString());
             Assert.Equal(1, doc.RootElement.GetProperty("skippedRefusals").GetInt32());
             string[] lines = doc.RootElement.GetProperty("scriptLines").EnumerateArray().Select(el => el.GetString()!).ToArray();
             Assert.Equal(["look", "left"], lines);

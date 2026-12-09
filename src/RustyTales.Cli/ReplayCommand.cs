@@ -17,10 +17,13 @@ internal static class ReplayCommand
         Usage:
           tales replay list [--dir <sessions-dir>] [--json]
           tales replay export <session.jsonl | session-id | latest> [--out <script.txt>]
-                              [--branch <latest|all|n>] [--include-refused]
+                              [--branch <latest|all|n>] [--include-refused] [--no-preserve-rng]
                               [--campaign <path>] [--dir <sessions-dir>] [--json]
 
         Recorded sessions live in $TALES_SESSION_LOG_DIR or .runtime/sessions/ by default.
+        By default, skipped refused play commands are replaced with `status` so per-command
+        RNG scopes stay aligned for wandering NPCs and encounters under --fail-on-refusal
+        (pass --no-preserve-rng to omit them completely).
         """;
 
     private sealed record SessionHeader(
@@ -164,10 +167,10 @@ internal static class ReplayCommand
         (Arguments parsed, string? error) = Arguments.Parse(
             args,
             ["--out", "--branch", "--campaign", "--dir"],
-            ["--include-refused"]);
+            ["--include-refused", "--no-preserve-rng"]);
         if (error is null && parsed.Positionals.Count != 1)
         {
-            error = "Usage: tales replay export <session.jsonl | session-id | latest> [--out <script.txt>] [--branch <latest|all|n>] [--include-refused] [--campaign <path>] [--dir <sessions-dir>] [--json]";
+            error = "Usage: tales replay export <session.jsonl | session-id | latest> [--out <script.txt>] [--branch <latest|all|n>] [--include-refused] [--no-preserve-rng] [--campaign <path>] [--dir <sessions-dir>] [--json]";
         }
 
         if (error is not null)
@@ -212,6 +215,7 @@ internal static class ReplayCommand
         }
 
         bool includeRefused = parsed.Has("--include-refused");
+        bool preserveRng = !parsed.Has("--no-preserve-rng");
         List<string> scriptLines = [];
         int matchedCommands = 0;
         int skippedRefusals = 0;
@@ -230,6 +234,11 @@ internal static class ReplayCommand
                 if (!includeRefused)
                 {
                     skippedRefusals++;
+                    if (preserveRng && NeedsRngSlotPlaceholder(entry))
+                    {
+                        scriptLines.Add("status");
+                    }
+
                     continue;
                 }
             }
@@ -337,6 +346,24 @@ internal static class ReplayCommand
 
         output.Line($"Run: {playCommand}");
         return TalesCli.Ok;
+    }
+
+    private static bool NeedsRngSlotPlaceholder(CommandEntry entry)
+    {
+        if (entry.Action != "play" || entry.Screen != "play" || entry.ScriptLines.Count == 0)
+        {
+            return false;
+        }
+
+        if (entry.Refusal is string refusal
+            && (refusal.Contains("adventure has ended", StringComparison.OrdinalIgnoreCase)
+                || refusal.Contains("Continue past the fight", StringComparison.OrdinalIgnoreCase)
+                || refusal.Contains("combat is waiting", StringComparison.OrdinalIgnoreCase)))
+        {
+            return false;
+        }
+
+        return true;
     }
 
     private static string FormatScript(

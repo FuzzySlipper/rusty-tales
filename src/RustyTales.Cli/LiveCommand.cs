@@ -46,8 +46,10 @@ internal static class LiveCommand
 
         Play commands (`tales live play`):
           Works in both exploration and combat, printing the new log/menu/refusal inline:
-          forward, north/east/south/west, look, map, inspect [dir|x y], search, talk, ask <topic>, choose <n>,
-          recipes, mix <recipe>, buy <n> [qty], inv [member|close], equip party1 C5, move A1 1/worn,
+          forward, north/east/south/west, look, map, inspect [dir|x y], search, talk [name|dir],
+          ask <topic>, bye, choose <n>, recipes, mix <recipe>, buy <n> [qty], sell <n>, leave,
+          inv [member|close], equip party1 C5, unequip <member> <item|slot>, move A1 1/worn,
+          use <member> <item|C5> [target], cast <member> <spell> [target],
           combatmode <auto|manual> [member], save [slot], load [slot], say <msg>, help,
           attack Skeleton 2, act <action> <target>, move <x,y>, end, auto [actor|all], continue
 
