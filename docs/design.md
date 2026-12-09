@@ -1198,13 +1198,32 @@ emitters.
 Overlapping patterns (N × N windows) come only when a module needs structures
 that adjacency alone can't hold, such as cottages.
 
-**Workbench.** The Studio Workbench has a procedural generation view for
-watching and tuning a generator: pick a generator, seed and instance; step
-through the canvas after each layer; change a layer's numbers or a parameter
-and see it run again; compare seeds side by side; and write the changed
-numbers back to the generator file. It runs the same Core generator the CLI
-does. It is not a node-graph editor: the layer list stays the authored
+**Workbench.** The Studio Workbench's Procgen tab is for watching and tuning
+a generator: pick a generator, seed, instance and run params (it opens on the
+seed a bake recorded); step through the canvas after each layer as terrain,
+regions or a channel heatmap, with features and marked edges; change any of a
+layer's values (numbers, text, expressions, true/false) and see it run again;
+compare a second seed side by side; and write the changes back into the
+generator file. A run whose attempts all fail their checks shows attempt 1
+unchecked beside the failure, which is what there is to tune. Review pins on
+the generator (`generator:<module>:<id>`) sit beside it and go stale when its
+file changes. It is not a node-graph editor: the layer list stays the authored
 structure.
+
+Each action has a CLI form, which the view prints:
+
+- A change not yet written is `tales gen run --set <path>=<value>` (also on
+  `sample`): the module loads and checks with the change in memory.
+- Writing is `tales gen set <generator> --module <dir> <path>=<value>...`. Paths
+  are the JSON paths diagnostics print (`$.layers[2].noise.scale`,
+  `$.params.depth`); a value is JSON when it parses as JSON and text otherwise.
+  `GeneratorEditor` in Core replaces only the bytes of each value (or adds a
+  field at the end of its object), so the rest of the file keeps its layout.
+  It writes only when the module validates with the changes, and it lists the
+  `tales gen bake` commands, from `source/gen/` recipes, that would bring
+  baked areas up to date. It refuses `$.type` and `$.id`.
+
+The Workbench save and `tales gen set` are the same code.
 
 ## CLI
 
@@ -1236,14 +1255,15 @@ play syntax.
 | `tales character new\|skills\|level …` | Create a character (including starting equipment and a staged skill-choice draft), commit its profession/personal skill points, or advance it under an experience ruleset. |
 | `tales character milestone\|mark\|improve …` | Apply milestone choices, record a successful skill use, or roll marked-skill improvement under the selected advancement kind. |
 | `tales map render <area>` | Print an area as text: edge walls, doors, triggers and entry points. |
-| `tales gen run <generator> --module <path> --seed N [--instance <key>] [--param name=value] [--through <layer>] [--trace]` | Run a generator and print the canvas as glyph rows (after each layer with `--trace`) and the area it emits. |
+| `tales gen run <generator> --module <path> --seed N [--instance <key>] [--param name=value] [--set <path>=<value>] [--through <layer>] [--trace]` | Run a generator and print the canvas as glyph rows (after each layer with `--trace`) and the area it emits; `--set` tries a change to the generator without writing it. |
+| `tales gen set <generator> --module <dir> <path>=<value>...` | Write changes into the generator's file, keeping its layout, once the module validates with them; list the bakes to redo. |
 | `tales gen bake <generator> --module <dir> --seed N [--out <file>] [--force]` | Write the emitted area into the module, once the module validates with it, and its recipe into `source/gen/`. |
-| `tales gen sample <generator> --module <dir> --seeds A..B [--check]` | Run many seeds and report attempts, region and feature counts and walking distances; `--check` validates every emitted area. |
+| `tales gen sample <generator> --module <dir> --seeds A..B [--set <path>=<value>] [--check]` | Run many seeds and report attempts, region and feature counts and walking distances; `--check` validates every emitted area. |
 | `tales sim combat --encounter … --party … --seed N [--runs K]` | Run a headless combat, or K of them, and report outcomes and distributions. |
 | `tales play --campaign … --seed N [--script file] [--fail-on-refusal]` | Play from a command script or stdin and emit a transcript. Use `use <member> <item-id>` for a carried consumable; `--fail-on-refusal` turns a scripted refusal into a diagnostic and exit code 1. |
 | `tales module pack <path> [--output <file> \| --install]` | Validate a module and export it as an independent content container (through the Engine's `rusty pack-content`). |
 | `tales module graph <path>` | Build the campaign navigation graph, 2D area topology, event/scene flow, tilesets, asset usage and reachability diagnostics. |
-| `tales workbench <path> [--port <n>] [--puppets <dir>]` | Serve the local Studio Workbench SPA (Flow Overview, 2D Maps, Events & Scenes, Art & Assets, embedded Puppet Studio, Review Queue, Diagnostics, and browser-streamed Playtest). |
+| `tales workbench <path> [--port <n>] [--puppets <dir>]` | Serve the local Studio Workbench SPA (Flow Overview, 2D Maps, Events & Scenes, Art & Assets, embedded Puppet Studio, FX Studio, Procgen, Review Queue, Diagnostics, and browser-streamed Playtest). |
 | `tales review list\|show\|set\|resolve\|clear <path>` | Read and update Workbench review pins (and discovered `puppet-studio` spatial review flags) with file/JSON-path provenance. |
 | `tales puppet status\|flags\|build\|bake\|heal\|export-sheet` | Bridge standalone `puppet-studio` workspaces: inspect audits/flags, run builds/bakes, and export tight-union uniform multi-clip `media: "sheet"` assets. |
 

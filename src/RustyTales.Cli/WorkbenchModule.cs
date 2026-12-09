@@ -133,6 +133,12 @@ internal sealed partial class WorkbenchModule : IDisposable
             return;
         }
 
+        if (path == "/api/procgen" || path.StartsWith("/api/procgen/", StringComparison.Ordinal))
+        {
+            HandleProcgen(request, response, path);
+            return;
+        }
+
         if (path == "/api/attachments/nudge" && request.HttpMethod.Equals("POST", StringComparison.OrdinalIgnoreCase))
         {
             HandleAttachmentNudge(request, response);

@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Rusty.Engine.Testing;
 using RustyTales.Core;
+using RustyTales.Core.Authoring;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Generation;
 using RustyTales.Core.Modules;
@@ -10,25 +11,35 @@ using RustyTales.Core.Rules;
 
 namespace RustyTales.Cli;
 
-/// <summary><c>tales gen run|bake|sample</c>: run a generator, write what it makes into a module, or survey many seeds.</summary>
+/// <summary>
+/// <c>tales gen run|bake|sample|set</c>: run a generator, write what it makes
+/// into a module, survey many seeds, or change numbers in the generator.
+/// </summary>
 internal static class GenCommand
 {
     private const string Usage = """
-        Usage: tales gen run <generator> --module <path> [--seed <n>] [--instance <key>] [--param <name>=<value>]... [--onto <area file>] [--through <layer>] [--trace] [--modules <dir>]...
+        Usage: tales gen run <generator> --module <path> [--seed <n>] [--instance <key>] [--param <name>=<value>]... [--set <path>=<value>]... [--onto <area file>] [--through <layer>] [--trace] [--modules <dir>]...
                tales gen bake <generator> --module <dir> [--seed <n>] [--instance <key>] [--param <name>=<value>]... [--onto <area file>] [--out <file>] [--force] [--modules <dir>]...
-               tales gen sample <generator> --module <dir> [--seeds <a>..<b>] [--instance <key>] [--param <name>=<value>]... [--onto <area file>] [--check] [--modules <dir>]...
+               tales gen sample <generator> --module <dir> [--seeds <a>..<b>] [--instance <key>] [--param <name>=<value>]... [--set <path>=<value>]... [--onto <area file>] [--check] [--modules <dir>]...
+               tales gen set <generator> --module <dir> <path>=<value>... [--modules <dir>]...
 
         --onto runs the generator onto a hand-made area (a JSON area file, such as
         source/gen/<id>.onto.json): cells that aren't the generator's first terrain
         are locked, layers write only the rest, and the result keeps the area's ID
         and its own fields.
+
+        --set tries a change without writing it; tales gen set writes it into the
+        generator's file, changing only that value's text, once the module
+        validates with it. A path starts at the generator as diagnostics print
+        it ($.layers[2].fill, $.params.depth, $.layers[0].noise.base.scale); a
+        value that isn't JSON is text, such as an expression.
         """;
 
     private const string RecipeDirectory = "source/gen";
 
     public static int Run(IReadOnlyList<string> args, Output output, string workingDirectory)
     {
-        if (args.Count == 0 || args[0] is not ("run" or "bake" or "sample"))
+        if (args.Count == 0 || args[0] is not ("run" or "bake" or "sample" or "set"))
         {
             return output.UsageError(Usage);
         }
@@ -36,14 +47,31 @@ internal static class GenCommand
         string verb = args[0];
         (Arguments parsed, string? error) = Arguments.Parse(
             args.Skip(1),
-            ["--module", "--modules", "--seed", "--seeds", "--instance", "--param", "--through", "--out", "--onto"],
+            ["--module", "--modules", "--seed", "--seeds", "--instance", "--param", "--through", "--out", "--onto", "--set"],
             ["--trace", "--force", "--check"]);
-        if (error is null && (parsed.Positionals.Count != 1 || parsed.Single("--module") is null))
+        bool positionalsFit = verb == "set" ? parsed.Positionals.Count >= 2 : parsed.Positionals.Count == 1;
+        if (error is null && (!positionalsFit || parsed.Single("--module") is null))
         {
-            error = Usage;
+            error = verb == "set" && parsed.Positionals.Count == 1
+                ? $"{Usage}\nName at least one change, such as $.layers[0].fill=0.5."
+                : Usage;
         }
 
         error ??= Misplaced(parsed, verb);
+        List<GenEdit> edits = [];
+        if (error is null)
+        {
+            try
+            {
+                IEnumerable<string> changes = verb == "set" ? parsed.Positionals.Skip(1) : parsed.All("--set");
+                edits = changes.Select(GenEdit.Parse).ToList();
+            }
+            catch (ArgumentException exception)
+            {
+                error = exception.Message;
+            }
+        }
+
         ulong seed = 1;
         (ulong From, ulong To) seeds = (1, 10);
         Dictionary<string, decimal> parameters = new(StringComparer.Ordinal);
@@ -65,9 +93,9 @@ internal static class GenCommand
         }
 
         string modulePath = Path.GetFullPath(parsed.Single("--module")!, workingDirectory);
-        if (verb != "run" && !Directory.Exists(modulePath))
+        if ((verb != "run" || edits.Count > 0) && !Directory.Exists(modulePath))
         {
-            return output.UsageError($"tales gen {verb} works on a module directory; {modulePath} isn't one.");
+            return output.UsageError($"tales gen {verb}{(edits.Count > 0 && verb == "run" ? " --set" : "")} works on a module directory; {modulePath} isn't one.");
         }
 
         List<string> searched = parsed.All("--modules").Select(directory => Path.GetFullPath(directory, workingDirectory)).ToList();
@@ -87,6 +115,33 @@ internal static class GenCommand
                 return output.UsageError(problem!);
             }
 
+            Edited? edited = null;
+            if (edits.Count > 0)
+            {
+                ModuleSet check;
+                try
+                {
+                    (check, edited) = Edit(set, generator, edits, modulePath, searched, containers);
+                }
+                catch (ArgumentException exception)
+                {
+                    return output.UsageError(exception.Message);
+                }
+
+                if (check.Rules is null || !check.IsValid)
+                {
+                    return output.ModuleErrors(check);
+                }
+
+                set = check;
+                generator = check.Rules.Find(DefinitionTypes.Generator, generator.QualifiedId, out _)!;
+            }
+
+            if (verb == "set")
+            {
+                return Write(edited!, Written(set, edited!, edits, modulePath, workingDirectory), output);
+            }
+
             try
             {
                 Onto? start = null;
@@ -104,9 +159,9 @@ internal static class GenCommand
 
                 return verb switch
                 {
-                    "run" => RunOnce(set.Rules, generator, new GenRequest(generator, seed, instance, parameters, parsed.Single("--through"), parsed.Has("--trace"), start?.Canvas), start, output),
+                    "run" => RunOnce(set.Rules!, generator, new GenRequest(generator, seed, instance, parameters, parsed.Single("--through"), parsed.Has("--trace"), start?.Canvas), start, edits, output),
                     "bake" => Bake(set, generator, new GenRequest(generator, seed, instance, parameters, Onto: start?.Canvas), start, modulePath, parsed, searched, containers, output, workingDirectory),
-                    _ => Sample(set, generator, seeds, instance, parameters, start, parsed.Has("--check"), modulePath, searched, containers, output),
+                    _ => Sample(set, generator, seeds, instance, parameters, start, edited, parsed.Has("--check"), modulePath, searched, containers, output),
                 };
             }
             catch (ArgumentException exception)
@@ -122,6 +177,132 @@ internal static class GenCommand
 
     /// <summary>A hand-made area a run starts from: its JSON, the canvas read from it, and its file.</summary>
     private sealed record Onto(JsonObject Area, GenCanvas Canvas, string File);
+
+    /// <summary>A generator as it was before changes, its file (module-relative) and the file's text with them.</summary>
+    internal sealed record Edited(Definition Before, string File, string Text);
+
+    /// <summary>One value <c>tales gen set</c> wrote: its path and its JSON before (null when it was added) and after.</summary>
+    internal sealed record Change(string Path, string? From, string? To);
+
+    /// <summary>What <c>tales gen set</c> wrote, and the bake commands of the areas made from the generator.</summary>
+    internal sealed record SetResult(IReadOnlyList<Change> Changes, IReadOnlyList<string> Rebake);
+
+    /// <summary>
+    /// The module set loaded with <paramref name="edits"/> made to the
+    /// generator's file in memory (check it is valid before using it), and the
+    /// edited file. The generator must be in the module at <paramref name="modulePath"/>.
+    /// </summary>
+    /// <exception cref="ArgumentException">The generator is in another module, or an edit's path names nothing; the message names the file.</exception>
+    internal static (ModuleSet Set, Edited Edited) Edit(ModuleSet set, Definition generator, IReadOnlyList<GenEdit> edits, string modulePath, IReadOnlyList<string> searched, IModuleContainerOpener? containers)
+    {
+        if (generator.Module != set.Root!.Id)
+        {
+            throw new ArgumentException($"{generator.QualifiedId} is in module {generator.Module}; open that module to change it.");
+        }
+
+        string file = Path.GetRelativePath(modulePath, generator.File).Replace('\\', '/');
+        string text;
+        try
+        {
+            text = GeneratorEditor.Apply(File.ReadAllText(generator.File), generator.Id, edits);
+        }
+        catch (ArgumentException exception)
+        {
+            throw new ArgumentException($"{file}: {exception.Message}", exception);
+        }
+
+        ModuleSet check = ModuleLoader.LoadWith(modulePath, searched, new Dictionary<string, byte[]> { [file] = System.Text.Encoding.UTF8.GetBytes(text) }, containers);
+        return (check, new Edited(generator, file, text));
+    }
+
+    /// <summary>Writes checked changes into the generator's file; <paramref name="set"/> is the set loaded with them.</summary>
+    internal static SetResult Written(ModuleSet set, Edited edited, IReadOnlyList<GenEdit> edits, string modulePath, string workingDirectory)
+    {
+        File.WriteAllText(Path.Combine(modulePath, edited.File), edited.Text);
+        Definition after = set.Rules!.Find(DefinitionTypes.Generator, edited.Before.QualifiedId, out _)!;
+        List<Change> changes = edits
+            .Select(edit => new Change(edit.Path, GeneratorEditor.Read(edited.Before.Json, edit.Path)?.GetRawText(), GeneratorEditor.Read(after.Json, edit.Path)?.GetRawText()))
+            .ToList();
+        return new SetResult(changes, Rebakes(modulePath, edited.Before.QualifiedId, workingDirectory));
+    }
+
+    /// <summary><c>tales gen set</c>'s report: what changed and which baked areas came from the generator.</summary>
+    private static int Write(Edited edited, SetResult result, Output output)
+    {
+        if (output.Json)
+        {
+            output.WriteJson(new
+            {
+                ok = true,
+                generator = edited.Before.QualifiedId,
+                file = edited.File,
+                changes = result.Changes.Select(change => new { path = change.Path, from = change.From, to = change.To }),
+                rebake = result.Rebake,
+            });
+            return TalesCli.Ok;
+        }
+
+        foreach (Change change in result.Changes)
+        {
+            output.Line($"Set {change.Path} {(change.From is null ? "" : $"from {change.From} ")}to {change.To} in {edited.File}.");
+        }
+
+        output.Line($"The module validates with {edited.Before.QualifiedId} changed.");
+        if (result.Rebake.Count > 0)
+        {
+            output.Line($"Areas baked from it keep the old result until baked again:");
+            foreach (string command in result.Rebake)
+            {
+                output.Line($"  {command}");
+            }
+        }
+
+        return TalesCli.Ok;
+    }
+
+    /// <summary>The <c>tales gen bake</c> command of each recipe in <c>source/gen/</c> made from <paramref name="generator"/>.</summary>
+    internal static List<string> Rebakes(string modulePath, string generator, string workingDirectory)
+    {
+        List<string> commands = [];
+        string directory = Path.Combine(modulePath, RecipeDirectory);
+        if (!Directory.Exists(directory))
+        {
+            return commands;
+        }
+
+        string module = Path.GetRelativePath(workingDirectory, modulePath).Replace('\\', '/');
+        foreach (string recipePath in Directory.GetFiles(directory, "*.json").Order(StringComparer.Ordinal))
+        {
+            try
+            {
+                using JsonDocument recipe = JsonDocument.Parse(File.ReadAllText(recipePath));
+                JsonElement root = recipe.RootElement;
+                if (!root.TryGetProperty("generator", out JsonElement made) || made.GetString() != generator)
+                {
+                    continue;
+                }
+
+                string command = $"tales gen bake {generator[(generator.IndexOf(':') + 1)..]} --module {module} --seed {root.GetProperty("seed").GetRawText()} --instance {root.GetProperty("instance").GetString()}";
+                if (root.TryGetProperty("params", out JsonElement given))
+                {
+                    command += string.Concat(given.EnumerateObject().Select(entry => $" --param {entry.Name}={entry.Value.GetRawText()}"));
+                }
+
+                if (root.TryGetProperty("onto", out JsonElement onto))
+                {
+                    command += $" --onto {module}/{onto.GetString()}";
+                }
+
+                commands.Add($"{command} --out {module}/{root.GetProperty("out").GetString()}");
+            }
+            catch (Exception exception) when (exception is JsonException or KeyNotFoundException or InvalidOperationException)
+            {
+                // Not a recipe this command wrote; it isn't one to bake again.
+            }
+        }
+
+        return commands;
+    }
 
     private static (JsonObject? Area, string? Error) ReadOnto(string path)
     {
@@ -148,7 +329,7 @@ internal static class GenCommand
     private static JsonObject Emit(Definition generator, GenCanvas canvas, Onto? onto) =>
         onto is null ? GenEmitter.Area(generator, canvas) : GenOnto.Emit(generator, canvas, onto.Area);
 
-    private static int RunOnce(RuleSet rules, Definition generator, GenRequest request, Onto? onto, Output output)
+    private static int RunOnce(RuleSet rules, Definition generator, GenRequest request, Onto? onto, IReadOnlyList<GenEdit> edits, Output output)
     {
         GenResult result = GeneratorRunner.Run(rules, request, DeterministicRandom.Shared);
         JsonObject? area = request.Through is null ? Emit(generator, result.Canvas, onto) : null;
@@ -162,6 +343,7 @@ internal static class GenCommand
                 attempt = result.Attempt + 1,
                 parameters = result.Params,
                 through = request.Through,
+                changes = edits.Select(edit => edit.ToString()),
                 canvas = CanvasJson(result.Canvas),
                 failures = result.Failures.Select(FailureJson),
                 trace = result.Trace.Select(layer => new
@@ -177,6 +359,11 @@ internal static class GenCommand
         }
 
         output.Line($"{generator.QualifiedId}, seed {request.Seed}, instance {request.Instance}: attempt {result.Attempt + 1}{(request.Through is null ? "" : $", through layer {request.Through}")}");
+        if (edits.Count > 0)
+        {
+            output.Line($"  with changes not written: {string.Join(", ", edits)}");
+        }
+
         foreach (GenCheckFailure failure in result.Failures)
         {
             output.Line($"  attempt {failure.Attempt + 1} failed {failure.Check}: {failure.Message}");
@@ -320,7 +507,7 @@ internal static class GenCommand
         `--trace` shows it after each layer.
         """;
 
-    private static int Sample(ModuleSet set, Definition generator, (ulong From, ulong To) seeds, string instance, Dictionary<string, decimal> parameters, Onto? onto, bool check, string modulePath, List<string> searched, CliContainerOpener containers, Output output)
+    private static int Sample(ModuleSet set, Definition generator, (ulong From, ulong To) seeds, string instance, Dictionary<string, decimal> parameters, Onto? onto, Edited? edited, bool check, string modulePath, List<string> searched, CliContainerOpener containers, Output output)
     {
         List<SampleRun> runs = [];
         string? checkFile = null;
@@ -335,7 +522,13 @@ internal static class GenCommand
                 if (check)
                 {
                     checkFile ??= DefaultFile(set, modulePath, area["id"]!.GetValue<string>());
-                    ModuleSet loaded = ModuleLoader.LoadWith(modulePath, searched, new Dictionary<string, byte[]> { [checkFile] = System.Text.Encoding.UTF8.GetBytes(GenEmitter.FileText(area)) }, containers);
+                    Dictionary<string, byte[]> files = new() { [checkFile] = System.Text.Encoding.UTF8.GetBytes(GenEmitter.FileText(area)) };
+                    if (edited is not null)
+                    {
+                        files[edited.File] = System.Text.Encoding.UTF8.GetBytes(edited.Text);
+                    }
+
+                    ModuleSet loaded = ModuleLoader.LoadWith(modulePath, searched, files, containers);
                     problems.AddRange(loaded.Diagnostics);
                 }
 
@@ -524,6 +717,10 @@ internal static class GenCommand
         [
             ("--seed", ["run", "bake"]),
             ("--seeds", ["sample"]),
+            ("--instance", ["run", "bake", "sample"]),
+            ("--param", ["run", "bake", "sample"]),
+            ("--onto", ["run", "bake", "sample"]),
+            ("--set", ["run", "sample"]),
             ("--through", ["run"]),
             ("--trace", ["run"]),
             ("--out", ["bake"]),

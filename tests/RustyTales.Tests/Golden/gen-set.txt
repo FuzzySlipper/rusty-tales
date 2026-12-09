@@ -1,0 +1,110 @@
+$ tales gen run cave --module dungeon --seed 3 --set $.layers[0].passes=1
+dungeon:cave, seed 3, instance main: attempt 1
+  with changes not written: $.layers[0].passes=1
+  params: depth=1
+
+canvas:
+  ##################.#
+  ####...#..##.......#
+  ####......###.##...#
+  #.............#....#
+  ............###.#..#
+  #............#......
+  ###..........#.....#
+  #.....##.....#.....#
+  #.####.#.#.###.....#
+  ...#####...........#
+  #..####............#
+  .......##..........#
+  #......###.........#
+  ##############.##..#
+  terrain: # rock (solid), . floor; 0 regions
+  channel wet (tenths, 0-9):
+    34444434544445554444
+    44334445565555565334
+    45544444565654566444
+    56665543466654456644
+    55676432345643445554
+    44555433344544555444
+    32444322344434455434
+    22454422344443345445
+    23555333333454335556
+    45655443344555445645
+    55565443356666655554
+    55666454455666676544
+    55676665565665677644
+    55677776665565566544
+
+emits:
+  {
+    "type": "area",
+    "id": "cave",
+    "name": "cave",
+    "view": "first_person",
+    "map": [
+      "+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+",
+      "|                                                     |  |  |",
+      "+  +  +  +  +--+--+--+  +--+--+  +  +--+--+--+--+--+--+  +  +",
+      "|           |        |  |     |     |                    |  |",
+      "+  +  +  +  +  +  +  +--+  +  +  +  +--+  +--+--+  +  +  +  +",
+      "|           |                 |        |  |     |        |  |",
+      "+  +--+--+--+  +  +  +  +  +  +--+--+--+  +  +--+  +  +  +  +",
+      "|  |                                      |  |           |  |",
+      "+--+  +  +  +  +  +  +  +  +  +  +  +--+--+  +  +--+  +  +  +",
+      "|                                   |        |  |  |     |  |",
+      "+--+  +  +  +  +  +  +  +  +  +  +  +--+  +--+  +--+  +  +--+",
+      "|  |                                   |  |                 |",
+      "+  +--+--+  +  +  +  +  +  +  +  +  +  +  +  +  +  +  +  +--+",
+      "|        |                             |  |              |  |",
+      "+  +--+--+  +  +  +--+--+  +  +  +  +  +  +  +  +  +  +  +  +",
+      "|  |              |     |              |  |              |  |",
+      "+  +  +--+--+--+--+--+  +  +--+  +--+--+  +  +  +  +  +  +  +",
+      "|  |  |           |  |  |  |  |  |        |              |  |",
+      "+--+  +--+  +  +  +--+  +  +--+  +--+--+--+  +  +  +  +  +  +",
+      "|        |              |                                |  |",
+      "+--+  +  +  +  +  +  +--+  +  +  +  +  +  +  +  +  +  +  +  +",
+      "|  |     |           |                                   |  |",
+      "+--+  +  +--+--+--+--+--+--+  +  +  +  +  +  +  +  +  +  +  +",
+      "|                    |     |                             |  |",
+      "+--+  +  +  +  +  +  +  +  +--+  +  +  +  +  +  +  +  +  +  +",
+      "|  |                 |        |                          |  |",
+      "+  +--+--+--+--+--+--+  +  +  +--+--+--+--+  +--+--+  +  +  +",
+      "|                                         |  |     |     |  |",
+      "+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+"
+    ],
+    "entries": {}
+  }
+[exit 0]
+
+$ tales gen set cave --module dungeon $.layers[0].fill=gen.param.nope
+error[expression.type] dungeon dungeon/generators/cave.json $.layers[0].fill
+  In 'gen.param.nope' at column 1: 'nope' is not a parameter of this generator. Its parameters: depth. Declare it in the generator's "params".
+1 error.
+[exit 1]
+
+$ tales gen set cave --module dungeon $.layers[9].fill=0.5
+error[usage] generators/cave.json: $.layers[9].fill names nothing in generator 'cave': $.layers has no [9].
+[exit 2]
+
+$ tales gen set cave --module dungeon $.layers[0].fill=0.5 $.layers[1].noise.base.scale=7
+Set $.layers[0].fill from 0.45 to 0.5 in generators/cave.json.
+Set $.layers[1].noise.base.scale from 5 to 7 in generators/cave.json.
+The module validates with dungeon:cave changed.
+[exit 0]
+
+$ tales gen set cave --module dungeon $.layers[0].passes=2 --json
+{
+  "ok": true,
+  "generator": "dungeon:cave",
+  "file": "generators/cave.json",
+  "changes": [
+    {
+      "path": "$.layers[0].passes",
+      "from": "4",
+      "to": "2"
+    }
+  ],
+  "rebake": []
+}
+[exit 0]
+

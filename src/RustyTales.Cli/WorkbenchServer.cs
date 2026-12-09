@@ -320,6 +320,9 @@ internal sealed class WorkbenchServer : IDisposable
                 case "/workbench.js":
                     WriteEmbedded(response, "workbench.js", "application/javascript; charset=utf-8");
                     return;
+                case "/procgen.js":
+                    WriteEmbedded(response, "procgen.js", "application/javascript; charset=utf-8");
+                    return;
                 case "/api/modules":
                     WriteModules(response);
                     return;

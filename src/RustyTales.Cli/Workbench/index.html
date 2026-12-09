@@ -32,6 +32,7 @@
         <button class="tab" data-tab="assets" role="tab">Art &amp; Assets <span id="tab-assets-count" class="badge">0</span></button>
         <button class="tab tab-puppets" data-tab="puppets" role="tab">Puppets <span id="tab-puppets-badge" class="badge">off</span></button>
         <button class="tab tab-fx" data-tab="fx" role="tab">✨ FX Studio <span id="tab-fx-count" class="badge">0</span></button>
+        <button class="tab" data-tab="procgen" role="tab">Procgen <span id="tab-procgen-count" class="badge">0</span></button>
         <button class="tab" data-tab="reviews" role="tab">Review Queue <span id="tab-reviews-count" class="badge badge-ok">0</span></button>
         <button class="tab" data-tab="issues" role="tab">Diagnostics <span id="tab-issues-count" class="badge badge-ok">0</span></button>
         <button class="tab tab-playtest" data-tab="playtest" role="tab">▶ Playtest <span id="tab-playtest-badge" class="badge">off</span></button>
@@ -532,6 +533,104 @@
             </aside>
           </div>
         </section>
+
+        <!-- PROCGEN: STEP THROUGH A GENERATOR'S LAYERS AND TUNE ITS VALUES -->
+        <section id="view-procgen" class="view">
+          <div class="toolbar">
+            <div class="toolbar-group">
+              <strong id="procgen-title">Procedural generation</strong>
+              <span id="procgen-meta" class="toolbar-hint"></span>
+            </div>
+            <div class="toolbar-group">
+              <label class="procgen-label">Seed <input id="procgen-seed" class="search-input procgen-seed" type="text" inputmode="numeric" value="1" /></label>
+              <button id="btn-procgen-prev-seed" class="btn btn-sm" type="button" title="Previous seed">−1</button>
+              <button id="btn-procgen-next-seed" class="btn btn-sm" type="button" title="Next seed">+1</button>
+              <button id="btn-procgen-reseed" class="btn btn-sm" type="button" title="A random seed">🎲 Reseed</button>
+              <label class="procgen-label">Compare <input id="procgen-seed-b" class="search-input procgen-seed" type="text" inputmode="numeric" placeholder="seed" title="A second seed to run side by side; empty for none" /></label>
+              <label class="procgen-label">Instance <input id="procgen-instance" class="search-input procgen-seed" type="text" value="main" /></label>
+              <span id="procgen-params" class="procgen-params" title="Params for this run only, as --param gives them; they are never written"></span>
+              <select id="procgen-show" class="select-input procgen-select" title="What the cells show"></select>
+              <label class="toggle"><input type="checkbox" id="chk-procgen-features" checked /> Features</label>
+              <label class="toggle"><input type="checkbox" id="chk-procgen-edges" checked /> Edges</label>
+            </div>
+          </div>
+          <div class="procgen-grid">
+            <aside class="sidebar">
+              <div class="sidebar-head">
+                <h2>Generators</h2>
+              </div>
+              <ul id="procgen-list" class="item-list"></ul>
+            </aside>
+            <div class="procgen-stage">
+              <div class="procgen-scrubber">
+                <button id="btn-procgen-layer-prev" class="btn btn-sm" type="button" title="Previous layer ([ or ←)">◀</button>
+                <input id="procgen-layer" class="procgen-range" type="range" min="0" max="0" value="0" title="The canvas after which layer" />
+                <button id="btn-procgen-layer-next" class="btn btn-sm" type="button" title="Next layer (] or →)">▶</button>
+                <span id="procgen-layer-label" class="toolbar-hint"></span>
+              </div>
+              <div id="procgen-legend" class="map-legend"></div>
+              <div id="procgen-canvases" class="procgen-canvases">
+                <p id="procgen-empty" class="empty-hint" hidden>This module declares no generators. <code>tales schema generator</code> describes them.</p>
+                <figure class="procgen-figure">
+                  <canvas id="procgen-canvas-a"></canvas>
+                  <figcaption id="procgen-caption-a"></figcaption>
+                </figure>
+                <figure id="procgen-fig-b" class="procgen-figure" hidden>
+                  <canvas id="procgen-canvas-b"></canvas>
+                  <figcaption id="procgen-caption-b"></figcaption>
+                </figure>
+              </div>
+              <div id="procgen-hover" class="procgen-hover toolbar-hint">Point at a cell to read it.</div>
+              <div id="procgen-status" class="procgen-status"></div>
+              <div class="procgen-command-row">
+                <code id="procgen-command" class="procgen-command-line" title="The same run from the CLI"></code>
+                <button id="btn-procgen-copy" class="btn btn-sm" type="button">Copy</button>
+              </div>
+            </div>
+            <aside class="procgen-controls">
+              <div class="fx-controls-head">
+                <div>
+                  <div class="inspector-kind">LAYER VALUES</div>
+                  <h3>Change a value to run again</h3>
+                </div>
+                <span id="procgen-save-state" class="pill pill-ok">saved</span>
+              </div>
+              <div class="procgen-controls-body">
+                <div id="procgen-fields"></div>
+                <div class="procgen-group">
+                  <div class="procgen-group-head"><strong>Any field</strong></div>
+                  <div class="procgen-note">Set or add a value by path, as diagnostics print it: <code>$.layers[2].tries=20</code>.</div>
+                  <div class="procgen-custom-row">
+                    <input id="procgen-custom" class="search-input procgen-text" type="text" placeholder="$.layers[0].fill=0.5" spellcheck="false" />
+                    <button id="btn-procgen-custom" class="btn btn-sm" type="button">Add</button>
+                  </div>
+                </div>
+                <div class="procgen-group">
+                  <div class="procgen-group-head"><strong>Unsaved changes</strong></div>
+                  <ul id="procgen-changes" class="procgen-changes"></ul>
+                  <div class="procgen-actions">
+                    <button id="btn-procgen-write" class="btn btn-primary btn-sm" type="button" disabled>Write to generator</button>
+                    <button id="btn-procgen-revert" class="btn btn-sm" type="button" disabled>Revert</button>
+                  </div>
+                  <div id="procgen-save-result" class="procgen-note"></div>
+                </div>
+                <div class="procgen-group">
+                  <div class="procgen-group-head"><strong>Review</strong></div>
+                  <ul id="procgen-pins" class="procgen-pins"></ul>
+                  <div class="procgen-custom-row">
+                    <select id="procgen-pin-status" class="select-input procgen-select">
+                      <option value="question">question</option>
+                      <option value="needs-fix">needs fix</option>
+                      <option value="approved">approved</option>
+                    </select>
+                    <input id="procgen-pin-note" class="search-input" type="text" placeholder="Note on this generator" />
+                    <button id="btn-procgen-pin" class="btn btn-sm" type="button">Pin</button>
+                  </div>
+                </div>
+              </div>
+            </aside>
+          </div>
+        </section>
       </main>
 
       <aside class="inspector" id="inspector">
@@ -554,5 +653,6 @@
   <script type="module" src="vendor/asset-studio/mesh-viewer.bundle.mjs"></script>
   <script type="module" src="vendor/asset-studio/media-viewer.bundle.mjs"></script>
   <script src="workbench.js"></script>
+  <script src="procgen.js"></script>
 </body>
 </html>

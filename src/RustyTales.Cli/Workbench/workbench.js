@@ -451,7 +451,7 @@
 
   function switchTab(tab) {
     state.activeTab = tab;
-    document.body.classList.toggle("playtest-wide", tab === "playtest" || tab === "puppets" || tab === "fx");
+    document.body.classList.toggle("playtest-wide", tab === "playtest" || tab === "puppets" || tab === "fx" || tab === "procgen");
     document.querySelectorAll(".tab").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.tab === tab);
     });
@@ -2594,7 +2594,7 @@
           pivot: [Number(pu.value), Number(pv.value)],
           fxOffset: [Number(fxX.value), Number(fxY.value), Number(fxZ.value)],
         };
-        const res = await fetch(apiUrl("attachments/nudge"), {
+        const res = await fetch("api/attachments/nudge", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),

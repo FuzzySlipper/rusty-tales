@@ -24,6 +24,9 @@
     <EmbeddedResource Include="Workbench/workbench.js">
       <LogicalName>RustyTales.Cli.Workbench.workbench.js</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Workbench/procgen.js">
+      <LogicalName>RustyTales.Cli.Workbench.procgen.js</LogicalName>
+    </EmbeddedResource>
     <!-- Zero-server standalone Web Component viewer bundles synced via `studio export-embed`. -->
     <EmbeddedResource Include="Workbench/vendor/asset-studio/*">
       <LogicalName>RustyTales.Cli.Workbench.vendor.asset-studio.%(Filename)%(Extension)</LogicalName>

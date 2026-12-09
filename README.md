@@ -45,7 +45,10 @@ or host them in the desktop/browser runtime.
   its cells. An area can name a generator and seed (`generate`) to be made at
   load, a teleport can name a generator and an instance key to make an area
   for the campaign's seed in play (saves keep the key and remake it), and a
-  campaign variable can `pick` its start value from the seed. See
+  campaign variable can `pick` its start value from the seed. The Workbench's
+  **Procgen** tab steps through a generator's layers and tunes its values live;
+  `tales gen run --set <path>=<value>` tries a change and `tales gen set` writes
+  it into the generator file, keeping its layout. See
   `tales schema generator`, `gen-steps` and `noise`.
 - **Low-friction authoring & pure-.NET Core:** multi-definition JSON arrays,
   `extends` inheritance, `patch` overrides, compact `scene` dialogue graphs,
@@ -131,7 +134,9 @@ Workbench includes **Flow Overview**, **2D Area Maps** (auto-tiled canvas +
 reachability), **Events & Scenes**, **Art & Assets** (including the Tileset
 3×3 auto-tile seam tester), **Puppets** (embedded `puppet-studio serve`, which bakes
 missing rig and wardrobe-look previews when the tab opens and on **Bake previews**, plus
-one-click sheet export), **Review Queue**, **Diagnostics**, and a live
+one-click sheet export), **FX Studio**, **Procgen** (step through a generator's
+layers, compare seeds, change values and write them back, each with its
+`tales gen` command), **Review Queue**, **Diagnostics**, and a live
 browser-streamed **Playtest** tab (`rusty dev --output stream --live-debug`).
 
 ### 2. Scaffold from a genre starter kit

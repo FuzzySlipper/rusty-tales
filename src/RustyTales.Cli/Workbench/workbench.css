@@ -1771,3 +1771,114 @@ body.playtest-wide .inspector { display: none; }
   padding: 7px;
   resize: vertical;
 }
+
+/* ---------- Procgen: step through a generator's layers and tune its values ---------- */
+.procgen-grid {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr) 340px;
+  flex: 1;
+  min-height: 0;
+}
+.procgen-label { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-dim); }
+.procgen-seed { width: 76px; font-family: var(--font-mono); }
+.procgen-select { width: auto; }
+.procgen-params { display: inline-flex; gap: 8px; }
+.procgen-params:empty { display: none; }
+.procgen-params .changed { border-color: var(--amber); color: var(--amber); }
+.procgen-stage { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.procgen-scrubber {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+.procgen-range { flex: 0 1 320px; accent-color: var(--gold); }
+.procgen-canvases {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 24px;
+  align-items: flex-start;
+  justify-content: safe center;
+  padding: 14px 12px 8px;
+  overflow: auto;
+  background: var(--bg);
+}
+.procgen-figure { margin: 0; display: flex; flex-direction: column; gap: 6px; align-items: center; }
+.procgen-figure[hidden] { display: none; }
+.procgen-figure canvas { image-rendering: pixelated; border: 1px solid var(--border-hi); border-radius: 4px; }
+.procgen-figure figcaption { font-size: 11px; color: var(--text-dim); font-family: var(--font-mono); }
+.procgen-hover { padding: 4px 14px; font-family: var(--font-mono); min-height: 22px; }
+.procgen-status {
+  padding: 6px 14px;
+  font-size: 12px;
+  color: var(--teal);
+  border-top: 1px solid var(--border);
+  max-height: 110px;
+  overflow: auto;
+}
+.procgen-status.procgen-status-error { color: var(--red); }
+.procgen-failure { color: var(--text-dim); font-size: 11px; margin-top: 2px; }
+.procgen-command-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+.procgen-command-line {
+  display: block;
+  flex: 1;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.procgen-controls {
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+  min-height: 0;
+}
+.procgen-controls-body { flex: 1; overflow-y: auto; padding: 8px 10px 16px; display: flex; flex-direction: column; gap: 8px; }
+.procgen-group {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+#procgen-fields .procgen-group:last-child { margin-bottom: 0; }
+.procgen-group.active { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold-dim); }
+.procgen-group-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; }
+.procgen-group-head.clickable { cursor: pointer; }
+.procgen-group-head.clickable:hover strong { color: var(--gold); }
+.procgen-note { font-size: 11px; color: var(--text-dim); }
+.procgen-field { display: grid; grid-template-columns: minmax(0, 1fr) 112px; align-items: center; gap: 8px; font-size: 11px; }
+.procgen-field:has(.procgen-text) { grid-template-columns: 1fr; gap: 2px; }
+.procgen-field-name { font-family: var(--font-mono); color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.procgen-input { font-family: var(--font-mono); padding: 3px 6px; }
+.procgen-input.changed { border-color: var(--amber); color: var(--amber); }
+.procgen-custom-row { display: flex; gap: 6px; align-items: center; }
+.procgen-changes, .procgen-pins { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.procgen-change, .procgen-pin { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11px; }
+.procgen-change code { font-family: var(--font-mono); color: var(--amber); word-break: break-all; }
+.procgen-pin { justify-content: flex-start; }
+.procgen-actions { display: flex; gap: 6px; }
+.procgen-ramp::before {
+  content: "";
+  display: inline-block;
+  width: 90px;
+  height: 9px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, rgb(16, 33, 61), rgb(61, 196, 171), rgb(228, 169, 76));
+  order: 2;
+}
