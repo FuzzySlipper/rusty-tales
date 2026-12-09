@@ -1,0 +1,493 @@
+using System.Text.Json;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Modules;
+
+namespace RustyTales.Core.Rules;
+
+public sealed partial class RuleSetBuilder
+{
+    private void CheckGenerators()
+    {
+        foreach (Definition fragment in _rules.OfType(DefinitionTypes.Fragment))
+        {
+            CheckGenerationModule(fragment);
+            CheckFragment(fragment);
+        }
+
+        foreach (Definition generator in _rules.OfType(DefinitionTypes.Generator))
+        {
+            CheckGenerationModule(generator);
+            CheckGenerator(generator);
+        }
+    }
+
+    private void CheckGenerationModule(Definition definition)
+    {
+        if (_manifests[definition.Module].Kind is not (ModuleKind.Campaign or ModuleKind.Extension))
+        {
+            Error(definition, "generator.module", "$", $"{_manifests[definition.Module].Kind.ToString().ToLowerInvariant()} module '{definition.Module}' cannot declare {definition.Type.Name} definitions; put them in a campaign or extension module, beside the areas they make.");
+        }
+    }
+
+    private void CheckFragment(Definition fragment)
+    {
+        List<string> rows = fragment.Json.GetProperty("rows").EnumerateArray().Select(row => row.GetString()!).ToList();
+        if (rows.Count == 0 || rows[0].Length == 0)
+        {
+            Error(fragment, "fragment.rows", "$.rows", "A fragment needs at least one row of at least one glyph.");
+            return;
+        }
+
+        for (int index = 1; index < rows.Count; index++)
+        {
+            if (rows[index].Length != rows[0].Length)
+            {
+                Error(fragment, "fragment.rows", $"$.rows[{index}]", $"Every row must be as wide as row 0 ({rows[0].Length} glyphs); this one has {rows[index].Length}.");
+            }
+        }
+
+        Dictionary<char, string> legend = [];
+        foreach (JsonProperty entry in fragment.Json.GetProperty("legend").EnumerateObject())
+        {
+            if (entry.Name.Length != 1 || entry.Name == " ")
+            {
+                Error(fragment, "fragment.legend", $"$.legend.{entry.Name}", $"Legend keys are single glyphs other than a space (which keeps the canvas); '{entry.Name}' isn't one.");
+                continue;
+            }
+
+            legend[entry.Name[0]] = entry.Value.GetString()!;
+        }
+
+        HashSet<char> unknown = rows.SelectMany(row => row).Where(glyph => glyph != ' ' && !legend.ContainsKey(glyph)).ToHashSet();
+        foreach (char glyph in unknown.Order())
+        {
+            Error(fragment, "fragment.legend", "$.legend", $"Glyph '{glyph}' appears in the rows but not in the legend. Give it a terrain, or use a space to keep the canvas.");
+        }
+
+        if (fragment.Json.TryGetProperty("features", out JsonElement features))
+        {
+            foreach (JsonProperty entry in features.EnumerateObject())
+            {
+                if (entry.Name.Length != 1 || !legend.ContainsKey(entry.Name[0]))
+                {
+                    Error(fragment, "fragment.features", $"$.features.{entry.Name}", $"'{entry.Name}' is not a glyph of the legend; a feature glyph also needs a terrain there.");
+                }
+
+                CheckFeatureName(fragment, $"$.features.{entry.Name}", entry.Value.GetString()!);
+            }
+        }
+    }
+
+    private void CheckGenerator(Definition generator)
+    {
+        JsonElement json = generator.Json;
+        JsonElement size = json.GetProperty("size");
+        int width = size[0].GetInt32();
+        int height = size[1].GetInt32();
+        if (width < 1 || height < 1)
+        {
+            Error(generator, "generator.size", "$.size", "A canvas is at least 1 × 1 cells.");
+            return;
+        }
+
+        Dictionary<string, bool> terrains = new(StringComparer.Ordinal);
+        Dictionary<char, string> glyphs = [];
+        foreach (JsonProperty entry in json.GetProperty("terrain").EnumerateObject())
+        {
+            string at = $"$.terrain.{entry.Name}";
+            if (!DefinitionIds.IsValid(entry.Name))
+            {
+                Error(generator, "generator.terrain", at, $"'{entry.Name}' is not a valid terrain name. Use {DefinitionIds.FormatDescription}.");
+            }
+
+            string glyph = entry.Value.GetProperty("glyph").GetString()!;
+            if (glyph.Length != 1 || glyph == " ")
+            {
+                Error(generator, "generator.terrain", $"{at}.glyph", $"A terrain's glyph is one character other than a space; '{glyph}' isn't.");
+            }
+            else if (glyphs.TryGetValue(glyph[0], out string? other))
+            {
+                Error(generator, "generator.terrain", $"{at}.glyph", $"Terrain '{other}' already uses glyph '{glyph}'. Give each terrain its own.");
+            }
+            else
+            {
+                glyphs[glyph[0]] = entry.Name;
+            }
+
+            terrains[entry.Name] = entry.Value.TryGetProperty("solid", out JsonElement solid) && solid.GetBoolean();
+        }
+
+        if (terrains.Count == 0)
+        {
+            Error(generator, "generator.terrain", "$.terrain", "A generator declares at least one terrain; the canvas starts as the first.");
+            return;
+        }
+
+        if (json.TryGetProperty("params", out JsonElement parameters))
+        {
+            foreach (JsonProperty entry in parameters.EnumerateObject().Where(entry => !DefinitionIds.IsValid(entry.Name)))
+            {
+                Error(generator, "generator.params", $"$.params.{entry.Name}", $"'{entry.Name}' is not a valid parameter name. Use {DefinitionIds.FormatDescription}.");
+            }
+        }
+
+        if (json.TryGetProperty("attempts", out JsonElement attempts) && attempts.GetInt32() < 1)
+        {
+            Error(generator, "generator.attempts", "$.attempts", "A generator gets at least 1 attempt.");
+        }
+
+        HashSet<string> layerIds = new(StringComparer.Ordinal);
+        JsonElement layers = json.GetProperty("layers");
+        for (int index = 0; index < layers.GetArrayLength(); index++)
+        {
+            JsonElement layer = layers[index];
+            string at = $"$.layers[{index}]";
+            string id = layer.GetProperty("id").GetString()!;
+            if (!DefinitionIds.IsValid(id))
+            {
+                Error(generator, "generator.layer", $"{at}.id", $"'{id}' is not a valid layer ID. Use {DefinitionIds.FormatDescription}.");
+            }
+            else if (!layerIds.Add(id))
+            {
+                Error(generator, "generator.layer", $"{at}.id", $"Another layer is already '{id}'. Layer IDs name random scopes, so each is unique.");
+            }
+
+            CheckLayer(generator, layer, at, terrains, width, height);
+        }
+
+        if (json.TryGetProperty("require", out JsonElement checks))
+        {
+            for (int index = 0; index < checks.GetArrayLength(); index++)
+            {
+                JsonElement check = checks[index];
+                string at = $"$.require[{index}]";
+                bool connected = check.TryGetProperty("connected", out JsonElement kinds);
+                bool holds = check.TryGetProperty("holds", out _);
+                if (connected == holds)
+                {
+                    Error(generator, "generator.require", at, "Each check gives exactly one of \"connected\" or \"holds\".");
+                }
+
+                if (connected)
+                {
+                    if (kinds.GetArrayLength() == 0)
+                    {
+                        Error(generator, "generator.require", $"{at}.connected", "Name at least one feature, such as [\"entry\", \"exit\"].");
+                    }
+
+                    for (int kind = 0; kind < kinds.GetArrayLength(); kind++)
+                    {
+                        CheckFeatureName(generator, $"{at}.connected[{kind}]", kinds[kind].GetString()!);
+                    }
+                }
+            }
+        }
+
+        CheckEmit(generator, json.GetProperty("emit"), terrains);
+    }
+
+    private void CheckLayer(Definition generator, JsonElement layer, string at, Dictionary<string, bool> terrains, int width, int height)
+    {
+        string step = layer.GetProperty("step").GetString()!;
+        // "fill" names a terrain everywhere but cellular, where it is the share of cells seeded solid.
+        string[] terrainFields = step == "cellular" ? ["terrain", "solid", "open"] : ["terrain", "solid", "open", "fill"];
+        foreach (string field in terrainFields)
+        {
+            if (layer.TryGetProperty(field, out JsonElement value) && value.ValueKind == JsonValueKind.String)
+            {
+                Terrain(generator, $"{at}.{field}", value.GetString()!, terrains);
+            }
+        }
+
+        if (layer.TryGetProperty("feature", out JsonElement feature))
+        {
+            CheckFeatureName(generator, $"{at}.feature", feature.GetString()!);
+        }
+
+        switch (step)
+        {
+            case "noise":
+                string channel = layer.GetProperty("channel").GetString()!;
+                if (!DefinitionIds.IsValid(channel))
+                {
+                    Error(generator, "generator.layer", $"{at}.channel", $"'{channel}' is not a valid channel name. Use {DefinitionIds.FormatDescription}.");
+                }
+
+                CheckNoise(generator, layer.GetProperty("noise"), $"{at}.noise");
+                break;
+            case "cellular":
+                Solidity(generator, $"{at}.solid", layer, "solid", terrains, true);
+                Solidity(generator, $"{at}.open", layer, "open", terrains, false);
+                if (layer.TryGetProperty("passes", out JsonElement passes) && passes.GetInt32() < 0)
+                {
+                    Error(generator, "generator.layer", $"{at}.passes", "passes is 0 or more.");
+                }
+
+                foreach (string field in new[] { "birth", "survive" })
+                {
+                    if (layer.TryGetProperty(field, out JsonElement count) && count.GetInt32() is < 0 or > 9)
+                    {
+                        Error(generator, "generator.layer", $"{at}.{field}", $"{field} counts neighbours, 0 to 8 (9 for never).");
+                    }
+                }
+
+                break;
+            case "regions":
+                if (layer.TryGetProperty("terrain", out JsonElement grouped))
+                {
+                    for (int index = 0; index < grouped.GetArrayLength(); index++)
+                    {
+                        Terrain(generator, $"{at}.terrain[{index}]", grouped[index].GetString()!, terrains);
+                    }
+                }
+
+                bool drops = (layer.TryGetProperty("keep", out JsonElement keep) && keep.GetString() == "largest") || layer.TryGetProperty("min_size", out _);
+                if (drops && !layer.TryGetProperty("fill", out _))
+                {
+                    Error(generator, "generator.layer", at, "keep \"largest\" and min_size fill the groups they drop; give \"fill\" a terrain.");
+                }
+
+                break;
+            case "rooms":
+                Range(generator, layer, $"{at}.width", "width", width);
+                Range(generator, layer, $"{at}.height", "height", height);
+                Solidity(generator, $"{at}.terrain", layer, "terrain", terrains, false);
+                if (layer.TryGetProperty("spacing", out JsonElement spacing) && spacing.GetInt32() < 0)
+                {
+                    Error(generator, "generator.layer", $"{at}.spacing", "spacing is 0 or more.");
+                }
+
+                if (layer.TryGetProperty("tries", out JsonElement tries) && tries.GetInt32() < 1)
+                {
+                    Error(generator, "generator.layer", $"{at}.tries", "tries is at least 1.");
+                }
+
+                break;
+            case "connect":
+                Solidity(generator, $"{at}.terrain", layer, "terrain", terrains, false);
+                break;
+            case "stamp":
+                CheckStamp(generator, layer, at, terrains, width, height);
+                break;
+            case "scatter":
+                if (!layer.TryGetProperty("terrain", out _) && !layer.TryGetProperty("feature", out _))
+                {
+                    Error(generator, "generator.layer", at, "A scatter layer sets a terrain, places a feature, or both; give \"terrain\" or \"feature\".");
+                }
+
+                break;
+            case "place":
+                if (layer.TryGetProperty("spacing", out JsonElement apart) && apart.GetInt32() < 0)
+                {
+                    Error(generator, "generator.layer", $"{at}.spacing", "spacing is 0 or more.");
+                }
+
+                break;
+        }
+    }
+
+    private void CheckStamp(Definition generator, JsonElement layer, string at, Dictionary<string, bool> terrains, int width, int height)
+    {
+        JsonElement fragments = layer.GetProperty("fragments");
+        if (fragments.GetArrayLength() == 0)
+        {
+            Error(generator, "generator.layer", $"{at}.fragments", "Give at least one fragment to stamp.");
+        }
+
+        for (int index = 0; index < fragments.GetArrayLength(); index++)
+        {
+            string path = $"{at}.fragments[{index}].fragment";
+            if (!_rules.References.TryGetValue((generator, path), out Definition? fragment))
+            {
+                continue;
+            }
+
+            foreach (JsonProperty entry in fragment.Json.GetProperty("legend").EnumerateObject())
+            {
+                string terrain = entry.Value.GetString()!;
+                if (!terrains.ContainsKey(terrain))
+                {
+                    Error(generator, "generator.stamp", path, $"Fragment {fragment.QualifiedId} sets glyph '{entry.Name}' to terrain '{terrain}', which this generator doesn't declare. Its terrains: {string.Join(", ", terrains.Keys)}.");
+                }
+            }
+
+            List<string> rows = fragment.Json.GetProperty("rows").EnumerateArray().Select(row => row.GetString()!).ToList();
+            int fragmentWidth = rows.Count == 0 ? 0 : rows[0].Length;
+            bool rotate = layer.TryGetProperty("rotate", out JsonElement turns) && turns.GetBoolean();
+            int needWidth = rotate ? Math.Max(fragmentWidth, rows.Count) : fragmentWidth;
+            int needHeight = rotate ? Math.Max(fragmentWidth, rows.Count) : rows.Count;
+            if (layer.TryGetProperty("at", out JsonElement position))
+            {
+                int x = position[0].GetInt32();
+                int y = position[1].GetInt32();
+                if (x < 0 || y < 0 || x + needWidth > width || y + needHeight > height)
+                {
+                    Error(generator, "generator.stamp", $"{at}.at", $"Fragment {fragment.QualifiedId} ({fragmentWidth} × {rows.Count}) at [{x}, {y}] runs off the {width} × {height} canvas.");
+                }
+            }
+            else if (needWidth > width || needHeight > height)
+            {
+                Error(generator, "generator.stamp", path, $"Fragment {fragment.QualifiedId} ({fragmentWidth} × {rows.Count}) is bigger than the {width} × {height} canvas.");
+            }
+        }
+    }
+
+    private void CheckNoise(Definition generator, JsonElement noise, string at)
+    {
+        string kind = noise.GetProperty("kind").GetString()!;
+        if (noise.TryGetProperty("scale", out JsonElement scale) && scale.GetDecimal() <= 0)
+        {
+            Error(generator, "generator.noise", $"{at}.scale", "scale is more than 0 cells.");
+        }
+
+        if (noise.TryGetProperty("jitter", out JsonElement jitter) && jitter.GetDecimal() is < 0 or > 1)
+        {
+            Error(generator, "generator.noise", $"{at}.jitter", "jitter is 0 to 1.");
+        }
+
+        if (noise.TryGetProperty("amount", out JsonElement amount) && amount.GetDecimal() < 0)
+        {
+            Error(generator, "generator.noise", $"{at}.amount", "amount is 0 or more cells.");
+        }
+
+        if (kind == "fbm")
+        {
+            int octaves = noise.TryGetProperty("octaves", out JsonElement count) ? count.GetInt32() : 4;
+            decimal lacunarity = noise.TryGetProperty("lacunarity", out JsonElement lac) ? lac.GetDecimal() : 2;
+            if (octaves < 1)
+            {
+                Error(generator, "generator.noise", $"{at}.octaves", "An fbm has at least 1 octave.");
+            }
+            else if (lacunarity < 1)
+            {
+                Error(generator, "generator.noise", $"{at}.lacunarity", "lacunarity is at least 1: each octave is as fine as the last or finer.");
+            }
+            else if (Math.Pow((double)lacunarity, octaves - 1) > 65536)
+            {
+                Error(generator, "generator.noise", $"{at}.octaves", $"The finest octave would be {lacunarity}^{octaves - 1} times the first, past what fixed-point noise holds (65536). Use fewer octaves or a smaller lacunarity.");
+            }
+
+            if (noise.TryGetProperty("gain", out JsonElement gain) && gain.GetDecimal() <= 0)
+            {
+                Error(generator, "generator.noise", $"{at}.gain", "gain is more than 0.");
+            }
+        }
+
+        foreach (string inner in new[] { "base", "by" })
+        {
+            if (noise.TryGetProperty(inner, out JsonElement wrapped))
+            {
+                CheckNoise(generator, wrapped, $"{at}.{inner}");
+            }
+        }
+    }
+
+    private void CheckEmit(Definition generator, JsonElement emit, Dictionary<string, bool> terrains)
+    {
+        bool overhead = emit.GetProperty("view").GetString() == "overhead";
+        if (emit.TryGetProperty("id", out JsonElement id) && !DefinitionIds.IsValid(id.GetString()!))
+        {
+            Error(generator, "generator.emit", "$.emit.id", $"'{id.GetString()}' is not a valid area ID. Use {DefinitionIds.FormatDescription}.");
+        }
+
+        if (!overhead)
+        {
+            foreach (string field in new[] { "tileset", "tiles", "ground", "door", "zoom" })
+            {
+                if (emit.TryGetProperty(field, out _))
+                {
+                    Error(generator, "generator.emit", $"$.emit.{field}", $"\"{field}\" is for overhead output; a first_person map draws walls and doors on edges.");
+                }
+            }
+        }
+        else if (!_rules.References.TryGetValue((generator, "$.emit.tileset"), out Definition? tileset))
+        {
+            if (!emit.TryGetProperty("tileset", out _))
+            {
+                Error(generator, "generator.emit", "$.emit", "Overhead output needs \"tileset\": the tileset its tilemap is drawn with.");
+            }
+        }
+        else
+        {
+            HashSet<string> tiles = tileset.Json.GetProperty("tiles").EnumerateObject().Select(entry => entry.Name).ToHashSet(StringComparer.Ordinal);
+            Dictionary<string, string> mapped = emit.TryGetProperty("tiles", out JsonElement given)
+                ? given.EnumerateObject().ToDictionary(entry => entry.Name, entry => entry.Value.GetString()!, StringComparer.Ordinal)
+                : [];
+            foreach (string terrain in mapped.Keys.Where(terrain => !terrains.ContainsKey(terrain)))
+            {
+                Error(generator, "generator.emit", $"$.emit.tiles.{terrain}", $"'{terrain}' is not a terrain of this generator. Its terrains: {string.Join(", ", terrains.Keys)}.");
+            }
+
+            foreach (JsonProperty entry in generator.Json.GetProperty("terrain").EnumerateObject())
+            {
+                string glyph = mapped.TryGetValue(entry.Name, out string? tile) ? tile : entry.Value.GetProperty("glyph").GetString()!;
+                string at = mapped.ContainsKey(entry.Name) ? $"$.emit.tiles.{entry.Name}" : $"$.terrain.{entry.Name}.glyph";
+                if (!tiles.Contains(glyph))
+                {
+                    Error(generator, "generator.emit", at, $"Terrain '{entry.Name}' is drawn as '{glyph}', which tileset {tileset.QualifiedId} has no tile for. Map it in emit.tiles to one of: {string.Join(" ", tiles.Order(StringComparer.Ordinal))}.");
+                }
+            }
+
+            foreach (string field in new[] { "door", "ground" })
+            {
+                if (emit.TryGetProperty(field, out JsonElement glyph) && !tiles.Contains(glyph.GetString()!))
+                {
+                    Error(generator, "generator.emit", $"$.emit.{field}", $"Tileset {tileset.QualifiedId} has no tile '{glyph.GetString()}' for \"{field}\". Its tiles: {string.Join(" ", tiles.Order(StringComparer.Ordinal))}.");
+                }
+            }
+        }
+
+        foreach (string field in new[] { "entries", "cells" })
+        {
+            if (!emit.TryGetProperty(field, out JsonElement map))
+            {
+                continue;
+            }
+
+            foreach (JsonProperty entry in map.EnumerateObject())
+            {
+                string feature = field == "entries" ? entry.Value.GetString()! : entry.Name;
+                CheckFeatureName(generator, $"$.emit.{field}.{entry.Name}", feature);
+            }
+        }
+    }
+
+    private void CheckFeatureName(Definition definition, string path, string name)
+    {
+        if (!DefinitionIds.IsValid(name))
+        {
+            Error(definition, "generator.feature", path, $"'{name}' is not a valid feature name. Use {DefinitionIds.FormatDescription}.");
+        }
+    }
+
+    private void Terrain(Definition generator, string path, string name, Dictionary<string, bool> terrains)
+    {
+        if (!terrains.ContainsKey(name))
+        {
+            Error(generator, "generator.terrain", path, $"'{name}' is not a terrain of this generator. Its terrains: {string.Join(", ", terrains.Keys)}.");
+        }
+    }
+
+    private void Solidity(Definition generator, string path, JsonElement layer, string field, Dictionary<string, bool> terrains, bool solid)
+    {
+        if (layer.TryGetProperty(field, out JsonElement value) && terrains.TryGetValue(value.GetString()!, out bool isSolid) && isSolid != solid)
+        {
+            Error(generator, "generator.terrain", path, $"Terrain '{value.GetString()}' is {(isSolid ? "solid" : "passable")}, but {field} needs a {(solid ? "solid" : "passable")} one.");
+        }
+    }
+
+    private void Range(Definition generator, JsonElement layer, string path, string field, int limit)
+    {
+        JsonElement range = layer.GetProperty(field);
+        int least = range[0].GetInt32();
+        int most = range[1].GetInt32();
+        if (least < 1 || most < least)
+        {
+            Error(generator, "generator.layer", path, $"{field} is [least, most] with 1 <= least <= most; [{least}, {most}] isn't.");
+        }
+        else if (least > limit)
+        {
+            Error(generator, "generator.layer", path, $"The least {field} ({least}) is more than the canvas's {limit}; no room could fit.");
+        }
+    }
+}

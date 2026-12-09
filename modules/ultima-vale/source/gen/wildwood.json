@@ -1,0 +1,9 @@
+{
+  "generator": "ultima-vale:wildwood",
+  "seed": 3,
+  "instance": "main",
+  "params": {
+    "density": 0.45
+  },
+  "out": "areas/wildwood.json"
+}

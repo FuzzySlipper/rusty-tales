@@ -1,0 +1,81 @@
+{
+  "type": "generator",
+  "id": "wildwood",
+  "name": "Wildwood clearing",
+  "size": [18, 14],
+  "terrain": {
+    "grass": { "glyph": "g" },
+    "pine": { "glyph": "T", "solid": true },
+    "water": { "glyph": "~", "solid": true },
+    "flowers": { "glyph": "f" }
+  },
+  "params": { "density": 0.45 },
+  "attempts": 6,
+  "layers": [
+    {
+      "id": "woods",
+      "step": "cellular",
+      "note": "Pines grow in clumps; open grass between them.",
+      "solid": "pine",
+      "open": "grass",
+      "fill": "gen.param.density",
+      "passes": 4
+    },
+    {
+      "id": "clearing",
+      "step": "regions",
+      "note": "Keep the one big clearing; smaller pockets grow over.",
+      "keep": "largest",
+      "fill": "pine"
+    },
+    {
+      "id": "damp",
+      "step": "noise",
+      "channel": "wet",
+      "noise": { "kind": "fbm", "octaves": 3, "base": { "kind": "gradient", "scale": 6 } }
+    },
+    {
+      "id": "pond",
+      "step": "fill",
+      "note": "Standing water in the dampest open ground, kept off the clearing's edge.",
+      "terrain": "water",
+      "where": "cell.is.grass and cell.value.wet > 0.6 and cell.near.pine == 0"
+    },
+    {
+      "id": "flowers",
+      "step": "scatter",
+      "chance": "if cell.is.grass and cell.near.water > 0 then 0.35 else if cell.is.grass then 0.04 else 0",
+      "terrain": "flowers"
+    },
+    {
+      "id": "trailhead",
+      "step": "place",
+      "note": "Where the party comes in: as far south as the clearing reaches.",
+      "feature": "trailhead",
+      "pick": "best",
+      "weight": "cell.y"
+    },
+    {
+      "id": "camp",
+      "step": "place",
+      "note": "A campsite deep in the clearing.",
+      "feature": "camp",
+      "pick": "best",
+      "weight": "cell.distance.trailhead"
+    }
+  ],
+  "require": [
+    { "connected": ["trailhead", "camp"] },
+    { "holds": "gen.cells.grass + gen.cells.flowers >= 50", "message": "The clearing is too small to walk around in." }
+  ],
+  "emit": {
+    "view": "overhead",
+    "tileset": "oakvale_tiles",
+    "ground": "g",
+    "zoom": 10,
+    "entries": { "trail": "trailhead" },
+    "cells": {
+      "camp": { "event": "inn_rest" }
+    }
+  }
+}

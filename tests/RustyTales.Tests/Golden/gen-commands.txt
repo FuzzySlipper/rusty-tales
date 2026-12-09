@@ -1,0 +1,165 @@
+$ tales gen run catacombs --module modules/sample-crypt --seed 7 --through halls --trace
+sample-crypt:catacombs, seed 7, instance main: attempt 1, through layer halls
+  params: depth=1
+
+after vault (stamp):
+  ################
+  ################
+  ##########...###
+  ##########...###
+  ##########...###
+  ################
+  ################
+  ################
+  ################
+  ################
+  ################
+  ################
+  terrain: # rock (solid), . floor; 1 region
+  features: ossuary [11, 3]
+
+after rooms (rooms):
+  ################
+  #####....#######
+  #####....#...###
+  ##########...###
+  ###..#####...###
+  ###..###########
+  ###..###########
+  #######...######
+  #...###...#...##
+  #...###...#...##
+  #...#######...##
+  ################
+  terrain: # rock (solid), . floor; 6 regions
+  features: ossuary [11, 3], room [4, 5], room [12, 9], room [8, 8], room [7, 2], room [2, 9]
+
+after halls (connect):
+  ################
+  #####....#######
+  ####.........###
+  ####.#####...###
+  ###..#####...###
+  ###..#######.###
+  ###..#######.###
+  ###.###...##.###
+  #...###.......##
+  #...###...#...##
+  #...#######...##
+  ################
+  terrain: # rock (solid), . floor; 6 regions
+  features: ossuary [11, 3], room [4, 5], room [12, 9], room [8, 8], room [7, 2], room [2, 9]
+[exit 0]
+
+$ tales gen sample catacombs --module modules/sample-crypt --seeds 1..12 --check
+sample-crypt:catacombs, instance main, seeds 1..12: 12 of 12 made, 12 emitted areas validate
+  attempts: min 1, mean 1, max 1
+  regions: min 5, mean 6.5, max 8
+  bones: min 0, mean 1.3, max 3
+  entry: min 1, mean 1, max 1
+  exit: min 1, mean 1, max 1
+  ossuary: min 1, mean 1, max 1
+  room: min 4, mean 5.5, max 7
+  steps entry to exit/ossuary: min 11, mean 20.2, max 31
+[exit 0]
+
+$ tales gen run wildwood --module modules/ultima-vale --seed 3
+ultima-vale:wildwood, seed 3, instance main: attempt 1
+  params: density=0.45
+
+canvas:
+  TTTTTTTTTTTTTTTTTT
+  TTTTTTTTTTggfTTTTT
+  TTgggTTTTfg~gffgTT
+  TgggggTTgg~~~~~ggT
+  Tggggggggggfgg~~fT
+  TggggggggggggggffT
+  TgfgfggggggggggggT
+  TgggfggggggggggggT
+  TggggggfgfgggTgggT
+  Tfggggfg~gggTTTTTT
+  Tgggggg~~~fggTTTTT
+  Tgggggg~~ggggTTTTT
+  TTgggggggfggTTTTTT
+  TTTTTTTTTTTTTTTTTT
+  terrain: g grass, T pine (solid), ~ water (solid), f flowers; 1 region
+  features: trailhead [5, 12], camp [15, 2]
+  channel wet (tenths, 0-9):
+    544455555665555455
+    655556667776665556
+    666655567777665555
+    665566666666666654
+    655455655555456654
+    544444554554555555
+    443344554554545566
+    433344554543444566
+    433344555433434566
+    433444556544444566
+    433445567655544466
+    433334566555443355
+    443334567655443344
+    543333445543332234
+
+emits:
+  {
+    "type": "area",
+    "id": "wildwood",
+    "name": "Wildwood clearing",
+    "view": "overhead",
+    "tilemap": {
+      "tileset": "oakvale_tiles",
+      "layers": [
+        [
+          "gggggggggggggggggg",
+          "gggggggggggggggggg",
+          "gggggggggggggggggg",
+          "gggggggggggggggggg",
+          "gggggggggggggggggg",
+          "gggggggggggggggggg",
+          "gggggggggggggggggg",
+          "gggggggggggggggggg",
+          "gggggggggggggggggg",
+          "gggggggggggggggggg",
+          "gggggggggggggggggg",
+          "gggggggggggggggggg",
+          "gggggggggggggggggg",
+          "gggggggggggggggggg"
+        ],
+        [
+          "TTTTTTTTTTTTTTTTTT",
+          "TTTTTTTTTT  fTTTTT",
+          "TT   TTTTf ~ ff TT",
+          "T     TT  ~~~~~  T",
+          "T          f  ~~fT",
+          "T              ffT",
+          "T f f            T",
+          "T   f            T",
+          "T      f f   T   T",
+          "Tf    f ~   TTTTTT",
+          "T      ~~~f  TTTTT",
+          "T      ~~    TTTTT",
+          "TT       f  TTTTTT",
+          "TTTTTTTTTTTTTTTTTT"
+        ]
+      ],
+      "zoom": 10
+    },
+    "cells": [
+      {
+        "at": [15, 2],
+        "event": "inn_rest"
+      }
+    ],
+    "entries": {
+      "trail": {
+        "at": [5, 12],
+        "facing": "north"
+      }
+    }
+  }
+[exit 0]
+
+$ tales gen run wildwood --module modules/ultima-vale --seed 3 --param depth=2
+error[usage] 'depth' is not a parameter of ultima-vale:wildwood. It declares: density.
+[exit 2]
+

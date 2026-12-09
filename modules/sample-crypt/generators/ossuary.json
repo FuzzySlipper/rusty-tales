@@ -1,0 +1,14 @@
+{
+  "type": "fragment",
+  "id": "ossuary",
+  "name": "Ossuary",
+  "rows": [
+    "#####",
+    "#...#",
+    "#.O.#",
+    "#...#",
+    "#####"
+  ],
+  "legend": { "#": "rock", ".": "floor", "O": "floor" },
+  "features": { "O": "ossuary" }
+}

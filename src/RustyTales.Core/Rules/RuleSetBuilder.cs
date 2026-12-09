@@ -48,6 +48,7 @@ public sealed partial class RuleSetBuilder
         builder.CheckActions();
         builder.CheckCombatBehaviors();
         builder.CheckCampaigns();
+        builder.CheckGenerators();
         return builder._rules;
     }
 
@@ -402,7 +403,7 @@ public sealed partial class RuleSetBuilder
             return null;
         }
 
-        ExpressionChecker checker = new(_rules, site.SourceModule ?? definition.Module, site.Kind.Roots, UseParameters(definition), ConditionValues(definition), InferDerived, IsInferring, BehaviorParameters(definition));
+        ExpressionChecker checker = new(_rules, site.SourceModule ?? definition.Module, site.Kind.Roots, UseParameters(definition), ConditionValues(definition), InferDerived, IsInferring, BehaviorParameters(definition), definition.Type == DefinitionTypes.Generator ? Generation.GenNames.Of(definition) : null);
         ExprType type;
         try
         {

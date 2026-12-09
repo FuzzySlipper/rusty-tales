@@ -11,3 +11,4 @@ Original first-party Rusty Tales showcase module (no external game text copied).
   - 16-tile `4bit` auto-tiled river & shoreline banks (`32..47`)
   - Transparent overlay tiles (pine trees, village sign, lanterns, wildflowers, town well)
 - **Baked Puppet Sprites (`sprites/hero_sword.png`, `sprites/mage_staff.png`, `sprites/goblin_axe.png`, `puppets.json`):** Exported via `tales puppet export-sheet` from `puppet-studio` (`examples/poselock-trio`, dual-licensed MIT OR Apache-2.0), demonstrating multi-clip (`idle`, `attack`, `hit`) tight-union baked sprite sheets with projected world `(0,0)` ground anchors.
+- **Wildwood generator (`generators/wildwood.json`, baked to `areas/wildwood.json`, recipe in `source/gen/wildwood.json`):** Original first-party overhead generator (cellular pine clumps, a fixed-point noise pond and scattered wildflowers) drawn with the Oakvale tileset; the area is not yet reachable in play.

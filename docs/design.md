@@ -969,6 +969,154 @@ resumed rolls exactly as one played straight through. Loading a save under a dif
 refused with a message that names the differences. Save migration is out of
 scope until a real module release needs it.
 
+## Procedural generation
+
+Procedural generation serves three uses with one mechanism: an agent's first
+pass at content (a level to refine by hand), compact content expanded when a
+module loads, and bounded variation at runtime (a dungeon floor per depth, a
+room picked from a few authored ones, a shop's stock per day). It is not
+"noise soup": most generation assembles and varies authored pieces under
+rules, and noise is one tool among several.
+
+**A generator is data, and its output is ordinary definitions.** A
+`generator` definition (campaign or extension modules) is an ordered stack
+of **layers** over a working **canvas**. Each layer runs one **step** from a
+fixed Core vocabulary, and the rules for where and how often it applies are
+expressions. The finished canvas is **emitted** as the same area, tilemap,
+cell and entry JSON an author writes by hand, and that JSON goes through the
+same reader and checks as any other definition. So validation, `module
+inspect`, `module graph`, the map and tilemap owners, rendering and saves need
+nothing new, and an agent can read, diff and edit whatever was generated.
+
+```
+generator (layers of Core steps + expression rules)
+      │ seed + params
+      ▼
+canvas: terrain, regions, numeric channels, edge marks, features
+      │ emit: first_person edge map | overhead tilemap
+      ▼
+ordinary definition JSON ──► same reader and checks
+      │
+ bake to files      expand at load        instance at runtime
+```
+
+- **Canvas.** A width × height grid. Each cell has a **terrain** (one of the
+  generator's declared terrains, each solid or passable, with a glyph for
+  text output), a **region** number (0 for none; rooms and labelled caves get
+  their own), and named numeric **channels** (noise and other fields, 0 to 1).
+  Edges between cells can be marked as doors or openings, which first-person
+  edge-wall maps need. **Features** are named points (an entry, an exit, a
+  room centre, an altar) that later layers and the emitter read. The canvas
+  implements `IGridTopology`, so `GridSearch` pathfinding, flood fill and line
+  of sight work on it unchanged.
+- **Steps are a fixed vocabulary, added in Core.** Like operations, each step
+  has a shape (its fields, described by `tales schema gen-steps` with an
+  example) and one C# method; a layer is `{ "id", "step", ...fields }`. Adding
+  a step is one shape and one method, with no registry or discovery. The first
+  steps are `fill`, `noise`, `cellular`, `regions`, `rooms`, `connect`,
+  `stamp`, `scatter` and `place`; `wfc` follows. A new step lands when a
+  module needs it.
+- **Noise is composable and pluggable.** A `noise` step writes a channel
+  from a noise object: a basis (`value`, `gradient`, `cellular`, `white`)
+  or a combinator (`fbm` with standard, ridged or billow octaves, `warp`)
+  wrapping other noise objects. Adding a noise kind is one shape and one
+  class. Rules then read the channel (`cell.value.height > 0.6`), so
+  thresholds, biomes and masks are expressions rather than more steps.
+- **Integer arithmetic.** Generation math, noise included, is Q16.16 fixed
+  point. Authors write decimals (`"gain": 0.5`); Core converts them once.
+  Fractal noise only needs coarse precision, and integer math gives the same
+  bits on every platform, including a future web client, where `Math.Sin`
+  and `Math.Pow` need not.
+- **Rules are expressions.** Step fields read the `gen` root (`gen.width`,
+  `gen.height`, `gen.param.<name>`, `gen.count.<feature>`, `gen.cells.<terrain>`)
+  and, in per-cell fields such as `where`, `weight` and `chance`, the `cell`
+  root (`cell.x`, `cell.y`, `cell.terrain`, `cell.is.<terrain>`,
+  `cell.region`, `cell.region_size`, `cell.value.<channel>`,
+  `cell.near.<terrain>`, `cell.border`, `cell.distance.<feature>`). Terrain,
+  channel and parameter names are checked against the generator's
+  declarations when the module loads. Dice in generator expressions draw from
+  the layer's own keyed scope (per cell in per-cell fields), so `"count":
+  "1d4 + 4"` is reproducible.
+- **Fragments.** A `fragment` definition is a small authored piece: glyph
+  rows and a legend mapping each glyph to a terrain, optionally with a
+  feature, which the generator's `emit` turns into an entry or area cell
+  fields (an event, a zone); a space keeps whatever the canvas has. The `stamp` step places fragments where they fit and their
+  rule holds. Fragments are how generation stays Gold Box-like: hand-made
+  rooms, vaults and set pieces, assembled and varied.
+- **Required checks.** A generator's `require` list runs after its layers:
+  `connected` (features reachable from each other over passable cells) and
+  `holds` (a `gen` expression, such as `gen.count.room >= 4`). A failure
+  starts the next attempt; the generator declares how many attempts it gets,
+  and running out is an error naming the check, seed and instance.
+- **Emitting.** `emit.view` picks the output. `first_person` writes an edge
+  map: walls between solid and passable cells and between different regions,
+  openings or doors where layers marked them. `overhead` writes a `tilemap`
+  with each terrain's tileset glyph (and a door glyph), over a ground layer
+  when `emit.ground` names one, so the existing autotiler draws it.
+  `emit.area` holds the other area fields (name, wall set, lighting) as
+  written. Features with an entry name become area
+  entries, and features with cell fields become area cells. One layout
+  generator serves both views.
+
+**Seeds.** Generation never draws from a play command's stream
+(`tales.play.n`) or a fight's. Every draw is derived from a scope:
+`tales.gen.<generator>.<instance>.<attempt>.<layer id>`, from the bake's seed
+or the campaign's seed, through `ITalesRandom`. Sequential decisions in a
+layer (placing rooms) use a stream on that scope; per-cell decisions and
+noise lattices use a fixed integer hash of a 64-bit seed drawn from that
+scope, so one cell's draw doesn't depend on any other's. Consequences:
+
+- Layers are keyed by `id`, not position, so inserting or editing a layer
+  leaves the other layers' draws alone; scatter in one place doesn't move
+  when a cave changes shape somewhere else. That is what makes iterating on
+  one layer at a time workable.
+- Generation is a function of the generator definition, the seed, the
+  instance key and the parameters, and nothing else: no clock, no command
+  count, no iteration order of a hash table.
+- At runtime the instance key (`floor_3`) and any parameters read from the
+  campaign (evaluated once, when the instance is made) are what a save keeps.
+  Loading regenerates the content. A save already pins every module's
+  version and content identity, so regeneration is exact, and a save is
+  tethered to the generator it was made with, as it is to every other
+  definition. `tales gen run --seed <the save's seed> --instance floor_3`
+  reproduces what that player saw.
+
+**Three ways to run a generator.**
+
+| Mode | Seed | Output | Checked by |
+| --- | --- | --- | --- |
+| Bake (authoring) | `--seed` | Definition files in the module, plus a recipe (generator, seed, instance, params) in `source/gen/` beside a README | `module validate`, as any file |
+| Expand at load | written in the referencing definition | In-memory definitions, composed like `scene` lowering | full validation when the module loads; visible in `module inspect` |
+| Instance (runtime) | campaign seed + instance key | campaign-scoped definitions added on top of the module set; the save keeps key and params | the generator's own load-time checks, plus `tales gen sample --check` over many seeds |
+
+A generator can also run **onto existing content**: an authored area is read
+into the canvas, its hand-made cells are locked, and layers write only what
+is unlocked. That is the layered authoring loop: draw a layout by hand and
+run only the dressing and encounter-placement layers, or generate a layout,
+fix and lock parts of it, and run the later layers again.
+
+Runtime variation comes in three sizes, all on the same seeds: a variable's
+initial value picked once per campaign (which town holds the relic) with
+existing `when` guards doing the rest; slots in an authored area filled from
+a set of fragments per instance; and whole layered generators (floors keyed
+by depth, stock keyed by `campaign.days`).
+
+**Wave function collapse.** A `wfc` step fills unlocked cells of a terrain
+or tile channel from adjacency rules, learned from an example grid of glyph
+rows or declared as allowed neighbour pairs, with weights. Locked cells and
+earlier layers constrain it, collapse order and choices draw from the layer's
+keyed scope, and a contradiction starts the next attempt. It starts at the
+simple tiled model over tileset glyphs; overlapping patterns come only if a
+module needs them.
+
+**Workbench.** The Studio Workbench has a procedural generation view for
+watching and tuning a generator: pick a generator, seed and instance; step
+through the canvas after each layer; change a layer's numbers or a parameter
+and see it run again; compare seeds side by side; and write the changed
+numbers back to the generator file. It runs the same Core generator the CLI
+does. It is not a node-graph editor: the layer list stays the authored
+structure.
+
 ## CLI
 
 `tales` is how agents author and test modules. Every command accepts
@@ -999,6 +1147,9 @@ play syntax.
 | `tales character new\|skills\|level …` | Create a character (including starting equipment and a staged skill-choice draft), commit its profession/personal skill points, or advance it under an experience ruleset. |
 | `tales character milestone\|mark\|improve …` | Apply milestone choices, record a successful skill use, or roll marked-skill improvement under the selected advancement kind. |
 | `tales map render <area>` | Print an area as text: edge walls, doors, triggers and entry points. |
+| `tales gen run <generator> --module <path> --seed N [--instance <key>] [--param name=value] [--through <layer>] [--trace]` | Run a generator and print the canvas as glyph rows (after each layer with `--trace`) and the area it emits. |
+| `tales gen bake <generator> --module <dir> --seed N [--out <file>] [--force]` | Write the emitted area into the module, once the module validates with it, and its recipe into `source/gen/`. |
+| `tales gen sample <generator> --module <dir> --seeds A..B [--check]` | Run many seeds and report attempts, region and feature counts and walking distances; `--check` validates every emitted area. |
 | `tales sim combat --encounter … --party … --seed N [--runs K]` | Run a headless combat, or K of them, and report outcomes and distributions. |
 | `tales play --campaign … --seed N [--script file] [--fail-on-refusal]` | Play from a command script or stdin and emit a transcript. Use `use <member> <item-id>` for a carried consumable; `--fail-on-refusal` turns a scripted refusal into a diagnostic and exit code 1. |
 | `tales module pack <path> [--output <file> \| --install]` | Validate a module and export it as an independent content container (through the Engine's `rusty pack-content`). |

@@ -100,6 +100,25 @@ internal static class SchemaCommand
             return Events(output);
         }
 
+        if (topic == "gen-steps")
+        {
+            return Shapes(output, "steps", GenerationTypes.Steps, GenerationTypes.LayerFields, [
+                "A generator's \"layers\" run in order on its canvas. Each is { \"id\", \"step\": <name>, ...fields }.",
+                "Whole-canvas fields read gen (gen.width, gen.height, gen.param.<p>, gen.count.<feature>, gen.cells.<terrain>);",
+                "per-cell fields (where, chance, weight) also read cell (cell.x, cell.is.<terrain>, cell.value.<channel>, ...).",
+                "Every layer has these fields besides its step's own:",
+            ]);
+        }
+
+        if (topic == "noise")
+        {
+            return Shapes(output, "kinds", GenerationTypes.Noises, [], [
+                "A noise step writes a channel from a noise: { \"kind\": <name>, ...fields }. Bases (value, gradient,",
+                "cellular, white) sample a lattice; fbm and warp wrap other noises. Samples are 0 to 1, in fixed point,",
+                "so a seed gives the same channel on every host. Rules read it as cell.value.<channel>.",
+            ]);
+        }
+
         if (topic == "media")
         {
             return MediaTopic(output);
@@ -129,7 +148,7 @@ internal static class SchemaCommand
         if (type is null)
         {
             string types = string.Join(", ", DefinitionTypes.All.Select(definition => definition.Name));
-            return output.UsageError($"'{topic}' is not a schema topic. Topics: {types}, kits, workspace, module, expressions, operations, events, media, puppets, live-combat, import.");
+            return output.UsageError($"'{topic}' is not a schema topic. Topics: {types}, kits, workspace, module, expressions, operations, events, gen-steps, noise, media, puppets, live-combat, import.");
         }
 
         return Type(output, type);
@@ -236,7 +255,7 @@ internal static class SchemaCommand
             output.WriteJson(new
             {
                 types = DefinitionTypes.All.Select(type => new { name = type.Name, description = type.Description }),
-                topics = new[] { "kits", "workspace", "module", "expressions", "operations", "events", "media", "puppets", "live-combat", "import" },
+                topics = new[] { "kits", "workspace", "module", "expressions", "operations", "events", "gen-steps", "noise", "media", "puppets", "live-combat", "import" },
                 scopedDiscovery = "tales schema --module <path> [--modules <dir>]... [--json]",
             });
             return TalesCli.Ok;
@@ -263,6 +282,8 @@ internal static class SchemaCommand
         output.Line("  expressions         The expression language and its functions.");
         output.Line("  operations          What actions and conditions can do: damage, heal, conditions, checks.");
         output.Line("  events              Campaign event kinds and their fields.");
+        output.Line("  gen-steps           The steps a generator's layers run: fill, noise, cellular, rooms, connect, stamp, ...");
+        output.Line("  noise               Noise kinds for a noise step: value, gradient, cellular, white, fbm, warp.");
         output.Line("  media               Asset media kinds, sampling, and slot compatibility.");
         output.Line("  live-combat         Script commands and JSON observations for a suspended fight.");
         output.Line("  import              Dungeon Craft (UAF) and binary FRUA (.DSN) module importers.");
@@ -666,6 +687,45 @@ internal static class SchemaCommand
             output.Line($"{operation.Name}: {operation.Description}");
             WriteFields(output, operation.Fields, "  ");
             output.Line($"  Example: {operation.Example}");
+        }
+
+        return TalesCli.Ok;
+    }
+
+    private static int Shapes(Output output, string name, IReadOnlyList<DefinitionType> shapes, IReadOnlyList<Field> common, string[] intro)
+    {
+        if (output.Json)
+        {
+            output.WriteJson(new Dictionary<string, object>
+            {
+                ["common"] = common.Select(FieldJson),
+                [name] = shapes.Select(shape => new
+                {
+                    name = shape.Name,
+                    description = shape.Description,
+                    fields = shape.Fields.Select(FieldJson),
+                    example = System.Text.Json.JsonDocument.Parse(shape.Example).RootElement,
+                }),
+            });
+            return TalesCli.Ok;
+        }
+
+        foreach (string line in intro)
+        {
+            output.Line(line);
+        }
+
+        if (common.Count > 0)
+        {
+            WriteFields(output, common, "  ");
+        }
+
+        foreach (DefinitionType shape in shapes)
+        {
+            output.Line();
+            output.Line($"{shape.Name}: {shape.Description}");
+            WriteFields(output, shape.Fields, "  ");
+            output.Line($"  Example: {shape.Example}");
         }
 
         return TalesCli.Ok;

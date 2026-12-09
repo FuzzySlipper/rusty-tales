@@ -1,0 +1,99 @@
+using RustyTales.Core.Expressions;
+
+namespace RustyTales.Core.Definitions;
+
+public static partial class DefinitionTypes
+{
+    /// <summary>A layered procedural generator whose output is an ordinary area.</summary>
+    public static DefinitionType Generator { get; }
+
+    public static DefinitionType Fragment { get; } = new(
+        "fragment",
+        "A small authored piece a generator's stamp layer places: glyph rows, each glyph standing for a terrain the generator declares, and optionally a feature. A space leaves the canvas as it was. Lives in campaign or extension modules.",
+        [
+            new("name", new TextKind(), false, "Display name, for people and tools."),
+            new("rows", new ListKind(new TextKind()), true, "Rows of glyphs, north to south, all the same width. A space keeps whatever the canvas has there."),
+            new("legend", new MapKind(new TextKind(), new TextKind()), true, "Each glyph (one character) to the terrain it sets, by the generator's terrain names."),
+            new("features", new MapKind(new TextKind(), new TextKind()), false, "Glyphs that also place a feature, to the feature's name, such as { \"A\": \"altar\" }."),
+        ],
+        """
+        {
+          "type": "fragment",
+          "id": "altar_room",
+          "rows": ["#####", "#...#", "#.A.#", "#...#", "##.##"],
+          "legend": { "#": "rock", ".": "floor", "A": "floor" },
+          "features": { "A": "altar" }
+        }
+        """);
+
+    private static DefinitionType GeneratorType()
+    {
+        ObjectKind areaCell = (ObjectKind)((ListKind)Area.Fields.Single(field => field.Name == "cells").Kind).Item;
+        ObjectKind emittedCell = new(areaCell.Fields
+            .Where(field => field.Name != "at")
+            .Select(field => field with { Required = false })
+            .ToList());
+        ObjectKind emittedArea = new(Area.Fields
+            .Where(field => field.Name is not ("map" or "tilemap" or "cells" or "entries" or "view"))
+            .Select(field => field with { Required = false })
+            .ToList());
+
+        return new DefinitionType(
+            "generator",
+            "A procedural generator: an ordered stack of layers over a canvas of terrain, regions, numeric channels and features, emitted as an ordinary area. Layers are steps from a fixed vocabulary (`tales schema gen-steps`) with rules as expressions reading gen and cell. Draws are keyed by seed, instance, attempt and layer id, so a seed always gives the same area. Lives in campaign or extension modules; run it with `tales gen`.",
+            [
+                new("name", new TextKind(), false, "Display name; also the emitted area's name unless emit.area gives one."),
+                new("size", new ListKind(new IntegerKind(), 2), true, "[width, height] of the canvas in cells."),
+                new("terrain", new MapKind(new TextKind(), new ObjectKind(
+                [
+                    new("glyph", new TextKind(), true, "One character standing for this terrain in fragments, `tales gen run` output and, unless emit.tiles says otherwise, the overhead tilemap."),
+                    new("solid", new BooleanKind(), false, "Whether the terrain is solid (rock, wall) rather than passable floor (default false)."),
+                ])), true, $"The terrains, by name ({DefinitionIds.FormatDescription}). The canvas starts as the first one."),
+                new("params", new MapKind(new TextKind(), new NumberKind()), false, "Named numbers with their defaults, read as gen.param.<name>; a bake or instance may give others, such as { \"depth\": 1 }."),
+                new("layers", new ListKind(GenerationTypes.LayerKind), true, "The layers, run in order. Each is { \"id\", \"step\", ...that step's fields }."),
+                new("require", new ListKind(new ObjectKind(
+                [
+                    new("connected", new ListKind(new TextKind()), false, "Feature names that must all be reachable from each other over passable cells, such as [\"entry\", \"exit\"]."),
+                    new("holds", new ExpressionKind(ExprType.Boolean, Roots.Gen), false, "A condition on the finished canvas, such as \"gen.count.room >= 4\"."),
+                    new("message", new TextKind(), false, "What failing this check means, shown when attempts run out."),
+                ])), false, "Checks on the finished canvas; a failed one starts the next attempt. Each gives connected or holds."),
+                new("attempts", new IntegerKind(), false, "How many attempts a seed gets before generation fails (default 1). Each attempt draws afresh, and the same seed always succeeds on the same attempt."),
+                new("emit", new ObjectKind(
+                [
+                    new("view", new EnumKind(["first_person", "overhead"]), true, "\"first_person\" writes an edge-wall map: walls between solid and passable cells and between regions, with doors and openings where layers left them. \"overhead\" writes a tilemap of tileset glyphs."),
+                    new("id", new TextKind(), false, "ID of the emitted area (default: the generator's ID)."),
+                    new("area", emittedArea, false, "Other fields of the emitted area, as an area takes them: name, wall_set, lighting, wandering and so on."),
+                    new("tileset", new ReferenceKind("tileset"), false, "Overhead: the tileset the tilemap uses."),
+                    new("tiles", new MapKind(new TextKind(), new TextKind()), false, "Overhead: each terrain to the tileset glyph drawn for it; without an entry, the terrain's own glyph."),
+                    new("ground", new TextKind(), false, "Overhead: a tileset glyph for a ground layer under every cell (such as grass); terrain glyphs then go on an overlay layer above it, left empty where they are the ground glyph. Without it, the tilemap has one layer of terrain glyphs."),
+                    new("door", new TextKind(), false, "Overhead: the tileset glyph drawn where a layer left a door."),
+                    new("zoom", new NumberKind(), false, "Overhead: the tilemap's zoom."),
+                    new("entries", new MapKind(new TextKind(), new TextKind()), false, "Area entry names to the feature each stands on, such as { \"stairs_down\": \"entry\" }; it faces its first open side."),
+                    new("cells", new MapKind(new TextKind(), emittedCell), false, "Feature names to the area cell fields every cell holding one gets, such as { \"altar\": { \"event\": \"altar\" } }."),
+                ]), true, "How the finished canvas becomes an area."),
+            ],
+            """
+            {
+              "type": "generator",
+              "id": "crypt_level",
+              "size": [24, 18],
+              "terrain": { "rock": { "glyph": "#", "solid": true }, "floor": { "glyph": "." } },
+              "params": { "depth": 1 },
+              "attempts": 10,
+              "layers": [
+                { "id": "rooms", "step": "rooms", "count": "1d3 + 4", "width": [3, 6], "height": [3, 5], "terrain": "floor", "feature": "room" },
+                { "id": "halls", "step": "connect", "terrain": "floor", "loops": 0.15, "doors": 1 },
+                { "id": "entry", "step": "place", "feature": "entry" },
+                { "id": "exit", "step": "place", "feature": "exit", "pick": "best", "weight": "cell.distance.entry" }
+              ],
+              "require": [{ "connected": ["entry", "exit"] }, { "holds": "gen.count.room >= 4", "message": "too few rooms" }],
+              "emit": {
+                "view": "first_person",
+                "area": { "name": "Crypt level", "wall_set": "placeholder-art:stone_wall" },
+                "entries": { "stairs_down": "entry" },
+                "cells": { "exit": { "event": "descend" } }
+              }
+            }
+            """);
+    }
+}

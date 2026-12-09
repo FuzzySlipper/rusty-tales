@@ -187,6 +187,17 @@ internal static class TalesCli
 
           tales map render <area> --module <path> [--player]
               Draws an area: edge walls and doors, entries, event triggers (--player hides secret doors).
+          tales gen run <generator> --module <path> [--seed <n>] [--instance <key>] [--param <name>=<n>]...
+                [--through <layer>] [--trace]
+              Runs a generator (see `tales schema generator`) and prints its canvas as glyph rows, its
+              features and channels, and the area it emits. --trace prints the canvas after every
+              layer; --through stops after one. Draws come from tales.gen.<generator>.<instance>.<attempt>.<layer>.
+          tales gen bake <generator> --module <dir> [--seed <n>] [--instance <key>] [--param <name>=<n>]... [--out <file>] [--force]
+              Writes the emitted area into the module (areas/<id>.json by default) once the module
+              validates with it, and its recipe into source/gen/<id>.json.
+          tales gen sample <generator> --module <dir> [--seeds <a>..<b>] [--instance <key>] [--param <name>=<n>]... [--check]
+              Runs a range of seeds (default 1..10) and reports attempts, regions, feature counts and
+              walking distances; --check validates every emitted area with the module.
           tales play --campaign <path> --party <file>,... [--seed <n>] [--script <file>] [--save <file>] [--combat-control auto|manual] [--trace] [--fail-on-refusal]
           tales play --campaign <path> --load <save> [--script <file>] [--save <file>] [--trace] [--fail-on-refusal] [--modules <dir>]... [--extension <id>]...
               Plays a campaign from a command script (or stdin), one command per line; # starts
@@ -262,6 +273,8 @@ internal static class TalesCli
                 return SimCommand.Run(args.Skip(1).ToList(), printer, workingDirectory);
             case "map":
                 return MapCommand.Run(args.Skip(1).ToList(), printer, workingDirectory);
+            case "gen":
+                return GenCommand.Run(args.Skip(1).ToList(), printer, workingDirectory);
             case "play":
                 return PlayCommand.Run(args.Skip(1), printer, workingDirectory);
             case "live":

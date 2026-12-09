@@ -7,11 +7,15 @@ public static partial class DefinitionTypes
 {
     static DefinitionTypes()
     {
+        // Built here, after every field initializer, because a generator's
+        // emitted cells take the same fields as an area's cells.
+        Generator = GeneratorType();
         IReadOnlyList<DefinitionType> targetTypes =
         [
             Attribute, Track, Currency, Derived, Table, Race, Class, Resting, Advancement, Npc, CombatBehavior,
             Feature, Reaction, Check, Condition, Item, Slot, Economy, Spell, Monster, Action, Encounter, Combat,
             CharacterCreation, Variable, Asset, SoundBank, SoundCue, Fx, FxCue, Attachment, Prefab, Vignette, Tileset, Area, Event, Scene, LootTable, Recipe, Campaign, Figure, Skin, Lifepath,
+            Generator, Fragment,
         ];
         Patch = new DefinitionType(
             "patch",

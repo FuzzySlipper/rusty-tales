@@ -660,7 +660,7 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
         }
     }
 
-    private object ToJson(ModuleDiagnostic diagnostic)
+    public object ToJson(ModuleDiagnostic diagnostic)
     {
         return new
         {

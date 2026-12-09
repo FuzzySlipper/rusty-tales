@@ -39,6 +39,12 @@ public enum Roots
 
     /// <summary>behavior.&lt;parameter&gt;: a value supplied by an authored combat behavior profile.</summary>
     Behavior = 2048,
+
+    /// <summary>gen.width, gen.param.&lt;name&gt;, gen.count.&lt;feature&gt;: the generator canvas a layer is running on.</summary>
+    Gen = 4096,
+
+    /// <summary>cell.x, cell.terrain, cell.value.&lt;channel&gt;: the canvas cell a per-cell generator rule is looking at.</summary>
+    Cell = 8192,
 }
 
 /// <summary>What a definition field accepts. <see cref="Describe"/> is the text <c>tales schema</c> shows.</summary>
@@ -139,6 +145,16 @@ public sealed record ExpressionKind(ExprType? Expected, Roots Roots) : FieldKind
             roots.Add("behavior.<parameter>");
         }
 
+        if (Roots.HasFlag(Roots.Gen))
+        {
+            roots.Add("gen");
+        }
+
+        if (Roots.HasFlag(Roots.Cell))
+        {
+            roots.Add("cell");
+        }
+
         string reads = roots.Count == 0 ? "no reads" : "may read " + string.Join(", ", roots);
         return $"expression ({type}; {reads})";
     }
@@ -234,6 +250,21 @@ public sealed record UseKind : FieldKind
     {
         return "use { \"action\": action reference, \"name\"?: text, \"from_item\"?: item kind, <parameter>: number expression (may read self, target or behavior.<parameter>), ... }";
     }
+}
+
+/// <summary>
+/// An object whose <paramref name="Tag"/> field names its shape among
+/// <paramref name="Shapes"/>, such as a generator layer (<c>"step"</c>) or a
+/// noise (<c>"kind"</c>). The shapes are read lazily, so a shape may contain
+/// its own kind (a noise wrapping another noise).
+/// </summary>
+/// <param name="What">What one of these is, for messages: "a generator layer".</param>
+/// <param name="Topic">The <c>tales schema</c> topic that lists the shapes.</param>
+public sealed record TaggedKind(string Tag, string What, Func<IReadOnlyList<DefinitionType>> Shapes, string Topic, IReadOnlyList<Field>? Common = null) : FieldKind
+{
+    public override string Describe() => $"{What} {{ \"{Tag}\": name, ...fields }} (see `tales schema {Topic}`)";
+
+    public DefinitionType? Find(string name) => Shapes().FirstOrDefault(shape => shape.Name == name);
 }
 
 /// <summary>Table rows: arrays of key values followed by the result value.</summary>

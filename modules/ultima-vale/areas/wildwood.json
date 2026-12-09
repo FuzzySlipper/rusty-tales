@@ -1,0 +1,56 @@
+{
+  "type": "area",
+  "id": "wildwood",
+  "name": "Wildwood clearing",
+  "view": "overhead",
+  "tilemap": {
+    "tileset": "oakvale_tiles",
+    "layers": [
+      [
+        "gggggggggggggggggg",
+        "gggggggggggggggggg",
+        "gggggggggggggggggg",
+        "gggggggggggggggggg",
+        "gggggggggggggggggg",
+        "gggggggggggggggggg",
+        "gggggggggggggggggg",
+        "gggggggggggggggggg",
+        "gggggggggggggggggg",
+        "gggggggggggggggggg",
+        "gggggggggggggggggg",
+        "gggggggggggggggggg",
+        "gggggggggggggggggg",
+        "gggggggggggggggggg"
+      ],
+      [
+        "TTTTTTTTTTTTTTTTTT",
+        "TTTTTTTTTT  fTTTTT",
+        "TT   TTTTf ~ ff TT",
+        "T     TT  ~~~~~  T",
+        "T          f  ~~fT",
+        "T              ffT",
+        "T f f            T",
+        "T   f            T",
+        "T      f f   T   T",
+        "Tf    f ~   TTTTTT",
+        "T      ~~~f  TTTTT",
+        "T      ~~    TTTTT",
+        "TT       f  TTTTTT",
+        "TTTTTTTTTTTTTTTTTT"
+      ]
+    ],
+    "zoom": 10
+  },
+  "cells": [
+    {
+      "at": [15, 2],
+      "event": "inn_rest"
+    }
+  ],
+  "entries": {
+    "trail": {
+      "at": [5, 12],
+      "facing": "north"
+    }
+  }
+}

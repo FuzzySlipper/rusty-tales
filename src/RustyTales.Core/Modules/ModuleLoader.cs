@@ -18,6 +18,20 @@ public static class ModuleLoader
     /// <param name="saved">The modules a save was made under; each is loaded at exactly that version and content, even beside newer ones.</param>
     public static ModuleSet Load(string modulePath, IReadOnlyList<string> searchDirectories, IModuleContainerOpener? containers = null, IReadOnlyList<string>? extensions = null, IReadOnlyList<SavedModule>? saved = null)
     {
+        return Load(modulePath, searchDirectories, containers, extensions, saved, null);
+    }
+
+    /// <summary>
+    /// Loads a module directory as though <paramref name="files"/> (module-relative
+    /// path to contents) were in it too, to check content before writing it.
+    /// </summary>
+    public static ModuleSet LoadWith(string modulePath, IReadOnlyList<string> searchDirectories, IReadOnlyDictionary<string, byte[]> files, IModuleContainerOpener? containers = null)
+    {
+        return Load(modulePath, searchDirectories, containers, null, null, files);
+    }
+
+    private static ModuleSet Load(string modulePath, IReadOnlyList<string> searchDirectories, IModuleContainerOpener? containers, IReadOnlyList<string>? extensions, IReadOnlyList<SavedModule>? saved, IReadOnlyDictionary<string, byte[]>? overlay)
+    {
         // "house/" and "house" are the same module; the parent lookup for
         // sibling search needs the form without the trailing separator.
         modulePath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(modulePath));
@@ -27,7 +41,9 @@ public static class ModuleLoader
         {
             ModuleManifest? root = InstalledModules.IsContainer(modulePath)
                 ? ReadContainer(modulePath, containers, opened, diagnostics)
-                : ManifestReader.Read(modulePath, diagnostics);
+                : overlay is null
+                    ? ManifestReader.Read(modulePath, diagnostics)
+                    : ManifestReader.Read(new OverlayModuleSource(new DirectoryModuleSource(modulePath), overlay), diagnostics);
             List<string> directories = ModuleSearchPaths.Find(modulePath, searchDirectories, diagnostics);
             if (root is null)
             {

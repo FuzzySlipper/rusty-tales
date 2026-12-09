@@ -1,0 +1,209 @@
+using RustyTales.Core.Expressions;
+
+namespace RustyTales.Core.Definitions;
+
+/// <summary>
+/// The fixed vocabulary of generator layers (steps) and noise kinds. A
+/// generator chooses and combines them; modules can't define new ones. Adding
+/// one is a shape here and its implementation in <c>RustyTales.Core.Generation</c>.
+/// </summary>
+public static class GenerationTypes
+{
+    /// <summary>Roots for a layer's whole-canvas fields, such as a room count.</summary>
+    public const Roots LayerRoots = Roots.Gen;
+
+    /// <summary>Roots for a layer's per-cell fields, such as where it applies.</summary>
+    public const Roots CellRoots = Roots.Gen | Roots.Cell;
+
+    private static readonly ExpressionKind LayerNumber = new(ExprType.Number, LayerRoots);
+    private static readonly ExpressionKind CellBoolean = new(ExprType.Boolean, CellRoots);
+    private static readonly ExpressionKind CellNumber = new(ExprType.Number, CellRoots);
+
+    /// <summary>Fields every layer has besides its step's own.</summary>
+    public static IReadOnlyList<Field> LayerFields { get; } =
+    [
+        new("id", new TextKind(), true, $"Layer ID ({DefinitionIds.FormatDescription}), unique in the generator. It names the layer's random scope, so editing, adding or removing other layers leaves this layer's draws alone."),
+        new("when", new ExpressionKind(ExprType.Boolean, LayerRoots), false, "Run the layer only while this holds, for example \"gen.param.depth >= 3\"; otherwise it is skipped."),
+        new("note", new TextKind(), false, "What the layer is for, for people and agents reading the generator."),
+    ];
+
+    /// <summary>A generator layer: <c>{ "id", "step", ...the step's fields }</c>.</summary>
+    public static TaggedKind LayerKind { get; } = new("step", "a generator layer", () => Steps!, "gen-steps", LayerFields);
+
+    /// <summary>A noise: <c>{ "kind", ...the kind's fields }</c>, possibly wrapping other noises.</summary>
+    public static TaggedKind NoiseKind { get; } = new("kind", "a noise", () => Noises!, "noise");
+
+    private static readonly Field Where = new("where", CellBoolean, false, "The cells the layer works on; without it, every cell. Reads cell and gen.");
+
+    private static readonly Field Scale = new("scale", new NumberKind(), false, "Cells per noise feature: larger is smoother and broader (default 8; more than 0).");
+
+    public static DefinitionType Fill { get; } = new(
+        "fill",
+        "Sets the terrain of every cell where \"where\" holds. Filling a cell with a solid terrain clears its region.",
+        [
+            new("terrain", new TextKind(), true, "The terrain to set, one the generator declares."),
+            Where,
+        ],
+        """{ "id": "flood", "step": "fill", "terrain": "water", "where": "cell.is.floor and cell.value.wet > 0.7" }""");
+
+    public static DefinitionType Noise { get; } = new(
+        "noise",
+        "Writes a numeric channel (0 to 1) from a noise, for later rules to read as cell.value.<channel>.",
+        [
+            new("channel", new TextKind(), true, $"The channel to write ({DefinitionIds.FormatDescription})."),
+            new("noise", NoiseKind, true, "The noise to sample: a basis such as gradient, or a combinator such as fbm wrapping one."),
+            Where,
+        ],
+        """{ "id": "moisture", "step": "noise", "channel": "wet", "noise": { "kind": "fbm", "octaves": 3, "base": { "kind": "gradient", "scale": 6 } } }""");
+
+    public static DefinitionType Cellular { get; } = new(
+        "cellular",
+        "A cave-style cellular automaton: each cell starts solid or open at random, then passes smooth it, so solid cells clump into rock and open cells into caverns.",
+        [
+            new("solid", new TextKind(), true, "Terrain for walls (a solid terrain)."),
+            new("open", new TextKind(), true, "Terrain for floors (a passable terrain)."),
+            new("fill", LayerNumber, false, "Chance (0 to 1) that a cell starts solid (default 0.45)."),
+            new("passes", new IntegerKind(), false, "Smoothing passes (default 4)."),
+            new("birth", new IntegerKind(), false, "An open cell turns solid when at least this many of its 8 neighbours are solid (default 5)."),
+            new("survive", new IntegerKind(), false, "A solid cell stays solid when at least this many of its 8 neighbours are solid (default 4)."),
+            new("border", new BooleanKind(), false, "Whether cells beyond the canvas count as solid (default true), which closes caves at the edge."),
+            Where,
+        ],
+        """{ "id": "caves", "step": "cellular", "solid": "rock", "open": "floor", "fill": 0.45, "passes": 4 }""");
+
+    public static DefinitionType Regions { get; } = new(
+        "regions",
+        "Labels each connected group of passable cells as its own region, optionally filling in small or all-but-the-largest groups.",
+        [
+            new("terrain", new ListKind(new TextKind()), false, "Terrains that group together; without it, every passable terrain."),
+            new("keep", new EnumKind(["all", "largest"]), false, "\"largest\" keeps only the biggest group and fills the rest (default \"all\")."),
+            new("min_size", new IntegerKind(), false, "Groups smaller than this many cells are filled."),
+            new("fill", new TextKind(), false, "Terrain for filled groups; needed with keep \"largest\" or min_size."),
+            new("feature", new TextKind(), false, "A feature placed at the centre cell of each group kept, such as \"cave\"."),
+            Where,
+        ],
+        """{ "id": "tidy", "step": "regions", "keep": "largest", "fill": "rock", "feature": "cave" }""");
+
+    public static DefinitionType Rooms { get; } = new(
+        "rooms",
+        "Places rectangular rooms that don't overlap, each its own region. Rooms that find no room are left out, so count is a most.",
+        [
+            new("count", LayerNumber, true, "How many rooms to place, for example \"1d4 + 4\"."),
+            new("width", new ListKind(new IntegerKind(), 2), true, "[least, most] room width in cells."),
+            new("height", new ListKind(new IntegerKind(), 2), true, "[least, most] room height in cells."),
+            new("terrain", new TextKind(), true, "Floor terrain for the rooms (a passable terrain)."),
+            new("spacing", new IntegerKind(), false, "Cells left between rooms and from the canvas edge (default 1)."),
+            new("tries", new IntegerKind(), false, "Placement tries for each room before it is left out (default 30)."),
+            new("feature", new TextKind(), false, "A feature placed at each room's centre, such as \"room\"; gen.count.room then counts them."),
+            new("where", CellBoolean, false, "Every cell of a room must satisfy this; without it, rooms go only where the canvas is solid."),
+        ],
+        """{ "id": "rooms", "step": "rooms", "count": "1d4 + 4", "width": [3, 6], "height": [3, 5], "terrain": "floor", "feature": "room" }""");
+
+    public static DefinitionType Connect { get; } = new(
+        "connect",
+        "Joins the canvas's regions with corridors: a minimum spanning tree over their centres, plus extra links for loops. Corridors prefer existing passages, and where one enters a region it leaves a door or an opening.",
+        [
+            new("terrain", new TextKind(), true, "Floor terrain for corridors (a passable terrain)."),
+            new("loops", LayerNumber, false, "Chance (0 to 1) that each link beyond the tree is also dug (default 0)."),
+            new("doors", LayerNumber, false, "Chance (0 to 1) that a corridor's way into a region is a door rather than an opening (default 0)."),
+            new("dig", LayerNumber, false, "Cost of digging through a solid cell, against 1 for walking a passable one (default 4); higher reuses passages more."),
+        ],
+        """{ "id": "halls", "step": "connect", "terrain": "floor", "loops": 0.2, "doors": 1 }""");
+
+    public static DefinitionType Stamp { get; } = new(
+        "stamp",
+        "Places authored fragments where they fit: each placement picks a fragment by weight, then a position where every cell it writes satisfies \"where\".",
+        [
+            new("fragments", new ListKind(new ObjectKind(
+            [
+                new("fragment", new ReferenceKind("fragment"), true, "The fragment."),
+                new("weight", LayerNumber, false, "Relative chance of picking it (default 1)."),
+            ])), true, "The fragments to choose from."),
+            new("count", LayerNumber, false, "How many to place (default 1); placements with nowhere to go are left out."),
+            new("at", new ListKind(new IntegerKind(), 2), false, "[x, y] of the fragment's top-left cell, instead of searching."),
+            new("rotate", new BooleanKind(), false, "Whether a placement may turn the fragment by quarter turns (default false)."),
+            new("region", new BooleanKind(), false, "Whether the fragment's passable cells become a new region (default true), so connect joins it up."),
+            Where,
+        ],
+        """{ "id": "shrine", "step": "stamp", "fragments": [{ "fragment": "altar_room" }], "where": "cell.is.rock and cell.border >= 1" }""");
+
+    public static DefinitionType Scatter { get; } = new(
+        "scatter",
+        "Gives every cell where \"where\" holds its own chance of a terrain or a feature, decided cell by cell, so changing one area of the canvas leaves the others alone.",
+        [
+            new("chance", CellNumber, true, "Chance (0 to 1) for each cell; it may read the cell, for example \"cell.value.wet * 0.3\"."),
+            new("terrain", new TextKind(), false, "Terrain to set where the chance hits."),
+            new("feature", new TextKind(), false, "Feature to place where the chance hits."),
+            Where,
+        ],
+        """{ "id": "flowers", "step": "scatter", "chance": 0.08, "terrain": "flowers", "where": "cell.is.grass" }""");
+
+    public static DefinitionType Place { get; } = new(
+        "place",
+        "Places a number of features at cells chosen by weight, or at the best-weighted cells. It never places on a solid cell or one already holding a feature.",
+        [
+            new("feature", new TextKind(), true, $"The feature ({DefinitionIds.FormatDescription}), such as \"entry\" or \"exit\"."),
+            new("count", LayerNumber, false, "How many to place (default 1)."),
+            new("weight", CellNumber, false, "How likely each candidate cell is, for example \"cell.distance.entry\" (default 1); cells weighing 0 or less are never picked."),
+            new("pick", new EnumKind(["weighted", "best"]), false, "\"weighted\" draws by weight (the default); \"best\" takes the heaviest cell, breaking ties at random."),
+            new("spacing", new IntegerKind(), false, "Least distance in cells from any other feature of this kind."),
+            new("terrain", new TextKind(), false, "Terrain to set where a feature is placed."),
+            new("where", CellBoolean, false, "Narrows the candidates, passable cells holding no feature; without it, every one of them."),
+        ],
+        """{ "id": "exit", "step": "place", "feature": "exit", "pick": "best", "weight": "cell.distance.entry" }""");
+
+    public static IReadOnlyList<DefinitionType> Steps { get; } = [Fill, Noise, Cellular, Regions, Rooms, Connect, Stamp, Scatter, Place];
+
+    public static DefinitionType ValueNoise { get; } = new(
+        "value",
+        "Value noise: a random value at each lattice point, smoothly blended between them. Soft and blobby.",
+        [Scale],
+        """{ "kind": "value", "scale": 8 }""");
+
+    public static DefinitionType GradientNoise { get; } = new(
+        "gradient",
+        "Gradient (Perlin-style) noise: random slopes at lattice points, blended. Less blocky than value noise.",
+        [Scale],
+        """{ "kind": "gradient", "scale": 12 }""");
+
+    public static DefinitionType CellularNoise { get; } = new(
+        "cellular",
+        "Cellular (Worley) noise: one jittered point per lattice cell. \"distance\" gives the distance to the nearest point (cracks, cobbles); \"cell\" gives a value per nearest point (Voronoi patches, such as biomes).",
+        [
+            Scale,
+            new("metric", new EnumKind(["euclidean", "manhattan", "chebyshev"]), false, "How distance is measured (default \"euclidean\")."),
+            new("output", new EnumKind(["distance", "cell"]), false, "What it gives (default \"distance\")."),
+            new("jitter", new NumberKind(), false, "How far points wander from their lattice cell's centre, 0 to 1 (default 1)."),
+        ],
+        """{ "kind": "cellular", "scale": 10, "output": "cell" }""");
+
+    public static DefinitionType WhiteNoise { get; } = new(
+        "white",
+        "White noise: an unrelated random value per block of scale × scale cells (per cell at scale 1).",
+        [new("scale", new NumberKind(), false, "Cells per block (default 1).")],
+        """{ "kind": "white" }""");
+
+    public static DefinitionType FbmNoise { get; } = new(
+        "fbm",
+        "Fractal noise: octaves of a base noise added together, each finer (lacunarity) and fainter (gain). Ridged folds each octave into sharp crests; billow into soft puffs.",
+        [
+            new("base", NoiseKind, true, "The noise each octave samples."),
+            new("octaves", new IntegerKind(), false, "How many octaves (default 4)."),
+            new("lacunarity", new NumberKind(), false, "How much finer each octave is (default 2)."),
+            new("gain", new NumberKind(), false, "How much fainter each octave is (default 0.5)."),
+            new("mode", new EnumKind(["standard", "ridged", "billow"]), false, "How octaves combine (default \"standard\")."),
+        ],
+        """{ "kind": "fbm", "octaves": 4, "gain": 0.5, "base": { "kind": "gradient", "scale": 16 } }""");
+
+    public static DefinitionType WarpNoise { get; } = new(
+        "warp",
+        "Domain warp: samples a base noise at positions pushed around by another noise, for swirled, organic shapes.",
+        [
+            new("base", NoiseKind, true, "The noise that is sampled."),
+            new("by", NoiseKind, true, "The noise that pushes the sample position."),
+            new("amount", new NumberKind(), false, "How far, in cells, positions can be pushed (default 4)."),
+        ],
+        """{ "kind": "warp", "amount": 6, "base": { "kind": "gradient", "scale": 12 }, "by": { "kind": "value", "scale": 8 } }""");
+
+    public static IReadOnlyList<DefinitionType> Noises { get; } = [ValueNoise, GradientNoise, CellularNoise, WhiteNoise, FbmNoise, WarpNoise];
+}

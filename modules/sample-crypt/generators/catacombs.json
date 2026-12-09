@@ -1,0 +1,118 @@
+{
+  "type": "generator",
+  "id": "catacombs",
+  "name": "Catacombs",
+  "size": [
+    16,
+    12
+  ],
+  "terrain": {
+    "rock": {
+      "glyph": "#",
+      "solid": true
+    },
+    "floor": {
+      "glyph": "."
+    }
+  },
+  "params": {
+    "depth": 1
+  },
+  "attempts": 12,
+  "layers": [
+    {
+      "id": "vault",
+      "step": "stamp",
+      "note": "One hand-made ossuary, placed first so the chambers form around it.",
+      "fragments": [
+        {
+          "fragment": "ossuary"
+        }
+      ],
+      "where": "cell.is.rock"
+    },
+    {
+      "id": "rooms",
+      "step": "rooms",
+      "note": "Burial chambers; deeper levels have more.",
+      "count": "1d3 + 3 + gen.param.depth",
+      "width": [
+        2,
+        4
+      ],
+      "height": [
+        2,
+        3
+      ],
+      "terrain": "floor",
+      "feature": "room"
+    },
+    {
+      "id": "halls",
+      "step": "connect",
+      "terrain": "floor",
+      "loops": 0.2,
+      "doors": 0.5
+    },
+    {
+      "id": "bones",
+      "step": "scatter",
+      "note": "Bone piles, only in the bigger chambers and never on the ossuary itself.",
+      "chance": "if cell.is.floor and cell.region_size >= 6 and cell.distance.ossuary > 1 then 0.05 else 0",
+      "feature": "bones"
+    },
+    {
+      "id": "entry",
+      "step": "place",
+      "feature": "entry",
+      "where": "cell.region > 0"
+    },
+    {
+      "id": "exit",
+      "step": "place",
+      "note": "The way down, as far from the entry as the halls allow.",
+      "feature": "exit",
+      "pick": "best",
+      "weight": "cell.distance.entry",
+      "where": "cell.region > 0"
+    }
+  ],
+  "require": [
+    {
+      "connected": [
+        "entry",
+        "exit",
+        "ossuary"
+      ],
+      "message": "The entry, the way down and the ossuary must be reachable."
+    },
+    {
+      "holds": "gen.count.room >= 4",
+      "message": "Too few chambers were placed."
+    }
+  ],
+  "emit": {
+    "view": "first_person",
+    "area": {
+      "name": "Catacombs",
+      "wall_set": "placeholder-art:stone_wall"
+    },
+    "entries": {
+      "stairs_up": "entry"
+    },
+    "cells": {
+      "exit": {
+        "event": "descend"
+      },
+      "ossuary": {
+        "zone": "ossuary",
+        "backdrop": "placeholder-art:crypt",
+        "event": "quiet"
+      },
+      "bones": {
+        "event": "bones",
+        "once": true
+      }
+    }
+  }
+}

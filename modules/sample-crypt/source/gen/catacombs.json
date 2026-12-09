@@ -1,0 +1,9 @@
+{
+  "generator": "sample-crypt:catacombs",
+  "seed": 7,
+  "instance": "main",
+  "params": {
+    "depth": 1
+  },
+  "out": "areas/catacombs.json"
+}

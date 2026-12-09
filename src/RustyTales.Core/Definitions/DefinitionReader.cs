@@ -466,6 +466,9 @@ public static class DefinitionReader
                 case OperationKind operation:
                     ReadOperation(value, operation, path);
                     break;
+                case TaggedKind tagged:
+                    ReadTagged(value, tagged, path);
+                    break;
                 case UseKind:
                     ReadUse(value, path);
                     break;
@@ -564,6 +567,31 @@ public static class DefinitionReader
                     Error("definition.field-value", $"{path}.damage_type", "'all' is reserved for damage_type modifiers; give a damage operation a concrete type such as \"fire\" or \"physical\".");
                 }
             }
+        }
+
+        private void ReadTagged(JsonElement value, TaggedKind kind, string path)
+        {
+            if (!ExpectKind(value, JsonValueKind.Object, path, kind))
+            {
+                return;
+            }
+
+            string names = string.Join(", ", kind.Shapes().Select(shape => shape.Name));
+            if (!value.TryGetProperty(kind.Tag, out JsonElement name) || name.ValueKind != JsonValueKind.String)
+            {
+                Error("definition.field-required", path, $"{char.ToUpperInvariant(kind.What[0])}{kind.What[1..]} needs \"{kind.Tag}\" naming what it is: {names}.");
+                return;
+            }
+
+            DefinitionType? shape = kind.Find(name.GetString()!);
+            if (shape is null)
+            {
+                Error("definition.field-value", $"{path}.{kind.Tag}", $"'{name.GetString()}' is not a {kind.Tag} of {kind.What}. Choose one of: {names}. Run `tales schema {kind.Topic}` for their fields.");
+                return;
+            }
+
+            List<Field> fields = [new(kind.Tag, new TextKind(), true, "What it is."), .. kind.Common ?? [], .. shape.Fields];
+            ReadObject(value, fields, path, $"a {shape.Name} {kind.Tag}");
         }
 
         private void ReadUse(JsonElement value, string path)

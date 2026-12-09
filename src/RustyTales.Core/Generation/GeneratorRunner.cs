@@ -1,0 +1,314 @@
+using System.Globalization;
+using System.Text.Json;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Expressions;
+using RustyTales.Core.Modules;
+using RustyTales.Core.Rules;
+
+namespace RustyTales.Core.Generation;
+
+/// <summary>
+/// One run of a generator. <paramref name="Instance"/> names what is being
+/// made (a bake, "floor_3"); with the seed it decides every draw.
+/// <paramref name="Through"/> stops after that layer, without the required
+/// checks, to look at a run part way.
+/// </summary>
+public sealed record GenRequest(
+    Definition Generator,
+    ulong Seed,
+    string Instance = GenRequest.DefaultInstance,
+    IReadOnlyDictionary<string, decimal>? Params = null,
+    string? Through = null,
+    bool Trace = false)
+{
+    public const string DefaultInstance = "main";
+}
+
+/// <summary>The canvas after one layer, when a run is traced.</summary>
+public sealed record GenLayerTrace(string Id, string Step, bool Skipped, GenCanvas Canvas);
+
+/// <summary>A required check that failed on one attempt.</summary>
+public sealed record GenCheckFailure(int Attempt, string Check, string Message);
+
+/// <summary>A finished run: the canvas, the attempt (from 0) that passed, and what failed before it.</summary>
+public sealed record GenResult(
+    GenCanvas Canvas,
+    int Attempt,
+    IReadOnlyDictionary<string, decimal> Params,
+    IReadOnlyList<GenLayerTrace> Trace,
+    IReadOnlyList<GenCheckFailure> Failures);
+
+/// <summary>
+/// Runs a generator: the layers in order on a fresh canvas, then its required
+/// checks, attempt after attempt until one passes. Every draw is scoped
+/// <c>tales.gen.&lt;generator&gt;.&lt;instance&gt;.&lt;attempt&gt;.&lt;layer id&gt;</c>.
+/// </summary>
+/// <exception cref="RuleFailure">A rule failed while running, or every attempt failed a check; it names the generator and path.</exception>
+public static class GeneratorRunner
+{
+    public static GenResult Run(RuleSet rules, GenRequest request, ITalesRandom random)
+    {
+        Definition generator = request.Generator;
+        Dictionary<string, decimal> parameters = Params(generator, request.Params);
+        int attempts = generator.Json.TryGetProperty("attempts", out JsonElement declared) ? declared.GetInt32() : 1;
+        List<GenCheckFailure> failures = [];
+        for (int attempt = 0; attempt < attempts; attempt++)
+        {
+            GenRandom attemptRandom = new(random, request.Seed, $"tales.gen.{generator.QualifiedId}.{request.Instance}.{attempt}");
+            GenCanvas canvas = NewCanvas(generator);
+            GenScope scope = new(canvas, parameters, attempt);
+            List<GenLayerTrace> trace = [];
+            JsonElement layers = generator.Json.GetProperty("layers");
+            bool stopped = false;
+            for (int index = 0; index < layers.GetArrayLength(); index++)
+            {
+                JsonElement layer = layers[index];
+                string id = layer.GetProperty("id").GetString()!;
+                string step = layer.GetProperty("step").GetString()!;
+                LayerRun run = new(rules, generator, $"$.layers[{index}]", layer, canvas, attemptRandom.Child(id), scope);
+                bool skipped = run.Has("when") && !run.Value("when").Boolean;
+                if (!skipped)
+                {
+                    GenSteps.Run(step, run);
+                }
+
+                if (request.Trace)
+                {
+                    trace.Add(new GenLayerTrace(id, step, skipped, canvas.Copy()));
+                }
+
+                if (request.Through == id)
+                {
+                    stopped = true;
+                    break;
+                }
+            }
+
+            if (request.Through is not null && !stopped)
+            {
+                throw new ArgumentException($"'{request.Through}' is not a layer of {generator.QualifiedId}. Layers: {string.Join(", ", layers.EnumerateArray().Select(layer => layer.GetProperty("id").GetString()))}.");
+            }
+
+            List<GenCheckFailure> failed = stopped ? [] : Check(rules, generator, canvas, scope, attempt);
+            if (failed.Count == 0)
+            {
+                return new GenResult(canvas, attempt, parameters, trace, failures);
+            }
+
+            failures.AddRange(failed);
+        }
+
+        GenCheckFailure last = failures[^1];
+        string summary = string.Join("; ", failures.GroupBy(failure => failure.Check).Select(group => $"{group.Key} failed {group.Count()} time{(group.Count() == 1 ? "" : "s")}"));
+        (string module, string file, string path) = generator.DiagnosticLocation("$.require");
+        throw new RuleFailure(new ModuleDiagnostic(
+            "gen.require",
+            $"{generator.QualifiedId} made nothing that passed its checks with seed {request.Seed}, instance '{request.Instance}', in {attempts} attempt{(attempts == 1 ? "" : "s")} ({summary}). Last: {last.Message} Raise \"attempts\", loosen the check, or change the layers it depends on.",
+            module,
+            file,
+            path));
+    }
+
+    /// <summary>The run's parameters: the generator's defaults, then the ones given.</summary>
+    public static Dictionary<string, decimal> Params(Definition generator, IReadOnlyDictionary<string, decimal>? given)
+    {
+        Dictionary<string, decimal> parameters = new(StringComparer.Ordinal);
+        if (generator.Json.TryGetProperty("params", out JsonElement declared))
+        {
+            foreach (JsonProperty entry in declared.EnumerateObject())
+            {
+                parameters[entry.Name] = entry.Value.GetDecimal();
+            }
+        }
+
+        foreach ((string name, decimal value) in given ?? new Dictionary<string, decimal>())
+        {
+            if (!parameters.ContainsKey(name))
+            {
+                string known = parameters.Count == 0 ? "It declares none." : $"It declares: {string.Join(", ", parameters.Keys.Order(StringComparer.Ordinal))}.";
+                throw new ArgumentException($"'{name}' is not a parameter of {generator.QualifiedId}. {known}");
+            }
+
+            parameters[name] = value;
+        }
+
+        return parameters;
+    }
+
+    /// <summary>A generator's terrains in declaration order; the canvas starts as the first.</summary>
+    public static List<GenTerrain> Terrains(Definition generator)
+    {
+        List<GenTerrain> terrains = [];
+        foreach (JsonProperty entry in generator.Json.GetProperty("terrain").EnumerateObject())
+        {
+            bool solid = entry.Value.TryGetProperty("solid", out JsonElement flag) && flag.GetBoolean();
+            terrains.Add(new GenTerrain(entry.Name, entry.Value.GetProperty("glyph").GetString()![0], solid, terrains.Count));
+        }
+
+        return terrains;
+    }
+
+    private static GenCanvas NewCanvas(Definition generator)
+    {
+        JsonElement size = generator.Json.GetProperty("size");
+        return new GenCanvas(size[0].GetInt32(), size[1].GetInt32(), Terrains(generator));
+    }
+
+    private static List<GenCheckFailure> Check(RuleSet rules, Definition generator, GenCanvas canvas, GenScope scope, int attempt)
+    {
+        List<GenCheckFailure> failures = [];
+        if (!generator.Json.TryGetProperty("require", out JsonElement checks))
+        {
+            return failures;
+        }
+
+        for (int index = 0; index < checks.GetArrayLength(); index++)
+        {
+            JsonElement check = checks[index];
+            string path = $"$.require[{index}]";
+            string? message = check.TryGetProperty("message", out JsonElement text) ? text.GetString() : null;
+            if (check.TryGetProperty("connected", out JsonElement connected))
+            {
+                List<string> kinds = connected.EnumerateArray().Select(kind => kind.GetString()!).ToList();
+                string label = $"connected [{string.Join(", ", kinds)}]";
+                if (Connected(canvas, kinds) is string problem)
+                {
+                    failures.Add(new GenCheckFailure(attempt, label, message is null ? problem : $"{message} ({problem})"));
+                }
+            }
+
+            if (check.TryGetProperty("holds", out _))
+            {
+                CompiledExpression holds = rules.Expression(generator, $"{path}.holds");
+                scope.Cell = null;
+                bool passed = LayerRun.Located(generator, $"{path}.holds", () => new Evaluator(rules, null).Evaluate(holds, new Scope(null, null, Gen: scope)).Boolean);
+                if (!passed)
+                {
+                    failures.Add(new GenCheckFailure(attempt, $"holds '{holds.Text}'", message ?? $"'{holds.Text}' does not hold."));
+                }
+            }
+        }
+
+        return failures;
+    }
+
+    /// <summary>Null when every feature of the kinds is reachable from the others; otherwise what isn't.</summary>
+    private static string? Connected(GenCanvas canvas, IReadOnlyList<string> kinds)
+    {
+        List<GenFeature> features = canvas.Features.Where(feature => kinds.Contains(feature.Kind)).ToList();
+        foreach (string kind in kinds)
+        {
+            if (!features.Any(feature => feature.Kind == kind))
+            {
+                return $"no {kind} was placed.";
+            }
+        }
+
+        GenFeature first = features[0];
+        foreach (GenFeature feature in features.Skip(1))
+        {
+            if (canvas.DistanceTo(first.Kind, feature.X, feature.Y) < 0 || !canvas.Passable(feature.X, feature.Y))
+            {
+                return $"the {feature.Kind} at ({feature.X}, {feature.Y}) can't be reached from the {first.Kind} at ({first.X}, {first.Y}).";
+            }
+        }
+
+        return null;
+    }
+}
+
+/// <summary>
+/// One layer running: its JSON, the canvas, its random scope, and its rules
+/// evaluated against the canvas (dice draw from the layer's own keyed scope,
+/// and per cell from that cell's).
+/// </summary>
+public sealed class LayerRun(RuleSet rules, Definition generator, string path, JsonElement json, GenCanvas canvas, GenRandom random, GenScope scope)
+{
+    private readonly Evaluator _layerEvaluator = new(rules, random.Dice());
+    private readonly Dictionary<string, bool> _usesDice = new(StringComparer.Ordinal);
+
+    public RuleSet Rules => rules;
+
+    public Definition Generator => generator;
+
+    public string Path => path;
+
+    public JsonElement Json => json;
+
+    public GenCanvas Canvas => canvas;
+
+    public GenRandom Random => random;
+
+    public bool Has(string field) => json.TryGetProperty(field, out _);
+
+    public string Text(string field) => json.GetProperty(field).GetString()!;
+
+    public string? OptionalText(string field) => json.TryGetProperty(field, out JsonElement value) ? value.GetString() : null;
+
+    public int Integer(string field, int fallback) => json.TryGetProperty(field, out JsonElement value) ? value.GetInt32() : fallback;
+
+    public bool Flag(string field, bool fallback) => json.TryGetProperty(field, out JsonElement value) ? value.GetBoolean() : fallback;
+
+    public GenTerrain Terrain(string field) => TerrainNamed(Text(field));
+
+    public GenTerrain TerrainNamed(string name) => canvas.Terrains.First(terrain => terrain.Name == name);
+
+    /// <summary>A whole-canvas rule's value.</summary>
+    public Value Value(string field) => Value(field, $"{path}.{field}");
+
+    public Value Value(string field, string fieldPath)
+    {
+        CompiledExpression expression = rules.Expression(generator, fieldPath);
+        scope.Cell = null;
+        return Located(generator, fieldPath, () => _layerEvaluator.Evaluate(expression, new Scope(null, null, Gen: scope)));
+    }
+
+    /// <summary>A whole-canvas number rule, or <paramref name="fallback"/> without the field.</summary>
+    public decimal Number(string field, decimal fallback) => Has(field) ? Value(field).Number : fallback;
+
+    /// <summary>A per-cell rule's value at (x, y).</summary>
+    public Value ValueAt(string field, int x, int y)
+    {
+        string fieldPath = $"{path}.{field}";
+        CompiledExpression expression = rules.Expression(generator, fieldPath);
+        if (!_usesDice.TryGetValue(field, out bool dice))
+        {
+            dice = UsesDice(expression.Root);
+            _usesDice[field] = dice;
+        }
+
+        scope.Cell = (x, y);
+        Evaluator evaluator = dice
+            ? new Evaluator(rules, random.Dice(string.Create(CultureInfo.InvariantCulture, $"{field}.{x}.{y}")))
+            : _layerEvaluator;
+        return Located(generator, fieldPath, () => evaluator.Evaluate(expression, new Scope(null, null, Gen: scope)));
+    }
+
+    /// <summary>Whether "where" holds at (x, y); <paramref name="fallback"/> decides without it.</summary>
+    public bool Where(int x, int y, Func<int, int, bool>? fallback = null) =>
+        Has("where") ? ValueAt("where", x, y).Boolean : fallback?.Invoke(x, y) ?? true;
+
+    internal static T Located<T>(Definition owner, string path, Func<T> work)
+    {
+        try
+        {
+            return work();
+        }
+        catch (Exception exception) when (exception is ExpressionException or OverflowException)
+        {
+            string message = exception is OverflowException ? "A result is too large to be a number." : exception.Message;
+            (string module, string file, string jsonPath) = owner.DiagnosticLocation(path);
+            throw new RuleFailure(new ModuleDiagnostic("gen.evaluate", message, module, file, jsonPath));
+        }
+    }
+
+    private static bool UsesDice(Expr expr) => expr switch
+    {
+        DiceLiteral => true,
+        CallExpr call => call.Function.StartsWith("roll", StringComparison.Ordinal) || call.Arguments.Any(UsesDice),
+        UnaryExpr unary => UsesDice(unary.Operand),
+        BinaryExpr binary => UsesDice(binary.Left) || UsesDice(binary.Right),
+        ConditionalExpr conditional => UsesDice(conditional.Condition) || UsesDice(conditional.Then) || UsesDice(conditional.Else),
+        _ => false,
+    };
+}

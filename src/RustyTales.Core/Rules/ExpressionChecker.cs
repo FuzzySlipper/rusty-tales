@@ -16,9 +16,11 @@ internal sealed class ExpressionChecker(
     IReadOnlyList<string> conditionValues,
     Func<Definition, ExprType?> derivedType,
     Func<Definition, bool> isInferring,
-    IReadOnlyList<string>? behaviorParameters = null)
+    IReadOnlyList<string>? behaviorParameters = null,
+    Generation.GenNames? genNames = null)
 {
     private readonly IReadOnlyList<string> _behaviorParameters = behaviorParameters ?? [];
+    private readonly Generation.GenNames _genNames = genNames ?? Generation.GenNames.None;
 
     public Dictionary<Expr, CompiledTable> Tables { get; } = new(ReferenceEqualityComparer.Instance);
 
@@ -67,17 +69,29 @@ internal sealed class ExpressionChecker(
             "item" => Roots.Item,
             "combat" => Roots.Combat,
             "behavior" => Roots.Behavior,
+            "gen" => Roots.Gen,
+            "cell" => Roots.Cell,
             _ => Roots.None,
         };
         if (root == Roots.None)
         {
-            throw new ExpressionException($"'{path.Root}' is not something an expression can read. Reads are self.<stat>, target.<stat>, self.condition.<id>, self.tag.<tag>, self.rolled.<check>, use.<parameter>, behavior.<parameter>, check.<result>, outer.<result>, campaign.var.<name>, class.level, condition.<value>, item.<field>, item.tag.<tag> and combat.<field>.", path.Column);
+            throw new ExpressionException($"'{path.Root}' is not something an expression can read. Reads are self.<stat>, target.<stat>, self.condition.<id>, self.tag.<tag>, self.rolled.<check>, use.<parameter>, behavior.<parameter>, check.<result>, outer.<result>, campaign.var.<name>, class.level, condition.<value>, item.<field>, item.tag.<tag>, combat.<field>, and in generators gen.<field> and cell.<field>.", path.Column);
         }
 
         if (!roots.HasFlag(root))
         {
             string allowed = new ExpressionKind(null, roots).Describe();
             throw new ExpressionException($"'{path.Root}.{path.Name}' isn't available here; this field is an {allowed}.", path.Column);
+        }
+
+        if (root == Roots.Gen)
+        {
+            return _genNames.CheckGen(path);
+        }
+
+        if (root == Roots.Cell)
+        {
+            return _genNames.CheckCell(path);
         }
 
         if (root == Roots.Use)
@@ -417,7 +431,7 @@ internal sealed class ExpressionChecker(
             throw new ExpressionException($"{function.Name}() goes over self's classes, but this field can't read self.", call.Column);
         }
 
-        ExpressionChecker inner = new(rules, module, roots | Roots.Class, useParameters, conditionValues, derivedType, isInferring, _behaviorParameters);
+        ExpressionChecker inner = new(rules, module, roots | Roots.Class, useParameters, conditionValues, derivedType, isInferring, _behaviorParameters, _genNames);
         Expect(inner.Check(call.Arguments[0]), ExprType.Number, call.Arguments[0].Column, $"{function.Name}()");
         foreach ((Expr expr, CompiledTable table) in inner.Tables)
         {
@@ -443,7 +457,7 @@ internal sealed class ExpressionChecker(
                 : "carried() reads the party's items, but this field isn't a campaign expression.", call.Column);
         }
 
-        ExpressionChecker inner = new(rules, module, roots | Roots.Item, useParameters, conditionValues, derivedType, isInferring, _behaviorParameters);
+        ExpressionChecker inner = new(rules, module, roots | Roots.Item, useParameters, conditionValues, derivedType, isInferring, _behaviorParameters, _genNames);
         Expect(inner.Check(call.Arguments[0]), ExprType.Boolean, call.Arguments[0].Column, $"{function.Name}()");
         foreach ((Expr expr, CompiledTable table) in inner.Tables)
         {
@@ -466,7 +480,7 @@ internal sealed class ExpressionChecker(
             throw new ExpressionException("party_count() reads the active campaign party, but this field isn't a campaign expression.", call.Column);
         }
 
-        ExpressionChecker inner = new(rules, module, roots | Roots.Self, useParameters, conditionValues, derivedType, isInferring, _behaviorParameters);
+        ExpressionChecker inner = new(rules, module, roots | Roots.Self, useParameters, conditionValues, derivedType, isInferring, _behaviorParameters, _genNames);
         Expect(inner.Check(call.Arguments[0]), ExprType.Boolean, call.Arguments[0].Column, $"{function.Name}()");
         foreach ((Expr expr, CompiledTable table) in inner.Tables)
         {

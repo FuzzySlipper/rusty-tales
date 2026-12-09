@@ -1,0 +1,322 @@
+using RustyTales.Core.Grids;
+
+namespace RustyTales.Core.Generation;
+
+/// <summary>One of a generator's terrains: a name, its glyph, and whether it is solid.</summary>
+public sealed record GenTerrain(string Name, char Glyph, bool Solid, int Index);
+
+/// <summary>A named point a layer placed on the canvas, such as an entry or a room's centre.</summary>
+public sealed record GenFeature(string Kind, int X, int Y);
+
+/// <summary>What a layer left on the edge between two cells.</summary>
+public enum GenEdge
+{
+    Open,
+    Door,
+}
+
+/// <summary>
+/// The working surface of a generator: terrain and region per cell, numeric
+/// channels (fixed point, 0 to One), marks on edges and placed features. It is
+/// a grid topology over its passable cells, so <see cref="GridSearch"/> works
+/// on it as on an area.
+/// </summary>
+public sealed class GenCanvas : IGridTopology
+{
+    private readonly int[] _terrain;
+    private readonly int[] _region;
+    private readonly Dictionary<string, long[]> _channels;
+    private readonly Dictionary<(int Cell, bool East), GenEdge> _edges;
+    private readonly List<GenFeature> _features;
+    private readonly Dictionary<string, int[]> _distances = new(StringComparer.Ordinal);
+    private int[]? _regionSizes;
+
+    public GenCanvas(int width, int height, IReadOnlyList<GenTerrain> terrains)
+    {
+        Width = width;
+        Height = height;
+        Terrains = terrains;
+        _terrain = new int[width * height];
+        _region = new int[width * height];
+        _channels = new Dictionary<string, long[]>(StringComparer.Ordinal);
+        _edges = [];
+        _features = [];
+    }
+
+    private GenCanvas(GenCanvas other)
+    {
+        Width = other.Width;
+        Height = other.Height;
+        Terrains = other.Terrains;
+        _terrain = (int[])other._terrain.Clone();
+        _region = (int[])other._region.Clone();
+        _channels = other._channels.ToDictionary(entry => entry.Key, entry => (long[])entry.Value.Clone(), StringComparer.Ordinal);
+        _edges = new Dictionary<(int Cell, bool East), GenEdge>(other._edges);
+        _features = [.. other._features];
+        NextRegion = other.NextRegion;
+    }
+
+    public int Width { get; }
+
+    public int Height { get; }
+
+    public IReadOnlyList<GenTerrain> Terrains { get; }
+
+    public IReadOnlyList<GenFeature> Features => _features;
+
+    public IEnumerable<string> Channels => _channels.Keys.Order(StringComparer.Ordinal);
+
+    /// <summary>The next unused region number; regions count from 1, and 0 is none.</summary>
+    public int NextRegion { get; private set; } = 1;
+
+    public bool AllowsDiagonal => false;
+
+    public GenCanvas Copy() => new(this);
+
+    public bool InBounds(int x, int y) => x >= 0 && y >= 0 && x < Width && y < Height;
+
+    public GenTerrain TerrainAt(int x, int y) => Terrains[_terrain[Index(x, y)]];
+
+    public void SetTerrain(int x, int y, GenTerrain terrain)
+    {
+        int index = Index(x, y);
+        _terrain[index] = terrain.Index;
+        if (terrain.Solid)
+        {
+            _region[index] = 0;
+        }
+
+        Changed();
+    }
+
+    public bool Passable(int x, int y) => !TerrainAt(x, y).Solid;
+
+    public int RegionAt(int x, int y) => _region[Index(x, y)];
+
+    public void SetRegion(int x, int y, int region)
+    {
+        _region[Index(x, y)] = region;
+        Changed();
+    }
+
+    public int NewRegion() => NextRegion++;
+
+    /// <summary>A channel's value at a cell (fixed point); 0 where nothing wrote it.</summary>
+    public long ChannelAt(string channel, int x, int y) => _channels.TryGetValue(channel, out long[]? values) ? values[Index(x, y)] : 0;
+
+    public void SetChannel(string channel, int x, int y, long value)
+    {
+        if (!_channels.TryGetValue(channel, out long[]? values))
+        {
+            values = new long[Width * Height];
+            _channels[channel] = values;
+        }
+
+        values[Index(x, y)] = value;
+    }
+
+    public GenEdge? EdgeBetween(int ax, int ay, int bx, int by) => _edges.TryGetValue(EdgeKey(ax, ay, bx, by), out GenEdge edge) ? edge : null;
+
+    public void MarkEdge(int ax, int ay, int bx, int by, GenEdge edge) => _edges[EdgeKey(ax, ay, bx, by)] = edge;
+
+    public IEnumerable<((int X, int Y) A, (int X, int Y) B, GenEdge Edge)> MarkedEdges()
+    {
+        foreach (((int cell, bool east), GenEdge edge) in _edges.OrderBy(entry => entry.Key.Cell).ThenBy(entry => entry.Key.East))
+        {
+            int x = cell % Width;
+            int y = cell / Width;
+            yield return ((x, y), east ? (x + 1, y) : (x, y + 1), edge);
+        }
+    }
+
+    public void AddFeature(string kind, int x, int y)
+    {
+        _features.Add(new GenFeature(kind, x, y));
+        Changed();
+    }
+
+    public GenFeature? FeatureAt(int x, int y) => _features.FirstOrDefault(feature => feature.X == x && feature.Y == y);
+
+    public int CountFeatures(string kind) => _features.Count(feature => feature.Kind == kind);
+
+    public int CountCells(GenTerrain terrain) => _terrain.Count(index => index == terrain.Index);
+
+    public int RegionCount() => _region.Where((region, index) => region > 0 && !Terrains[_terrain[index]].Solid).Distinct().Count();
+
+    /// <summary>How many cells share this cell's region; 0 for a cell in no region.</summary>
+    public int RegionSize(int x, int y)
+    {
+        int region = RegionAt(x, y);
+        if (region == 0)
+        {
+            return 0;
+        }
+
+        if (_regionSizes is null || _regionSizes.Length < NextRegion)
+        {
+            _regionSizes = new int[NextRegion];
+            foreach (int each in _region)
+            {
+                _regionSizes[each]++;
+            }
+        }
+
+        return _regionSizes[region];
+    }
+
+    /// <summary>
+    /// Steps over passable cells from this cell to the nearest feature of
+    /// <paramref name="kind"/>; -1 when none can be reached.
+    /// </summary>
+    public int DistanceTo(string kind, int x, int y)
+    {
+        if (!_distances.TryGetValue(kind, out int[]? distances))
+        {
+            distances = new int[Width * Height];
+            Array.Fill(distances, -1);
+            Queue<int> frontier = new();
+            foreach (GenFeature feature in _features.Where(feature => feature.Kind == kind))
+            {
+                int start = Index(feature.X, feature.Y);
+                if (distances[start] < 0)
+                {
+                    distances[start] = 0;
+                    frontier.Enqueue(start);
+                }
+            }
+
+            while (frontier.Count > 0)
+            {
+                int current = frontier.Dequeue();
+                int cx = current % Width;
+                int cy = current / Width;
+                foreach ((int nx, int ny) in Orthogonal(cx, cy))
+                {
+                    int next = Index(nx, ny);
+                    if (distances[next] < 0 && Passable(nx, ny))
+                    {
+                        distances[next] = distances[current] + 1;
+                        frontier.Enqueue(next);
+                    }
+                }
+            }
+
+            _distances[kind] = distances;
+        }
+
+        return distances[Index(x, y)];
+    }
+
+    /// <summary>The in-bounds orthogonal neighbours of a cell: east, west, south, north.</summary>
+    public IEnumerable<(int X, int Y)> Orthogonal(int x, int y)
+    {
+        if (x + 1 < Width)
+        {
+            yield return (x + 1, y);
+        }
+
+        if (x > 0)
+        {
+            yield return (x - 1, y);
+        }
+
+        if (y + 1 < Height)
+        {
+            yield return (x, y + 1);
+        }
+
+        if (y > 0)
+        {
+            yield return (x, y - 1);
+        }
+    }
+
+    /// <summary>How many of a cell's eight neighbours have <paramref name="terrain"/>.</summary>
+    public int Near(int x, int y, GenTerrain terrain)
+    {
+        int count = 0;
+        for (int dy = -1; dy <= 1; dy++)
+        {
+            for (int dx = -1; dx <= 1; dx++)
+            {
+                if ((dx != 0 || dy != 0) && InBounds(x + dx, y + dy) && _terrain[Index(x + dx, y + dy)] == terrain.Index)
+                {
+                    count++;
+                }
+            }
+        }
+
+        return count;
+    }
+
+    /// <summary>The canvas as rows of terrain glyphs.</summary>
+    public List<string> GlyphRows()
+    {
+        List<string> rows = [];
+        for (int y = 0; y < Height; y++)
+        {
+            char[] row = new char[Width];
+            for (int x = 0; x < Width; x++)
+            {
+                row[x] = TerrainAt(x, y).Glyph;
+            }
+
+            rows.Add(new string(row));
+        }
+
+        return rows;
+    }
+
+    /// <summary>A channel as rows of digits, 0 (low) to 9 (high).</summary>
+    public List<string> ChannelRows(string channel)
+    {
+        List<string> rows = [];
+        for (int y = 0; y < Height; y++)
+        {
+            char[] row = new char[Width];
+            for (int x = 0; x < Width; x++)
+            {
+                long value = Fixed.Clamp01(ChannelAt(channel, x, y));
+                row[x] = (char)('0' + Math.Min(9, (int)(value * 10 / Fixed.One)));
+            }
+
+            rows.Add(new string(row));
+        }
+
+        return rows;
+    }
+
+    public bool Contains(GridCell cell) => InBounds(cell.X, cell.Y);
+
+    public CellTraits TraitsAt(GridCell cell)
+    {
+        GenTerrain terrain = TerrainAt(cell.X, cell.Y);
+        return new CellTraits(!terrain.Solid, 1, terrain.Solid, EdgeIsDoorAround(cell), terrain.Name);
+    }
+
+    public bool CanStep(GridCell from, GridCell to) => Passable(from.X, from.Y) && Passable(to.X, to.Y);
+
+    public bool BlocksSightBetween(GridCell from, GridCell to) => false;
+
+    private bool EdgeIsDoorAround(GridCell cell) =>
+        Orthogonal(cell.X, cell.Y).Any(next => EdgeBetween(cell.X, cell.Y, next.X, next.Y) == GenEdge.Door);
+
+    private int Index(int x, int y) => (y * Width) + x;
+
+    private (int Cell, bool East) EdgeKey(int ax, int ay, int bx, int by)
+    {
+        if (Math.Abs(ax - bx) + Math.Abs(ay - by) != 1)
+        {
+            throw new ArgumentException($"Cells ({ax}, {ay}) and ({bx}, {by}) don't share an edge.");
+        }
+
+        (int x, int y) = ax < bx || ay < by ? (ax, ay) : (bx, by);
+        return (Index(x, y), ax != bx);
+    }
+
+    private void Changed()
+    {
+        _distances.Clear();
+        _regionSizes = null;
+    }
+}

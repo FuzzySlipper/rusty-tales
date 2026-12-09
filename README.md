@@ -34,6 +34,13 @@ or host them in the desktop/browser runtime.
   workspace in one command (`tactical-dungeon`, `first-person-crawler`,
   `classic-jrpg`), or explore bundled showcases (`sample-crypt`,
   `tactical-expedition`, `wizardry-delve`, `crystal-keep`, `ultima-vale`).
+- **Layered procedural generation (`tales gen`):** `generator` definitions
+  stack steps (rooms, corridors, cellular caves, fixed-point noise channels,
+  hand-made `fragment` stamps, scatter and placement) with expression rules,
+  retry until their required checks pass, and emit ordinary first-person or
+  overhead areas. Draws are keyed by seed, instance and layer, so
+  `tales gen run|bake|sample` reproduce exactly; baked areas keep a recipe in
+  `source/gen/`. See `tales schema generator`, `gen-steps` and `noise`.
 - **Low-friction authoring & pure-.NET Core:** multi-definition JSON arrays,
   `extends` inheritance, `patch` overrides, compact `scene` dialogue graphs,
   scoped schema discovery (`tales schema --module`), standalone `puppet-studio`

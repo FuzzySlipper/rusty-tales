@@ -16,3 +16,8 @@ The altar's dagger offering is original sample content. It is offered only
 while the party owns a dagger and consumes one copy before the rest event.
 The guards give the dagger through a separate inventory event after their
 money treasure.
+
+The catacombs generator (`generators/catacombs.json`), its ossuary fragment
+and the area baked from it (`areas/catacombs.json`, recipe in
+`source/gen/catacombs.json`) are original sample content showing a layered
+first-person generator. The area is not yet reachable in play.

@@ -46,7 +46,8 @@ public sealed record Scope(
     string? PartyFacing = null,
     long? CampaignSteps = null,
     decimal? CampaignDays = null,
-    IEnumerable<Creature>? PartyMembers = null);
+    IEnumerable<Creature>? PartyMembers = null,
+    Generation.GenScope? Gen = null);
 
 /// <summary>
 /// Evaluates checked expressions against creatures. Dice need a
@@ -486,6 +487,12 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
 
         private Value ReadPath(PathExpr path)
         {
+            if (path.Root is "gen" or "cell")
+            {
+                return scope.Gen?.Read(path)
+                    ?? throw new ExpressionException($"{path.Root}.{path.Name} has no value here: it is read while a generator runs.", path.Column);
+            }
+
             if (path.Root == "use")
             {
                 if (scope.Use is null || !scope.Use.TryGetValue(path.Name, out CompiledExpression? parameter))
