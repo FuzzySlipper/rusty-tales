@@ -632,7 +632,7 @@ internal static class GameCommands
                 }
                 case "debug-goto":
                 {
-                    if (session.Set?.Rules is not RuleSet rules || session.Runner is null)
+                    if (session.Rules is not RuleSet rules || session.Runner is null)
                     {
                         Refuse(session, "Start a campaign before jumping to an area.");
                         break;
@@ -663,7 +663,7 @@ internal static class GameCommands
                 }
                 case "debug-event":
                 {
-                    if (session.Set?.Rules is not RuleSet rules || session.Runner is null)
+                    if (session.Rules is not RuleSet rules || session.Runner is null)
                     {
                         Refuse(session, "Start a campaign before triggering an event.");
                         break;

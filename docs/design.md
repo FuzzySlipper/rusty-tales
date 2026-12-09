@@ -1095,11 +1095,73 @@ is unlocked. That is the layered authoring loop: draw a layout by hand and
 run only the dressing and encounter-placement layers, or generate a layout,
 fix and lock parts of it, and run the later layers again.
 
+- `tales gen run|bake|sample --onto <area file>` reads one area definition
+  from a file, normally `source/gen/<id>.onto.json` so the hand-made version
+  stays apart from the baked one and can be baked onto again (the recipe
+  records it). The result keeps the area's ID and its own fields.
+- A cell is hand-made unless it reads as the generator's first (starting)
+  terrain. In a first_person map a cell reads as that terrain when no entry
+  can reach it through the map's openings; reachable cells read as the first
+  passable terrain, each connected part is one region, and its edges are
+  marked wall, opening or door (secret, illusory and one-way edges count as
+  doors). In an overhead tilemap each cell reads as the terrain whose glyph
+  is topmost in its layers (`emit.door` reads as the first passable terrain).
+- A locked cell keeps its terrain and region, and an edge between two locked
+  cells keeps its mark. Rooms, fragments and corridors stay off locked
+  cells, except that corridors walk hand-made floor through its own
+  openings and may open a new edge from it to generated floor. Features may
+  still be placed on locked cells (dressing), but not on authored entries or
+  cells, which become features themselves. Rules read `cell.locked`.
+- Writing back, the authored text is kept wherever it is only about locked
+  cells (interiors, edges between two of them, outer edges), and an overhead
+  area keeps its own layers on locked cells; entries and cells merge by name
+  and position with the authored ones winning.
+
 Runtime variation comes in three sizes, all on the same seeds: a variable's
 initial value picked once per campaign (which town holds the relic) with
 existing `when` guards doing the rest; slots in an authored area filled from
 a set of fragments per instance; and whole layered generators (floors keyed
 by depth, stock keyed by `campaign.days`).
+
+**In modules and play.** What exists:
+
+- **Expand at load.** An area with `generate` (`generator`, `seed`, optional
+  `instance` and `params`) instead of a map is made while the module set
+  loads. A first build without such areas runs the generators (its problems
+  are dropped); each emitted area has the authored fields written over it
+  (entries by name, cells by position, other fields whole) and is read with
+  the authored file and path, then the full build checks everything.
+  Problems with `generate` itself name `$.generate.<field>`; problems in the
+  emitted area are prefixed with the generator, seed and instance.
+- **Runtime instances.** A teleport names `generator` instead of `area`,
+  with `instance` (an expression giving a whole number or text such as
+  `campaign.var.depth`; keys are lowercase letters, digits and underscores,
+  default `main`) and `params` (number expressions). The first visit
+  evaluates the params, makes the area from the campaign seed and the key,
+  and adds it to the campaign as `<emit id or generator id>_<instance>` in
+  the generator's module; area variables start and floor items are placed
+  as for any area. Later visits to the same key reuse it. The checker
+  requires the entry in `emit.entries` and the params among the generator's.
+- **Rules per campaign.** The runner owns its rules: the module set's plus
+  its generated areas (`RuleSet.With`, a rebuild without re-reading module
+  files, with the module set's own definition objects so state keeps
+  pointing at them). Hosts read `CampaignRunner.Rules` (the Game's
+  `GameSession.Rules`) for anything about play.
+- **Saves.** A save with generated areas writes
+  `"generated": [{ "generator", "instance", "params" }]` in the order they
+  were made (a save without any is unchanged). Loading makes them again from
+  the save's seed before it reads the area, position or state, so a save
+  inside a generated floor resumes exactly; a generator the modules no
+  longer have is a save problem at `$.generated[i]`.
+- **Picks.** A campaign variable gives `pick` (values with weights) instead
+  of `initial`; a new campaign draws one with `DrawKeyed(seed,
+  "tales.campaign.pick", <variable>)`, so adding draws or variables
+  elsewhere leaves it alone.
+
+`sample-crypt` shows the runtime shape: a stair at depths `[0, 1]` sets
+`depth` and enters a catacomb floor keyed by it, each floor's exit goes one
+deeper and its entry one up (back to the crypt from floor 1), and the
+ossuary branches on a picked `relic_floor`.
 
 **Wave function collapse.** A `wfc` step fills unlocked cells of a terrain
 or tile channel from adjacency rules, learned from an example grid of glyph

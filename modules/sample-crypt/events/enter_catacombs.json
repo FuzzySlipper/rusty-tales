@@ -1,0 +1,8 @@
+{
+  "type": "event",
+  "id": "enter_catacombs",
+  "kind": "set",
+  "variable": "depth",
+  "value": "1",
+  "next": "go_down"
+}

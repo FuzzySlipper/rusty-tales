@@ -452,6 +452,96 @@ public sealed partial class RuleSetBuilder
         }
     }
 
+    private void CheckVariableStart(Definition variable)
+    {
+        bool initial = variable.Json.TryGetProperty("initial", out _);
+        bool pick = variable.Json.TryGetProperty("pick", out JsonElement options);
+        if (initial == pick)
+        {
+            Error(variable, "variable.initial", "$", "A variable gives exactly one of \"initial\" (its starting value) or \"pick\" (starting values to draw one from).");
+            return;
+        }
+
+        if (initial)
+        {
+            CheckValueType(variable, "$.initial", variable);
+            return;
+        }
+
+        if (variable.Json.TryGetProperty("scope", out JsonElement scope) && scope.GetString() == "area")
+        {
+            Error(variable, "variable.pick", "$.pick", "pick is for campaign variables; an area variable starts with \"initial\" in every area.");
+        }
+
+        if (options.GetArrayLength() == 0)
+        {
+            Error(variable, "variable.pick", "$.pick", "Give at least one value to pick from.");
+        }
+
+        for (int index = 0; index < options.GetArrayLength(); index++)
+        {
+            CheckValueType(variable, $"$.pick[{index}].value", variable);
+            if (options[index].TryGetProperty("weight", out JsonElement weight) && weight.GetInt32() < 1)
+            {
+                Error(variable, "variable.pick", $"$.pick[{index}].weight", "A weight is a whole number of at least 1.");
+            }
+        }
+    }
+
+    private void CheckTeleport(Definition teleport)
+    {
+        JsonElement json = teleport.Json;
+        bool area = json.TryGetProperty("area", out _);
+        bool generated = json.TryGetProperty("generator", out _);
+        string entry = json.GetProperty("entry").GetString()!;
+        if (area == generated)
+        {
+            Error(teleport, "event.teleport", "$", "A teleport gives exactly one of \"area\" (an authored area) or \"generator\" (an area generated for this campaign).");
+            return;
+        }
+
+        if (area)
+        {
+            foreach (string field in new[] { "instance", "params" }.Where(field => json.TryGetProperty(field, out _)))
+            {
+                Error(teleport, "event.teleport", $"$.{field}", $"\"{field}\" goes with \"generator\"; an authored area has no instances.");
+            }
+
+            CheckEntry(teleport, "$.area", entry, "$.entry");
+            return;
+        }
+
+        if (!_rules.References.TryGetValue((teleport, "$.generator"), out Definition? generator))
+        {
+            return;
+        }
+
+        JsonElement emit = generator.Json.GetProperty("emit");
+        if (!emit.TryGetProperty("entries", out JsonElement entries) || !entries.TryGetProperty(entry, out _))
+        {
+            string known = emit.TryGetProperty("entries", out entries) ? string.Join(", ", entries.EnumerateObject().Select(property => property.Name)) : "none";
+            Error(teleport, "area.entry", "$.entry", $"Generator {generator.QualifiedId} emits no entry '{entry}'. Its emit.entries: {known}.");
+        }
+
+        if (json.TryGetProperty("params", out JsonElement given))
+        {
+            HashSet<string> declared = generator.Json.TryGetProperty("params", out JsonElement parameters)
+                ? parameters.EnumerateObject().Select(property => property.Name).ToHashSet(StringComparer.Ordinal)
+                : [];
+            foreach (JsonProperty parameter in given.EnumerateObject().Where(parameter => !declared.Contains(parameter.Name)))
+            {
+                string known = declared.Count == 0 ? "It declares none." : $"It declares: {string.Join(", ", declared.Order(StringComparer.Ordinal))}.";
+                Error(teleport, "event.teleport", $"$.params.{parameter.Name}", $"'{parameter.Name}' is not a parameter of {generator.QualifiedId}. {known}");
+            }
+        }
+
+        if (json.TryGetProperty("instance", out JsonElement instance) && instance.ValueKind == JsonValueKind.String
+            && _rules.TryExpression(teleport, "$.instance", out CompiledExpression? key) && key!.Type == Expressions.ExprType.Boolean)
+        {
+            Error(teleport, "event.instance", "$.instance", $"An instance key is a whole number or text, but '{key.Text}' is true or false.");
+        }
+    }
+
     private void CheckFeatureName(Definition definition, string path, string name)
     {
         if (!DefinitionIds.IsValid(name))

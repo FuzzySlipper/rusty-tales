@@ -14,9 +14,14 @@ namespace RustyTales.Cli;
 internal static class GenCommand
 {
     private const string Usage = """
-        Usage: tales gen run <generator> --module <path> [--seed <n>] [--instance <key>] [--param <name>=<value>]... [--through <layer>] [--trace] [--modules <dir>]...
-               tales gen bake <generator> --module <dir> [--seed <n>] [--instance <key>] [--param <name>=<value>]... [--out <file>] [--force] [--modules <dir>]...
-               tales gen sample <generator> --module <dir> [--seeds <a>..<b>] [--instance <key>] [--param <name>=<value>]... [--check] [--modules <dir>]...
+        Usage: tales gen run <generator> --module <path> [--seed <n>] [--instance <key>] [--param <name>=<value>]... [--onto <area file>] [--through <layer>] [--trace] [--modules <dir>]...
+               tales gen bake <generator> --module <dir> [--seed <n>] [--instance <key>] [--param <name>=<value>]... [--onto <area file>] [--out <file>] [--force] [--modules <dir>]...
+               tales gen sample <generator> --module <dir> [--seeds <a>..<b>] [--instance <key>] [--param <name>=<value>]... [--onto <area file>] [--check] [--modules <dir>]...
+
+        --onto runs the generator onto a hand-made area (a JSON area file, such as
+        source/gen/<id>.onto.json): cells that aren't the generator's first terrain
+        are locked, layers write only the rest, and the result keeps the area's ID
+        and its own fields.
         """;
 
     private const string RecipeDirectory = "source/gen";
@@ -31,7 +36,7 @@ internal static class GenCommand
         string verb = args[0];
         (Arguments parsed, string? error) = Arguments.Parse(
             args.Skip(1),
-            ["--module", "--modules", "--seed", "--seeds", "--instance", "--param", "--through", "--out"],
+            ["--module", "--modules", "--seed", "--seeds", "--instance", "--param", "--through", "--out", "--onto"],
             ["--trace", "--force", "--check"]);
         if (error is null && (parsed.Positionals.Count != 1 || parsed.Single("--module") is null))
         {
@@ -46,7 +51,14 @@ internal static class GenCommand
         error ??= Seed(parsed.Single("--seed"), value => seed = value)
             ?? Seeds(parsed.Single("--seeds"), value => seeds = value)
             ?? Params(parsed.All("--param"), parameters)
-            ?? (DefinitionIds.IsValid(instance) ? null : $"--instance '{instance}' is not a valid key. Use {DefinitionIds.FormatDescription}.");
+            ?? (GeneratedAreas.IsValidInstance(instance) ? null : $"--instance '{instance}' is not a valid key. Use {GeneratedAreas.InstanceFormat}.");
+        JsonObject? onto = null;
+        string? ontoPath = parsed.Single("--onto") is string ontoGiven ? Path.GetFullPath(ontoGiven, workingDirectory) : null;
+        if (error is null && ontoPath is not null)
+        {
+            (onto, error) = ReadOnto(ontoPath);
+        }
+
         if (error is not null)
         {
             return output.UsageError(error);
@@ -77,11 +89,24 @@ internal static class GenCommand
 
             try
             {
+                Onto? start = null;
+                if (onto is not null)
+                {
+                    try
+                    {
+                        start = new Onto(onto, GenOnto.Read(generator, JsonDocument.Parse(onto.ToJsonString()).RootElement), ontoPath!);
+                    }
+                    catch (ArgumentException exception)
+                    {
+                        return output.UsageError($"--onto {Path.GetRelativePath(workingDirectory, ontoPath!)}: {exception.Message}");
+                    }
+                }
+
                 return verb switch
                 {
-                    "run" => RunOnce(set.Rules, generator, new GenRequest(generator, seed, instance, parameters, parsed.Single("--through"), parsed.Has("--trace")), output),
-                    "bake" => Bake(set, generator, new GenRequest(generator, seed, instance, parameters), modulePath, parsed, searched, containers, output, workingDirectory),
-                    _ => Sample(set, generator, seeds, instance, parameters, parsed.Has("--check"), modulePath, searched, containers, output),
+                    "run" => RunOnce(set.Rules, generator, new GenRequest(generator, seed, instance, parameters, parsed.Single("--through"), parsed.Has("--trace"), start?.Canvas), start, output),
+                    "bake" => Bake(set, generator, new GenRequest(generator, seed, instance, parameters, Onto: start?.Canvas), start, modulePath, parsed, searched, containers, output, workingDirectory),
+                    _ => Sample(set, generator, seeds, instance, parameters, start, parsed.Has("--check"), modulePath, searched, containers, output),
                 };
             }
             catch (ArgumentException exception)
@@ -95,10 +120,38 @@ internal static class GenCommand
         });
     }
 
-    private static int RunOnce(RuleSet rules, Definition generator, GenRequest request, Output output)
+    /// <summary>A hand-made area a run starts from: its JSON, the canvas read from it, and its file.</summary>
+    private sealed record Onto(JsonObject Area, GenCanvas Canvas, string File);
+
+    private static (JsonObject? Area, string? Error) ReadOnto(string path)
+    {
+        if (!File.Exists(path))
+        {
+            return (null, $"--onto names {path}, which doesn't exist.");
+        }
+
+        try
+        {
+            if (JsonNode.Parse(File.ReadAllText(path)) is JsonObject area && area["type"]?.GetValue<string>() == "area" && area["id"] is JsonValue)
+            {
+                return (area, null);
+            }
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidOperationException)
+        {
+            return (null, $"--onto {path} isn't JSON: {exception.Message}");
+        }
+
+        return (null, $"--onto {path} must hold one area definition: {{ \"type\": \"area\", \"id\": ..., \"map\" or \"tilemap\", ... }}.");
+    }
+
+    private static JsonObject Emit(Definition generator, GenCanvas canvas, Onto? onto) =>
+        onto is null ? GenEmitter.Area(generator, canvas) : GenOnto.Emit(generator, canvas, onto.Area);
+
+    private static int RunOnce(RuleSet rules, Definition generator, GenRequest request, Onto? onto, Output output)
     {
         GenResult result = GeneratorRunner.Run(rules, request, DeterministicRandom.Shared);
-        JsonObject? area = request.Through is null ? GenEmitter.Area(generator, result.Canvas) : null;
+        JsonObject? area = request.Through is null ? Emit(generator, result.Canvas, onto) : null;
         if (output.Json)
         {
             output.WriteJson(new
@@ -162,10 +215,10 @@ internal static class GenCommand
         return TalesCli.Ok;
     }
 
-    private static int Bake(ModuleSet set, Definition generator, GenRequest request, string modulePath, Arguments parsed, List<string> searched, CliContainerOpener containers, Output output, string workingDirectory)
+    private static int Bake(ModuleSet set, Definition generator, GenRequest request, Onto? onto, string modulePath, Arguments parsed, List<string> searched, CliContainerOpener containers, Output output, string workingDirectory)
     {
         GenResult result = GeneratorRunner.Run(set.Rules!, request, DeterministicRandom.Shared);
-        JsonObject area = GenEmitter.Area(generator, result.Canvas);
+        JsonObject area = Emit(generator, result.Canvas, onto);
         string areaId = area["id"]!.GetValue<string>();
         string relative = parsed.Single("--out") is string given
             ? Path.GetRelativePath(modulePath, Path.GetFullPath(given, workingDirectory)).Replace('\\', '/')
@@ -181,6 +234,11 @@ internal static class GenCommand
         }
 
         string target = Path.Combine(modulePath, relative);
+        if (onto is not null && Path.GetFullPath(target) == Path.GetFullPath(onto.File))
+        {
+            return output.UsageError($"--out is the --onto file; keep the hand-made area apart (such as {RecipeDirectory}/{areaId}.onto.json) so it can be baked onto again.");
+        }
+
         string recipePath = Path.Combine(modulePath, RecipeDirectory, $"{areaId}.json");
         if (File.Exists(target) && !RecipeMakes(recipePath, relative) && !parsed.Has("--force"))
         {
@@ -205,6 +263,12 @@ internal static class GenCommand
             ["params"] = new JsonObject(result.Params.Select(entry => KeyValuePair.Create(entry.Key, (JsonNode?)JsonValue.Create(entry.Value)))),
             ["out"] = relative,
         };
+        string? ontoRelative = onto is null ? null : Path.GetRelativePath(modulePath, onto.File).Replace('\\', '/');
+        if (ontoRelative is not null)
+        {
+            recipe["onto"] = ontoRelative;
+        }
+
         File.WriteAllText(recipePath, recipe.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
         string readme = Path.Combine(modulePath, RecipeDirectory, "README.md");
         if (!File.Exists(readme))
@@ -214,7 +278,8 @@ internal static class GenCommand
 
         string command = $"tales gen bake {generator.Id} --module {Path.GetRelativePath(workingDirectory, modulePath)} --seed {request.Seed} --instance {request.Instance}"
             + string.Concat(result.Params.Select(entry => $" --param {entry.Key}={entry.Value.ToString(CultureInfo.InvariantCulture)}"))
-            + $" --out {relative}";
+            + (onto is null ? "" : $" --onto {Path.GetRelativePath(workingDirectory, onto.File).Replace('\\', '/')}")
+            + $" --out {Path.GetRelativePath(workingDirectory, target).Replace('\\', '/')}";
         if (output.Json)
         {
             output.WriteJson(new
@@ -241,30 +306,31 @@ internal static class GenCommand
         # Generated areas
 
         Each JSON file here is the recipe `tales gen bake` wrote for one area file
-        of this module: the generator, seed, instance, parameters and output file.
-        Nothing in this folder is loaded.
+        of this module: the generator, seed, instance, parameters and output file,
+        and with "onto" the hand-made area it ran onto (kept here too). Nothing in
+        this folder is loaded.
 
         To make an area again, run the command `tales gen bake` printed, or build
         it from the recipe:
 
-            tales gen bake <generator> --module <this module> --seed <seed> --instance <instance> --param <name>=<value>... --out <out>
+            tales gen bake <generator> --module <this module> --seed <seed> --instance <instance> --param <name>=<value>... [--onto <this module>/<onto>] --out <this module>/<out>
 
         Change the generator (or its fragments) rather than the area file, then
         bake again. `tales gen run` with the same options shows the canvas and
         `--trace` shows it after each layer.
         """;
 
-    private static int Sample(ModuleSet set, Definition generator, (ulong From, ulong To) seeds, string instance, Dictionary<string, decimal> parameters, bool check, string modulePath, List<string> searched, CliContainerOpener containers, Output output)
+    private static int Sample(ModuleSet set, Definition generator, (ulong From, ulong To) seeds, string instance, Dictionary<string, decimal> parameters, Onto? onto, bool check, string modulePath, List<string> searched, CliContainerOpener containers, Output output)
     {
         List<SampleRun> runs = [];
         string? checkFile = null;
         for (ulong seed = seeds.From; seed <= seeds.To; seed++)
         {
-            GenRequest request = new(generator, seed, instance, parameters);
+            GenRequest request = new(generator, seed, instance, parameters, Onto: onto?.Canvas);
             try
             {
                 GenResult result = GeneratorRunner.Run(set.Rules!, request, DeterministicRandom.Shared);
-                JsonObject area = GenEmitter.Area(generator, result.Canvas);
+                JsonObject area = Emit(generator, result.Canvas, onto);
                 List<ModuleDiagnostic> problems = [];
                 if (check)
                 {

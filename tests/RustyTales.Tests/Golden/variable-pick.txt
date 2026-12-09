@@ -1,0 +1,82 @@
+$ tales map render square --module tale --modules modules
+Market square (tale:square), 6 x 5; x runs east, y south, from 0
++--+--+--+--+--+--+
+|                 |
++  +--+--+--+--+  +
+|  |!          |  |
++  +  +  +  +  +  +
+|  |   !       |  |
++  +  +  +  +  +  +
+|  |         ^G|  |
++  +--+--+--+--+  +
+|                 |
++--+--+--+--+--+--+
+Legend: '--' '|' wall, 'DD' 'D' door, 'SS' 'S' secret door, '^^' 'vv' '>' '<' one-way; DK dark, AM anti-magic, SP spinner, !1 once-only event, !<arrow> event when facing that way, <arrow><letter> entry.
+  [1, 1] event well
+  [2, 2] event notice
+  [4, 3] entry gate, facing north
+[exit 0]
+
+$ tales play --campaign tale --modules modules --party ada.json --seed 1 --script pick.script
+seed 1
+  The party is in Market square at [4, 3], facing north.
+  The road sign points to Ashford.
+> north
+  The party moves to [4, 2], facing north.
+> west
+  The party moves to [3, 2], facing west.
+> west
+  The party moves to [2, 2], facing west.
+  A notice is nailed to a post.
+> west
+  The party moves to [1, 2], facing west.
+> north
+  The party moves to [1, 1], facing north.
+  The party is in Field at [4, 1], facing south.
+  Fields open out around the town.
+> look
+  Field [4, 1], facing south. south: open; west: open; north: wall; east: wall.
+[exit 0]
+
+$ tales play --campaign tale --modules modules --party ada.json --seed 2 --script pick.script
+seed 2
+  The party is in Market square at [4, 3], facing north.
+  The road sign points to Corrow.
+> north
+  The party moves to [4, 2], facing north.
+> west
+  The party moves to [3, 2], facing west.
+> west
+  The party moves to [2, 2], facing west.
+  A notice is nailed to a post.
+> west
+  The party moves to [1, 2], facing west.
+> north
+  The party moves to [1, 1], facing north.
+  The party is in Field at [4, 2], facing north.
+  Fields open out around the town.
+> look
+  Field [4, 2], facing north. north: open; east: wall; south: open; west: open.
+[exit 0]
+
+$ tales play --campaign tale --modules modules --party ada.json --seed 3 --script pick.script
+seed 3
+  The party is in Market square at [4, 3], facing north.
+  The road sign points to Brindle.
+> north
+  The party moves to [4, 2], facing north.
+> west
+  The party moves to [3, 2], facing west.
+> west
+  The party moves to [2, 2], facing west.
+  A notice is nailed to a post.
+> west
+  The party moves to [1, 2], facing west.
+> north
+  The party moves to [1, 1], facing north.
+  The party is in Field at [2, 3], facing north.
+  Fields open out around the town.
+> look
+  Field [2, 3], facing north. north: open; east: open; south: wall; west: open.
+[exit 0]
+

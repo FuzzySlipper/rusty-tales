@@ -268,7 +268,7 @@ internal sealed class SceneView : IDisposable
             return;
         }
 
-        if (session.Runner is CampaignRunner runner && session.Set?.Rules is RuleSet rules)
+        if (session.Runner is CampaignRunner runner && session.Set is not null && session.Rules is RuleSet rules)
         {
             CampaignState state = runner.State;
             if (session.Screen == Screen.Combat && session.Combat is CombatObservation live && session.CombatMetadata is PendingCombatState pending)

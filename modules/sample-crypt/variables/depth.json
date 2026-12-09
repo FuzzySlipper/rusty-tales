@@ -1,0 +1,7 @@
+{
+  "type": "variable",
+  "id": "depth",
+  "value_type": "number",
+  "initial": "0",
+  "description": "Which catacomb floor the party is on; 0 is the crypt above them. Each floor is generated for this campaign, keyed by its depth."
+}

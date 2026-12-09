@@ -94,10 +94,11 @@ internal static partial class SessionProjection
 
         if (session.Screen == Screen.Party)
         {
-            RuleSet rules = session.Set!.Rules!;
+            RuleSet rules = session.Rules!;
+            ModuleSet set = session.Set!;
             JsonElement size = session.Campaign!.Json.GetProperty("party");
             CharacterImportPolicy importPolicy = CharacterImportPolicy.FromCampaign(session.Campaign);
-            LoadedModule? rulesetModule = session.Set.LoadOrder.FirstOrDefault(loaded => loaded.Manifest.Kind == ModuleKind.Ruleset);
+            LoadedModule? rulesetModule = set.LoadOrder.FirstOrDefault(loaded => loaded.Manifest.Kind == ModuleKind.Ruleset);
             projection["campaignName"] = session.Campaign.Name;
             projection["rulesetId"] = rulesetModule?.Manifest.Id;
             projection["rulesetTitle"] = rulesetModule?.Manifest.Title;
@@ -134,7 +135,7 @@ internal static partial class SessionProjection
         {
             CampaignRunner runner = session.Runner!;
             CampaignState state = runner.State;
-            RuleSet playRules = session.Set!.Rules!;
+            RuleSet playRules = session.Rules!;
             Definition? partySprite = runner.ActivePartySprite();
             projection["position"] = new JsonObject
             {
@@ -369,8 +370,8 @@ internal static partial class SessionProjection
             projection["elapsedSteps"] = state.ElapsedSteps;
             projection["training"] = runner.Training()?.Text;
             projection["reclassClasses"] = state.PendingTraining is not null
-                && session.Set!.Rules!.Advancement?.Json.TryGetProperty("reclass", out _) == true
-                ? new JsonArray(session.Set.Rules.OfType(DefinitionTypes.Class).Select(cls => (JsonNode)new JsonObject
+                && session.Rules!.Advancement?.Json.TryGetProperty("reclass", out _) == true
+                ? new JsonArray(session.Rules.OfType(DefinitionTypes.Class).Select(cls => (JsonNode)new JsonObject
                 {
                     ["id"] = cls.Id,
                     ["name"] = cls.Name,
@@ -434,7 +435,7 @@ internal static partial class SessionProjection
             } : null;
             projection["party"] = new JsonArray(state.Party.Select((character, index) =>
             {
-                JsonObject m = Member(session.Set!.Rules!, character, imageUrl, runner);
+                JsonObject m = Member(session.Rules!, character, imageUrl, runner);
                 m["cooldown"] = state.CooldownOf(character);
                 m["maxCooldown"] = clock.IsPhased ? clock.PartyCooldownTicks : 0;
                 if (frontRowSize is int front)
@@ -462,12 +463,12 @@ internal static partial class SessionProjection
                 ["shared"] = runner.Packs.Shared,
                 ["spaces"] = runner.Packs.Spaces,
                 ["columns"] = runner.Packs.Columns,
-                ["cells"] = Cells(session.Set!.Rules!, state.Inventory, imageUrl),
+                ["cells"] = Cells(session.Rules!, state.Inventory, imageUrl),
                 ["open"] = session.InventoryMember,
             };
             projection["ended"] = state.Ended;
             projection["log"] = Strings(session.Log);
-            projection["picture"] = state.Picture is Definition shown ? Picture(session.Set!.Rules!, shown, imageUrl) : null;
+            projection["picture"] = state.Picture is Definition shown ? Picture(session.Rules!, shown, imageUrl) : null;
             projection["vignette"] = state.Picture is Definition { Type.Name: "vignette" } activeVignette
                 ? new JsonObject
                 {
@@ -477,7 +478,7 @@ internal static partial class SessionProjection
                 : null;
             projection["music"] = state.Music?.QualifiedId;
             projection["viewEvent"] = state.ViewEvent?.QualifiedId;
-            projection["viewOptions"] = new JsonArray(runner.CurrentViews().Select(view => (JsonNode)Presentation(session.Set!.Rules!, view, imageUrl)).ToArray());
+            projection["viewOptions"] = new JsonArray(runner.CurrentViews().Select(view => (JsonNode)Presentation(session.Rules!, view, imageUrl)).ToArray());
             projection["view"] = state.ViewedCharacter is Character viewed
                 ? runner.ViewFor(viewed) is ViewPresentation selected
                     ? new JsonObject
@@ -486,7 +487,7 @@ internal static partial class SessionProjection
                         ["who"] = viewed.Name,
                         ["mode"] = selected.Mode,
                         ["text"] = selected.Text,
-                        ["picture"] = selected.Picture is Definition selectedPicture ? Picture(session.Set!.Rules!, selectedPicture, imageUrl) : null,
+                        ["picture"] = selected.Picture is Definition selectedPicture ? Picture(session.Rules!, selectedPicture, imageUrl) : null,
                     }
                     : null
                 : null;
@@ -572,7 +573,7 @@ internal static partial class SessionProjection
     {
         CampaignRunner runner = session.Runner!;
         PendingCombatState pending = session.CombatMetadata!;
-        RuleSet rules = session.Set!.Rules!;
+        RuleSet rules = session.Rules!;
         Definition track = rules.Reference(pending.Combat, "$.track");
         Dictionary<string, (PendingCombatantSource Source, PendingFightMember? Member)> metadata = [];
         for (int index = 0; index < pending.Participants.Count; index++)
@@ -816,7 +817,7 @@ internal static partial class SessionProjection
 
     private static JsonObject LiveMember(GameSession session, CombatObservation observation, CombatantObservation member, string? highlightedActorId, Definition track, Dictionary<string, (PendingCombatantSource Source, PendingFightMember? Member)> metadata, Func<Definition, string?> imageUrl, Dictionary<string, System.Numerics.Vector3> worldSpots)
     {
-        RuleSet rules = session.Set!.Rules!;
+        RuleSet rules = session.Rules!;
         bool hasMeta = metadata.TryGetValue(member.Id, out (PendingCombatantSource Source, PendingFightMember? Member) info);
         if (!hasMeta && string.IsNullOrEmpty(member.MonsterId))
         {
@@ -1038,7 +1039,7 @@ internal static partial class SessionProjection
         IEnumerable<StableEntry> entries = session.Screen == Screen.Party && activeRuleset is not null
             ? session.Stable.Where(entry => CharacterRoster.IsCompatibleWith(entry, activeRuleset))
             : session.Stable;
-        RuleSet? rules = session.Set?.Rules;
+        RuleSet? rules = session.Rules;
         return new JsonArray(entries.Select(entry =>
         {
             JsonObject? portraitPicture = null;

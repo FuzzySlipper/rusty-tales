@@ -1,0 +1,12 @@
+{
+  "type": "event",
+  "id": "ossuary",
+  "kind": "branch",
+  "branches": [
+    {
+      "when": "campaign.var.relic_floor == campaign.var.depth",
+      "next": "relic"
+    }
+  ],
+  "otherwise": "quiet"
+}

@@ -2425,6 +2425,7 @@ public static class ModuleGraphBuilder
             "menu" => $"Menu: {Truncate(TryString(evt.Json, "text") ?? evt.Id, 60)}",
             "ask" => $"Ask: {Truncate(TryString(evt.Json, "text") ?? evt.Id, 60)}",
             "combat" => $"Combat: {TryRef(rules, evt, "$.encounter")?.Name ?? TryString(evt.Json, "encounter") ?? evt.Id}",
+            "teleport" when TryString(evt.Json, "generator") is string generator => $"Teleport → generated {generator} instance {TryString(evt.Json, "instance") ?? "main"} ({TryString(evt.Json, "entry")})",
             "teleport" => $"Teleport → {TryRef(rules, evt, "$.area")?.Name ?? TryString(evt.Json, "area")} ({TryString(evt.Json, "entry")})",
             "branch" => $"Branch ({(evt.Json.TryGetProperty("branches", out JsonElement b) ? b.GetArrayLength() : 0)} rules)",
             "check" => $"Check: {TryRef(rules, evt, "$.check")?.Name ?? TryString(evt.Json, "check")}",

@@ -11,7 +11,9 @@ namespace RustyTales.Core.Generation;
 /// One run of a generator. <paramref name="Instance"/> names what is being
 /// made (a bake, "floor_3"); with the seed it decides every draw.
 /// <paramref name="Through"/> stops after that layer, without the required
-/// checks, to look at a run part way.
+/// checks, to look at a run part way. <paramref name="Onto"/> is a canvas
+/// read from hand-made content (<see cref="GenOnto"/>) to start from in place
+/// of a blank one.
 /// </summary>
 public sealed record GenRequest(
     Definition Generator,
@@ -19,7 +21,8 @@ public sealed record GenRequest(
     string Instance = GenRequest.DefaultInstance,
     IReadOnlyDictionary<string, decimal>? Params = null,
     string? Through = null,
-    bool Trace = false)
+    bool Trace = false,
+    GenCanvas? Onto = null)
 {
     public const string DefaultInstance = "main";
 }
@@ -55,7 +58,7 @@ public static class GeneratorRunner
         for (int attempt = 0; attempt < attempts; attempt++)
         {
             GenRandom attemptRandom = new(random, request.Seed, $"tales.gen.{generator.QualifiedId}.{request.Instance}.{attempt}");
-            GenCanvas canvas = NewCanvas(generator);
+            GenCanvas canvas = request.Onto?.Copy() ?? NewCanvas(generator);
             GenScope scope = new(canvas, parameters, attempt);
             List<GenLayerTrace> trace = [];
             JsonElement layers = generator.Json.GetProperty("layers");

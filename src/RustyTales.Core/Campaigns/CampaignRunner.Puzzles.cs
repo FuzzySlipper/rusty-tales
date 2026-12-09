@@ -22,24 +22,30 @@ public sealed partial class CampaignRunner
     {
         foreach (Definition area in rules.OfType(DefinitionTypes.Area))
         {
-            if (!area.Json.TryGetProperty("floor_items", out JsonElement floorItems))
-            {
-                continue;
-            }
+            SeedFloorItems(rules, state, area);
+        }
+    }
 
-            int index = 0;
-            foreach (JsonElement stack in floorItems.EnumerateArray())
-            {
-                JsonElement at = stack.GetProperty("at");
-                int x = at[0].GetInt32();
-                int y = at[1].GetInt32();
-                Definition item = rules.Reference(area, $"$.floor_items[{index}].item");
-                int count = stack.TryGetProperty("count", out JsonElement countEl) ? Math.Max(1, countEl.GetInt32()) : 1;
-                bool identified = !stack.TryGetProperty("identified", out JsonElement idEl) || idEl.GetBoolean();
-                int? charges = ItemProperties.InitialCharges(item);
-                AddFloorItemToState(state, area, x, y, new ItemCopy(item, identified, Cursed: false, charges), count);
-                index++;
-            }
+    /// <summary>Seeds one area's initial <c>floor_items</c>, as a fresh campaign does and as a newly generated area needs.</summary>
+    internal static void SeedFloorItems(RuleSet rules, CampaignState state, Definition area)
+    {
+        if (!area.Json.TryGetProperty("floor_items", out JsonElement floorItems))
+        {
+            return;
+        }
+
+        int index = 0;
+        foreach (JsonElement stack in floorItems.EnumerateArray())
+        {
+            JsonElement at = stack.GetProperty("at");
+            int x = at[0].GetInt32();
+            int y = at[1].GetInt32();
+            Definition item = rules.Reference(area, $"$.floor_items[{index}].item");
+            int count = stack.TryGetProperty("count", out JsonElement countEl) ? Math.Max(1, countEl.GetInt32()) : 1;
+            bool identified = !stack.TryGetProperty("identified", out JsonElement idEl) || idEl.GetBoolean();
+            int? charges = ItemProperties.InitialCharges(item);
+            AddFloorItemToState(state, area, x, y, new ItemCopy(item, identified, Cursed: false, charges), count);
+            index++;
         }
     }
 

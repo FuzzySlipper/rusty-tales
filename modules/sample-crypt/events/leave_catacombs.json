@@ -1,0 +1,8 @@
+{
+  "type": "event",
+  "id": "leave_catacombs",
+  "kind": "set",
+  "variable": "depth",
+  "value": "0",
+  "next": "back_to_crypt"
+}

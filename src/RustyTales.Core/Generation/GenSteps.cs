@@ -271,7 +271,7 @@ public static class GenSteps
         {
             for (int x = left - spacing; x < left + w + spacing; x++)
             {
-                if (canvas.InBounds(x, y) && canvas.RegionAt(x, y) > 0 && canvas.Passable(x, y))
+                if (canvas.InBounds(x, y) && ((canvas.RegionAt(x, y) > 0 && canvas.Passable(x, y)) || canvas.IsLocked(x, y)))
                 {
                     return false;
                 }
@@ -436,6 +436,12 @@ public static class GenSteps
             int cy = current / canvas.Width;
             foreach ((int nx, int ny) in canvas.Orthogonal(cx, cy))
             {
+                // Hand-made content is walked only through its own openings, and its rock isn't dug.
+                if (canvas.EdgeBetween(cx, cy, nx, ny) == GenEdge.Wall || (canvas.IsLocked(nx, ny) && canvas.TerrainAt(nx, ny).Solid))
+                {
+                    continue;
+                }
+
                 int next = (ny * canvas.Width) + nx;
                 long step = cost[current] + (canvas.TerrainAt(nx, ny).Solid ? dig : 1);
                 if (step < cost[next])
@@ -530,16 +536,11 @@ public static class GenSteps
 
     private static bool FragmentFits(LayerRun run, List<string> rows, int left, int top)
     {
-        if (!run.Has("where"))
-        {
-            return true;
-        }
-
         for (int y = 0; y < rows.Count; y++)
         {
             for (int x = 0; x < rows[y].Length; x++)
             {
-                if (rows[y][x] != ' ' && !run.ValueAt("where", left + x, top + y).Boolean)
+                if (rows[y][x] != ' ' && (run.Canvas.IsLocked(left + x, top + y) || (run.Has("where") && !run.ValueAt("where", left + x, top + y).Boolean)))
                 {
                     return false;
                 }

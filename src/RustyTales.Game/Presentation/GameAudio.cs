@@ -124,7 +124,7 @@ internal sealed class GameAudio(IEngineContext engine, ModuleLibrary library) : 
     {
         if (session.Runner is not CampaignRunner runner
             || session.Set is not ModuleSet set
-            || set.Rules is not RuleSet rules
+            || session.Rules is not RuleSet rules
             || session.Screen is not (Screen.Play or Screen.Combat))
         {
             StopAmbient();
@@ -160,7 +160,7 @@ internal sealed class GameAudio(IEngineContext engine, ModuleLibrary library) : 
     {
         if (session.Runner is not CampaignRunner runner
             || session.Set is not ModuleSet set
-            || set.Rules is not RuleSet rules
+            || session.Rules is not RuleSet rules
             || session.Screen != Screen.Play)
         {
             StopSpatialEmitters();

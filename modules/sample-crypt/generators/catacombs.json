@@ -98,16 +98,20 @@
       "wall_set": "placeholder-art:stone_wall"
     },
     "entries": {
-      "stairs_up": "entry"
+      "stairs_up": "entry",
+      "stairs_down": "exit"
     },
     "cells": {
+      "entry": {
+        "event": "climb"
+      },
       "exit": {
-        "event": "descend"
+        "event": "delve"
       },
       "ossuary": {
         "zone": "ossuary",
         "backdrop": "placeholder-art:crypt",
-        "event": "quiet"
+        "event": "ossuary"
       },
       "bones": {
         "event": "bones",

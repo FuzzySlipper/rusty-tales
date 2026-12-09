@@ -79,7 +79,8 @@ public sealed record GenNames(IReadOnlySet<string> Terrains, IReadOnlySet<string
             {
                 "x" or "y" or "region" or "region_size" or "border" => ExprType.Number,
                 "terrain" or "feature" => ExprType.Text,
-                _ => throw new ExpressionException($"'cell.{path.Name}' is not something a canvas cell gives. Read cell.x, cell.y, cell.terrain, cell.feature, cell.region, cell.region_size, cell.border, cell.is.<terrain>, cell.near.<terrain>, cell.value.<channel> or cell.distance.<feature>.", path.Column),
+                "locked" => ExprType.Boolean,
+                _ => throw new ExpressionException($"'cell.{path.Name}' is not something a canvas cell gives. Read cell.x, cell.y, cell.terrain, cell.feature, cell.region, cell.region_size, cell.border, cell.locked, cell.is.<terrain>, cell.near.<terrain>, cell.value.<channel> or cell.distance.<feature>.", path.Column),
             };
         }
 

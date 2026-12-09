@@ -139,6 +139,7 @@ public static class GenEmitter
         {
             GenEdge.Door => Side.Door,
             GenEdge.Open => Side.Open,
+            GenEdge.Wall => Side.Wall,
             _ => canvas.RegionAt(a.X, a.Y) == canvas.RegionAt(b.X, b.Y) ? Side.Open : Side.Wall,
         };
     }

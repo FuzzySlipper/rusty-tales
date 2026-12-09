@@ -11,6 +11,45 @@ public sealed class RuleSet
 {
     internal RuleSet()
     {
+        ModuleRules = this;
+    }
+
+    /// <summary>The modules these rules were built from.</summary>
+    internal IReadOnlyList<Modules.LoadedModule> Modules { get; set; } = [];
+
+    /// <summary>
+    /// The rules the module set loaded, before a campaign added the areas it
+    /// generated; these rules themselves when nothing was added.
+    /// </summary>
+    public RuleSet ModuleRules { get; private set; }
+
+    /// <summary>
+    /// The module rules with <paramref name="added"/> (a campaign's generated
+    /// areas) checked and indexed beside their definitions. The module
+    /// definitions are the same objects, so anything holding one still finds it.
+    /// </summary>
+    /// <exception cref="RuleFailure">An added definition fails a check; the diagnostic is the first problem.</exception>
+    public RuleSet With(IReadOnlyList<Definition> added)
+    {
+        if (added.Count == 0)
+        {
+            return ModuleRules;
+        }
+
+        List<Modules.ModuleDiagnostic> diagnostics = [];
+        RuleSet rules = RuleSetBuilder.Build(ModuleRules.Modules, [.. ModuleRules.Definitions, .. added], diagnostics, readFiles: false);
+        if (diagnostics.Count > 0)
+        {
+            throw new RuleFailure(diagnostics[0]);
+        }
+
+        foreach ((Definition asset, (int Width, int Height) size) in ModuleRules.ImageSizes)
+        {
+            rules.ImageSizes[asset] = size;
+        }
+
+        rules.ModuleRules = ModuleRules;
+        return rules;
     }
 
     /// <summary>Definitions in module load order, then file order.</summary>

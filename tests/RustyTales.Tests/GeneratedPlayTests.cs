@@ -1,0 +1,219 @@
+using System.Text.Json;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Modules;
+using RustyTales.Core.Rules;
+using static RustyTales.Tests.TempModules;
+
+namespace RustyTales.Tests;
+
+/// <summary>Generated areas in play: runtime instances, saves, load-time expansion and seeded variable picks.</summary>
+public sealed class GeneratedPlayTests
+{
+    private static readonly string FirstPartyModules = Path.Combine(Rules.RepositoryRoot, "modules");
+
+    private static string Catacombs => CampaignTests.Script("crypt-catacombs.script");
+
+    [Fact]
+    public void The_crypt_descends_into_generated_floors_and_climbs_back_through_the_same_ones()
+    {
+        using TempModules scratch = new();
+        CampaignTests.WriteParty(scratch, Rules.ClassicPath);
+
+        // The first command shows floor 1 as the campaign's seed makes it: the map the script follows.
+        Golden.Verify("sample-crypt-catacombs.txt", CliTranscript.Run(scratch.Root,
+            ["gen", "run", "catacombs", "--module", CampaignTests.SampleCrypt, "--seed", "1", "--instance", "1", "--param", "depth=1"],
+            ["play", "--campaign", CampaignTests.SampleCrypt, "--party", "ada.json,brom.json", "--seed", "1", "--script", Catacombs]));
+    }
+
+    [Fact]
+    public void A_save_inside_a_generated_floor_resumes_exactly_as_an_unbroken_run()
+    {
+        using TempModules scratch = new();
+        CampaignTests.WriteParty(scratch, Rules.ClassicPath);
+        string[] lines = File.ReadAllLines(Catacombs);
+        int split = Array.FindIndex(lines, line => line.Contains("into generated floor 2", StringComparison.Ordinal)) + 1;
+        File.WriteAllLines(Path.Combine(scratch.Root, "first.script"), lines[..split]);
+        File.WriteAllLines(Path.Combine(scratch.Root, "second.script"), lines[split..]);
+
+        JsonElement whole = Play(scratch, "--party", "ada.json,brom.json", "--seed", "1", "--script", Catacombs, "--save", "whole.json");
+        Play(scratch, "--party", "ada.json,brom.json", "--seed", "1", "--script", "first.script", "--save", "half.json");
+        string halfText = File.ReadAllText(Path.Combine(scratch.Root, "half.json"));
+        using (JsonDocument half = JsonDocument.Parse(halfText))
+        {
+            Assert.Equal("sample-crypt:catacombs_2", half.RootElement.GetProperty("area").GetString());
+            Assert.Equal(["1", "2"], half.RootElement.GetProperty("generated").EnumerateArray().Select(made => made.GetProperty("instance").GetString()));
+        }
+
+        // Floor 1 is made again from the seed on load, so climbing back reaches it as it was.
+        JsonElement resumed = Play(scratch, "--load", "half.json", "--script", "second.script", "--save", "resumed.json");
+        List<string> resumedCommands = Commands(resumed);
+        Assert.Equal(Commands(whole).TakeLast(resumedCommands.Count), resumedCommands);
+        Assert.Contains("depth is now 0.", string.Join("\n", resumedCommands), StringComparison.Ordinal);
+        Assert.Equal(File.ReadAllText(Path.Combine(scratch.Root, "whole.json")), File.ReadAllText(Path.Combine(scratch.Root, "resumed.json")));
+        Assert.True(resumed.GetProperty("ended").GetBoolean());
+
+        // A save naming a generator the modules don't have says which entry is wrong.
+        File.WriteAllText(Path.Combine(scratch.Root, "broken.json"), halfText.Replace("\"generator\": \"sample-crypt:catacombs\"", "\"generator\": \"sample-crypt:warrens\"", StringComparison.Ordinal));
+        (int code, string output) = CampaignTests.Run(scratch, "play", "--campaign", CampaignTests.SampleCrypt, "--load", "broken.json", "--script", "second.script");
+        Assert.NotEqual(0, code);
+        Assert.Contains("$.generated[0].generator", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_picked_variable_follows_the_seed_and_keys_a_generated_area()
+    {
+        using TempModules modules = new();
+        string tale = WriteTale(modules);
+        CampaignTests.WriteParty(modules, Rules.ClassicPath);
+        modules.Write("pick.script", """
+            north
+            west
+            west          # the notice
+            west
+            north         # the well, to the fields of the picked town
+            look
+            """);
+
+        List<string[]> commands = [["map", "render", "square", "--module", tale, "--modules", FirstPartyModules]];
+        foreach (string seed in new[] { "1", "2", "3" })
+        {
+            commands.Add(["play", "--campaign", tale, "--modules", FirstPartyModules, "--party", "ada.json", "--seed", seed, "--script", "pick.script"]);
+        }
+
+        Golden.Verify("variable-pick.txt", CliTranscript.Run(modules.Root, [.. commands]));
+    }
+
+    [Fact]
+    public void A_pick_is_keyed_by_its_variable_so_other_draws_leave_it_alone()
+    {
+        using TempModules modules = new();
+        string tale = WriteTale(modules);
+        List<string> Towns()
+        {
+            ModuleSet set = ModuleLoader.Load(tale, [FirstPartyModules]);
+            Assert.Empty(set.Diagnostics);
+            Definition campaign = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
+            return Enumerable.Range(1, 24).Select(seed => CampaignRunner.NewState(set.Rules, campaign, [], (ulong)seed).Variables["town"].Text).ToList();
+        }
+
+        List<string> before = Towns();
+        Assert.Equal(["ashford", "brindle", "corrow"], before.Distinct().Order());
+        modules.Write("tale/weather.json", """{ "type": "variable", "id": "weather", "value_type": "text", "pick": [{ "value": "'rain'" }, { "value": "'sun'" }] }""");
+        modules.Write("tale/omens.json", """{ "type": "variable", "id": "omens", "value_type": "number", "pick": [{ "value": "1" }, { "value": "2" }, { "value": "3", "weight": 4 }] }""");
+        Assert.Equal(before, Towns());
+    }
+
+    [Fact]
+    public void Generated_teleports_and_picks_are_checked_when_the_module_loads()
+    {
+        using TempModules modules = new();
+        string tale = WriteTale(modules);
+        modules.Write("tale/both.json", """{ "type": "event", "id": "both", "kind": "teleport", "area": "square", "generator": "field", "entry": "gate" }""");
+        modules.Write("tale/nowhere.json", """{ "type": "event", "id": "nowhere", "kind": "teleport", "generator": "field", "entry": "cellar", "params": { "depth": "1" } }""");
+        modules.Write("tale/flag.json", """{ "type": "variable", "id": "flag", "value_type": "boolean", "initial": "false", "pick": [{ "value": "true" }] }""");
+        modules.Write("tale/local.json", """{ "type": "variable", "id": "local", "value_type": "number", "scope": "area", "pick": [{ "value": "'one'", "weight": 0 }] }""");
+
+        ModuleSet set = ModuleLoader.Load(tale, [FirstPartyModules]);
+        Assert.Contains(set.Diagnostics, problem => problem.Rule == "event.teleport" && problem.File!.EndsWith("both.json", StringComparison.Ordinal) && problem.Message.Contains("exactly one of", StringComparison.Ordinal));
+        Assert.Contains(set.Diagnostics, problem => problem.Rule == "area.entry" && problem.JsonPath == "$.entry" && problem.Message.Contains("emits no entry 'cellar'. Its emit.entries: gate.", StringComparison.Ordinal));
+        Assert.Contains(set.Diagnostics, problem => problem.JsonPath == "$.params.depth" && problem.Message.Contains("'depth' is not a parameter of tale:field. It declares none.", StringComparison.Ordinal));
+        Assert.Contains(set.Diagnostics, problem => problem.Rule == "variable.initial" && problem.File!.EndsWith("flag.json", StringComparison.Ordinal));
+        Assert.Contains(set.Diagnostics, problem => problem.Rule == "variable.pick" && problem.Message.Contains("pick is for campaign variables", StringComparison.Ordinal));
+        Assert.Contains(set.Diagnostics, problem => problem.Rule == "variable.pick" && problem.JsonPath == "$.pick[0].weight");
+        Assert.Contains(set.Diagnostics, problem => problem.Rule == "expression.type" && problem.JsonPath == "$.pick[0].value");
+    }
+
+    [Fact]
+    public void A_generate_area_is_expanded_at_load_with_problems_named_at_its_own_file()
+    {
+        using TempModules modules = new();
+        string tale = WriteTale(modules);
+        ModuleSet set = ModuleLoader.Load(tale, [FirstPartyModules]);
+        Assert.Empty(set.Diagnostics);
+        Definition square = set.Rules!.Find(DefinitionTypes.Area, "tale:square", out _)!;
+        Assert.EndsWith("square.json", square.File, StringComparison.Ordinal);
+        Assert.Equal("Market square", square.Name);
+        Assert.Equal([4, 3], square.Json.GetProperty("entries").GetProperty("gate").GetProperty("at").EnumerateArray().Select(at => at.GetInt32()));
+        Assert.Equal("notice", square.Json.GetProperty("cells").EnumerateArray().Single(cell => cell.GetProperty("at")[0].GetInt32() == 2).GetProperty("event").GetString());
+        Assert.False(square.Json.TryGetProperty("generate", out _));
+
+        modules.Write("tale/square.json", """
+            { "type": "area", "id": "square", "name": "Market square", "generate": { "generator": "meadow", "seed": 4, "params": { "size": 2 }, "flavour": 1 } }
+            """);
+        set = ModuleLoader.Load(tale, [FirstPartyModules]);
+        Assert.Contains(set.Diagnostics, problem => problem.Rule == "area.generate" && problem.JsonPath == "$.generate.generator" && problem.File!.EndsWith("square.json", StringComparison.Ordinal));
+        Assert.Contains(set.Diagnostics, problem => problem.JsonPath == "$.generate.flavour" && problem.Message.Contains("Fields: generator, seed, instance, params.", StringComparison.Ordinal));
+
+        modules.Write("tale/square.json", """
+            { "type": "area", "id": "square", "name": "Market square", "generate": { "generator": "field", "seed": 4, "params": { "size": 2 } } }
+            """);
+        set = ModuleLoader.Load(tale, [FirstPartyModules]);
+        ModuleDiagnostic unknown = Assert.Single(set.Diagnostics);
+        Assert.Equal("$.generate.params.size", unknown.JsonPath);
+        Assert.Contains("'size' is not a parameter of tale:field", unknown.Message, StringComparison.Ordinal);
+
+        // The authored fields are written over the generated area and read with it.
+        modules.Write("tale/square.json", """
+            { "type": "area", "id": "square", "name": "Market square", "generate": { "generator": "field", "seed": 4 }, "entries": { "gate": { "at": [9, 9], "facing": "north" } } }
+            """);
+        set = ModuleLoader.Load(tale, [FirstPartyModules]);
+        Assert.Contains(set.Diagnostics, problem => problem.JsonPath == "$.entries.gate.at" && problem.Message.StartsWith("In the area tale:field generates for it (seed 4, instance 'main')", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// A small original campaign: a picked town, a market square generated at
+    /// load (seed 4) with an authored notice, and a well that leads to the
+    /// fields generated for the town this campaign picked.
+    /// </summary>
+    private static string WriteTale(TempModules modules)
+    {
+        string tale = modules.Module("tale", "campaign", requires: $"{Require("classic", "*")}, {Require("placeholder-art", "*")}");
+        modules.Write("tale/town.json", """{ "type": "variable", "id": "town", "value_type": "text", "pick": [{ "value": "'ashford'", "weight": 2 }, { "value": "'brindle'" }, { "value": "'corrow'" }] }""");
+        modules.Write("tale/field.json", """
+            {
+              "type": "generator",
+              "id": "field",
+              "size": [6, 5],
+              "terrain": { "rock": { "glyph": "#", "solid": true }, "floor": { "glyph": "." } },
+              "layers": [
+                { "id": "open", "step": "fill", "terrain": "floor", "where": "cell.border > 0" },
+                { "id": "gate", "step": "place", "feature": "gate", "where": "cell.is.floor" },
+                { "id": "well", "step": "place", "feature": "well", "pick": "best", "weight": "cell.distance.gate", "where": "cell.is.floor" }
+              ],
+              "emit": { "view": "first_person", "area": { "name": "Field" }, "entries": { "gate": "gate" }, "cells": { "well": { "event": "well" } } }
+            }
+            """);
+        modules.Write("tale/square.json", """
+            { "type": "area", "id": "square", "name": "Market square", "generate": { "generator": "field", "seed": 4, "instance": "square" }, "cells": [{ "at": [2, 2], "event": "notice" }] }
+            """);
+        modules.Write("tale/campaign.json", """{ "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "square", "entry": "gate" }, "party": { "min": 1, "max": 4 }, "intro": "announce" }""");
+        modules.Write("tale/announce.json", """
+            { "type": "event", "id": "announce", "kind": "branch", "branches": [{ "when": "campaign.var.town == 'ashford'", "next": "to_ashford" }, { "when": "campaign.var.town == 'brindle'", "next": "to_brindle" }], "otherwise": "to_corrow" }
+            """);
+        foreach (string town in new[] { "ashford", "brindle", "corrow" })
+        {
+            modules.Write($"tale/to_{town}.json", $$"""{ "type": "event", "id": "to_{{town}}", "kind": "text", "text": "The road sign points to {{char.ToUpperInvariant(town[0]) + town[1..]}}." }""");
+        }
+
+        modules.Write("tale/notice.json", """{ "type": "event", "id": "notice", "kind": "text", "text": "A notice is nailed to a post." }""");
+        modules.Write("tale/well.json", """{ "type": "event", "id": "well", "kind": "teleport", "generator": "field", "instance": "campaign.var.town", "entry": "gate", "next": "arrive" }""");
+        modules.Write("tale/arrive.json", """{ "type": "event", "id": "arrive", "kind": "text", "text": "Fields open out around the town." }""");
+        return tale;
+    }
+
+    private static JsonElement Play(TempModules scratch, params string[] args)
+    {
+        (int code, string output) = CampaignTests.Run(scratch, ["play", "--campaign", CampaignTests.SampleCrypt, "--json", .. args]);
+        Assert.True(code == 0, output);
+        return JsonDocument.Parse(output).RootElement.Clone();
+    }
+
+    private static List<string> Commands(JsonElement transcript)
+    {
+        return transcript.GetProperty("transcript").EnumerateArray()
+            .Where(step => step.GetProperty("command").ValueKind == JsonValueKind.String)
+            .Select(step => step.GetRawText())
+            .ToList();
+    }
+}

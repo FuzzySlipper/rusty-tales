@@ -1,0 +1,337 @@
+$ tales gen run catacombs --module modules/sample-crypt --seed 1 --instance 1 --param depth=1
+sample-crypt:catacombs, seed 1, instance 1: attempt 1
+  params: depth=1
+
+canvas:
+  ################
+  ################
+  ################
+  ###..####...####
+  ###....##...####
+  ######.........#
+  ######..#####..#
+  ######.#########
+  #..###.#########
+  #.......########
+  #####...########
+  ################
+  terrain: # rock (solid), . floor; 6 regions
+  features: ossuary [10, 4], room [7, 6], room [2, 9], room [6, 10], room [4, 4], room [14, 6], entry [3, 3], exit [1, 8]
+
+emits:
+  {
+    "type": "area",
+    "id": "catacombs",
+    "name": "Catacombs",
+    "view": "first_person",
+    "wall_set": "placeholder-art:stone_wall",
+    "map": [
+      "+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+",
+      "|                                               |",
+      "+  +  +  +  +  +  +  +  +  +  +  +  +  +  +  +  +",
+      "|                                               |",
+      "+  +  +  +  +  +  +  +  +  +  +  +  +  +  +  +  +",
+      "|                                               |",
+      "+  +  +  +--+--+  +  +  +  +--+--+--+  +  +  +  +",
+      "|        |     |           |        |           |",
+      "+  +  +  +  +  +--+--+  +  +  +  +  +  +  +  +  +",
+      "|        |     D     |     |        |           |",
+      "+  +  +  +--+--+--+  +--+--+  +  +  +--+--+--+  +",
+      "|                 |        D        D        |  |",
+      "+  +  +  +  +  +  +  +  +--+--+--+--+--+  +  +  +",
+      "|                 |     |              |     |  |",
+      "+  +  +  +  +  +  +DD+--+  +  +  +  +  +--+--+  +",
+      "|                 |  |                          |",
+      "+  +--+--+  +  +  +  +  +  +  +  +  +  +  +  +  +",
+      "|  |     |        |  |                          |",
+      "+  +  +  +--+--+--+DD+--+  +  +  +  +  +  +  +  +",
+      "|  |           D        |                       |",
+      "+  +--+--+--+--+  +  +  +  +  +  +  +  +  +  +  +",
+      "|              |        |                       |",
+      "+  +  +  +  +  +--+--+--+  +  +  +  +  +  +  +  +",
+      "|                                               |",
+      "+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+"
+    ],
+    "cells": [
+      {
+        "at": [3, 3],
+        "event": "climb"
+      },
+      {
+        "at": [10, 4],
+        "zone": "ossuary",
+        "backdrop": "placeholder-art:crypt",
+        "event": "ossuary"
+      },
+      {
+        "at": [1, 8],
+        "event": "delve"
+      }
+    ],
+    "entries": {
+      "stairs_up": {
+        "at": [3, 3],
+        "facing": "east"
+      },
+      "stairs_down": {
+        "at": [1, 8],
+        "facing": "east"
+      }
+    }
+  }
+[exit 0]
+
+$ tales play --campaign modules/sample-crypt --party ada.json,brom.json --seed 1 --script tests/RustyTales.Tests/Fixtures/scripts/crypt-catacombs.script
+seed 1
+  The party is in Crypt entrance at [0, 2], facing north.
+  [music placeholder-art:crypt_music]
+  Wind moans through the gate of an old crypt. Somewhere inside, bones shift.
+> look
+  Crypt entrance [0, 2], facing north. north: open; east: open; south: wall; west: wall.
+> left
+  The party faces west.
+> forward
+  Can't: a wall blocks the way west.
+> right
+  The party faces north.
+> forward
+  The party moves to [0, 1], facing north.
+> forward
+  The party moves to [0, 0], facing north.
+  [sound placeholder-art:bones_crunch]
+  Bones crunch underfoot. Scratches on the wall point east.
+> right
+  The party faces east.
+> forward
+  The party moves to [1, 0], facing east.
+> forward
+  The party moves to [2, 0], facing east.
+> forward
+  The party moves to [3, 0], facing east.
+> right
+  The party faces south.
+> forward
+  The party moves to [3, 1], facing south.
+  A heavy door, barred from this side. [1] Lift the bar  [2] Leave it
+> dance
+  Can't: choose an option first (choose <n>).
+> forward
+  Can't: choose an option first (choose <n>).
+> choose 1
+  The party chooses 1: Lift the bar.
+  door_forced is now true.
+  The bar scrapes free. Cold air seeps from beyond.
+> forward
+  The party moves to [3, 2], facing south.
+  [music placeholder-art:battle_music]
+    Round 1.
+    Party rolls 4 for initiative.  [1d6: 4 = 4]
+    Crypt guard rolls 6 for initiative.  [1d6: 6 = 6]
+    Skeleton 1 uses claw (charging) on Ada.
+    Skeleton 1 moves 8 cells to (1, 2).
+    Skeleton 1 is Winded for 10 rounds.
+    Skeleton 1 rolls Melee attack: 10 + 2 modifiers = 12 against 15: failure.  [1d20: 10 = 10]
+    Skeleton 2 uses claw (charging) on Ada.
+    Skeleton 2 moves 8 cells to (1, 3).
+    Skeleton 2 is Winded for 10 rounds.
+    Skeleton 2 rolls Melee attack: 17 + 2 modifiers = 19 against 15: success.  [1d20: 17 = 17]
+    Ada loses 6 hit points (1 left).  [1d6: 6 = 6]
+    Ada uses Melee attack (Long sword) on Skeleton 1.
+    Ada rolls Melee attack: 19 against 13: success.  [1d20: 19 = 19]
+    Skeleton 1 loses 6 hit points (-3 left).  [1d8: 5 = 5]
+    Skeleton 1 is out of the fight.
+    Brom uses Cure light wounds on Ada.
+    Brom spends 1 1st level spells (0 left).
+    Ada regains 3 hit points (4).  [1d8: 3 = 3]
+    Round 2.
+    Party rolls 1 for initiative.  [1d6: 1 = 1]
+    Crypt guard rolls 5 for initiative.  [1d6: 5 = 5]
+    Skeleton 2 uses claw on Ada.
+    Skeleton 2 rolls Melee attack: 18 against 15: success.  [1d20: 18 = 18]
+    Ada loses 3 hit points (1 left).  [1d6: 3 = 3]
+    Ada uses Melee attack (Long sword) on Skeleton 2.
+    Ada rolls Melee attack: 5 against 13: failure.  [1d20: 5 = 5]
+    Brom uses Melee attack (Heavy mace) on Skeleton 2.
+    Brom rolls Melee attack: 13 against 13: success.  [1d20: 13 = 13]
+    Skeleton 2 loses 6 hit points (-2 left).  [1d6: 5 = 5]
+    Skeleton 2 is out of the fight.
+    Party wins after 2 rounds.
+  Combat with Crypt guard: the party wins.
+  Experience: Ada 14, Brom 14.
+  The party finds 50 gold.  [2d6: 4+1 = 5]
+  The party receives 1 × Dagger.
+  guards_defeated is now true.
+  In the quiet guardroom you bind your wounds and pray.
+  Rest period 1/1 (days); campaign time: 1 days.
+  Ada recovers 1 hit points.
+  Brom recovers 0 hit points.
+  The rattling stops. A draught rises from somewhere to the west.
+> status
+  Ada (hit points 2/7, 14 xp) | Brom (hit points 5/5, 1st level spells 1/1, 14 xp) | gold 185 + 95 | carrying Dagger
+> around
+  The party faces north.
+> forward
+  The party moves to [3, 1], facing north.
+> forward
+  The party moves to [3, 0], facing north.
+> left
+  The party faces west.
+> forward
+  The party moves to [2, 0], facing west.
+> forward
+  The party moves to [1, 0], facing west.
+> forward
+  The party moves to [0, 0], facing west.
+> left
+  The party faces south.
+> forward
+  The party moves to [0, 1], facing south.
+> forward
+  The party moves to [0, 2], facing south.
+> left
+  The party faces east.
+> forward
+  The party moves to [1, 2], facing east.
+  A travelling outfitter offers supplies by the crypt gate. Balances: 280 gold. Buy: [1] Dagger 2 gold  [2] Long sword 15 gold. Sell: [1] Dagger 1 gold  [2] Long sword (Ada) 7.5 gold  [3] Chain mail (Ada) 37.5 gold  [4] Shield (Ada) 6 gold  [5] Heavy mace (Brom) 5 gold  [6] Chain mail (Brom) 37.5 gold. Commands: buy <n>, sell <n>, leave.
+> buy 1
+  The party buys Dagger for 2 gold.
+  A travelling outfitter offers supplies by the crypt gate. Balances: 278 gold. Buy: [1] Dagger 2 gold  [2] Long sword 15 gold. Sell: [1] Dagger 1 gold  [2] Dagger 1 gold  [3] Long sword (Ada) 7.5 gold  [4] Chain mail (Ada) 37.5 gold  [5] Shield (Ada) 6 gold  [6] Heavy mace (Brom) 5 gold  [7] Chain mail (Brom) 37.5 gold. Commands: buy <n>, sell <n>, leave.
+> sell 1
+  The party sells Dagger for 1 gold.
+  A travelling outfitter offers supplies by the crypt gate. Balances: 279 gold. Buy: [1] Dagger 2 gold  [2] Long sword 15 gold. Sell: [1] Dagger 1 gold  [2] Long sword (Ada) 7.5 gold  [3] Chain mail (Ada) 37.5 gold  [4] Shield (Ada) 6 gold  [5] Heavy mace (Brom) 5 gold  [6] Chain mail (Brom) 37.5 gold. Commands: buy <n>, sell <n>, leave.
+> leave
+  The party leaves the shop.
+  The gate shrine offers healing to travellers. [1] Healing: member 1 5 gold, member 2 5 gold. Commands: serve <service> <member>, leave.
+> serve 1 1
+  Ada receives Healing for 5 gold.  [1d8: 8 = 8]
+  The gate shrine offers healing to travellers. [1] Healing: member 1 5 gold, member 2 5 gold. Commands: serve <service> <member>, leave.
+> leave
+  The party leaves the temple.
+  Stay at the gate? [1] Leave  [2] Rest a day  [3] Recruit the gate guide
+> choose 1
+  The party chooses 1: Leave.
+  The outfitter wishes you safe travels.
+> left
+  The party faces north.
+> forward
+  The party moves to [1, 1], facing north.
+> right
+  The party faces east.
+> forward
+  The party moves to [2, 1], facing east.
+  The party is in Crypt depths at [0, 0], facing east.
+  The stairs end in a low vault. Candlelight flickers to the south-east.
+> south
+  The party moves to [0, 1], facing south.
+  A narrow stair spirals down into the catacombs beneath the crypt.
+  depth is now 1.
+  The party is in Catacombs at [3, 3], facing east.
+  The stair ends in dry, close air. Older passages wind away into the dark.
+> south
+  The party moves to [3, 4], facing south.
+> east
+  The party moves to [4, 4], facing east.
+> east
+  The party moves to [5, 4], facing east.
+> east
+  The party moves to [6, 4], facing east.
+> south
+  The party moves to [6, 5], facing south.
+> south
+  The party moves to [6, 6], facing south.
+> south
+  The party moves to [6, 7], facing south.
+> south
+  The party moves to [6, 8], facing south.
+> south
+  The party moves to [6, 9], facing south.
+> west
+  The party moves to [5, 9], facing west.
+> west
+  The party moves to [4, 9], facing west.
+> west
+  The party moves to [3, 9], facing west.
+> west
+  The party moves to [2, 9], facing west.
+> west
+  The party moves to [1, 9], facing west.
+> north
+  The party moves to [1, 8], facing north.
+  depth is now 2.
+  The party is in Catacombs at [2, 5], facing north.
+  The stair ends in dry, close air. Older passages wind away into the dark.
+> east
+  The party moves to [3, 5], facing east.
+> east
+  The party moves to [4, 5], facing east.
+> east
+  The party moves to [5, 5], facing east.
+> east
+  The party moves to [6, 5], facing east.
+> east
+  The party moves to [7, 5], facing east.
+> south
+  The party moves to [7, 6], facing south.
+  The rattling stops. A draught rises from somewhere to the west.
+> north
+  The party moves to [7, 5], facing north.
+> west
+  The party moves to [6, 5], facing west.
+> west
+  The party moves to [5, 5], facing west.
+> west
+  The party moves to [4, 5], facing west.
+> west
+  The party moves to [3, 5], facing west.
+> west
+  The party moves to [2, 5], facing west.
+  depth is now 1.
+  The party is in Catacombs at [1, 8], facing east.
+> south
+  The party moves to [1, 9], facing south.
+> east
+  The party moves to [2, 9], facing east.
+> east
+  The party moves to [3, 9], facing east.
+> east
+  The party moves to [4, 9], facing east.
+> east
+  The party moves to [5, 9], facing east.
+> east
+  The party moves to [6, 9], facing east.
+> north
+  The party moves to [6, 8], facing north.
+> north
+  The party moves to [6, 7], facing north.
+> north
+  The party moves to [6, 6], facing north.
+> north
+  The party moves to [6, 5], facing north.
+> north
+  The party moves to [6, 4], facing north.
+> west
+  The party moves to [5, 4], facing west.
+> west
+  The party moves to [4, 4], facing west.
+> west
+  The party moves to [3, 4], facing west.
+> north
+  The party moves to [3, 3], facing north.
+  depth is now 0.
+  The party is in Crypt depths at [0, 1], facing north.
+> north
+  The party moves to [0, 0], facing north.
+> east
+  The party moves to [1, 0], facing east.
+> south
+  The party moves to [1, 1], facing south.
+  [picture placeholder-art:altar]
+  An altar glows faintly. [1] Lay the dagger on it  [2] Step away
+> choose 1
+  The party chooses 1: Lay the dagger on it.
+  The party hands over 1 × Dagger.
+  The adventure ends. The glow fades and the crypt falls silent. Its dead rest at last.
+> forward
+  Can't: the adventure has ended.
+[exit 0]
+

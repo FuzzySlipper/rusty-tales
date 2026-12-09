@@ -46,6 +46,7 @@ public sealed class GenScope(GenCanvas canvas, IReadOnlyDictionary<string, decim
             ("feature", null) => Value.Of(canvas.FeatureAt(x, y)?.Kind ?? ""),
             ("region", null) => Value.Of(canvas.RegionAt(x, y)),
             ("region_size", null) => Value.Of(canvas.RegionSize(x, y)),
+            ("locked", null) => Value.Of(canvas.IsLocked(x, y)),
             ("border", null) => Value.Of(Math.Min(Math.Min(x, y), Math.Min(canvas.Width - 1 - x, canvas.Height - 1 - y))),
             ("is", string terrain) => Value.Of(canvas.TerrainAt(x, y) == Terrain(terrain, path)),
             ("near", string terrain) => Value.Of(canvas.Near(x, y, Terrain(terrain, path))),

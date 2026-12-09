@@ -192,7 +192,7 @@ internal static class ConsoleCommands
         IReadOnlyList<Character> party = session.Screen == Screen.Party
             ? session.Party
             : session.Runner?.State.Party ?? [];
-        if (party.Count == 0 || session.Set?.Rules is not RuleSet rules)
+        if (party.Count == 0 || session.Rules is not RuleSet rules)
         {
             error = $"Open a campaign with a party before using `{verb}`.";
             return false;

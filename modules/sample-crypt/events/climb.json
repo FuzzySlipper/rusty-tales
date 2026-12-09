@@ -1,0 +1,12 @@
+{
+  "type": "event",
+  "id": "climb",
+  "kind": "branch",
+  "branches": [
+    {
+      "when": "campaign.var.depth <= 1",
+      "next": "leave_catacombs"
+    }
+  ],
+  "otherwise": "climb_floor"
+}

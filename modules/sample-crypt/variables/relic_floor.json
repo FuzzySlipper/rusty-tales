@@ -1,0 +1,17 @@
+{
+  "type": "variable",
+  "id": "relic_floor",
+  "value_type": "number",
+  "pick": [
+    {
+      "value": "1"
+    },
+    {
+      "value": "2"
+    },
+    {
+      "value": "3"
+    }
+  ],
+  "description": "The catacomb floor whose ossuary holds the relic, drawn once per campaign from its seed."
+}

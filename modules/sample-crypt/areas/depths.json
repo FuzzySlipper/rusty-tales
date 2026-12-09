@@ -19,6 +19,13 @@
       "zone": "altar",
       "backdrop": "placeholder-art:crypt",
       "event": "altar"
+    },
+    {
+      "at": [
+        0,
+        1
+      ],
+      "event": "catacomb_stairs"
     }
   ],
   "entries": {
@@ -28,6 +35,13 @@
         0
       ],
       "facing": "east"
+    },
+    "catacomb_stair": {
+      "at": [
+        0,
+        1
+      ],
+      "facing": "north"
     }
   }
 }

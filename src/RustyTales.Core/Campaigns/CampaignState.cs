@@ -117,6 +117,12 @@ public sealed class CampaignState
 
     public required Definition Area { get; set; }
 
+    /// <summary>
+    /// Areas this campaign generated, in the order it made them. A save keeps
+    /// each one's generator, instance and parameters, and loading makes them again.
+    /// </summary>
+    public List<Generation.GeneratedArea> Generated { get; } = [];
+
     public int X { get; set; }
 
     public int Y { get; set; }

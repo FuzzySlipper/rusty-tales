@@ -290,6 +290,11 @@ public sealed partial class RuleSetBuilder
 
     private void CheckFxShader(Definition fx, JsonElement shader)
     {
+        if (!_readFiles)
+        {
+            return;
+        }
+
         string file = shader.GetProperty("file").GetString()!;
         ModuleSource source = _manifests[fx.Module].Source;
         if (file.Split('/').Any(part => part is "" or "." or "..") || file.Contains('\\', StringComparison.Ordinal) || file.Contains(':', StringComparison.Ordinal))

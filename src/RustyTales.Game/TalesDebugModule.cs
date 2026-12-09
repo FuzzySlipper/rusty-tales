@@ -97,7 +97,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
             ["campaign"] = _session.Campaign?.QualifiedId,
             ["seed"] = _session.Seed.ToString(CultureInfo.InvariantCulture),
         };
-        if (_session.Runner is CampaignRunner runner && _session.Set?.Rules is RuleSet rules)
+        if (_session.Runner is CampaignRunner runner && _session.Rules is RuleSet rules)
         {
             CampaignState state = runner.State;
             readout["position"] = new JsonObject
@@ -427,7 +427,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
         }
 
         _session.Open(choice.Bundle, parsedSeed);
-        if (_session.Screen != Screen.Party || _session.Set?.Rules is not RuleSet rules || _session.Campaign is not Definition openCampaign)
+        if (_session.Screen != Screen.Party || _session.Rules is not RuleSet rules || _session.Campaign is not Definition openCampaign)
         {
             return DebugCommandResult.Failure(DebugCommandStatus.Failed, string.Join(" ", _session.Notes));
         }
@@ -573,7 +573,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
     [DebugCommand("tales.goto", Description = "Teleport to a named area, cell [x, y] and optional facing.")]
     public DebugCommandResult Goto(string area, int x, int y, string facing = "")
     {
-        if (_session.Screen != Screen.Play || _session.Set?.Rules is not RuleSet rules || _session.Runner is null)
+        if (_session.Screen != Screen.Play || _session.Rules is not RuleSet rules || _session.Runner is null)
         {
             return DebugCommandResult.Failure(DebugCommandStatus.Failed, "Start a campaign before using tales.goto.");
         }
@@ -612,7 +612,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
     [DebugCommand("tales.event", Description = "Trigger an authored event by local or qualified ID.")]
     public DebugCommandResult Event(string eventId)
     {
-        if (_session.Screen != Screen.Play || _session.Set?.Rules is not RuleSet rules)
+        if (_session.Screen != Screen.Play || _session.Rules is not RuleSet rules)
         {
             return DebugCommandResult.Failure(DebugCommandStatus.Failed, "Start a campaign before triggering an event.");
         }
@@ -655,7 +655,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
     [DebugCommand("tales.look", Description = "Set a party member's figure sheet and optional wardrobe choices (e.g. `tales.look 1 wizardry-art:bone_guard outfit=plate`).")]
     public DebugCommandResult Look(int member, string sprite, string choices = "")
     {
-        if (_session.Runner is not CampaignRunner runner || _session.Set?.Rules is not RuleSet rules)
+        if (_session.Runner is not CampaignRunner runner || _session.Rules is not RuleSet rules)
         {
             return DebugCommandResult.Failure(DebugCommandStatus.Failed, "Start a campaign before using tales.look.");
         }

@@ -143,7 +143,11 @@ public static class ModuleLoader
             rawDefinitions.AddRange(DefinitionFiles.ReadRaw(loaded.Manifest, diagnostics));
         }
 
-        (List<Definition> definitions, List<AppliedPatch> patches) = DefinitionComposer.Compose(order, rawDefinitions, diagnostics);
+        (List<Definition> definitions, List<AppliedPatch> patches, List<PendingArea> generated) = DefinitionComposer.Compose(order, rawDefinitions, diagnostics);
+        if (generated.Count > 0 && diagnostics.Count == 0)
+        {
+            definitions.AddRange(Generation.LoadExpansion.Expand(order, definitions, generated, diagnostics));
+        }
 
         // Cross-definition checks run once every file reads cleanly; otherwise
         // one broken file would surface again as every reference to it.

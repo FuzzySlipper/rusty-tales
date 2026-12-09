@@ -52,13 +52,21 @@ public static partial class DefinitionTypes
         "A campaign or area variable: declared with a type and an initial value, read as campaign.var.<id> or area.var.<id>. Area values are separate for every area and changed by set events in the current area. Undeclared variables are errors.",
         [
             new("value_type", new EnumKind(["number", "boolean", "text"]), true, "Its type."),
-            new("initial", new ExpressionKind(null, Roots.None), true, "Its value when the campaign starts, of its type, for example \"false\" or \"0\"."),
+            new("initial", new ExpressionKind(null, Roots.None), false, "Its value when the campaign starts, of its type, for example \"false\" or \"0\". Give this or pick."),
+            new("pick", new ListKind(new ObjectKind(
+            [
+                new("value", new ExpressionKind(null, Roots.None), true, "One value it may start with, of its type, such as \"'chapel'\"."),
+                new("weight", new IntegerKind(), false, "How likely this value is against the others (default 1; at least 1)."),
+            ])), false, "Campaign variables only: values to start with, one drawn per campaign from its seed (keyed by the variable, so other draws don't move it). Existing when guards then do the rest, such as which town holds the relic."),
             new("scope", new EnumKind(["campaign", "area"]), false, "Where its value lives: campaign (the default) is shared by the whole adventure; area gives each area its own value and is read as area.var.<id>."),
             new("description", new TextKind(), false, "What it records."),
         ],
         """
         { "type": "variable", "id": "gate_open", "value_type": "boolean", "initial": "false" }
         """);
+
+    /// <summary>The scope a campaign variable's pick draws from, keyed by the variable's qualified ID.</summary>
+    public const string VariablePickScope = "tales.campaign.pick";
 
     /// <summary>The asset kinds the presentation draws, each an RGBA PNG.</summary>
     public static DefinitionType Asset { get; } = new(
@@ -366,7 +374,14 @@ public static partial class DefinitionTypes
         [
             new("name", new TextKind(), true, "Display name."),
             new("view", new EnumKind(["first_person", "overhead"]), false, "How this area is explored: \"first_person\" (3D first-person dungeon or outdoor view, the default) or \"overhead\" (2D top-down tilemap view with cardinal movement)."),
-            new("map", new ListKind(new TextKind()), false, "The edge-wall grid as " + Campaigns.AreaMap.FormatDescription + " Optional when tilemap is provided."),
+            new("generate", new ObjectKind(
+            [
+                new("generator", new ReferenceKind("generator"), true, "The generator (`tales schema generator`) that makes this area's map or tilemap, cells and entries."),
+                new("seed", new IntegerKind(), true, "The seed, 0 or more; the same seed always makes the same area."),
+                new("instance", new TextKind(), false, "The instance key (default \"main\"): lowercase letters, digits and underscores."),
+                new("params", new MapKind(new TextKind(), new NumberKind()), false, "Values for the generator's params, such as { \"depth\": 2 }."),
+            ]), false, "Make this area with a generator while the module loads, in place of map or tilemap. The area's own fields are written over what the generator makes: entries by name, cells by position, other fields whole. `tales module inspect` shows the result."),
+            new("map", new ListKind(new TextKind()), false, "The edge-wall grid as " + Campaigns.AreaMap.FormatDescription + " Optional when tilemap or generate is provided."),
             new("wrap", new BooleanKind(), false, "If true, stepping across a passable outer border edge wraps toroidally to the opposite edge of the map."),
             new("exits", AreaExitsFieldKind, false, "Optional seamless border exits (north/east/south/west) for multi-sector worlds, preserving the orthogonal coordinate across borders."),
             new("tilemap", TilemapFieldKind, false, "Multi-layer 2D auto-tiled tilemap. Required when map is omitted; also renders the ground plane (and extruded blocks_sight boundaries) in first_person outdoor sectors."),

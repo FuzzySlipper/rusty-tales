@@ -181,10 +181,13 @@ public static class EventTypes
 
     public static DefinitionType Teleport { get; } = new(
         "teleport",
-        "Moves the party to an entry point, in this area or another. Arriving doesn't run the destination cell's event; only moving into a cell does.",
+        "Moves the party to an entry point, in this area or another, or in an area a generator makes for this campaign. Arriving doesn't run the destination cell's event; only moving into a cell does.",
         [
-            new("area", new ReferenceKind("area"), true, "The area."),
-            new("entry", new TextKind(), true, "The entry point's name in that area."),
+            new("area", new ReferenceKind("area"), false, "The area. Give this or generator."),
+            new("generator", new ReferenceKind("generator"), false, "A generator (`tales schema generator`) whose area for this campaign's seed and instance the party goes to. The first visit makes the area; later visits to the same instance return to it, and saves keep it."),
+            new("instance", new ExpressionKind(null, Roots.Campaign | Roots.Area), false, "With generator: which of its areas, a whole number or text of lowercase letters, digits and underscores, such as \"campaign.var.depth\" (default \"main\"). The area's ID is the generator's emitted ID, an underscore and this key."),
+            new("params", new MapKind(new TextKind(), new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area)), false, "With generator: values for its params, evaluated when the instance is first made, such as { \"depth\": \"campaign.var.depth\" }."),
+            new("entry", new TextKind(), true, "The entry point's name in that area (for a generator, a name in its emit.entries)."),
             Next,
         ],
         """{ "type": "event", "id": "stairs", "kind": "teleport", "area": "depths", "entry": "stairs_down" }""");

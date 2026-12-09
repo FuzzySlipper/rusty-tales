@@ -13,6 +13,7 @@ public sealed partial class RuleSetBuilder
 {
     private readonly RuleSet _rules = new();
     private readonly List<ModuleDiagnostic> _diagnostics;
+    private bool _readFiles = true;
     private readonly Dictionary<Definition, ExprType?> _derivedTypes = [];
     private readonly HashSet<Definition> _inferring = [];
     private readonly Dictionary<string, ModuleManifest> _manifests = [];
@@ -29,9 +30,14 @@ public sealed partial class RuleSetBuilder
         }
     }
 
-    public static RuleSet Build(IReadOnlyList<LoadedModule> modules, IReadOnlyList<Definition> definitions, List<ModuleDiagnostic> diagnostics)
+    /// <param name="readFiles">
+    /// False skips the checks that read a module's files (assets, attachments,
+    /// shaders, meshes): for rebuilding rules whose files were checked when the
+    /// module set loaded, such as a campaign adding the areas it generated.
+    /// </param>
+    public static RuleSet Build(IReadOnlyList<LoadedModule> modules, IReadOnlyList<Definition> definitions, List<ModuleDiagnostic> diagnostics, bool readFiles = true)
     {
-        RuleSetBuilder builder = new(modules, diagnostics);
+        RuleSetBuilder builder = new(modules, diagnostics) { _readFiles = readFiles };
         builder.Index(definitions);
         builder.ResolveReferences();
         builder.CompileTables();
@@ -49,6 +55,7 @@ public sealed partial class RuleSetBuilder
         builder.CheckCombatBehaviors();
         builder.CheckCampaigns();
         builder.CheckGenerators();
+        builder._rules.Modules = modules;
         return builder._rules;
     }
 

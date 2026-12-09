@@ -1,0 +1,8 @@
+{
+  "type": "event",
+  "id": "delve",
+  "kind": "set",
+  "variable": "depth",
+  "value": "campaign.var.depth + 1",
+  "next": "go_down"
+}

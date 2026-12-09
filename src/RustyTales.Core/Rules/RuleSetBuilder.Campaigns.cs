@@ -14,7 +14,7 @@ public sealed partial class RuleSetBuilder
     {
         foreach (Definition variable in _rules.Variables.Values.Concat(_rules.AreaVariables.Values))
         {
-            CheckValueType(variable, "$.initial", variable);
+            CheckVariableStart(variable);
         }
 
         foreach (Definition definition in _rules.Definitions)
@@ -45,7 +45,7 @@ public sealed partial class RuleSetBuilder
             {
                 CheckSlot(definition);
             }
-            else if (definition.Type == DefinitionTypes.Asset)
+            else if (definition.Type == DefinitionTypes.Asset && _readFiles)
             {
                 string file = definition.Json.GetProperty("file").GetString()!;
                 ModuleSource source = _manifests[definition.Module].Source;
@@ -1842,7 +1842,7 @@ public sealed partial class RuleSetBuilder
                 CheckMoveActorEvent(definition);
                 break;
             case "teleport":
-                CheckEntry(definition, "$.area", definition.Json.GetProperty("entry").GetString()!, "$.entry");
+                CheckTeleport(definition);
                 break;
             case "combat":
                 CheckCombatEvent(definition);

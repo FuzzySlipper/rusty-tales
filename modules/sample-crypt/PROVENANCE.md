@@ -20,4 +20,9 @@ money treasure.
 The catacombs generator (`generators/catacombs.json`), its ossuary fragment
 and the area baked from it (`areas/catacombs.json`, recipe in
 `source/gen/catacombs.json`) are original sample content showing a layered
-first-person generator. The area is not yet reachable in play.
+first-person generator. The baked area itself is not reachable in play.
+
+The catacomb floors below the crypt (the `depth` and `relic_floor`
+variables, the stair at the depths' south-west cell and the climb, delve,
+ossuary and relic events) are original sample content. Each floor is made by
+the catacombs generator for the campaign's seed, keyed by its depth.

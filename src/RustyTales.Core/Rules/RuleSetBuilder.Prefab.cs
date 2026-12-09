@@ -189,6 +189,11 @@ public sealed partial class RuleSetBuilder
 
     private void CheckPrefabMeshFile(Definition prefab, string path, string file)
     {
+        if (!_readFiles)
+        {
+            return;
+        }
+
         ModuleSource source = _manifests[prefab.Module].Source;
         if (file.Split('/').Any(part => part is "" or "." or "..") || file.Contains('\\', StringComparison.Ordinal) || file.Contains(':', StringComparison.Ordinal))
         {

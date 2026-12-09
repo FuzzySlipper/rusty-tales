@@ -355,7 +355,11 @@ public sealed partial class CampaignRunner
 
     private static Value VariableInitialValue(Definition variable)
     {
-        JsonElement initial = variable.Json.GetProperty("initial");
+        if (!variable.Json.TryGetProperty("initial", out JsonElement initial))
+        {
+            return new Value(ExprType.Boolean, 0, false, string.Empty);
+        }
+
         return initial.ValueKind switch
         {
             JsonValueKind.True => new Value(ExprType.Boolean, 0, true, string.Empty),

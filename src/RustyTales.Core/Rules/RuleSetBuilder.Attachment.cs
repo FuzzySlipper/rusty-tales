@@ -98,6 +98,11 @@ public sealed partial class RuleSetBuilder
 
     private bool CheckAttachmentFilePath(Definition def, string file, string path, string ext, string rule)
     {
+        if (!_readFiles)
+        {
+            return false;
+        }
+
         ModuleSource source = _manifests[def.Module].Source;
         if (file.Split('/').Any(part => part is "" or "." or "..") || file.Contains('\\', StringComparison.Ordinal) || file.Contains(':', StringComparison.Ordinal))
         {

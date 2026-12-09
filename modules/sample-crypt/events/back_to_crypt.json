@@ -1,0 +1,7 @@
+{
+  "type": "event",
+  "id": "back_to_crypt",
+  "kind": "teleport",
+  "area": "depths",
+  "entry": "catacomb_stair"
+}

@@ -26,8 +26,8 @@ public sealed partial class CampaignRunner
 
     private const int MaxChainLength = 10_000;
 
-    private readonly RuleSet _rules;
     private readonly CampaignState _state;
+    private RuleSet _rules;
     private readonly Dictionary<Definition, AreaMap> _maps = [];
     private CombatRunner? _combat;
     private DiceRoller? _combatDice;
@@ -42,14 +42,22 @@ public sealed partial class CampaignRunner
     /// <summary>Retains actual authored behavior proposals for CLI or test traces.</summary>
     public bool CollectCombatBehaviorTraces { get; set; }
 
+    /// <param name="rules">The module set's rules; the runner adds the areas <paramref name="state"/> generated.</param>
     public CampaignRunner(RuleSet rules, CampaignState state)
     {
-        _rules = rules;
+        _rules = rules.ModuleRules.With(state.Generated.Select(made => made.Area).ToList());
         _state = state;
         Packs = PackRules.Of(state.Campaign);
     }
 
     public CampaignState State => _state;
+
+    /// <summary>
+    /// The campaign's rules: the module set's, plus the areas it has generated.
+    /// They change when play makes a new area, so read them from here rather
+    /// than keeping the module set's.
+    /// </summary>
+    public RuleSet Rules => _rules;
 
     /// <summary>How this campaign's party carries what it isn't wearing.</summary>
     public PackRules Packs { get; }
@@ -235,7 +243,9 @@ public sealed partial class CampaignRunner
         Evaluator evaluator = new(rules, null);
         foreach (Definition variable in rules.Variables.Values)
         {
-            state.Variables[variable.Id] = Located(variable, "$.initial", () => evaluator.Evaluate(rules.Expression(variable, "$.initial"), null, null));
+            state.Variables[variable.Id] = variable.Json.TryGetProperty("pick", out _)
+                ? Picked(rules, variable, seed, evaluator)
+                : Located(variable, "$.initial", () => evaluator.Evaluate(rules.Expression(variable, "$.initial"), null, null));
         }
 
         foreach (Definition knownArea in rules.OfType(DefinitionTypes.Area))
@@ -1712,7 +1722,7 @@ public sealed partial class CampaignRunner
                 return Next(evt, "$.otherwise");
             case "teleport":
                 Definition previousArea = _state.Area;
-                Definition area = _rules.Reference(evt, "$.area");
+                Definition area = json.TryGetProperty("generator", out _) ? GeneratedArea(evt, dice) : _rules.Reference(evt, "$.area");
                 ClearPresentation();
                 PlaceAt(_state, area, area.Json.GetProperty("entries").GetProperty(json.GetProperty("entry").GetString()!));
                 SnapScheduledActors(_state.Area);

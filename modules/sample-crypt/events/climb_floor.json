@@ -1,0 +1,8 @@
+{
+  "type": "event",
+  "id": "climb_floor",
+  "kind": "set",
+  "variable": "depth",
+  "value": "campaign.var.depth - 1",
+  "next": "go_up"
+}

@@ -287,6 +287,12 @@ internal sealed class GameSession(ModuleLibrary library)
 
     public CampaignRunner? Runner { get; private set; }
 
+    /// <summary>
+    /// The rules play reads: the running campaign's (the module set's plus the
+    /// areas it has generated), or the module set's when no campaign runs.
+    /// </summary>
+    public RuleSet? Rules => Runner?.Rules ?? Set?.Rules;
+
     /// <summary>The combat on the combat screen: the live fight, or the one that just finished.</summary>
     // Finishing a fight clears Core's pending state. Keep the finished fight's
     // last observation on screen, with its stable IDs and resources, until
@@ -951,7 +957,7 @@ internal sealed class GameSession(ModuleLibrary library)
             Notes.Clear();
         }
 
-        if (Screen != Screen.Party || Set?.Rules is not RuleSet rules)
+        if (Screen != Screen.Party || Rules is not RuleSet rules)
         {
             return;
         }
@@ -1012,7 +1018,7 @@ internal sealed class GameSession(ModuleLibrary library)
         int roll = ++_rolls;
         using ITalesRandomStream stream = DeterministicRandom.Shared.CreateScoped(Seed, $"{CharacterScope}.{roll}");
         DiceRoller dice = new(DeterministicRandom.Shared, stream);
-        Character? character = CharacterRules.Create(rules, Character.StampsOf(Set), new CreationRequest(name, characterClass, race, Creation: creation, Attributes: attributes, Priority: priority, SkillPoints: skillPoints, Features: features, Boosts: boosts, Lifepath: lifepath, Careers: careers, SkillTables: skillTables, Benefits: benefits, Terms: terms), dice, problems);
+        Character? character = CharacterRules.Create(rules, Character.StampsOf(Set!), new CreationRequest(name, characterClass, race, Creation: creation, Attributes: attributes, Priority: priority, SkillPoints: skillPoints, Features: features, Boosts: boosts, Lifepath: lifepath, Careers: careers, SkillTables: skillTables, Benefits: benefits, Terms: terms), dice, problems);
         if (character is null)
         {
             Notes.AddRange(problems.Select(problem => problem.Message));
@@ -1335,7 +1341,7 @@ internal sealed class GameSession(ModuleLibrary library)
         List<ModuleDiagnostic> problems = [];
         using ITalesRandomStream stream = DeterministicRandom.Shared.CreateScoped(Seed, $"{CharacterScope}.skills.{member}");
         DiceRoller dice = new(DeterministicRandom.Shared, stream);
-        if (!CharacterRules.ApplySkillPoints(Set!.Rules!, character, allocations, dice, problems))
+        if (!CharacterRules.ApplySkillPoints(Rules!, character, allocations, dice, problems))
         {
             Notes.AddRange(problems.Select(problem => problem.Message));
             return;
@@ -1353,7 +1359,7 @@ internal sealed class GameSession(ModuleLibrary library)
             return;
         }
 
-        if (Set!.Rules!.Find(DefinitionTypes.Item, item, out string? problem) is not Definition found)
+        if (Rules!.Find(DefinitionTypes.Item, item, out string? problem) is not Definition found)
         {
             Notes.Add(problem!);
             return;
@@ -1365,7 +1371,7 @@ internal sealed class GameSession(ModuleLibrary library)
             return;
         }
 
-        if (CharacterRules.EquipmentProblem(Set.Rules, Party[member], found) is string refused)
+        if (CharacterRules.EquipmentProblem(Rules, Party[member], found) is string refused)
         {
             Notes.Add(refused);
             return;
@@ -1393,7 +1399,7 @@ internal sealed class GameSession(ModuleLibrary library)
         }
 
         List<ModuleDiagnostic> problems = [];
-        if (!CharacterRules.SetSpells(Set!.Rules!, party[member], spells, problems))
+        if (!CharacterRules.SetSpells(Rules!, party[member], spells, problems))
         {
             Notes.AddRange(problems.Select(problem => problem.Message));
         }
@@ -1419,7 +1425,7 @@ internal sealed class GameSession(ModuleLibrary library)
         }
 
         List<ModuleDiagnostic> problems = [];
-        if (!CharacterRules.SetMemorised(Set!.Rules!, party[member], spells, problems, prepareNow: Screen == Screen.Party))
+        if (!CharacterRules.SetMemorised(Rules!, party[member], spells, problems, prepareNow: Screen == Screen.Party))
         {
             Notes.AddRange(problems.Select(problem => problem.Message));
         }
@@ -1442,6 +1448,7 @@ internal sealed class GameSession(ModuleLibrary library)
             return;
         }
 
+        // A new campaign starts from the module set's rules, whatever an earlier one generated.
         RuleSet rules = Set!.Rules!;
         try
         {
@@ -2190,7 +2197,7 @@ internal sealed class GameSession(ModuleLibrary library)
     public bool HealParty()
     {
         Notes.Clear();
-        if (Runner is null || Set?.Rules is not RuleSet rules)
+        if (Runner is null || Rules is not RuleSet rules)
         {
             Notes.Add("Start a campaign before healing the party.");
             return false;

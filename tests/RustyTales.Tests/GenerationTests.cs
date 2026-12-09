@@ -1,8 +1,10 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using RustyTales.Core;
+using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Generation;
+using RustyTales.Core.Grids;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 
@@ -253,6 +255,89 @@ public sealed class GenerationTests
         Assert.Contains("generator.emit $.emit.door", found);
         ModuleDiagnostic channel = Assert.Single(set.Diagnostics, diagnostic => diagnostic.JsonPath == "$.layers[1].where");
         Assert.Contains("heat", channel.Message);
+    }
+
+    [Fact]
+    public void Running_onto_an_authored_area_keeps_its_hand_made_cells_and_edges()
+    {
+        using TempModules modules = new();
+        (RuleSet rules, Definition generator) = Load(modules, "dungeon", """
+            { "id": "flood", "step": "fill", "terrain": "moss", "where": "cell.locked" },
+            { "id": "rooms", "step": "rooms", "count": 4, "width": [2, 3], "height": [2, 3], "terrain": "floor", "feature": "room" },
+            { "id": "halls", "step": "connect", "terrain": "floor" },
+            { "id": "chest", "step": "place", "feature": "chest", "where": "cell.locked and cell.is.floor" }
+            """);
+
+        // A hand-made gate room in the top-left corner: 3 by 2 cells with a secret door inside,
+        // an entry and a cell event; the rest of the 20 by 14 map is blank.
+        HashSet<(int X, int Y)> room = [(0, 0), (1, 0), (2, 0), (0, 1), (1, 1), (2, 1)];
+        List<string> map = [];
+        for (int y = 0; y <= 14; y++)
+        {
+            System.Text.StringBuilder edges = new("+");
+            for (int x = 0; x < 20; x++)
+            {
+                edges.Append(y is 0 or 14 || room.Contains((x, y - 1)) != room.Contains((x, y)) ? "--" : "  ").Append('+');
+            }
+
+            map.Add(edges.ToString());
+            if (y == 14)
+            {
+                break;
+            }
+
+            System.Text.StringBuilder cells = new();
+            for (int x = 0; x <= 20; x++)
+            {
+                cells.Append(x is 0 or 20 || room.Contains((x - 1, y)) != room.Contains((x, y)) ? "|" : (y, x) == (0, 1) ? "S" : " ");
+                if (x < 20)
+                {
+                    cells.Append("  ");
+                }
+            }
+
+            map.Add(cells.ToString());
+        }
+
+        JsonObject authored = new()
+        {
+            ["type"] = "area",
+            ["id"] = "gate",
+            ["name"] = "Gate",
+            ["map"] = new JsonArray(map.Select(row => (JsonNode)row).ToArray()),
+            ["cells"] = new JsonArray(new JsonObject { ["at"] = new JsonArray(2, 1), ["event"] = "pray" }),
+            ["entries"] = new JsonObject { ["in"] = new JsonObject { ["at"] = new JsonArray(0, 0), ["facing"] = "east" } },
+        };
+        Assert.True(map.All(row => row.Length == 61), string.Join("\n", map));
+
+        GenCanvas onto = GenOnto.Read(generator, JsonDocument.Parse(authored.ToJsonString()).RootElement);
+        Assert.True(onto.IsLocked(0, 0) && onto.IsLocked(2, 1));
+        Assert.False(onto.IsLocked(5, 5));
+        Assert.Equal(6, Enumerable.Range(0, 20).Sum(x => Enumerable.Range(0, 14).Count(y => onto.IsLocked(x, y))));
+
+        GenResult result = GeneratorRunner.Run(rules, new GenRequest(generator, 9, Onto: onto), DeterministicRandom.Shared);
+        GenCanvas canvas = result.Canvas;
+        // The fill can't paint moss over hand-made floor, and a chest lands on it, but not on its event cell.
+        Assert.All(new[] { (0, 0), (1, 0), (2, 0), (0, 1), (1, 1), (2, 1) }, cell => Assert.Equal("floor", canvas.TerrainAt(cell.Item1, cell.Item2).Name));
+        GenFeature chest = Assert.Single(canvas.Features, feature => feature.Kind == "chest");
+        Assert.True(canvas.IsLocked(chest.X, chest.Y));
+        Assert.NotEqual((2, 1), (chest.X, chest.Y));
+        Assert.True(canvas.CountFeatures("room") >= 1);
+
+        JsonObject area = GenOnto.Emit(generator, canvas, authored);
+        List<string> rows = area["map"]!.AsArray().Select(row => row!.GetValue<string>()).ToList();
+        Assert.Equal("+--+--+--+", rows[0][..10]);
+        Assert.Equal("|  S     |", rows[1][..10]);
+        Assert.Equal("pray", area["cells"]!.AsArray().Single(cell => cell!["at"]![0]!.GetValue<int>() == 2 && cell["at"]![1]!.GetValue<int>() == 1)!["event"]!.GetValue<string>());
+        Assert.Equal("Gate", area["name"]!.GetValue<string>());
+        Assert.Equal("gate", area["id"]!.GetValue<string>());
+        Assert.Equal(0, area["entries"]!["in"]!["at"]![0]!.GetValue<int>());
+
+        // Every generated room and hall reaches the gate room through an opening the halls made.
+        AreaMap made = AreaMap.Parse(rows, [])!;
+        HashSet<GridCell> reached = GridSearch.FloodFill(made, new GridCell(0, 1));
+        Assert.All(canvas.Features.Where(feature => feature.Kind == "room"), chamber =>
+            Assert.True(reached.Contains(new GridCell(chamber.X, chamber.Y)), $"the room at ({chamber.X}, {chamber.Y}) is cut off"));
     }
 
     [Fact]

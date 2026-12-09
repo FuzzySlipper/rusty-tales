@@ -1,0 +1,7 @@
+{
+  "type": "event",
+  "id": "catacomb_stairs",
+  "kind": "text",
+  "text": "A narrow stair spirals down into the catacombs beneath the crypt.",
+  "next": "enter_catacombs"
+}

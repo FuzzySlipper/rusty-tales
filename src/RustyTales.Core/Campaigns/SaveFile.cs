@@ -28,7 +28,7 @@ public static class SaveFile
 
     private static readonly string[] Fields =
     [
-        "format", "modules", "extensions", "campaign", "seed", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "found_secrets", "found_illusions", "opened_doors", "opened_cells", "closed_cells", "explored_cells", "pressed_triggers", "floor_items", "fired", "pending_menu", "pending_ask", "ask_keywords", "actor_positions", "actor_waypoints", "actor_stations", "actor_combatants", "pending_check", "pending_pay", "selected_member", "pending_loot", "pending_events", "pending_shop", "pending_temple", "pending_training", "pending_tavern", "pending_vault", "vault_items", "vault_balances", "pending_combat", "elapsed_days", "elapsed_steps", "elapsed_ticks", "projectile_sequence", "member_cooldowns", "projectiles", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs", "roster", "stranded",
+        "format", "modules", "extensions", "campaign", "seed", "generated", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "found_secrets", "found_illusions", "opened_doors", "opened_cells", "closed_cells", "explored_cells", "pressed_triggers", "floor_items", "fired", "pending_menu", "pending_ask", "ask_keywords", "actor_positions", "actor_waypoints", "actor_stations", "actor_combatants", "pending_check", "pending_pay", "selected_member", "pending_loot", "pending_events", "pending_shop", "pending_temple", "pending_training", "pending_tavern", "pending_vault", "vault_items", "vault_balances", "pending_combat", "elapsed_days", "elapsed_steps", "elapsed_ticks", "projectile_sequence", "member_cooldowns", "projectiles", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs", "roster", "stranded",
     ];
 
     public static string ToJson(CampaignState state, ModuleSet set) => ToJson(state, set, state.PendingCombat);
@@ -65,6 +65,27 @@ public static class SaveFile
             writer.WriteEndArray();
             writer.WriteString("campaign", state.Campaign.QualifiedId);
             writer.WriteString("seed", state.Seed.ToString(CultureInfo.InvariantCulture));
+            if (state.Generated.Count > 0)
+            {
+                writer.WriteStartArray("generated");
+                foreach (Generation.GeneratedArea made in state.Generated)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("generator", made.Generator.QualifiedId);
+                    writer.WriteString("instance", made.Instance);
+                    writer.WriteStartObject("params");
+                    foreach ((string name, decimal value) in made.Params.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+                    {
+                        writer.WriteNumber(name, value);
+                    }
+
+                    writer.WriteEndObject();
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndArray();
+            }
+
             writer.WriteNumber("commands", state.Commands);
             writer.WriteNumber("combat_sequence", state.CombatSequence);
             writer.WriteString("area", state.Area.QualifiedId);
@@ -786,7 +807,7 @@ public static class SaveFile
 
     private sealed class Reader(string path, ModuleSet set, List<ModuleDiagnostic> problems)
     {
-        private readonly RuleSet _rules = set.Rules!;
+        private RuleSet _rules = set.Rules!;
         private readonly int _before = problems.Count;
 
         public CampaignState? Read(JsonElement root)
@@ -813,13 +834,16 @@ public static class SaveFile
                 return null;
             }
 
-            Definition? campaign = Find(root, "campaign", DefinitionTypes.Campaign);
-            Definition? area = Find(root, "area", DefinitionTypes.Area);
             ulong seed = 0;
             if (Text(root, "seed") is string seedText && !ulong.TryParse(seedText, NumberStyles.None, CultureInfo.InvariantCulture, out seed))
             {
                 Error("$.seed", "seed must be a whole number, written as text.");
             }
+
+            // Generated areas come first: the saved position and state may be in them.
+            List<Generation.GeneratedArea> generated = ReadGenerated(root, seed);
+            Definition? campaign = Find(root, "campaign", DefinitionTypes.Campaign);
+            Definition? area = Find(root, "area", DefinitionTypes.Area);
 
             int? commands = Integer(root, "commands");
             long? combatSequence = OptionalLong(root, "combat_sequence", 0);
@@ -858,11 +882,94 @@ public static class SaveFile
             }
 
             CampaignState state = new() { Campaign = campaign, Seed = seed, Area = area, X = x.Value, Y = y.Value, Facing = facing, Commands = commands.Value, CombatSequence = combatSequence.Value };
+            state.Generated.AddRange(generated);
             ReadVariables(root, state);
             ReadFoundSecrets(root, state);
             ReadOpenedDoors(root, state);
             ReadRest(root, state);
             return problems.Count > _before ? null : state;
+        }
+
+        /// <summary>Makes the save's generated areas again, in order, and adds them to the rules the rest of the save reads against.</summary>
+        private List<Generation.GeneratedArea> ReadGenerated(JsonElement root, ulong seed)
+        {
+            List<Generation.GeneratedArea> generated = [];
+            if (!root.TryGetProperty("generated", out JsonElement entries))
+            {
+                return generated;
+            }
+
+            if (entries.ValueKind != JsonValueKind.Array)
+            {
+                Error("$.generated", "generated is a list of { \"generator\", \"instance\", \"params\" }.");
+                return generated;
+            }
+
+            for (int index = 0; index < entries.GetArrayLength(); index++)
+            {
+                JsonElement entry = entries[index];
+                string at = $"$.generated[{index}]";
+                if (entry.ValueKind != JsonValueKind.Object || !entry.TryGetProperty("generator", out JsonElement generatorId))
+                {
+                    Error(at, "Each generated area is { \"generator\", \"instance\", \"params\" }.");
+                    continue;
+                }
+
+                Definition? generator = Resolve(generatorId, $"{at}.generator", DefinitionTypes.Generator);
+                string? instance = entry.TryGetProperty("instance", out JsonElement key) && key.ValueKind == JsonValueKind.String ? key.GetString() : null;
+                if (instance is null || !Generation.GeneratedAreas.IsValidInstance(instance))
+                {
+                    Error($"{at}.instance", $"instance is a key of {Generation.GeneratedAreas.InstanceFormat}.");
+                    continue;
+                }
+
+                Dictionary<string, decimal> parameters = new(StringComparer.Ordinal);
+                if (entry.TryGetProperty("params", out JsonElement given))
+                {
+                    foreach (JsonProperty parameter in given.ValueKind == JsonValueKind.Object ? given.EnumerateObject() : Enumerable.Empty<JsonProperty>())
+                    {
+                        if (parameter.Value.ValueKind != JsonValueKind.Number)
+                        {
+                            Error($"{at}.params.{parameter.Name}", "A parameter's value is a number.");
+                            continue;
+                        }
+
+                        parameters[parameter.Name] = parameter.Value.GetDecimal();
+                    }
+                }
+
+                if (generator is null)
+                {
+                    continue;
+                }
+
+                if (generated.Any(made => made.Generator == generator && made.Instance == instance))
+                {
+                    Error($"{at}.instance", $"{generator.QualifiedId} instance '{instance}' is listed twice.");
+                    continue;
+                }
+
+                try
+                {
+                    generated.Add(Generation.GeneratedAreas.Make(_rules, generator, seed, instance, parameters));
+                }
+                catch (Exception exception) when (exception is RuleFailure or ArgumentException)
+                {
+                    string message = exception is RuleFailure failure ? failure.Diagnostic.Message : exception.Message;
+                    Error(at, $"{generator.QualifiedId} instance '{instance}' can't be made again under these modules: {message}");
+                }
+            }
+
+            try
+            {
+                _rules = _rules.ModuleRules.With(generated.Select(made => made.Area).ToList());
+            }
+            catch (RuleFailure failure)
+            {
+                Error("$.generated", $"The generated areas don't fit the module set: {failure.Diagnostic.Message}");
+            }
+
+            return generated;
         }
 
         private void CheckModules(JsonElement root)
@@ -1818,17 +1925,17 @@ public static class SaveFile
                         }
 
                         Definition? pArea = pEl.TryGetProperty("area", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.String
-                            ? set.Rules!.Find(DefinitionTypes.Area, aEl.GetString()!, out _)
+                            ? _rules.Find(DefinitionTypes.Area, aEl.GetString()!, out _)
                             : null;
                         string? pId = pEl.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() : null;
                         string? pDirStr = pEl.TryGetProperty("direction", out JsonElement dirEl) && dirEl.ValueKind == JsonValueKind.String ? dirEl.GetString() : null;
                         string? pSrc = pEl.TryGetProperty("source", out JsonElement srcEl) && srcEl.ValueKind == JsonValueKind.String ? srcEl.GetString() : null;
                         Definition? pAction = pEl.TryGetProperty("action", out JsonElement actEl) && actEl.ValueKind == JsonValueKind.String
-                            ? set.Rules!.Find(DefinitionTypes.Action, actEl.GetString()!, out _)
+                            ? _rules.Find(DefinitionTypes.Action, actEl.GetString()!, out _)
                             : null;
                         string? pUseName = pEl.TryGetProperty("use_name", out JsonElement unEl) && unEl.ValueKind == JsonValueKind.String ? unEl.GetString() : null;
                         Definition? pSpell = pEl.TryGetProperty("spell", out JsonElement spellEl) && spellEl.ValueKind == JsonValueKind.String
-                            ? set.Rules!.Find(DefinitionTypes.Spell, spellEl.GetString()!, out _)
+                            ? _rules.Find(DefinitionTypes.Spell, spellEl.GetString()!, out _)
                             : null;
                         string? pFromItem = pEl.TryGetProperty("from_item", out JsonElement fiEl) && fiEl.ValueKind == JsonValueKind.String
                             ? fiEl.GetString()
@@ -1843,10 +1950,10 @@ public static class SaveFile
                             ? ssVal
                             : null;
                         Definition? pShooterMonster = pEl.TryGetProperty("shooter_monster", out JsonElement monEl) && monEl.ValueKind == JsonValueKind.String
-                            ? set.Rules!.Find(DefinitionTypes.Monster, monEl.GetString()!, out _)
+                            ? _rules.Find(DefinitionTypes.Monster, monEl.GetString()!, out _)
                             : null;
                         Definition? pSprite = pEl.TryGetProperty("sprite", out JsonElement spEl) && spEl.ValueKind == JsonValueKind.String
-                            ? set.Rules!.Find(DefinitionTypes.Asset, spEl.GetString()!, out _)
+                            ? _rules.Find(DefinitionTypes.Asset, spEl.GetString()!, out _)
                             : null;
 
                         Dictionary<string, CompiledExpression> pParams = new(StringComparer.Ordinal);
@@ -1868,8 +1975,8 @@ public static class SaveFile
                                         || !entry.Value.TryGetProperty("owner", out JsonElement oEl) || oEl.ValueKind != JsonValueKind.String
                                         || !entry.Value.TryGetProperty("path", out JsonElement epEl) || epEl.ValueKind != JsonValueKind.String
                                         || DefinitionTypes.Find(tEl.GetString()!) is not DefinitionType ownerType
-                                        || set.Rules!.Find(ownerType, oEl.GetString()!, out _) is not Definition ownerDef
-                                        || !set.Rules.TryExpression(ownerDef, epEl.GetString()!, out CompiledExpression? expr)
+                                        || _rules.Find(ownerType, oEl.GetString()!, out _) is not Definition ownerDef
+                                        || !_rules.TryExpression(ownerDef, epEl.GetString()!, out CompiledExpression? expr)
                                         || expr is null)
                                     {
                                         Error($"{pPath}.parameter_sources.{entry.Name}", "Invalid projectile parameter source provenance.");

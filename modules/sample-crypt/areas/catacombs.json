@@ -36,7 +36,11 @@
       "at": [11, 3],
       "zone": "ossuary",
       "backdrop": "placeholder-art:crypt",
-      "event": "quiet"
+      "event": "ossuary"
+    },
+    {
+      "at": [7, 7],
+      "event": "climb"
     },
     {
       "at": [8, 8],
@@ -50,13 +54,17 @@
     },
     {
       "at": [1, 10],
-      "event": "descend"
+      "event": "delve"
     }
   ],
   "entries": {
     "stairs_up": {
       "at": [7, 7],
       "facing": "east"
+    },
+    "stairs_down": {
+      "at": [1, 10],
+      "facing": "north"
     }
   }
 }

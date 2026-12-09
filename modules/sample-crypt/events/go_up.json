@@ -1,0 +1,11 @@
+{
+  "type": "event",
+  "id": "go_up",
+  "kind": "teleport",
+  "generator": "catacombs",
+  "instance": "campaign.var.depth",
+  "params": {
+    "depth": "campaign.var.depth"
+  },
+  "entry": "stairs_down"
+}

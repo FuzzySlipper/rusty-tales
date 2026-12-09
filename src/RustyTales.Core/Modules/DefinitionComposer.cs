@@ -15,13 +15,25 @@ public sealed record AppliedPatch(
     IReadOnlyList<string> Fields);
 
 /// <summary>
+/// An area that names a generator (<c>"generate"</c>), composed but not yet
+/// read: it becomes a definition once the generator can run.
+/// </summary>
+internal sealed record PendingArea(
+    JsonObject Json,
+    string Module,
+    string File,
+    string RootPath,
+    IReadOnlyDictionary<string, FieldOrigin>? Origins,
+    IReadOnlyDictionary<string, FieldOrigin>? Removed);
+
+/// <summary>
 /// Applies <c>patch</c> definitions in module load order and resolves
 /// <c>extends</c> inheritance before each resulting definition is checked by
 /// <see cref="DefinitionReader"/>.
 /// </summary>
 internal static class DefinitionComposer
 {
-    public static (List<Definition> Definitions, List<AppliedPatch> Patches) Compose(
+    public static (List<Definition> Definitions, List<AppliedPatch> Patches, List<PendingArea> Generated) Compose(
         IReadOnlyList<LoadedModule> modules,
         IReadOnlyList<RawDefinition> rawEntries,
         List<ModuleDiagnostic> diagnostics)
@@ -71,10 +83,18 @@ internal static class DefinitionComposer
         }
 
         List<Definition> definitions = [];
+        List<PendingArea> generated = [];
         foreach (Draft draft in drafts)
         {
             if (draft.State == ResolveState.Failed)
             {
+                continue;
+            }
+
+            if (draft.Raw.Type == DefinitionTypes.Area && (draft.Json?.ContainsKey("generate") ?? draft.Raw.Json.TryGetProperty("generate", out _)))
+            {
+                JsonObject json = draft.Json ?? JsonNode.Parse(draft.Raw.Json.GetRawText())!.AsObject();
+                generated.Add(new PendingArea(json, draft.Raw.Module, draft.Raw.File, draft.Raw.RootPath, draft.Origins, draft.Removed));
                 continue;
             }
 
@@ -109,7 +129,7 @@ internal static class DefinitionComposer
             }
         }
 
-        return (definitions, appliedPatches);
+        return (definitions, appliedPatches, generated);
     }
 
     private static void ApplyPatch(

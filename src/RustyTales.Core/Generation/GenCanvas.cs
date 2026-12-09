@@ -13,13 +13,16 @@ public enum GenEdge
 {
     Open,
     Door,
+    Wall,
 }
 
 /// <summary>
 /// The working surface of a generator: terrain and region per cell, numeric
 /// channels (fixed point, 0 to One), marks on edges and placed features. It is
 /// a grid topology over its passable cells, so <see cref="GridSearch"/> works
-/// on it as on an area.
+/// on it as on an area. Locked cells (hand-made content a generator runs onto)
+/// keep their terrain and region, and an edge between two locked cells keeps
+/// its mark; features may still be placed on them.
 /// </summary>
 public sealed class GenCanvas : IGridTopology
 {
@@ -28,6 +31,7 @@ public sealed class GenCanvas : IGridTopology
     private readonly Dictionary<string, long[]> _channels;
     private readonly Dictionary<(int Cell, bool East), GenEdge> _edges;
     private readonly List<GenFeature> _features;
+    private readonly bool[] _locked;
     private readonly Dictionary<string, int[]> _distances = new(StringComparer.Ordinal);
     private int[]? _regionSizes;
 
@@ -41,6 +45,7 @@ public sealed class GenCanvas : IGridTopology
         _channels = new Dictionary<string, long[]>(StringComparer.Ordinal);
         _edges = [];
         _features = [];
+        _locked = new bool[width * height];
     }
 
     private GenCanvas(GenCanvas other)
@@ -53,6 +58,7 @@ public sealed class GenCanvas : IGridTopology
         _channels = other._channels.ToDictionary(entry => entry.Key, entry => (long[])entry.Value.Clone(), StringComparer.Ordinal);
         _edges = new Dictionary<(int Cell, bool East), GenEdge>(other._edges);
         _features = [.. other._features];
+        _locked = (bool[])other._locked.Clone();
         NextRegion = other.NextRegion;
     }
 
@@ -77,9 +83,19 @@ public sealed class GenCanvas : IGridTopology
 
     public GenTerrain TerrainAt(int x, int y) => Terrains[_terrain[Index(x, y)]];
 
+    public bool IsLocked(int x, int y) => _locked[Index(x, y)];
+
+    /// <summary>Locks a cell: later terrain and region writes to it do nothing.</summary>
+    public void Lock(int x, int y) => _locked[Index(x, y)] = true;
+
     public void SetTerrain(int x, int y, GenTerrain terrain)
     {
         int index = Index(x, y);
+        if (_locked[index])
+        {
+            return;
+        }
+
         _terrain[index] = terrain.Index;
         if (terrain.Solid)
         {
@@ -95,6 +111,11 @@ public sealed class GenCanvas : IGridTopology
 
     public void SetRegion(int x, int y, int region)
     {
+        if (_locked[Index(x, y)])
+        {
+            return;
+        }
+
         _region[Index(x, y)] = region;
         Changed();
     }
@@ -117,7 +138,25 @@ public sealed class GenCanvas : IGridTopology
 
     public GenEdge? EdgeBetween(int ax, int ay, int bx, int by) => _edges.TryGetValue(EdgeKey(ax, ay, bx, by), out GenEdge edge) ? edge : null;
 
-    public void MarkEdge(int ax, int ay, int bx, int by, GenEdge edge) => _edges[EdgeKey(ax, ay, bx, by)] = edge;
+    public void MarkEdge(int ax, int ay, int bx, int by, GenEdge edge)
+    {
+        if (!IsLocked(ax, ay) || !IsLocked(bx, by))
+        {
+            _edges[EdgeKey(ax, ay, bx, by)] = edge;
+        }
+    }
+
+    /// <summary>Marks an edge whatever is locked: for reading hand-made content in.</summary>
+    internal void SetEdge(int ax, int ay, int bx, int by, GenEdge edge) => _edges[EdgeKey(ax, ay, bx, by)] = edge;
+
+    /// <summary>Sets a cell's terrain and region whatever is locked: for reading hand-made content in.</summary>
+    internal void SetCell(int x, int y, GenTerrain terrain, int region)
+    {
+        _terrain[Index(x, y)] = terrain.Index;
+        _region[Index(x, y)] = terrain.Solid ? 0 : region;
+        NextRegion = Math.Max(NextRegion, region + 1);
+        Changed();
+    }
 
     public IEnumerable<((int X, int Y) A, (int X, int Y) B, GenEdge Edge)> MarkedEdges()
     {

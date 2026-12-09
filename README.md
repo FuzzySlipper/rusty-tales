@@ -40,7 +40,12 @@ or host them in the desktop/browser runtime.
   retry until their required checks pass, and emit ordinary first-person or
   overhead areas. Draws are keyed by seed, instance and layer, so
   `tales gen run|bake|sample` reproduce exactly; baked areas keep a recipe in
-  `source/gen/`. See `tales schema generator`, `gen-steps` and `noise`.
+  `source/gen/`, and `--onto` runs a generator over a hand-made area, locking
+  its cells. An area can name a generator and seed (`generate`) to be made at
+  load, a teleport can name a generator and an instance key to make an area
+  for the campaign's seed in play (saves keep the key and remake it), and a
+  campaign variable can `pick` its start value from the seed. See
+  `tales schema generator`, `gen-steps` and `noise`.
 - **Low-friction authoring & pure-.NET Core:** multi-definition JSON arrays,
   `extends` inheritance, `patch` overrides, compact `scene` dialogue graphs,
   scoped schema discovery (`tales schema --module`), standalone `puppet-studio`

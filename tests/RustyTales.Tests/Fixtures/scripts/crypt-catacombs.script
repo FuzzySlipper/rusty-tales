@@ -1,0 +1,88 @@
+# The sample crypt, down into its generated catacombs and back.
+look
+left          # face west: a wall
+forward
+right
+forward       # [0,1]
+forward       # [0,0]: bones
+right
+forward
+forward
+forward       # [3,0]
+right
+forward       # [3,1] facing south: the barred door
+dance         # not a command
+forward       # must choose first
+choose 1      # lift the bar
+forward       # [3,2]: the guards
+status
+around
+forward       # [3,1] facing north: the door doesn't ask
+forward
+left
+forward
+forward
+forward       # [0,0]: bones only once
+left
+forward
+forward       # [0,2]
+left
+forward       # [1,2]
+buy 1         # a dagger at its listed cost
+sell 1        # sell one carried item at half cost
+leave         # the outfitter sends the party to the shrine
+serve 1 1     # healing at the gate shrine
+leave         # leave the shrine
+choose 1      # leave the gate
+left
+forward       # [1,1]
+right
+forward       # [2,1]: stairs down
+south         # [0,1]: the catacomb stair, into generated floor 1
+south         # floor 1 [3,4]
+east
+east          # through the door
+east          # [6,4]
+south
+south
+south         # through the door
+south
+south         # through the door, [6,9]
+west
+west          # through the door
+west
+west
+west          # [1,9]
+north         # [1,8]: the way down, into generated floor 2
+east          # floor 2 [3,5]
+east
+east
+east
+east          # [7,5]
+south         # [7,6]: the ossuary; the relic is on another floor
+north
+west
+west
+west
+west
+west          # [2,5]: the stair up, back to floor 1 as it was left
+south         # [1,9]
+east
+east          # through the door
+east
+east
+east          # [6,9]
+north         # through the door
+north
+north         # through the door
+north
+north         # [6,4]
+west          # through the door
+west
+west          # [3,4]
+north         # [3,3]: the stair up, out of the catacombs
+north         # depths [0,0]
+east          # through the door
+south         # [1,1]: the altar
+choose 1
+forward       # the adventure is over

@@ -616,6 +616,47 @@ public sealed class GameTests
     }
 
     [Fact]
+    public void TheGameLoadsIntoAGeneratedFloorAndClimbsToTheOneAbove()
+    {
+        using TempModules scratch = new();
+        string store = Path.Combine(scratch.Root, "persistence");
+        CampaignTests.WriteParty(scratch, Rules.ClassicPath);
+        string[] lines = File.ReadAllLines(CampaignTests.Script("crypt-catacombs.script"));
+        int split = Array.FindIndex(lines, line => line.Contains("into generated floor 2", StringComparison.Ordinal)) + 1;
+        File.WriteAllLines(Path.Combine(scratch.Root, "down.script"), lines[..split]);
+        (int code, string output) = CampaignTests.Run(scratch, "play", "--campaign", CampaignTests.SampleCrypt, "--party", "ada.json,brom.json", "--seed", "1", "--script", "down.script", "--store", store, "--save", "deep");
+        Assert.True(code == 0, output);
+
+        using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = store });
+        host.Call(engine =>
+        {
+            List<string> containers = Containers(scratch);
+            GameSession session = new(new ModuleLibrary(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList()));
+            session.Refresh();
+            Run(session, engine, """{ "action": "load", "slot": "deep" }""");
+            Assert.True(session.Screen == Screen.Play, string.Join(" ", session.Notes));
+            Assert.Equal("sample-crypt:catacombs_2", session.Runner!.State.Area.QualifiedId);
+            Assert.Equal("sample-crypt:catacombs_2", SessionProjection.Build(session)["position"]!["area"]!.GetValue<string>());
+
+            // Off the stair and back onto it: up to floor 1, which the save made again from its seed.
+            Run(session, engine, """{ "action": "play", "command": "east" }""");
+            Run(session, engine, """{ "action": "play", "command": "west" }""");
+            Assert.Equal("sample-crypt:catacombs_1", session.Runner.State.Area.QualifiedId);
+            Assert.Equal((1, 8), (session.Runner.State.X, session.Runner.State.Y));
+            Assert.Same(session.Runner.State.Area, session.Rules!.Find(DefinitionTypes.Area, "sample-crypt:catacombs_1", out _));
+            Assert.Null(session.Set!.Rules!.Find(DefinitionTypes.Area, "sample-crypt:catacombs_1", out _));
+            JsonObject projection = SessionProjection.Build(session);
+            Assert.Equal("Catacombs", projection["position"]!["name"]!.GetValue<string>());
+            Assert.NotNull(projection["map"]);
+
+            Run(session, engine, """{ "action": "save", "slot": "upper" }""");
+            Run(session, engine, """{ "action": "quit" }""");
+            Run(session, engine, """{ "action": "load", "slot": "upper" }""");
+            Assert.Equal("sample-crypt:catacombs_1", session.Runner!.State.Area.QualifiedId);
+        });
+    }
+
+    [Fact]
     public void ALiveFightWaitsForAChoiceAndShowsThroughTheEngine()
     {
         using TempModules scratch = new();
