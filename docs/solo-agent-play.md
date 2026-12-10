@@ -37,6 +37,38 @@ tales live cmd --instance solo-play tales.start sample-crypt 3
 - **Teardown:** Stop the instance cleanly when done:
   `rusty dev stop --instance solo-play`.
 
+### Optional Pi mid-run compaction & notebook helper (`scripts/pi-playtest-compact.ts`)
+
+Long single-prompt playthroughs on local models can slow down or lose spatial
+coherence well before hitting an advertised 262K–1M context limit. When driving
+`pi` in headless `-p` mode, load `scripts/pi-playtest-compact.ts` alongside
+`--no-session` (zero disk session bloat) and expose `playtest_compact` in
+`--tools`:
+
+```bash
+TALES_NOTES_DIR=/home/agent/dev/rusty-tales/.runtime/notebooks \
+TALES_PLAYTEST_NOTES_SESSION=solo-play \
+TALES_PLAYTEST_INSTANCE=solo-play \
+TALES_PLAYTEST_TALES_BIN=/home/agent/dev/rusty-tales/src/RustyTales.Cli/bin/Debug/net10.0/tales \
+TALES_PLAYTEST_COMPACT_TOKENS=36000 \
+  pi -p --no-session --no-mcp \
+    -e /home/agent/dev/rusty-tales/scripts/pi-playtest-compact.ts \
+    --tools bash,write,playtest_compact \
+    --model lemonade-24/Inkling-2-Mini-UD-Q8_K_XL \
+    "$(cat prompt.txt)"
+```
+
+Between tool rounds (`turn_end`), the extension watches active context tokens
+and:
+1. Injects a soft nudge at `min(TALES_PLAYTEST_COMPACT_PCT%, TALES_PLAYTEST_COMPACT_TOKENS)`
+   (default `35%` / `36000` tokens) asking the agent to save its map, clues,
+   and plan to `tales notes` and call `playtest_compact`.
+2. Compacts in-line (`firstKeptEntryId: null`) when `playtest_compact` is
+   called with `notes_updated: true`, then resumes automatically in the same
+   `-p` run.
+3. Fires a hard safety-valve compaction (`TALES_PLAYTEST_HARD_COMPACT_TOKENS`,
+   default `~1.5x` soft / `60000`) if the model ignores nudges.
+
 ---
 
 ## 2. Player-facing CLI surface
