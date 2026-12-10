@@ -447,13 +447,28 @@ export function createOverlay(send, ui) {
         }, { class: codexCategory === cat ? 'gb-codex-tab gb-selected' : 'gb-codex-tab', 'aria-selected': String(codexCategory === cat), 'data-focus-key': `codex:cat:${cat}` })))]
       : [];
 
+    const renderEntry = (entry) => {
+      const statusBadge = entry.status
+        ? [element('span', { class: `gb-codex-badge gb-codex-badge-${entry.status}` }, entry.status === 'done' ? 'Done' : 'Active')]
+        : [];
+      const stepsList = Array.isArray(entry.steps) && entry.steps.length > 0
+        ? [element('ul', { class: 'gb-codex-steps' },
+          ...entry.steps.map((step) => element('li', { class: step.done ? 'gb-codex-step gb-codex-step-done' : 'gb-codex-step' },
+            `${step.done ? '☑' : '☐'} ${step.text}`)))]
+        : [];
+      return element('article', { class: entry.status === 'done' ? 'gb-codex-entry gb-codex-entry-done' : 'gb-codex-entry' },
+        element('div', { class: 'gb-codex-head' },
+          element('div', { class: 'gb-codex-title' }, entry.title),
+          ...statusBadge),
+        element('p', { class: 'gb-codex-text' }, entry.text),
+        ...stepsList);
+    };
+
     const visibleCategories = codexCategory ? [codexCategory] : categories;
     const sections = visibleCategories.flatMap((cat) => [
       element('h3', {}, cat),
       element('div', { class: 'gb-codex-list' },
-        ...groups.get(cat).map((entry) => element('article', { class: 'gb-codex-entry' },
-          element('div', { class: 'gb-codex-title' }, entry.title),
-          element('p', { class: 'gb-codex-text' }, entry.text)))),
+        ...groups.get(cat).map(renderEntry)),
     ]);
 
     return frame('Codex', `${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}`,

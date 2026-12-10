@@ -109,6 +109,9 @@ internal static class ConsoleCommands
             case "decide" when words.Length == 1 && session.Screen == Screen.Play && session.Table is not null:
                 payload = new JsonObject { ["action"] = "decide" };
                 return true;
+            case "journal" when words.Length == 1 && session.Screen == Screen.Combat && session.Runner is not null:
+                localNotice = string.Join("\n", session.Runner.FormatJournalLines());
+                return true;
         }
 
         if (session.Screen == Screen.Combat)
@@ -1130,8 +1133,8 @@ internal static class ConsoleCommands
     {
         return session.Screen switch
         {
-            Screen.Combat => "Combat console: inspect, attack [target name or actor-id e.g. 'attack Skeleton 2' / 'attack side-2-member-1'], act <action> [target], move <x,y>, end [actor], auto [actor], manual [actor], combatmode <auto|manual> [member], decide <option|decline>, continue (when fight ends), save [slot], load [slot], say <msg>, or full `combat ...` commands.",
-            Screen.Play => "Play console: forward/back/left/right/north/east/south/west, search, look, status, talk [name|dir], ask <topic>, bye, choose <n>, equip <member> <item|C5>, unequip <member> <item|slot>, move <from> <to>, discard <place>, use <member> <item|C5> [target], cast <member> <spell>, inv [member|close], combatmode <auto|manual> [member], pass-lead <seat>, spells/memorise, save [slot], load [slot], stable save/export, say <msg>.",
+            Screen.Combat => "Combat console: inspect, journal, attack [target name or actor-id e.g. 'attack Skeleton 2' / 'attack side-2-member-1'], act <action> [target], move <x,y>, end [actor], auto [actor], manual [actor], combatmode <auto|manual> [member], decide <option|decline>, continue (when fight ends), save [slot], load [slot], say <msg>, or full `combat ...` commands.",
+            Screen.Play => "Play console: forward/back/left/right/north/east/south/west, search, look, status, journal [category], codex [category], talk [name|dir], ask <topic>, bye, choose <n>, equip <member> <item|C5>, unequip <member> <item|slot>, move <from> <to>, discard <place>, use <member> <item|C5> [target], cast <member> <spell>, inv [member|close], combatmode <auto|manual> [member], pass-lead <seat>, spells/memorise, save [slot], load [slot], stable save/export, say <msg>.",
             _ => "Console: save [slot], load [slot], spells/memorise, stable save/export, quit.",
         };
     }

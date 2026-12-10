@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
+using RustyTales.Core.Characters;
+using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Expressions;
 using RustyTales.Core.Modules;
@@ -13,8 +15,44 @@ public sealed record HudEntry(string Id, string Label, string Value, string Slot
 /// <summary>An available campaign exploration action projected to the UI and CLI.</summary>
 public sealed record CampaignActionSummary(string Id, string Label);
 
-/// <summary>An unlocked campaign Codex / Quest Notes entry projected to the UI and CLI.</summary>
-public sealed record CodexEntry(string Id, string Category, string Title, string Text);
+/// <summary>A visible checklist objective inside a Codex / Quest Journal entry.</summary>
+public sealed record CodexStep(string Text, bool Done);
+
+/// <summary>An unlocked campaign Codex / Quest Journal entry projected to the UI and CLI.</summary>
+public sealed record CodexEntry(
+    string Id,
+    string Category,
+    string Title,
+    string Text,
+    string? Status = null,
+    IReadOnlyList<CodexStep>? Steps = null);
+
+/// <summary>Compact party-member snapshot for <see cref="JournalOverview"/>.</summary>
+public sealed record JournalPartyMember(
+    string Name,
+    string ClassName,
+    int Level,
+    IReadOnlyList<string> Tracks,
+    bool LevelReady,
+    IReadOnlyList<string> Conditions);
+
+/// <summary>Baseline "who am I and what am I doing" campaign overview for <c>journal</c> and <c>observe --section journal</c>.</summary>
+public sealed record JournalOverview(
+    string CampaignName,
+    string AreaId,
+    string AreaName,
+    int X,
+    int Y,
+    string Facing,
+    decimal ElapsedDays,
+    long ElapsedSteps,
+    bool Ended,
+    IReadOnlyList<JournalPartyMember> Party,
+    IReadOnlyList<string> Currencies,
+    IReadOnlyList<HudEntry> Hud,
+    IReadOnlyList<CodexEntry> ActiveQuests,
+    IReadOnlyList<CodexEntry> CompletedQuests,
+    IReadOnlyList<CodexEntry> Clues);
 
 public sealed partial class CampaignRunner
 {
@@ -113,11 +151,188 @@ public sealed partial class CampaignRunner
             string category = item.GetProperty("category").GetString()!;
             string title = item.GetProperty("title").GetString()!;
             string text = item.GetProperty("text").GetString()!;
-            entries.Add(new CodexEntry(id, category, title, text));
+
+            List<CodexStep> steps = [];
+            bool hasSteps = item.TryGetProperty("steps", out JsonElement stepsEl);
+            if (hasSteps)
+            {
+                int stepIndex = 0;
+                foreach (JsonElement step in stepsEl.EnumerateArray())
+                {
+                    string stepPath = $"{path}.steps[{stepIndex}]";
+                    if (step.TryGetProperty("when", out _) && !IsTrue(_state.Campaign, $"{stepPath}.when"))
+                    {
+                        stepIndex++;
+                        continue;
+                    }
+
+                    string stepText = step.GetProperty("text").GetString()!;
+                    bool stepDone = step.TryGetProperty("done", out _) && IsTrue(_state.Campaign, $"{stepPath}.done");
+                    steps.Add(new CodexStep(stepText, stepDone));
+                    stepIndex++;
+                }
+            }
+
+            string? status = null;
+            if (item.TryGetProperty("done", out _))
+            {
+                status = IsTrue(_state.Campaign, $"{path}.done") ? "done" : "active";
+            }
+            else if (hasSteps)
+            {
+                status = steps.Count > 0 && steps.All(step => step.Done) ? "done" : "active";
+            }
+
+            entries.Add(new CodexEntry(id, category, title, text, status, steps.Count > 0 ? steps : null));
             index++;
         }
 
         return entries;
+    }
+
+    /// <summary>
+    /// Builds a compact baseline overview of campaign identity, current position,
+    /// party condition, active HUD readouts, active/completed quests, and clues.
+    /// </summary>
+    public JournalOverview EvaluateJournal()
+    {
+        Evaluator evaluator = new(_rules, null);
+        List<JournalPartyMember> party = [];
+        foreach (Character character in _state.Party)
+        {
+            Creature creature = character.ToCreature();
+            List<string> tracks = _rules.Tracks.Values
+                .Select(track => (Track: track, Max: evaluator.TrackMax(creature, track)))
+                .Where(entry => entry.Max != 0)
+                .Select(entry => $"{entry.Track.Name.ToLowerInvariant()} {Fact(creature.Track(entry.Track.Id).Current ?? 0)}/{Fact(entry.Max)}")
+                .ToList();
+            List<string> conditions = character.Conditions
+                .Select(condition => condition.Name)
+                .ToList();
+            string className = string.IsNullOrWhiteSpace(character.ClassText)
+                ? (character.Class?.Name ?? "Adventurer")
+                : character.ClassText;
+            party.Add(new JournalPartyMember(
+                character.Name,
+                className,
+                character.Level,
+                tracks,
+                CharacterRules.ReadyToLevel(_rules, character),
+                conditions));
+        }
+
+        List<string> currencies = [];
+        foreach (Definition currency in _rules.Currencies.Values)
+        {
+            decimal total = _state.Party.Sum(character => character.Balances.GetValueOrDefault(currency.Id));
+            currencies.Add($"{currency.Name} {Fact(total)}");
+        }
+
+        IReadOnlyList<HudEntry> hud = EvaluateHud();
+        IReadOnlyList<CodexEntry> codex = EvaluateCodex();
+        List<CodexEntry> activeQuests = codex.Where(entry => entry.Status == "active").ToList();
+        List<CodexEntry> completedQuests = codex.Where(entry => entry.Status == "done").ToList();
+        List<CodexEntry> clues = codex.Where(entry => entry.Status is null).ToList();
+
+        return new JournalOverview(
+            _state.Campaign.Name,
+            _state.Area.QualifiedId,
+            _state.Area.Name,
+            _state.X,
+            _state.Y,
+            _state.Facing.ToString().ToLowerInvariant(),
+            _state.ElapsedDays,
+            _state.ElapsedSteps,
+            _state.Ended,
+            party,
+            currencies,
+            hud,
+            activeQuests,
+            completedQuests,
+            clues);
+    }
+
+    /// <summary>Formats the live <see cref="JournalOverview"/> into concise player/agent lines.</summary>
+    public IReadOnlyList<string> FormatJournalLines()
+    {
+        JournalOverview overview = EvaluateJournal();
+        List<string> lines = [];
+
+        string endedSuffix = overview.Ended ? " [ENDED]" : "";
+        lines.Add($"{overview.CampaignName} — {overview.AreaName} [{overview.X}, {overview.Y}] facing {overview.Facing} (day {Fact(overview.ElapsedDays)}, {overview.ElapsedSteps} steps){endedSuffix}");
+
+        if (overview.Party.Count == 0)
+        {
+            lines.Add("Party: none.");
+        }
+        else
+        {
+            foreach (JournalPartyMember member in overview.Party)
+            {
+                string tracks = member.Tracks.Count > 0 ? $", {string.Join(", ", member.Tracks)}" : "";
+                string ready = member.LevelReady ? ", level ready" : "";
+                string conds = member.Conditions.Count > 0 ? $", {string.Join(", ", member.Conditions)}" : "";
+                lines.Add($"Party: {member.Name} ({member.ClassName}{tracks}{ready}{conds})");
+            }
+        }
+
+        if (overview.Currencies.Count > 0)
+        {
+            lines.Add($"Wealth: {string.Join(" | ", overview.Currencies)}");
+        }
+
+        if (overview.Hud.Count > 0)
+        {
+            lines.Add($"Status: {string.Join(" | ", overview.Hud.Select(h => $"{h.Label}={h.Value}"))}");
+        }
+
+        if (overview.ActiveQuests.Count > 0)
+        {
+            lines.Add("Active Quests:");
+            foreach (CodexEntry quest in overview.ActiveQuests)
+            {
+                lines.Add($"- [ACTIVE] {quest.Title}: {quest.Text}");
+                if (quest.Steps is { Count: > 0 })
+                {
+                    foreach (CodexStep step in quest.Steps)
+                    {
+                        lines.Add($"  [{(step.Done ? "x" : " ")}] {step.Text}");
+                    }
+                }
+            }
+        }
+
+        if (overview.CompletedQuests.Count > 0)
+        {
+            lines.Add("Completed Quests:");
+            foreach (CodexEntry quest in overview.CompletedQuests)
+            {
+                lines.Add($"- [DONE] {quest.Title}: {quest.Text}");
+            }
+        }
+
+        if (overview.Clues.Count > 0)
+        {
+            lines.Add($"Codex ({overview.Clues.Count}):");
+            foreach (CodexEntry clue in overview.Clues)
+            {
+                lines.Add($"- [{clue.Category}] {clue.Title}: {clue.Text}");
+            }
+        }
+        else if (overview.ActiveQuests.Count == 0 && overview.CompletedQuests.Count == 0)
+        {
+            lines.Add("Journal: no quest or codex entries discovered yet.");
+        }
+
+        return lines;
+    }
+
+    private void ShowJournal(List<PlayFact> facts)
+    {
+        foreach (string line in FormatJournalLines())
+        {
+            facts.Add(new TextFact(line));
+        }
     }
 
     private void ShowCodex(string? categoryFilter, List<PlayFact> facts)
@@ -150,7 +365,20 @@ public sealed partial class CampaignRunner
 
         foreach (CodexEntry entry in selected)
         {
-            facts.Add(new TextFact($"[{entry.Category}] {entry.Title}: {entry.Text}"));
+            string tag = entry.Status switch
+            {
+                "done" => $"{entry.Category} | DONE",
+                "active" => $"{entry.Category} | ACTIVE",
+                _ => entry.Category,
+            };
+            facts.Add(new TextFact($"[{tag}] {entry.Title}: {entry.Text}"));
+            if (entry.Steps is { Count: > 0 })
+            {
+                foreach (CodexStep step in entry.Steps)
+                {
+                    facts.Add(new TextFact($"  [{(step.Done ? "x" : " ")}] {step.Text}"));
+                }
+            }
         }
     }
 

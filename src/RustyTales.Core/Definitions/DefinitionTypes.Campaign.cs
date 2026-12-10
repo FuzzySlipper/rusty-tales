@@ -180,13 +180,22 @@ public static partial class DefinitionTypes
         new("event", new ReferenceKind("event"), true, "Event (or lowered scene) run when the player invokes this action."),
     ]));
 
+    internal static readonly ListKind CodexStepFieldKind = new(new ObjectKind(
+    [
+        new("text", new TextKind(), true, "Short objective description shown as a checklist item under this codex/quest entry."),
+        new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional visibility guard; the step is shown only while this holds."),
+        new("done", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional completion guard; marks the step checked ([x]) when true and open ([ ]) when false."),
+    ]));
+
     internal static readonly ListKind CodexFieldKind = new(new ObjectKind(
     [
         new("id", new TextKind(), false, "Optional unique identifier for this codex entry (defaults to codex_<index>)."),
-        new("category", new TextKind(), true, "Category grouping shown in the Codex drawer and `codex <category>` (for example \"Words of Power\", \"Mantras\", or \"Clues\")."),
-        new("title", new TextKind(), true, "Entry heading (for example \"Dungeon Deceit\" or \"Shadowlord of Falsehood\")."),
-        new("text", new TextKind(), true, "Discovered note or lore text displayed when this entry's guard holds."),
-        new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; the entry appears in the Codex only while this holds."),
+        new("category", new TextKind(), true, "Category grouping shown in the Codex/Journal drawer and `codex <category>` (for example \"Quests\", \"Words of Power\", \"Mantras\", or \"Clues\")."),
+        new("title", new TextKind(), true, "Entry heading (for example \"Quest of the Avatar\" or \"Shadowlord of Falsehood\")."),
+        new("text", new TextKind(), true, "Discovered note, quest summary, or lore text displayed when this entry's guard holds."),
+        new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; the entry appears in the Codex/Journal only while this holds."),
+        new("done", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional completion expression; when present (or when `steps` are declared), marks this entry as a trackable quest with status \"done\" when true and \"active\" when false."),
+        new("steps", CodexStepFieldKind, false, "Optional checklist of sub-objectives under this entry, each with `text` and optional `when` and `done` boolean expressions."),
     ]));
 
     internal static readonly ObjectKind AreaTriggerReleaseFieldKind = new(
@@ -516,7 +525,7 @@ public static partial class DefinitionTypes
             new("step_events", StepEventsFieldKind, false, "Optional periodic exploration step events (for example food upkeep or torch countdowns) run every N steps across the campaign."),
             new("hud", HudFieldKind, false, "Optional declarative HUD readouts evaluated live against campaign/area variables (for example wind, moons, torches, or quest counters) and projected into the UI."),
             new("actions", ActionsFieldKind, false, "Optional declarative exploration actions invoked via `act <id>` or `<id>` (and rendered as UI buttons) whenever their guard holds, running an authored event or scene."),
-            new("codex", CodexFieldKind, false, "Optional declarative Codex / Quest Notes entries surfaced whenever their guard holds, inspectable via `codex [category]` and the Game's Codex drawer."),
+            new("codex", CodexFieldKind, false, "Optional declarative Codex / Quest Journal entries (with optional `done` and `steps` objective tracking) surfaced whenever their guard holds, inspectable via `journal`, `codex [category]`, and the Game's Codex/Journal drawer."),
             new("starting_party", new ListKind(new ReferenceKind("npc")), false, "Pre-authored NPC characters who start the campaign as the party. When present, single-player play in the Game skips party creation and `tales play` needs no `--party` files."),
             new("starting_roster", new ListKind(new ReferenceKind("npc")), false, "Optional pre-authored NPC characters who start in the campaign's reserve roster, ready to be added at a tavern event."),
             new("wipe", new ObjectKind(
@@ -540,7 +549,26 @@ public static partial class DefinitionTypes
             ]), false, "Policy for importing characters into this campaign from the player's ruleset stable or character files."),
         ],
         """
-        { "type": "campaign", "id": "crypt", "name": "The Crypt", "start": { "area": "hall", "entry": "start" }, "party": { "min": 1, "max": 6 } }
+        {
+          "type": "campaign",
+          "id": "crypt",
+          "name": "The Crypt",
+          "start": { "area": "hall", "entry": "start" },
+          "party": { "min": 1, "max": 6 },
+          "codex": [
+            {
+              "id": "crypt_quest",
+              "category": "Quests",
+              "title": "Cleanse the Crypt",
+              "text": "Recover the silver seal and report back to the watch.",
+              "done": "campaign.var.crypt_cleared",
+              "steps": [
+                { "text": "Recover the silver seal", "done": "carried(item.id == 'silver_seal') > 0" },
+                { "text": "Return to the watch captain", "when": "carried(item.id == 'silver_seal') > 0", "done": "campaign.var.crypt_cleared" }
+              ]
+            }
+          ]
+        }
         """);
 
     public static DefinitionType Event { get; } = new(

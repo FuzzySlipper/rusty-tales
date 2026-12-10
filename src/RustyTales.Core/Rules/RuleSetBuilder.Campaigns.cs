@@ -2201,6 +2201,18 @@ public sealed partial class RuleSetBuilder
                 {
                     Error(campaign, "campaign.codex", $"{path}.text", "A codex entry needs non-empty text.");
                 }
+
+                if (entry.TryGetProperty("steps", out JsonElement steps))
+                {
+                    for (int stepIndex = 0; stepIndex < steps.GetArrayLength(); stepIndex++)
+                    {
+                        JsonElement step = steps[stepIndex];
+                        if (string.IsNullOrWhiteSpace(step.GetProperty("text").GetString()))
+                        {
+                            Error(campaign, "campaign.codex", $"{path}.steps[{stepIndex}].text", "A codex step needs non-empty text.");
+                        }
+                    }
+                }
             }
         }
     }

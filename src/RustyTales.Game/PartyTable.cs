@@ -43,7 +43,7 @@ internal sealed class PartyTable
     private static readonly HashSet<string> CharacterVerbs = ["equip", "unequip", "use", "cast", "level", "milestone", "former", "improve"];
 
     /// <summary>Commands anyone may send: they only show something.</summary>
-    private static readonly HashSet<string> LookVerbs = new(["look", "status", "view", "codex"], StringComparer.OrdinalIgnoreCase);
+    private static readonly HashSet<string> LookVerbs = new(["look", "status", "view", "journal", "codex"], StringComparer.OrdinalIgnoreCase);
 
     public List<Seat> Seats { get; } = [];
 

@@ -735,9 +735,12 @@ Combat is built so that no die convention is assumed:
   projected in `SessionProjection`, `actions` (`id`, `label`, `when`?,
   `event`) exposed both as CLI commands (`act <id>` or direct `<id>`) and as UI
   buttons in the Game's context panel, and `codex` entries (`id`?, `category`,
-  `title`, `text`, `when`?) surfaced as their guard holds, inspectable via
-  `codex [category]` (including during active dialogue or menus) and the
-  Game's Journal toolbar book icon and grouped Codex overlay drawer.
+  `title`, `text`, `when`?, optional `done`? boolean expression and `steps`?:
+  `[{ text, when?, done? }]` for active/completed quest checklists) surfaced as
+  their guard holds, inspectable via `journal` (compact baseline anchor of
+  campaign, location, party, HUD status, active/completed quests, and clues),
+  `codex [category]` (including during active dialogue, menus, or combat), and
+  the Game's Journal toolbar book icon and grouped Codex/Journal overlay drawer.
 - **Periodic step events (`step_events`).** Both `campaign` and `area` may
   declare `step_events` (`{ "every": N, "when"?: expr, "event": id }`) that run
   deterministically whenever `campaign.steps % every == 0` after an exploration

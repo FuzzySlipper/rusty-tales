@@ -129,6 +129,10 @@ internal static partial class SessionProjection
         if (session.Screen == Screen.Combat)
         {
             projection["fight"] = LiveFight(session, session.Combat!, imageUrl);
+            if (session.Runner is CampaignRunner combatRunner)
+            {
+                projection["journal"] = BuildJournal(combatRunner);
+            }
         }
 
         if (session.Screen == Screen.Play)
@@ -358,13 +362,8 @@ internal static partial class SessionProjection
                 ["id"] = action.Id,
                 ["label"] = action.Label,
             }).ToArray());
-            projection["codex"] = new JsonArray(runner.EvaluateCodex().Select(entry => (JsonNode)new JsonObject
-            {
-                ["id"] = entry.Id,
-                ["category"] = entry.Category,
-                ["title"] = entry.Title,
-                ["text"] = entry.Text,
-            }).ToArray());
+            projection["codex"] = new JsonArray(runner.EvaluateCodex().Select(entry => (JsonNode)BuildCodexEntry(entry)).ToArray());
+            projection["journal"] = BuildJournal(runner);
             projection["commands"] = CampaignRunner.CommandList;
             projection["elapsedDays"] = state.ElapsedDays;
             projection["elapsedSteps"] = state.ElapsedSteps;
@@ -1941,6 +1940,72 @@ internal static partial class SessionProjection
             ["facing"] = state is null ? null : Facings.Name(state.Facing),
             ["activeEvent"] = activeEvent,
             ["activeActor"] = session.Combat?.ActiveActorId,
+        };
+    }
+
+    private static JsonObject BuildCodexEntry(CodexEntry entry)
+    {
+        JsonObject node = new()
+        {
+            ["id"] = entry.Id,
+            ["category"] = entry.Category,
+            ["title"] = entry.Title,
+            ["text"] = entry.Text,
+        };
+        if (entry.Status is not null)
+        {
+            node["status"] = entry.Status;
+        }
+
+        if (entry.Steps is { Count: > 0 })
+        {
+            node["steps"] = new JsonArray(entry.Steps.Select(step => (JsonNode)new JsonObject
+            {
+                ["text"] = step.Text,
+                ["done"] = step.Done,
+            }).ToArray());
+        }
+
+        return node;
+    }
+
+    private static JsonObject BuildJournal(CampaignRunner runner)
+    {
+        JournalOverview overview = runner.EvaluateJournal();
+        return new JsonObject
+        {
+            ["campaign"] = overview.CampaignName,
+            ["location"] = new JsonObject
+            {
+                ["area"] = overview.AreaId,
+                ["name"] = overview.AreaName,
+                ["x"] = overview.X,
+                ["y"] = overview.Y,
+                ["facing"] = overview.Facing,
+                ["elapsedDays"] = overview.ElapsedDays,
+                ["elapsedSteps"] = overview.ElapsedSteps,
+                ["ended"] = overview.Ended,
+            },
+            ["party"] = new JsonArray(overview.Party.Select(member => (JsonNode)new JsonObject
+            {
+                ["name"] = member.Name,
+                ["class"] = member.ClassName,
+                ["level"] = member.Level,
+                ["tracks"] = Strings(member.Tracks),
+                ["levelReady"] = member.LevelReady,
+                ["conditions"] = Strings(member.Conditions),
+            }).ToArray()),
+            ["currencies"] = Strings(overview.Currencies),
+            ["hud"] = new JsonArray(overview.Hud.Select(h => (JsonNode)new JsonObject
+            {
+                ["id"] = h.Id,
+                ["label"] = h.Label,
+                ["value"] = h.Value,
+                ["slot"] = h.Slot,
+            }).ToArray()),
+            ["activeQuests"] = new JsonArray(overview.ActiveQuests.Select(entry => (JsonNode)BuildCodexEntry(entry)).ToArray()),
+            ["completedQuests"] = new JsonArray(overview.CompletedQuests.Select(entry => (JsonNode)BuildCodexEntry(entry)).ToArray()),
+            ["clues"] = new JsonArray(overview.Clues.Select(entry => (JsonNode)BuildCodexEntry(entry)).ToArray()),
         };
     }
 

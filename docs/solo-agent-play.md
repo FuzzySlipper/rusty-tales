@@ -102,16 +102,21 @@ shortcuts (`tales live cmd`, `tales.goto`, `tales.tp`, `tales.event`,
 - **Navigation & sight:** `position`, `terrainMap` (2D overhead terrain &
   landmark glyphs with fog-of-war and a legend), `map` (3D edge-wall ASCII map),
   `mapFog`, `actors`, `interactions`.
-- **State & progression:** `hud`, `party`, `packs`, `recipes`, `codex`,
-  `commands`, `campaignActions`, `elapsedSteps`, `ended`.
+- **State & progression:** `hud`, `journal` (campaign, location, party,
+  HUD status, active/completed quests with step checkmarks, and clues),
+  `party`, `packs`, `recipes`, `codex`, `commands`, `campaignActions`,
+  `elapsedSteps`, `ended`.
 - **Combat:** `fight` (full tactical grid, terrain, combatants, legal actions,
   targets, and movement paths).
 
 ### Common `tales live play` commands
 
-- **Explore:** `north`/`south`/`east`/`west` (2D overhead),
+- **Explore & anchor:** `north`/`south`/`east`/`west` (2D overhead),
   `forward`/`back`/`left`/`right`/`around` (3D first-person), `look`, `map`,
-  `inspect [dir | x y]`, `search [dir]`, `open [dir]`, `interact [dir]`.
+  `journal [category]` (compact "who am I & what am I doing" anchor: location,
+  party, HUD, active/completed quests, clues — works in menus and combat too),
+  `codex [category]`, `inspect [dir | x y]`, `search [dir]`, `open [dir]`,
+  `interact [dir]`.
 - **NPCs & choices:** `talk [name|dir]`, `ask <topic>`, `bye`, `choose <n>`,
   `act <campaign-action-id>` (e.g. `act camp`, `act disembark`).
 - **Gear, shops & crafting:** `inv [member|close]`, `equip <member> <item|C5>`,

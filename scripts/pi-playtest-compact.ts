@@ -218,6 +218,10 @@ export default function playtestCompact(pi: ExtensionAPI): void {
     ? `\`${talesBin} live observe --instance ${instance}\``
     : `\`${talesBin} live observe\``;
 
+  const journalHint = instance
+    ? `\`${talesBin} live play journal --instance ${instance}\``
+    : `\`${talesBin} live play journal\``;
+
   pi.registerTool({
     name: "playtest_compact",
     label: "Compact playtest context",
@@ -388,7 +392,7 @@ export default function playtestCompact(pi: ExtensionAPI): void {
         const resumeContent =
           `Instant context compaction #${compactionCount} complete (reduced from ~${tokens.toLocaleString()} tokens). ` +
           `Your original setup, handoff summary, and saved notebook index are preserved above. ` +
-          `Read any needed notes (${notesHint}), run ${observeHint} if you need to verify your live position, and continue playing toward the campaign goal.`;
+          `Read any needed notes (${notesHint}), run ${journalHint} or ${observeHint} to verify your live quest progress and position, and continue playing toward the campaign goal.`;
 
         return {
           entries: [

@@ -690,8 +690,15 @@ img.gb-picture { object-fit: contain; }
 .gb-codex-tab.gb-selected { color: var(--gb-accent); border-color: var(--gb-accent); font-weight: 700; box-shadow: inset 0 0 0 1px var(--gb-accent); }
 .gb-codex-list { display: grid; gap: .4em; margin: 0 0 .65em; }
 .gb-codex-entry { padding: .42em .6em; border: 1px solid color-mix(in srgb, var(--gb-border) 60%, transparent); background: color-mix(in srgb, var(--gb-inset) 70%, transparent); }
-.gb-codex-title { font-weight: 700; color: var(--gb-accent); margin-bottom: .15em; }
+.gb-codex-entry-done { opacity: .82; }
+.gb-codex-head { display: flex; align-items: baseline; justify-content: space-between; gap: .5em; margin-bottom: .15em; }
+.gb-codex-title { font-weight: 700; color: var(--gb-accent); }
+.gb-codex-badge { font-size: .74em; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; padding: .08em .42em; border: 1px solid var(--gb-accent); color: var(--gb-accent); }
+.gb-codex-badge-done { border-color: var(--gb-muted); color: var(--gb-muted); }
 .gb-codex-text { margin: 0; color: var(--gb-text); line-height: 1.4; }
+.gb-codex-steps { list-style: none; margin: .35em 0 0; padding: 0; display: grid; gap: .16em; font-size: .92em; }
+.gb-codex-step { color: var(--gb-text); }
+.gb-codex-step-done { color: var(--gb-muted); text-decoration: line-through; }
 
 /* In-game Workbench Debug Surface overlay */
 .gb-workbench-backdrop { position: fixed; inset: 0; z-index: 40; background: rgba(7, 9, 13, 0.78); display: flex; align-items: center; justify-content: center; padding: 14px; font-family: system-ui, -apple-system, sans-serif; }

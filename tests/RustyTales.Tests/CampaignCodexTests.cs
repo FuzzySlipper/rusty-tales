@@ -453,6 +453,227 @@ public sealed class CampaignCodexTests
             List<string> catLines = session.Log.Skip(logBeforeCat).ToList();
             Assert.Contains(catLines, line => line.Contains("[Words of Power] Dungeon Deceit: FALLAX"));
             Assert.DoesNotContain(catLines, line => line.Contains("FAULINEI"));
+
+            // Non-leader CAN also query `journal`.
+            int logBeforeJournal = session.Log.Count;
+            using (JsonDocument journalDoc = JsonDocument.Parse(JsonSerializer.Serialize(new { action = "play", command = "journal" })))
+            {
+                ActionReply reply = GameCommands.RunFor(session, engine, guestSeat, journalDoc.RootElement, ulong.MaxValue);
+                Assert.True(reply.Accepted, reply.Message);
+            }
+
+            List<string> journalLines = session.Log.Skip(logBeforeJournal).ToList();
+            Assert.Contains(journalLines, line => line.Contains("Codex (2):"));
         });
+    }
+
+    [Fact]
+    public void CampaignJournal_TracksQuestStepsCompletion_ProjectsJournalAndValidates()
+    {
+        using TempModules scratch = new();
+        WriteLoreArt(scratch.Root);
+        string campDir = Path.Combine(scratch.Root, "quest-journal");
+        Directory.CreateDirectory(campDir);
+        File.WriteAllText(Path.Combine(campDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "quest-journal",
+              "version": "0.1.0",
+              "kind": "campaign",
+              "title": "Quest Journal Fixture",
+              "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "lore-art", "version": "^0.1.0" }],
+              "provenance": "Original test fixture."
+            }
+            """);
+        File.WriteAllText(Path.Combine(campDir, "campaign.json"), """
+            [
+              { "type": "variable", "id": "got_seal", "value_type": "boolean", "initial": "false" },
+              { "type": "variable", "id": "reported", "value_type": "boolean", "initial": "false" },
+              { "type": "variable", "id": "rescued_scout", "value_type": "boolean", "initial": "false" },
+              {
+                "type": "npc",
+                "id": "vael",
+                "character": {
+                  "name": "Vael",
+                  "race": "classic:human",
+                  "creation": "classic:standard",
+                  "levels": [{ "class": "classic:fighter", "gain": 8 }],
+                  "experience": 0,
+                  "attributes": { "str": 14, "dex": 12, "con": 12, "int": 10, "wis": 10, "cha": 10 },
+                  "tracks": {
+                    "hit_points": { "current": 8, "max": 8 },
+                    "spells_1": { "current": 0, "max": 0 },
+                    "spells_2": { "current": 0, "max": 0 },
+                    "spells_3": { "current": 0, "max": 0 },
+                    "spells_4": { "current": 0, "max": 0 },
+                    "spells_5": { "current": 0, "max": 0 }
+                  },
+                  "balances": {},
+                  "equipment": [],
+                  "pack": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "area",
+                "id": "keep",
+                "name": "Border Keep",
+                "map": [
+                  "+--+",
+                  "|  |",
+                  "+--+"
+                ],
+                "entries": { "start": { "at": [0, 0], "facing": "north" } }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Keep Patrol",
+                "start": { "area": "keep", "entry": "start" },
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["vael"],
+                "hud": [
+                  { "id": "seal", "label": "Seal", "value": "if campaign.var.got_seal then 'Held' else 'Missing'" }
+                ],
+                "codex": [
+                  {
+                    "id": "main_quest",
+                    "category": "Quests",
+                    "title": "Recover the Seal",
+                    "text": "Retrieve the silver seal and report to the captain.",
+                    "done": "campaign.var.reported",
+                    "steps": [
+                      { "text": "Find the silver seal", "done": "campaign.var.got_seal" },
+                      { "text": "Report to the captain", "when": "campaign.var.got_seal", "done": "campaign.var.reported" }
+                    ]
+                  },
+                  {
+                    "id": "side_quest",
+                    "category": "Quests",
+                    "title": "Missing Scout",
+                    "text": "Locate the scout beyond the keep.",
+                    "steps": [
+                      { "text": "Rescue the scout", "done": "campaign.var.rescued_scout" }
+                    ]
+                  },
+                  {
+                    "id": "lore_note",
+                    "category": "Clues",
+                    "title": "Old Watchword",
+                    "text": "The watchword is LUMEN."
+                  }
+                ]
+              }
+            ]
+            """);
+
+        ModuleSet loaded = ModuleLoader.Load(campDir, [scratch.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        Assert.True(loaded.IsValid, string.Join("\n", loaded.Diagnostics.Select(d => d.ToString())));
+        RuleSet rules = loaded.Rules!;
+        Definition campaign = Assert.Single(rules.OfType(DefinitionTypes.Campaign));
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, campaign, CampaignRunner.StartingParty(rules, campaign)!, seed: 5));
+        runner.Begin(DeterministicRandom.Shared);
+
+        // Initial state: main_quest and side_quest active; step 2 hidden until got_seal is true.
+        IReadOnlyList<CodexEntry> initial = runner.EvaluateCodex();
+        CodexEntry mainQuest = Assert.Single(initial, e => e.Id == "main_quest");
+        Assert.Equal("active", mainQuest.Status);
+        CodexStep onlyStep = Assert.Single(mainQuest.Steps!);
+        Assert.Equal("Find the silver seal", onlyStep.Text);
+        Assert.False(onlyStep.Done);
+
+        CodexEntry sideQuest = Assert.Single(initial, e => e.Id == "side_quest");
+        Assert.Equal("active", sideQuest.Status);
+
+        CodexEntry lore = Assert.Single(initial, e => e.Id == "lore_note");
+        Assert.Null(lore.Status);
+        Assert.Null(lore.Steps);
+
+        IReadOnlyList<PlayFact> journalInitial = runner.Execute("journal", DeterministicRandom.Shared);
+        List<string> lines = journalInitial.OfType<TextFact>().Select(t => t.Text).ToList();
+        Assert.Contains(lines, l => l.Contains("Keep Patrol") && l.Contains("Border Keep [0, 0]"));
+        Assert.Contains(lines, l => l.Contains("Party: Vael"));
+        Assert.Contains(lines, l => l.Contains("Status: Seal=Missing"));
+        Assert.Contains(lines, l => l.Contains("[ACTIVE] Recover the Seal"));
+        Assert.Contains(lines, l => l.Contains("[ ] Find the silver seal"));
+        Assert.DoesNotContain(lines, l => l.Contains("Report to the captain"));
+        Assert.Contains(lines, l => l.Contains("[Clues] Old Watchword: The watchword is LUMEN."));
+
+        // Progress: acquire seal & rescue scout -> step 1 done, step 2 revealed, side_quest auto-completed.
+        runner.State.Variables["got_seal"] = Value.Of(true);
+        runner.State.Variables["rescued_scout"] = Value.Of(true);
+        JournalOverview mid = runner.EvaluateJournal();
+        Assert.Single(mid.ActiveQuests);
+        Assert.Equal("main_quest", mid.ActiveQuests[0].Id);
+        Assert.Equal(2, mid.ActiveQuests[0].Steps!.Count);
+        Assert.True(mid.ActiveQuests[0].Steps![0].Done);
+        Assert.False(mid.ActiveQuests[0].Steps![1].Done);
+        Assert.Single(mid.CompletedQuests);
+        Assert.Equal("side_quest", mid.CompletedQuests[0].Id);
+        Assert.Equal("done", mid.CompletedQuests[0].Status);
+
+        // Complete main quest and verify `journal` + `codex quests` formatting.
+        runner.State.Variables["reported"] = Value.Of(true);
+        IReadOnlyList<PlayFact> journalDone = runner.Execute("journal", DeterministicRandom.Shared);
+        List<string> doneLines = journalDone.OfType<TextFact>().Select(t => t.Text).ToList();
+        Assert.Contains(doneLines, l => l.Contains("Status: Seal=Held"));
+        Assert.Contains(doneLines, l => l.Contains("Completed Quests:"));
+        Assert.Contains(doneLines, l => l.Contains("[DONE] Recover the Seal"));
+        Assert.Contains(doneLines, l => l.Contains("[DONE] Missing Scout"));
+
+        IReadOnlyList<PlayFact> codexQuests = runner.Execute("codex quests", DeterministicRandom.Shared);
+        Assert.Contains(codexQuests.OfType<TextFact>(), t => t.Text.Contains("[Quests | DONE] Recover the Seal"));
+        Assert.Contains(codexQuests.OfType<TextFact>(), t => t.Text.Contains("[x] Report to the captain"));
+
+        // Validation catches blank step text; schema documents done and steps.
+        string badStepsDir = Path.Combine(scratch.Root, "bad-steps");
+        Directory.CreateDirectory(badStepsDir);
+        File.WriteAllText(Path.Combine(badStepsDir, "module.json"), """
+            {
+              "format": 1,
+              "id": "bad-steps",
+              "version": "0.1.0",
+              "kind": "campaign",
+              "title": "Bad Steps",
+              "requires": [{ "id": "classic", "version": "^0.1.0" }, { "id": "lore-art", "version": "^0.1.0" }],
+              "provenance": "Original test fixture."
+            }
+            """);
+        File.WriteAllText(Path.Combine(badStepsDir, "campaign.json"), """
+            [
+              {
+                "type": "area",
+                "id": "hall",
+                "name": "Hall",
+                "map": ["+--+", "|  |", "+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "north" } }
+              },
+              {
+                "type": "campaign",
+                "id": "main",
+                "name": "Bad Steps",
+                "start": { "area": "hall", "entry": "start" },
+                "party": { "min": 1, "max": 4 },
+                "codex": [
+                  {
+                    "id": "q1",
+                    "category": "Quests",
+                    "title": "Q",
+                    "text": "Desc",
+                    "steps": [{ "text": "   " }]
+                  }
+                ]
+              }
+            ]
+            """);
+        ModuleSet badSteps = ModuleLoader.Load(badStepsDir, [scratch.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        Assert.False(badSteps.IsValid);
+        Assert.Contains(badSteps.Diagnostics, d => d.Rule == "campaign.codex" && d.JsonPath!.EndsWith(".codex[0].steps[0].text"));
+
+        StringWriter schemaOut = new();
+        Assert.Equal(TalesCli.Ok, TalesCli.Run(["schema", "campaign", "--json"], schemaOut, scratch.Root));
+        string schemaText = schemaOut.ToString();
+        Assert.Contains("\"done\"", schemaText);
+        Assert.Contains("\"steps\"", schemaText);
     }
 }
