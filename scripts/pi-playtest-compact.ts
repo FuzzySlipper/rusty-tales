@@ -5,20 +5,28 @@
  *   1. Soft threshold (default min(35% of window, 36K tokens)): injects a nudge
  *      asking the agent to save its map, quest clues, supplies, and next plan
  *      into `tales notes` and then call `playtest_compact`.
- *   2. `playtest_compact` tool (gated on `notes_updated: true`): compacts in-line
- *      at `turn_end` using a self-retaining CompactionEntry (`firstKeptEntryId: null`)
- *      and resumes immediately in the same `pi -p` run, working cleanly even with
- *      `--no-session` (zero disk session bloat).
- *   3. Hard safety valve (default ~1.5x soft or 60K tokens): auto-compacts if
- *      the agent ignores soft nudges so local models never stall in deep context.
+ *   2. `playtest_compact` tool (gated on `notes_updated: true` + `handoff`):
+ *      by default performs instant zero-LLM compaction (`mode=handoff`, 0ms) at
+ *      `turn_end` by combining the original setup/goal prompt, the agent's
+ *      explicit `handoff` summary, and the current `tales notes` page index into
+ *      a self-retaining CompactionEntry (`firstKeptEntryId: null`), then resumes
+ *      immediately in the same `pi -p --no-session` run. Set
+ *      `TALES_PLAYTEST_COMPACT_MODE=llm` to force LLM summarization instead.
+ *   3. Hard safety valve (default ~1.5x soft or 60K tokens): auto-compacts via
+ *      LLM summarization if the agent ignores soft nudges so local models never
+ *      stall in deep context.
  *
  * Usage:
- *   TALES_PLAYTEST_NOTES_SESSION=inkling-v3 \
- *   TALES_PLAYTEST_INSTANCE=inkling-v3 \
+ *   TALES_NOTES_DIR=/home/agent/dev/rusty-tales/.runtime/notebooks \
+ *   TALES_PLAYTEST_NOTES_SESSION=qwen4-q8-v2 \
+ *   TALES_PLAYTEST_INSTANCE=qwen4-q8-v2 \
  *   TALES_PLAYTEST_COMPACT_TOKENS=36000 \
- *   pi -p --no-session -e scripts/pi-playtest-compact.ts --tools bash,write ...
+ *   pi -p --no-session --no-mcp -e scripts/pi-playtest-compact.ts \
+ *     --tools bash,write,playtest_compact ...
  */
 
+import fs from "node:fs";
+import path from "node:path";
 import {
   type ExtensionAPI,
   estimateTokens,
@@ -27,7 +35,7 @@ import {
 import { Type } from "typebox";
 
 interface PendingCompact {
-  handoff?: string;
+  handoff: string;
 }
 
 function envPositiveInt(name: string, fallback: number): number {
@@ -42,6 +50,88 @@ function optionalEnvPositiveInt(name: string): number | null {
   if (!raw) return null;
   const parsed = Number(raw);
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : null;
+}
+
+function extractTextContent(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  const parts: string[] = [];
+  for (const item of content) {
+    if (item && typeof item === "object" && (item as any).type === "text" && typeof (item as any).text === "string") {
+      parts.push((item as any).text);
+    }
+  }
+  return parts.join("\n");
+}
+
+function captureInitialUserPrompt(ctx: any, contextMessages: any[]): string | null {
+  const branch = ctx?.sessionManager?.getBranch?.();
+  if (Array.isArray(branch)) {
+    for (const entry of branch) {
+      if (entry?.type === "message" && entry?.message?.role === "user") {
+        const text = extractTextContent(entry.message.content).trim();
+        if (text) return text;
+      }
+    }
+  }
+  for (const msg of contextMessages ?? []) {
+    if (msg?.role === "user") {
+      const text = extractTextContent(msg.content).trim();
+      if (text) return text;
+    }
+  }
+  return null;
+}
+
+function listNotebookPages(notesDir: string, notesSession: string): string[] {
+  const sessionFolder = path.join(notesDir, notesSession || "default");
+  try {
+    return fs
+      .readdirSync(sessionFolder)
+      .filter((f) => f.endsWith(".md"))
+      .map((f) => f.slice(0, -3))
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+function buildHandoffCompactionSummary(
+  initialPrompt: string | null,
+  handoff: string,
+  notePages: string[],
+  notesSession: string,
+  talesBin: string,
+  instance: string,
+  compactionCount: number,
+): string {
+  const sections: string[] = [];
+
+  if (initialPrompt) {
+    sections.push(`## Original Setup & Goal\n${initialPrompt}`);
+  } else {
+    const fallbackLines = ["## Setup"];
+    if (instance) fallbackLines.push(`- Live instance: \`--instance ${instance}\``);
+    fallbackLines.push(`- CLI binary: \`${talesBin}\``);
+    if (notesSession) fallbackLines.push(`- Notes session: \`--session ${notesSession}\``);
+    sections.push(fallbackLines.join("\n"));
+  }
+
+  sections.push(`## Playtest Handoff (Compaction #${compactionCount})\n${handoff.trim()}`);
+
+  const sessionFlag = notesSession ? ` --session ${notesSession}` : "";
+  if (notePages.length > 0) {
+    sections.push(
+      `## Saved Notebook Pages\n` +
+        `Pages available via \`${talesBin} notes get <name>${sessionFlag}\`: ${notePages.map((n) => `\`${n}\``).join(", ")}`,
+    );
+  } else {
+    sections.push(
+      `## Saved Notebook Pages\n(No pages found on disk yet; save durable state with \`${talesBin} notes set <name> "<text>"${sessionFlag}\`.)`,
+    );
+  }
+
+  return sections.join("\n\n");
 }
 
 function buildPlaytestSummaryInstructions(
@@ -104,12 +194,15 @@ export default function playtestCompact(pi: ExtensionAPI): void {
   const hardTokensOverride = optionalEnvPositiveInt("TALES_PLAYTEST_HARD_COMPACT_TOKENS");
   const hardPctCfg = envPositiveInt("TALES_PLAYTEST_HARD_COMPACT_PCT", 55);
   const prodCooldown = envPositiveInt("TALES_PLAYTEST_PROD_COOLDOWN", 6);
+  const compactMode = (process.env.TALES_PLAYTEST_COMPACT_MODE || "handoff").trim().toLowerCase();
 
+  const notesDir = (process.env.TALES_NOTES_DIR || path.join(process.cwd(), ".runtime", "notebooks")).trim();
   const notesSession = (process.env.TALES_PLAYTEST_NOTES_SESSION || "").trim();
   const talesBin = (process.env.TALES_PLAYTEST_TALES_BIN || "tales").trim();
   const instance = (process.env.TALES_PLAYTEST_INSTANCE || "").trim();
   const debug = process.env.TALES_PLAYTEST_COMPACT_DEBUG === "1";
 
+  let initialPrompt: string | null = null;
   let pendingCompact: PendingCompact | null = null;
   let lastProdTurn = -999;
   let lastCompactTurn = -999;
@@ -127,21 +220,20 @@ export default function playtestCompact(pi: ExtensionAPI): void {
     name: "playtest_compact",
     label: "Compact playtest context",
     description:
-      "Compact conversation history mid-playthrough to keep context fast and sharp. " +
+      "Instantly compact conversation history mid-playthrough to keep context fast and sharp. " +
       "Before calling this tool, save your durable map, quest clues, party/supply state, and next plan " +
-      "into `tales notes`, then call this tool with notes_updated=true and an optional brief handoff summary. " +
-      "Compaction runs immediately after this turn and resumes automatically.",
+      "into `tales notes`, then call this tool with notes_updated=true and a concise `handoff` summary " +
+      "covering your current location, progress, relics/clues, saved notes, and immediate next step. " +
+      "Compaction runs immediately at the end of this turn and resumes automatically.",
     parameters: Type.Object({
       notes_updated: Type.Boolean({
         description:
           "Must be true to confirm you have saved or verified your current quest clues, map notes, and next plan in `tales notes`.",
       }),
-      handoff: Type.Optional(
-        Type.String({
-          description:
-            "Optional concise handoff note (current area/coords, active goal, saved note names, immediate next step) to preserve verbatim in the compacted summary.",
-        }),
-      ),
+      handoff: Type.String({
+        description:
+          "Concise handoff summary preserved verbatim after compaction (current area/coords, party & supplies, key clues/items/relics, areas explored vs unexplored, saved note names, and immediate next step).",
+      }),
     }),
     async execute(_toolCallId, params) {
       if (params.notes_updated !== true) {
@@ -159,8 +251,24 @@ export default function playtestCompact(pi: ExtensionAPI): void {
         };
       }
 
-      pendingCompact = { handoff: params.handoff };
-      if (debug) console.error(`[playtest-compact] tool accepted handoff=${JSON.stringify(params.handoff ?? "")}`);
+      const handoff = (params.handoff || "").trim();
+      if (!handoff && compactMode !== "llm") {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text:
+                "Compaction blocked: provide a non-empty `handoff` summary (current location, party/supplies, " +
+                "progress/clues/relics, saved note names, and immediate next step) so context can compact instantaneously.",
+            },
+          ],
+          details: { accepted: false },
+        };
+      }
+
+      pendingCompact = { handoff };
+      if (debug) console.error(`[playtest-compact] tool accepted handoffChars=${handoff.length}`);
       return {
         content: [
           {
@@ -175,13 +283,6 @@ export default function playtestCompact(pi: ExtensionAPI): void {
     },
   });
 
-  pi.on("session_before_compact", async (event) => {
-    if (!event.customInstructions) {
-      // Let default compaction run with playtest-aware instructions if it ever fires directly.
-      return;
-    }
-  });
-
   pi.on("turn_end", async (event, ctx) => {
     if (debug) {
       console.error(
@@ -190,6 +291,10 @@ export default function playtestCompact(pi: ExtensionAPI): void {
       );
     }
     if (event.outcome !== "completed") return;
+
+    if (!initialPrompt) {
+      initialPrompt = captureInitialUserPrompt(ctx, event.context?.contextMessages ?? []);
+    }
 
     const hasPendingRequest = pendingCompact !== null;
     const isActiveToolLoop = event.toolResults.length > 0;
@@ -219,6 +324,61 @@ export default function playtestCompact(pi: ExtensionAPI): void {
       const request = pendingCompact;
       pendingCompact = null;
       const reason = hasPendingRequest ? "agent-tool" : "hard-threshold";
+      const useInstantHandoff = reason === "agent-tool" && compactMode !== "llm" && Boolean(request?.handoff);
+
+      const notePages = listNotebookPages(notesDir, notesSession);
+
+      if (useInstantHandoff) {
+        compactionCount += 1;
+        lastCompactTurn = event.turnIndex;
+        lastProdTurn = event.turnIndex;
+
+        const summary = buildHandoffCompactionSummary(
+          initialPrompt,
+          request!.handoff,
+          notePages,
+          notesSession,
+          talesBin,
+          instance,
+          compactionCount,
+        );
+
+        console.error(
+          `[playtest-compact] compacted #${compactionCount} mode=handoff reason=${reason} turn=${event.turnIndex} ` +
+            `tokensBefore=${tokens} summaryChars=${summary.length} notes=${notePages.length}`,
+        );
+
+        const resumeContent =
+          `Instant context compaction #${compactionCount} complete (reduced from ~${tokens.toLocaleString()} tokens). ` +
+          `Your original setup, handoff summary, and saved notebook index are preserved above. ` +
+          `Read any needed notes (${notesHint}), run ${observeHint} if you need to verify your live position, and continue playing toward the campaign goal.`;
+
+        return {
+          entries: [
+            ...event.entries,
+            {
+              type: "compaction",
+              summary,
+              firstKeptEntryId: null,
+              details: {
+                source: "playtest-compact",
+                mode: "handoff",
+                reason,
+                compactionCount,
+                tokensBefore: tokens,
+                notePages,
+              },
+            },
+            {
+              type: "custom_message",
+              customType: "playtest-compact-resume",
+              content: resumeContent,
+              display: true,
+            },
+          ],
+          continue: true,
+        };
+      }
 
       if (!ctx.model) {
         console.error(`[playtest-compact] skipped compaction (${reason}): no active model`);
@@ -256,8 +416,8 @@ export default function playtestCompact(pi: ExtensionAPI): void {
         lastProdTurn = event.turnIndex;
 
         console.error(
-          `[playtest-compact] compacted #${compactionCount} reason=${reason} turn=${event.turnIndex} ` +
-            `tokensBefore=${tokens} summaryChars=${result.text.length}`,
+          `[playtest-compact] compacted #${compactionCount} mode=llm reason=${reason} turn=${event.turnIndex} ` +
+            `tokensBefore=${tokens} summaryChars=${result.text.length} notes=${notePages.length}`,
         );
 
         const resumeContent =
@@ -277,9 +437,11 @@ export default function playtestCompact(pi: ExtensionAPI): void {
               usage: result.usage,
               details: {
                 source: "playtest-compact",
+                mode: "llm",
                 reason,
                 compactionCount,
                 tokensBefore: tokens,
+                notePages,
               },
             },
             {
@@ -314,7 +476,7 @@ export default function playtestCompact(pi: ExtensionAPI): void {
       const prodContent =
         `[Context check: ~${tokens.toLocaleString()} tokens used (soft target ${softThreshold.toLocaleString()}, auto-compact at ${hardThreshold.toLocaleString()}). ` +
         `To stay fast and sharp, take a quick pause now to save your current map landmarks, quest clues, NPCs, party/supplies, and next objective to ` +
-        `${notesHint}, then call the \`playtest_compact\` tool with \`notes_updated: true\` and a brief \`handoff\` note.]`;
+        `${notesHint}, then call the \`playtest_compact\` tool with \`notes_updated: true\` and a concise \`handoff\` summary (instant compaction).]`;
 
       return {
         entries: [

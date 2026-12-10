@@ -63,10 +63,13 @@ and:
 1. Injects a soft nudge at `min(TALES_PLAYTEST_COMPACT_PCT%, TALES_PLAYTEST_COMPACT_TOKENS)`
    (default `35%` / `36000` tokens) asking the agent to save its map, clues,
    and plan to `tales notes` and call `playtest_compact`.
-2. Compacts in-line (`firstKeptEntryId: null`) when `playtest_compact` is
-   called with `notes_updated: true`, then resumes automatically in the same
-   `-p` run.
-3. Fires a hard safety-valve compaction (`TALES_PLAYTEST_HARD_COMPACT_TOKENS`,
+2. Compacts instantaneously in-line (`firstKeptEntryId: null`, zero LLM
+   summarization call) when `playtest_compact` is called with
+   `notes_updated: true` and a concise `handoff` summary, preserving the
+   original setup/goal prompt, the handoff text, and the saved notebook page
+   index, then resumes automatically in the same `-p` run. (Set
+   `TALES_PLAYTEST_COMPACT_MODE=llm` to force LLM summarization instead.)
+3. Fires a hard safety-valve LLM compaction (`TALES_PLAYTEST_HARD_COMPACT_TOKENS`,
    default `~1.5x` soft / `60000`) if the model ignores nudges.
 
 ---
