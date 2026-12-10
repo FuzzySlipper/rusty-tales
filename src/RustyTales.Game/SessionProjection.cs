@@ -619,6 +619,7 @@ internal static partial class SessionProjection
                         ["blocksSight"] = entry.Value.BlocksSight,
                         ["cost"] = entry.Value.Cost,
                     }).ToArray()),
+                ["triggers"] = CombatFieldTriggers(pending),
             },
             ["camera"] = new JsonObject
             {
@@ -644,6 +645,46 @@ internal static partial class SessionProjection
             ["log"] = Strings(observation.Facts.TakeLast(14).Select(fact => fact.Describe())),
         };
         return fight;
+    }
+
+    private static JsonArray CombatFieldTriggers(PendingCombatState pending)
+    {
+        JsonArray list = [];
+        if (!pending.Encounter.Json.TryGetProperty("triggers", out JsonElement triggersEl)
+            || triggersEl.ValueKind != JsonValueKind.Array)
+        {
+            return list;
+        }
+
+        HashSet<int> fired = [.. pending.Continuation.FiredTriggers];
+        int index = 0;
+        foreach (JsonElement trigger in triggersEl.EnumerateArray())
+        {
+            if (trigger.ValueKind == JsonValueKind.Object
+                && trigger.TryGetProperty("at", out JsonElement atEl)
+                && atEl.ValueKind == JsonValueKind.Array
+                && atEl.GetArrayLength() == 2
+                && atEl[0].TryGetInt32(out int tx)
+                && atEl[1].TryGetInt32(out int ty))
+            {
+                list.Add(new JsonObject
+                {
+                    ["id"] = trigger.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String
+                        ? idEl.GetString()
+                        : $"trigger_{index}",
+                    ["x"] = tx,
+                    ["y"] = ty,
+                    ["side"] = trigger.TryGetProperty("side", out JsonElement sideEl) && sideEl.ValueKind == JsonValueKind.String
+                        ? sideEl.GetString()
+                        : null,
+                    ["triggered"] = fired.Contains(index),
+                });
+            }
+
+            index++;
+        }
+
+        return list;
     }
 
     private static JsonArray CombatFeedbackEvents(CombatObservation observation, Definition primaryTrack)

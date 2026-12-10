@@ -350,4 +350,86 @@ public sealed class ConsoleParityTests
             }
         });
     }
+
+    [Fact]
+    public void PlaytestFeedbackFixesCoverSummaryComboInspectDirectionsAndWalkMovePriority()
+    {
+        using TempModules scratch = new();
+        List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
+            .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+            .ToList();
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(library);
+            TalesDebugModule debug = new(session, engine, () => { });
+            Assert.True(debug.Start("sample-crypt", "3").Succeeded);
+
+            // `observe summary,commands` combines the compact summary with extra explicit sections.
+            DebugCommandResult combo = debug.Observe("summary,commands");
+            Assert.True(combo.Succeeded, combo.Message);
+            using (JsonDocument doc = JsonDocument.Parse(combo.Message))
+            {
+                Assert.Equal("play", doc.RootElement.GetProperty("screen").GetString());
+                Assert.True(doc.RootElement.TryGetProperty("position", out _));
+                Assert.True(doc.RootElement.TryGetProperty("commands", out _));
+            }
+
+            // `inspect forward` and `inspect here` work; invalid `inspect` gives a targeted usage hint.
+            DebugCommandResult forwardInspect = debug.Play("inspect forward");
+            Assert.True(forwardInspect.Succeeded, forwardInspect.Message);
+            Assert.DoesNotContain("is not a command", forwardInspect.Message, StringComparison.Ordinal);
+
+            DebugCommandResult hereInspect = debug.Play("inspect here");
+            Assert.True(hereInspect.Succeeded, hereInspect.Message);
+            Assert.DoesNotContain("is not a command", hereInspect.Message, StringComparison.Ordinal);
+
+            DebugCommandResult badInspect = debug.Play("inspect sideways");
+            Assert.True(badInspect.Succeeded, badInspect.Message);
+            Assert.Contains("Usage: inspect", badInspect.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("reclass", badInspect.Message, StringComparison.Ordinal);
+
+            // Combat `move <x,y>` prefers walking over spell teleports (like Blink).
+            CombatMoveChoice blinkDest = new(new Cell(5, 5), [new Cell(5, 5)], 0);
+            CombatMoveChoice walkDest = new(new Cell(1, 2), [new Cell(1, 2)], 1);
+            CombatDecision overlappingDecision = new(
+                Id: "turn",
+                Kind: CombatDecisionKind.Action,
+                ActorId: "side-1-member-1",
+                Round: 1,
+                Actions:
+                [
+                    new CombatActionChoice(
+                        Id: "spell:blink",
+                        ActionId: "blink",
+                        Name: "Blink",
+                        SpellId: "britannia-rules:blink",
+                        Cost: new Dictionary<string, int> { ["action"] = 1 },
+                        Targets: [],
+                        Moves: [],
+                        IsMoveAction: true,
+                        FreeMoves: [walkDest, blinkDest]),
+                    new CombatActionChoice(
+                        Id: "action:move",
+                        ActionId: "move",
+                        Name: "Move",
+                        SpellId: null,
+                        Cost: new Dictionary<string, int> { ["move"] = 1 },
+                        Targets: [],
+                        Moves: [],
+                        IsMoveAction: true,
+                        FreeMoves: [walkDest]),
+                ],
+                Moves: [],
+                CanEndTurn: true);
+            Assert.True(ConsoleCommands.TryShortMove(overlappingDecision, ["move", "1,2"], out JsonObject? walkPayload, out string? walkNotice), walkNotice);
+            Assert.Equal("action:move", (string?)walkPayload!["choice"]);
+
+            // Asking `move 5,5` (only reachable by Blink) refuses with a teleport hint instead of silently spending Blink.
+            Assert.False(ConsoleCommands.TryShortMove(overlappingDecision, ["move", "5,5"], out _, out string? blinkHint));
+            Assert.Contains("Blink", blinkHint, StringComparison.Ordinal);
+        });
+    }
 }

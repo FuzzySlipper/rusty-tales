@@ -823,12 +823,23 @@ public sealed partial class CampaignRunner
                 (int aheadX, int aheadY) = Map(_state.Area).StepFrom(_state.X, _state.Y, _state.Facing);
                 InspectCell(aheadX, aheadY, facts);
                 break;
-            case "inspect" when words.Length == 2 && Facings.TryParse(words[1].ToLowerInvariant(), out Facing inspectDir):
-                (int dirX, int dirY) = Map(_state.Area).StepFrom(_state.X, _state.Y, inspectDir);
-                InspectCell(dirX, dirY, facts);
+            case "inspect" when words.Length == 2 && TryParseInspectDirection(words[1], _state.Facing, out Facing? inspectDir):
+                if (inspectDir is Facing resolvedDir)
+                {
+                    (int dirX, int dirY) = Map(_state.Area).StepFrom(_state.X, _state.Y, resolvedDir);
+                    InspectCell(dirX, dirY, facts);
+                }
+                else
+                {
+                    InspectCell(_state.X, _state.Y, facts);
+                }
+
                 break;
             case "inspect" when words.Length == 3 && int.TryParse(words[1], out int inspectX) && int.TryParse(words[2], out int inspectY):
                 InspectCell(inspectX, inspectY, facts);
+                break;
+            case "inspect":
+                facts.Add(new RefusedFact("Usage: inspect [north|east|south|west|forward|back|left|right|here | <x> <y>]."));
                 break;
             case "tick" when words.Length == 1:
                 TickSimulation(1, dice, facts);
@@ -952,6 +963,38 @@ public sealed partial class CampaignRunner
         }
 
         return false;
+    }
+
+    private static bool TryParseInspectDirection(string raw, Facing facing, out Facing? direction)
+    {
+        string token = raw.Trim().ToLowerInvariant();
+        if (Facings.TryParse(token, out Facing cardinal))
+        {
+            direction = cardinal;
+            return true;
+        }
+
+        switch (token)
+        {
+            case "forward" or "ahead":
+                direction = facing;
+                return true;
+            case "back" or "behind":
+                direction = Facings.Turn(facing, 2);
+                return true;
+            case "left":
+                direction = Facings.Turn(facing, -1);
+                return true;
+            case "right":
+                direction = Facings.Turn(facing, 1);
+                return true;
+            case "here" or "self":
+                direction = null;
+                return true;
+            default:
+                direction = null;
+                return false;
+        }
     }
 
     private bool CellFlag(Definition area, int x, int y, string flag)

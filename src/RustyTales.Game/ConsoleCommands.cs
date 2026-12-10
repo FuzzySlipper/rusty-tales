@@ -680,7 +680,7 @@ internal static class ConsoleCommands
         return true;
     }
 
-    private static bool TryShortMove(CombatDecision? decision, string[] words, out JsonObject? payload, out string? notice)
+    internal static bool TryShortMove(CombatDecision? decision, string[] words, out JsonObject? payload, out string? notice)
     {
         payload = null;
         notice = null;
@@ -690,8 +690,10 @@ internal static class ConsoleCommands
             return false;
         }
 
-        CombatActionChoice? moveAction = decision.Actions.FirstOrDefault(action => action.IsMoveAction && action.FreeMoves is { Count: > 0 });
-        if (moveAction is null)
+        List<CombatActionChoice> allMoveActions = decision.Actions
+            .Where(action => action.IsMoveAction && action.FreeMoves is { Count: > 0 })
+            .ToList();
+        if (allMoveActions.Count == 0)
         {
             notice = "No tactical free-move action is available right now.";
             return false;
@@ -721,16 +723,35 @@ internal static class ConsoleCommands
             return false;
         }
 
-        CombatMoveChoice? step = moveAction.FreeMoves!.FirstOrDefault(move => move.Destination.X == x && move.Destination.Y == y);
-        if (step is null)
+        // Prefer ordinary walking movement over spell/item teleports (such as Blink) so `move <x,y>`
+        // never silently burns MP or an action budget when the fighter can walk instead.
+        List<CombatActionChoice> walkActions = allMoveActions
+            .Where(action => action.SpellId is null && action.ItemId is null)
+            .ToList();
+        List<CombatActionChoice> primary = walkActions.Count > 0 ? walkActions : allMoveActions;
+
+        foreach (CombatActionChoice moveAction in primary)
         {
-            string sample = string.Join(", ", moveAction.FreeMoves!.Take(12).Select(move => $"{move.Destination.X},{move.Destination.Y}"));
-            notice = $"Cell ({x},{y}) is not reachable. Reachable: {sample}{(moveAction.FreeMoves!.Count > 12 ? ", …" : "")}.";
-            return false;
+            CombatMoveChoice? step = moveAction.FreeMoves!.FirstOrDefault(move => move.Destination.X == x && move.Destination.Y == y);
+            if (step is not null)
+            {
+                payload = BuildCombatActionPayload(decision.ActorId, moveAction.Id, [], step.Path);
+                return true;
+            }
         }
 
-        payload = BuildCombatActionPayload(decision.ActorId, moveAction.Id, [], step.Path);
-        return true;
+        CombatActionChoice? specialMatch = walkActions.Count > 0
+            ? allMoveActions.FirstOrDefault(action =>
+                (action.SpellId is not null || action.ItemId is not null)
+                && action.FreeMoves!.Any(move => move.Destination.X == x && move.Destination.Y == y))
+            : null;
+        List<CombatMoveChoice> reachable = primary.SelectMany(action => action.FreeMoves!).ToList();
+        string sample = string.Join(", ", reachable.Take(12).Select(move => $"{move.Destination.X},{move.Destination.Y}"));
+        string teleportHint = specialMatch is not null
+            ? $" (reachable via {specialMatch.Name}: use `act {ShortActionId(specialMatch)}` or `combat action` to spend it)"
+            : "";
+        notice = $"Cell ({x},{y}) is not reachable by walking{teleportHint}. Reachable: {sample}{(reachable.Count > 12 ? ", …" : "")}.";
+        return false;
     }
 
     private static bool TryShortAction(
@@ -900,12 +921,24 @@ internal static class ConsoleCommands
 
     private static CombatActionChoice? ResolveActionChoice(IReadOnlyList<CombatActionChoice> actions, string token)
     {
-        return actions.FirstOrDefault(choice => string.Equals(choice.Id, token, StringComparison.OrdinalIgnoreCase))
+        CombatActionChoice? exact = actions.FirstOrDefault(choice => string.Equals(choice.Id, token, StringComparison.OrdinalIgnoreCase))
             ?? actions.FirstOrDefault(choice => string.Equals(choice.ActionId, token, StringComparison.OrdinalIgnoreCase))
             ?? actions.FirstOrDefault(choice => string.Equals(ShortActionId(choice), token, StringComparison.OrdinalIgnoreCase))
             ?? actions.FirstOrDefault(choice => choice.SpellId is not null && (string.Equals(choice.SpellId, token, StringComparison.OrdinalIgnoreCase) || string.Equals(LocalId(choice.SpellId), token, StringComparison.OrdinalIgnoreCase)))
             ?? actions.FirstOrDefault(choice => choice.ItemId is not null && (string.Equals(choice.ItemId, token, StringComparison.OrdinalIgnoreCase) || string.Equals(LocalId(choice.ItemId), token, StringComparison.OrdinalIgnoreCase)))
             ?? actions.FirstOrDefault(choice => string.Equals(choice.Name, token, StringComparison.OrdinalIgnoreCase));
+        if (exact is not null)
+        {
+            return exact;
+        }
+
+        // Fall back to a unique case-insensitive substring match against display name or short ID (e.g. `act fireball` -> `Fireball Mixture`).
+        List<CombatActionChoice> partial = actions
+            .Where(choice => choice.Name.Contains(token, StringComparison.OrdinalIgnoreCase)
+                || ShortActionId(choice).Contains(token, StringComparison.OrdinalIgnoreCase)
+                || (choice.ItemId is not null && LocalId(choice.ItemId).Contains(token, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+        return partial.Count == 1 ? partial[0] : null;
     }
 
     private static string? ResolveDecisionOption(IReadOnlyList<CombatDecisionOption> options, string token)

@@ -171,12 +171,21 @@ public sealed class TalesDebugModule : IDebugCommandModule
             presentByLower[entry.Key] = entry.Key;
         }
 
-        JsonObject filtered = new()
+        string[] tokens = trimmed.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        bool includeSummary = tokens.Any(token => string.Equals(token, "summary", StringComparison.OrdinalIgnoreCase));
+        JsonObject filtered = includeSummary
+            ? BuildSummaryProjection(projection)
+            : new JsonObject
+            {
+                ["screen"] = projection["screen"]?.DeepClone(),
+            };
+        foreach (string rawToken in tokens)
         {
-            ["screen"] = projection["screen"]?.DeepClone(),
-        };
-        foreach (string rawToken in trimmed.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
+            if (string.Equals(rawToken, "summary", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
             if (presentByLower.TryGetValue(rawToken, out string? actualKey))
             {
                 filtered[actualKey] = projection[actualKey]?.DeepClone();
@@ -902,15 +911,41 @@ public sealed class TalesDebugModule : IDebugCommandModule
             presentByLower[entry.Key] = entry.Key;
         }
 
-        JsonObject filtered = new()
+        string[] tokens = trimmed.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        bool includeSummary = tokens.Any(token => string.Equals(token, "summary", StringComparison.OrdinalIgnoreCase));
+        JsonObject filtered;
+        if (includeSummary)
         {
-            ["screen"] = projection["screen"]?.DeepClone(),
-            ["seat"] = seat.Name,
-            ["you"] = seat.Member,
-            ["isLeader"] = table.Leader == seat.Member,
-        };
-        foreach (string rawToken in trimmed.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            filtered = BuildSummaryProjection(projection);
+            filtered["seat"] = seat.Name;
+            filtered["you"] = seat.Member;
+            filtered["isLeader"] = table.Leader == seat.Member;
+            filtered["ownedCharacters"] = ownedNames.DeepClone();
+            filtered["table"] = projection["table"]?.DeepClone();
+            filtered["chat"] = chat.DeepClone();
+            if (projection.TryGetPropertyValue("map", out JsonNode? mapNode))
+            {
+                filtered["map"] = mapNode?.DeepClone();
+            }
+        }
+        else
         {
+            filtered = new JsonObject
+            {
+                ["screen"] = projection["screen"]?.DeepClone(),
+                ["seat"] = seat.Name,
+                ["you"] = seat.Member,
+                ["isLeader"] = table.Leader == seat.Member,
+            };
+        }
+
+        foreach (string rawToken in tokens)
+        {
+            if (string.Equals(rawToken, "summary", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
             if (DevOnlyProjectionKeys.Contains(rawToken))
             {
                 return DebugCommandResult.Failure(
