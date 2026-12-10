@@ -194,6 +194,7 @@ export default function playtestCompact(pi: ExtensionAPI): void {
   const hardTokensOverride = optionalEnvPositiveInt("TALES_PLAYTEST_HARD_COMPACT_TOKENS");
   const hardPctCfg = envPositiveInt("TALES_PLAYTEST_HARD_COMPACT_PCT", 55);
   const prodCooldown = envPositiveInt("TALES_PLAYTEST_PROD_COOLDOWN", 6);
+  const maxLengthRecoveries = envPositiveInt("TALES_PLAYTEST_MAX_LENGTH_RECOVERIES", 3);
   const compactMode = (process.env.TALES_PLAYTEST_COMPACT_MODE || "handoff").trim().toLowerCase();
 
   const notesDir = (process.env.TALES_NOTES_DIR || path.join(process.cwd(), ".runtime", "notebooks")).trim();
@@ -207,6 +208,7 @@ export default function playtestCompact(pi: ExtensionAPI): void {
   let lastProdTurn = -999;
   let lastCompactTurn = -999;
   let compactionCount = 0;
+  let consecutiveLengthRecoveries = 0;
 
   const notesHint = notesSession
     ? `\`${talesBin} notes set <name> "<text>" --tag <tags> --session ${notesSession}\` (and \`notes list|get|search --session ${notesSession}\`)`
@@ -295,6 +297,41 @@ export default function playtestCompact(pi: ExtensionAPI): void {
     if (!initialPrompt) {
       initialPrompt = captureInitialUserPrompt(ctx, event.context?.contextMessages ?? []);
     }
+
+    const stopReason = (event.message as any)?.stopReason;
+    if (stopReason === "length" && event.toolResults.length === 0) {
+      if (consecutiveLengthRecoveries < maxLengthRecoveries) {
+        consecutiveLengthRecoveries += 1;
+        console.error(
+          `[playtest-compact] length-recovery #${consecutiveLengthRecoveries}/${maxLengthRecoveries} turn=${event.turnIndex}`,
+        );
+        return {
+          entries: [
+            ...event.entries,
+            {
+              type: "context_edit",
+              targetId: event.messageEntryId,
+              replacement: null,
+            },
+            {
+              type: "custom_message",
+              customType: "playtest-length-recovery",
+              content:
+                "Your previous response hit the output token limit before emitting a tool call and was discarded. " +
+                "Keep your reasoning brief and emit ONE concrete next tool call now " +
+                `(e.g. ${observeHint}, a \`tales live play\` step, \`playtest_compact\`, or writing the exit interview if done).`,
+              display: true,
+            },
+          ],
+          continue: true,
+        };
+      }
+      console.error(
+        `[playtest-compact] length-recovery exhausted (${consecutiveLengthRecoveries}/${maxLengthRecoveries}) at turn=${event.turnIndex}`,
+      );
+      return;
+    }
+    consecutiveLengthRecoveries = 0;
 
     const hasPendingRequest = pendingCompact !== null;
     const isActiveToolLoop = event.toolResults.length > 0;

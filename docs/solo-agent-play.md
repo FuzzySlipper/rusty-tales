@@ -71,6 +71,10 @@ and:
    `TALES_PLAYTEST_COMPACT_MODE=llm` to force LLM summarization instead.)
 3. Fires a hard safety-valve LLM compaction (`TALES_PLAYTEST_HARD_COMPACT_TOKENS`,
    default `~1.5x` soft / `60000`) if the model ignores nudges.
+4. Automatically recovers from truncated `stopReason: "length"` reasoning turns
+   (up to `TALES_PLAYTEST_MAX_LENGTH_RECOVERIES`, default `3` consecutive) by
+   dropping the truncated attempt with `context_edit` and nudging the model to
+   emit a concise next tool call.
 
 ---
 
