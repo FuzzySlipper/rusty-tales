@@ -1,0 +1,148 @@
+using System.Text.Json;
+using RustyTales.Core.Definitions;
+using RustyTales.Kernel.Modules;
+using RustyTales.Sdk.Presentation;
+
+namespace RustyTales.Core.Rules;
+
+public sealed partial class RuleSetBuilder
+{
+    /// <summary>Every area names a renderer kind it has the shape for, and only models carry a figure block.</summary>
+    private void CheckRenderers()
+    {
+        foreach (Definition area in _rules.OfType(DefinitionTypes.Area))
+        {
+            CheckAreaRenderer(area);
+        }
+
+        foreach (Definition asset in _rules.OfType(DefinitionTypes.Asset))
+        {
+            if (Media.MediaOf(asset) != "model" && asset.Json.TryGetProperty("figure", out _))
+            {
+                Error(asset, "asset.figure", "$.figure", $"\"figure\" is for model assets; this asset is {Media.MediaOf(asset)}. A sheet is drawn as a billboard, or as its VDTM puppet when it names a \"vdtm\".");
+            }
+        }
+
+        // A prefab draws a figure sheet or a static mesh of its own; a rigged model isn't one of them.
+        foreach (((Definition from, string path), Definition target) in _rules.References)
+        {
+            if (from.Type == DefinitionTypes.Prefab && path.EndsWith(".sprite", StringComparison.Ordinal) && target.Type == DefinitionTypes.Asset && Media.MediaOf(target) == "model")
+            {
+                Error(from, "prefab.sprite", path, $"{target.QualifiedId} is a model; a prefab's \"sprite\" is a figure sheet. Draw a static model with the prefab's \"mesh\".");
+            }
+        }
+    }
+
+    private void CheckAreaRenderer(Definition area)
+    {
+        if (!area.Json.TryGetProperty("renderer", out JsonElement renderer))
+        {
+            return;
+        }
+
+        string kind = renderer.GetString()!;
+        if (RendererKinds.Find(RendererSubject.Area, kind) is null)
+        {
+            string known = string.Join(", ", RendererKinds.BuiltIn.Where(k => k.Subject == RendererSubject.Area).Select(k => k.Name));
+            Error(area, "area.renderer", "$.renderer", $"'{kind}' is not an area renderer kind. Known kinds: {known} (`tales schema renderers`).");
+            return;
+        }
+
+        // A generated area gets its map or tilemap when its generator runs.
+        if (area.Json.TryGetProperty("generate", out _))
+        {
+            return;
+        }
+
+        if (kind == RendererKinds.EdgeWalls && !area.Json.TryGetProperty("map", out _))
+        {
+            Error(area, "area.renderer", "$.renderer", "The edge_walls renderer builds the area from its \"map\", and this area has none. Add a map, or use \"tilemap\".");
+        }
+        else if (kind == RendererKinds.Tilemap && !area.Json.TryGetProperty("tilemap", out _))
+        {
+            Error(area, "area.renderer", "$.renderer", "The tilemap renderer draws the area's \"tilemap\", and this area has none. Add a tilemap, or use \"edge_walls\".");
+        }
+    }
+
+    /// <summary>A model asset is a glTF 2.0 binary whose figure block names a model kind, and whose clips and sockets are in it.</summary>
+    private void CheckModel(Definition asset, ModuleSource source, string file)
+    {
+        foreach (string field in Media.SheetFields.Append("regions").Append("sampling").Append("fallback").Append("portrait_states").Append("wardrobe_portraits").Where(field => asset.Json.TryGetProperty(field, out _)))
+        {
+            Error(asset, "asset.model", $"$.{field}", $"\"{field}\" is for images or sheets; this asset is a model. A model's figure settings go in \"figure\".");
+        }
+
+        if (!file.EndsWith(".glb", StringComparison.OrdinalIgnoreCase))
+        {
+            Error(asset, "asset.model", "$.file", $"'{file}' must be a binary glTF with the .glb extension.");
+            return;
+        }
+
+        if (!asset.Json.TryGetProperty("figure", out JsonElement figure))
+        {
+            Error(asset, "asset.model", "$", "A model needs a \"figure\" block: its kind (\"rigged_glb\"), how tall it stands and the clips it plays.");
+            return;
+        }
+
+        string kind = figure.GetProperty("kind").GetString()!;
+        if (RendererKinds.Find(RendererSubject.Figure, kind) is null || kind is RendererKinds.Billboard or RendererKinds.Vdtm)
+        {
+            string known = string.Join(", ", RendererKinds.BuiltIn.Where(k => k.Subject == RendererSubject.Figure && k.Name is not (RendererKinds.Billboard or RendererKinds.Vdtm)).Select(k => k.Name));
+            Error(asset, "asset.figure", "$.figure.kind", $"'{kind}' is not a figure kind that draws a model. Model kinds: {known} (`tales schema renderers`); billboard and vdtm draw sheets.");
+        }
+
+        if (figure.GetProperty("height").GetDouble() <= 0)
+        {
+            Error(asset, "asset.figure", "$.figure.height", "height must be greater than 0 cells.");
+        }
+
+        byte[] bytes;
+        try
+        {
+            bytes = source.Read(file);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Error(asset, "asset.file", "$.file", $"Can't read '{file}': {exception.Message}");
+            return;
+        }
+
+        if (GlbModel.Read(bytes, out string? problem) is not GlbModel model)
+        {
+            Error(asset, "asset.model", "$.file", $"'{file}' {problem}");
+            return;
+        }
+
+        if (kind == RendererKinds.RiggedGlb && model.Skins.Count == 0)
+        {
+            Error(asset, "asset.model", "$.file", $"'{file}' has no skin; a rigged_glb figure is a skinned mesh, so export it with its armature.");
+            return;
+        }
+
+        if (figure.TryGetProperty("clips", out JsonElement clips))
+        {
+            foreach (JsonProperty entry in clips.EnumerateObject())
+            {
+                string clip = entry.Value.GetProperty("clip").GetString()!;
+                if (!model.Animations.Contains(clip))
+                {
+                    string has = model.Animations.Count == 0 ? "it has no animations" : $"its animations are {string.Join(", ", model.Animations.Select(name => $"'{name}'"))}";
+                    Error(asset, "asset.figure", $"$.figure.clips.{entry.Name}.clip", $"'{file}' has no animation '{clip}'; {has}.");
+                }
+            }
+        }
+
+        if (figure.TryGetProperty("sockets", out JsonElement sockets))
+        {
+            HashSet<string> joints = model.Skins.SelectMany(skin => skin).ToHashSet(StringComparer.Ordinal);
+            foreach (JsonProperty entry in sockets.EnumerateObject())
+            {
+                string joint = entry.Value.GetProperty("joint").GetString()!;
+                if (!joints.Contains(joint))
+                {
+                    Error(asset, "asset.figure", $"$.figure.sockets.{entry.Name}.joint", $"'{file}' has no skin joint '{joint}'; its joints are {string.Join(", ", joints.Select(name => $"'{name}'"))}.");
+                }
+            }
+        }
+    }
+}

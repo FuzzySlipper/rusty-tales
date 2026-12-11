@@ -126,6 +126,11 @@ internal static class SchemaCommand
             return MediaTopic(output);
         }
 
+        if (topic == "renderers")
+        {
+            return RenderersTopic(output);
+        }
+
         if (topic == "style")
         {
             return StyleTopic(output);
@@ -150,7 +155,7 @@ internal static class SchemaCommand
         if (type is null)
         {
             string types = string.Join(", ", DefinitionTypes.All.Select(definition => definition.Name));
-            return output.UsageError($"'{topic}' is not a schema topic. Topics: {types}, kits, workspace, module, expressions, operations, events, gen-steps, noise, media, puppets, live-combat, import.");
+            return output.UsageError($"'{topic}' is not a schema topic. Topics: {types}, kits, workspace, module, expressions, operations, events, gen-steps, noise, media, renderers, puppets, live-combat, import.");
         }
 
         return Type(output, type);
@@ -257,7 +262,7 @@ internal static class SchemaCommand
             output.WriteJson(new
             {
                 types = DefinitionTypes.All.Select(type => new { name = type.Name, description = type.Description }),
-                topics = new[] { "kits", "workspace", "module", "expressions", "operations", "events", "gen-steps", "noise", "media", "puppets", "live-combat", "import" },
+                topics = new[] { "kits", "workspace", "module", "expressions", "operations", "events", "gen-steps", "noise", "media", "renderers", "puppets", "live-combat", "import" },
                 scopedDiscovery = "tales schema --module <path> [--modules <dir>]... [--json]",
             });
             return TalesCli.Ok;
@@ -287,6 +292,7 @@ internal static class SchemaCommand
         output.Line("  gen-steps           The steps a generator's layers run: fill, noise, cellular, rooms, connect, stamp, ...");
         output.Line("  noise               Noise kinds for a noise step: value, gradient, cellular, white, fbm, warp.");
         output.Line("  media               Asset media kinds, sampling, and slot compatibility.");
+        output.Line("  renderers           The area and figure renderer kinds that draw areas and figure assets.");
         output.Line("  live-combat         Script commands and JSON observations for a suspended fight.");
         output.Line("  import              Dungeon Craft (UAF) and binary FRUA (.DSN) module importers.");
         return TalesCli.Ok;
@@ -773,7 +779,49 @@ internal static class SchemaCommand
 
     private const string SheetExample = """{ "type": "asset", "id": "fire", "media": "sheet", "file": "pictures/fire.png", "frame_size": [64, 64], "animations": { "burn": { "frames": [0, 1, 2, 3], "fps": 8 } } }""";
 
+    private const string ModelFigureExample = """{ "type": "asset", "id": "clockwork_sentinel", "media": "model", "file": "models/clockwork_sentinel.glb", "figure": { "kind": "rigged_glb", "height": 1.0, "clips": { "idle": { "clip": "idle" }, "attack": { "clip": "attack", "loop": false } }, "sockets": { "hand_r": { "joint": "hand_r", "offset": [0, -0.03, 0] } } } }""";
+
     private const string PuppetFigureExample = """{ "type": "asset", "id": "bone_guard", "media": "sheet", "sampling": "linear", "file": "sprites/bone_guard.png", "puppet": "puppets/bone_guard.clm", "frame_size": [150, 160], "faces": "right", "anchor": [60, 159], "height": 1.1, "animations": { "idle": { "frames": [0, 1, 2, 3], "fps": 12 }, "attack": { "frames": [4, 5, 6], "fps": 12, "loop": false } } }""";
+
+    private static int RenderersTopic(Output output)
+    {
+        if (output.Json)
+        {
+            output.WriteJson(new
+            {
+                kinds = RendererKinds.BuiltIn.Select(kind => new { name = kind.Name, subject = kind.Subject.ToString().ToLowerInvariant(), description = kind.Description }),
+                areaDefault = "an area's \"renderer\", else tilemap when it has a tilemap, else edge_walls",
+                figureDefault = "a model's \"figure.kind\", else vdtm for a sheet with \"vdtm\", else billboard",
+                examples = new[] { ModelFigureExample }.Select(example => System.Text.Json.JsonDocument.Parse(example).RootElement),
+            });
+            return TalesCli.Ok;
+        }
+
+        output.Line("A renderer kind says what draws an area or a figure. The Game registers a renderer for each kind;");
+        output.Line("a native domain baked into Tales may register more, and its kinds are then valid here too.");
+        output.Line();
+        output.Line("Area kinds (an area's \"renderer\"; without one, a tilemap area is drawn as a tilemap and any other from its map):");
+        foreach (Sdk.Presentation.RendererKind kind in RendererKinds.BuiltIn.Where(kind => kind.Subject == Sdk.Presentation.RendererSubject.Area))
+        {
+            output.Line($"  {kind.Name,-11} {kind.Description}");
+        }
+
+        output.Line();
+        output.Line("Figure kinds (what a figure slot's asset is drawn as: a model's \"figure.kind\"; a sheet is a billboard, or vdtm when it names a \"vdtm\"):");
+        foreach (Sdk.Presentation.RendererKind kind in RendererKinds.BuiltIn.Where(kind => kind.Subject == Sdk.Presentation.RendererSubject.Figure))
+        {
+            output.Line($"  {kind.Name,-11} {kind.Description}");
+        }
+
+        output.Line();
+        output.Line("A figure plays named animations (idle, walk, attack, hit, die, or any an action names): a sheet's \"animations\",");
+        output.Line("a VDTM puppet's clips, or the glTF animations a model's \"figure.clips\" maps them to. Equipment and attachments");
+        output.Line("are held on sockets (hand_r, hand_l, head, back): a VDTM bone, a model's \"figure.sockets\" joint, or beside a flat figure.");
+        output.Line();
+        output.Line($"Example rigged model figure: {ModelFigureExample}");
+        output.Line("Fields: `tales schema asset` (figure), `tales schema area` (renderer).");
+        return TalesCli.Ok;
+    }
 
     private static int MediaTopic(Output output)
     {
@@ -786,7 +834,7 @@ internal static class SchemaCommand
                 audioFormats = Media.AudioFormats,
                 videoFormats = Media.VideoFormats,
                 slots = Media.Slots.Select(slot => new { name = slot.Name, description = slot.Description, accepts = slot.Accepts }),
-                examples = new[] { ImageExample, IllustratedExample, SheetExample, PuppetFigureExample, VideoExample, AudioExample }.Select(example => System.Text.Json.JsonDocument.Parse(example).RootElement),
+                examples = new[] { ImageExample, IllustratedExample, SheetExample, PuppetFigureExample, ModelFigureExample, VideoExample, AudioExample }.Select(example => System.Text.Json.JsonDocument.Parse(example).RootElement),
             });
             return TalesCli.Ok;
         }
@@ -801,6 +849,7 @@ internal static class SchemaCommand
         output.Line($"  video  a cutscene video: {string.Join(", ", Media.VideoFormats)}. Plays through Engine video on events; optional \"fallback\" image/sheet shows where video can't play and once playback ends.");
         output.Line("  visual sampling  omit \"sampling\" or use \"nearest\" for pixel art; use \"linear\" for smoothly scaled illustrations.");
         output.Line($"  audio  a sound or music: {string.Join(", ", Media.AudioFormats)}.");
+        output.Line("  model  a 3D figure: a binary glTF (.glb) with a \"figure\" block naming the kind that draws it (`tales schema renderers`).");
         output.Line();
         output.Line("Slots:");
         foreach (Media.Slot slot in Media.Slots)
@@ -814,6 +863,7 @@ internal static class SchemaCommand
         output.Line($"Example illustrated image: {IllustratedExample}");
         output.Line($"Example sheet: {SheetExample}");
         output.Line($"Example puppet figure: {PuppetFigureExample}");
+        output.Line($"Example rigged model figure: {ModelFigureExample}");
         output.Line($"Example video: {VideoExample}");
         output.Line($"Example audio: {AudioExample}");
         output.Line("Fields: `tales schema asset`.");

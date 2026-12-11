@@ -78,6 +78,10 @@ public sealed partial class RuleSetBuilder
                 {
                     CheckFont(definition, source, file);
                 }
+                else if (Media.MediaOf(definition) == "model")
+                {
+                    CheckModel(definition, source, file);
+                }
                 else
                 {
                     CheckImage(definition, source, file);

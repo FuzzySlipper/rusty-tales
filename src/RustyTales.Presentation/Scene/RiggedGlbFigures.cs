@@ -43,7 +43,7 @@ public sealed class RiggedGlbArt : IDisposable
     private RiggedGlbArt(
         RenderResource mesh,
         AnimatedMeshInfo info,
-        IReadOnlySet<string> clips,
+        IReadOnlyDictionary<string, string> clips,
         IReadOnlyList<string> joints,
         float height,
         float facing,
@@ -67,8 +67,8 @@ public sealed class RiggedGlbArt : IDisposable
     /// <summary>How tall the model is in its own units, from its lowest point to its highest.</summary>
     public float ModelHeight => MathF.Max(Info.BoundsMax.Y - Info.BoundsMin.Y, 1e-4f);
 
-    /// <summary>The clip IDs the Engine read from the model's glTF animations.</summary>
-    public IReadOnlySet<string> Clips { get; }
+    /// <summary>The Engine's clip ID for each of the model's glTF animations, by animation name.</summary>
+    public IReadOnlyDictionary<string, string> Clips { get; }
 
     /// <summary>The joint names of the model's skin, in the Engine's joint order.</summary>
     public IReadOnlyList<string> Joints { get; }
@@ -83,15 +83,15 @@ public sealed class RiggedGlbArt : IDisposable
 
     public IReadOnlyDictionary<string, (string Joint, Transform Grip)> Sockets { get; }
 
-    /// <summary>The clip an animation plays, and whether it loops: its entry in <c>figure.clips</c>, else a clip of the same name, looping.</summary>
+    /// <summary>
+    /// The Engine clip an animation plays, and whether it loops: the glTF
+    /// animation its entry in <c>figure.clips</c> names, else the glTF
+    /// animation of the same name, looping.
+    /// </summary>
     public (string Clip, bool Loop)? ClipFor(string animation)
     {
-        if (ClipMap.TryGetValue(animation, out (string Clip, bool Loop) mapped))
-        {
-            return mapped;
-        }
-
-        return Clips.Contains(animation) ? (animation, true) : null;
+        (string name, bool loop) = ClipMap.TryGetValue(animation, out (string Clip, bool Loop) mapped) ? mapped : (animation, true);
+        return Clips.TryGetValue(name, out string? id) ? (id, loop) : null;
     }
 
     /// <summary>Opens the asset's model through the Engine; null when its module is no longer there.</summary>
@@ -137,7 +137,12 @@ public sealed class RiggedGlbArt : IDisposable
             }
         }
 
-        HashSet<string> clips = engine.Animation.ReadClips(mesh).ToArray().Select(clip => clip.Id).ToHashSet(StringComparer.Ordinal);
+        Dictionary<string, string> clips = new(StringComparer.Ordinal);
+        foreach (AnimationClipInfo clip in engine.Animation.ReadClips(mesh).ToArray())
+        {
+            clips.TryAdd(string.IsNullOrEmpty(clip.Name) ? clip.Id : clip.Name, clip.Id);
+        }
+
         string[] joints = engine.Animation.ReadJoints(mesh).ToArray().Select(joint => joint.Id).ToArray();
         return new RiggedGlbArt(mesh, engine.Animation.ReadMeshInfo(mesh), clips, joints, height, facing, clipMap, sockets);
     }

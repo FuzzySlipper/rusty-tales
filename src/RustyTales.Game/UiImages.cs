@@ -20,7 +20,7 @@ internal sealed class UiImages(IEngineContext engine, ModuleLibrary library) : I
     /// <summary>The URL the panels show the asset at, or null when its module can't be opened.</summary>
     public string? Url(ModuleSet set, Definition asset)
     {
-        if (Media.MediaOf(asset) is "video" or "audio" or "font")
+        if (Media.MediaOf(asset) is "video" or "audio" or "font" or "model")
         {
             return null;
         }

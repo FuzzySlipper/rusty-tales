@@ -15,7 +15,7 @@ public static class Media
     public sealed record Slot(string Name, string Description, string Accepts);
 
     /// <summary>The media an asset can be.</summary>
-    public static IReadOnlyList<string> Types { get; } = ["image", "sheet", "video", "audio", "font"];
+    public static IReadOnlyList<string> Types { get; } = ["image", "sheet", "video", "audio", "font", "model"];
 
     /// <summary>How a visual asset is sampled when it is scaled.</summary>
     /// <remarks>Nearest is the default so existing pixel art keeps its authored look.</remarks>
@@ -33,6 +33,9 @@ public static class Media
     /// <summary>The fields only a sheet has.</summary>
     public static IReadOnlyList<string> SheetFields { get; } = ["frame_size", "frame_count", "animations", "faces", "anchor", "height", "puppet", "vdtm", "wardrobe"];
 
+    /// <summary>The fields only a model has.</summary>
+    public static IReadOnlyList<string> ModelFields { get; } = ["figure"];
+
     /// <summary>The regions a wall set draws an area with; the first two are required.</summary>
     public static IReadOnlyList<string> WallRegions { get; } = ["wall", "door", "floor", "ceiling"];
 
@@ -41,7 +44,7 @@ public static class Media
         new("picture", "A picture shown whole: an event's cutscene or illustration, a cell's backdrop, a character's portrait, an icon in a list.",
             "any visual media: an image, a sheet (which plays its first animation, or shows its first frame), a video (played through Engine video on events, with its optional fallback still where video can't play), or a vignette (layered motion plate with parallax pan/zoom/fade, ambient fx, and optional fallback still)"),
         new("figure", "Something standing in the 3D view or in combat: a monster's or class's figure, a cell's prop, a terrain feature.",
-            "a sheet with faces and height, so it can stand on the floor and be flipped to face either way"),
+            "a sheet with faces and height, so it can stand on the floor and be flipped to face either way (drawn as a billboard, or as its VDTM puppet); or a model with a \"figure\" block, drawn by its figure kind (rigged_glb: a skinned glTF turned by yaw)"),
         new("wall_set", "The textures the first-person view builds an area from.",
             "an image with wall and door regions (and optionally floor and ceiling)"),
         new("tileset", "A grid of equal-sized tiles used by a tileset definition to draw 2D overhead areas and tiled combat arenas.",
@@ -82,6 +85,18 @@ public static class Media
         if (media == "font")
         {
             return $"{asset.QualifiedId} is a font, but a {slot} expects visual or audio media.";
+        }
+
+        if (media == "model")
+        {
+            if (slot != "figure")
+            {
+                return $"{asset.QualifiedId} is a 3D model, which only a figure slot draws; {(slot == "wall_set" ? "a wall set" : $"a {slot}")} needs {(slot is "sound" or "music" ? "audio" : "an image or sheet")}.";
+            }
+
+            return json.TryGetProperty("figure", out _)
+                ? null
+                : $"{asset.QualifiedId} is a model used as a figure, so it needs a \"figure\" block: its kind, how tall it stands and the clips it plays.";
         }
 
         if (slot is "sound" or "music")

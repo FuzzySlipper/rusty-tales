@@ -27,10 +27,10 @@ wrong way doesn't build.
 
 | Assembly | References | Holds |
 | --- | --- | --- |
-| `RustyTales.Sdk` | nothing | Public contracts shared by the Kernel, built-in domains and baked native module domains. It holds no types yet. |
+| `RustyTales.Sdk` | nothing | Public contracts shared by the Kernel, built-in domains and baked native module domains. So far it holds `Presentation/RendererKind`, the renderer kind (area or figure) a domain declares. |
 | `RustyTales.Kernel` | `Sdk` | Platform infrastructure with no RPG types and no `Rusty.Engine`: module manifests, kinds, versions, resolution, sources, containers, fetching and the `tales.json` workspace (`Modules/`); the expression language (`Expressions/`); `ITalesRandom`, `DeterministicRandom` and `DiceRoller` (`Random/`); `IStateStore` (`Persistence/`); grid topology and search (`Grids/`); the generator canvas, random scopes, expression scope, noises and fixed-point arithmetic (`Generation/`); and the `PlayFact` base record (`Facts/`). |
 | `RustyTales.Core` | `Kernel`, `Sdk` | The RPG: definitions, rules, characters, combat, campaigns and RPG authoring. Files here keep their `RustyTales.Core.*` namespaces. |
-| `RustyTales.Presentation` | `Rusty.Engine`, `Kernel`, `Sdk`, `Core` | Engine renderers the Game composes: area meshes, sprites, pictures and vignettes, VDTM figures, prefabs, socket attachments, environmental FX, the combat scene and its choreography, the paperdoll and the FX preview stage. Its reference to `Core` is temporary: the renderers read `CampaignRunner`, `CampaignState`, `CombatObservation`, `AreaMap`, `RuleSet` and definitions directly until rendering moves onto Kernel and Sdk contracts. |
+| `RustyTales.Presentation` | `Rusty.Engine`, `Kernel`, `Sdk`, `Core` | Engine renderers the Game composes: the scene's renderer contracts and registry (`Scene/`), area meshes, sprites, pictures and vignettes, VDTM and rigged glTF figures, prefabs, socket attachments, environmental FX, the combat scene and its choreography, the paperdoll and the FX preview stage. Its reference to `Core` is temporary: the renderers read `CampaignRunner`, `CampaignState`, `CombatObservation`, `AreaMap`, `RuleSet` and definitions directly until rendering moves onto Kernel and Sdk contracts. |
 
 `RustyTales.Cli` references `Core`; `RustyTales.Game` references `Core` and
 `Presentation`.
@@ -67,6 +67,49 @@ Session, hosting and recording stay in `RustyTales.Game`: `GameSession`,
 step from the session's screen, runner, module set and combat), `GameAudio.cs`
 and `GameVideo.cs` (which drain the session's sound and video queues). They
 stay in the `RustyTales.Game.Presentation` namespace.
+
+## Scene renderers
+
+What the view window draws is made by renderers chosen by kind, in
+`src/RustyTales.Presentation/Scene/`:
+
+- An `IAreaRenderer` draws the world an area is made of (walls, floor, tiles,
+  or a retained Engine presentation such as a voxel scene it updates itself)
+  and returns the `AreaLayout` the camera fits to. The kind is the area's
+  `renderer`, else `tilemap` for an area with a tilemap, else `edge_walls`
+  (`RendererKinds.AreaKindOf`). `SceneView` keeps one renderer per kind it has
+  shown and calls `Leave` on the old one when the kind changes.
+- An `IFigureRenderer` makes `IFigure`s from a figure-slot asset: combatants and
+  terrain in `CombatScene`, the overhead party token, area props and actors in
+  `SceneView`, and the `Paperdoll`. The kind is a model's `figure.kind`, else
+  `vdtm` for a sheet naming one, else `billboard` (`RendererKinds.FigureKindOf`).
+  A figure is placed (`FigurePose`: ground, yaw, flip, scale), plays named
+  animations, emits its appearances into `SceneFacts`, reports sockets
+  (`FigureSocket`: parent object, joint, grip) that `SocketAttachments` hang
+  equipment on, and retires its handles. Timed motion is the scene's to add on
+  top of `Place`. `BoxFigure` stands in where there is no art.
+- `RendererRegistry` holds the factories by kind; `BuiltIn()` registers
+  `edge_walls`, `tilemap`, `billboard`, `vdtm` and `rigged_glb`, and `Open`
+  makes one scene's `SceneRenderers` over `SceneServices` (the Engine, the
+  scene's `SceneIds` and its `SceneArt`).
+- `SceneIds` hands out every Engine ID a scene uses, in four namespaces
+  (objects, emitters, lights, decals): `Take()` for one, `Reserve(n)` for a
+  block numbered from its start each step. IDs are never reused.
+- `SceneArt` opens module art once per asset content (textures, materials,
+  picture and sheet frames, VDTM puppets, and models through `ModelFor`) and
+  is shared by every renderer.
+
+A native domain baked into Tales registers a renderer by declaring its
+`Sdk.Presentation.RendererKind` (name, subject, description) and calling
+`RendererRegistry.AddArea` or `AddFigure` with a factory, before the scene
+opens. Module validation knows the kinds in `RendererKinds.BuiltIn`; a
+domain's declared kinds join that list once domain registration exists
+(11537). `rigged_glb` (`RiggedGlbFigures.cs`) draws a `model` asset: a skinned
+glTF opened with the Engine `Animation` service, sized to `figure.height`,
+playing the glTF animations `figure.clips` maps, with `figure.sockets` riding
+joints through `MeshJointAttachment`. Core checks a model against its GLB
+(`Rules/GlbModel.cs`, `RuleSetBuilder.Renderers.cs`), and `tales schema
+renderers` lists the kinds.
 
 ## Owners
 

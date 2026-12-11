@@ -68,6 +68,26 @@ public static partial class DefinitionTypes
     /// <summary>The scope a campaign variable's pick draws from, keyed by the variable's qualified ID.</summary>
     public const string VariablePickScope = "tales.campaign.pick";
 
+    /// <summary>A model asset's figure block: what draws it and how it stands, plays and holds things.</summary>
+    internal static readonly ObjectKind FigureFieldKind = new(
+    [
+        new("kind", new TextKind(), true, "The figure renderer that draws the model: \"rigged_glb\", or a kind a native domain registers (`tales schema renderers`)."),
+        new("height", new NumberKind(), true, "How tall the figure stands, in cells, from the model's lowest point to its highest; the model is scaled to it."),
+        new("facing", new NumberKind(), false, "Degrees about +Y that turn the model to look along +Z (glTF's forward). Defaults to 0; 180 for a model authored looking along -Z."),
+        new("clips", new MapKind(new TextKind(), new ObjectKind(
+        [
+            new("clip", new TextKind(), true, "The name of the glTF animation this animation plays."),
+            new("loop", new BooleanKind(), false, "Repeat (true, the default) or play once and hold the last pose."),
+        ])), false, "The figure's animations by name (idle, walk, attack, hit, die, ...) and the glTF animation each plays."),
+        new("sockets", new MapKind(new TextKind(), new ObjectKind(
+        [
+            new("joint", new TextKind(), true, "The name of the skin joint (glTF node) the socket rides."),
+            new("offset", new ListKind(new NumberKind(), 3), false, "[x, y, z] grip position in the joint's space, in model units. Defaults to the joint's origin."),
+            new("rotation", new ListKind(new NumberKind(), 3), false, "[x, y, z] grip rotation in degrees (applied yaw, pitch, roll). Defaults to none."),
+            new("scale", new NumberKind(), false, "Grip scale. Defaults to 1."),
+        ])), false, "Named places on the figure's joints that attachments and effects are held on, such as hand_r, hand_l, head or back. A socket with no entry here falls back to a joint of the same name."),
+    ]);
+
     /// <summary>The asset kinds the presentation draws, each an RGBA PNG.</summary>
     public static DefinitionType Asset { get; } = new(
         "asset",
@@ -77,9 +97,9 @@ public static partial class DefinitionTypes
         + "videos are WebM (.webm), the format the Engine video service plays; audio is Ogg (Vorbis or Opus), WAV or FLAC, the formats the Engine decodes; "
         + "fonts are TrueType (.ttf), OpenType (.otf), WOFF (.woff) or WOFF2 (.woff2), loaded for UI skins through Engine UiFontRequest.",
         [
-            new("media", new EnumKind(Media.Types), true, "What the file is: \"image\" (one picture, optionally with named regions), \"sheet\" (equal frames, optionally animated), \"video\" (a WebM cutscene), \"audio\" (a sound or music) or \"font\" (a UI typeface)."),
+            new("media", new EnumKind(Media.Types), true, "What the file is: \"image\" (one picture, optionally with named regions), \"sheet\" (equal frames, optionally animated), \"video\" (a WebM cutscene), \"audio\" (a sound or music), \"font\" (a UI typeface) or \"model\" (a 3D figure: a binary glTF .glb drawn by its \"figure\" kind)."),
             new("sampling", new EnumKind(Media.SamplingModes), false, "Visual scaling: \"nearest\" keeps pixel art sharp (the default), while \"linear\" smoothly scales illustrated art. Omit it for nearest. A linear sheet frame or named region cut from a larger image needs at least 2 pixels on every cropped axis; use nearest for a one-pixel crop."),
-            new("file", new TextKind(), true, "Path of the file inside this module, with forward slashes: a PNG for an image or sheet; a .webm file for video; an Ogg, WAV or FLAC file for audio; a .ttf, .otf, .woff or .woff2 file for a font."),
+            new("file", new TextKind(), true, "Path of the file inside this module, with forward slashes: a PNG for an image or sheet; a .webm file for video; an Ogg, WAV or FLAC file for audio; a .ttf, .otf, .woff or .woff2 file for a font; a binary glTF (.glb) for a model."),
             new("fallback", new ReferenceKind("asset", "picture"), false, "video only: optional image or sheet asset shown where video can't play (portraits, icons, backdrops) and after a cutscene finishes or is skipped."),
             new("regions", new MapKind(new TextKind(), new ListKind(new IntegerKind(), 4)), false,
                 "image only: named pixel rectangles [x, y, width, height] inside the image. A wall set needs wall and door, and may have floor and ceiling."),
@@ -108,6 +128,10 @@ public static partial class DefinitionTypes
                 "sheet only, with a \"puppet\" or \"vdtm\": the figure's wardrobe params and their choices in order, for example { \"outfit\": [\"leather\", \"plate\", \"robe\"], \"head\": [\"elder\", \"braided\"] }. "
                 + "Wearing a param's nth choice sets the puppet param to n (or selects the matching VDTM wardrobe variant); 0 is the figure's own (no outfit, the base head). "
                 + "A character's look and the item figures' wears name choices from it. `tales puppet export-sheet` writes it from a puppet-studio wardrobe."),
+            new("figure", FigureFieldKind, false,
+                "model only (required): how the model stands as a figure. \"kind\" names the figure renderer that draws it (see `tales schema renderers`); rigged_glb draws a skinned glTF animated by the Engine. "
+                + "It stands \"height\" cells tall from its lowest point, turned \"facing\" degrees about +Y so it looks along +Z; \"clips\" maps the figure's animations (idle, walk, attack, hit, die, or any an action names) to the glTF animations they play; "
+                + "\"sockets\" names the skin joints that equipment, attachments and effects are held on (hand_r, hand_l, head, back), with a grip offset in the joint's space. An animation with no entry plays the glTF animation of the same name when there is one."),
             new("tags", new ListKind(new TextKind()), false, "Words that say what the art is meant for, so pickers can offer it: \"portrait\" puts it in the portrait chooser. They don't limit where it can be used."),
             new("portrait_states", new MapKind(new TextKind(), new ReferenceKind("asset", "picture")), false,
                 "image or sheet only: optional dynamic portrait variants keyed by state or condition ID (such as \"hurt\", \"critical\", \"dead\", \"speaking\", \"guarding\", \"poisoned\"). Resolved automatically from live campaign and combat state with fallback to this base portrait."),
@@ -430,6 +454,7 @@ public static partial class DefinitionTypes
         [
             new("name", new TextKind(), true, "Display name."),
             new("view", new EnumKind(["first_person", "overhead"]), false, "How this area is explored: \"first_person\" (3D first-person dungeon or outdoor view, the default) or \"overhead\" (2D top-down tilemap view with cardinal movement)."),
+            new("renderer", new TextKind(), false, "The area renderer kind that draws it (`tales schema renderers`): \"edge_walls\" (from its map) or \"tilemap\" (from its tilemap), or a kind a native domain registers. Omit it to draw a tilemap area as a tilemap and any other from its map."),
             new("generate", new ObjectKind(
             [
                 new("generator", new ReferenceKind("generator"), true, "The generator (`tales schema generator`) that makes this area's map or tilemap, cells and entries."),

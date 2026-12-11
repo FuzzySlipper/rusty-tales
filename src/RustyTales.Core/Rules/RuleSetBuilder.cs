@@ -54,6 +54,7 @@ public sealed partial class RuleSetBuilder
         builder.CheckActions();
         builder.CheckCombatBehaviors();
         builder.CheckCampaigns();
+        builder.CheckRenderers();
         builder.CheckGenerators();
         builder._rules.Modules = modules;
         return builder._rules;

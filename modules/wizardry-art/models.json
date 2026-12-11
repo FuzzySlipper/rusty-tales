@@ -1,0 +1,25 @@
+[
+  {
+    "type": "asset",
+    "id": "clockwork_sentinel",
+    "media": "model",
+    "file": "models/clockwork_sentinel.glb",
+    "tags": ["figure"],
+    "figure": {
+      "kind": "rigged_glb",
+      "height": 1.0,
+      "clips": {
+        "idle": { "clip": "idle" },
+        "walk": { "clip": "walk" },
+        "attack": { "clip": "attack", "loop": false },
+        "hit": { "clip": "hit", "loop": false },
+        "die": { "clip": "die", "loop": false }
+      },
+      "sockets": {
+        "hand_r": { "joint": "hand_r", "offset": [0.0, -0.03, 0.0] },
+        "hand_l": { "joint": "hand_l", "offset": [0.0, -0.03, 0.0] },
+        "head": { "joint": "head" }
+      }
+    }
+  }
+]

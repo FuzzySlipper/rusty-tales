@@ -51,3 +51,7 @@ edit that marks bare skin. Prompts, seeds and steps are in
 
 - **Fonts (`fonts/KaTeX_*.ttf`, MIT/Expat — see `LICENSE-FONTS.txt`):** `KaTeX_Fraktur-Bold.ttf` (`grimoire_heading_font`), `KaTeX_Main-Regular.ttf` (`grimoire_body_font`), and `KaTeX_Typewriter-Regular.ttf` (`grimoire_mono_font`) from the KaTeX font collection (Khan Academy, Expat/MIT license).
 - **Combat, Spell, Condition, Track, Currency & Reticle Icons (`icons/*.png`):** Original gothic emblems generated via `source/icons/generate_combat_icons.py` and exported/checked via `tales icon export` / `tales icon check` (`source/icons/combat_icons.json`).
+
+## Rigged model figure
+
+- **`clockwork_sentinel` (`models/clockwork_sentinel.glb`, `models.json`):** an original rigged brass automaton built entirely from code by [`source/rigs/clockwork_sentinel/make_rig.py`](source/rigs/clockwork_sentinel/README.md): boxes rigidly skinned to a 17-joint skeleton, three plain materials and five hand-keyed clips (`idle`, `walk`, `attack`, `hit`, `die`). No source art, external rig or third-party animation went into it.

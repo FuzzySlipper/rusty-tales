@@ -110,3 +110,9 @@ python3 modules/wizardry-art/source/icons/make_icons.py export
 # Paint every item at the recorded seeds (or --only war_mace,...), then set "picks" in icons.json and export.
 python3 modules/wizardry-art/source/icons/make_icons.py paint --comfy 192.168.1.20:8188
 ```
+
+## `rigs/clockwork_sentinel`: the rigged model figure
+
+`models/clockwork_sentinel.glb` is built from code alone; see
+[`rigs/clockwork_sentinel/README.md`](rigs/clockwork_sentinel/README.md) to
+regenerate it.
