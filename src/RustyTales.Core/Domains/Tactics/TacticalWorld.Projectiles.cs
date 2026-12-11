@@ -12,11 +12,16 @@ namespace RustyTales.Core.Domains.Tactics;
 /// </summary>
 internal sealed partial class TacticalWorld
 {
-    /// <summary>Looses a shot from <paramref name="source"/> along the line from <paramref name="from"/> through <paramref name="toward"/>, out to <paramref name="range"/> cells.</summary>
+    /// <summary>
+    /// Looses a shot from <paramref name="source"/> along the line from <paramref name="from"/>
+    /// through <paramref name="toward"/>, out to <paramref name="range"/> cells and never short of
+    /// <paramref name="toward"/> (a lane reaches farther to the side than its range ahead).
+    /// </summary>
     public void Loose(Definition source, Actor? by, string? aimed, (int X, int Y) from, (int X, int Y) toward, int range, int cellMs)
     {
         (int dx, int dy) = (toward.X - from.X, toward.Y - from.Y);
         int span = Math.Max(Math.Abs(dx), Math.Abs(dy));
+        range = Math.Max(range, span);
         int stretch = span == 0 ? 0 : (range + span - 1) / span;
         (int X, int Y) end = (from.X + dx * stretch, from.Y + dy * stretch);
         (List<(int X, int Y)> cells, bool blocked) = span == 0 ? ([], false) : Line(from.X, from.Y, end.X, end.Y);

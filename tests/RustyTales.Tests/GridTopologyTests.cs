@@ -386,4 +386,32 @@ public sealed class GridTopologyTests
         // Wall cells at x=5 (y != 2) must not be reachable destinations!
         Assert.DoesNotContain(barrowMove.FreeMoves!, mv => mv.Destination is { X: 5, Y: 0 or 1 or 3 or 4 or 5 });
     }
+
+    [Fact]
+    public void ALinesCellsComeInTheOrderItCrossesThemEitherWay()
+    {
+        // Through a corner, both side cells come before the cell beyond it, in either direction.
+        Assert.Equal([new GridCell(0, 1), new GridCell(1, 0), new GridCell(1, 1)], GridSearch.LineCells(new GridCell(0, 0), new GridCell(1, 1)));
+        Assert.Equal([new GridCell(1, 0), new GridCell(0, 1), new GridCell(0, 0)], GridSearch.LineCells(new GridCell(1, 1), new GridCell(0, 0)));
+
+        // Every line ends at its far cell, and crosses the same cells backwards.
+        for (int x = -3; x <= 3; x++)
+        {
+            for (int y = -3; y <= 3; y++)
+            {
+                if ((x, y) == (0, 0))
+                {
+                    continue;
+                }
+
+                GridCell start = new(0, 0);
+                GridCell end = new(x, y);
+                IReadOnlyList<GridCell> forward = GridSearch.LineCells(start, end);
+                IReadOnlyList<GridCell> back = GridSearch.LineCells(end, start);
+                Assert.Equal(end, forward[^1]);
+                Assert.Equal(start, back[^1]);
+                Assert.Equal(forward.Prepend(start).SkipLast(1).OrderBy(cell => (cell.X, cell.Y)).ToList(), back.OrderBy(cell => (cell.X, cell.Y)).ToList());
+            }
+        }
+    }
 }

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using RustyTales.Cli;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Domains;
@@ -131,6 +132,73 @@ public sealed class TacticsTargetingTests
         SightLine walled = world.Trace(new WorldPoint("tactics-crawler:crypt", 2, 1), new WorldPoint("tactics-crawler:crypt", 2, 0));
         Assert.True(walled.Blocked);
         Assert.Empty(walled.Points);
+    }
+
+    [Fact]
+    public void ADiagonalShotMeetsTheCoverBesideItsCornerBeforeItsTarget()
+    {
+        // The squad, at [1, 2] facing north, shoots up and left at the lead in [0, 1]; the
+        // line runs through the corner beside the cart in [1, 1], which takes the shot.
+        using TempModules modules = new();
+        CampaignRunner runner = OnRidge(modules, (1, 2), "north", ("cart", "cart", 1, 1), ("lead", "slinger", 0, 1));
+        Assert.Single(runner.Execute("act aimed_shot 1 at lead", DeterministicRandom.Shared).OfType<ActionAimedFact>());
+        BodyHitFact hit = Assert.Single(runner.Advance(800, DeterministicRandom.Shared).OfType<BodyHitFact>());
+        Assert.Equal("cart", hit.Struck);
+    }
+
+    [Fact]
+    public void CoverBesideADiagonalsCornerHidesBothWays()
+    {
+        using TempModules modules = new();
+        CampaignRunner runner = OnRidge(modules, (1, 2), "north", ("hedge", "hedge", 1, 1), ("lead", "slinger", 0, 1));
+        Assert.False(Assert.Single(runner.Execute("sight lead", DeterministicRandom.Shared).OfType<SightFact>()).Seen);
+        Assert.False(Assert.Single(runner.Execute("sight lead squad", DeterministicRandom.Shared).OfType<SightFact>()).Seen);
+    }
+
+    [Fact]
+    public void ATravellingShotReachesATargetALaneAdmitsBeyondItsRange()
+    {
+        // One cell ahead and two lanes out: the lane admits [1, 2] from [0, 0] facing east,
+        // and the shot flies the two cells there although its range is one.
+        using TempModules modules = new();
+        CampaignRunner runner = OnRidge(modules, (0, 0), "east", [("lead", "slinger", 1, 2)],
+            ("\"target\": { \"shape\": \"lane\", \"range\": 5, \"lanes\": 1, \"select\": \"centre\" }", "\"target\": { \"shape\": \"lane\", \"range\": 1, \"lanes\": 2, \"cell_ms\": 100 }"));
+        Assert.Equal("lead", Assert.Single(runner.Execute("act aimed_shot 1", DeterministicRandom.Shared).OfType<ActionAimedFact>()).Target);
+        List<PlayFact> facts = runner.Advance(1000, DeterministicRandom.Shared);
+        Assert.Empty(facts.OfType<ProjectileStoppedFact>());
+        BodyHitFact hit = Assert.Single(facts.OfType<BodyHitFact>());
+        Assert.Equal(("lead", (long?)1), (hit.Struck, hit.Projectile));
+    }
+
+    /// <summary>The skirmish started on the ridge with the squad at <paramref name="at"/> and only <paramref name="bodies"/> besides it.</summary>
+    private static CampaignRunner OnRidge(TempModules modules, (int X, int Y) at, string facing, params (string Id, string Body, int X, int Y)[] bodies) =>
+        OnRidge(modules, at, facing, bodies, null);
+
+    private static CampaignRunner OnRidge(TempModules modules, (int X, int Y) at, string facing, (string Id, string Body, int X, int Y)[] bodies, (string Find, string Replace)? targeting)
+    {
+        TacticsMovementTests.CopyFixtures(modules);
+        if (targeting is (string find, string replace))
+        {
+            string rules = Path.Combine(modules.Root, "tactics-rules", "targeting.json");
+            string text = File.ReadAllText(rules);
+            Assert.Contains(find, text, StringComparison.Ordinal);
+            File.WriteAllText(rules, text.Replace(find, replace, StringComparison.Ordinal));
+        }
+
+        string ridge = Path.Combine(modules.Root, "tactics-skirmish", "ridge.json");
+        JsonArray definitions = JsonNode.Parse(File.ReadAllText(ridge))!.AsArray();
+        definitions[0]!["entries"]!["crest"] = new JsonObject { ["at"] = new JsonArray(at.X, at.Y), ["facing"] = facing };
+        JsonArray placed = [new JsonObject { ["id"] = "squad", ["body"] = "tactics-rules:firing_line", ["party"] = true }];
+        foreach ((string id, string body, int x, int y) in bodies)
+        {
+            placed.Add(new JsonObject { ["id"] = id, ["body"] = $"tactics-rules:{body}", ["at"] = new JsonArray(x, y), ["facing"] = "east" });
+        }
+
+        definitions[1]!["bodies"] = placed;
+        File.WriteAllText(ridge, definitions.ToJsonString());
+        (_, CampaignRunner runner) = TacticsMovementTests.Start(Path.Combine(modules.Root, "tactics-skirmish"), modules.Root);
+        runner.Execute("interact", DeterministicRandom.Shared);
+        return runner;
     }
 
     [Fact]
