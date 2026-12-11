@@ -107,7 +107,9 @@ shortcuts (`tales live cmd`, `tales.goto`, `tales.tp`, `tales.event`,
   and compact `fight` (trimmed pathfinding arrays).
 - **Navigation & sight:** `position`, `terrainMap` (2D overhead terrain &
   landmark glyphs with fog-of-war and a legend), `map` (3D edge-wall ASCII map),
-  `mapFog`, `actors`, `interactions`.
+  `mapFog`, `actors`, `objects` (visible area objects with coordinates,
+  `distance`, `bearing`, `adjacent`, and available `verbs` once in reach),
+  `interactions`.
 - **State & progression:** `hud`, `journal` (campaign, location, party,
   HUD status, active/completed quests with step checkmarks, and clues),
   `party`, `packs`, `recipes`, `codex`, `commands`, `campaignActions`,

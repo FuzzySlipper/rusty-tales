@@ -468,7 +468,7 @@ export function createControls(send, ui) {
       ? (view.interactions ?? [])
       : [];
     const reachableObjects = (!busy && !choosing && !view.ended)
-      ? (view.objects ?? [])
+      ? (view.objects ?? []).filter((obj) => obj.adjacent !== false)
       : [];
     const objectButtons = reachableObjects.flatMap((obj) => (obj.verbs ?? [])
       .filter((verb) => verb.available !== false)

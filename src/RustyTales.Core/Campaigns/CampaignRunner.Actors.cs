@@ -894,6 +894,12 @@ public sealed partial class CampaignRunner
         }
 
         string trimmed = target.Trim();
+        if (trimmed.StartsWith("to ", StringComparison.OrdinalIgnoreCase))
+        {
+            trimmed = trimmed[3..].TrimStart();
+        }
+
+        trimmed = StripLeadingArticles(trimmed);
         if (Facings.TryParse(trimmed.ToLowerInvariant(), out Facing requestedDir))
         {
             List<(ActiveActor Actor, Facing Direction)> inDirection = adjacent
@@ -925,30 +931,15 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        foreach ((ActiveActor actor, Facing dir) in adjacent)
+        if (FindMatchingAdjacentActor(adjacent, trimmed) is (ActiveActor matchedActor, Facing matchedDir))
         {
-            if (string.Equals(actor.Id, trimmed, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(actor.Name, trimmed, StringComparison.OrdinalIgnoreCase))
-            {
-                BeginTalk(actor, dir, dice, facts);
-                return;
-            }
-        }
-
-        foreach ((ActiveActor actor, Facing dir) in adjacent)
-        {
-            if (actor.Name.StartsWith(trimmed, StringComparison.OrdinalIgnoreCase))
-            {
-                BeginTalk(actor, dir, dice, facts);
-                return;
-            }
+            BeginTalk(matchedActor, matchedDir, dice, facts);
+            return;
         }
 
         foreach (ActiveActor actor in ActorsInArea())
         {
-            if (string.Equals(actor.Id, trimmed, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(actor.Name, trimmed, StringComparison.OrdinalIgnoreCase)
-                || actor.Name.StartsWith(trimmed, StringComparison.OrdinalIgnoreCase))
+            if (MatchesActorName(trimmed, actor.Id, actor.Name))
             {
                 facts.Add(new RefusedFact($"{actor.Name} is too far away; move adjacent to talk."));
                 return;
