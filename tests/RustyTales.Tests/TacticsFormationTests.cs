@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Domains;
 using RustyTales.Core.Domains.Tactics;
@@ -146,6 +147,38 @@ public sealed class TacticsFormationTests
         FormationFact done = Show("formation");
         Assert.Contains("front-left Hale", Places(done), StringComparison.Ordinal);
         Assert.Contains("commander Rook", Places(done), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void MembersTheIntroRecruitsHaveSavedPositionsBeforeTheFirstCommand()
+    {
+        // The skirmish starts with Hale alone; its intro recruits Pike, then Rook.
+        using TempModules modules = new();
+        TacticsMovementTests.CopyFixtures(modules);
+        string skirmish = Path.Combine(modules.Root, "tactics-skirmish");
+        string campaignFile = Path.Combine(skirmish, "campaign.json");
+        JsonArray definitions = JsonNode.Parse(File.ReadAllText(campaignFile))!.AsArray();
+        JsonObject campaign = definitions.OfType<JsonObject>().Single(definition => (string?)definition["type"] == "campaign");
+        campaign["starting_party"] = new JsonArray("hale");
+        campaign["intro"] = "join_pike";
+        definitions.Add(JsonNode.Parse("""{ "type": "event", "id": "join_pike", "kind": "join", "npc": "pike", "next": "join_rook" }"""));
+        definitions.Add(JsonNode.Parse("""{ "type": "event", "id": "join_rook", "kind": "join", "npc": "rook" }"""));
+        File.WriteAllText(campaignFile, definitions.ToJsonString());
+        (_, CampaignRunner runner) = TacticsMovementTests.Start(skirmish, modules.Root);
+
+        // Before any command, every recruit's position is saved, and the projection reads the same.
+        Assert.Equal(["Hale", "Pike", "Rook"], runner.State.Party.Select(member => member.Name).ToArray());
+        FormationState state = runner.State.Domains.Get(TacticsFormations.Section);
+        Assert.Equal(
+            new SortedDictionary<string, string>(StringComparer.Ordinal) { ["Hale"] = "front-center", ["Pike"] = "front-right", ["Rook"] = "commander" },
+            state.Committed);
+        Assert.Equal(1, runner.FormationRank(runner.State.Party[2]));
+
+        // A reorder as the first command moves nobody: Rook keeps the fixed commander's place.
+        runner.Execute("reorder 1 3", DeterministicRandom.Shared);
+        Assert.Equal("commander", state.Committed["Rook"]);
+        Assert.Equal("front-right", state.Committed["Pike"]);
+        Assert.Equal(1, runner.FormationRank(runner.State.Party.Single(member => member.Name == "Rook")));
     }
 
     [Fact]

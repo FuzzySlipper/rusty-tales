@@ -155,7 +155,9 @@ public sealed partial class CampaignRunner
         EnsureCombat(random);
         try
         {
-            return step();
+            T result = step();
+            Domains.Tactics.PartyFormation.Settle(_rules, _state);
+            return result;
         }
         catch
         {
@@ -298,15 +300,11 @@ public sealed partial class CampaignRunner
         // campaign command scope used after combat completes.
         if (_state.Ended || _state.PendingCombat is not null)
         {
-            List<PlayFact> inCombat = WithDice(random, dice => Execute(command, dice));
-            Domains.Tactics.PartyFormation.Settle(_rules, _state);
-            return inCombat;
+            return WithDice(random, dice => Execute(command, dice));
         }
 
         _state.Commands++;
-        List<PlayFact> facts = WithDice(random, dice => Execute(command, dice));
-        Domains.Tactics.PartyFormation.Settle(_rules, _state);
-        return facts;
+        return WithDice(random, dice => Execute(command, dice));
     }
 
     /// <summary>Runs an authored event chain directly on its own random scope, for dev console testing.</summary>
@@ -318,15 +316,21 @@ public sealed partial class CampaignRunner
             List<PlayFact> facts = [];
             RunChain(evt, dice, facts);
             Lighting.RecordExploredCells();
-            Domains.Tactics.PartyFormation.Settle(_rules, _state);
             return facts;
         });
     }
 
+    /// <summary>
+    /// Runs one of the campaign's own steps (beginning, a command, an event) on its dice
+    /// scope, then stores the party formation's positions for whoever joined or left in it
+    /// (<see cref="Domains.Tactics.PartyFormation.Settle"/>), so no caller sees an unsettled party.
+    /// </summary>
     private T WithDice<T>(ITalesRandom random, Func<DiceRoller, T> step)
     {
         using ITalesRandomStream stream = random.CreateScoped(_state.Seed, $"tales.play.{_state.Commands}");
-        return step(new DiceRoller(random, stream));
+        T result = step(new DiceRoller(random, stream));
+        Domains.Tactics.PartyFormation.Settle(_rules, _state);
+        return result;
     }
 
     private CombatObservation NoCombatObservation() => new(
