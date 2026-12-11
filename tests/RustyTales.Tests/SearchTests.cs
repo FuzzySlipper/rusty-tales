@@ -76,6 +76,9 @@ public sealed class SearchTests
             features[field] = new JsonArray("tale:hall@0,0", gone);
         }
 
+        // So is a key with no area part, and the save still loads.
+        features["opened_cells"]!.AsArray().Add("no-area-here");
+
         saveProblems = [];
         warnings = [];
         CampaignState? kept = SaveFile.Read(Encoding.UTF8.GetBytes(removed.ToJsonString()), "removed-save.json", set, saveProblems, warnings);
@@ -86,7 +89,7 @@ public sealed class SearchTests
         Assert.Contains("tale:hall@0,0", kept.ExploredCells);
         Assert.DoesNotContain(kept.ExploredCells, key => key.StartsWith("removed:", StringComparison.Ordinal));
         Assert.Equal(
-            keyed.Select(field => ("save.dropped", $"$.sections.features.state.{field}[1]")).Order(),
+            keyed.Select(field => ("save.dropped", $"$.sections.features.state.{field}[1]")).Append(("save.dropped", "$.sections.features.state.opened_cells[2]")).Order(),
             warnings.Select(warning => (warning.Rule, warning.JsonPath!)).Order());
         string rewritten = SaveFile.ToJson(kept, set);
         Assert.DoesNotContain("removed:hall", rewritten, StringComparison.Ordinal);

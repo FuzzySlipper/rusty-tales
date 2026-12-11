@@ -97,8 +97,9 @@ public sealed class FeatureState
 /// <c>{ "found_secrets"?, "found_illusions"?, "opened_doors"?: ["module:area|x,y,facing"],
 /// "pressed_triggers"?: ["module:area@trigger:index"], "opened_cells"?, "closed_cells"?,
 /// "explored_cells"?: ["module:area@x,y"], "floor_items"?: [{ "area", "x", "y", "item", "count" }] }</c>,
-/// each left out when empty. An edge or item whose area, map edge or definition
-/// the modules no longer have is dropped with a warning.
+/// each left out when empty. An entry the modules no longer have (its area,
+/// map edge or item) or that isn't in this shape is dropped with a warning,
+/// and the rest of the save loads.
 /// </summary>
 public sealed class FeaturesSection : StateSection<FeatureState>
 {
@@ -144,13 +145,13 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         FeatureState state = new();
         if (json.ValueKind != JsonValueKind.Object)
         {
-            context.Error("$", "The features state must be an object.");
+            context.Dropped("$", "The features state must be an object.");
             return state;
         }
 
         foreach (JsonProperty property in json.EnumerateObject().Where(property => !Fields.Contains(property.Name)))
         {
-            context.Error($"$.{property.Name}", $"'{property.Name}' is not a features field. Fields: {string.Join(", ", Fields)}.");
+            context.Dropped($"$.{property.Name}", $"'{property.Name}' is not a features field. Fields: {string.Join(", ", Fields)}.");
         }
 
         RuleSet rules = CampaignContext.RulesOf(context.Definitions);
@@ -195,7 +196,7 @@ public sealed class FeaturesSection : StateSection<FeatureState>
 
         if (entries.ValueKind != JsonValueKind.Array)
         {
-            context.Error($"$.{field}", $"{field} must be an array of keys.");
+            context.Dropped($"$.{field}", $"{field} must be an array of keys.");
             return;
         }
 
@@ -208,7 +209,7 @@ public sealed class FeaturesSection : StateSection<FeatureState>
             int separator = key?.IndexOf('@') ?? -1;
             if (key is null || separator <= 0 || separator == key.Length - 1)
             {
-                context.Error(at, $"A {field} key must be '<area qualified ID>@<place in the area>', such as \"tale:hall@1,2\".");
+                context.Dropped(at, $"A {field} key must be '<area qualified ID>@<place in the area>', such as \"tale:hall@1,2\".");
                 continue;
             }
 
@@ -231,7 +232,7 @@ public sealed class FeaturesSection : StateSection<FeatureState>
 
         if (entries.ValueKind != JsonValueKind.Array)
         {
-            context.Error($"$.{field}", $"{field} must be an array of area edge keys such as \"tale:hall|1,0,west\".");
+            context.Dropped($"$.{field}", $"{field} must be an array of area edge keys such as \"tale:hall|1,0,west\".");
             return;
         }
 
@@ -245,7 +246,7 @@ public sealed class FeaturesSection : StateSection<FeatureState>
             if (key is null || separator <= 0 || separator == key.Length - 1 || key.IndexOf('|', separator + 1) >= 0
                 || !AreaEdge.TryParse(key[(separator + 1)..], out AreaEdge parsed))
             {
-                context.Error(at, $"A {field} key must be '<area qualified ID>|<x>,<y>,<facing>'; facing is north, east, south or west.");
+                context.Dropped(at, $"A {field} key must be '<area qualified ID>|<x>,<y>,<facing>'; facing is north, east, south or west.");
                 continue;
             }
 
@@ -282,7 +283,7 @@ public sealed class FeaturesSection : StateSection<FeatureState>
 
         if (entries.ValueKind != JsonValueKind.Array)
         {
-            context.Error("$.floor_items", "floor_items must be an array of floor item stacks.");
+            context.Dropped("$.floor_items", "floor_items must be an array of floor item stacks.");
             return;
         }
 
@@ -298,7 +299,7 @@ public sealed class FeaturesSection : StateSection<FeatureState>
                 || !entry.TryGetProperty("y", out JsonElement yJson) || yJson.ValueKind != JsonValueKind.Number || !yJson.TryGetInt32(out int y)
                 || !entry.TryGetProperty("count", out JsonElement countJson) || countJson.ValueKind != JsonValueKind.Number || !countJson.TryGetInt32(out int count) || count < 1)
             {
-                context.Error(at, "A floor item stack must be { \"area\", \"x\", \"y\", \"item\", \"count\" } with whole-number cells and a count of at least 1.");
+                context.Dropped(at, "A floor item stack must be { \"area\", \"x\", \"y\", \"item\", \"count\" } with whole-number cells and a count of at least 1.");
                 continue;
             }
 
@@ -308,7 +309,14 @@ public sealed class FeaturesSection : StateSection<FeatureState>
                 continue;
             }
 
-            if (CharacterFile.ReadItemCopy(itemJson, $"{at}.item", rules, context.Error, context.Dropped) is ItemCopy copy)
+            bool dropped = false;
+            void Drop(string path, string message)
+            {
+                dropped = true;
+                context.Dropped(path, message);
+            }
+
+            if (CharacterFile.ReadItemCopy(itemJson, $"{at}.item", rules, Drop, Drop) is ItemCopy copy && !dropped)
             {
                 destination.Add(new FloorItem { Area = area, X = x, Y = y, Copy = copy, Count = count });
             }
