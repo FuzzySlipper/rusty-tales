@@ -8,12 +8,13 @@ public static partial class DefinitionTypes
 {
     public static DefinitionType Figure { get; } = new(
         "figure",
-        "How a monster, class, item, terrain, spell, condition, action, track, currency or event looks: the sprite drawn for it in combat and in the 3D view, what an item puts on "
+        "How a monster, class, tactics body, item, terrain, spell, condition, action, track, currency or event looks: the sprite drawn for it in combat and in the 3D view, what an item puts on "
         + "a character's figure, or the UI icon drawn for a spell, condition, action, track, currency or map event. Rulesets carry no art, so figures live in a campaign or extension that requires both the ruleset and an assets module. "
-        + "Give exactly one subject field (monster, class, item, terrain with combat, spell, condition, action, track, currency, or event); a module set has at most one figure for each.",
+        + "Give exactly one subject field (monster, class, body, item, terrain with combat, spell, condition, action, track, currency, or event); a module set has at most one figure for each.",
         [
             new("monster", new ReferenceKind("monster"), false, "The monster it draws."),
             new("class", new ReferenceKind("class"), false, "The class it draws (for every character of the class, unless the character's look names its own sheet)."),
+            new("body", new ReferenceKind("body"), false, "The tactics body it draws in a real-time area: every body placed with it that isn't the party. Its steps, turns and knockbacks move the figure, and its timed actions play the figure's windup, commit, effect and recovery animations."),
             new("item", new ReferenceKind("item"), false, "The item it shows: with wears, what it dresses its wearer in; with icon, how inventories draw it. An item figure has no sprite."),
             new("spell", new ReferenceKind("spell"), false, "The spell it binds an icon to (displayed on combat action buttons, spellbooks, and sheets)."),
             new("condition", new ReferenceKind("condition"), false, "The status condition it binds an icon to (displayed on party cards, combat rosters, and sheets)."),
@@ -23,7 +24,7 @@ public static partial class DefinitionTypes
             new("event", new ReferenceKind("event"), false, "The campaign event it binds a map/journal marker icon to."),
             new("combat", new ReferenceKind("combat"), false, "With terrain: the combat definition whose field declares it."),
             new("terrain", new TextKind(), false, "A terrain key the combat's field declares, for example \"#\": the sprite stands on every cell of it."),
-            new("sprite", new ReferenceKind("asset", "figure"), false, "The sheet that draws it (a figure slot). Monster, class and terrain figures need it."),
+            new("sprite", new ReferenceKind("asset", "figure"), false, "The sheet that draws it (a figure slot). Monster, class, body and terrain figures need it."),
             new("icon", new ReferenceKind("asset", "picture"), false, "A small picture for lists, such as the combat roster or, for an item, its inventory tile (a picture slot)."),
             new("unknown_sprite", new ReferenceKind("asset", "figure"), false, "With monster: optional silhouette or generic figure sheet drawn in combat while the monster's group is unidentified."),
             new("unknown_icon", new ReferenceKind("asset", "picture"), false, "With monster: optional icon picture shown in lists while the monster's group is unidentified."),

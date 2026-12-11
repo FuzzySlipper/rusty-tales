@@ -22,8 +22,10 @@ public sealed partial class RuleSetBuilder
         bool hasDamageType = json.TryGetProperty("damage_type", out JsonElement dmgTypeEl);
         bool hasCondition = json.TryGetProperty("condition", out _);
         bool hasDefaults = json.TryGetProperty("defaults", out JsonElement defaultsEl) && defaultsEl.GetBoolean();
+        bool hasTimedAction = json.TryGetProperty("timed_action", out _);
 
-        int subjects = (hasAction ? 1 : 0)
+        int subjects = (hasTimedAction ? 1 : 0)
+            + (hasAction ? 1 : 0)
             + (hasSpell ? 1 : 0)
             + (hasItem ? 1 : 0)
             + (hasDamageType ? 1 : 0)
@@ -32,8 +34,20 @@ public sealed partial class RuleSetBuilder
 
         if (subjects != 1)
         {
-            Error(cue, "fx_cue.subject", "$", "An fx_cue binds combat FX to exactly one subject: give one of \"action\", \"spell\", \"item\", \"damage_type\", \"condition\", or \"defaults\": true.");
+            Error(cue, "fx_cue.subject", "$", "An fx_cue binds combat FX to exactly one subject: give one of \"action\", \"spell\", \"item\", \"damage_type\", \"condition\", \"timed_action\", or \"defaults\": true.");
             return;
+        }
+
+        List<string> beats = DefinitionTypes.FxActionBeats.Where(beat => json.TryGetProperty(beat, out _)).ToList();
+        if (hasTimedAction)
+        {
+            CheckTimedActionCue(cue, beats);
+            return;
+        }
+
+        foreach (string beat in beats)
+        {
+            Error(cue, "fx_cue.phase", $"$.{beat}", $"\"{beat}\" is a timed action's beat: only an fx_cue with \"timed_action\" gives it.");
         }
 
         bool hasCast = json.TryGetProperty("cast", out JsonElement castEl);
@@ -129,6 +143,66 @@ public sealed partial class RuleSetBuilder
         }
 
         targetMap[subject] = cue;
+    }
+
+    /// <summary>A timed action's cue gives beats for its phases and nothing else; one cue for each action.</summary>
+    private void CheckTimedActionCue(Definition cue, List<string> beats)
+    {
+        foreach (string combat in new[] { "cast", "travel", "impact", "heal", "aura" })
+        {
+            if (cue.Json.TryGetProperty(combat, out _))
+            {
+                Error(cue, "fx_cue.phase", $"$.{combat}", $"A timed_action fx_cue gives beats for the action's phases (windup, commit, effect, recovery) and its hit, not \"{combat}\".");
+            }
+        }
+
+        if (beats.Count == 0)
+        {
+            Error(cue, "fx_cue.empty", "$", "A timed_action fx_cue must give at least one beat: \"windup\", \"commit\", \"effect\", \"recovery\" or \"hit\".");
+            return;
+        }
+
+        foreach (string beat in beats)
+        {
+            JsonElement phase = cue.Json.GetProperty(beat);
+            string path = $"$.{beat}";
+            if (phase.TryGetProperty("socket", out JsonElement socket) && !DefinitionIds.IsValid(socket.GetString()!))
+            {
+                Error(cue, "fx_cue.socket", $"{path}.socket", $"Socket name '{socket.GetString()}' must use lowercase letters, digits and underscores.");
+            }
+
+            if (beat == "hit" && phase.TryGetProperty("lunge", out _))
+            {
+                Error(cue, "fx_cue.lunge", $"{path}.lunge", "The hit beat plays where the blow lands, at the struck body: it has no lunge.");
+            }
+            else if (phase.TryGetProperty("lunge", out JsonElement lunge) && lunge.GetDouble() is < 0 or > 1)
+            {
+                Error(cue, "fx_cue.lunge", $"{path}.lunge", $"{beat}.lunge is how far the figure punches forward, from 0 to 1 cell.");
+            }
+
+            if (phase.TryGetProperty("decal_duration", out JsonElement decal) && decal.GetDouble() < 0)
+            {
+                Error(cue, "fx_cue.duration", $"{path}.decal_duration", $"{beat}.decal_duration must be >= 0.");
+            }
+
+            if (!phase.TryGetProperty("fx", out _) && !phase.TryGetProperty("sound", out _) && !phase.TryGetProperty("lunge", out _))
+            {
+                Error(cue, "fx_cue.empty", path, $"The {beat} beat plays nothing: give it \"fx\", \"sound\" or \"lunge\".");
+            }
+        }
+
+        if (!_rules.References.TryGetValue((cue, "$.timed_action"), out Definition? action))
+        {
+            return;
+        }
+
+        if (_rules.TimedActionFxCues.TryGetValue(action, out Definition? earlier))
+        {
+            Error(cue, "fx_cue.duplicate", "$.timed_action", $"{action.QualifiedId} already has a timed_action fx_cue ({earlier.QualifiedId}).");
+            return;
+        }
+
+        _rules.TimedActionFxCues[action] = cue;
     }
 
     private void CheckFxCastPhase(Definition cue, string path, JsonElement phase)

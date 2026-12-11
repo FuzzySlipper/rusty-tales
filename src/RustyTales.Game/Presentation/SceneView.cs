@@ -1,3 +1,4 @@
+using RustyTales.Kernel.Facts;
 using RustyTales.Core.Domains;
 using System.Numerics;
 using System.Text.Json;
@@ -29,8 +30,8 @@ internal sealed class SceneView : IDisposable
 
     private const double FieldOfView = 70;
     private const double OverheadPitch = 72;
-    // Smooth step and turn transitions over 5 ticks (~165ms at 30 Hz).
-    private const int CameraTweenSteps = 5;
+    /// <summary>How long the camera glides over a step or turn that has no timed motion of its own (a turn-based area's).</summary>
+    private const double CameraGlideSeconds = 0.165;
     private static readonly IReadOnlyDictionary<string, int> NoWardrobe = new Dictionary<string, int>();
 
     /// <summary>The UI anchor the camera follows: the DOM's view panel.</summary>
@@ -91,12 +92,27 @@ internal sealed class SceneView : IDisposable
     private string? _areaKey;
     private string? _figuresKey;
     private string? _cameraAreaId;
-    private Vector3 _cameraFrom;
-    private Vector3 _cameraTo;
-    private double _yawFrom;
-    private double _yawTo;
-    private int _cameraTweenStep;
-    private bool _hasCameraPose;
+
+    /// <summary>Where the area camera glides from and to, on world time; null until an area shows.</summary>
+    private CameraGlide? _glide;
+
+    /// <summary>The next camera sample breaks from the last (a teleport, a new area, back from combat).</summary>
+    private bool _cameraCut = true;
+
+    /// <summary>World time at the end of this update's admitted steps, in seconds: the camera's sample time and the glides' clock.</summary>
+    private double _worldSeconds;
+
+    /// <summary>World time this update admitted (0 while the world holds).</summary>
+    private double _admittedSeconds;
+
+    private double _stepSeconds = 1.0 / 30.0;
+
+    /// <summary>The overhead party leader's glide a tween still has to start, after the publish that places it.</summary>
+    private bool _leaderTweenPending;
+    private readonly TacticalFigures _tactical;
+
+    /// <summary>How many appearances and joint attachments the scene published before the tactics bodies', so they can be emitted again alone.</summary>
+    private (int Appearances, int Attachments) _tacticalFrom;
     private IFigure? _partyLeader;
     private string? _partyLeaderKey;
     private bool _partyLeaderFacingRight = true;
@@ -166,11 +182,21 @@ internal sealed class SceneView : IDisposable
             _art.TextureFor,
             (set, sound) => _activeSession?.EnqueueSfx(set, sound));
         _combat = new CombatScene(engine.Graphics, _ids, _plain, _renderers, _attachmentHost, _combatChoreography);
+        _tactical = new TacticalFigures(
+            engine,
+            _ids,
+            _renderers,
+            new CombatChoreography(engine, _ids, _fx, _art.TextureFor),
+            (set, sound) => _activeSession?.EnqueueSfx(set, sound),
+            _partyProjectileAppearance,
+            _hostileProjectileAppearance);
         _paperdoll = new Paperdoll(engine, _renderers, _attachmentHost);
         _partyLeaderAttachments = new SocketAttachments(_attachmentHost, _ids);
     }
 
     internal CombatChoreography CombatChoreography => _combatChoreography;
+
+    internal TacticalFigures Tactical => _tactical;
 
     internal PrefabRenderer Prefabs => _prefabs;
 
@@ -186,10 +212,22 @@ internal sealed class SceneView : IDisposable
         _ = _art.VdtmShader;
     }
 
+    /// <summary>
+    /// Takes this update's world time: where its admitted steps end, and how much they
+    /// admitted. Call at the start of every update, before <see cref="Show"/> and <see cref="Tick"/>.
+    /// </summary>
+    public void Advance(ulong simulationStep, uint admittedSteps, double stepSeconds)
+    {
+        _stepSeconds = stepSeconds > 0 ? stepSeconds : _stepSeconds;
+        _worldSeconds = (simulationStep + admittedSteps) * stepSeconds;
+        _admittedSeconds = admittedSteps * stepSeconds;
+    }
+
     /// <summary>Shows the session: the area around the party while playing, the fight on the combat screen, nothing otherwise.</summary>
     public void Show(GameSession session)
     {
         _activeSession = session;
+        List<PlayFact> news = session.TakeSceneFacts();
         _lights.ShowCampaign(session.Campaign);
         List<AppearanceFact> facts = [];
         List<MeshJointAttachment> jointAttachments = [];
@@ -214,8 +252,8 @@ internal sealed class SceneView : IDisposable
             StopPicture();
             _vignette.Stop();
             RetirePartyLeader();
-            _hasCameraPose = false;
-            _cameraAreaId = null;
+            _tactical.Clear();
+            ForgetCamera();
 
             _fxPreview.Show(_camera, facts);
             PublishScene(facts, jointAttachments);
@@ -227,6 +265,7 @@ internal sealed class SceneView : IDisposable
             _prefabs.ReleaseRetired();
             _paperdoll.ReleaseRetired();
             _partyLeaderAttachments.ReleaseRetired();
+            _tactical.ReleaseRetired();
             ReleaseRetired();
             return;
         }
@@ -283,19 +322,27 @@ internal sealed class SceneView : IDisposable
                 ShowFloorItems(runner, state.Area, facts, dark, isOverhead, lighting);
                 ShowActors(rules, session.Set, runner, state, scene, dark, lighting);
                 ShowProjectiles(runner, state.Area, facts, dark, isOverhead, lighting);
+
+                // The party's own timed move (a real-time area's step, turn or push) carries the camera over its length.
+                float facingRadians = (int)state.Facing * MathF.PI / 2f;
+                Vector3 ahead = new(MathF.Sin(facingRadians), 0f, -MathF.Cos(facingRadians));
+                Vector3 eye = new(state.X + 0.5f, Floor(state.X, state.Y) + layout.EyeHeight, state.Y + 0.5f);
+                _tactical.Show(new AreaScene(rules, session.Set, runner, state.Area, isOverhead ? AreaViewMode.Overhead : AreaViewMode.FirstPerson, dark, lighting), news, GroundUnder, eye, ahead);
+                TacticalFigures.PartyMove? party = _tactical.Party;
+                int partyX = party?.X ?? state.X;
+                int partyY = party?.Y ?? state.Y;
+                Facing partyFacing = party?.Facing ?? state.Facing;
                 if (isOverhead)
                 {
                     _eyeOverGround = null;
-                    SetOverheadCamera(state.Area.QualifiedId, new Vector3(state.X + 0.5f, 0f, state.Y + 0.5f), state.Facing);
-                    _lights.Carry(CurrentCameraEye());
+                    SetOverheadCamera(state.Area.QualifiedId, new Vector3(partyX + 0.5f, 0f, partyY + 0.5f), partyFacing, party);
                     ShowPartyLeader(rules, session.Set, runner, state, facts, jointAttachments);
-                    FitOverheadCamera(force: true);
                 }
                 else
                 {
                     RetirePartyLeader();
                     _eyeOverGround = layout.SmoothGround ? layout.EyeHeight : null;
-                    SetFirstPersonCamera(state.Area.QualifiedId, new Vector3(state.X + 0.5f, Floor(state.X, state.Y) + layout.EyeHeight, state.Y + 0.5f), (int)state.Facing * 90);
+                    SetFirstPersonCamera(state.Area.QualifiedId, new Vector3(partyX + 0.5f, Floor(partyX, partyY) + layout.EyeHeight, partyY + 0.5f), (int)partyFacing * 90, party);
                 }
 
                 // The inventory covers the view with the member's paperdoll; the picture would draw over it.
@@ -344,11 +391,19 @@ internal sealed class SceneView : IDisposable
                         StopPicture();
                     }
                 }
+
+                // Last, so an FX ending between publishes can emit them again alone.
+                _tacticalFrom = (facts.Count, jointAttachments.Count);
+                if (!paperdoll)
+                {
+                    _tactical.Emit(scene);
+                }
             }
         }
 
         if (!_showingArea)
         {
+            _tactical.Clear();
             _fx.Clear();
             _prefabs.Clear();
 
@@ -381,18 +436,22 @@ internal sealed class SceneView : IDisposable
             StopPicture();
             _vignette.Stop();
             RetirePartyLeader();
-            _hasCameraPose = false;
-            _cameraAreaId = null;
+            ForgetCamera();
         }
 
         PublishScene(facts, jointAttachments);
         _frames.Published();
+
+        // Timed moves start from what was shown before this publish, so they start after it.
+        _tactical.StartTweens();
+        StartLeaderTween();
         _combat.ReleaseRetired();
         _fx.ReleaseRetired();
         _vignette.ReleaseRetired();
         _prefabs.ReleaseRetired();
         _paperdoll.ReleaseRetired();
         _partyLeaderAttachments.ReleaseRetired();
+        _tactical.ReleaseRetired();
         ReleaseRetired();
     }
 
@@ -410,7 +469,7 @@ internal sealed class SceneView : IDisposable
     }
 
     /// <summary>
-    /// Fits the combat camera, steps first-person camera transitions and advances animations; call in every update.
+    /// Fits the combat camera, publishes the area camera's sample and advances animations; call in every update.
     /// The renderer shows a playback's frame as of the latest snapshot, so when any frame changes
     /// the same snapshot is published again.
     /// </summary>
@@ -435,20 +494,24 @@ internal sealed class SceneView : IDisposable
             changed |= _paperdoll.Tick(_frames);
         }
 
+        bool emitTactical = false;
         if (_showingArea)
         {
-            if (_showingOverhead)
+            PublishAreaCamera();
+            if (_showingOverhead && _partyLeader is IFigure leader)
             {
-                changed |= StepOverheadCamera();
-                changed |= FitOverheadCamera();
-                if (_partyLeader is IFigure leader)
+                // A solid leader walks while the party moves and stands idle when it stops.
+                if (leader.Solid)
                 {
-                    changed |= leader.Tick(_frames);
+                    leader.Play(Gliding && leader.HasAnimation("walk") ? "walk" : "idle", loop: true);
                 }
+
+                changed |= leader.Tick(_frames);
             }
-            else
+
+            if (!_showingPaperdoll)
             {
-                StepFirstPersonCamera();
+                changed |= _tactical.Tick((float)_admittedSeconds, _frames, out emitTactical);
             }
 
             if (_picturePlayback is SpritePlayback picture)
@@ -492,60 +555,32 @@ internal sealed class SceneView : IDisposable
             _frames.Published();
             _combat.ReleaseRetired();
         }
+        else if (emitTactical)
+        {
+            // A phase FX ended: the tactics bodies and their FX are emitted again over what else shows.
+            List<AppearanceFact> facts = [.. _published.AsSpan(0, Math.Min(_tacticalFrom.Appearances, _published.Length))];
+            List<MeshJointAttachment> jointAttachments = [.. _publishedAttachments.AsSpan(0, Math.Min(_tacticalFrom.Attachments, _publishedAttachments.Length))];
+            _tactical.Emit(new SceneFacts(facts, jointAttachments));
+            PublishScene(facts, jointAttachments);
+            _frames.Published();
+            _tactical.ReleaseRetired();
+        }
         else if (changed)
         {
             _engine.Graphics.PublishChanges(new AppearanceChangesRequest(_published, Array.Empty<ulong>(), _publishedAttachments));
         }
     }
 
-    /// <summary>Smoothly eases adjacent first-person steps and turns; snaps on area changes or teleports.</summary>
-    private void SetFirstPersonCamera(string areaId, Vector3 targetEye, double targetYaw)
+    /// <summary>
+    /// Glides the first-person camera to <paramref name="targetEye"/> and <paramref name="targetYaw"/> (degrees):
+    /// over the party's timed move when one carries it, else over a short ease; cuts on area changes and teleports.
+    /// </summary>
+    private void SetFirstPersonCamera(string areaId, Vector3 targetEye, double targetYaw, TacticalFigures.PartyMove? move)
     {
-        if (!_hasCameraPose || _cameraAreaId != areaId || Vector3.Distance(CurrentCameraEye(), targetEye) > 1.5f)
-        {
-            _cameraAreaId = areaId;
-            _cameraFrom = targetEye;
-            _cameraTo = targetEye;
-            _yawFrom = targetYaw;
-            _yawTo = targetYaw;
-            _cameraTweenStep = CameraTweenSteps;
-            _hasCameraPose = true;
-            _engine.CameraView.UpdateCamera(new CameraUpdateRequest(_camera, Camera(new CameraPose(targetEye, 0, targetYaw))));
-            _sceneEye.Position = targetEye;
-            _lights.Carry(targetEye);
-            return;
-        }
-
-        Vector3 currentEye = CurrentCameraEye();
-        double currentYaw = CurrentCameraYaw();
-        if (Vector3.DistanceSquared(currentEye, targetEye) < 1e-6f && Math.Abs(ShortestAngleDelta(currentYaw, targetYaw)) < 1e-4)
-        {
-            _lights.Carry(currentEye);
-            return;
-        }
-
-        _cameraFrom = currentEye;
-        _cameraTo = targetEye;
-        _yawFrom = currentYaw;
-        _yawTo = currentYaw + ShortestAngleDelta(currentYaw, targetYaw);
-        _cameraTweenStep = 0;
+        AimCamera(areaId, targetEye, targetYaw, 1.5f, move);
     }
 
-    private void StepFirstPersonCamera()
-    {
-        if (!_hasCameraPose || _cameraTweenStep >= CameraTweenSteps)
-        {
-            return;
-        }
-
-        _cameraTweenStep++;
-        Vector3 eye = CurrentCameraEye();
-        _engine.CameraView.UpdateCamera(new CameraUpdateRequest(_camera, Camera(new CameraPose(eye, 0, CurrentCameraYaw()))));
-        _sceneEye.Position = eye;
-        _lights.Carry(eye);
-    }
-
-    private void SetOverheadCamera(string areaId, Vector3 targetGround, Facing facing)
+    private void SetOverheadCamera(string areaId, Vector3 targetGround, Facing facing, TacticalFigures.PartyMove? move)
     {
         _partyLeaderFacing = facing;
         if (facing == Facing.East)
@@ -557,91 +592,84 @@ internal sealed class SceneView : IDisposable
             _partyLeaderFacingRight = false;
         }
 
-        if (!_hasCameraPose || _cameraAreaId != areaId || Vector3.Distance(CurrentCameraEye(), targetGround) > 1.6f)
+        CameraGlide? before = _glide;
+        AimCamera(areaId, targetGround, 0, 1.6f, move);
+        _leaderTweenPending |= _glide != before && !_cameraCut;
+    }
+
+    /// <summary>
+    /// Starts a glide to <paramref name="target"/>, or keeps the one under way when it already
+    /// goes there. A glide the party's own move times lasts what is left of the move.
+    /// </summary>
+    private void AimCamera(string areaId, Vector3 target, double yaw, float teleport, TacticalFigures.PartyMove? move)
+    {
+        (Vector3 eye, double currentYaw) = CameraAt(_worldSeconds);
+        if (_glide is not CameraGlide glide || _cameraAreaId != areaId || Vector3.Distance(eye, target) > teleport + 0.01f)
         {
             _cameraAreaId = areaId;
-            _cameraFrom = targetGround;
-            _cameraTo = targetGround;
-            _yawFrom = 0;
-            _yawTo = 0;
-            _cameraTweenStep = CameraTweenSteps;
-            _hasCameraPose = true;
+            _glide = new CameraGlide(target, target, yaw, yaw, _worldSeconds, 0, false, null);
+            _cameraCut = true;
             return;
         }
 
-        Vector3 current = CurrentCameraEye();
-        if (Vector3.DistanceSquared(current, targetGround) < 1e-6f)
+        bool sameTarget = Vector3.DistanceSquared(glide.To, target) < 1e-6f && Math.Abs(ShortestAngleDelta(glide.ToYaw, yaw)) < 1e-4;
+        if (move is not null ? glide.Key == move.Key : sameTarget)
         {
             return;
         }
 
-        _cameraFrom = current;
-        _cameraTo = targetGround;
-        _cameraTweenStep = 0;
+        double seconds = move is null ? CameraGlideSeconds : Math.Max(0, move.Seconds - move.Elapsed);
+        _glide = new CameraGlide(eye, target, currentYaw, currentYaw + ShortestAngleDelta(currentYaw, yaw), _worldSeconds, seconds, move is not null, move?.Key);
     }
 
-    private bool StepOverheadCamera()
+    /// <summary>The area camera starts over: the next area it shows, it cuts to.</summary>
+    private void ForgetCamera()
     {
-        if (!_hasCameraPose || _cameraTweenStep >= CameraTweenSteps)
-        {
-            if (_partyLeader is { Solid: true } resting)
-            {
-                resting.Play("idle", loop: true);
-            }
-
-            return false;
-        }
-
-        _cameraTweenStep++;
-        FitOverheadCamera(force: true);
-        Vector3 spot = CurrentCameraEye();
-        _lights.Carry(spot);
-
-        if (_partyLeader is not IFigure leader)
-        {
-            return false;
-        }
-
-        // A solid leader walks while the party moves and stands idle when it stops.
-        if (leader.Solid)
-        {
-            leader.Play(_cameraTweenStep < CameraTweenSteps && leader.HasAnimation("walk") ? "walk" : "idle", loop: true);
-        }
-
-        leader.Place(PartyLeaderPose(spot, leader));
-        SceneFacts moved = new();
-        leader.Emit(true, moved);
-        bool updated = false;
-        foreach (AppearanceFact fact in moved.Appearances)
-        {
-            for (int i = 0; i < _published.Length; i++)
-            {
-                if (_published[i].ObjectId == fact.ObjectId)
-                {
-                    _published[i] = _published[i] with { Transform = fact.Transform };
-                    updated = true;
-                }
-            }
-        }
-
-        return updated;
+        _glide = null;
+        _cameraAreaId = null;
+        _cameraCut = true;
+        _leaderTweenPending = false;
     }
 
-    private bool FitOverheadCamera(bool force = false)
+    /// <summary>Whether the area camera is still gliding at world time.</summary>
+    private bool Gliding => _glide is CameraGlide glide && _worldSeconds < glide.Start + glide.Seconds;
+
+    /// <summary>
+    /// Publishes the area camera as a sample at this update's world time: the Engine
+    /// interpolates between samples at every presented frame, one step behind, and
+    /// holds when world time does. Fits the overhead camera to the view's shape.
+    /// </summary>
+    private void PublishAreaCamera()
     {
-        if (_overheadLayout is not AreaLayout tilemap)
+        if (_glide is null)
         {
-            return false;
+            return;
         }
 
+        (Vector3 eye, double yaw) = CameraAt(_worldSeconds);
+        CameraDescriptor descriptor;
+        if (_overheadLayout is AreaLayout tilemap)
+        {
+            CameraPose pose = OverheadPose(tilemap, eye, out double orthoHeight);
+            descriptor = OrthographicCamera(pose, orthoHeight);
+            _sceneEye.Position = pose.Position;
+        }
+        else
+        {
+            descriptor = Camera(new CameraPose(eye, 0, yaw));
+            _sceneEye.Position = eye;
+        }
+
+        _lights.Carry(eye);
+        _engine.CameraView.UpdateCameraSample(new CameraSampleRequest(_camera, descriptor, _worldSeconds, _stepSeconds, CameraInterpolation.Pose, (byte)(_cameraCut ? 1 : 0)));
+        _cameraCut = false;
+    }
+
+    /// <summary>The overhead camera over <paramref name="focus"/>: held inside the map where the map is wider than the view.</summary>
+    private CameraPose OverheadPose(AreaLayout tilemap, Vector3 focus, out double orthoHeight)
+    {
         CameraViewportAnchorReadout anchor = _engine.CameraView.ReadViewportAnchor(new(ViewAnchor));
         CameraSurfaceReadout surface = _engine.CameraView.ReadSurface();
-        if (!force && _viewRevision == anchor.Revision)
-        {
-            return false;
-        }
-
-        _viewRevision = anchor.Revision;
         double width = (anchor.Reported ? anchor.Width : 1) * surface.CssWidth;
         double height = (anchor.Reported ? anchor.Height : 1) * surface.CssHeight;
         double aspect = Math.Max(0.4, width > 0 && height > 0 ? width / height : 16.0 / 9.0);
@@ -651,11 +679,9 @@ internal sealed class SceneView : IDisposable
         double cosP = Math.Cos(pitchRad);
 
         double visibleTilesY = tilemap.OverheadZoom ?? Math.Clamp(tilemap.Height + 0.6, 6.5, 13.0);
-        double orthoH = visibleTilesY * sinP;
-        double orthoW = orthoH * aspect;
-        double visibleTilesX = orthoW;
+        orthoHeight = visibleTilesY * sinP;
+        double visibleTilesX = orthoHeight * aspect;
 
-        Vector3 focus = CurrentCameraEye();
         float cx = tilemap.Width <= visibleTilesX
             ? tilemap.Width / 2f
             : Math.Clamp(focus.X, (float)(visibleTilesX / 2.0), (float)(tilemap.Width - (visibleTilesX / 2.0)));
@@ -665,10 +691,34 @@ internal sealed class SceneView : IDisposable
 
         Vector3 forward = new(0f, (float)-sinP, (float)-cosP);
         Vector3 target = new(cx, 0f, cz);
-        CameraPose pose = new(target - (forward * 18f), -OverheadPitch, 0);
-        _engine.CameraView.UpdateCamera(new CameraUpdateRequest(_camera, OrthographicCamera(pose, orthoH)));
-        _sceneEye.Position = pose.Position;
-        return false;
+        return new CameraPose(target - (forward * 18f), -OverheadPitch, 0);
+    }
+
+    /// <summary>
+    /// The overhead leader stands where the party is going; the Engine tweens it there
+    /// from where it was shown, over the camera's glide, on world time.
+    /// </summary>
+    private void StartLeaderTween()
+    {
+        if (!_leaderTweenPending || _partyLeader is not IFigure leader || _glide is not CameraGlide glide)
+        {
+            _leaderTweenPending = false;
+            return;
+        }
+
+        _leaderTweenPending = false;
+        double left = glide.Start + glide.Seconds - _worldSeconds;
+        if (left <= 0)
+        {
+            return;
+        }
+
+        Vector3 from = new(glide.From.X - glide.To.X, 0f, glide.From.Z - glide.To.Z);
+        TweenSegment[] segments = [TweenSegment.Move(from, Vector3.Zero, (float)left, glide.Linear ? TweenEasing.Linear : TweenEasingKind.CubicOut)];
+        foreach (ulong objectId in leader.Objects)
+        {
+            _engine.Tween.Start(new TweenStartRequest(objectId, segments, ReadOnlyMemory<TweenMarker>.Empty, 1, false, false, TweenClock.World, TweenStart.FromPresented, 0));
+        }
     }
 
     private void ShowPartyLeader(RuleSet rules, ModuleSet set, CampaignRunner runner, CampaignState state, List<AppearanceFact> facts, List<MeshJointAttachment> jointAttachments)
@@ -697,7 +747,7 @@ internal sealed class SceneView : IDisposable
         _partyLeaderAttachments.Sync(rules, set, dress?.MountedAttachments);
 
         SceneFacts scene = new(facts, jointAttachments);
-        _partyLeader.Place(PartyLeaderPose(CurrentCameraEye(), _partyLeader));
+        _partyLeader.Place(PartyLeaderPose(_glide?.To ?? Vector3.Zero, _partyLeader));
         _partyLeader.Emit(true, scene);
         _partyLeaderAttachments.EmitFacts(_partyLeader, _partyLeaderFacingRight, true, scene);
     }
@@ -729,20 +779,28 @@ internal sealed class SceneView : IDisposable
         _partyLeaderKey = null;
     }
 
-    private Vector3 CurrentCameraEye()
+    /// <summary>Where the area camera's glide has it at world time <paramref name="time"/>: its eye (or overhead focus) and yaw in degrees.</summary>
+    private (Vector3 Eye, double Yaw) CameraAt(double time)
     {
-        float eased = EaseOutCubic((float)_cameraTweenStep / CameraTweenSteps);
-        Vector3 eye = Vector3.Lerp(_cameraFrom, _cameraTo, eased);
+        if (_glide is not CameraGlide glide)
+        {
+            return (Vector3.Zero, 0);
+        }
+
+        float t = glide.Seconds > 0 ? (float)Math.Clamp((time - glide.Start) / glide.Seconds, 0, 1) : 1f;
+        float eased = glide.Linear ? t : EaseOutCubic(t);
+        Vector3 eye = Vector3.Lerp(glide.From, glide.To, eased);
 
         // Over a smooth ground the eye walks on it, rather than cutting through a rise between two cells.
-        return _eyeOverGround is float above ? eye with { Y = GroundUnder(eye.X, eye.Z) + above } : eye;
+        eye = _eyeOverGround is float above ? eye with { Y = GroundUnder(eye.X, eye.Z) + above } : eye;
+        return (eye, glide.FromYaw + ((glide.ToYaw - glide.FromYaw) * eased));
     }
 
-    private double CurrentCameraYaw()
-    {
-        double eased = EaseOutCubic((float)_cameraTweenStep / CameraTweenSteps);
-        return _yawFrom + ((_yawTo - _yawFrom) * eased);
-    }
+    /// <summary>
+    /// The area camera's glide from one pose to the next, on world time: an eased one for a
+    /// turn-based step, a linear one over a timed move (<paramref name="Key"/> names the move).
+    /// </summary>
+    private readonly record struct CameraGlide(Vector3 From, Vector3 To, double FromYaw, double ToYaw, double Start, double Seconds, bool Linear, string? Key);
 
     private static float EaseOutCubic(float t)
     {
@@ -799,6 +857,7 @@ internal sealed class SceneView : IDisposable
         _publishedIds.Clear();
         _combat.Dispose();
         _combatChoreography.Dispose();
+        _tactical.Dispose();
         _paperdoll.Dispose();
         _partyLeaderAttachments.Dispose();
         _prefabs.Dispose();

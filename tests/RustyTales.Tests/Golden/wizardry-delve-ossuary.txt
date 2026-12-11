@@ -3,14 +3,16 @@ Sunken Ossuary (wizardry-delve:ossuary), 7 x 3; x runs east, y south, from 0
 +--+--+--+--+--+--+--+
 |  |  |        |  |  |
 +--+--+  +  +  +--+--+
-|>S               D  |
+|>S               D<G|
 +--+--+  +  +  +--+--+
 |  |  |        |  |  |
 +--+--+--+--+--+--+--+
 Legend: '--' '|' wall, 'DD' 'D' door, 'SS' 'S' secret door, '^^' 'vv' '>' '<' one-way; DK dark, AM anti-magic, SP spinner, !1 once-only event, !<arrow> event when facing that way, <arrow><letter> entry.
   [0, 1] event climb_catacombs
   [3, 2] 
+  [6, 1] event enter_gallery
   [0, 1] entry stair, facing east
+  [6, 1] entry gallery_arch, facing west
 [exit 0]
 
 $ tales play --campaign modules/wizardry-delve --modules modules --seed 7 --fail-on-refusal --script tests/RustyTales.Tests/Fixtures/scripts/ossuary.script
@@ -50,7 +52,7 @@ seed 7
 > forward
   The party moves to [6, 1], facing east.
 > look
-  Sunken Ossuary [6, 1], facing east. east: wall; south: wall; west: open; north: wall; Objects: Bone Guard (look).
+  Sunken Ossuary [6, 1], facing east. east: wall; south: wall; west: open; north: wall; Here: Enter the Clockwork Gallery (use read, press, or interact); Objects: Bone Guard (look).
 > around
   The party faces west.
 > forward

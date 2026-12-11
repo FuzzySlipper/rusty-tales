@@ -35,6 +35,10 @@ public sealed class BoxFigure : IFigure
     {
     }
 
+    public IReadOnlyList<ulong> Objects => [_objectId];
+
+    public void PlayTimed(string animation, float durationSeconds, float elapsedSeconds) => Play(animation, loop: false);
+
     public Transform Place(FigurePose pose)
     {
         // A cube stands on its centre, raised to half its height.

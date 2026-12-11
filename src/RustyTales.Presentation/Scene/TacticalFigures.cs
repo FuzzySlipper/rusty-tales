@@ -1,0 +1,577 @@
+using System.Numerics;
+using System.Text.Json;
+using Rusty.Engine;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains.Tactics;
+using RustyTales.Core.Modules;
+using RustyTales.Core.Rules;
+using RustyTales.Kernel.Facts;
+
+namespace RustyTales.Presentation.Scene;
+
+/// <summary>
+/// The bodies of a real-time area's tactics, drawn as figures, and what their
+/// timed motions and actions show. Each body is published where it really is
+/// (where a step, dodge or turn under way will leave it) and the Engine tweens
+/// it there from where it was shown, on world time: the motion's start and
+/// length come from the tactics facts in kernel milliseconds, so it holds when
+/// the world holds and moves at every presented frame. A cancelled move or a
+/// knockback starts from wherever the body is drawn. An action's phases play
+/// the figure's clips stretched over each phase, and the action's
+/// <c>fx_cue</c> beats (FX, sound, a lunge) as each phase starts; cutting the
+/// action short stops its clip and FX.
+/// </summary>
+public sealed class TacticalFigures : IDisposable
+{
+    /// <summary>How long a body takes to slide back to its cell when its move is cut short, or to be pushed aside at once.</summary>
+    private const float SettleSeconds = 0.15f;
+
+    /// <summary>How high above the ground a shot flies, in cells.</summary>
+    private const float ShotHeight = 0.5f;
+
+    /// <summary>The shortest life an action phase's FX gets, so a burst on a 0 ms phase still plays out.</summary>
+    private const float PhaseFxSeconds = 0.6f;
+
+    private static readonly IReadOnlyDictionary<string, int> NoWardrobe = new Dictionary<string, int>();
+
+    private readonly IEngineContext _engine;
+    private readonly SceneIds _ids;
+    private readonly SceneRenderers _renderers;
+    private readonly CombatChoreography _fx;
+    private readonly Action<ModuleSet, Definition> _playSound;
+    private readonly Dictionary<string, Drawn> _bodies = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string Body, string Actor), List<CombatChoreography.PlayedFx>> _actorFx = [];
+    private readonly List<Pending> _pending = [];
+    private readonly List<(ulong ObjectId, Vector3 Offset, float Seconds, float Elapsed)> _pendingShots = [];
+    private readonly List<IDisposable> _retired = [];
+    private readonly List<TweenReadout> _started = [];
+    private readonly Appearance _partyShot;
+    private readonly Appearance _hostileShot;
+    private readonly IdBlock _shotIds;
+
+    /// <summary>The shots in flight drawn, by shot ID.</summary>
+    private readonly Dictionary<long, AppearanceFact> _shots = [];
+    private string? _areaId;
+
+    /// <param name="fx">The choreography the phase FX play on: its own, ticked on world time.</param>
+    /// <param name="playSound">Plays a phase's sound on the world-clock sfx bus.</param>
+    /// <param name="partyShot">How a shot the party looses looks; <paramref name="hostileShot"/>, anyone else's.</param>
+    public TacticalFigures(IEngineContext engine, SceneIds ids, SceneRenderers renderers, CombatChoreography fx, Action<ModuleSet, Definition> playSound, Appearance partyShot, Appearance hostileShot)
+    {
+        _partyShot = partyShot;
+        _hostileShot = hostileShot;
+        _shotIds = ids.Objects.Reserve(1_000);
+        _engine = engine;
+        _ids = ids;
+        _renderers = renderers;
+        _fx = fx;
+        _playSound = playSound;
+    }
+
+    /// <summary>The tweens the last <see cref="StartTweens"/> started, as the Engine read them back.</summary>
+    public IReadOnlyList<TweenReadout> Started => _started;
+
+    /// <summary>The figure drawing the body <paramref name="id"/>, if it shows.</summary>
+    public IFigure? FigureOf(string id) => _bodies.TryGetValue(id, out Drawn? drawn) ? drawn.Figure : null;
+
+    /// <summary>Whether the area showing has tactics bodies drawn.</summary>
+    public bool IsActive => _areaId is not null;
+
+    /// <summary>
+    /// Where the party's own body is going and how long it takes, while a timed
+    /// move carries it (a step or turn under way, a knockback just now); null
+    /// when it stands. The camera goes with it.
+    /// </summary>
+    public PartyMove? Party { get; private set; }
+
+    /// <summary>
+    /// Takes in the area's tactics bodies (every one but the party's, which the
+    /// camera is) and <paramref name="news"/>, the facts play reported since the
+    /// last call. <paramref name="groundAt"/> is the ground's height under a
+    /// scene point; <paramref name="eye"/> and <paramref name="look"/> place the
+    /// party's own phase FX ahead of the camera. Then <see cref="Emit"/> draws
+    /// them, and <see cref="StartTweens"/> runs after the scene is published.
+    /// </summary>
+    public void Show(AreaScene scene, IReadOnlyList<PlayFact> news, Func<float, float, float> groundAt, Vector3 eye, Vector3 look)
+    {
+        Party = null;
+        RuleSet rules = scene.Rules;
+        CampaignRunner runner = scene.Runner;
+        string areaId = scene.Area.QualifiedId;
+        TacticsState state = TacticsDomain.StateOf(runner.State.Domains);
+        if (TacticsArea.Find(rules, areaId) is not TacticsArea setup || !state.Areas.TryGetValue(areaId, out SortedDictionary<string, TacticalBody>? bodies))
+        {
+            Clear();
+            return;
+        }
+
+        if (_areaId != areaId)
+        {
+            Clear();
+            _areaId = areaId;
+        }
+
+        SlotLayout layout = SlotLayout.For(rules, setup.Area, runner.State.Campaign);
+        string? partyBody = setup.Party?.Id;
+        long nowMs = runner.State.Clock.ElapsedMs;
+        foreach ((string id, Drawn drawn) in _bodies.ToList())
+        {
+            if (!bodies.ContainsKey(id))
+            {
+                drawn.Figure.Retire(_retired);
+                _bodies.Remove(id);
+            }
+        }
+
+        foreach (TacticalBody body in bodies.Values)
+        {
+            if (setup.Placement(body.Id) is BodyPlacement placement && !placement.Party && !_bodies.ContainsKey(body.Id))
+            {
+                _bodies[body.Id] = new Drawn(Figure(scene, placement));
+            }
+        }
+
+        Pose PoseOf(BodyPose pose)
+        {
+            Facings.TryParse(pose.Facing, out Facing facing);
+            return Place(layout, pose.X, pose.Y, pose.Slots, facing, groundAt);
+        }
+
+        foreach (PlayFact fact in news)
+        {
+            switch (fact)
+            {
+                case BodyMotionFact { Motion: "knockback" or "displaced" } pushed when pushed.Area == areaId && pushed.Body == partyBody:
+                    // The party is pushed at once; the camera follows over the push's length.
+                    Facings.TryParse(pushed.To.Facing, out Facing pushedFacing);
+                    Party = new PartyMove(pushed.To.X, pushed.To.Y, pushedFacing, pushed.DurationMs / 1000f, Elapsed(nowMs, pushed.StartMs), $"{pushed.Motion}:{pushed.StartMs}");
+                    break;
+                case BodyMotionFact motion when motion.Area == areaId && _bodies.TryGetValue(motion.Body, out Drawn? drawn):
+                    float seconds = motion.DurationMs / 1000f;
+                    TweenEasing easing = motion.Motion switch
+                    {
+                        "knockback" => TweenEasingKind.CubicOut,
+                        "dodge" or "displaced" => TweenEasingKind.QuadOut,
+                        _ => TweenEasing.Linear,
+                    };
+                    _pending.Add(new Pending(drawn, PoseOf(motion.From), PoseOf(motion.To), seconds > 0f ? seconds : SettleSeconds, Elapsed(nowMs, motion.StartMs), easing, null));
+                    drawn.MotionKey = $"{motion.Motion}:{motion.StartMs}";
+                    break;
+                case BodyCancelledFact cancelled when cancelled.Area == areaId && _bodies.TryGetValue(cancelled.Body, out Drawn? drawn):
+                    Pose at = PoseOf(cancelled.At);
+                    _pending.Add(new Pending(drawn, at, at, SettleSeconds, 0f, TweenEasingKind.QuadOut, null));
+                    drawn.MotionKey = null;
+                    break;
+                case ActionPhaseFact phase when phase.Area == areaId:
+                    StartPhase(scene, phase, nowMs, eye, look);
+                    break;
+                case ActionInterruptedFact interrupted when interrupted.Area == areaId:
+                    EndAction(interrupted.Body, interrupted.Actor);
+                    break;
+                case ActionDoneFact done when done.Area == areaId:
+                    EndAction(done.Body, done.Actor);
+                    break;
+                case BodyHitFact hit when hit.Area == areaId:
+                    PlayHit(scene, hit, new Vector3(hit.X + 0.5f, groundAt(hit.X + 0.5f, hit.Y + 0.5f), hit.Y + 0.5f), hit.Struck == partyBody ? eye + (look * 0.45f) : null);
+                    break;
+            }
+        }
+
+        foreach (TacticalBody body in bodies.Values)
+        {
+            if (body.Id == partyBody && body.Motion is BodyMotion partyMotion)
+            {
+                Party = new PartyMove(partyMotion.X, partyMotion.Y, partyMotion.Facing, (partyMotion.EndMs - partyMotion.StartMs) / 1000f, Elapsed(nowMs, partyMotion.StartMs), $"{partyMotion.Kind}:{partyMotion.StartMs}");
+            }
+
+            if (!_bodies.TryGetValue(body.Id, out Drawn? drawn))
+            {
+                continue;
+            }
+
+            // A step, dodge or turn under way: published where it ends, and tweened there from where it began.
+            Pose standing = PoseOf(body.Pose);
+            Pose shown = standing;
+            if (body.Motion is BodyMotion motion)
+            {
+                shown = Place(layout, motion.X, motion.Y, motion.Slots, motion.Facing, groundAt);
+                string key = $"{motion.Kind}:{motion.StartMs}";
+                if (drawn.MotionKey != key)
+                {
+                    drawn.MotionKey = key;
+                    _pending.Add(new Pending(drawn, standing, shown, (motion.EndMs - motion.StartMs) / 1000f, Elapsed(nowMs, motion.StartMs), motion.Kind == "dodge" ? TweenEasingKind.QuadOut : TweenEasing.Linear, null));
+                }
+            }
+            else
+            {
+                drawn.MotionKey = null;
+            }
+
+            bool acting = body.Actors.Values.Any(actor => actor.Action is not null);
+            if (!acting)
+            {
+                bool walking = body.Motion is { Kind: not "turn" } && drawn.Figure.HasAnimation("walk");
+                drawn.Stand(walking ? "walk" : "idle");
+            }
+
+            drawn.Facing = new Vector3(MathF.Sin(shown.Yaw), 0f, MathF.Cos(shown.Yaw));
+            drawn.Figure.Place(new FigurePose(shown.Ground, shown.Yaw, FaceRight(drawn.Figure, shown.Yaw)));
+        }
+
+        ShowShots(state, areaId, partyBody, nowMs, groundAt);
+    }
+
+    /// <summary>
+    /// The area's shots in flight: each published at the end of its flight and tweened
+    /// there on world time from where it was loosed, joined where it already is.
+    /// A shot that struck or stopped is gone from the state, and from the scene.
+    /// </summary>
+    private void ShowShots(TacticsState state, string areaId, string? partyBody, long nowMs, Func<float, float, float> groundAt)
+    {
+        HashSet<long> flying = [];
+        foreach (Projectile shot in state.Projectiles.Where(shot => shot.Area == areaId && shot.Path.Count > 0))
+        {
+            flying.Add(shot.Id);
+            if (_shots.ContainsKey(shot.Id))
+            {
+                continue;
+            }
+
+            // A shot strikes as it enters a cell, so it flies edge to edge: from the shooter's
+            // cell's far side to the near side of its last cell, half a cell short of a body
+            // standing there (and of the camera, when that body is the party).
+            (int toX, int toY) = shot.Path[^1];
+            Vector3 half = new Vector3(toX - shot.FromX, 0f, toY - shot.FromY) / (2f * shot.Path.Count);
+            Vector3 from = new Vector3(shot.FromX + 0.5f, groundAt(shot.FromX + 0.5f, shot.FromY + 0.5f) + ShotHeight, shot.FromY + 0.5f) + half;
+            Vector3 to = new Vector3(toX + 0.5f, groundAt(toX + 0.5f, toY + 0.5f) + ShotHeight, toY + 0.5f) - half;
+            Quaternion along = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.Atan2(to.X - from.X, to.Z - from.Z));
+            ulong objectId = _shotIds.Cycle((ulong)shot.Id);
+            Appearance look = shot.Body is not null && shot.Body == partyBody ? _partyShot : _hostileShot;
+            _shots[shot.Id] = new AppearanceFact(objectId, false, 0, new Transform(to, along, new Vector3(0.14f, 0.14f, 0.32f)), look, true, RenderLayer.Scene);
+            _pendingShots.Add((objectId, from - to, (shot.EndMs - shot.StartMs) / 1000f, Elapsed(nowMs, shot.StartMs)));
+        }
+
+        foreach (long gone in _shots.Keys.Where(id => !flying.Contains(id)).ToList())
+        {
+            _shots.Remove(gone);
+        }
+    }
+
+    /// <summary>Adds the bodies' figures, the shots in flight and the phase FX playing to <paramref name="facts"/>.</summary>
+    public void Emit(SceneFacts facts)
+    {
+        facts.Appearances.AddRange(_shots.Values);
+        foreach (Drawn drawn in _bodies.Values)
+        {
+            drawn.Figure.Emit(true, facts);
+        }
+
+        _fx.EmitFacts(facts.Appearances);
+    }
+
+    /// <summary>Starts the Engine tweens <see cref="Show"/> chose; call after the scene it drew is published, so each starts from what was shown before.</summary>
+    public void StartTweens()
+    {
+        _started.Clear();
+        foreach ((ulong objectId, Vector3 offset, float seconds, float elapsed) in _pendingShots)
+        {
+            if (elapsed < seconds)
+            {
+                TweenSegment[] flight = [TweenSegment.Move(offset, Vector3.Zero, seconds, TweenEasing.Linear)];
+                _started.Add(_engine.Tween.Start(new TweenStartRequest(objectId, flight, ReadOnlyMemory<TweenMarker>.Empty, 1, false, false, TweenClock.World, TweenStart.Replace, elapsed)));
+            }
+        }
+
+        _pendingShots.Clear();
+        // A body's last move this update wins (a knockback after the cancelled step): it starts from wherever the body is drawn.
+        for (int i = _pending.Count - 1; i >= 0; i--)
+        {
+            Pending move = _pending[i];
+            if (move.Lunge is null && _pending.FindLastIndex(later => later.Lunge is null && later.Body == move.Body) != i)
+            {
+                _pending.RemoveAt(i);
+            }
+        }
+
+        foreach (Pending pending in _pending)
+        {
+            if (pending.Elapsed >= pending.Seconds || pending.Body.Figure.Objects.Count == 0)
+            {
+                continue;
+            }
+
+            IFigure figure = pending.Body.Figure;
+            List<TweenSegment> segments = [];
+            if (pending.Lunge is Vector3 lunge)
+            {
+                // A punch forward and back over the published place, layered over any move under way.
+                float reach = pending.Seconds * 0.35f;
+                segments.Add(TweenSegment.Move(Vector3.Zero, lunge, reach, TweenEasingKind.QuadOut));
+                segments.Add(TweenSegment.Move(lunge, Vector3.Zero, pending.Seconds - reach, TweenEasingKind.QuadInOut).At(reach));
+                foreach (ulong objectId in figure.Objects)
+                {
+                    _started.Add(_engine.Tween.Start(new TweenStartRequest(objectId, segments.ToArray(), ReadOnlyMemory<TweenMarker>.Empty, 1, false, false, TweenClock.World, TweenStart.Layer, pending.Elapsed)));
+                }
+
+                continue;
+            }
+
+            segments.Add(TweenSegment.Move(pending.From.Ground - pending.To.Ground, Vector3.Zero, pending.Seconds, pending.Easing));
+
+            // A solid figure of one object turns about its own origin; a flat one flips, and a figure of parts keeps its parts together.
+            bool turns = figure.Solid && figure.Objects.Count == 1;
+            if (turns)
+            {
+                Quaternion turn = Quaternion.CreateFromAxisAngle(Vector3.UnitY, ShortestTurn(pending.From.Yaw - pending.To.Yaw));
+                segments.Add(TweenSegment.Rotate(turn, Quaternion.Identity, pending.Seconds, pending.Easing));
+            }
+
+            foreach (ulong objectId in figure.Objects)
+            {
+                _started.Add(_engine.Tween.Start(new TweenStartRequest(objectId, segments.ToArray(), ReadOnlyMemory<TweenMarker>.Empty, 1, false, false, TweenClock.World, TweenStart.FromPresented, pending.Elapsed)));
+            }
+        }
+
+        _pending.Clear();
+    }
+
+    /// <summary>
+    /// Advances the phase FX by <paramref name="worldSeconds"/> of world time (0 while it holds)
+    /// and the figures' own frames; true when what they publish changed. <paramref name="emit"/>
+    /// is true when an FX ended, so the facts must be emitted again.
+    /// </summary>
+    public bool Tick(float worldSeconds, PlaybackFrames frames, out bool emit)
+    {
+        int playing = _fx.TransientCount;
+        bool changed = _fx.Tick(worldSeconds, frames);
+        foreach (Drawn drawn in _bodies.Values)
+        {
+            changed |= drawn.Figure.Tick(frames);
+        }
+
+        emit = _fx.TransientCount != playing;
+        return changed || emit;
+    }
+
+    /// <summary>Retires every figure and FX: the area changed, or none shows.</summary>
+    public void Clear()
+    {
+        foreach (Drawn drawn in _bodies.Values)
+        {
+            drawn.Figure.Retire(_retired);
+        }
+
+        foreach (List<CombatChoreography.PlayedFx> played in _actorFx.Values)
+        {
+            played.ForEach(_fx.Stop);
+        }
+
+        _bodies.Clear();
+        _actorFx.Clear();
+        _pending.Clear();
+        _shots.Clear();
+        _pendingShots.Clear();
+        _areaId = null;
+        Party = null;
+    }
+
+    /// <summary>Disposes what retired figures and finished FX held, after the publish that stopped showing them.</summary>
+    public void ReleaseRetired()
+    {
+        for (int i = _retired.Count - 1; i >= 0; i--)
+        {
+            _retired[i].Dispose();
+        }
+
+        _retired.Clear();
+        _fx.ReleaseRetired();
+    }
+
+    public void Dispose()
+    {
+        Clear();
+        ReleaseRetired();
+        _fx.Dispose();
+    }
+
+    /// <summary>
+    /// The scene point and yaw of a body standing on cell (<paramref name="x"/>, <paramref name="y"/>)
+    /// in <paramref name="slots"/>: the cell's centre moved by the slots' mean offset, on the ground there.
+    /// </summary>
+    public static Pose Place(SlotLayout layout, int x, int y, IReadOnlyList<string> slots, Facing facing, Func<float, float, float> groundAt)
+    {
+        float dx = 0f;
+        float dz = 0f;
+        int count = 0;
+        foreach (SlotLayout.Slot slot in layout.Slots.Where(slot => slots.Contains(slot.Id)))
+        {
+            dx += (float)slot.X;
+            dz += (float)slot.Y;
+            count++;
+        }
+
+        float px = x + 0.5f + (count > 0 ? dx / count : 0f);
+        float pz = y + 0.5f + (count > 0 ? dz / count : 0f);
+        return new Pose(new Vector3(px, groundAt(px, pz), pz), Yaw(facing));
+    }
+
+    /// <summary>A facing as a figure's yaw: radians about +Y, 0 looking south (+Z).</summary>
+    public static float Yaw(Facing facing) => facing switch
+    {
+        Facing.East => MathF.PI * 0.5f,
+        Facing.North => MathF.PI,
+        Facing.West => -MathF.PI * 0.5f,
+        _ => 0f,
+    };
+
+    /// <summary>The party body's move: the cell and facing it ends on, its length and how far into it play is, and a key naming it.</summary>
+    public sealed record PartyMove(int X, int Y, Facing Facing, float Seconds, float Elapsed, string Key);
+
+    /// <summary>Where a body stands in the scene and which way it looks.</summary>
+    public readonly record struct Pose(Vector3 Ground, float Yaw);
+
+    private static float Elapsed(long nowMs, long startMs) => Math.Max(0f, (nowMs - startMs) / 1000f);
+
+    private static float ShortestTurn(float radians)
+    {
+        float turn = radians % (MathF.PI * 2f);
+        return turn > MathF.PI ? turn - (MathF.PI * 2f) : turn < -MathF.PI ? turn + (MathF.PI * 2f) : turn;
+    }
+
+    private static bool FaceRight(IFigure figure, float yaw) => figure.Solid || MathF.Sin(yaw) >= 0f ? figure.FacesRight : !figure.FacesRight;
+
+    private IFigure Figure(AreaScene scene, BodyPlacement placement)
+    {
+        if (scene.Rules.Figures.TryGetValue((Definition)placement.Body, out Definition? sheet)
+            && _renderers.CreateFigure(new FigureRequest(scene.Rules, scene.Set, sheet, NoWardrobe, FigureBillboard.Upright)) is IFigure figure)
+        {
+            return figure;
+        }
+
+        return new BoxFigure(_engine.Graphics, _ids.Objects.Take(), new Color(0.62f, 0.58f, 0.5f, 1f), new Vector3(0.34f, 0.7f, 0.34f));
+    }
+
+    /// <summary>An action enters a phase: the actor's figure plays the phase's clip over it, and the action's cue beat for the phase plays.</summary>
+    private void StartPhase(AreaScene scene, ActionPhaseFact phase, long nowMs, Vector3 eye, Vector3 look)
+    {
+        float seconds = phase.DurationMs / 1000f;
+        float elapsed = Elapsed(nowMs, phase.StartMs);
+        _bodies.TryGetValue(phase.Body, out Drawn? drawn);
+        if (drawn is not null)
+        {
+            string local = phase.Action[(phase.Action.IndexOf(':') + 1)..];
+            string clip = drawn.Figure.HasAnimation($"{local}.{phase.Phase}") ? $"{local}.{phase.Phase}" : phase.Phase;
+            drawn.Figure.PlayTimed(clip, seconds, elapsed);
+            drawn.Standing = null;
+        }
+
+        // Earlier phases' FX play out unless the action is cut short.
+        RuleSet rules = scene.Rules;
+        if (rules.Find(TacticsActionTypes.TimedAction, phase.Action, out _) is not Definition action
+            || !rules.TimedActionFxCues.TryGetValue(action, out Definition? cue)
+            || !cue.Json.TryGetProperty(phase.Phase, out JsonElement beat))
+        {
+            return;
+        }
+
+        string path = $"$.{phase.Phase}";
+        Vector3 facing = drawn is null ? look : drawn.Facing;
+
+        float forward = beat.TryGetProperty("forward", out JsonElement forwardEl) ? (float)forwardEl.GetDouble() : 0f;
+        if (rules.TryReference(cue, $"{path}.fx") is Definition fx)
+        {
+            string? socket = beat.TryGetProperty("socket", out JsonElement socketEl) ? socketEl.GetString() : null;
+            Vector3 anchor = drawn is not null
+                ? drawn.Figure.Anchor(socket)
+                : eye + (look * 0.55f) - new Vector3(0f, 0.25f, 0f);
+            float decal = beat.TryGetProperty("decal_duration", out JsonElement decalEl) ? (float)decalEl.GetDouble() : 6f;
+            CombatChoreography.PlayedFx played = _fx.Play(rules, scene.Set, fx, anchor + (facing * forward), MathF.Max(seconds, PhaseFxSeconds), decal);
+            (string, string) key = (phase.Body, phase.Actor);
+            if (!_actorFx.TryGetValue(key, out List<CombatChoreography.PlayedFx>? list))
+            {
+                _actorFx[key] = list = [];
+            }
+
+            list.Add(played);
+        }
+
+        if (rules.TryReference(cue, $"{path}.sound") is Definition sound)
+        {
+            _playSound(scene.Set, sound);
+        }
+
+        if (drawn is not null && beat.TryGetProperty("lunge", out JsonElement lungeEl) && lungeEl.GetDouble() > 0)
+        {
+            _pending.Add(new Pending(drawn, default, default, MathF.Max(seconds, 0.2f), elapsed, TweenEasing.Linear, facing * (float)lungeEl.GetDouble()));
+        }
+    }
+
+    /// <summary>
+    /// A blow or shot from a timed action struck a body: the action's <c>hit</c> beat plays
+    /// at it (its figure's middle, the party's ahead of the camera, or else its cell).
+    /// </summary>
+    private void PlayHit(AreaScene scene, BodyHitFact hit, Vector3 cell, Vector3? party)
+    {
+        RuleSet rules = scene.Rules;
+        if (rules.Find(TacticsActionTypes.TimedAction, hit.Source, out _) is not Definition action
+            || !rules.TimedActionFxCues.TryGetValue(action, out Definition? cue)
+            || !cue.Json.TryGetProperty("hit", out JsonElement beat))
+        {
+            return;
+        }
+
+        if (rules.TryReference(cue, "$.hit.fx") is Definition fx)
+        {
+            Vector3 at = party
+                ?? (_bodies.TryGetValue(hit.Struck, out Drawn? drawn) ? drawn.Figure.Anchor(beat.TryGetProperty("socket", out JsonElement socket) ? socket.GetString() : null) : cell + new Vector3(0f, 0.6f, 0f));
+            float decal = beat.TryGetProperty("decal_duration", out JsonElement decalEl) ? (float)decalEl.GetDouble() : 6f;
+            _fx.Play(rules, scene.Set, fx, at, PhaseFxSeconds, decal);
+        }
+
+        if (rules.TryReference(cue, "$.hit.sound") is Definition sound)
+        {
+            _playSound(scene.Set, sound);
+        }
+    }
+
+    /// <summary>An action ended or was cut short: its FX stop and the figure goes back to standing.</summary>
+    private void EndAction(string body, string actor)
+    {
+        if (_actorFx.Remove((body, actor), out List<CombatChoreography.PlayedFx>? played))
+        {
+            played.ForEach(_fx.Stop);
+        }
+
+        if (_bodies.TryGetValue(body, out Drawn? drawn))
+        {
+            drawn.Stand("idle");
+        }
+    }
+
+    private sealed class Drawn(IFigure figure)
+    {
+        public IFigure Figure { get; } = figure;
+
+        /// <summary>The motion (kind and start) already tweened, so the next update doesn't start it again.</summary>
+        public string? MotionKey { get; set; }
+
+        /// <summary>The looping animation it stands or walks in, or null while an action's clip plays.</summary>
+        public string? Standing { get; set; }
+
+        public void Stand(string animation)
+        {
+            if (Standing != animation)
+            {
+                Standing = animation;
+                Figure.Play(animation, loop: true);
+            }
+        }
+
+        /// <summary>Which way the body faces as a flat unit vector, where it stands now (flat figures don't turn their placement).</summary>
+        public Vector3 Facing { get; set; } = Vector3.UnitZ;
+    }
+
+    /// <summary>A tween to start after the publish: a move from <paramref name="From"/> to <paramref name="To"/>, or a lunge layered over it.</summary>
+    private sealed record Pending(Drawn Body, Pose From, Pose To, float Seconds, float Elapsed, TweenEasing Easing, Vector3? Lunge);
+}

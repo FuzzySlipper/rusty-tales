@@ -1,0 +1,33 @@
+# Down through the ossuary to the Clockwork Gallery, a real-time area: the
+# party steps, a sentinel walks its rounds, the warden smashes (cut short
+# once in its windup), looses a brass bolt at the party, turns and dodges,
+# and a party member strikes.
+right
+forward
+left
+forward
+interact
+forward
+forward
+forward
+forward
+forward
+forward
+interact
+bodies
+forward
+wait 500ms
+act smash warden
+wait 400ms
+interrupt warden
+act smash warden
+wait 2s
+act bolt warden
+wait 1500ms
+turn warden left
+wait 400ms
+dodge warden left
+wait 1s
+act strike Roland
+wait 1s
+bodies

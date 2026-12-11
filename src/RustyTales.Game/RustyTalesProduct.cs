@@ -67,6 +67,7 @@ public sealed class RustyTalesProduct : IEngineProduct, IDebugCommandModuleSourc
 
     public ProductUpdateResult Update(ProductUpdate update)
     {
+        _view.Advance(update.Facts.SimulationStep, update.Facts.AdmittedStepCount, update.Facts.FixedDeltaSeconds);
         bool changed = false;
         foreach (ProductInputEvent input in update.Input)
         {

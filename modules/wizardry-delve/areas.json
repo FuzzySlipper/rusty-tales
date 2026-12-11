@@ -123,7 +123,8 @@
     ],
     "cells": [
       { "at": [0, 1], "event": "climb_catacombs", "interact": true, "label": "Climb to the Catacombs" },
-      { "at": [3, 2], "prefab": { "prefab": "ossuary_brazier" } }
+      { "at": [3, 2], "prefab": { "prefab": "ossuary_brazier" } },
+      { "at": [6, 1], "event": "enter_gallery", "interact": true, "label": "Enter the Clockwork Gallery" }
     ],
     "objects": [
       {
@@ -144,7 +145,8 @@
       }
     ],
     "entries": {
-      "stair": { "at": [0, 1], "facing": "east" }
+      "stair": { "at": [0, 1], "facing": "east" },
+      "gallery_arch": { "at": [6, 1], "facing": "west" }
     }
   }
 ]

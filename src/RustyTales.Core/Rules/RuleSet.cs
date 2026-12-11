@@ -188,6 +188,9 @@ public sealed class RuleSet : IDefinitionLookup
     /// <summary>Combat FX cue definitions bound to ruleset actions.</summary>
     public Dictionary<Definition, Definition> ActionFxCues { get; } = [];
 
+    /// <summary>The fx_cue binding phase beats to each real-time timed action.</summary>
+    public Dictionary<Definition, Definition> TimedActionFxCues { get; } = [];
+
     /// <summary>Combat FX cue definitions bound to ruleset spells.</summary>
     public Dictionary<Definition, Definition> SpellFxCues { get; } = [];
 

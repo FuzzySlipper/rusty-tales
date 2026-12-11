@@ -53,8 +53,9 @@ public readonly record struct FigurePose(Vector3 Ground, float Yaw, bool FaceRig
 /// One figure in the scene. It keeps its own Engine IDs from creation to
 /// retirement. The scene places it (<see cref="Place"/>), asks it to play
 /// named animations, and has it add its appearances each step.
-/// Timed motion (a move with a start time and duration) is the scene's to
-/// add later on top of <see cref="Place"/>; a figure only stands where it is put.
+/// Timed motion (a move with a start time and duration) is the scene's: it
+/// places the figure where it really is and has the Engine tween its
+/// <see cref="Objects"/> from where it was shown; a figure only stands where it is put.
 /// </summary>
 public interface IFigure
 {
@@ -83,6 +84,17 @@ public interface IFigure
     /// already playing doesn't restart it.
     /// </summary>
     void Play(string animation, bool? loop = null);
+
+    /// <summary>
+    /// Plays the named animation once, stretched over <paramref name="durationSeconds"/>
+    /// and joined <paramref name="elapsedSeconds"/> in: the clip of an action's phase,
+    /// which lasts as long as the phase does. A figure that can't time its clips plays
+    /// it once from its start; one without it leaves the current animation playing.
+    /// </summary>
+    void PlayTimed(string animation, float durationSeconds, float elapsedSeconds);
+
+    /// <summary>The objects it adds at <see cref="Emit"/>, its root first: a timed move tweens them together.</summary>
+    IReadOnlyList<ulong> Objects { get; }
 
     /// <summary>Puts the figure at <paramref name="pose"/>; its appearances use this placement until it is placed again.</summary>
     Transform Place(FigurePose pose);

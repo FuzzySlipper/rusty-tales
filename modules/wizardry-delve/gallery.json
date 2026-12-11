@@ -1,0 +1,118 @@
+[
+  {
+    "type": "area",
+    "id": "clockwork_gallery",
+    "name": "Clockwork Gallery",
+    "clock": { "mode": "real_time" },
+    "lighting": {
+      "ambient": "0.5",
+      "carried": { "color": "#ffc68a", "intensity": 2.0, "range": 6.0, "decay": 1.6 }
+    },
+    "wall_set": "wizardry-art:catacomb_wall",
+    "atmosphere": {
+      "fog": { "mode": "linear", "color": "#121016", "start": 2.5, "end": 7.5 },
+      "fx": ["wizardry-art:ash_motes"]
+    },
+    "map": [
+      "+--+--+--+--+--+",
+      "|              |",
+      "+  +  +  +  +  +",
+      "|              |",
+      "+  +  +  +  +  +",
+      "|              |",
+      "+--+--+--+--+--+"
+    ],
+    "cells": [
+      { "at": [0, 1], "event": "climb_to_ossuary", "interact": true, "label": "Return to the Ossuary" }
+    ],
+    "entries": {
+      "arch": { "at": [0, 1], "facing": "east" }
+    }
+  },
+  {
+    "type": "tactics",
+    "id": "clockwork_gallery",
+    "area": "clockwork_gallery",
+    "bodies": [
+      { "id": "party", "body": "party", "party": true },
+      {
+        "id": "warden",
+        "body": "sentinel",
+        "name": "Brass warden",
+        "at": [3, 1],
+        "facing": "west",
+        "control": "player"
+      },
+      {
+        "id": "patrol",
+        "body": "sentinel",
+        "name": "Patrolling sentinel",
+        "at": [2, 0],
+        "facing": "east",
+        "route": [[2, 0], [3, 0], [4, 0], [4, 1], [4, 2], [3, 2], [2, 2], [2, 1]]
+      }
+    ]
+  },
+  { "type": "body", "id": "party", "name": "The party", "faction": "party", "step_ms": 400, "turn_ms": 200, "dodge_ms": 240, "actions": ["strike"] },
+  { "type": "body", "id": "sentinel", "name": "Clockwork sentinel", "faction": "automata", "step_ms": 700, "turn_ms": 350, "dodge_ms": 300, "actions": ["smash", "bolt"] },
+  {
+    "type": "timed_action",
+    "id": "smash",
+    "name": "Smash",
+    "windup_ms": "700",
+    "commit_ms": "180",
+    "effect_ms": "220",
+    "recovery_ms": "500",
+    "cooldown_ms": "1200"
+  },
+  {
+    "type": "timed_action",
+    "id": "bolt",
+    "name": "Brass bolt",
+    "windup_ms": "500",
+    "effect_ms": "60",
+    "recovery_ms": "400",
+    "cooldown_ms": "1500",
+    "target": { "shape": "line", "range": 4, "cell_ms": 180 }
+  },
+  {
+    "type": "timed_action",
+    "id": "strike",
+    "name": "Strike",
+    "windup_ms": "250",
+    "commit_ms": "60",
+    "effect_ms": "120",
+    "recovery_ms": "300",
+    "cooldown_ms": "900"
+  },
+  {
+    "type": "fx_cue",
+    "id": "smash_cue",
+    "timed_action": "smash",
+    "windup": { "fx": "wizardry-art:smite_cast", "socket": "hand_r" },
+    "commit": { "lunge": 0.3 },
+    "effect": { "fx": "wizardry-art:melee_hit_sparks", "forward": 0.55 }
+  },
+  {
+    "type": "fx_cue",
+    "id": "bolt_cue",
+    "timed_action": "bolt",
+    "windup": { "fx": "wizardry-art:smite_cast", "socket": "hand_r" },
+    "hit": { "fx": "wizardry-art:melee_hit_sparks" }
+  },
+  {
+    "type": "fx_cue",
+    "id": "strike_cue",
+    "timed_action": "strike",
+    "effect": { "fx": "wizardry-art:melee_hit_sparks", "forward": 0.6 }
+  },
+  { "type": "figure", "id": "sentinel_body", "body": "sentinel", "sprite": "wizardry-art:clockwork_sentinel" },
+  { "type": "event", "id": "enter_gallery", "kind": "teleport", "area": "clockwork_gallery", "entry": "arch", "next": "enter_gallery_text" },
+  {
+    "type": "event",
+    "id": "enter_gallery_text",
+    "kind": "text",
+    "text": "Beyond the bone gate lies a long hall of brass and ticking. Two sentinels stir: one paces its rounds, the other turns its head toward you. Here the clock runs on its own."
+  },
+  { "type": "event", "id": "climb_to_ossuary", "kind": "teleport", "area": "ossuary", "entry": "gallery_arch" }
+]

@@ -1011,6 +1011,7 @@ public sealed partial class RuleSetBuilder
     {
         bool monster = figure.Json.TryGetProperty("monster", out _);
         bool characterClass = figure.Json.TryGetProperty("class", out _);
+        bool body = figure.Json.TryGetProperty("body", out _);
         bool item = figure.Json.TryGetProperty("item", out _);
         bool terrain = figure.Json.TryGetProperty("terrain", out _);
         bool spell = figure.Json.TryGetProperty("spell", out _);
@@ -1019,11 +1020,11 @@ public sealed partial class RuleSetBuilder
         bool track = figure.Json.TryGetProperty("track", out _);
         bool currency = figure.Json.TryGetProperty("currency", out _);
         bool evt = figure.Json.TryGetProperty("event", out _);
-        int subjects = (monster ? 1 : 0) + (characterClass ? 1 : 0) + (item ? 1 : 0) + (terrain ? 1 : 0)
+        int subjects = (monster ? 1 : 0) + (characterClass ? 1 : 0) + (body ? 1 : 0) + (item ? 1 : 0) + (terrain ? 1 : 0)
             + (spell ? 1 : 0) + (condition ? 1 : 0) + (action ? 1 : 0) + (track ? 1 : 0) + (currency ? 1 : 0) + (evt ? 1 : 0);
         if (subjects != 1)
         {
-            Error(figure, "figure.subject", "$", "A figure binds exactly one subject: give one of \"monster\", \"class\", \"item\", \"terrain\" (with \"combat\"), \"spell\", \"condition\", \"action\", \"track\", \"currency\" or \"event\".");
+            Error(figure, "figure.subject", "$", "A figure binds exactly one subject: give one of \"monster\", \"class\", \"body\", \"item\", \"terrain\" (with \"combat\"), \"spell\", \"condition\", \"action\", \"track\", \"currency\" or \"event\".");
             return;
         }
 
@@ -1059,7 +1060,7 @@ public sealed partial class RuleSetBuilder
 
         if (!figure.Json.TryGetProperty("sprite", out _))
         {
-            Error(figure, "figure.sprite", "$.sprite", "A monster, class or terrain figure needs the \"sprite\" that draws it.");
+            Error(figure, "figure.sprite", "$.sprite", "A monster, class, body or terrain figure needs the \"sprite\" that draws it.");
             return;
         }
 
@@ -1069,7 +1070,7 @@ public sealed partial class RuleSetBuilder
             return;
         }
 
-        string path = monster ? "$.monster" : "$.class";
+        string path = monster ? "$.monster" : body ? "$.body" : "$.class";
         if (!_rules.References.TryGetValue((figure, path), out Definition? subject) || !_rules.References.TryGetValue((figure, "$.sprite"), out Definition? sprite))
         {
             return;
@@ -1080,7 +1081,7 @@ public sealed partial class RuleSetBuilder
             .FirstOrDefault(other => _rules.References.TryGetValue((other, path), out Definition? drawn) && drawn == subject);
         if (earlier is not null)
         {
-            Error(figure, "figure.duplicate", path, $"{subject.QualifiedId} already has a figure ({earlier.QualifiedId}); a module set has one figure for each monster or class.");
+            Error(figure, "figure.duplicate", path, $"{subject.QualifiedId} already has a figure ({earlier.QualifiedId}); a module set has one figure for each monster, class or body.");
             return;
         }
 

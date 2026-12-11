@@ -1,0 +1,109 @@
+$ tales play --campaign modules/wizardry-delve --modules modules --seed 7 --script tests/RustyTales.Tests/Fixtures/scripts/delve-gallery.script
+seed 7
+  The party is in Catacombs of Ash at [0, 2], facing north.
+  [picture wizardry-art:catacomb_intro_vignette]
+  Torchlight trembles across the Catacombs of Ash. The iron seal of the inner sanctum waits to the northeast; step north to speak with the Gate Warden.
+> right
+  The party faces east.
+> forward
+  The party moves to [1, 2], facing east.
+  [picture wizardry-art:shrine]
+  Emerald candlelight dances around an obsidian reliquary. As Seraphina chants a brief prayer, the Lantern Sigil lifts gently from the altar stone.
+  shrine_blessed is now true.
+  The party receives 1 × Lantern Sigil.
+> left
+  The party faces north.
+> forward
+  The party moves to [1, 1], facing north.
+> interact
+  The party is in Sunken Ossuary at [0, 1], facing east.
+  A worn stair winds down into a vaulted ossuary. A brazier burns beside a raised dais, where something of brass stands very still.
+> forward
+  The party moves to [1, 1], facing east.
+> forward
+  The party moves to [2, 1], facing east.
+> forward
+  The party moves to [3, 1], facing east.
+> forward
+  The party moves to [4, 1], facing east.
+> forward
+  The party moves to [5, 1], facing east.
+> forward
+  The party opens the door east (unlocked).
+  The party moves to [6, 1], facing east.
+> interact
+  The party is in Clockwork Gallery at [0, 1], facing east.
+  Beyond the bone gate lies a long hall of brass and ticking. Two sentinels stir: one paces its rounds, the other turns its head toward you. Here the clock runs on its own.
+> bodies
+  Bodies at 0 ms:
+  party (The party) at [0, 1] facing east in cell: ready
+  patrol (Patrolling sentinel) at [2, 0] facing east in cell: ready
+  warden (Brass warden) at [3, 1] facing west in cell: ready
+> forward
+  The party steps from [0, 1] to [1, 1] (0-400 ms).
+> wait 500ms
+  Patrolling sentinel steps from [2, 0] to [3, 0] (0-700 ms).
+  The party moves to [1, 1], facing east.
+  The party reaches [1, 1] at 400 ms.
+> act smash warden
+  Brass warden's Smash: windup (500-1200 ms).
+> wait 400ms
+  Patrolling sentinel reaches [3, 0] at 700 ms.
+  Patrolling sentinel steps from [3, 0] to [4, 0] (700-1400 ms).
+> interrupt warden
+  Brass warden's Smash is cut short in its windup at 900 ms (order).
+> act smash warden
+  Brass warden's Smash: windup (900-1600 ms).
+> wait 2s
+  Patrolling sentinel reaches [4, 0] at 1400 ms.
+  Patrolling sentinel steps from [4, 0] to [4, 1] (1400-2100 ms).
+  Brass warden's Smash: commit (1600-1780 ms).
+  Brass warden's Smash: effect (1780-2000 ms).
+  Brass warden's Smash: recovery (2000-2500 ms).
+  Patrolling sentinel reaches [4, 1] at 2100 ms.
+  Patrolling sentinel steps from [4, 1] to [4, 2] (2100-2800 ms).
+  Brass warden finishes Smash at 2500 ms.
+  Patrolling sentinel reaches [4, 2] at 2800 ms.
+  Patrolling sentinel steps from [4, 2] to [3, 2] (2800-3500 ms).
+> act bolt warden
+  Brass warden's Brass bolt: windup (2900-3400 ms).
+  Brass warden's Brass bolt aims at The party.
+> wait 1500ms
+  Brass warden's Brass bolt: commit (3400-3400 ms).
+  Brass warden's Brass bolt: effect (3400-3460 ms).
+  Shot 1 flies from [3, 1] toward [0, 1] (3400-3940 ms).
+  Brass warden's Brass bolt: recovery (3460-3860 ms).
+  Patrolling sentinel reaches [3, 2] at 3500 ms.
+  Patrolling sentinel steps from [3, 2] to [2, 2] (3500-4200 ms).
+  Shot 1 (Brass warden) strikes Roland of The party at [1, 1] at 3760 ms.
+  Brass warden finishes Brass bolt at 3860 ms.
+  Patrolling sentinel reaches [2, 2] at 4200 ms.
+  Patrolling sentinel steps from [2, 2] to [2, 1] (4200-4900 ms).
+> turn warden left
+  Brass warden turns to face south (4400-4750 ms).
+> wait 400ms
+  Brass warden faces south at 4750 ms.
+> dodge warden left
+  Brass warden dodges from [3, 1] to [4, 1] (4800-5100 ms).
+> wait 1s
+  Patrolling sentinel reaches [2, 1] at 4900 ms.
+  Patrolling sentinel steps from [2, 1] to [2, 0] (4900-5600 ms).
+  Brass warden reaches [4, 1] at 5100 ms.
+  Patrolling sentinel reaches [2, 0] at 5600 ms.
+  Patrolling sentinel steps from [2, 0] to [3, 0] (5600-6300 ms).
+> act strike Roland
+  Roland's Strike: windup (5800-6050 ms).
+> wait 1s
+  Roland's Strike: commit (6050-6110 ms).
+  Roland's Strike: effect (6110-6230 ms).
+  Roland's Strike: recovery (6230-6530 ms).
+  Patrolling sentinel reaches [3, 0] at 6300 ms.
+  Patrolling sentinel steps from [3, 0] to [4, 0] (6300-7000 ms).
+  Roland finishes Strike at 6530 ms.
+> bodies
+  Bodies at 6800 ms:
+  party (The party) at [1, 1] facing east in cell: ready
+  patrol (Patrolling sentinel) at [3, 0] facing east in cell: step to [4, 0] facing east until 7000 ms
+  warden (Brass warden) at [4, 1] facing south in cell: ready
+[exit 0]
+

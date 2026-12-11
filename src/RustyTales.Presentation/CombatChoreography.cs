@@ -701,6 +701,43 @@ public sealed class CombatChoreography : IDisposable
         _transients.Add(BuildFxInstance(rules, set, fxDef, anchor, life, decalDuration, flashColorHex));
     }
 
+    /// <summary>
+    /// Plays <paramref name="fxDef"/> at <paramref name="anchor"/> on its own, outside a beat:
+    /// an action phase's FX. It lasts its authored duration or <paramref name="lifetimeSeconds"/>,
+    /// whichever is longer, unless <see cref="Stop"/> ends it first.
+    /// </summary>
+    public PlayedFx Play(RuleSet rules, ModuleSet set, Definition fxDef, Vector3 anchor, float lifetimeSeconds, float decalDuration)
+    {
+        float authored = fxDef.Json.TryGetProperty("duration", out JsonElement durationEl) ? (float)durationEl.GetDouble() : 0f;
+        TransientFx fx = BuildFxInstance(rules, set, fxDef, anchor, MathF.Max(lifetimeSeconds, authored), decalDuration, flashColorHex: null);
+        _transients.Add(fx);
+        return new PlayedFx(fx);
+    }
+
+    /// <summary>Ends an FX <see cref="Play"/> started, if it is still showing: its particles, sprites and lights go at the next publish.</summary>
+    public void Stop(PlayedFx played)
+    {
+        TransientFx fx = (TransientFx)played.Fx;
+        if (_transients.Remove(fx))
+        {
+            fx.Retire(_retired);
+        }
+    }
+
+    /// <summary>How many FX play on their own or for a beat: when it changes, what this choreography emits changed.</summary>
+    public int TransientCount => _transients.Count;
+
+    /// <summary>An FX played on its own, for <see cref="Stop"/>.</summary>
+    public sealed class PlayedFx
+    {
+        internal PlayedFx(object fx)
+        {
+            Fx = fx;
+        }
+
+        internal object Fx { get; }
+    }
+
     private void SpawnFlashLightOnly(Vector3 anchor, string flashColorHex, float lifetimeSeconds)
     {
         ulong lightId = AllocLightId();

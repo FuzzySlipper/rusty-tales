@@ -70,6 +70,9 @@ public sealed class RiggedGlbArt : IDisposable
     /// <summary>The Engine's clip ID for each of the model's glTF animations, by animation name.</summary>
     public IReadOnlyDictionary<string, string> Clips { get; }
 
+    /// <summary>Each clip's length in seconds, by clip ID, where the glTF gives one.</summary>
+    public IReadOnlyDictionary<string, float> Lengths { get; init; } = new Dictionary<string, float>();
+
     /// <summary>The joint names of the model's skin, in the Engine's joint order.</summary>
     public IReadOnlyList<string> Joints { get; }
 
@@ -138,13 +141,18 @@ public sealed class RiggedGlbArt : IDisposable
         }
 
         Dictionary<string, string> clips = new(StringComparer.Ordinal);
+        Dictionary<string, float> lengths = new(StringComparer.Ordinal);
         foreach (AnimationClipInfo clip in engine.Animation.ReadClips(mesh).ToArray())
         {
             clips.TryAdd(string.IsNullOrEmpty(clip.Name) ? clip.Id : clip.Name, clip.Id);
+            if (clip.HasDuration)
+            {
+                lengths[clip.Id] = clip.DurationSeconds;
+            }
         }
 
         string[] joints = engine.Animation.ReadJoints(mesh).ToArray().Select(joint => joint.Id).ToArray();
-        return new RiggedGlbArt(mesh, engine.Animation.ReadMeshInfo(mesh), clips, joints, height, facing, clipMap, sockets);
+        return new RiggedGlbArt(mesh, engine.Animation.ReadMeshInfo(mesh), clips, joints, height, facing, clipMap, sockets) { Lengths = lengths };
     }
 
     public void Dispose() => Mesh.Dispose();
@@ -217,6 +225,35 @@ public sealed class RiggedGlbFigure : IFigure
             fade,
             fade > 0f,
             0f));
+    }
+
+    public IReadOnlyList<ulong> Objects => [_objectId];
+
+    public void PlayTimed(string animation, float durationSeconds, float elapsedSeconds)
+    {
+        if (_instance is null || _art.ClipFor(animation) is not var (clip, _))
+        {
+            return;
+        }
+
+        // The clip plays once over the phase: sped up or slowed to its length, and joined where the phase already is.
+        float length = _art.Lengths.GetValueOrDefault(clip);
+        float speed = length > 0f && durationSeconds > 0f ? length / durationSeconds : 1f;
+        float joined = durationSeconds > 0f ? Math.Clamp(elapsedSeconds / durationSeconds, 0f, 1f) : 1f;
+        float fade = _clip is null ? 0f : MathF.Min(FadeSeconds, durationSeconds * 0.5f);
+        _clip = clip;
+        _loop = false;
+        _animation.SetPlayback(new AnimationPlaybackRequest(
+            _instance,
+            AnimationPlaybackKind.Play,
+            clip,
+            AnimationLoopMode.Once,
+            speed,
+            1f,
+            true,
+            fade,
+            fade > 0f,
+            joined));
     }
 
     public Transform Place(FigurePose pose)

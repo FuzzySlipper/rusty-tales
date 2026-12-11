@@ -1,4 +1,5 @@
 using RustyTales.Core.Domains;
+using RustyTales.Core.Domains.Tactics;
 using System.Text.Json;
 using Rusty.Engine;
 using Rusty.Engine.Persistence;
@@ -302,6 +303,9 @@ internal sealed class GameSession(ModuleLibrary library)
     internal sealed record QueuedSound(Definition Sound, ModuleSet SourceSet, AudioBus? BusOverride = null);
 
     private readonly List<QueuedSound> _sounds = [];
+
+    /// <summary>The facts the scene shows as motion and choreography (timed moves, action phases), until it takes them.</summary>
+    private readonly List<PlayFact> _sceneFacts = [];
 
     public CampaignRunner? Runner { get; private set; }
 
@@ -780,6 +784,14 @@ internal sealed class GameSession(ModuleLibrary library)
         List<QueuedSound> sounds = [.. _sounds];
         _sounds.Clear();
         return sounds;
+    }
+
+    /// <summary>The timed moves and action phases play reported since the last call, in order, for the scene to show once each.</summary>
+    internal List<PlayFact> TakeSceneFacts()
+    {
+        List<PlayFact> facts = [.. _sceneFacts];
+        _sceneFacts.Clear();
+        return facts;
     }
 
     private Definition? _pendingVideo;
@@ -2146,6 +2158,7 @@ internal sealed class GameSession(ModuleLibrary library)
         Log.Clear();
         TableChat.Clear();
         _sounds.Clear();
+        _sceneFacts.Clear();
     }
 
     private ModuleSet? LoadSet(string bundle, IReadOnlyList<string> extensions, IReadOnlyList<SavedModule>? saved = null)
@@ -2301,6 +2314,11 @@ internal sealed class GameSession(ModuleLibrary library)
             if (fact is RefusedFact refused)
             {
                 LastRefusal = refused.Reason;
+            }
+
+            if (fact is BodyMotionFact or BodyCancelledFact or ActionPhaseFact or ActionInterruptedFact or ActionDoneFact or BodyHitFact)
+            {
+                _sceneFacts.Add(fact);
             }
 
             if (fact is MediaFact { Sound: Definition sound } && Set is ModuleSet mediaSet)

@@ -175,6 +175,24 @@ def clips():
         "shin_r": [euler(), euler(rx=30), euler(rx=15), euler(rx=5)],
     }, [(0.0, 0.95 * S, 0.0), (0.0, 0.8 * S, -0.1 * S), (0.0, 0.4 * S, -0.3 * S), (0.0, 0.14 * S, -0.45 * S)])
 
+    # A timed action's phases, one clip each, cut from the overhead swing above:
+    # the arm draws back (windup), comes down (commit), holds the blow (effect)
+    # and settles (recovery). The Game stretches each over its phase's length.
+    swing_joints = ("upper_arm_r", "forearm_r", "chest", "upper_arm_l", "thigh_l")
+    rest = (euler(rz=-6), euler(rx=-10), euler(), euler(rz=6), euler())
+    raised = (euler(rx=-150, rz=-10), euler(rx=-35), euler(ry=-20, rx=-6), euler(rx=-30, rz=14), euler(rx=-10))
+    drawn = (euler(rx=-165, rz=-12), euler(rx=-45), euler(ry=-24, rx=-8), euler(rx=-32, rz=16), euler(rx=-12))
+    struck = (euler(rx=-25, rz=-4), euler(rx=-5), euler(ry=18, rx=10), euler(rx=10, rz=10), euler(rx=-25))
+    jolt = (euler(rx=-32, rz=-4), euler(rx=-8), euler(ry=16, rx=14), euler(rx=12, rz=10), euler(rx=-25))
+
+    def poses(*keys):
+        return {joint: [key[index] for key in keys] for index, joint in enumerate(swing_joints)}
+
+    out["windup"] = ([0.0, 0.35, 0.5], poses(rest, raised, drawn), None)
+    out["commit"] = ([0.0, 0.2], poses(drawn, struck), None)
+    out["effect"] = ([0.0, 0.08, 0.2], poses(struck, jolt, struck), None)
+    out["recovery"] = ([0.0, 0.4], poses(struck, rest), None)
+
     return out
 
 

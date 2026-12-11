@@ -79,6 +79,10 @@ public sealed class DirectionalStillsFigure : IFigure
     {
     }
 
+    public IReadOnlyList<ulong> Objects => [_objectId];
+
+    public void PlayTimed(string animation, float durationSeconds, float elapsedSeconds) => Play(animation, loop: false);
+
     public Transform Place(FigurePose pose)
     {
         _yaw = pose.Yaw;

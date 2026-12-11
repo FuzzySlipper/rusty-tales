@@ -326,6 +326,7 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Game/SessionProjection.cs` | The `rusty.tales.session` debug projection, including live Character Forge rolled `draftScores`, usable/count-grouped inventory, finite shop `remaining` and buying limits, member `derived` values filtered by `show_on_sheet`, dynamic `PortraitResolver`-resolved `portraitPicture` and `portraitState` (health, condition, speaking, and wardrobe-synced portrait variants), active `vignette` metadata, tactical combat field/camera/world-position metadata, free movement paths, unavailable action reasons, chronological combat feedback `events`, and live `workbench` bridge metadata (configured URL, current area/cell/facing, active event and combat actor), plus copying JSON into an Engine `UiValue` |
 | `src/RustyTales.Presentation/AreaMesh.cs` and `BoxMesh.cs` | First-person geometry from an area map: thickened wall and door slabs with corner posts and end-caps per cell edge, floors and ceilings, UVs from the wall set's frames; the unit box mesh floor items, pressure plates and the FX preview stage draw |
 | `src/RustyTales.Game/Presentation/SceneView.cs`, `src/RustyTales.Presentation/EnvironmentalFx.cs`, `FxPreviewStage.cs`, `PrefabRenderer.cs`, `SocketAttachments.cs` and `IModuleReader.cs` | The Engine scene in the view window: the first-person/overhead area (mesh, wall-set/tilemap texture, camera at the party, backdrop sprite), environmental FX (`area.atmosphere` fog/bloom/wind/precipitation, looping particle emitters, emissive/wind-swaying FX sprites, flickering point lights, projected decals), the Engine-backed `FxPreviewStage` (isolated 3D studio stage with configurable `dungeon_cell`/`first_person`/`side_view`/`tactical` framing, real Engine particle emitters/lights/bloom, slow-mo/pause/step/burst replay for Workbench FX Studio), composite stateful world prop prefabs (`PrefabRenderer` realizing multi-state `prefab` sprites/GLBs, per-state FX, flickering lights, and live variable-driven state swaps alongside `GameAudio` prefab spatial audio), decoupled equipment socket attachments (`attachment` sprites, static `.glb`/`.vdtm` meshes, native VDTM `MeshJointAttachment`s, 2D sprite socket anchors, and enchantment `fx` overlays in `Paperdoll`, `CombatScene`, and overhead party tokens), or the combat scene, and admitting module art once per asset content; renderers read module files after loading through `IModuleReader`, which `ModuleLibrary` implements |
+| `src/RustyTales.Presentation/Scene/TacticalFigures.cs` | A real-time area's tactics bodies as figures: timed moves and shots in flight as World-clock Engine tweens from the drawn pose, the party body's move for the camera, action-phase clips and `fx_cue` phase and hit beats, stopped when an action is cut short (see [real-time tactics](#real-time-tactics)) |
 | `src/RustyTales.Presentation/CombatScene.cs` and `CombatChoreography.cs` | The combat screen's scene supporting three authored framing modes over `CombatObservation`: `tactical` (orthographic 60°-down floor grid with terrain and cell positions), `first_person` (Wizardry/DQ eye-level enemy lineup over a stage backdrop) and `side_view` (JRPG formation stage with foes on the left and party on the right over a backdrop), plus `CombatChoreography` (presentation-only `fx_cue` beat queue stepping `CombatFact`s through `cast` → `travel` projectile/arc/beam → `impact` burst/slash/decal/shake/hit-stop, plus persistent condition auras) and shared `FieldSizeFor` / `WorldSpotsFor` helpers projected into the DOM overlay |
 | `src/RustyTales.Game/Presentation/GameAudio.cs` | Session audio through Engine audio: four independent buses (`Music`, `Sfx`, `Ambient`, `Ui`), one-shot event/combat/exploration/UI cues (audio assets and randomized `sound_bank`s with bounded pitch/gain variation isolated from Core RNG), looping Music voice, area ambient beds (`area.atmosphere.ambient`), and looping spatial 3D emitters (`area.cells[].sounds[]`, `area.cells[].prop.sound`) via `AudioEmitterKind.World3d` |
 | `src/RustyTales.Game/Presentation/GameVideo.cs` | Cutscene video playback through Engine `IVideoService.PlayFromContent` (`.webm`): plays event videos, handles skip (`Esc`/`Space`/`Enter`, `skip-video` action, `skip` console verb), drains completion/skip/failure realization facts, and falls back to the asset's optional `fallback` still where video cannot play or once playback ends |
@@ -669,6 +670,45 @@ The fixture modules are in `tests/RustyTales.Tests/Fixtures/tactics/`.
 `TacticsMovementTests`, `TacticsActionTests`, `TacticsTargetingTests` and
 `TacticsFormationTests`
 cover them.
+
+How it is drawn (`Presentation/Scene/TacticalFigures.cs`, owned by
+`SceneView`):
+
+- Every body but the party's is a figure: the `figure` bound to its `body`
+  definition, or a box. It stands on its cell's centre moved by its slots'
+  mean offset, turned to its facing.
+- A body under way (a step, dodge or turn, or a `body_motion` fact for a
+  knockback) is published where the move ends, and an Engine tween on the
+  World clock carries it there from where it was drawn
+  (`TweenStart.FromPresented`), over the move's `duration_ms`, joined
+  `now - start_ms` in. A move cut short slides back from the drawn pose, and
+  when two moves reach the scene in one update the last one wins. The tweens
+  follow world time, so they hold when the world holds and move at every
+  presented frame; nothing in the product interpolates per frame.
+- The party body's move carries the camera: `SceneView` glides the eye (or
+  the overhead focus) over the move's length and publishes the camera every
+  update as an Engine camera sample (`UpdateCameraSample`,
+  `CameraInterpolation.Pose`, one step's delay) at world time
+  `(SimulationStep + AdmittedStepCount) × FixedDeltaSeconds`, cutting on area
+  changes and teleports. A turn-based step glides over 0.165 s. The overhead
+  leader is tweened to where the party went.
+- An `action_phase` fact plays the actor's `<action>.<phase>` clip, else its
+  `<phase>` clip, stretched over the phase (`IFigure.PlayTimed`). The
+  action's `fx_cue` (`timed_action` subject) gives each phase a beat: FX at
+  the actor or a socket (ahead of the camera for the party), a forward lunge
+  tween, a sound on the world-clock sfx bus. An `action_interrupted` or
+  `action_done` fact stops the action's FX and returns the figure to idle.
+  The FX play on their own `CombatChoreography`, advanced by the world time
+  each update admits.
+- A shot in flight (`TacticsState.Projectiles`) is drawn as a bolt published
+  at the end of its flight and tweened there on the World clock from the
+  shooter's side, edge to edge, so it reaches each cell's near side as it
+  enters it and strikes short of a body standing there. A `body_hit` fact
+  plays the action's `hit` beat at the struck body (ahead of the camera for
+  the party).
+
+`wizardry-delve`'s Clockwork Gallery shows it; `TacticalChoreographyTests`
+covers the data and the tweens a step starts.
 
 ### The game clock
 

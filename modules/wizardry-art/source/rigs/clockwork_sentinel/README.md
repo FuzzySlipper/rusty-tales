@@ -4,7 +4,9 @@
 `rigged_glb` figure kind. Nothing went into it but numbers in
 [`make_rig.py`](make_rig.py): every part is a box rigidly skinned to one joint
 of a 17-joint humanoid skeleton, with three materials (brass, dark iron and a
-glowing core) and five clips: `idle`, `walk`, `attack`, `hit` and `die`.
+glowing core) and nine clips: `idle`, `walk`, `attack`, `hit` and `die`, and
+`windup`, `commit`, `effect` and `recovery`, the attack's swing cut into a timed
+action's phases (the Game stretches each over its phase in a real-time area).
 
 Regenerate it from the module directory (Python 3, standard library only):
 

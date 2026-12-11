@@ -47,9 +47,26 @@ public static partial class DefinitionTypes
         new("sound", new ReferenceKind("asset", "sound"), false, "Optional one-shot audio asset or sound_bank played when the aura appears."),
     ]);
 
+    /// <summary>The phases of a timed action an fx_cue may give a beat for, in order.</summary>
+    public static IReadOnlyList<string> FxActionPhases { get; } = ["windup", "commit", "effect", "recovery"];
+
+    /// <summary>The beats a timed_action fx_cue may give: one for each phase, and <c>hit</c>, where its blow or shot strikes.</summary>
+    public static IReadOnlyList<string> FxActionBeats { get; } = [.. FxActionPhases, "hit"];
+
+    private static readonly ObjectKind FxActionPhaseKind = new(
+    [
+        new("fx", new ReferenceKind("fx"), false, "FX definition played as the phase starts, at the actor (or its named socket). It stops when the action is cut short."),
+        new("socket", new TextKind(), false, "Optional socket name (for example \"hand_r\" or \"muzzle\") the FX starts at when the actor's figure has it; else a point on its body."),
+        new("forward", new NumberKind(), false, "How far ahead of the actor, in cells, the FX plays, along its facing (default 0; a first-person party's FX play ahead of the camera)."),
+        new("lunge", new NumberKind(), false, "How far the actor's figure punches forward along its facing as the phase starts, in cells (0..1; default 0): a tween over the figure that settles by the phase's end."),
+        new("sound", new ReferenceKind("asset", "sound"), false, "Optional audio asset or sound_bank played as the phase starts, on the world-clock sfx bus."),
+        new("decal_duration", new NumberKind(), false, "Seconds ground decals from the FX linger (>= 0; defaults to 6.0; 0 persists while the area shows)."),
+    ]);
+
     public static DefinitionType FxCue { get; } = new(
         "fx_cue",
-        "Binds declarative FX recipes (and optional phase sounds) to ruleset combat subjects — an action, spell, item, damage_type, condition, or global defaults — mirroring how \"figure\" and \"sound_cue\" keep presentation out of rulesets. Lives in assets, extension or campaign modules (never rulesets). Give exactly one of action, spell, item, damage_type, condition, or defaults: true.",
+        "Binds declarative FX recipes (and optional phase sounds) to ruleset combat subjects — an action, spell, item, damage_type, condition, a real-time timed_action, or global defaults — mirroring how \"figure\" and \"sound_cue\" keep presentation out of rulesets. Lives in assets, extension or campaign modules (never rulesets). Give exactly one of action, spell, item, damage_type, condition, timed_action, or defaults: true. "
+            + "A timed_action cue gives beats for its phases (windup, commit, effect, recovery), played as each phase starts and stopped when the action is cut short, and a hit beat played where its blow or shot strikes a body; the others give cast, travel, impact, heal and aura.",
         [
             new("name", new TextKind(), false, "Optional display name shown in authoring tools."),
             new("action", new ReferenceKind("action"), false, "Ruleset action this cue binds combat FX for."),
@@ -57,12 +74,18 @@ public static partial class DefinitionTypes
             new("item", new ReferenceKind("item"), false, "Ruleset item this cue binds combat FX for."),
             new("damage_type", new TextKind(), false, "Damage type tag (for example \"fire\" or \"slashing\") this cue binds combat FX for."),
             new("condition", new ReferenceKind("condition"), false, "Ruleset condition this cue binds a persistent aura or application FX for."),
+            new("timed_action", new ReferenceKind("timed_action"), false, "Real-time timed action (tactics) this cue binds phase FX for: give windup, commit, effect or recovery beats."),
             new("defaults", new BooleanKind(), false, "Set true to declare module-set fallback combat FX cues (cast, travel, impact, heal)."),
             new("cast", FxCastPhaseKind, false, "Cast/windup beat played at the caster origin or socket."),
             new("travel", FxTravelPhaseKind, false, "Projectile, arc, or beam beat traveling from caster to target."),
             new("impact", FxImpactPhaseKind, false, "Impact burst, slash, decal, flash, hit-stop, and camera shake played at targets."),
             new("heal", FxImpactPhaseKind, false, "Healing burst/glow played on healed targets (used by defaults or healing spells/items)."),
             new("aura", FxAuraPhaseKind, false, "Looping condition aura attached to combatants while the bound condition is active."),
+            new("windup", FxActionPhaseKind, false, "With timed_action: played as the action's windup starts (a glow gathering, a weapon drawn back)."),
+            new("commit", FxActionPhaseKind, false, "With timed_action: played as its commit starts (a muzzle flash, the swing)."),
+            new("effect", FxActionPhaseKind, false, "With timed_action: played as its effect starts (sparks at the impact, a burst)."),
+            new("recovery", FxActionPhaseKind, false, "With timed_action: played as its recovery starts (smoke, a settle)."),
+            new("hit", FxActionPhaseKind, false, "With timed_action: played where its blow or shot strikes a body (sparks at the impact), at the struck body; no lunge."),
         ],
         """
         {

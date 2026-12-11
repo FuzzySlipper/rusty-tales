@@ -13,7 +13,11 @@
         "walk": { "clip": "walk" },
         "attack": { "clip": "attack", "loop": false },
         "hit": { "clip": "hit", "loop": false },
-        "die": { "clip": "die", "loop": false }
+        "die": { "clip": "die", "loop": false },
+        "windup": { "clip": "windup", "loop": false },
+        "commit": { "clip": "commit", "loop": false },
+        "effect": { "clip": "effect", "loop": false },
+        "recovery": { "clip": "recovery", "loop": false }
       },
       "sockets": {
         "hand_r": { "joint": "hand_r", "offset": [0.0, -0.03, 0.0] },

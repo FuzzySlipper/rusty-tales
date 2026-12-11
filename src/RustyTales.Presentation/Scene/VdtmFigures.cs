@@ -60,6 +60,10 @@ public sealed class VdtmFigureView : IFigure
         _live.Play(_art.ClipOf(animation), loop ?? _art.Loops(animation));
     }
 
+    public IReadOnlyList<ulong> Objects { get; private set; } = [];
+
+    public void PlayTimed(string animation, float durationSeconds, float elapsedSeconds) => Play(animation, loop: false);
+
     public Transform Place(FigurePose pose)
     {
         _faceRight = pose.FaceRight;
@@ -69,7 +73,12 @@ public sealed class VdtmFigureView : IFigure
 
     public void Wear(IReadOnlyDictionary<string, int> wardrobe, List<IDisposable> retired) => _live.ApplyWardrobe(wardrobe, retired);
 
-    public void Emit(bool visible, SceneFacts facts) => _live.EmitFacts(Placement, visible, facts.Appearances);
+    public void Emit(bool visible, SceneFacts facts)
+    {
+        int first = facts.Appearances.Count;
+        _live.EmitFacts(Placement, visible, facts.Appearances);
+        Objects = facts.Appearances.Skip(first).Select(fact => fact.ObjectId).ToArray();
+    }
 
     // The Engine steps the rig's animation itself.
     public bool Tick(PlaybackFrames frames) => false;
