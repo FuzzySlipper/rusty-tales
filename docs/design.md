@@ -1109,8 +1109,8 @@ What the party has found, opened, dropped and explored in the grid world
 (secret doors, illusory walls, opened doors, trigger-opened and -closed
 cells, held pressure plates, floor items, explored cells) is the `features`
 state section. A found secret, illusion or door whose map edge no longer
-holds one, and a floor item whose area or item is gone, are dropped with a
-warning.
+holds one, a cell or plate key whose area is gone, and a floor item whose
+area or item is gone, are dropped with a warning.
 
 ## Procedural generation
 

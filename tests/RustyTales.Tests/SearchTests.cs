@@ -64,6 +64,32 @@ public sealed class SearchTests
         ModuleDiagnostic dropped = Assert.Single(warnings);
         Assert.Equal(("save.dropped", "$.sections.features.state.found_secrets[0]"), (dropped.Rule, dropped.JsonPath));
         Assert.Contains("no longer a secret door", dropped.Message, StringComparison.Ordinal);
+
+        // A cell or plate key whose area the modules no longer have is dropped
+        // with a warning; the keys whose area is still there are kept.
+        string[] keyed = ["opened_cells", "closed_cells", "explored_cells", "pressed_triggers"];
+        JsonObject removed = JsonNode.Parse(json)!.AsObject();
+        JsonObject features = removed["sections"]!["features"]!["state"]!.AsObject();
+        foreach (string field in keyed)
+        {
+            string gone = field == "pressed_triggers" ? "removed:hall@trigger:0" : "removed:hall@1,2";
+            features[field] = new JsonArray("tale:hall@0,0", gone);
+        }
+
+        saveProblems = [];
+        warnings = [];
+        CampaignState? kept = SaveFile.Read(Encoding.UTF8.GetBytes(removed.ToJsonString()), "removed-save.json", set, saveProblems, warnings);
+        Assert.Empty(saveProblems);
+        Assert.Equal(["tale:hall@0,0"], kept!.OpenedCells);
+        Assert.Equal(["tale:hall@0,0"], kept.ClosedCells);
+        Assert.Equal(["tale:hall@0,0"], kept.PressedTriggers);
+        Assert.Contains("tale:hall@0,0", kept.ExploredCells);
+        Assert.DoesNotContain(kept.ExploredCells, key => key.StartsWith("removed:", StringComparison.Ordinal));
+        Assert.Equal(
+            keyed.Select(field => ("save.dropped", $"$.sections.features.state.{field}[1]")).Order(),
+            warnings.Select(warning => (warning.Rule, warning.JsonPath!)).Order());
+        string rewritten = SaveFile.ToJson(kept, set);
+        Assert.DoesNotContain("removed:hall", rewritten, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -157,10 +157,10 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         ReadEdges(json, "found_secrets", Edge.Secret, state.FoundSecrets, rules, context);
         ReadEdges(json, "found_illusions", Edge.Illusory, state.FoundIllusions, rules, context);
         ReadEdges(json, "opened_doors", Edge.Door, state.OpenedDoors, rules, context);
-        ReadKeys(json, "pressed_triggers", state.PressedTriggers, context);
-        ReadKeys(json, "opened_cells", state.OpenedCells, context);
-        ReadKeys(json, "closed_cells", state.ClosedCells, context);
-        ReadKeys(json, "explored_cells", state.ExploredCells, context);
+        ReadKeys(json, "pressed_triggers", rules, state.PressedTriggers, context);
+        ReadKeys(json, "opened_cells", rules, state.OpenedCells, context);
+        ReadKeys(json, "closed_cells", rules, state.ClosedCells, context);
+        ReadKeys(json, "explored_cells", rules, state.ExploredCells, context);
         ReadFloorItems(json, state.FloorItems, rules, context);
         return state;
     }
@@ -181,7 +181,12 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         writer.WriteEndArray();
     }
 
-    private static void ReadKeys(JsonElement json, string field, HashSet<string> destination, StateReadContext context)
+    /// <summary>
+    /// Reads keys of the form "module:area@...": a cell's "x,y" or a plate's
+    /// "trigger:index". A key whose area the modules no longer have is
+    /// dropped with a warning.
+    /// </summary>
+    private static void ReadKeys(JsonElement json, string field, RuleSet rules, HashSet<string> destination, StateReadContext context)
     {
         if (!json.TryGetProperty(field, out JsonElement entries))
         {
@@ -197,16 +202,23 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         int index = 0;
         foreach (JsonElement entry in entries.EnumerateArray())
         {
-            if (entry.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(entry.GetString()))
+            string at = $"$.{field}[{index}]";
+            index++;
+            string? key = entry.ValueKind == JsonValueKind.String ? entry.GetString() : null;
+            int separator = key?.IndexOf('@') ?? -1;
+            if (key is null || separator <= 0 || separator == key.Length - 1)
             {
-                context.Error($"$.{field}[{index}]", $"Each {field} entry must be a non-empty string.");
-            }
-            else
-            {
-                destination.Add(entry.GetString()!);
+                context.Error(at, $"A {field} key must be '<area qualified ID>@<place in the area>', such as \"tale:hall@1,2\".");
+                continue;
             }
 
-            index++;
+            if (rules.Find(DefinitionTypes.Area, key[..separator], out string? problem) is null)
+            {
+                context.Dropped(at, problem!);
+                continue;
+            }
+
+            destination.Add(key);
         }
     }
 
