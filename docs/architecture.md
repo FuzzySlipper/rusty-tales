@@ -7,7 +7,8 @@ design (Core, the `tales` CLI, modules).
 
 ```text
 modules/<id>/module.json + definition files
-  -> RustyTales.Kernel (pure .NET: manifests, resolve, expressions, DeterministicRandom, grids, IStateStore)
+  -> RustyTales.Kernel (pure .NET: manifests, resolve, definition shapes, expressions, DeterministicRandom, grids, IStateStore)
+  -> RustyTales.Sdk (domain contracts and the DomainRegistry)
   -> RustyTales.Core (pure .NET, the RPG: definitions, check, evaluate, characters, combat, campaigns)
   -> RustyTales.Cli (`tales`: parse arguments, call Core, EngineBridge for .rpak/--store, print text or --json)
 
@@ -27,38 +28,43 @@ wrong way doesn't build.
 
 | Assembly | References | Holds |
 | --- | --- | --- |
-| `RustyTales.Sdk` | nothing | Public contracts shared by the Kernel, built-in domains and baked native module domains. So far it holds `Presentation/RendererKind`, the renderer kind (area or figure) a domain declares. |
-| `RustyTales.Kernel` | `Sdk` | Platform infrastructure with no RPG types and no `Rusty.Engine`: module manifests, kinds, versions, resolution, sources, containers, fetching and the `tales.json` workspace (`Modules/`); the expression language (`Expressions/`); `ITalesRandom`, `DeterministicRandom` and `DiceRoller` (`Random/`); `IStateStore` (`Persistence/`); grid topology and search (`Grids/`); the generator canvas, random scopes, expression scope, noises and fixed-point arithmetic (`Generation/`); and the `PlayFact` base record (`Facts/`). |
-| `RustyTales.Core` | `Kernel`, `Sdk` | The RPG: definitions, rules, characters, combat, campaigns and RPG authoring. Files here keep their `RustyTales.Core.*` namespaces. |
+| `RustyTales.Kernel` | nothing | Platform infrastructure with no RPG types and no `Rusty.Engine`: module manifests, kinds, versions, resolution, sources, containers, fetching and the `tales.json` workspace (`Modules/`); definition shapes (`DefinitionType`, `IDefinition`, `DefinitionIds` and the generic field kinds in `Definitions/`); the expression language (`Expressions/`); `ITalesRandom`, `DeterministicRandom` and `DiceRoller` (`Random/`); `IStateStore` (`Persistence/`); grid topology and search (`Grids/`); the generator canvas, random scopes, expression scope, noises and fixed-point arithmetic (`Generation/`); and the `PlayFact` base record with `RefusedFact` and `TextFact` (`Facts/`). |
+| `RustyTales.Sdk` | `Kernel` | The domain contracts a built-in domain, a baked native module domain or (later) a script registers against, and the `DomainRegistry` that holds them: see [Domains](#domains). It also holds `Presentation/RendererKind`, the renderer kind (area or figure) a domain declares. They name Kernel types (`PlayFact`, `DiceRoller`, `DefinitionType`, `GenCanvas`, `ModuleDiagnostic`), so the Sdk sits above the Kernel, and a native domain compiles against the Sdk and reaches the Kernel through it. |
+| `RustyTales.Core` | `Kernel`, `Sdk` | The RPG: definitions, rules, characters, combat, campaigns and RPG authoring, and the built-in domains (`Domains/`). Files here keep their `RustyTales.Core.*` namespaces. |
 | `RustyTales.Presentation` | `Rusty.Engine`, `Kernel`, `Sdk`, `Core` | Engine renderers the Game composes: the scene's renderer contracts and registry (`Scene/`), area meshes, sprites, pictures and vignettes, VDTM and rigged glTF figures, prefabs, socket attachments, environmental FX, the combat scene and its choreography, the paperdoll and the FX preview stage. Its reference to `Core` is temporary: the renderers read `CampaignRunner`, `CampaignState`, `CombatObservation`, `AreaMap`, `RuleSet` and definitions directly until rendering moves onto Kernel and Sdk contracts. |
 
 `RustyTales.Cli` references `Core`; `RustyTales.Game` references `Core` and
-`Presentation`.
+`Presentation`. `tests/RustyTales.Tests.Beacons` references only the Sdk: it
+is the test domain that proves the contracts need nothing from Core.
 
-Some generic machinery still lives in Core because its vocabulary is closed
-over RPG names, and it moves down when domains register what they add:
+Some generic machinery still lives in Core because it closes over RPG names.
+Domains already add to it through the registry; what stays, and why:
 
-- `Definitions/`: the field kinds (`FieldKind`) include RPG kinds (`StatKind`,
-  `ModifierKind`, `UseKind`, `ItemEntryKind`, `MemberSelectorKind`,
-  `TableRowsKind`), the expression roots (`Roots`) are RPG reads (`self`,
-  `target`, `class`, `item`, `combat`, `campaign`), `DefinitionType.FieldsFor`
-  and the `patch` type close over every definition type in `DefinitionTypes`,
-  and `DefinitionReader` checks RPG types and kinds by name.
-- `Modules/DefinitionFiles.cs`, `DefinitionComposer.cs` (`patch` and
-  `extends`, with area generation and `scene` lowering inline),
-  `SceneLowerer.cs`, `ModuleLoader.cs` and `ModuleSet.cs` (which build and
-  hold a `RuleSet`), and `ModuleScaffold.cs` (which writes RPG starting
-  definitions).
-- `Generation/GeneratorRunner.cs` and `GenSteps.cs` (its closed step switch
-  and `GenSteps.Wfc.cs`) run over a `RuleSet`; `GenNames.cs` reads generator
-  definitions; `GenEmitter`, `GenOnto`, `GeneratedAreas` and `LoadExpansion`
-  make areas.
+- `Definitions/`: `Definition` itself (it carries the compiled expression
+  sites, whose roots are RPG reads), the RPG field kinds (`ExpressionKind`
+  and its `Roots` such as `self`, `target`, `class`, `item`, `combat`,
+  `campaign`; `StatKind`, `ModifierKind`, `OperationKind`, `UseKind`,
+  `ItemEntryKind`, `MemberSelectorKind`, `TableRowsKind`, `PatchSetKind`),
+  the built-in types in `DefinitionTypes` and `EventTypes`, and
+  `DefinitionReader`, which reads them and asks the registry for every type,
+  kind and generator step it doesn't own. Domains see definitions through the
+  Kernel's `IDefinition`.
+- `Modules/DefinitionFiles.cs`, `DefinitionComposer.cs`, `SceneLowerer.cs`,
+  `ModuleLoader.cs` and `ModuleSet.cs`: they build and hold a `RuleSet`, which
+  answers the Sdk's `IDefinitionLookup`. `ModuleScaffold.cs` writes RPG
+  starting definitions.
+- `Generation/GeneratorRunner.cs` runs over a `RuleSet` and gives steps a
+  `GenLayer`; the ten built-in steps (`GenSteps.cs`, `GenSteps.Wfc.cs`) are
+  registered by `Domains/GenerationDomain.cs`, but their shapes stay in
+  `GenerationTypes` because their rules are expression fields over the `gen`
+  and `cell` roots.
 - `Expressions/ExpressionFunctions.cs` and `ExpressionReference.cs`: the
-  functions and reference name RPG reads.
+  functions and reference name RPG reads. The registry records a domain's
+  script roots and functions; the expression checker doesn't read them yet.
 - `Grids/AreaCombatProjector.cs`: projects an area onto a combat field.
-- The play facts in `Campaigns/PlayFact.cs` derive from the Kernel's
-  `PlayFact`. Play commands are text parsed by `CampaignRunner`; there is no
-  command type to move yet.
+- The RPG's own play facts in `Campaigns/PlayFact.cs`, and the built-in play
+  commands, which `CampaignRunner` still parses as text after registered
+  domain commands decline the words.
 
 Session, hosting and recording stay in `RustyTales.Game`: `GameSession`,
 `HostedGame`, `SessionRecorder` and `TurnWake`, with the Engine product entry
@@ -170,7 +176,9 @@ renderers` lists the kinds.
 | `src/RustyTales.Core/Campaigns/CampaignRunner.Shop.cs` | Shop offers, scalar finite stock in existing campaign/area variables, optional buying fraction/cash/value policy and the buy/sell mutations |
 | `src/RustyTales.Core/Campaigns/CampaignRunner.Inventory.cs` | Give/take events and the existing party item stores used by removal and shop offers; `carried()` reads those items without owning another inventory |
 | `src/RustyTales.Core/Campaigns/PendingCombatState.cs` | The suspended combat event, participant definition/party references, initial presentation metadata and the combat owner's primitive continuation |
-| `src/RustyTales.Core/Campaigns/SaveFile.cs` | Saves, and refusing one made under a different module set |
+| `src/RustyTales.Core/Campaigns/SaveFile.cs` | Saves (format 2), with every registered domain's state section under `sections`, and refusing one made under a different module set or with a section missing, unknown or at another version |
+| `src/RustyTales.Sdk/` | The domain contracts (`ITalesDomain`, `DomainRegistration`, definitions, state sections, commands and gates, projection slices, clock steps, script surface, generator steps, the spatial world) and `DomainRegistry`; see [Domains](#domains) |
+| `src/RustyTales.Core/Domains/` | The built-in domains and their list (`TalesDomains`): `GenerationDomain` (the ten generator steps), `GridWorldDomain` (`GridWorld`, the default spatial world) and `VaultDomain`; `CampaignContext`, the context the campaign runner gives domains |
 | `src/RustyTales.Kernel/Persistence/StateStore.cs` and `src/RustyTales.Core/Campaigns/SaveSlots.cs` | Host-agnostic `IStateStore` seam (with atomic `FileStateStore`) and named save slots shared by the Game (`EngineStateStore`), `tales play --store` (`CliEngineStateStore`), and standalone callers |
 | `src/RustyTales.Core/Authoring/` | Editable workspace authoring over the Kernel's `tales.json` manifest, scaffolding (`WorkspaceScaffold` with `--kit` genre starter kits in `GenreKits` and procedural 8-bit RGBA starter art in `StarterPng`), inspection, validated runtime staging, shared module style profiles (`StyleProfile.cs` reading/checking `source/style.json` with asset sampling drift advisories), editable FX source workspaces (`FxWorkspace.cs` managing `source/fx/<id>/` recipes, `generation.json` drafts, `review-flags.json` human-to-agent flags, and deterministic zero-GPU `tales-export.json` exports/rebuilds), diagnostic navigation/map/event/asset/skin/style graph analysis (`ModuleGraph.cs`), atomic workspace-sidecar review pins with provenance & stale-approval detection (`ReviewStore.cs`), layout-keeping generator edits by JSON path (`GeneratorEditor.cs`, for `tales gen set` and the Workbench Procgen tab), the Stage 1 Dungeon Craft (UAF) flat-text module importer (`Authoring/Uaf/`: `UafTextParser`, `UafImageConverter`, `UafDatabaseConverter`, `UafImporter`), and the Stage 2 binary FRUA (`.DSN`) module importer (`Authoring/Frua/`: `FruaGeoParser`, `FruaDatabaseParser`, `FruaEventParser`, `FruaBinaryContainers`, `FruaImporter`); shares its module search paths with module loading |
 | `src/RustyTales.Cli/ImportCommand.cs` | `tales import uaf|frua` CLI command arguments and text/`--json` reporting over Core's `UafImporter` and `FruaImporter` |
@@ -239,6 +247,83 @@ The original `Fixtures/tactical-zones` extension adds a shared-zone,
 three-action economy. `Fixtures/tactical-zones-trial` makes it a playable
 campaign for the same title/party/combat flow; packaged integration checks
 use those modules through Engine containers and save slots.
+
+## Domains
+
+A domain is a class implementing `ITalesDomain` (`RustyTales.Sdk`): an ID, a
+description and `Register(DomainRegistration)`, which adds what it has in a
+known order. `DomainRegistry.Build` takes the domains in order, refuses a
+domain registered twice and any name two domains both claim (type, kind,
+state section, gate, projection key, generator step, script root, function
+or operation, world), and flattens what they added. `TalesDomains`
+(`src/RustyTales.Core/Domains/TalesDomains.cs`) lists the built-in domains,
+`GenerationDomain`, `GridWorldDomain` and `VaultDomain`, and `Build(added)`
+appends baked domains after them. `ModuleLoader.Load`, `TalesCli.Run` and the
+Game take a registry; without one they use `TalesDomains.Default`. The
+`RuleSet` a load builds carries its registry (`RuleSet.Domains`), so a save,
+a runner or a generator reads the one that loaded the modules.
+
+The contract families, in `src/RustyTales.Sdk/`:
+
+| Family | Contracts | Read by |
+| --- | --- | --- |
+| Definitions | `DefinitionType` (a new type), `DefinitionKind` (a kind of an existing tagged type, such as an `event` kind, with an optional `Run`), `ReadCheck` (per definition, after its fields read), `SetCheck` (across the set, after references resolve), `IDefinitionLookup` | `DefinitionReader`, `RuleSetBuilder`, `tales schema`, `module validate` |
+| State sections | `IStateSection` / `StateSection<T>` (ID, version, create, write, read), `DomainState`, `StateSections` | `SaveFile` writes `"sections": { id: { "version", "state" } }` in registration order and refuses a missing, unknown or other-version section; `StateSections.Write`/`Read` serialize one alone |
+| Commands and facts | `ICommand` / `Command<T>` (verb, syntax, parse with the context, refusal, run), `CommandGate` (a place that holds the player until `leave`), `Fact` registration, `PlayFact.Details` (the key and object the CLI's fact JSON adds) | `CampaignRunner.Execute` tries registered commands before its own; `tales play --json` |
+| Projections | `ProjectionSlice` (a key and a function of the context) | `SessionProjection` adds every slice under its key |
+| Clock | `ClockPhase` (Input, Ai, Actions, Movement, Effects, Events), `ClockTick`, `ClockStep` | `DomainRegistry.ClockSteps` orders them by phase, then registration. No host runs them yet; the campaign clock is still the runner's own |
+| Script surface | `ScriptRoot`, `ScriptFunction`, `ScriptOperation`, `ScriptEvent` | Recorded and listed by `tales schema domains`; the expression checker and operations don't read them yet |
+| Generator steps | `IGeneratorStep` / `GeneratorStep`, `GenLayer` | `GeneratorRunner`, module loading (a layer's `step` and its fields), `tales schema gen-steps` |
+| Spatial world | `ISpatialWorld` (contains, distance, sight, propose a move, occupants), `WorldPoint`, `WorldPose`, `MoveResult`, `SpatialWorld` | `CampaignRunner.World`; one build runs one world, the default unless a domain replaces it |
+
+A domain's code runs with a `DomainContext`: the domain state, the loaded
+definitions, the dice for the step (a projection has none) and the facts it
+emits. The campaign runner passes `CampaignContext`, which adds the runner,
+for domains written for the RPG; a domain with no RPG code uses only
+`DomainContext`. `tales schema domains` lists every registered domain and
+what it adds.
+
+The vault (`Domains/VaultDomain.cs`) is the first part of the runner moved
+onto the contracts: the `vault` event kind (its `Run` opens the vault), the
+`deposit`, `withdraw`, `deposit-coin` and `withdraw-coin` commands, a gate
+that refuses other verbs while it is open, the `vault` save section (version
+1: `open`, `items`, `balances`), the `vault` and `vault_transfer` facts and
+the `vault` projection slice.
+
+### The spatial seam
+
+`ISpatialWorld` speaks in points (`WorldPoint`: a space and continuous X, Y,
+Z), poses (a point and a yaw in degrees, clockwise from north) and proposed
+moves that come back reached or blocked. It assumes no grid, no party and no
+turn. The built-in `GridWorld` reads a space as an area's qualified ID, a
+point as a whole cell, a step as one cell across an open edge, and answers
+sight with `GridSearch.CanSee` over the area's live doors and sight-blocking
+cells; the runner's actor chase and on-map combat sight checks go through it.
+Doors, secrets, illusions, tile passability and triggers stay the runner's
+rules, which the grid world reads.
+
+The two Engine products the seam has to fit, read from their source:
+
+- **Crawler** (`PartyRpg.Kit`): one party with a continuous `PlacePose`
+  (X, Y, Z, yaw, pitch) per place in a place graph (regions and interiors
+  joined by entrance volumes). A space is a place; a move is a
+  `MovementIntent` that the Engine's `ISpatialService.ProposeCharacterStep`
+  resolves (collision, slopes, gravity), which is what `Propose` returning
+  where the mover actually reached is for. Creatures are Engine actors that
+  chase through `EvaluateNavigationStep`; line of sight is a segment cast
+  (`CastSegment`). Its automap grid is presentation, not the world.
+- **Underworld** (`AbyssRpg.Kit`): one avatar in continuous Y-up world
+  points over Engine voxel collision; actors with poses move by navigation
+  steps, projectiles by ray casts, perception through
+  `IPerceptionService.QueryVisibility`. Its ruleset keeps integer tiles and
+  a Bresenham sight check, which a world can answer `InSight` with.
+
+Both move continuously, once per fixed Engine step, and neither steps on a
+grid, so a world for either one is an Engine-backed native domain that
+replaces the default world: `Propose` forwards to the Engine's character
+step, `InSight` to its cast or perception query, `Occupants` to the actors
+in the space. The pitch, and Crawler's place graph links, are the parts the
+contract doesn't carry yet.
 
 ## Module loading
 

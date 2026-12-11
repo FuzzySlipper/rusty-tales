@@ -243,6 +243,7 @@ dotnet run --project src/RustyTales.Cli -- schema tileset          # 2D tile pal
 dotnet run --project src/RustyTales.Cli -- schema scene            # compact multi-step NPC dialogue & hub graphs
 dotnet run --project src/RustyTales.Cli -- schema patch            # override fields on a required module's definitions
 dotnet run --project src/RustyTales.Cli -- schema events --json    # event kinds (shop, rest, temple, combat, check, ...)
+dotnet run --project src/RustyTales.Cli -- schema domains           # registered domains and what each adds
 dotnet run --project src/RustyTales.Cli -- schema media --json     # image, sheet, sampling, audio & slot rules
 dotnet run --project src/RustyTales.Cli -- schema puppets --json   # puppet-studio workspace contract & export workflow
 dotnet run --project src/RustyTales.Cli -- schema live-combat      # suspended manual combat script commands
@@ -310,9 +311,9 @@ rusty build --project src/RustyTales.Game/RustyTales.Game.csproj
 
 | Path | Responsibility |
 | --- | --- |
-| `src/RustyTales.Sdk/` | Public contracts shared by the Kernel, built-in domains and baked native module domains (no types yet) |
-| `src/RustyTales.Kernel/` | Pure-.NET platform infrastructure with no RPG types and no Engine: module manifests, resolution, sources, containers, fetching and the `tales.json` workspace, the expression language, deterministic RNG (`DeterministicRandom`, `DiceRoller`), `IStateStore`, `Grids/` (`IGridTopology`, `GridSearch`), the generator canvas, random scopes and noises, and the `PlayFact` base |
-| `src/RustyTales.Core/` | The pure-.NET RPG over the Kernel: definitions and their checks, `patch`/`extends` composition, `scene` lowering, module set loading, rule evaluation, `AreaCombatProjector`, 2D `Tilemap`/`AutoTiler`, generators, characters/stable, combat, campaigns, saves, authoring graph/review store, and genre starter kits |
+| `src/RustyTales.Sdk/` | The domain contracts (definitions, state sections, commands, facts, projections, clock, script surface, generator steps, spatial world) and the `DomainRegistry`, over the Kernel |
+| `src/RustyTales.Kernel/` | Pure-.NET platform infrastructure with no RPG types and no Engine: module manifests, resolution, sources, containers, fetching and the `tales.json` workspace, the expression language, deterministic RNG (`DeterministicRandom`, `DiceRoller`), `IStateStore`, `Grids/` (`IGridTopology`, `GridSearch`), the generator canvas, random scopes and noises, definition shapes, and the `PlayFact` base |
+| `src/RustyTales.Core/` | The pure-.NET RPG over the Kernel: definitions and their checks, `patch`/`extends` composition, `scene` lowering, module set loading, rule evaluation, `AreaCombatProjector`, 2D `Tilemap`/`AutoTiler`, generators, characters/stable, combat, campaigns, saves, authoring graph/review store, and genre starter kits, and the built-in domains (`Domains/`) |
 | `src/RustyTales.Cli/` | The `tales` authoring, validation, Workbench Studio (`Workbench/`), `puppet-studio` bridge (`PuppetCommand`, `PuppetStudioSession`), review pin, simulation, playtest, and distribution CLI |
 | `src/RustyTales.Game/` | Engine product: thin Engine adapters, module bundles, live-debug commands, input intents, save slots, the session, hosting and recording, the session-driven scene view, audio and video (`Presentation/`), and session projection |
 | `src/RustyTales.Presentation/` | Engine renderers the Game composes: area and figure renderer contracts with a registry by kind (`Scene/`), 3D & 2D overhead area meshes, sprites, pictures and vignettes, VDTM and rigged glTF figures, prefabs, attachments, FX and multi-style combat scenes (references Core for now) |
@@ -322,6 +323,7 @@ rusty build --project src/RustyTales.Game/RustyTales.Game.csproj
 | `modules/<id>/source/` | Per-module authoring sources (prompts, generators, source art, rig workspaces); never loaded or referenced |
 | `scripts/` | Agent helpers such as `playtest-clip.sh` (in-game video for the Workbench feed), `pi-playtest-compact.ts` (mid-run `pi` compaction & `tales notes` checkpointing for solo playtests), and `workbench-service.sh` (the Workbench as a user service) |
 | `tests/RustyTales.Tests/` | Kernel, Core, grid/tilemap, puppet, Workbench, CLI, kit, scene, and golden transcript tests (`Golden/`, `Fixtures/`) |
+| `tests/RustyTales.Tests.Beacons/` | A test domain that references only the Sdk, proving the domain contracts need nothing from Core |
 | `Directory.Build.props` | Pinned Rusty Engine SDK/runtime version |
 | `docs/` | [design.md](docs/design.md), [architecture.md](docs/architecture.md), [ui.md](docs/ui.md), [authoring-workspaces.md](docs/authoring-workspaces.md), [combat-authoring.md](docs/combat-authoring.md), [agent-review/](docs/agent-review/README.md) |
 

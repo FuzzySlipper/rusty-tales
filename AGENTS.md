@@ -49,9 +49,9 @@ using the CLI**, not someone working in a visual editor. So:
 
 | Path | Owns |
 | --- | --- |
-| `src/RustyTales.Sdk/` | Public contracts shared by the Kernel, built-in domains and baked native module domains. No references. It holds no types yet; the domain contracts land here as they are built. |
-| `src/RustyTales.Kernel/` | Platform infrastructure: module manifests, kinds, versions, resolution, sources, containers, fetching and the `tales.json` workspace; the expression language; deterministic RNG (`ITalesRandom`, `DeterministicRandom`, `DiceRoller`); `IStateStore`; grid topology and search; the generator canvas, random scopes and noises; the `PlayFact` base. References only `Sdk`: no RPG type, no `Rusty.Engine`, host or UI dependency. |
-| `src/RustyTales.Core/` | The RPG over the Kernel: definitions and their checks, module set loading, operations, ruleset interpretation, characters/stable, combat, campaign/event runtime, saves (`SaveSlots`, `CharacterStableStore`) and RPG authoring. Zero `Rusty.Engine`, host or UI dependency. Some generic machinery is still here because its vocabulary is closed over RPG names; [docs/architecture.md](docs/architecture.md#assemblies) lists it. |
+| `src/RustyTales.Sdk/` | The domain contracts every domain registers against (definition types and kinds, reader and set checks, state sections, commands and gates, facts, projection slices, clock steps, script surface, generator steps, the spatial world) and the `DomainRegistry`. References only `Kernel`, whose types the contracts name. A baked native module domain compiles against it. |
+| `src/RustyTales.Kernel/` | Platform infrastructure: module manifests, kinds, versions, resolution, sources, containers, fetching and the `tales.json` workspace; the expression language; deterministic RNG (`ITalesRandom`, `DeterministicRandom`, `DiceRoller`); `IStateStore`; grid topology and search; the generator canvas, random scopes and noises; definition shapes (`DefinitionType`, `IDefinition`, generic field kinds); the `PlayFact` base. References nothing: no RPG type, no `Rusty.Engine`, host or UI dependency. |
+| `src/RustyTales.Core/` | The RPG over the Kernel: definitions and their checks, module set loading, operations, ruleset interpretation, characters/stable, combat, campaign/event runtime, saves (`SaveSlots`, `CharacterStableStore`), RPG authoring and the built-in domains (`Domains/`: generation steps, the grid world, the vault). Zero `Rusty.Engine`, host or UI dependency. Some generic machinery is still here because its vocabulary is closed over RPG names; [docs/architecture.md](docs/architecture.md#assemblies) lists it. |
 | `src/RustyTales.Cli/` | `tales` commands. Thin: parse arguments, call Core, print results. No rules logic. Uses the Kernel's `DeterministicRandom.Shared` directly; keeps a small `EngineBridge` strictly for `.rpak` container reads and Engine `--store` save slots (until standalone `.rpak` support lands in `rusty-engine` #11155). |
 | `src/RustyTales.Game/` | The Engine product: thin Engine adapters (`EngineAdapters.cs`), module bundles, Engine update/input, the session, hosting and recording, persistence and projections over Core, and the renderers that read the session itself (`Presentation/SceneView.cs`, `GameAudio.cs`, `GameVideo.cs`). |
 | `src/RustyTales.Presentation/` | Engine renderers the Game composes: area meshes, sprites, pictures, vignettes, VDTM figures, prefabs, attachments, FX and the combat scene. References `Rusty.Engine`, `Kernel` and `Sdk`, and `Core` for now, until rendering reads Kernel and Sdk contracts. |
@@ -79,12 +79,15 @@ desktop Game and any future web client produce identical seeded rolls and saves.
   make small event-driven decisions; native C# supplies mechanisms that are
   too heavy or too structural for either (procedural generation, tactical or
   world simulation, an Engine-backed spatial world). Every tier fills the
-  same Kernel contracts, registered by domain: definition types and their
+  same domain contracts (`RustyTales.Sdk`, over the Kernel), registered by
+  domain: definition types and their
   checks, state sections in saves, commands, facts and projections, clock
   phases, script surface and generator steps, and the spatial world. Nothing
   bypasses Kernel state, saves, commands or facts.
-- Which tiers exist yet: data and the expression language only. The
-  registered domain contracts, bounded TypeScript scripts, and native module
+- Which tiers exist yet: data and the expression language, and the
+  registered domain contracts, which Core's built-in domains (generator steps,
+  the grid world, the vault) fill; [docs/architecture.md](docs/architecture.md#domains)
+  lists them and what reads each. Bounded TypeScript scripts and native module
   domains baked into Tales at build time against `RustyTales.Sdk` are planned
   and not built, so today no module carries or loads code, and new primitive
   behavior (an operation, an expression function, a combat hook) goes into
