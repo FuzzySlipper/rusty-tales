@@ -431,7 +431,7 @@ public static class CharacterFile
             return null;
         }
 
-        return new Reader(path, set, problems, "$", null).Read(document.RootElement);
+        return new Reader(set.Rules!, Character.StampsOf(set), Problem(path, problems), null, "$").Read(document.RootElement);
     }
 
     /// <summary>Reads a character from JSON inside another file, such as a save; problems are located at <paramref name="at"/>.</summary>
@@ -442,7 +442,27 @@ public static class CharacterFile
     /// </param>
     public static Character? Read(JsonElement root, string file, string at, ModuleSet set, List<ModuleDiagnostic> problems, List<ModuleDiagnostic>? warnings = null)
     {
-        return new Reader(file, set, problems, at, warnings).Read(root);
+        Action<string, string>? gone = warnings is null
+            ? null
+            : (jsonPath, message) => warnings.Add(new ModuleDiagnostic("save.dropped", $"{message} The character goes on without it.", File: file, JsonPath: jsonPath));
+        return new Reader(set.Rules!, Character.StampsOf(set), Problem(file, problems), gone, at).Read(root);
+    }
+
+    /// <summary>
+    /// Reads a character from JSON inside a save's state section against
+    /// <paramref name="rules"/>: <paramref name="error"/> takes each problem
+    /// and <paramref name="gone"/> each definition the modules no longer have,
+    /// left out of the character; both get the path from <paramref name="at"/>.
+    /// </summary>
+    public static Character? Read(JsonElement root, string at, RuleSet rules, Action<string, string> error, Action<string, string> gone)
+    {
+        List<ModuleStamp> loaded = rules.Modules.Select(module => new ModuleStamp(module.Manifest.Id, module.Manifest.Version)).ToList();
+        return new Reader(rules, loaded, error, gone, at).Read(root);
+    }
+
+    private static Action<string, string> Problem(string file, List<ModuleDiagnostic> problems)
+    {
+        return (jsonPath, message) => problems.Add(new ModuleDiagnostic("character.file", message, File: file, JsonPath: jsonPath));
     }
 
     /// <summary>
@@ -577,10 +597,10 @@ public static class CharacterFile
         writer.WriteEndObject();
     }
 
-    private sealed class Reader(string path, ModuleSet set, List<ModuleDiagnostic> problems, string prefix, List<ModuleDiagnostic>? warnings)
+    private sealed class Reader(RuleSet rules, IReadOnlyList<ModuleStamp> loadedModules, Action<string, string> error, Action<string, string>? gone, string prefix)
     {
-        private readonly RuleSet _rules = set.Rules!;
-        private readonly int _before = problems.Count;
+        private readonly RuleSet _rules = rules;
+        private int _errors;
 
         public Character? Read(JsonElement root)
         {
@@ -612,7 +632,7 @@ public static class CharacterFile
             Definition? lifepath = root.TryGetProperty("lifepath", out _) ? Reference(root, "lifepath", DefinitionTypes.Lifepath) : null;
             decimal? experience = Number(root, "experience");
             Dictionary<string, decimal> balances = ReadBalances(root);
-            if (problems.Count > _before || name is null || (race is null && !raceless) || creation is null)
+            if (_errors > 0 || name is null || (race is null && !raceless) || creation is null)
             {
                 return null;
             }
@@ -736,7 +756,7 @@ public static class CharacterFile
                 Error(problem.JsonPath ?? "$.skill_point_options", problem.Message);
             }
 
-            if (problems.Count == _before)
+            if (_errors == 0)
             {
                 List<ModuleDiagnostic> history = [];
                 CharacterRules.CheckHistory(_rules, character, history);
@@ -746,7 +766,7 @@ public static class CharacterFile
                 }
             }
 
-            return problems.Count > _before ? null : character;
+            return _errors > 0 ? null : character;
         }
 
         private void ReadPerception(JsonElement root, Character character)
@@ -801,7 +821,7 @@ public static class CharacterFile
                 return false;
             }
 
-            int before = problems.Count;
+            int before = _errors;
             int index = 0;
             foreach (JsonElement level in levels.EnumerateArray())
             {
@@ -847,7 +867,7 @@ public static class CharacterFile
                 }
             }
 
-            return problems.Count == before;
+            return _errors == before;
         }
 
         private void ReadLifepath(JsonElement root, Character character)
@@ -1135,7 +1155,7 @@ public static class CharacterFile
                 stamps.Add(new ModuleStamp(id, version));
             }
 
-            List<ModuleStamp> loaded = Character.StampsOf(set).ToList();
+            List<ModuleStamp> loaded = loadedModules.ToList();
             List<string> differences = [];
             List<string> missing = [];
             foreach (ModuleStamp stamp in stamps)
@@ -1147,7 +1167,7 @@ public static class CharacterFile
                     differences.Add($"{stamp.Id} {stamp.Version} is not loaded");
                     missing.Add(stamp.Id);
                 }
-                else if (warnings is null && !compatible!.Contains(match.Version))
+                else if (gone is null && !compatible!.Contains(match.Version))
                 {
                     // Read on its own, a character refuses an incompatible version; inside a save, the save's module check warns about it.
                     differences.Add($"{stamp.Id} is {match.Version}, which is not compatible with {stamp.Version} (needs {compatible.Text})");
@@ -1194,7 +1214,7 @@ public static class CharacterFile
         /// <summary>Reads the tracks, conditions and their timers through the combatant state codec.</summary>
         private void ReadTracks(JsonElement root, Character character)
         {
-            DurableCombatantState.Read(root, "$", _rules, Error, warnings is null ? null : Gone).CopyInto(character.Durable);
+            DurableCombatantState.Read(root, "$", _rules, Error, gone is null ? null : Gone).CopyInto(character.Durable);
             if (_rules.LevelTrack is Definition levelTrack && character.Tracks.TryGetValue(levelTrack.Id, out TrackValue? level) && level.Max is null)
             {
                 Error($"$.tracks.{levelTrack.Id}", $"{levelTrack.Id} is built from level gains, so it needs \"max\".");
@@ -1357,7 +1377,7 @@ public static class CharacterFile
                 offered.Add(new SkillPointOption(id.GetString()!, baseChance, current, allowed.GetBoolean()));
             }
 
-            if (profession is decimal professionPoints && personal is decimal personalPoints && problems.Count == _before)
+            if (profession is decimal professionPoints && personal is decimal personalPoints && _errors == 0)
             {
                 character.SkillPointData = new SkillPointOptions(professionPoints, personalPoints, offered);
             }
@@ -1624,19 +1644,20 @@ public static class CharacterFile
 
         private void Error(string jsonPath, string message)
         {
-            problems.Add(new ModuleDiagnostic("character.file", message, File: path, JsonPath: prefix + jsonPath[1..]));
+            _errors++;
+            error(prefix + jsonPath[1..], message);
         }
 
         /// <summary>A definition the modules no longer have, left out of the character with a warning; refused when this read takes no warnings.</summary>
         private void Gone(string jsonPath, string message)
         {
-            if (warnings is null)
+            if (gone is null)
             {
                 Error(jsonPath, message);
                 return;
             }
 
-            warnings.Add(new ModuleDiagnostic("save.dropped", $"{message} The character goes on without it.", File: path, JsonPath: prefix + jsonPath[1..]));
+            gone(prefix + jsonPath[1..], message);
         }
 
         private void GoneOrError(string jsonPath, string message) => Gone(jsonPath, message);

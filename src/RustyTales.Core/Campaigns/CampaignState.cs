@@ -76,16 +76,22 @@ public sealed class CampaignState
 
     public Facing Facing { get; set; }
 
-    public List<Character> Party { get; } = [];
+    /// <summary>The campaign's characters (<see cref="RustyTales.Core.Domains.PartyDomain"/>); an unsaved, empty party without that domain.</summary>
+    public RustyTales.Core.Domains.CampaignParty Characters => RustyTales.Core.Domains.PartyDomain.Find(Domains) ?? _noParty;
+
+    // Without the party domain the campaign has no characters; NewState refuses any.
+    private readonly RustyTales.Core.Domains.CampaignParty _noParty = new();
+
+    public List<Character> Party => Characters.Members;
 
     /// <summary>NPCs currently outside the party; the same character moves between these two lists.</summary>
-    public List<Character> AbsentNpcs { get; } = [];
+    public List<Character> AbsentNpcs => Characters.AbsentNpcs;
 
     /// <summary>Reserve adventurers waiting at the campaign's town tavern, available to add or swap into the active party.</summary>
-    public List<Character> Roster { get; } = [];
+    public List<Character> Roster => Characters.Roster;
 
     /// <summary>Characters left stranded/fallen at dungeon coordinates after a non-fatal party wipe.</summary>
-    public List<StrandedCharacter> Stranded { get; } = [];
+    public List<StrandedCharacter> Stranded => Characters.Stranded;
 
     /// <summary>The party's shared pack; empty when the campaign gives each member their own (<see cref="Character.Pack"/>).</summary>
     public Pack Inventory => RustyTales.Core.Domains.PackDomain.Find(Domains)?.Pack ?? _noSharedPack;
@@ -320,7 +326,11 @@ public sealed class CampaignState
     public Definition? PendingPay { get; set; }
 
     /// <summary>1-based active party member index last chosen or checked, read by downstream <c>"member": "selected"</c> effects/checks.</summary>
-    public int? SelectedMember { get; set; }
+    public int? SelectedMember
+    {
+        get => Characters.Selected;
+        set => Characters.Selected = value;
+    }
 
     /// <summary>Loot tables deferred from a won combat event with <c>defer_loot: true</c> until a downstream treasure event claims them.</summary>
     public List<Definition> PendingLootTables => RustyTales.Core.Domains.LootDomain.Find(Domains)?.Tables ?? _noLoot;

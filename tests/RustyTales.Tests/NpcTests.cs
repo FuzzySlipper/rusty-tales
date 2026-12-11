@@ -106,10 +106,11 @@ public sealed class NpcTests
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine => { runner.Begin(new EngineRandom(engine.Random)); runner.Execute("choose 1", new EngineRandom(engine.Random)); });
         JsonObject saved = JsonNode.Parse(SaveFile.ToJson(runner.State, set))!.AsObject();
-        saved["absent_npcs"]!.AsArray().Add(saved["party"]![1]!.DeepClone());
+        JsonNode savedParty = saved["sections"]!["party"]!["state"]!;
+        savedParty["absent_npcs"]!.AsArray().Add(savedParty["members"]![1]!.DeepClone());
         List<ModuleDiagnostic> problems = [];
         Assert.Null(SaveFile.Read(Encoding.UTF8.GetBytes(saved.ToJsonString()), "bad-save", set, problems));
-        Assert.Contains(problems, problem => problem.JsonPath == "$.absent_npcs" && problem.Message.Contains("more than once", StringComparison.Ordinal));
+        Assert.Contains(problems, problem => problem.JsonPath == "$.sections.party.state.absent_npcs" && problem.Message.Contains("more than once", StringComparison.Ordinal));
     }
 
     [Fact]

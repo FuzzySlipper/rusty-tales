@@ -28,6 +28,7 @@ public static class TalesDomains
         new TavernDomain(),
         new CraftingDomain(),
         new RestDomain(),
+        new PartyDomain(),
         new PackDomain(),
         new EquipmentDomain(),
         new LootDomain(),

@@ -300,7 +300,7 @@ public sealed class CampaignTests
         List<Character> party = new[] { "ada.json", "brom.json" }.Select(file => CharacterFile.Read(Path.Combine(scratch.Root, file), set, problems)!).ToList();
         CampaignState state = CampaignRunner.NewState(set.Rules!, set.Rules!.OfType(DefinitionTypes.Campaign).Single(), party, 3);
         System.Text.Json.Nodes.JsonObject saved = System.Text.Json.Nodes.JsonNode.Parse(SaveFile.ToJson(state, set))!.AsObject();
-        saved["party"]![0]!["pack"] = new System.Text.Json.Nodes.JsonArray("classic:lost_relic");
+        saved["sections"]!["party"]!["state"]!["members"]![0]!["pack"] = new System.Text.Json.Nodes.JsonArray("classic:lost_relic");
 
         List<ModuleDiagnostic> warnings = [];
         CampaignState? resumed = SaveFile.Read(System.Text.Encoding.UTF8.GetBytes(saved.ToJsonString()), "game.json", set, problems, warnings);
@@ -308,7 +308,7 @@ public sealed class CampaignTests
         Assert.Empty(problems);
         Assert.NotNull(resumed);
         ModuleDiagnostic dropped = Assert.Single(warnings);
-        Assert.Equal(("save.dropped", "$.party[0].pack[0]"), (dropped.Rule, dropped.JsonPath));
+        Assert.Equal(("save.dropped", "$.sections.party.state.members[0].pack[0]"), (dropped.Rule, dropped.JsonPath));
         Assert.Contains("lost_relic", dropped.Message, StringComparison.Ordinal);
     }
 
@@ -533,7 +533,7 @@ public sealed class CampaignTests
         edited["commands"] = -1;
         edited["pending_menu"] = 5;
         edited["fired"] = new System.Text.Json.Nodes.JsonArray(3);
-        edited["party"] = new System.Text.Json.Nodes.JsonArray();
+        edited["sections"]!["party"]!["state"]!["members"] = new System.Text.Json.Nodes.JsonArray();
         File.WriteAllText(Path.Combine(scratch.Root, "bad.json"), edited.ToJsonString());
 
         File.WriteAllText(Path.Combine(scratch.Root, "empty.script"), "");
@@ -548,7 +548,7 @@ public sealed class CampaignTests
         File.WriteAllText(Path.Combine(scratch.Root, "bad.json"), edited.ToJsonString());
         (_, string again) = Run(scratch, "play", "--campaign", SampleCrypt, "--load", "bad.json", "--script", "empty.script", "--json");
         Assert.Equal(
-            ["$.fired", "$.party", "$.pending_menu"],
+            ["$.fired", "$.pending_menu", "$.sections.party.state.members"],
             JsonDocument.Parse(again).RootElement.GetProperty("diagnostics").EnumerateArray().Select(diagnostic => diagnostic.GetProperty("jsonPath").GetString()).Order());
     }
 

@@ -188,13 +188,13 @@ public sealed class SessionRecorderTests
         JsonElement replayState = saveDoc.RootElement;
         Assert.Equal(finalSteps, replayState.GetProperty("elapsed_steps").GetInt64());
 
-        List<decimal> replayXp = replayState.GetProperty("party")
+        List<decimal> replayXp = replayState.GetProperty("sections").GetProperty("party").GetProperty("state").GetProperty("members")
             .EnumerateArray()
             .Select(member => member.GetProperty("experience").GetDecimal())
             .ToList();
         Assert.Equal(liveXp, replayXp);
 
-        List<decimal?> replayHp = replayState.GetProperty("party")
+        List<decimal?> replayHp = replayState.GetProperty("sections").GetProperty("party").GetProperty("state").GetProperty("members")
             .EnumerateArray()
             .Select(member => member.GetProperty("tracks").TryGetProperty("hp", out JsonElement hpEl)
                 ? (decimal?)hpEl.GetProperty("current").GetDecimal()

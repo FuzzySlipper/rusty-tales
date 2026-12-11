@@ -36,7 +36,7 @@ public static class SaveFile
 
     private static readonly string[] Fields =
     [
-        "format", "modules", "extensions", "sections", "campaign", "seed", "generated", "commands", "area", "x", "y", "facing", "variables", "fired", "pending_menu", "pending_ask", "ask_keywords", "actor_positions", "actor_waypoints", "actor_stations", "pending_check", "pending_pay", "selected_member", "pending_events", "elapsed_days", "elapsed_steps", "clock", "picture", "music", "view_event", "ended", "party", "absent_npcs", "roster", "stranded",
+        "format", "modules", "extensions", "sections", "campaign", "seed", "generated", "commands", "area", "x", "y", "facing", "variables", "fired", "pending_menu", "pending_ask", "ask_keywords", "actor_positions", "actor_waypoints", "actor_stations", "pending_check", "pending_pay", "pending_events", "elapsed_days", "elapsed_steps", "clock", "picture", "music", "view_event", "ended",
     ];
 
     /// <summary>
@@ -165,11 +165,6 @@ public static class SaveFile
                 writer.WriteString("pending_pay", pendingPay.QualifiedId);
             }
 
-            if (state.SelectedMember is int selectedMember)
-            {
-                writer.WriteNumber("selected_member", selectedMember);
-            }
-
             if (state.PendingEvents.Count > 0)
             {
                 writer.WriteStartArray("pending_events");
@@ -269,7 +264,6 @@ public static class SaveFile
                 writer.WriteEndObject();
             }
 
-
             writer.WriteNumber("elapsed_days", state.ElapsedDays);
             if (state.ElapsedSteps > 0)
             {
@@ -288,48 +282,6 @@ public static class SaveFile
             writer.WriteString("music", state.Music?.QualifiedId);
             writer.WriteString("view_event", state.ViewEvent?.QualifiedId);
             writer.WriteBoolean("ended", state.Ended);
-            writer.WriteStartArray("party");
-            foreach (Character character in state.Party)
-            {
-                CharacterFile.Write(writer, character);
-            }
-
-            writer.WriteEndArray();
-            writer.WriteStartArray("absent_npcs");
-            foreach (Character character in state.AbsentNpcs.OrderBy(character => character.Npc!.QualifiedId, StringComparer.Ordinal))
-            {
-                CharacterFile.Write(writer, character);
-            }
-
-            writer.WriteEndArray();
-            if (state.Roster.Count > 0)
-            {
-                writer.WriteStartArray("roster");
-                foreach (Character character in state.Roster)
-                {
-                    CharacterFile.Write(writer, character);
-                }
-
-                writer.WriteEndArray();
-            }
-
-            if (state.Stranded.Count > 0)
-            {
-                writer.WriteStartArray("stranded");
-                foreach (StrandedCharacter entry in state.Stranded)
-                {
-                    writer.WriteStartObject();
-                    writer.WriteString("area", entry.Area.QualifiedId);
-                    writer.WriteNumber("x", entry.X);
-                    writer.WriteNumber("y", entry.Y);
-                    writer.WritePropertyName("character");
-                    CharacterFile.Write(writer, entry.Character);
-                    writer.WriteEndObject();
-                }
-
-                writer.WriteEndArray();
-            }
-
             writer.WriteEndObject();
         }
 
@@ -559,13 +511,16 @@ public static class SaveFile
             }
 
             state.Domains = domains;
-            JsonElement size = state.Campaign.Json.GetProperty("party");
-            int min = size.GetProperty("min").GetInt32();
-            int max = size.GetProperty("max").GetInt32();
-            bool allowEmpty = TavernDomain.StateOf(domains).Open is not null || state.Stranded.Count > 0;
-            if ((!allowEmpty && state.Party.Count < min) || state.Party.Count > max)
+            if (PartyDomain.Find(domains) is CampaignParty party)
             {
-                Error("$.party", $"{state.Campaign.Name} takes a party of {min} to {max}; the save has {state.Party.Count}.");
+                JsonElement size = state.Campaign.Json.GetProperty("party");
+                int min = size.GetProperty("min").GetInt32();
+                int max = size.GetProperty("max").GetInt32();
+                bool allowEmpty = TavernDomain.StateOf(domains).Open is not null || party.Stranded.Count > 0;
+                if ((!allowEmpty && party.Members.Count < min) || party.Members.Count > max)
+                {
+                    Error("$.sections.party.state.members", $"{state.Campaign.Name} takes a party of {min} to {max}; the save has {party.Members.Count}.");
+                }
             }
 
             if (_rules.Domains.OpenGate(domains) is ({ } gate, _)
@@ -883,18 +838,6 @@ public static class SaveFile
                 }
             }
 
-            if (root.TryGetProperty("selected_member", out JsonElement selectedEl) && selectedEl.ValueKind != JsonValueKind.Null)
-            {
-                if (selectedEl.ValueKind != JsonValueKind.Number || !selectedEl.TryGetInt32(out int selectedIndex) || selectedIndex < 1)
-                {
-                    Error("$.selected_member", "selected_member must be a positive 1-based party member index.");
-                }
-                else
-                {
-                    state.SelectedMember = selectedIndex;
-                }
-            }
-
             if (root.TryGetProperty("pending_events", out JsonElement pendingEvents))
             {
                 if (pendingEvents.ValueKind != JsonValueKind.Array)
@@ -1166,7 +1109,6 @@ public static class SaveFile
                 }
             }
 
-
             state.Picture = Media(root, "picture");
             state.Music = Media(root, "music");
             ReadViewEvent(root, state);
@@ -1174,132 +1116,6 @@ public static class SaveFile
             state.Ended = root.TryGetProperty("ended", out JsonElement ended) && ended.ValueKind is JsonValueKind.True or JsonValueKind.False
                 ? ended.GetBoolean()
                 : Fail<bool>("$.ended", "ended must be true or false.");
-            if (!root.TryGetProperty("party", out JsonElement party) || party.ValueKind != JsonValueKind.Array)
-            {
-                Error("$.party", "Missing \"party\": the characters.");
-                return;
-            }
-
-            int member = 0;
-            foreach (JsonElement character in party.EnumerateArray())
-            {
-                if (CharacterFile.Read(character, path, $"$.party[{member}]", set, problems, warnings) is Character read)
-                {
-                    state.Party.Add(read);
-                }
-
-                member++;
-            }
-
-            if (!root.TryGetProperty("absent_npcs", out JsonElement absent) || absent.ValueKind != JsonValueKind.Array)
-            {
-                Error("$.absent_npcs", "absent_npcs must be an array of NPC characters outside the party.");
-            }
-            else
-            {
-                int index = 0;
-                foreach (JsonElement data in absent.EnumerateArray())
-                {
-                    if (CharacterFile.Read(data, path, $"$.absent_npcs[{index}]", set, problems, warnings) is Character character)
-                    {
-                        if (character.Npc is null)
-                        {
-                            Error($"$.absent_npcs[{index}].npc", "An absent character must name its npc definition.");
-                        }
-                        else
-                        {
-                            state.AbsentNpcs.Add(character);
-                        }
-                    }
-
-                    index++;
-                }
-            }
-
-            if (root.TryGetProperty("roster", out JsonElement roster))
-            {
-                if (roster.ValueKind != JsonValueKind.Array)
-                {
-                    Error("$.roster", "roster must be an array of waiting characters.");
-                }
-                else
-                {
-                    int index = 0;
-                    foreach (JsonElement data in roster.EnumerateArray())
-                    {
-                        if (CharacterFile.Read(data, path, $"$.roster[{index}]", set, problems, warnings) is Character character)
-                        {
-                            state.Roster.Add(character);
-                        }
-
-                        index++;
-                    }
-                }
-            }
-
-            if (root.TryGetProperty("stranded", out JsonElement stranded))
-            {
-                if (stranded.ValueKind != JsonValueKind.Array)
-                {
-                    Error("$.stranded", "stranded must be an array of { area, x, y, character } entries.");
-                }
-                else
-                {
-                    int index = 0;
-                    foreach (JsonElement entry in stranded.EnumerateArray())
-                    {
-                        string at = $"$.stranded[{index}]";
-                        if (entry.ValueKind != JsonValueKind.Object)
-                        {
-                            Error(at, "Each stranded entry must be an object with area, x, y and character.");
-                            index++;
-                            continue;
-                        }
-
-                        Definition? strandedArea = ResolveProperty(entry, "area", $"{at}.area", DefinitionTypes.Area);
-                        int sx = entry.TryGetProperty("x", out JsonElement sxEl) && sxEl.ValueKind == JsonValueKind.Number && sxEl.TryGetInt32(out int sxVal) && sxVal >= 0 ? sxVal : -1;
-                        int sy = entry.TryGetProperty("y", out JsonElement syEl) && syEl.ValueKind == JsonValueKind.Number && syEl.TryGetInt32(out int syVal) && syVal >= 0 ? syVal : -1;
-                        if (sx < 0)
-                        {
-                            Error($"{at}.x", "x must be a nonnegative whole number.");
-                        }
-
-                        if (sy < 0)
-                        {
-                            Error($"{at}.y", "y must be a nonnegative whole number.");
-                        }
-
-                        Character? strandedChar = null;
-                        if (!entry.TryGetProperty("character", out JsonElement charEl))
-                        {
-                            Error($"{at}.character", "Missing stranded character.");
-                        }
-                        else
-                        {
-                            strandedChar = CharacterFile.Read(charEl, path, $"{at}.character", set, problems, warnings);
-                        }
-
-                        if (strandedArea is not null && sx >= 0 && sy >= 0 && strandedChar is not null)
-                        {
-                            state.Stranded.Add(new StrandedCharacter(strandedChar, strandedArea, sx, sy));
-                        }
-
-                        index++;
-                    }
-                }
-            }
-
-            foreach (var duplicate in state.Party
-                .Concat(state.AbsentNpcs)
-                .Concat(state.Roster)
-                .Concat(state.Stranded.Select(entry => entry.Character))
-                .Where(character => character.Npc is not null)
-                .GroupBy(character => character.Npc)
-                .Where(group => group.Count() > 1))
-            {
-                Error("$.absent_npcs", $"NPC {duplicate.Key!.QualifiedId} appears more than once; keep one copy across party, roster, absent_npcs and stranded.");
-            }
-
         }
 
         private void ReadViewEvent(JsonElement root, CampaignState state)
