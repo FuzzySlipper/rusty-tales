@@ -808,7 +808,20 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        // 1. Optional spell requirement & casting (checks known/prepared/anti-magic/cost, pays cost, practices spell.skill).
+        // 1. Validate required item presence BEFORE committing any spell costs or skill practice.
+        Definition? requiredItem = selectedRule.TryGetProperty("requires_item", out _)
+            ? _rules.Reference(_state.Area, $"{selectedPath}.requires_item")
+            : null;
+        if (requiredItem is not null && !_state.CarriedItems.Contains(requiredItem))
+        {
+            string missing = selectedRule.TryGetProperty("missing_item_text", out JsonElement missEl)
+                ? missEl.GetString()!
+                : $"you need {requiredItem.Name} to do that.";
+            facts.Add(new RefusedFact(missing));
+            return;
+        }
+
+        // 2. Optional spell requirement & casting (checks known/prepared/anti-magic/cost, pays cost, practices spell.skill).
         if (selectedRule.TryGetProperty("requires_spell", out _))
         {
             Definition spell = _rules.Reference(_state.Area, $"{selectedPath}.requires_spell");
@@ -818,24 +831,11 @@ public sealed partial class CampaignRunner
             }
         }
 
-        // 2. Optional item requirement & optional consumption.
-        if (selectedRule.TryGetProperty("requires_item", out _))
+        // 3. Consume required item only after both item presence and spell eligibility succeeded.
+        if (requiredItem is not null && selectedRule.TryGetProperty("consume_item", out JsonElement consumeEl) && consumeEl.GetBoolean())
         {
-            Definition reqItem = _rules.Reference(_state.Area, $"{selectedPath}.requires_item");
-            if (!_state.CarriedItems.Contains(reqItem))
-            {
-                string missing = selectedRule.TryGetProperty("missing_item_text", out JsonElement missEl)
-                    ? missEl.GetString()!
-                    : $"you need {reqItem.Name} to do that.";
-                facts.Add(new RefusedFact(missing));
-                return;
-            }
-
-            if (selectedRule.TryGetProperty("consume_item", out JsonElement consumeEl) && consumeEl.GetBoolean())
-            {
-                Holdings().First(h => h.Item == reqItem).Take();
-                facts.Add(new ItemsFact(Given: false, reqItem, 1));
-            }
+            Holdings().First(h => h.Item == requiredItem).Take();
+            facts.Add(new ItemsFact(Given: false, requiredItem, 1));
         }
 
         // 3. Emit optional top-level text.

@@ -220,6 +220,139 @@ public sealed class AdventureParserTests
         Assert.Contains(set.Diagnostics, d => d.Rule == "area.object" && d.Message.Contains("on_success requires check", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void SpellAndItemRuleChecksItemBeforeSpendingManaOrSkillPractice()
+    {
+        using TempModules modules = new();
+        string campaign = WriteAdventureFixture(modules);
+        modules.Write("vale/glade.json", """
+            {
+              "type": "area", "id": "glade", "name": "Healer's Glade",
+              "map": ["+--+--+", "|     |", "+--+--+"],
+              "entries": { "in": { "at": [0, 0], "facing": "east" } },
+              "objects": [
+                {
+                  "id": "warded_shrine", "name": "Warded Shrine", "at": [0, 0],
+                  "aliases": ["shrine"],
+                  "verbs": [
+                    {
+                      "verb": "cast", "once": true,
+                      "requires_spell": "rules:fetch",
+                      "requires_item": "rules:brass_key",
+                      "consume_item": true,
+                      "missing_item_text": "You must hold the Brass Key to focus the spell.",
+                      "give": "rules:gold_ring"
+                    }
+                  ]
+                }
+              ]
+            }
+            """);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root]);
+        Assert.Empty(set.Diagnostics);
+
+        Character mage = CreateHero(set, "Lyra", "mage", climbBonus: 0, throwBonus: 0, magicBonus: 0);
+        Definition campDef = set.Rules!.Find(DefinitionTypes.Campaign, "vale", out _)!;
+        CampaignState state = CampaignRunner.NewState(set.Rules, campDef, [mage], 51);
+        CampaignRunner runner = new(set.Rules, state);
+        ITalesRandom random = DeterministicRandom.Shared;
+
+        // Without brass_key: must refuse BEFORE spending mana or improving Magic.
+        IReadOnlyList<PlayFact> refused = runner.Execute("cast fetch at shrine", random);
+        Assert.Contains(refused.OfType<RefusedFact>(), r => r.Reason.Contains("Brass Key", StringComparison.Ordinal));
+        Assert.DoesNotContain(refused, f => f is SpellCastFact or SkillImprovedFact);
+        Assert.Equal(10m, mage.Tracks["mana"].Current);
+        Assert.Equal(0m, mage.StatBonuses.GetValueOrDefault("magic"));
+
+        // With brass_key but insufficient mana: must refuse BEFORE consuming brass_key.
+        state.Inventory.Add(set.Rules.Find(DefinitionTypes.Item, "brass_key", out _)!);
+        mage.Tracks["mana"].Current = 2m;
+        IReadOnlyList<PlayFact> lowMana = runner.Execute("cast fetch at shrine", random);
+        Assert.Contains(lowMana.OfType<RefusedFact>(), r => r.Reason.Contains("lacks enough", StringComparison.Ordinal));
+        Assert.Contains(state.CarriedItems, item => item.Id == "brass_key");
+
+        // With both brass_key and full mana: succeeds atomically.
+        mage.Tracks["mana"].Current = 10m;
+        IReadOnlyList<PlayFact> ok = runner.Execute("cast fetch at shrine", random);
+        Assert.Contains(ok.OfType<SpellCastFact>(), f => f.Spell.Id == "fetch");
+        Assert.Contains(ok.OfType<ItemsFact>(), f => !f.Given && f.Item.Id == "brass_key");
+        Assert.Contains(ok.OfType<ItemsFact>(), f => f.Given && f.Item.Id == "gold_ring");
+        Assert.Equal(5m, mage.Tracks["mana"].Current);
+    }
+
+    [Fact]
+    public void AuthoredLookVerbIsBlockedDuringPendingMenuAndPendingCombat()
+    {
+        using TempModules modules = new();
+        string campaign = WriteAdventureFixture(modules);
+        modules.Write("vale/events.json", """
+            [
+              {
+                "type": "event", "id": "choose_path", "kind": "menu",
+                "text": "Pick a door.",
+                "options": [
+                  { "label": "Stay", "next": "stay_text" }
+                ]
+              },
+              { "type": "event", "id": "stay_text", "kind": "text", "text": "You stay." },
+              {
+                "type": "encounter", "id": "goblin_ambush", "name": "Goblin Ambush",
+                "monsters": [{ "monster": "rules:goblin", "count": "1" }]
+              },
+              {
+                "type": "event", "id": "start_fight", "kind": "combat",
+                "combat": "rules:skirmish", "encounter": "goblin_ambush"
+              }
+            ]
+            """);
+        modules.Write("vale/glade.json", """
+            {
+              "type": "area", "id": "glade", "name": "Healer's Glade",
+              "map": ["+--+--+", "|     |", "+--+--+"],
+              "entries": { "in": { "at": [0, 0], "facing": "east" } },
+              "cells": [{ "at": [1, 0], "event": "start_fight" }],
+              "objects": [
+                {
+                  "id": "magic_mirror", "name": "Magic Mirror", "at": [0, 0],
+                  "aliases": ["mirror"],
+                  "verbs": [
+                    {
+                      "verb": "look", "once": true,
+                      "text": "A ring drops from the frame!",
+                      "give": "rules:gold_ring"
+                    }
+                  ]
+                }
+              ]
+            }
+            """);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root]);
+        Assert.Empty(set.Diagnostics);
+
+        Character hero = CreateHero(set, "Robin", "thief", climbBonus: 0, throwBonus: 0, magicBonus: 0);
+        Definition campDef = set.Rules!.Find(DefinitionTypes.Campaign, "vale", out _)!;
+        CampaignState state = CampaignRunner.NewState(set.Rules, campDef, [hero], 53);
+        CampaignRunner runner = new(set.Rules, state) { DefaultCombatControl = CombatControlMode.Manual };
+        ITalesRandom random = DeterministicRandom.Shared;
+
+        // 1. During PendingMenu: plain `look` works, `look at mirror` is refused and grants nothing.
+        state.PendingMenu = set.Rules.Find(DefinitionTypes.Event, "choose_path", out _)!;
+        Assert.Single(runner.Execute("look", random).OfType<LookFact>());
+        IReadOnlyList<PlayFact> menuLook = runner.Execute("look at mirror", random);
+        Assert.Contains(menuLook.OfType<RefusedFact>(), r => r.Reason.Contains("choose an option first", StringComparison.Ordinal));
+        Assert.DoesNotContain(state.CarriedItems, item => item.Id == "gold_ring");
+
+        // 2. During PendingCombat: plain `look` works, `look at mirror` is refused and grants nothing.
+        state.PendingMenu = null;
+        runner.Execute("east", random);
+        Assert.NotNull(state.PendingCombat);
+
+        Assert.Single(runner.Execute("look", random).OfType<LookFact>());
+        IReadOnlyList<PlayFact> combatLook = runner.Execute("look at mirror", random);
+        Assert.Contains(combatLook.OfType<RefusedFact>(), r => r.Reason.Contains("combat is waiting", StringComparison.Ordinal));
+        Assert.DoesNotContain(state.CarriedItems, item => item.Id == "gold_ring");
+    }
+
     private static string WriteAdventureFixture(TempModules modules)
     {
         modules.Module("rules", "ruleset");
