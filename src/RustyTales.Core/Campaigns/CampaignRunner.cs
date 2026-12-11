@@ -5,6 +5,7 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
 using RustyTales.Core.Grids;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Clock;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
@@ -26,7 +27,7 @@ namespace RustyTales.Core.Campaigns;
 public sealed partial class CampaignRunner
 {
     /// <summary>The commands play understands, for help text and errors.</summary>
-    public const string CommandList = "forward, back, left, right, around, north, east, south, west, talk [direction|name], ask <topic>, bye, attack [member] [target], shoot [member] [target], quick [target], act <id>, journal [category], codex [category], mix [member] <recipe>, craft [member] <recipe>, recipes, search [direction], interact [direction], read [direction], press [direction], open [direction], pick [direction], force [direction], choose <n>, buy <n>, sell <n>, identify <n>, uncurse <n>, equip <member> <item-id>, unequip <member> <item-id>, move <from> <to>, discard <place>, drop [member] <item>, take [member] [item], pickup [member] [item], throw [member] <item> [direction], use <member> <item-id> [target], identify <member> [place], cast <member> <spell-id> [target], serve <service> <member>, train <member> [level choices], reclass <member> <class>, add <roster>, remove <member>, swap <member> <roster>, pool [member], divvy, recover [n], leave, look, map, inspect [dir|x y], tick [n], view <member>, status, level <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], milestone <member> [--raise <id>,...] [--swap <from=to>,...] [--feature <id>,...], improve <member>, former <member> on|off";
+    public const string CommandList = "forward, back, left, right, around, north, east, south, west, talk [direction|name], ask <topic>, bye, attack [member] [target], shoot [member] [target], quick [target], act <id>, journal [category], codex [category], mix [member] <recipe>, craft [member] <recipe>, recipes, search [direction], interact [direction], read [direction], press [direction], open [direction], pick [direction], force [direction], choose <n>, buy <n>, sell <n>, identify <n>, uncurse <n>, equip <member> <item-id>, unequip <member> <item-id>, move <from> <to>, discard <place>, drop [member] <item>, take [member] [item], pickup [member] [item], throw [member] <item> [direction], use <member> <item-id> [target], identify <member> [place], cast <member> <spell-id> [target], serve <service> <member>, train <member> [level choices], reclass <member> <class>, add <roster>, remove <member>, swap <member> <roster>, pool [member], divvy, recover [n], leave, look, map, inspect [dir|x y], tick [n], wait <duration>, pause, resume, hold <input>, release [input], view <member>, status, level <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], milestone <member> [--raise <id>,...] [--swap <from=to>,...] [--feature <id>,...], improve <member>, former <member> on|off";
 
     private const int MaxChainLength = 10_000;
 
@@ -53,6 +54,12 @@ public sealed partial class CampaignRunner
         _rules = rules.ModuleRules.With(state.Generated.Select(made => made.Area).ToList());
         _state = state;
         Packs = PackRules.Of(state.Campaign);
+        int stepMs = StepMsOf(state.Campaign);
+        if (state.Clock.StepMs != stepMs)
+        {
+            // A new game's clock takes the campaign's step; a save's was read with it.
+            state.Clock = new KernelClock(stepMs);
+        }
     }
 
     public CampaignState State => _state;
@@ -277,6 +284,14 @@ public sealed partial class CampaignRunner
     /// <summary>Takes the next command, rolling on its own scope.</summary>
     public List<PlayFact> Execute(string command, ITalesRandom random)
     {
+        // The clock's own commands pass time or change what's held; they aren't
+        // game commands, so they leave the command count (and its dice) alone,
+        // as the Game's clock does when it advances time on its own.
+        if (!_state.Ended && _state.PendingCombat is null && ClockCommand(command, random) is List<PlayFact> clockFacts)
+        {
+            return clockFacts;
+        }
+
         // A live combat owns its own keyed cursor. Legacy text commands are
         // only inspection/refusal while it waits, so they must not move the
         // campaign command scope used after combat completes.
@@ -1291,7 +1306,7 @@ public sealed partial class CampaignRunner
             && !_state.Ended
             && !IsAwaitingInput()
             && _state.Area == beforeStepArea
-            && !EvaluateClock(_state.Area).IsPhased)
+            && !EvaluateClock(_state.Area).IsRealTime)
         {
             contactEventRan = AdvanceActors(dice, facts);
         }

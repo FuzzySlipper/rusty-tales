@@ -26,6 +26,9 @@ public sealed class GridWorldDomain : ITalesDomain
             WorldId,
             "Spaces are areas (\"module:id\"); points are whole cells, X east and Y south; yaw is 0, 90, 180 or 270; distance is steps.",
             context => new GridWorld(CampaignContext.Of(context).Runner)));
+
+        // A real-time area's grid beat: cooldowns, corridor projectiles and hostile actors, every tick_ms.
+        domain.ClockStep(new ClockStep(ClockPhase.Actions, "grid.beat", (context, tick) => CampaignContext.Of(context).GridBeat(tick)));
     }
 }
 

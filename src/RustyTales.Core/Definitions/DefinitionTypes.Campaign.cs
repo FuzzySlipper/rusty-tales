@@ -324,12 +324,20 @@ public static partial class DefinitionTypes
         new("text", new TextKind(), false, "Optional narration emitted when the party falls through the pit."),
     ]);
 
-    internal static readonly ObjectKind ClockFieldKind = new(
+    private static readonly Field[] ClockModeFields =
     [
-        new("mode", new EnumKind(["turn", "phased"]), false, "Grid simulation clock mode: \"turn\" (the default — turn-based exploration and on-map combat) or \"phased\" (phased real-time: discrete `tick` advances cooldowns, corridor projectiles, and ready hostile actors; `RustyTales.Game` ticks automatically via the Engine update loop)."),
-        new("tick_ms", new IntegerKind(), false, "Milliseconds between automatic Engine-admitted ticks in \"phased\" mode (>= 100, defaults to 600). Ignored by deterministic CLI play (`tick`)."),
-        new("party_cooldown_ticks", new IntegerKind(), false, "Default integer ticks a party member recovers after an on-map attack/shoot/cast in \"phased\" mode (>= 1, defaults to 2)."),
-        new("hostile_cooldown_ticks", new IntegerKind(), false, "Default integer ticks a hostile actor recovers after acting in \"phased\" mode (>= 1, defaults to 3)."),
+        new("mode", new EnumKind(["turn", "real_time"]), false, "\"turn\" (the default: time passes only with commands; turn-based exploration and on-map combat) or \"real_time\" (game time runs on the campaign's fixed-step clock: the Game advances it every frame, `tales play` with `wait 500ms` or `tick`; grid beats every tick_ms advance cooldowns, corridor projectiles and ready hostile actors)."),
+        new("tick_ms", new IntegerKind(), false, "Milliseconds between grid beats in \"real_time\" (a whole number of the campaign's clock steps; defaults to 600). `tick` runs to the next beat."),
+        new("party_cooldown_ticks", new IntegerKind(), false, "Grid beats a party member recovers after an on-map attack, shot or cast in \"real_time\" (>= 1, defaults to 2)."),
+        new("hostile_cooldown_ticks", new IntegerKind(), false, "Grid beats a hostile actor recovers after acting in \"real_time\" (>= 1, defaults to 3)."),
+    ];
+
+    internal static readonly ObjectKind AreaClockFieldKind = new(ClockModeFields);
+
+    internal static readonly ObjectKind CampaignClockFieldKind = new(
+    [
+        .. ClockModeFields,
+        new("step_ms", new IntegerKind(), false, "The game clock's fixed step in milliseconds (>= 1, defaults to 20; pick one that divides 1000 so `wait 1s` lands on a step). Every clock step runs the registered domains' clock phases; results don't depend on how a host chunks time."),
     ]);
 
     internal static readonly ObjectKind AreaSkyFieldKind = new(
@@ -473,7 +481,7 @@ public static partial class DefinitionTypes
             new("fog_of_war", new EnumKind(["explored", "none"]), false, "Map/minimap Fog of War mode: \"explored\" (the default — tracks unseen, explored, and currently visible cells) or \"none\" (always reveal the full map). Overrides campaign.fog_of_war."),
             new("sight_radius", new IntegerKind(), false, "Optional positive sight radius in tiles (>= 1) for map Fog of War when lighting does not supply an active light_radius/torch_radius (defaults to campaign.sight_radius, else 5 in first_person or 6 in overhead)."),
             new("max_actors_per_cell", new IntegerKind(), false, "Optional maximum number of distinct actors allowed to share a single map cell during movement/placement (>= 1; defaults to campaign.max_actors_per_cell, else 1)."),
-            new("clock", ClockFieldKind, false, "Optional grid simulation clock override for this area (\"turn\" or \"phased\" real-time ticks/cooldowns; overrides campaign.clock)."),
+            new("clock", AreaClockFieldKind, false, "Optional clock override for this area (\"turn\" or \"real_time\", with its own grid beat and cooldowns; overrides campaign.clock). The step size is the campaign's."),
             new("party_sprites", PartySpritesFieldKind, false, "Optional conditional figure sheet overrides for the party token in overhead areas (checked before campaign.party_sprites; first matching entry wins)."),
             new("wall_set", new ReferenceKind("asset", "wall_set"), false, "The image the first-person view draws the area with (a wall_set slot: wall and door regions)."),
             new("wandering", new ObjectKind(
@@ -614,7 +622,7 @@ public static partial class DefinitionTypes
             new("fog_of_war", new EnumKind(["explored", "none"]), false, "Default map/minimap Fog of War mode for areas without an explicit fog_of_war field: \"explored\" (the default) or \"none\"."),
             new("sight_radius", new IntegerKind(), false, "Default positive sight radius in tiles (>= 1) for map Fog of War in areas without an explicit sight_radius or active lighting radius."),
             new("max_actors_per_cell", new IntegerKind(), false, "Default maximum number of distinct actors allowed to share a single map cell (>= 1; defaults to 1) for areas without an explicit max_actors_per_cell."),
-            new("clock", ClockFieldKind, false, "Default grid simulation clock for areas without an explicit clock (\"turn\" or \"phased\" real-time ticks/cooldowns)."),
+            new("clock", CampaignClockFieldKind, false, "The game clock: its fixed step, and the default mode, grid beat and cooldowns for areas without their own clock (\"turn\" or \"real_time\")."),
             new("front_row_size", new IntegerKind(), false, "Optional count of front-row party positions (>= 1, e.g. 2 for a 2x2 EoB formation). When set, only members in positions 1..front_row_size may make on-map melee attacks; back-row members use ranged weapons or spells (use `reorder` to swap ranks)."),
             new("import", new ObjectKind(
             [

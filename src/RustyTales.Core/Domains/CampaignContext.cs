@@ -35,6 +35,9 @@ public sealed class CampaignContext(CampaignRunner runner, DiceRoller? dice, Lis
     /// <summary>The event a reference field names, or null without it.</summary>
     public Definition? Next(Definition owner, string path) => runner.Next(owner, path);
 
+    /// <summary>Runs the grid beat if <paramref name="tick"/> ends on one in a real-time area.</summary>
+    public void GridBeat(ClockTick tick) => runner.GridBeat(tick, Dice, FactList);
+
     /// <summary>Sends a wiped party to the nearest tavern, as every command that can empty the party does.</summary>
     public void EnsureEmptyPartyWipeFallback() => runner.EnsureEmptyPartyWipeFallback(runner.State.Area, Dice, FactList);
 }

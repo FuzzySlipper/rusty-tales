@@ -955,7 +955,7 @@ public sealed class PuzzleDungeonTests
         using TempModules phasedScratch = new();
         WriteFixture(
             phasedScratch.Root,
-            campaignExtras: """ "clock": { "mode": "phased", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 4 } """,
+            campaignExtras: """ "clock": { "mode": "real_time", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 4 } """,
             upperExtras: """
             "actors": [
               { "id": "slime_1", "name": "Sewer Slime", "at": [2, 0], "sprite": "puz-art:mob_sprite", "movement": "still", "monster": "puz-rules:slime", "aggro_range": 4 }

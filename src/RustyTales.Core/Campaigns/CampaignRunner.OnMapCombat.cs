@@ -235,7 +235,7 @@ public sealed partial class CampaignRunner
         int? bestMeleeMember = null;
         int? bestRangeMember = null;
 
-        bool isPhased = EvaluateClock(area).IsPhased;
+        bool isRealTime = EvaluateClock(area).IsRealTime;
         int? readyMeleeMember = null;
         int? readyRangeMember = null;
 
@@ -248,7 +248,7 @@ public sealed partial class CampaignRunner
                 continue;
             }
 
-            bool ready = !isPhased || _state.CooldownOf(member) <= 0;
+            bool ready = !isRealTime || _state.CooldownOf(member) <= 0;
             bool canMelee = CanMemberMeleeOnMap(memberIndex);
             if (meleeEdgeOpen && canMelee && PickWeaponUseForDistance(combatant, rangedOnly: false, distance: 1, evaluator, out _) is not null)
             {
@@ -787,7 +787,7 @@ public sealed partial class CampaignRunner
         }
 
         AreaClock clock = EvaluateClock(_state.Area);
-        if (clock.IsPhased && _state.CooldownOf(attacker) is int cooldown && cooldown > 0)
+        if (clock.IsRealTime && _state.CooldownOf(attacker) is int cooldown && cooldown > 0)
         {
             facts.Add(new RefusedFact($"{attacker.Name} is recovering ({cooldown} {(cooldown == 1 ? "tick" : "ticks")} left)."));
             return;
@@ -824,7 +824,7 @@ public sealed partial class CampaignRunner
         if (canAct && !defeated && !_state.Ended && !IsAwaitingInput())
         {
             provoked.Add(target.Actor.Id);
-            if (clock.IsPhased)
+            if (clock.IsRealTime)
             {
                 _state.SetCooldown(attacker, clock.PartyCooldownTicks);
                 bool launched = target.Distance > 1 && TrySpawnCorridorProjectile(
@@ -858,12 +858,12 @@ public sealed partial class CampaignRunner
             FinishPartyMemberTurn(memberIndex, combatDef, appliedThisTurn, dice, facts);
         }
 
-        if (!clock.IsPhased && !_state.Ended && !IsAwaitingInput())
+        if (!clock.IsRealTime && !_state.Ended && !IsAwaitingInput())
         {
             TickPartyRoundConditions(combatDef, dice, facts, skipMemberIndex: memberIndex);
         }
 
-        if (!clock.IsPhased && !_state.Ended && !IsAwaitingInput())
+        if (!clock.IsRealTime && !_state.Ended && !IsAwaitingInput())
         {
             ResolveHostileActorTurns(provoked, dice, facts);
         }
@@ -914,7 +914,7 @@ public sealed partial class CampaignRunner
             if (PickQuickTarget(memberIndex, preview, targetToken, initialVisible, previewEvaluator) is not null)
             {
                 anyCanReach = true;
-                if (!clock.IsPhased || _state.CooldownOf(member) <= 0)
+                if (!clock.IsRealTime || _state.CooldownOf(member) <= 0)
                 {
                     anyReadyCanReach = true;
                 }
@@ -927,7 +927,7 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        if (clock.IsPhased && anyCanReach && !anyReadyCanReach)
+        if (clock.IsRealTime && anyCanReach && !anyReadyCanReach)
         {
             facts.Add(new RefusedFact("all party members are recovering; wait a tick."));
             return;
@@ -949,7 +949,7 @@ public sealed partial class CampaignRunner
                 continue;
             }
 
-            if (clock.IsPhased && _state.CooldownOf(attacker) > 0)
+            if (clock.IsRealTime && _state.CooldownOf(attacker) > 0)
             {
                 continue;
             }
@@ -972,7 +972,7 @@ public sealed partial class CampaignRunner
                 {
                     provoked.Add(target.Actor.Id);
                     Definition targetCombat = CombatDefinitionFor(target.Actor) ?? memberCombat;
-                    if (clock.IsPhased)
+                    if (clock.IsRealTime)
                     {
                         _state.SetCooldown(attacker, clock.PartyCooldownTicks);
                         int maxRange = (int)Math.Max(target.Distance, ActionRange(chosenUse, attackerCombatant.Creature, null, evaluator));
@@ -1009,7 +1009,7 @@ public sealed partial class CampaignRunner
             }
         }
 
-        if (!clock.IsPhased && !_state.Ended && !IsAwaitingInput())
+        if (!clock.IsRealTime && !_state.Ended && !IsAwaitingInput())
         {
             ResolveHostileActorTurns(provoked, dice, facts);
         }
@@ -1119,7 +1119,7 @@ public sealed partial class CampaignRunner
         }
 
         AreaClock clock = EvaluateClock(_state.Area);
-        if (clock.IsPhased && _state.CooldownOf(caster) is int spellCd && spellCd > 0)
+        if (clock.IsRealTime && _state.CooldownOf(caster) is int spellCd && spellCd > 0)
         {
             facts.Add(new RefusedFact($"{caster.Name} is recovering ({spellCd} {(spellCd == 1 ? "tick" : "ticks")} left)."));
             return true;
@@ -1165,7 +1165,7 @@ public sealed partial class CampaignRunner
             RecordSpellSkillPractice(caster, spell, dice, facts);
 
             provoked.Add(target.Actor.Id);
-            if (clock.IsPhased)
+            if (clock.IsRealTime)
             {
                 _state.SetCooldown(caster, clock.PartyCooldownTicks);
                 string targetMode = spellUse.Action.Json.TryGetProperty("target", out JsonElement tm) ? tm.GetString()! : "enemy";
@@ -1202,12 +1202,12 @@ public sealed partial class CampaignRunner
             FinishPartyMemberTurn(memberIndex, combatDef, appliedThisTurn, dice, facts);
         }
 
-        if (!clock.IsPhased && !_state.Ended && !IsAwaitingInput())
+        if (!clock.IsRealTime && !_state.Ended && !IsAwaitingInput())
         {
             TickPartyRoundConditions(combatDef, dice, facts, skipMemberIndex: memberIndex);
         }
 
-        if (!clock.IsPhased && !_state.Ended && !IsAwaitingInput())
+        if (!clock.IsRealTime && !_state.Ended && !IsAwaitingInput())
         {
             ResolveHostileActorTurns(provoked, dice, facts);
         }

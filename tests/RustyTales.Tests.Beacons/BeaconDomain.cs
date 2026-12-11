@@ -25,6 +25,7 @@ public sealed class BeaconDomain : ITalesDomain
         [
             new("name", new TextKind(), true, "What the beacon is called."),
             new("links", new ListKind(new ReferenceKind("beacon")), false, "Beacons this one lights in turn."),
+            new("burn_ms", new IntegerKind(), false, "How long the beacon burns once lit, in game milliseconds; it burns on without it."),
         ],
         """{ "type": "beacon", "id": "hill", "name": "Hill beacon", "links": ["tower"] }""");
 
@@ -75,7 +76,8 @@ public sealed class BeaconDomain : ITalesDomain
         domain.Fact("beacon_lit", "A beacon caught light.");
         domain.ProjectionSlice(new ProjectionSlice("beacons", context =>
             new JsonArray(context.State.Get(Section).Lit.Order(StringComparer.Ordinal).Select(id => (JsonNode)id).ToArray())));
-        domain.ClockStep(new ClockStep(ClockPhase.Effects, "beacons.smoulder", (context, tick) => { }));
+        domain.Fact("beacon_out", "A beacon burned out.");
+        domain.ClockStep(new ClockStep(ClockPhase.Effects, "beacons.smoulder", Smoulder));
         domain.RendererKind(new RendererKind("beacon_flame", RendererSubject.Figure, "A beacon's flame, drawn as particles over a model."));
         domain.GeneratorStep(new GeneratorStep(Ring, layer =>
         {
@@ -92,6 +94,36 @@ public sealed class BeaconDomain : ITalesDomain
                 }
             }
         }));
+    }
+
+    /// <summary>
+    /// Each clock step a beacon with fuel burns one step's worth, and on a roll
+    /// of 1 in 20 it gutters and burns 100 ms more. Held bellows (<c>hold bellows</c>)
+    /// keep every beacon burning without fuel. A beacon out of fuel goes out.
+    /// </summary>
+    private static void Smoulder(DomainContext context, ClockTick tick)
+    {
+        if (tick.Held.Contains("bellows"))
+        {
+            return;
+        }
+
+        BeaconState state = context.State.Get(Section);
+        foreach (string id in state.Fuel.Keys.Order(StringComparer.Ordinal).ToList())
+        {
+            int burn = tick.StepMs + (context.Dice.Roll(1, 20) == 1 ? 100 : 0);
+            int left = state.Fuel[id] - burn;
+            if (left > 0)
+            {
+                state.Fuel[id] = left;
+                continue;
+            }
+
+            state.Fuel.Remove(id);
+            state.Lit.Remove(id);
+            IDefinition beacon = context.Definitions.Find("beacon", id)!;
+            context.Emit(new BeaconOutFact(id, DefinitionJson.Text(beacon, "name")!, tick.EndMs));
+        }
     }
 
     /// <summary><c>light &lt;beacon&gt;</c>: lights a beacon (<c>module:id</c>) and every beacon it links to.</summary>
@@ -137,6 +169,11 @@ public sealed class BeaconDomain : ITalesDomain
                 }
 
                 context.Emit(new BeaconLitFact(current.QualifiedId, DefinitionJson.Text(current, "name")!));
+                if (current.Json.TryGetProperty("burn_ms", out JsonElement burn))
+                {
+                    context.State.Get(Section).Fuel[current.QualifiedId] = burn.GetInt32();
+                }
+
                 if (current.Json.TryGetProperty("links", out JsonElement links))
                 {
                     for (int i = 0; i < links.GetArrayLength(); i++)
@@ -153,9 +190,12 @@ public sealed class BeaconDomain : ITalesDomain
 public sealed class BeaconState
 {
     public HashSet<string> Lit { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>The fuel left, in game milliseconds, of lit beacons that burn out.</summary>
+    public Dictionary<string, int> Fuel { get; } = new(StringComparer.Ordinal);
 }
 
-/// <summary>The beacons' save section: <c>{ "lit": ["module:id", ...] }</c>.</summary>
+/// <summary>The beacons' save section: <c>{ "lit": ["module:id", ...], "fuel": { "module:id": ms } }</c>.</summary>
 public sealed class BeaconSection : StateSection<BeaconState>
 {
     public override string Id => "beacons";
@@ -173,6 +213,16 @@ public sealed class BeaconSection : StateSection<BeaconState>
         }
 
         writer.WriteEndArray();
+        if (state.Fuel.Count > 0)
+        {
+            writer.WriteStartObject("fuel");
+            foreach ((string id, int ms) in state.Fuel.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+            {
+                writer.WriteNumber(id, ms);
+            }
+
+            writer.WriteEndObject();
+        }
     }
 
     public override BeaconState Read(JsonElement json, StateReadContext context)
@@ -199,8 +249,32 @@ public sealed class BeaconSection : StateSection<BeaconState>
             index++;
         }
 
+        if (json.TryGetProperty("fuel", out JsonElement fuel))
+        {
+            foreach (JsonProperty entry in fuel.EnumerateObject())
+            {
+                if (state.Lit.Contains(entry.Name) && entry.Value.TryGetInt32(out int ms) && ms > 0)
+                {
+                    state.Fuel[entry.Name] = ms;
+                }
+                else
+                {
+                    context.Error($"$.fuel.{entry.Name}", "fuel names a lit beacon and its milliseconds left.");
+                }
+            }
+        }
+
         return state;
     }
+}
+
+public sealed record BeaconOutFact(string Beacon, string Name, long AtMs) : PlayFact
+{
+    public override string Kind => "beacon_out";
+
+    public override (string Key, object Value)? Details => ("beacon", new { id = Beacon, name = Name, at_ms = AtMs });
+
+    public override string Describe() => $"{Name} burns out at {AtMs} ms.";
 }
 
 public sealed record BeaconLitFact(string Beacon, string Name) : PlayFact

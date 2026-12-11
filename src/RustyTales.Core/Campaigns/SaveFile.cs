@@ -7,6 +7,7 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Grids;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Clock;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Modules;
@@ -34,7 +35,7 @@ public static class SaveFile
 
     private static readonly string[] Fields =
     [
-        "format", "modules", "extensions", "sections", "campaign", "seed", "generated", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "found_secrets", "found_illusions", "opened_doors", "opened_cells", "closed_cells", "explored_cells", "pressed_triggers", "floor_items", "fired", "pending_menu", "pending_ask", "ask_keywords", "actor_positions", "actor_waypoints", "actor_stations", "actor_combatants", "pending_check", "pending_pay", "selected_member", "pending_loot", "pending_events", "pending_shop", "pending_temple", "pending_training", "pending_tavern", "pending_combat", "elapsed_days", "elapsed_steps", "elapsed_ticks", "projectile_sequence", "member_cooldowns", "projectiles", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs", "roster", "stranded",
+        "format", "modules", "extensions", "sections", "campaign", "seed", "generated", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "found_secrets", "found_illusions", "opened_doors", "opened_cells", "closed_cells", "explored_cells", "pressed_triggers", "floor_items", "fired", "pending_menu", "pending_ask", "ask_keywords", "actor_positions", "actor_waypoints", "actor_stations", "actor_combatants", "pending_check", "pending_pay", "selected_member", "pending_loot", "pending_events", "pending_shop", "pending_temple", "pending_training", "pending_tavern", "pending_combat", "elapsed_days", "elapsed_steps", "elapsed_ticks", "clock", "projectile_sequence", "member_cooldowns", "projectiles", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs", "roster", "stranded",
     ];
 
     public static string ToJson(CampaignState state, ModuleSet set) => ToJson(state, set, state.PendingCombat);
@@ -459,6 +460,14 @@ public static class SaveFile
             if (state.ElapsedTicks > 0)
             {
                 writer.WriteNumber("elapsed_ticks", state.ElapsedTicks);
+            }
+
+            if (state.Clock.Step > 0 || state.Clock.RemainderMs > 0)
+            {
+                writer.WriteStartObject("clock");
+                writer.WriteNumber("elapsed_ms", state.Clock.ElapsedMs);
+                writer.WriteNumber("remainder_ms", state.Clock.RemainderMs);
+                writer.WriteEndObject();
             }
 
             if (state.ProjectileSequence > 0)
@@ -1315,6 +1324,33 @@ public static class SaveFile
                 else
                 {
                     state.ElapsedTicks = ticks;
+                }
+            }
+
+            state.Clock = new KernelClock(CampaignRunner.StepMsOf(state.Campaign));
+            if (root.TryGetProperty("clock", out JsonElement clock))
+            {
+                int stepMs = state.Clock.StepMs;
+                if (clock.ValueKind != JsonValueKind.Object
+                    || !clock.TryGetProperty("elapsed_ms", out JsonElement elapsedMs)
+                    || elapsedMs.ValueKind != JsonValueKind.Number
+                    || !elapsedMs.TryGetInt64(out long clockMs)
+                    || clockMs < 0
+                    || clockMs % stepMs != 0)
+                {
+                    Error("$.clock.elapsed_ms", $"clock.elapsed_ms must be a nonnegative whole number of the campaign's {stepMs} ms clock steps.");
+                }
+                else if (!clock.TryGetProperty("remainder_ms", out JsonElement remainderMs)
+                    || remainderMs.ValueKind != JsonValueKind.Number
+                    || !remainderMs.TryGetInt32(out int remainder)
+                    || remainder < 0
+                    || remainder >= stepMs)
+                {
+                    Error("$.clock.remainder_ms", $"clock.remainder_ms must be a whole number of milliseconds from 0 to {stepMs - 1}, under one {stepMs} ms clock step.");
+                }
+                else
+                {
+                    state.Clock.Restore(clockMs / stepMs, remainder);
                 }
             }
 

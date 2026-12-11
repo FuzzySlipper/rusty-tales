@@ -188,10 +188,14 @@ internal static partial class SessionProjection
             projection["clock"] = new JsonObject
             {
                 ["mode"] = clock.Mode,
+                ["stepMs"] = state.Clock.StepMs,
+                ["step"] = state.Clock.Step,
+                ["elapsedMs"] = state.Clock.ElapsedMs,
                 ["tickMs"] = clock.TickMs,
                 ["partyCooldownTicks"] = clock.PartyCooldownTicks,
                 ["hostileCooldownTicks"] = clock.HostileCooldownTicks,
                 ["paused"] = session.ClockPaused,
+                ["held"] = new JsonArray(runner.HeldInputs.Order(StringComparer.Ordinal).Select(input => (JsonNode)input).ToArray()),
                 ["elapsedTicks"] = state.ElapsedTicks,
                 ["frontRowSize"] = frontRowSize,
             };
@@ -451,7 +455,7 @@ internal static partial class SessionProjection
             {
                 JsonObject m = Member(session.Rules!, character, imageUrl, runner);
                 m["cooldown"] = state.CooldownOf(character);
-                m["maxCooldown"] = clock.IsPhased ? clock.PartyCooldownTicks : 0;
+                m["maxCooldown"] = clock.IsRealTime ? clock.PartyCooldownTicks : 0;
                 if (frontRowSize is int front)
                 {
                     m["row"] = index < front ? "front" : "back";

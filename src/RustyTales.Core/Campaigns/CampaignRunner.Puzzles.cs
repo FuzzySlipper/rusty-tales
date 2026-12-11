@@ -322,7 +322,7 @@ public sealed partial class CampaignRunner
         }
 
         AreaClock clock = EvaluateClock(_state.Area);
-        if (clock.IsPhased && _state.CooldownOf(actor) is int cooldown && cooldown > 0)
+        if (clock.IsRealTime && _state.CooldownOf(actor) is int cooldown && cooldown > 0)
         {
             facts.Add(new RefusedFact($"{actor.Name} is recovering ({cooldown} {(cooldown == 1 ? "tick" : "ticks")} left)."));
             return;
@@ -402,7 +402,7 @@ public sealed partial class CampaignRunner
                     }
                 }
 
-                if (clock.IsPhased)
+                if (clock.IsRealTime)
                 {
                     _state.SetCooldown(actor, clock.PartyCooldownTicks);
                 }
@@ -418,12 +418,12 @@ public sealed partial class CampaignRunner
                 FinishPartyMemberTurn(memberIndex, hostileCombat, appliedThisTurn, dice, facts);
             }
 
-            if (!clock.IsPhased && !_state.Ended && !IsAwaitingInput())
+            if (!clock.IsRealTime && !_state.Ended && !IsAwaitingInput())
             {
                 TickPartyRoundConditions(hostileCombat, dice, facts, skipMemberIndex: memberIndex);
             }
 
-            if (!clock.IsPhased && !_state.Ended && !IsAwaitingInput())
+            if (!clock.IsRealTime && !_state.Ended && !IsAwaitingInput())
             {
                 ResolveHostileActorTurns(provoked, dice, facts);
             }
@@ -440,7 +440,7 @@ public sealed partial class CampaignRunner
             }
         }
 
-        if (clock.IsPhased)
+        if (clock.IsRealTime)
         {
             _state.SetCooldown(actor, clock.PartyCooldownTicks);
         }
@@ -510,7 +510,7 @@ public sealed partial class CampaignRunner
 
         bool IsReady(Character c) =>
             (combatDef is null || (!IsCharacterDefeated(c, combatDef, evaluator) && IncapacitatingConditionPersistingPastTurnStart(c) is null))
-            && (!clock.IsPhased || _state.CooldownOf(c) <= 0);
+            && (!clock.IsRealTime || _state.CooldownOf(c) <= 0);
 
         if (Packs.Shared)
         {

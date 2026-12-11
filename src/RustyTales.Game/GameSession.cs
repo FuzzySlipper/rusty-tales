@@ -7,6 +7,7 @@ using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Clock;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
@@ -135,20 +136,23 @@ internal sealed class GameSession(ModuleLibrary library)
 
     private int? _inventoryMember;
 
-    /// <summary>Whether automatic phased real-time ticking is paused by the player.</summary>
-    public bool ClockPaused { get; private set; }
+    /// <summary>
+    /// Whether the player paused the clock. The running campaign keeps it
+    /// (<see cref="CampaignRunner.Paused"/>), so the <c>pause</c> console command and
+    /// the clock button agree; saves don't, and a new or loaded game runs.
+    /// </summary>
+    public bool ClockPaused => Runner?.Paused ?? false;
 
-    /// <summary>Whether a presentation-only DOM modal overlay (game menu or character sheet) is open, auto-pausing phased ticks without altering <see cref="ClockPaused"/>.</summary>
+    /// <summary>Whether a presentation-only DOM modal overlay (game menu or character sheet) is open, which holds the clock without changing <see cref="ClockPaused"/>.</summary>
     public bool OverlayOpen { get; private set; }
 
-    private double _tickAccumulator;
+    private readonly HostSteps _hostSteps = new();
 
     public void SetClockPaused(bool paused)
     {
-        ClockPaused = paused;
-        if (paused)
+        if (Runner is CampaignRunner runner)
         {
-            _tickAccumulator = 0;
+            runner.Paused = paused;
         }
     }
 
@@ -156,11 +160,6 @@ internal sealed class GameSession(ModuleLibrary library)
     {
         bool changed = OverlayOpen != open;
         OverlayOpen = open;
-        if (open)
-        {
-            _tickAccumulator = 0;
-        }
-
         if (changed)
         {
             QueueUiSound(open ? "menu_open" : "menu_close");
@@ -170,69 +169,55 @@ internal sealed class GameSession(ModuleLibrary library)
     public void ToggleClockPaused() => SetClockPaused(!ClockPaused);
 
     /// <summary>
-    /// Advances the phased real-time clock from Engine-admitted update elapsed time.
-    /// Returns <see langword="true"/> when at least one discrete Core tick ran.
+    /// Whether the Engine's gameplay time should hold: the player paused a
+    /// real-time area, or a menu, sheet or inventory covers it. World audio,
+    /// tweens and particles then hold with the simulation.
     /// </summary>
-    public bool AdvancePhasedClock(IEngineContext engine, double hostElapsedSeconds)
+    public bool HoldsWorld =>
+        Screen == Screen.Play
+        && Runner is CampaignRunner runner
+        && runner.EvaluateClock().IsRealTime
+        && (ClockPaused || OverlayOpen || InventoryMember is not null);
+
+    /// <summary>
+    /// Advances the campaign clock by the Engine's admitted steps
+    /// (<paramref name="admittedSteps"/> × <paramref name="stepSeconds"/>), carrying
+    /// what's under a millisecond to the next update. Returns whether a clock step ran.
+    /// </summary>
+    public bool AdvanceClock(IEngineContext engine, uint admittedSteps, double stepSeconds)
     {
-        if (Screen != Screen.Play
+        int ms = _hostSteps.Milliseconds(admittedSteps, stepSeconds);
+        if (ms == 0
+            || Screen != Screen.Play
             || Runner is not CampaignRunner runner
-            || ClockPaused
             || OverlayOpen
-            || InventoryMember is not null
-            || runner.IsAwaitingInput()
-            || runner.State.Ended
-            || hostElapsedSeconds <= 0)
+            || InventoryMember is not null)
         {
-            _tickAccumulator = 0;
             return false;
         }
 
-        AreaClock clock = runner.EvaluateClock();
-        if (!clock.IsPhased)
+        long before = runner.Step;
+        try
         {
-            _tickAccumulator = 0;
-            return false;
-        }
+            LastRefusal = null;
+            List<PlayFact> facts = runner.Advance(ms, DeterministicRandom.Shared);
+            int ran = (int)(runner.Step - before);
+            if (ran == 0)
+            {
+                return false;
+            }
 
-        double interval = clock.TickMs / 1000.0;
-        _tickAccumulator += Math.Min(hostElapsedSeconds, 0.25);
-        bool ticked = false;
-        int guard = 0;
-        while (_tickAccumulator >= interval && guard < 2)
+            Recorder.AddClockSteps(ran, runner.State.Clock.StepMs, runner.Step);
+            Record(null, facts);
+            SyncCombat(engine);
+            return true;
+        }
+        catch (RuleFailure failure)
         {
-            _tickAccumulator -= interval;
-            guard++;
-            if (Screen != Screen.Play || runner.IsAwaitingInput() || runner.State.Ended)
-            {
-                break;
-            }
-
-            try
-            {
-                LastRefusal = null;
-                Record(null, runner.Execute("tick", DeterministicRandom.Shared));
-                SyncCombat(engine);
-                Recorder.Record(
-                    this,
-                    seat: "clock",
-                    source: "clock",
-                    action: "play",
-                    payload: new System.Text.Json.Nodes.JsonObject { ["action"] = "play", ["command"] = "tick" },
-                    scriptLines: ["tick"],
-                    accepted: LastRefusal is null,
-                    refusal: LastRefusal);
-                ticked = true;
-            }
-            catch (RuleFailure failure)
-            {
-                LastRefusal = Describe(failure.Diagnostic);
-                Notes.Add(LastRefusal);
-                break;
-            }
+            LastRefusal = Describe(failure.Diagnostic);
+            Notes.Add(LastRefusal);
+            return true;
         }
-
-        return ticked;
     }
 
     /// <summary>Opens the inventory on a party member, or closes it with null.</summary>
@@ -1504,7 +1489,7 @@ internal sealed class GameSession(ModuleLibrary library)
         if (string.Equals(trimmed, "pause", StringComparison.OrdinalIgnoreCase))
         {
             SetClockPaused(true);
-            Log.Add("Phased clock paused.");
+            Log.Add("Clock paused.");
             return;
         }
 
@@ -1512,7 +1497,7 @@ internal sealed class GameSession(ModuleLibrary library)
             || string.Equals(trimmed, "unpause", StringComparison.OrdinalIgnoreCase))
         {
             SetClockPaused(false);
-            Log.Add("Phased clock resumed.");
+            Log.Add("Clock resumed.");
             return;
         }
 
@@ -2066,7 +2051,7 @@ internal sealed class GameSession(ModuleLibrary library)
     {
         Notes.Clear();
         LastRefusal = null;
-        Recorder.EndSession();
+        Recorder.EndSession(this);
         _completedCombat = null;
         _completedCombatMetadata = null;
         _shownCombatFacts = 0;
@@ -2074,7 +2059,6 @@ internal sealed class GameSession(ModuleLibrary library)
         _inventoryMember = null;
         _pendingVideo = null;
         _skipVideoRequested = false;
-        SetClockPaused(false);
         SetOverlayOpen(false);
         Screen = Screen.Title;
         Runner = null;

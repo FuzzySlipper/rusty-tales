@@ -2,6 +2,7 @@ using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Clock;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Sdk;
 
@@ -30,7 +31,7 @@ public sealed class ActorCombatantMember
 
     public Dictionary<Definition, int> CastsLeft { get; } = [];
 
-    /// <summary>Integer action cooldown persisted for phased grid simulation (#11430).</summary>
+    /// <summary>Integer action cooldown, in grid beats, persisted for real-time areas (#11430).</summary>
     public int Cooldown { get; set; }
 
     public bool Defeated { get; set; }
@@ -58,7 +59,7 @@ public sealed class FloorItem
     public int Count { get; set; } = 1;
 }
 
-/// <summary>An active corridor projectile advancing 1 cell per phased tick in an area.</summary>
+/// <summary>An active corridor projectile advancing 1 cell per grid beat in an area.</summary>
 public sealed class MapProjectile
 {
     public required string Id { get; init; }
@@ -404,13 +405,16 @@ public sealed class CampaignState
     /// <summary>Total exploration steps taken across areas, used for step-duration conditions and wandering checks.</summary>
     public long ElapsedSteps { get; set; }
 
-    /// <summary>Total discrete phased real-time ticks elapsed in this campaign.</summary>
+    /// <summary>Grid beats (each a real-time clock's <c>tick_ms</c>) run in this campaign.</summary>
     public long ElapsedTicks { get; set; }
+
+    /// <summary>The fixed-step game clock: steps run so far and the time toward the next.</summary>
+    public KernelClock Clock { get; set; } = new(KernelClock.DefaultStepMs);
 
     /// <summary>Monotonic sequence for deterministic on-map projectile IDs.</summary>
     public long ProjectileSequence { get; set; }
 
-    /// <summary>Per-character integer action cooldowns (in phased ticks), preserved across party reorders.</summary>
+    /// <summary>Per-character integer action cooldowns (in grid beats), preserved across party reorders.</summary>
     public Dictionary<Character, int> MemberCooldowns { get; } = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>Active on-map corridor projectiles currently in flight.</summary>

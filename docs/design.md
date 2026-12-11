@@ -960,6 +960,16 @@ definition whose `kind` picks its fields (`tales schema events`).
 
 ## Runtime
 
+Time is separate from commands. A turn-based area (the default) passes time
+only with commands. A real-time area (`clock.mode: "real_time"`) also runs on
+the campaign's fixed-step clock: whole steps of `clock.step_ms` integer
+milliseconds, each running the registered domains' clock phases with dice
+keyed by the step's index, so the same time gives the same results however a
+host chunks it. The Game feeds the clock the Engine's admitted steps; `tales
+play` feeds it `wait <duration>` (`tick [n]` runs to the next grid beat), and
+`pause`, `resume`, `hold <input>` and `release` work the same in both. A
+command applies at the step boundary the clock has reached.
+
 Core holds one mutable owner per domain: party and characters, the campaign
 position and variables, the active event, and the active combat. Commands in
 (move, turn, choose option, equip, unequip, move or discard one item, use one item, combat

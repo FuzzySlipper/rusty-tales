@@ -290,7 +290,7 @@ export function mountProductUi(root, context) {
     if (ev.code !== 'Space') {
       return;
     }
-    if (open !== null || lastView?.screen !== 'play' || lastView?.clock?.mode !== 'phased') {
+    if (open !== null || lastView?.screen !== 'play' || lastView?.clock?.mode !== 'real_time') {
       return;
     }
     const tag = ev.target?.tagName;

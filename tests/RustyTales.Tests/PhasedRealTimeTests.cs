@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Rusty.Engine;
 using Rusty.Engine.Testing;
 using RustyTales.Cli;
@@ -383,9 +384,15 @@ public sealed class PhasedRealTimeTests
         Assert.Contains("front_row_size", campText, StringComparison.Ordinal);
 
         using TempModules badTick = new();
-        WriteFixture(badTick.Root, campaignExtra: """ "clock": { "mode": "phased", "tick_ms": 50 } """);
+        WriteFixture(badTick.Root, campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 50 } """);
         ModuleSet badTickSet = ModuleLoader.Load(Path.Combine(badTick.Root, "phased-camp"), [badTick.Root]);
         Assert.Contains(badTickSet.Diagnostics, d => d.Rule == "campaign.clock");
+
+        // An area's beat must land on the campaign clock's steps too.
+        using TempModules badAreaTick = new();
+        WriteFixture(badAreaTick.Root, campaignExtra: """ "clock": { "mode": "real_time", "step_ms": 20 } """, areaExtra: """ "clock": { "mode": "real_time", "tick_ms": 450 } """);
+        ModuleSet badAreaTickSet = ModuleLoader.Load(Path.Combine(badAreaTick.Root, "phased-camp"), [badAreaTick.Root]);
+        Assert.Contains(badAreaTickSet.Diagnostics, d => d.Rule == "area.clock" && d.Message.Contains("multiple of 20", StringComparison.Ordinal));
 
         using TempModules badFront = new();
         WriteFixture(badFront.Root, campaignExtra: """ "front_row_size": 0 """);
@@ -395,14 +402,14 @@ public sealed class PhasedRealTimeTests
         using TempModules overridden = new();
         WriteFixture(
             overridden.Root,
-            campaignExtra: """ "clock": { "mode": "phased", "tick_ms": 700, "party_cooldown_ticks": 3 }, "front_row_size": 2 """,
-            areaExtra: """ "clock": { "mode": "phased", "tick_ms": 450, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 4 } """);
+            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 700, "party_cooldown_ticks": 3 }, "front_row_size": 2 """,
+            areaExtra: """ "clock": { "mode": "real_time", "tick_ms": 440, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 4 } """);
         ModuleSet set = ModuleLoader.Load(Path.Combine(overridden.Root, "phased-camp"), [overridden.Root]);
         Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.ToString())));
         CampaignRunner runner = Start(set);
         AreaClock clock = runner.EvaluateClock();
-        Assert.True(clock.IsPhased);
-        Assert.Equal(450, clock.TickMs);
+        Assert.True(clock.IsRealTime);
+        Assert.Equal(440, clock.TickMs);
         Assert.Equal(2, clock.PartyCooldownTicks);
         Assert.Equal(4, clock.HostileCooldownTicks);
         Assert.Equal(2, runner.FrontRowSize());
@@ -414,7 +421,7 @@ public sealed class PhasedRealTimeTests
         using TempModules scratch = new();
         WriteFixture(
             scratch.Root,
-            campaignExtra: """ "clock": { "mode": "phased", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 3 }, "front_row_size": 2 """,
+            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 3 }, "front_row_size": 2 """,
             actorsJson: """
             [
               { "id": "goblin_1", "name": "Sewer Goblin", "at": [1, 0], "sprite": "phased-art:mob_sprite", "movement": "still", "monster": "phased-rules:goblin", "aggro_range": 4 }
@@ -463,7 +470,7 @@ public sealed class PhasedRealTimeTests
         using TempModules scratch = new();
         WriteFixture(
             scratch.Root,
-            campaignExtra: """ "clock": { "mode": "phased", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 4 }, "front_row_size": 2 """,
+            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 4 }, "front_row_size": 2 """,
             actorsJson: """
             [
               { "id": "skel_archer", "name": "Skeleton Archer", "at": [3, 0], "sprite": "phased-art:mob_sprite", "movement": "still", "monster": "phased-rules:archer", "aggro_range": 5 }
@@ -518,12 +525,12 @@ public sealed class PhasedRealTimeTests
     }
 
     [Fact]
-    public void GameSessionPhasedClockPauseAndProjectionExposeClockCooldownsAndProjectiles()
+    public void GameSessionRealTimeClockPauseAndProjectionExposeClockCooldownsAndProjectiles()
     {
         using TempModules scratch = new();
         WriteFixture(
             scratch.Root,
-            campaignExtra: """ "clock": { "mode": "phased", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 4 }, "front_row_size": 2 """,
+            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 4 }, "front_row_size": 2 """,
             actorsJson: """
             [
               { "id": "skel_archer", "name": "Skeleton Archer", "at": [3, 0], "sprite": "phased-art:mob_sprite", "movement": "still", "monster": "phased-rules:archer", "aggro_range": 5 }
@@ -557,28 +564,34 @@ public sealed class PhasedRealTimeTests
             }
 
             Assert.True(session.ClockPaused);
-            Assert.False(session.AdvancePhasedClock(engine, 0.25));
-            Assert.False(session.AdvancePhasedClock(engine, 0.25));
-            Assert.False(session.AdvancePhasedClock(engine, 0.25));
-            Assert.Equal(0, session.Runner!.State.ElapsedTicks);
+            Assert.True(session.HoldsWorld);
+            Assert.False(Frames(session, engine, 15));
+            Assert.False(Frames(session, engine, 15));
+            Assert.False(Frames(session, engine, 15));
+            Assert.Equal(0, session.Runner!.State.Clock.Step);
 
-            // Resume -> 0.50s (two 0.25s updates) triggers 1 phased tick -> enemy fires projectile at [2, 0]!
+            // Resume -> 500 ms of 60 Hz frames reaches the first grid beat -> enemy fires projectile at [2, 0]!
             using (JsonDocument resumeCmd = JsonDocument.Parse("""{"action":"pause","paused":false}"""))
             {
                 GameCommands.Run(session, engine, resumeCmd.RootElement);
             }
 
             Assert.False(session.ClockPaused);
-            Assert.False(session.AdvancePhasedClock(engine, 0.25));
-            Assert.True(session.AdvancePhasedClock(engine, 0.25));
+            Assert.False(session.HoldsWorld);
+            Assert.True(Frames(session, engine, 15));
+            Assert.Equal(0, session.Runner.State.ElapsedTicks);
+            Assert.True(Frames(session, engine, 15));
             Assert.Equal(1, session.Runner.State.ElapsedTicks);
+            Assert.Equal(25, session.Runner.State.Clock.Step);
 
             // Shoot with Dax (member 4, back row) -> cooldown 2 & party projectile at [1, 0].
             session.Execute(engine, "shoot 4 skel_archer");
 
             JsonObject projection = SessionProjection.Build(session);
             JsonObject clock = Assert.IsType<JsonObject>(projection["clock"]);
-            Assert.Equal("phased", clock["mode"]!.GetValue<string>());
+            Assert.Equal("real_time", clock["mode"]!.GetValue<string>());
+            Assert.Equal(20, clock["stepMs"]!.GetValue<int>());
+            Assert.Equal(500, clock["elapsedMs"]!.GetValue<long>());
             Assert.Equal(500, clock["tickMs"]!.GetValue<int>());
             Assert.False(clock["paused"]!.GetValue<bool>());
             Assert.Equal(1, clock["elapsedTicks"]!.GetValue<long>());
@@ -605,7 +618,8 @@ public sealed class PhasedRealTimeTests
 
             Assert.True(session.OverlayOpen);
             Assert.False(session.ClockPaused);
-            Assert.False(session.AdvancePhasedClock(engine, 1.0));
+            Assert.True(session.HoldsWorld);
+            Assert.False(Frames(session, engine, 60));
             Assert.Equal(1, session.Runner.State.ElapsedTicks);
 
             // Closing the overlay resumes ticking when not explicitly paused.
@@ -615,8 +629,9 @@ public sealed class PhasedRealTimeTests
             }
 
             Assert.False(session.OverlayOpen);
-            Assert.False(session.AdvancePhasedClock(engine, 0.25));
-            Assert.True(session.AdvancePhasedClock(engine, 0.25));
+            Assert.True(Frames(session, engine, 15));
+            Assert.Equal(1, session.Runner.State.ElapsedTicks);
+            Assert.True(Frames(session, engine, 15));
             Assert.Equal(2, session.Runner.State.ElapsedTicks);
 
             // Opening and closing an overlay while explicitly paused preserves explicit ClockPaused = true.
@@ -636,9 +651,102 @@ public sealed class PhasedRealTimeTests
             }
 
             Assert.True(session.ClockPaused);
-            Assert.False(session.AdvancePhasedClock(engine, 1.0));
+            Assert.False(Frames(session, engine, 60));
             Assert.Equal(2, session.Runner.State.ElapsedTicks);
         });
+    }
+
+    [Fact]
+    public void AGameSessionsClockReplaysExactlyFromItsExportedScript()
+    {
+        using TempModules scratch = new();
+        WriteFixture(
+            scratch.Root,
+            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 4 }, "front_row_size": 2 """,
+            actorsJson: """
+            [
+              { "id": "skel_archer", "name": "Skeleton Archer", "at": [3, 0], "sprite": "phased-art:mob_sprite", "movement": "still", "monster": "phased-rules:archer", "aggro_range": 5 }
+            ]
+            """);
+        List<string> packs = new[] { "phased-rules", "phased-art", "phased-camp" }
+            .Select(id => EngineContentTests.Pack(Path.Combine(scratch.Root, id), scratch))
+            .ToList();
+        string sessionsDir = Path.Combine(scratch.Root, "sessions");
+        string? logPath = null;
+        List<string> gameFacts = [];
+        long gameStep = 0;
+
+        using (EngineTestHost host = EngineTestHost.Create())
+        {
+            host.Call(engine =>
+            {
+                GameSession session = new(new ModuleLibrary(_ => packs.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList()));
+                session.Recorder.LogDirectory = sessionsDir;
+                session.Refresh();
+                string bundle = Assert.Single(session.Campaigns).Bundle;
+                using (JsonDocument open = JsonDocument.Parse(JsonSerializer.Serialize(new { action = "open", campaign = bundle, seed = "42" })))
+                {
+                    GameCommands.Run(session, engine, open.RootElement);
+                }
+
+                Assert.True(session.Recorder.Active);
+                logPath = session.Recorder.LogPath;
+
+                // 30 Hz frames, a shot between steps, a pause the Engine holds, then 60 Hz frames.
+                for (int i = 0; i < 17; i++)
+                {
+                    session.AdvanceClock(engine, 1, 1.0 / 30.0);
+                }
+
+                Input(session, engine, """{"action":"play","command":"shoot 4 skel_archer"}""");
+                for (int i = 0; i < 23; i++)
+                {
+                    session.AdvanceClock(engine, 1, 1.0 / 30.0);
+                }
+
+                Input(session, engine, """{"action":"pause","paused":true}""");
+                Assert.False(Frames(session, engine, 40));
+                Input(session, engine, """{"action":"pause","paused":false}""");
+                Frames(session, engine, 61);
+                Input(session, engine, """{"action":"play","command":"shoot 4 skel_archer"}""");
+                Frames(session, engine, 47);
+                session.Recorder.Flush(session);
+
+                gameStep = session.Runner!.Step;
+                gameFacts = session.Log.Where(line => !line.StartsWith("> ", StringComparison.Ordinal)).ToList();
+                Assert.Contains(session.Recorder.Entries, entry => entry.Action == "wait" && entry.Step == 0);
+                Assert.All(session.Recorder.Entries.Where(entry => entry.Action == "play"), entry => Assert.NotNull(entry.Step));
+            });
+        }
+
+        string scriptPath = Path.Combine(scratch.Root, "replay.script");
+        using StringWriter exportOut = new();
+        Assert.Equal(TalesCli.Ok, TalesCli.Run(["replay", "export", logPath!, "--out", scriptPath, "--json"], exportOut, scratch.Root));
+        using JsonDocument export = JsonDocument.Parse(exportOut.ToString());
+        List<string> partyFiles = export.RootElement.GetProperty("partyFiles").EnumerateArray().Select(file => file.GetString()!).ToList();
+        string script = File.ReadAllText(scriptPath);
+        Assert.Contains("wait 560ms\nshoot 4 skel_archer\nwait 1780ms\n", script.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        Assert.DoesNotContain("tick", script, StringComparison.Ordinal);
+
+        using StringWriter playOut = new();
+        string savePath = Path.Combine(scratch.Root, "replayed.json");
+        List<string> playArgs = ["play", "--campaign", "phased-camp", "--modules", ".", "--seed", "42", "--script", scriptPath, "--save", savePath, "--fail-on-refusal"];
+        if (partyFiles.Count > 0)
+        {
+            playArgs.AddRange(["--party", string.Join(',', partyFiles)]);
+        }
+
+        int code = TalesCli.Run(playArgs, playOut, scratch.Root);
+        Assert.True(code == TalesCli.Ok, playOut.ToString());
+        List<string> replayFacts = playOut.ToString().Split('\n')
+            .Where(line => line.StartsWith("  ", StringComparison.Ordinal))
+            .Select(line => Regex.Replace(line[2..].TrimEnd('\r'), @"  \[[^\]]*\]$", ""))
+            .ToList();
+        Assert.Equal(gameFacts, replayFacts);
+        Assert.Contains(gameFacts, fact => fact.Contains("Skeleton Archer", StringComparison.Ordinal));
+
+        using JsonDocument replayed = JsonDocument.Parse(File.ReadAllText(savePath));
+        Assert.Equal(gameStep * 20, replayed.RootElement.GetProperty("clock").GetProperty("elapsed_ms").GetInt64());
     }
 
     [Fact]
@@ -647,7 +755,7 @@ public sealed class PhasedRealTimeTests
         using TempModules scratch = new();
         WriteFixture(
             scratch.Root,
-            campaignExtra: """ "clock": { "mode": "phased", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 4 }, "front_row_size": 2 """,
+            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 4 }, "front_row_size": 2 """,
             actorsJson: """
             [
               { "id": "wild_archer", "name": "Wild Archer", "at": [3, 0], "sprite": "phased-art:mob_sprite", "movement": "still", "monster": "phased-rules:wild_archer", "aggro_range": 5 }
@@ -755,7 +863,7 @@ public sealed class PhasedRealTimeTests
         using TempModules scratch = new();
         WriteFixture(
             scratch.Root,
-            campaignExtra: """ "clock": { "mode": "phased", "tick_ms": 500, "party_cooldown_ticks": 1, "hostile_cooldown_ticks": 2 }, "front_row_size": 2 """,
+            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 500, "party_cooldown_ticks": 1, "hostile_cooldown_ticks": 2 }, "front_row_size": 2 """,
             actorsJson: """
             [
               { "id": "goblin_1", "name": "Sewer Goblin", "at": [1, 0], "sprite": "phased-art:mob_sprite", "movement": "still", "monster": "phased-rules:goblin", "aggro_range": 4 }
@@ -838,7 +946,7 @@ public sealed class PhasedRealTimeTests
         using TempModules scratch = new();
         WriteFixture(
             scratch.Root,
-            campaignExtra: """ "clock": { "mode": "phased", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 6 }, "front_row_size": 2 """,
+            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 6 }, "front_row_size": 2 """,
             actorsJson: """
             [
               { "id": "skel_archer", "name": "Skeleton Archer", "at": [3, 0], "sprite": "phased-art:mob_sprite", "movement": "still", "monster": "phased-rules:archer", "aggro_range": 5 }
@@ -885,5 +993,23 @@ public sealed class PhasedRealTimeTests
             Assert.DoesNotContain("Alden", log, StringComparison.Ordinal);
             Assert.DoesNotContain("Longsword", log, StringComparison.Ordinal);
         }
+    }
+
+    /// <summary>Feeds the session <paramref name="frames"/> Engine updates of one 60 Hz step each.</summary>
+    private static bool Frames(GameSession session, IEngineContext engine, int frames)
+    {
+        bool ran = false;
+        for (int i = 0; i < frames; i++)
+        {
+            ran |= session.AdvanceClock(engine, 1, 1.0 / 60.0);
+        }
+
+        return ran;
+    }
+
+    private static void Input(GameSession session, IEngineContext engine, string json)
+    {
+        using JsonDocument input = JsonDocument.Parse(json);
+        GameCommands.Run(session, engine, input.RootElement);
     }
 }

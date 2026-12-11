@@ -183,7 +183,9 @@ renderers` lists the kinds.
 | `src/RustyTales.Core/Campaigns/CampaignRunner.Shop.cs` | Shop offers, scalar finite stock in existing campaign/area variables, optional buying fraction/cash/value policy and the buy/sell mutations |
 | `src/RustyTales.Core/Campaigns/CampaignRunner.Inventory.cs` | Give/take events and the existing party item stores used by removal and shop offers; `carried()` reads those items without owning another inventory |
 | `src/RustyTales.Core/Campaigns/PendingCombatState.cs` | The suspended combat event, participant definition/party references, initial presentation metadata and the combat owner's primitive continuation |
-| `src/RustyTales.Core/Campaigns/SaveFile.cs` | Saves (format 2), with every registered domain's state section under `sections`, and refusing one made under a different module set or with a section missing, unknown or at another version |
+| `src/RustyTales.Core/Campaigns/SaveFile.cs` | Saves (format 2), with every registered domain's state section under `sections` and the game clock under `clock` (`elapsed_ms`, a whole number of steps, and `remainder_ms`), and refusing one made under a different module set or with a section missing, unknown or at another version |
+| `src/RustyTales.Kernel/Clock/KernelClock.cs` | The fixed-step game clock (`KernelClock`: step length, steps run, remainder; runs whole steps and drops time while blocked) and `HostSteps`, which turns a host's fixed steps into whole milliseconds carrying the rest as nanoseconds |
+| `src/RustyTales.Core/Campaigns/CampaignRunner.Phased.cs` | The campaign side of the clock: `Advance`, the clock's own commands (`wait`, `tick`, `pause`, `resume`, `hold`, `release`), each step's keyed dice and clock phases, and the grid beat (cooldowns, corridor projectiles, hostile actors) that real-time areas run every `tick_ms`, until the real-time tactical domain replaces it |
 | `src/RustyTales.Sdk/` | The domain contracts (`ITalesDomain`, `DomainRegistration`, definitions, state sections, commands and gates, projection slices, clock steps, script surface, generator steps, the spatial world) and `DomainRegistry`; see [Domains](#domains) |
 | `src/RustyTales.Core/Domains/` | The built-in domains and their list (`TalesDomains`): `GenerationDomain` (the ten generator steps), `GridWorldDomain` (`GridWorld`, the default spatial world) and `VaultDomain`; `CampaignContext`, the context the campaign runner gives domains |
 | `src/RustyTales.Kernel/Persistence/StateStore.cs` and `src/RustyTales.Core/Campaigns/SaveSlots.cs` | Host-agnostic `IStateStore` seam (with atomic `FileStateStore`) and named save slots shared by the Game (`EngineStateStore`), `tales play --store` (`CliEngineStateStore`), and standalone callers |
@@ -197,7 +199,7 @@ renderers` lists the kinds.
 | `src/RustyTales.Core/Modules/ModuleScaffold.cs` | Writing a new module's starting manifest |
 | `src/RustyTales.Cli/` | `tales` argument parsing (`TalesCli`, `SchemaCommand`, `EvalCommand`, `InspectCommand`, `GraphCommand`, `ReviewCommand`, `PuppetCommand` + `PuppetBridge` + `PngRgba` for standalone `puppet-studio` audits/flags, tight-union baked sheet export and `--puppet` `.clm` shipping (recorded in `tales-export.json`), `new`/`generate`/`drafts`/`pick`/`rebuild` over puppet-studio's rounds of template drafts (reviewed and picked in the embedded Puppet Studio's Drafts view) and record-driven rebuilds, and `wardrobe new`/`outfit`/`head`/`build`/`bake` over puppet-studio wardrobes (exported with the sheet's `wardrobe` choices), `WorkbenchCommand` + `WorkbenchServer` (one server for every module in its search directories: `/api/modules` lists them, each opens on first use at `/m/<id>/`, and `/` and `/api/*` stand for the default module) + `WorkbenchModule` + `WorkbenchModule.Fx.cs` + `WorkbenchModule.Procgen.cs` (one open module's set, graph, reviews, live state, FX Studio `/api/fx/*` endpoints, Procgen `/api/procgen` generator list and traced `run`/`save` over `GeneratorRunner` and `GenCommand.Edit`/`Written`, and sessions) + `PlaytestSession` + `PuppetStudioSession` serving the embedded `Workbench/` diagnostic & review SPA (with a module menu, Engine-backed FX Studio tab, and Procgen tab in `procgen.js`), `/api/reviews`, `/api/live-state`, `/api/playtest/*` browser-streamed `rusty dev --output stream --live-debug` playtest lifecycle, and `/api/puppets/*` embedded Puppet Studio lifecycle and background preview bakes (`puppet-studio build --bake` of each rig's `combat_reel` and `puppet-studio wardrobe looks` of each wardrobe's outfit-and-head looks, for those missing one when the tab opens or all on demand), `CharacterCommand`, `SimCommand`, `MapCommand`, `GenCommand`, `PlayCommand` with `LiveCombatCli` for its `combat ...` script lines, `LiveCommand` (`tales live list|observe|act|play|history|wake|watch|seat|cmd` experimental proxy-player, session-history, push-wake and external-seat bridge over `rusty-live-debug`), `ReplayCommand` (`tales replay list|export` turning recorded `.runtime/sessions/*.jsonl` logs into deterministic `tales play --script` files), `NotesCommand` (`tales notes` optional per-session Markdown mini-wiki with tags and search for companion/sherpa agents), `PackCommand`, `DistributionCommand` for `module release` and `module get` over `gh` and .NET HTTP), checked arguments (`Arguments`), pure deterministic dice (`EngineDice`), thin Engine bridge for `.rpak`/`--store` (`EngineBridge`, `ModuleSets`), and text/JSON output (`Output`) |
 | `src/RustyTales.Game/EngineAdapters.cs` | Thin Engine adapters implementing the Kernel's host seams (`BundleModuleSource`, `EngineContainerOpener`, `EngineStateStore`, `EngineRandom`) |
-| `src/RustyTales.Game/RustyTalesProduct.cs` | Lifecycle callbacks, opening the module bundles, configuring `SessionRecorder` log output, registering `TalesDebugModule` with the Engine debug catalog, and publishing the projection |
+| `src/RustyTales.Game/RustyTalesProduct.cs` | Lifecycle callbacks, opening the module bundles, feeding the game clock the Engine's admitted steps and holding Engine gameplay time while a real-time area is paused, configuring `SessionRecorder` log output, registering `TalesDebugModule` with the Engine debug catalog, and publishing the projection |
 | `src/RustyTales.Game/TalesDebugModule.cs` | Compiled `IDebugCommandModule` dev console shortcuts (`tales.help`, `tales.state`, `tales.observe`, `tales.act`, `tales.history`, `tales.wake`, `tales.seat-*`, `tales.campaigns`, `tales.start`, `tales.play`, `tales.goto`, `tales.tp`, `tales.event`, `tales.heal`, `tales.fx.*` live Engine FX Preview Stage controls, `tales.workbench`, `tales.quit`) over `rusty-live-debug` |
 | `src/RustyTales.Game/SessionRecorder.cs` | Harness-independent per-session command recorder writing append-only JSONL logs (plus rolled starting-party snapshots and save-reload branch markers) to `.runtime/sessions/` (or `$TALES_SESSION_LOG_DIR`) for `tales.history` and deterministic `tales replay export` (#11491) |
 | `src/RustyTales.Game/TurnWake.cs` | Experimental monotonic `PendingTurn` and table-chat wake tracker posting non-blocking loopback JSON wakes over Engine `IHttpService.Send` (`HttpSendMethod.Post`, #11365 / #11369) |
@@ -278,7 +280,7 @@ The contract families, in `src/RustyTales.Sdk/`:
 | State sections | `IStateSection` / `StateSection<T>` (ID, version, create, write, read), `DomainState`, `StateSections` | `SaveFile` writes `"sections": { id: { "version", "state" } }` in registration order and refuses a missing, unknown or other-version section; `StateSections.Write`/`Read` serialize one alone |
 | Commands and facts | `ICommand` / `Command<T>` (verb, syntax, parse with the context, refusal, run), `CommandGate` (a place that holds the player until `leave`), `Fact` registration, `PlayFact.Details` (the key and object the CLI's fact JSON adds) | `CampaignRunner.Execute` tries registered commands before its own; `tales play --json` |
 | Projections | `ProjectionSlice` (a key and a function of the context) | `SessionProjection` adds every slice under its key |
-| Clock | `ClockPhase` (Input, Ai, Actions, Movement, Effects, Events), `ClockTick`, `ClockStep` | `DomainRegistry.ClockSteps` orders them by phase, then registration. No host runs them yet; the campaign clock is still the runner's own |
+| Clock | `ClockPhase` (Input, Ai, Actions, Movement, Effects, Events), `ClockTick` (the step's index, the step length and the held inputs), `ClockStep` | `DomainRegistry.ClockSteps` orders them by phase, then registration; `CampaignRunner.Advance` runs them all on every step of the game clock (see [The game clock](#the-game-clock)) |
 | Script surface | `ScriptRoot`, `ScriptFunction`, `ScriptOperation`, `ScriptEvent` | Recorded and listed by `tales schema domains`; the expression checker and operations don't read them yet |
 | Generator steps | `IGeneratorStep` / `GeneratorStep`, `GenLayer` | `GeneratorRunner`, module loading (a layer's `step` and its fields), `tales schema gen-steps` |
 | Renderer kinds | `Presentation/RendererKind` (name, area or figure, description) | Module validation and `tales schema renderers`; the Engine renderer itself goes in the Game's `RendererRegistry` (see [Scene renderers](#scene-renderers)) |
@@ -297,6 +299,41 @@ onto the contracts: the `vault` event kind (its `Run` opens the vault), the
 that refuses other verbs while it is open, the `vault` save section (version
 1: `open`, `items`, `balances`), the `vault` and `vault_transfer` facts and
 the `vault` projection slice.
+
+### The game clock
+
+A campaign's `clock` declares a fixed step (`step_ms`, 20 by default) and,
+for the campaign or an area, whether time runs on its own (`mode:
+"real_time"`) or only with commands (`"turn"`, the default). In a real-time
+area time arrives through `CampaignRunner.Advance(deltaMs)`, separate from
+`Execute`: the Kernel's `KernelClock` adds it to its remainder and runs each
+whole step, and each step runs every registered clock step in phase order with
+dice scoped `tales.clock.<step index>`. So results don't depend on how time is
+chunked: one `Advance(500)`, five hundred `Advance(1)`, the Engine's 30 Hz
+frames and a script's `wait 500ms` run the same steps with the same dice.
+While the game waits on the player (a menu, a question, a fight, an open
+vault) or has ended, the clock drops the time that arrives and its remainder
+goes to zero, which also doesn't depend on chunking.
+
+A command applies at the step boundary the clock has reached: it sees every
+step run so far and none after, and `CampaignRunner.Step` is that boundary.
+Commands keep their own dice (`tales.play.<command count>`); the clock's
+commands (`wait`, `tick` in a real-time area, `pause`, `resume`, `hold`,
+`release`) pass time or change input without counting as commands, so the
+Game advancing time on its own and a replay's `wait` leave the same command
+count. `pause` and held inputs belong to the session, not the game: saves keep
+neither. `hold <input>` names a continuous input every step sees in
+`ClockTick.Held` until `release`.
+
+The Game turns the Engine's admitted steps (`AdmittedStepCount ×
+FixedDeltaSeconds`) into whole milliseconds with `HostSteps`, so its time
+follows held time, slow motion and inspection steps, not wall time. Pausing,
+or a menu, sheet or inventory over a real-time area, holds the Engine's
+gameplay time too (`IGameplayTimeService.Hold`, then `RunRealtime`). The
+`SessionRecorder` adds up the steps the Game ran on its own and writes them as
+one `wait <steps × step_ms>ms` record before the next command, so `tales
+replay export` gives a script that reaches every command at the same step.
+Each record carries the step it applied at (`step`).
 
 ### The spatial seam
 

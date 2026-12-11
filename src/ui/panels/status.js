@@ -11,7 +11,7 @@ export function createStatus(ui, send) {
   const clockBtn = button('▶ Live', () => send?.({ action: 'pause' }), {
     id: 'rusty-tales-clock-toggle',
     class: 'gb-clock-btn',
-    title: 'Pause or resume phased real-time clock (Space)',
+    title: 'Pause or resume the real-time clock (Space)',
     hidden: '',
   });
   const menu = button('≡ Menu', () => ui.toggle({ kind: 'menu' }), {
@@ -40,13 +40,13 @@ export function createStatus(ui, send) {
     compass.textContent = facing ? facing[0].toUpperCase() : '';
     compass.title = facing ? `Facing ${facing}` : '';
 
-    const phased = view.screen === 'play' && view.clock?.mode === 'phased';
-    clockBtn.hidden = !phased;
-    if (phased) {
+    const realTime = view.screen === 'play' && view.clock?.mode === 'real_time';
+    clockBtn.hidden = !realTime;
+    if (realTime) {
       const paused = Boolean(view.clock?.paused);
       clockBtn.textContent = paused ? '⏸ Paused' : '▶ Live';
       clockBtn.dataset.state = paused ? 'paused' : 'live';
-      clockBtn.title = paused ? 'Resume phased real-time clock (Space)' : 'Pause phased real-time clock (Space)';
+      clockBtn.title = paused ? 'Resume the real-time clock (Space)' : 'Pause the real-time clock (Space)';
     }
 
     // At a hosted table, who the party is waiting for comes first.

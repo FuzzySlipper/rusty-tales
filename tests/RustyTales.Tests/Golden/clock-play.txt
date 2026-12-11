@@ -1,0 +1,37 @@
+$ tales play --campaign tale --modules . --script burn.script --save mid.save.json
+seed 1
+  The party is in Hall at [0, 0], facing east.
+> light tale:hill
+  Hill is lit.
+  Tower is lit.
+> wait 500ms
+  Hill burns out at 480 ms.
+> pause
+> wait 2s
+  The clock is paused; no time passes. Resume it with resume.
+> resume
+> hold bellows
+> wait 1.5s
+> release bellows
+> wait 330ms
+> tick
+> tick 2
+  Tower burns out at 2800 ms.
+> wait 30ms
+[exit 0]
+
+$ mid.save.json clock
+  "clock": {
+    "elapsed_ms": 3220,
+    "remainder_ms": 10
+  },
+
+$ tales play --campaign tale --modules . --load mid.save.json --script after.script
+seed 1
+> light tale:coast
+  Coast is lit.
+> wait 1s
+  Coast burns out at 3820 ms.
+> wait 2s
+[exit 0]
+

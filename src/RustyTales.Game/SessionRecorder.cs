@@ -27,7 +27,8 @@ internal sealed record RecordedCommand(
     string? Facing,
     long? ElapsedSteps,
     int? CombatRound,
-    string? ActiveActor)
+    string? ActiveActor,
+    long? Step = null)
 {
     public JsonObject ToJson()
     {
@@ -61,6 +62,11 @@ internal sealed record RecordedCommand(
         if (ElapsedSteps is long steps)
         {
             obj["elapsedSteps"] = steps;
+        }
+
+        if (Step is long step)
+        {
+            obj["step"] = step;
         }
 
         if (CombatRound is int round)
@@ -123,6 +129,7 @@ internal sealed class SessionRecorder
         IReadOnlyList<string>? initialPartyJson = null,
         string? loadedFromSlot = null)
     {
+        _waitSteps = 0;
         _entries.Clear();
         _partyFiles.Clear();
         _seq = 0;
@@ -208,9 +215,80 @@ internal sealed class SessionRecorder
         AppendLine(marker);
     }
 
-    /// <summary>Closes the active recording handle (leaving any written file intact on disk).</summary>
-    public void EndSession()
+    /// <summary>
+    /// Counts clock steps the Game ran on its own. They are written as one
+    /// <c>wait</c> record of whole steps (<c>wait 640ms</c> for 32 steps of 20 ms)
+    /// before the next command or at the session's end, so a replay runs exactly
+    /// the steps the Game ran before each command, however the Engine chunked time.
+    /// </summary>
+    public void AddClockSteps(int steps, int stepMs, long stepAfter)
     {
+        if (!Active || steps <= 0)
+        {
+            return;
+        }
+
+        if (_waitSteps == 0)
+        {
+            _waitFromStep = stepAfter - steps;
+        }
+
+        _waitSteps += steps;
+        _waitStepMs = stepMs;
+    }
+
+    private long _waitSteps;
+    private long _waitFromStep;
+    private int _waitStepMs;
+
+    private void FlushWait(GameSession session)
+    {
+        if (_waitSteps == 0)
+        {
+            return;
+        }
+
+        long ms = _waitSteps * _waitStepMs;
+        long from = _waitFromStep;
+        _waitSteps = 0;
+        _seq++;
+        CampaignState? state = session.Runner?.State;
+        RecordedCommand entry = new(
+            Seq: _seq,
+            Branch: CurrentBranch,
+            Timestamp: DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture),
+            Screen: session.Screen.ToString().ToLowerInvariant(),
+            Seat: "clock",
+            Source: "clock",
+            Action: "wait",
+            Payload: new JsonObject { ["action"] = "wait", ["ms"] = ms },
+            ScriptLines: [$"wait {ms.ToString(CultureInfo.InvariantCulture)}ms"],
+            Accepted: true,
+            Refusal: null,
+            Area: state?.Area.Id,
+            X: state?.X,
+            Y: state?.Y,
+            Facing: state is null ? null : Facings.Name(state.Facing),
+            ElapsedSteps: state?.ElapsedSteps,
+            CombatRound: null,
+            ActiveActor: null,
+            Step: from);
+        _entries.Add(entry);
+        AppendLine(entry.ToJson());
+    }
+
+    /// <summary>Writes the clock time run since the last command, for a reader that wants the log so far.</summary>
+    public void Flush(GameSession session) => FlushWait(session);
+
+    /// <summary>Closes the active recording handle (leaving any written file intact on disk).</summary>
+    public void EndSession(GameSession session)
+    {
+        if (Active)
+        {
+            FlushWait(session);
+        }
+
+        _waitSteps = 0;
         SessionId = null;
         LogPath = null;
     }
@@ -231,6 +309,7 @@ internal sealed class SessionRecorder
             return;
         }
 
+        FlushWait(session);
         _seq++;
         CampaignState? state = session.Runner?.State;
         CombatObservation? combat = session.Combat;
@@ -252,7 +331,8 @@ internal sealed class SessionRecorder
             Facing: state is null ? null : Facings.Name(state.Facing),
             ElapsedSteps: state?.ElapsedSteps,
             CombatRound: session.Screen == Screen.Combat ? combat?.Round : null,
-            ActiveActor: session.Screen == Screen.Combat ? combat?.ActiveActorId : null);
+            ActiveActor: session.Screen == Screen.Combat ? combat?.ActiveActorId : null,
+            Step: session.Runner?.Step);
 
         _entries.Add(entry);
         AppendLine(entry.ToJson());
