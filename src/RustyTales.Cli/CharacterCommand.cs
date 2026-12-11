@@ -4,6 +4,7 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
 
 namespace RustyTales.Cli;
 
@@ -26,7 +27,7 @@ internal static class CharacterCommand
         + "       tales character show <file> --module <path>\n"
         + "Each also takes [--modules <dir>]... and [--extension <id>,...] (extension modules added to the set).";
 
-    public static int Run(IReadOnlyList<string> args, Output output, string workingDirectory)
+    public static int Run(IReadOnlyList<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         if (args.Count == 0)
         {
@@ -35,22 +36,22 @@ internal static class CharacterCommand
 
         return args[0] switch
         {
-            "new" => New(args.Skip(1), output, workingDirectory),
-            "skills" => Skills(args.Skip(1), output, workingDirectory),
-            "level" => Level(args.Skip(1), output, workingDirectory),
-            "milestone" => Milestone(args.Skip(1), output, workingDirectory),
-            "mark" => Mark(args.Skip(1), output, workingDirectory),
-            "improve" => Improve(args.Skip(1), output, workingDirectory),
-            "show" => Show(args.Skip(1), output, workingDirectory),
-            "spells" => Spells(args.Skip(1), output, workingDirectory),
-            "npc" => Npc(args.Skip(1), output, workingDirectory),
-            "import" => Import(args.Skip(1), output, workingDirectory),
-            "former" => Former(args.Skip(1), output, workingDirectory),
+            "new" => New(args.Skip(1), output, workingDirectory, domains),
+            "skills" => Skills(args.Skip(1), output, workingDirectory, domains),
+            "level" => Level(args.Skip(1), output, workingDirectory, domains),
+            "milestone" => Milestone(args.Skip(1), output, workingDirectory, domains),
+            "mark" => Mark(args.Skip(1), output, workingDirectory, domains),
+            "improve" => Improve(args.Skip(1), output, workingDirectory, domains),
+            "show" => Show(args.Skip(1), output, workingDirectory, domains),
+            "spells" => Spells(args.Skip(1), output, workingDirectory, domains),
+            "npc" => Npc(args.Skip(1), output, workingDirectory, domains),
+            "import" => Import(args.Skip(1), output, workingDirectory, domains),
+            "former" => Former(args.Skip(1), output, workingDirectory, domains),
             _ => output.UsageError($"Unknown command 'character {args[0]}'. Character commands are new, skills, level, milestone, mark, improve, spells, former, npc, import and show.\n{Usage}"),
         };
     }
 
-    private static int Milestone(IEnumerable<string> args, Output output, string workingDirectory)
+    private static int Milestone(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--module", "--modules", "--extension", "--raise", "--swap", "--feature"], []);
         if (error is null && (parsed.Positionals.Count != 1 || parsed.Single("--module") is null))
@@ -63,7 +64,7 @@ internal static class CharacterCommand
             return output.UsageError(error);
         }
 
-        (ModuleSet set, Character? character, string path, int? failure) = LoadCharacter(parsed, output, workingDirectory);
+        (ModuleSet set, Character? character, string path, int? failure) = LoadCharacter(parsed, output, workingDirectory, domains);
         if (failure is int code)
         {
             return code;
@@ -107,7 +108,7 @@ internal static class CharacterCommand
         return TalesCli.Ok;
     }
 
-    private static int Mark(IEnumerable<string> args, Output output, string workingDirectory)
+    private static int Mark(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--module", "--modules", "--extension", "--skill"], []);
         if (error is null && (parsed.Positionals.Count != 1 || parsed.Single("--module") is null || parsed.Single("--skill") is null))
@@ -120,7 +121,7 @@ internal static class CharacterCommand
             return output.UsageError(error);
         }
 
-        (ModuleSet set, Character? character, string path, int? failure) = LoadCharacter(parsed, output, workingDirectory);
+        (ModuleSet set, Character? character, string path, int? failure) = LoadCharacter(parsed, output, workingDirectory, domains);
         if (failure is int code)
         {
             return code;
@@ -141,7 +142,7 @@ internal static class CharacterCommand
         return TalesCli.Ok;
     }
 
-    private static int Improve(IEnumerable<string> args, Output output, string workingDirectory)
+    private static int Improve(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--module", "--modules", "--extension", "--seed"], []);
         if (error is null && (parsed.Positionals.Count != 1 || parsed.Single("--module") is null))
@@ -156,7 +157,7 @@ internal static class CharacterCommand
             return output.UsageError(error);
         }
 
-        (ModuleSet set, Character? character, string path, int? failure) = LoadCharacter(parsed, output, workingDirectory);
+        (ModuleSet set, Character? character, string path, int? failure) = LoadCharacter(parsed, output, workingDirectory, domains);
         if (failure is int code)
         {
             return code;
@@ -178,7 +179,7 @@ internal static class CharacterCommand
         return TalesCli.Ok;
     }
 
-    private static int Npc(IEnumerable<string> args, Output output, string workingDirectory)
+    private static int Npc(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--module", "--modules", "--extension", "--id", "--out"], []);
         if (error is null && (parsed.Positionals.Count != 1 || parsed.Single("--module") is null || parsed.Single("--out") is null || !RustyTales.Kernel.Definitions.DefinitionIds.IsValid(parsed.Single("--id") ?? "")))
@@ -191,7 +192,7 @@ internal static class CharacterCommand
             return output.UsageError(error);
         }
 
-        var loaded = LoadCharacter(parsed, output, workingDirectory);
+        var loaded = LoadCharacter(parsed, output, workingDirectory, domains);
         if (loaded.Failure is int failure)
         {
             return failure;
@@ -219,7 +220,7 @@ internal static class CharacterCommand
         return TalesCli.Ok;
     }
 
-    private static int New(IEnumerable<string> args, Output output, string workingDirectory)
+    private static int New(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--module", "--modules", "--extension", "--class", "--race", "--name", "--attributes", "--priority", "--creation", "--feature", "--skill", "--boosts", "--spells", "--equipment", "--portrait", "--look", "--choices", "--lifepath", "--career", "--terms", "--skill-table", "--benefit", "--seed", "--out"], []);
         if (error is null && (parsed.Positionals.Count != 0 || parsed.Single("--module") is null))
@@ -237,7 +238,7 @@ internal static class CharacterCommand
             return output.UsageError(error);
         }
 
-        ModuleSet set = Load(parsed, workingDirectory);
+        ModuleSet set = Load(parsed, workingDirectory, domains);
         if (set.Rules is null || !set.IsValid)
         {
             return output.ModuleErrors(set);
@@ -291,7 +292,7 @@ internal static class CharacterCommand
         return TalesCli.Ok;
     }
 
-    private static int Skills(IEnumerable<string> args, Output output, string workingDirectory)
+    private static int Skills(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--module", "--modules", "--extension", "--skill", "--seed"], []);
         if (error is null && (parsed.Positionals.Count != 1 || parsed.Single("--module") is null || parsed.All("--skill").Count == 0))
@@ -307,7 +308,7 @@ internal static class CharacterCommand
             return output.UsageError(error);
         }
 
-        (ModuleSet set, Character? character, string path, int? failure) = LoadCharacter(parsed, output, workingDirectory);
+        (ModuleSet set, Character? character, string path, int? failure) = LoadCharacter(parsed, output, workingDirectory, domains);
         if (failure is int code)
         {
             return code;
@@ -329,7 +330,7 @@ internal static class CharacterCommand
         return TalesCli.Ok;
     }
 
-    private static int Level(IEnumerable<string> args, Output output, string workingDirectory)
+    private static int Level(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--module", "--modules", "--extension", "--xp", "--class", "--feature", "--boosts", "--seed"], ["--trained"]);
         if (error is null && (parsed.Positionals.Count != 1 || parsed.Single("--module") is null || parsed.Single("--xp") is null))
@@ -350,7 +351,7 @@ internal static class CharacterCommand
             return output.UsageError(error);
         }
 
-        (ModuleSet set, Character? character, string path, int? failure) = LoadCharacter(parsed, output, workingDirectory);
+        (ModuleSet set, Character? character, string path, int? failure) = LoadCharacter(parsed, output, workingDirectory, domains);
         if (failure is int code)
         {
             return code;
@@ -451,7 +452,7 @@ internal static class CharacterCommand
     private static string[] List(string text) => text.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
 
     /// <summary><c>character spells</c>: sets the spells a character knows, checked against its classes and tracks.</summary>
-    private static int Spells(IEnumerable<string> args, Output output, string workingDirectory)
+    private static int Spells(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--module", "--modules", "--extension", "--set", "--memorise"], []);
         if (error is null && (parsed.Positionals.Count != 1 || parsed.Single("--module") is null || (parsed.Single("--set") is null && parsed.Single("--memorise") is null)))
@@ -464,7 +465,7 @@ internal static class CharacterCommand
             return output.UsageError(error);
         }
 
-        (ModuleSet set, Character? character, string path, int? failure) = LoadCharacter(parsed, output, workingDirectory);
+        (ModuleSet set, Character? character, string path, int? failure) = LoadCharacter(parsed, output, workingDirectory, domains);
         if (failure is int code)
         {
             return code;
@@ -487,7 +488,7 @@ internal static class CharacterCommand
     }
 
     /// <summary><c>character former</c>: a dual-classed character calls on its dormant classes (forfeiting experience) or stops.</summary>
-    private static int Former(IEnumerable<string> args, Output output, string workingDirectory)
+    private static int Former(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--module", "--modules", "--extension"], []);
         if (error is null && (parsed.Positionals.Count != 2 || parsed.Single("--module") is null || parsed.Positionals[1] is not ("on" or "off")))
@@ -500,7 +501,7 @@ internal static class CharacterCommand
             return output.UsageError(error);
         }
 
-        (ModuleSet set, Character? character, string path, int? failure) = LoadCharacter(parsed, output, workingDirectory);
+        (ModuleSet set, Character? character, string path, int? failure) = LoadCharacter(parsed, output, workingDirectory, domains);
         if (failure is int code)
         {
             return code;
@@ -521,7 +522,7 @@ internal static class CharacterCommand
         return TalesCli.Ok;
     }
 
-    private static int Show(IEnumerable<string> args, Output output, string workingDirectory)
+    private static int Show(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--module", "--modules", "--extension"], []);
         if (error is null && (parsed.Positionals.Count != 1 || parsed.Single("--module") is null))
@@ -534,7 +535,7 @@ internal static class CharacterCommand
             return output.UsageError(error);
         }
 
-        (ModuleSet set, Character? character, string path, int? failure) = LoadCharacter(parsed, output, workingDirectory);
+        (ModuleSet set, Character? character, string path, int? failure) = LoadCharacter(parsed, output, workingDirectory, domains);
         if (failure is int code)
         {
             return code;
@@ -544,7 +545,7 @@ internal static class CharacterCommand
         return TalesCli.Ok;
     }
 
-    private static int Import(IEnumerable<string> args, Output output, string workingDirectory)
+    private static int Import(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--module", "--modules", "--extension", "--max-level", "--out"], ["--allow-higher-level"]);
         if (error is null && (parsed.Positionals.Count != 1 || parsed.Single("--module") is null))
@@ -570,7 +571,7 @@ internal static class CharacterCommand
             return output.UsageError(error);
         }
 
-        ModuleSet set = Load(parsed, workingDirectory);
+        ModuleSet set = Load(parsed, workingDirectory, domains);
         if (set.Rules is null || !set.IsValid)
         {
             return output.ModuleErrors(set);
@@ -622,10 +623,10 @@ internal static class CharacterCommand
         return TalesCli.Ok;
     }
 
-    private static (ModuleSet Set, Character? Character, string Path, int? Failure) LoadCharacter(Arguments parsed, Output output, string workingDirectory)
+    private static (ModuleSet Set, Character? Character, string Path, int? Failure) LoadCharacter(Arguments parsed, Output output, string workingDirectory, DomainRegistry domains)
     {
         string path = Path.GetFullPath(parsed.Positionals[0], workingDirectory);
-        ModuleSet set = Load(parsed, workingDirectory);
+        ModuleSet set = Load(parsed, workingDirectory, domains);
         if (set.Rules is null || !set.IsValid)
         {
             return (set, null, path, output.ModuleErrors(set));
@@ -636,11 +637,12 @@ internal static class CharacterCommand
         return character is null ? (set, null, path, output.Problems(problems)) : (set, character, path, null);
     }
 
-    private static ModuleSet Load(Arguments parsed, string workingDirectory)
+    private static ModuleSet Load(Arguments parsed, string workingDirectory, DomainRegistry domains)
     {
         return ModuleSets.Load(
             Path.GetFullPath(parsed.Single("--module")!, workingDirectory),
             parsed.All("--modules").Select(directory => Path.GetFullPath(directory, workingDirectory)).ToList(),
+            domains,
             ModuleSets.Extensions(parsed));
     }
 

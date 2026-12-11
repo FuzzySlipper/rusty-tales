@@ -2,13 +2,14 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
+using RustyTales.Sdk;
 
 namespace RustyTales.Cli;
 
 /// <summary><c>tales module inspect</c>: the resolved definitions of a module set.</summary>
 internal static class InspectCommand
 {
-    public static int Run(IEnumerable<string> args, Output output, string workingDirectory)
+    public static int Run(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--modules", "--extension"], ["--trace"]);
         if (error is null && parsed.Positionals.Count is < 1 or > 2)
@@ -24,6 +25,7 @@ internal static class InspectCommand
         ModuleSet set = ModuleSets.Load(
             Path.GetFullPath(parsed.Positionals[0], workingDirectory),
             parsed.All("--modules").Select(directory => Path.GetFullPath(directory, workingDirectory)).ToList(),
+            domains,
             ModuleSets.Extensions(parsed));
         if (set.Rules is null || !set.IsValid)
         {

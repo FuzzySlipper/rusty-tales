@@ -65,7 +65,7 @@ internal static class SchemaCommand
 
         if (moduleArg is not null)
         {
-            return ScopedModule(moduleArg, parsed, output, workingDirectory);
+            return ScopedModule(moduleArg, parsed, output, workingDirectory, domains);
         }
 
         string? topic = parsed.Positionals.Count == 0 ? null : parsed.Positionals[0];
@@ -353,11 +353,11 @@ internal static class SchemaCommand
         return TalesCli.Ok;
     }
 
-    private static int ScopedModule(string moduleArg, Arguments parsed, Output output, string workingDirectory)
+    private static int ScopedModule(string moduleArg, Arguments parsed, Output output, string workingDirectory, DomainRegistry domains)
     {
         string path = Path.GetFullPath(moduleArg, workingDirectory);
         List<string> searchDirectories = parsed.All("--modules").Select(directory => Path.GetFullPath(directory, workingDirectory)).ToList();
-        ModuleSet set = ModuleSets.Load(path, searchDirectories, ModuleSets.Extensions(parsed));
+        ModuleSet set = ModuleSets.Load(path, searchDirectories, domains, ModuleSets.Extensions(parsed));
         if (!set.IsValid || set.Rules is null)
         {
             return output.ModuleErrors(set);

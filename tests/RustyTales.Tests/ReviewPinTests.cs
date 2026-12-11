@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using RustyTales.Cli;
 using RustyTales.Core.Authoring;
+using RustyTales.Core.Domains;
 using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Tests;
@@ -203,6 +204,7 @@ public sealed class ReviewPinTests
             CampaignTests.SampleCrypt,
             [Path.Combine(Rules.RepositoryRoot, "modules")],
             [],
+            TalesDomains.Default,
             "127.0.0.1",
             port: 0,
             reviewsPath: reviewFile);

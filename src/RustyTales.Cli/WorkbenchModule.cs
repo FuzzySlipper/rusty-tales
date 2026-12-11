@@ -5,6 +5,7 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Modules;
+using RustyTales.Sdk;
 using static RustyTales.Cli.WorkbenchServer;
 
 namespace RustyTales.Cli;
@@ -20,6 +21,7 @@ internal sealed partial class WorkbenchModule : IDisposable
     private readonly string _modulePath;
     private readonly IReadOnlyList<string> _searchDirectories;
     private readonly IReadOnlyList<string> _extensions;
+    private readonly DomainRegistry _domains;
     private readonly object _stateLock = new();
     private readonly ReviewStore _reviews;
     private readonly PlaytestSession _playtest;
@@ -35,6 +37,7 @@ internal sealed partial class WorkbenchModule : IDisposable
         string modulePath,
         IReadOnlyList<string> searchDirectories,
         IReadOnlyList<string> extensions,
+        DomainRegistry domains,
         Func<string, string> urlFor,
         int port,
         string? reviewsPath,
@@ -45,6 +48,7 @@ internal sealed partial class WorkbenchModule : IDisposable
         _modulePath = Path.GetFullPath(modulePath);
         _searchDirectories = searchDirectories;
         _extensions = extensions;
+        _domains = domains;
         (_set, _graph) = LoadNow();
         Id = _graph.Module.Id;
         Url = urlFor(Id);
@@ -191,7 +195,7 @@ internal sealed partial class WorkbenchModule : IDisposable
 
     private (ModuleSet Set, ModuleGraph Graph) LoadNow()
     {
-        ModuleSet set = ModuleSets.Load(_modulePath, _searchDirectories, _extensions);
+        ModuleSet set = ModuleSets.Load(_modulePath, _searchDirectories, _domains, _extensions);
         return (set, ModuleGraphBuilder.Build(set));
     }
 

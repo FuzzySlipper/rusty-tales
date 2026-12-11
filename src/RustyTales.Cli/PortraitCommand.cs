@@ -3,6 +3,7 @@ using System.Text.Json;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Kernel.Modules;
+using RustyTales.Sdk;
 
 namespace RustyTales.Cli;
 
@@ -15,7 +16,7 @@ internal static class PortraitCommand
 {
     public static readonly string[] KnownStates = ["normal", "hurt", "critical", "dead", "poisoned", "guarding", "speaking"];
 
-    public static int Run(IEnumerable<string> rawArgs, Output output, string workingDirectory)
+    public static int Run(IEnumerable<string> rawArgs, Output output, string workingDirectory, DomainRegistry domains)
     {
         List<string> args = rawArgs.Where(a => a != "--json").ToList();
         if (args.Count == 0 || args[0] is "help" or "--help" or "-h")
@@ -30,7 +31,7 @@ internal static class PortraitCommand
         {
             "crop" => RunCrop(rest, output, workingDirectory),
             "states" => RunStates(rest, output, workingDirectory),
-            "sync" => RunSync(rest, output, workingDirectory),
+            "sync" => RunSync(rest, output, workingDirectory, domains),
             _ => Fail(output, $"Unknown portrait subcommand '{sub}'. Use crop, states, or sync."),
         };
     }
@@ -212,7 +213,7 @@ internal static class PortraitCommand
         return TalesCli.Ok;
     }
 
-    private static int RunSync(List<string> args, Output output, string workingDirectory)
+    private static int RunSync(List<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         if (args.Count == 0 || args[0].StartsWith("--", StringComparison.Ordinal))
         {
@@ -274,7 +275,7 @@ internal static class PortraitCommand
             return Fail(output, "Missing required --asset <sheet-id> and/or --out <out-png>.");
         }
 
-        ModuleSet set = ModuleLoader.Load(modulePath, [Path.GetDirectoryName(modulePath) ?? workingDirectory]);
+        ModuleSet set = ModuleLoader.Load(modulePath, [Path.GetDirectoryName(modulePath) ?? workingDirectory], domains: domains);
         if (set.Rules is null)
         {
             return Fail(output, $"Could not load module at '{modulePath}': {string.Join("; ", set.Diagnostics.Select(d => d.Message))}");

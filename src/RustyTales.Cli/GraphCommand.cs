@@ -1,6 +1,7 @@
 using System.Text.Json;
 using RustyTales.Core.Authoring;
 using RustyTales.Core.Modules;
+using RustyTales.Sdk;
 
 namespace RustyTales.Cli;
 
@@ -14,7 +15,7 @@ internal static class GraphCommand
     public const string Usage =
         "Usage: tales module graph <path> [--modules <dir>]... [--extension <id>]... [--json]";
 
-    public static int Run(IEnumerable<string> args, Output output, string workingDirectory)
+    public static int Run(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--modules", "--extension"], []);
         if (error is null && parsed.Positionals.Count != 1)
@@ -31,7 +32,7 @@ internal static class GraphCommand
         List<string> searchDirectories = parsed.All("--modules")
             .Select(directory => Path.GetFullPath(directory, workingDirectory))
             .ToList();
-        ModuleSet set = ModuleSets.Load(path, searchDirectories, ModuleSets.Extensions(parsed));
+        ModuleSet set = ModuleSets.Load(path, searchDirectories, domains, ModuleSets.Extensions(parsed));
         ModuleGraph graph = ModuleGraphBuilder.Build(set);
 
         if (output.Json)

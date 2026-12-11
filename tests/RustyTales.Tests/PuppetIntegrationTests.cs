@@ -1,5 +1,6 @@
 using System.Text.Json;
 using RustyTales.Cli;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
 using RustyTales.Kernel.Modules;
 using Xunit;
@@ -392,7 +393,7 @@ public sealed class PuppetIntegrationTests
         Assert.Equal("puppets", schemaDoc.RootElement.GetProperty("topic").GetString());
 
         // WorkbenchServer exposes /api/puppets/status cleanly with discovered characters.
-        using WorkbenchServer server = new(moduleDir, [temp.Root], [], "127.0.0.1", 0, puppetsDir: Path.Combine(temp.Root, "puppets"));
+        using WorkbenchServer server = new(moduleDir, [temp.Root], [], TalesDomains.Default, "127.0.0.1", 0, puppetsDir: Path.Combine(temp.Root, "puppets"));
         server.Start();
         using HttpClient http = new();
         string statusJson = await http.GetStringAsync($"{server.Url}api/puppets/status");

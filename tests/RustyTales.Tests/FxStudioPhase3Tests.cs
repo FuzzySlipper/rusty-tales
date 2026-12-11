@@ -7,6 +7,7 @@ using Rusty.Engine.Debugging;
 using Rusty.Engine.Testing;
 using RustyTales.Cli;
 using RustyTales.Core.Authoring;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
 using RustyTales.Game;
 using RustyTales.Game.Presentation;
@@ -271,6 +272,7 @@ public sealed class FxStudioPhase3Tests
             artDir,
             [temp.Root],
             [],
+            TalesDomains.Default,
             host: "127.0.0.1",
             port: 0);
         server.Start();

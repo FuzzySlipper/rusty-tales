@@ -7,6 +7,7 @@ using RustyTales.Core.Rules;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
 
 namespace RustyTales.Cli;
 
@@ -22,7 +23,7 @@ internal static class EvalCommand
 
     private const string RandomScope = "tales.eval";
 
-    public static int Run(IEnumerable<string> args, Output output, string workingDirectory)
+    public static int Run(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--module", "--modules", "--extension", "--context", "--seed", "--check"], []);
         string? checkId = parsed.Single("--check");
@@ -48,6 +49,7 @@ internal static class EvalCommand
         ModuleSet set = ModuleSets.Load(
             Path.GetFullPath(modulePath!, workingDirectory),
             parsed.All("--modules").Select(directory => Path.GetFullPath(directory, workingDirectory)).ToList(),
+            domains,
             ModuleSets.Extensions(parsed));
         if (set.Rules is null || !set.IsValid)
         {

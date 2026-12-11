@@ -2,6 +2,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using RustyTales.Cli;
 using RustyTales.Core.Authoring;
+using RustyTales.Core.Domains;
 
 namespace RustyTales.Tests;
 
@@ -119,7 +120,7 @@ public sealed class GeneratorEditTests
         Rules.WriteSmallRuleset(modules);
         string module = modules.Module("dungeon", "extension", requires: TempModules.Require("rules", "^0.1.0"));
         modules.Write("dungeon/generators/cave.json", Cave);
-        using WorkbenchServer server = new(module, [modules.Root], [], "127.0.0.1", port: 0, reviewsPath: Path.Combine(modules.Root, "reviews.json"));
+        using WorkbenchServer server = new(module, [modules.Root], [], TalesDomains.Default, "127.0.0.1", port: 0, reviewsPath: Path.Combine(modules.Root, "reviews.json"));
         server.Start();
         using HttpClient http = new() { BaseAddress = new Uri(server.Url) };
 

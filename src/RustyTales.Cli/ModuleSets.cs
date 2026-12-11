@@ -10,8 +10,9 @@ namespace RustyTales.Cli;
 internal static class ModuleSets
 {
     /// <param name="path">A module directory or an installed <c>.rpak</c>.</param>
+    /// <param name="domains">The registered domains the invocation runs with (<c>TalesCli.Run</c>'s), whose types, kinds and steps the modules may use.</param>
     /// <param name="extensions">Extension module IDs to add to the set (<c>--extension</c>).</param>
-    public static ModuleSet Load(string path, IReadOnlyList<string> searchDirectories, IReadOnlyList<string>? extensions = null, IReadOnlyList<SavedModule>? saved = null, DomainRegistry? domains = null)
+    public static ModuleSet Load(string path, IReadOnlyList<string> searchDirectories, DomainRegistry domains, IReadOnlyList<string>? extensions = null, IReadOnlyList<SavedModule>? saved = null)
     {
         using EngineTestHost host = EngineTestHost.Create();
         return host.Call(engine => ModuleLoader.Load(path, searchDirectories, new CliContainerOpener(engine.Content), extensions, saved, domains));

@@ -1,5 +1,6 @@
 using System.Globalization;
 using RustyTales.Core.Authoring;
+using RustyTales.Sdk;
 
 namespace RustyTales.Cli;
 
@@ -14,7 +15,7 @@ internal static class WorkbenchCommand
     public const string Usage =
         "Usage: tales workbench [<path>] [--port <n>] [--host <addr>] [--reviews <file>] [--game-project <csproj>] [--puppets <dir>] [--modules <dir>]... [--extension <id>]... [--once]";
 
-    public static int Run(IEnumerable<string> args, Output output, string workingDirectory)
+    public static int Run(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--module", "--port", "--host", "--reviews", "--game-project", "--puppets", "--modules", "--extension"], ["--once", "--no-open"]);
         string? target = parsed.Single("--module") ?? (parsed.Positionals.Count == 1 ? parsed.Positionals[0] : null);
@@ -56,7 +57,7 @@ internal static class WorkbenchCommand
         WorkbenchServer server;
         try
         {
-            server = new WorkbenchServer(path, searchDirectories, extensions, host, port, reviewsPath, gameProject, puppetsDir);
+            server = new WorkbenchServer(path, searchDirectories, extensions, domains, host, port, reviewsPath, gameProject, puppetsDir);
         }
         catch (Exception exception)
         {

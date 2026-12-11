@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using RustyTales.Cli;
 using RustyTales.Core.Authoring;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
 
 namespace RustyTales.Tests;
@@ -181,6 +182,7 @@ public sealed class WorkbenchGraphTests
             campDir,
             [Path.Combine(Rules.RepositoryRoot, "modules")],
             [],
+            TalesDomains.Default,
             "127.0.0.1",
             port: 0);
         server.Start();
@@ -301,6 +303,7 @@ public sealed class WorkbenchGraphTests
             CampaignTests.SampleCrypt,
             [Path.Combine(Rules.RepositoryRoot, "modules")],
             [],
+            TalesDomains.Default,
             "127.0.0.1",
             port: 0,
             reviewsPath: reviewsPath);
@@ -330,7 +333,7 @@ public sealed class WorkbenchGraphTests
     [Fact]
     public async Task OneWorkbenchServesEveryModuleInItsSearchDirectoriesEachWithItsOwnState()
     {
-        using WorkbenchServer server = new(null, [Path.Combine(Rules.RepositoryRoot, "modules")], [], "127.0.0.1", port: 0);
+        using WorkbenchServer server = new(null, [Path.Combine(Rules.RepositoryRoot, "modules")], [], TalesDomains.Default, "127.0.0.1", port: 0);
         server.Start();
         using HttpClient http = new(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = new Uri(server.Url) };
 
@@ -383,6 +386,7 @@ public sealed class WorkbenchGraphTests
             CampaignTests.SampleCrypt,
             [Path.Combine(Rules.RepositoryRoot, "modules")],
             [],
+            TalesDomains.Default,
             "127.0.0.1",
             port: 0,
             reviewsPath: reviewsPath);

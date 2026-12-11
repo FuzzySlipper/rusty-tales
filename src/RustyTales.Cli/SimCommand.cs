@@ -7,6 +7,7 @@ using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
 
 namespace RustyTales.Cli;
 
@@ -16,7 +17,7 @@ internal static class SimCommand
     private const string Usage =
         "Usage: tales sim combat --module <path> --party <file>[,<file>...] --encounter <id> [--combat <id>] [--seed <n>] [--runs <k>] [--max-rounds <n>] [--trace] [--modules <dir>]... [--extension <id>]...";
 
-    public static int Run(IReadOnlyList<string> args, Output output, string workingDirectory)
+    public static int Run(IReadOnlyList<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         if (args.Count == 0 || args[0] != "combat")
         {
@@ -44,6 +45,7 @@ internal static class SimCommand
         ModuleSet set = ModuleSets.Load(
             Path.GetFullPath(parsed.Single("--module")!, workingDirectory),
             parsed.All("--modules").Select(directory => Path.GetFullPath(directory, workingDirectory)).ToList(),
+            domains,
             ModuleSets.Extensions(parsed));
         if (set.Rules is null || !set.IsValid)
         {

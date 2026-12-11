@@ -3,6 +3,7 @@ using Rusty.Engine;
 using Rusty.Engine.Testing;
 using RustyTales.Core.Modules;
 using RustyTales.Kernel.Modules;
+using RustyTales.Sdk;
 
 namespace RustyTales.Cli;
 
@@ -115,7 +116,7 @@ internal static class DistributionCommand
         return output.Removed(parts[0], version, container);
     }
 
-    public static int Release(IEnumerable<string> args, Output output, string workingDirectory)
+    public static int Release(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--output", "--repo", "--modules"], []);
         if (error is null && (parsed.Positionals.Count != 1 || (parsed.Single("--output") is not null && parsed.Single("--repo") is not null)))
@@ -129,7 +130,7 @@ internal static class DistributionCommand
         }
 
         string path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(parsed.Positionals[0], workingDirectory));
-        ModuleSet set = ModuleSets.Load(path, parsed.All("--modules").Select(directory => Path.GetFullPath(directory, workingDirectory)).ToList());
+        ModuleSet set = ModuleSets.Load(path, parsed.All("--modules").Select(directory => Path.GetFullPath(directory, workingDirectory)).ToList(), domains);
         if (set.Root is null || !set.IsValid)
         {
             return output.ModuleErrors(set);

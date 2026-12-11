@@ -29,9 +29,9 @@ public static class ModuleLoader
     /// Loads a module directory as though <paramref name="files"/> (module-relative
     /// path to contents) were in it too, to check content before writing it.
     /// </summary>
-    public static ModuleSet LoadWith(string modulePath, IReadOnlyList<string> searchDirectories, IReadOnlyDictionary<string, byte[]> files, IModuleContainerOpener? containers = null)
+    public static ModuleSet LoadWith(string modulePath, IReadOnlyList<string> searchDirectories, IReadOnlyDictionary<string, byte[]> files, IModuleContainerOpener? containers = null, DomainRegistry? domains = null)
     {
-        return Load(modulePath, searchDirectories, containers, null, null, files, TalesDomains.Default);
+        return Load(modulePath, searchDirectories, containers, null, null, files, domains ?? TalesDomains.Default);
     }
 
     private static ModuleSet Load(string modulePath, IReadOnlyList<string> searchDirectories, IModuleContainerOpener? containers, IReadOnlyList<string>? extensions, IReadOnlyList<SavedModule>? saved, IReadOnlyDictionary<string, byte[]>? overlay, DomainRegistry domains)

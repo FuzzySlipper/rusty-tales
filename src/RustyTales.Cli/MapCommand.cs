@@ -2,6 +2,7 @@ using System.Text.Json;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
+using RustyTales.Sdk;
 
 namespace RustyTales.Cli;
 
@@ -10,7 +11,7 @@ internal static class MapCommand
 {
     private const string Usage = "Usage: tales map render <area> --module <path> [--player] [--modules <dir>]...";
 
-    public static int Run(IReadOnlyList<string> args, Output output, string workingDirectory)
+    public static int Run(IReadOnlyList<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         if (args.Count == 0 || args[0] != "render")
         {
@@ -30,7 +31,8 @@ internal static class MapCommand
 
         ModuleSet set = ModuleSets.Load(
             Path.GetFullPath(parsed.Single("--module")!, workingDirectory),
-            parsed.All("--modules").Select(directory => Path.GetFullPath(directory, workingDirectory)).ToList());
+            parsed.All("--modules").Select(directory => Path.GetFullPath(directory, workingDirectory)).ToList(),
+            domains);
         if (set.Rules is null || !set.IsValid)
         {
             return output.ModuleErrors(set);

@@ -11,6 +11,7 @@ using RustyTales.Core.Rules;
 using RustyTales.Kernel.Generation;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
 
 namespace RustyTales.Cli;
 
@@ -40,7 +41,7 @@ internal static class GenCommand
 
     private const string RecipeDirectory = "source/gen";
 
-    public static int Run(IReadOnlyList<string> args, Output output, string workingDirectory)
+    public static int Run(IReadOnlyList<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         if (args.Count == 0 || args[0] is not ("run" or "bake" or "sample" or "set"))
         {
@@ -106,7 +107,7 @@ internal static class GenCommand
         return host.Call(engine =>
         {
             CliContainerOpener containers = new(engine.Content);
-            ModuleSet set = ModuleLoader.Load(modulePath, searched, containers);
+            ModuleSet set = ModuleLoader.Load(modulePath, searched, containers, domains: domains);
             if (set.Rules is null || !set.IsValid)
             {
                 return output.ModuleErrors(set);
@@ -214,7 +215,7 @@ internal static class GenCommand
             throw new ArgumentException($"{file}: {exception.Message}", exception);
         }
 
-        ModuleSet check = ModuleLoader.LoadWith(modulePath, searched, new Dictionary<string, byte[]> { [file] = System.Text.Encoding.UTF8.GetBytes(text) }, containers);
+        ModuleSet check = ModuleLoader.LoadWith(modulePath, searched, new Dictionary<string, byte[]> { [file] = System.Text.Encoding.UTF8.GetBytes(text) }, containers, set.Rules!.Domains);
         return (check, new Edited(generator, file, text));
     }
 
@@ -436,7 +437,7 @@ internal static class GenCommand
         }
 
         string text = GenEmitter.FileText(area);
-        ModuleSet check = ModuleLoader.LoadWith(modulePath, searched, new Dictionary<string, byte[]> { [relative] = System.Text.Encoding.UTF8.GetBytes(text) }, containers);
+        ModuleSet check = ModuleLoader.LoadWith(modulePath, searched, new Dictionary<string, byte[]> { [relative] = System.Text.Encoding.UTF8.GetBytes(text) }, containers, set.Rules!.Domains);
         if (check.Rules is null || !check.IsValid)
         {
             return output.ModuleErrors(check);
@@ -531,7 +532,7 @@ internal static class GenCommand
                         files[edited.File] = System.Text.Encoding.UTF8.GetBytes(edited.Text);
                     }
 
-                    ModuleSet loaded = ModuleLoader.LoadWith(modulePath, searched, files, containers);
+                    ModuleSet loaded = ModuleLoader.LoadWith(modulePath, searched, files, containers, set.Rules!.Domains);
                     problems.AddRange(loaded.Diagnostics);
                 }
 

@@ -271,17 +271,17 @@ internal static class TalesCli
             case "authoring":
                 return AuthoringCommand.Run(args.Skip(1), printer, workingDirectory);
             case "eval":
-                return EvalCommand.Run(args.Skip(1), printer, workingDirectory);
+                return EvalCommand.Run(args.Skip(1), printer, workingDirectory, domains);
             case "character":
-                return CharacterCommand.Run(args.Skip(1).ToList(), printer, workingDirectory);
+                return CharacterCommand.Run(args.Skip(1).ToList(), printer, workingDirectory, domains);
             case "sim":
-                return SimCommand.Run(args.Skip(1).ToList(), printer, workingDirectory);
+                return SimCommand.Run(args.Skip(1).ToList(), printer, workingDirectory, domains);
             case "map":
-                return MapCommand.Run(args.Skip(1).ToList(), printer, workingDirectory);
+                return MapCommand.Run(args.Skip(1).ToList(), printer, workingDirectory, domains);
             case "gen":
-                return GenCommand.Run(args.Skip(1).ToList(), printer, workingDirectory);
+                return GenCommand.Run(args.Skip(1).ToList(), printer, workingDirectory, domains);
             case "play":
-                return PlayCommand.Run(args.Skip(1), printer, workingDirectory);
+                return PlayCommand.Run(args.Skip(1), printer, workingDirectory, domains);
             case "live":
                 return LiveCommand.Run(args.Skip(1).ToList(), printer, workingDirectory);
             case "replay":
@@ -289,17 +289,17 @@ internal static class TalesCli
             case "notes":
                 return NotesCommand.Run(args.Skip(1).ToList(), printer, workingDirectory);
             case "workbench":
-                return WorkbenchCommand.Run(args.Skip(1), printer, workingDirectory);
+                return WorkbenchCommand.Run(args.Skip(1), printer, workingDirectory, domains);
             case "review":
-                return ReviewCommand.Run(args.Skip(1).ToList(), printer, workingDirectory);
+                return ReviewCommand.Run(args.Skip(1).ToList(), printer, workingDirectory, domains);
             case "puppet":
                 return PuppetCommand.Run(args.Skip(1).ToList(), printer, workingDirectory);
             case "style":
-                return StyleCommand.Run(args.Skip(1), printer, workingDirectory);
+                return StyleCommand.Run(args.Skip(1), printer, workingDirectory, domains);
             case "attachment":
-                return AttachmentCommand.Run(args.Skip(1), printer, workingDirectory);
+                return AttachmentCommand.Run(args.Skip(1), printer, workingDirectory, domains);
             case "portrait":
-                return PortraitCommand.Run(args.Skip(1), printer, workingDirectory);
+                return PortraitCommand.Run(args.Skip(1), printer, workingDirectory, domains);
             case "icon":
                 return IconCommand.Run(args.Skip(1), printer, workingDirectory);
             case "fx":
@@ -321,11 +321,11 @@ internal static class TalesCli
         {
             "new" => ModuleNew(rest, printer, workingDirectory),
             "validate" => ModuleValidate(rest, printer, workingDirectory, domains),
-            "deps" => ModuleDeps(rest, printer, workingDirectory),
-            "inspect" => InspectCommand.Run(rest, printer, workingDirectory),
-            "graph" => GraphCommand.Run(rest, printer, workingDirectory),
-            "pack" => PackCommand.Run(rest, printer, workingDirectory),
-            "release" => DistributionCommand.Release(rest, printer, workingDirectory),
+            "deps" => ModuleDeps(rest, printer, workingDirectory, domains),
+            "inspect" => InspectCommand.Run(rest, printer, workingDirectory, domains),
+            "graph" => GraphCommand.Run(rest, printer, workingDirectory, domains),
+            "pack" => PackCommand.Run(rest, printer, workingDirectory, domains),
+            "release" => DistributionCommand.Release(rest, printer, workingDirectory, domains),
             "get" => DistributionCommand.Get(rest, printer, workingDirectory),
             "updates" => DistributionCommand.Updates(rest, printer, workingDirectory),
             "remove" => DistributionCommand.Remove(rest, printer, workingDirectory),
@@ -400,13 +400,13 @@ internal static class TalesCli
         return set is null ? exitCode : printer.Validated(set);
     }
 
-    private static int ModuleDeps(IEnumerable<string> args, Output printer, string workingDirectory)
+    private static int ModuleDeps(IEnumerable<string> args, Output printer, string workingDirectory, DomainRegistry domains)
     {
-        ModuleSet? set = LoadModule(args, "deps", printer, workingDirectory, out int exitCode);
+        ModuleSet? set = LoadModule(args, "deps", printer, workingDirectory, out int exitCode, domains);
         return set is null ? exitCode : printer.Dependencies(set);
     }
 
-    private static ModuleSet? LoadModule(IEnumerable<string> args, string command, Output printer, string workingDirectory, out int exitCode, DomainRegistry? domains = null)
+    private static ModuleSet? LoadModule(IEnumerable<string> args, string command, Output printer, string workingDirectory, out int exitCode, DomainRegistry domains)
     {
         exitCode = Ok;
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--modules", "--extension"], []);
@@ -423,7 +423,7 @@ internal static class TalesCli
 
         string path = Path.GetFullPath(parsed.Positionals[0], workingDirectory);
         List<string> searchDirectories = parsed.All("--modules").Select(directory => Path.GetFullPath(directory, workingDirectory)).ToList();
-        return ModuleSets.Load(path, searchDirectories, ModuleSets.Extensions(parsed), domains: domains);
+        return ModuleSets.Load(path, searchDirectories, domains, ModuleSets.Extensions(parsed));
     }
 
     private static int Print(TextWriter output, string text)

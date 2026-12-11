@@ -4,6 +4,7 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Modules;
+using RustyTales.Sdk;
 
 namespace RustyTales.Cli;
 
@@ -22,7 +23,7 @@ internal static class ReviewCommand
         + "  tales review resolve <module-path> <pin-id-or-target> [--note <resolution>] [--reviews <file>] [--modules <dir>]... [--extension <id>]... [--json]\n"
         + "  tales review clear <module-path> [--status resolved|all] [--reviews <file>] [--modules <dir>]... [--extension <id>]... [--json]";
 
-    public static int Run(IReadOnlyList<string> args, Output output, string workingDirectory)
+    public static int Run(IReadOnlyList<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         if (args.Count == 0 || args[0] is "--help" or "-h")
         {
@@ -33,16 +34,16 @@ internal static class ReviewCommand
         IEnumerable<string> rest = args.Skip(1);
         return args[0] switch
         {
-            "list" => List(rest, output, workingDirectory),
-            "show" => Show(rest, output, workingDirectory),
-            "set" => Set(rest, output, workingDirectory),
-            "resolve" => Resolve(rest, output, workingDirectory),
-            "clear" => Clear(rest, output, workingDirectory),
+            "list" => List(rest, output, workingDirectory, domains),
+            "show" => Show(rest, output, workingDirectory, domains),
+            "set" => Set(rest, output, workingDirectory, domains),
+            "resolve" => Resolve(rest, output, workingDirectory, domains),
+            "clear" => Clear(rest, output, workingDirectory, domains),
             _ => output.UsageError($"Unknown review command '{args[0]}'. Review commands are list, show, set, resolve and clear.\n{Usage}"),
         };
     }
 
-    private static int List(IEnumerable<string> args, Output output, string workingDirectory)
+    private static int List(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--status", "--kind", "--reviews", "--puppets", "--modules", "--extension"], []);
         if (error is null && parsed.Positionals.Count != 1)
@@ -67,7 +68,7 @@ internal static class ReviewCommand
             return output.UsageError(error);
         }
 
-        (ModuleSet set, ModuleGraph graph, ReviewStore store) = LoadContext(parsed.Positionals[0], parsed, workingDirectory);
+        (ModuleSet set, ModuleGraph graph, ReviewStore store) = LoadContext(parsed.Positionals[0], parsed, workingDirectory, domains);
         List<ResolvedReviewPin> all = ReviewResolver.ResolveAll(store.List(), set, graph);
         List<ResolvedReviewPin> filtered = FilterPins(all, status, kind);
         ReviewCounts counts = ReviewResolver.Summarize(all);
@@ -142,7 +143,7 @@ internal static class ReviewCommand
         return TalesCli.Ok;
     }
 
-    private static int Show(IEnumerable<string> args, Output output, string workingDirectory)
+    private static int Show(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--reviews", "--modules", "--extension"], []);
         if (error is null && parsed.Positionals.Count != 2)
@@ -155,7 +156,7 @@ internal static class ReviewCommand
             return output.UsageError(error);
         }
 
-        (ModuleSet set, ModuleGraph graph, ReviewStore store) = LoadContext(parsed.Positionals[0], parsed, workingDirectory);
+        (ModuleSet set, ModuleGraph graph, ReviewStore store) = LoadContext(parsed.Positionals[0], parsed, workingDirectory, domains);
         string selector = parsed.Positionals[1];
         ReviewPin? raw = store.Find(selector);
         if (raw is null)
@@ -200,7 +201,7 @@ internal static class ReviewCommand
         return TalesCli.Ok;
     }
 
-    private static int Set(IEnumerable<string> args, Output output, string workingDirectory)
+    private static int Set(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--kind", "--target", "--status", "--note", "--author", "--reviews", "--modules", "--extension"], []);
         if (error is null && (parsed.Positionals.Count != 1 || parsed.Single("--kind") is null || parsed.Single("--target") is null || parsed.Single("--status") is null))
@@ -226,7 +227,7 @@ internal static class ReviewCommand
             return output.UsageError(error);
         }
 
-        (ModuleSet set, ModuleGraph graph, ReviewStore store) = LoadContext(parsed.Positionals[0], parsed, workingDirectory);
+        (ModuleSet set, ModuleGraph graph, ReviewStore store) = LoadContext(parsed.Positionals[0], parsed, workingDirectory, domains);
         ReviewResolver.TargetMeta meta = ReviewResolver.DescribeTarget(kind!, target!, set, graph);
         ReviewPin saved = store.Upsert(
             kind!,
@@ -257,7 +258,7 @@ internal static class ReviewCommand
         return TalesCli.Ok;
     }
 
-    private static int Resolve(IEnumerable<string> args, Output output, string workingDirectory)
+    private static int Resolve(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--note", "--reviews", "--modules", "--extension"], []);
         if (error is null && parsed.Positionals.Count != 2)
@@ -270,7 +271,7 @@ internal static class ReviewCommand
             return output.UsageError(error);
         }
 
-        (ModuleSet set, ModuleGraph graph, ReviewStore store) = LoadContext(parsed.Positionals[0], parsed, workingDirectory);
+        (ModuleSet set, ModuleGraph graph, ReviewStore store) = LoadContext(parsed.Positionals[0], parsed, workingDirectory, domains);
         string selector = parsed.Positionals[1];
         ReviewPin? existing = store.Find(selector);
         if (existing is null)
@@ -293,7 +294,7 @@ internal static class ReviewCommand
         return TalesCli.Ok;
     }
 
-    private static int Clear(IEnumerable<string> args, Output output, string workingDirectory)
+    private static int Clear(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--status", "--reviews", "--modules", "--extension"], []);
         if (error is null && parsed.Positionals.Count != 1)
@@ -312,7 +313,7 @@ internal static class ReviewCommand
             return output.UsageError(error);
         }
 
-        (_, ModuleGraph graph, ReviewStore store) = LoadContext(parsed.Positionals[0], parsed, workingDirectory);
+        (_, ModuleGraph graph, ReviewStore store) = LoadContext(parsed.Positionals[0], parsed, workingDirectory, domains);
         int cleared = store.Clear(status);
 
         if (output.Json)
@@ -344,13 +345,13 @@ internal static class ReviewCommand
         }).ToList();
     }
 
-    private static (ModuleSet Set, ModuleGraph Graph, ReviewStore Store) LoadContext(string moduleArg, Arguments parsed, string workingDirectory)
+    private static (ModuleSet Set, ModuleGraph Graph, ReviewStore Store) LoadContext(string moduleArg, Arguments parsed, string workingDirectory, DomainRegistry domains)
     {
         string modulePath = Path.GetFullPath(moduleArg, workingDirectory);
         List<string> searchDirectories = parsed.All("--modules")
             .Select(directory => Path.GetFullPath(directory, workingDirectory))
             .ToList();
-        ModuleSet set = ModuleSets.Load(modulePath, searchDirectories, ModuleSets.Extensions(parsed));
+        ModuleSet set = ModuleSets.Load(modulePath, searchDirectories, domains, ModuleSets.Extensions(parsed));
         ModuleGraph graph = ModuleGraphBuilder.Build(set);
         string reviewFile = parsed.Single("--reviews") is string custom
             ? Path.GetFullPath(custom, workingDirectory)

@@ -4,6 +4,7 @@ using RustyTales.Core.Authoring;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Kernel.Modules;
+using RustyTales.Sdk;
 
 namespace RustyTales.Cli;
 
@@ -26,7 +27,7 @@ internal static class StyleCommand
               Writes a starter source/style.json (stays excluded from runtime bundles via .rusty-exclude).
         """;
 
-    public static int Run(IEnumerable<string> args, Output output, string workingDirectory)
+    public static int Run(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         List<string> list = args.ToList();
         if (list.Count == 0 || list[0] is "help" or "--help" or "-h")
@@ -40,7 +41,7 @@ internal static class StyleCommand
         return sub switch
         {
             "show" => Show(rest, output, workingDirectory),
-            "validate" => Validate(rest, output, workingDirectory),
+            "validate" => Validate(rest, output, workingDirectory, domains),
             "init" => Init(rest, output, workingDirectory),
             _ => output.UsageError($"Unknown style command '{sub}'. Use show, validate or init."),
         };
@@ -139,7 +140,7 @@ internal static class StyleCommand
         return TalesCli.Ok;
     }
 
-    private static int Validate(IEnumerable<string> args, Output output, string workingDirectory)
+    private static int Validate(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--modules"], []);
         if (error is null && parsed.Positionals.Count != 1)
@@ -179,7 +180,7 @@ internal static class StyleCommand
         {
             List<string> explicitDirs = parsed.All("--modules").Select(dir => Path.GetFullPath(dir, workingDirectory)).ToList();
             List<string> search = ModuleSearchPaths.Find(workingDirectory, explicitDirs, []);
-            ModuleSet set = ModuleLoader.Load(moduleDir, search);
+            ModuleSet set = ModuleLoader.Load(moduleDir, search, domains: domains);
             if (set.Rules is not null && set.Root is not null)
             {
                 advisories = StyleProfileReader.CheckAssets(result.Profile!, set, set.Root.Id);

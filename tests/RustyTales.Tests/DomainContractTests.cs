@@ -211,21 +211,7 @@ public sealed class DomainContractTests
     public void ADomainGeneratorStepRunsInALayer()
     {
         using TempModules modules = new();
-        Rules.WriteSmallRuleset(modules);
-        modules.Module("dungeon", "extension", requires: TempModules.Require("rules", "^0.1.0"));
-        modules.Write("dungeon/cave.json", """
-            {
-              "type": "generator",
-              "id": "cave",
-              "size": [6, 5],
-              "terrain": { "rock": { "glyph": "#", "solid": true }, "floor": { "glyph": "." } },
-              "layers": [
-                { "id": "open", "step": "fill", "terrain": "floor" },
-                { "id": "edge", "step": "beacon_ring", "terrain": "rock" }
-              ],
-              "emit": { "view": "first_person" }
-            }
-            """);
+        WriteRingCave(modules);
         ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "dungeon"), [], domains: Domains);
         Assert.Empty(set.Diagnostics);
         Definition generator = set.Rules!.Find(DefinitionTypes.Generator, "cave", out _)!;
@@ -237,6 +223,49 @@ public sealed class DomainContractTests
         // Without the domain, the step is unknown to module loading.
         ModuleSet plain = ModuleLoader.Load(Path.Combine(modules.Root, "dungeon"), [], domains: TalesDomains.Default);
         Assert.Contains(plain.Diagnostics, problem => problem.Message.Contains("beacon_ring", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void TalesPlayRunsADomainCommandAndKeepsItsStateAcrossASave()
+    {
+        using TempModules modules = new();
+        string campaign = WriteBeacons(modules, ThreeBeacons);
+        modules.Write("light.script", "light tale:hill\n");
+        modules.Write("again.script", "light tale:tower\nlight tale:coast\n");
+
+        (int code, string output) = Tales(modules, "play", "--campaign", campaign, "--script", "light.script", "--save", "beacons.save.json");
+        Assert.True(code == 0, output);
+        Assert.Contains("Hill is lit.", output, StringComparison.Ordinal);
+        Assert.Contains("Tower is lit.", output, StringComparison.Ordinal);
+
+        (code, output) = Tales(modules, "play", "--campaign", campaign, "--load", "beacons.save.json", "--script", "again.script", "--json");
+        Assert.True(code == 0, output);
+        Assert.Contains("Tower is already lit.", output, StringComparison.Ordinal);
+        Assert.Contains("\"beacon\"", output, StringComparison.Ordinal);
+        Assert.Contains("tale:coast", output, StringComparison.Ordinal);
+
+        // Without the domain, the same campaign doesn't load.
+        using StringWriter plain = new();
+        Assert.NotEqual(0, TalesCli.Run(["play", "--campaign", campaign, "--script", "light.script"], plain, modules.Root));
+        Assert.Contains("beacon", plain.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TalesGenRunsADomainGeneratorStep()
+    {
+        using TempModules modules = new();
+        WriteRingCave(modules);
+
+        (int code, string output) = Tales(modules, "gen", "run", "cave", "--module", "dungeon", "--seed", "1");
+        Assert.True(code == 0, output);
+        Assert.Contains("######", output, StringComparison.Ordinal);
+        Assert.Contains("#....#", output, StringComparison.Ordinal);
+
+        // --set checks the edited generator through a reload with the same domains.
+        (code, output) = Tales(modules, "gen", "run", "cave", "--module", "dungeon", "--seed", "1", "--set", "$.layers[1].terrain=floor");
+        Assert.True(code == 0, output);
+        Assert.Contains("......", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("#....#", output, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -274,6 +303,25 @@ public sealed class DomainContractTests
         Assert.True(wall.Blocked);
         Assert.Equal(start, wall.Reached);
         Assert.True(world.Propose("party", start, new WorldPose(GridWorld.Point(hall, 1, 1), 90)).Blocked);
+    }
+
+    private static void WriteRingCave(TempModules modules)
+    {
+        Rules.WriteSmallRuleset(modules);
+        modules.Module("dungeon", "extension", requires: TempModules.Require("rules", "^0.1.0"));
+        modules.Write("dungeon/cave.json", """
+            {
+              "type": "generator",
+              "id": "cave",
+              "size": [6, 5],
+              "terrain": { "rock": { "glyph": "#", "solid": true }, "floor": { "glyph": "." } },
+              "layers": [
+                { "id": "open", "step": "fill", "terrain": "floor" },
+                { "id": "edge", "step": "beacon_ring", "terrain": "rock" }
+              ],
+              "emit": { "view": "first_person" }
+            }
+            """);
     }
 
     private static List<ModuleDiagnostic> Refusals(string json, ModuleSet set)

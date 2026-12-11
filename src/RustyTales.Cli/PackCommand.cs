@@ -1,5 +1,6 @@
 using RustyTales.Core.Modules;
 using RustyTales.Kernel.Modules;
+using RustyTales.Sdk;
 
 namespace RustyTales.Cli;
 
@@ -12,7 +13,7 @@ internal static class PackCommand
 {
     private const string Usage = "Usage: tales module pack <module-dir> [--output <file>.rpak | --install] [--modules <dir>]...";
 
-    public static int Run(IEnumerable<string> args, Output output, string workingDirectory)
+    public static int Run(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--output", "--modules"], ["--install"]);
         if (error is null && (parsed.Positionals.Count != 1 || (parsed.Has("--install") && parsed.Single("--output") is not null)))
@@ -37,7 +38,7 @@ internal static class PackCommand
             return output.UsageError(error);
         }
 
-        ModuleSet set = ModuleSets.Load(path, parsed.All("--modules").Select(directory => Path.GetFullPath(directory, workingDirectory)).ToList());
+        ModuleSet set = ModuleSets.Load(path, parsed.All("--modules").Select(directory => Path.GetFullPath(directory, workingDirectory)).ToList(), domains);
         if (set.Root is null || !set.IsValid)
         {
             return output.ModuleErrors(set);

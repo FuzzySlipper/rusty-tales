@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using RustyTales.Core.Authoring;
 using RustyTales.Kernel.Modules;
+using RustyTales.Sdk;
 
 namespace RustyTales.Cli;
 
@@ -24,6 +25,7 @@ internal sealed class WorkbenchServer : IDisposable
     private readonly string? _defaultPath;
     private readonly IReadOnlyList<string> _searchDirectories;
     private readonly IReadOnlyList<string> _extensions;
+    private readonly DomainRegistry _domains;
     private readonly string? _reviewsPath;
     private readonly string? _gameProject;
     private readonly string? _puppetsDir;
@@ -43,6 +45,7 @@ internal sealed class WorkbenchServer : IDisposable
         string? modulePath,
         IReadOnlyList<string> searchDirectories,
         IReadOnlyList<string> extensions,
+        DomainRegistry domains,
         string host = "127.0.0.1",
         int port = 4173,
         string? reviewsPath = null,
@@ -52,6 +55,7 @@ internal sealed class WorkbenchServer : IDisposable
         _defaultPath = modulePath is null ? null : Path.GetFullPath(modulePath);
         _searchDirectories = searchDirectories.ToList();
         _extensions = extensions.ToList();
+        _domains = domains;
         _reviewsPath = reviewsPath;
         _gameProject = gameProject;
         _puppetsDir = puppetsDir;
@@ -216,6 +220,7 @@ internal sealed class WorkbenchServer : IDisposable
             path,
             _searchDirectories,
             _extensions,
+            _domains,
             ModuleUrl,
             Port,
             isDefault ? _reviewsPath : null,

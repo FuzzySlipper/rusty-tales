@@ -10,6 +10,7 @@ using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
 
 namespace RustyTales.Cli;
 
@@ -27,7 +28,7 @@ internal static class PlayCommand
 
     private sealed record ScriptLine(string Text, int Number);
 
-    public static int Run(IEnumerable<string> args, Output output, string workingDirectory)
+    public static int Run(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--campaign", "--modules", "--extension", "--party", "--seed", "--script", "--save", "--load", "--store", "--combat-control"], ["--trace", "--fail-on-refusal"]);
         bool loading = parsed.Single("--load") is not null;
@@ -88,6 +89,7 @@ internal static class PlayCommand
         ModuleSet set = ModuleSets.Load(
             Path.GetFullPath(parsed.Single("--campaign")!, workingDirectory),
             parsed.All("--modules").Select(directory => Path.GetFullPath(directory, workingDirectory)).ToList(),
+            domains,
             ModuleSets.Extensions(parsed),
             loadedSave is { } loaded ? SaveFile.Modules(loaded.Json) : null);
         if (set.Rules is null || !set.IsValid)
