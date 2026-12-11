@@ -67,7 +67,7 @@ public sealed partial class CampaignRunner
         decimal modifier = evt.Json.TryGetProperty("modifier", out _)
             ? Located(evt, "$.modifier", () => evaluator.Evaluate(
                 _rules.Expression(evt, "$.modifier"),
-                SceneScope(creature))).Number
+                Operations.Scope(creature))).Number
             : 0;
         CheckResult result = Located(evt, "$.check", () => evaluator.Check(check, creature, null, modifier));
         facts.Add(new SceneCheckFact(member, character.Name, check.Name, result)
@@ -141,7 +141,7 @@ public sealed partial class CampaignRunner
 
         if (spent.Count > 0)
         {
-            SyncCharacter(caster, casterCreature);
+            SceneOperations.Sync(caster, casterCreature);
         }
 
         if (needsPreparing)
@@ -222,7 +222,7 @@ public sealed partial class CampaignRunner
         JsonElement operations = evt.Json.GetProperty("operations");
         foreach ((Character character, int member) in targets)
         {
-            ApplySceneOperations(evt, "$.operations", operations, character, member, dice, facts, null);
+            Operations.Apply(evt, "$.operations", operations, character, member, dice, facts, null);
         }
 
         return Next(evt, "$.next");

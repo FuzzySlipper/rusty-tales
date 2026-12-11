@@ -1020,7 +1020,7 @@ public sealed partial class CampaignRunner
                     {
                         decimal days = evaluator.Evaluate(
                             _rules.Expression(tilesetDef, $"{onStepPath}.duration_days"),
-                            SceneScope(creature)).Number;
+                            Operations.Scope(creature)).Number;
                         if (days < 0)
                         {
                             throw new ExpressionException("A tile step condition duration must be nonnegative campaign days.", 0);
@@ -1039,7 +1039,7 @@ public sealed partial class CampaignRunner
                     {
                         decimal steps = evaluator.Evaluate(
                             _rules.Expression(tilesetDef, $"{onStepPath}.duration_steps"),
-                            SceneScope(creature)).Number;
+                            Operations.Scope(creature)).Number;
                         if (steps < 0)
                         {
                             throw new ExpressionException("A tile step duration must be nonnegative.", 0);
@@ -1049,7 +1049,7 @@ public sealed partial class CampaignRunner
                     });
                 }
 
-                ApplySceneOperations(tilesetDef, $"{onStepPath}.operations", operations, character, member, dice, facts, durationDays, durationSteps: durationSteps);
+                Operations.Apply(tilesetDef, $"{onStepPath}.operations", operations, character, member, dice, facts, durationDays, durationSteps: durationSteps);
             }
         }
 
@@ -1380,7 +1380,7 @@ public sealed partial class CampaignRunner
             decimal modifier = evt.Json.TryGetProperty("modifier", out _)
                 ? Located(evt, "$.modifier", () => evaluator.Evaluate(
                     _rules.Expression(evt, "$.modifier"),
-                    SceneScope(creature)).Number)
+                    Operations.Scope(creature)).Number)
                 : 0;
             CheckResult result = Located(evt, "$.check", () => evaluator.Check(check, creature, null, modifier));
             string mode = result.Success ? successMode : failureMode;
@@ -1566,7 +1566,7 @@ public sealed partial class CampaignRunner
     {
         Evaluator evaluator = new(_rules, null);
         Definition area = scopeArea ?? (owner.Type == DefinitionTypes.Area ? owner : _state.Area);
-        return Located(owner, path, () => evaluator.Evaluate(_rules.Expression(owner, path), SceneScope(area: area))).Boolean;
+        return Located(owner, path, () => evaluator.Evaluate(_rules.Expression(owner, path), Operations.Scope(area: area))).Boolean;
     }
 
     /// <summary>
@@ -1957,7 +1957,7 @@ public sealed partial class CampaignRunner
     {
         Evaluator evaluator = new(_rules, dice);
         Definition area = scopeArea ?? (owner.Type == DefinitionTypes.Area ? owner : _state.Area);
-        return Located(owner, path, () => evaluator.Evaluate(_rules.Expression(owner, path), SceneScope(area: area)));
+        return Located(owner, path, () => evaluator.Evaluate(_rules.Expression(owner, path), Operations.Scope(area: area)));
     }
 
     internal Definition? Next(Definition owner, string path)

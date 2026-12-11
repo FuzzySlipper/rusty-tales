@@ -56,7 +56,7 @@ public sealed class Temple(CampaignRunner runner)
     internal Kernel.Expressions.Value EvaluateFor(Definition owner, string path, Character character, DiceRoller? dice)
     {
         Evaluator evaluator = new(Rules, dice);
-        return evaluator.Evaluate(Rules.Expression(owner, path), runner.SceneScope(character.ToCreature()));
+        return evaluator.Evaluate(Rules.Expression(owner, path), runner.Operations.Scope(character.ToCreature()));
     }
 
     internal bool CanPay(Definition owner, string label, Definition currency, decimal price, List<PlayFact> facts)
@@ -100,7 +100,7 @@ public sealed class Temple(CampaignRunner runner)
         int before = dice.Rolls.Count;
         JsonElement operations = services[number - 1].GetProperty("operations");
         List<PlayFact> serviceFacts = [];
-        runner.ApplySceneOperations(temple, $"{path}.operations", operations, character, member, dice, serviceFacts, null, quietBasic: true);
+        runner.Operations.Apply(temple, $"{path}.operations", operations, character, member, dice, serviceFacts, null, quietBasic: true);
 
         CurrencyLedger.Pay(State.Party, currency.Id, price, Rules.CurrencyExchange);
         facts.Add(new TextFact($"{character.Name} receives {label} for {CampaignRunner.Fact(price)} {currency.Name.ToLowerInvariant()}.") { Rolls = serviceFacts.Count == 0 ? dice.Rolls.Skip(before).ToList() : [] });

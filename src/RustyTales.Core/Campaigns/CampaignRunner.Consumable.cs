@@ -23,7 +23,7 @@ public sealed partial class CampaignRunner
             {
                 if (condition.Json.TryGetProperty("each_step", out JsonElement stepOps))
                 {
-                    ApplySceneOperations(condition, "$.each_step", stepOps, character, member, dice, facts, null);
+                    Operations.Apply(condition, "$.each_step", stepOps, character, member, dice, facts, null);
                 }
             }
 
@@ -38,7 +38,7 @@ public sealed partial class CampaignRunner
                         () => wornSlot < character.Equipment.Count && character.Equipment[wornSlot] == equipped ? character.Equipment.CopyAt(wornSlot) : null,
                         changed => character.Equipment.SetCopy(wornSlot, changed),
                         character.Equipment.CopyAt(wornSlot));
-                    ApplySceneOperations(equipped, "$.each_step", stepOps, character, member, dice, facts, null, item: held);
+                    Operations.Apply(equipped, "$.each_step", stepOps, character, member, dice, facts, null, item: held);
                 }
             }
 

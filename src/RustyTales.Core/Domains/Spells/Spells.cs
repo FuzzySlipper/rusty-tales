@@ -225,7 +225,7 @@ public sealed class Spells(CampaignRunner runner)
 
         if (spent.Count > 0)
         {
-            CampaignRunner.SyncCharacter(caster, casterCreature);
+            SceneOperations.Sync(caster, casterCreature);
         }
 
         if (needsPreparing)
@@ -252,7 +252,7 @@ public sealed class Spells(CampaignRunner runner)
                 {
                     decimal days = evaluator.Evaluate(
                         Rules.Expression(spell, "$.field.duration_days"),
-                        runner.SceneScope(updatedCaster)).Number;
+                        runner.Operations.Scope(updatedCaster)).Number;
                     if (days < 0)
                     {
                         throw new ExpressionException("A field spell condition duration must be nonnegative fictional campaign days.", 0);
@@ -270,7 +270,7 @@ public sealed class Spells(CampaignRunner runner)
                 {
                     decimal steps = evaluator.Evaluate(
                         Rules.Expression(spell, "$.field.duration_steps"),
-                        runner.SceneScope(updatedCaster)).Number;
+                        runner.Operations.Scope(updatedCaster)).Number;
                     if (steps < 0)
                     {
                         throw new ExpressionException("A field spell step duration must be nonnegative.", 0);
@@ -282,7 +282,7 @@ public sealed class Spells(CampaignRunner runner)
 
             foreach ((Character recipient, int recipientMember) in recipients)
             {
-                runner.ApplySceneOperations(spell, "$.field.operations", operations, recipient, recipientMember, dice, facts, durationDays, caster, member, durationSteps);
+                runner.Operations.Apply(spell, "$.field.operations", operations, recipient, recipientMember, dice, facts, durationDays, caster, member, durationSteps);
             }
         }
 

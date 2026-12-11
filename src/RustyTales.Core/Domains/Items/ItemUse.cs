@@ -126,7 +126,7 @@ public sealed class ItemUse(CampaignRunner runner)
             {
                 decimal days = evaluator.Evaluate(
                     Rules.Expression(item, "$.use.duration_days"),
-                    runner.SceneScope(creature)).Number;
+                    runner.Operations.Scope(creature)).Number;
                 if (days < 0)
                 {
                     throw new ExpressionException("A consumable condition duration must be nonnegative fictional campaign days.", 0);
@@ -145,7 +145,7 @@ public sealed class ItemUse(CampaignRunner runner)
             {
                 decimal steps = evaluator.Evaluate(
                     Rules.Expression(item, "$.use.duration_steps"),
-                    runner.SceneScope(creature)).Number;
+                    runner.Operations.Scope(creature)).Number;
                 if (steps < 0)
                 {
                     throw new ExpressionException("A consumable step duration must be nonnegative.", 0);
@@ -184,13 +184,13 @@ public sealed class ItemUse(CampaignRunner runner)
             // but the use's expressions still read it as it was used.
             Pack usedPack = pack;
             int usedCell = inventoryIndex;
-            CampaignRunner.HeldItem used = new(
+            HeldItem used = new(
                 () => remaining is not null && remaining.Item == item && usedPack.CopyAt(usedCell) is ItemCopy current && current.Item == item ? current : null,
                 changed => usedPack.Put(usedCell, changed),
                 copy);
             foreach ((Character recipient, int recipientMember) in recipients)
             {
-                runner.ApplySceneOperations(item, "$.use.operations", operations, recipient, recipientMember, dice, facts, durationDays, character, member, durationSteps, item: used);
+                runner.Operations.Apply(item, "$.use.operations", operations, recipient, recipientMember, dice, facts, durationDays, character, member, durationSteps, item: used);
             }
         }
 

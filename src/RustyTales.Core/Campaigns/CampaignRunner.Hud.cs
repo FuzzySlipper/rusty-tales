@@ -497,7 +497,7 @@ public sealed partial class CampaignRunner
     {
         Evaluator evaluator = new(_rules, null);
         Definition area = scopeArea ?? (owner.Type == DefinitionTypes.Area ? owner : _state.Area);
-        return Located(owner, path, () => evaluator.Evaluate(_rules.Expression(owner, path), SceneScope(area: area)));
+        return Located(owner, path, () => evaluator.Evaluate(_rules.Expression(owner, path), Operations.Scope(area: area)));
     }
 
     private static string FormatHudValue(Value value)

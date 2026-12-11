@@ -993,7 +993,7 @@ public sealed class Puzzles(CampaignRunner runner)
             Combatant combatant = combatDef is not null
                 ? runner.BuildPartyCombatant(member, combatDef, evaluator)
                 : Combatant.FromCharacter(Rules, member);
-            Scope scope = runner.SceneScope(combatant.Creature, null, area: area);
+            Scope scope = runner.Operations.Scope(combatant.Creature, null, area: area);
             decimal raw = Math.Max(0, evaluator.Evaluate(expr, scope).Number);
             decimal adjusted = evaluator.AdjustDamage(combatant.Creature, null, damageType, raw);
             if (adjusted <= 0)

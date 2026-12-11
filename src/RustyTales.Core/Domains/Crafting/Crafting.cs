@@ -262,7 +262,7 @@ public sealed class Crafting(CampaignRunner runner)
             {
                 Definition track = Rules.Reference(recipe, $"{path}.track");
                 decimal amount = CampaignRunner.Located(recipe, $"{path}.amount", () =>
-                    evaluator.Evaluate(Rules.Expression(recipe, $"{path}.amount"), runner.SceneScope(creature)).Number);
+                    evaluator.Evaluate(Rules.Expression(recipe, $"{path}.amount"), runner.Operations.Scope(creature)).Number);
                 if (amount > 0)
                 {
                     neededTracks[track] = neededTracks.GetValueOrDefault(track) + amount;
@@ -334,7 +334,7 @@ public sealed class Crafting(CampaignRunner runner)
             {
                 Definition track = Rules.Reference(recipe, $"{path}.track");
                 decimal amount = CampaignRunner.Located(recipe, $"{path}.amount", () =>
-                    evaluator.Evaluate(Rules.Expression(recipe, $"{path}.amount"), runner.SceneScope(creature)).Number);
+                    evaluator.Evaluate(Rules.Expression(recipe, $"{path}.amount"), runner.Operations.Scope(creature)).Number);
                 if (amount > 0 && crafter.Tracks.TryGetValue(track.Id, out TrackValue? tv))
                 {
                     decimal current = tv.Current ?? tv.Max ?? 0m;
@@ -389,7 +389,7 @@ public sealed class Crafting(CampaignRunner runner)
             {
                 Definition track = Rules.Reference(recipe, $"{path}.track");
                 decimal amount = CampaignRunner.Located(recipe, $"{path}.amount", () =>
-                    evaluator.Evaluate(Rules.Expression(recipe, $"{path}.amount"), runner.SceneScope(creature)).Number);
+                    evaluator.Evaluate(Rules.Expression(recipe, $"{path}.amount"), runner.Operations.Scope(creature)).Number);
                 if (amount > 0 && crafter.Tracks.TryGetValue(track.Id, out TrackValue? tv))
                 {
                     decimal current = tv.Current ?? tv.Max ?? 0m;

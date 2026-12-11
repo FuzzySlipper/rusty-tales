@@ -665,7 +665,7 @@ public sealed class Fights(CampaignRunner runner)
                 }
             }
 
-            CampaignRunner.SyncCharacter(character, member.Creature);
+            SceneOperations.Sync(character, member.Creature);
             character.Prepared = member.Preparing.Count == 0 ? character.Prepared : member.Prepared.ToList();
 
             foreach (CombatItemCopy copy in member.Items.Where(item => item.IsEquipped).OrderByDescending(item => item.SlotIndex))
@@ -726,7 +726,7 @@ public sealed class Fights(CampaignRunner runner)
     private CombatSetup Setup(Definition? evt)
     {
         bool antiMagic = runner.IsAntiMagicAtParty();
-        Scope campaignScope = runner.SceneScope();
+        Scope campaignScope = runner.Operations.Scope();
         if (evt is null)
         {
             return new CombatSetup([], AntiMagic: antiMagic, CampaignScope: campaignScope);

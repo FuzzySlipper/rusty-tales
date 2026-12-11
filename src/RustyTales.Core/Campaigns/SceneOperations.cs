@@ -8,9 +8,18 @@ using RustyTales.Kernel.Random;
 
 namespace RustyTales.Core.Campaigns;
 
-public sealed partial class CampaignRunner
+/// <summary>
+/// Runs operations (scene effects, item uses, field spells, temple services,
+/// step damage) on a party member or a creature, and the scope their
+/// expressions read. Every domain that applies operations comes here.
+/// </summary>
+public sealed class SceneOperations(CampaignRunner runner)
 {
-    internal void ApplySceneOperations(
+    private CampaignState State => runner.State;
+
+    private RuleSet Rules => runner.Rules;
+
+    internal void Apply(
         Definition owner,
         string operationsPath,
         JsonElement operations,
@@ -34,7 +43,7 @@ public sealed partial class CampaignRunner
         Creature? target = hasCaster ? creature : null;
         Character selfCharacter = casterCharacter ?? character;
         int selfMember = casterMember ?? member;
-        Evaluator evaluator = new(_rules, dice);
+        Evaluator evaluator = new(Rules, dice);
         ApplySceneOperationList(
             owner,
             operationsPath,
@@ -55,10 +64,10 @@ public sealed partial class CampaignRunner
             outer: null,
             quietBasic: quietBasic,
             item: item);
-        SyncCharacter(character, creature);
+        Sync(character, creature);
         if (hasCaster && !sameCharacter)
         {
-            SyncCharacter(casterCharacter!, self);
+            Sync(casterCharacter!, self);
         }
     }
 
@@ -68,9 +77,9 @@ public sealed partial class CampaignRunner
     /// durable state. Operations that need a character (identify, uncurse, alter_stat,
     /// alter_level) do nothing to it.
     /// </summary>
-    internal void ApplyCreatureOperations(Definition owner, string operationsPath, JsonElement operations, Creature creature, DiceRoller dice, List<PlayFact> facts)
+    internal void ApplyToCreature(Definition owner, string operationsPath, JsonElement operations, Creature creature, DiceRoller dice, List<PlayFact> facts)
     {
-        Evaluator evaluator = new(_rules, dice);
+        Evaluator evaluator = new(Rules, dice);
         ApplySceneOperationList(owner, operationsPath, operations, null, 0, creature, null, 0, creature, null, evaluator, dice, facts, null, null, check: null, outer: null, quietBasic: false);
     }
 
@@ -95,7 +104,7 @@ public sealed partial class CampaignRunner
         bool quietBasic,
         HeldItem? item = null)
     {
-        Scope CurrentScope() => SceneScope(self, target) with { Check = check, Outer = outer, Item = item?.Seen };
+        Scope CurrentScope() => Scope(self, target) with { Check = check, Outer = outer, Item = item?.Seen };
 
         (Character? AffectedCharacter, int AffectedMember, Creature AffectedCreature) ResolveRecipient(JsonElement operation)
         {
@@ -117,16 +126,16 @@ public sealed partial class CampaignRunner
                 case "damage":
                 {
                     (Character? affectedCharacter, int affectedMember, Creature affectedCreature) = ResolveRecipient(operation);
-                    Definition track = _rules.Reference(owner, $"{path}.track");
+                    Definition track = Rules.Reference(owner, $"{path}.track");
                     string? damageType = operation.TryGetProperty("damage_type", out JsonElement typeElement) ? typeElement.GetString() : null;
-                    decimal amount = Located(owner, $"{path}.amount", () => Math.Max(0, evaluator.Evaluate(
-                        _rules.Expression(owner, $"{path}.amount"), CurrentScope()).Number));
+                    decimal amount = CampaignRunner.Located(owner, $"{path}.amount", () => Math.Max(0, evaluator.Evaluate(
+                        Rules.Expression(owner, $"{path}.amount"), CurrentScope()).Number));
                     if (damageType is not null && amount > 0)
                     {
-                        amount = Located(owner, path, () => evaluator.AdjustDamage(affectedCreature, target is null ? null : self, damageType, amount));
+                        amount = CampaignRunner.Located(owner, path, () => evaluator.AdjustDamage(affectedCreature, target is null ? null : self, damageType, amount));
                     }
 
-                    decimal applied = Located(owner, path, () => TrackOperations.Damage(evaluator, affectedCreature, track, amount));
+                    decimal applied = CampaignRunner.Located(owner, path, () => TrackOperations.Damage(evaluator, affectedCreature, track, amount));
                     facts.Add(new SceneDamageFact(affectedMember, affectedCharacter?.Name ?? affectedCreature.Label, track, applied, affectedCreature.Track(track.Id).Current ?? 0, damageType)
                     {
                         Rolls = dice.Rolls.Skip(before).ToList(),
@@ -136,10 +145,10 @@ public sealed partial class CampaignRunner
                 case "heal":
                 {
                     (Character? affectedCharacter, int affectedMember, Creature affectedCreature) = ResolveRecipient(operation);
-                    Definition track = _rules.Reference(owner, $"{path}.track");
-                    decimal amount = Located(owner, $"{path}.amount", () => Math.Max(0, evaluator.Evaluate(
-                        _rules.Expression(owner, $"{path}.amount"), CurrentScope()).Number));
-                    decimal applied = Located(owner, path, () => TrackOperations.Heal(evaluator, affectedCreature, track, amount));
+                    Definition track = Rules.Reference(owner, $"{path}.track");
+                    decimal amount = CampaignRunner.Located(owner, $"{path}.amount", () => Math.Max(0, evaluator.Evaluate(
+                        Rules.Expression(owner, $"{path}.amount"), CurrentScope()).Number));
+                    decimal applied = CampaignRunner.Located(owner, path, () => TrackOperations.Heal(evaluator, affectedCreature, track, amount));
                     if (!quietBasic)
                     {
                         facts.Add(new SceneHealFact(affectedMember, affectedCharacter?.Name ?? affectedCreature.Label, track, applied, affectedCreature.Track(track.Id).Current ?? 0)
@@ -153,7 +162,7 @@ public sealed partial class CampaignRunner
                 case "apply_condition":
                 {
                     (Character? affectedCharacter, int affectedMember, Creature affectedCreature) = ResolveRecipient(operation);
-                    Definition condition = _rules.Reference(owner, $"{path}.condition");
+                    Definition condition = Rules.Reference(owner, $"{path}.condition");
                     if (!affectedCreature.Conditions.Contains(condition))
                     {
                         affectedCreature.Conditions.Add(condition);
@@ -166,16 +175,16 @@ public sealed partial class CampaignRunner
                     if (operation.TryGetProperty("duration_ms", out _))
                     {
                         // The operation's own clock duration: it ends when the game clock reaches it.
-                        decimal ms = Located(owner, $"{path}.duration_ms", () => Math.Max(0, evaluator.Evaluate(_rules.Expression(owner, $"{path}.duration_ms"), CurrentScope()).Number));
-                        timers.ConditionExpiryMs[condition] = checked(_state.Clock.ElapsedMs + (long)Math.Ceiling(ms));
+                        decimal ms = CampaignRunner.Located(owner, $"{path}.duration_ms", () => Math.Max(0, evaluator.Evaluate(Rules.Expression(owner, $"{path}.duration_ms"), CurrentScope()).Number));
+                        timers.ConditionExpiryMs[condition] = checked(State.Clock.ElapsedMs + (long)Math.Ceiling(ms));
                     }
                     else if (durationSteps is long steps)
                     {
-                        timers.ConditionExpirySteps[condition] = checked(_state.ElapsedSteps + steps);
+                        timers.ConditionExpirySteps[condition] = checked(State.ElapsedSteps + steps);
                     }
                     else if (durationDays is decimal duration)
                     {
-                        timers.ConditionExpiryDays[condition] = checked(_state.ElapsedDays + duration);
+                        timers.ConditionExpiryDays[condition] = checked(State.ElapsedDays + duration);
                     }
 
                     facts.Add(new SceneConditionFact(affectedMember, affectedCharacter?.Name ?? affectedCreature.Label, condition.Name, true)
@@ -187,7 +196,7 @@ public sealed partial class CampaignRunner
                 case "remove_condition":
                 {
                     (Character? affectedCharacter, int affectedMember, Creature affectedCreature) = ResolveRecipient(operation);
-                    Definition condition = _rules.Reference(owner, $"{path}.condition");
+                    Definition condition = Rules.Reference(owner, $"{path}.condition");
                     DurableCombatantState timers = affectedCharacter?.Durable ?? affectedCreature.Durable;
                     timers.ConditionExpiryDays.Remove(condition);
                     timers.ConditionExpirySteps.Remove(condition);
@@ -228,8 +237,8 @@ public sealed partial class CampaignRunner
                     }
 
                     string key = operation.GetProperty("state").GetString()!;
-                    Kernel.Expressions.Value value = Located(owner, $"{path}.value", () => evaluator.Evaluate(
-                        _rules.Expression(owner, $"{path}.value"), CurrentScope()));
+                    Kernel.Expressions.Value value = CampaignRunner.Located(owner, $"{path}.value", () => evaluator.Evaluate(
+                        Rules.Expression(owner, $"{path}.value"), CurrentScope()));
                     if (held.Carries(key) && held.State[key] != value)
                     {
                         item.Set(held.With(key, value));
@@ -245,11 +254,11 @@ public sealed partial class CampaignRunner
                 {
                     (Character? affectedCharacter, int affectedMember, Creature affectedCreature) = ResolveRecipient(operation);
                     string stat = operation.GetProperty("stat").GetString()!;
-                    decimal delta = Located(owner, $"{path}.amount", () => evaluator.Evaluate(
-                        _rules.Expression(owner, $"{path}.amount"), CurrentScope()).Number);
-                    if (delta != 0 && affectedCharacter is not null && CharacterMutations.ApplyAlterStat(_rules, affectedCharacter, stat, delta, out decimal after))
+                    decimal delta = CampaignRunner.Located(owner, $"{path}.amount", () => evaluator.Evaluate(
+                        Rules.Expression(owner, $"{path}.amount"), CurrentScope()).Number);
+                    if (delta != 0 && affectedCharacter is not null && CharacterMutations.ApplyAlterStat(Rules, affectedCharacter, stat, delta, out decimal after))
                     {
-                        CharacterMutations.ApplyAlterStatToCreature(_rules, affectedCreature, stat, delta, out _);
+                        CharacterMutations.ApplyAlterStatToCreature(Rules, affectedCreature, stat, delta, out _);
                         facts.Add(new SceneStatAlteredFact(affectedMember, affectedCharacter.Name, stat, delta, after)
                         {
                             Rolls = dice.Rolls.Skip(before).ToList(),
@@ -261,20 +270,20 @@ public sealed partial class CampaignRunner
                 case "alter_level":
                 {
                     (Character? affectedCharacter, int affectedMember, Creature affectedCreature) = ResolveRecipient(operation);
-                    decimal raw = Located(owner, $"{path}.amount", () => evaluator.Evaluate(
-                        _rules.Expression(owner, $"{path}.amount"), CurrentScope()).Number);
+                    decimal raw = CampaignRunner.Located(owner, $"{path}.amount", () => evaluator.Evaluate(
+                        Rules.Expression(owner, $"{path}.amount"), CurrentScope()).Number);
                     int delta = (int)decimal.Truncate(raw);
                     if (affectedCharacter is null)
                     {
                         break;
                     }
 
-                    int applied = CharacterMutations.ApplyAlterLevel(_rules, affectedCharacter, delta, out int newLevel);
+                    int applied = CharacterMutations.ApplyAlterLevel(Rules, affectedCharacter, delta, out int newLevel);
                     if (applied != 0)
                     {
-                        CharacterMutations.ApplyAlterLevelToCreature(_rules, affectedCreature, null, applied, out _);
+                        CharacterMutations.ApplyAlterLevelToCreature(Rules, affectedCreature, null, applied, out _);
                         // Keep creature's level-track max/current synced with the character's updated track.
-                        if (_rules.LevelTrack is Definition lt && affectedCharacter.Tracks.TryGetValue(lt.Id, out TrackValue? updatedTrack))
+                        if (Rules.LevelTrack is Definition lt && affectedCharacter.Tracks.TryGetValue(lt.Id, out TrackValue? updatedTrack))
                         {
                             TrackValue ctv = affectedCreature.Track(lt.Id);
                             ctv.Max = updatedTrack.Max;
@@ -291,8 +300,8 @@ public sealed partial class CampaignRunner
                 }
                 case "if":
                 {
-                    bool holds = Located(owner, $"{path}.when", () => evaluator.Evaluate(
-                        _rules.Expression(owner, $"{path}.when"), CurrentScope()).Boolean);
+                    bool holds = CampaignRunner.Located(owner, $"{path}.when", () => evaluator.Evaluate(
+                        Rules.Expression(owner, $"{path}.when"), CurrentScope()).Boolean);
                     string branch = holds ? "then" : "else";
                     if (operation.TryGetProperty(branch, out JsonElement branchOps))
                     {
@@ -322,7 +331,7 @@ public sealed partial class CampaignRunner
                 }
                 case "check":
                 {
-                    Definition checkDef = _rules.Reference(owner, $"{path}.check");
+                    Definition checkDef = Rules.Reference(owner, $"{path}.check");
                     bool bySelf = target is null
                         || (operation.TryGetProperty("by", out JsonElement byEl) && byEl.GetString() == "self");
                     (Character? rollerCharacter, int rollerMember, Creature roller) = bySelf
@@ -330,10 +339,10 @@ public sealed partial class CampaignRunner
                         : (character, member, target!);
                     Creature? checkTarget = bySelf ? target : self;
                     decimal bonus = operation.TryGetProperty("bonus", out _)
-                        ? Located(owner, $"{path}.bonus", () => evaluator.Evaluate(
-                            _rules.Expression(owner, $"{path}.bonus"), CurrentScope()).Number)
+                        ? CampaignRunner.Located(owner, $"{path}.bonus", () => evaluator.Evaluate(
+                            Rules.Expression(owner, $"{path}.bonus"), CurrentScope()).Number)
                         : 0;
-                    CheckResult result = Located(owner, $"{path}.check", () => evaluator.Check(checkDef, roller, checkTarget, bonus));
+                    CheckResult result = CampaignRunner.Located(owner, $"{path}.check", () => evaluator.Check(checkDef, roller, checkTarget, bonus));
                     facts.Add(new SceneCheckFact(rollerMember, rollerCharacter?.Name ?? roller.Label, checkDef.Name, result)
                     {
                         Rolls = dice.Rolls.Skip(before).ToList(),
@@ -389,9 +398,9 @@ public sealed partial class CampaignRunner
         }
 
         IdentifyPack(character.Pack, who, facts);
-        if (Packs.Shared)
+        if (runner.Packs.Shared)
         {
-            IdentifyPack(_state.Inventory, who, facts);
+            IdentifyPack(State.Inventory, who, facts);
         }
     }
 
@@ -420,9 +429,9 @@ public sealed partial class CampaignRunner
         }
 
         UncursePack(character.Pack, who, facts);
-        if (Packs.Shared)
+        if (runner.Packs.Shared)
         {
-            UncursePack(_state.Inventory, who, facts);
+            UncursePack(State.Inventory, who, facts);
         }
     }
 
@@ -438,19 +447,19 @@ public sealed partial class CampaignRunner
         }
     }
 
-    internal Scope SceneScope(Creature? creature = null, Creature? target = null, Definition? area = null)
+    internal Scope Scope(Creature? creature = null, Creature? target = null, Definition? area = null)
     {
         return new Scope(
             creature,
             target,
-            Variables: _state.Variables,
-            PartyItems: _state.CarriedCopies,
-            AreaVariables: _state.ValuesFor(area ?? _state.Area),
-            PartySize: _state.Party.Count,
-            PartyFacing: Facings.Name(_state.Facing),
-            CampaignSteps: _state.ElapsedSteps,
-            CampaignDays: _state.ElapsedDays,
-            PartyMembers: _state.Party.Select(character => character.ToCreature()));
+            Variables: State.Variables,
+            PartyItems: State.CarriedCopies,
+            AreaVariables: State.ValuesFor(area ?? State.Area),
+            PartySize: State.Party.Count,
+            PartyFacing: Facings.Name(State.Facing),
+            CampaignSteps: State.ElapsedSteps,
+            CampaignDays: State.ElapsedDays,
+            PartyMembers: State.Party.Select(character => character.ToCreature()));
     }
 
     /// <summary>
@@ -458,7 +467,7 @@ public sealed partial class CampaignRunner
     /// the creature acted on the character's own state, then forgets the timers
     /// and values of conditions the character no longer has.
     /// </summary>
-    internal static void SyncCharacter(Character character, Creature creature)
+    internal static void Sync(Character character, Creature creature)
     {
         if (!ReferenceEquals(creature.Durable, character.Durable))
         {
@@ -474,19 +483,19 @@ public sealed partial class CampaignRunner
 
         character.Durable.DropLostConditions();
     }
+}
 
-    /// <summary>
-    /// The item copy an item's own operations run for, read and replaced where
-    /// it lies. <see cref="Copy"/> is the copy still there to change (null once
-    /// it is consumed or decayed); <see cref="Seen"/> is what <c>item.*</c>
-    /// expressions read: that copy, or the copy as it was used.
-    /// </summary>
-    internal sealed class HeldItem(Func<ItemCopy?> read, Action<ItemCopy> replace, ItemCopy used)
-    {
-        public ItemCopy? Copy => read();
+/// <summary>
+/// The item copy an item's own operations run for, read and replaced where
+/// it lies. <see cref="Copy"/> is the copy still there to change (null once
+/// it is consumed or decayed); <see cref="Seen"/> is what <c>item.*</c>
+/// expressions read: that copy, or the copy as it was used.
+/// </summary>
+internal sealed class HeldItem(Func<ItemCopy?> read, Action<ItemCopy> replace, ItemCopy used)
+{
+    public ItemCopy? Copy => read();
 
-        public ItemCopy Seen => read() ?? used;
+    public ItemCopy Seen => read() ?? used;
 
-        public void Set(ItemCopy copy) => replace(copy);
-    }
+    public void Set(ItemCopy copy) => replace(copy);
 }

@@ -1212,7 +1212,7 @@ public sealed partial class CampaignRunner
 
         if (spent.Count > 0)
         {
-            SyncCharacter(caster, casterCreature);
+            SceneOperations.Sync(caster, casterCreature);
         }
 
         if (needsPreparing)
