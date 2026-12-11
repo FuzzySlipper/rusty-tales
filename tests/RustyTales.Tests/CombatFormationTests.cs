@@ -219,6 +219,33 @@ public sealed class CombatFormationTests
     }
 
     [Fact]
+    public void EachPortionOfACastBlowIsCastAgainstTheBoardAsItStandsThen()
+    {
+        // Strike in two portions, both aimed at the slinger from Ada's far file: the first lands
+        // on Raider 2, as the whole action does; the second is cast again past the fallen Raider 2
+        // and lands on Raider 1, the next on the line. Every blow starts in Resolve, so a target
+        // left after an interrupt is cast the same way.
+        using TempModules scratch = new();
+        CampaignTests.Copy(Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures", "boards"), scratch.Root);
+        string rules = Path.Combine(scratch.Root, "board-rules", "rules.json");
+        File.WriteAllText(rules, File.ReadAllText(rules).Replace("\"cast\": true,", "\"cast\": true, \"portions\": \"2\",", StringComparison.Ordinal));
+        foreach ((string name, string klass, string seed) in new[] { ("Ada", "fighter", "1"), ("Brom", "fighter", "2"), ("Cleo", "fighter", "3"), ("Dov", "scholar", "4") })
+        {
+            CampaignTests.Run(scratch, "character", "new", "--module", Path.Combine(scratch.Root, "board-rules"), "--class", klass, "--name", name, "--attributes", "power=12", "--seed", seed, "--out", $"{name.ToLowerInvariant()}.json");
+        }
+
+        File.WriteAllLines(Path.Combine(scratch.Root, "in.script"), ["east", "combat action side-1-member-1 side-1-member-1/use/0/board-rules:strike side-2-member-4 side-2-member-4"]);
+        (int code, string output) = CampaignTests.Run(scratch, "play", "--campaign", Path.Combine(scratch.Root, "board-camp"), "--modules", scratch.Root, "--party", "ada.json,brom.json,cleo.json,dov.json", "--seed", "1", "--combat-control", "manual", "--script", "in.script");
+        Assert.True(code == 0, output);
+        int first = output.IndexOf("Strike 1 of 2 goes to Slinger.", StringComparison.Ordinal);
+        int second = output.IndexOf("Strike 2 of 2 goes to Slinger.", StringComparison.Ordinal);
+        Assert.True(first >= 0 && second > first, output);
+        Assert.Contains("Ada's Strike, aimed at Slinger, lands on Raider 2, who stands in the way.", output[first..second], StringComparison.Ordinal);
+        Assert.Contains("Ada's Strike, aimed at Slinger, lands on Raider 1, who stands in the way.", output[second..], StringComparison.Ordinal);
+        Assert.DoesNotContain("Slinger loses", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void AnEncounterThatSpawnsNobodyOnBoardsEndsAsAnEmptyFightDoes()
     {
         // Both groups come to zero: the raiders' side has no board to lay out.

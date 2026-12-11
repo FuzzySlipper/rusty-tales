@@ -926,13 +926,6 @@ public sealed partial class CombatRunner
         for (int targetIndex = 0; targetIndex < targets.Count; targetIndex++)
         {
             Combatant target = targets[targetIndex];
-            if (Casts(action) && LandsOn(actor, target) is Combatant struck && struck != target)
-            {
-                // Someone of the target's side stands on the blow's line before it: the blow lands on them.
-                Record(new BlowLandsFact(actor.DisplayName, use.Name, target.DisplayName, struck.DisplayName), subject: actor, targets: [struck]);
-                target = struck;
-            }
-
             if (target.Defeated && target != actor && action.Json.GetProperty("target").GetString() != "fallen_ally")
             {
                 continue;
@@ -1076,10 +1069,20 @@ public sealed partial class CombatRunner
         }
     }
 
-    /// <summary>Resolves the action against one target: its reaction first, then the check and operations. Returns false if the actor fell to a reaction.</summary>
+    /// <summary>
+    /// Resolves the action against one target: its reaction first, then the check and operations. Returns false if the actor fell to a reaction.
+    /// Every blow starts here (each target, each portion, each target left after an interrupt), so a blow cast through
+    /// the boards is cast here, against the board as it stands now: it lands on whoever stands in the way.
+    /// </summary>
     private bool Resolve(Combatant actor, UseOption use, Combatant target)
     {
         Definition action = use.Action;
+        if (Casts(action) && target.Side != actor.Side && LandsOn(actor, target) is Combatant struck && struck != target)
+        {
+            Record(new BlowLandsFact(actor.DisplayName, use.Name, target.DisplayName, struck.DisplayName), subject: actor, targets: [struck]);
+            target = struck;
+        }
+
         BeginActionContinuation(actor, use, target);
         try
         {

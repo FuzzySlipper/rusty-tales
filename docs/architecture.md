@@ -750,9 +750,11 @@ avatar, has no board and none of this.
   each centred on its middle file with its leading line one step from the
   middle, turned by its facing (`BoardFrame.Turn`, the first side north, the
   next south). `Targets` drops a target whose line (`BoardCast.Cast`)
-  crosses a member of the actor's side still in the fight, and `Act` lands
-  the blow on the first member of the target's side still in the fight on
-  that line (`BlowLandsFact` when it isn't the target).
+  crosses a member of the actor's side still in the fight, and `Resolve`,
+  where every blow starts (each target, each portion, each target left after
+  an interrupt), lands it on the first member of the target's side still in
+  the fight on that line, as the board stands then (`BlowLandsFact` when it
+  isn't the target).
 - Facts: `formation` (positions, who a blow from each neighbouring cell
   strikes, exposed approaches, a draft's moves) and `formation_change`
   (started, done, cancelled). The `formation` projection slice is the
