@@ -228,6 +228,7 @@ public sealed class FxStudioPhase3Tests
             // Tick and confirm zero particle diagnostics from Engine presentation.
             for (int f = 0; f < 10; f++)
             {
+                view.Advance((ulong)f, 1, 1.0 / 60.0, 1.0 / 60.0);
                 view.Tick();
             }
 

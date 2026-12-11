@@ -133,10 +133,10 @@ public sealed class PrefabRenderer : IDisposable
         }
     }
 
-    /// <summary>Advances prefab sprite animations and flickering lights at 30 Hz.</summary>
-    public bool Tick(PlaybackFrames frames)
+    /// <summary>Advances prefab sprite animations and flickering lights by <paramref name="seconds"/> of world time.</summary>
+    public bool Tick(PlaybackFrames frames, double seconds)
     {
-        _elapsedSeconds += 1.0 / 30.0;
+        _elapsedSeconds += seconds;
         bool changed = false;
         foreach (LivePrefab prefab in _live.Values)
         {

@@ -138,7 +138,7 @@ public sealed class SocketAttachments : IDisposable
     }
 
     /// <summary>Advances animated attachment sprites, flickering enchantment lights, and fx riding a figure's joints.</summary>
-    public bool Tick(PlaybackFrames frames, IFigure? host = null, bool visible = true, double deltaSeconds = 1.0 / 30.0)
+    public bool Tick(PlaybackFrames frames, double deltaSeconds, IFigure? host = null, bool visible = true)
     {
         _elapsedSeconds += deltaSeconds;
         bool changed = false;

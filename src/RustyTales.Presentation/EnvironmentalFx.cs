@@ -100,7 +100,7 @@ public sealed class EnvironmentalFx : IDisposable
     }
 
     /// <summary>Advances flickering lights and animated FX sprite playbacks; returns true when a sprite frame changed.</summary>
-    public bool Tick(PlaybackFrames frames, double deltaSeconds = 1.0 / 30.0)
+    public bool Tick(PlaybackFrames frames, double deltaSeconds)
     {
         _elapsedSeconds += deltaSeconds;
         bool changed = false;

@@ -203,7 +203,7 @@ public sealed class FxPreviewStage : IDisposable
         ApplyStageEnvironment();
     }
 
-    /// <summary>Advances the preview clock by a fixed number of 30 Hz frames (for frame-by-frame inspection).</summary>
+    /// <summary>Advances the preview clock by a number of the Game's 60 Hz frames (for frame-by-frame inspection).</summary>
     public void Step(int frames = 1)
     {
         if (!IsActive)
@@ -213,7 +213,7 @@ public sealed class FxPreviewStage : IDisposable
 
         int count = Math.Clamp(frames, 1, 120);
         float effectiveScale = _timeScale > 0.001f ? _timeScale : 0.25f;
-        double dt = count * (1.0 / 30.0) * effectiveScale;
+        double dt = count * (1.0 / 60.0) * effectiveScale;
         AdvanceInternal(dt);
     }
 
@@ -367,7 +367,7 @@ public sealed class FxPreviewStage : IDisposable
     }
 
     /// <summary>Advances lights, burst auto-replay, and projectile preview motion.</summary>
-    public bool Tick(PlaybackFrames frames, double deltaSeconds = 1.0 / 30.0)
+    public bool Tick(PlaybackFrames frames, double deltaSeconds)
     {
         if (!IsActive || _timeScale <= 0.001f)
         {

@@ -224,7 +224,7 @@ public sealed class RendererContractTests
             Assert.Equal(socket.ParentObjectId, blade.ParentObjectId);
             engine.Graphics.PublishChanges(new AppearanceChangesRequest(scene.Appearances.ToArray(), Array.Empty<ulong>(), scene.JointAttachments.ToArray()));
             Assert.Empty(engine.Presentation.Read().ParticleDiagnostics.ToArray());
-            Assert.False(held.Tick(new PlaybackFrames(engine.Graphics), figure));
+            Assert.False(held.Tick(new PlaybackFrames(engine.Graphics), 1.0 / 60.0, figure));
 
             engine.Graphics.PublishChanges(new AppearanceChangesRequest(Array.Empty<AppearanceFact>(), scene.Appearances.Select(fact => fact.ObjectId).ToArray(), Array.Empty<MeshJointAttachment>()));
             held.Dispose();

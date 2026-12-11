@@ -207,7 +207,7 @@ public sealed class CombatChoreography : IDisposable
         SyncConditionAuras(rules, set, observation, anchorFor);
     }
 
-    /// <summary>Advances the beat queue, traveling projectiles/beams, bursts, auras, decals, and shake by one 30 Hz step.</summary>
+    /// <summary>Advances the beat queue, traveling projectiles/beams, bursts, auras, decals, and shake by <c>dt</c> seconds of world time.</summary>
     public bool Tick(
         float dt,
         PlaybackFrames? frames,

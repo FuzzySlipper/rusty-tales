@@ -2,7 +2,7 @@ namespace RustyTales.Kernel.Clock;
 
 /// <summary>
 /// The game's fixed-step clock, in whole milliseconds. Time arrives in chunks of
-/// any size (a host's 33 ms frames, a script's <c>wait 500ms</c>, one millisecond
+/// any size (a host's 60 Hz frames, a script's <c>wait 500ms</c>, one millisecond
 /// at a time) and the clock runs one whole step each time a step's worth has
 /// built up, keeping the rest as its remainder. However the time is chunked, the
 /// same total runs the same steps.
@@ -86,7 +86,7 @@ public sealed class KernelClock
 
 /// <summary>
 /// Turns a host's fixed steps (a whole number of steps of a fixed length in
-/// seconds, such as the Engine's admitted steps at 30 Hz) into whole
+/// seconds, such as the Engine's admitted steps at 60 Hz) into whole
 /// milliseconds for <see cref="KernelClock"/>. It counts the steps and works the
 /// total out from the count, never from rounded step lengths, so 15 steps at
 /// 30 Hz and 30 at 60 Hz are both exactly 500 ms, as <c>wait 500ms</c> is.

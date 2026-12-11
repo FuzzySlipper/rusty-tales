@@ -485,27 +485,27 @@ public sealed class CombatScene : IDisposable
     }
 
     /// <summary>Advances figure animations and the combat choreography beat queue; sets <paramref name="choreographyChanged"/> when dynamic facts or lunges changed.</summary>
-    public bool Tick(PlaybackFrames frames, out bool choreographyChanged)
+    public bool Tick(PlaybackFrames frames, float seconds, out bool choreographyChanged)
     {
         bool changed = false;
         choreographyChanged = false;
         if (_choreography is not null)
         {
-            choreographyChanged = _choreography.Tick(1f / 30f, frames, PlayFigureAnimation);
+            choreographyChanged = _choreography.Tick(seconds, frames, PlayFigureAnimation);
             changed |= choreographyChanged;
         }
 
         foreach (Figure figure in _figures.Values)
         {
             changed |= figure.Drawn.Tick(frames);
-            changed |= figure.TickAttachments(frames);
+            changed |= figure.TickAttachments(frames, seconds);
         }
 
         return changed;
     }
 
     /// <summary>Advances the figures' animations; call in every update while the scene shows. True when a figure's frame changed.</summary>
-    public bool Tick(PlaybackFrames frames) => Tick(frames, out _);
+    public bool Tick(PlaybackFrames frames, float seconds) => Tick(frames, seconds, out _);
 
     /// <summary>Releases what earlier fights showed, once a publish has stopped showing it.</summary>
     public void ReleaseRetired()
@@ -960,8 +960,8 @@ public sealed class CombatScene : IDisposable
             attachments?.EmitFacts(drawn, _pose.FaceRight, visible, facts);
         }
 
-        public bool TickAttachments(PlaybackFrames frames) =>
-            attachments is not null && attachments.Tick(frames, drawn, _lastVisible);
+        public bool TickAttachments(PlaybackFrames frames, double seconds) =>
+            attachments is not null && attachments.Tick(frames, seconds, drawn, _lastVisible);
 
         public void ReleaseRetiredAttachments() => attachments?.ReleaseRetired();
 

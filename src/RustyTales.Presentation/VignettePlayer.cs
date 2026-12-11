@@ -92,7 +92,7 @@ public sealed class VignettePlayer : IDisposable
     }
 
     /// <summary>Advances vignette camera motion, fades, sheet layers, and foreground FX particles.</summary>
-    public bool Tick(PlaybackFrames frames, double deltaSeconds = 1.0 / 30.0)
+    public bool Tick(PlaybackFrames frames, double deltaSeconds)
     {
         if (!IsActive)
         {

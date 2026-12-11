@@ -199,8 +199,10 @@ public sealed class FxPhase2CombatChoreographyTests
                 }
 
                 view.Show(session);
-                for (int frame = 0; frame < 35; frame++)
+                for (int frame = 0; frame < 70; frame++)
                 {
+                    // One 60 Hz update: just over a second of fight playback in all.
+                    view.Advance((ulong)frame, 1, 1.0 / 60.0, 1.0 / 60.0);
                     view.Tick();
                     if (view.CombatChoreography.ActiveAuraCount > 0)
                     {

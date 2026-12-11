@@ -256,22 +256,22 @@ public sealed class HostedGameTests
         Assert.True(host.RunsRealTime);
         Assert.Equal(0, guest.Runner!.Step);
 
-        // 400 ms of 30 Hz frames: clock steps run, nothing happens, nothing is published or sent.
-        for (int frame = 0; frame < 12; frame++)
+        // 400 ms of the Game's 60 Hz frames: clock steps run, nothing happens, nothing is published or sent.
+        for (int frame = 0; frame < 24; frame++)
         {
-            Assert.False(hostEngine.Call(engine => host.Update(engine, 1, 1.0 / 30.0, changed: false)));
+            Assert.False(hostEngine.Call(engine => host.Update(engine, 1, 1.0 / 60.0, changed: false)));
             guestEngine.Call(engine => guest.Hosting.Tick(engine));
             Thread.Sleep(10);
         }
 
-        Assert.Equal(20, host.Runner!.Step); // twelve 30 Hz frames are exactly 400 ms
+        Assert.Equal(20, host.Runner!.Step); // twenty-four 60 Hz frames are exactly 400 ms
         Assert.Equal(0, guest.Runner!.Step);
 
         // The first grid beat (the archer shoots) changes the game, so it goes out.
         bool beat = false;
-        for (int frame = 0; frame < 4 && !beat; frame++)
+        for (int frame = 0; frame < 8 && !beat; frame++)
         {
-            beat = hostEngine.Call(engine => host.Update(engine, 1, 1.0 / 30.0, changed: false));
+            beat = hostEngine.Call(engine => host.Update(engine, 1, 1.0 / 60.0, changed: false));
         }
 
         Assert.True(beat);

@@ -13,8 +13,13 @@
          inputs; each step only advances them and publishes when something changed.
          Agent playtests can hold time with the Engine's action-driven time mode. -->
     <RustyEngineProductLifecycleMode>realtime</RustyEngineProductLifecycleMode>
-    <RustyEngineProductFixedStepHz>30</RustyEngineProductFixedStepHz>
-    <RustyEngineProductFixedStepMaxCatchUpSteps>2</RustyEngineProductFixedStepMaxCatchUpSteps>
+    <!-- 60 steps a second, as Rifles, Crawler and Underworld run: rigged clips and
+         particles advance per step, and 60 Hz moves them in half the jumps. The
+         campaign clock keeps its own 20 ms step and gives the same results at any
+         host rate. Four steps of catch-up after a slow frame are the ~66 ms of game
+         time two 30 Hz steps allowed; past that the time is dropped. -->
+    <RustyEngineProductFixedStepHz>60</RustyEngineProductFixedStepHz>
+    <RustyEngineProductFixedStepMaxCatchUpSteps>4</RustyEngineProductFixedStepMaxCatchUpSteps>
     <!-- Turns on the Engine's occlusion culling of hidden opaque parts and splats; disabled is the off switch. -->
     <RustyEngineProductOcclusionCulling>enabled</RustyEngineProductOcclusionCulling>
     <!-- Tales owns every world light (SceneLights: the hemisphere fill, the sun, the carried light; FX lights);

@@ -774,7 +774,7 @@ area time arrives through `CampaignRunner.Advance(deltaMs)`, separate from
 `Execute`: the Kernel's `KernelClock` adds it to its remainder and runs each
 whole step, and each step runs every registered clock step in phase order with
 dice scoped `tales.clock.<step index>`. So results don't depend on how time is
-chunked: one `Advance(500)`, five hundred `Advance(1)`, the Engine's 30 Hz
+chunked: one `Advance(500)`, five hundred `Advance(1)`, the Engine's 60 Hz
 frames and a script's `wait 500ms` run the same steps with the same dice.
 While the game waits on the player (a menu, a question, a fight, an open
 vault) or has ended, the clock drops the time that arrives and its remainder
@@ -1163,8 +1163,12 @@ seen on the next open without a restart. A library container that doesn't
 open becomes a note on the title screen.
 A release (`rusty build --pack`) carries the same bundles inside its container.
 
-The product uses the Engine's `realtime` lifecycle at 30 steps a second, so
-sprite animations move between inputs. Each step applies input, advances
+The product uses the Engine's `realtime` lifecycle at 60 steps a second, with
+up to four steps of catch-up after a slow frame, so sprite animations move
+between inputs. Nothing counts host steps: renderers advance by the world
+seconds an update admits (area FX, prefabs, the fight, tactics) or, for what
+moves while the world holds (the paperdoll, a vignette, the FX studio), by its
+host seconds. Each step applies input, advances
 animations, and republishes
 only when something changed. Agent playtests can hold time with the Engine's
 `action-driven` time mode. Input is the

@@ -105,7 +105,10 @@ internal sealed class SceneView : IDisposable
     /// <summary>World time this update admitted (0 while the world holds).</summary>
     private double _admittedSeconds;
 
-    private double _stepSeconds = 1.0 / 30.0;
+    private double _stepSeconds = 1.0 / 60.0;
+
+    /// <summary>The host seconds this update covers, for what moves while the world holds (the paperdoll, a vignette, the FX studio).</summary>
+    private double _presentSeconds;
 
     /// <summary>The overhead party leader's glide a tween still has to start, after the publish that places it.</summary>
     private bool _leaderTweenPending;
@@ -216,11 +219,14 @@ internal sealed class SceneView : IDisposable
     /// Takes this update's world time: where its admitted steps end, and how much they
     /// admitted. Call at the start of every update, before <see cref="Show"/> and <see cref="Tick"/>.
     /// </summary>
-    public void Advance(ulong simulationStep, uint admittedSteps, double stepSeconds)
+    public void Advance(ulong simulationStep, uint admittedSteps, double stepSeconds, double hostSeconds)
     {
         _stepSeconds = stepSeconds > 0 ? stepSeconds : _stepSeconds;
         _worldSeconds = (simulationStep + admittedSteps) * stepSeconds;
         _admittedSeconds = admittedSteps * stepSeconds;
+
+        // Host time when the update has it; an inspection or held-time manual step has none, and moves by its steps.
+        _presentSeconds = hostSeconds > 0 ? hostSeconds : _admittedSeconds;
     }
 
     /// <summary>Shows the session: the area around the party while playing, the fight on the combat screen, nothing otherwise.</summary>
@@ -477,7 +483,7 @@ internal sealed class SceneView : IDisposable
     {
         if (_fxPreview.IsActive)
         {
-            _fxPreview.Tick(_frames);
+            _fxPreview.Tick(_frames, _presentSeconds);
             return;
         }
 
@@ -485,13 +491,13 @@ internal sealed class SceneView : IDisposable
         bool rebuildCombat = false;
         if (_showingCombat)
         {
-            changed |= _combat.Tick(_frames, out rebuildCombat);
+            changed |= _combat.Tick(_frames, (float)_admittedSeconds, out rebuildCombat);
             changed |= FitCombatCamera(force: _combat.NeedsCameraShakeUpdate);
         }
 
         if (_showingPaperdoll)
         {
-            changed |= _paperdoll.Tick(_frames);
+            changed |= _paperdoll.Tick(_frames, _presentSeconds);
         }
 
         bool emitTactical = false;
@@ -521,7 +527,7 @@ internal sealed class SceneView : IDisposable
 
             if (_vignette.IsActive)
             {
-                changed |= _vignette.Tick(_frames);
+                changed |= _vignette.Tick(_frames, _presentSeconds);
             }
 
             changed |= _areaRenderer?.Tick(_frames) == true;
@@ -537,11 +543,11 @@ internal sealed class SceneView : IDisposable
 
             if (!_showingPaperdoll)
             {
-                changed |= _fx.Tick(_frames);
-                changed |= _prefabs.Tick(_frames);
+                changed |= _fx.Tick(_frames, _admittedSeconds);
+                changed |= _prefabs.Tick(_frames, _admittedSeconds);
                 if (_showingOverhead)
                 {
-                    changed |= _partyLeaderAttachments.Tick(_frames, _partyLeader, visible: true);
+                    changed |= _partyLeaderAttachments.Tick(_frames, _admittedSeconds, _partyLeader, visible: true);
                 }
             }
         }

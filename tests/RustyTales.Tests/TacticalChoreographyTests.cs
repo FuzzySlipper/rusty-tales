@@ -153,8 +153,8 @@ public sealed class TacticalChoreographyTests
             ulong step = 0;
             void Update(uint steps)
             {
-                session.AdvanceClock(engine, steps, 1.0 / 30.0);
-                view.Advance(step, steps, 1.0 / 30.0);
+                session.AdvanceClock(engine, steps, 1.0 / 60.0);
+                view.Advance(step, steps, 1.0 / 60.0, steps / 60.0);
                 step += steps;
                 view.Show(session);
                 view.Tick();
@@ -165,7 +165,8 @@ public sealed class TacticalChoreographyTests
                 session.Execute(engine, command);
             }
 
-            Update(1);
+            // Two 60 Hz frames: the first clock step (20 ms) sets the gallery's bodies out.
+            Update(2);
             IFigure warden = view.Tactical.FigureOf("warden")!;
             Assert.Equal(RendererKinds.RiggedGlb, warden.Kind);
 
@@ -196,7 +197,7 @@ public sealed class TacticalChoreographyTests
             // A brass bolt leaves at its effect: the shot is tweened along its flight on world time,
             // a whole number of cells long.
             session.Execute(engine, "act bolt warden");
-            Update(18);
+            Update(36);
             IFigure patrol = view.Tactical.FigureOf("patrol")!;
             TweenReadout shot = Assert.Single(view.Tactical.Started, started => !warden.Objects.Contains(started.ObjectId) && !patrol.Objects.Contains(started.ObjectId));
             Assert.Equal(TweenState.Playing, engine.Tween.Read(shot.Tween).State);
@@ -204,7 +205,7 @@ public sealed class TacticalChoreographyTests
             Assert.InRange(cells - Math.Round(cells), -0.01, 0.01);
 
             // It strikes the party: the hit plays, and leaves its decal for as long as the area shows.
-            Update(16);
+            Update(32);
             Assert.Contains(session.Log, line => line.Contains("strikes Roland", StringComparison.Ordinal));
             Assert.True(view.Tactical.FxShowing.Playing > 0);
             Assert.True(view.Tactical.FxShowing.Decals > 0);

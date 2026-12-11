@@ -77,7 +77,7 @@ public sealed class Paperdoll : IDisposable
     }
 
     /// <summary>Fits the camera to the panel's box and advances the idle; true when what it shows changed.</summary>
-    public bool Tick(PlaybackFrames frames)
+    public bool Tick(PlaybackFrames frames, double seconds)
     {
         bool changed = Fit();
         if (_figure is IFigure shown)
@@ -85,7 +85,7 @@ public sealed class Paperdoll : IDisposable
             changed |= shown.Tick(frames);
         }
 
-        changed |= _attachments.Tick(frames, _figure, visible: _figure is not null);
+        changed |= _attachments.Tick(frames, seconds, _figure, visible: _figure is not null);
         return changed;
     }
 

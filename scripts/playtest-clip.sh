@@ -4,7 +4,7 @@
 #   scripts/playtest-clip.sh SESSION OUT.mp4 FRAMES [STEP_MS]
 #
 # Holds the session's time, then for each frame advances STEP_MS (default 66,
-# two 30 Hz steps) and captures the page, so every frame shows a known
+# four of the Game's 60 Hz steps) and captures the page, so every frame shows a known
 # simulation step and the clip plays at real speed. Drive the game between
 # clips with live-debug `tales.*` commands or `playtest browser ... click`.
 # (The playtest `record` op needs a product-side `playtest.action` adapter,
