@@ -24,6 +24,7 @@ public static class TalesDomains
         new FeaturesDomain(),
         new EventsDomain(),
         new ChoicesDomain(),
+        new InteractionDomain(),
         new ScenesDomain(),
         new ShopDomain(),
         new TempleDomain(),

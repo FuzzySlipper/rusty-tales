@@ -219,11 +219,21 @@ public sealed class CampaignState
         set => Choice.Menu = value;
     }
 
+    /// <summary>The open conversation (<see cref="RustyTales.Core.Domains.InteractionDomain"/>); never open without that domain.</summary>
+    public RustyTales.Core.Domains.AskWait Ask => RustyTales.Core.Domains.InteractionDomain.Find(Domains) ?? _noAsk;
+
+    // Without the interaction domain no ask event runs, so no conversation opens.
+    private readonly RustyTales.Core.Domains.AskWait _noAsk = new();
+
     /// <summary>A keyword/topic dialogue event waiting for <c>ask &lt;keyword&gt;</c> or <c>bye</c>.</summary>
-    public Definition? PendingAsk { get; set; }
+    public Definition? PendingAsk
+    {
+        get => Ask.Event;
+        set => Ask.Event = value;
+    }
 
     /// <summary>Topic keywords unlocked during the active <see cref="PendingAsk"/> conversation (in discovery order).</summary>
-    public List<string> DiscoveredAskKeywords { get; } = [];
+    public List<string> DiscoveredAskKeywords => Ask.Keywords;
 
     /// <summary>Current positions of moving/wandering area actors, keyed by area qualified ID then actor ID.</summary>
     public Dictionary<string, Dictionary<string, (int X, int Y)>> ActorPositions { get; } = new(StringComparer.Ordinal);

@@ -36,7 +36,7 @@ public static class SaveFile
 
     private static readonly string[] Fields =
     [
-        "format", "modules", "extensions", "sections", "campaign", "seed", "generated", "commands", "area", "x", "y", "facing", "variables", "pending_ask", "ask_keywords", "actor_positions", "actor_waypoints", "actor_stations", "elapsed_days", "elapsed_steps", "clock", "ended",
+        "format", "modules", "extensions", "sections", "campaign", "seed", "generated", "commands", "area", "x", "y", "facing", "variables", "actor_positions", "actor_waypoints", "actor_stations", "elapsed_days", "elapsed_steps", "clock", "ended",
     ];
 
     /// <summary>
@@ -139,22 +139,6 @@ public static class SaveFile
 
             writer.WriteEndObject();
             writer.WriteEndObject();
-            if (state.PendingAsk is Definition pendingAsk)
-            {
-                writer.WriteString("pending_ask", pendingAsk.QualifiedId);
-            }
-
-            if (state.DiscoveredAskKeywords.Count > 0)
-            {
-                writer.WriteStartArray("ask_keywords");
-                foreach (string keyword in state.DiscoveredAskKeywords)
-                {
-                    writer.WriteStringValue(keyword);
-                }
-
-                writer.WriteEndArray();
-            }
-
             if (state.ActorPositions.Count > 0)
             {
                 writer.WriteStartObject("actor_positions");
@@ -425,7 +409,7 @@ public static class SaveFile
             // runs once they have loaded.
             if (state.PendingAsk is not null && state.Choice.Waiting)
             {
-                Error("$.pending_ask", "A save can wait at only one interactive event.");
+                Error("$.sections.ask.state.event", "A save can wait at only one interactive event.");
             }
 
             CheckWaitingFight(state);
@@ -776,48 +760,6 @@ public static class SaveFile
                 }
             }
 
-            if (root.TryGetProperty("pending_ask", out JsonElement askEl))
-            {
-                if (askEl.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
-                {
-                    Error("$.pending_ask", "pending_ask must be an ask event ID, or null.");
-                }
-                else if (askEl.ValueKind == JsonValueKind.String)
-                {
-                    state.PendingAsk = FindOrDrop(root, "pending_ask", DefinitionTypes.Event);
-                    if (state.PendingAsk is not null && state.PendingAsk.Json.GetProperty("kind").GetString() != "ask")
-                    {
-                        Error("$.pending_ask", "The pending event must have kind ask.");
-                    }
-
-                }
-            }
-
-            if (root.TryGetProperty("ask_keywords", out JsonElement askKeywordsEl))
-            {
-                if (askKeywordsEl.ValueKind != JsonValueKind.Array)
-                {
-                    Error("$.ask_keywords", "ask_keywords must be an array of keyword strings.");
-                }
-                else
-                {
-                    int ki = 0;
-                    foreach (JsonElement kw in askKeywordsEl.EnumerateArray())
-                    {
-                        if (kw.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(kw.GetString()))
-                        {
-                            Error($"$.ask_keywords[{ki}]", "Each ask keyword must be a non-empty string.");
-                        }
-                        else
-                        {
-                            state.DiscoveredAskKeywords.Add(kw.GetString()!.Trim());
-                        }
-
-                        ki++;
-                    }
-                }
-            }
-
             if (root.TryGetProperty("actor_positions", out JsonElement actorPosEl))
             {
                 if (actorPosEl.ValueKind != JsonValueKind.Object)
@@ -1062,23 +1004,6 @@ public static class SaveFile
         private void Warn(string jsonPath, string message)
         {
             warnings.Add(new ModuleDiagnostic("save.modules", message, File: path, JsonPath: jsonPath));
-        }
-
-        /// <summary>Like <see cref="Find"/>, but a definition the modules no longer have is dropped with a warning.</summary>
-        private Definition? FindOrDrop(JsonElement root, string name, DefinitionType type)
-        {
-            if (!root.TryGetProperty(name, out JsonElement value) || value.ValueKind != JsonValueKind.String)
-            {
-                return Find(root, name, type);
-            }
-
-            Definition? found = _rules.Find(type, value.GetString()!, out string? problem);
-            if (found is null)
-            {
-                Gone($"$.{name}", problem!);
-            }
-
-            return found;
         }
     }
 }
