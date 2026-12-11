@@ -12,13 +12,32 @@ public sealed record AreaLighting(
     int EffectiveRadius,
     bool HasTorch,
     bool LineOfSight,
-    IReadOnlySet<(int X, int Y)>? VisibleCells);
+    IReadOnlySet<(int X, int Y)>? VisibleCells,
+    AreaSun? Sun = null,
+    AreaCarriedLight? Carried = null);
 
-/// <summary>Evaluated open-sky backdrop state for a first-person outdoor area.</summary>
+/// <summary>
+/// An area's evaluated sun: the direction its light travels (x east, y up,
+/// z south), its height above the horizon (0 at the horizon or below, 1
+/// overhead; 1 for a fixed direction) and whether it casts shadows.
+/// </summary>
+public sealed record AreaSun(string Color, float Intensity, float DirectionX, float DirectionY, float DirectionZ, float Elevation, bool Shadows)
+{
+    public bool Up => Elevation > 0;
+}
+
+/// <summary>The light the party carries in an area; <see cref="Lit"/> is null where the scene's default rule decides.</summary>
+public sealed record AreaCarriedLight(string Color, float Intensity, float Range, float Decay, bool Shadows, bool? Lit);
+
+/// <summary>Evaluated open-sky state for a first-person outdoor area.</summary>
 public sealed record AreaSky(
     bool HasSky,
     string? Color,
-    string? Horizon);
+    string? Horizon,
+    bool HasPanorama = false,
+    float Light = 0,
+    string? NightColor = null,
+    bool HasNightPanorama = false);
 
 /// <summary>Resolved Fog of War visibility for an area's map and minimap.</summary>
 public sealed record AreaMapVisibility(
@@ -87,7 +106,7 @@ public sealed partial class CampaignRunner
             return new AreaSky(false, null, null);
         }
 
-        string color = sky.GetProperty("color").GetString()!;
+        string? color = sky.TryGetProperty("color", out JsonElement colorEl) ? colorEl.GetString() : null;
         string? horizon = sky.TryGetProperty("horizon", out JsonElement horizonEl) ? horizonEl.GetString() : null;
         if (sky.TryGetProperty("when", out JsonElement overrides))
         {
@@ -107,7 +126,17 @@ public sealed partial class CampaignRunner
             }
         }
 
-        return new AreaSky(true, color, horizon);
+        bool panorama = sky.TryGetProperty("panorama", out _);
+        float light = sky.TryGetProperty("light", out JsonElement lightEl) ? (float)lightEl.GetDouble() : 0f;
+        string? nightColor = null;
+        bool nightPanorama = false;
+        if (sky.TryGetProperty("night", out JsonElement night))
+        {
+            nightColor = night.TryGetProperty("color", out JsonElement nightColorEl) ? nightColorEl.GetString() : null;
+            nightPanorama = night.TryGetProperty("panorama", out _);
+        }
+
+        return new AreaSky(true, color, horizon, panorama, light, nightColor, nightPanorama);
     }
     /// <summary>
     /// Evaluates <c>area.lighting</c> (ambient brightness, optional conditional tint, base/torch light radius,
@@ -179,7 +208,59 @@ public sealed partial class CampaignRunner
             EffectiveRadius: effectiveRadius,
             HasTorch: hasTorch,
             LineOfSight: los,
-            VisibleCells: visibleCells);
+            VisibleCells: visibleCells,
+            Sun: EvaluateSun(targetArea, lighting),
+            Carried: EvaluateCarried(targetArea, lighting));
+    }
+
+    private AreaSun? EvaluateSun(Definition area, JsonElement lighting)
+    {
+        if (!lighting.TryGetProperty("sun", out JsonElement sun))
+        {
+            return null;
+        }
+
+        string color = sun.TryGetProperty("color", out JsonElement colorEl) ? colorEl.GetString()! : "#fff2dc";
+        float intensity = sun.TryGetProperty("intensity", out _)
+            ? Math.Max(0f, (float)Evaluate(area, "$.lighting.sun.intensity", null).Number)
+            : 2.2f;
+        bool shadows = sun.TryGetProperty("shadows", out JsonElement shadowsEl) && shadowsEl.GetBoolean();
+        if (sun.TryGetProperty("direction", out JsonElement direction))
+        {
+            float x = (float)direction[0].GetDouble();
+            float y = (float)direction[1].GetDouble();
+            float z = (float)direction[2].GetDouble();
+            float length = MathF.Sqrt((x * x) + (y * y) + (z * z));
+            return new AreaSun(color, intensity, x / length, y / length, z / length, 1f, shadows);
+        }
+
+        // By the hour: up at 6 in the east, highest at 12, down at 18 in the west, leaning a little to the south.
+        double hour = (double)Evaluate(area, "$.lighting.sun.time", null).Number;
+        hour = ((hour % 24) + 24) % 24;
+        double arc = (hour - 6) / 12;
+        float elevation = arc is > 0 and < 1 ? (float)Math.Sin(arc * Math.PI) : 0f;
+        double angle = Math.Clamp(arc, 0, 1) * Math.PI;
+        float towardX = (float)Math.Cos(angle);
+        float towardY = Math.Max(elevation, 0.05f);
+        const float towardZ = 0.35f;
+        float norm = MathF.Sqrt((towardX * towardX) + (towardY * towardY) + (towardZ * towardZ));
+        return new AreaSun(color, intensity, -towardX / norm, -towardY / norm, -towardZ / norm, elevation, shadows);
+    }
+
+    private AreaCarriedLight? EvaluateCarried(Definition area, JsonElement lighting)
+    {
+        if (!lighting.TryGetProperty("carried", out JsonElement carried))
+        {
+            return null;
+        }
+
+        static float Number(JsonElement owner, string name, float fallback) =>
+            owner.TryGetProperty(name, out JsonElement value) ? (float)value.GetDouble() : fallback;
+
+        string color = carried.TryGetProperty("color", out JsonElement colorEl) ? colorEl.GetString()! : "#ffcc8a";
+        bool shadows = carried.TryGetProperty("shadows", out JsonElement shadowsEl) && shadowsEl.GetBoolean();
+        bool? lit = carried.TryGetProperty("when", out _) ? IsTrue(area, "$.lighting.carried.when") : null;
+        return new AreaCarriedLight(color, Number(carried, "intensity", 1.9f), Number(carried, "range", 7f), Number(carried, "decay", 1.4f), shadows, lit);
     }
 
     /// <summary>Whether cell (<paramref name="x"/>, <paramref name="y"/>) is currently visible under <paramref name="lighting"/>.</summary>

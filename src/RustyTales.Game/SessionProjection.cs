@@ -92,6 +92,12 @@ internal static partial class SessionProjection
 
         if (session.Screen != Screen.Title)
         {
+            // The UI sets the cursor mode the campaign asks for; a campaign without one keeps it unlocked.
+            projection["cursorMode"] = session.Campaign is { } campaign
+                && campaign.Json.TryGetProperty("rendering", out JsonElement rendering)
+                && rendering.TryGetProperty("cursor", out JsonElement cursor)
+                ? cursor.GetString()
+                : "unlocked";
             projection["seed"] = session.Seed.ToString(System.Globalization.CultureInfo.InvariantCulture);
             projection["extensions"] = new JsonArray(session.Set!.Extensions.Select(id => (JsonNode)id).ToArray());
         }

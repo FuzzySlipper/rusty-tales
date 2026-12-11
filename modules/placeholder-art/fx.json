@@ -32,7 +32,8 @@
         "range": 3.5,
         "offset": [0, 0.55, 0],
         "flicker_speed": 6.0,
-        "flicker_amount": 0.15
+        "flicker_amount": 0.15,
+        "shadows": true
       }
     ]
   },

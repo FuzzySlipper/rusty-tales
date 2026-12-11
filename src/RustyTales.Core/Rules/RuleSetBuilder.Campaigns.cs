@@ -226,6 +226,16 @@ public sealed partial class RuleSetBuilder
         CheckLootTables();
         CheckClockSteps();
 
+        foreach (Definition campaign in _rules.OfType(DefinitionTypes.Campaign))
+        {
+            if (campaign.Json.TryGetProperty("rendering", out JsonElement rendering)
+                && rendering.TryGetProperty("shadow_budget", out JsonElement budget)
+                && budget.GetInt32() < 0)
+            {
+                Error(campaign, "campaign.rendering", "$.rendering.shadow_budget", "A shadow budget counts shadow layers and can't be negative; 0 means no limit.");
+            }
+        }
+
         foreach (ModuleManifest module in _manifests.Values)
         {
             List<Definition> campaigns = _rules.OfType(DefinitionTypes.Campaign).Where(definition => definition.Module == module.Id).ToList();
@@ -2449,6 +2459,46 @@ public sealed partial class RuleSetBuilder
                 index++;
             }
         }
+
+        if (lighting.TryGetProperty("sun", out JsonElement sun))
+        {
+            CheckLightColor(area, sun, "$.lighting.sun");
+            bool timed = sun.TryGetProperty("time", out _);
+            bool fixedDirection = sun.TryGetProperty("direction", out JsonElement direction);
+            if (timed == fixedDirection)
+            {
+                Error(area, "area.lighting", "$.lighting.sun", "A sun needs either \"time\" (the hour of the day, which places it) or \"direction\" (a fixed [x, y, z]), not both or neither.");
+            }
+            else if (fixedDirection && direction.EnumerateArray().All(component => component.GetDouble() == 0))
+            {
+                Error(area, "area.lighting", "$.lighting.sun.direction", "A sun's direction can't be [0, 0, 0]; give the way its light travels, for example [0.4, -1, 0.3].");
+            }
+        }
+
+        if (lighting.TryGetProperty("carried", out JsonElement carried))
+        {
+            CheckLightColor(area, carried, "$.lighting.carried");
+            if (carried.TryGetProperty("range", out JsonElement range) && range.GetDouble() <= 0)
+            {
+                Error(area, "area.lighting", "$.lighting.carried.range", "A carried light's range is in cells and must be above 0.");
+            }
+
+            foreach (string name in new[] { "intensity", "decay" })
+            {
+                if (carried.TryGetProperty(name, out JsonElement value) && value.GetDouble() < 0)
+                {
+                    Error(area, "area.lighting", $"$.lighting.carried.{name}", $"A carried light's {name} can't be negative.");
+                }
+            }
+        }
+    }
+
+    private void CheckLightColor(Definition area, JsonElement light, string path)
+    {
+        if (light.TryGetProperty("color", out JsonElement colorEl) && colorEl.GetString() is string color && (!IsColor(color) || color.Length == 9))
+        {
+            Error(area, "area.lighting", $"{path}.color", $"'{color}' is not a light colour; write #rgb or #rrggbb.");
+        }
     }
 
     private void CheckAreaSky(Definition area)
@@ -2458,10 +2508,50 @@ public sealed partial class RuleSetBuilder
             return;
         }
 
-        string color = sky.GetProperty("color").GetString()!;
-        if (!IsColor(color))
+        if (sky.TryGetProperty("color", out JsonElement colorEl))
         {
-            Error(area, "area.sky", "$.sky.color", $"'{color}' is not a colour; write #rgb, #rrggbb or #rrggbbaa.");
+            string color = colorEl.GetString()!;
+            if (!IsColor(color))
+            {
+                Error(area, "area.sky", "$.sky.color", $"'{color}' is not a colour; write #rgb, #rrggbb or #rrggbbaa.");
+            }
+        }
+        else if (!sky.TryGetProperty("panorama", out _))
+        {
+            Error(area, "area.sky", "$.sky", "A sky needs a \"color\" or a \"panorama\" to draw.");
+        }
+
+        if (sky.TryGetProperty("night", out JsonElement night))
+        {
+            bool nightColor = night.TryGetProperty("color", out JsonElement nightColorEl);
+            bool nightPanorama = night.TryGetProperty("panorama", out _);
+            if (!nightColor && !nightPanorama)
+            {
+                Error(area, "area.sky", "$.sky.night", "A night sky needs a \"color\", a \"panorama\" or both.");
+            }
+
+            if (nightColor && nightColorEl.GetString() is string c && (!IsColor(c) || c.Length == 9))
+            {
+                Error(area, "area.sky", "$.sky.night.color", $"'{c}' is not a sky colour; write #rgb or #rrggbb.");
+            }
+
+            if (nightPanorama && !sky.TryGetProperty("panorama", out _))
+            {
+                Error(area, "area.sky", "$.sky.night.panorama", "A night panorama blends with the day one; give the sky a \"panorama\" too, or a night \"color\" instead.");
+            }
+
+            bool timedSun = area.Json.TryGetProperty("lighting", out JsonElement lighting)
+                && lighting.TryGetProperty("sun", out JsonElement sun)
+                && sun.TryGetProperty("time", out _);
+            if (!timedSun)
+            {
+                Error(area, "area.sky", "$.sky.night", "A night sky follows the hour of the area's sun; give the area lighting.sun.time, or leave the night out.");
+            }
+        }
+
+        if (sky.TryGetProperty("light", out JsonElement light) && light.GetDouble() < 0)
+        {
+            Error(area, "area.sky", "$.sky.light", "The sky's light can't be negative; 0 turns it off.");
         }
 
         if (sky.TryGetProperty("horizon", out JsonElement horizonEl))

@@ -342,8 +342,15 @@ public static partial class DefinitionTypes
 
     internal static readonly ObjectKind AreaSkyFieldKind = new(
     [
-        new("color", new TextKind(), true, "Default zenith sky color as #rgb, #rrggbb or #rrggbbaa (for example \"#5ca4e8\"); setting sky on a first_person area omits the dungeon ceiling and renders an open sky."),
-        new("horizon", new TextKind(), false, "Optional horizon band color as #rgb, #rrggbb or #rrggbbaa (for example \"#c8e4ff\")."),
+        new("color", new TextKind(), false, "Sky color as #rgb, #rrggbb or #rrggbbaa (for example \"#5ca4e8\"), drawn behind the world where no panorama is; setting sky on a first_person area omits the dungeon ceiling and renders an open sky. A sky needs a color or a panorama."),
+        new("horizon", new TextKind(), false, "Optional haze color toward the horizon as #rgb, #rrggbb or #rrggbbaa (for example \"#c8e4ff\"), drawn by the Engine atmosphere."),
+        new("panorama", new ReferenceKind("asset", "picture"), false, "Optional equirectangular sky panorama (an image asset) the Engine draws behind the world instead of the plain color."),
+        new("light", new NumberKind(), false, "How strongly the sky itself lights the world from above (>= 0; defaults to 0, off)."),
+        new("night", new ObjectKind(
+        [
+            new("color", new TextKind(), false, "Night sky color as #rgb or #rrggbb."),
+            new("panorama", new ReferenceKind("asset", "picture"), false, "Night sky panorama, blended with the day panorama; needs the sky's own panorama."),
+        ]), false, "Optional night sky the Engine blends to as the area's timed sun sets (see lighting.sun.time); give a color, a panorama or both."),
         new("when", new ListKind(new ObjectKind(
         [
             new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), true, "Guard expression; first matching entry overrides the sky and optional horizon color."),
@@ -369,6 +376,25 @@ public static partial class DefinitionTypes
         new("west", AreaExitSideKind, false, "Sector crossed into when stepping past the west border (x < 0)."),
     ]);
 
+    internal static readonly ObjectKind AreaSunFieldKind = new(
+    [
+        new("color", new TextKind(), false, "Sunlight color as #rgb or #rrggbb (defaults to #fff2dc); it warms toward the horizon."),
+        new("intensity", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "Sunlight strength at noon, evaluated live (>= 0; defaults to 2.2, the strength of the default key light it replaces)."),
+        new("time", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "The hour of the day (0 to 24) evaluated live, for example \"(6 + campaign.steps / 4) % 24\": the sun rises in the east at 6, is highest at 12 and sets in the west at 18, and is off at night. Give time or direction."),
+        new("direction", new ListKind(new NumberKind(), 3), false, "A fixed [x, y, z] direction the light travels (x east, y up, z south; for example [0.4, -1, 0.3]). Give time or direction."),
+        new("shadows", new BooleanKind(), false, "If true, the sun casts shadows while the campaign's rendering asks for shadows."),
+    ]);
+
+    internal static readonly ObjectKind AreaCarriedLightFieldKind = new(
+    [
+        new("color", new TextKind(), false, "Light color as #rgb or #rrggbb (defaults to #ffcc8a)."),
+        new("intensity", new NumberKind(), false, "Light strength (>= 0; defaults to 1.9)."),
+        new("range", new NumberKind(), false, "Reach in cells (> 0; defaults to 7)."),
+        new("decay", new NumberKind(), false, "Falloff with distance (>= 0; 0 is none, 2 is physical; defaults to 1.4)."),
+        new("shadows", new BooleanKind(), false, "If true, the carried light casts shadows while the campaign's rendering asks for shadows."),
+        new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Guard expression; the light is lit while true. Without it, the default rule for the party's torch applies."),
+    ]);
+
     internal static readonly ObjectKind AreaLightingFieldKind = new(
     [
         new("ambient", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "Ambient brightness expression evaluated live (0.0 pitch dark to 1.0 full bright; defaults to 1.0)."),
@@ -380,7 +406,10 @@ public static partial class DefinitionTypes
         new("light_radius", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "Optional base visibility/light radius in tiles (0 means full map visibility)."),
         new("torch_radius", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "Optional visibility/light radius used instead of light_radius while any active party member has a \"light\"-tagged condition or equipped item."),
         new("los", new BooleanKind(), false, "If true, enables tile-based overhead line-of-sight visibility using tile blocks_sight flags and map walls."),
+        new("sun", AreaSunFieldKind, false, "Optional sun (or moon): a directional light, placed by the hour of the day or by a fixed direction, that may cast shadows."),
+        new("carried", AreaCarriedLightFieldKind, false, "Optional light the party carries at its eye (a torch or lantern): its color, strength, reach, falloff and shadows, and when it is lit. Without it the party carries a plain warm torch in first-person areas without open daylight, and in overhead areas while a member carries a light."),
     ]);
+
 
     internal static readonly ObjectKind TileOnStepFieldKind = new(
     [
@@ -576,9 +605,18 @@ public static partial class DefinitionTypes
           ],
           "doors": [ { "id": "gate", "at": [1, 0], "facing": "south", "key": "classic:key" } ],
           "cells": [ { "at": [1, 1], "event": "gate", "once": true } ],
+          "lighting": { "ambient": "0.4", "carried": { "color": "#ffc68a", "range": 5, "decay": 1.6 } },
           "entries": { "start": { "at": [0, 0], "facing": "east" } }
         }
         """);
+
+    internal static readonly ObjectKind CampaignRenderingFieldKind = new(
+    [
+        new("shadows", new BooleanKind(), false, "If true, lights that ask for shadows (a sun, a carried light or an FX light with \"shadows\") cast them; a campaign without it pays nothing for shadows."),
+        new("shadow_budget", new IntegerKind(), false, "Most shadow layers drawn at once (>= 0; 0 for no limit; a point light takes 6, a sun 4)."),
+        new("ambient_occlusion", new EnumKind(["off", "screen_space"]), false, "Ambient occlusion darkening creases and corners (defaults to off)."),
+        new("cursor", new EnumKind(["unlocked", "confined"]), false, "The mouse cursor while playing: \"unlocked\" (the default) moves freely in and out of the window; \"confined\" keeps it inside the game window."),
+    ]);
 
     public static DefinitionType Campaign { get; } = new(
         "campaign",
@@ -617,6 +655,7 @@ public static partial class DefinitionTypes
                 new("event", new ReferenceKind("event"), false, "Optional event to open immediately on return (for example a tavern event to assemble a rescue party)."),
                 new("text", new TextKind(), false, "Optional narration shown when the fallen party is left in the dungeon."),
             ]), false, "Optional non-fatal party wipe policy: when the party loses a combat without an authored on_lose chain, defeated party members remain stranded at their dungeon cell and control returns to the town hub so a rescue party can recover them."),
+            new("rendering", CampaignRenderingFieldKind, false, "Optional renderer features this campaign asks for (shadows, ambient occlusion), applied as the game's defaults when it starts; a player's own video options win."),
             new("combat_presentation", new EnumKind(["tactical", "first_person", "side_view"]), false, "Default combat framing for this campaign (\"tactical\", \"first_person\" or \"side_view\"), overriding the combat definition's presentation when set."),
             new("combat_layout", new EnumKind(["open", "from_area"]), false, "Default battlefield layout source for encounters without explicit terrain/tilemap: \"open\" (default) or \"from_area\" (project local dungeon corridors/doorways or overhead tilemap slices onto the tactical field)."),
             new("fog_of_war", new EnumKind(["explored", "none"]), false, "Default map/minimap Fog of War mode for areas without an explicit fog_of_war field: \"explored\" (the default) or \"none\"."),
@@ -637,6 +676,7 @@ public static partial class DefinitionTypes
           "name": "The Crypt",
           "start": { "area": "hall", "entry": "start" },
           "party": { "min": 1, "max": 6 },
+          "rendering": { "shadows": true, "shadow_budget": 24 },
           "codex": [
             {
               "id": "crypt_quest",

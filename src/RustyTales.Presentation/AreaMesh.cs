@@ -506,26 +506,6 @@ public static class AreaMesh
     }
 
     /// <summary>
-    /// Builds an inward-facing unlit perimeter horizon band surrounding an open-sky outdoor sector
-    /// so the lower sky shows a distinct horizon tint meeting the upper zenith clear color.
-    /// </summary>
-    public static AreaGeometry HorizonBand(int width, int height, float margin = 20f, float bottomY = -8.0f, float topY = 3.2f)
-    {
-        Builder textured = new();
-        Builder plain = new();
-        float minX = -margin;
-        float maxX = width + margin;
-        float minZ = -margin;
-        float maxZ = height + margin;
-        // North wall (faces +Z inward), South wall (faces -Z inward), West wall (faces +X inward), East wall (faces -X inward).
-        plain.VerticalQuad(minX, maxX, bottomY, topY, minZ, Vector3.UnitZ, 0, 0, 1, 1);
-        plain.VerticalQuad(minX, maxX, bottomY, topY, maxZ, -Vector3.UnitZ, 0, 0, 1, 1);
-        plain.SideQuad(minX, minZ, maxZ, bottomY, topY, Vector3.UnitX, 0, 0, 1, 1);
-        plain.SideQuad(maxX, minZ, maxZ, bottomY, topY, -Vector3.UnitX, 0, 0, 1, 1);
-        return Builder.Join(textured, plain);
-    }
-
-    /// <summary>
     /// Builds a single batched plain-material shadow mask quad mesh covering every overhead cell
     /// not present in <paramref name="visibleCells"/> (out-of-radius or occluded by overhead LOS).
     /// </summary>

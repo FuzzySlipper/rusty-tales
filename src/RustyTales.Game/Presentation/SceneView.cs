@@ -26,7 +26,6 @@ internal sealed class SceneView : IDisposable
 {
     private static readonly Transform Placed = new(Vector3.Zero, Quaternion.Identity, Vector3.One);
 
-    private static readonly Color DefaultBackgroundColor = new(0.004f, 0.004f, 0.008f, 1);
     private const double EyeHeight = 0.5;
     private const double FieldOfView = 70;
     private const double OverheadPitch = 72;
@@ -43,13 +42,10 @@ internal sealed class SceneView : IDisposable
     private readonly SceneArt _art;
     private readonly SceneRenderers _renderers;
     private readonly ulong _backdropObject;
-    private readonly ulong _horizonObject;
     // What an area shows is numbered from the start of these blocks each step, so the same things keep their IDs.
     private readonly IdBlock _projectileIds;
     private readonly IdBlock _plateIds;
     private readonly IdBlock _floorItemIds;
-    private readonly ulong _hemisphereLightId;
-    private readonly ulong _torchLightId;
     private readonly Camera _camera;
     private readonly Material _plain;
     private readonly Material _partyProjectileMaterial;
@@ -67,8 +63,7 @@ internal sealed class SceneView : IDisposable
     private readonly Appearance _floorItemAppearance;
     private readonly Appearance _plateAppearance;
     private readonly Appearance _platePressedAppearance;
-    private readonly Light _hemisphereLight;
-    private readonly Light _torchLight;
+    private readonly SceneLights _lights;
     private readonly CombatScene _combat;
     private readonly Paperdoll _paperdoll;
     private bool _showingPaperdoll;
@@ -79,19 +74,10 @@ internal sealed class SceneView : IDisposable
     private ulong? _viewRevision;
     private bool _showingArea;
     private bool _showingOverhead;
-    private bool _isDark;
-    private bool _firstPersonDaylight;
-    private string? _lightKey;
-    private string? _skyKey;
-    private bool _overheadTorchEnabled;
-    private Vector3 _overheadTorchColor = new(1.0f, 0.80f, 0.54f);
-    private float _overheadTorchIntensity = 1.9f;
-    private float _overheadTorchRange = 7.0f;
     private AreaLayout? _overheadLayout;
     private IAreaRenderer? _areaRenderer;
     private string? _areaKey;
     private string? _figuresKey;
-    private string? _horizonKey;
     private string? _cameraAreaId;
     private Vector3 _cameraFrom;
     private Vector3 _cameraTo;
@@ -99,9 +85,6 @@ internal sealed class SceneView : IDisposable
     private double _yawTo;
     private int _cameraTweenStep;
     private bool _hasCameraPose;
-    private MeshResource? _horizonMesh;
-    private Appearance? _horizon;
-    private Material? _horizonMaterial;
     private IFigure? _partyLeader;
     private string? _partyLeaderKey;
     private bool _partyLeaderFacingRight = true;
@@ -131,12 +114,9 @@ internal sealed class SceneView : IDisposable
         _art = new SceneArt(engine, library);
         _renderers = renderers.Open(new SceneServices(engine, _ids, _art));
         _backdropObject = _ids.Objects.Take();
-        _horizonObject = _ids.Objects.Take();
         _projectileIds = _ids.Objects.Reserve(10_000);
         _plateIds = _ids.Objects.Reserve(10_000);
         _floorItemIds = _ids.Objects.Reserve(10_000);
-        _hemisphereLightId = _ids.Lights.Take();
-        _torchLightId = _ids.Lights.Take();
         _camera = engine.CameraView.CreateCamera(Camera(new CameraPose(Vector3.Zero, 0, 0)));
         engine.CameraView.SetActiveCamera(_camera);
         // The camera draws over the panels' view element wherever the layout puts it; the whole window until a page anchors it.
@@ -158,29 +138,7 @@ internal sealed class SceneView : IDisposable
         _floorItemAppearance = engine.Graphics.CreateMeshAppearance(_floorItemMesh);
         _plateAppearance = engine.Graphics.CreateMeshAppearance(_plateMesh);
         _platePressedAppearance = engine.Graphics.CreateMeshAppearance(_platePressedMesh);
-        // Hemisphere lighting illuminates both upward-facing floors and downward-facing dungeon ceilings.
-        _hemisphereLight = engine.Graphics.CreateLight(new LightRequest(
-            _hemisphereLightId,
-            false,
-            0,
-            new LightDescriptor(
-                LightKind.Hemisphere,
-                new Vector3(0.86f, 0.82f, 0.76f),
-                0.65f,
-                true,
-                Vector3.Zero,
-                -Vector3.UnitY,
-                false,
-                0,
-                0,
-                0,
-                0,
-                LightShadowIntent.Disabled,
-                0,
-                0,
-                false,
-                new Vector3(0.76f, 0.68f, 0.60f))));
-        _torchLight = engine.Graphics.CreateLight(TorchRequest(_torchLightId, false, Vector3.Zero));
+        _lights = new SceneLights(engine, _ids, _art);
         _frames = new PlaybackFrames(engine.Graphics);
         _fx = new EnvironmentalFx(engine, _ids);
         _fxPreview = new FxPreviewStage(engine, _ids, _fx);
@@ -218,6 +176,7 @@ internal sealed class SceneView : IDisposable
     public void Show(GameSession session)
     {
         _activeSession = session;
+        _lights.ShowCampaign(session.Campaign);
         List<AppearanceFact> facts = [];
         List<MeshJointAttachment> jointAttachments = [];
         bool paperdoll = false;
@@ -237,15 +196,10 @@ internal sealed class SceneView : IDisposable
                 _paperdoll.Hide();
             }
 
-            ApplyLighting(false, null);
-            ApplySky(false, true, new AreaSky(false, null, null), null, facts);
-            _firstPersonDaylight = false;
-            _overheadTorchEnabled = false;
-            RetireHorizon();
+            _lights.ShowNeutral();
             StopPicture();
             _vignette.Stop();
             RetirePartyLeader();
-            UpdateTorch(false, Vector3.Zero);
             _hasCameraPose = false;
             _cameraAreaId = null;
 
@@ -303,12 +257,9 @@ internal sealed class SceneView : IDisposable
                 bool dark = runner.IsDarkAtParty();
                 AreaLighting lighting = runner.EvaluateLighting(state.Area);
                 AreaSky sky = runner.EvaluateSky(state.Area);
-                ApplyLighting(dark, lighting);
                 bool isOverhead = AutoTiler.ViewOf(state.Area) == "overhead" && rules.AreaTilemaps.ContainsKey(state.Area);
                 _showingOverhead = isOverhead;
-                _firstPersonDaylight = !isOverhead && sky.HasSky && !dark && (!lighting.HasLighting || lighting.Ambient >= 0.7f);
-
-                ApplySky(dark, isOverhead, sky, runner.PlayerMap(state.Area), facts);
+                _lights.ShowArea(rules, session.Set, state.Area, dark, isOverhead, lighting, sky);
                 SceneFacts scene = new(facts, jointAttachments);
                 AreaLayout layout = ShowArea(new AreaScene(rules, session.Set, runner, state.Area, isOverhead ? AreaViewMode.Overhead : AreaViewMode.FirstPerson, dark, lighting), scene);
                 _overheadLayout = isOverhead ? layout : null;
@@ -321,13 +272,12 @@ internal sealed class SceneView : IDisposable
                 if (isOverhead)
                 {
                     SetOverheadCamera(state.Area.QualifiedId, new Vector3(state.X + 0.5f, 0f, state.Y + 0.5f), state.Facing);
-                    ConfigureOverheadTorch(dark, lighting, CurrentCameraEye());
+                    _lights.Carry(CurrentCameraEye());
                     ShowPartyLeader(rules, session.Set, runner, state, facts, jointAttachments);
                     FitOverheadCamera(force: true);
                 }
                 else
                 {
-                    _overheadTorchEnabled = false;
                     RetirePartyLeader();
                     SetFirstPersonCamera(state.Area.QualifiedId, new Vector3(state.X + 0.5f, (float)EyeHeight, state.Y + 0.5f), (int)state.Facing * 90);
                 }
@@ -405,15 +355,10 @@ internal sealed class SceneView : IDisposable
 
         if (!_showingArea)
         {
-            ApplyLighting(false, null);
-            ApplySky(false, true, new AreaSky(false, null, null), null, facts);
-            _firstPersonDaylight = false;
-            _overheadTorchEnabled = false;
-            RetireHorizon();
+            _lights.ShowNeutral();
             StopPicture();
             _vignette.Stop();
             RetirePartyLeader();
-            UpdateTorch(false, Vector3.Zero);
             _hasCameraPose = false;
             _cameraAreaId = null;
         }
@@ -544,7 +489,7 @@ internal sealed class SceneView : IDisposable
             _cameraTweenStep = CameraTweenSteps;
             _hasCameraPose = true;
             _engine.CameraView.UpdateCamera(new CameraUpdateRequest(_camera, Camera(new CameraPose(targetEye, 0, targetYaw))));
-            UpdateTorch(true, targetEye);
+            _lights.Carry(targetEye);
             return;
         }
 
@@ -552,7 +497,7 @@ internal sealed class SceneView : IDisposable
         double currentYaw = CurrentCameraYaw();
         if (Vector3.DistanceSquared(currentEye, targetEye) < 1e-6f && Math.Abs(ShortestAngleDelta(currentYaw, targetYaw)) < 1e-4)
         {
-            UpdateTorch(true, currentEye);
+            _lights.Carry(currentEye);
             return;
         }
 
@@ -573,7 +518,7 @@ internal sealed class SceneView : IDisposable
         _cameraTweenStep++;
         Vector3 eye = CurrentCameraEye();
         _engine.CameraView.UpdateCamera(new CameraUpdateRequest(_camera, Camera(new CameraPose(eye, 0, CurrentCameraYaw()))));
-        UpdateTorch(true, eye);
+        _lights.Carry(eye);
     }
 
     private void SetOverheadCamera(string areaId, Vector3 targetGround, Facing facing)
@@ -626,10 +571,7 @@ internal sealed class SceneView : IDisposable
         _cameraTweenStep++;
         FitOverheadCamera(force: true);
         Vector3 spot = CurrentCameraEye();
-        if (_overheadTorchEnabled)
-        {
-            UpdateOverheadTorchPosition(spot);
-        }
+        _lights.Carry(spot);
 
         if (_partyLeader is not IFigure leader)
         {
@@ -762,247 +704,6 @@ internal sealed class SceneView : IDisposable
         _partyLeaderKey = null;
     }
 
-    private void ApplyLighting(bool dark, AreaLighting? lighting)
-    {
-        _isDark = dark;
-        float intensity;
-        float exposure;
-        Vector3 skyColor;
-        Vector3 groundColor;
-        if (dark)
-        {
-            intensity = 0.02f;
-            exposure = 1.0f;
-            skyColor = new Vector3(0.86f, 0.82f, 0.76f);
-            groundColor = new Vector3(0.76f, 0.68f, 0.60f);
-        }
-        else if (lighting is { HasLighting: true })
-        {
-            float clamped = Math.Clamp(lighting.Ambient, 0f, 1f);
-            intensity = 0.02f + (MathF.Pow(clamped, 1.6f) * 0.63f);
-            exposure = 0.14f + (clamped * 0.86f);
-            if (TryParseHexColor(lighting.Tint, out Vector3 tint))
-            {
-                skyColor = tint;
-                groundColor = tint * 0.85f;
-            }
-            else
-            {
-                skyColor = new Vector3(0.86f, 0.82f, 0.76f);
-                groundColor = new Vector3(0.76f, 0.68f, 0.60f);
-            }
-        }
-        else
-        {
-            intensity = 0.65f;
-            exposure = 1.0f;
-            skyColor = new Vector3(0.86f, 0.82f, 0.76f);
-            groundColor = new Vector3(0.76f, 0.68f, 0.60f);
-        }
-
-        string key = $"{intensity:F3}|{exposure:F3}|{skyColor.X:F3},{skyColor.Y:F3},{skyColor.Z:F3}|{groundColor.X:F3},{groundColor.Y:F3},{groundColor.Z:F3}";
-        if (key == _lightKey)
-        {
-            return;
-        }
-
-        _lightKey = key;
-        _engine.CameraView.SetToneMapping(new ToneMappingRequest(ToneMappingOperator.None, exposure));
-        _engine.Graphics.UpdateLight(new LightUpdateRequest(_hemisphereLight, new LightRequest(
-            _hemisphereLightId,
-            false,
-            0,
-            new LightDescriptor(
-                LightKind.Hemisphere,
-                skyColor,
-                intensity,
-                true,
-                Vector3.Zero,
-                -Vector3.UnitY,
-                false,
-                0,
-                0,
-                0,
-                0,
-                LightShadowIntent.Disabled,
-                0,
-                0,
-                false,
-                groundColor))));
-    }
-
-    private void ConfigureOverheadTorch(bool dark, AreaLighting lighting, Vector3 spot)
-    {
-        if (dark || !lighting.HasLighting || !lighting.HasTorch)
-        {
-            _overheadTorchEnabled = false;
-            UpdateTorch(false, Vector3.Zero);
-            return;
-        }
-
-        _overheadTorchEnabled = true;
-        _overheadTorchColor = new Vector3(1.0f, 0.70f, 0.28f);
-        _overheadTorchIntensity = Math.Clamp(((1f - lighting.Ambient) * 14.0f) + 1.5f, 1.5f, 15.0f);
-        _overheadTorchRange = lighting.EffectiveRadius > 0
-            ? Math.Max(3.5f, (lighting.EffectiveRadius * 1.45f) + 1.0f)
-            : 7.5f;
-
-        UpdateOverheadTorchPosition(spot);
-    }
-
-    private void UpdateOverheadTorchPosition(Vector3 spot)
-    {
-        Vector3 position = new(spot.X, 1.9f, spot.Z);
-        _engine.Graphics.UpdateLight(new LightUpdateRequest(_torchLight, new LightRequest(
-            _torchLightId,
-            false,
-            0,
-            new LightDescriptor(
-                LightKind.Point,
-                _overheadTorchColor,
-                _overheadTorchIntensity,
-                true,
-                position,
-                -Vector3.UnitY,
-                true,
-                _overheadTorchRange,
-                1.5f,
-                0,
-                0,
-                LightShadowIntent.Disabled))));
-    }
-
-    private static bool TryParseHexColor(string? hex, out Vector3 rgb)
-    {
-        rgb = Vector3.One;
-        if (string.IsNullOrWhiteSpace(hex) || hex[0] != '#')
-        {
-            return false;
-        }
-
-        string body = hex[1..];
-        if (body.Length == 3
-            && int.TryParse(body[0..1], System.Globalization.NumberStyles.HexNumber, null, out int r3)
-            && int.TryParse(body[1..2], System.Globalization.NumberStyles.HexNumber, null, out int g3)
-            && int.TryParse(body[2..3], System.Globalization.NumberStyles.HexNumber, null, out int b3))
-        {
-            rgb = new Vector3((r3 * 17) / 255f, (g3 * 17) / 255f, (b3 * 17) / 255f);
-            return true;
-        }
-
-        if ((body.Length == 6 || body.Length == 8)
-            && int.TryParse(body[0..2], System.Globalization.NumberStyles.HexNumber, null, out int r6)
-            && int.TryParse(body[2..4], System.Globalization.NumberStyles.HexNumber, null, out int g6)
-            && int.TryParse(body[4..6], System.Globalization.NumberStyles.HexNumber, null, out int b6))
-        {
-            rgb = new Vector3(r6 / 255f, g6 / 255f, b6 / 255f);
-            return true;
-        }
-
-        return false;
-    }
-
-    private void ApplySky(bool dark, bool isOverhead, AreaSky sky, AreaMap? map, List<AppearanceFact> facts)
-    {
-        Vector3 skySrgb = default;
-        bool openSky = !dark && !isOverhead && sky.HasSky && TryParseHexColor(sky.Color, out skySrgb);
-        Color targetBg = openSky
-            ? new Color(SrgbToLinear(skySrgb.X), SrgbToLinear(skySrgb.Y), SrgbToLinear(skySrgb.Z), 1f)
-            : DefaultBackgroundColor;
-        string bgKey = $"{targetBg.R:F4},{targetBg.G:F4},{targetBg.B:F4}";
-        if (bgKey != _skyKey)
-        {
-            _skyKey = bgKey;
-            _engine.CameraView.SetBackgroundColor(new SetBackgroundColorRequest(targetBg));
-        }
-
-        if (openSky && map is not null && TryParseHexColor(sky.Horizon, out Vector3 horizonSrgb))
-        {
-            Color horColor = new(SrgbToLinear(horizonSrgb.X), SrgbToLinear(horizonSrgb.Y), SrgbToLinear(horizonSrgb.Z), 1f);
-            string hKey = $"{map.Width}x{map.Height}|{horColor.R:F4},{horColor.G:F4},{horColor.B:F4}";
-            if (hKey != _horizonKey)
-            {
-                RetireHorizon();
-                _horizonKey = hKey;
-                AreaGeometry horGeo = AreaMesh.HorizonBand(map.Width, map.Height);
-                _horizonMaterial = _engine.Graphics.CreateMaterial(new MaterialRequest(
-                    horColor,
-                    default,
-                    1.0f,
-                    new Color(1, 1, 1, 1),
-                    Vector3.Zero,
-                    0,
-                    false) with { Unlit = true });
-                _horizonMesh = _engine.Graphics.CreateMeshResource(new MeshResourceCreateRequest(
-                    horGeo.Positions,
-                    horGeo.Normals,
-                    horGeo.Uvs,
-                    horGeo.Indices,
-                    horGeo.Groups.Select(group => new MeshGroup(group.Slot, group.Start, group.Count)).ToArray(),
-                    horGeo.Groups.Select(group => new MeshMaterialBinding(group.Slot, _horizonMaterial)).ToArray()));
-                _horizon = _engine.Graphics.CreateMeshAppearance(_horizonMesh);
-            }
-
-            if (_horizon is not null)
-            {
-                facts.Add(new AppearanceFact(_horizonObject, false, 0, Placed, _horizon, true, RenderLayer.Scene));
-            }
-        }
-        else
-        {
-            RetireHorizon();
-        }
-    }
-
-    private void RetireHorizon()
-    {
-        if (_horizon is not null)
-        {
-            _retired.Add(_horizon);
-            _retired.Add(_horizonMesh!);
-        }
-
-        if (_horizonMaterial is not null)
-        {
-            _retired.Add(_horizonMaterial);
-        }
-
-        _horizon = null;
-        _horizonMesh = null;
-        _horizonMaterial = null;
-        _horizonKey = null;
-    }
-
-    private static float SrgbToLinear(float c) => c <= 0.04045f ? c / 12.92f : MathF.Pow((c + 0.055f) / 1.055f, 2.4f);
-
-    private void UpdateTorch(bool enabled, Vector3 eye)
-    {
-        bool lit = enabled && !_isDark && !_firstPersonDaylight;
-        Vector3 position = lit ? eye + new Vector3(0, 0.1f, 0) : Vector3.Zero;
-        _engine.Graphics.UpdateLight(new LightUpdateRequest(_torchLight, TorchRequest(_torchLightId, lit, position)));
-    }
-
-    private static LightRequest TorchRequest(ulong torchLightId, bool enabled, Vector3 position)
-    {
-        return new LightRequest(
-            torchLightId,
-            false,
-            0,
-            new LightDescriptor(
-                LightKind.Point,
-                new Vector3(1.0f, 0.80f, 0.54f),
-                1.9f,
-                enabled,
-                position,
-                -Vector3.UnitZ,
-                true,
-                7.0f,
-                1.4f,
-                0,
-                0,
-                LightShadowIntent.Disabled));
-    }
-
     private Vector3 CurrentCameraEye()
     {
         float eased = EaseOutCubic((float)_cameraTweenStep / CameraTweenSteps);
@@ -1078,12 +779,10 @@ internal sealed class SceneView : IDisposable
         StopPicture();
         RetirePartyLeader();
         RetireAreaFigures();
-        RetireHorizon();
         ReleaseRetired();
         _renderers.Dispose();
         _art.Dispose();
-        _torchLight.Dispose();
-        _hemisphereLight.Dispose();
+        _lights.Dispose();
         _partyProjectileAppearance.Dispose();
         _hostileProjectileAppearance.Dispose();
         _floorItemAppearance.Dispose();

@@ -197,8 +197,16 @@ export function mountProductUi(root, context) {
   arrange();
 
   let shownScreen = null;
+  let cursorMode = 'unlocked';
   const render = (projection) => {
     lastView = projection;
+    // A campaign may keep the cursor inside the window; the title and an unset campaign leave it free.
+    const wantedCursor = projection.cursorMode ?? 'unlocked';
+    if (wantedCursor !== cursorMode) {
+      cursorMode = wantedCursor;
+      context?.ui?.setCursorMode?.(cursorMode);
+    }
+
     videoSkip.hidden = !projection.video?.active;
     workbench.render(projection);
     applySkin(projection.skin);

@@ -99,6 +99,16 @@ export function createOverlay(send, ui) {
     }
   };
 
+  // The Engine's video options: a player's choice wins over what the campaign asks for, and
+  // "Game default" returns to the campaign's value. It talks to the product host itself.
+  const video = element('div', { class: 'gb-video-options' });
+  import('@rusty-engine/video-options')
+    .then(({ mountVideoOptions }) => mountVideoOptions(video, {
+      title: '',
+      hide: ['clusteredLighting', 'gpuCulling', 'occlusionCulling'],
+    }))
+    .catch(() => video.replaceChildren(element('small', {}, 'Video options are unavailable on this host.')));
+
   // Built once: moving a control between containers would drop a drag or a focus in progress.
   const settings = element('div', { class: 'gb-settings' },
     element('h3', {}, 'Sound and look'),
@@ -109,6 +119,8 @@ export function createOverlay(send, ui) {
       element('label', { class: 'gb-slider-field' }, element('span', { class: 'gb-slider-label' }, 'UI'), uiVolume.input, uiVolume.shown),
       element('label', { class: 'gb-slider-field' }, element('span', { class: 'gb-slider-label' }, 'Interface scale'), uiScale, uiScaleShown),
       element('label', { class: 'gb-slider-field gb-slider-select' }, element('span', { class: 'gb-slider-label' }, 'Skin'), skinPick)),
+    element('h3', {}, 'Video'),
+    video,
     element('h3', {}, 'Layout'),
     layoutRows,
     row(layoutReset));

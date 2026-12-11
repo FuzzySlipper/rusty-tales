@@ -122,6 +122,7 @@ export const BASE_LOOK = `
 .gb-slider-field.gb-slider-select { grid-template-columns: minmax(6.5em, auto) minmax(8em, 1fr); }
 .gb-slider-label { color: var(--gb-text); white-space: nowrap; }
 .gb-slider-field input[type="range"] { width: 100%; min-width: 0; accent-color: var(--gb-accent); margin: 0; padding: 0; border: 0; background: transparent; }
+.gb-video-options .rusty-video-options { --rusty-video-options-background: var(--gb-inset); --rusty-video-options-foreground: var(--gb-text); --rusty-video-options-muted: var(--gb-muted); --rusty-video-options-accent: var(--gb-accent); --rusty-video-options-border: var(--gb-border); font-size: .9em; }
 .gb-slider-value { text-align: right; color: var(--gb-muted); font-family: var(--gb-mono-font); font-size: .88em; font-variant-numeric: tabular-nums; }
 
 /* Form fields */

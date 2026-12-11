@@ -16,6 +16,7 @@ public static partial class DefinitionTypes
         new("offset", new ListKind(new NumberKind(), 3), false, "[x, y, z] offset from the prefab anchor in cells (defaults to [0, 0.7, 0])."),
         new("flicker_speed", new NumberKind(), false, "Flicker oscillation frequency in Hz (>= 0; 0 for steady)."),
         new("flicker_amount", new NumberKind(), false, "Fractional flicker amplitude (0..1; 0 for steady)."),
+        new("shadows", new BooleanKind(), false, "If true, the light casts shadows while the campaign's rendering asks for shadows (a point light takes 6 shadow layers)."),
     ]);
 
     private static readonly ObjectKind PrefabStateKind = new(

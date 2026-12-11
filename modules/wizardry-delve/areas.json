@@ -3,6 +3,10 @@
     "type": "area",
     "id": "catacombs",
     "name": "Catacombs of Ash",
+    "lighting": {
+      "ambient": "0.45",
+      "carried": { "color": "#ffc68a", "intensity": 2.0, "range": 5.5, "decay": 1.6 }
+    },
     "wall_set": "wizardry-art:catacomb_wall",
     "atmosphere": {
       "fog": { "mode": "linear", "color": "#121016", "start": 1.6, "end": 5.5 },

@@ -138,6 +138,35 @@ joints through `MeshJointAttachment`. Core checks a model against its GLB
 (`Rules/GlbModel.cs`, `RuleSetBuilder.Renderers.cs`), and `tales schema
 renderers` lists the kinds.
 
+### Lights, sky and renderer settings
+
+Tales owns every world light: the Game sets
+`RustyEngineProductDefaultWorldLights` to `disabled`, and
+`Scene/SceneLights.cs` keeps the scene's three (a hemisphere fill, a sun and
+the light the party carries) from what `CampaignRunner.EvaluateLighting` and
+`EvaluateSky` read out of an area's `lighting` and `sky`:
+
+- the fill and exposure from `ambient` and `tint`;
+- the sun (`AreaSun`) from `lighting.sun`, placed by `time` (the hour, an
+  expression, so day and night follow whatever the campaign counts) or by a
+  fixed `direction`;
+- the carried light (`AreaCarriedLight`) from `lighting.carried`, else a plain
+  torch in first person and a lantern overhead while a member carries light;
+- the Engine sky: the clear colour or a panorama, blended with `sky.night`
+  as a timed sun sets (`SetSkyBackgroundBlend`), the atmosphere's sun disc
+  and horizon haze (`SetAtmosphere`), and the sky's own light
+  (`SetSkyLight`).
+
+Fog, bloom, wind and precipitation stay with `EnvironmentalFx` (an area's
+`atmosphere`), and placed lights are FX and prefab light layers. Any of
+these lights casts shadows when it says `shadows`, and only while the
+renderer draws shadows: `SceneLights.ShowCampaign` sets the campaign's
+`rendering` (shadows, their budget, ambient occlusion) through
+`RendererSettings.Set` when a campaign opens, and turns them off without
+one. The player's choices in the Engine video options panel, mounted in the
+UI's settings, apply over these; the UI sets the campaign's `cursor` with
+`context.ui.setCursorMode`.
+
 ## Owners
 
 | Path or service | Responsibility |

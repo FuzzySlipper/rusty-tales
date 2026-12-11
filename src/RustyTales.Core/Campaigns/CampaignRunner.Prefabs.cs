@@ -13,7 +13,8 @@ public sealed record ResolvedPrefabLight(
     float OffsetY,
     float OffsetZ,
     float FlickerSpeed,
-    float FlickerAmount);
+    float FlickerAmount,
+    bool Shadows = false);
 
 /// <summary>Resolved spatial ambient sound loop attached to a prefab's active state.</summary>
 public sealed record ResolvedPrefabSound(
@@ -387,7 +388,8 @@ public sealed partial class CampaignRunner
         (float ox, float oy, float oz) = el.TryGetProperty("offset", out _) ? ReadVec3(el, "offset") : (0f, 0.7f, 0f);
         float flickerSpeed = el.TryGetProperty("flicker_speed", out JsonElement fsEl) ? (float)fsEl.GetDouble() : 0f;
         float flickerAmount = el.TryGetProperty("flicker_amount", out JsonElement faEl) ? (float)faEl.GetDouble() : 0f;
-        return new ResolvedPrefabLight(color, intensity, range, ox, oy, oz, flickerSpeed, flickerAmount);
+        bool shadows = el.TryGetProperty("shadows", out JsonElement shEl) && shEl.GetBoolean();
+        return new ResolvedPrefabLight(color, intensity, range, ox, oy, oz, flickerSpeed, flickerAmount, shadows);
     }
 
     private static ResolvedPrefabSound ReadPrefabSound(JsonElement el, Definition soundDef)

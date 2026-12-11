@@ -237,8 +237,8 @@ public sealed class PrefabRenderer : IDisposable
             ulong lid = AllocLightId();
             Vector3 rgb = EnvironmentalFx.ParseRgb(pl.ColorHex);
             Vector3 lOff = new(pl.OffsetX, pl.OffsetY, pl.OffsetZ);
-            Light light = _engine.Graphics.CreateLight(EnvironmentalFx.PointLightRequest(lid, false, worldPos + lOff, rgb, pl.Intensity, pl.Range));
-            lights.Add(new LightSlot(light, lid, lOff, rgb, pl.Intensity, pl.Range, pl.FlickerSpeed, pl.FlickerAmount));
+            Light light = _engine.Graphics.CreateLight(EnvironmentalFx.PointLightRequest(lid, false, worldPos + lOff, rgb, pl.Intensity, pl.Range, pl.Shadows));
+            lights.Add(new LightSlot(light, lid, lOff, rgb, pl.Intensity, pl.Range, pl.FlickerSpeed, pl.FlickerAmount, pl.Shadows));
         }
 
         // State-level attached looping FX definitions (particles, sprites, lights, decals).
@@ -431,9 +431,10 @@ public sealed class PrefabRenderer : IDisposable
                 Vector3 localOff = EnvironmentalFx.OptionalVec3(l, "offset", new Vector3(0f, 0.7f, 0f));
                 float flickerSpeed = EnvironmentalFx.OptionalFloat(l, "flicker_speed", 0f);
                 float flickerAmount = EnvironmentalFx.OptionalFloat(l, "flicker_amount", 0f);
+                bool shadows = l.TryGetProperty("shadows", out JsonElement shadowsEl) && shadowsEl.GetBoolean();
                 ulong lid = AllocLightId();
-                Light light = _engine.Graphics.CreateLight(EnvironmentalFx.PointLightRequest(lid, false, anchor + localOff, rgb, intensity, range));
-                lights.Add(new LightSlot(light, lid, localOff, rgb, intensity, range, flickerSpeed, flickerAmount));
+                Light light = _engine.Graphics.CreateLight(EnvironmentalFx.PointLightRequest(lid, false, anchor + localOff, rgb, intensity, range, shadows));
+                lights.Add(new LightSlot(light, lid, localOff, rgb, intensity, range, flickerSpeed, flickerAmount, shadows));
             }
         }
 
@@ -522,7 +523,8 @@ public sealed class PrefabRenderer : IDisposable
         float baseIntensity,
         float range,
         float flickerSpeed,
-        float flickerAmount) : IDisposable
+        float flickerAmount,
+        bool shadows) : IDisposable
     {
         private bool _visible;
 
@@ -537,7 +539,7 @@ public sealed class PrefabRenderer : IDisposable
             float intensity = CurrentIntensity(elapsed);
             engine.Graphics.UpdateLight(new LightUpdateRequest(
                 light,
-                EnvironmentalFx.PointLightRequest(lightId, visible, anchor + localOffset, color, intensity, range)));
+                EnvironmentalFx.PointLightRequest(lightId, visible, anchor + localOffset, color, intensity, range, shadows)));
         }
 
         public void Tick(IEngineContext engine, Vector3 anchor, double elapsed)
@@ -550,7 +552,7 @@ public sealed class PrefabRenderer : IDisposable
             float intensity = CurrentIntensity(elapsed);
             engine.Graphics.UpdateLight(new LightUpdateRequest(
                 light,
-                EnvironmentalFx.PointLightRequest(lightId, true, anchor + localOffset, color, intensity, range)));
+                EnvironmentalFx.PointLightRequest(lightId, true, anchor + localOffset, color, intensity, range, shadows)));
         }
 
         private float CurrentIntensity(double elapsed)

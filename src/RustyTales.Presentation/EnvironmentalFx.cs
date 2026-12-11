@@ -495,10 +495,11 @@ public sealed class EnvironmentalFx : IDisposable
                 Vector3 localOffset = OptionalVec3(l, "offset", new Vector3(0f, 0.7f, 0f));
                 float flickerSpeed = OptionalFloat(l, "flicker_speed", 0f);
                 float flickerAmount = OptionalFloat(l, "flicker_amount", 0f);
+                bool shadows = l.TryGetProperty("shadows", out JsonElement shadowsEl) && shadowsEl.GetBoolean();
                 ulong lightId = nextLightId++;
-                LightRequest req = PointLightRequest(lightId, enabled: false, basePos + offset + localOffset, color, intensity, range);
+                LightRequest req = PointLightRequest(lightId, enabled: false, basePos + offset + localOffset, color, intensity, range, shadows);
                 Light light = _engine.Graphics.CreateLight(req);
-                lights.Add(new LightSlot(light, lightId, color, intensity, range, localOffset, flickerSpeed, flickerAmount, phase: (float)(lightId * 1.37)));
+                lights.Add(new LightSlot(light, lightId, color, intensity, range, localOffset, flickerSpeed, flickerAmount, phase: (float)(lightId * 1.37), shadows));
                 lIdx++;
             }
         }
@@ -698,7 +699,8 @@ public sealed class EnvironmentalFx : IDisposable
         return [new PresentationParticleColorKey(0f, new Color(1f, 1f, 1f, 0.9f)), new PresentationParticleColorKey(1f, new Color(1f, 1f, 1f, 0f))];
     }
 
-    internal static LightRequest PointLightRequest(ulong id, bool enabled, Vector3 position, Vector3 color, float intensity, float range) =>
+    // A shadowed light's flicker changes only its intensity, which re-renders no shadow layer.
+    internal static LightRequest PointLightRequest(ulong id, bool enabled, Vector3 position, Vector3 color, float intensity, float range, bool shadows = false) =>
         new(id, false, 0, new LightDescriptor(
             LightKind.Point,
             color,
@@ -711,7 +713,7 @@ public sealed class EnvironmentalFx : IDisposable
             2f,
             0f,
             0f,
-            LightShadowIntent.Disabled));
+            shadows ? LightShadowIntent.Requested : LightShadowIntent.Disabled));
 
     internal static float OptionalFloat(JsonElement obj, string name, float fallback) =>
         obj.TryGetProperty(name, out JsonElement el) ? (float)el.GetDouble() : fallback;
@@ -901,8 +903,10 @@ public sealed class EnvironmentalFx : IDisposable
         Vector3 localOffset,
         float flickerSpeed,
         float flickerAmount,
-        float phase)
+        float phase,
+        bool shadows)
     {
+        public bool Shadows { get; } = shadows;
         public Light Light { get; } = light;
         public ulong LightId { get; } = lightId;
         public Vector3 Color { get; } = color;
@@ -989,7 +993,7 @@ public sealed class EnvironmentalFx : IDisposable
                 if (changed)
                 {
                     float intensity = CurrentIntensity(slot, elapsed);
-                    engine.Graphics.UpdateLight(new LightUpdateRequest(slot.Light, PointLightRequest(slot.LightId, visible, pos, slot.Color, intensity, slot.Range)));
+                    engine.Graphics.UpdateLight(new LightUpdateRequest(slot.Light, PointLightRequest(slot.LightId, visible, pos, slot.Color, intensity, slot.Range, slot.Shadows)));
                 }
             }
 
@@ -1041,7 +1045,7 @@ public sealed class EnvironmentalFx : IDisposable
                 if (slot.Visible && slot.FlickerSpeed > 0f && slot.FlickerAmount > 0f)
                 {
                     float intensity = CurrentIntensity(slot, elapsed);
-                    engine.Graphics.UpdateLight(new LightUpdateRequest(slot.Light, PointLightRequest(slot.LightId, true, slot.WorldPosition, slot.Color, intensity, slot.Range)));
+                    engine.Graphics.UpdateLight(new LightUpdateRequest(slot.Light, PointLightRequest(slot.LightId, true, slot.WorldPosition, slot.Color, intensity, slot.Range, slot.Shadows)));
                 }
             }
 

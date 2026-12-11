@@ -17,6 +17,10 @@
     <RustyEngineProductFixedStepMaxCatchUpSteps>2</RustyEngineProductFixedStepMaxCatchUpSteps>
     <!-- Turns on the Engine's occlusion culling of hidden opaque parts and splats; disabled is the off switch. -->
     <RustyEngineProductOcclusionCulling>enabled</RustyEngineProductOcclusionCulling>
+    <!-- Tales owns every world light (SceneLights: the hemisphere fill, the sun, the carried light; FX lights);
+         the Engine's default rig stays off. Shadows start off: a campaign asks for them with its "rendering". -->
+    <RustyEngineProductDefaultWorldLights>disabled</RustyEngineProductDefaultWorldLights>
+    <RustyEngineProductSceneShadows>disabled</RustyEngineProductSceneShadows>
   </PropertyGroup>
 
   <ItemGroup>

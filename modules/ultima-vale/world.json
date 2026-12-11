@@ -1,6 +1,27 @@
 [
   {
     "type": "variable",
+    "id": "hour",
+    "value_type": "number",
+    "initial": "16",
+    "description": "The hour the day started at when the party set out, before the steps they have walked since (six to an hour); waiting adds one. Oakvale's sun, daylight and lantern follow it."
+  },
+  {
+    "type": "event",
+    "id": "pass_hour",
+    "kind": "set",
+    "variable": "hour",
+    "value": "(campaign.var.hour + 1) % 24",
+    "next": "pass_hour_text"
+  },
+  {
+    "type": "event",
+    "id": "pass_hour_text",
+    "kind": "text",
+    "text": "An hour passes; the shadows lengthen and turn."
+  },
+  {
+    "type": "variable",
     "id": "goblin_cleared",
     "value_type": "boolean",
     "initial": "false",
@@ -11,6 +32,11 @@
     "id": "oakvale",
     "name": "Oakvale Village",
     "view": "overhead",
+    "lighting": {
+      "ambient": "0.3 + 0.7 * max(0, min(1, ((campaign.var.hour + campaign.steps / 6) % 24 - 5) / 2, (20 - (campaign.var.hour + campaign.steps / 6) % 24) / 2))",
+      "sun": { "time": "(campaign.var.hour + campaign.steps / 6) % 24", "intensity": "3", "shadows": true },
+      "carried": { "color": "#ffb45c", "intensity": 3.0, "range": 6, "decay": 1.5, "when": "(campaign.var.hour + campaign.steps / 6) % 24 < 6 or (campaign.var.hour + campaign.steps / 6) % 24 >= 19.5" }
+    },
     "atmosphere": {
       "bloom": { "threshold": 1.15, "intensity": 0.0 },
       "wind": { "direction": [0.85, 0.35], "strength": 0.35, "gust": 0.2 },
@@ -68,7 +94,7 @@
         "event": "bridge_ambush",
         "once": true
       },
-      { "at": [12, 2], "event": "enter_barrow" }
+      { "at": [12, 2], "event": "enter_downs" }
     ],
     "entries": {
       "square": { "at": [4, 5], "facing": "east" },
@@ -77,9 +103,46 @@
   },
   {
     "type": "area",
+    "id": "downs",
+    "name": "Barrow Downs",
+    "view": "first_person",
+    "wall_set": "placeholder-art:stone_wall",
+    "sky": {
+      "color": "#6fa8dc",
+      "horizon": "#f2c58c",
+      "night": { "color": "#0b1026" },
+      "light": 0.35
+    },
+    "lighting": {
+      "ambient": "0.3 + 0.7 * max(0, min(1, ((campaign.var.hour + campaign.steps / 6) % 24 - 5) / 2, (20 - (campaign.var.hour + campaign.steps / 6) % 24) / 2))",
+      "sun": { "time": "(campaign.var.hour + campaign.steps / 6) % 24", "intensity": "3", "shadows": true },
+      "carried": { "color": "#ffb45c", "intensity": 3.0, "range": 6, "decay": 1.5, "when": "(campaign.var.hour + campaign.steps / 6) % 24 < 6 or (campaign.var.hour + campaign.steps / 6) % 24 >= 19.5" }
+    },
+    "map": [
+      "+--+--+--+--+",
+      "|           |",
+      "+  +--+  +  +",
+      "|     |     |",
+      "+--+--+--+--+"
+    ],
+    "cells": [
+      { "at": [0, 1], "event": "leave_downs" },
+      { "at": [3, 0], "event": "enter_barrow" }
+    ],
+    "entries": {
+      "road": { "at": [0, 0], "facing": "east" },
+      "from_barrow": { "at": [3, 1], "facing": "west" }
+    }
+  },
+  {
+    "type": "area",
     "id": "barrow",
     "name": "Old Barrow (3D Dungeon)",
     "view": "first_person",
+    "lighting": {
+      "ambient": "0.35",
+      "carried": { "color": "#ffc27a", "intensity": 2.2, "range": 5, "decay": 1.6 }
+    },
     "wall_set": "placeholder-art:stone_wall",
     "atmosphere": {
       "fog": { "mode": "linear", "color": "#100e14", "start": 1.4, "end": 4.8 },
@@ -197,6 +260,28 @@
   },
   {
     "type": "event",
+    "id": "enter_downs",
+    "kind": "teleport",
+    "area": "downs",
+    "entry": "road",
+    "next": "enter_downs_text"
+  },
+  {
+    "type": "event",
+    "id": "enter_downs_text",
+    "kind": "text",
+    "text": "The road climbs onto the open downs, where ruined stone walls ring the barrow mound under the sky."
+  },
+  {
+    "type": "event",
+    "id": "leave_downs",
+    "kind": "teleport",
+    "area": "oakvale",
+    "entry": "from_barrow",
+    "next": "leave_barrow_text"
+  },
+  {
+    "type": "event",
     "id": "enter_barrow",
     "kind": "teleport",
     "area": "barrow",
@@ -213,9 +298,15 @@
     "type": "event",
     "id": "leave_barrow",
     "kind": "teleport",
-    "area": "oakvale",
+    "area": "downs",
     "entry": "from_barrow",
-    "next": "leave_barrow_text"
+    "next": "climb_out_text"
+  },
+  {
+    "type": "event",
+    "id": "climb_out_text",
+    "kind": "text",
+    "text": "You climb back out of the barrow onto the open downs."
   },
   {
     "type": "event",
@@ -259,6 +350,8 @@
     "intro": "intro",
     "skin": "placeholder-art:stone",
     "combat_presentation": "tactical",
+    "rendering": { "shadows": true, "shadow_budget": 16 },
+    "actions": [{ "id": "wait", "label": "Wait an hour", "event": "pass_hour" }],
     "party": { "min": 1, "max": 4 }
   }
 ]

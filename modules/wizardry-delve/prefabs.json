@@ -61,7 +61,8 @@
           "range": 5.0,
           "offset": [0, 0.72, 0],
           "flicker_speed": 6.0,
-          "flicker_amount": 0.20
+          "flicker_amount": 0.20,
+          "shadows": true
         },
         "label": "Snuff Corridor Brazier"
       },

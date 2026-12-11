@@ -9,6 +9,7 @@
     "intro": "intro",
     "skin": "wizardry-art:grimoire",
     "combat_presentation": "first_person",
+    "rendering": { "shadows": true, "shadow_budget": 24 },
     "starting_party": ["roland", "seraphina", "malakor", "corvus"]
   },
   { "type": "variable", "id": "spoke_warden", "value_type": "boolean", "initial": "false" },

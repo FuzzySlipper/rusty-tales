@@ -80,7 +80,8 @@
           0
         ],
         "flicker_speed": 5.5,
-        "flicker_amount": 0.18
+        "flicker_amount": 0.18,
+        "shadows": true
       }
     ]
   },

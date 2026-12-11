@@ -75,7 +75,7 @@ public sealed class OutdoorSectorsAndRestBuffsTests
         dst.Write([(byte)(crc >> 24), (byte)(crc >> 16), (byte)(crc >> 8), (byte)crc]);
     }
 
-    private static CampaignRunner Start(ModuleSet set, ulong seed = 42UL)
+    internal static CampaignRunner Start(ModuleSet set, ulong seed = 42UL)
     {
         RuleSet rules = set.Rules!;
         Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();
@@ -85,7 +85,7 @@ public sealed class OutdoorSectorsAndRestBuffsTests
         return runner;
     }
 
-    private static void WriteOutdoorFixture(string root)
+    internal static void WriteOutdoorFixture(string root)
     {
         string rulesDir = Path.Combine(root, "sky-rules");
         Directory.CreateDirectory(rulesDir);
@@ -456,13 +456,12 @@ public sealed class OutdoorSectorsAndRestBuffsTests
         AreaGeometry wallsOpened = AreaMesh.TilemapWalls(tilemap, sheet, set.Rules.ImageSizes[sheet], openedCells: opened);
         Assert.Empty(wallsOpened.Indices);
 
-        // 3. AreaMesh.Build with includeCeiling: false omits ceiling quads; HorizonBand builds 4 quads (24 indices).
+        // 3. AreaMesh.Build with includeCeiling: false omits ceiling quads.
         AreaMap sampleMap = AreaMap.Parse(["+--+", "|  |", "+--+"], [])!;
         Dictionary<string, UvRect> frames = new() { ["wall"] = new(0, 0, 1, 1), ["door"] = new(0, 0, 1, 1) };
         AreaGeometry withCeiling = AreaMesh.Build(sampleMap, frames, includeFloor: true, includeCeiling: true);
         AreaGeometry openTop = AreaMesh.Build(sampleMap, frames, includeFloor: true, includeCeiling: false);
         Assert.Equal(withCeiling.Indices.Length - 6, openTop.Indices.Length);
-        Assert.Equal(24, AreaMesh.HorizonBand(4, 4).Indices.Length);
 
         // 4. SessionProjection exposes sky and directional interactions live.
         string rulesPak = EngineContentTests.Pack(Path.Combine(scratch.Root, "sky-rules"), scratch);
