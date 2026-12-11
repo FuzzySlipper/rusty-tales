@@ -126,6 +126,11 @@ public sealed class DomainRegistry
         }
 
         Unique(registrations, registration => registration.EventPoints.Select(point => point.Name), "event point");
+        foreach (IGrouping<string, ScriptRecord> named in ScriptDeclarations.Records(registrations.SelectMany(registration => registration.HookPoints), registrations.SelectMany(registration => registration.EventPoints)).GroupBy(record => record.Name).Where(group => group.Count() > 1))
+        {
+            throw new InvalidOperationException($"Two different script records are called '{named.Key}'; a record's name is its TypeScript interface, so share one declaration or rename one.");
+        }
+
         Unique(registrations, registration => registration.EventHandlers.Select(handler => handler.Id), "event handler");
         foreach (EventHandler handler in registrations.SelectMany(registration => registration.EventHandlers))
         {

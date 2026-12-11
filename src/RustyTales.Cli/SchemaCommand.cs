@@ -826,6 +826,9 @@ internal static class SchemaCommand
             "kernel clock (a real-time area's game time), and randomness from roll(). What a script remembers is its state,",
             "saved in the save's scripts section with its pending timers, so a save taken at any step reloads to the same play.",
             "Numbers are decimals in the game and doubles in a script; a script's number (in set(), a hook answer or an op's fields) comes back rounded to 6 places, and one too large is a failure.",
+            "A query or event field may be a record (a named interface, listed under Records) or a list of records, frozen like",
+            "every field. The domain hands over the list it would weigh itself, uncapped; walking a long one spends the",
+            "statement budget. A hook's answer is one value: a script picking a record answers with its ID field.",
             "A failing call (a throw, the budget, a wrong type) reports script_failed; a hook point then asks its next answer.",
             "Every effect is a fact: script_state, script_timer_set, script_timer, script_said, and script_operation followed by",
             "the operation's own facts.",
@@ -850,6 +853,7 @@ internal static class SchemaCommand
                 typescript = ScriptDeclarations.TypeScriptPackage,
                 hooks = domains.HookPoints.Select(point => new { name = point.Name, description = point.Description, query = point.Query.Select(ScriptFieldJson), answer = AnswerType(point), readOnly = point.ReadOnly, csharpHooks = domains.Hooks.Where(hook => hook.Point == point).Reverse().Select(hook => hook.Id) }),
                 events = domains.EventPoints.Select(point => new { name = point.Name, description = point.Description, fields = point.Fields.Select(ScriptFieldJson), csharpHandlers = domains.EventHandlers.Where(handler => handler.Point == point).Select(handler => handler.Id) }),
+                records = ScriptDeclarations.Records(domains).Select(record => new { name = record.Name, description = record.Description, fields = record.Fields.Select(ScriptFieldJson) }),
                 operations = domains.ScriptOperations.Select(operation => new { name = operation.Shape.Name, description = operation.Shape.Description, example = operation.Shape.Example }),
                 roots = domains.ScriptRoots.Select(root => new { name = root.Name, description = root.Description, members = root.Members }),
                 functions = domains.ScriptFunctions.Select(function => new { name = function.Name, description = function.Description, parameters = function.Parameters.Select(ScriptValues.TypeName), returns = ScriptValues.TypeName(function.Returns) }),
@@ -885,6 +889,16 @@ internal static class SchemaCommand
             output.Line($"  {point.Name} {{ {string.Join(", ", point.Fields.Select(ScriptFieldText))} }}: {point.Description}{(csharp.Count == 0 ? "" : $" C# handlers: {string.Join(", ", csharp)}.")}");
         }
 
+        IReadOnlyList<ScriptRecord> records = ScriptDeclarations.Records(domains);
+        if (records.Count > 0)
+        {
+            output.Line("Records (fields above that are records, or lists of them):");
+            foreach (ScriptRecord record in records)
+            {
+                output.Line($"  {record.Name} {{ {string.Join(", ", record.Fields.Select(ScriptFieldText))} }}: {record.Description}");
+            }
+        }
+
         output.Line(domains.ScriptOperations.Count == 0 ? "Operations: none registered." : "Operations:");
         foreach (ScriptOperation operation in domains.ScriptOperations)
         {
@@ -905,11 +919,11 @@ internal static class SchemaCommand
         return TalesCli.Ok;
     }
 
-    private static object ScriptFieldJson(ScriptField field) => new { name = field.Name, type = ScriptValues.TypeName(field.Type), of = field.Of, list = field.List, description = field.Description };
+    private static object ScriptFieldJson(ScriptField field) => new { name = field.Name, type = field.Record?.Name ?? ScriptValues.TypeName(field.Type), of = field.Of, record = field.Record is not null, list = field.List, description = field.Description };
 
     private static string ScriptFieldText(ScriptField field)
     {
-        string type = field.Of is string of ? $"Ids[\"{of}\"]" : ScriptValues.TypeName(field.Type);
+        string type = field.Record is ScriptRecord record ? record.Name : field.Of is string of ? $"Ids[\"{of}\"]" : ScriptValues.TypeName(field.Type);
         return $"{field.Name}: {type}{(field.List ? "[]" : "")}";
     }
 

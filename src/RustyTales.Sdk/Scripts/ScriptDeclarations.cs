@@ -46,6 +46,20 @@ public static class ScriptDeclarations
 
         text.AppendLine("}");
         text.AppendLine();
+        foreach (ScriptRecord record in Records(registry))
+        {
+            text.Append("/** ").Append(record.Description).AppendLine(" */");
+            text.Append("interface ").Append(record.Name).AppendLine(" {");
+            foreach (ScriptField field in record.Fields)
+            {
+                text.Append("    /** ").Append(field.Description).AppendLine(" */");
+                text.Append("    readonly ").Append(field.Name).Append(": ").Append(FieldType(field, types)).AppendLine(";");
+            }
+
+            text.AppendLine("}");
+            text.AppendLine();
+        }
+
         text.AppendLine("/** The decisions domains let a script make: hook(name, (query, state) => answer). */");
         text.AppendLine("interface Hooks {");
         foreach (HookPoint point in registry.HookPoints)
@@ -112,10 +126,44 @@ public static class ScriptDeclarations
 
     private static string FieldType(ScriptField field, HashSet<string> types)
     {
-        string type = field.Of is string of && field.Type == ExprType.Text
-            ? types.Contains(of) ? $"Ids[{Quote(of)}]" : "never"
-            : ScriptValues.TypeName(field.Type);
+        string type = field.Record is ScriptRecord record
+            ? record.Name
+            : field.Of is string of && field.Type == ExprType.Text
+                ? types.Contains(of) ? $"Ids[{Quote(of)}]" : "never"
+                : ScriptValues.TypeName(field.Type);
         return field.List ? $"readonly ({type})[]" : type;
+    }
+
+    /// <summary>Every record the hook and event points' fields name, nested ones included, each once, in the order they are first named.</summary>
+    public static IReadOnlyList<ScriptRecord> Records(DomainRegistry registry) => Records(registry.HookPoints, registry.EventPoints);
+
+    /// <inheritdoc cref="Records(DomainRegistry)"/>
+    public static IReadOnlyList<ScriptRecord> Records(IEnumerable<HookPoint> hookPoints, IEnumerable<EventPoint> eventPoints)
+    {
+        List<ScriptRecord> records = [];
+        void Visit(IEnumerable<ScriptField> fields)
+        {
+            foreach (ScriptRecord record in fields.Select(field => field.Record).OfType<ScriptRecord>())
+            {
+                if (!records.Any(seen => ReferenceEquals(seen, record)))
+                {
+                    records.Add(record);
+                    Visit(record.Fields);
+                }
+            }
+        }
+
+        foreach (HookPoint point in hookPoints)
+        {
+            Visit(point.Query);
+        }
+
+        foreach (EventPoint point in eventPoints)
+        {
+            Visit(point.Fields);
+        }
+
+        return records;
     }
 
     private static string Operation(DefinitionType shape, HashSet<string> types)

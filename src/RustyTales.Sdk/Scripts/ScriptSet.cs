@@ -427,25 +427,41 @@ public sealed class ScriptSet
         return state;
     }
 
+    /// <summary>A frozen object of <paramref name="fields"/>: values, lists, records and lists of records, all frozen.</summary>
     private static JsValue Fields(Engine engine, IReadOnlyList<(string Name, ScriptArg Value)> fields)
     {
         JsObject result = new(engine);
         foreach ((string name, ScriptArg value) in fields)
         {
-            if (value.Many is IReadOnlyList<Value> many)
-            {
-                JsArray list = new(engine, many.Select(ScriptValues.ToScript).ToArray());
-                Freeze(engine, list);
-                result.Set(name, list);
-            }
-            else
-            {
-                result.Set(name, value.One is Value one ? ScriptValues.ToScript(one) : JsValue.Null);
-            }
+            result.Set(name, ToScript(engine, value));
         }
 
         Freeze(engine, result);
         return result;
+    }
+
+    private static JsValue ToScript(Engine engine, ScriptArg value)
+    {
+        if (value.RecordFields is IReadOnlyList<(string Name, ScriptArg Value)> record)
+        {
+            return Fields(engine, record);
+        }
+
+        if (value.RecordList is IReadOnlyList<IReadOnlyList<(string Name, ScriptArg Value)>> records)
+        {
+            JsArray list = new(engine, records.Select(entry => Fields(engine, entry)).ToArray());
+            Freeze(engine, list);
+            return list;
+        }
+
+        if (value.Many is IReadOnlyList<Value> many)
+        {
+            JsArray list = new(engine, many.Select(ScriptValues.ToScript).ToArray());
+            Freeze(engine, list);
+            return list;
+        }
+
+        return value.One is Value one ? ScriptValues.ToScript(one) : JsValue.Null;
     }
 
     private static void Freeze(Engine engine, ObjectInstance value)

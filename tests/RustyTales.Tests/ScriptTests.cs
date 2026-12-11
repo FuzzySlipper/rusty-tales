@@ -254,6 +254,153 @@ public sealed class ScriptTests
     }
 
     [Fact]
+    public void A_script_reads_records_and_lists_of_records_in_a_query_and_the_declarations_name_them()
+    {
+        // The script takes the first candidate in its own lane (side 0); the data rule takes the nearest.
+        const string OwnLane = """
+            "use strict";
+            hook("lineup.pick", function (query) {
+                var own = query.candidates.filter(function (candidate) { return candidate.side === 0; });
+                return own.length === 0 ? undefined : own[0].id + " at " + (query.origin.x + own[0].distance);
+            });
+            """;
+        // A record is frozen like every field: writing to one fails the call, and the data rule answers.
+        const string Writing = """
+            "use strict";
+            hook("lineup.pick", function (query) { query.candidates[0].distance = 0; return "cheat"; });
+            """;
+        DomainRegistry registry = TalesDomains.Build([new VolleyDomain(), new Lineup()]);
+
+        string Play(string javascript)
+        {
+            using TempModules scratch = new();
+            string tale = Probe(scratch, javascript);
+            scratch.Write("pick.script", "lineup");
+            using StringWriter output = new();
+            int code = TalesCli.Run(["play", "--campaign", tale, "--seed", "3", "--script", "pick.script"], output, scratch.Root, registry);
+            Assert.True(code == TalesCli.Ok, output.ToString());
+            return output.ToString();
+        }
+
+        string ownLane = Play(OwnLane);
+        Assert.True(ownLane.Contains("Picked lane at 3.5.", StringComparison.Ordinal), ownLane);
+        string writing = Play(Writing);
+        Assert.Contains("Picked near.", writing, StringComparison.Ordinal);
+        Assert.Contains("lineup.pick", writing, StringComparison.Ordinal);
+
+        using TempModules probe = new();
+        ModuleSet set = ModuleLoader.Load(Probe(probe, OwnLane), [Path.Combine(probe.Root, "modules")], domains: registry);
+        string declarations = ScriptDeclarations.Generate(registry, [], set.LoadOrder.Last().Manifest);
+        Assert.Contains("interface LineupCandidate {", declarations, StringComparison.Ordinal);
+        Assert.Contains("readonly distance: number;", declarations, StringComparison.Ordinal);
+        Assert.Contains("\"lineup.pick\": (query: { readonly origin: LineupCell; readonly candidates: readonly (LineupCandidate)[]; }, state: State) => string | null | undefined;", declarations, StringComparison.Ordinal);
+
+        using StringWriter schema = new();
+        Assert.Equal(TalesCli.Ok, TalesCli.Run(["schema", "scripts"], schema, probe.Root, registry));
+        Assert.Contains("lineup.pick(origin: LineupCell, candidates: LineupCandidate[]) => string | null (query)", schema.ToString(), StringComparison.Ordinal);
+        Assert.Contains("  LineupCandidate { id: string, side: number, distance: number }: A body the pick may choose.", schema.ToString(), StringComparison.Ordinal);
+        Assert.Throws<InvalidOperationException>(() => TalesDomains.Build([new Lineup(), new Imposter()]));
+    }
+
+    [Fact]
+    public void Two_modules_scripts_answering_one_hook_point_dont_load()
+    {
+        using TempModules scratch = new();
+        string tale = Probe(scratch, """
+            "use strict";
+            hook("volley.misfires", function () { return false; });
+            """);
+        string volley = Path.Combine(scratch.Root, "modules", "volley", "module.json");
+        File.WriteAllText(volley, File.ReadAllText(volley).Replace("\"requires\": [],", "\"requires\": [],\n  \"scripts\": { \"files\": [\"scripts/rival.ts\"] },", StringComparison.Ordinal));
+        scratch.Write(Path.Combine("modules", "volley", "scripts", "rival.ts"), "hook(\"volley.misfires\", () => true);");
+        scratch.Write(Path.Combine("modules", "volley", "scripts", "out", "rival.js"), "\"use strict\";\nhook(\"volley.misfires\", function () { return true; });");
+
+        (int code, string output) = Tales(scratch, "play", "--campaign", tale, "--seed", "3", "--script", "none.script");
+        Assert.NotEqual(0, code);
+        Assert.Contains("script.hook-twice", output, StringComparison.Ordinal);
+        Assert.Contains("one module answers a hook", output, StringComparison.Ordinal);
+    }
+
+    /// <summary>A test domain whose hook point hands scripts a record and a list of records, as a targeting or AI hook does.</summary>
+    private sealed class Lineup : ITalesDomain
+    {
+        public static readonly ScriptRecord Cell = new("LineupCell", "Where the picker stands.", [new("x", ExprType.Number, "Its column."), new("y", ExprType.Number, "Its row.")]);
+
+        public static readonly ScriptRecord Candidate = new("LineupCandidate", "A body the pick may choose.",
+        [
+            new("id", ExprType.Text, "The body."),
+            new("side", ExprType.Number, "Cells to the right (negative: left)."),
+            new("distance", ExprType.Number, "How far it is."),
+        ]);
+
+        public static readonly HookPoint<IReadOnlyList<(string Id, decimal Side, decimal Distance)>, string> Pick = new(
+            "lineup.pick",
+            "Which body to pick.",
+            [ScriptField.RecordOf("origin", Cell, "Where the picker stands."), ScriptField.RecordOf("candidates", Candidate, "The bodies, nearest first.", list: true)],
+            candidates =>
+            [
+                ("origin", ScriptArg.Record(("x", ScriptArg.Of(2.5m)), ("y", ScriptArg.Of(0m)))),
+                ("candidates", ScriptArg.Records(candidates.Select(candidate => (IReadOnlyList<(string, ScriptArg)>)[("id", ScriptArg.Of(candidate.Id)), ("side", ScriptArg.Of(candidate.Side)), ("distance", ScriptArg.Of(candidate.Distance))]))),
+            ],
+            ExprType.Text,
+            answer => answer?.Text ?? "",
+            answerMayBeNull: true,
+            readOnly: true);
+
+        public string Id => "lineup";
+
+        public string Description => "Test: a pick among lined-up bodies.";
+
+        public void Register(DomainRegistration domain)
+        {
+            domain.HookPoint(Pick);
+            domain.Hook(Pick, "lineup.pick.nearest", "The nearest body.", (_, candidates) => candidates[0].Id);
+            domain.Fact("picked", "The body picked.");
+            domain.Command(new PickCommand());
+        }
+    }
+
+    private sealed class Imposter : ITalesDomain
+    {
+        public string Id => "imposter";
+
+        public string Description => "Test: a different record that takes a used name.";
+
+        public void Register(DomainRegistration domain) => domain.HookPoint(new HookPoint<string, string>(
+            "imposter.pick",
+            "Clashes.",
+            [ScriptField.RecordOf("cell", new ScriptRecord("LineupCell", "Another cell.", []), "A cell.")],
+            _ => [],
+            ExprType.Text,
+            answer => answer?.Text ?? ""));
+    }
+
+    private sealed class PickCommand : Command<bool>
+    {
+        public override string Verb => "lineup";
+
+        public override IReadOnlyList<string> Syntax => ["lineup"];
+
+        public override string Description => "Picks a body.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out bool payload)
+        {
+            payload = true;
+            return words.Count == 1 && words[0] == "lineup";
+        }
+
+        public override void Run(DomainContext context, bool payload) =>
+            context.Emit(new PickedFact(context.Ask(Lineup.Pick, [("near", -1m, 1m), ("lane", 0m, 1m), ("far", 0m, 3m)])!));
+    }
+
+    private sealed record PickedFact(string Body) : PlayFact
+    {
+        public override string Kind => "picked";
+
+        public override string Describe() => $"Picked {Body}.";
+    }
+
+    [Fact]
     public void A_script_that_acts_at_its_top_level_or_names_an_unknown_hook_doesnt_load()
     {
         using TempModules scratch = new();

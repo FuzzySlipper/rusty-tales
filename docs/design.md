@@ -750,14 +750,24 @@ registers handlers at its top level and acts only inside them:
   chain: the module whose script answers it, then the C# `Hook`s domains
   registered, the last registered first, ending with the owner's own data
   rule when it registers one. A script's `undefined`, a failed call and a C#
-  hook's null all pass the question on. One module answers a hook. A query
+  hook's null all pass the question on. One module answers a hook: when two
+  loaded modules' scripts both register one, the set doesn't load
+  (`script.hook-twice`), since load order alone would otherwise decide which
+  one decides. A query or event field is a value, a list, a record (a named
+  `ScriptRecord`, a read-only TypeScript interface) or a list of records, so
+  a script sees the same per-candidate facts a C# hook's typed query
+  carries; an answer is one value. A query
   is asked while the domain only looks (an AI proposal an observer may
   repeat, a readiness report): its handler may read but not set, schedule,
   say, ask for operations or roll.
 - `on(name, (event, state) => ...)` handles an `EventPoint<TEvent>` a domain
   raises with `context.Raise(point, event)`: every C# handler a domain
   registered (`On`) runs first, in registration order, then every module's
-  script handler, in load order.
+  script handler, in load order. `On` is the only way a baked domain hears
+  another domain's moment: domains don't observe the fact stream (a
+  context collects its own facts), and a clock step runs only in real time
+  and sees the state after the moment has passed, so without it a script
+  could hear what a native domain can't.
 - `timer(name, (state) => ...)` handles a timer set with `after(ms, name)`,
   due on the kernel clock (`ScriptsDomain`'s Events-phase clock step).
 

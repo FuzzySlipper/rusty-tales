@@ -21,12 +21,31 @@ public sealed record ScriptFunction(string Name, string Description, IReadOnlyLi
 public sealed record ScriptOperation(DefinitionType Shape, Action<DomainContext, JsonElement> Apply);
 
 /// <summary>A typed field of a hook point's query or an event point, as a script sees it: <c>firearm</c>, a text.</summary>
+/// <param name="Type">The value's type; ignored for a <paramref name="Record"/> field.</param>
 /// <param name="Of">For a text naming a definition (module:id), that definition's type: scripts then see it typed as the loaded IDs of that type, so an undeclared ID is a type error.</param>
-/// <param name="List">Whether the field is a list of <paramref name="Type"/> (read-only in the script).</param>
-public sealed record ScriptField(string Name, ExprType Type, string Description, string? Of = null, bool List = false);
+/// <param name="List">Whether the field is a list of <paramref name="Type"/>, or of <paramref name="Record"/>s (read-only in the script).</param>
+/// <param name="Record">For a field that is a record (or, with <paramref name="List"/>, a list of records): its shape, a named TypeScript interface.</param>
+public sealed record ScriptField(string Name, ExprType Type, string Description, string? Of = null, bool List = false, ScriptRecord? Record = null)
+{
+    /// <summary>A field holding one <paramref name="record"/>, or with <paramref name="list"/> a list of them.</summary>
+    public static ScriptField RecordOf(string name, ScriptRecord record, string description, bool list = false) =>
+        new(name, ExprType.Text, description, List: list, Record: record);
+}
 
-/// <summary>A value a script reads in a hook point's query or an event: one value, or a list for a <see cref="ScriptField"/> with <c>List</c>.</summary>
-public readonly record struct ScriptArg(Value? One, IReadOnlyList<Value>? Many)
+/// <summary>
+/// The shape of a record a script reads in a query or an event: named, typed fields (which
+/// may be records or lists themselves), declared like the rest and seen by scripts as the
+/// read-only TypeScript interface <paramref name="Name"/>. Two domains may share one record
+/// only as the same declaration.
+/// </summary>
+public sealed record ScriptRecord(string Name, string Description, IReadOnlyList<ScriptField> Fields);
+
+/// <summary>
+/// A value a script reads in a hook point's query or an event: one value; a list for a
+/// <see cref="ScriptField"/> with <c>List</c>; a record's fields; or a list of records.
+/// Numbers convert as everywhere else a script reads one.
+/// </summary>
+public readonly record struct ScriptArg(Value? One, IReadOnlyList<Value>? Many, IReadOnlyList<(string Name, ScriptArg Value)>? RecordFields = null, IReadOnlyList<IReadOnlyList<(string Name, ScriptArg Value)>>? RecordList = null)
 {
     public static implicit operator ScriptArg(Value value) => new(value, null);
 
@@ -37,4 +56,12 @@ public readonly record struct ScriptArg(Value? One, IReadOnlyList<Value>? Many)
     public static ScriptArg Of(string text) => Value.Of(text);
 
     public static ScriptArg List(IEnumerable<string> texts) => new(null, texts.Select(Value.Of).ToList());
+
+    public static ScriptArg List(IEnumerable<decimal> numbers) => new(null, numbers.Select(Value.Of).ToList());
+
+    /// <summary>A record: its fields by name, in its <see cref="ScriptRecord"/>'s order.</summary>
+    public static ScriptArg Record(params (string Name, ScriptArg Value)[] fields) => new(null, null, fields);
+
+    /// <summary>A list of records, each as <see cref="Record"/> takes its fields.</summary>
+    public static ScriptArg Records(IEnumerable<IReadOnlyList<(string Name, ScriptArg Value)>> records) => new(null, null, null, records.ToList());
 }
