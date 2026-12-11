@@ -1,3 +1,4 @@
+using RustyTales.Core.Campaigns;
 using Held = RustyTales.Core.Domains.Items.Held;
 using RustyTales.Core.Domains;
 using System.Globalization;
@@ -10,7 +11,7 @@ using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
 
-namespace RustyTales.Core.Campaigns;
+namespace RustyTales.Core.Domains;
 
 /// <summary>One currently available verb action on an <c>area.objects</c> entry.</summary>
 public sealed record ActiveObjectVerb(
@@ -32,21 +33,26 @@ public sealed record ActiveAreaObject(
     IReadOnlyList<ActiveObjectVerb> Verbs,
     bool InReach = true);
 
-public sealed partial class CampaignRunner
+/// <summary>An area's objects and their verbs, and the verb-noun parser that matches commands such as <c>pull lever</c> or <c>use key on door</c> to them.</summary>
+public sealed class AreaObjects(CampaignRunner runner)
 {
+    private CampaignState State => runner.State;
+
+    private RuleSet Rules => runner.Rules;
+
     private static readonly HashSet<string> ParserFillerWords = new(StringComparer.OrdinalIgnoreCase)
     {
         "the", "a", "an", "to", "at", "on", "up", "down", "into", "onto", "in", "with", "past", "around", "over", "through", "from",
     };
 
-    private sealed record ParsedVerbCommand(
+    internal sealed record ParsedVerbCommand(
         string Verb,
         string ObjectToken,
         string? ItemToken,
         string? SpellToken,
         int? Member);
 
-    private sealed record AreaObjectEntry(
+    internal sealed record AreaObjectEntry(
         int Index,
         string Id,
         string Name,
@@ -68,7 +74,7 @@ public sealed partial class CampaignRunner
         }
 
         JsonElement obj = objects[objectIndex];
-        return !obj.TryGetProperty("when", out _) || IsTrue(area, $"$.objects[{objectIndex}].when");
+        return !obj.TryGetProperty("when", out _) || runner.IsTrue(area, $"$.objects[{objectIndex}].when");
     }
 
     /// <summary>
@@ -78,12 +84,12 @@ public sealed partial class CampaignRunner
     /// </summary>
     public IReadOnlyList<ActiveAreaObject> ObjectsInReach()
     {
-        if (IsDarkAtParty())
+        if (runner.IsDarkAtParty())
         {
             return [];
         }
 
-        List<AreaObjectEntry> reachable = ActiveObjectsInArea(_state.Area, reachableOnly: true);
+        List<AreaObjectEntry> reachable = ActiveObjectsInArea(State.Area, reachableOnly: true);
         if (reachable.Count == 0)
         {
             return [];
@@ -115,12 +121,12 @@ public sealed partial class CampaignRunner
     /// </summary>
     public IReadOnlyList<ActiveAreaObject> VisibleObjects()
     {
-        if (IsDarkAtParty())
+        if (runner.IsDarkAtParty())
         {
             return [];
         }
 
-        List<AreaObjectEntry> active = ActiveObjectsInArea(_state.Area, reachableOnly: false);
+        List<AreaObjectEntry> active = ActiveObjectsInArea(State.Area, reachableOnly: false);
         if (active.Count == 0)
         {
             return [];
@@ -145,20 +151,20 @@ public sealed partial class CampaignRunner
         return result;
     }
 
-    private List<AreaObjectEntry> ActiveObjectsInArea(Definition area, bool reachableOnly)
+    internal List<AreaObjectEntry> ActiveObjectsInArea(Definition area, bool reachableOnly)
     {
         if (!area.Json.TryGetProperty("objects", out JsonElement objects))
         {
             return [];
         }
 
-        AreaMap map = Map(area);
+        AreaMap map = runner.Map(area);
         List<AreaObjectEntry> result = [];
         int index = 0;
         foreach (JsonElement obj in objects.EnumerateArray())
         {
             string path = $"$.objects[{index}]";
-            if (obj.TryGetProperty("when", out _) && !IsTrue(area, $"{path}.when"))
+            if (obj.TryGetProperty("when", out _) && !runner.IsTrue(area, $"{path}.when"))
             {
                 index++;
                 continue;
@@ -168,11 +174,11 @@ public sealed partial class CampaignRunner
             int ox = at[0].GetInt32();
             int oy = at[1].GetInt32();
             Facing? direction = null;
-            bool inReach = ox == _state.X && oy == _state.Y;
-            if (!inReach && Manhattan(ox, oy, _state.X, _state.Y) == 1)
+            bool inReach = ox == State.X && oy == State.Y;
+            if (!inReach && CampaignRunner.Distance(ox, oy, State.X, State.Y) == 1)
             {
-                Facing dir = DirectionFromTo(_state.X, _state.Y, ox, oy);
-                if (EdgeFor(map, _state.X, _state.Y, dir) == Edge.Open)
+                Facing dir = DirectionFromTo(State.X, State.Y, ox, oy);
+                if (runner.EdgeFor(map, State.X, State.Y, dir) == Edge.Open)
                 {
                     inReach = true;
                     direction = dir;
@@ -188,7 +194,7 @@ public sealed partial class CampaignRunner
             string id = obj.GetProperty("id").GetString()!;
             string name = obj.GetProperty("name").GetString()!;
             Definition? sprite = obj.TryGetProperty("sprite", out _)
-                ? _rules.Reference(area, $"{path}.sprite")
+                ? Rules.Reference(area, $"{path}.sprite")
                 : null;
             result.Add(new AreaObjectEntry(index, id, name, ox, oy, inReach, direction, obj, sprite));
             index++;
@@ -197,7 +203,7 @@ public sealed partial class CampaignRunner
         return result;
     }
 
-    private static Facing DirectionFromTo(int fromX, int fromY, int toX, int toY)
+    internal static Facing DirectionFromTo(int fromX, int fromY, int toX, int toY)
     {
         int dx = toX - fromX;
         int dy = toY - fromY;
@@ -214,7 +220,7 @@ public sealed partial class CampaignRunner
         return dy < 0 ? Facing.North : Facing.South;
     }
 
-    private List<ActiveObjectVerb> ActiveVerbsOf(AreaObjectEntry entry)
+    internal List<ActiveObjectVerb> ActiveVerbsOf(AreaObjectEntry entry)
     {
         List<ActiveObjectVerb> list = [];
         bool hasLook = false;
@@ -224,7 +230,7 @@ public sealed partial class CampaignRunner
             foreach (JsonElement rule in verbs.EnumerateArray())
             {
                 string rulePath = $"$.objects[{entry.Index}].verbs[{verbIndex}]";
-                if (!IsVerbRuleActive(_state.Area, entry, verbIndex, rule, rulePath))
+                if (!IsVerbRuleActive(State.Area, entry, verbIndex, rule, rulePath))
                 {
                     verbIndex++;
                     continue;
@@ -237,10 +243,10 @@ public sealed partial class CampaignRunner
                 }
 
                 Definition? reqItem = rule.TryGetProperty("requires_item", out _)
-                    ? _rules.Reference(_state.Area, $"{rulePath}.requires_item")
+                    ? Rules.Reference(State.Area, $"{rulePath}.requires_item")
                     : null;
                 Definition? reqSpell = rule.TryGetProperty("requires_spell", out _)
-                    ? _rules.Reference(_state.Area, $"{rulePath}.requires_spell")
+                    ? Rules.Reference(State.Area, $"{rulePath}.requires_spell")
                     : null;
 
                 (bool available, string? hint) = EvaluateVerbAvailability(reqItem, reqSpell);
@@ -261,9 +267,9 @@ public sealed partial class CampaignRunner
         return list;
     }
 
-    private bool IsVerbRuleActive(Definition area, AreaObjectEntry entry, int verbIndex, JsonElement rule, string rulePath)
+    internal bool IsVerbRuleActive(Definition area, AreaObjectEntry entry, int verbIndex, JsonElement rule, string rulePath)
     {
-        if (rule.TryGetProperty("when", out _) && !IsTrue(area, $"{rulePath}.when"))
+        if (rule.TryGetProperty("when", out _) && !runner.IsTrue(area, $"{rulePath}.when"))
         {
             return false;
         }
@@ -271,7 +277,7 @@ public sealed partial class CampaignRunner
         if (rule.TryGetProperty("once", out JsonElement onceEl) && onceEl.GetBoolean())
         {
             string key = ObjectVerbFiredKey(area, entry.Id, verbIndex);
-            if (_state.Fired.Contains(key))
+            if (State.Fired.Contains(key))
             {
                 return false;
             }
@@ -280,25 +286,25 @@ public sealed partial class CampaignRunner
         return true;
     }
 
-    private static string ObjectVerbFiredKey(Definition area, string objectId, int verbIndex) =>
+    internal static string ObjectVerbFiredKey(Definition area, string objectId, int verbIndex) =>
         $"obj:{area.QualifiedId}:{objectId}:{verbIndex}";
 
-    private (bool Available, string? Hint) EvaluateVerbAvailability(Definition? reqItem, Definition? reqSpell)
+    internal (bool Available, string? Hint) EvaluateVerbAvailability(Definition? reqItem, Definition? reqSpell)
     {
-        if (reqItem is not null && !_state.CarriedItems.Contains(reqItem))
+        if (reqItem is not null && !State.CarriedItems.Contains(reqItem))
         {
             return (false, $"Requires {reqItem.Name}");
         }
 
         if (reqSpell is not null)
         {
-            Character? caster = _state.Party.FirstOrDefault(member => member.Spells.Contains(reqSpell));
+            Character? caster = State.Party.FirstOrDefault(member => member.Spells.Contains(reqSpell));
             if (caster is null)
             {
                 return (false, $"Requires spell {reqSpell.Name}");
             }
 
-            if (Spells.FieldSpellProblem(caster, reqSpell) is string problem)
+            if (runner.Spells.FieldSpellProblem(caster, reqSpell) is string problem)
             {
                 return (false, problem);
             }
@@ -307,7 +313,7 @@ public sealed partial class CampaignRunner
         return (true, null);
     }
 
-    private static string BuildVerbCommand(string verb, string objectId, Definition? reqItem, Definition? reqSpell)
+    internal static string BuildVerbCommand(string verb, string objectId, Definition? reqItem, Definition? reqSpell)
     {
         if (verb == "look")
         {
@@ -333,7 +339,7 @@ public sealed partial class CampaignRunner
         return $"{verb} {objectId}";
     }
 
-    private static string BuildVerbLabel(string verb, string objectName, Definition? reqItem, Definition? reqSpell)
+    internal static string BuildVerbLabel(string verb, string objectName, Definition? reqItem, Definition? reqSpell)
     {
         string capVerb = Capitalize(verb);
         if (verb == "cast" && reqSpell is not null)
@@ -355,7 +361,7 @@ public sealed partial class CampaignRunner
         return $"{capVerb}: {objectName}";
     }
 
-    private static string Capitalize(string text)
+    internal static string Capitalize(string text)
     {
         if (string.IsNullOrEmpty(text))
         {
@@ -369,7 +375,7 @@ public sealed partial class CampaignRunner
     /// Handles natural one-shot or in-conversation <c>ask &lt;npc&gt; about &lt;topic&gt;</c>
     /// and <c>tell &lt;npc&gt; about &lt;topic&gt;</c> phrases.
     /// </summary>
-    private bool TryAskNpcAbout(string rawRest, DiceRoller dice, List<PlayFact> facts)
+    internal bool TryAskNpcAbout(string rawRest, DiceRoller dice, List<PlayFact> facts)
     {
         int aboutIdx = rawRest.IndexOf(" about ", StringComparison.OrdinalIgnoreCase);
         if (aboutIdx <= 0)
@@ -384,22 +390,22 @@ public sealed partial class CampaignRunner
             return false;
         }
 
-        bool wasInAsk = _state.PendingAsk is not null;
-        if (wasInAsk && _state.PendingAsk is Definition currentAsk)
+        bool wasInAsk = State.PendingAsk is not null;
+        if (wasInAsk && State.PendingAsk is Definition currentAsk)
         {
             string? speaker = currentAsk.Json.TryGetProperty("speaker", out JsonElement spk) ? spk.GetString() : null;
             if (speaker is not null && MatchesActorName(npcToken, speaker, speaker))
             {
-                AskTopic(topicToken, dice, facts);
+                runner.Asking.AskTopic(topicToken, dice, facts);
                 return true;
             }
         }
 
-        IReadOnlyList<(ActiveActor Actor, Facing Direction)> adjacent = AdjacentActors();
+        IReadOnlyList<(ActiveActor Actor, Facing Direction)> adjacent = runner.AdjacentActors();
         (ActiveActor Actor, Facing Direction)? matched = FindMatchingAdjacentActor(adjacent, npcToken);
         if (matched is null)
         {
-            ActiveActor? distant = ActorsInArea().FirstOrDefault(actor => MatchesActorName(npcToken, actor.Id, actor.Name));
+            ActiveActor? distant = runner.ActorsInArea().FirstOrDefault(actor => MatchesActorName(npcToken, actor.Id, actor.Name));
             if (distant is not null)
             {
                 facts.Add(new RefusedFact($"{distant.Name} is too far away; move adjacent to talk."));
@@ -422,36 +428,36 @@ public sealed partial class CampaignRunner
             return true;
         }
 
-        _state.PendingAsk = null;
-        _state.DiscoveredAskKeywords.Clear();
-        _state.Facing = matched.Value.Direction;
+        State.PendingAsk = null;
+        State.DiscoveredAskKeywords.Clear();
+        State.Facing = matched.Value.Direction;
 
         // Open the NPC's conversation quietly (preserving any greeting text if not already asked),
         // then immediately answer the requested topic.
         List<PlayFact> openFacts = [];
-        Chain.Run(target.Event, dice, openFacts);
+        runner.Chain.Run(target.Event, dice, openFacts);
 
-        if (_state.PendingAsk is null)
+        if (State.PendingAsk is null)
         {
             facts.AddRange(openFacts);
             return true;
         }
 
-        Definition openedAsk = _state.PendingAsk;
-        AskTopic(topicToken, dice, facts);
+        Definition openedAsk = State.PendingAsk;
+        runner.Asking.AskTopic(topicToken, dice, facts);
 
         // One-shot `ask <npc> about <topic>` from exploration should not trap the player in a modal ask prompt,
         // unless the topic itself handed off to a menu, shop, combat, or a different ask prompt.
-        if (!wasInAsk && _state.PendingAsk == openedAsk)
+        if (!wasInAsk && State.PendingAsk == openedAsk)
         {
-            _state.PendingAsk = null;
-            _state.DiscoveredAskKeywords.Clear();
+            State.PendingAsk = null;
+            State.DiscoveredAskKeywords.Clear();
         }
 
         return true;
     }
 
-    private static (ActiveActor Actor, Facing Direction)? FindMatchingAdjacentActor(
+    internal static (ActiveActor Actor, Facing Direction)? FindMatchingAdjacentActor(
         IReadOnlyList<(ActiveActor Actor, Facing Direction)> adjacent,
         string token)
     {
@@ -475,7 +481,7 @@ public sealed partial class CampaignRunner
         return null;
     }
 
-    private static bool MatchesActorName(string token, string id, string name)
+    internal static bool MatchesActorName(string token, string id, string name)
     {
         string normToken = NormalizeNoun(token);
         if (normToken.Length == 0)
@@ -510,7 +516,7 @@ public sealed partial class CampaignRunner
     /// </summary>
     internal bool TryExecuteVerbNoun(string rawCommand, DiceRoller dice, List<PlayFact> facts, bool reportNearMiss)
     {
-        if (IsAwaitingInput() || _state.Party.Count == 0 || IsDarkAtParty())
+        if (runner.IsAwaitingInput() || State.Party.Count == 0 || runner.IsDarkAtParty())
         {
             return false;
         }
@@ -520,7 +526,7 @@ public sealed partial class CampaignRunner
             return false;
         }
 
-        List<AreaObjectEntry> reachable = ActiveObjectsInArea(_state.Area, reachableOnly: true);
+        List<AreaObjectEntry> reachable = ActiveObjectsInArea(State.Area, reachableOnly: true);
         AreaObjectEntry? matched = FindMatchingObject(reachable, parsed);
         if (matched is null)
         {
@@ -529,7 +535,7 @@ public sealed partial class CampaignRunner
                 return false;
             }
 
-            List<AreaObjectEntry> allActive = ActiveObjectsInArea(_state.Area, reachableOnly: false);
+            List<AreaObjectEntry> allActive = ActiveObjectsInArea(State.Area, reachableOnly: false);
             AreaObjectEntry? distant = FindMatchingObject(allActive, parsed);
             if (distant is not null)
             {
@@ -542,7 +548,7 @@ public sealed partial class CampaignRunner
 
         if (matched.Direction is Facing objDir)
         {
-            _state.Facing = objDir;
+            State.Facing = objDir;
         }
 
         ExecuteObjectVerb(matched, parsed, dice, facts);
@@ -554,9 +560,9 @@ public sealed partial class CampaignRunner
     /// <c>give &lt;item&gt; to &lt;obj&gt;</c> phrase targeting an active object in reach,
     /// allowing an open <c>ask</c> conversation to close smoothly instead of blocking hand-ins.
     /// </summary>
-    private bool CanAutoCloseAskForGive(string rawCommand)
+    internal bool CanAutoCloseAskForGive(string rawCommand)
     {
-        if (_state.Party.Count == 0 || IsDarkAtParty())
+        if (State.Party.Count == 0 || runner.IsDarkAtParty())
         {
             return false;
         }
@@ -566,11 +572,11 @@ public sealed partial class CampaignRunner
             return false;
         }
 
-        List<AreaObjectEntry> reachable = ActiveObjectsInArea(_state.Area, reachableOnly: true);
+        List<AreaObjectEntry> reachable = ActiveObjectsInArea(State.Area, reachableOnly: true);
         return FindMatchingObject(reachable, parsed) is not null;
     }
 
-    private ParsedVerbCommand? ParseVerbCommand(string rawCommand)
+    internal ParsedVerbCommand? ParseVerbCommand(string rawCommand)
     {
         string trimmed = rawCommand.Trim();
         if (trimmed.Length == 0)
@@ -607,7 +613,7 @@ public sealed partial class CampaignRunner
 
             int spellStart = 1;
             int? member = null;
-            if (prepIdx >= 3 && TryResolveMemberToken(_state.Party, words[1], out int parsedMember))
+            if (prepIdx >= 3 && CampaignRunner.TryResolveMemberToken(State.Party, words[1], out int parsedMember))
             {
                 member = parsedMember;
                 spellStart = 2;
@@ -631,7 +637,7 @@ public sealed partial class CampaignRunner
 
             int itemStart = 1;
             int? member = null;
-            if (prepIdx >= 3 && TryResolveMemberToken(_state.Party, words[1], out int parsedMember))
+            if (prepIdx >= 3 && CampaignRunner.TryResolveMemberToken(State.Party, words[1], out int parsedMember))
             {
                 member = parsedMember;
                 itemStart = 2;
@@ -655,7 +661,7 @@ public sealed partial class CampaignRunner
 
             int itemStart = 1;
             int? member = null;
-            if (prepIdx >= 3 && TryResolveMemberToken(_state.Party, words[1], out int parsedMember))
+            if (prepIdx >= 3 && CampaignRunner.TryResolveMemberToken(State.Party, words[1], out int parsedMember))
             {
                 member = parsedMember;
                 itemStart = 2;
@@ -679,7 +685,7 @@ public sealed partial class CampaignRunner
 
             int itemStart = 1;
             int? member = null;
-            if (prepIdx >= 3 && TryResolveMemberToken(_state.Party, words[1], out int parsedMember))
+            if (prepIdx >= 3 && CampaignRunner.TryResolveMemberToken(State.Party, words[1], out int parsedMember))
             {
                 member = parsedMember;
                 itemStart = 2;
@@ -706,7 +712,7 @@ public sealed partial class CampaignRunner
         return generalObj.Length > 0 ? new ParsedVerbCommand(canonicalVerb, generalObj, null, null, null) : null;
     }
 
-    private static int FindPrepositionIndex(string[] words, int startIndex, params string[] prepositions)
+    internal static int FindPrepositionIndex(string[] words, int startIndex, params string[] prepositions)
     {
         for (int i = startIndex; i < words.Length; i++)
         {
@@ -722,7 +728,7 @@ public sealed partial class CampaignRunner
         return -1;
     }
 
-    private static string StripLeadingArticles(string phrase)
+    internal static string StripLeadingArticles(string phrase)
     {
         string[] parts = phrase.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
         int start = 0;
@@ -734,7 +740,7 @@ public sealed partial class CampaignRunner
         return string.Join(" ", parts[start..]);
     }
 
-    private static string NormalizeNoun(string text)
+    internal static string NormalizeNoun(string text)
     {
         System.Text.StringBuilder sb = new(text.Length);
         bool prevSpace = true;
@@ -759,7 +765,7 @@ public sealed partial class CampaignRunner
         return sb.ToString().Trim();
     }
 
-    private AreaObjectEntry? FindMatchingObject(IReadOnlyList<AreaObjectEntry> objects, ParsedVerbCommand parsed)
+    internal AreaObjectEntry? FindMatchingObject(IReadOnlyList<AreaObjectEntry> objects, ParsedVerbCommand parsed)
     {
         string token = NormalizeNoun(parsed.ObjectToken);
         if (token.Length == 0)
@@ -788,7 +794,7 @@ public sealed partial class CampaignRunner
         return best;
     }
 
-    private int ScoreVerbAffinity(AreaObjectEntry entry, ParsedVerbCommand parsed)
+    internal int ScoreVerbAffinity(AreaObjectEntry entry, ParsedVerbCommand parsed)
     {
         if (parsed.Verb == "look" || !entry.Json.TryGetProperty("verbs", out JsonElement verbs))
         {
@@ -800,12 +806,12 @@ public sealed partial class CampaignRunner
         foreach (JsonElement rule in verbs.EnumerateArray())
         {
             string rulePath = $"$.objects[{entry.Index}].verbs[{idx}]";
-            if (IsVerbRuleActive(_state.Area, entry, idx, rule, rulePath) && RuleMatchesVerb(rule, parsed.Verb))
+            if (IsVerbRuleActive(State.Area, entry, idx, rule, rulePath) && RuleMatchesVerb(rule, parsed.Verb))
             {
                 bonus = Math.Max(bonus, 50);
                 if (parsed.ItemToken is not null && rule.TryGetProperty("requires_item", out _))
                 {
-                    Definition item = _rules.Reference(_state.Area, $"{rulePath}.requires_item");
+                    Definition item = Rules.Reference(State.Area, $"{rulePath}.requires_item");
                     if (MatchesDefinitionToken(parsed.ItemToken, item))
                     {
                         return 100;
@@ -814,7 +820,7 @@ public sealed partial class CampaignRunner
 
                 if (parsed.SpellToken is not null && rule.TryGetProperty("requires_spell", out _))
                 {
-                    Definition spell = _rules.Reference(_state.Area, $"{rulePath}.requires_spell");
+                    Definition spell = Rules.Reference(State.Area, $"{rulePath}.requires_spell");
                     if (MatchesDefinitionToken(parsed.SpellToken, spell))
                     {
                         return 100;
@@ -828,7 +834,7 @@ public sealed partial class CampaignRunner
         return bonus;
     }
 
-    private static int ScoreObjectMatch(AreaObjectEntry entry, string normalizedToken)
+    internal static int ScoreObjectMatch(AreaObjectEntry entry, string normalizedToken)
     {
         if (string.Equals(NormalizeNoun(entry.Id), normalizedToken, StringComparison.OrdinalIgnoreCase))
         {
@@ -867,7 +873,7 @@ public sealed partial class CampaignRunner
         return best;
     }
 
-    private void ExecuteObjectVerb(AreaObjectEntry entry, ParsedVerbCommand parsed, DiceRoller dice, List<PlayFact> facts)
+    internal void ExecuteObjectVerb(AreaObjectEntry entry, ParsedVerbCommand parsed, DiceRoller dice, List<PlayFact> facts)
     {
         List<(int RuleIndex, JsonElement Rule, string Path)> verbMatches = [];
         if (entry.Json.TryGetProperty("verbs", out JsonElement verbs))
@@ -876,7 +882,7 @@ public sealed partial class CampaignRunner
             foreach (JsonElement rule in verbs.EnumerateArray())
             {
                 string rulePath = $"$.objects[{entry.Index}].verbs[{idx}]";
-                if (IsVerbRuleActive(_state.Area, entry, idx, rule, rulePath) && RuleMatchesVerb(rule, parsed.Verb))
+                if (IsVerbRuleActive(State.Area, entry, idx, rule, rulePath) && RuleMatchesVerb(rule, parsed.Verb))
                 {
                     verbMatches.Add((idx, rule, rulePath));
                 }
@@ -929,9 +935,9 @@ public sealed partial class CampaignRunner
 
         // 1. Validate required item presence BEFORE committing any spell costs or skill practice.
         Definition? requiredItem = selectedRule.TryGetProperty("requires_item", out _)
-            ? _rules.Reference(_state.Area, $"{selectedPath}.requires_item")
+            ? Rules.Reference(State.Area, $"{selectedPath}.requires_item")
             : null;
-        if (requiredItem is not null && !_state.CarriedItems.Contains(requiredItem))
+        if (requiredItem is not null && !State.CarriedItems.Contains(requiredItem))
         {
             string missing = selectedRule.TryGetProperty("missing_item_text", out JsonElement missEl)
                 ? missEl.GetString()!
@@ -943,7 +949,7 @@ public sealed partial class CampaignRunner
         // 2. Optional spell requirement & casting (checks known/prepared/anti-magic/cost, pays cost, practices spell.skill).
         if (selectedRule.TryGetProperty("requires_spell", out _))
         {
-            Definition spell = _rules.Reference(_state.Area, $"{selectedPath}.requires_spell");
+            Definition spell = Rules.Reference(State.Area, $"{selectedPath}.requires_spell");
             if (!TryCastObjectSpell(spell, parsed.Member, entry.Name, dice, facts))
             {
                 return;
@@ -953,7 +959,7 @@ public sealed partial class CampaignRunner
         // 3. Consume required item only after both item presence and spell eligibility succeeded.
         if (requiredItem is not null && selectedRule.TryGetProperty("consume_item", out JsonElement consumeEl) && consumeEl.GetBoolean())
         {
-            Items.Holdings().First(h => h.Item == requiredItem).Take();
+            runner.Items.Holdings().First(h => h.Item == requiredItem).Take();
             facts.Add(new ItemsFact(Given: false, requiredItem, 1));
         }
 
@@ -964,30 +970,30 @@ public sealed partial class CampaignRunner
         }
 
         bool once = selectedRule.TryGetProperty("once", out JsonElement onceEl) && onceEl.GetBoolean();
-        string firedKey = ObjectVerbFiredKey(_state.Area, entry.Id, ruleIndex);
+        string firedKey = ObjectVerbFiredKey(State.Area, entry.Id, ruleIndex);
 
         // 4. Optional skill/stat check (with practice-based skill progression).
         if (selectedRule.TryGetProperty("check", out _))
         {
-            Definition check = _rules.Reference(_state.Area, $"{selectedPath}.check");
+            Definition check = Rules.Reference(State.Area, $"{selectedPath}.check");
             (int memberNumber, Character actor) = SelectActorForObjectCheck(check, parsed.Member);
-            Evaluator evaluator = new(_rules, dice);
+            Evaluator evaluator = new(Rules, dice);
             int before = dice.Rolls.Count;
-            CheckResult result = Located(check, "$", () => evaluator.Check(check, actor.ToCreature(), null));
+            CheckResult result = CampaignRunner.Located(check, "$", () => evaluator.Check(check, actor.ToCreature(), null));
             facts.Add(new SceneCheckFact(memberNumber, actor.Name, check.Name, result)
             {
                 Rolls = dice.Rolls.Skip(before).ToList(),
             });
             if (check.Json.TryGetProperty("skill", out JsonElement skillEl))
             {
-                RecordSkillPractice(actor, skillEl.GetString()!, result.Success, dice, facts);
+                runner.RecordSkillPractice(actor, skillEl.GetString()!, result.Success, dice, facts);
             }
 
             if (result.Success)
             {
                 if (once)
                 {
-                    _state.Fired.Add(firedKey);
+                    State.Fired.Add(firedKey);
                 }
 
                 if (selectedRule.TryGetProperty("on_success", out JsonElement onSuccess))
@@ -1006,13 +1012,13 @@ public sealed partial class CampaignRunner
         // 5. Direct outcome (no check).
         if (once)
         {
-            _state.Fired.Add(firedKey);
+            State.Fired.Add(firedKey);
         }
 
         ApplyObjectOutcome(selectedRule, selectedPath, dice, facts, skipText: true);
     }
 
-    private static bool RuleMatchesVerb(JsonElement rule, string verb)
+    internal static bool RuleMatchesVerb(JsonElement rule, string verb)
     {
         string ruleVerb = rule.GetProperty("verb").GetString()!.Trim().ToLowerInvariant();
         if (string.Equals(ruleVerb, verb, StringComparison.OrdinalIgnoreCase))
@@ -1034,7 +1040,7 @@ public sealed partial class CampaignRunner
         return false;
     }
 
-    private (int RuleIndex, JsonElement Rule, string Path)? ChooseBestVerbRule(
+    internal (int RuleIndex, JsonElement Rule, string Path)? ChooseBestVerbRule(
         List<(int RuleIndex, JsonElement Rule, string Path)> candidates,
         ParsedVerbCommand parsed,
         out string? mismatchReason)
@@ -1047,7 +1053,7 @@ public sealed partial class CampaignRunner
             {
                 if (candidate.Rule.TryGetProperty("requires_spell", out _))
                 {
-                    Definition spell = _rules.Reference(_state.Area, $"{candidate.Path}.requires_spell");
+                    Definition spell = Rules.Reference(State.Area, $"{candidate.Path}.requires_spell");
                     if (MatchesDefinitionToken(parsed.SpellToken, spell))
                     {
                         return candidate;
@@ -1074,7 +1080,7 @@ public sealed partial class CampaignRunner
             {
                 if (candidate.Rule.TryGetProperty("requires_item", out _))
                 {
-                    Definition item = _rules.Reference(_state.Area, $"{candidate.Path}.requires_item");
+                    Definition item = Rules.Reference(State.Area, $"{candidate.Path}.requires_item");
                     if (MatchesDefinitionToken(parsed.ItemToken, item))
                     {
                         return candidate;
@@ -1107,7 +1113,7 @@ public sealed partial class CampaignRunner
         return candidates[0];
     }
 
-    private static bool MatchesDefinitionToken(string rawToken, Definition def)
+    internal static bool MatchesDefinitionToken(string rawToken, Definition def)
     {
         string token = NormalizeNoun(rawToken);
         if (token.Length == 0)
@@ -1122,9 +1128,9 @@ public sealed partial class CampaignRunner
             || ContainsWholePhrase(normName, token);
     }
 
-    private bool TryCastObjectSpell(Definition spell, int? requestedMember, string targetName, DiceRoller dice, List<PlayFact> facts)
+    internal bool TryCastObjectSpell(Definition spell, int? requestedMember, string targetName, DiceRoller dice, List<PlayFact> facts)
     {
-        if (IsAntiMagicAtParty())
+        if (runner.IsAntiMagicAtParty())
         {
             facts.Add(new RefusedFact("magic fails here: this place is an anti-magic zone."));
             return false;
@@ -1134,7 +1140,7 @@ public sealed partial class CampaignRunner
         int memberNumber = 0;
         if (requestedMember is int chosen)
         {
-            if (!Equipment.TryPartyMember(chosen, "cast", out Character explicitCaster, facts))
+            if (!runner.Equipment.TryPartyMember(chosen, "cast", out Character explicitCaster, facts))
             {
                 return false;
             }
@@ -1144,11 +1150,11 @@ public sealed partial class CampaignRunner
         }
         else
         {
-            for (int i = 0; i < _state.Party.Count; i++)
+            for (int i = 0; i < State.Party.Count; i++)
             {
-                if (_state.Party[i].Spells.Contains(spell))
+                if (State.Party[i].Spells.Contains(spell))
                 {
-                    caster = _state.Party[i];
+                    caster = State.Party[i];
                     memberNumber = i + 1;
                     break;
                 }
@@ -1167,8 +1173,8 @@ public sealed partial class CampaignRunner
             return false;
         }
 
-        bool needsPreparing = CharacterRules.NeedsPreparing(_rules, caster, spell);
-        List<Definition> preparedLeft = needsPreparing ? CharacterRules.PreparedLeft(_rules, caster) : [];
+        bool needsPreparing = CharacterRules.NeedsPreparing(Rules, caster, spell);
+        List<Definition> preparedLeft = needsPreparing ? CharacterRules.PreparedLeft(Rules, caster) : [];
         if (needsPreparing && !preparedLeft.Contains(spell))
         {
             facts.Add(new RefusedFact($"{caster.Name} has no prepared copy of {spell.Name} left."));
@@ -1176,15 +1182,15 @@ public sealed partial class CampaignRunner
         }
 
         Creature casterCreature = caster.ToCreature();
-        Evaluator evaluator = new(_rules, dice);
+        Evaluator evaluator = new(Rules, dice);
         List<(Definition Track, decimal Amount)> prices = [];
         if (spell.Json.TryGetProperty("cost", out JsonElement cost))
         {
             foreach (JsonProperty entry in cost.EnumerateObject())
             {
-                Definition track = _rules.Reference(spell, $"$.cost.{entry.Name}");
-                decimal amount = Located(spell, $"$.cost.{entry.Name}", () => Math.Max(0, evaluator.Evaluate(
-                    _rules.Expression(spell, $"$.cost.{entry.Name}"), new Scope(casterCreature, null)).Number));
+                Definition track = Rules.Reference(spell, $"$.cost.{entry.Name}");
+                decimal amount = CampaignRunner.Located(spell, $"$.cost.{entry.Name}", () => Math.Max(0, evaluator.Evaluate(
+                    Rules.Expression(spell, $"$.cost.{entry.Name}"), new Scope(casterCreature, null)).Number));
                 decimal left = evaluator.TrackCurrent(casterCreature, track);
                 if (left < amount)
                 {
@@ -1222,32 +1228,32 @@ public sealed partial class CampaignRunner
         }
 
         facts.Add(new SpellCastFact(memberNumber, caster.Name, spell, null, targetName, spent));
-        RecordSpellSkillPractice(caster, spell, dice, facts);
+        runner.RecordSpellSkillPractice(caster, spell, dice, facts);
         return true;
     }
 
-    private (int MemberNumber, Character Actor) SelectActorForObjectCheck(Definition check, int? requestedMember)
+    internal (int MemberNumber, Character Actor) SelectActorForObjectCheck(Definition check, int? requestedMember)
     {
-        if (requestedMember is int chosen && chosen >= 1 && chosen <= _state.Party.Count)
+        if (requestedMember is int chosen && chosen >= 1 && chosen <= State.Party.Count)
         {
-            return (chosen, _state.Party[chosen - 1]);
+            return (chosen, State.Party[chosen - 1]);
         }
 
-        if (_state.Party.Count == 1)
+        if (State.Party.Count == 1)
         {
-            return (1, _state.Party[0]);
+            return (1, State.Party[0]);
         }
 
         // In a multi-member party, pick the member with the highest relevant skill (if the check names one).
         if (check.Json.TryGetProperty("skill", out JsonElement skillEl))
         {
             string skill = skillEl.GetString()!;
-            Evaluator evaluator = new(_rules, null);
+            Evaluator evaluator = new(Rules, null);
             int bestIndex = 0;
             decimal bestScore = decimal.MinValue;
-            for (int i = 0; i < _state.Party.Count; i++)
+            for (int i = 0; i < State.Party.Count; i++)
             {
-                decimal score = evaluator.Stat(_state.Party[i].ToCreature(), skill).Number;
+                decimal score = evaluator.Stat(State.Party[i].ToCreature(), skill).Number;
                 if (score > bestScore)
                 {
                     bestScore = score;
@@ -1255,13 +1261,13 @@ public sealed partial class CampaignRunner
                 }
             }
 
-            return (bestIndex + 1, _state.Party[bestIndex]);
+            return (bestIndex + 1, State.Party[bestIndex]);
         }
 
-        return (1, _state.Party[0]);
+        return (1, State.Party[0]);
     }
 
-    private void ApplyObjectOutcome(JsonElement container, string path, DiceRoller dice, List<PlayFact> facts, bool skipText = false)
+    internal void ApplyObjectOutcome(JsonElement container, string path, DiceRoller dice, List<PlayFact> facts, bool skipText = false)
     {
         if (!skipText && container.TryGetProperty("text", out JsonElement textEl) && !string.IsNullOrWhiteSpace(textEl.GetString()))
         {
@@ -1273,16 +1279,16 @@ public sealed partial class CampaignRunner
             foreach (JsonProperty prop in setMap.EnumerateObject())
             {
                 string valuePath = $"{path}.set.{prop.Name}";
-                Definition variable = _rules.Reference(_state.Area, valuePath);
-                Value value = Evaluate(_state.Area, valuePath, dice);
+                Definition variable = Rules.Reference(State.Area, valuePath);
+                Value value = runner.Evaluate(State.Area, valuePath, dice);
                 bool areaScoped = variable.Json.TryGetProperty("scope", out JsonElement scope) && scope.GetString() == "area";
                 if (areaScoped)
                 {
-                    _state.ValuesFor(_state.Area)[variable.Id] = value;
+                    State.ValuesFor(State.Area)[variable.Id] = value;
                 }
                 else
                 {
-                    _state.Variables[variable.Id] = value;
+                    State.Variables[variable.Id] = value;
                 }
 
                 facts.Add(new VariableFact(variable.Id, value));
@@ -1291,24 +1297,24 @@ public sealed partial class CampaignRunner
 
         if (container.TryGetProperty("open", out JsonElement doorEl))
         {
-            Doors.OpenByEvent(_state.Area, doorEl.GetString()!, facts);
+            runner.Doors.OpenByEvent(State.Area, doorEl.GetString()!, facts);
         }
 
         if (container.TryGetProperty("open_cells", out JsonElement openCells))
         {
             foreach (JsonElement cell in openCells.EnumerateArray())
             {
-                Puzzles.OpenCellOverride(_state.Area, cell[0].GetInt32(), cell[1].GetInt32());
+                runner.Puzzles.OpenCellOverride(State.Area, cell[0].GetInt32(), cell[1].GetInt32());
             }
         }
 
         if (container.TryGetProperty("give", out _))
         {
-            Definition item = _rules.Reference(_state.Area, $"{path}.give");
+            Definition item = Rules.Reference(State.Area, $"{path}.give");
             int count = container.TryGetProperty("give_count", out JsonElement countEl) ? Math.Max(1, countEl.GetInt32()) : 1;
             for (int i = 0; i < count; i++)
             {
-                Packs.Stow(_state, ItemCopy.Default(item));
+                runner.Packs.Stow(State, ItemCopy.Default(item));
             }
 
             facts.Add(new ItemsFact(Given: true, item, count));
@@ -1316,8 +1322,8 @@ public sealed partial class CampaignRunner
 
         if (container.TryGetProperty("take", out _))
         {
-            Definition item = _rules.Reference(_state.Area, $"{path}.take");
-            if (Items.Holdings().FirstOrDefault(h => h.Item == item) is Held held)
+            Definition item = Rules.Reference(State.Area, $"{path}.take");
+            if (runner.Items.Holdings().FirstOrDefault(h => h.Item == item) is Held held)
             {
                 held.Take();
                 facts.Add(new ItemsFact(Given: false, item, 1));
@@ -1326,7 +1332,25 @@ public sealed partial class CampaignRunner
 
         if (container.TryGetProperty("event", out _))
         {
-            Chain.Run(_rules.Reference(_state.Area, $"{path}.event"), dice, facts);
+            runner.Chain.Run(Rules.Reference(State.Area, $"{path}.event"), dice, facts);
         }
+    }
+    internal static bool ContainsWholePhrase(string text, string phrase)
+    {
+        int start = 0;
+        while ((start = text.IndexOf(phrase, start, StringComparison.OrdinalIgnoreCase)) >= 0)
+        {
+            bool leftOk = start == 0 || !char.IsLetterOrDigit(text[start - 1]);
+            int end = start + phrase.Length;
+            bool rightOk = end >= text.Length || !char.IsLetterOrDigit(text[end]);
+            if (leftOk && rightOk)
+            {
+                return true;
+            }
+
+            start = end;
+        }
+
+        return false;
     }
 }

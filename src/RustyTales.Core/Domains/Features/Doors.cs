@@ -272,7 +272,7 @@ public sealed class Doors(CampaignRunner runner)
             && !State.FoundSecrets.Contains(State.EdgeKey(State.Area, new AreaEdge(State.X, State.Y, side)))).Cast<Facing?>().FirstOrDefault();
         if (target is null)
         {
-            if (runner.TryInteract(direction, dice, facts, quietRefusal: true))
+            if (runner.Interactions.TryInteract(direction, dice, facts, quietRefusal: true))
             {
                 return;
             }

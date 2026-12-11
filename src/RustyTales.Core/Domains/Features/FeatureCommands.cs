@@ -82,7 +82,7 @@ internal static class FeatureCommands
             DiceRoller dice = campaign.Dice;
             if (words.Count >= 2
                 && !Facings.TryParse(words[1], out _)
-                && campaign.Runner.TryExecuteVerbNoun(Line(words), dice, campaign.FactSink, reportNearMiss: true))
+                && campaign.Runner.AreaObjects.TryExecuteVerbNoun(Line(words), dice, campaign.FactSink, reportNearMiss: true))
             {
                 campaign.EnsureEmptyPartyWipeFallback();
             }
@@ -146,7 +146,7 @@ internal static class FeatureCommands
             CampaignContext campaign = CampaignContext.Of(context);
             DiceRoller dice = campaign.Dice;
             Puzzles puzzles = campaign.Runner.Puzzles;
-            if (words.Count >= 2 && campaign.Runner.TryExecuteVerbNoun(Line(words), dice, campaign.FactSink, reportNearMiss: false))
+            if (words.Count >= 2 && campaign.Runner.AreaObjects.TryExecuteVerbNoun(Line(words), dice, campaign.FactSink, reportNearMiss: false))
             {
                 campaign.EnsureEmptyPartyWipeFallback();
             }
@@ -190,7 +190,7 @@ internal static class FeatureCommands
             Puzzles puzzles = campaign.Runner.Puzzles;
             string last = words[^1].ToLowerInvariant();
             if (words.Skip(1).Any(word => word.Equals("at", StringComparison.OrdinalIgnoreCase) || word.Equals("on", StringComparison.OrdinalIgnoreCase))
-                && campaign.Runner.TryExecuteVerbNoun(Line(words), dice, campaign.FactSink, reportNearMiss: false))
+                && campaign.Runner.AreaObjects.TryExecuteVerbNoun(Line(words), dice, campaign.FactSink, reportNearMiss: false))
             {
                 campaign.EnsureEmptyPartyWipeFallback();
                 return;

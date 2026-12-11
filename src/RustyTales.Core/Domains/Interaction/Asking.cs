@@ -1,3 +1,5 @@
+using RustyTales.Core.Rules;
+using RustyTales.Core.Campaigns;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using RustyTales.Core.Definitions;
@@ -6,14 +8,21 @@ using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Grids;
 using RustyTales.Kernel.Random;
 
-namespace RustyTales.Core.Campaigns;
+namespace RustyTales.Core.Domains;
 
-public sealed partial class CampaignRunner
+/// <summary>The ask event kind: a conversation that waits for <c>ask &lt;topic&gt;</c> or <c>bye</c>, its topics and what each says.</summary>
+public sealed class Asking(CampaignRunner runner)
 {
+    private CampaignState State => runner.State;
+
+    private RuleSet Rules => runner.Rules;
+
+    private static readonly Regex BracketTopicPattern = new(@"\[([^\[\]]{1,40})\]", RegexOptions.Compiled);
+
     /// <summary>Returns the current keyword/topic ask prompt and available starter/discovered chips, or null.</summary>
     public AskFact? AskPrompt()
     {
-        if (_state.PendingAsk is not Definition ask)
+        if (State.PendingAsk is not Definition ask)
         {
             return null;
         }
@@ -23,7 +32,7 @@ public sealed partial class CampaignRunner
         return new AskFact(text, speaker, AvailableAskTopics(ask));
     }
 
-    private List<string> AvailableAskTopics(Definition ask)
+    internal List<string> AvailableAskTopics(Definition ask)
     {
         List<string> topics = [];
         HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
@@ -40,7 +49,7 @@ public sealed partial class CampaignRunner
             }
         }
 
-        foreach (string discovered in _state.DiscoveredAskKeywords)
+        foreach (string discovered in State.DiscoveredAskKeywords)
         {
             if (seen.Add(discovered))
             {
@@ -51,18 +60,18 @@ public sealed partial class CampaignRunner
         return topics;
     }
 
-    private void OpenAsk(Definition ask, List<PlayFact> facts)
+    internal void OpenAsk(Definition ask, List<PlayFact> facts)
     {
-        _state.PendingAsk = ask;
-        _state.DiscoveredAskKeywords.Clear();
+        State.PendingAsk = ask;
+        State.DiscoveredAskKeywords.Clear();
         string text = ask.Json.GetProperty("text").GetString()!;
         DiscoverKeywordsFromText(ask, text);
         facts.Add(AskPrompt()!);
     }
 
-    private void AskTopic(string rawKeyword, DiceRoller dice, List<PlayFact> facts)
+    internal void AskTopic(string rawKeyword, DiceRoller dice, List<PlayFact> facts)
     {
-        if (_state.PendingAsk is not Definition ask)
+        if (State.PendingAsk is not Definition ask)
         {
             facts.Add(new RefusedFact("you are not in a conversation right now. Use `talk <name|dir>` first, then `ask <topic>`."));
             return;
@@ -87,7 +96,7 @@ public sealed partial class CampaignRunner
         for (int i = 0; i < topicsEl.GetArrayLength(); i++)
         {
             JsonElement topic = topicsEl[i];
-            if (topic.TryGetProperty("when", out _) && !IsTrue(ask, $"$.topics[{i}].when"))
+            if (topic.TryGetProperty("when", out _) && !runner.IsTrue(ask, $"$.topics[{i}].when"))
             {
                 continue;
             }
@@ -110,7 +119,7 @@ public sealed partial class CampaignRunner
             }
         }
 
-        Definition areaBefore = _state.Area;
+        Definition areaBefore = State.Area;
         int factStart = facts.Count;
         bool exitAfter = false;
         Definition? nextEvent = null;
@@ -135,7 +144,7 @@ public sealed partial class CampaignRunner
 
             if (matched.TryGetProperty("next", out _))
             {
-                nextEvent = _rules.Reference(ask, $"$.topics[{matchedIndex}].next");
+                nextEvent = Rules.Reference(ask, $"$.topics[{matchedIndex}].next");
             }
         }
         else
@@ -147,17 +156,17 @@ public sealed partial class CampaignRunner
             DiscoverKeywordsFromText(ask, fallback);
             if (ask.Json.TryGetProperty("default_next", out _))
             {
-                nextEvent = _rules.Reference(ask, "$.default_next");
+                nextEvent = Rules.Reference(ask, "$.default_next");
             }
         }
 
         if (exitAfter)
         {
-            _state.PendingAsk = null;
-            _state.DiscoveredAskKeywords.Clear();
+            State.PendingAsk = null;
+            State.DiscoveredAskKeywords.Clear();
             if (nextEvent is not null)
             {
-                RunChain(nextEvent, dice, facts);
+                runner.Chain.Run(nextEvent, dice, facts);
             }
 
             return;
@@ -165,9 +174,9 @@ public sealed partial class CampaignRunner
 
         if (nextEvent is not null)
         {
-            _state.PendingAsk = null;
-            RunChain(nextEvent, dice, facts);
-            if (!_state.Ended && !IsAwaitingInput() && _state.Area == areaBefore)
+            State.PendingAsk = null;
+            runner.Chain.Run(nextEvent, dice, facts);
+            if (!State.Ended && !runner.IsAwaitingInput() && State.Area == areaBefore)
             {
                 for (int i = factStart; i < facts.Count; i++)
                 {
@@ -177,25 +186,25 @@ public sealed partial class CampaignRunner
                     }
                 }
 
-                _state.PendingAsk = ask;
+                State.PendingAsk = ask;
             }
-            else if (_state.PendingAsk is null)
+            else if (State.PendingAsk is null)
             {
-                _state.DiscoveredAskKeywords.Clear();
+                State.DiscoveredAskKeywords.Clear();
             }
         }
     }
 
-    private void LeaveAsk(DiceRoller dice, List<PlayFact> facts)
+    internal void LeaveAsk(DiceRoller dice, List<PlayFact> facts)
     {
-        if (_state.PendingAsk is not Definition ask)
+        if (State.PendingAsk is not Definition ask)
         {
             facts.Add(new RefusedFact("you are not in a conversation right now. Use `talk <name|dir>` first, then `ask <topic>`."));
             return;
         }
 
-        _state.PendingAsk = null;
-        _state.DiscoveredAskKeywords.Clear();
+        State.PendingAsk = null;
+        State.DiscoveredAskKeywords.Clear();
 
         if (ask.Json.TryGetProperty("bye_text", out JsonElement byeText))
         {
@@ -208,7 +217,75 @@ public sealed partial class CampaignRunner
 
         if (ask.Json.TryGetProperty("bye_next", out _))
         {
-            RunChain(_rules.Reference(ask, "$.bye_next"), dice, facts);
+            runner.Chain.Run(Rules.Reference(ask, "$.bye_next"), dice, facts);
         }
+    }
+    internal void DiscoverKeywordsFromText(Definition ask, string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return;
+        }
+
+        // Build lookup of canonical primary keyword for every declared topic keyword/alias.
+        Dictionary<string, string> canonical = new(StringComparer.OrdinalIgnoreCase);
+        foreach (JsonElement topic in ask.Json.GetProperty("topics").EnumerateArray())
+        {
+            JsonElement kws = topic.GetProperty("keywords");
+            if (kws.GetArrayLength() == 0)
+            {
+                continue;
+            }
+
+            string primary = kws[0].GetString()!.Trim();
+            foreach (JsonElement kw in kws.EnumerateArray())
+            {
+                string key = NormalizeKeyword(kw.GetString()!);
+                if (key.Length > 0 && !canonical.ContainsKey(key))
+                {
+                    canonical[key] = primary;
+                }
+            }
+        }
+
+        // 1. Explicit [bracketed] highlights unlock immediately (normalized to primary if matching a topic).
+        foreach (Match match in BracketTopicPattern.Matches(text))
+        {
+            string raw = NormalizeKeyword(match.Groups[1].Value);
+            if (raw.Length == 0)
+            {
+                continue;
+            }
+
+            AddDiscoveredKeyword(canonical.TryGetValue(raw, out string? primary) ? primary : raw);
+        }
+
+        // 2. Whole-word mentions of any topic keyword/alias unlock its primary keyword.
+        foreach ((string kw, string primary) in canonical)
+        {
+            if (AreaObjects.ContainsWholePhrase(text, kw))
+            {
+                AddDiscoveredKeyword(primary);
+            }
+        }
+    }
+
+    internal void AddDiscoveredKeyword(string keyword)
+    {
+        string trimmed = keyword.Trim();
+        if (trimmed.Length == 0)
+        {
+            return;
+        }
+
+        if (!State.DiscoveredAskKeywords.Any(existing => string.Equals(existing, trimmed, StringComparison.OrdinalIgnoreCase)))
+        {
+            State.DiscoveredAskKeywords.Add(trimmed);
+        }
+    }
+
+    internal static string NormalizeKeyword(string text)
+    {
+        return text.Trim().Trim('.', ',', '!', '?', ':', ';', '"', '\'', '[', ']');
     }
 }

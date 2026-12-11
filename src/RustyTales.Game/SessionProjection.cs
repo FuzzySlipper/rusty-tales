@@ -234,7 +234,7 @@ internal static partial class SessionProjection
                 ["number"] = option.Number,
                 ["label"] = option.Label,
             }).ToArray());
-            projection["ask"] = runner.AskPrompt() is AskFact ask ? new JsonObject
+            projection["ask"] = runner.Asking.AskPrompt() is AskFact ask ? new JsonObject
             {
                 ["text"] = ask.Text,
                 ["speaker"] = ask.Speaker,
@@ -323,13 +323,13 @@ internal static partial class SessionProjection
                     ["horizon"] = sky.Horizon,
                 }
                 : null;
-            projection["interactions"] = new JsonArray(runner.AvailableInteractions().Select(i => (JsonNode)new JsonObject
+            projection["interactions"] = new JsonArray(runner.Interactions.AvailableInteractions().Select(i => (JsonNode)new JsonObject
             {
                 ["label"] = i.Label,
                 ["direction"] = i.Direction is Facing d ? Facings.Name(d) : null,
                 ["command"] = i.Command,
             }).ToArray());
-            projection["objects"] = new JsonArray(runner.VisibleObjects()
+            projection["objects"] = new JsonArray(runner.AreaObjects.VisibleObjects()
                 .Where(obj => !runner.IsDarkAtParty()
                     && runner.Lighting.IsCellVisible(obj.X, obj.Y, lighting)
                     && mapVisibility.IsVisible(obj.X, obj.Y))
@@ -1640,7 +1640,7 @@ internal static partial class SessionProjection
         List<ModuleDiagnostic> skillProblems = [];
         SkillPointOptions? skillPoints = CharacterRules.GetSkillPointOptions(rules, character, skillProblems);
         ViewPresentation? view = runner?.ViewFor(character);
-        bool speaking = runner?.AskPrompt()?.Speaker is string askSpeaker
+        bool speaking = runner?.Asking.AskPrompt()?.Speaker is string askSpeaker
             && string.Equals(askSpeaker, character.Name, StringComparison.OrdinalIgnoreCase);
         ResolvedPortrait? resolvedPortrait = PortraitResolver.Resolve(rules, character, speaking: speaking);
         Definition? activePortrait = resolvedPortrait?.Asset ?? character.Portrait;

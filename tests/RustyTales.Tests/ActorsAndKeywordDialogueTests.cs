@@ -471,14 +471,14 @@ public sealed class ActorsAndKeywordDialogueTests
         // Asking "name" discovers both bracketed [mantra] and whole-word RUNE!
         List<PlayFact> nameReply = runner.Execute("ask name", DeterministicRandom.Shared);
         Assert.Contains(nameReply.OfType<TextFact>(), f => f.Text.Contains("Talin the singer", StringComparison.Ordinal));
-        AskFact afterName = runner.AskPrompt()!;
+        AskFact afterName = runner.Asking.AskPrompt()!;
         Assert.Contains("mantra", afterName.Topics, StringComparer.OrdinalIgnoreCase);
         Assert.Contains("rune", afterName.Topics, StringComparer.OrdinalIgnoreCase);
 
         // Asking alias "work" matches "job" and discovers [join].
         List<PlayFact> jobReply = runner.Execute("ask work", DeterministicRandom.Shared);
         Assert.Contains(jobReply.OfType<TextFact>(), f => f.Text.Contains("craft songs", StringComparison.Ordinal));
-        Assert.Contains("join", runner.AskPrompt()!.Topics, StringComparer.OrdinalIgnoreCase);
+        Assert.Contains("join", runner.Asking.AskPrompt()!.Topics, StringComparer.OrdinalIgnoreCase);
 
         // Asking guarded "mantra" before heard_rune hits _default fallback!
         List<PlayFact> tooEarly = runner.Execute("ask mantra", DeterministicRandom.Shared);
@@ -492,8 +492,8 @@ public sealed class ActorsAndKeywordDialogueTests
         Assert.Empty(problems);
         Assert.NotNull(restored.PendingAsk);
         CampaignRunner resumed = new(rules, restored);
-        Assert.Contains("mantra", resumed.AskPrompt()!.Topics, StringComparer.OrdinalIgnoreCase);
-        Assert.Contains("join", resumed.AskPrompt()!.Topics, StringComparer.OrdinalIgnoreCase);
+        Assert.Contains("mantra", resumed.Asking.AskPrompt()!.Topics, StringComparer.OrdinalIgnoreCase);
+        Assert.Contains("join", resumed.Asking.AskPrompt()!.Topics, StringComparer.OrdinalIgnoreCase);
 
         // Asking "rune" runs local goto node mark_rune (setting heard_rune = true) and returns to ask prompt!
         List<PlayFact> runeReply = resumed.Execute("ask rune", DeterministicRandom.Shared);
@@ -756,7 +756,7 @@ public sealed class ActorsAndKeywordDialogueTests
         List<PlayFact> talkFacts = runner.Execute("talk", DeterministicRandom.Shared);
         Assert.Single(talkFacts.OfType<AskFact>());
         runner.Execute("ask name", DeterministicRandom.Shared);
-        Assert.Contains("crypt", runner.AskPrompt()!.Topics, StringComparer.OrdinalIgnoreCase);
+        Assert.Contains("crypt", runner.Asking.AskPrompt()!.Topics, StringComparer.OrdinalIgnoreCase);
         List<PlayFact> cryptReply = runner.Execute("ask crypt", DeterministicRandom.Shared);
         Assert.Contains(cryptReply.OfType<TextFact>(), f => f.Text.Contains("Beware the skeletons", StringComparison.Ordinal));
         runner.Execute("bye", DeterministicRandom.Shared);
@@ -850,7 +850,7 @@ public sealed class ActorsAndKeywordDialogueTests
             CampaignState restored = SaveFile.Read(Encoding.UTF8.GetBytes(saved), "chained-ask.json", session.Set!, problems)!;
             Assert.Empty(problems);
             CampaignRunner resumed = new(session.Set!.Rules!, restored);
-            Assert.Contains("codex", resumed.AskPrompt()!.Topics, StringComparer.OrdinalIgnoreCase);
+            Assert.Contains("codex", resumed.Asking.AskPrompt()!.Topics, StringComparer.OrdinalIgnoreCase);
 
             List<PlayFact> codexReply = resumed.Execute("ask codex", DeterministicRandom.Shared);
             Assert.Contains(codexReply.OfType<TextFact>(), f => f.Text.Contains("Codex lies in the Abyss", StringComparison.Ordinal));

@@ -5,6 +5,7 @@ using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
@@ -386,11 +387,11 @@ public sealed class AdventureParserTests
         // 1. VisibleObjects lists reachable objects with verbs and distant objects with InReach=false and empty verbs.
         state.X = 2;
         state.Y = 0;
-        IReadOnlyList<ActiveAreaObject> distantView = runner.VisibleObjects();
+        IReadOnlyList<ActiveAreaObject> distantView = runner.AreaObjects.VisibleObjects();
         ActiveAreaObject oakDistant = Assert.Single(distantView, o => o.Id == "healer_oak");
         Assert.False(oakDistant.InReach);
         Assert.Empty(oakDistant.Verbs);
-        Assert.Empty(runner.ObjectsInReach());
+        Assert.Empty(runner.AreaObjects.ObjectsInReach());
 
         // Distant built-in verb (`read` / `pick` / `force`) reports "too far away" instead of "is not a direction".
         IReadOnlyList<PlayFact> distantPick = runner.Execute("pick strongbox", random);

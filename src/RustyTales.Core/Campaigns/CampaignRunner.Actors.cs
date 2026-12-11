@@ -34,8 +34,6 @@ public sealed record ActiveActor(
 
 public sealed partial class CampaignRunner
 {
-    private static readonly Regex BracketTopicPattern = new(@"\[([^\[\]]{1,40})\]", RegexOptions.Compiled);
-
     /// <summary>Returns all currently active actors in <paramref name="area"/> (or the current area when omitted), resolving any active schedule slot.</summary>
     public IReadOnlyList<ActiveActor> ActorsInArea(Definition? area = null)
     {
@@ -955,94 +953,6 @@ public sealed partial class CampaignRunner
         }
 
         RunChain(actor.Event, dice, facts);
-    }
-
-    private void DiscoverKeywordsFromText(Definition ask, string text)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return;
-        }
-
-        // Build lookup of canonical primary keyword for every declared topic keyword/alias.
-        Dictionary<string, string> canonical = new(StringComparer.OrdinalIgnoreCase);
-        foreach (JsonElement topic in ask.Json.GetProperty("topics").EnumerateArray())
-        {
-            JsonElement kws = topic.GetProperty("keywords");
-            if (kws.GetArrayLength() == 0)
-            {
-                continue;
-            }
-
-            string primary = kws[0].GetString()!.Trim();
-            foreach (JsonElement kw in kws.EnumerateArray())
-            {
-                string key = NormalizeKeyword(kw.GetString()!);
-                if (key.Length > 0 && !canonical.ContainsKey(key))
-                {
-                    canonical[key] = primary;
-                }
-            }
-        }
-
-        // 1. Explicit [bracketed] highlights unlock immediately (normalized to primary if matching a topic).
-        foreach (Match match in BracketTopicPattern.Matches(text))
-        {
-            string raw = NormalizeKeyword(match.Groups[1].Value);
-            if (raw.Length == 0)
-            {
-                continue;
-            }
-
-            AddDiscoveredKeyword(canonical.TryGetValue(raw, out string? primary) ? primary : raw);
-        }
-
-        // 2. Whole-word mentions of any topic keyword/alias unlock its primary keyword.
-        foreach ((string kw, string primary) in canonical)
-        {
-            if (ContainsWholePhrase(text, kw))
-            {
-                AddDiscoveredKeyword(primary);
-            }
-        }
-    }
-
-    private void AddDiscoveredKeyword(string keyword)
-    {
-        string trimmed = keyword.Trim();
-        if (trimmed.Length == 0)
-        {
-            return;
-        }
-
-        if (!_state.DiscoveredAskKeywords.Any(existing => string.Equals(existing, trimmed, StringComparison.OrdinalIgnoreCase)))
-        {
-            _state.DiscoveredAskKeywords.Add(trimmed);
-        }
-    }
-
-    private static string NormalizeKeyword(string text)
-    {
-        return text.Trim().Trim('.', ',', '!', '?', ':', ';', '"', '\'', '[', ']');
-    }
-
-    private static bool ContainsWholePhrase(string text, string phrase)
-    {
-        int start = 0;
-        while ((start = text.IndexOf(phrase, start, StringComparison.OrdinalIgnoreCase)) >= 0)
-        {
-            bool leftOk = start == 0 || !char.IsLetterOrDigit(text[start - 1]);
-            int end = start + phrase.Length;
-            bool rightOk = end >= text.Length || !char.IsLetterOrDigit(text[end]);
-            if (leftOk && rightOk)
-            {
-                return true;
-            }
-
-            start = end;
-        }
-
-        return false;
     }
 
     /// <summary>Passes <paramref name="count"/> grid turns in a turn-based area (<c>tick [n]</c>): each moves the area's actors as a party step does.</summary>

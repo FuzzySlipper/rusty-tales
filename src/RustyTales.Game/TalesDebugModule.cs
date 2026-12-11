@@ -613,7 +613,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
                 lines.Add($"Menu (choose <n>): {string.Join(" | ", menu.Select(opt => $"{opt.Number}. {opt.Label}"))}");
             }
 
-            if (runner.AskPrompt() is AskFact ask)
+            if (runner.Asking.AskPrompt() is AskFact ask)
             {
                 string who = string.IsNullOrWhiteSpace(ask.Speaker) ? "NPC" : ask.Speaker;
                 lines.Add($"Ask {who} (ask <topic> | bye): {string.Join(", ", ask.Topics)}");

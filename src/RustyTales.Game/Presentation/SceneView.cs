@@ -1004,7 +1004,7 @@ internal sealed class SceneView : IDisposable
         foreach (Prop prop in _props)
         {
             bool visible = prop.IsAreaObject
-                ? runner.IsObjectPropVisible(area, prop.CellIndex)
+                ? runner.AreaObjects.IsObjectPropVisible(area, prop.CellIndex)
                 : runner.IsCellPropVisible(area, prop.CellIndex);
             bool there = !dark && visible && runner.Lighting.IsCellVisible(prop.X, prop.Y, lighting);
             prop.Figure.Emit(there, facts);

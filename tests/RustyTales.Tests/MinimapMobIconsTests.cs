@@ -572,13 +572,13 @@ public sealed class MinimapMobIconsTests
 
         // Transition into a pending `ask` conversation and confirm `inspect` still works without ending it.
         runner.Execute("choose 1", DeterministicRandom.Shared);
-        Assert.NotNull(runner.AskPrompt());
+        Assert.NotNull(runner.Asking.AskPrompt());
         TextFact duringAsk = Assert.Single(runner.Execute("inspect 2 0", DeterministicRandom.Shared).OfType<TextFact>());
         Assert.Contains("Distant Sage [distant_sage] (NPC)", duringAsk.Text, StringComparison.Ordinal);
-        Assert.NotNull(runner.AskPrompt());
+        Assert.NotNull(runner.Asking.AskPrompt());
 
         // Pending conversation still resolves normally afterwards.
         runner.Execute("bye", DeterministicRandom.Shared);
-        Assert.Null(runner.AskPrompt());
+        Assert.Null(runner.Asking.AskPrompt());
     }
 }

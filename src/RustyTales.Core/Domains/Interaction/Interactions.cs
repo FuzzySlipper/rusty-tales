@@ -1,31 +1,38 @@
+using RustyTales.Core.Rules;
+using RustyTales.Core.Campaigns;
 using System.Text.Json;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
 
-namespace RustyTales.Core.Campaigns;
+namespace RustyTales.Core.Domains;
 
 /// <summary>An interactive cell or wall-face feature available at the party's current cell and facing.</summary>
 public sealed record AvailableInteraction(string Label, Facing? Direction, string Command);
 
-public sealed partial class CampaignRunner
+/// <summary>What the party can interact with where it stands: <c>interact</c> with the cell ahead, and the sector exits at an area's edge.</summary>
+public sealed class Interactions(CampaignRunner runner)
 {
+    private CampaignState State => runner.State;
+
+    private RuleSet Rules => runner.Rules;
+
     /// <summary>
     /// Lists explicit <c>interact: true</c> cell events and triggers currently reachable
     /// at the party's cell and facing.
     /// </summary>
     public IReadOnlyList<AvailableInteraction> AvailableInteractions()
     {
-        Definition area = _state.Area;
-        int px = _state.X;
-        int py = _state.Y;
-        string facingName = Facings.Name(_state.Facing);
+        Definition area = State.Area;
+        int px = State.X;
+        int py = State.Y;
+        string facingName = Facings.Name(State.Facing);
         List<AvailableInteraction> list = [];
 
-        if (CellOf(area, px, py) is (JsonElement cell, int cellIndex))
+        if (runner.CellOf(area, px, py) is (JsonElement cell, int cellIndex))
         {
-            ResolvedCellPrefab? prefab = Prefabs.ResolveCellPrefab(area, cellIndex);
+            ResolvedCellPrefab? prefab = runner.Prefabs.ResolveCellPrefab(area, cellIndex);
             bool hasCellInteract = cell.TryGetProperty("interact", out JsonElement cellInteract) && cellInteract.GetBoolean()
                 && cell.TryGetProperty("event", out _);
             bool hasPrefabInteract = !hasCellInteract && !cell.TryGetProperty("event", out _)
@@ -33,10 +40,10 @@ public sealed partial class CampaignRunner
 
             if ((hasCellInteract || hasPrefabInteract)
                 && (!cell.TryGetProperty("facing", out JsonElement cellFacing) || cellFacing.GetString() == facingName)
-                && (!cell.TryGetProperty("when", out _) || IsTrue(area, $"$.cells[{cellIndex}].when")))
+                && (!cell.TryGetProperty("when", out _) || runner.IsTrue(area, $"$.cells[{cellIndex}].when")))
             {
                 bool fired = cell.TryGetProperty("once", out JsonElement cellOnce) && cellOnce.GetBoolean()
-                    && _state.Fired.Contains($"{area.QualifiedId}@{px},{py}");
+                    && State.Fired.Contains($"{area.QualifiedId}@{px},{py}");
                 if (!fired)
                 {
                     string label = cell.TryGetProperty("label", out JsonElement labelEl) && !string.IsNullOrWhiteSpace(labelEl.GetString())
@@ -62,10 +69,10 @@ public sealed partial class CampaignRunner
                     JsonElement at = trigger.GetProperty("at");
                     if (at[0].GetInt32() == px && at[1].GetInt32() == py
                         && (!trigger.TryGetProperty("facing", out JsonElement trigFacing) || trigFacing.GetString() == facingName)
-                        && (!trigger.TryGetProperty("when", out _) || IsTrue(area, $"$.triggers[{index}].when")))
+                        && (!trigger.TryGetProperty("when", out _) || runner.IsTrue(area, $"$.triggers[{index}].when")))
                     {
                         bool once = !trigger.TryGetProperty("once", out JsonElement onceEl) || onceEl.GetBoolean();
-                        if (!once || !_state.Fired.Contains($"{area.QualifiedId}@trigger:{index}"))
+                        if (!once || !State.Fired.Contains($"{area.QualifiedId}@trigger:{index}"))
                         {
                             string label = trigger.TryGetProperty("label", out JsonElement labelEl) && !string.IsNullOrWhiteSpace(labelEl.GetString())
                                 ? labelEl.GetString()!
@@ -85,7 +92,7 @@ public sealed partial class CampaignRunner
         return list;
     }
 
-    private void Interact(string? direction, DiceRoller dice, List<PlayFact> facts)
+    internal void Interact(string? direction, DiceRoller dice, List<PlayFact> facts)
     {
         TryInteract(direction, dice, facts, quietRefusal: false);
     }
@@ -95,7 +102,7 @@ public sealed partial class CampaignRunner
         Facing targetFacing;
         if (direction is null)
         {
-            targetFacing = _state.Facing;
+            targetFacing = State.Facing;
         }
         else if (!Facings.TryParse(direction, out targetFacing))
         {
@@ -107,15 +114,15 @@ public sealed partial class CampaignRunner
             return false;
         }
 
-        Definition area = _state.Area;
-        int px = _state.X;
-        int py = _state.Y;
+        Definition area = State.Area;
+        int px = State.X;
+        int py = State.Y;
         string facingName = Facings.Name(targetFacing);
         bool activated = false;
 
-        if (CellOf(area, px, py) is (JsonElement cell, int cellIndex))
+        if (runner.CellOf(area, px, py) is (JsonElement cell, int cellIndex))
         {
-            ResolvedCellPrefab? prefab = Prefabs.ResolveCellPrefab(area, cellIndex);
+            ResolvedCellPrefab? prefab = runner.Prefabs.ResolveCellPrefab(area, cellIndex);
             bool hasCellInteract = cell.TryGetProperty("interact", out JsonElement cellInteract) && cellInteract.GetBoolean()
                 && cell.TryGetProperty("event", out _);
             bool hasPrefabInteract = !hasCellInteract && !cell.TryGetProperty("event", out _)
@@ -123,28 +130,28 @@ public sealed partial class CampaignRunner
 
             if ((hasCellInteract || hasPrefabInteract)
                 && (!cell.TryGetProperty("facing", out JsonElement cellFacing) || cellFacing.GetString() == facingName)
-                && (!cell.TryGetProperty("when", out _) || IsTrue(area, $"$.cells[{cellIndex}].when")))
+                && (!cell.TryGetProperty("when", out _) || runner.IsTrue(area, $"$.cells[{cellIndex}].when")))
             {
                 bool once = cell.TryGetProperty("once", out JsonElement onceEl) && onceEl.GetBoolean();
                 string key = $"{area.QualifiedId}@{px},{py}";
-                if (!once || _state.Fired.Add(key))
+                if (!once || State.Fired.Add(key))
                 {
                     activated = true;
                     Definition evt = hasCellInteract
-                        ? _rules.Reference(area, $"$.cells[{cellIndex}].event")
+                        ? Rules.Reference(area, $"$.cells[{cellIndex}].event")
                         : prefab!.DefaultEvent!;
-                    Chain.Run(evt, dice, facts);
+                    runner.Chain.Run(evt, dice, facts);
                 }
             }
         }
 
-        if (!_state.Ended && !IsAwaitingInput() && _state.Area == area && _state.X == px && _state.Y == py
+        if (!State.Ended && !runner.IsAwaitingInput() && State.Area == area && State.X == px && State.Y == py
             && area.Json.TryGetProperty("triggers", out JsonElement triggers))
         {
             int index = 0;
             foreach (JsonElement trigger in triggers.EnumerateArray())
             {
-                if (_state.Ended || IsAwaitingInput() || _state.Area != area || _state.X != px || _state.Y != py)
+                if (State.Ended || runner.IsAwaitingInput() || State.Area != area || State.X != px || State.Y != py)
                 {
                     break;
                 }
@@ -155,16 +162,16 @@ public sealed partial class CampaignRunner
                     JsonElement at = trigger.GetProperty("at");
                     if (at[0].GetInt32() == px && at[1].GetInt32() == py
                         && (!trigger.TryGetProperty("facing", out JsonElement trigFacing) || trigFacing.GetString() == facingName)
-                        && (!trigger.TryGetProperty("when", out _) || IsTrue(area, $"{path}.when")))
+                        && (!trigger.TryGetProperty("when", out _) || runner.IsTrue(area, $"{path}.when")))
                     {
                         bool once = !trigger.TryGetProperty("once", out JsonElement onceEl) || onceEl.GetBoolean();
                         string triggerKey = $"{area.QualifiedId}@trigger:{index}";
-                        if (!once || !_state.Fired.Contains(triggerKey))
+                        if (!once || !State.Fired.Contains(triggerKey))
                         {
                             if (trigger.TryGetProperty("requires_item", out _))
                             {
-                                Definition requiredItem = _rules.Reference(area, $"{path}.requires_item");
-                                if (!_state.CarriedItems.Contains(requiredItem))
+                                Definition requiredItem = Rules.Reference(area, $"{path}.requires_item");
+                                if (!State.CarriedItems.Contains(requiredItem))
                                 {
                                     string missingText = trigger.TryGetProperty("missing_item_text", out JsonElement missingEl) && !string.IsNullOrWhiteSpace(missingEl.GetString())
                                         ? missingEl.GetString()!
@@ -177,17 +184,17 @@ public sealed partial class CampaignRunner
 
                                 if (trigger.TryGetProperty("consume_item", out JsonElement consumeEl) && consumeEl.GetBoolean())
                                 {
-                                    Puzzles.TryConsumeCarriedItem(requiredItem);
+                                    runner.Puzzles.TryConsumeCarriedItem(requiredItem);
                                 }
                             }
 
                             if (once)
                             {
-                                _state.Fired.Add(triggerKey);
+                                State.Fired.Add(triggerKey);
                             }
 
                             activated = true;
-                            ApplyFloorTrigger(area, trigger, path, dice, facts);
+                            runner.ApplyFloorTrigger(area, trigger, path, dice, facts);
                         }
                     }
                 }
@@ -204,7 +211,7 @@ public sealed partial class CampaignRunner
         return activated;
     }
 
-    private bool TryCrossSectorExit(Definition area, Facing direction, DiceRoller dice, List<PlayFact> facts)
+    internal bool TryCrossSectorExit(Definition area, Facing direction, DiceRoller dice, List<PlayFact> facts)
     {
         if (!area.Json.TryGetProperty("exits", out JsonElement exits))
         {
@@ -218,7 +225,7 @@ public sealed partial class CampaignRunner
         }
 
         string path = $"$.exits.{sideName}";
-        if (exitEl.TryGetProperty("when", out _) && !IsTrue(area, $"{path}.when"))
+        if (exitEl.TryGetProperty("when", out _) && !runner.IsTrue(area, $"{path}.when"))
         {
             string blocked = exitEl.TryGetProperty("blocked_text", out JsonElement blockedEl) && !string.IsNullOrWhiteSpace(blockedEl.GetString())
                 ? blockedEl.GetString()!
@@ -227,8 +234,8 @@ public sealed partial class CampaignRunner
             return true;
         }
 
-        Definition targetArea = _rules.Reference(area, $"{path}.area");
-        AreaMap targetMap = Map(targetArea);
+        Definition targetArea = Rules.Reference(area, $"{path}.area");
+        AreaMap targetMap = runner.Map(targetArea);
         int destX;
         int destY;
         Facing destFacing;
@@ -242,18 +249,18 @@ public sealed partial class CampaignRunner
         }
         else
         {
-            destFacing = _state.Facing;
+            destFacing = State.Facing;
             (destX, destY) = direction switch
             {
-                Facing.North => (Math.Clamp(_state.X, 0, targetMap.Width - 1), targetMap.Height - 1),
-                Facing.South => (Math.Clamp(_state.X, 0, targetMap.Width - 1), 0),
-                Facing.West => (targetMap.Width - 1, Math.Clamp(_state.Y, 0, targetMap.Height - 1)),
-                _ => (0, Math.Clamp(_state.Y, 0, targetMap.Height - 1)),
+                Facing.North => (Math.Clamp(State.X, 0, targetMap.Width - 1), targetMap.Height - 1),
+                Facing.South => (Math.Clamp(State.X, 0, targetMap.Width - 1), 0),
+                Facing.West => (targetMap.Width - 1, Math.Clamp(State.Y, 0, targetMap.Height - 1)),
+                _ => (0, Math.Clamp(State.Y, 0, targetMap.Height - 1)),
             };
         }
 
-        if (_rules.AreaTilemaps.TryGetValue(targetArea, out ResolvedTilemap? targetTilemap)
-            && !IsTilemapCellPassable(targetArea, targetTilemap, destX, destY, out TileGlyph? blocker))
+        if (Rules.AreaTilemaps.TryGetValue(targetArea, out ResolvedTilemap? targetTilemap)
+            && !runner.IsTilemapCellPassable(targetArea, targetTilemap, destX, destY, out TileGlyph? blocker))
         {
             facts.Add(new RefusedFact(blocker is not null
                 ? $"the {blocker.Name} blocks passage {sideName} into {targetArea.Name}."
@@ -261,31 +268,31 @@ public sealed partial class CampaignRunner
             return true;
         }
 
-        IReadOnlyList<ActiveActor> blockingActors = ActorsAt(targetArea, destX, destY);
+        IReadOnlyList<ActiveActor> blockingActors = runner.ActorsAt(targetArea, destX, destY);
         if (blockingActors.Count > 0)
         {
             string verb = blockingActors.Count == 1 ? "blocks" : "block";
-            facts.Add(new RefusedFact($"{FormatActorNames(blockingActors)} {verb} the way {sideName} into {targetArea.Name}."));
+            facts.Add(new RefusedFact($"{CampaignRunner.ActorNames(blockingActors)} {verb} the way {sideName} into {targetArea.Name}."));
             return true;
         }
 
-        _state.Area = targetArea;
-        _state.X = destX;
-        _state.Y = destY;
-        _state.Facing = destFacing;
-        _state.ElapsedSteps++;
-        _state.PendingLootTables.Clear();
-        ClearPresentation();
-        SnapScheduledActors(targetArea);
-        InitializeHostileActors(targetArea, dice);
+        State.Area = targetArea;
+        State.X = destX;
+        State.Y = destY;
+        State.Facing = destFacing;
+        State.ElapsedSteps++;
+        State.PendingLootTables.Clear();
+        runner.ClearPresentation();
+        runner.SnapScheduledActors(targetArea);
+        runner.InitializeHostileActors(targetArea, dice);
 
-        if (CellFlag(targetArea, destX, destY, "spinner"))
+        if (runner.CellFlag(targetArea, destX, destY, "spinner"))
         {
-            _state.Facing = (Facing)(dice.Roll(1, 4) - 1);
+            State.Facing = (Facing)(dice.Roll(1, 4) - 1);
         }
 
-        facts.Add(new ArrivedFact(targetArea.Name, destX, destY, _state.Facing));
-        CompleteMovementStep(dice, facts);
+        facts.Add(new ArrivedFact(targetArea.Name, destX, destY, State.Facing));
+        runner.CompleteMovementStep(dice, facts);
         return true;
     }
 }

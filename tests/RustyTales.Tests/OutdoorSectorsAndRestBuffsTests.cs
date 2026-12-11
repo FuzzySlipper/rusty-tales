@@ -509,13 +509,13 @@ public sealed class OutdoorSectorsAndRestBuffsTests
 
         // Start at [1, 2] facing south: neither north signpost nor east lever auto-fired or is available!
         Assert.False(runner.State.Variables["sign_read"].Boolean);
-        Assert.Empty(runner.AvailableInteractions());
+        Assert.Empty(runner.Interactions.AvailableInteractions());
         IReadOnlyList<PlayFact> wrongFace = runner.Execute("read", DeterministicRandom.Shared);
         Assert.Contains(wrongFace, f => f is RefusedFact);
 
         // Turn north (`around`): Read Signpost appears in AvailableInteractions & Look, and `search` falls back to reading it!
         runner.Execute("around", DeterministicRandom.Shared);
-        AvailableInteraction sign = Assert.Single(runner.AvailableInteractions());
+        AvailableInteraction sign = Assert.Single(runner.Interactions.AvailableInteractions());
         Assert.Equal("Read Signpost", sign.Label);
         string lookText = string.Join(" ", Assert.Single(runner.Execute("look", DeterministicRandom.Shared).OfType<LookFact>()).Sides);
         Assert.Contains("Read Signpost", lookText, StringComparison.Ordinal);
@@ -524,17 +524,17 @@ public sealed class OutdoorSectorsAndRestBuffsTests
         Assert.True(runner.State.Variables["sign_read"].Boolean);
         Assert.Contains(readFacts, f => f is TextFact t && t.Text.Contains("Well of Might", StringComparison.Ordinal));
         // once: true -> Read Signpost no longer offered, and survives save/load!
-        Assert.Empty(runner.AvailableInteractions());
+        Assert.Empty(runner.Interactions.AvailableInteractions());
         string saveJson = SaveFile.ToJson(runner.State, set);
         List<ModuleDiagnostic> saveProblems = [];
         CampaignState restoredState = SaveFile.Read(Encoding.UTF8.GetBytes(saveJson), "sign.json", set, saveProblems)!;
         Assert.Empty(saveProblems);
         CampaignRunner restored = new(set.Rules!, restoredState);
-        Assert.Empty(restored.AvailableInteractions());
+        Assert.Empty(restored.Interactions.AvailableInteractions());
 
         // Turn east (`right`): Pull Lever (interactive trigger, once: false) toggles cliff [3, 1] open & closed!
         restored.Execute("right", DeterministicRandom.Shared);
-        Assert.Equal("Pull Lever", Assert.Single(restored.AvailableInteractions()).Label);
+        Assert.Equal("Pull Lever", Assert.Single(restored.Interactions.AvailableInteractions()).Label);
         restored.Execute("press", DeterministicRandom.Shared);
         Assert.Contains(restored.State.CellKey(restored.State.Area, 3, 1), restored.State.OpenedCells);
         restored.Execute("press", DeterministicRandom.Shared);

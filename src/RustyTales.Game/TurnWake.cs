@@ -358,7 +358,7 @@ internal sealed class TurnWake : IDisposable
                     seat = table is not null ? "voters" : null;
                     summary = $"Menu ({menu.Count} choices): {string.Join(" | ", menu.Take(4).Select(opt => $"{opt.Number}. {opt.Label}"))}";
                 }
-                else if (runner.AskPrompt() is AskFact ask)
+                else if (runner.Asking.AskPrompt() is AskFact ask)
                 {
                     kind = "ask";
                     string speaker = string.IsNullOrWhiteSpace(ask.Speaker) ? "NPC" : ask.Speaker;

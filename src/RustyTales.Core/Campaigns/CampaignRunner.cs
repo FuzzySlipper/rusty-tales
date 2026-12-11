@@ -310,7 +310,7 @@ public sealed partial class CampaignRunner
 
         if (_state.PendingAsk is not null && !plainLook && verb is not ("ask" or "tell" or "bye" or "leave" or "view" or "status" or "journal" or "codex" or "inspect"))
         {
-            if (verb == "give" && CanAutoCloseAskForGive(command))
+            if (verb == "give" && AreaObjects.CanAutoCloseAskForGive(command))
             {
                 _state.PendingAsk = null;
                 _state.DiscoveredAskKeywords.Clear();
@@ -362,16 +362,16 @@ public sealed partial class CampaignRunner
                 case "ask" or "tell":
                 {
                     string rest = words.Length >= 2 ? string.Join(" ", words[1..]) : "";
-                    if (!TryAskNpcAbout(rest, dice, facts))
+                    if (!AreaObjects.TryAskNpcAbout(rest, dice, facts))
                     {
-                        AskTopic(rest, dice, facts);
+                        Asking.AskTopic(rest, dice, facts);
                     }
 
                     EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                     break;
                 }
                 case "bye" when words.Length == 1:
-                    LeaveAsk(dice, facts);
+                    Asking.LeaveAsk(dice, facts);
                     EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                     break;
                 case "attack" or "strike" when words.Length is >= 1 and <= 3:
@@ -422,7 +422,7 @@ public sealed partial class CampaignRunner
                 case "interact" or "read" or "press" or "pull" or "examine":
                     if (words.Length >= 2
                         && !Facings.TryParse(words[1], out _)
-                        && TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
+                        && AreaObjects.TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
                     {
                         EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                         break;
@@ -430,7 +430,7 @@ public sealed partial class CampaignRunner
 
                     if (words.Length is 1 or 2)
                     {
-                        Interact(words.Length == 2 ? words[1] : null, dice, facts);
+                        Interactions.Interact(words.Length == 2 ? words[1] : null, dice, facts);
                         EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                     }
                     else
@@ -440,7 +440,7 @@ public sealed partial class CampaignRunner
 
                     break;
                 case "use" when words.Skip(1).Any(w => w.Equals("on", StringComparison.OrdinalIgnoreCase) || w.Equals("with", StringComparison.OrdinalIgnoreCase) || w.Equals("at", StringComparison.OrdinalIgnoreCase)):
-                    if (!TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
+                    if (!AreaObjects.TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
                     {
                         facts.Add(new RefusedFact($"there is nothing matching that target to use an item on here."));
                     }
@@ -448,7 +448,7 @@ public sealed partial class CampaignRunner
                     EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                     break;
                 case "give" when words.Length >= 3:
-                    if (!TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
+                    if (!AreaObjects.TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
                     {
                         facts.Add(new RefusedFact("give what to whom? Use `give <item> to <target>`."));
                     }
@@ -459,7 +459,7 @@ public sealed partial class CampaignRunner
                     Act(words[1], dice, facts);
                     break;
                 case "cast" when words.Skip(1).Any(w => w.Equals("at", StringComparison.OrdinalIgnoreCase) || w.Equals("on", StringComparison.OrdinalIgnoreCase)):
-                    if (!TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
+                    if (!AreaObjects.TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
                     {
                         facts.Add(new RefusedFact("there is nothing matching that target to cast a spell at here."));
                     }
@@ -473,7 +473,7 @@ public sealed partial class CampaignRunner
                     }
                     else if (_state.PendingAsk is not null)
                     {
-                        LeaveAsk(dice, facts);
+                        Asking.LeaveAsk(dice, facts);
                         EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                     }
                     else
@@ -485,7 +485,7 @@ public sealed partial class CampaignRunner
                     facts.Add(Look());
                     break;
                 case "look":
-                    if (!TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
+                    if (!AreaObjects.TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
                     {
                         facts.Add(new RefusedFact($"there is nothing matching '{string.Join(" ", words[1..])}' to look at here."));
                     }
@@ -530,7 +530,7 @@ public sealed partial class CampaignRunner
                         break;
                     }
 
-                    if (words.Length >= 2 && TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
+                    if (words.Length >= 2 && AreaObjects.TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
                     {
                         EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                         break;
@@ -622,7 +622,7 @@ public sealed partial class CampaignRunner
         }
     }
 
-    private bool CellFlag(Definition area, int x, int y, string flag)
+    internal bool CellFlag(Definition area, int x, int y, string flag)
     {
         return CellOf(area, x, y) is (JsonElement cell, _)
             && cell.TryGetProperty(flag, out JsonElement value)
@@ -675,7 +675,7 @@ public sealed partial class CampaignRunner
         (int x, int y) = map.StepFrom(_state.X, _state.Y, direction);
         if (!map.Wrap && !map.Contains(x, y))
         {
-            if (TryCrossSectorExit(area, direction, dice, facts))
+            if (Interactions.TryCrossSectorExit(area, direction, dice, facts))
             {
                 return;
             }
@@ -747,7 +747,7 @@ public sealed partial class CampaignRunner
         CompleteMovementStep(dice, facts);
     }
 
-    private void CompleteMovementStep(DiceRoller dice, List<PlayFact> facts)
+    internal void CompleteMovementStep(DiceRoller dice, List<PlayFact> facts)
     {
         Lighting.RecordExploredCells();
         IReadOnlyList<StrandedCharacter> strandedHere = Tavern.StrandedHere();
@@ -1567,13 +1567,13 @@ public sealed partial class CampaignRunner
             }
         }
 
-        IReadOnlyList<AvailableInteraction> interactions = AvailableInteractions();
+        IReadOnlyList<AvailableInteraction> interactions = Interactions.AvailableInteractions();
         if (interactions.Count > 0)
         {
             sides.Add($"Here: {string.Join(", ", interactions.Select(i => i.Direction is Facing d ? $"{i.Label} ({Facings.Name(d)})" : i.Label))} (use read, press, or interact)");
         }
 
-        IReadOnlyList<ActiveAreaObject> objectsHere = ObjectsInReach();
+        IReadOnlyList<ActiveAreaObject> objectsHere = AreaObjects.ObjectsInReach();
         if (objectsHere.Count > 0)
         {
             sides.Add($"Objects: {string.Join("; ", objectsHere.Select(o => o.Verbs.Count > 0 ? $"{o.Name} ({string.Join(", ", o.Verbs.Select(v => v.Verb).Distinct())})" : o.Name))}");
