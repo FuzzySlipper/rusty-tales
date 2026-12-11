@@ -29,6 +29,25 @@ public sealed class TacticsDomain : ITalesDomain
 
     public string Description => "Real-time tactics on the grid: bodies with timed steps, turns and dodges, reserved destination cells, facing, slot layouts for shared cells and knockback; actors' timed actions with windup, commit, effect and recovery, cooldowns, interrupts and follow-ups.";
 
+    /// <summary>
+    /// Binds each running action a save read to the item copy in the equipment slot it
+    /// recorded, before anything in play can move that copy. Party actors are keyed by
+    /// member name; an actor with no such member keeps no item.
+    /// </summary>
+    internal static void BindItems(CampaignState state)
+    {
+        foreach (TacticalBody body in StateOf(state.Domains).Areas.Values.SelectMany(area => area.Values))
+        {
+            foreach ((string actor, ActorState acting) in body.Actors)
+            {
+                if (acting.Action?.Item is ItemBinding { Holder: null } binding)
+                {
+                    binding.Bind(state.Party.FirstOrDefault(member => member.Name == actor));
+                }
+            }
+        }
+    }
+
     public static TacticsState StateOf(DomainState state) => state.Get(Section);
 
     public void Register(DomainRegistration domain)

@@ -523,6 +523,11 @@ actor, with no self or item, so its actions use no item and run no operations
   The commit operations (costs) and effect operations run on the member
   through `CampaignRunner.TacticalOperations`, so `set_item_state` changes that
   copy (loaded, bayonet fixed).
+- The action stays bound to that copy (`ItemBinding`, over
+  `ItemCopy.Identity`) wherever it moves in the member's equipment. If the
+  copy is unequipped or replaced before the commit, the action is cut short
+  with cause `item`; it never moves to another copy. A save records the copy's
+  slot, and loading binds the copy in that slot again.
 - At the commit, the action's `cooldown_ms` and `actor_cooldown_ms` start.
   The effect also runs the action's `event`.
 - `tactics.act` (Actions phase) moves timelines on one transition at a time,
@@ -533,6 +538,8 @@ actor, with no self or item, so its actions use no item and run no operations
   `interruptible` lists, and either another action names it in `interrupts`
   or it is hit by a knockback, an `interrupt` event or the `interrupt`
   command. An action cut short has no further effect and starts no cooldown.
+  `ready` asks the same hook, so an action it reports ready isn't refused as
+  busy.
 - When an action that took time ends, the `tactics.follow_up` hook picks a
   follow-up among the ready `follow_ups` (the data hook takes the first).
 - Commands: `act <action> [actor]`, `interrupt [actor]` and `ready [actor]`.

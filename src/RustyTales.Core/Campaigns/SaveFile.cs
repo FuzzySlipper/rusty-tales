@@ -716,7 +716,13 @@ public static class SaveFile
             ReadVariables(root, state);
             ReadRest(root, state);
             ReadSections(root, state);
-            return problems.Count > _before ? null : state;
+            if (problems.Count > _before)
+            {
+                return null;
+            }
+
+            Domains.Tactics.TacticsDomain.BindItems(state);
+            return state;
         }
 
         /// <summary>Reads every registered domain's state section, and checks the save waits at no more than one place.</summary>

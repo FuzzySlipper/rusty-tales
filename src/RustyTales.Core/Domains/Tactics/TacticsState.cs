@@ -13,9 +13,9 @@ public sealed record BodyMotion(string Kind, int X, int Y, Facing Facing, IReadO
 /// each of its four phases (windup, commit, effect, recovery), worked out when
 /// it started.
 /// </summary>
-/// <param name="ItemSlot">The equipment slot of the item it uses, or null.</param>
+/// <param name="Item">The item copy it uses, or null.</param>
 /// <param name="FollowUp">Whether the actor started it on its own after another action.</param>
-public sealed record RunningAction(string Action, int Phase, long PhaseStartMs, IReadOnlyList<long> Durations, int? ItemSlot, bool FollowUp)
+public sealed record RunningAction(string Action, int Phase, long PhaseStartMs, IReadOnlyList<long> Durations, ItemBinding? Item, bool FollowUp)
 {
     public string PhaseName => TacticsActionTypes.Phases[Phase];
 
@@ -23,6 +23,55 @@ public sealed record RunningAction(string Action, int Phase, long PhaseStartMs, 
 
     /// <summary>When the whole action ends, if nothing cuts it short.</summary>
     public long EndMs => PhaseStartMs + Durations.Skip(Phase).Sum();
+}
+
+/// <summary>
+/// The item copy a running action uses: the copy itself, wherever it moves in its
+/// holder's equipment, never another one in its place. A save records its slot;
+/// loading binds the copy in that slot again (<see cref="TacticsDomain.BindItems"/>).
+/// </summary>
+public sealed class ItemBinding
+{
+    private ItemBinding(Characters.Character? holder, object? copy, int savedSlot)
+    {
+        Holder = holder;
+        Copy = copy;
+        SavedSlot = savedSlot;
+    }
+
+    /// <summary>The party member holding it, once bound.</summary>
+    public Characters.Character? Holder { get; private set; }
+
+    private object? Copy { get; set; }
+
+    /// <summary>The slot a save recorded, until the copy is bound; -1 when it was already gone.</summary>
+    public int SavedSlot { get; private set; }
+
+    /// <summary>Binds the copy in <paramref name="holder"/>'s equipment slot <paramref name="slot"/>.</summary>
+    public static ItemBinding To(Characters.Character holder, int slot) => new(holder, holder.Equipment.CopyAt(slot).Identity, slot);
+
+    /// <summary>A binding read from a save, bound when play resumes.</summary>
+    public static ItemBinding Saved(int slot) => new(null, null, slot);
+
+    /// <summary>The copy's equipment slot now, or -1 when it is no longer equipped (unequipped, replaced, or never bound again).</summary>
+    public int Slot => Holder is null
+        ? -1
+        : Holder.Equipment.Copies.Select((copy, index) => (copy, index)).FirstOrDefault(entry => ReferenceEquals(entry.copy.Identity, Copy), (null!, -1)).Item2;
+
+    /// <summary>The slot to save: where the copy is now, or the saved one when it was never bound.</summary>
+    internal int SlotToSave => Holder is null ? SavedSlot : Slot;
+
+    /// <summary>Binds a saved binding to the copy now in its slot of <paramref name="holder"/>'s equipment, if there is one.</summary>
+    internal void Bind(Characters.Character? holder)
+    {
+        if (holder is not null && SavedSlot >= 0 && SavedSlot < holder.Equipment.Count)
+        {
+            Holder = holder;
+            Copy = holder.Equipment.CopyAt(SavedSlot).Identity;
+        }
+
+        SavedSlot = -1;
+    }
 }
 
 /// <summary>One actor's timeline: a party member of the party body, or a body acting as itself.</summary>
@@ -296,9 +345,9 @@ public sealed class TacticsSection : StateSection<TacticsState>
                 }
 
                 writer.WriteEndArray();
-                if (action.ItemSlot is int slot)
+                if (action.Item is ItemBinding item)
                 {
-                    writer.WriteNumber("item_slot", slot);
+                    writer.WriteNumber("item_slot", item.SlotToSave);
                 }
 
                 if (action.FollowUp)
@@ -407,21 +456,21 @@ public sealed class TacticsSection : StateSection<TacticsState>
         int? slot = null;
         if (json.TryGetProperty("item_slot", out JsonElement slotEl))
         {
-            slot = slotEl.TryGetInt32(out int value) && value >= 0 ? value : -1;
+            slot = slotEl.TryGetInt32(out int value) && value >= -1 ? value : -2;
         }
 
         if (id is null || context.Definitions.Find(TacticsActionTypes.TimedAction.Name, id) is null
             || phaseIndex < 0
             || !json.TryGetProperty("phase_start_ms", out JsonElement startEl) || !startEl.TryGetInt64(out long start) || start < 0
             || !durationsRead
-            || slot < 0)
+            || slot < -1)
         {
             context.Error($"{path}.action", "An action has the id of a timed_action the modules declare, a phase (windup, commit, effect or recovery), phase_start_ms, durations_ms (four whole numbers, 0 or more) and optionally item_slot.");
             return null;
         }
 
         bool followUp = json.TryGetProperty("follow_up", out JsonElement followEl) && followEl.ValueKind == JsonValueKind.True;
-        return new RunningAction(id, phaseIndex, start, durations, slot, followUp);
+        return new RunningAction(id, phaseIndex, start, durations, slot is int saved ? ItemBinding.Saved(saved) : null, followUp);
     }
 
     private static void WriteCell(Utf8JsonWriter writer, string name, int x, int y)

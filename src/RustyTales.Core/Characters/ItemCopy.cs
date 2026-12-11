@@ -30,6 +30,13 @@ public sealed record ItemCopy
 
     public Definition Item { get; }
 
+    /// <summary>
+    /// Which physical copy this is, for as long as the game runs: it survives
+    /// <see cref="With"/> (a change to the copy's own state) but not a new copy of the
+    /// same item, so two equal copies stay apart. Not saved, and not part of equality.
+    /// </summary>
+    internal object Identity { get; private init; } = new();
+
     /// <summary>Every state key this copy's item carries, with this copy's value.</summary>
     public IReadOnlyDictionary<string, Value> State => _state;
 
@@ -54,7 +61,7 @@ public sealed record ItemCopy
         }
 
         Dictionary<string, Value> state = new(_state, StringComparer.Ordinal) { [key] = value };
-        return new ItemCopy(Item, state);
+        return new ItemCopy(Item, state) { Identity = Identity };
     }
 
     public ItemCopy WithIdentified(bool identified) => With(ItemStates.Identified, Value.Of(identified));

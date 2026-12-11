@@ -73,8 +73,7 @@ internal sealed partial class TacticalWorld
         if (state.Action is RunningAction busy)
         {
             TimedAction current = ActionNamed(busy.Action);
-            bool byData = current.Interruptible.Contains(busy.PhaseName) && action.Interrupts.Contains(current.Id);
-            if (!Decide(actor, busy, "action", action.Id, byData))
+            if (!MayCutShort(actor, busy, current, action))
             {
                 return $"{actor.Name} is busy: {current.Name} {busy.PhaseName} until {busy.PhaseEndMs} ms.";
             }
@@ -82,7 +81,8 @@ internal sealed partial class TacticalWorld
             CutShort(actor, state, current, "action", action.Id);
         }
 
-        state.Action = new RunningAction(action.Id, 0, NowMs, durations, slot, followUp);
+        ItemBinding? binding = slot is int held && actor.Member is Character holder ? ItemBinding.To(holder, held) : null;
+        state.Action = new RunningAction(action.Id, 0, NowMs, durations, binding, followUp);
         EmitPhase(actor, action, state.Action);
         return null;
     }
@@ -171,8 +171,7 @@ internal sealed partial class TacticalWorld
                 foreach (TimedAction action in actions)
                 {
                     string? why = Unready(actor, state, action, out _, out _);
-                    if (why is null && running is not null
-                        && !(current!.Interruptible.Contains(running.PhaseName) && action.Interrupts.Contains(current.Id)))
+                    if (why is null && running is not null && !MayCutShort(actor, running, current!, action))
                     {
                         why = $"busy until {running.EndMs} ms";
                     }
@@ -269,6 +268,17 @@ internal sealed partial class TacticalWorld
         return Math.Max(0, (long)decimal.Round(value, MidpointRounding.AwayFromZero));
     }
 
+    /// <summary>
+    /// Whether starting <paramref name="action"/> cuts <paramref name="running"/> short: the data
+    /// rule (the phase is interruptible and the action interrupts it), as the interrupt hooks
+    /// decide. Starting an action and reporting readiness both ask this, so they agree.
+    /// </summary>
+    private bool MayCutShort(Actor actor, RunningAction running, TimedAction current, TimedAction action)
+    {
+        bool byData = current.Interruptible.Contains(running.PhaseName) && action.Interrupts.Contains(current.Id);
+        return Decide(actor, running, "action", action.Id, byData);
+    }
+
     private bool Decide(Actor actor, RunningAction running, string cause, string? by, bool byData)
     {
         InterruptQuery query = new(Setup.Area.QualifiedId, actor.Body.Id, actor.Id, running.Action, running.PhaseName, running.PhaseStartMs, NowMs, cause, by, byData);
@@ -317,17 +327,19 @@ internal sealed partial class TacticalWorld
             return;
         }
 
+        // The copy the action started with, wherever it now is; never another copy in its place.
+        int? slot = running.Item is ItemBinding bound ? bound.Slot : null;
         int phase = running.Phase + 1;
-        if (phase == 1 && running.ItemSlot is int slot
-            && (actor.Member is not Character holder || slot >= holder.Equipment.Count || !CampaignContext.RulesOf(_context.Definitions).HasTag(holder.Equipment[slot], action.Uses!)))
+        if (phase == 1 && slot < 0)
         {
             CutShort(actor, state, action, "item", action.Uses);
             return;
         }
 
+        int? used = slot >= 0 ? slot : null;
         state.Action = running with { Phase = phase, PhaseStartMs = NowMs };
         EmitPhase(actor, action, state.Action);
-        ItemCopy? item = running.ItemSlot is int used && actor.Member is Character wielder && used < wielder.Equipment.Count ? wielder.Equipment.CopyAt(used) : null;
+        ItemCopy? item = used is int at && actor.Member is Character wielder ? wielder.Equipment.CopyAt(at) : null;
         if (phase == 1)
         {
             long cooldown = Milliseconds(action, "$.cooldown_ms", actor, item);
@@ -340,14 +352,14 @@ internal sealed partial class TacticalWorld
             state.ReadyMs = Math.Max(state.ReadyMs, rest > 0 ? NowMs + rest : 0);
             if (actor.Member is Character member)
             {
-                _context.RunOperations(action.Definition, "$.commit", member, running.ItemSlot);
+                _context.RunOperations(action.Definition, "$.commit", member, used);
             }
         }
         else if (phase == 2)
         {
             if (actor.Member is Character member)
             {
-                _context.RunOperations(action.Definition, "$.effect", member, running.ItemSlot);
+                _context.RunOperations(action.Definition, "$.effect", member, used);
             }
 
             if (action.Definition.Json.TryGetProperty("event", out _))
@@ -365,7 +377,7 @@ internal sealed partial class TacticalWorld
             return;
         }
 
-        ItemCopy? item = finished.ItemSlot is int slot && actor.Member is Character member && slot < member.Equipment.Count ? member.Equipment.CopyAt(slot) : null;
+        ItemCopy? item = finished.Item is ItemBinding { Slot: >= 0 and int slot } && actor.Member is Character member ? member.Equipment.CopyAt(slot) : null;
         List<TimedAction> ready = [];
         foreach (TimedAction.FollowUp offer in action.FollowUps)
         {

@@ -1,10 +1,14 @@
 using System.Text.Json;
 using RustyTales.Cli;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
+using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
 using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Modules;
+using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
 using RustyTales.Sdk;
 
@@ -93,16 +97,71 @@ public sealed class TacticsActionTests
         Assert.Contains(facts.OfType<ActionDoneFact>(), done => done.Action == "tactics-rules:fire");
         Assert.DoesNotContain(facts.OfType<ActionPhaseFact>(), phase => phase.FollowUp);
 
-        // The drill also forbids cutting a reload short, so fixing a bayonet finds Hale busy.
+        // The drill also forbids cutting a reload short, so fixing a bayonet finds Hale busy, and readiness says so.
         runner.Execute("act reload 1", DeterministicRandom.Shared);
+        Assert.StartsWith("busy until", ReadinessOf(runner, "1", "tactics-rules:fix_bayonet"), StringComparison.Ordinal);
         RefusedFact busy = Assert.Single(runner.Execute("act fix_bayonet 1", DeterministicRandom.Shared).OfType<RefusedFact>());
         Assert.Contains("Hale is busy: Reload windup", busy.Describe(), StringComparison.Ordinal);
+
+        // And it lets anything cut a bayonet's fixing short, which the data doesn't: readiness and acting agree.
+        runner.Execute("act fix_bayonet 2", DeterministicRandom.Shared);
+        Assert.Null(ReadinessOf(runner, "2", "tactics-rules:fire"));
+        ActionInterruptedFact cut = Assert.Single(runner.Execute("act fire 2", DeterministicRandom.Shared).OfType<ActionInterruptedFact>());
+        Assert.Equal(("tactics-rules:fix_bayonet", "tactics-rules:fire"), (cut.Action, cut.By));
 
         // Without the drill, the data rules decide: the reload follows and the bayonet cuts it short.
         (_, CampaignRunner plain) = TacticsMovementTests.Start(Skirmish);
         List<PlayFact> plainFacts = [.. plain.Execute("act fire 1", DeterministicRandom.Shared), .. plain.Advance(700, DeterministicRandom.Shared)];
         Assert.Contains(plainFacts.OfType<ActionPhaseFact>(), phase => phase.FollowUp && phase.Action == "tactics-rules:reload");
+        Assert.Null(ReadinessOf(plain, "1", "tactics-rules:fix_bayonet"));
         Assert.Single(plain.Execute("act fix_bayonet 1", DeterministicRandom.Shared).OfType<ActionInterruptedFact>());
+        plain.Execute("act fix_bayonet 2", DeterministicRandom.Shared);
+        Assert.StartsWith("busy until", ReadinessOf(plain, "2", "tactics-rules:fire"), StringComparison.Ordinal);
+        Assert.Single(plain.Execute("act fire 2", DeterministicRandom.Shared).OfType<RefusedFact>());
+    }
+
+    [Fact]
+    public void ARunningActionKeepsTheItemCopyItStartedWith()
+    {
+        // Replaced: Hale starts fixing a bayonet on his musket, which is swapped for another musket in the windup.
+        (ModuleSet set, CampaignRunner swapped) = TacticsMovementTests.Start(Skirmish);
+        Definition musket = ItemNamed(set, "musket");
+        Character hale = swapped.State.Party[0];
+        swapped.Execute("act fix_bayonet 1", DeterministicRandom.Shared);
+        hale.Equipment.RemoveAt(0);
+        hale.Equipment.Add(ItemCopy.Default(musket));
+        List<PlayFact> facts = swapped.Advance(1000, DeterministicRandom.Shared);
+        ActionInterruptedFact lost = Assert.Single(facts.OfType<ActionInterruptedFact>());
+        Assert.Equal(("tactics-rules:fix_bayonet", "item"), (lost.Action, lost.Cause));
+        Assert.False(hale.Equipment.CopyAt(0).State["bayonet_fixed"].Boolean);
+
+        // Moved: a sword is put before the musket in the windup, and the game is saved and loaded there.
+        (_, CampaignRunner moved) = TacticsMovementTests.Start(Skirmish);
+        moved.Execute("act fix_bayonet 1", DeterministicRandom.Shared);
+        moved.State.Party[0].Equipment.Insert(0, ItemCopy.Default(ItemNamed(set, "sword")));
+        List<ModuleDiagnostic> problems = [];
+        CampaignState? loaded = SaveFile.Read(System.Text.Encoding.UTF8.GetBytes(SaveFile.ToJson(moved.State, set)), "mid-windup", set, problems);
+        Assert.True(loaded is not null, string.Join("\n", problems));
+        CampaignRunner resumed = new(set.Rules!, loaded);
+
+        // Both fix the bayonet on the musket it started with, now in the second slot, the same way.
+        List<PlayFact> straight = moved.Advance(1000, DeterministicRandom.Shared);
+        Assert.Equal(straight.Select(fact => fact.Describe()), resumed.Advance(1000, DeterministicRandom.Shared).Select(fact => fact.Describe()));
+        Assert.Contains(straight.OfType<ActionDoneFact>(), done => done.Action == "tactics-rules:fix_bayonet");
+        Assert.DoesNotContain(straight, fact => fact is ActionInterruptedFact);
+        foreach (CampaignRunner runner in new[] { moved, resumed })
+        {
+            Assert.True(runner.State.Party[0].Equipment.CopyAt(1).State["bayonet_fixed"].Boolean);
+        }
+    }
+
+    private static Definition ItemNamed(ModuleSet set, string id) =>
+        set.Rules!.OfType(DefinitionTypes.Item).Single(item => item.QualifiedId == $"tactics-rules:{id}");
+
+    private static string? ReadinessOf(CampaignRunner runner, string actor, string action)
+    {
+        ReadinessFact ready = Assert.Single(runner.Execute($"ready {actor}", DeterministicRandom.Shared).OfType<ReadinessFact>());
+        return Assert.Single(Assert.Single(ready.Actors).Options, option => option.Action == action).Why;
     }
 
     [Fact]
@@ -145,7 +204,7 @@ public sealed class TacticsActionTests
         return output.ToString();
     }
 
-    /// <summary>A native-style domain that answers the tactics hooks in C#: a reload is never cut short, and nothing follows a shot.</summary>
+    /// <summary>A native-style domain that answers the tactics hooks in C#: a reload is never cut short, fixing a bayonet always can be, and nothing follows a shot.</summary>
     private sealed class SteadyDrill : ITalesDomain
     {
         public string Id => "steady-drill";
@@ -154,8 +213,13 @@ public sealed class TacticsActionTests
 
         public void Register(DomainRegistration domain)
         {
-            domain.Hook(TacticsHooks.Interrupt, "steady.reload", "A reload is never cut short by another action.", (_, query) =>
-                query.Action == "tactics-rules:reload" && query.Cause == "action" ? new InterruptAnswer(false) : null);
+            domain.Hook(TacticsHooks.Interrupt, "steady.reload", "A reload is never cut short by another action; fixing a bayonet always can be.", (_, query) =>
+                (query.Action, query.Cause) switch
+                {
+                    ("tactics-rules:reload", "action") => new InterruptAnswer(false),
+                    ("tactics-rules:fix_bayonet", "action") => new InterruptAnswer(true),
+                    _ => null,
+                });
             domain.Hook(TacticsHooks.FollowUp, "steady.no-follow-up", "Nothing follows a shot.", (_, query) =>
                 query.Action == "tactics-rules:fire" ? new FollowUpAnswer(null) : null);
         }
