@@ -1,23 +1,30 @@
+using RustyTales.Core.Campaigns;
 using System.Text.Json;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
 
-namespace RustyTales.Core.Campaigns;
+namespace RustyTales.Core.Domains;
 
-public sealed partial class CampaignRunner
+/// <summary>Characters' advancement in a campaign: experience awards, levels, milestones, marked-skill improvement and former classes.</summary>
+public sealed class Advancement(CampaignRunner runner)
 {
-    private void MilestoneCommand(int member, string[] words, DiceRoller dice, List<PlayFact> facts)
+    private CampaignState State => runner.State;
+
+    private RuleSet Rules => runner.Rules;
+
+    internal void MilestoneCommand(int member, string[] words, DiceRoller dice, List<PlayFact> facts)
     {
-        if (member < 1 || member > _state.Party.Count)
+        if (member < 1 || member > State.Party.Count)
         {
-            facts.Add(new RefusedFact($"{member} is not a party member; members are 1 to {_state.Party.Count}."));
+            facts.Add(new RefusedFact($"{member} is not a party member; members are 1 to {State.Party.Count}."));
             return;
         }
 
-        decimal amount = _rules.Advancement is Definition advancement
+        decimal amount = Rules.Advancement is Definition advancement
             && advancement.Json.TryGetProperty("milestones", out JsonElement milestones)
             && milestones.TryGetProperty("skill_raise", out JsonElement skillRaise)
             ? skillRaise.GetProperty("amount").GetDecimal()
@@ -67,9 +74,9 @@ public sealed partial class CampaignRunner
         }
 
         List<ModuleDiagnostic> problems = [];
-        if (CharacterRules.ApplyMilestone(_rules, _state.Party[member - 1], new MilestoneChoices(raises, swaps, features), problems))
+        if (CharacterRules.ApplyMilestone(Rules, State.Party[member - 1], new MilestoneChoices(raises, swaps, features), problems))
         {
-            facts.Add(new TextFact($"Milestone choices applied to {_state.Party[member - 1].Name}."));
+            facts.Add(new TextFact($"Milestone choices applied to {State.Party[member - 1].Name}."));
         }
         else
         {
@@ -77,16 +84,16 @@ public sealed partial class CampaignRunner
         }
     }
 
-    private void ImproveCommand(int member, DiceRoller dice, List<PlayFact> facts)
+    internal void ImproveCommand(int member, DiceRoller dice, List<PlayFact> facts)
     {
-        if (member < 1 || member > _state.Party.Count)
+        if (member < 1 || member > State.Party.Count)
         {
-            facts.Add(new RefusedFact($"{member} is not a party member; members are 1 to {_state.Party.Count}."));
+            facts.Add(new RefusedFact($"{member} is not a party member; members are 1 to {State.Party.Count}."));
             return;
         }
 
         List<ModuleDiagnostic> problems = [];
-        List<SkillImprovement> results = CharacterRules.ImproveMarkedSkills(_rules, _state.Party[member - 1], dice, problems);
+        List<SkillImprovement> results = CharacterRules.ImproveMarkedSkills(Rules, State.Party[member - 1], dice, problems);
         if (problems.Count > 0)
         {
             facts.Add(new RefusedFact(string.Join(" ", problems.Select(problem => problem.Message))));
@@ -98,14 +105,28 @@ public sealed partial class CampaignRunner
         }
     }
 
-    private Definition? Milestone(Definition evt, DiceRoller dice, List<PlayFact> facts)
+    /// <summary>The experience event: its amount to the party, shared as a fight's award is unless each is set.</summary>
+    internal Definition? Experience(Definition evt, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (evt.Json.TryGetProperty("text", out JsonElement said))
+        {
+            facts.Add(new TextFact(said.GetString()!));
+        }
+
+        decimal amount = CampaignRunner.Located(evt, "$.amount", () => runner.Evaluate(evt, "$.amount", dice).Number);
+        bool each = evt.Json.TryGetProperty("each", out JsonElement everyone) && everyone.GetBoolean();
+        Award(evt, "$.amount", amount, each, State.Party.Select(_ => true).ToList(), dice, facts);
+        return runner.Next(evt, "$.next");
+    }
+
+    internal Definition? Milestone(Definition evt, DiceRoller dice, List<PlayFact> facts)
     {
         if (evt.Json.TryGetProperty("text", out JsonElement text))
         {
             facts.Add(new TextFact(text.GetString()!));
         }
 
-        if (!Members(evt, out List<int> members, facts))
+        if (!runner.PartyMembers.Members(evt, out List<int> members, facts))
         {
             return null;
         }
@@ -131,15 +152,15 @@ public sealed partial class CampaignRunner
         }
 
         List<string> features = evt.Json.TryGetProperty("features", out JsonElement givenFeatures)
-            ? Enumerable.Range(0, givenFeatures.GetArrayLength()).Select(index => _rules.Reference(evt, $"$.features[{index}]").QualifiedId).ToList()
+            ? Enumerable.Range(0, givenFeatures.GetArrayLength()).Select(index => Rules.Reference(evt, $"$.features[{index}]").QualifiedId).ToList()
             : [];
         List<string> refused = [];
         foreach (int member in members)
         {
             List<ModuleDiagnostic> problems = [];
-            if (!CharacterRules.ApplyMilestone(_rules, _state.Party[member], new MilestoneChoices(raises, swaps, features), problems))
+            if (!CharacterRules.ApplyMilestone(Rules, State.Party[member], new MilestoneChoices(raises, swaps, features), problems))
             {
-                refused.Add($"{_state.Party[member].Name}: {string.Join(" ", problems.Select(problem => problem.Message))}");
+                refused.Add($"{State.Party[member].Name}: {string.Join(" ", problems.Select(problem => problem.Message))}");
             }
         }
 
@@ -149,20 +170,20 @@ public sealed partial class CampaignRunner
         }
         else
         {
-            facts.Add(new TextFact($"Milestone choices applied to {string.Join(", ", members.Select(member => _state.Party[member].Name))}."));
+            facts.Add(new TextFact($"Milestone choices applied to {string.Join(", ", members.Select(member => State.Party[member].Name))}."));
         }
 
-        return Next(evt, "$.next");
+        return runner.Next(evt, "$.next");
     }
 
-    private Definition? Improve(Definition evt, DiceRoller dice, List<PlayFact> facts)
+    internal Definition? Improve(Definition evt, DiceRoller dice, List<PlayFact> facts)
     {
         if (evt.Json.TryGetProperty("text", out JsonElement text))
         {
             facts.Add(new TextFact(text.GetString()!));
         }
 
-        if (!Members(evt, out List<int> members, facts))
+        if (!runner.PartyMembers.Members(evt, out List<int> members, facts))
         {
             return null;
         }
@@ -172,9 +193,9 @@ public sealed partial class CampaignRunner
         foreach (int member in members)
         {
             List<ModuleDiagnostic> problems = [];
-            List<SkillImprovement> results = CharacterRules.ImproveMarkedSkills(_rules, _state.Party[member], dice, problems);
-            improved.AddRange(results.Where(result => result.Improved).Select(result => $"{_state.Party[member].Name}: {result.Skill} +{result.Amount}"));
-            refused.AddRange(problems.Select(problem => $"{_state.Party[member].Name}: {problem.Message}"));
+            List<SkillImprovement> results = CharacterRules.ImproveMarkedSkills(Rules, State.Party[member], dice, problems);
+            improved.AddRange(results.Where(result => result.Improved).Select(result => $"{State.Party[member].Name}: {result.Skill} +{result.Amount}"));
+            refused.AddRange(problems.Select(problem => $"{State.Party[member].Name}: {problem.Message}"));
         }
 
         if (refused.Count > 0)
@@ -186,28 +207,9 @@ public sealed partial class CampaignRunner
             facts.Add(new TextFact(improved.Count == 0 ? "No marked skill improved." : $"Improved: {string.Join(", ", improved)}."));
         }
 
-        return Next(evt, "$.next");
+        return runner.Next(evt, "$.next");
     }
 
-    internal bool Members(Definition evt, out List<int> members, List<PlayFact> facts)
-    {
-        members = [];
-        if (evt.Json.TryGetProperty("member", out JsonElement member))
-        {
-            int index = member.GetInt32() - 1;
-            if (index < 0 || index >= _state.Party.Count)
-            {
-                facts.Add(new RefusedFact($"{member.GetInt32()} is not a party member; members are 1 to {_state.Party.Count}."));
-                return false;
-            }
-
-            members.Add(index);
-            return true;
-        }
-
-        members.AddRange(Enumerable.Range(0, _state.Party.Count));
-        return true;
-    }
     /// <summary>
     /// Gives experience to the party: the whole amount to each (an event's
     /// each, or experience_to "each"), or an even share (rounding down) to
@@ -217,10 +219,10 @@ public sealed partial class CampaignRunner
     /// </summary>
     internal void Award(Definition owner, string path, decimal amount, bool each, List<bool> standing, DiceRoller dice, List<PlayFact> facts)
     {
-        string? to = _rules.Advancement?.Json.TryGetProperty("experience_to", out JsonElement split) == true ? split.GetString() : null;
+        string? to = Rules.Advancement?.Json.TryGetProperty("experience_to", out JsonElement split) == true ? split.GetString() : null;
         each = each || to == "each";
         bool toParty = to == "party";
-        List<int> sharing = Enumerable.Range(0, _state.Party.Count).Where(index => each || toParty || standing[index]).ToList();
+        List<int> sharing = Enumerable.Range(0, State.Party.Count).Where(index => each || toParty || standing[index]).ToList();
         if (sharing.Count == 0)
         {
             facts.Add(new ExperienceFact([]));
@@ -228,12 +230,12 @@ public sealed partial class CampaignRunner
         }
 
         decimal share = each ? amount : decimal.Floor(amount / sharing.Count);
-        facts.Add(new ExperienceFact(sharing.Select(index => (_state.Party[index].Name, share, _state.Party[index].ForfeitsExperience)).ToList()));
+        facts.Add(new ExperienceFact(sharing.Select(index => (State.Party[index].Name, share, State.Party[index].ForfeitsExperience)).ToList()));
         foreach (int index in sharing)
         {
-            Character character = _state.Party[index];
+            Character character = State.Party[index];
             int before = dice.Rolls.Count;
-            List<LevelGain> gains = Located(owner, path, () => CharacterRules.Award(_rules, character, share, dice));
+            List<LevelGain> gains = CampaignRunner.Located(owner, path, () => CharacterRules.Award(Rules, character, share, dice));
             ReportLevels(character, index + 1, gains, before, dice, facts);
         }
     }
@@ -241,13 +243,13 @@ public sealed partial class CampaignRunner
     /// <summary>The level command: takes the levels a character has the experience for, with the choices they need.</summary>
     internal bool Level(int member, string[] options, DiceRoller dice, List<PlayFact> facts, bool trained = false)
     {
-        if (member < 1 || member > _state.Party.Count)
+        if (member < 1 || member > State.Party.Count)
         {
-            facts.Add(new RefusedFact($"{member} is not a party member; members are 1 to {_state.Party.Count}."));
+            facts.Add(new RefusedFact($"{member} is not a party member; members are 1 to {State.Party.Count}."));
             return false;
         }
 
-        if (CharacterRules.RequiresTraining(_rules) && !trained)
+        if (CharacterRules.RequiresTraining(Rules) && !trained)
         {
             facts.Add(new RefusedFact("This ruleset requires training; use train <member> at a training event."));
             return false;
@@ -265,9 +267,9 @@ public sealed partial class CampaignRunner
             given[options[index]] = options[++index];
         }
 
-        Character character = _state.Party[member - 1];
+        Character character = State.Party[member - 1];
         string? nextClass = given.GetValueOrDefault("--class");
-        if (nextClass is null && !CharacterRules.ReadyToLevel(_rules, character))
+        if (nextClass is null && !CharacterRules.ReadyToLevel(Rules, character))
         {
             facts.Add(new RefusedFact($"{character.Name} doesn't have the experience for another level."));
             return false;
@@ -276,7 +278,7 @@ public sealed partial class CampaignRunner
         static List<string>? List(string? text) => text?.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToList();
         List<ModuleDiagnostic> problems = [];
         int before = dice.Rolls.Count;
-        if (CharacterRules.AddExperience(_rules, character, 0, dice, problems, nextClass, List(given.GetValueOrDefault("--feature")), List(given.GetValueOrDefault("--boosts")), trained: trained, oneLevel: trained) is not List<LevelGain> gains)
+        if (CharacterRules.AddExperience(Rules, character, 0, dice, problems, nextClass, List(given.GetValueOrDefault("--feature")), List(given.GetValueOrDefault("--boosts")), trained: trained, oneLevel: trained) is not List<LevelGain> gains)
         {
             facts.Add(new RefusedFact(string.Join(" ", problems.Select(problem => problem.Message))));
             return false;
@@ -293,17 +295,17 @@ public sealed partial class CampaignRunner
     }
 
     /// <summary>The former command: a dual-classed character calls on its dormant classes (forfeiting the adventure's experience) or stops.</summary>
-    private void Former(int member, bool use, List<PlayFact> facts)
+    internal void Former(int member, bool use, List<PlayFact> facts)
     {
-        if (member < 1 || member > _state.Party.Count)
+        if (member < 1 || member > State.Party.Count)
         {
-            facts.Add(new RefusedFact($"{member} is not a party member; members are 1 to {_state.Party.Count}."));
+            facts.Add(new RefusedFact($"{member} is not a party member; members are 1 to {State.Party.Count}."));
             return;
         }
 
-        Character character = _state.Party[member - 1];
+        Character character = State.Party[member - 1];
         List<ModuleDiagnostic> problems = [];
-        if (!CharacterRules.UseFormerClasses(_rules, character, use, problems))
+        if (!CharacterRules.UseFormerClasses(Rules, character, use, problems))
         {
             facts.Add(new RefusedFact(problems[0].Message));
             return;
@@ -315,9 +317,9 @@ public sealed partial class CampaignRunner
     }
 
     /// <summary>A fact for each level gained, then one if another level still waits for choices.</summary>
-    private void ReportLevels(Character character, int member, List<LevelGain> gains, int rollsBefore, DiceRoller dice, List<PlayFact> facts)
+    internal void ReportLevels(Character character, int member, List<LevelGain> gains, int rollsBefore, DiceRoller dice, List<PlayFact> facts)
     {
-        string track = _rules.LevelTrack?.Name.ToLowerInvariant() ?? "level track";
+        string track = Rules.LevelTrack?.Name.ToLowerInvariant() ?? "level track";
         for (int index = 0; index < gains.Count; index++)
         {
             LevelGain gain = gains[index];
@@ -325,9 +327,9 @@ public sealed partial class CampaignRunner
             facts.Add(index == 0 ? fact with { Rolls = dice.Rolls.Skip(rollsBefore).ToList() } : fact);
         }
 
-        if (CharacterRules.ReadyToLevel(_rules, character))
+        if (CharacterRules.ReadyToLevel(Rules, character))
         {
-            facts.Add(CharacterRules.RequiresTraining(_rules)
+            facts.Add(CharacterRules.RequiresTraining(Rules)
                 ? new TextFact($"{character.Name} has the experience for a new level; use train {member} at a training event.")
                 : new LevelFact(character.Name, member, character.Level + 1, "", 0, track, Waiting: true));
         }

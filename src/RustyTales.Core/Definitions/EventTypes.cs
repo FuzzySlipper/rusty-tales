@@ -173,49 +173,6 @@ public static class EventTypes
         ],
         """{ "type": "event", "id": "loot", "kind": "treasure", "currency": "classic:gold", "amount": "2d6 * 10", "items": ["classic:dagger"], "loot_table": "crypt_chest" }""");
 
-    public static DefinitionType Experience { get; } = new(
-        "experience",
-        "Awards experience to the party, as for a quest done or a puzzle solved. Characters gain the levels it reaches that need no choice; the others wait for a level command.",
-        [
-            new("amount", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), true, "Experience awarded, for example \"500\"; split as fights' awards are (see the advancement's experience_to) unless each is true."),
-            new("each", new BooleanKind(), false, "If true, every character gets the whole amount. Without it, the amount is shared."),
-            new("text", new TextKind(), false, "What the party sees first."),
-            Next,
-        ],
-        """{ "type": "event", "id": "quest_done", "kind": "experience", "amount": "500", "text": "The abbot thanks you.", "next": "abbey" }""");
-
-    public static DefinitionType Milestone { get; } = new(
-        "milestone",
-        "Applies a ruleset milestone to one party member or every member. Choices are data, so Fate swaps, raises and new stunts use the same campaign hook.",
-        [
-            new("text", new TextKind(), true, "What the party sees first."),
-            new("member", new IntegerKind(), false, "Party member number; omit to apply the milestone to every member."),
-            new("raises", new MapKind(new StatKind(false), new IntegerKind()), false, "Skills to raise; the configured milestone amount is used."),
-            new("swaps", new ListKind(new ObjectKind([
-                new("from", new StatKind(false), true, "Skill to give up."),
-                new("to", new StatKind(false), true, "Skill to receive the rating."),
-            ])), false, "Pairs of skills whose ratings are exchanged."),
-            new("features", new ListKind(new ReferenceKind("feature")), false, "New features, such as Fate stunts."),
-            Next,
-            Picture,
-            Sound,
-            Music,
-        ],
-        """{ "type": "event", "id": "milestone", "kind": "milestone", "text": "The journey changes you.", "member": 1, "raises": { "craft": 1 }, "features": ["rules:stunt"], "next": "road" }""");
-
-    public static DefinitionType Improve { get; } = new(
-        "improve",
-        "Runs the ruleset's marked-skill improvement checks for one party member or every member.",
-        [
-            new("text", new TextKind(), true, "What the party sees first."),
-            new("member", new IntegerKind(), false, "Party member number; omit to improve every member."),
-            Next,
-            Picture,
-            Sound,
-            Music,
-        ],
-        """{ "type": "event", "id": "study", "kind": "improve", "text": "You reflect on what you learned.", "next": "road" }""");
-
     public static DefinitionType Pay { get; } = new(
         "pay",
         "Requests a currency payment and/or item hand-in from the party or a chosen active member (FRUA Who Pays). Follows on_success (or next) when paid, or on_failure when unaffordable.",
@@ -233,25 +190,13 @@ public static class EventTypes
         ],
         """{ "type": "event", "id": "bridge_toll", "kind": "pay", "member": "choose", "prompt": "Who pays the 10 gold bridge toll?", "currency": "classic:gold", "amount": "10", "on_success": "cross_bridge", "on_failure": "turned_away" }""");
 
-    public static DefinitionType Join { get; } = new(
-        "join",
-        "Adds a predefined NPC to the party, within the campaign maximum. An absent NPC rejoins with its existing state; one already present is refused.",
-        [new("npc", new ReferenceKind("npc"), true, "The NPC."), Next, new("on_refused", new ReferenceKind("event"), false, "Fallback when the party is full or the NPC already present; without it the chain ends.")],
-        """{ "type": "event", "id": "recruit", "kind": "join", "npc": "guide", "next": "gate", "on_refused": "gate" }""");
-
-    public static DefinitionType Dismiss { get; } = new(
-        "dismiss",
-        "Moves an NPC out of the party, preserving it for later rejoining and saves. The party cannot fall below its campaign minimum.",
-        [new("npc", new ReferenceKind("npc"), true, "The NPC to remove; player characters are unaffected."), Next, new("on_refused", new ReferenceKind("event"), false, "Fallback when absent or at the minimum; without it the chain ends.")],
-        """{ "type": "event", "id": "dismiss_guide", "kind": "dismiss", "npc": "guide", "next": "gate" }""");
-
     public static DefinitionType End { get; } = new(
         "end",
         "Ends the adventure.",
         [new("text", new TextKind(), true, "The closing text.")],
         """{ "type": "event", "id": "victory", "kind": "end", "text": "The crypt is quiet at last." }""");
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Text, Perception, Check, Effect, Menu, Ask, Set, MoveActor, Branch, Teleport, Treasure, Experience, Pay, Milestone, Improve, Join, Dismiss, End];
+    public static IReadOnlyList<DefinitionType> All { get; } = [Text, Perception, Check, Effect, Menu, Ask, Set, MoveActor, Branch, Teleport, Treasure, Pay, End];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(kind => kind.Name == name);
 }

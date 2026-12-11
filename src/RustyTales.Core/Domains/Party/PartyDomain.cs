@@ -3,6 +3,8 @@ using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Definitions;
+using RustyTales.Kernel.Expressions;
 using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains;
@@ -38,6 +40,66 @@ public sealed class PartyDomain : ITalesDomain
     /// <summary>The campaign's characters, saved.</summary>
     public static PartySection Section { get; } = new();
 
+    /// <summary>The join event kind: an NPC joins the party.</summary>
+    public static DefinitionType Join { get; } = new(
+        "join",
+        "Adds a predefined NPC to the party, within the campaign maximum. An absent NPC rejoins with its existing state; one already present is refused.",
+        [new("npc", new ReferenceKind("npc"), true, "The NPC."), EventTypes.Next, new("on_refused", new ReferenceKind("event"), false, "Fallback when the party is full or the NPC already present; without it the chain ends.")],
+        """{ "type": "event", "id": "recruit", "kind": "join", "npc": "guide", "next": "gate", "on_refused": "gate" }""");
+
+    /// <summary>The dismiss event kind: an NPC leaves the party.</summary>
+    public static DefinitionType Dismiss { get; } = new(
+        "dismiss",
+        "Moves an NPC out of the party, preserving it for later rejoining and saves. The party cannot fall below its campaign minimum.",
+        [new("npc", new ReferenceKind("npc"), true, "The NPC to remove; player characters are unaffected."), EventTypes.Next, new("on_refused", new ReferenceKind("event"), false, "Fallback when absent or at the minimum; without it the chain ends.")],
+        """{ "type": "event", "id": "dismiss_guide", "kind": "dismiss", "npc": "guide", "next": "gate" }""");
+
+    /// <summary>The experience event kind: the party is awarded experience.</summary>
+    public static DefinitionType Experience { get; } = new(
+        "experience",
+        "Awards experience to the party, as for a quest done or a puzzle solved. Characters gain the levels it reaches that need no choice; the others wait for a level command.",
+        [
+            new("amount", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), true, "Experience awarded, for example \"500\"; split as fights' awards are (see the advancement's experience_to) unless each is true."),
+            new("each", new BooleanKind(), false, "If true, every character gets the whole amount. Without it, the amount is shared."),
+            new("text", new TextKind(), false, "What the party sees first."),
+            EventTypes.Next,
+        ],
+        """{ "type": "event", "id": "quest_done", "kind": "experience", "amount": "500", "text": "The abbot thanks you.", "next": "abbey" }""");
+
+    /// <summary>The milestone event kind: a ruleset milestone for one member or all.</summary>
+    public static DefinitionType Milestone { get; } = new(
+        "milestone",
+        "Applies a ruleset milestone to one party member or every member. Choices are data, so Fate swaps, raises and new stunts use the same campaign hook.",
+        [
+            new("text", new TextKind(), true, "What the party sees first."),
+            new("member", new IntegerKind(), false, "Party member number; omit to apply the milestone to every member."),
+            new("raises", new MapKind(new StatKind(false), new IntegerKind()), false, "Skills to raise; the configured milestone amount is used."),
+            new("swaps", new ListKind(new ObjectKind([
+                new("from", new StatKind(false), true, "Skill to give up."),
+                new("to", new StatKind(false), true, "Skill to receive the rating."),
+            ])), false, "Pairs of skills whose ratings are exchanged."),
+            new("features", new ListKind(new ReferenceKind("feature")), false, "New features, such as Fate stunts."),
+            EventTypes.Next,
+            EventTypes.Picture,
+            EventTypes.Sound,
+            EventTypes.Music,
+        ],
+        """{ "type": "event", "id": "milestone", "kind": "milestone", "text": "The journey changes you.", "member": 1, "raises": { "craft": 1 }, "features": ["rules:stunt"], "next": "road" }""");
+
+    /// <summary>The improve event kind: marked-skill improvement checks.</summary>
+    public static DefinitionType Improve { get; } = new(
+        "improve",
+        "Runs the ruleset's marked-skill improvement checks for one party member or every member.",
+        [
+            new("text", new TextKind(), true, "What the party sees first."),
+            new("member", new IntegerKind(), false, "Party member number; omit to improve every member."),
+            EventTypes.Next,
+            EventTypes.Picture,
+            EventTypes.Sound,
+            EventTypes.Music,
+        ],
+        """{ "type": "event", "id": "study", "kind": "improve", "text": "You reflect on what you learned.", "next": "road" }""");
+
     public string Id => "party";
 
     public string Description => "The party and its characters: who is in it, in what order, who waits outside it, and their advancement.";
@@ -54,6 +116,167 @@ public sealed class PartyDomain : ITalesDomain
     public void Register(DomainRegistration domain)
     {
         domain.StateSection(Section);
+        domain.Kind(new DefinitionKind("event", Join, RunChange));
+        domain.Kind(new DefinitionKind("event", Dismiss, RunChange));
+        domain.Kind(new DefinitionKind("event", Experience, RunExperience));
+        domain.Kind(new DefinitionKind("event", Milestone, RunMilestone));
+        domain.Kind(new DefinitionKind("event", Improve, RunImprove));
+        domain.Command(new ReorderCommand());
+        domain.Command(new ViewCommand());
+        domain.Command(new LevelCommand());
+        domain.Command(new MilestoneCommand());
+        domain.Command(new ImproveCommand());
+        domain.Command(new FormerCommand());
+        domain.Fact("joined", "An NPC joins the party.");
+        domain.Fact("dismissed", "An NPC leaves the party, kept for rejoining.");
+        domain.Fact("party_order", "The party's new marching order.");
+        domain.Fact("view", "What a member perceives of the current event's view.");
+        domain.Fact("experience", "Experience shared out to the party.");
+        domain.Fact("level", "A member gains a level, or has the experience for one that waits on choices.");
+    }
+
+    private static IDefinition? RunChange(DomainContext context, IDefinition evt)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        return campaign.Runner.PartyMembers.Change((Definition)evt, campaign.FactSink);
+    }
+
+    private static IDefinition? RunExperience(DomainContext context, IDefinition evt)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        return campaign.Runner.Advancement.Experience((Definition)evt, context.Dice, campaign.FactSink);
+    }
+
+    private static IDefinition? RunMilestone(DomainContext context, IDefinition evt)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        return campaign.Runner.Advancement.Milestone((Definition)evt, context.Dice, campaign.FactSink);
+    }
+
+    private static IDefinition? RunImprove(DomainContext context, IDefinition evt)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        return campaign.Runner.Advancement.Improve((Definition)evt, context.Dice, campaign.FactSink);
+    }
+
+    /// <summary>A member command: the verb, a member token, then the words <see cref="Accepts"/> takes after it.</summary>
+    private abstract class MemberCommand : Command<(int Member, string[] Words)>
+    {
+        protected virtual bool Accepts(IReadOnlyList<string> rest) => true;
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int Member, string[] Words) payload)
+        {
+            payload = default;
+            if (words.Count < 2
+                || !CampaignRunner.TryResolveMemberToken(CampaignContext.Of(context).Campaign.Party, words[1], out int member)
+                || !Accepts([.. words.Skip(2)]))
+            {
+                return false;
+            }
+
+            payload = (member, [.. words.Skip(2)]);
+            return true;
+        }
+    }
+
+    private sealed class ReorderCommand : Command<string[]>
+    {
+        public override string Verb => "reorder";
+
+        public override IReadOnlyList<string> Syntax => ["reorder <from> <to>", "reorder <1> <2> ..."];
+
+        public override string Description => "Swaps two members (1-based), or sets the whole marching order.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string[] payload)
+        {
+            payload = [.. words.Skip(1)];
+            return words.Count >= 3;
+        }
+
+        public override void Run(DomainContext context, string[] payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.PartyMembers.Reorder(payload, campaign.FactSink);
+        }
+    }
+
+    private sealed class ViewCommand : MemberCommand
+    {
+        public override string Verb => "view";
+
+        public override IReadOnlyList<string> Syntax => ["view <member>"];
+
+        public override string Description => "The member's sheet, or, while an event has views, what the member perceives of it.";
+
+        protected override bool Accepts(IReadOnlyList<string> rest) => rest.Count == 0;
+
+        public override void Run(DomainContext context, (int Member, string[] Words) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.PartyMembers.View(payload.Member, campaign.FactSink);
+        }
+    }
+
+    private sealed class LevelCommand : MemberCommand
+    {
+        public override string Verb => "level";
+
+        public override IReadOnlyList<string> Syntax => ["level <member>", "level <member> --class <id> --feature <id>,... --boosts <id>,..."];
+
+        public override string Description => "The member takes the levels it has the experience for, with the choices they need.";
+
+        public override void Run(DomainContext context, (int Member, string[] Words) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Advancement.Level(payload.Member, payload.Words, context.Dice, campaign.FactSink);
+        }
+    }
+
+    private sealed class MilestoneCommand : MemberCommand
+    {
+        public override string Verb => "milestone";
+
+        public override IReadOnlyList<string> Syntax => ["milestone <member> --raise <id>,... --swap <from=to>,... --feature <id>,..."];
+
+        public override string Description => "Applies the ruleset's milestone choices to the member.";
+
+        public override void Run(DomainContext context, (int Member, string[] Words) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Advancement.MilestoneCommand(payload.Member, payload.Words, context.Dice, campaign.FactSink);
+        }
+    }
+
+    private sealed class ImproveCommand : MemberCommand
+    {
+        public override string Verb => "improve";
+
+        public override IReadOnlyList<string> Syntax => ["improve <member>"];
+
+        public override string Description => "Runs the ruleset's improvement checks on the member's marked skills.";
+
+        public override void Run(DomainContext context, (int Member, string[] Words) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Advancement.ImproveCommand(payload.Member, context.Dice, campaign.FactSink);
+        }
+    }
+
+    private sealed class FormerCommand : MemberCommand
+    {
+        public override string Verb => "former";
+
+        public override IReadOnlyList<string> Syntax => ["former <member> on", "former <member> off"];
+
+        public override string Description => "A dual-classed member calls on its former classes, forfeiting the adventure's experience, or stops.";
+
+        protected override bool Accepts(IReadOnlyList<string> rest) => rest.Count == 1 && rest[0] is "on" or "off";
+
+        public override void Run(DomainContext context, (int Member, string[] Words) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Advancement.Former(payload.Member, payload.Words[0] == "on", campaign.FactSink);
+        }
     }
 }
 

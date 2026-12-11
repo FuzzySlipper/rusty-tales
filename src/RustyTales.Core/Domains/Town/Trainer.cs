@@ -90,7 +90,7 @@ public sealed class Trainer(CampaignRunner runner)
             return duration;
         });
         decimal elapsed = CampaignRunner.Located(advancement, "$.training.days", () => checked(State.ElapsedDays + days));
-        if (!runner.Level(member, options, dice, facts, trained: true))
+        if (!runner.Advancement.Level(member, options, dice, facts, trained: true))
         {
             return;
         }

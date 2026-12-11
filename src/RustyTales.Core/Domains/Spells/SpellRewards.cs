@@ -22,7 +22,7 @@ public sealed class SpellRewards(CampaignRunner runner)
             facts.Add(new TextFact(text.GetString()!));
         }
 
-        if (!runner.Members(evt, out List<int> members, facts))
+        if (!runner.PartyMembers.Members(evt, out List<int> members, facts))
         {
             return null;
         }

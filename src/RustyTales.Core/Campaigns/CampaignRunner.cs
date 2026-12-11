@@ -462,9 +462,6 @@ public sealed partial class CampaignRunner
 
                     EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                     break;
-                case "reorder" when words.Length >= 3:
-                    Reorder(words[1..], facts);
-                    break;
                 case "leave" when words.Length == 1:
                     if (OpenGate() is CommandGate openGate)
                     {
@@ -518,25 +515,10 @@ public sealed partial class CampaignRunner
                 case "tick" when words.Length == 2 && int.TryParse(words[1], out int tickCount) && tickCount >= 1:
                     TickSimulation(tickCount, dice, facts);
                     break;
-                case "view" when words.Length == 2 && TryResolveMemberToken(_state.Party, words[1], out int viewedMember):
-                    View(viewedMember, facts);
-                    break;
                 case "status" when words.Length == 1:
                     facts.Add(Status());
                     OpenGate()?.Show(Context(dice, facts));
 
-                    break;
-                case "level" when words.Length >= 2 && TryResolveMemberToken(_state.Party, words[1], out int member):
-                    Level(member, words[2..], dice, facts);
-                    break;
-                case "milestone" when words.Length >= 2 && TryResolveMemberToken(_state.Party, words[1], out int milestoneMember):
-                    MilestoneCommand(milestoneMember, words[2..], dice, facts);
-                    break;
-                case "improve" when words.Length >= 2 && TryResolveMemberToken(_state.Party, words[1], out int improveMember):
-                    ImproveCommand(improveMember, dice, facts);
-                    break;
-                case "former" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int caller) && words[2] is "on" or "off":
-                    Former(caller, words[2] == "on", facts);
                     break;
                 default:
                     if (words.Length == 1 && TryRunCampaignAction(words[0], dice, facts))
@@ -1367,8 +1349,6 @@ public sealed partial class CampaignRunner
                 return null;
             case "pay":
                 return RunPay(evt, dice, facts);
-            case "join" or "dismiss":
-                return ChangeParty(evt, facts);
             case "set":
                 SetVariable(_rules.Reference(evt, "$.variable"), Evaluate(evt, "$.value", dice), facts);
                 return Next(evt, "$.next");
@@ -1414,20 +1394,6 @@ public sealed partial class CampaignRunner
                 return Next(evt, "$.next");
             case "treasure":
                 return Treasure(evt, dice, facts);
-            case "experience":
-                if (json.TryGetProperty("text", out JsonElement said))
-                {
-                    facts.Add(new TextFact(said.GetString()!));
-                }
-
-                decimal amount = Located(evt, "$.amount", () => Evaluate(evt, "$.amount", dice).Number);
-                bool each = json.TryGetProperty("each", out JsonElement everyone) && everyone.GetBoolean();
-                Award(evt, "$.amount", amount, each, _state.Party.Select(_ => true).ToList(), dice, facts);
-                return Next(evt, "$.next");
-            case "milestone":
-                return Milestone(evt, dice, facts);
-            case "improve":
-                return Improve(evt, dice, facts);
             case string registered when _rules.Domains.FindKind("event", registered) is { Run: { } run }:
                 return (Definition?)run(Context(dice, facts), evt);
             default:
@@ -1598,7 +1564,7 @@ public sealed partial class CampaignRunner
     internal ISpatialWorld World => _world ??= (_rules.Domains.World ?? throw new InvalidOperationException("No spatial world is registered.")).Open(new CampaignContext(this, null, []));
 
     /// <summary>The registered domain gate (a vault) holding the party, if one is open.</summary>
-    private CommandGate? OpenGate() => _rules.Domains.OpenGate(_state.Domains)?.Gate;
+    internal CommandGate? OpenGate() => _rules.Domains.OpenGate(_state.Domains)?.Gate;
 
     /// <summary>The context registered domains run in for this command.</summary>
     private CampaignContext Context(DiceRoller dice, List<PlayFact> facts) => new(this, dice, facts);
