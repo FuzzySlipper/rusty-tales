@@ -1,0 +1,464 @@
+using System.Numerics;
+using System.Text.Json;
+using Rusty.Engine;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Modules;
+using RustyTales.Core.Rules;
+
+namespace RustyTales.Presentation.Scene;
+
+/// <summary>
+/// Draws an area from its edge-wall <c>map</c> as one generated mesh: walls
+/// and doors textured from the area's <c>wall_set</c>, floor, and a ceiling
+/// unless the area has a sky. It rebuilds when the area or anything that
+/// changes its walls (found secrets, opened doors, pits) changes.
+/// </summary>
+public sealed class EdgeWallAreaRenderer : IAreaRenderer
+{
+    private static readonly Transform Placed = new(Vector3.Zero, Quaternion.Identity, Vector3.One);
+
+    private readonly IEngineContext _engine;
+    private readonly SceneArt _art;
+    private readonly ulong _areaObject;
+    private readonly Material _plain;
+    private readonly Material _pit;
+    private readonly List<IDisposable> _retired = [];
+    private string? _key;
+    private MeshResource? _mesh;
+    private Appearance? _appearance;
+
+    public EdgeWallAreaRenderer(SceneServices services)
+    {
+        _engine = services.Engine;
+        _art = services.Art;
+        _areaObject = services.Ids.Objects.Take();
+        _plain = AreaMaterials.Plain(_engine.Graphics);
+        _pit = AreaMaterials.Pit(_engine.Graphics);
+    }
+
+    public string Kind => RendererKinds.EdgeWalls;
+
+    public AreaLayout Show(AreaScene scene, SceneFacts facts)
+    {
+        AreaMap map = scene.Runner.PlayerMap(scene.Area);
+        string key = AreaBuildKey.Of(scene.Set, scene.Runner, scene.Area);
+        if (key != _key)
+        {
+            Leave();
+            _key = key;
+            Build(scene, map);
+        }
+
+        if (_appearance is not null)
+        {
+            facts.Appearances.Add(new AppearanceFact(_areaObject, false, 0, Placed, _appearance, true, RenderLayer.Scene));
+        }
+
+        return AreaLayout.Grid(map.Width, map.Height);
+    }
+
+    public bool Tick(PlaybackFrames frames) => false;
+
+    public void Leave()
+    {
+        if (_appearance is not null)
+        {
+            _retired.Add(_appearance);
+            _retired.Add(_mesh!);
+        }
+
+        _appearance = null;
+        _mesh = null;
+        _key = null;
+    }
+
+    public void ReleaseRetired() => AreaMaterials.Release(_retired);
+
+    public void Dispose()
+    {
+        Leave();
+        ReleaseRetired();
+        _pit.Dispose();
+        _plain.Dispose();
+    }
+
+    private void Build(AreaScene scene, AreaMap map)
+    {
+        RuleSet rules = scene.Rules;
+        Definition area = scene.Area;
+        Definition? wallSet = area.Json.TryGetProperty("wall_set", out _) ? rules.Reference(area, "$.wall_set") : null;
+        SceneArt.Art? art = wallSet is null ? null : _art.ArtFor(scene.Set, wallSet);
+        Dictionary<string, UvRect> frames = art is null ? AreaMaterials.PlainFrames() : SceneArt.Regions(wallSet!, rules.ImageSizes[wallSet!]);
+        bool hasSky = area.Json.TryGetProperty("sky", out _);
+        AreaGeometry geometry = AreaMesh.Build(map, frames, includeFloor: true, includeCeiling: !hasSky, pitCells: AreaMaterials.PitCells(scene.Runner, area));
+        Material textured = art?.Material ?? _plain;
+        _mesh = AreaMaterials.Mesh(_engine.Graphics, geometry, slot => slot switch
+        {
+            AreaMesh.TexturedSlot => textured,
+            AreaMesh.PitSlot => _pit,
+            _ => _plain,
+        });
+        _appearance = _engine.Graphics.CreateMeshAppearance(_mesh);
+    }
+}
+
+/// <summary>
+/// Draws an area's <c>tilemap</c> layers as tiles on the ground. From above
+/// (an <c>overhead</c> view) the tiles are tinted by the area's authored
+/// lighting and unlit cells are masked; in a first-person view the
+/// blocks_sight tiles (or the area's edge-wall <c>map</c>, when it has one)
+/// stand up as walls.
+/// </summary>
+public sealed class TilemapAreaRenderer : IAreaRenderer
+{
+    private static readonly Transform Placed = new(Vector3.Zero, Quaternion.Identity, Vector3.One);
+
+    private readonly IEngineContext _engine;
+    private readonly SceneArt _art;
+    private readonly ulong _tilesObject;
+    private readonly ulong _wallsObject;
+    private readonly ulong _fogObject;
+    private readonly Material _plain;
+    private readonly Material _pit;
+    private readonly Material _fogMaterial;
+    private readonly List<IDisposable> _retired = [];
+    private string? _key;
+    private MeshResource? _tilesMesh;
+    private Appearance? _tiles;
+    private MeshResource? _wallsMesh;
+    private Appearance? _walls;
+    private Material? _tintedTiles;
+    private RenderResource? _tileTexture;
+    private string? _tintKey;
+    private string? _fogKey;
+    private MeshResource? _fogMesh;
+    private Appearance? _fog;
+
+    public TilemapAreaRenderer(SceneServices services)
+    {
+        _engine = services.Engine;
+        _art = services.Art;
+        _tilesObject = services.Ids.Objects.Take();
+        _wallsObject = services.Ids.Objects.Take();
+        _fogObject = services.Ids.Objects.Take();
+        _plain = AreaMaterials.Plain(_engine.Graphics);
+        _pit = AreaMaterials.Pit(_engine.Graphics);
+        _fogMaterial = _engine.Graphics.CreateMaterial(new MaterialRequest(new Color(0.004f, 0.004f, 0.008f, 1), default, 1.0f, new Color(1, 1, 1, 1), Vector3.Zero, 0, false) with { Unlit = true });
+    }
+
+    public string Kind => RendererKinds.Tilemap;
+
+    public AreaLayout Show(AreaScene scene, SceneFacts facts)
+    {
+        ResolvedTilemap tilemap = scene.Rules.AreaTilemaps[scene.Area];
+        string key = $"{scene.View}|{AreaBuildKey.Of(scene.Set, scene.Runner, scene.Area)}";
+        if (key != _key)
+        {
+            Leave();
+            _key = key;
+            Build(scene, tilemap);
+        }
+
+        UpdateTint(scene.Lighting);
+        if (_tiles is not null)
+        {
+            facts.Appearances.Add(new AppearanceFact(_tilesObject, false, 0, Placed, _tiles, true, RenderLayer.Scene));
+        }
+
+        if (_walls is not null)
+        {
+            facts.Appearances.Add(new AppearanceFact(_wallsObject, false, 0, Placed, _walls, true, RenderLayer.Scene));
+        }
+
+        if (scene.View == AreaViewMode.Overhead)
+        {
+            ShowFog(scene, tilemap, facts);
+        }
+        else
+        {
+            RetireFog();
+        }
+
+        return AreaLayout.Grid(tilemap.Width, tilemap.Height, tilemap.Zoom);
+    }
+
+    public bool Tick(PlaybackFrames frames) => false;
+
+    public void Leave()
+    {
+        RetireFog();
+        if (_tiles is not null)
+        {
+            _retired.Add(_tiles);
+            _retired.Add(_tilesMesh!);
+        }
+
+        if (_walls is not null)
+        {
+            _retired.Add(_walls);
+            _retired.Add(_wallsMesh!);
+        }
+
+        if (_tintedTiles is not null)
+        {
+            _retired.Add(_tintedTiles);
+        }
+
+        _tiles = null;
+        _tilesMesh = null;
+        _walls = null;
+        _wallsMesh = null;
+        _tintedTiles = null;
+        _tileTexture = null;
+        _tintKey = null;
+        _key = null;
+    }
+
+    public void ReleaseRetired() => AreaMaterials.Release(_retired);
+
+    public void Dispose()
+    {
+        Leave();
+        ReleaseRetired();
+        _fogMaterial.Dispose();
+        _pit.Dispose();
+        _plain.Dispose();
+    }
+
+    private void Build(AreaScene scene, ResolvedTilemap tilemap)
+    {
+        RuleSet rules = scene.Rules;
+        ModuleSet set = scene.Set;
+        CampaignRunner runner = scene.Runner;
+        Definition area = scene.Area;
+        IReadOnlyDictionary<char, int>? frameOverrides = runner.ResolveDynamicTileFrames(area);
+        IReadOnlyDictionary<char, bool>? passabilityOverrides = runner.ResolveDynamicTilePassability(area);
+        HashSet<(int X, int Y)>? opened = AreaMaterials.CellsIn(runner.State.OpenedCells, area);
+        HashSet<(int X, int Y)>? closed = AreaMaterials.CellsIn(runner.State.ClosedCells, area);
+        HashSet<(int X, int Y)>? pits = AreaMaterials.PitCells(runner, area);
+
+        Definition sheet = tilemap.Tileset.Sheet;
+        SceneArt.Art? tileArt = _art.ArtFor(set, sheet);
+        AreaGeometry tileGeo = AreaMesh.Tilemap(tilemap, sheet, rules.ImageSizes[sheet], opened, closed, frameOverrides, pits);
+        Material tileMat;
+        if (tileArt is not null && area.Json.TryGetProperty("lighting", out _))
+        {
+            // Lit areas tint their tiles toward the authored light colour, so they get a material of their own.
+            _tileTexture = tileArt.Texture;
+            _tintKey = null;
+            _tintedTiles = _engine.Graphics.CreateMaterial(TileMaterial(new Color(1, 1, 1, 1), tileArt.Texture));
+            tileMat = _tintedTiles;
+        }
+        else
+        {
+            tileMat = tileArt is not null ? tileArt.GetAlphaMaskMaterial(_engine.Graphics) : _plain;
+        }
+
+        _tilesMesh = AreaMaterials.Mesh(_engine.Graphics, tileGeo, slot => slot switch
+        {
+            AreaMesh.TexturedSlot => tileMat,
+            AreaMesh.PitSlot => _pit,
+            _ => _plain,
+        });
+        _tiles = _engine.Graphics.CreateMeshAppearance(_tilesMesh);
+
+        if (scene.View == AreaViewMode.Overhead)
+        {
+            return;
+        }
+
+        Definition? wallSet = area.Json.TryGetProperty("wall_set", out _) ? rules.Reference(area, "$.wall_set") : null;
+        SceneArt.Art? wallArt = wallSet is null ? null : _art.ArtFor(set, wallSet);
+        Dictionary<string, UvRect>? wallFrames = wallArt is null ? null : SceneArt.Regions(wallSet!, rules.ImageSizes[wallSet!]);
+        bool hasMap = area.Json.TryGetProperty("map", out _);
+        bool hasSky = area.Json.TryGetProperty("sky", out _);
+        AreaGeometry wallGeo = hasMap
+            ? AreaMesh.Build(runner.PlayerMap(area), wallFrames ?? AreaMaterials.PlainFrames(), includeFloor: false, includeCeiling: !hasSky)
+            : AreaMesh.TilemapWalls(tilemap, sheet, rules.ImageSizes[sheet], wallFrames, opened, closed, frameOverrides, passabilityOverrides);
+        if (wallGeo.Indices.Length > 0)
+        {
+            Material wallMat = wallArt?.Material ?? (hasMap ? _plain : tileMat);
+            _wallsMesh = AreaMaterials.Mesh(_engine.Graphics, wallGeo, slot => slot == AreaMesh.TexturedSlot ? wallMat : _plain);
+            _walls = _engine.Graphics.CreateMeshAppearance(_wallsMesh);
+        }
+    }
+
+    private void UpdateTint(AreaLighting lighting)
+    {
+        if (_tintedTiles is null || _tileTexture is null)
+        {
+            return;
+        }
+
+        Color tint = new(1, 1, 1, 1);
+        if (lighting.HasLighting && AreaMaterials.TryParseHexColor(lighting.Tint, out Vector3 authored))
+        {
+            // Blend gently toward the authored tint in linear space so dusk amber / moonlight blue / crimson
+            // read unmistakably on pixel-art tiles without crushing texture detail.
+            tint = new Color(0.25f + (0.75f * authored.X), 0.25f + (0.75f * authored.Y), 0.25f + (0.75f * authored.Z), 1f);
+        }
+
+        string key = $"{tint.R:F3},{tint.G:F3},{tint.B:F3}";
+        if (key == _tintKey)
+        {
+            return;
+        }
+
+        _tintKey = key;
+        _engine.Graphics.UpdateMaterial(new MaterialUpdateRequest(_tintedTiles, TileMaterial(tint, _tileTexture)));
+    }
+
+    private static MaterialRequest TileMaterial(Color tint, RenderResource texture) =>
+        new(tint, texture, 0.95f, new Color(1, 1, 1, 1), Vector3.Zero, 0, false, MaterialAlphaMode.Mask, 0.5f);
+
+    /// <summary>Masks the cells the party can't see from above.</summary>
+    private void ShowFog(AreaScene scene, ResolvedTilemap tilemap, SceneFacts facts)
+    {
+        AreaLighting lighting = scene.Lighting;
+        if (lighting.VisibleCells is null)
+        {
+            RetireFog();
+            return;
+        }
+
+        CampaignState state = scene.Runner.State;
+        string key = $"{scene.Area.QualifiedId}@{state.X},{state.Y}@{lighting.EffectiveRadius}@{lighting.LineOfSight}@{string.Join(',', state.OpenedCells.Order(StringComparer.Ordinal))}@{string.Join(',', state.ClosedCells.Order(StringComparer.Ordinal))}";
+        if (key != _fogKey)
+        {
+            RetireFog();
+            _fogKey = key;
+            float fogY = Math.Max(0.03f, (tilemap.Layers.Count * 0.01f) + 0.01f);
+            AreaGeometry fogGeo = AreaMesh.ShadowMask(tilemap.Width, tilemap.Height, fogY, lighting.VisibleCells);
+            if (fogGeo.Indices.Length > 0)
+            {
+                _fogMesh = AreaMaterials.Mesh(_engine.Graphics, fogGeo, _ => _fogMaterial);
+                _fog = _engine.Graphics.CreateMeshAppearance(_fogMesh);
+            }
+        }
+
+        if (_fog is not null)
+        {
+            facts.Appearances.Add(new AppearanceFact(_fogObject, false, 0, Placed, _fog, true, RenderLayer.Scene));
+        }
+    }
+
+    private void RetireFog()
+    {
+        if (_fog is not null)
+        {
+            _retired.Add(_fog);
+            _retired.Add(_fogMesh!);
+        }
+
+        _fog = null;
+        _fogMesh = null;
+        _fogKey = null;
+    }
+}
+
+/// <summary>What the built-in area renderers share: their plain materials, build keys and mesh creation.</summary>
+internal static class AreaMaterials
+{
+    public static Material Plain(IGraphicsService graphics) =>
+        graphics.CreateMaterial(new MaterialRequest(new Color(0.25f, 0.24f, 0.22f, 1), default, 0.95f, new Color(1, 1, 1, 1), Vector3.Zero, 0, false));
+
+    public static Material Pit(IGraphicsService graphics) =>
+        graphics.CreateMaterial(new MaterialRequest(new Color(0.03f, 0.03f, 0.05f, 1), default, 1.0f, new Color(1, 1, 1, 1), Vector3.Zero, 0, false));
+
+    /// <summary>Without a wall set, walls and doors draw in the plain material.</summary>
+    public static Dictionary<string, UvRect> PlainFrames()
+    {
+        UvRect whole = new(0, 0, 1, 1);
+        return new Dictionary<string, UvRect> { ["wall"] = whole, ["door"] = whole };
+    }
+
+    public static HashSet<(int X, int Y)>? PitCells(CampaignRunner runner, Definition area)
+    {
+        IReadOnlyList<ActivePitInfo> pits = runner.ActivePitsInArea(area);
+        return pits.Count > 0 ? pits.Select(p => (p.X, p.Y)).ToHashSet() : null;
+    }
+
+    /// <summary>The cells of <paramref name="area"/> among state keys of the form <c>area@x,y</c>.</summary>
+    public static HashSet<(int X, int Y)>? CellsIn(IReadOnlyCollection<string> cellKeys, Definition area)
+    {
+        if (cellKeys.Count == 0)
+        {
+            return null;
+        }
+
+        string prefix = $"{area.QualifiedId}@";
+        HashSet<(int X, int Y)>? coords = null;
+        foreach (string key in cellKeys)
+        {
+            if (!key.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            string rest = key[prefix.Length..];
+            int comma = rest.IndexOf(',', StringComparison.Ordinal);
+            if (comma > 0
+                && int.TryParse(rest[..comma], out int x)
+                && int.TryParse(rest[(comma + 1)..], out int y))
+            {
+                coords ??= [];
+                coords.Add((x, y));
+            }
+        }
+
+        return coords;
+    }
+
+    /// <summary>A mesh of <paramref name="geometry"/>, binding each slot its groups use (and no other) to a material.</summary>
+    public static MeshResource Mesh(IGraphicsService graphics, AreaGeometry geometry, Func<uint, Material> materialFor)
+    {
+        return graphics.CreateMeshResource(new MeshResourceCreateRequest(
+            geometry.Positions,
+            geometry.Normals,
+            geometry.Uvs,
+            geometry.Indices,
+            geometry.Groups.Select(group => new MeshGroup(group.Slot, group.Start, group.Count)).ToArray(),
+            geometry.Groups.Select(group => new MeshMaterialBinding(group.Slot, materialFor(group.Slot))).ToArray()));
+    }
+
+    public static void Release(List<IDisposable> retired)
+    {
+        foreach (IDisposable handle in retired)
+        {
+            handle.Dispose();
+        }
+
+        retired.Clear();
+    }
+
+    public static bool TryParseHexColor(string? hex, out Vector3 rgb)
+    {
+        rgb = Vector3.One;
+        if (string.IsNullOrWhiteSpace(hex) || hex[0] != '#')
+        {
+            return false;
+        }
+
+        string body = hex[1..];
+        if (body.Length == 3
+            && int.TryParse(body[0..1], System.Globalization.NumberStyles.HexNumber, null, out int r3)
+            && int.TryParse(body[1..2], System.Globalization.NumberStyles.HexNumber, null, out int g3)
+            && int.TryParse(body[2..3], System.Globalization.NumberStyles.HexNumber, null, out int b3))
+        {
+            rgb = new Vector3((r3 * 17) / 255f, (g3 * 17) / 255f, (b3 * 17) / 255f);
+            return true;
+        }
+
+        if ((body.Length == 6 || body.Length == 8)
+            && int.TryParse(body[0..2], System.Globalization.NumberStyles.HexNumber, null, out int r6)
+            && int.TryParse(body[2..4], System.Globalization.NumberStyles.HexNumber, null, out int g6)
+            && int.TryParse(body[4..6], System.Globalization.NumberStyles.HexNumber, null, out int b6))
+        {
+            rgb = new Vector3(r6 / 255f, g6 / 255f, b6 / 255f);
+            return true;
+        }
+
+        return false;
+    }
+}

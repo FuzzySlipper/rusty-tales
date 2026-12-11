@@ -45,7 +45,8 @@ public sealed class CombatScene : IDisposable
     private readonly Dictionary<string, Figure> _figures = [];
     private readonly Dictionary<string, Vector3> _stageSpots = [];
     private readonly Dictionary<string, (int Side, bool Alive, Cell? Position)> _lastCombatantState = [];
-    private readonly List<Figure> _terrain = [];
+    private readonly List<IFigure> _terrain = [];
+    private readonly HashSet<ulong> _terrainObjects = [];
     private string? _fightKey;
     private string _presentation = "tactical";
     private MeshResource? _floorMesh;
@@ -60,13 +61,14 @@ public sealed class CombatScene : IDisposable
     private readonly SceneIds _ids;
     private readonly ulong _floorObject;
     private readonly ulong _backdropObject;
-    private readonly IdBlock _terrainIds;
+    private readonly SceneRenderers? _renderers;
     private bool _hadShake;
 
     public CombatScene(
         IGraphicsService graphics,
         SceneIds ids,
         Material plain,
+        SceneRenderers? renderers = null,
         AttachmentHost? attachmentHost = null,
         CombatChoreography? choreography = null)
     {
@@ -74,9 +76,8 @@ public sealed class CombatScene : IDisposable
         _ids = ids;
         _floorObject = ids.Objects.Take();
         _backdropObject = ids.Objects.Take();
-        // A field's terrain pieces are numbered from the start of the block each step.
-        _terrainIds = ids.Objects.Reserve(10_000);
         _plain = plain;
+        _renderers = renderers;
         _attachmentHost = attachmentHost;
         _choreography = choreography;
     }
@@ -85,7 +86,7 @@ public sealed class CombatScene : IDisposable
     internal ulong FloorObjectId => _floorObject;
 
     /// <summary>Whether <paramref name="objectId"/> is one of the field's terrain pieces.</summary>
-    internal bool IsTerrainObject(ulong objectId) => _terrainIds.Contains(objectId);
+    internal bool IsTerrainObject(ulong objectId) => _terrainObjects.Contains(objectId);
 
     /// <summary>Current subtle combat impact camera shake offset (zero when idle).</summary>
     public Vector3 CameraShakeOffset => _choreography?.CameraShakeOffset ?? Vector3.Zero;
@@ -358,8 +359,8 @@ public sealed class CombatScene : IDisposable
     /// from the observation; it never infers an actor from its display name.
     /// </summary>
     /// <param name="presentation">Combat framing mode: <c>tactical</c>, <c>first_person</c> or <c>side_view</c>.</param>
-    /// <param name="lookFor">The sheet a combatant is drawn with and the puppet params its figure wears, or null.</param>
-    /// <param name="terrainFor">The sprite a terrain key of the fight's field is drawn with, or null.</param>
+    /// <param name="lookFor">The figure asset a combatant is drawn with and the wardrobe params it wears, or null for a plain block.</param>
+    /// <param name="terrainFor">The figure asset a terrain key of the fight's field is drawn with, or null.</param>
     /// <param name="floor">The floor material and frame (the area's wall set floor), or null for plain.</param>
     /// <param name="backdrop">Optional stage backdrop material, UV frame and tiling flag for first-person and side-view modes.</param>
     /// <param name="roomWalls">Optional wall set material and wall/cap frames for framing the tactical room perimeter.</param>
@@ -368,7 +369,7 @@ public sealed class CombatScene : IDisposable
         string presentation,
         CombatObservation observation,
         Func<string, CombatLook?> lookFor,
-        Func<char, SpriteArt?> terrainFor,
+        Func<char, CombatLook?> terrainFor,
         CombatField? field,
         (Material Material, UvRect Frame)? floor,
         (Material Material, UvRect Frame, bool Tile)? backdrop,
@@ -496,7 +497,7 @@ public sealed class CombatScene : IDisposable
 
         foreach (Figure figure in _figures.Values)
         {
-            changed |= figure.Advance(frames);
+            changed |= figure.Drawn.Tick(frames);
             changed |= figure.TickAttachments(frames);
         }
 
@@ -553,10 +554,15 @@ public sealed class CombatScene : IDisposable
             facts.Add(new AppearanceFact(_backdropObject, false, 0, _backdropPlacement, _backdrop, true, RenderLayer.Scene));
         }
 
-        ulong ground = 0;
-        foreach (Figure piece in _terrain)
+        SceneFacts scene = new(facts, jointAttachments);
+        foreach (IFigure piece in _terrain)
         {
-            facts.Add(new AppearanceFact(_terrainIds[ground++], false, 0, piece.Placement, piece.Appearance!, true, RenderLayer.Scene));
+            int first = facts.Count;
+            piece.Emit(true, scene);
+            for (int index = first; index < facts.Count; index++)
+            {
+                _terrainObjects.Add(facts[index].ObjectId);
+            }
         }
 
         foreach ((string key, Figure figure) in _figures)
@@ -586,7 +592,7 @@ public sealed class CombatScene : IDisposable
                 figure.StandOn(spot + lunge);
             }
 
-            figure.EmitFacts(state.Alive, facts, jointAttachments);
+            figure.EmitFacts(state.Alive, scene);
         }
 
         _choreography?.EmitFacts(facts);
@@ -622,7 +628,7 @@ public sealed class CombatScene : IDisposable
         string presentation,
         CombatObservation observation,
         Func<string, CombatLook?> lookFor,
-        Func<char, SpriteArt?> terrainFor,
+        Func<char, CombatLook?> terrainFor,
         CombatField? field,
         (Material Material, UvRect Frame)? floor,
         (Material Material, UvRect Frame, bool Tile)? backdrop,
@@ -794,7 +800,7 @@ public sealed class CombatScene : IDisposable
     private void BuildTacticalFigures(
         CombatObservation observation,
         Func<string, CombatLook?> lookFor,
-        Func<char, SpriteArt?> terrainFor,
+        Func<char, CombatLook?> terrainFor,
         CombatField? field,
         HashSet<Cell> wallMeshCells)
     {
@@ -831,46 +837,51 @@ public sealed class CombatScene : IDisposable
             }
 
             Vector3 at = new(cell.X + 0.5f, 0, cell.Y + 0.5f);
-            SpriteArt? art = terrainFor(terrain.Key);
-            _terrain.Add(art is not null
-                ? new Figure(0, art, art.CreateFigure(BillboardMode.Spherical), new Transform(at, Quaternion.Identity, art.Scale(faceRight: true)))
-                : terrain.Passable
-                    ? Figure.Box(_graphics, 0, at, RoughColour, new Vector3(0.95f, 0.06f, 0.95f))
-                    : Figure.Box(_graphics, 0, at, BlockingColour, new Vector3(0.9f, 1f, 0.9f)));
+            IFigure piece = CreateFigure(terrainFor(terrain.Key))
+                ?? (terrain.Passable
+                    ? new BoxFigure(_graphics, _ids.Objects.Take(), RoughColour, new Vector3(0.95f, 0.06f, 0.95f))
+                    : new BoxFigure(_graphics, _ids.Objects.Take(), BlockingColour, new Vector3(0.9f, 1f, 0.9f)));
+            piece.Place(new FigurePose(at, 0f, FaceRight: true));
+            _terrain.Add(piece);
         }
     }
 
     private void AddFigure(CombatantObservation member, Vector3 spot, bool faceRight, Func<string, CombatLook?> lookFor)
     {
-        ulong id = _ids.Objects.Take();
-        ulong headId = _ids.Objects.Take();
-
-        CombatLook? drawn = lookFor(member.Id);
-        SpriteArt? art = drawn?.Art;
+        CombatLook? look = lookFor(member.Id);
+        IFigure? drawn = CreateFigure(look);
         SocketAttachments? attachments = null;
-        if (_attachmentHost is not null && art is not null)
+        if (drawn is null)
+        {
+            drawn = new BoxFigure(_graphics, _ids.Objects.Take(), SideColours[Math.Min(member.Side, 1)], new Vector3(0.35f, 0.7f, 0.35f));
+        }
+        else if (_attachmentHost is not null)
         {
             attachments = new SocketAttachments(_attachmentHost, _ids);
-            attachments.Sync(drawn?.Rules, drawn?.Set, drawn?.Attachments);
+            attachments.Sync(look!.Rules, look.Set, look.Attachments);
         }
 
-        if (art?.Vdtm is VdtmArt vdtm)
-        {
-            float yaw = VdtmYawFor(_presentation, spot, faceRight, _width);
-            // Compensate slightly for 60° top-down foreshortening so 3D miniatures match billboard readability on the tactical grid.
-            float standHeight = _presentation == "tactical" ? art.Height * 1.35f : art.Height;
-            VdtmFigure live = vdtm.CreateFigure(id, headId, drawn!.Params);
-            _figures[member.Id] = Figure.FromVdtm(art, live, vdtm.PlacementFor(spot, standHeight, yaw), faceRight, attachments);
-            return;
-        }
-
-        Appearance? look = art?.CreateFigure(BillboardMode.Spherical);
-        _figures[member.Id] = art is null
-            ? Figure.Block(_graphics, id, spot, SideColours[Math.Min(member.Side, 1)])
-            : new Figure(id, art, look!, new Transform(spot, Quaternion.Identity, art.Scale(faceRight)), null, faceRight, attachments);
+        // A solid figure turns to face its foes; in the tactical view it is drawn
+        // a little larger, to make up for the 60° camera foreshortening it.
+        FigurePose pose = drawn.Solid
+            ? new FigurePose(spot, SolidYawFor(_presentation, spot, faceRight, _width), faceRight, _presentation == "tactical" ? 1.35f : 1f)
+            : new FigurePose(spot, 0f, faceRight);
+        drawn.Place(pose);
+        _figures[member.Id] = new Figure(drawn, pose, attachments);
     }
 
-    private static float VdtmYawFor(string presentation, Vector3 spot, bool faceRight, int width)
+    /// <summary>A figure drawing <paramref name="look"/> with the renderer for its kind, or null for none.</summary>
+    private IFigure? CreateFigure(CombatLook? look)
+    {
+        if (look is null || _renderers is null)
+        {
+            return null;
+        }
+
+        return _renderers.CreateFigure(new FigureRequest(look.Rules, look.Set, look.Asset, look.Params, FigureBillboard.Facing));
+    }
+
+    private static float SolidYawFor(string presentation, Vector3 spot, bool faceRight, int width)
     {
         if (presentation == "first_person")
         {
@@ -893,12 +904,13 @@ public sealed class CombatScene : IDisposable
 
         _figures.Clear();
         _stageSpots.Clear();
-        foreach (Figure piece in _terrain)
+        foreach (IFigure piece in _terrain)
         {
-            _retired.AddRange(piece.Owned());
+            piece.Retire(_retired);
         }
 
         _terrain.Clear();
+        _terrainObjects.Clear();
         if (_floor is not null)
         {
             _retired.Add(_floor);
@@ -918,162 +930,66 @@ public sealed class CombatScene : IDisposable
         _fightKey = null;
     }
 
-    /// <summary>One combatant on the field and its current animation.</summary>
-    private sealed class Figure(
-        ulong objectId,
-        SpriteArt? art,
-        Appearance? appearance,
-        Transform placement,
-        VdtmFigure? vdtm = null,
-        bool faceRight = true,
-        SocketAttachments? attachments = null)
+    /// <summary>One combatant on the field: its figure, where it stands, and what it holds.</summary>
+    private sealed class Figure(IFigure drawn, FigurePose pose, SocketAttachments? attachments)
     {
-        // A block stands on its centre, raised to half its height; a sprite on its anchor; a VDTM mesh on its floor lift.
-        private readonly float _lift = placement.Translation.Y;
+        private FigurePose _pose = pose;
         private bool _lastVisible = true;
 
-        public Appearance? Appearance { get; } = appearance;
+        public IFigure Drawn => drawn;
 
-        public VdtmFigure? Vdtm { get; } = vdtm;
-
-        public Transform Placement { get; private set; } = placement;
-
-        /// <summary>Moves the figure to stand at <paramref name="ground"/>.</summary>
+        /// <summary>Moves the figure to stand at <paramref name="ground"/>, keeping how it faces.</summary>
         public void StandOn(Vector3 ground)
         {
-            Placement = Placement with { Translation = ground + new Vector3(0, _lift, 0) };
+            _pose = _pose with { Ground = ground };
+            drawn.Place(_pose);
         }
 
-        /// <summary>World-space anchor for combat FX (resolving a VDTM socket when available, else scaled body/hand height).</summary>
-        public Vector3 WorldAnchor(string? socket)
-        {
-            if (Vdtm is VdtmFigure live && !string.IsNullOrEmpty(socket) && live.ResolveSocket(socket) is var (_, _, restPos))
-            {
-                return Placement.Translation + Vector3.Transform(restPos * Placement.Scale, Placement.Rotation);
-            }
-
-            float h = art?.Height ?? 0.9f;
-            float sign = faceRight ? 1f : -1f;
-            Vector3 local = (socket?.Trim().ToLowerInvariant()) switch
-            {
-                "hand_r" or "weapon_r" => new Vector3(sign * h * 0.24f, h * 0.56f, 0.04f),
-                "hand_l" or "weapon_l" or "offhand" => new Vector3(-sign * h * 0.22f, h * 0.54f, 0.04f),
-                "head" => new Vector3(0f, h * 0.86f, 0.02f),
-                _ => new Vector3(0f, h * 0.55f, 0.02f),
-            };
-            return new Vector3(Placement.Translation.X, 0f, Placement.Translation.Z) + local;
-        }
+        /// <summary>World-space anchor for combat FX: a socket the figure has, else a point on its body.</summary>
+        public Vector3 WorldAnchor(string? socket) => drawn.Anchor(socket);
 
         public void SyncAttachments(CombatLook? look)
         {
             attachments?.Sync(look?.Rules, look?.Set, look?.Attachments);
         }
 
-        public void EmitFacts(bool visible, List<AppearanceFact> facts, List<MeshJointAttachment> jointAttachments)
+        public void EmitFacts(bool visible, SceneFacts facts)
         {
             _lastVisible = visible;
-            if (Vdtm is VdtmFigure live)
-            {
-                live.EmitFacts(Placement, visible, facts);
-                attachments?.EmitFacts(live, art, Placement, faceRight, visible, facts, jointAttachments);
-                return;
-            }
-
-            if (Appearance is Appearance drawn)
-            {
-                facts.Add(new AppearanceFact(objectId, false, 0, Placement, drawn, visible, RenderLayer.Scene));
-                Transform spriteHost = new(Placement.Translation, Quaternion.Identity, Vector3.One);
-                attachments?.EmitFacts(null, art, spriteHost, faceRight, visible, facts, jointAttachments);
-            }
+            drawn.Emit(visible, facts);
+            attachments?.EmitFacts(drawn, _pose.FaceRight, visible, facts);
         }
 
         public bool TickAttachments(PlaybackFrames frames) =>
-            attachments is not null && attachments.Tick(frames, Vdtm, Placement, _lastVisible);
+            attachments is not null && attachments.Tick(frames, drawn, _lastVisible);
 
         public void ReleaseRetiredAttachments() => attachments?.ReleaseRetired();
 
-        public SpritePlayback? Playback { get; private set; }
+        public bool HasAnimation(string animation) => drawn.HasAnimation(animation);
 
-        public static Figure FromVdtm(SpriteArt art, VdtmFigure live, Transform placement, bool faceRight, SocketAttachments? attachments) =>
-            new(0, art, null, placement, live, faceRight, attachments);
+        /// <summary>Switches to <paramref name="animation"/> when the figure has it.</summary>
+        public void Play(string animation) => drawn.Play(animation);
 
-        public static Figure Block(IGraphicsService graphics, ulong objectId, Vector3 at, Color colour) => Box(graphics, objectId, at, colour, new Vector3(0.35f, 0.7f, 0.35f));
-
-        /// <summary>A plain cube of <paramref name="size"/> standing on <paramref name="at"/>.</summary>
-        public static Figure Box(IGraphicsService graphics, ulong objectId, Vector3 at, Color colour, Vector3 size)
-        {
-            Appearance block = graphics.CreatePrimitive(new PrimitiveAppearanceRequest(PrimitiveGeometry.Cube, false, colour));
-            return new Figure(objectId, null, block, new Transform(at + new Vector3(0, size.Y / 2, 0), Quaternion.Identity, size));
-        }
-
-        public bool HasAnimation(string animation) => Vdtm is not null
-            ? art!.Vdtm!.HasClip(art.ClipOf(animation))
-            : art?.Animations.Contains(animation) == true;
-
-        /// <summary>Switches to <paramref name="animation"/> when the sprite (or its VDTM rig) has it.</summary>
-        public void Play(string animation)
-        {
-            if (Vdtm is VdtmFigure live && art is not null)
-            {
-                live.Play(art.ClipOf(animation), art.Loops(animation));
-                return;
-            }
-
-            if (Appearance is Appearance spriteLook && art?.Play(spriteLook, animation) is SpritePlayback next)
-            {
-                Playback?.Dispose();
-                Playback = next;
-            }
-        }
-
-        /// <summary>Advances the figure's animation; true when what it shows changed.</summary>
-        public bool Advance(PlaybackFrames frames)
-        {
-            if (Vdtm is not null)
-            {
-                // Engine AnimationInstance ticks GPU skinning on its own simulation step.
-                return false;
-            }
-
-            return Playback is SpritePlayback sprite && frames.Advance(sprite);
-        }
-
-        /// <summary>What the figure owns, disposing VDTM animation instances immediately and returning appearances/playbacks to retire after publish.</summary>
+        /// <summary>What the figure owns: Engine animation instances end at once; appearances and playbacks are released after publish.</summary>
         public IEnumerable<IDisposable> Owned()
         {
+            List<IDisposable> owned = [];
             if (attachments is not null)
             {
                 attachments.Clear();
-                yield return attachments;
+                owned.Add(attachments);
             }
 
-            if (Vdtm is VdtmFigure live)
-            {
-                foreach (IDisposable handle in live.RetireAndReleaseInstances())
-                {
-                    yield return handle;
-                }
-
-                yield break;
-            }
-
-            if (Playback is not null)
-            {
-                yield return Playback;
-            }
-
-            if (Appearance is not null)
-            {
-                yield return Appearance;
-            }
+            drawn.Retire(owned);
+            return owned;
         }
     }
 }
 
-/// <summary>What a combatant is drawn with: its sheet, wardrobe params, and optional decoupled socket attachments.</summary>
+/// <summary>What a combatant or terrain piece is drawn with: its figure asset, the wardrobe params it wears, and what it holds on its sockets.</summary>
 public sealed record CombatLook(
-    SpriteArt Art,
+    RuleSet Rules,
+    ModuleSet Set,
+    Definition Asset,
     IReadOnlyDictionary<string, int> Params,
-    IReadOnlyList<EquippedAttachment>? Attachments = null,
-    RuleSet? Rules = null,
-    ModuleSet? Set = null);
+    IReadOnlyList<EquippedAttachment>? Attachments = null);

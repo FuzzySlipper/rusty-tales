@@ -1,5 +1,6 @@
 using System.Numerics;
 using Rusty.Engine;
+using RustyTales.Core.Definitions;
 using RustyTales.Presentation.Scene;
 
 namespace RustyTales.Presentation;
@@ -22,27 +23,19 @@ public sealed class Paperdoll : IDisposable
     private static readonly Vector3 Stage = new(0, -500, 0);
 
     private readonly IEngineContext _engine;
+    private readonly SceneRenderers _renderers;
     private readonly SocketAttachments _attachments;
     private readonly List<IDisposable> _retired = [];
-    private SpriteArt? _art;
-    private Appearance? _figure;
-    private VdtmFigure? _vdtmFigure;
-    private SpritePlayback? _playback;
-    private Transform _lastPlacement = new(Stage, Quaternion.Identity, Vector3.One);
+    private Definition? _asset;
+    private IFigure? _figure;
     private IReadOnlyDictionary<string, int> _held = new Dictionary<string, int>();
     private ulong? _fitted;
 
-    private readonly ulong _figureObject;
-    private readonly ulong _vdtmFigureObject;
-    private readonly ulong _headFigureObject;
-
-    public Paperdoll(IEngineContext engine, SceneIds ids, AttachmentHost attachmentHost)
+    public Paperdoll(IEngineContext engine, SceneRenderers renderers, AttachmentHost attachmentHost)
     {
         _engine = engine;
-        _figureObject = ids.Objects.Take();
-        _vdtmFigureObject = ids.Objects.Take();
-        _headFigureObject = ids.Objects.Take();
-        _attachments = new SocketAttachments(attachmentHost, ids);
+        _renderers = renderers;
+        _attachments = new SocketAttachments(attachmentHost, renderers.Services.Ids);
         Camera = engine.CameraView.CreateCamera(Descriptor(1, 1));
         engine.CameraView.SetViewportAnchor(new CameraViewportAnchorRequest(Camera, Anchor));
     }
@@ -52,50 +45,32 @@ public sealed class Paperdoll : IDisposable
     /// <summary>Draws <paramref name="look"/> (nothing for null: the panel shows the portrait) and adds it to <paramref name="facts"/>.</summary>
     public void Show(CombatLook? look, List<AppearanceFact> facts, List<MeshJointAttachment> jointAttachments)
     {
-        if (look?.Art != _art)
+        if (look?.Asset != _asset)
         {
             Retire();
-            _art = look?.Art;
+            _asset = look?.Asset;
             _held = look?.Params ?? new Dictionary<string, int>();
-            if (_art is SpriteArt art)
+            if (look is not null)
             {
-                if (art.Vdtm is VdtmArt vdtm)
-                {
-                    _vdtmFigure = vdtm.CreateFigure(_vdtmFigureObject, _headFigureObject, _held);
-                    _vdtmFigure.Play(art.ClipOf("idle"), loop: true, fadeSeconds: 0f);
-                }
-                else
-                {
-                    _figure = art.CreateFigure(BillboardMode.Spherical);
-                    _playback = art.Play(_figure, "idle");
-                }
+                _figure = _renderers.CreateFigure(new FigureRequest(look.Rules, look.Set, look.Asset, _held, FigureBillboard.Facing));
+                _figure?.Play("idle", loop: true);
             }
         }
         else if (look is not null && !Same(look.Params, _held))
         {
             _held = look.Params;
-            if (_vdtmFigure is not null)
-            {
-                _vdtmFigure.ApplyWardrobe(_held, _retired);
-            }
+            _figure?.Wear(_held, _retired);
         }
 
         _attachments.Sync(look?.Rules, look?.Set, look?.Attachments);
 
-        if (_art is SpriteArt shown)
+        if (_figure is IFigure shown)
         {
-            if (_vdtmFigure is not null && shown.Vdtm is VdtmArt vdtm)
-            {
-                _lastPlacement = vdtm.PlacementFor(Stage, shown.Height, yawRadians: -0.25f);
-                _vdtmFigure.EmitFacts(_lastPlacement, true, facts);
-                _attachments.EmitFacts(_vdtmFigure, shown, _lastPlacement, faceRight: true, visible: true, facts, jointAttachments);
-            }
-            else if (_figure is Appearance drawn)
-            {
-                _lastPlacement = new Transform(Stage, Quaternion.Identity, shown.Scale(faceRight: true));
-                facts.Add(new AppearanceFact(_figureObject, false, 0, _lastPlacement, drawn, true, RenderLayer.Scene));
-                _attachments.EmitFacts(null, shown, new Transform(Stage, Quaternion.Identity, Vector3.One), faceRight: true, visible: true, facts, jointAttachments);
-            }
+            // A solid figure turns a little off square, to read as a body rather than a cut-out.
+            shown.Place(new FigurePose(Stage, shown.Solid ? -0.25f : 0f, FaceRight: true));
+            SceneFacts scene = new(facts, jointAttachments);
+            shown.Emit(true, scene);
+            _attachments.EmitFacts(shown, faceRight: true, visible: true, scene);
         }
 
         Fit(force: true);
@@ -105,12 +80,12 @@ public sealed class Paperdoll : IDisposable
     public bool Tick(PlaybackFrames frames)
     {
         bool changed = Fit();
-        if (_playback is SpritePlayback sprite)
+        if (_figure is IFigure shown)
         {
-            changed |= frames.Advance(sprite);
+            changed |= shown.Tick(frames);
         }
 
-        changed |= _attachments.Tick(frames, _vdtmFigure, _lastPlacement, visible: _art is not null);
+        changed |= _attachments.Tick(frames, _figure, visible: _figure is not null);
         return changed;
     }
 
@@ -119,7 +94,7 @@ public sealed class Paperdoll : IDisposable
     {
         _attachments.Clear();
         Retire();
-        _art = null;
+        _asset = null;
         _fitted = null;
     }
 
@@ -148,7 +123,7 @@ public sealed class Paperdoll : IDisposable
         double width = (anchor.Reported ? anchor.Width : 1) * surface.CssWidth;
         double height = (anchor.Reported ? anchor.Height : 1) * surface.CssHeight;
         double aspect = width > 0 && height > 0 ? width / height : 0.6;
-        _engine.CameraView.UpdateCamera(new CameraUpdateRequest(Camera, Descriptor(_art?.Height ?? 1, aspect)));
+        _engine.CameraView.UpdateCamera(new CameraUpdateRequest(Camera, Descriptor(_figure?.Height ?? 1, aspect)));
         return true;
     }
 
@@ -173,23 +148,8 @@ public sealed class Paperdoll : IDisposable
 
     private void Retire()
     {
-        if (_vdtmFigure is not null)
-        {
-            _retired.AddRange(_vdtmFigure.RetireAndReleaseInstances());
-            _vdtmFigure = null;
-        }
-
-        if (_playback is not null)
-        {
-            _retired.Add(_playback);
-            _playback = null;
-        }
-
-        if (_figure is not null)
-        {
-            _retired.Add(_figure);
-            _figure = null;
-        }
+        _figure?.Retire(_retired);
+        _figure = null;
     }
 
     public void Dispose()

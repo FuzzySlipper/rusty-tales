@@ -1,0 +1,294 @@
+using System.Numerics;
+using System.Text.Json;
+using Rusty.Engine;
+using RustyTales.Core.Definitions;
+using RustyTales.Kernel.Modules;
+
+namespace RustyTales.Presentation.Scene;
+
+/// <summary>
+/// Draws a <c>model</c> asset whose <c>figure.kind</c> is <c>rigged_glb</c>: a
+/// skinned glTF mesh with its own materials, animated by the Engine, sized to
+/// the figure's height and turned by yaw, with named sockets on its joints.
+/// </summary>
+public sealed class RiggedGlbFigureRenderer(SceneServices services) : IFigureRenderer
+{
+    public string Kind => RendererKinds.RiggedGlb;
+
+    public IFigure? Create(FigureRequest request)
+    {
+        RiggedGlbArt? art = services.Art.ModelFor(request.Set, request.Asset, source => RiggedGlbArt.Load(services.Engine, services.Art.Library, source, request.Asset));
+        if (art is null)
+        {
+            return null;
+        }
+
+        IAnimationService animation = services.Engine.Animation;
+        ulong objectId = services.Ids.Objects.Take();
+        Appearance appearance = animation.CreateAnimatedMeshAppearance(new AnimatedMeshAppearanceRequest(art.Mesh));
+        AnimationInstance instance = animation.CreateInstance(new AnimationInstanceRequest(appearance, objectId));
+        return new RiggedGlbFigure(animation, art, objectId, appearance, instance);
+    }
+}
+
+/// <summary>
+/// A rigged model figure's art, opened once per asset content: the Engine's
+/// animated mesh, what the Engine read from it (bounds, clips, joints) and the
+/// asset's <c>figure</c> block (height, facing, clip map, sockets).
+/// </summary>
+public sealed class RiggedGlbArt : IDisposable
+{
+    private const float ToRadians = MathF.PI / 180f;
+
+    private RiggedGlbArt(
+        RenderResource mesh,
+        AnimatedMeshInfo info,
+        IReadOnlySet<string> clips,
+        IReadOnlyList<string> joints,
+        float height,
+        float facing,
+        IReadOnlyDictionary<string, (string Clip, bool Loop)> clipMap,
+        IReadOnlyDictionary<string, (string Joint, Transform Grip)> sockets)
+    {
+        Mesh = mesh;
+        Info = info;
+        Clips = clips;
+        Joints = joints;
+        Height = height;
+        Facing = facing;
+        ClipMap = clipMap;
+        Sockets = sockets;
+    }
+
+    public RenderResource Mesh { get; }
+
+    public AnimatedMeshInfo Info { get; }
+
+    /// <summary>How tall the model is in its own units, from its lowest point to its highest.</summary>
+    public float ModelHeight => MathF.Max(Info.BoundsMax.Y - Info.BoundsMin.Y, 1e-4f);
+
+    /// <summary>The clip IDs the Engine read from the model's glTF animations.</summary>
+    public IReadOnlySet<string> Clips { get; }
+
+    /// <summary>The joint names of the model's skin, in the Engine's joint order.</summary>
+    public IReadOnlyList<string> Joints { get; }
+
+    /// <summary>How tall the figure stands, in cells.</summary>
+    public float Height { get; }
+
+    /// <summary>The yaw, in radians, that turns the model to face +Z.</summary>
+    public float Facing { get; }
+
+    public IReadOnlyDictionary<string, (string Clip, bool Loop)> ClipMap { get; }
+
+    public IReadOnlyDictionary<string, (string Joint, Transform Grip)> Sockets { get; }
+
+    /// <summary>The clip an animation plays, and whether it loops: its entry in <c>figure.clips</c>, else a clip of the same name, looping.</summary>
+    public (string Clip, bool Loop)? ClipFor(string animation)
+    {
+        if (ClipMap.TryGetValue(animation, out (string Clip, bool Loop) mapped))
+        {
+            return mapped;
+        }
+
+        return Clips.Contains(animation) ? (animation, true) : null;
+    }
+
+    /// <summary>Opens the asset's model through the Engine; null when its module is no longer there.</summary>
+    public static RiggedGlbArt? Load(IEngineContext engine, IModuleReader library, ModuleSource source, Definition asset)
+    {
+        string file = asset.Json.GetProperty("file").GetString()!;
+        RenderResource? mesh = library.ReadModule(source.Location, bundle =>
+        {
+            using ContentReference reference = bundle.OpenReference(file);
+            return engine.Animation.OpenAnimatedMeshFromContent(new AnimationContentRequest(reference));
+        });
+        if (mesh is null)
+        {
+            return null;
+        }
+
+        JsonElement figure = asset.Json.GetProperty("figure");
+        float height = (float)figure.GetProperty("height").GetDouble();
+        float facing = figure.TryGetProperty("facing", out JsonElement facingEl) ? (float)facingEl.GetDouble() * ToRadians : 0f;
+
+        Dictionary<string, (string Clip, bool Loop)> clipMap = new(StringComparer.Ordinal);
+        if (figure.TryGetProperty("clips", out JsonElement clipsEl))
+        {
+            foreach (JsonProperty entry in clipsEl.EnumerateObject())
+            {
+                string clip = entry.Value.GetProperty("clip").GetString()!;
+                bool loop = !entry.Value.TryGetProperty("loop", out JsonElement loopEl) || loopEl.GetBoolean();
+                clipMap[entry.Name] = (clip, loop);
+            }
+        }
+
+        Dictionary<string, (string Joint, Transform Grip)> sockets = new(StringComparer.Ordinal);
+        if (figure.TryGetProperty("sockets", out JsonElement socketsEl))
+        {
+            foreach (JsonProperty entry in socketsEl.EnumerateObject())
+            {
+                JsonElement socket = entry.Value;
+                Vector3 offset = EnvironmentalFx.OptionalVec3(socket, "offset", Vector3.Zero);
+                Vector3 rotation = EnvironmentalFx.OptionalVec3(socket, "rotation", Vector3.Zero);
+                float scale = EnvironmentalFx.OptionalFloat(socket, "scale", 1f);
+                Transform grip = new(offset, SocketAttachments.EulerDegreesToQuaternion(rotation), new Vector3(scale));
+                sockets[entry.Name] = (socket.GetProperty("joint").GetString()!, grip);
+            }
+        }
+
+        HashSet<string> clips = engine.Animation.ReadClips(mesh).ToArray().Select(clip => clip.Id).ToHashSet(StringComparer.Ordinal);
+        string[] joints = engine.Animation.ReadJoints(mesh).ToArray().Select(joint => joint.Id).ToArray();
+        return new RiggedGlbArt(mesh, engine.Animation.ReadMeshInfo(mesh), clips, joints, height, facing, clipMap, sockets);
+    }
+
+    public void Dispose() => Mesh.Dispose();
+}
+
+/// <summary>One rigged model on screen: its animated appearance and the Engine animation instance posing it.</summary>
+public sealed class RiggedGlbFigure : IFigure
+{
+    private const float FadeSeconds = 0.15f;
+
+    private readonly IAnimationService _animation;
+    private readonly RiggedGlbArt _art;
+    private readonly ulong _objectId;
+    private readonly Appearance _appearance;
+    private AnimationInstance? _instance;
+    private string? _clip;
+    private bool _loop;
+    private bool _faceRight = true;
+
+    internal RiggedGlbFigure(IAnimationService animation, RiggedGlbArt art, ulong objectId, Appearance appearance, AnimationInstance instance)
+    {
+        _animation = animation;
+        _art = art;
+        _objectId = objectId;
+        _appearance = appearance;
+        _instance = instance;
+        Placement = Place(new FigurePose(Vector3.Zero, 0f, true));
+    }
+
+    public string Kind => RendererKinds.RiggedGlb;
+
+    public float Height => _art.Height;
+
+    public bool Solid => true;
+
+    public bool FacesRight => true;
+
+    public Transform Placement { get; private set; }
+
+    /// <summary>The clip it is playing, if any.</summary>
+    public string? Clip => _clip;
+
+    public bool HasAnimation(string animation) => _art.ClipFor(animation) is not null;
+
+    public void Play(string animation, bool? loop = null)
+    {
+        if (_instance is null || _art.ClipFor(animation) is not var (clip, authoredLoop))
+        {
+            return;
+        }
+
+        bool repeat = loop ?? authoredLoop;
+        if (repeat && _loop && _clip == clip)
+        {
+            return;
+        }
+
+        // The first clip snaps in; later ones cross-fade from the pose before.
+        float fade = _clip is null ? 0f : FadeSeconds;
+        _clip = clip;
+        _loop = repeat;
+        _animation.SetPlayback(new AnimationPlaybackRequest(
+            _instance,
+            AnimationPlaybackKind.Play,
+            clip,
+            repeat ? AnimationLoopMode.Repeat : AnimationLoopMode.Once,
+            1f,
+            1f,
+            true,
+            fade,
+            fade > 0f,
+            0f));
+    }
+
+    public Transform Place(FigurePose pose)
+    {
+        _faceRight = pose.FaceRight;
+        float scale = _art.Height * pose.Scale / _art.ModelHeight;
+
+        // Stand the model's lowest point on the ground, turned so its front faces the pose's yaw.
+        Vector3 at = pose.Ground + new Vector3(0f, -_art.Info.BoundsMin.Y * scale, 0f);
+        Quaternion turn = Quaternion.CreateFromAxisAngle(Vector3.UnitY, pose.Yaw + _art.Facing);
+        Placement = new Transform(at, turn, new Vector3(scale));
+        return Placement;
+    }
+
+    public void Wear(IReadOnlyDictionary<string, int> wardrobe, List<IDisposable> retired)
+    {
+    }
+
+    public void Emit(bool visible, SceneFacts facts)
+    {
+        facts.Appearances.Add(new AppearanceFact(_objectId, false, 0, Placement, _appearance, visible, RenderLayer.Scene));
+    }
+
+    // The Engine steps the skeleton itself.
+    public bool Tick(PlaybackFrames frames) => false;
+
+    public FigureSocket? Socket(string name)
+    {
+        string joint;
+        Transform grip;
+        if (_art.Sockets.TryGetValue(name, out (string Joint, Transform Grip) authored))
+        {
+            (joint, grip) = authored;
+        }
+        else
+        {
+            joint = name;
+            grip = new Transform(Vector3.Zero, Quaternion.Identity, Vector3.One);
+        }
+
+        int index = IndexOf(joint);
+        return index < 0 ? null : new FigureSocket(_objectId, joint, index, Vector3.Zero, grip, _instance);
+    }
+
+    public Vector3 Anchor(string? socket)
+    {
+        if (!string.IsNullOrEmpty(socket)
+            && Socket(socket) is FigureSocket held
+            && _instance is not null
+            && _animation.ReadJointPose(_instance) is { Reported: true } pose
+            && held.JointIndex < pose.Joints.Length)
+        {
+            Transform joint = pose.Joints.Span[held.JointIndex].World;
+            return joint.Translation + Vector3.Transform(held.Grip.Translation * joint.Scale, joint.Rotation);
+        }
+
+        return BillboardFigure.BodyAnchor(Placement, Placement.Scale.Y * _art.ModelHeight, _faceRight, socket);
+    }
+
+    public void Retire(List<IDisposable> retired)
+    {
+        // The instance ends at once, letting go of its object ID; the appearance waits for the next publish.
+        _instance?.Dispose();
+        _instance = null;
+        retired.Add(_appearance);
+    }
+
+    private int IndexOf(string joint)
+    {
+        for (int i = 0; i < _art.Joints.Count; i++)
+        {
+            if (string.Equals(_art.Joints[i], joint, StringComparison.Ordinal))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+}

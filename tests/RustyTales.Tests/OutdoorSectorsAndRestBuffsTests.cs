@@ -17,6 +17,7 @@ using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
 using RustyTales.Presentation;
+using RustyTales.Presentation.Scene;
 using Xunit;
 
 namespace RustyTales.Tests;
@@ -779,7 +780,7 @@ public sealed class OutdoorSectorsAndRestBuffsTests
         Assert.False(passBefore['W']);
         AreaGeometry wallsBefore = AreaMesh.TilemapWalls(tilemap, sheet, sheetSize, passabilityOverrides: passBefore);
         Assert.Equal(60, wallsBefore.Indices.Length);
-        string keyBefore = SceneView.AreaMeshCacheKey(set, runner, area, runner.ResolveDynamicTileFrames(area), passBefore);
+        string keyBefore = AreaBuildKey.Of(set, runner, area);
 
         Assert.Contains(runner.Execute("north", DeterministicRandom.Shared), f => f is RefusedFact);
         Assert.Contains(runner.Execute("east", DeterministicRandom.Shared), f => f is RefusedFact);
@@ -792,7 +793,7 @@ public sealed class OutdoorSectorsAndRestBuffsTests
         Assert.False(passMid['W']);
         AreaGeometry wallsMid = AreaMesh.TilemapWalls(tilemap, sheet, sheetSize, passabilityOverrides: passMid);
         Assert.Equal(30, wallsMid.Indices.Length);
-        string keyMid = SceneView.AreaMeshCacheKey(set, runner, area, runner.ResolveDynamicTileFrames(area), passMid);
+        string keyMid = AreaBuildKey.Of(set, runner, area);
         Assert.NotEqual(keyBefore, keyMid);
 
         // Flip ward_dispelled as well: both G and W are now passable -> zero walls extruded, cache key invalidates again.
@@ -803,7 +804,7 @@ public sealed class OutdoorSectorsAndRestBuffsTests
         Assert.True(passAfter['W']);
         AreaGeometry wallsAfter = AreaMesh.TilemapWalls(tilemap, sheet, sheetSize, passabilityOverrides: passAfter);
         Assert.Empty(wallsAfter.Indices);
-        string keyAfter = SceneView.AreaMeshCacheKey(set, runner, area, runner.ResolveDynamicTileFrames(area), passAfter);
+        string keyAfter = AreaBuildKey.Of(set, runner, area);
         Assert.NotEqual(keyMid, keyAfter);
         Assert.NotEqual(keyBefore, keyAfter);
 

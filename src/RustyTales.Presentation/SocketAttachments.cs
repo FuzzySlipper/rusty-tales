@@ -80,21 +80,15 @@ public sealed class SocketAttachments : IDisposable
     }
 
     /// <summary>
-    /// Emits appearance facts (and optional native <see cref="MeshJointAttachment"/>s)
-    /// for every mounted attachment on a <see cref="VdtmFigure"/> or 2D <see cref="SpriteArt"/> host.
+    /// Emits appearance facts for every mounted attachment on <paramref name="host"/>:
+    /// riding the joint of a socket the figure has (a VDTM bone, a rigged model's
+    /// joint, offset by the socket's grip), else placed beside a flat figure.
     /// </summary>
-    public void EmitFacts(
-        VdtmFigure? vdtm,
-        SpriteArt? spriteArt,
-        Transform hostPlacement,
-        bool faceRight,
-        bool visible,
-        List<AppearanceFact> facts,
-        List<MeshJointAttachment> jointAttachments)
+    public void EmitFacts(IFigure host, bool faceRight, bool visible, SceneFacts facts)
     {
-        if (vdtm is not null)
+        if (host is VdtmFigureView vdtm)
         {
-            ApplyVdtmHandPoses(vdtm);
+            ApplyVdtmHandPoses(vdtm.Live);
         }
 
         if (_mounted.Count == 0)
@@ -102,40 +96,26 @@ public sealed class SocketAttachments : IDisposable
             return;
         }
 
-        AnimationJointPoseResult? pose = null;
-        if (vdtm?.PrimaryInstance is AnimationInstance instance)
-        {
-            pose = _host.Engine.Animation.ReadJointPose(instance);
-        }
-
-        float figureHeight = spriteArt?.Height ?? 1f;
+        Transform hostPlacement = host.Placement;
+        JointPoses poses = new(_host.Engine.Animation);
         foreach (Mounted m in _mounted)
         {
             Vector3 fxWorldAnchor;
-            if (vdtm is not null && vdtm.ResolveSocket(m.Socket) is var (boneName, boneIndex, restPos))
+            if (host.Socket(m.Socket) is FigureSocket socket)
             {
-                Quaternion localRot = EulerDegreesToQuaternion(m.RotationDeg);
-                Vector3 localScale = new(m.Scale, m.Scale, m.Scale);
-                Transform localTx = new(m.Offset, localRot, localScale);
+                Transform local = OnGrip(socket.Grip, new Transform(m.Offset, EulerDegreesToQuaternion(m.RotationDeg), new Vector3(m.Scale)));
                 if (m.Visual is Appearance visual)
                 {
-                    facts.Add(new AppearanceFact(m.ObjectId, true, vdtm.PrimaryObjectId, localTx, visual, visible, RenderLayer.Scene));
-                    jointAttachments.Add(new MeshJointAttachment(m.ObjectId, boneName));
+                    facts.Appearances.Add(new AppearanceFact(m.ObjectId, true, socket.ParentObjectId, local, visual, visible, RenderLayer.Scene));
+                    facts.JointAttachments.Add(new MeshJointAttachment(m.ObjectId, socket.Joint));
                 }
 
-                Transform jointWorld = pose is { Reported: true } reported && boneIndex >= 0 && boneIndex < reported.Joints.Length
-                    ? reported.Joints.Span[boneIndex].World
-                    : new Transform(
-                        hostPlacement.Translation + Vector3.Transform(restPos * hostPlacement.Scale, hostPlacement.Rotation),
-                        hostPlacement.Rotation,
-                        hostPlacement.Scale);
-                Vector3 localFx = (m.Offset + Vector3.Transform(m.FxOffset, localRot)) * jointWorld.Scale;
-                fxWorldAnchor = jointWorld.Translation + Vector3.Transform(localFx, jointWorld.Rotation);
+                fxWorldAnchor = FxAnchorOn(socket, poses, hostPlacement, local, m.FxOffset);
             }
             else
             {
                 float dir = faceRight ? 1f : -1f;
-                Vector3 anchorLocal = SpriteSocketAnchor(m.Socket, figureHeight, faceRight);
+                Vector3 anchorLocal = SpriteSocketAnchor(m.Socket, host.Height, faceRight);
                 Vector3 offsetLocal = new(m.Offset.X * dir, m.Offset.Y, m.Offset.Z);
                 Vector3 worldPos = hostPlacement.Translation + Vector3.Transform(anchorLocal + offsetLocal, hostPlacement.Rotation);
                 Vector3 rotDeg = faceRight ? m.RotationDeg : new Vector3(m.RotationDeg.X, -m.RotationDeg.Y, -m.RotationDeg.Z);
@@ -146,26 +126,23 @@ public sealed class SocketAttachments : IDisposable
 
                 if (m.Visual is Appearance visual)
                 {
-                    facts.Add(new AppearanceFact(m.ObjectId, false, 0, new Transform(worldPos, worldRot, worldScale), visual, visible, RenderLayer.Scene));
+                    facts.Appearances.Add(new AppearanceFact(m.ObjectId, false, 0, new Transform(worldPos, worldRot, worldScale), visual, visible, RenderLayer.Scene));
                 }
 
                 Vector3 fxDelta = new(m.FxOffset.X * dir, m.FxOffset.Y, m.FxOffset.Z);
                 fxWorldAnchor = worldPos + Vector3.Transform(fxDelta * m.Scale, worldRot);
             }
 
-            m.UpdateFx(_host.Engine, fxWorldAnchor, visible, _elapsedSeconds, facts);
+            m.UpdateFx(_host.Engine, fxWorldAnchor, visible, _elapsedSeconds, facts.Appearances);
         }
     }
 
-    /// <summary>Advances animated attachment sprites, flickering enchantment lights, and live VDTM FX tracking.</summary>
-    public bool Tick(PlaybackFrames frames, VdtmFigure? vdtm = null, Transform? hostPlacement = null, bool visible = true, double deltaSeconds = 1.0 / 30.0)
+    /// <summary>Advances animated attachment sprites, flickering enchantment lights, and fx riding a figure's joints.</summary>
+    public bool Tick(PlaybackFrames frames, IFigure? host = null, bool visible = true, double deltaSeconds = 1.0 / 30.0)
     {
         _elapsedSeconds += deltaSeconds;
         bool changed = false;
-        AnimationJointPoseResult? pose = vdtm?.PrimaryInstance is AnimationInstance instance
-            ? _host.Engine.Animation.ReadJointPose(instance)
-            : null;
-
+        JointPoses poses = new(_host.Engine.Animation);
         foreach (Mounted m in _mounted)
         {
             if (m.Playback is SpritePlayback playback)
@@ -173,18 +150,10 @@ public sealed class SocketAttachments : IDisposable
                 changed |= frames.Advance(playback);
             }
 
-            if (vdtm is not null && hostPlacement is Transform tx && vdtm.ResolveSocket(m.Socket) is var (_, boneIndex, restPos))
+            if (host?.Socket(m.Socket) is FigureSocket socket)
             {
-                Quaternion localRot = EulerDegreesToQuaternion(m.RotationDeg);
-                Transform jointWorld = pose is { Reported: true } reported && boneIndex >= 0 && boneIndex < reported.Joints.Length
-                    ? reported.Joints.Span[boneIndex].World
-                    : new Transform(
-                        tx.Translation + Vector3.Transform(restPos * tx.Scale, tx.Rotation),
-                        tx.Rotation,
-                        tx.Scale);
-                Vector3 localFx = (m.Offset + Vector3.Transform(m.FxOffset, localRot)) * jointWorld.Scale;
-                Vector3 anchor = jointWorld.Translation + Vector3.Transform(localFx, jointWorld.Rotation);
-                m.UpdateFxAnchorOnly(_host.Engine, anchor, visible);
+                Transform local = OnGrip(socket.Grip, new Transform(m.Offset, EulerDegreesToQuaternion(m.RotationDeg), new Vector3(m.Scale)));
+                m.UpdateFxAnchorOnly(_host.Engine, FxAnchorOn(socket, poses, host.Placement, local, m.FxOffset), visible);
             }
 
             changed |= m.TickFx(_host.Engine, frames, _elapsedSeconds);
@@ -900,7 +869,44 @@ public sealed class SocketAttachments : IDisposable
         };
     }
 
-    private static Quaternion EulerDegreesToQuaternion(Vector3 deg)
+    /// <summary>An attachment's own transform, in the space of the joint it rides, after the socket's grip.</summary>
+    private static Transform OnGrip(Transform grip, Transform local) => new(
+        grip.Translation + Vector3.Transform(local.Translation * grip.Scale, grip.Rotation),
+        grip.Rotation * local.Rotation,
+        grip.Scale * local.Scale);
+
+    /// <summary>Where an attachment's fx sits: its fx offset on the joint's live pose, or on the socket's rest position before the Engine has posed it.</summary>
+    private static Vector3 FxAnchorOn(FigureSocket socket, JointPoses poses, Transform hostPlacement, Transform local, Vector3 fxOffset)
+    {
+        AnimationJointPoseResult? pose = socket.Instance is AnimationInstance instance ? poses.Read(instance) : null;
+        Transform jointWorld = pose is { Reported: true } reported && socket.JointIndex >= 0 && socket.JointIndex < reported.Joints.Length
+            ? reported.Joints.Span[socket.JointIndex].World
+            : new Transform(
+                hostPlacement.Translation + Vector3.Transform(socket.RestPosition * hostPlacement.Scale, hostPlacement.Rotation),
+                hostPlacement.Rotation,
+                hostPlacement.Scale);
+        Vector3 localFx = (local.Translation + Vector3.Transform(fxOffset, local.Rotation)) * jointWorld.Scale;
+        return jointWorld.Translation + Vector3.Transform(localFx, jointWorld.Rotation);
+    }
+
+    /// <summary>Joint poses read once per animation instance in one pass.</summary>
+    private sealed class JointPoses(IAnimationService animation)
+    {
+        private readonly Dictionary<AnimationInstance, AnimationJointPoseResult> _read = [];
+
+        public AnimationJointPoseResult Read(AnimationInstance instance)
+        {
+            if (!_read.TryGetValue(instance, out AnimationJointPoseResult pose))
+            {
+                pose = animation.ReadJointPose(instance);
+                _read[instance] = pose;
+            }
+
+            return pose;
+        }
+    }
+
+    internal static Quaternion EulerDegreesToQuaternion(Vector3 deg)
     {
         const float ToRad = MathF.PI / 180f;
         return Quaternion.CreateFromYawPitchRoll(deg.Y * ToRad, deg.X * ToRad, deg.Z * ToRad);

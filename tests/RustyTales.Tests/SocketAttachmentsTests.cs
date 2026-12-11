@@ -200,35 +200,34 @@ public sealed class SocketAttachmentsTests
             Definition boneGuardSheet = rules!.OfType(DefinitionTypes.Asset).Single(a => a.Id == "bone_guard");
             Definition glbSwordAtt = rules.OfType(DefinitionTypes.Attachment).Single(a => a.Id == "iron_sword_glb");
             Definition swordItem = rules.OfType(DefinitionTypes.Item).Single(i => i.Id == "broadsword");
-            ModuleSource artSource = activeSet!.LoadOrder.Single(m => m.Manifest.Id == "wizardry-art").Manifest.Source;
-            VdtmShader vdtmShader = VdtmShader.Load(vdtmEngine.Graphics);
-            VdtmArt vdtmArt = VdtmArt.Load(vdtmEngine, vdtmLibrary, artSource, vdtmShader, boneGuardSheet, boneGuardSheet.Json.GetProperty("vdtm").GetString()!)!;
             SceneIds ids = new();
-            VdtmFigure vdtmFigure = vdtmArt.CreateFigure(ids.Objects.Take(), ids.Objects.Take(), new Dictionary<string, int>());
+            using SceneArt sceneArt = new(vdtmEngine, vdtmLibrary);
+            using SceneRenderers renderers = RendererRegistry.BuiltIn().Open(new SceneServices(vdtmEngine, ids, sceneArt));
+            IFigure figure = renderers.CreateFigure(new FigureRequest(rules, activeSet!, boneGuardSheet, new Dictionary<string, int>(), FigureBillboard.Facing))!;
+            VdtmFigureView vdtmFigure = Assert.IsType<VdtmFigureView>(figure);
             EnvironmentalFx fxTex = new(vdtmEngine, ids);
             AttachmentHost attHost = new(vdtmEngine, vdtmLibrary, fxTex, (_, _) => null);
             SocketAttachments vdtmAtts = new(attHost, ids);
             vdtmAtts.Sync(rules, activeSet, [new EquippedAttachment("hand_r", glbSwordAtt, swordItem)]);
-            List<AppearanceFact> vdtmFacts = [];
-            List<MeshJointAttachment> vdtmJoints = [];
-            vdtmFigure.EmitFacts(vdtmArt.PlacementFor(System.Numerics.Vector3.Zero, 1.0f, 0f), true, vdtmFacts);
-            vdtmAtts.EmitFacts(vdtmFigure, null, vdtmArt.PlacementFor(System.Numerics.Vector3.Zero, 1.0f, 0f), true, true, vdtmFacts, vdtmJoints);
-            MeshJointAttachment swordJoint = Assert.Single(vdtmJoints, j => j.Joint == "forearm_r");
-            Assert.Contains(vdtmFacts, fact => fact.ObjectId == swordJoint.ChildObjectId && fact.HasParentObject && fact.ParentObjectId == vdtmFigure.PrimaryObjectId);
-            vdtmEngine.Graphics.PublishChanges(new AppearanceChangesRequest(vdtmFacts.ToArray(), Array.Empty<ulong>(), vdtmJoints.ToArray()));
+            SceneFacts scene = new();
+            figure.Place(new FigurePose(System.Numerics.Vector3.Zero, 0f, FaceRight: true));
+            figure.Emit(true, scene);
+            vdtmAtts.EmitFacts(figure, faceRight: true, visible: true, scene);
+            MeshJointAttachment swordJoint = Assert.Single(scene.JointAttachments, j => j.Joint == "forearm_r");
+            Assert.Contains(scene.Appearances, fact => fact.ObjectId == swordJoint.ChildObjectId && fact.HasParentObject && fact.ParentObjectId == vdtmFigure.Live.PrimaryObjectId);
+            vdtmEngine.Graphics.PublishChanges(new AppearanceChangesRequest(scene.Appearances.ToArray(), Array.Empty<ulong>(), scene.JointAttachments.ToArray()));
             Assert.Empty(vdtmEngine.Presentation.Read().ParticleDiagnostics.ToArray());
 
             // Cleanly detach VDTM test objects before disposing handles.
-            vdtmEngine.Graphics.PublishChanges(new AppearanceChangesRequest(Array.Empty<AppearanceFact>(), vdtmFacts.Select(fact => fact.ObjectId).ToArray(), Array.Empty<MeshJointAttachment>()));
+            vdtmEngine.Graphics.PublishChanges(new AppearanceChangesRequest(Array.Empty<AppearanceFact>(), scene.Appearances.Select(fact => fact.ObjectId).ToArray(), Array.Empty<MeshJointAttachment>()));
             vdtmAtts.Dispose();
             fxTex.Dispose();
-            foreach (IDisposable handle in vdtmFigure.RetireAndReleaseInstances())
+            List<IDisposable> retired = [];
+            figure.Retire(retired);
+            foreach (IDisposable handle in retired)
             {
                 handle.Dispose();
             }
-
-            vdtmArt.Dispose();
-            vdtmShader.Dispose();
         });
     }
 

@@ -1,0 +1,123 @@
+using System.Numerics;
+using Rusty.Engine;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Modules;
+using RustyTales.Core.Rules;
+
+namespace RustyTales.Presentation.Scene;
+
+/// <summary>
+/// Makes figures of one kind: the asset a figure slot names is drawn by the
+/// renderer registered for its figure kind
+/// (<see cref="Core.Definitions.RendererKinds.FigureKindOf"/>): a billboard
+/// sheet, a VDTM puppet, a rigged glTF model, or a kind a native domain
+/// registers. Monsters and classes in combat, actors and props in an area,
+/// the overhead party token and the paperdoll are all made here.
+/// </summary>
+public interface IFigureRenderer
+{
+    /// <summary>The figure kind an asset names (or defaults to) to be drawn by this renderer.</summary>
+    string Kind { get; }
+
+    /// <summary>A new figure drawing <see cref="FigureRequest.Asset"/>, or null when its art can't be opened.</summary>
+    IFigure? Create(FigureRequest request);
+}
+
+/// <summary>How a flat figure turns to the camera; solid figures ignore it.</summary>
+public enum FigureBillboard
+{
+    /// <summary>Turns around the vertical axis only, for a camera at eye level.</summary>
+    Upright,
+
+    /// <summary>Faces the camera fully, so it stays upright under a camera looking down.</summary>
+    Facing,
+}
+
+/// <summary>What a figure is made from: the asset, the wardrobe choices it wears (params of the asset's <c>wardrobe</c>), and how a flat one turns.</summary>
+public sealed record FigureRequest(
+    RuleSet Rules,
+    ModuleSet Set,
+    Definition Asset,
+    IReadOnlyDictionary<string, int> Wardrobe,
+    FigureBillboard Billboard);
+
+/// <summary>
+/// Where a figure stands: its <paramref name="Ground"/> point, which way it
+/// faces (<paramref name="Yaw"/> in radians about +Y, 0 looking along +Z, for
+/// solid figures; <paramref name="FaceRight"/> for flat ones that flip), and
+/// <paramref name="Scale"/> on its authored height.
+/// </summary>
+public readonly record struct FigurePose(Vector3 Ground, float Yaw, bool FaceRight, float Scale = 1f);
+
+/// <summary>
+/// One figure in the scene. It keeps its own Engine IDs from creation to
+/// retirement. The scene places it (<see cref="Place"/>), asks it to play
+/// named animations, and has it add its appearances each step.
+/// Timed motion (a move with a start time and duration) is the scene's to
+/// add later on top of <see cref="Place"/>; a figure only stands where it is put.
+/// </summary>
+public interface IFigure
+{
+    /// <summary>The figure kind that made it.</summary>
+    string Kind { get; }
+
+    /// <summary>How tall it stands at scale 1, in cells.</summary>
+    float Height { get; }
+
+    /// <summary>Drawn as a solid model turned by yaw, rather than a flat picture flipped to face left or right.</summary>
+    bool Solid { get; }
+
+    /// <summary>Which way a flat figure faces as drawn; placing it with this <see cref="FigurePose.FaceRight"/> leaves it unflipped. Solid figures say true.</summary>
+    bool FacesRight { get; }
+
+    /// <summary>The transform it was last placed at (its root, standing on the ground point).</summary>
+    Transform Placement { get; }
+
+    /// <summary>Whether it has the named animation (<c>idle</c>, <c>walk</c>, <c>attack</c>, <c>hit</c>, <c>die</c>, or any the asset names).</summary>
+    bool HasAnimation(string animation);
+
+    /// <summary>
+    /// Plays the named animation, looping it unless <paramref name="loop"/> says
+    /// otherwise or the asset declares it once-only. An animation it doesn't
+    /// have leaves the current one playing. Playing the looping animation
+    /// already playing doesn't restart it.
+    /// </summary>
+    void Play(string animation, bool? loop = null);
+
+    /// <summary>Puts the figure at <paramref name="pose"/>; its appearances use this placement until it is placed again.</summary>
+    Transform Place(FigurePose pose);
+
+    /// <summary>Changes the wardrobe choices it wears; a figure without a wardrobe ignores it.</summary>
+    void Wear(IReadOnlyDictionary<string, int> wardrobe, List<IDisposable> retired);
+
+    /// <summary>Adds its appearances at its placement.</summary>
+    void Emit(bool visible, SceneFacts facts);
+
+    /// <summary>Advances what the product steps itself (sprite frames); true when its appearances changed. Engine-animated figures return false.</summary>
+    bool Tick(PlaybackFrames frames);
+
+    /// <summary>The named socket on this figure (<c>hand_r</c>, <c>hand_l</c>, <c>back</c>, ...), when it has joints to hold things on.</summary>
+    FigureSocket? Socket(string name);
+
+    /// <summary>A world point on the figure for effects: the named socket where it has one, else a point on its body scaled by its height.</summary>
+    Vector3 Anchor(string? socket);
+
+    /// <summary>Takes it out of use: Engine animation instances end at once, and appearances go into <paramref name="retired"/> for release after the next publish.</summary>
+    void Retire(List<IDisposable> retired);
+}
+
+/// <summary>
+/// A joint something can be held on: published as a child of
+/// <paramref name="ParentObjectId"/> riding <paramref name="Joint"/>, offset by
+/// <paramref name="Grip"/> in the joint's space. <paramref name="Instance"/>
+/// reads the joint's live pose (<paramref name="JointIndex"/> in it), and
+/// <paramref name="RestPosition"/> stands in, in the figure's model space,
+/// before the Engine has posed it.
+/// </summary>
+public sealed record FigureSocket(
+    ulong ParentObjectId,
+    string Joint,
+    int JointIndex,
+    Vector3 RestPosition,
+    Transform Grip,
+    AnimationInstance? Instance);

@@ -1,0 +1,125 @@
+using Rusty.Engine;
+using RustyTales.Core.Definitions;
+
+namespace RustyTales.Presentation.Scene;
+
+/// <summary>What every renderer in one scene shares: the Engine, its ID allocator and its art.</summary>
+public sealed record SceneServices(IEngineContext Engine, SceneIds Ids, SceneArt Art);
+
+/// <summary>
+/// The area and figure renderers the Game can draw with, by kind. Tales adds
+/// its built-in kinds (<see cref="BuiltIn"/>); a native domain baked into
+/// Tales adds the kinds it declares, in the host's known registration order,
+/// before the scene opens. A kind is registered once.
+/// </summary>
+public sealed class RendererRegistry
+{
+    private readonly Dictionary<string, Func<SceneServices, IAreaRenderer>> _areas = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Func<SceneServices, IFigureRenderer>> _figures = new(StringComparer.Ordinal);
+
+    /// <summary>A registry holding the renderers Tales draws with itself.</summary>
+    public static RendererRegistry BuiltIn()
+    {
+        RendererRegistry registry = new();
+        registry.AddArea(RendererKinds.EdgeWalls, services => new EdgeWallAreaRenderer(services));
+        registry.AddArea(RendererKinds.Tilemap, services => new TilemapAreaRenderer(services));
+        registry.AddFigure(RendererKinds.Billboard, services => new BillboardFigureRenderer(services));
+        registry.AddFigure(RendererKinds.Vdtm, services => new VdtmFigureRenderer(services));
+        registry.AddFigure(RendererKinds.RiggedGlb, services => new RiggedGlbFigureRenderer(services));
+        return registry;
+    }
+
+    public IEnumerable<string> AreaKinds => _areas.Keys;
+
+    public IEnumerable<string> FigureKinds => _figures.Keys;
+
+    /// <summary>Registers the area renderer for <paramref name="kind"/>; the scene makes one when an area of that kind first shows.</summary>
+    public void AddArea(string kind, Func<SceneServices, IAreaRenderer> create)
+    {
+        if (!_areas.TryAdd(kind, create))
+        {
+            throw new InvalidOperationException($"An area renderer for '{kind}' is already registered.");
+        }
+    }
+
+    /// <summary>Registers the figure renderer for <paramref name="kind"/>; the scene makes it when it opens.</summary>
+    public void AddFigure(string kind, Func<SceneServices, IFigureRenderer> create)
+    {
+        if (!_figures.TryAdd(kind, create))
+        {
+            throw new InvalidOperationException($"A figure renderer for '{kind}' is already registered.");
+        }
+    }
+
+    /// <summary>The renderers one scene draws with, sharing <paramref name="services"/>.</summary>
+    public SceneRenderers Open(SceneServices services) => new(services, _areas, _figures.ToDictionary(entry => entry.Key, entry => entry.Value(services), StringComparer.Ordinal));
+}
+
+/// <summary>One scene's renderers: an area renderer made per kind as areas of it show, and every figure renderer.</summary>
+public sealed class SceneRenderers : IDisposable
+{
+    private readonly SceneServices _services;
+    private readonly IReadOnlyDictionary<string, Func<SceneServices, IAreaRenderer>> _areaFactories;
+    private readonly Dictionary<string, IAreaRenderer> _areas = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, IFigureRenderer> _figures;
+
+    internal SceneRenderers(
+        SceneServices services,
+        IReadOnlyDictionary<string, Func<SceneServices, IAreaRenderer>> areaFactories,
+        Dictionary<string, IFigureRenderer> figures)
+    {
+        _services = services;
+        _areaFactories = areaFactories;
+        _figures = figures;
+    }
+
+    public SceneServices Services => _services;
+
+    /// <summary>The area renderers made so far.</summary>
+    public IEnumerable<IAreaRenderer> Areas => _areas.Values;
+
+    /// <summary>The renderer that draws <paramref name="area"/>.</summary>
+    public IAreaRenderer AreaFor(Definition area)
+    {
+        string kind = RendererKinds.AreaKindOf(area);
+        if (_areas.TryGetValue(kind, out IAreaRenderer? renderer))
+        {
+            return renderer;
+        }
+
+        if (!_areaFactories.TryGetValue(kind, out Func<SceneServices, IAreaRenderer>? create))
+        {
+            throw new InvalidOperationException($"{area.QualifiedId} is drawn by area renderer '{kind}', which this host doesn't register (it has {string.Join(", ", _areaFactories.Keys)}).");
+        }
+
+        renderer = create(_services);
+        _areas[kind] = renderer;
+        return renderer;
+    }
+
+    /// <summary>A new figure drawing the request's asset with the renderer for its figure kind, or null when its art can't be opened.</summary>
+    public IFigure? CreateFigure(FigureRequest request)
+    {
+        string kind = RendererKinds.FigureKindOf(request.Asset);
+        if (!_figures.TryGetValue(kind, out IFigureRenderer? renderer))
+        {
+            throw new InvalidOperationException($"{request.Asset.QualifiedId} is drawn by figure renderer '{kind}', which this host doesn't register (it has {string.Join(", ", _figures.Keys)}).");
+        }
+
+        return renderer.Create(request);
+    }
+
+    public void Dispose()
+    {
+        foreach (IAreaRenderer area in _areas.Values)
+        {
+            area.Dispose();
+        }
+
+        _areas.Clear();
+        foreach (IFigureRenderer figure in _figures.Values)
+        {
+            (figure as IDisposable)?.Dispose();
+        }
+    }
+}
