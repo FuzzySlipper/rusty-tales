@@ -238,19 +238,6 @@ public static class EventTypes
         ],
         """{ "type": "event", "id": "study", "kind": "improve", "text": "You reflect on what you learned.", "next": "road" }""");
 
-    public static DefinitionType SpellReward { get; } = new(
-        "spell_reward",
-        "Awards one unknown spell to each named party member, or every member when member is omitted. The ruleset chooses the highest-level spell that member can cast; the final draw is uniform among that level's unknown spells.",
-        [
-            new("text", new TextKind(), false, "What the party sees before the individual reward facts."),
-            new("member", new IntegerKind(), false, "Party member number; omit to award every active party member."),
-            Next,
-            Picture,
-            Sound,
-            Music,
-        ],
-        """{ "type": "event", "id": "scroll_reward", "kind": "spell_reward", "text": "The recovered scroll reveals a new lesson.", "member": 1, "next": "road" }""");
-
     public static DefinitionType Pay { get; } = new(
         "pay",
         "Requests a currency payment and/or item hand-in from the party or a chosen active member (FRUA Who Pays). Follows on_success (or next) when paid, or on_failure when unaffordable.",
@@ -286,7 +273,7 @@ public static class EventTypes
         [new("text", new TextKind(), true, "The closing text.")],
         """{ "type": "event", "id": "victory", "kind": "end", "text": "The crypt is quiet at last." }""");
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Text, Perception, Check, Effect, Menu, Ask, Combat, Set, MoveActor, Branch, Teleport, Treasure, Experience, Pay, Milestone, Improve, SpellReward, Join, Dismiss, End];
+    public static IReadOnlyList<DefinitionType> All { get; } = [Text, Perception, Check, Effect, Menu, Ask, Combat, Set, MoveActor, Branch, Teleport, Treasure, Experience, Pay, Milestone, Improve, Join, Dismiss, End];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(kind => kind.Name == name);
 }

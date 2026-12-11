@@ -281,8 +281,8 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Core/Campaigns/CampaignState.cs` | Campaign play state: position, `ElapsedDays` and `ElapsedSteps`, campaign and per-area variables, discovered secret edges, opened doors, fired triggers, pending menu, shop or combat, current text-view event and selected member, party and inventory; characters own declared currency balances, equipment, `ConditionExpiryDays`/`ConditionExpirySteps` and perception results |
 | `src/RustyTales.Core/Campaigns/CampaignRunner.cs` and its partials | The play command surface: movement, secret search, locked-door opening, triggers, `area.objects` declarative verb-noun parser (`CampaignRunner.Parser.cs`), event chains, fights, combat start anchors and surprise overrides, flee routing, status and shops; resolves perception checks through the existing evaluator and selects authored member views without changing shared routes; trading changes the existing character balances, party inventory and equipment; equipment commands transfer existing copies through `CharacterRules` restrictions; optional shop buying cash lives in existing campaign/area variables; `CurrencyLedger` owns pooled payments and splits |
 | `src/RustyTales.Core/Campaigns/CampaignRunner.Consumable.cs` | The `use <member> <item-id>` command, applying an item's existing scene operations to one carried copy and expiring durable conditions when rest or training advances campaign time |
-| `src/RustyTales.Core/Campaigns/CampaignRunner.Spell.cs` | The `cast <member> <spell-id> [target]` command and `FieldSpellsOf` projection helper, spending existing spell tracks and prepared copies to run out-of-combat `spell.field` operations, `locate` readouts, and `return_to_start` recalls |
-| `src/RustyTales.Core/Campaigns/CampaignRunner.SpellReward.cs` | The data-driven `spell_reward` event: filters known spells from ruleset castability, chooses the highest eligible active-class level, draws once among that level and adds the selected definition to the character's known spells |
+| `src/RustyTales.Core/Domains/Spells/Spells.cs` | `SpellsDomain`'s `cast <member> <spell-id> [target]` command and the `FieldSpellsOf` projection helper, spending existing spell tracks and prepared copies to run out-of-combat `spell.field` operations, `locate` readouts, and `return_to_start` recalls |
+| `src/RustyTales.Core/Domains/Spells/SpellRewards.cs` | `SpellsDomain`'s data-driven `spell_reward` event: filters known spells from ruleset castability, chooses the highest eligible active-class level, draws once among that level and adds the selected definition to the character's known spells |
 | `src/RustyTales.Core/Campaigns/CampaignRunner.Shop.cs` | Shop offers, scalar finite stock in existing campaign/area variables, optional buying fraction/cash/value policy and the buy/sell mutations |
 | `src/RustyTales.Core/Campaigns/CampaignRunner.Inventory.cs` | Give/take events and the existing party item stores used by removal and shop offers; `carried()` reads those items without owning another inventory |
 | `src/RustyTales.Core/Campaigns/PendingCombatState.cs` | The suspended combat event, participant definition/party references, initial presentation metadata and the combat owner's primitive continuation |
@@ -303,7 +303,7 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Cli/WorkspaceCommand.cs` | Workspace command arguments and output over the Core workspace owner |
 | `src/RustyTales.Cli/ContentPacker.cs` | Shared invocation of the pinned Engine packer for module pack and workspace export and install; Engine owns the container format and identity |
 | `src/RustyTales.Cli/AuthoringKit/` | Embedded, copyable revision-1.0 authoring kit with index, brief/canon/chapter/encounter/art/image-judge/handoff/workflow/revision prompts and the complete Lantern worked example, discovered through the installed authoring commands |
-| `src/RustyTales.Core/Definitions/EventTypes.cs` | The event kind vocabulary and its fields (the `schema events` source), including `spell_reward`, finite shop stock and optional buying policy, plus combat placement, surprise and flee branches |
+| `src/RustyTales.Core/Definitions/EventTypes.cs` | The event kind vocabulary and its fields (the `schema events` source), including finite shop stock and optional buying policy, plus combat placement, surprise and flee branches |
 | `src/RustyTales.Core/Modules/ModuleLoader.cs` | Entry point: load a module and everything it requires into a `ModuleSet` |
 | `src/RustyTales.Core/Modules/ModuleScaffold.cs` | Writing a new module's starting manifest |
 | `src/RustyTales.Cli/` | `tales` argument parsing (`TalesCli`, `SchemaCommand`, `EvalCommand`, `InspectCommand`, `GraphCommand`, `ReviewCommand`, `PuppetCommand` + `PuppetBridge` (with the Kernel's `PngRgba`) for standalone `puppet-studio` audits/flags, tight-union baked sheet export and `--puppet` `.clm` shipping (recorded in `tales-export.json`), `new`/`generate`/`drafts`/`pick`/`rebuild` over puppet-studio's rounds of template drafts (reviewed and picked in the embedded Puppet Studio's Drafts view) and record-driven rebuilds, and `wardrobe new`/`outfit`/`head`/`build`/`bake` over puppet-studio wardrobes (exported with the sheet's `wardrobe` choices), `WorkbenchCommand` + `WorkbenchServer` (one server for every module in its search directories: `/api/modules` lists them, each opens on first use at `/m/<id>/`, and `/` and `/api/*` stand for the default module) + `WorkbenchModule` + `WorkbenchModule.Fx.cs` + `WorkbenchModule.Procgen.cs` (one open module's set, graph, reviews, live state, FX Studio `/api/fx/*` endpoints, Procgen `/api/procgen` generator list and traced `run`/`save` over `GeneratorRunner` and `GenCommand.Edit`/`Written`, and sessions) + `PlaytestSession` + `PuppetStudioSession` serving the embedded `Workbench/` diagnostic & review SPA (with a module menu, Engine-backed FX Studio tab, and Procgen tab in `procgen.js`), `/api/reviews`, `/api/live-state`, `/api/playtest/*` browser-streamed `rusty dev --output stream --live-debug` playtest lifecycle, and `/api/puppets/*` embedded Puppet Studio lifecycle and background preview bakes (`puppet-studio build --bake` of each rig's `combat_reel` and `puppet-studio wardrobe looks` of each wardrobe's outfit-and-head looks, for those missing one when the tab opens or all on demand), `CharacterCommand`, `SimCommand`, `MapCommand`, `GenCommand`, `PlayCommand` with `LiveCombatCli` for its `combat ...` script lines, `LiveCommand` (`tales live list|observe|act|play|history|wake|watch|seat|cmd` experimental proxy-player, session-history, push-wake and external-seat bridge over `rusty-live-debug`), `ReplayCommand` (`tales replay list|export` turning recorded `.runtime/sessions/*.jsonl` logs into deterministic `tales play --script` files), `NotesCommand` (`tales notes` optional per-session Markdown mini-wiki with tags and search for companion/sherpa agents), `PackCommand`, `DistributionCommand` for `module release` and `module get` over `gh` and .NET HTTP), checked arguments (`Arguments`), pure deterministic dice (`EngineDice`), thin Engine bridge for `.rpak`/`--store` (`EngineBridge`, `ModuleSets`), and text/JSON output (`Output`) |
@@ -500,6 +500,14 @@ A module set may leave any of the three out (`DomainState.Find` is null for
 a section no domain registered): without `PackDomain` there is no shared
 pack and `PackRules.Of(campaign, domains)` has each member carry their own,
 and without `LootDomain` no fight owes loot.
+
+Spells outside a fight are `SpellsDomain` in `Domains/Spells/`: `cast
+<member> <spell> [target]` over `Spells` (`cast <spell> at <target>` stays
+the runner's verb-noun interaction, and an on-map fight's cast is
+OnMapCombat's), and the `spell_reward` event kind over `SpellRewards`, with
+its `event.spell-reward` check. It has no state: what a character knows and
+has prepared is saved with the character. `ApplyFieldUtilities`, which item
+use shares, stays on the runner. Without the domain nothing takes `cast`.
 
 ### Real-time tactics
 
@@ -1039,8 +1047,7 @@ and `CampaignRunner.Training.cs` advance the existing `ElapsedDays` and call
 the same expiry cleanup. `CharacterFile` writes the map as
 `condition_expiry_days`, and `SaveFile` embeds it with each party character.
 
-`CampaignRunner.SpellReward.cs` handles the `spell_reward` event from
-`EventTypes`. For each named member, or every active member when omitted, it
+`SpellRewards` handles `SpellsDomain`'s `spell_reward` event kind. For each named member, or every active member when omitted, it
 uses ruleset castability, filters the existing known list, keeps the highest
 level represented on an active class list and makes one Engine-backed draw
 among that level. It adds the chosen definition to the ordinary `Spells` list;

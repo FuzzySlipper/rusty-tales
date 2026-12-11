@@ -169,7 +169,7 @@ public sealed partial class CampaignRunner
                 {
                     suffix = $" (does not know {requiredSpell.Name})";
                 }
-                else if (FieldSpellProblem(c, requiredSpell) is not null)
+                else if (Spells.FieldSpellProblem(c, requiredSpell) is not null)
                 {
                     suffix = " (no slots)";
                 }
@@ -647,7 +647,7 @@ public sealed partial class CampaignRunner
     /// the creature acted on the character's own state, then forgets the timers
     /// and values of conditions the character no longer has.
     /// </summary>
-    private static void SyncCharacter(Character character, Creature creature)
+    internal static void SyncCharacter(Character character, Creature creature)
     {
         if (!ReferenceEquals(creature.Durable, character.Durable))
         {

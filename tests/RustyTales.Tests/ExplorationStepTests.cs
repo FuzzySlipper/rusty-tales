@@ -174,7 +174,7 @@ public sealed class ExplorationStepTests
         Assert.Empty(hero.Conditions);
         RefusedFact blockedCast = Assert.Single(runner.Execute("cast 1 rules:lantern_light", DeterministicRandom.Shared).OfType<RefusedFact>());
         Assert.Contains("anti-magic", blockedCast.Reason);
-        Assert.All(runner.FieldSpellsOf(hero), offer => Assert.False(offer.CanCast));
+        Assert.All(runner.Spells.FieldSpellsOf(hero), offer => Assert.False(offer.CanCast));
 
         // Combat inside anti-magic cell blocks combat spell (spark), while mundane Strike remains legal!
         Definition amFight = rules.Find(DefinitionTypes.Event, "tale:am_fight", out _)!;

@@ -1,3 +1,5 @@
+using RustyTales.Sdk;
+using RustyTales.Core.Domains;
 using System.Text;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
@@ -111,6 +113,110 @@ public sealed class FieldSpellTests
     public void UtilityAndPartyFieldSpellsSupportLocateReturnToStartAndTimedConditions()
     {
         using TempModules modules = new();
+        WriteUtilityModules(modules);
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "tale"), [modules.Root]);
+        Assert.Empty(set.Diagnostics);
+        RuleSet rules = set.Rules!;
+
+        List<ModuleDiagnostic> problems = [];
+        Character a = CharacterRules.Create(
+            rules,
+            Character.StampsOf(set),
+            new CreationRequest("A", "sage", null, Attributes: new Dictionary<string, decimal> { ["mind"] = 14 }),
+            new DiceRoller(DeterministicRandom.Shared, 1, "u.a"),
+            problems)!;
+        Character b = CharacterRules.Create(
+            rules,
+            Character.StampsOf(set),
+            new CreationRequest("B", "sage", null, Attributes: new Dictionary<string, decimal> { ["mind"] = 12 }),
+            new DiceRoller(DeterministicRandom.Shared, 2, "u.b"),
+            problems)!;
+        Assert.True(CharacterRules.SetSpells(rules, a, ["rules:map_sense", "rules:party_ward", "rules:recall"], problems));
+
+        CampaignState state = CampaignRunner.NewState(rules, rules.Find(DefinitionTypes.Campaign, "tale", out _)!, [a, b], 5);
+        state.Area = rules.Find(DefinitionTypes.Area, "tale:maze", out _)!;
+        state.X = 1;
+        state.Y = 0;
+        state.Facing = Facing.West;
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+
+        // Locate reports current area & coordinates.
+        List<PlayFact> located = runner.Execute("cast 1 map_sense", DeterministicRandom.Shared);
+        Assert.Single(located.OfType<SpellCastFact>());
+        LookFact look = Assert.Single(located.OfType<LookFact>());
+        Assert.Equal("Deep Maze", look.Area);
+        Assert.Equal(1, look.X);
+
+        // Party ward applies durable condition with expiry to every active member.
+        List<PlayFact> warded = runner.Execute("cast 1 party_ward", DeterministicRandom.Shared);
+        Assert.Equal(2, warded.OfType<SceneConditionFact>().Count(fact => fact.Applied));
+        Definition wardCondition = rules.Find(DefinitionTypes.Condition, "rules:warded", out _)!;
+        Assert.Contains(wardCondition, a.Conditions);
+        Assert.Contains(wardCondition, b.Conditions);
+        Assert.Equal(1, a.ConditionExpiryDays[wardCondition]);
+
+        // FieldSpellsOf reports remaining MP accurately (2 MP left -> recall is castable, party_ward is castable).
+        IReadOnlyList<FieldSpellOffer> offers = runner.Spells.FieldSpellsOf(a);
+        Assert.Equal(3, offers.Count);
+        Assert.All(offers, offer => Assert.True(offer.CanCast));
+
+        // Recall teleports party back to town gate [0, 0] and spends last 2 MP.
+        List<PlayFact> recalled = runner.Execute("cast 1 recall", DeterministicRandom.Shared);
+        ArrivedFact arrived = Assert.Single(recalled.OfType<ArrivedFact>());
+        Assert.Equal("Town", arrived.Area);
+        Assert.Equal(0, arrived.X);
+        Assert.Equal(0, a.Tracks["mp"].Current);
+        Assert.All(runner.Spells.FieldSpellsOf(a), offer => Assert.False(offer.CanCast));
+
+        // Resting 1 day expires the timed ward condition.
+        List<PlayFact> rested = runner.Execute("forward", DeterministicRandom.Shared);
+        Assert.Equal(1, state.ElapsedDays);
+        Assert.DoesNotContain(wardCondition, a.Conditions);
+        Assert.DoesNotContain(wardCondition, b.Conditions);
+        Assert.Equal(2, rested.OfType<SceneConditionFact>().Count(fact => !fact.Applied));
+    }
+
+    [Fact]
+    public void ACampaignRunsWithoutTheSpellsDomain()
+    {
+        using TempModules modules = new();
+        WriteUtilityModules(modules);
+        DomainRegistry noSpells = DomainRegistry.Build(
+            [.. TalesDomains.BuiltIn.Where(domain => domain is not SpellsDomain)],
+            TalesDomains.DefaultWorld);
+        ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "tale"), [modules.Root], domains: noSpells);
+        Assert.Empty(set.Diagnostics);
+        RuleSet rules = set.Rules!;
+        List<ModuleDiagnostic> problems = [];
+        Character a = CharacterRules.Create(
+            rules,
+            Character.StampsOf(set),
+            new CreationRequest("A", "sage", null, Attributes: new Dictionary<string, decimal> { ["mind"] = 14 }),
+            new DiceRoller(DeterministicRandom.Shared, 1, "u.a"),
+            problems)!;
+        Character b = CharacterRules.Create(
+            rules,
+            Character.StampsOf(set),
+            new CreationRequest("B", "sage", null, Attributes: new Dictionary<string, decimal> { ["mind"] = 12 }),
+            new DiceRoller(DeterministicRandom.Shared, 2, "u.b"),
+            problems)!;
+        Assert.True(CharacterRules.SetSpells(rules, a, ["rules:map_sense"], problems));
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, rules.Find(DefinitionTypes.Campaign, "tale", out _)!, [a, b], 5));
+        runner.Begin(DeterministicRandom.Shared);
+
+        // Nothing takes cast: the party walks, but no field spell is cast.
+        Assert.IsType<RefusedFact>(Assert.Single(runner.Execute("cast 1 map_sense", DeterministicRandom.Shared)));
+        Assert.DoesNotContain(noSpells.Commands, command => command.Verb == "cast");
+        Assert.DoesNotContain(noSpells.DefinitionTypes, type => type.Name == "spell_reward");
+        Assert.Contains(runner.Execute("forward", DeterministicRandom.Shared), fact => fact is MovedFact);
+
+        Assert.Contains(TalesDomains.Default.Commands, command => command.Verb == "cast");
+    }
+
+    private static void WriteUtilityModules(TempModules modules)
+    {
         modules.Write("rules/module.json", """
             { "format": 1, "id": "rules", "kind": "ruleset", "version": "0.1.0", "title": "Utility Rules", "requires": [], "provenance": "Test" }
             """);
@@ -173,68 +279,6 @@ public sealed class FieldSpellTests
                 "resting": "rules:day_rest", "periods": 1, "tracks": ["rules:mp"] }
             ]
             """);
-
-        ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "tale"), [modules.Root]);
-        Assert.Empty(set.Diagnostics);
-        RuleSet rules = set.Rules!;
-
-        List<ModuleDiagnostic> problems = [];
-        Character a = CharacterRules.Create(
-            rules,
-            Character.StampsOf(set),
-            new CreationRequest("A", "sage", null, Attributes: new Dictionary<string, decimal> { ["mind"] = 14 }),
-            new DiceRoller(DeterministicRandom.Shared, 1, "u.a"),
-            problems)!;
-        Character b = CharacterRules.Create(
-            rules,
-            Character.StampsOf(set),
-            new CreationRequest("B", "sage", null, Attributes: new Dictionary<string, decimal> { ["mind"] = 12 }),
-            new DiceRoller(DeterministicRandom.Shared, 2, "u.b"),
-            problems)!;
-        Assert.True(CharacterRules.SetSpells(rules, a, ["rules:map_sense", "rules:party_ward", "rules:recall"], problems));
-
-        CampaignState state = CampaignRunner.NewState(rules, rules.Find(DefinitionTypes.Campaign, "tale", out _)!, [a, b], 5);
-        state.Area = rules.Find(DefinitionTypes.Area, "tale:maze", out _)!;
-        state.X = 1;
-        state.Y = 0;
-        state.Facing = Facing.West;
-        CampaignRunner runner = new(rules, state);
-        runner.Begin(DeterministicRandom.Shared);
-
-        // Locate reports current area & coordinates.
-        List<PlayFact> located = runner.Execute("cast 1 map_sense", DeterministicRandom.Shared);
-        Assert.Single(located.OfType<SpellCastFact>());
-        LookFact look = Assert.Single(located.OfType<LookFact>());
-        Assert.Equal("Deep Maze", look.Area);
-        Assert.Equal(1, look.X);
-
-        // Party ward applies durable condition with expiry to every active member.
-        List<PlayFact> warded = runner.Execute("cast 1 party_ward", DeterministicRandom.Shared);
-        Assert.Equal(2, warded.OfType<SceneConditionFact>().Count(fact => fact.Applied));
-        Definition wardCondition = rules.Find(DefinitionTypes.Condition, "rules:warded", out _)!;
-        Assert.Contains(wardCondition, a.Conditions);
-        Assert.Contains(wardCondition, b.Conditions);
-        Assert.Equal(1, a.ConditionExpiryDays[wardCondition]);
-
-        // FieldSpellsOf reports remaining MP accurately (2 MP left -> recall is castable, party_ward is castable).
-        IReadOnlyList<FieldSpellOffer> offers = runner.FieldSpellsOf(a);
-        Assert.Equal(3, offers.Count);
-        Assert.All(offers, offer => Assert.True(offer.CanCast));
-
-        // Recall teleports party back to town gate [0, 0] and spends last 2 MP.
-        List<PlayFact> recalled = runner.Execute("cast 1 recall", DeterministicRandom.Shared);
-        ArrivedFact arrived = Assert.Single(recalled.OfType<ArrivedFact>());
-        Assert.Equal("Town", arrived.Area);
-        Assert.Equal(0, arrived.X);
-        Assert.Equal(0, a.Tracks["mp"].Current);
-        Assert.All(runner.FieldSpellsOf(a), offer => Assert.False(offer.CanCast));
-
-        // Resting 1 day expires the timed ward condition.
-        List<PlayFact> rested = runner.Execute("forward", DeterministicRandom.Shared);
-        Assert.Equal(1, state.ElapsedDays);
-        Assert.DoesNotContain(wardCondition, a.Conditions);
-        Assert.DoesNotContain(wardCondition, b.Conditions);
-        Assert.Equal(2, rested.OfType<SceneConditionFact>().Count(fact => !fact.Applied));
     }
 
     [Fact]

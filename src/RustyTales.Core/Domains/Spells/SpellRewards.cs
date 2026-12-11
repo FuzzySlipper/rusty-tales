@@ -1,30 +1,37 @@
+using RustyTales.Core.Rules;
+using RustyTales.Core.Campaigns;
 using System.Text.Json;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
 
-namespace RustyTales.Core.Campaigns;
+namespace RustyTales.Core.Domains;
 
-public sealed partial class CampaignRunner
+/// <summary>Spell reward events: teaching members the spells their classes can learn.</summary>
+public sealed class SpellRewards(CampaignRunner runner)
 {
-    private Definition? SpellReward(Definition evt, DiceRoller dice, List<PlayFact> facts)
+    private CampaignState State => runner.State;
+
+    private RuleSet Rules => runner.Rules;
+
+    internal Definition? SpellReward(Definition evt, DiceRoller dice, List<PlayFact> facts)
     {
         if (evt.Json.TryGetProperty("text", out JsonElement text))
         {
             facts.Add(new TextFact(text.GetString()!));
         }
 
-        if (!Members(evt, out List<int> members, facts))
+        if (!runner.Members(evt, out List<int> members, facts))
         {
             return null;
         }
 
         foreach (int member in members)
         {
-            Character character = _state.Party[member];
+            Character character = State.Party[member];
             Dictionary<Definition, int> classes = character.ToCreature().ClassLevels;
-            List<(Definition Spell, int Level)> eligible = CharacterRules.CastableSpells(_rules, character)
+            List<(Definition Spell, int Level)> eligible = CharacterRules.CastableSpells(Rules, character)
                 .Select(spell => (Spell: spell, Level: SpellLevel(spell, classes)))
                 .Where(candidate => candidate.Level is not null)
                 .Select(candidate => (candidate.Spell, candidate.Level!.Value))
@@ -58,7 +65,7 @@ public sealed partial class CampaignRunner
             });
         }
 
-        return Next(evt, "$.next");
+        return runner.Next(evt, "$.next");
     }
 
     private int? SpellLevel(Definition spell, IReadOnlyDictionary<Definition, int> classes)
@@ -71,7 +78,7 @@ public sealed partial class CampaignRunner
         int? highest = null;
         foreach (JsonProperty entry in lists.EnumerateObject())
         {
-            Definition listing = _rules.Reference(spell, $"$.lists.{entry.Name}");
+            Definition listing = Rules.Reference(spell, $"$.lists.{entry.Name}");
             if (classes.ContainsKey(listing))
             {
                 int level = entry.Value.GetInt32();

@@ -31,6 +31,7 @@ public static class TalesDomains
         new PackDomain(),
         new EquipmentDomain(),
         new LootDomain(),
+        new SpellsDomain(),
         new VoxelDomain(),
         new TerrainDomain(),
         new Tactics.TacticsDomain(),

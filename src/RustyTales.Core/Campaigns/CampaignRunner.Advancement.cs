@@ -189,7 +189,7 @@ public sealed partial class CampaignRunner
         return Next(evt, "$.next");
     }
 
-    private bool Members(Definition evt, out List<int> members, List<PlayFact> facts)
+    internal bool Members(Definition evt, out List<int> members, List<PlayFact> facts)
     {
         members = [];
         if (evt.Json.TryGetProperty("member", out JsonElement member))

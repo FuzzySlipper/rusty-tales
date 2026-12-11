@@ -1,3 +1,4 @@
+using RustyTales.Core.Campaigns;
 using System.Text.Json;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
@@ -6,13 +7,18 @@ using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
 
-namespace RustyTales.Core.Campaigns;
+namespace RustyTales.Core.Domains;
 
 /// <summary>One out-of-combat spell a character knows, its target mode and whether it can be cast right now.</summary>
 public sealed record FieldSpellOffer(Definition Spell, string Target, bool CanCast, string? Reason);
 
-public sealed partial class CampaignRunner
+/// <summary>Casting outside a fight: which field spells a member can cast, and casting one on the party, a member or a target.</summary>
+public sealed class Spells(CampaignRunner runner)
 {
+    private CampaignState State => runner.State;
+
+    private RuleSet Rules => runner.Rules;
+
     /// <summary>Lists out-of-combat field spells known by a character, with current castability and refusal reason.</summary>
     public IReadOnlyList<FieldSpellOffer> FieldSpellsOf(Character character)
     {
@@ -32,15 +38,15 @@ public sealed partial class CampaignRunner
         return offers;
     }
 
-    private string? FieldSpellProblem(Character character, Definition spell)
+    internal string? FieldSpellProblem(Character character, Definition spell)
     {
-        if (IsAntiMagicAtParty())
+        if (runner.IsAntiMagicAtParty())
         {
             return "Magic fails here: this place is an anti-magic zone.";
         }
 
-        if (CharacterRules.NeedsPreparing(_rules, character, spell)
-            && !CharacterRules.PreparedLeft(_rules, character).Contains(spell))
+        if (CharacterRules.NeedsPreparing(Rules, character, spell)
+            && !CharacterRules.PreparedLeft(Rules, character).Contains(spell))
         {
             return $"{character.Name} has no prepared copy of {spell.Name} left.";
         }
@@ -51,11 +57,11 @@ public sealed partial class CampaignRunner
         }
 
         Creature creature = character.ToCreature();
-        Evaluator evaluator = new(_rules, null);
+        Evaluator evaluator = new(Rules, null);
         foreach (JsonProperty entry in cost.EnumerateObject())
         {
-            Definition track = _rules.Reference(spell, $"$.cost.{entry.Name}");
-            CompiledExpression expression = _rules.Expression(spell, $"$.cost.{entry.Name}");
+            Definition track = Rules.Reference(spell, $"$.cost.{entry.Name}");
+            CompiledExpression expression = Rules.Expression(spell, $"$.cost.{entry.Name}");
             if (RuleSetBuilder.ContainsDice(expression.Root))
             {
                 continue;
@@ -72,20 +78,20 @@ public sealed partial class CampaignRunner
         return null;
     }
 
-    private void Cast(int member, string spellId, int? targetMember, DiceRoller dice, List<PlayFact> facts, string? targetToken = null)
+    internal void Cast(int member, string spellId, int? targetMember, DiceRoller dice, List<PlayFact> facts, string? targetToken = null)
     {
-        if (IsAntiMagicAtParty())
+        if (runner.IsAntiMagicAtParty())
         {
             facts.Add(new RefusedFact("magic fails here: this place is an anti-magic zone."));
             return;
         }
 
-        if (!Equipment.TryPartyMember(member, "cast", out Character caster, facts))
+        if (!runner.Equipment.TryPartyMember(member, "cast", out Character caster, facts))
         {
             return;
         }
 
-        if (_rules.Find(DefinitionTypes.Spell, spellId, out string? problem) is not Definition spell)
+        if (Rules.Find(DefinitionTypes.Spell, spellId, out string? problem) is not Definition spell)
         {
             facts.Add(new RefusedFact($"{problem ?? $"There is no spell '{spellId}'."} Use cast <member> <spell-id> [target]."));
             return;
@@ -102,7 +108,7 @@ public sealed partial class CampaignRunner
 
         if (!spell.Json.TryGetProperty("field", out JsonElement field))
         {
-            if (TryCastOnMapSpell(member, caster, spell, targetToken, dice, facts))
+            if (runner.CastOnMap(member, caster, spell, targetToken, dice, facts))
             {
                 return;
             }
@@ -126,7 +132,7 @@ public sealed partial class CampaignRunner
                     return;
                 }
 
-                if (!Equipment.TryPartyMember(chosen, "cast", out Character recipient, facts))
+                if (!runner.Equipment.TryPartyMember(chosen, "cast", out Character recipient, facts))
                 {
                     return;
                 }
@@ -157,7 +163,7 @@ public sealed partial class CampaignRunner
                     return;
                 }
 
-                recipients.AddRange(_state.Party.Select((partyMember, index) => (partyMember, index + 1)));
+                recipients.AddRange(State.Party.Select((partyMember, index) => (partyMember, index + 1)));
                 recordedTargetName = "the party";
                 break;
             }
@@ -173,8 +179,8 @@ public sealed partial class CampaignRunner
             }
         }
 
-        bool needsPreparing = CharacterRules.NeedsPreparing(_rules, caster, spell);
-        List<Definition> preparedLeft = needsPreparing ? CharacterRules.PreparedLeft(_rules, caster) : [];
+        bool needsPreparing = CharacterRules.NeedsPreparing(Rules, caster, spell);
+        List<Definition> preparedLeft = needsPreparing ? CharacterRules.PreparedLeft(Rules, caster) : [];
         if (needsPreparing && !preparedLeft.Contains(spell))
         {
             facts.Add(new RefusedFact($"{caster.Name} has no prepared copy of {spell.Name} left."));
@@ -182,15 +188,15 @@ public sealed partial class CampaignRunner
         }
 
         Creature casterCreature = caster.ToCreature();
-        Evaluator evaluator = new(_rules, dice);
+        Evaluator evaluator = new(Rules, dice);
         List<(Definition Track, decimal Amount)> prices = [];
         if (spell.Json.TryGetProperty("cost", out JsonElement cost))
         {
             foreach (JsonProperty entry in cost.EnumerateObject())
             {
-                Definition track = _rules.Reference(spell, $"$.cost.{entry.Name}");
-                decimal amount = Located(spell, $"$.cost.{entry.Name}", () => Math.Max(0, evaluator.Evaluate(
-                    _rules.Expression(spell, $"$.cost.{entry.Name}"), new Scope(casterCreature, null)).Number));
+                Definition track = Rules.Reference(spell, $"$.cost.{entry.Name}");
+                decimal amount = CampaignRunner.Located(spell, $"$.cost.{entry.Name}", () => Math.Max(0, evaluator.Evaluate(
+                    Rules.Expression(spell, $"$.cost.{entry.Name}"), new Scope(casterCreature, null)).Number));
                 decimal left = evaluator.TrackCurrent(casterCreature, track);
                 if (left < amount)
                 {
@@ -218,7 +224,7 @@ public sealed partial class CampaignRunner
 
         if (spent.Count > 0)
         {
-            SyncCharacter(caster, casterCreature);
+            CampaignRunner.SyncCharacter(caster, casterCreature);
         }
 
         if (needsPreparing)
@@ -228,7 +234,7 @@ public sealed partial class CampaignRunner
         }
 
         facts.Add(new SpellCastFact(member, caster.Name, spell, recordedTargetMember, recordedTargetName, spent));
-        RecordSpellSkillPractice(caster, spell, dice, facts);
+        runner.RecordSpellSkillPractice(caster, spell, dice, facts);
 
         if (field.TryGetProperty("text", out JsonElement textValue) && textValue.GetString() is string text && !string.IsNullOrWhiteSpace(text))
         {
@@ -241,11 +247,11 @@ public sealed partial class CampaignRunner
             if (field.TryGetProperty("duration_days", out _))
             {
                 Creature updatedCaster = caster.ToCreature();
-                durationDays = Located(spell, "$.field.duration_days", () =>
+                durationDays = CampaignRunner.Located(spell, "$.field.duration_days", () =>
                 {
                     decimal days = evaluator.Evaluate(
-                        _rules.Expression(spell, "$.field.duration_days"),
-                        SceneScope(updatedCaster)).Number;
+                        Rules.Expression(spell, "$.field.duration_days"),
+                        runner.SceneScope(updatedCaster)).Number;
                     if (days < 0)
                     {
                         throw new ExpressionException("A field spell condition duration must be nonnegative fictional campaign days.", 0);
@@ -259,11 +265,11 @@ public sealed partial class CampaignRunner
             if (field.TryGetProperty("duration_steps", out _))
             {
                 Creature updatedCaster = caster.ToCreature();
-                durationSteps = Located(spell, "$.field.duration_steps", () =>
+                durationSteps = CampaignRunner.Located(spell, "$.field.duration_steps", () =>
                 {
                     decimal steps = evaluator.Evaluate(
-                        _rules.Expression(spell, "$.field.duration_steps"),
-                        SceneScope(updatedCaster)).Number;
+                        Rules.Expression(spell, "$.field.duration_steps"),
+                        runner.SceneScope(updatedCaster)).Number;
                     if (steps < 0)
                     {
                         throw new ExpressionException("A field spell step duration must be nonnegative.", 0);
@@ -275,10 +281,10 @@ public sealed partial class CampaignRunner
 
             foreach ((Character recipient, int recipientMember) in recipients)
             {
-                ApplySceneOperations(spell, "$.field.operations", operations, recipient, recipientMember, dice, facts, durationDays, caster, member, durationSteps);
+                runner.ApplySceneOperations(spell, "$.field.operations", operations, recipient, recipientMember, dice, facts, durationDays, caster, member, durationSteps);
             }
         }
 
-        ApplyFieldUtilities(field, dice, facts);
+        runner.ApplyFieldUtilities(field, dice, facts);
     }
 }

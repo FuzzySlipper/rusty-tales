@@ -1716,7 +1716,7 @@ internal static partial class SessionProjection
             ["prepared"] = Spells(rules, CharacterRules.PreparedLeft(rules, character), imageUrl),
             ["fieldSpells"] = runner is null
                 ? null
-                : new JsonArray(runner.FieldSpellsOf(character).Select(offer => (JsonNode)new JsonObject
+                : new JsonArray(runner.Spells.FieldSpellsOf(character).Select(offer => (JsonNode)new JsonObject
                 {
                     ["id"] = offer.Spell.QualifiedId,
                     ["name"] = offer.Spell.Name,

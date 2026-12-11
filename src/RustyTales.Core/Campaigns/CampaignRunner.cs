@@ -681,20 +681,6 @@ public sealed partial class CampaignRunner
 
                     EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                     break;
-                case "cast" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int castMember):
-                    Cast(castMember, words[2], null, dice, facts, null);
-                    break;
-                case "cast" when words.Length == 4 && TryResolveMemberToken(_state.Party, words[1], out int castMemberWithTarget):
-                    if (TryResolveMemberToken(_state.Party, words[3], out int castTarget))
-                    {
-                        Cast(castMemberWithTarget, words[2], castTarget, dice, facts, words[3]);
-                    }
-                    else
-                    {
-                        Cast(castMemberWithTarget, words[2], null, dice, facts, words[3]);
-                    }
-
-                    break;
                 case "reorder" when words.Length >= 3:
                     Reorder(words[1..], facts);
                     break;
@@ -1666,8 +1652,6 @@ public sealed partial class CampaignRunner
                 return Milestone(evt, dice, facts);
             case "improve":
                 return Improve(evt, dice, facts);
-            case "spell_reward":
-                return SpellReward(evt, dice, facts);
             case "combat":
                 return Fight(evt, dice, facts);
             case string registered when _rules.Domains.FindKind("event", registered) is { Run: { } run }:

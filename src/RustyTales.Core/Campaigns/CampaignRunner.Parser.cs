@@ -298,7 +298,7 @@ public sealed partial class CampaignRunner
                 return (false, $"Requires spell {reqSpell.Name}");
             }
 
-            if (FieldSpellProblem(caster, reqSpell) is string problem)
+            if (Spells.FieldSpellProblem(caster, reqSpell) is string problem)
             {
                 return (false, problem);
             }

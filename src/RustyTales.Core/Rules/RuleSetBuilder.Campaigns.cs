@@ -1721,9 +1721,6 @@ public sealed partial class RuleSetBuilder
             case "temple":
                 CheckTempleEvent(definition);
                 break;
-            case "spell_reward" when definition.Json.TryGetProperty("member", out JsonElement member) && member.GetInt32() < 1:
-                Error(definition, "event.spell-reward", "$.member", "A spell reward member number must be at least 1; omit it to reward every active party member.");
-                break;
             case "set":
                 if (_rules.References.TryGetValue((definition, "$.variable"), out Definition? variable))
                 {
