@@ -5,6 +5,7 @@ using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
@@ -388,7 +389,16 @@ internal static class PlayCommand
         }
 
         List<Character> party = [];
-        if (partyFiles is not null)
+        if (!PartyDomain.IsIn(rules.Domains))
+        {
+            // Without the party domain the campaign plays with no party: its own domains keep who plays.
+            if (partyFiles is not null)
+            {
+                problems.Add(new ModuleDiagnostic("play.party", $"{campaigns[0].Name}'s module set has no party domain, so it takes no --party.", campaigns[0].Module, campaigns[0].File, "$.party"));
+                return null;
+            }
+        }
+        else if (partyFiles is not null)
         {
             foreach (string file in partyFiles.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
             {
@@ -411,7 +421,7 @@ internal static class PlayCommand
         System.Text.Json.JsonElement size = campaigns[0].Json.GetProperty("party");
         int min = size.GetProperty("min").GetInt32();
         int max = size.GetProperty("max").GetInt32();
-        if (problems.Count == 0 && (party.Count < min || party.Count > max))
+        if (problems.Count == 0 && PartyDomain.IsIn(rules.Domains) && (party.Count < min || party.Count > max))
         {
             problems.Add(new ModuleDiagnostic("play.party", $"{campaigns[0].Name} takes a party of {min} to {max}; this one has {party.Count}.", campaigns[0].Module, campaigns[0].File, "$.party"));
         }

@@ -92,6 +92,12 @@ public sealed class CombatDomain : ITalesDomain
 
         foreach (Definition definition in rules.OfType(DefinitionTypes.Event).Where(evt => evt.Json.GetProperty("kind").GetString() == Kind.Name))
         {
+            if (!PartyDomain.IsIn(rules.Domains))
+            {
+                Error(definition, "event.combat", "$.kind", "A turn fight puts the party against the encounter, and this module set has no party domain; add it, or fight in a domain of the module's own.");
+                continue;
+            }
+
             Definition? combat = null;
             rules.References.TryGetValue((definition, "$.encounter"), out Definition? encounter);
             if (definition.Json.TryGetProperty("combat", out _))

@@ -537,6 +537,22 @@ The fight itself, its rows and reach, is `Combat/`'s. Without the domain a
 set may not use wandering encounters or camp ambushes (`area.wandering`,
 `event.rest`), and `PendingCombat` is always null.
 
+The party and its characters are `PartyDomain` in `Domains/Party/`.
+`PartyMembers` runs the `join` and `dismiss` event kinds and the `reorder` and
+`view <member>` commands; `Advancement` runs the `experience`, `milestone` and
+`improve` event kinds, a fight's experience award, and the `level`,
+`milestone`, `improve` and `former` member commands. The domain saves the
+`party` section (version 1: `members` in marching order, `absent_npcs`,
+`roster`, `stranded` and `selected`), whose characters `CharacterFile` reads
+and writes; `SaveFile` checks the party's size and the waiting fight against
+it once the sections load. The formation keeps its own state in its own
+section, and party rows come from it. Without the domain a campaign starts with
+no party and nothing refuses a command for an empty one; a set may not then
+use turn fights, wandering encounters, camp ambushes, taverns or a
+`starting_party`/`starting_roster` (`event.combat`, `area.wandering`,
+`event.rest`, `event.tavern`, `campaign.starting-party`,
+`campaign.starting-roster`).
+
 ### Real-time tactics
 
 `TacticsDomain` (`Domains/Tactics/`) is the real-time tactical domain on the
@@ -1459,7 +1475,8 @@ at module loading, supplying module stamps from its declared dependencies.
 `join` and `dismiss` events reference the NPC definition; successful events
 chain to `next`, refusals to `on_refused` (or end the chain). They enforce the
 campaign's party maximum/minimum and never remove player characters.
-`CampaignRunner.Party.cs` moves the same NPC character between `Party` and
-`AbsentNpcs`; rejoining preserves wounds, balances and gear. Saves keep both lists
-and NPC identity, rejecting duplicate identities at the save boundary. The Game
+`PartyMembers` (`PartyDomain`) moves the same NPC character between `Party` and
+`AbsentNpcs`; rejoining preserves wounds, balances and gear. The `party` save
+section keeps both lists and NPC identity, rejecting duplicate identities when
+it reads. The Game
 roster observes the existing party, with no separate NPC runtime or state.

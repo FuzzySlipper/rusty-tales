@@ -77,6 +77,65 @@ public sealed class CampaignTests
     }
 
     [Fact]
+    public void ACampaignRunsWithoutThePartyDomainAndWhatNeedsAPartyIsFlagged()
+    {
+        using TempModules modules = new();
+        Rules.WriteSmallRuleset(modules);
+        modules.Module("art", "assets");
+        modules.Write("rules/stalemate.json", """
+            { "type": "combat", "id": "stalemate", "name": "Stalemate", "initiative": "1", "initiative_by": "side", "initiative_order": "highest-first",
+              "initiative_each": "combat", "round_seconds": 6, "round_limit": 3, "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points",
+              "defeated": "self.hit_points <= 0" }
+            """);
+        modules.Write("rules/wait.json", """{ "type": "action", "id": "wait", "name": "Wait", "cost": { "turn": 1 }, "target": "self", "always": [ { "op": "heal", "amount": "0" } ] }""");
+        modules.Write("rules/statue.json", """{ "type": "monster", "id": "statue", "name": "Statue", "tracks": { "hit_points": "5" }, "actions": [ { "action": "wait" } ], "xp": 0 }""");
+        modules.Write("rules/statues.json", """{ "type": "encounter", "id": "statues", "name": "Statues", "monsters": [ { "monster": "statue", "count": "1" } ] }""");
+        modules.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order", "starting": { "warrior": { "gold": "5" } } }""");
+        modules.Write("rules/folk.json", """{ "type": "race", "id": "folk", "name": "Folk", "classes": ["warrior"] }""");
+        string campaign = modules.Module("tale", "campaign", requires: $"{Require("rules", "*")}, {Require("art", "*")}");
+        modules.Write("tale/hall.json", """{ "type": "area", "id": "hall", "name": "Hall", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } }""");
+        modules.Write("tale/campaign.json", """{ "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 } }""");
+        DomainRegistry noParty = DomainRegistry.Build(
+            [.. TalesDomains.BuiltIn.Where(domain => domain is not PartyDomain)],
+            TalesDomains.DefaultWorld);
+
+        // Without the domain there are no party event kinds or section; the campaign starts with no party and explores.
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root], domains: noParty);
+        Assert.Empty(set.Diagnostics);
+        Assert.DoesNotContain(noParty.Kinds, kind => kind.Shape.Name is "join" or "experience");
+        Definition tale = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
+        RustyTales.Core.Rules.RuleFailure refused = Assert.Throws<RustyTales.Core.Rules.RuleFailure>(() => CampaignRunner.NewState(set.Rules!, tale, ShopTests.Party(modules, campaign, ModuleLoader.Load(campaign, [modules.Root])), 1));
+        Assert.Equal("play.party", refused.Diagnostic.Rule);
+        CampaignRunner runner = new(set.Rules!, CampaignRunner.NewState(set.Rules!, tale, [], 1));
+        runner.Begin(DeterministicRandom.Shared);
+        Assert.DoesNotContain(runner.Execute("status", DeterministicRandom.Shared), fact => fact is RefusedFact);
+        Assert.Contains(runner.Execute("forward", DeterministicRandom.Shared), fact => fact is MovedFact);
+        Assert.Empty(runner.State.Party);
+        string saved = SaveFile.ToJson(runner.State, set);
+        using (JsonDocument doc = JsonDocument.Parse(saved))
+        {
+            Assert.False(doc.RootElement.GetProperty("sections").TryGetProperty("party", out _));
+        }
+
+        List<ModuleDiagnostic> problems = [];
+        CampaignState resumed = SaveFile.Read(System.Text.Encoding.UTF8.GetBytes(saved), "save.json", set, problems)!;
+        Assert.Empty(problems);
+        Assert.Equal(saved, SaveFile.ToJson(resumed, set));
+
+        // A turn fight, a tavern and a starting party all need a party, so a set without the domain refuses them.
+        modules.Write("tale/guards.json", """{ "type": "event", "id": "guards", "kind": "combat", "encounter": "rules:statues" }""");
+        Assert.Contains(ModuleLoader.Load(campaign, [modules.Root], domains: noParty).Diagnostics, problem => problem.Rule == "event.combat" && problem.JsonPath == "$.kind");
+        Assert.Empty(ModuleLoader.Load(campaign, [modules.Root]).Diagnostics);
+        File.Delete(Path.Combine(modules.Root, "tale", "guards.json"));
+        modules.Write("tale/inn.json", """{ "type": "event", "id": "inn", "kind": "tavern", "text": "An inn." }""");
+        Assert.Contains(ModuleLoader.Load(campaign, [modules.Root], domains: noParty).Diagnostics, problem => problem.Rule == "event.tavern" && problem.JsonPath == "$.kind");
+        Assert.Empty(ModuleLoader.Load(campaign, [modules.Root]).Diagnostics);
+        File.Delete(Path.Combine(modules.Root, "tale", "inn.json"));
+        modules.Write("tale/campaign.json", """{ "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 }, "starting_roster": [] }""");
+        Assert.Contains(ModuleLoader.Load(campaign, [modules.Root], domains: noParty).Diagnostics, problem => problem.Rule == "campaign.starting-roster" && problem.JsonPath == "$.starting_roster");
+    }
+
+    [Fact]
     public void SampleCryptPlaysFromStartToFinish()
     {
         using TempModules scratch = new();

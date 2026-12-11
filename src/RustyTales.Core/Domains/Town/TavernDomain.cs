@@ -7,6 +7,7 @@ using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
 using RustyTales.Sdk;
 
@@ -61,6 +62,23 @@ public sealed class TavernDomain : ITalesDomain
             Leave,
             context => Show(CampaignContext.Of(context))));
         domain.Fact("tavern", "An open tavern's active party and roster, and the coin they hold.");
+        domain.SetCheck("event.tavern", Check);
+    }
+
+    /// <summary>A tavern forms the party, so a module set with a tavern needs the party domain.</summary>
+    private static void Check(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
+    {
+        RuleSet rules = CampaignContext.RulesOf(definitions);
+        if (PartyDomain.IsIn(rules.Domains))
+        {
+            return;
+        }
+
+        foreach (Definition definition in rules.OfType(DefinitionTypes.Event).Where(evt => evt.Json.GetProperty("kind").GetString() == Kind.Name))
+        {
+            (string module, string file, string jsonPath) = definition.DiagnosticLocation("$.kind");
+            report(new ModuleDiagnostic("event.tavern", "A tavern forms the party, and this module set has no party domain; add it or remove the tavern.", module, file, jsonPath));
+        }
     }
 
     private static IDefinition? Open(DomainContext context, IDefinition evt)

@@ -107,6 +107,16 @@ public sealed partial class CampaignRunner
     {
         Definition area = rules.Reference(campaign, "$.start.area");
         CampaignState state = new() { Campaign = campaign, Seed = seed, Area = area, Domains = DomainState.New(rules.Domains) };
+        if (!PartyDomain.IsIn(rules.Domains) && party.Any())
+        {
+            throw new RuleFailure(new ModuleDiagnostic(
+                "play.party",
+                $"{campaign.Name}'s module set has no party domain, so it starts with no party characters.",
+                campaign.Module,
+                campaign.File,
+                "$.party"));
+        }
+
         state.Party.AddRange(party);
         Domains.Tactics.PartyFormation.Settle(rules, state);
         foreach (Character character in state.Party)
@@ -317,7 +327,7 @@ public sealed partial class CampaignRunner
         bool leavingPendingService = (verb == "leave" || verb == "bye")
             && (OpenGate() is not null
                 || _state.PendingAsk is not null);
-        if (_state.Party.Count == 0 && TavernDomain.StateOf(_state.Domains).Open is null && !leavingPendingService && !plainLook && verb is not ("status" or "choose" or "journal" or "codex" or "inspect"))
+        if (PartyDomain.IsIn(_rules.Domains) && _state.Party.Count == 0 && TavernDomain.StateOf(_state.Domains).Open is null && !leavingPendingService && !plainLook && verb is not ("status" or "choose" or "journal" or "codex" or "inspect"))
         {
             facts.Add(new RefusedFact("the active party is empty; form a party at the tavern first."));
             return facts;
@@ -1570,7 +1580,8 @@ public sealed partial class CampaignRunner
     private CampaignContext Context(DiceRoller dice, List<PlayFact> facts) => new(this, dice, facts);
 
     internal bool NeedsEmptyPartyWipeFallback() =>
-        _state.Party.Count == 0
+        PartyDomain.IsIn(_rules.Domains)
+        && _state.Party.Count == 0
         && !_state.Ended
         && _state.PendingMenu is null
         && OpenGate() is null

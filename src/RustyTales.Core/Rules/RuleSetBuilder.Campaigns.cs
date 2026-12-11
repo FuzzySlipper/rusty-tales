@@ -104,6 +104,12 @@ public sealed partial class RuleSetBuilder
                 }
 
                 HashSet<Definition> startingNpcs = [];
+                bool hasParty = RustyTales.Core.Domains.PartyDomain.IsIn(_rules.Domains);
+                foreach (string field in new[] { "starting_party", "starting_roster" }.Where(field => !hasParty && definition.Json.TryGetProperty(field, out _)))
+                {
+                    Error(definition, $"campaign.{field.Replace('_', '-')}", $"$.{field}", $"{field} names party characters, and this module set has no party domain; remove it or add the domain.");
+                }
+
                 if (definition.Json.TryGetProperty("starting_party", out JsonElement startingParty))
                 {
                     int count = startingParty.GetArrayLength();
@@ -2373,6 +2379,10 @@ public sealed partial class RuleSetBuilder
         if (hasEncounters && !RustyTales.Core.Domains.CombatDomain.IsIn(_rules.Domains))
         {
             Error(area, "area.wandering", $"{path}.encounters", "Wandering encounters start a turn fight, and this module set leaves out the combat domain. Use a wandering event instead.");
+        }
+        else if (hasEncounters && !RustyTales.Core.Domains.PartyDomain.IsIn(_rules.Domains))
+        {
+            Error(area, "area.wandering", $"{path}.encounters", "Wandering encounters put the party in a turn fight, and this module set leaves out the party domain. Use a wandering event instead.");
         }
 
         if (hasEncounters && !policy.TryGetProperty("combat", out _) && !inheritedCombat && _rules.OfType(DefinitionTypes.Combat).Count() != 1)

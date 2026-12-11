@@ -1767,9 +1767,10 @@ at module loading, supplying module stamps from its declared dependencies.
 `join` and `dismiss` events reference the NPC definition; successful events
 chain to `next`, refusals to `on_refused` (or end the chain). They enforce the
 campaign's party maximum/minimum and never remove player characters.
-`CampaignRunner.Party.cs` moves the same NPC character between `Party` and
-`AbsentNpcs`; rejoining preserves wounds, balances and gear. Saves keep both lists
-and NPC identity, rejecting duplicate identities at the save boundary. The Game
+`PartyMembers` (`PartyDomain`) moves the same NPC character between `Party` and
+`AbsentNpcs`; rejoining preserves wounds, balances and gear. The `party` save
+section keeps both lists and NPC identity, rejecting duplicate identities when
+it reads. The Game
 roster observes the existing party, with no separate NPC runtime or state.
 
 Inventory events use the existing party inventory and character equipment.
