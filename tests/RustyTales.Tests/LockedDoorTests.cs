@@ -1,3 +1,4 @@
+using RustyTales.Core.Domains;
 using System.Text;
 using Rusty.Engine.Testing;
 using RustyTales.Core.Campaigns;

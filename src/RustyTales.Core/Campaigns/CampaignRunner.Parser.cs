@@ -506,7 +506,7 @@ public sealed partial class CampaignRunner
     /// <c>area.objects</c> entries in reach. Returns <see langword="true"/> when the
     /// command was handled (executed or emitted an object-specific refusal).
     /// </summary>
-    private bool TryExecuteVerbNoun(string rawCommand, DiceRoller dice, List<PlayFact> facts, bool reportNearMiss)
+    internal bool TryExecuteVerbNoun(string rawCommand, DiceRoller dice, List<PlayFact> facts, bool reportNearMiss)
     {
         if (IsAwaitingInput() || _state.Party.Count == 0 || IsDarkAtParty())
         {

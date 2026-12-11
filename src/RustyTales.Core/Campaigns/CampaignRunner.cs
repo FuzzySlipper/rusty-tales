@@ -669,10 +669,6 @@ public sealed partial class CampaignRunner
                 case "codex":
                     ShowCodex(words.Length > 1 ? string.Join(" ", words[1..]) : null, facts);
                     break;
-                case "search" when words.Length is 1 or 2:
-                    Search(words.Length == 2 ? words[1] : null, dice, facts);
-                    EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                    break;
                 case "interact" or "read" or "press" or "pull" or "examine":
                     if (words.Length >= 2
                         && !Facings.TryParse(words[1], out _)
@@ -686,25 +682,6 @@ public sealed partial class CampaignRunner
                     {
                         Interact(words.Length == 2 ? words[1] : null, dice, facts);
                         EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                    }
-                    else
-                    {
-                        facts.Add(new RefusedFact($"there is nothing matching '{string.Join(" ", words[1..])}' to {verb} here."));
-                    }
-
-                    break;
-                case "open" or "pick" or "force":
-                    if (words.Length >= 2
-                        && !Facings.TryParse(words[1], out _)
-                        && TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
-                    {
-                        EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                        break;
-                    }
-
-                    if (words.Length is 1 or 2)
-                    {
-                        Doors.Open(words[0], words.Length == 2 ? words[1] : null, dice, facts);
                     }
                     else
                     {
@@ -739,72 +716,6 @@ public sealed partial class CampaignRunner
                     break;
                 case "discard" when words.Length == 2:
                     Discard(words[1], facts);
-                    break;
-                case "drop" when words.Length >= 2:
-                    if (words.Length >= 3 && TryResolveMemberToken(_state.Party, words[1], out int dropMember))
-                    {
-                        Puzzles.DropItem(dropMember, string.Join(" ", words[2..]), dice, facts);
-                    }
-                    else
-                    {
-                        Puzzles.DropItem(null, string.Join(" ", words[1..]), dice, facts);
-                    }
-
-                    break;
-                case "take" or "pickup" or "get" or "grab":
-                    if (words.Length >= 2 && TryExecuteVerbNoun(command, dice, facts, reportNearMiss: false))
-                    {
-                        EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                        break;
-                    }
-
-                    if (words.Length == 1)
-                    {
-                        Puzzles.TakeItem(null, null, dice, facts);
-                    }
-                    else if (words.Length == 2 && TryResolveMemberToken(_state.Party, words[1], out int takeOnlyMember))
-                    {
-                        Puzzles.TakeItem(takeOnlyMember, null, dice, facts);
-                    }
-                    else if (words.Length >= 3 && TryResolveMemberToken(_state.Party, words[1], out int takeMember))
-                    {
-                        Puzzles.TakeItem(takeMember, string.Join(" ", words[2..]), dice, facts);
-                    }
-                    else
-                    {
-                        Puzzles.TakeItem(null, string.Join(" ", words[1..]), dice, facts);
-                    }
-
-                    break;
-                case "throw" when words.Length >= 2:
-                    if (words.Skip(1).Any(w => w.Equals("at", StringComparison.OrdinalIgnoreCase) || w.Equals("on", StringComparison.OrdinalIgnoreCase))
-                        && TryExecuteVerbNoun(command, dice, facts, reportNearMiss: false))
-                    {
-                        EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                        break;
-                    }
-
-                    if (words.Length >= 3 && TryResolveMemberToken(_state.Party, words[1], out int throwMember))
-                    {
-                        if (words.Length >= 4 && Facings.TryParse(words[^1].ToLowerInvariant(), out _))
-                        {
-                            Puzzles.ThrowItem(throwMember, string.Join(" ", words[2..^1]), words[^1].ToLowerInvariant(), dice, facts);
-                        }
-                        else
-                        {
-                            Puzzles.ThrowItem(throwMember, string.Join(" ", words[2..]), null, dice, facts);
-                        }
-                    }
-                    else if (words.Length >= 3 && Facings.TryParse(words[^1].ToLowerInvariant(), out _))
-                    {
-                        Puzzles.ThrowItem(null, string.Join(" ", words[1..^1]), words[^1].ToLowerInvariant(), dice, facts);
-                    }
-                    else
-                    {
-                        Puzzles.ThrowItem(null, string.Join(" ", words[1..]), null, dice, facts);
-                    }
-
-                    EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                     break;
                 case "use" when words.Skip(1).Any(w => w.Equals("on", StringComparison.OrdinalIgnoreCase) || w.Equals("with", StringComparison.OrdinalIgnoreCase) || w.Equals("at", StringComparison.OrdinalIgnoreCase)):
                     if (!TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
@@ -936,18 +847,6 @@ public sealed partial class CampaignRunner
                     if (!TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
                     {
                         facts.Add(new RefusedFact($"there is nothing matching '{string.Join(" ", words[1..])}' to look at here."));
-                    }
-
-                    break;
-                case "map" when words.Length == 1:
-                    if (Lighting.RenderPlayerTerrainMap() is PlayerTerrainMap terrainMap)
-                    {
-                        facts.Add(new TextFact(terrainMap.FormatText()));
-                    }
-                    else
-                    {
-                        string renderedMap = Lighting.RenderPlayerMap();
-                        facts.Add(new TextFact(string.IsNullOrEmpty(renderedMap) ? "It is too dark to read the map." : renderedMap.TrimEnd('\n')));
                     }
 
                     break;
@@ -1876,9 +1775,6 @@ public sealed partial class CampaignRunner
                     ? _state.ValuesFor(_state.Area)
                     : _state.Variables)[variable.Id] = value;
                 facts.Add(new VariableFact(variable.Id, value));
-                return Next(evt, "$.next");
-            case "open":
-                Doors.OpenByEvent(evt, json.GetProperty("door").GetString()!, facts);
                 return Next(evt, "$.next");
             case "move_actor":
                 return MoveActorByEvent(evt);
@@ -3158,67 +3054,6 @@ public sealed partial class CampaignRunner
             Edge.Door when _state.OpenedDoors.Contains(key) => Edge.Open,
             _ => edge,
         };
-    }
-
-    private void Search(string? direction, DiceRoller dice, List<PlayFact> facts)
-    {
-        AreaMap map = Map(_state.Area);
-        List<Facing> sides;
-        if (direction is null)
-        {
-            sides = [ _state.Facing, Facings.Turn(_state.Facing, 1), Facings.Turn(_state.Facing, 2), Facings.Turn(_state.Facing, 3) ];
-        }
-        else if (Facings.TryParse(direction, out Facing parsed))
-        {
-            sides = [parsed];
-        }
-        else
-        {
-            facts.Add(new RefusedFact($"'{direction}' is not a direction: {string.Join(", ", Facings.Names)}."));
-            return;
-        }
-
-        Facing? target = sides.Where(side => map.EdgeOf(_state.X, _state.Y, side) == Edge.Secret
-            && !_state.FoundSecrets.Contains(_state.EdgeKey(_state.Area, new AreaEdge(_state.X, _state.Y, side)))).Cast<Facing?>().FirstOrDefault();
-        if (target is null)
-        {
-            if (TryInteract(direction, dice, facts, quietRefusal: true))
-            {
-                return;
-            }
-
-            facts.Add(new TextFact("The party finds no undiscovered secret door here."));
-            return;
-        }
-
-        Definition? check = _state.Area.Json.TryGetProperty("search", out _)
-            ? _rules.Reference(_state.Area, "$.search")
-            : _rules.Find(DefinitionTypes.Check, "search", out _);
-        if (check is null)
-        {
-            facts.Add(new RefusedFact($"the area has a secret door but no search check; give the area a \"search\" check reference or define a check named search in its ruleset."));
-            return;
-        }
-
-        Evaluator evaluator = new(_rules, dice);
-        int before = dice.Rolls.Count;
-        bool found = false;
-        foreach (Character character in _state.Party)
-        {
-            if (CharacterCheck(check, character, evaluator, dice, facts))
-            {
-                found = true;
-                break;
-            }
-        }
-
-        SearchFact result = new(target.Value, found) { Rolls = dice.Rolls.Skip(before).ToList() };
-        if (found)
-        {
-            _state.FoundSecrets.Add(_state.EdgeKey(_state.Area, new AreaEdge(_state.X, _state.Y, target.Value)));
-        }
-
-        facts.Add(result);
     }
 
     internal bool CharacterCheck(Definition check, Character character, Evaluator evaluator, DiceRoller dice, List<PlayFact> facts)

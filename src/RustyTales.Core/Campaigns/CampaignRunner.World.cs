@@ -90,7 +90,7 @@ public sealed partial class CampaignRunner
         TryInteract(direction, dice, facts, quietRefusal: false);
     }
 
-    private bool TryInteract(string? direction, DiceRoller dice, List<PlayFact> facts, bool quietRefusal)
+    internal bool TryInteract(string? direction, DiceRoller dice, List<PlayFact> facts, bool quietRefusal)
     {
         Facing targetFacing;
         if (direction is null)

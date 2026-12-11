@@ -21,6 +21,9 @@ public sealed class CampaignContext(CampaignRunner runner, DiceRoller? dice, Lis
 
     public RuleSet Rules => runner.Rules;
 
+    /// <summary>The facts list, for the runner's methods that add to it.</summary>
+    public List<PlayFact> FactSink => FactList;
+
     /// <summary>The campaign behind <paramref name="context"/>, which the campaign runner always made.</summary>
     /// <exception cref="InvalidOperationException">An RPG domain ran outside a campaign.</exception>
     public static CampaignContext Of(DomainContext context) =>

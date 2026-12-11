@@ -1,0 +1,251 @@
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Definitions;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
+
+namespace RustyTales.Core.Domains;
+
+/// <summary>
+/// The world features' commands: search, open (also pick and force), drop,
+/// take (also pickup, get and grab), throw and map. Open, take and throw try
+/// the area's objects first (<c>open chest</c>, <c>take lamp</c>,
+/// <c>throw rock at idol</c>) and fall back to doors and floor items.
+/// </summary>
+internal static class FeatureCommands
+{
+    public static IEnumerable<ICommand> All { get; } =
+    [
+        new SearchCommand(),
+        new OpenCommand("open"),
+        new OpenCommand("pick"),
+        new OpenCommand("force"),
+        new DropCommand(),
+        new TakeCommand("take"),
+        new TakeCommand("pickup"),
+        new TakeCommand("get"),
+        new TakeCommand("grab"),
+        new ThrowCommand(),
+        new MapCommand(),
+    ];
+
+    /// <summary>The words as one command, as the area-object parser reads it.</summary>
+    private static string Line(IReadOnlyList<string> words) => string.Join(" ", words);
+
+    private static bool TryMember(CampaignContext context, string token, out int member) =>
+        CampaignRunner.TryResolveMemberToken(context.Campaign.Party, token, out member);
+
+    private sealed class SearchCommand : Command<string?>
+    {
+        public override string Verb => "search";
+
+        public override IReadOnlyList<string> Syntax => ["search", "search <direction>"];
+
+        public override string Description => "Searches the walls around the party, or one side, for a secret door, with the area's search check; with none to find, interacts with what is there.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string? payload)
+        {
+            payload = words.Count == 2 ? words[1] : null;
+            return words.Count is 1 or 2;
+        }
+
+        public override void Run(DomainContext context, string? direction)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Doors.Search(direction, campaign.Dice, campaign.FactSink);
+            campaign.EnsureEmptyPartyWipeFallback();
+        }
+    }
+
+    private sealed class OpenCommand(string verb) : Command<IReadOnlyList<string>>
+    {
+        public override string Verb => verb;
+
+        public override IReadOnlyList<string> Syntax => [verb, $"{verb} <direction>", $"{verb} <object>"];
+
+        public override string Description => verb switch
+        {
+            "pick" => "Picks the lock of the door ahead, or on one side, with its pick check; or picks an area object.",
+            "force" => "Forces the door ahead, or on one side, with its force check; or forces an area object.",
+            _ => "Opens the door ahead, or on one side, with a key the party carries; or opens an area object.",
+        };
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out IReadOnlyList<string> payload)
+        {
+            payload = words;
+            return true;
+        }
+
+        public override void Run(DomainContext context, IReadOnlyList<string> words)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            DiceRoller dice = campaign.Dice;
+            if (words.Count >= 2
+                && !Facings.TryParse(words[1], out _)
+                && campaign.Runner.TryExecuteVerbNoun(Line(words), dice, campaign.FactSink, reportNearMiss: true))
+            {
+                campaign.EnsureEmptyPartyWipeFallback();
+            }
+            else if (words.Count is 1 or 2)
+            {
+                campaign.Runner.Doors.Open(words[0], words.Count == 2 ? words[1] : null, dice, campaign.FactSink);
+            }
+            else
+            {
+                context.Emit(new RefusedFact($"there is nothing matching '{string.Join(" ", words.Skip(1))}' to {verb} here."));
+            }
+        }
+    }
+
+    private sealed class DropCommand : Command<(int? Member, string Item)>
+    {
+        public override string Verb => "drop";
+
+        public override IReadOnlyList<string> Syntax => ["drop <item>", "drop <member> <item>"];
+
+        public override string Description => "Drops a carried item on the party's cell, where it stays, and may hold down a weighted plate.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int? Member, string Item) payload)
+        {
+            payload = default;
+            if (words.Count < 2)
+            {
+                return false;
+            }
+
+            CampaignContext campaign = CampaignContext.Of(context);
+            payload = words.Count >= 3 && TryMember(campaign, words[1], out int member)
+                ? (member, string.Join(" ", words.Skip(2)))
+                : (null, string.Join(" ", words.Skip(1)));
+            return true;
+        }
+
+        public override void Run(DomainContext context, (int? Member, string Item) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Puzzles.DropItem(payload.Member, payload.Item, campaign.Dice, campaign.FactSink);
+        }
+    }
+
+    private sealed class TakeCommand(string verb) : Command<IReadOnlyList<string>>
+    {
+        public override string Verb => verb;
+
+        public override IReadOnlyList<string> Syntax => [verb, $"{verb} <member>", $"{verb} <item>", $"{verb} <member> <item>", $"{verb} <object>"];
+
+        public override string Description => "Takes an area object, or picks up items resting on the party's cell: all of them, or the one named.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out IReadOnlyList<string> payload)
+        {
+            payload = words;
+            return true;
+        }
+
+        public override void Run(DomainContext context, IReadOnlyList<string> words)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            DiceRoller dice = campaign.Dice;
+            Puzzles puzzles = campaign.Runner.Puzzles;
+            if (words.Count >= 2 && campaign.Runner.TryExecuteVerbNoun(Line(words), dice, campaign.FactSink, reportNearMiss: false))
+            {
+                campaign.EnsureEmptyPartyWipeFallback();
+            }
+            else if (words.Count == 1)
+            {
+                puzzles.TakeItem(null, null, dice, campaign.FactSink);
+            }
+            else if (words.Count == 2 && TryMember(campaign, words[1], out int onlyMember))
+            {
+                puzzles.TakeItem(onlyMember, null, dice, campaign.FactSink);
+            }
+            else if (words.Count >= 3 && TryMember(campaign, words[1], out int member))
+            {
+                puzzles.TakeItem(member, string.Join(" ", words.Skip(2)), dice, campaign.FactSink);
+            }
+            else
+            {
+                puzzles.TakeItem(null, string.Join(" ", words.Skip(1)), dice, campaign.FactSink);
+            }
+        }
+    }
+
+    private sealed class ThrowCommand : Command<IReadOnlyList<string>>
+    {
+        public override string Verb => "throw";
+
+        public override IReadOnlyList<string> Syntax => ["throw <member> <item>", "throw <member> <item> <direction>", "throw <item> <direction>", "throw <item> at <object>"];
+
+        public override string Description => "Throws a carried item at an area object, or along a direction, where it lands, crosses illusory walls, presses plates or strikes a hostile.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out IReadOnlyList<string> payload)
+        {
+            payload = words;
+            return words.Count >= 2;
+        }
+
+        public override void Run(DomainContext context, IReadOnlyList<string> words)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            DiceRoller dice = campaign.Dice;
+            Puzzles puzzles = campaign.Runner.Puzzles;
+            string last = words[^1].ToLowerInvariant();
+            if (words.Skip(1).Any(word => word.Equals("at", StringComparison.OrdinalIgnoreCase) || word.Equals("on", StringComparison.OrdinalIgnoreCase))
+                && campaign.Runner.TryExecuteVerbNoun(Line(words), dice, campaign.FactSink, reportNearMiss: false))
+            {
+                campaign.EnsureEmptyPartyWipeFallback();
+                return;
+            }
+
+            if (words.Count >= 3 && TryMember(campaign, words[1], out int member))
+            {
+                if (words.Count >= 4 && Facings.TryParse(last, out _))
+                {
+                    puzzles.ThrowItem(member, string.Join(" ", words.Skip(2).Take(words.Count - 3)), last, dice, campaign.FactSink);
+                }
+                else
+                {
+                    puzzles.ThrowItem(member, string.Join(" ", words.Skip(2)), null, dice, campaign.FactSink);
+                }
+            }
+            else if (words.Count >= 3 && Facings.TryParse(last, out _))
+            {
+                puzzles.ThrowItem(null, string.Join(" ", words.Skip(1).Take(words.Count - 2)), last, dice, campaign.FactSink);
+            }
+            else
+            {
+                puzzles.ThrowItem(null, string.Join(" ", words.Skip(1)), null, dice, campaign.FactSink);
+            }
+
+            campaign.EnsureEmptyPartyWipeFallback();
+        }
+    }
+
+    private sealed class MapCommand : Command<bool>
+    {
+        public override string Verb => "map";
+
+        public override IReadOnlyList<string> Syntax => ["map"];
+
+        public override string Description => "Shows the party's map of the area: what it has explored and can see, or the terrain map in a tiled area.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out bool payload)
+        {
+            payload = true;
+            return words.Count == 1;
+        }
+
+        public override void Run(DomainContext context, bool payload)
+        {
+            Lighting lighting = CampaignContext.Of(context).Runner.Lighting;
+            if (lighting.RenderPlayerTerrainMap() is PlayerTerrainMap terrainMap)
+            {
+                context.Emit(new TextFact(terrainMap.FormatText()));
+            }
+            else
+            {
+                string renderedMap = lighting.RenderPlayerMap();
+                context.Emit(new TextFact(string.IsNullOrEmpty(renderedMap) ? "It is too dark to read the map." : renderedMap.TrimEnd('\n')));
+            }
+        }
+    }
+}

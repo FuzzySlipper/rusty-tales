@@ -248,4 +248,66 @@ public sealed class Doors(CampaignRunner runner)
             State.OpenedDoors.Remove(State.EdgeKey(area, door.Edge));
         }
     }
+
+    /// <summary>Searches the walls around the party, or one side, for an undiscovered secret door, with the area's search check.</summary>
+    internal void Search(string? direction, DiceRoller dice, List<PlayFact> facts)
+    {
+        AreaMap map = runner.Map(State.Area);
+        List<Facing> sides;
+        if (direction is null)
+        {
+            sides = [ State.Facing, Facings.Turn(State.Facing, 1), Facings.Turn(State.Facing, 2), Facings.Turn(State.Facing, 3) ];
+        }
+        else if (Facings.TryParse(direction, out Facing parsed))
+        {
+            sides = [parsed];
+        }
+        else
+        {
+            facts.Add(new RefusedFact($"'{direction}' is not a direction: {string.Join(", ", Facings.Names)}."));
+            return;
+        }
+
+        Facing? target = sides.Where(side => map.EdgeOf(State.X, State.Y, side) == Edge.Secret
+            && !State.FoundSecrets.Contains(State.EdgeKey(State.Area, new AreaEdge(State.X, State.Y, side)))).Cast<Facing?>().FirstOrDefault();
+        if (target is null)
+        {
+            if (runner.TryInteract(direction, dice, facts, quietRefusal: true))
+            {
+                return;
+            }
+
+            facts.Add(new TextFact("The party finds no undiscovered secret door here."));
+            return;
+        }
+
+        Definition? check = State.Area.Json.TryGetProperty("search", out _)
+            ? Rules.Reference(State.Area, "$.search")
+            : Rules.Find(DefinitionTypes.Check, "search", out _);
+        if (check is null)
+        {
+            facts.Add(new RefusedFact($"the area has a secret door but no search check; give the area a \"search\" check reference or define a check named search in its ruleset."));
+            return;
+        }
+
+        Evaluator evaluator = new(Rules, dice);
+        int before = dice.Rolls.Count;
+        bool found = false;
+        foreach (Character character in State.Party)
+        {
+            if (runner.CharacterCheck(check, character, evaluator, dice, facts))
+            {
+                found = true;
+                break;
+            }
+        }
+
+        SearchFact result = new(target.Value, found) { Rolls = dice.Rolls.Skip(before).ToList() };
+        if (found)
+        {
+            State.FoundSecrets.Add(State.EdgeKey(State.Area, new AreaEdge(State.X, State.Y, target.Value)));
+        }
+
+        facts.Add(result);
+    }
 }

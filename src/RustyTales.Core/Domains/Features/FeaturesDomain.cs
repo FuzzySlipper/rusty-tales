@@ -3,6 +3,8 @@ using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Definitions;
+using RustyTales.Kernel.Facts;
 using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains;
@@ -27,9 +29,38 @@ public sealed class FeaturesDomain : ITalesDomain
     /// <summary>The world features of a running campaign.</summary>
     public static FeatureState StateOf(DomainState state) => state.Get(Section);
 
+    /// <summary>The open event kind: unlocks and opens a named door in the current area.</summary>
+    public static DefinitionType OpenEvent { get; } = new(
+        "open",
+        "Unlocks and opens a named door in the current area.",
+        [
+            new("door", new TextKind(), true, "The area door ID to open."),
+            EventTypes.Next,
+            EventTypes.Picture,
+            EventTypes.Sound,
+            EventTypes.Music,
+        ],
+        """{ "type": "event", "id": "open_gate", "kind": "open", "door": "gate", "next": "through" }""");
+
     public void Register(DomainRegistration domain)
     {
+        domain.Kind(new DefinitionKind("event", OpenEvent, OpenByEvent));
         domain.StateSection(Section);
+        foreach (ICommand command in FeatureCommands.All)
+        {
+            domain.Command(command);
+        }
+
+        domain.Fact("search", "A search of one wall for a secret door, and whether it was found.");
+        domain.Fact("door", "A door opened, or an attempt to open, pick or force one that failed.");
+    }
+
+    private static IDefinition? OpenByEvent(DomainContext context, IDefinition evt)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        Definition open = (Definition)evt;
+        campaign.Runner.Doors.OpenByEvent(open, open.Json.GetProperty("door").GetString()!, campaign.FactSink);
+        return campaign.Next(open, "$.next");
     }
 }
 
@@ -271,3 +302,23 @@ public sealed class FeaturesSection : StateSection<FeatureState>
         }
     }
 }
+
+public sealed record SearchFact(Facing Direction, bool Found) : PlayFact
+{
+    public override string Kind => "search";
+
+    public override string Describe() => Found
+        ? $"The party searches the wall {Facings.Name(Direction)} and finds a secret door."
+        : $"The party searches the wall {Facings.Name(Direction)} and finds nothing.";
+}
+
+public sealed record DoorFact(Facing Direction, string Method, bool Opened) : PlayFact
+{
+    public override string Kind => "door";
+
+    public override string Describe() => Opened
+        ? $"The party opens the door {Facings.Name(Direction)} ({Method})."
+        : $"The party fails to {Method} the door {Facings.Name(Direction)}.";
+}
+
+/// <summary>The media an event brings: a picture shown, a sound played once, music that loops from now on.</summary>
