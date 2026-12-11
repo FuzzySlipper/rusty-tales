@@ -603,6 +603,7 @@ public sealed class Fights(CampaignRunner runner)
 
                 State.Party.Clear();
                 facts.Add(new StrandedFact(strandedArea.Name, sx, sy, fallen));
+                runner.RaisePartyDefeated(strandedArea, "stranded", dice, facts);
                 if (wipe.TryGetProperty("text", out JsonElement wipeText) && wipeText.GetString() is string narration && !string.IsNullOrWhiteSpace(narration))
                 {
                     facts.Add(new TextFact(narration));
@@ -637,6 +638,7 @@ public sealed class Fights(CampaignRunner runner)
             {
                 State.Ended = true;
                 facts.Add(new EndedFact("The party has fallen."));
+                runner.RaisePartyDefeated(State.Area, "ended", dice, facts);
             }
         }
 

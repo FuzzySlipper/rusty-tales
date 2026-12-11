@@ -95,7 +95,7 @@ internal sealed partial class TacticalWorld
             {
                 if (_context.RunOperations(source, "$.hit", member, null))
                 {
-                    Fall(hitActor!);
+                    Fall(hitActor!, by);
                 }
             }
             else if (fighter is not null)
@@ -103,7 +103,7 @@ internal sealed partial class TacticalWorld
                 MemberPlacement named = placement.Members.First(entry => entry.Id == fighter.Id);
                 if (_context.RunOperations(source, "$.hit", (Definition)named.Monster, fighter.Fighter!))
                 {
-                    Fall(fighter);
+                    Fall(fighter, by);
                 }
             }
         }
@@ -124,11 +124,12 @@ internal sealed partial class TacticalWorld
     }
 
     /// <summary>
-    /// <paramref name="actor"/>, a member, is down: what it was doing is cut short. If it was the
-    /// last of its body standing, a monster body is defeated, and the party is defeated (the
+    /// <paramref name="actor"/>, a member, is down, struck by <paramref name="by"/> (null when no
+    /// body struck): what it was doing is cut short, and tactics.member_down is raised. If it was
+    /// the last of its body standing, a monster body is defeated, and the party is defeated (the
     /// campaign's wipe policy, else the game ends).
     /// </summary>
-    private void Fall(Actor actor)
+    private void Fall(Actor actor, Actor? by)
     {
         TacticalBody body = actor.Body;
         BodyPlacement placement = PlacementOf(body);
@@ -138,6 +139,8 @@ internal sealed partial class TacticalWorld
         }
 
         _context.Emit(new MemberDownFact(Area.QualifiedId, body.Id, placement.Name, actor.Id, actor.Name, NowMs));
+        string monster = actor.Member is null ? placement.Members.First(entry => entry.Id == actor.Id).Monster.QualifiedId : "";
+        _context.Raise(TacticsHooks.MemberDown, new MemberDownRaised(Area.QualifiedId, body.Id, actor.Id, actor.Member is not null, monster, by?.Body.Id ?? "", by?.Id ?? "", NowMs));
         if (ActorsOf(body).All(Down) && _bodies.ContainsKey(body.Id))
         {
             if (placement.Party)
@@ -154,7 +157,8 @@ internal sealed partial class TacticalWorld
     /// <summary>
     /// Every member of <paramref name="body"/> is down: it leaves the area for good (its
     /// motion, actions and what it remembered go with it, and it is never placed again), the
-    /// party is paid its members' monsters' xp and loot, then its placement's on_defeat event runs.
+    /// party is paid its members' monsters' xp and loot, then its placement's on_defeat event runs,
+    /// and last tactics.body_defeated is raised.
     /// </summary>
     private void Defeat(TacticalBody body)
     {
@@ -173,6 +177,8 @@ internal sealed partial class TacticalWorld
         {
             _context.RunChain((Definition)onDefeat);
         }
+
+        _context.Raise(TacticsHooks.BodyDefeated, new BodyDefeatedRaised(Area.QualifiedId, body.Id, placement.Faction, placement.Members.Select(member => member.Monster.QualifiedId).ToList(), NowMs));
     }
 
     /// <summary>The <c>members</c> command: each body's members, their tracks and whether they are down.</summary>

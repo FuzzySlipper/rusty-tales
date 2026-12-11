@@ -14,11 +14,13 @@ namespace RustyTales.Tests;
 /// <summary>A tactical hit marks a party member down by the combat's defeated rule, and a party all down is defeated as any fight's is.</summary>
 public sealed class TacticsPartyDefeatTests
 {
-    private static CampaignRunner Start(string root, string? campaignExtra)
+    internal static CampaignRunner Start(string root, string? campaignExtra, Sdk.DomainRegistry? domains = null)
     {
         string clock = """ "clock": { "mode": "real_time" } """;
         RealTimeClockTests.WriteFixture(root, campaignExtra: campaignExtra is null ? clock : clock.TrimEnd() + ", " + campaignExtra, archer: true);
-        ModuleSet set = ModuleLoader.Load(Path.Combine(root, "phased-camp"), [root]);
+        ModuleSet set = domains is null
+            ? ModuleLoader.Load(Path.Combine(root, "phased-camp"), [root])
+            : ModuleLoader.Load(Path.Combine(root, "phased-camp"), [root], domains: domains);
         Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.ToString())));
         RuleSet rules = set.Rules!;
         Definition campaign = rules.OfType(DefinitionTypes.Campaign).Single();

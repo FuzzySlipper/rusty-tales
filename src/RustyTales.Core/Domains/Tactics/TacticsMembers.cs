@@ -49,6 +49,8 @@ internal static class TacticsMembers
         domain.Fact("body_defeated", "Every member of a tactical body is down at at_ms: it leaves the area for good, and its on_defeat event runs.");
         domain.Fact("members", "Each body's members: their tracks and whether they are down (the members command).");
         domain.Fact("member_condition_ended", "A tactical body's member's condition ends at at_ms, when the game clock reaches its clock-millisecond timer.");
+        domain.EventPoint(TacticsHooks.MemberDown);
+        domain.EventPoint(TacticsHooks.BodyDefeated);
         domain.Command(new TacticsCommands.MembersCommand());
         domain.ClockStep(new ClockStep(ClockPhase.Effects, "tactics.expire", (context, tick) => Expire(CampaignContext.Of(context), tick.EndMs)));
     }

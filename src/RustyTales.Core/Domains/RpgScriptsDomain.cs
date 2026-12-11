@@ -34,6 +34,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
     public void Register(DomainRegistration domain)
     {
         domain.EventPoint(RpgHooks.CampaignEvent);
+        domain.EventPoint(RpgHooks.PartyDefeated);
         domain.HookPoint(RpgHooks.CombatGuard);
         domain.HookPoint(RpgHooks.CombatRank);
         domain.ScriptOperation(new ScriptOperation(SetVariable, ApplySetVariable));

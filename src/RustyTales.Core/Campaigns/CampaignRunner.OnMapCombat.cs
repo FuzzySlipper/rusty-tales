@@ -1478,6 +1478,7 @@ public sealed partial class CampaignRunner
 
             _state.Party.Clear();
             facts.Add(new StrandedFact(strandedArea.Name, sx, sy, fallen));
+            RaisePartyDefeated(strandedArea, "stranded", dice, facts);
             if (wipe.TryGetProperty("text", out JsonElement wipeText) && wipeText.GetString() is string narration && !string.IsNullOrWhiteSpace(narration))
             {
                 facts.Add(new TextFact(narration));
@@ -1504,7 +1505,12 @@ public sealed partial class CampaignRunner
 
         _state.Ended = true;
         facts.Add(new EndedFact("The party has fallen."));
+        RaisePartyDefeated(_state.Area, "ended", dice, facts);
     }
+
+    /// <summary>Raises party.defeated: the whole party fell in <paramref name="area"/>, stranded by the wipe policy or with the game ended.</summary>
+    internal void RaisePartyDefeated(Definition area, string outcome, DiceRoller dice, List<PlayFact> facts) =>
+        new CampaignContext(this, dice, facts).Raise(Sdk.RpgHooks.PartyDefeated, new Sdk.PartyDefeatedRaised(area.QualifiedId, outcome, _state.Clock.ElapsedMs));
 
     /// <summary>Returns whether the 1-based party slot <paramref name="memberIndex"/> is permitted to make on-map melee attacks: nobody who can be struck stands ahead of it in the formation (the reach cast), or there is no formation.</summary>
     public bool CanMemberMeleeOnMap(int memberIndex)

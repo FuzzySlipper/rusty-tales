@@ -20,6 +20,17 @@ public static class RpgHooks
         ],
         raised => [("event", ScriptArg.Of(raised.Event)), ("kind", ScriptArg.Of(raised.Kind))]);
 
+    /// <summary>Raised when the whole party is defeated, in any kind of fight.</summary>
+    public static EventPoint<PartyDefeatedRaised> PartyDefeated { get; } = new(
+        "party.defeated",
+        "The whole party is defeated, in a turn-based, on-map or tactical fight: raised once the campaign's wipe policy has stranded it, before it is sent on to the wipe area, or, without a wipe policy, once the game has ended.",
+        [
+            new("area", ExprType.Text, "The area the party fell in (module:id).", "area"),
+            new("outcome", ExprType.Text, "stranded (the campaign's wipe policy) or ended (the game is over)."),
+            new("now_ms", ExprType.Number, "The game time, in milliseconds."),
+        ],
+        raised => [("area", ScriptArg.Of(raised.Area)), ("outcome", ScriptArg.Of(raised.Outcome)), ("now_ms", ScriptArg.Of(raised.NowMs))]);
+
     /// <summary>Whether an automatic combatant's behavior rule applies now.</summary>
     public static HookPoint<CombatGuardQuery, CombatGuardAnswer> CombatGuard { get; } = new(
         "combat.guard",
@@ -63,6 +74,9 @@ public static class RpgHooks
 
 /// <summary>An authored campaign event (module:id) of <paramref name="Kind"/> begins.</summary>
 public sealed record CampaignEventRaised(string Event, string Kind);
+
+/// <summary>The whole party fell in <paramref name="Area"/> (module:id) at <paramref name="NowMs"/>; <paramref name="Outcome"/> is stranded or ended.</summary>
+public sealed record PartyDefeatedRaised(string Area, string Outcome, long NowMs);
 
 /// <summary>
 /// Rule <paramref name="Rule"/> (from 0) of <paramref name="Behavior"/>, for

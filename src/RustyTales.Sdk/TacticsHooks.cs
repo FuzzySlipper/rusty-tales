@@ -10,6 +10,52 @@ namespace RustyTales.Sdk;
 /// </summary>
 public static class TacticsHooks
 {
+    /// <summary>Raised when a member of a tactical body is down.</summary>
+    public static EventPoint<MemberDownRaised> MemberDown { get; } = new(
+        "tactics.member_down",
+        "A member of a tactical body is down (the combat's defeated rule holds for it after a hit): raised after it falls, before its body or the party is defeated.",
+        [
+            new("area", ExprType.Text, "The area (module:id).", "area"),
+            new("body", ExprType.Text, "The member's body (for a party member, the party body)."),
+            new("member", ExprType.Text, "The member: a party member's name, or its ID in its body."),
+            new("party", ExprType.Boolean, "Whether it is a party member."),
+            new("monster", ExprType.Text, "The member's monster (module:id); empty for a party member.", "monster"),
+            new("by", ExprType.Text, "The body whose blow downed it; empty when no body struck (an event's projectile)."),
+            new("by_actor", ExprType.Text, "Who in that body struck: a party member's name, a member's ID, or the body's ID when it acts as itself; empty with by."),
+            new("now_ms", ExprType.Number, "The game time, in milliseconds."),
+        ],
+        raised =>
+        [
+            ("area", ScriptArg.Of(raised.Area)),
+            ("body", ScriptArg.Of(raised.Body)),
+            ("member", ScriptArg.Of(raised.Member)),
+            ("party", ScriptArg.Of(raised.Party)),
+            ("monster", ScriptArg.Of(raised.Monster)),
+            ("by", ScriptArg.Of(raised.By)),
+            ("by_actor", ScriptArg.Of(raised.ByActor)),
+            ("now_ms", ScriptArg.Of(raised.NowMs)),
+        ]);
+
+    /// <summary>Raised when a tactical body's last member is down and the body is defeated.</summary>
+    public static EventPoint<BodyDefeatedRaised> BodyDefeated { get; } = new(
+        "tactics.body_defeated",
+        "A tactical body other than the party is defeated, its last member down: raised after it has left the area, the party has been paid its spoils and its on_defeat event has run, so handlers run last.",
+        [
+            new("area", ExprType.Text, "The area (module:id).", "area"),
+            new("body", ExprType.Text, "The body's ID in the area's tactics."),
+            new("faction", ExprType.Text, "The body's faction."),
+            new("monsters", ExprType.Text, "Its members' monsters (module:id), one per member; empty for a body with no members.", "monster", List: true),
+            new("now_ms", ExprType.Number, "The game time, in milliseconds."),
+        ],
+        raised =>
+        [
+            ("area", ScriptArg.Of(raised.Area)),
+            ("body", ScriptArg.Of(raised.Body)),
+            ("faction", ScriptArg.Of(raised.Faction)),
+            ("monsters", ScriptArg.List(raised.Monsters)),
+            ("now_ms", ScriptArg.Of(raised.NowMs)),
+        ]);
+
     /// <summary>Whether an actor's action in progress is cut short.</summary>
     /// <remarks>Read-only: starting an action and reporting readiness both ask it, and they must agree.</remarks>
     public static HookPoint<InterruptQuery, InterruptAnswer> Interrupt { get; } = new(
@@ -267,3 +313,13 @@ public sealed record BehaviorGuardAnswer(bool Holds);
 public sealed record BehaviorScoreQuery(BehaviorMoment At, decimal ByData);
 
 public sealed record BehaviorScoreAnswer(decimal Score);
+
+/// <summary>
+/// <paramref name="Member"/> of <paramref name="Body"/> in <paramref name="Area"/> is down at
+/// <paramref name="NowMs"/>: a party member, or one of <paramref name="Monster"/>; struck by
+/// <paramref name="ByActor"/> of body <paramref name="By"/> (both empty when no body struck).
+/// </summary>
+public sealed record MemberDownRaised(string Area, string Body, string Member, bool Party, string Monster, string By, string ByActor, long NowMs);
+
+/// <summary>Body <paramref name="Body"/> of <paramref name="Faction"/> in <paramref name="Area"/> is defeated at <paramref name="NowMs"/>, with one monster per member.</summary>
+public sealed record BodyDefeatedRaised(string Area, string Body, string Faction, IReadOnlyList<string> Monsters, long NowMs);
