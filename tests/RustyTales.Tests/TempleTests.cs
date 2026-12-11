@@ -1,3 +1,4 @@
+using RustyTales.Core.Domains;
 using System.Text;
 using System.Text.Json.Nodes;
 using Rusty.Engine.Testing;
@@ -51,7 +52,7 @@ public sealed class TempleTests
             List<ModuleDiagnostic> problems = [];
             CampaignState restored = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(runner.State, set)), "save", set, problems)!;
             Assert.Empty(problems);
-            Assert.Equal("shrine", restored.PendingTemple!.Id);
+            Assert.Equal("shrine", TempleDomain.StateOf(restored.Domains).Open!.Id);
             Assert.Empty(restored.Party[1].Conditions);
             Assert.Contains(new CampaignRunner(set.Rules, restored).Execute("leave", new EngineRandom(engine.Random)), fact => fact is TextFact { Text: "Safe travels." });
         });
@@ -78,7 +79,7 @@ public sealed class TempleTests
         {
             runner.Begin(new EngineRandom(engine.Random));
             decimal before = party.Sum(member => member.Balances["gold"]);
-            Assert.Equal(4, runner.Temple()!.Services[0].Prices[0]);
+            Assert.Equal(4, runner.Temple.Snapshot()!.Services[0].Prices[0]);
             List<PlayFact> facts = runner.Execute("serve 1 1", new EngineRandom(engine.Random));
             Assert.Contains(facts, fact => fact is TextFact { Text: "A receives Mend the party for 4 gold." });
             Assert.Equal(before - 4, party.Sum(member => member.Balances["gold"]));

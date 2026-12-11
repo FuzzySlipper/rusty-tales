@@ -1,3 +1,6 @@
+using Held = RustyTales.Core.Campaigns.CampaignRunner.Held;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Domains;
 using System.Text.Json;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
@@ -7,19 +10,27 @@ using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
 
-namespace RustyTales.Core.Campaigns;
+namespace RustyTales.Core.Domains;
 
-public sealed partial class CampaignRunner
+/// <summary>A shop: its stock and buying policy, and buying, selling, identifying and uncursing while it is open.</summary>
+public sealed class Shop(CampaignRunner runner)
 {
+    private CampaignState State => runner.State;
+
+    private RuleSet Rules => runner.Rules;
+
+    /// <summary>The open shop event, saved in the <see cref="ShopDomain"/> section.</summary>
+    private OpenEvent Opened => ShopDomain.StateOf(State.Domains);
+
     /// <summary>The open shop's current offers, read from its guards and the live inventory.</summary>
-    public ShopFact? Shop()
+    public ShopFact? Snapshot()
     {
-        if (_state.PendingShop is not Definition shop)
+        if (Opened.Open is not Definition shop)
         {
             return null;
         }
 
-        IReadOnlyDictionary<Definition, decimal> balances = Located(shop, "$", () => CurrencyLedger.Snapshot(_state.Party, _rules));
+        IReadOnlyDictionary<Definition, decimal> balances = CampaignRunner.Located(shop, "$", () => CurrencyLedger.Snapshot(State.Party, Rules));
         string text = shop.Json.GetProperty("text").GetString()!;
         decimal? maximum = null;
         Definition? buyingCurrency = null;
@@ -29,12 +40,12 @@ public sealed partial class CampaignRunner
             buyingCurrency = currency;
             if (balance is Definition merchantBalance)
             {
-                text += $" Buying cash: {Fact(BuyingCash(merchantBalance))} {currency.Name.ToLowerInvariant()}.";
+                text += $" Buying cash: {CampaignRunner.Fact(BuyingCash(merchantBalance))} {currency.Name.ToLowerInvariant()}.";
             }
 
             if (maximum is decimal maxValue)
             {
-                text += $" Buys items up to {Fact(maxValue)} {currency.Name.ToLowerInvariant()}.";
+                text += $" Buys items up to {CampaignRunner.Fact(maxValue)} {currency.Name.ToLowerInvariant()}.";
             }
         }
 
@@ -62,15 +73,15 @@ public sealed partial class CampaignRunner
         JsonElement items = shop.Json.GetProperty("items");
         for (int index = 0; index < items.GetArrayLength(); index++)
         {
-            if (items[index].TryGetProperty("when", out _) && !Evaluate(shop, $"$.items[{index}].when", null).Boolean)
+            if (items[index].TryGetProperty("when", out _) && !runner.Evaluate(shop, $"$.items[{index}].when", null).Boolean)
             {
                 continue;
             }
 
-            Definition item = _rules.Reference(shop, $"$.items[{index}].item");
-            Definition currency = _rules.Reference(item, "$.currency");
+            Definition item = Rules.Reference(shop, $"$.items[{index}].item");
+            Definition currency = Rules.Reference(item, "$.currency");
             string stockPath = $"$.items[{index}].stock";
-            Definition? stockVariable = _rules.References.GetValueOrDefault((shop, stockPath));
+            Definition? stockVariable = Rules.References.GetValueOrDefault((shop, stockPath));
             decimal? remaining = StockRemaining(shop, stockPath, stockVariable);
             offered.Add((new ShopOffer(offered.Count + 1, item, ItemCost(item), currency, Remaining: remaining), stockVariable));
         }
@@ -125,8 +136,8 @@ public sealed partial class CampaignRunner
 
     private List<(ShopOffer Offer, Held Held)> Carried()
     {
-        Definition shop = _state.PendingShop!;
-        Definition economy = _rules.Economy!;
+        Definition shop = Opened.Open!;
+        Definition economy = Rules.Economy!;
         Definition priceOwner = economy;
         string pricePath = "$.sell_fraction";
         decimal fraction = economy.Json.GetProperty("sell_fraction").GetDecimal();
@@ -145,12 +156,12 @@ public sealed partial class CampaignRunner
         }
 
         List<(ShopOffer, Held)> carried = [];
-        foreach (Held held in Holdings())
+        foreach (Held held in runner.Holdings())
         {
             Definition item = held.Item;
             ItemCopy copy = held.Copy;
-            decimal price = Located(priceOwner, pricePath, () => checked(ItemCost(item) * fraction));
-            Definition currency = _rules.Reference(item, "$.currency");
+            decimal price = CampaignRunner.Located(priceOwner, pricePath, () => checked(ItemCost(item) * fraction));
+            Definition currency = Rules.Reference(item, "$.currency");
             ShopOffer offer = new(
                 carried.Count + 1,
                 item,
@@ -168,9 +179,9 @@ public sealed partial class CampaignRunner
         return carried;
     }
 
-    private void Buy(int number, List<PlayFact> facts, int quantity = 1)
+    internal void Buy(int number, List<PlayFact> facts, int quantity = 1)
     {
-        if (_state.PendingShop is not Definition shop)
+        if (Opened.Open is not Definition shop)
         {
             facts.Add(new RefusedFact("there is no shop open."));
             return;
@@ -193,19 +204,19 @@ public sealed partial class CampaignRunner
                 break;
             }
 
-            if (!HasRoom())
+            if (!runner.HasRoom())
             {
-                facts.Add(new RefusedFact($"there is no room for {offer.Item.Name}: {RoomGuidance()}"));
+                facts.Add(new RefusedFact($"there is no room for {offer.Item.Name}: {runner.RoomGuidance()}"));
                 break;
             }
 
-            if (!CanPay(shop, offer.Item.Name, offer.Currency, offer.Price, facts))
+            if (!runner.Temple.CanPay(shop, offer.Item.Name, offer.Currency, offer.Price, facts))
             {
                 break;
             }
 
-            CurrencyLedger.Pay(_state.Party, offer.Currency.Id, offer.Price, _rules.CurrencyExchange);
-            Packs.Stow(_state, offer.Item);
+            CurrencyLedger.Pay(State.Party, offer.Currency.Id, offer.Price, Rules.CurrencyExchange);
+            runner.Packs.Stow(State, offer.Item);
             if (stockVariable is Definition variable && offer.Remaining is decimal remaining)
             {
                 DecrementStock(variable, remaining);
@@ -217,20 +228,20 @@ public sealed partial class CampaignRunner
 
         if (bought > 0)
         {
-            facts.Add(Shop()!);
+            facts.Add(Snapshot()!);
         }
     }
 
-    private void Sell(int number, List<PlayFact> facts)
+    internal void Sell(int number, List<PlayFact> facts)
     {
-        if (_state.PendingShop is not Definition shop)
+        if (Opened.Open is not Definition shop)
         {
             facts.Add(new RefusedFact("there is no shop open."));
             return;
         }
 
         List<(ShopOffer Offer, Held Held)> carried = Carried();
-        if (number < 1 || number > carried.Count || _state.Party.Count == 0)
+        if (number < 1 || number > carried.Count || State.Party.Count == 0)
         {
             facts.Add(new RefusedFact($"{number} is not a carried item; use status to see sell numbers."));
             return;
@@ -254,9 +265,9 @@ public sealed partial class CampaignRunner
                 string buyingPath = shop.Json.GetProperty("buying").TryGetProperty("fraction", out _)
                     ? "$.buying.fraction"
                     : "$.buying";
-                Located(shop, buyingPath, () =>
+                CampaignRunner.Located(shop, buyingPath, () =>
                 {
-                    CurrencyLedger.CreditSplit(_state.Party, offer.Currency.Id, offer.Price);
+                    CurrencyLedger.CreditSplit(State.Party, offer.Currency.Id, offer.Price);
                     SetBuyingCash(merchantBalance, checked(cash - offer.Price));
                     return true;
                 });
@@ -264,9 +275,9 @@ public sealed partial class CampaignRunner
             else
             {
                 // Credit the named currency before removing the item, so an overflow can't lose it.
-                Located(shop, "$.buying", () =>
+                CampaignRunner.Located(shop, "$.buying", () =>
                 {
-                    CurrencyLedger.CreditSplit(_state.Party, offer.Currency.Id, offer.Price);
+                    CurrencyLedger.CreditSplit(State.Party, offer.Currency.Id, offer.Price);
                     return true;
                 });
             }
@@ -274,21 +285,21 @@ public sealed partial class CampaignRunner
         else
         {
             // Credit the named currency before removing the item, so an overflow can't lose it.
-            Located(_rules.Economy!, "$.sell_fraction", () =>
+            CampaignRunner.Located(Rules.Economy!, "$.sell_fraction", () =>
             {
-                CurrencyLedger.CreditSplit(_state.Party, offer.Currency.Id, offer.Price);
+                CurrencyLedger.CreditSplit(State.Party, offer.Currency.Id, offer.Price);
                 return true;
             });
         }
 
         held.Take();
         facts.Add(new TradeFact(false, offer.DisplayName ?? offer.Item.Name, offer.Currency, offer.Price));
-        facts.Add(Shop()!);
+        facts.Add(Snapshot()!);
     }
 
-    private void ShopIdentify(int number, List<PlayFact> facts)
+    internal void ShopIdentify(int number, List<PlayFact> facts)
     {
-        if (_state.PendingShop is not Definition shop)
+        if (Opened.Open is not Definition shop)
         {
             facts.Add(new RefusedFact("there is no shop open."));
             return;
@@ -301,7 +312,7 @@ public sealed partial class CampaignRunner
         }
 
         List<(ShopOffer Offer, Held Held)> carried = Carried();
-        if (number < 1 || number > carried.Count || _state.Party.Count == 0)
+        if (number < 1 || number > carried.Count || State.Party.Count == 0)
         {
             facts.Add(new RefusedFact($"{number} is not a carried item; use status to see carried item numbers."));
             return;
@@ -314,22 +325,22 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        decimal price = Located(shop, "$.identify_fraction", () => checked(ItemCost(held.Item) * fractionValue.GetDecimal()));
-        Definition currency = _rules.Reference(held.Item, "$.currency");
-        if (!CanPay(shop, $"Identifying {held.Copy.DisplayName}", currency, price, facts))
+        decimal price = CampaignRunner.Located(shop, "$.identify_fraction", () => checked(ItemCost(held.Item) * fractionValue.GetDecimal()));
+        Definition currency = Rules.Reference(held.Item, "$.currency");
+        if (!runner.Temple.CanPay(shop, $"Identifying {held.Copy.DisplayName}", currency, price, facts))
         {
             return;
         }
 
-        CurrencyLedger.Pay(_state.Party, currency.Id, price, _rules.CurrencyExchange);
+        CurrencyLedger.Pay(State.Party, currency.Id, price, Rules.CurrencyExchange);
         held.Replace(held.Copy.WithIdentified(true));
         facts.Add(new ItemIdentifiedFact("The shop", held.Item, ItemProperties.UnknownName(held.Item)));
-        facts.Add(Shop()!);
+        facts.Add(Snapshot()!);
     }
 
-    private void ShopUncurse(int number, List<PlayFact> facts)
+    internal void ShopUncurse(int number, List<PlayFact> facts)
     {
-        if (_state.PendingShop is not Definition shop)
+        if (Opened.Open is not Definition shop)
         {
             facts.Add(new RefusedFact("there is no shop open."));
             return;
@@ -342,7 +353,7 @@ public sealed partial class CampaignRunner
         }
 
         List<(ShopOffer Offer, Held Held)> carried = Carried();
-        if (number < 1 || number > carried.Count || _state.Party.Count == 0)
+        if (number < 1 || number > carried.Count || State.Party.Count == 0)
         {
             facts.Add(new RefusedFact($"{number} is not a carried item; use status to see carried item numbers."));
             return;
@@ -355,17 +366,17 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        decimal price = Located(shop, "$.uncurse_fraction", () => checked(ItemCost(held.Item) * fractionValue.GetDecimal()));
-        Definition currency = _rules.Reference(held.Item, "$.currency");
-        if (!CanPay(shop, $"Uncursing {held.Copy.DisplayName}", currency, price, facts))
+        decimal price = CampaignRunner.Located(shop, "$.uncurse_fraction", () => checked(ItemCost(held.Item) * fractionValue.GetDecimal()));
+        Definition currency = Rules.Reference(held.Item, "$.currency");
+        if (!runner.Temple.CanPay(shop, $"Uncursing {held.Copy.DisplayName}", currency, price, facts))
         {
             return;
         }
 
-        CurrencyLedger.Pay(_state.Party, currency.Id, price, _rules.CurrencyExchange);
+        CurrencyLedger.Pay(State.Party, currency.Id, price, Rules.CurrencyExchange);
         held.Replace(held.Copy.WithCursed(false));
         facts.Add(new ItemUncursedFact(held.Holder ?? "The party", held.Item));
-        facts.Add(Shop()!);
+        facts.Add(Snapshot()!);
     }
 
     private string? SellRefusal(ShopOffer offer, Held held, Definition? buyingCurrency, Definition? balance, decimal? maximum)
@@ -392,7 +403,7 @@ public sealed partial class CampaignRunner
 
         if (maximum is decimal maxValue && ItemCost(offer.Item) > maxValue)
         {
-            return $"this shop buys items costing at most {Fact(maxValue)} {buyingCurrency.Name.ToLowerInvariant()}; {offer.Item.Name} costs {Fact(ItemCost(offer.Item))}.";
+            return $"this shop buys items costing at most {CampaignRunner.Fact(maxValue)} {buyingCurrency.Name.ToLowerInvariant()}; {offer.Item.Name} costs {CampaignRunner.Fact(ItemCost(offer.Item))}.";
         }
 
         if (balance is Definition merchantBalance)
@@ -400,7 +411,7 @@ public sealed partial class CampaignRunner
             decimal cash = BuyingCash(merchantBalance);
             if (cash < offer.Price)
             {
-                return $"this shop has {Fact(cash)} {buyingCurrency.Name.ToLowerInvariant()} left; it cannot buy {offer.Item.Name} for {Fact(offer.Price)}.";
+                return $"this shop has {CampaignRunner.Fact(cash)} {buyingCurrency.Name.ToLowerInvariant()} left; it cannot buy {offer.Item.Name} for {CampaignRunner.Fact(offer.Price)}.";
             }
         }
 
@@ -410,7 +421,7 @@ public sealed partial class CampaignRunner
     private (decimal Fraction, Definition Currency, Definition? Balance, decimal? MaximumValue) BuyingPolicy(Definition shop)
     {
         JsonElement buying = shop.Json.GetProperty("buying");
-        decimal fraction = _rules.Economy!.Json.GetProperty("sell_fraction").GetDecimal();
+        decimal fraction = Rules.Economy!.Json.GetProperty("sell_fraction").GetDecimal();
         if (buying.TryGetProperty("fraction", out JsonElement fractionValue))
         {
             if (!fractionValue.TryGetDecimal(out fraction))
@@ -440,10 +451,10 @@ public sealed partial class CampaignRunner
             maximum = max;
         }
 
-        Definition? balance = _rules.References.GetValueOrDefault((shop, "$.buying.balance"));
+        Definition? balance = Rules.References.GetValueOrDefault((shop, "$.buying.balance"));
         return (
             fraction,
-            _rules.Reference(shop, "$.buying.currency"),
+            Rules.Reference(shop, "$.buying.currency"),
             balance,
             maximum);
     }
@@ -462,23 +473,23 @@ public sealed partial class CampaignRunner
     {
         return variable.Json.TryGetProperty("scope", out JsonElement scope)
             && scope.GetString() == "area"
-            ? _state.ValuesFor(_state.Area)
-            : _state.Variables;
+            ? State.ValuesFor(State.Area)
+            : State.Variables;
     }
 
-    private void LeaveShop(DiceRoller dice, List<PlayFact> facts)
+    internal void LeaveShop(DiceRoller dice, List<PlayFact> facts)
     {
-        if (_state.PendingShop is not Definition shop)
+        if (Opened.Open is not Definition shop)
         {
             facts.Add(new RefusedFact("there is no shop open."));
             return;
         }
 
-        _state.PendingShop = null;
+        Opened.Open = null;
         facts.Add(new TextFact("The party leaves the shop."));
-        if (Next(shop, "$.next") is Definition next)
+        if (runner.Next(shop, "$.next") is Definition next)
         {
-            RunChain(next, dice, facts);
+            runner.RunChain(next, dice, facts);
         }
     }
 }

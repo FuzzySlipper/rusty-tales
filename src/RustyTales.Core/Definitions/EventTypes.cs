@@ -10,7 +10,7 @@ namespace RustyTales.Core.Definitions;
 /// </summary>
 public static class EventTypes
 {
-    private static readonly ExpressionKind Guard = new(ExprType.Boolean, Roots.Campaign | Roots.Area);
+    internal static readonly ExpressionKind Guard = new(ExprType.Boolean, Roots.Campaign | Roots.Area);
     internal static readonly Field Next = new("next", new ReferenceKind("event"), false, "The event that follows; without it, the chain ends and the party can move again.");
     internal static readonly Field Picture = new("picture", new ReferenceKind("asset", "picture"), false, "A picture shown with the event, any visual media; it stays until the party moves or another event shows one.");
     internal static readonly Field Sound = new("sound", new ReferenceKind("asset", "sound"), false, "Audio played once as the event begins.");
@@ -273,65 +273,6 @@ public static class EventTypes
         ],
         """{ "type": "event", "id": "scroll_reward", "kind": "spell_reward", "text": "The recovered scroll reveals a new lesson.", "member": 1, "next": "road" }""");
 
-    public static DefinitionType Shop { get; } = new(
-        "shop",
-        "Offers guarded stock at item cost and buys carried items at the ruleset economy's sell_fraction, or at an optional authored buying rate, cash balance and maximum item value. A stock reference uses a numeric campaign or area variable and decrements after each successful purchase. Waits for buy <n>, sell <n> or leave; omitted stock is unlimited.",
-        [
-            new("text", new TextKind(), true, "The shopkeeper's greeting."),
-            new("items", new ListKind(new ObjectKind(
-            [
-                new("item", new ReferenceKind("item"), true, "An item for sale, at its cost."),
-                new("when", Guard, false, "Offered only when this campaign condition holds."),
-                new("stock", new ReferenceKind("variable"), false, "A numeric campaign or area variable holding the remaining whole copies; each successful purchase lowers it by one. Omit for unlimited stock."),
-            ])), true, "Stock in order; buy takes the number shown. An empty list is a shop that only buys."),
-            new("buying", new ObjectKind(
-            [
-                new("fraction", new NumberKind(), false, "The fraction of an item's cost the shop pays, from 0 to 1; omit to use the ruleset economy's sell_fraction."),
-                new("currency", new ReferenceKind("currency"), true, "The only currency this shop buys."),
-                new("balance", new ReferenceKind("variable"), false, "A numeric campaign or area variable holding the shop's remaining cash; omit for unlimited buying cash."),
-                new("max_value", new NumberKind(), false, "The highest item cost this shop buys, in the item's declared buying currency; omit for no item-value limit."),
-            ]), false, "Optional buying policy. Currency is required when present; fraction defaults to the ruleset economy's sell_fraction, balance defaults to unlimited buying cash, and max_value omits the item-value limit when absent."),
-            new("identify_fraction", new NumberKind(), false, "Optional fraction of an item's cost (from 0 to 1) charged to identify an unidentified carried/equipped item via `identify <n>`."),
-            new("uncurse_fraction", new NumberKind(), false, "Optional fraction of an item's cost (from 0 to 1) charged to uncurse a cursed carried/equipped item via `uncurse <n>`."),
-            Next,
-            Picture,
-            Sound,
-            Music,
-        ],
-        """{ "type": "event", "id": "outfitter", "kind": "shop", "text": "Supplies for the road.", "items": [ { "item": "classic:dagger", "stock": "preparations" }, { "item": "classic:long_sword", "when": "campaign.var.gate_open" } ], "buying": { "fraction": 0.9, "currency": "classic:gold", "balance": "merchant_cash", "max_value": 50 }, "next": "farewell" }""");
-
-    public static DefinitionType Temple { get; } = new(
-        "temple",
-        "Offers priced services on a chosen party member. Waits for serve <service> <member> or leave.",
-        [
-            new("text", new TextKind(), true, "The greeting."),
-            new("services", new ListKind(new ObjectKind(
-            [
-                new("label", new TextKind(), true, "The service name."),
-                new("cost", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), true, "Amount charged in the named currency; may read the chosen character as self and campaign variables. Must evaluate to a nonnegative number."),
-                new("currency", new ReferenceKind("currency"), true, "Currency charged for this service."),
-                new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["heal", "apply_condition", "remove_condition", "identify", "uncurse", "alter_stat", "alter_level", "check", "if"])), true, "Operations on the chosen character (including check/if branches and alter_stat/alter_level); heal requires a track and to/by, if given, must be self."),
-            ])), true, "Services in order, numbered from 1."),
-            Next, Picture, Sound, Music,
-        ],
-        """{ "type": "event", "id": "temple", "kind": "temple", "text": "Welcome.", "services": [{ "label": "Healing", "cost": "10", "currency": "classic:gold", "operations": [{ "op": "heal", "track": "classic:hit_points", "amount": "1d8" }] }] }""");
-
-    public static DefinitionType Training { get; } = new(
-        "training",
-        "Offers the ruleset advancement's paid training and optional class-change (reclass) services. Waits for train <member>, reclass <member> <class>, or leave.",
-        [new("text", new TextKind(), true, "The trainer's greeting."), Next, Picture, Sound, Music],
-        """{ "type": "event", "id": "trainer", "kind": "training", "text": "Train here.", "next": "farewell" }""");
-
-    public static DefinitionType Tavern { get; } = new(
-        "tavern",
-        "Manages the campaign's active party and town roster: add/remove/swap adventurers between the party and reserve roster, and pool or divvy party currency. Waits for add, remove, swap, pool, divvy or leave.",
-        [
-            new("text", new TextKind(), true, "The tavern keeper's greeting."),
-            new("currency", new ReferenceKind("currency"), false, "Optional currency targeted by pool and divvy; omit to pool/divvy all declared currencies."),
-            Next, Picture, Sound, Music,
-        ],
-        """{ "type": "event", "id": "gilgamesh", "kind": "tavern", "text": "Welcome to the tavern. Form your party.", "currency": "classic:gold" }""");
-
     public static DefinitionType Pay { get; } = new(
         "pay",
         "Requests a currency payment and/or item hand-in from the party or a chosen active member (FRUA Who Pays). Follows on_success (or next) when paid, or on_failure when unaffordable.",
@@ -395,7 +336,7 @@ public static class EventTypes
         ],
         """{ "type": "event", "id": "camp", "kind": "rest", "text": "You rest and pray.", "tracks": ["classic:spells_1"], "resting": "classic:natural", "periods": 1 }""");
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Text, Perception, Check, Effect, Menu, Ask, Combat, Set, MoveActor, Branch, Teleport, Treasure, Rest, Experience, Give, Take, Pay, Milestone, Improve, SpellReward, Shop, Temple, Training, Tavern, Join, Dismiss, End];
+    public static IReadOnlyList<DefinitionType> All { get; } = [Text, Perception, Check, Effect, Menu, Ask, Combat, Set, MoveActor, Branch, Teleport, Treasure, Rest, Experience, Give, Take, Pay, Milestone, Improve, SpellReward, Join, Dismiss, End];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(kind => kind.Name == name);
 }

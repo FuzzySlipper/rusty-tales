@@ -1,3 +1,4 @@
+using RustyTales.Core.Domains;
 using System.Text;
 using Rusty.Engine.Testing;
 using RustyTales.Core.Campaigns;
@@ -39,7 +40,7 @@ public sealed class MerchantCashTests
         host.Call(engine =>
         {
             Assert.Contains("Buying cash: 7 gold", runner.Begin(new EngineRandom(engine.Random)).OfType<ShopFact>().Single().Text, StringComparison.Ordinal);
-            Assert.Equal([3.15m, 3.15m, 3.15m], runner.Shop()!.Carried.Select(offer => offer.Price));
+            Assert.Equal([3.15m, 3.15m, 3.15m], runner.Shop.Snapshot()!.Carried.Select(offer => offer.Price));
 
             runner.Execute("sell 1", new EngineRandom(engine.Random));
             Assert.Equal(3.15m, party.Sum(member => member.Balances["gold"]));
@@ -94,10 +95,10 @@ public sealed class MerchantCashTests
         host.Call(engine =>
         {
             runner.Begin(new EngineRandom(engine.Random));
-            ShopOffer offer = Assert.Single(runner.Shop()!.Carried);
+            ShopOffer offer = Assert.Single(runner.Shop.Snapshot()!.Carried);
             Assert.Equal(2.7m, offer.Price);
             Assert.Equal("silver", offer.Currency.Id);
-            Assert.Contains("7 gold", runner.Shop()!.Text, StringComparison.Ordinal);
+            Assert.Contains("7 gold", runner.Shop.Snapshot()!.Text, StringComparison.Ordinal);
 
             Assert.Contains("only gold", Assert.Single(runner.Execute("sell 1", new EngineRandom(engine.Random))).Describe(), StringComparison.Ordinal);
             Assert.Single(state.Inventory);
@@ -141,7 +142,7 @@ public sealed class MerchantCashTests
         host.Call(engine =>
         {
             runner.Begin(new EngineRandom(engine.Random));
-            Assert.Equal(90, Assert.Single(runner.Shop()!.Carried).Price);
+            Assert.Equal(90, Assert.Single(runner.Shop.Snapshot()!.Carried).Price);
             Assert.Contains(runner.Execute("sell 1", new EngineRandom(engine.Random)), fact => fact is TradeFact);
             Assert.Equal(90, hero.Balances["gold"]);
             Assert.Equal(1310, state.Variables["merchant_cash"].Number);

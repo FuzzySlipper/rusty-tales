@@ -52,7 +52,7 @@ public sealed class VaultDomain : ITalesDomain
             "vault",
             "Vault",
             ["deposit", "withdraw", "deposit-coin", "withdraw-coin"],
-            "leave the vault first, or use deposit, withdraw, deposit-coin, withdraw-coin.",
+            _ => "leave the vault first, or use deposit, withdraw, deposit-coin, withdraw-coin.",
             state => StateOf(state).Open,
             state => StateOf(state).Open = null,
             Leave,
@@ -135,6 +135,8 @@ public sealed class VaultDomain : ITalesDomain
         {
             campaign.RunChain(next);
         }
+
+        campaign.EnsureEmptyPartyWipeFallback();
     }
 
     private static List<Definition> Currencies(RuleSet rules, Definition vault)

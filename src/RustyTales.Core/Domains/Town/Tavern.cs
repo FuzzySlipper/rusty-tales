@@ -1,23 +1,33 @@
+using RustyTales.Core.Rules;
+using RustyTales.Core.Campaigns;
 using System.Text.Json;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
 
-namespace RustyTales.Core.Campaigns;
+namespace RustyTales.Core.Domains;
 
-public sealed partial class CampaignRunner
+/// <summary>A tavern: forming the party from the roster, pooling and dividing coin, and recovering stranded members.</summary>
+public sealed class Tavern(CampaignRunner runner)
 {
-    public TavernFact? Tavern()
+    private CampaignState State => runner.State;
+
+    private RuleSet Rules => runner.Rules;
+
+    /// <summary>The open tavern event, saved in the <see cref="TavernDomain"/> section.</summary>
+    private OpenEvent Opened => TavernDomain.StateOf(State.Domains);
+
+    public TavernFact? Snapshot()
     {
-        if (_state.PendingTavern is not Definition tavern)
+        if (Opened.Open is not Definition tavern)
         {
             return null;
         }
 
-        List<string> party = _state.Party.Select(FormatRosterEntry).ToList();
-        List<string> roster = _state.Roster.Select(FormatRosterEntry).ToList();
-        List<string> stranded = _state.Stranded
+        List<string> party = State.Party.Select(FormatRosterEntry).ToList();
+        List<string> roster = State.Roster.Select(FormatRosterEntry).ToList();
+        List<string> stranded = State.Stranded
             .Select(entry => $"{entry.Character.Name} ({entry.Area.Name} [{entry.X}, {entry.Y}])")
             .ToList();
         return new TavernFact(tavern.Json.GetProperty("text").GetString()!, party, roster, stranded);
@@ -32,107 +42,107 @@ public sealed partial class CampaignRunner
         return $"{character.Name} ({cls}){conditions}";
     }
 
-    private void TavernAdd(int rosterIndex, List<PlayFact> facts)
+    internal void TavernAdd(int rosterIndex, List<PlayFact> facts)
     {
-        if (_state.PendingTavern is null)
+        if (Opened.Open is null)
         {
             facts.Add(new RefusedFact("add can only be used while inside a tavern."));
             return;
         }
 
-        if (rosterIndex < 1 || rosterIndex > _state.Roster.Count)
+        if (rosterIndex < 1 || rosterIndex > State.Roster.Count)
         {
-            facts.Add(new RefusedFact(_state.Roster.Count == 0
+            facts.Add(new RefusedFact(State.Roster.Count == 0
                 ? "there is no one waiting in the tavern roster."
-                : $"choose a waiting roster member from 1 to {_state.Roster.Count}: add <roster>."));
+                : $"choose a waiting roster member from 1 to {State.Roster.Count}: add <roster>."));
             return;
         }
 
-        int max = _state.Campaign.Json.GetProperty("party").GetProperty("max").GetInt32();
-        if (_state.Party.Count >= max)
+        int max = State.Campaign.Json.GetProperty("party").GetProperty("max").GetInt32();
+        if (State.Party.Count >= max)
         {
             facts.Add(new RefusedFact($"the party is full ({max} members). Remove or swap someone first."));
             return;
         }
 
-        Character incoming = _state.Roster[rosterIndex - 1];
-        _state.Roster.RemoveAt(rosterIndex - 1);
-        _state.Party.Add(incoming);
-        Packs.Settle(_state);
+        Character incoming = State.Roster[rosterIndex - 1];
+        State.Roster.RemoveAt(rosterIndex - 1);
+        State.Party.Add(incoming);
+        runner.Packs.Settle(State);
         facts.Add(new RosterFact("added", incoming.Name));
-        facts.Add(Tavern()!);
+        facts.Add(Snapshot()!);
     }
 
-    private void TavernRemove(int memberIndex, List<PlayFact> facts)
+    internal void TavernRemove(int memberIndex, List<PlayFact> facts)
     {
-        if (_state.PendingTavern is null)
+        if (Opened.Open is null)
         {
             facts.Add(new RefusedFact("remove can only be used while inside a tavern."));
             return;
         }
 
-        if (memberIndex < 1 || memberIndex > _state.Party.Count)
+        if (memberIndex < 1 || memberIndex > State.Party.Count)
         {
-            facts.Add(new RefusedFact(_state.Party.Count == 0
+            facts.Add(new RefusedFact(State.Party.Count == 0
                 ? "the active party is already empty."
-                : $"choose an active party member from 1 to {_state.Party.Count}: remove <member>."));
+                : $"choose an active party member from 1 to {State.Party.Count}: remove <member>."));
             return;
         }
 
-        Character outgoing = _state.Party[memberIndex - 1];
-        _state.Party.RemoveAt(memberIndex - 1);
-        _state.Roster.Add(outgoing);
+        Character outgoing = State.Party[memberIndex - 1];
+        State.Party.RemoveAt(memberIndex - 1);
+        State.Roster.Add(outgoing);
         facts.Add(new RosterFact("removed", outgoing.Name));
-        facts.Add(Tavern()!);
+        facts.Add(Snapshot()!);
     }
 
-    private void TavernSwap(int memberIndex, int rosterIndex, List<PlayFact> facts)
+    internal void TavernSwap(int memberIndex, int rosterIndex, List<PlayFact> facts)
     {
-        if (_state.PendingTavern is null)
+        if (Opened.Open is null)
         {
             facts.Add(new RefusedFact("swap can only be used while inside a tavern."));
             return;
         }
 
-        if (memberIndex < 1 || memberIndex > _state.Party.Count)
+        if (memberIndex < 1 || memberIndex > State.Party.Count)
         {
-            facts.Add(new RefusedFact($"choose an active party member from 1 to {_state.Party.Count}: swap <member> <roster>."));
+            facts.Add(new RefusedFact($"choose an active party member from 1 to {State.Party.Count}: swap <member> <roster>."));
             return;
         }
 
-        if (rosterIndex < 1 || rosterIndex > _state.Roster.Count)
+        if (rosterIndex < 1 || rosterIndex > State.Roster.Count)
         {
-            facts.Add(new RefusedFact($"choose a waiting roster member from 1 to {_state.Roster.Count}: swap <member> <roster>."));
+            facts.Add(new RefusedFact($"choose a waiting roster member from 1 to {State.Roster.Count}: swap <member> <roster>."));
             return;
         }
 
-        Character outgoing = _state.Party[memberIndex - 1];
-        Character incoming = _state.Roster[rosterIndex - 1];
-        _state.Party[memberIndex - 1] = incoming;
-        _state.Roster[rosterIndex - 1] = outgoing;
-        Packs.Settle(_state);
+        Character outgoing = State.Party[memberIndex - 1];
+        Character incoming = State.Roster[rosterIndex - 1];
+        State.Party[memberIndex - 1] = incoming;
+        State.Roster[rosterIndex - 1] = outgoing;
+        runner.Packs.Settle(State);
         facts.Add(new RosterFact("swapped", $"{outgoing.Name} <-> {incoming.Name}"));
-        facts.Add(Tavern()!);
+        facts.Add(Snapshot()!);
     }
 
-    private void TavernPool(int? recipientIndex, List<PlayFact> facts)
+    internal void TavernPool(int? recipientIndex, List<PlayFact> facts)
     {
-        if (_state.PendingTavern is not Definition tavern)
+        if (Opened.Open is not Definition tavern)
         {
             facts.Add(new RefusedFact("pool can only be used while inside a tavern."));
             return;
         }
 
-        if (_state.Party.Count == 0)
+        if (State.Party.Count == 0)
         {
             facts.Add(new RefusedFact("the active party is empty; add at least one member before pooling currency."));
             return;
         }
 
         int member = recipientIndex ?? 1;
-        if (member < 1 || member > _state.Party.Count)
+        if (member < 1 || member > State.Party.Count)
         {
-            facts.Add(new RefusedFact($"choose an active party member from 1 to {_state.Party.Count}: pool [member]."));
+            facts.Add(new RefusedFact($"choose an active party member from 1 to {State.Party.Count}: pool [member]."));
             return;
         }
 
@@ -143,11 +153,11 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        Character recipient = _state.Party[member - 1];
+        Character recipient = State.Party[member - 1];
         foreach (Definition currency in currencies)
         {
-            decimal total = CurrencyLedger.Total(_state.Party, currency.Id);
-            foreach (Character character in _state.Party)
+            decimal total = CurrencyLedger.Total(State.Party, currency.Id);
+            foreach (Character character in State.Party)
             {
                 character.Balances[currency.Id] = 0;
             }
@@ -156,18 +166,18 @@ public sealed partial class CampaignRunner
             facts.Add(new CurrencyTransferFact("pool", currency.Name, total, recipient.Name));
         }
 
-        facts.Add(Tavern()!);
+        facts.Add(Snapshot()!);
     }
 
-    private void TavernDivvy(List<PlayFact> facts)
+    internal void TavernDivvy(List<PlayFact> facts)
     {
-        if (_state.PendingTavern is not Definition tavern)
+        if (Opened.Open is not Definition tavern)
         {
             facts.Add(new RefusedFact("divvy can only be used while inside a tavern."));
             return;
         }
 
-        if (_state.Party.Count == 0)
+        if (State.Party.Count == 0)
         {
             facts.Add(new RefusedFact("the active party is empty; add at least one member before dividing currency."));
             return;
@@ -180,38 +190,38 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        int count = _state.Party.Count;
+        int count = State.Party.Count;
         foreach (Definition currency in currencies)
         {
-            decimal total = CurrencyLedger.Total(_state.Party, currency.Id);
+            decimal total = CurrencyLedger.Total(State.Party, currency.Id);
             decimal share = decimal.Truncate(total / count);
             decimal remainder = total - share * count;
             for (int index = 0; index < count; index++)
             {
-                _state.Party[index].Balances[currency.Id] = index == 0 ? share + remainder : share;
+                State.Party[index].Balances[currency.Id] = index == 0 ? share + remainder : share;
             }
 
             facts.Add(new CurrencyTransferFact("divvy", currency.Name, total));
         }
 
-        facts.Add(Tavern()!);
+        facts.Add(Snapshot()!);
     }
 
-    private void LeaveTavern(DiceRoller dice, List<PlayFact> facts)
+    internal void LeaveTavern(DiceRoller dice, List<PlayFact> facts)
     {
-        Definition tavern = _state.PendingTavern!;
-        int min = _state.Campaign.Json.GetProperty("party").GetProperty("min").GetInt32();
-        if (_state.Party.Count < min)
+        Definition tavern = Opened.Open!;
+        int min = State.Campaign.Json.GetProperty("party").GetProperty("min").GetInt32();
+        if (State.Party.Count < min)
         {
-            facts.Add(new RefusedFact($"you need at least {min} active party member{(min == 1 ? "" : "s")} before leaving the tavern (currently {_state.Party.Count}). Use add <roster>."));
+            facts.Add(new RefusedFact($"you need at least {min} active party member{(min == 1 ? "" : "s")} before leaving the tavern (currently {State.Party.Count}). Use add <roster>."));
             return;
         }
 
-        _state.PendingTavern = null;
+        Opened.Open = null;
         facts.Add(new TextFact("The party leaves the tavern."));
-        if (Next(tavern, "$.next") is Definition next)
+        if (runner.Next(tavern, "$.next") is Definition next)
         {
-            RunChain(next, dice, facts);
+            runner.RunChain(next, dice, facts);
         }
     }
 
@@ -219,21 +229,21 @@ public sealed partial class CampaignRunner
     {
         if (tavern.Json.TryGetProperty("currency", out _))
         {
-            return [_rules.Reference(tavern, "$.currency")];
+            return [Rules.Reference(tavern, "$.currency")];
         }
 
-        return _rules.Currencies.Values.OrderBy(c => c.Id, StringComparer.Ordinal).ToList();
+        return Rules.Currencies.Values.OrderBy(c => c.Id, StringComparer.Ordinal).ToList();
     }
 
     /// <summary>Stranded characters currently at the party's area and cell.</summary>
     public IReadOnlyList<StrandedCharacter> StrandedHere()
     {
-        return _state.Stranded
-            .Where(entry => entry.Area == _state.Area && entry.X == _state.X && entry.Y == _state.Y)
+        return State.Stranded
+            .Where(entry => entry.Area == State.Area && entry.X == State.X && entry.Y == State.Y)
             .ToList();
     }
 
-    private void Recover(int? selectedIndex, List<PlayFact> facts)
+    internal void Recover(int? selectedIndex, List<PlayFact> facts)
     {
         List<StrandedCharacter> here = StrandedHere().ToList();
         if (here.Count == 0)
@@ -242,8 +252,8 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        int max = _state.Campaign.Json.GetProperty("party").GetProperty("max").GetInt32();
-        int room = max - _state.Party.Count;
+        int max = State.Campaign.Json.GetProperty("party").GetProperty("max").GetInt32();
+        int room = max - State.Party.Count;
         if (room <= 0)
         {
             facts.Add(new RefusedFact($"the party is already full ({max} members); leave room to carry fallen companions back."));
@@ -268,12 +278,12 @@ public sealed partial class CampaignRunner
 
         foreach (StrandedCharacter entry in targets)
         {
-            _state.Stranded.Remove(entry);
-            _state.Party.Add(entry.Character);
-            facts.Add(new RecoveredFact(entry.Character.Name, _state.Area.Name, _state.X, _state.Y));
+            State.Stranded.Remove(entry);
+            State.Party.Add(entry.Character);
+            facts.Add(new RecoveredFact(entry.Character.Name, State.Area.Name, State.X, State.Y));
         }
 
-        Packs.Settle(_state);
+        runner.Packs.Settle(State);
         int leftBehind = here.Count - targets.Count;
         if (leftBehind > 0)
         {

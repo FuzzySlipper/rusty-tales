@@ -134,7 +134,7 @@ public sealed partial class CampaignRunner
         return true;
     }
 
-    private void Recover(Definition policy, DiceRoller dice, List<PlayFact> facts)
+    internal void Recover(Definition policy, DiceRoller dice, List<PlayFact> facts)
     {
         Evaluator evaluator = new(_rules, dice);
         JsonElement restore = policy.Json.GetProperty("restore");

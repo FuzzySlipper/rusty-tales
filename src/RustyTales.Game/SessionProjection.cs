@@ -409,8 +409,8 @@ internal static partial class SessionProjection
             projection["commands"] = CampaignRunner.CommandList;
             projection["elapsedDays"] = state.ElapsedDays;
             projection["elapsedSteps"] = state.ElapsedSteps;
-            projection["training"] = runner.Training()?.Text;
-            projection["reclassClasses"] = state.PendingTraining is not null
+            projection["training"] = runner.Trainer.Snapshot()?.Text;
+            projection["reclassClasses"] = TrainingDomain.StateOf(state.Domains).Open is not null
                 && session.Rules!.Advancement?.Json.TryGetProperty("reclass", out _) == true
                 ? new JsonArray(session.Rules.OfType(DefinitionTypes.Class).Select(cls => (JsonNode)new JsonObject
                 {
@@ -418,7 +418,7 @@ internal static partial class SessionProjection
                     ["name"] = cls.Name,
                 }).ToArray())
                 : null;
-            projection["tavern"] = runner.Tavern() is TavernFact tavern ? new JsonObject
+            projection["tavern"] = runner.Tavern.Snapshot() is TavernFact tavern ? new JsonObject
             {
                 ["text"] = tavern.Text,
                 ["party"] = Strings(tavern.Party),
@@ -430,12 +430,12 @@ internal static partial class SessionProjection
             {
                 projection[slice.Key] = slice.Project(slices);
             }
-            projection["strandedHere"] = new JsonArray(runner.StrandedHere().Select((entry, idx) => (JsonNode)new JsonObject
+            projection["strandedHere"] = new JsonArray(runner.Tavern.StrandedHere().Select((entry, idx) => (JsonNode)new JsonObject
             {
                 ["number"] = idx + 1,
                 ["name"] = entry.Character.Name,
             }).ToArray());
-            projection["shop"] = runner.Shop() is ShopFact shop ? new JsonObject
+            projection["shop"] = runner.Shop.Snapshot() is ShopFact shop ? new JsonObject
             {
                 ["text"] = shop.Text,
                 ["balances"] = Balances(shop.Balances),
@@ -446,7 +446,7 @@ internal static partial class SessionProjection
                 ["canIdentify"] = shop.CanIdentify,
                 ["canUncurse"] = shop.CanUncurse,
             } : null;
-            projection["temple"] = runner.Temple() is TempleFact temple ? new JsonObject
+            projection["temple"] = runner.Temple.Snapshot() is TempleFact temple ? new JsonObject
             {
                 ["text"] = temple.Text,
                 ["services"] = new JsonArray(temple.Services.Select(service => (JsonNode)new JsonObject
@@ -1945,10 +1945,6 @@ internal static partial class SessionProjection
             ?? state?.PendingMenu?.QualifiedId
             ?? state?.PendingCheck?.QualifiedId
             ?? state?.PendingPay?.QualifiedId
-            ?? state?.PendingShop?.QualifiedId
-            ?? state?.PendingTemple?.QualifiedId
-            ?? state?.PendingTraining?.QualifiedId
-            ?? state?.PendingTavern?.QualifiedId
             ?? (state is null ? null : session.Runner!.Rules.Domains.OpenGate(state.Domains)?.Opened.QualifiedId)
             ?? state?.ViewEvent?.QualifiedId;
 

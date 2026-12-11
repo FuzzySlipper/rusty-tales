@@ -312,67 +312,11 @@ public sealed record TreasureFact(Definition? Currency, decimal Amount, IReadOnl
 }
 
 /// <summary>A numbered item at its purchase or resale price; carried offers also state whether the shop accepts their sale and why not.</summary>
-public sealed record ShopOffer(
-    int Number,
-    Definition Item,
-    decimal Price,
-    Definition Currency,
-    string? Holder = null,
-    decimal? Remaining = null,
-    bool Sellable = true,
-    string? RefusalReason = null,
-    string? DisplayName = null,
-    bool Identified = true,
-    bool Cursed = false,
-    int? Charges = null);
-
-public sealed record ShopFact(
-    string Text,
-    IReadOnlyDictionary<Definition, decimal> Balances,
-    IReadOnlyList<ShopOffer> Stock,
-    IReadOnlyList<ShopOffer> Carried,
-    decimal? MaxBuyValue = null,
-    Definition? BuyingCurrency = null,
-    bool CanIdentify = false,
-    bool CanUncurse = false) : PlayFact
-{
-    public override string Kind => "shop";
-
-    public override string Describe()
-    {
-        string Offers(IReadOnlyList<ShopOffer> offers) => offers.Count == 0 ? "none" : string.Join("  ", offers.Select(offer =>
-            $"[{offer.Number}] {offer.DisplayName ?? offer.Item.Name}{(offer.Holder is null ? "" : $" ({offer.Holder})")}{(offer.Remaining is decimal remaining ? $" ({N(remaining)} left)" : "")} {N(offer.Price)} {offer.Currency.Name.ToLowerInvariant()}{(offer.Sellable || offer.RefusalReason is null ? "" : $" (cannot sell: {offer.RefusalReason})")}"));
-        string balances = Balances.Count == 0 ? "none" : string.Join(", ", Balances.Select(entry => $"{N(entry.Value)} {entry.Key.Name.ToLowerInvariant()}"));
-        List<string> commands = ["buy <n>", "sell <n>"];
-        if (CanIdentify)
-        {
-            commands.Add("identify <n>");
-        }
-
-        if (CanUncurse)
-        {
-            commands.Add("uncurse <n>");
-        }
-
-        commands.Add("leave");
-        return $"{Text} Balances: {balances}. Buy: {Offers(Stock)}. Sell: {Offers(Carried)}. Commands: {string.Join(", ", commands)}.";
-    }
-}
-
 public sealed record TradeFact(bool Bought, string Item, Definition Currency, decimal Amount) : PlayFact
 {
     public override string Kind => Bought ? "bought" : "sold";
 
     public override string Describe() => $"The party {(Bought ? "buys" : "sells")} {Item} for {N(Amount)} {Currency.Name.ToLowerInvariant()}.";
-}
-
-public sealed record TempleOffer(int Number, string Label, Definition Currency, IReadOnlyList<decimal> Prices);
-
-public sealed record TempleFact(string Text, IReadOnlyList<TempleOffer> Services) : PlayFact
-{
-    public override string Kind => "temple";
-
-    public override string Describe() => $"{Text} {string.Join("  ", Services.Select(service => $"[{service.Number}] {service.Label}: {string.Join(", ", service.Prices.Select((price, member) => $"member {member + 1} {N(price)} {service.Currency.Name.ToLowerInvariant()}"))}"))}. Commands: serve <service> <member>, leave.";
 }
 
 public sealed record PartyFact(bool Joined, Definition Npc, string Name, int Members) : PlayFact
@@ -454,30 +398,6 @@ public sealed record LevelFact(string Who, int Member, int Level, string Class, 
 }
 
 /// <summary>The tavern roster view: active party, waiting reserve roster, and stranded adventurers.</summary>
-public sealed record TavernFact(
-    string Text,
-    IReadOnlyList<string> Party,
-    IReadOnlyList<string> Roster,
-    IReadOnlyList<string> Stranded) : PlayFact
-{
-    public override string Kind => "tavern";
-
-    public override string Describe()
-    {
-        string party = Party.Count == 0
-            ? "Party: (empty)."
-            : $"Party: {string.Join("; ", Party.Select((name, i) => $"[{i + 1}] {name}"))}.";
-        string roster = Roster.Count == 0
-            ? "Roster: (empty)."
-            : $"Roster: {string.Join("; ", Roster.Select((name, i) => $"[{i + 1}] {name}"))}.";
-        string stranded = Stranded.Count == 0
-            ? ""
-            : $" Stranded: {string.Join("; ", Stranded)}.";
-        return $"{Text} {party} {roster}{stranded} Commands: add <roster>, remove <member>, swap <member> <roster>, pool [member], divvy, leave.";
-    }
-}
-
-/// <summary>An adventurer moved between the active party and the campaign roster.</summary>
 public sealed record RosterFact(string Action, string Who) : PlayFact
 {
     public override string Kind => "roster";

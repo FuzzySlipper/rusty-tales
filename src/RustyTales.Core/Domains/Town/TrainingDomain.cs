@@ -1,0 +1,147 @@
+using System.Globalization;
+using System.Text.Json;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Rules;
+using RustyTales.Kernel.Definitions;
+using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
+
+namespace RustyTales.Core.Domains;
+
+/// <summary>
+/// The trainer: an event kind that opens it, train and reclass while it is
+/// open, and the open trainer saved in its section.
+/// </summary>
+public sealed class TrainingDomain : ITalesDomain
+{
+    /// <summary>The open trainer, saved.</summary>
+    public static OpenEventSection Section { get; } = new("training", "training");
+
+    /// <summary>The training event kind.</summary>
+    public static DefinitionType Kind { get; } = new(
+        "training",
+        "Offers the ruleset advancement's paid training and optional class-change (reclass) services. Waits for train <member>, reclass <member> <class>, or leave.",
+        [new("text", new TextKind(), true, "The trainer's greeting."), EventTypes.Next, EventTypes.Picture, EventTypes.Sound, EventTypes.Music],
+        """{ "type": "event", "id": "trainer", "kind": "training", "text": "Train here.", "next": "farewell" }""");
+
+    public string Id => "training";
+
+    public string Description => "Trainers: the training event kind, train and reclass while one is open, and the open trainer in saves.";
+
+    /// <summary>The open trainer of a running campaign.</summary>
+    public static OpenEvent StateOf(DomainState state) => state.Get(Section);
+
+    public void Register(DomainRegistration domain)
+    {
+        domain.Kind(new DefinitionKind("event", Kind, Open));
+        domain.StateSection(Section);
+        domain.Command(new TrainCommand());
+        domain.Command(new ReclassCommand());
+        domain.Gate(new CommandGate(
+            "training",
+            "Training",
+            ["train", "reclass"],
+            Refusal,
+            state => StateOf(state).Open,
+            state => StateOf(state).Open = null,
+            Leave,
+            context => Show(CampaignContext.Of(context))));
+    }
+
+    private static IDefinition? Open(DomainContext context, IDefinition evt)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        StateOf(context.State).Open = (Definition)evt;
+        context.Emit(campaign.Runner.Trainer.Snapshot()!);
+        return null;
+    }
+
+    private static string Refusal(DomainContext context)
+    {
+        bool canReclass = CampaignContext.Of(context).Rules.Advancement?.Json.TryGetProperty("reclass", out _) == true;
+        return canReclass
+            ? "leave the trainer first, or use train <member> or reclass <member> <class>."
+            : "leave the trainer first, or use train <member> with level choices.";
+    }
+
+    private static void Leave(DomainContext context)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        OpenEvent state = StateOf(context.State);
+        Definition trainer = state.Open!;
+        state.Open = null;
+        context.Emit(new TextFact("The party leaves the trainer."));
+        if (campaign.Next(trainer, "$.next") is Definition next)
+        {
+            campaign.RunChain(next);
+        }
+
+        campaign.EnsureEmptyPartyWipeFallback();
+    }
+
+    private static void Show(CampaignContext context)
+    {
+        if (context.Runner.Trainer.Snapshot() is TextFact training)
+        {
+            context.Emit(training);
+        }
+    }
+
+    private sealed class TrainCommand : Command<(int Member, string[] Options)>
+    {
+        public override string Verb => "train";
+
+        public override IReadOnlyList<string> Syntax => ["train <member>", "train <member> <choice>..."];
+
+        public override string Description => "Pays the open trainer to raise a member one level, with any level choices.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int Member, string[] Options) payload)
+        {
+            payload = default;
+            if (words.Count >= 2 && CampaignRunner.TryResolveMemberToken(CampaignContext.Of(context).Campaign.Party, words[1], out int trainee))
+            {
+                payload = (trainee, words.Skip(2).ToArray());
+                return true;
+            }
+
+            return false;
+        }
+
+        public override void Run(DomainContext context, (int Member, string[] Options) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Trainer.Train(payload.Member, payload.Options, campaign.Dice, campaign.FactSink);
+        }
+    }
+
+    private sealed class ReclassCommand : Command<(int Member, string Class)>
+    {
+        public override string Verb => "reclass";
+
+        public override IReadOnlyList<string> Syntax => ["reclass <member> <class>"];
+
+        public override string Description => "Pays the open trainer to change a member's class, where the ruleset allows it.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int Member, string Class) payload)
+        {
+            payload = default;
+            if (words.Count == 3 && CampaignRunner.TryResolveMemberToken(CampaignContext.Of(context).Campaign.Party, words[1], out int reclassMember))
+            {
+                payload = (reclassMember, words[2]);
+                return true;
+            }
+
+            return false;
+        }
+
+        public override void Run(DomainContext context, (int Member, string Class) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Trainer.Reclass(payload.Member, payload.Class, campaign.Dice, campaign.FactSink);
+        }
+    }
+}

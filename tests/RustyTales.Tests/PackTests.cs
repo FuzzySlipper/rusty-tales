@@ -1,3 +1,4 @@
+using RustyTales.Core.Domains;
 using System.Text;
 using Rusty.Engine.Testing;
 using RustyTales.Core.Campaigns;
@@ -133,12 +134,12 @@ public sealed class PackTests
             runner.Execute("move pack/1 pack/2", new EngineRandom(engine.Random));
             Assert.Equal([null, blade], state.Inventory.Cells);
             state.Inventory.Put(0, blade);
-            state.PendingShop = set.Rules.Find(DefinitionTypes.Event, "store", out _);
+            ShopDomain.StateOf(state.Domains).Open = set.Rules.Find(DefinitionTypes.Event, "store", out _);
             RefusedFact full = Assert.IsType<RefusedFact>(Assert.Single(runner.Execute("buy 1", new EngineRandom(engine.Random))));
             Assert.Contains("the party's pack is full (2 spaces)", full.Reason, StringComparison.Ordinal);
         });
 
-        state.PendingShop = null;
+        ShopDomain.StateOf(state.Domains).Open = null;
         List<ModuleDiagnostic> problems = [];
         CampaignState restored = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(state, set)), "shared", set, problems)!;
         Assert.Empty(problems);

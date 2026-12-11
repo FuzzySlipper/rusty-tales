@@ -1,3 +1,4 @@
+using RustyTales.Core.Domains;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -40,7 +41,7 @@ public sealed class CurrencyTests
         host.Call(engine =>
         {
             Assert.IsType<ShopFact>(runner.Begin(new EngineRandom(engine.Random)).Last());
-            Assert.Equal("silver", Assert.Single(runner.Shop()!.Stock).Currency.Id);
+            Assert.Equal("silver", Assert.Single(runner.Shop.Snapshot()!.Stock).Currency.Id);
             Assert.IsType<RefusedFact>(Assert.Single(runner.Execute("buy 1", new EngineRandom(engine.Random))));
             party[0].Balances["silver"] = 1;
             party[1].Balances["silver"] = 2;

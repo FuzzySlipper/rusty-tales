@@ -92,7 +92,7 @@ public sealed class InventoryTests
         host.Call(engine =>
         {
             runner.Begin(new EngineRandom(engine.Random));
-            Assert.Equal(2, runner.Temple()!.Services[0].Prices[0]);
+            Assert.Equal(2, runner.Temple.Snapshot()!.Services[0].Prices[0]);
             runner.Execute("serve 1 1", new EngineRandom(engine.Random));
             Assert.Equal(3, party[0].Tracks["hit_points"].Current);
             Assert.Equal(2, state.CarriedItems.Count());

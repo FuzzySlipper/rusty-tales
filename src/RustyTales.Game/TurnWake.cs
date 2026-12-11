@@ -364,26 +364,6 @@ internal sealed class TurnWake : IDisposable
                     string speaker = string.IsNullOrWhiteSpace(ask.Speaker) ? "NPC" : ask.Speaker;
                     summary = $"Talking to {speaker} (topics: {string.Join(", ", ask.Topics.Take(5))})";
                 }
-                else if (state.PendingShop is not null)
-                {
-                    kind = "shop";
-                    summary = $"Shop at {state.Area.Name}";
-                }
-                else if (state.PendingTemple is not null)
-                {
-                    kind = "temple";
-                    summary = $"Temple at {state.Area.Name}";
-                }
-                else if (state.PendingTraining is not null)
-                {
-                    kind = "training";
-                    summary = $"Training at {state.Area.Name}";
-                }
-                else if (state.PendingTavern is not null)
-                {
-                    kind = "tavern";
-                    summary = $"Tavern at {state.Area.Name}";
-                }
                 else if (runner.Rules.Domains.OpenGate(state.Domains) is ({ } gate, _))
                 {
                     kind = gate.Kind;

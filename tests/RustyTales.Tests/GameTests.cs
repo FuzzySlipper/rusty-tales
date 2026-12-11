@@ -1,3 +1,4 @@
+using RustyTales.Core.Domains;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -817,7 +818,7 @@ public sealed class GameTests
             Run(session, engine, """{ "action": "save", "slot": "shop" }""");
             session.Quit();
             Run(session, engine, """{ "action": "load", "slot": "shop" }""");
-            Assert.NotNull(session.Runner!.State.PendingShop);
+            Assert.NotNull(ShopDomain.StateOf(session.Runner!.State.Domains).Open);
             Assert.Single(Projected()["shop"]!["carried"]!.AsArray());
             Run(session, engine, """{ "action": "play", "command": "sell 1" }""");
             Assert.Empty(Projected()["shop"]!["carried"]!.AsArray());

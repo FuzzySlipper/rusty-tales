@@ -1,3 +1,4 @@
+using RustyTales.Core.Domains;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -30,7 +31,7 @@ public sealed class ShopTests
         host.Call(engine =>
         {
             runner.Begin(new EngineRandom(engine.Random));
-            ShopFact shop = runner.Shop()!;
+            ShopFact shop = runner.Shop.Snapshot()!;
             Assert.Equal("tool", Assert.Single(shop.Stock).Item.Id);
             Assert.Equal(3.5m, shop.Stock[0].Price);
             foreach (string command in new[] { "forward", "choose 1", "buy 0", "buy 2", "sell 1", "buy nope" })
@@ -39,7 +40,7 @@ public sealed class ShopTests
             }
 
             runner.State.Variables["licensed"] = Value.Of(true);
-            Assert.Equal(2, runner.Shop()!.Stock.Count);
+            Assert.Equal(2, runner.Shop.Snapshot()!.Stock.Count);
             party[0].Balances["gold"] = 1;
             party[1].Balances["gold"] = 2.5m;
             Assert.IsType<RefusedFact>(Assert.Single(runner.Execute("buy 2", new EngineRandom(engine.Random))));
@@ -52,18 +53,18 @@ public sealed class ShopTests
             // Duplicate items are separate copies; selling one leaves the other and the worn one.
             runner.State.Inventory.Add(tool);
             party[1].Equipment.Add(tool);
-            Assert.Equal([0.875m, 0.875m, 0.875m], runner.Shop()!.Carried.Select(offer => offer.Price));
+            Assert.Equal([0.875m, 0.875m, 0.875m], runner.Shop.Snapshot()!.Carried.Select(offer => offer.Price));
             runner.Execute("sell 2", new EngineRandom(engine.Random));
             Assert.Single(runner.State.Inventory);
             Assert.Single(party[1].Equipment);
             Assert.Equal([0.875m, 0m], party.Select(member => member.Balances["gold"]));
-            Assert.Equal("B", runner.Shop()!.Carried[1].Holder);
+            Assert.Equal("B", runner.Shop.Snapshot()!.Carried[1].Holder);
             runner.Execute("sell 2", new EngineRandom(engine.Random));
             Assert.Empty(party[1].Equipment);
             Assert.Single(runner.State.Inventory);
 
             Assert.Contains(runner.Execute("leave", new EngineRandom(engine.Random)), fact => fact is TextFact { Text: "Safe travels." });
-            Assert.Null(runner.State.PendingShop);
+            Assert.Null(ShopDomain.StateOf(runner.State.Domains).Open);
             Assert.IsType<MovedFact>(Assert.Single(runner.Execute("forward", new EngineRandom(engine.Random))));
             foreach (string command in new[] { "buy 1", "sell 1", "leave" })
             {
@@ -90,7 +91,11 @@ public sealed class ShopTests
         using JsonDocument transcript = JsonDocument.Parse(output);
         JsonElement shop = transcript.RootElement.GetProperty("transcript")[0].GetProperty("facts").EnumerateArray().Single(fact => fact.GetProperty("kind").GetString() == "shop").GetProperty("shop");
         Assert.Equal(3.5m, shop.GetProperty("stock")[0].GetProperty("price").GetDecimal());
-        Assert.Contains("\"pending_shop\": \"tale:store\"", File.ReadAllText(Path.Combine(modules.Root, "half.json")), StringComparison.Ordinal);
+        using (JsonDocument half = JsonDocument.Parse(File.ReadAllText(Path.Combine(modules.Root, "half.json"))))
+        {
+            Assert.Equal("tale:store", half.RootElement.GetProperty("sections").GetProperty("shop").GetProperty("state").GetProperty("open").GetString());
+        }
+
         (code, output) = CampaignTests.Run(modules, Play("--load", "half.json", "--script", "rest.script", "--save", "resumed.json"));
         Assert.True(code == 0, output);
         Assert.Equal(File.ReadAllText(Path.Combine(modules.Root, "whole.json")), File.ReadAllText(Path.Combine(modules.Root, "resumed.json")));
@@ -104,31 +109,29 @@ public sealed class ShopTests
         modules.Write("tale/menu.json", """{ "type": "event", "id": "menu", "kind": "menu", "text": "Wait?", "options": [{ "label": "Leave" }] }""");
         ModuleSet set = ModuleLoader.Load(campaign, [modules.Root]);
         CampaignState state = CampaignRunner.NewState(set.Rules!, set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!, Party(modules, campaign, set), 1);
-        state.PendingShop = set.Rules.Find(DefinitionTypes.Event, "store", out _);
+        ShopDomain.StateOf(state.Domains).Open = set.Rules.Find(DefinitionTypes.Event, "store", out _);
         JsonObject saved = JsonNode.Parse(SaveFile.ToJson(state, set))!.AsObject();
-        foreach (string wrong in new[] { "tale:menu", "tale:farewell" })
+        Assert.Equal("tale:store", (string?)saved["sections"]!["shop"]!["state"]!["open"]);
+        Assert.Null(saved["pending_shop"]);
+
+        // An open shop that is gone, or no longer a shop, is dropped with a warning, and the game goes on.
+        foreach (string gone in new[] { "tale:menu", "tale:farewell", "tale:missing" })
         {
-            saved["pending_shop"] = wrong;
-            List<ModuleDiagnostic> problems = [];
-            Assert.Null(SaveFile.Read(Encoding.UTF8.GetBytes(saved.ToJsonString()), "bad.json", set, problems));
-            Assert.Contains(problems, problem => problem.JsonPath == "$.pending_shop");
+            saved["sections"]!["shop"]!["state"]!["open"] = gone;
+            List<ModuleDiagnostic> none = [];
+            List<ModuleDiagnostic> warnings = [];
+            CampaignState? resumed = SaveFile.Read(Encoding.UTF8.GetBytes(saved.ToJsonString()), "gone.json", set, none, warnings);
+            Assert.Empty(none);
+            Assert.Null(ShopDomain.StateOf(resumed!.Domains).Open);
+            ModuleDiagnostic dropped = Assert.Single(warnings);
+            Assert.Equal(("save.dropped", "$.sections.shop.state.open"), (dropped.Rule, dropped.JsonPath));
         }
 
-        // A shop the modules no longer have is dropped with a warning, and the game goes on.
-        saved["pending_shop"] = "tale:missing";
-        List<ModuleDiagnostic> none = [];
-        List<ModuleDiagnostic> warnings = [];
-        CampaignState? resumed = SaveFile.Read(Encoding.UTF8.GetBytes(saved.ToJsonString()), "gone.json", set, none, warnings);
-        Assert.Empty(none);
-        Assert.Null(resumed!.PendingShop);
-        ModuleDiagnostic dropped = Assert.Single(warnings);
-        Assert.Equal(("save.dropped", "$.pending_shop"), (dropped.Rule, dropped.JsonPath));
-
-        saved["pending_shop"] = "tale:store";
+        saved["sections"]!["shop"]!["state"]!["open"] = "tale:store";
         saved["pending_menu"] = "tale:menu";
         List<ModuleDiagnostic> simultaneous = [];
         Assert.Null(SaveFile.Read(Encoding.UTF8.GetBytes(saved.ToJsonString()), "bad.json", set, simultaneous));
-        Assert.Contains(simultaneous, problem => problem.Message.Contains("at the same time", StringComparison.Ordinal));
+        Assert.Contains(simultaneous, problem => problem.JsonPath == "$.sections.shop" && problem.Message.Contains("only one interactive event", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -166,12 +169,12 @@ public sealed class ShopTests
         host.Call(engine =>
         {
             runner.Begin(new EngineRandom(engine.Random));
-            Assert.Empty(runner.Shop()!.Stock);
-            Assert.Equal(0, Assert.Single(runner.Shop()!.Carried).Price);
+            Assert.Empty(runner.Shop.Snapshot()!.Stock);
+            Assert.Equal(0, Assert.Single(runner.Shop.Snapshot()!.Carried).Price);
             runner.Execute("sell 1", new EngineRandom(engine.Random));
             Assert.Empty(state.Inventory);
             runner.Execute("leave", new EngineRandom(engine.Random));
-            Assert.Null(state.PendingShop);
+            Assert.Null(ShopDomain.StateOf(state.Domains).Open);
         });
     }
 

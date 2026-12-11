@@ -4,6 +4,7 @@ using System.Text.Json;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Grids;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
@@ -35,7 +36,7 @@ public static class SaveFile
 
     private static readonly string[] Fields =
     [
-        "format", "modules", "extensions", "sections", "campaign", "seed", "generated", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "fired", "pending_menu", "pending_ask", "ask_keywords", "actor_positions", "actor_waypoints", "actor_stations", "pending_check", "pending_pay", "selected_member", "pending_loot", "pending_events", "pending_shop", "pending_temple", "pending_training", "pending_tavern", "pending_combat", "elapsed_days", "elapsed_steps", "elapsed_ticks", "clock", "projectile_sequence", "member_cooldowns", "projectiles", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs", "roster", "stranded",
+        "format", "modules", "extensions", "sections", "campaign", "seed", "generated", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "fired", "pending_menu", "pending_ask", "ask_keywords", "actor_positions", "actor_waypoints", "actor_stations", "pending_check", "pending_pay", "selected_member", "pending_loot", "pending_events", "pending_combat", "elapsed_days", "elapsed_steps", "elapsed_ticks", "clock", "projectile_sequence", "member_cooldowns", "projectiles", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs", "roster", "stranded",
     ];
 
     public static string ToJson(CampaignState state, ModuleSet set) => ToJson(state, set, state.PendingCombat);
@@ -178,14 +179,6 @@ public static class SaveFile
                 }
 
                 writer.WriteEndArray();
-            }
-
-            writer.WriteString("pending_shop", state.PendingShop?.QualifiedId);
-            writer.WriteString("pending_temple", state.PendingTemple?.QualifiedId);
-            writer.WriteString("pending_training", state.PendingTraining?.QualifiedId);
-            if (state.PendingTavern is Definition pendingTavern)
-            {
-                writer.WriteString("pending_tavern", pendingTavern.QualifiedId);
             }
 
             if (state.PendingAsk is Definition pendingAsk)
@@ -740,8 +733,17 @@ public static class SaveFile
             }
 
             state.Domains = domains;
+            JsonElement size = state.Campaign.Json.GetProperty("party");
+            int min = size.GetProperty("min").GetInt32();
+            int max = size.GetProperty("max").GetInt32();
+            bool allowEmpty = TavernDomain.StateOf(domains).Open is not null || state.Stranded.Count > 0;
+            if ((!allowEmpty && state.Party.Count < min) || state.Party.Count > max)
+            {
+                Error("$.party", $"{state.Campaign.Name} takes a party of {min} to {max}; the save has {state.Party.Count}.");
+            }
+
             if (_rules.Domains.OpenGate(domains) is ({ } gate, _)
-                && (state.PendingMenu is not null || state.PendingAsk is not null || state.PendingCheck is not null || state.PendingPay is not null || state.PendingShop is not null || state.PendingTemple is not null || state.PendingTraining is not null || state.PendingTavern is not null || state.PendingCombat is not null))
+                && (state.PendingMenu is not null || state.PendingAsk is not null || state.PendingCheck is not null || state.PendingPay is not null || state.PendingCombat is not null))
             {
                 Error($"$.sections.{gate.Kind}", "A save can wait at only one interactive event or combat.");
             }
@@ -1125,42 +1127,6 @@ public static class SaveFile
                 }
             }
 
-            if (!root.TryGetProperty("pending_shop", out JsonElement shop) || shop.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
-            {
-                Error("$.pending_shop", "pending_shop must be a shop event ID, or null when no shop is open.");
-            }
-            else if (shop.ValueKind == JsonValueKind.String)
-            {
-                state.PendingShop = FindOrDrop(root, "pending_shop", DefinitionTypes.Event);
-                if (state.PendingShop is not null && state.PendingShop.Json.GetProperty("kind").GetString() != "shop")
-                {
-                    Error("$.pending_shop", $"{state.PendingShop.QualifiedId} is not a shop event.");
-                }
-
-                if (state.PendingMenu is not null || state.PendingCheck is not null || state.PendingPay is not null)
-                {
-                    Error("$.pending_shop", "A save cannot wait at a menu and a shop at the same time; clear one pending event.");
-                }
-            }
-
-            if (!root.TryGetProperty("pending_temple", out JsonElement temple) || temple.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
-            {
-                Error("$.pending_temple", "pending_temple must be a temple event ID, or null.");
-            }
-            else if (temple.ValueKind == JsonValueKind.String)
-            {
-                state.PendingTemple = FindOrDrop(root, "pending_temple", DefinitionTypes.Event);
-                if (state.PendingTemple is not null && state.PendingTemple.Json.GetProperty("kind").GetString() != "temple")
-                {
-                    Error("$.pending_temple", "The pending event must have kind temple.");
-                }
-
-                if (state.PendingMenu is not null || state.PendingCheck is not null || state.PendingPay is not null || state.PendingShop is not null)
-                {
-                    Error("$.pending_temple", "A save can wait at only one menu, shop or temple.");
-                }
-            }
-
             if (!root.TryGetProperty("elapsed_days", out JsonElement elapsed) || elapsed.ValueKind != JsonValueKind.Number || !elapsed.TryGetDecimal(out decimal days) || days < 0)
             {
                 Error("$.elapsed_days", "elapsed_days must be a nonnegative number of fictional campaign days.");
@@ -1233,45 +1199,6 @@ public static class SaveFile
                 }
             }
 
-            if (!root.TryGetProperty("pending_training", out JsonElement training) || training.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
-            {
-                Error("$.pending_training", "pending_training must be a training event ID, or null.");
-            }
-            else if (training.ValueKind == JsonValueKind.String)
-            {
-                state.PendingTraining = FindOrDrop(root, "pending_training", DefinitionTypes.Event);
-                if (state.PendingTraining is not null && state.PendingTraining.Json.GetProperty("kind").GetString() != "training")
-                {
-                    Error("$.pending_training", "The pending event must have kind training.");
-                }
-
-                if (state.PendingMenu is not null || state.PendingCheck is not null || state.PendingPay is not null || state.PendingShop is not null || state.PendingTemple is not null)
-                {
-                    Error("$.pending_training", "A save can wait at only one interactive event.");
-                }
-            }
-
-            if (root.TryGetProperty("pending_tavern", out JsonElement tavern))
-            {
-                if (tavern.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
-                {
-                    Error("$.pending_tavern", "pending_tavern must be a tavern event ID, or null.");
-                }
-                else if (tavern.ValueKind == JsonValueKind.String)
-                {
-                    state.PendingTavern = FindOrDrop(root, "pending_tavern", DefinitionTypes.Event);
-                    if (state.PendingTavern is not null && state.PendingTavern.Json.GetProperty("kind").GetString() != "tavern")
-                    {
-                        Error("$.pending_tavern", "The pending event must have kind tavern.");
-                    }
-
-                    if (state.PendingMenu is not null || state.PendingCheck is not null || state.PendingPay is not null || state.PendingShop is not null || state.PendingTemple is not null || state.PendingTraining is not null)
-                    {
-                        Error("$.pending_tavern", "A save can wait at only one interactive event.");
-                    }
-                }
-            }
-
             if (root.TryGetProperty("pending_ask", out JsonElement askEl))
             {
                 if (askEl.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
@@ -1286,7 +1213,7 @@ public static class SaveFile
                         Error("$.pending_ask", "The pending event must have kind ask.");
                     }
 
-                    if (state.PendingMenu is not null || state.PendingCheck is not null || state.PendingPay is not null || state.PendingShop is not null || state.PendingTemple is not null || state.PendingTraining is not null || state.PendingTavern is not null)
+                    if (state.PendingMenu is not null || state.PendingCheck is not null || state.PendingPay is not null)
                     {
                         Error("$.pending_ask", "A save can wait at only one interactive event.");
                     }
@@ -1798,15 +1725,6 @@ public static class SaveFile
                 }
             }
 
-            JsonElement size = state.Campaign.Json.GetProperty("party");
-            int min = size.GetProperty("min").GetInt32();
-            int max = size.GetProperty("max").GetInt32();
-            bool allowEmpty = state.PendingTavern is not null || state.Stranded.Count > 0;
-            if ((!allowEmpty && member < min) || member > max)
-            {
-                Error("$.party", $"{state.Campaign.Name} takes a party of {min} to {max}; the save has {member}.");
-            }
-
             PackRules.Of(state.Campaign).Settle(state);
         }
 
@@ -1854,7 +1772,7 @@ public static class SaveFile
                 return;
             }
 
-            if (state.PendingMenu is not null || state.PendingAsk is not null || state.PendingCheck is not null || state.PendingPay is not null || state.PendingShop is not null || state.PendingTemple is not null || state.PendingTraining is not null || state.PendingTavern is not null)
+            if (state.PendingMenu is not null || state.PendingAsk is not null || state.PendingCheck is not null || state.PendingPay is not null)
             {
                 Error("$.pending_combat", "A save can wait at only one interactive event or combat.");
             }

@@ -378,15 +378,6 @@ public sealed class CampaignState
     /// <summary>Queued follow-up events (such as remaining encounter-trigger events and post-combat outcome continuations) waiting for the current interactive pause to finish.</summary>
     public List<Definition> PendingEvents { get; } = [];
 
-    /// <summary>A shop waiting for buy, sell or leave.</summary>
-    public Definition? PendingShop { get; set; }
-
-    public Definition? PendingTemple { get; set; }
-
-    public Definition? PendingTraining { get; set; }
-
-    public Definition? PendingTavern { get; set; }
-
     /// <summary>The event currently suspended by a live combat, if any.</summary>
     public PendingCombatState? PendingCombat { get; set; }
 

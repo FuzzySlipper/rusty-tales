@@ -113,10 +113,6 @@ public sealed class TalesDebugModule : IDebugCommandModule
             readout["pendingAsk"] = state.PendingAsk?.QualifiedId;
             readout["pendingCheck"] = state.PendingCheck?.QualifiedId;
             readout["pendingPay"] = state.PendingPay?.QualifiedId;
-            readout["pendingShop"] = state.PendingShop?.QualifiedId;
-            readout["pendingTemple"] = state.PendingTemple?.QualifiedId;
-            readout["pendingTraining"] = state.PendingTraining?.QualifiedId;
-            readout["pendingTavern"] = state.PendingTavern?.QualifiedId;
             foreach (CommandGate gate in rules.Domains.Gates)
             {
                 readout[$"pending{gate.Title}"] = gate.Open(state.Domains)?.QualifiedId;

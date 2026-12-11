@@ -843,14 +843,14 @@ public sealed partial class CampaignRunner
     private static string Capital(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
 
     /// <summary>Whether a found or bought item has a free space to go to.</summary>
-    private bool HasRoom()
+    internal bool HasRoom()
     {
         return Packs.Shared || _state.Party.Count == 0
             ? _state.Inventory.FreeCell(Packs.Spaces) >= 0
             : _state.Party.Any(member => member.Pack.FreeCell(Packs.Spaces) >= 0);
     }
 
-    private string RoomGuidance()
+    internal string RoomGuidance()
     {
         return Packs.Shared
             ? $"the party's pack is full ({Packs.Spaces} spaces). Sell, move or discard something first."

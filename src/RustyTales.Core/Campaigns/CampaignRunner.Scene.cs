@@ -227,7 +227,7 @@ public sealed partial class CampaignRunner
         return Next(evt, "$.next");
     }
 
-    private void ApplySceneOperations(
+    internal void ApplySceneOperations(
         Definition owner,
         string operationsPath,
         JsonElement operations,
@@ -670,7 +670,7 @@ public sealed partial class CampaignRunner
     /// it is consumed or decayed); <see cref="Seen"/> is what <c>item.*</c>
     /// expressions read: that copy, or the copy as it was used.
     /// </summary>
-    private sealed class HeldItem(Func<ItemCopy?> read, Action<ItemCopy> replace, ItemCopy used)
+    internal sealed class HeldItem(Func<ItemCopy?> read, Action<ItemCopy> replace, ItemCopy used)
     {
         public ItemCopy? Copy => read();
 

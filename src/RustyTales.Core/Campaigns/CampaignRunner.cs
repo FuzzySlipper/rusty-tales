@@ -503,50 +503,9 @@ public sealed partial class CampaignRunner
             return facts;
         }
 
-        if (_state.PendingShop is not null && !plainLook && verb is not ("buy" or "sell" or "identify" or "uncurse" or "leave" or "view" or "status" or "journal" or "codex" or "inspect"))
-        {
-            List<string> actions = ["buy <n>", "sell <n>"];
-            if (_state.PendingShop.Json.TryGetProperty("identify_fraction", out _))
-            {
-                actions.Add("identify <n>");
-            }
-
-            if (_state.PendingShop.Json.TryGetProperty("uncurse_fraction", out _))
-            {
-                actions.Add("uncurse <n>");
-            }
-
-            string options = actions.Count == 2
-                ? $"{actions[0]} or {actions[1]}"
-                : $"{string.Join(", ", actions[..^1])} or {actions[^1]}";
-            facts.Add(new RefusedFact($"leave the shop first, or trade with {options}."));
-            return facts;
-        }
-
-        if (_state.PendingTemple is not null && !plainLook && verb is not ("serve" or "leave" or "view" or "status" or "journal" or "codex" or "inspect"))
-        {
-            facts.Add(new RefusedFact("leave the temple first, or use serve <service> <member>."));
-            return facts;
-        }
-
-        if (_state.PendingTraining is not null && !plainLook && verb is not ("train" or "reclass" or "leave" or "view" or "status" or "journal" or "codex" or "inspect"))
-        {
-            bool canReclass = _rules.Advancement?.Json.TryGetProperty("reclass", out _) == true;
-            facts.Add(new RefusedFact(canReclass
-                ? "leave the trainer first, or use train <member> or reclass <member> <class>."
-                : "leave the trainer first, or use train <member> with level choices."));
-            return facts;
-        }
-
-        if (_state.PendingTavern is not null && !plainLook && verb is not ("add" or "remove" or "swap" or "pool" or "divvy" or "leave" or "view" or "status" or "journal" or "codex" or "inspect"))
-        {
-            facts.Add(new RefusedFact("leave the tavern first, or use add, remove, swap, pool, divvy."));
-            return facts;
-        }
-
         if (OpenGate() is CommandGate gate && !plainLook && !gate.Verbs.Contains(verb) && verb is not ("leave" or "view" or "status" or "journal" or "codex" or "inspect"))
         {
-            facts.Add(new RefusedFact(gate.Refusal));
+            facts.Add(new RefusedFact(gate.Refusal(Context(dice, facts))));
             return facts;
         }
 
@@ -565,12 +524,9 @@ public sealed partial class CampaignRunner
         }
 
         bool leavingPendingService = (verb == "leave" || verb == "bye")
-            && (_state.PendingShop is not null
-                || _state.PendingTemple is not null
-                || _state.PendingTraining is not null
-                || OpenGate() is not null
+            && (OpenGate() is not null
                 || _state.PendingAsk is not null);
-        if (_state.Party.Count == 0 && _state.PendingTavern is null && !leavingPendingService && !plainLook && verb is not ("status" or "choose" or "journal" or "codex" or "inspect"))
+        if (_state.Party.Count == 0 && TavernDomain.StateOf(_state.Domains).Open is null && !leavingPendingService && !plainLook && verb is not ("status" or "choose" or "journal" or "codex" or "inspect"))
         {
             facts.Add(new RefusedFact("the active party is empty; form a party at the tavern first."));
             return facts;
@@ -694,15 +650,6 @@ public sealed partial class CampaignRunner
                     Choose(number, dice, facts);
                     EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                     break;
-                case "buy" when words.Length == 2 && int.TryParse(words[1], out int stock):
-                    Buy(stock, facts);
-                    break;
-                case "buy" when words.Length == 3 && int.TryParse(words[1], out int stockBatch) && int.TryParse(words[2], out int buyQty) && buyQty >= 1:
-                    Buy(stockBatch, facts, buyQty);
-                    break;
-                case "sell" when words.Length == 2 && int.TryParse(words[1], out int carried):
-                    Sell(carried, facts);
-                    break;
                 case "equip" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int equipMember):
                     Equip(equipMember, words[2], facts);
                     break;
@@ -743,14 +690,8 @@ public sealed partial class CampaignRunner
                 case "act" when words.Length == 2:
                     Act(words[1], dice, facts);
                     break;
-                case "identify" when _state.PendingShop is not null && words.Length == 2 && int.TryParse(words[1], out int identifyNumber):
-                    ShopIdentify(identifyNumber, facts);
-                    break;
-                case "identify" when _state.PendingShop is null && words.Length is 2 or 3 && TryResolveMemberToken(_state.Party, words[1], out int identifyMember):
+                case "identify" when ShopDomain.StateOf(_state.Domains).Open is null && words.Length is 2 or 3 && TryResolveMemberToken(_state.Party, words[1], out int identifyMember):
                     Identify(identifyMember, words.Length == 3 ? words[2] : null, dice, facts);
-                    break;
-                case "uncurse" when words.Length == 2 && int.TryParse(words[1], out int uncurseNumber):
-                    ShopUncurse(uncurseNumber, facts);
                     break;
                 case "cast" when words.Skip(1).Any(w => w.Equals("at", StringComparison.OrdinalIgnoreCase) || w.Equals("on", StringComparison.OrdinalIgnoreCase)):
                     if (!TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
@@ -778,68 +719,19 @@ public sealed partial class CampaignRunner
                     Reorder(words[1..], facts);
                     break;
                 case "leave" when words.Length == 1:
-                    if (_state.PendingTemple is not null)
-                    {
-                        LeaveTemple(dice, facts);
-                        EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                    }
-                    else if (_state.PendingTavern is not null)
-                    {
-                        LeaveTavern(dice, facts);
-                    }
-                    else if (OpenGate() is CommandGate openGate)
+                    if (OpenGate() is CommandGate openGate)
                     {
                         openGate.Leave(Context(dice, facts));
-                        EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                     }
                     else if (_state.PendingAsk is not null)
                     {
                         LeaveAsk(dice, facts);
                         EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                     }
-                    else if (_state.PendingTraining is Definition trainer)
-                    {
-                        _state.PendingTraining = null;
-                        facts.Add(new TextFact("The party leaves the trainer."));
-                        if (Next(trainer, "$.next") is Definition next)
-                        {
-                            RunChain(next, dice, facts);
-                        }
-
-                        EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                    }
                     else
                     {
-                        LeaveShop(dice, facts);
-                        EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                        facts.Add(new RefusedFact("there is no shop open."));
                     }
-                    break;
-                case "add" when words.Length == 2 && int.TryParse(words[1], out int rosterAdd):
-                    TavernAdd(rosterAdd, facts);
-                    break;
-                case "remove" when words.Length == 2 && TryResolveMemberToken(_state.Party, words[1], out int partyRemove):
-                    TavernRemove(partyRemove, facts);
-                    break;
-                case "swap" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int swapMember) && int.TryParse(words[2], out int swapRoster):
-                    TavernSwap(swapMember, swapRoster, facts);
-                    break;
-                case "pool" when words.Length == 1:
-                    TavernPool(null, facts);
-                    break;
-                case "pool" when words.Length == 2 && TryResolveMemberToken(_state.Party, words[1], out int poolRecipient):
-                    TavernPool(poolRecipient, facts);
-                    break;
-                case "divvy" when words.Length == 1:
-                    TavernDivvy(facts);
-                    break;
-                case "recover" when words.Length == 1:
-                    Recover(null, facts);
-                    break;
-                case "recover" when words.Length == 2 && int.TryParse(words[1], out int recoverIndex):
-                    Recover(recoverIndex, facts);
-                    break;
-                case "serve" when words.Length == 3 && int.TryParse(words[1], out int service) && TryResolveMemberToken(_state.Party, words[2], out int patient):
-                    Serve(service, patient, dice, facts);
                     break;
                 case "look" when words.Length == 1:
                     facts.Add(Look());
@@ -884,34 +776,8 @@ public sealed partial class CampaignRunner
                     break;
                 case "status" when words.Length == 1:
                     facts.Add(Status());
-                    if (Shop() is ShopFact shop)
-                    {
-                        facts.Add(shop);
-                    }
-
-                    if (Temple() is TempleFact temple)
-                    {
-                        facts.Add(temple);
-                    }
-
-                    if (Training() is TextFact training)
-                    {
-                        facts.Add(training);
-                    }
-
-                    if (Tavern() is TavernFact tavern)
-                    {
-                        facts.Add(tavern);
-                    }
-
                     OpenGate()?.Show(Context(dice, facts));
 
-                    break;
-                case "train" when words.Length >= 2 && TryResolveMemberToken(_state.Party, words[1], out int trainee):
-                    Train(trainee, words[2..], dice, facts);
-                    break;
-                case "reclass" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int reclassMember):
-                    Reclass(reclassMember, words[2], dice, facts);
                     break;
                 case "level" when words.Length >= 2 && TryResolveMemberToken(_state.Party, words[1], out int member):
                     Level(member, words[2..], dice, facts);
@@ -1161,7 +1027,7 @@ public sealed partial class CampaignRunner
     private void CompleteMovementStep(DiceRoller dice, List<PlayFact> facts)
     {
         Lighting.RecordExploredCells();
-        IReadOnlyList<StrandedCharacter> strandedHere = StrandedHere();
+        IReadOnlyList<StrandedCharacter> strandedHere = Tavern.StrandedHere();
         if (strandedHere.Count > 0)
         {
             facts.Add(new StrandedFact(_state.Area.Name, _state.X, _state.Y, strandedHere.Select(entry => entry.Character.Name).ToList()));
@@ -1232,10 +1098,6 @@ public sealed partial class CampaignRunner
             || _state.PendingAsk is not null
             || _state.PendingCheck is not null
             || _state.PendingPay is not null
-            || _state.PendingShop is not null
-            || _state.PendingTemple is not null
-            || _state.PendingTraining is not null
-            || _state.PendingTavern is not null
             || OpenGate() is not null;
     }
 
@@ -1761,22 +1623,6 @@ public sealed partial class CampaignRunner
             case "ask":
                 OpenAsk(evt, facts);
                 return null;
-            case "shop":
-                _state.PendingShop = evt;
-                facts.Add(Shop()!);
-                return null;
-            case "temple":
-                _state.PendingTemple = evt;
-                facts.Add(Temple()!);
-                return null;
-            case "training":
-                _state.PendingTraining = evt;
-                facts.Add(Training()!);
-                return null;
-            case "tavern":
-                _state.PendingTavern = evt;
-                facts.Add(Tavern()!);
-                return null;
             case "pay":
                 return RunPay(evt, dice, facts);
             case "join" or "dismiss":
@@ -2100,7 +1946,7 @@ public sealed partial class CampaignRunner
     }
 
     /// <summary>The level command: takes the levels a character has the experience for, with the choices they need.</summary>
-    private bool Level(int member, string[] options, DiceRoller dice, List<PlayFact> facts, bool trained = false)
+    internal bool Level(int member, string[] options, DiceRoller dice, List<PlayFact> facts, bool trained = false)
     {
         if (member < 1 || member > _state.Party.Count)
         {
@@ -2580,11 +2426,7 @@ public sealed partial class CampaignRunner
     private bool NeedsEmptyPartyWipeFallback() =>
         _state.Party.Count == 0
         && !_state.Ended
-        && _state.PendingTavern is null
         && _state.PendingMenu is null
-        && _state.PendingShop is null
-        && _state.PendingTemple is null
-        && _state.PendingTraining is null
         && OpenGate() is null
         && _state.PendingCheck is null
         && _state.PendingCombat is null;
@@ -2874,7 +2716,7 @@ public sealed partial class CampaignRunner
             sides.Add($"{Facings.Name(side)}: {what}");
         }
 
-        IReadOnlyList<StrandedCharacter> stranded = StrandedHere();
+        IReadOnlyList<StrandedCharacter> stranded = Tavern.StrandedHere();
         if (stranded.Count > 0)
         {
             sides.Add($"Stranded here: {string.Join(", ", stranded.Select(entry => entry.Character.Name))} (use recover)");
@@ -3152,7 +2994,7 @@ public sealed partial class CampaignRunner
             : copy.DisplayName;
     }
 
-    private static string Fact(decimal value) => value.ToString("0.############", System.Globalization.CultureInfo.InvariantCulture);
+    internal static string Fact(decimal value) => value.ToString("0.############", System.Globalization.CultureInfo.InvariantCulture);
 
     internal Value Evaluate(Definition owner, string path, DiceRoller? dice, Definition? scopeArea = null)
     {
@@ -3260,7 +3102,7 @@ public sealed partial class CampaignRunner
         state.Facing = facing;
     }
 
-    private static T Located<T>(Definition owner, string path, Func<T> work)
+    internal static T Located<T>(Definition owner, string path, Func<T> work)
     {
         try
         {

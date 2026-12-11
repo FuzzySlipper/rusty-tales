@@ -1,3 +1,4 @@
+using RustyTales.Core.Domains;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -769,7 +770,7 @@ public sealed class StructuralMutationAndRosterTests
         // Step east into [1, 0] which triggers Gilgamesh's Tavern.
         List<PlayFact> entered = runner.Execute("forward", DeterministicRandom.Shared);
         Assert.Contains(entered, f => f is TavernFact);
-        Assert.NotNull(state.PendingTavern);
+        Assert.NotNull(TavernDomain.StateOf(state.Domains).Open);
 
         // Pool all gold onto member 2 (500 + 250 = 750).
         List<PlayFact> pooled = runner.Execute("pool 2", DeterministicRandom.Shared);
@@ -804,14 +805,14 @@ public sealed class StructuralMutationAndRosterTests
         CampaignState loaded = ReadSave(SaveFile.ToJson(state, set), set);
         Assert.Empty(loaded.Party);
         Assert.Equal(4, loaded.Roster.Count);
-        Assert.Equal("tale:tavern", loaded.PendingTavern!.QualifiedId);
+        Assert.Equal("tale:tavern", TavernDomain.StateOf(loaded.Domains).Open!.QualifiedId);
 
         // Re-add one member and leave cleanly.
         CampaignRunner resumed = new(rules, loaded);
         resumed.Execute("add 1", DeterministicRandom.Shared);
         List<PlayFact> left = resumed.Execute("leave", DeterministicRandom.Shared);
         Assert.Contains(left, f => f is TextFact { Text: "The party leaves the tavern." });
-        Assert.Null(loaded.PendingTavern);
+        Assert.Null(TavernDomain.StateOf(loaded.Domains).Open);
     }
 
     [Fact]
@@ -847,7 +848,7 @@ public sealed class StructuralMutationAndRosterTests
         Assert.Equal(1, stranded.X);
         Assert.Equal(0, stranded.Y);
         Assert.Equal("tale:town", state.Area.QualifiedId);
-        Assert.Equal("tale:tavern", state.PendingTavern?.QualifiedId);
+        Assert.Equal("tale:tavern", TavernDomain.StateOf(state.Domains).Open?.QualifiedId);
         Assert.Contains(wipeFacts, f => f is StrandedFact { Area: "Dungeon Level 1", X: 1, Y: 0 });
         Assert.Contains(wipeFacts, f => f is TavernFact);
 
@@ -990,7 +991,7 @@ public sealed class StructuralMutationAndRosterTests
         classicRunner.Begin(DeterministicRandom.Shared);
         Assert.Equal(15, classicState.Party[0].Attributes["con"]);
         Assert.Equal(2, classicState.Party[0].Age);
-        Assert.NotNull(classicState.PendingTavern);
+        Assert.NotNull(TavernDomain.StateOf(classicState.Domains).Open);
         classicRunner.Execute("add 1", DeterministicRandom.Shared);
         classicRunner.Execute("divvy", DeterministicRandom.Shared);
         Assert.Equal(40, classicState.Party[0].Balances["gold"]);
@@ -1092,7 +1093,7 @@ public sealed class StructuralMutationAndRosterTests
         Assert.Single(state.Stranded);
         Assert.Equal("town", state.Area.Id);
         // Must enter a usable tavern flow instead of permanently stalling with an empty party.
-        Assert.NotNull(state.PendingTavern);
+        Assert.NotNull(TavernDomain.StateOf(state.Domains).Open);
 
         IReadOnlyList<PlayFact> addFacts = runner.Execute("add 1", DeterministicRandom.Shared);
         Assert.DoesNotContain(addFacts, f => f is RefusedFact);
@@ -1101,7 +1102,7 @@ public sealed class StructuralMutationAndRosterTests
 
         IReadOnlyList<PlayFact> leaveFacts = runner.Execute("leave", DeterministicRandom.Shared);
         Assert.DoesNotContain(leaveFacts, f => f is RefusedFact);
-        Assert.Null(state.PendingTavern);
+        Assert.Null(TavernDomain.StateOf(state.Domains).Open);
 
         // Travel back to maze [1, 0] and recover Pip.
         state.Area = rules.Find(DefinitionTypes.Area, "tale:maze", out _)!;
@@ -1166,7 +1167,7 @@ public sealed class StructuralMutationAndRosterTests
         Assert.Single(state.Stranded);
         Assert.Equal("town", state.Area.Id);
         // Even after the terminal entry narration finishes, control must fall back to the hub tavern instead of stranding the player.
-        Assert.NotNull(state.PendingTavern);
+        Assert.NotNull(TavernDomain.StateOf(state.Domains).Open);
 
         IReadOnlyList<PlayFact> addFacts = runner.Execute("add 1", DeterministicRandom.Shared);
         Assert.DoesNotContain(addFacts, f => f is RefusedFact);
@@ -1235,13 +1236,13 @@ public sealed class StructuralMutationAndRosterTests
         IReadOnlyList<PlayFact> wipeFacts = runner.Execute("forward", DeterministicRandom.Shared);
         Assert.Contains(wipeFacts, f => f is StrandedFact);
         Assert.Empty(state.Party);
-        Assert.NotNull(state.PendingShop);
+        Assert.NotNull(ShopDomain.StateOf(state.Domains).Open);
 
         // Leaving the arrival shop with an empty party must be allowed and reach the tavern (via next or fallback).
         IReadOnlyList<PlayFact> leaveShopFacts = runner.Execute("leave", DeterministicRandom.Shared);
         Assert.DoesNotContain(leaveShopFacts, f => f is RefusedFact);
-        Assert.Null(state.PendingShop);
-        Assert.NotNull(state.PendingTavern);
+        Assert.Null(ShopDomain.StateOf(state.Domains).Open);
+        Assert.NotNull(TavernDomain.StateOf(state.Domains).Open);
 
         // Recruit reserve Bryn, leave tavern, return to maze [1, 0], and recover Pip.
         Assert.DoesNotContain(runner.Execute("add 1", DeterministicRandom.Shared), f => f is RefusedFact);

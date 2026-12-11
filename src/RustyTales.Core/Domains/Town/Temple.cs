@@ -1,3 +1,4 @@
+using RustyTales.Core.Campaigns;
 using System.Text.Json;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
@@ -5,13 +6,21 @@ using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
 
-namespace RustyTales.Core.Campaigns;
+namespace RustyTales.Core.Domains;
 
-public sealed partial class CampaignRunner
+/// <summary>A temple: its services and prices, and serving a party member while it is open.</summary>
+public sealed class Temple(CampaignRunner runner)
 {
-    public TempleFact? Temple()
+    private CampaignState State => runner.State;
+
+    private RuleSet Rules => runner.Rules;
+
+    /// <summary>The open temple event, saved in the <see cref="TempleDomain"/> section.</summary>
+    private OpenEvent Opened => TempleDomain.StateOf(State.Domains);
+
+    public TempleFact? Snapshot()
     {
-        if (_state.PendingTemple is not Definition temple)
+        if (Opened.Open is not Definition temple)
         {
             return null;
         }
@@ -21,8 +30,8 @@ public sealed partial class CampaignRunner
         foreach (JsonElement service in temple.Json.GetProperty("services").EnumerateArray())
         {
             string path = $"$.services[{index}].cost";
-            Definition currency = _rules.Reference(temple, $"$.services[{index}].currency");
-            services.Add(new TempleOffer(index + 1, service.GetProperty("label").GetString()!, currency, _state.Party
+            Definition currency = Rules.Reference(temple, $"$.services[{index}].currency");
+            services.Add(new TempleOffer(index + 1, service.GetProperty("label").GetString()!, currency, State.Party
                 .Select(character => ServicePrice(temple, path, character)).ToList()));
             index++;
         }
@@ -30,9 +39,9 @@ public sealed partial class CampaignRunner
         return new TempleFact(temple.Json.GetProperty("text").GetString()!, services);
     }
 
-    private decimal ServicePrice(Definition owner, string path, Character character)
+    internal decimal ServicePrice(Definition owner, string path, Character character)
     {
-        return Located(owner, path, () =>
+        return CampaignRunner.Located(owner, path, () =>
         {
             decimal price = EvaluateFor(owner, path, character, null).Number;
             if (price < 0)
@@ -44,45 +53,45 @@ public sealed partial class CampaignRunner
         });
     }
 
-    private Kernel.Expressions.Value EvaluateFor(Definition owner, string path, Character character, DiceRoller? dice)
+    internal Kernel.Expressions.Value EvaluateFor(Definition owner, string path, Character character, DiceRoller? dice)
     {
-        Evaluator evaluator = new(_rules, dice);
-        return evaluator.Evaluate(_rules.Expression(owner, path), SceneScope(character.ToCreature()));
+        Evaluator evaluator = new(Rules, dice);
+        return evaluator.Evaluate(Rules.Expression(owner, path), runner.SceneScope(character.ToCreature()));
     }
 
-    private bool CanPay(Definition owner, string label, Definition currency, decimal price, List<PlayFact> facts)
+    internal bool CanPay(Definition owner, string label, Definition currency, decimal price, List<PlayFact> facts)
     {
-        bool canPay = Located(owner, "$", () => CurrencyLedger.CanPay(_state.Party, currency.Id, price, _rules.CurrencyExchange));
-        if (_state.Party.Count == 0 || !canPay)
+        bool canPay = CampaignRunner.Located(owner, "$", () => CurrencyLedger.CanPay(State.Party, currency.Id, price, Rules.CurrencyExchange));
+        if (State.Party.Count == 0 || !canPay)
         {
-            decimal balance = Located(owner, "$", () => CurrencyLedger.EquivalentTotal(_state.Party, currency.Id, _rules.CurrencyExchange));
-            facts.Add(new RefusedFact($"{label} costs {Fact(price)} {currency.Name.ToLowerInvariant()}; the party has {Fact(balance)}."));
+            decimal balance = CampaignRunner.Located(owner, "$", () => CurrencyLedger.EquivalentTotal(State.Party, currency.Id, Rules.CurrencyExchange));
+            facts.Add(new RefusedFact($"{label} costs {CampaignRunner.Fact(price)} {currency.Name.ToLowerInvariant()}; the party has {CampaignRunner.Fact(balance)}."));
             return false;
         }
 
         return true;
     }
 
-    private void Serve(int number, int member, DiceRoller dice, List<PlayFact> facts)
+    internal void Serve(int number, int member, DiceRoller dice, List<PlayFact> facts)
     {
-        if (_state.PendingTemple is not Definition temple)
+        if (Opened.Open is not Definition temple)
         {
             facts.Add(new RefusedFact("there is no temple open."));
             return;
         }
 
         JsonElement services = temple.Json.GetProperty("services");
-        if (number < 1 || number > services.GetArrayLength() || member < 1 || member > _state.Party.Count)
+        if (number < 1 || number > services.GetArrayLength() || member < 1 || member > State.Party.Count)
         {
             facts.Add(new RefusedFact("choose a listed service and party member: serve <service> <member>."));
             return;
         }
 
-        Character character = _state.Party[member - 1];
+        Character character = State.Party[member - 1];
         string path = $"$.services[{number - 1}]";
         string label = services[number - 1].GetProperty("label").GetString()!;
         decimal price = ServicePrice(temple, $"{path}.cost", character);
-        Definition currency = _rules.Reference(temple, $"{path}.currency");
+        Definition currency = Rules.Reference(temple, $"{path}.currency");
         if (!CanPay(temple, label, currency, price, facts))
         {
             return;
@@ -91,22 +100,22 @@ public sealed partial class CampaignRunner
         int before = dice.Rolls.Count;
         JsonElement operations = services[number - 1].GetProperty("operations");
         List<PlayFact> serviceFacts = [];
-        ApplySceneOperations(temple, $"{path}.operations", operations, character, member, dice, serviceFacts, null, quietBasic: true);
+        runner.ApplySceneOperations(temple, $"{path}.operations", operations, character, member, dice, serviceFacts, null, quietBasic: true);
 
-        CurrencyLedger.Pay(_state.Party, currency.Id, price, _rules.CurrencyExchange);
-        facts.Add(new TextFact($"{character.Name} receives {label} for {Fact(price)} {currency.Name.ToLowerInvariant()}.") { Rolls = serviceFacts.Count == 0 ? dice.Rolls.Skip(before).ToList() : [] });
+        CurrencyLedger.Pay(State.Party, currency.Id, price, Rules.CurrencyExchange);
+        facts.Add(new TextFact($"{character.Name} receives {label} for {CampaignRunner.Fact(price)} {currency.Name.ToLowerInvariant()}.") { Rolls = serviceFacts.Count == 0 ? dice.Rolls.Skip(before).ToList() : [] });
         facts.AddRange(serviceFacts);
-        facts.Add(Temple()!);
+        facts.Add(Snapshot()!);
     }
 
-    private void LeaveTemple(DiceRoller dice, List<PlayFact> facts)
+    internal void LeaveTemple(DiceRoller dice, List<PlayFact> facts)
     {
-        Definition temple = _state.PendingTemple!;
-        _state.PendingTemple = null;
+        Definition temple = Opened.Open!;
+        Opened.Open = null;
         facts.Add(new TextFact("The party leaves the temple."));
-        if (Next(temple, "$.next") is Definition next)
+        if (runner.Next(temple, "$.next") is Definition next)
         {
-            RunChain(next, dice, facts);
+            runner.RunChain(next, dice, facts);
         }
     }
 }

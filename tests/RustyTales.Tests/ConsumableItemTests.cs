@@ -1,3 +1,4 @@
+using RustyTales.Core.Domains;
 using System.Text;
 using System.Text.Json;
 using Rusty.Engine;
@@ -133,7 +134,7 @@ public sealed class ConsumableItemTests
             Assert.Contains(runner.Execute("use 1 rules:draught", new EngineRandom(engine.Random)), fact => fact is SceneConditionFact { Applied: true });
             Assert.Equal(1, party[0].ConditionExpiryDays[condition]);
 
-            state.PendingTemple = temple;
+            TempleDomain.StateOf(state.Domains).Open = temple;
             List<PlayFact> facts = runner.Execute("serve 1 1", new EngineRandom(engine.Random));
             Assert.Contains(facts, fact => fact is TextFact { Text: "A receives Cure for 1 gold." });
             Assert.DoesNotContain(condition, party[0].Conditions);

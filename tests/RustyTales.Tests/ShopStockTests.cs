@@ -1,3 +1,4 @@
+using RustyTales.Core.Domains;
 using System.Text;
 using Rusty.Engine.Testing;
 using RustyTales.Core.Campaigns;
@@ -31,22 +32,22 @@ public sealed class ShopStockTests
         host.Call(engine =>
         {
             runner.Begin(new EngineRandom(engine.Random));
-            ShopFact opening = runner.Shop()!;
+            ShopFact opening = runner.Shop.Snapshot()!;
             ShopOffer offer = Assert.Single(opening.Stock);
             Assert.Equal(2m, offer.Remaining);
             Assert.Equal(5m, opening.MaxBuyValue);
             Assert.Equal("rules:silver", opening.BuyingCurrency!.QualifiedId);
 
             runner.Execute("buy 1", new EngineRandom(engine.Random));
-            Assert.Equal(1m, runner.Shop()!.Stock[0].Remaining);
+            Assert.Equal(1m, runner.Shop.Snapshot()!.Stock[0].Remaining);
             Assert.Single(state.Inventory);
             Assert.Equal(7m, party.Sum(member => member.Balances["silver"]));
 
             runner.Execute("buy 1", new EngineRandom(engine.Random));
-            Assert.Equal(0m, runner.Shop()!.Stock[0].Remaining);
+            Assert.Equal(0m, runner.Shop.Snapshot()!.Stock[0].Remaining);
             Assert.Equal(2, state.Inventory.Count);
             decimal silverBeforeSoldOut = party.Sum(member => member.Balances["silver"]);
-            Assert.Contains("0 left", runner.Shop()!.Describe(), StringComparison.Ordinal);
+            Assert.Contains("0 left", runner.Shop.Snapshot()!.Describe(), StringComparison.Ordinal);
 
             Assert.IsType<RefusedFact>(Assert.Single(runner.Execute("buy 1", new EngineRandom(engine.Random))));
             Assert.Equal(silverBeforeSoldOut, party.Sum(member => member.Balances["silver"]));
@@ -57,7 +58,7 @@ public sealed class ShopStockTests
             CampaignState restored = SaveFile.Read(Encoding.UTF8.GetBytes(saved), "stock.json", set, problems)!;
             Assert.Empty(problems);
             runner = new CampaignRunner(set.Rules, restored);
-            Assert.Equal(0m, runner.Shop()!.Stock[0].Remaining);
+            Assert.Equal(0m, runner.Shop.Snapshot()!.Stock[0].Remaining);
             Assert.IsType<RefusedFact>(Assert.Single(runner.Execute("buy 1", new EngineRandom(engine.Random))));
             Assert.Equal(2, restored.Inventory.Count);
         });
@@ -81,7 +82,7 @@ public sealed class ShopStockTests
         {
             runner.Begin(new EngineRandom(engine.Random));
             Assert.IsType<RefusedFact>(Assert.Single(runner.Execute("buy 1", new EngineRandom(engine.Random))));
-            Assert.Equal(2m, runner.Shop()!.Stock[0].Remaining);
+            Assert.Equal(2m, runner.Shop.Snapshot()!.Stock[0].Remaining);
             Assert.Empty(state.Inventory);
             Assert.Equal(0m, party.Sum(member => member.Balances.GetValueOrDefault("silver")));
         });
@@ -107,7 +108,7 @@ public sealed class ShopStockTests
         host.Call(engine =>
         {
             runner.Begin(new EngineRandom(engine.Random));
-            ShopFact opening = runner.Shop()!;
+            ShopFact opening = runner.Shop.Snapshot()!;
             Assert.Equal([0.75m, 25m], opening.Carried.Select(offer => offer.Price));
             Assert.Equal([true, false], opening.Carried.Select(offer => offer.Sellable));
             Assert.Contains("cannot sell", opening.Describe(), StringComparison.Ordinal);

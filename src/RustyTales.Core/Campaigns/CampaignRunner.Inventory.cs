@@ -45,7 +45,7 @@ public sealed partial class CampaignRunner
     }
 
     /// <summary>One carried copy, where it is, and how to take or replace it.</summary>
-    private sealed record Held(ItemCopy Copy, string? Holder, bool IsEquipped, Action Take, Action<ItemCopy> Replace)
+    internal sealed record Held(ItemCopy Copy, string? Holder, bool IsEquipped, Action Take, Action<ItemCopy> Replace)
     {
         public Definition Item => Copy.Item;
     }
@@ -55,7 +55,7 @@ public sealed partial class CampaignRunner
     /// shared pack, then each member's own pack and equipment. Taking one
     /// changes the places after it, so look again after each take.
     /// </summary>
-    private IEnumerable<Held> Holdings()
+    internal IEnumerable<Held> Holdings()
     {
         for (int cell = 0; cell < _state.Inventory.CopyCells.Count; cell++)
         {

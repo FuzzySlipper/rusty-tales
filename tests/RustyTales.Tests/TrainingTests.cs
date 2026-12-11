@@ -1,3 +1,4 @@
+using RustyTales.Core.Domains;
 using System.Text;
 using Rusty.Engine;
 using Rusty.Engine.Testing;
@@ -39,7 +40,7 @@ public sealed class TrainingTests
             character.Balances["gold"] = 10000;
             Definition campaign = set.Rules!.Find(DefinitionTypes.Campaign, "crypt", out _)!;
             CampaignState state = CampaignRunner.NewState(set.Rules!, campaign, [character], 1);
-            state.PendingTraining = set.Rules!.Find(DefinitionTypes.Event, "trainer", out _)!;
+            TrainingDomain.StateOf(state.Domains).Open = set.Rules!.Find(DefinitionTypes.Event, "trainer", out _)!;
             CampaignRunner runner = new(set.Rules!, state);
 
             Assert.IsType<RefusedFact>(Assert.Single(runner.Execute("train 1", new EngineRandom(engine.Random))));
@@ -80,7 +81,7 @@ public sealed class TrainingTests
         Assert.Empty(set.Diagnostics);
         var party = ShopTests.Party(modules, campaign, set);
         CampaignState state = CampaignRunner.NewState(set.Rules!, set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!, party, 1);
-        state.PendingTraining = set.Rules!.Find(DefinitionTypes.Event, "trainer", out _)!;
+        TrainingDomain.StateOf(state.Domains).Open = set.Rules!.Find(DefinitionTypes.Event, "trainer", out _)!;
         CampaignRunner runner = new(set.Rules!, state);
         decimal gold = party.Sum(character => character.Balances["gold"]);
         using EngineTestHost host = EngineTestHost.Create();
@@ -132,7 +133,7 @@ public sealed class TrainingTests
             CampaignState saved = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(runner.State, set)), "save", set, problems)!;
             Assert.Empty(problems);
             Assert.Equal(4, saved.ElapsedDays);
-            Assert.Equal("trainer", saved.PendingTraining!.Id);
+            Assert.Equal("trainer", TrainingDomain.StateOf(saved.Domains).Open!.Id);
             Assert.Equal(3, saved.Party[0].Level);
         });
     }

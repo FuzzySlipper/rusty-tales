@@ -261,7 +261,7 @@ public sealed partial class CampaignRunner
         }
     }
 
-    private void ExpireConditions(List<PlayFact> facts)
+    internal void ExpireConditions(List<PlayFact> facts)
     {
         for (int index = 0; index < _state.Party.Count; index++)
         {

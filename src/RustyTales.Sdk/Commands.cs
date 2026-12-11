@@ -72,21 +72,22 @@ public abstract class Command<TPayload> : ICommand
 /// <summary>
 /// A place a domain holds the player in until they leave it, such as a vault:
 /// while it is open, only its own verbs and the ones every place allows are
-/// taken, and anything else is refused with <paramref name="Refusal"/>. The
+/// taken, and anything else is refused with what <paramref name="Refusal"/> says. The
 /// host's <c>leave</c> closes it through <paramref name="Leave"/>.
 /// </summary>
 /// <param name="Kind">What the place is, for turn summaries: <c>vault</c>.</param>
 /// <param name="Title">How a summary names it: <c>Vault</c>.</param>
 /// <param name="Verbs">The verbs taken while it is open, besides <c>leave</c>.</param>
+/// <param name="Refusal">Why another verb is refused while it is open, naming the ones it takes.</param>
 /// <param name="Open">The definition that opened it, or null while it is closed.</param>
 /// <param name="Close">Closes it without running anything, when the host resets the game's waiting state.</param>
-/// <param name="Leave">Leaves it the way the player does, running whatever follows.</param>
+/// <param name="Leave">Leaves it the way the player does, running whatever follows; it may refuse and stay open.</param>
 /// <param name="Show">Reports what the open place shows, for <c>status</c>.</param>
 public sealed record CommandGate(
     string Kind,
     string Title,
     IReadOnlyList<string> Verbs,
-    string Refusal,
+    Func<DomainContext, string> Refusal,
     Func<DomainState, IDefinition?> Open,
     Action<DomainState> Close,
     Action<DomainContext> Leave,

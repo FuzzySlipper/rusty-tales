@@ -400,7 +400,7 @@ internal sealed class PartyTable
             return null;
         }
 
-        if (CharacterVerbs.Contains(verb) || (verb == "identify" && session.Runner?.State.PendingShop is null))
+        if (CharacterVerbs.Contains(verb) || (verb == "identify" && (session.Runner is null || RustyTales.Core.Domains.ShopDomain.StateOf(session.Runner.State.Domains).Open is null)))
         {
             IReadOnlyList<RustyTales.Core.Characters.Character> party = session.Runner?.State.Party ?? [];
             return words.Length > 1 && CampaignRunner.TryResolveMemberToken(party, words[1], out int number) && Owns(member, number - 1)
