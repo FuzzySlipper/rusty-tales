@@ -16,7 +16,7 @@ public sealed record ActiveObjectVerb(
     bool Available,
     string? Hint);
 
-/// <summary>One active interactive adventure object currently within reach of the party.</summary>
+/// <summary>One active interactive adventure object in the current area.</summary>
 public sealed record ActiveAreaObject(
     int Index,
     string Id,
@@ -25,7 +25,8 @@ public sealed record ActiveAreaObject(
     int Y,
     Facing? Direction,
     Definition? Sprite,
-    IReadOnlyList<ActiveObjectVerb> Verbs);
+    IReadOnlyList<ActiveObjectVerb> Verbs,
+    bool InReach = true);
 
 public sealed partial class CampaignRunner
 {
@@ -47,6 +48,7 @@ public sealed partial class CampaignRunner
         string Name,
         int X,
         int Y,
+        bool InReach,
         Facing? Direction,
         JsonElement Json,
         Definition? Sprite);
@@ -95,7 +97,45 @@ public sealed partial class CampaignRunner
                 entry.Y,
                 entry.Direction,
                 entry.Sprite,
-                verbs));
+                verbs,
+                InReach: true));
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Returns all active <c>area.objects</c> entries in the current area, marking whether each
+    /// is within reach and populating verbs for reachable objects. Callers applying fog-of-war
+    /// or lighting filter on <see cref="ActiveAreaObject.X"/> and <see cref="ActiveAreaObject.Y"/>.
+    /// </summary>
+    public IReadOnlyList<ActiveAreaObject> VisibleObjects()
+    {
+        if (IsDarkAtParty())
+        {
+            return [];
+        }
+
+        List<AreaObjectEntry> active = ActiveObjectsInArea(_state.Area, reachableOnly: false);
+        if (active.Count == 0)
+        {
+            return [];
+        }
+
+        List<ActiveAreaObject> result = new(active.Count);
+        foreach (AreaObjectEntry entry in active)
+        {
+            IReadOnlyList<ActiveObjectVerb> verbs = entry.InReach ? ActiveVerbsOf(entry) : [];
+            result.Add(new ActiveAreaObject(
+                entry.Index,
+                entry.Id,
+                entry.Name,
+                entry.X,
+                entry.Y,
+                entry.Direction,
+                entry.Sprite,
+                verbs,
+                entry.InReach));
         }
 
         return result;
@@ -146,7 +186,7 @@ public sealed partial class CampaignRunner
             Definition? sprite = obj.TryGetProperty("sprite", out _)
                 ? _rules.Reference(area, $"{path}.sprite")
                 : null;
-            result.Add(new AreaObjectEntry(index, id, name, ox, oy, direction, obj, sprite));
+            result.Add(new AreaObjectEntry(index, id, name, ox, oy, inReach, direction, obj, sprite));
             index++;
         }
 
@@ -477,7 +517,7 @@ public sealed partial class CampaignRunner
         }
 
         List<AreaObjectEntry> reachable = ActiveObjectsInArea(_state.Area, reachableOnly: true);
-        AreaObjectEntry? matched = FindMatchingObject(reachable, parsed.ObjectToken);
+        AreaObjectEntry? matched = FindMatchingObject(reachable, parsed);
         if (matched is null)
         {
             if (!reportNearMiss)
@@ -486,7 +526,7 @@ public sealed partial class CampaignRunner
             }
 
             List<AreaObjectEntry> allActive = ActiveObjectsInArea(_state.Area, reachableOnly: false);
-            AreaObjectEntry? distant = FindMatchingObject(allActive, parsed.ObjectToken);
+            AreaObjectEntry? distant = FindMatchingObject(allActive, parsed);
             if (distant is not null)
             {
                 facts.Add(new RefusedFact($"{distant.Name} is too far away; move closer first."));
@@ -503,6 +543,27 @@ public sealed partial class CampaignRunner
 
         ExecuteObjectVerb(matched, parsed, dice, facts);
         return true;
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when <paramref name="rawCommand"/> is a valid
+    /// <c>give &lt;item&gt; to &lt;obj&gt;</c> phrase targeting an active object in reach,
+    /// allowing an open <c>ask</c> conversation to close smoothly instead of blocking hand-ins.
+    /// </summary>
+    private bool CanAutoCloseAskForGive(string rawCommand)
+    {
+        if (_state.Party.Count == 0 || IsDarkAtParty())
+        {
+            return false;
+        }
+
+        if (ParseVerbCommand(rawCommand) is not ParsedVerbCommand { Verb: "give" } parsed)
+        {
+            return false;
+        }
+
+        List<AreaObjectEntry> reachable = ActiveObjectsInArea(_state.Area, reachableOnly: true);
+        return FindMatchingObject(reachable, parsed) is not null;
     }
 
     private ParsedVerbCommand? ParseVerbCommand(string rawCommand)
@@ -694,9 +755,9 @@ public sealed partial class CampaignRunner
         return sb.ToString().Trim();
     }
 
-    private static AreaObjectEntry? FindMatchingObject(IReadOnlyList<AreaObjectEntry> objects, string rawToken)
+    private AreaObjectEntry? FindMatchingObject(IReadOnlyList<AreaObjectEntry> objects, ParsedVerbCommand parsed)
     {
-        string token = NormalizeNoun(rawToken);
+        string token = NormalizeNoun(parsed.ObjectToken);
         if (token.Length == 0)
         {
             return null;
@@ -706,7 +767,13 @@ public sealed partial class CampaignRunner
         int bestScore = 0;
         foreach (AreaObjectEntry entry in objects)
         {
-            int score = ScoreObjectMatch(entry, token);
+            int nounScore = ScoreObjectMatch(entry, token);
+            if (nounScore <= 0)
+            {
+                continue;
+            }
+
+            int score = nounScore + ScoreVerbAffinity(entry, parsed);
             if (score > bestScore)
             {
                 bestScore = score;
@@ -715,6 +782,46 @@ public sealed partial class CampaignRunner
         }
 
         return best;
+    }
+
+    private int ScoreVerbAffinity(AreaObjectEntry entry, ParsedVerbCommand parsed)
+    {
+        if (parsed.Verb == "look" || !entry.Json.TryGetProperty("verbs", out JsonElement verbs))
+        {
+            return 0;
+        }
+
+        int bonus = 0;
+        int idx = 0;
+        foreach (JsonElement rule in verbs.EnumerateArray())
+        {
+            string rulePath = $"$.objects[{entry.Index}].verbs[{idx}]";
+            if (IsVerbRuleActive(_state.Area, entry, idx, rule, rulePath) && RuleMatchesVerb(rule, parsed.Verb))
+            {
+                bonus = Math.Max(bonus, 50);
+                if (parsed.ItemToken is not null && rule.TryGetProperty("requires_item", out _))
+                {
+                    Definition item = _rules.Reference(_state.Area, $"{rulePath}.requires_item");
+                    if (MatchesDefinitionToken(parsed.ItemToken, item))
+                    {
+                        return 100;
+                    }
+                }
+
+                if (parsed.SpellToken is not null && rule.TryGetProperty("requires_spell", out _))
+                {
+                    Definition spell = _rules.Reference(_state.Area, $"{rulePath}.requires_spell");
+                    if (MatchesDefinitionToken(parsed.SpellToken, spell))
+                    {
+                        return 100;
+                    }
+                }
+            }
+
+            idx++;
+        }
+
+        return bonus;
     }
 
     private static int ScoreObjectMatch(AreaObjectEntry entry, string normalizedToken)
@@ -796,7 +903,15 @@ public sealed partial class CampaignRunner
             string choices = availableVerbs.Count > 0
                 ? $" Try: {string.Join(", ", availableVerbs.Select(v => v.Command).Distinct())}."
                 : "";
-            facts.Add(new RefusedFact($"you can't {parsed.Verb} {entry.Name}.{choices}"));
+            string actionPhrase = parsed.Verb switch
+            {
+                "give" when parsed.ItemToken is not null => $"give '{parsed.ItemToken}' to {entry.Name}",
+                "throw" when parsed.ItemToken is not null => $"throw '{parsed.ItemToken}' at {entry.Name}",
+                "use" when parsed.ItemToken is not null => $"use '{parsed.ItemToken}' on {entry.Name}",
+                "cast" when parsed.SpellToken is not null => $"cast '{parsed.SpellToken}' at {entry.Name}",
+                _ => $"{parsed.Verb} {entry.Name}",
+            };
+            facts.Add(new RefusedFact($"you can't {actionPhrase}.{choices}"));
             return;
         }
 

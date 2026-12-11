@@ -364,6 +364,113 @@ public sealed class AdventureParserTests
         Assert.Contains(freeView.OfType<ItemsFact>(), f => f.Given && f.Item.Id == "gold_ring");
     }
 
+    [Fact]
+    public void VisibleObjectsTalkPrepositionGiveDuringAskAndPostEndJournalWorkCleanly()
+    {
+        using TempModules modules = new();
+        string campaign = WriteAdventureFixture(modules);
+        string gladePath = Path.Combine(modules.Root, "vale", "glade.json");
+        File.WriteAllText(gladePath, File.ReadAllText(gladePath).Replace("\"name\": \"Healer\"", "\"name\": \"Healer Maren\"", StringComparison.Ordinal));
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root]);
+        Assert.Empty(set.Diagnostics);
+
+        Definition campDef = set.Rules!.Find(DefinitionTypes.Campaign, "vale", out _)!;
+        Character hero = CreateHero(set, "Robin", "thief", climbBonus: 0, throwBonus: 0, magicBonus: 0);
+        CampaignState state = CampaignRunner.NewState(set.Rules, campDef, [hero], 43);
+        CampaignRunner runner = new(set.Rules, state);
+        ITalesRandom random = DeterministicRandom.Shared;
+
+        // 1. VisibleObjects lists reachable objects with verbs and distant objects with InReach=false and empty verbs.
+        state.X = 2;
+        state.Y = 0;
+        IReadOnlyList<ActiveAreaObject> distantView = runner.VisibleObjects();
+        ActiveAreaObject oakDistant = Assert.Single(distantView, o => o.Id == "healer_oak");
+        Assert.False(oakDistant.InReach);
+        Assert.Empty(oakDistant.Verbs);
+        Assert.Empty(runner.ObjectsInReach());
+
+        // Distant built-in verb (`read` / `pick` / `force`) reports "too far away" instead of "is not a direction".
+        IReadOnlyList<PlayFact> distantPick = runner.Execute("pick strongbox", random);
+        Assert.Contains(distantPick.OfType<RefusedFact>(), r => r.Reason.Contains("too far away", StringComparison.Ordinal));
+
+        // 2. Move adjacent to Healer Maren at [0, 1] (`talk to maren` and `talk maren` both work via whole-word + preposition strip).
+        state.X = 0;
+        state.Y = 0;
+        IReadOnlyList<PlayFact> talkFacts = runner.Execute("talk to maren", random);
+        Assert.DoesNotContain(talkFacts, f => f is RefusedFact);
+        Assert.NotNull(state.PendingAsk);
+
+        // 3. `give <item> to <obj>` auto-closes an active PendingAsk conversation and executes cleanly.
+        Definition goldRing = set.Rules.Find(DefinitionTypes.Item, "gold_ring", out _)!;
+        state.Inventory.Add(goldRing);
+        IReadOnlyList<PlayFact> giveDuringTalk = runner.Execute("give gold_ring to healer", random);
+        Assert.Null(state.PendingAsk);
+        Assert.DoesNotContain(giveDuringTalk, f => f is RefusedFact);
+        Assert.True(state.Variables["ring_returned"].Boolean);
+
+        // 4. After ring_returned is true, giving another item emits natural "can't give '<item>' to <object>" refusal text.
+        IReadOnlyList<PlayFact> extraGive = runner.Execute("give rock to healer", random);
+        Assert.Contains(extraGive.OfType<RefusedFact>(), r =>
+            r.Reason.Contains("can't give 'rock' to Healer's Counter", StringComparison.Ordinal));
+
+        // 5. After campaign ends, read-only `journal` and `codex` still work while `forward` and `status` refuse.
+        state.Ended = true;
+        IReadOnlyList<PlayFact> endedJournal = runner.Execute("journal", random);
+        Assert.DoesNotContain(endedJournal, f => f is RefusedFact);
+        Assert.Contains(endedJournal.OfType<TextFact>(), t => t.Text.Contains("[ENDED]", StringComparison.Ordinal));
+
+        IReadOnlyList<PlayFact> endedCodex = runner.Execute("codex", random);
+        Assert.DoesNotContain(endedCodex, f => f is RefusedFact);
+
+        IReadOnlyList<PlayFact> endedMove = runner.Execute("forward", random);
+        Assert.Contains(endedMove.OfType<RefusedFact>(), r => r.Reason.Contains("the adventure has ended", StringComparison.Ordinal));
+
+        IReadOnlyList<PlayFact> endedStatus = runner.Execute("status", random);
+        Assert.Contains(endedStatus.OfType<RefusedFact>(), r => r.Reason.Contains("the adventure has ended", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void VerbAwareObjectDisambiguationPrefersObjectThatAcceptsGiveAndItem()
+    {
+        using TempModules modules = new();
+        string campaign = WriteAdventureFixture(modules);
+        // Add a second object at [0, 0] with exact id "healer" that only supports `look`, while `healer_counter` accepts `give gold_ring`.
+        string areasPath = Path.Combine(modules.Root, "vale", "glade.json");
+        string areasJson = File.ReadAllText(areasPath);
+        areasJson = areasJson.Replace(
+            "\"id\": \"healer_counter\"",
+            """
+            "id": "healer", "name": "Healer's Basket", "at": [0, 0],
+                  "description": "A decorative basket of herbs."
+                },
+                {
+                  "id": "healer_counter"
+            """,
+            StringComparison.Ordinal);
+        File.WriteAllText(areasPath, areasJson);
+
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root]);
+        Assert.Empty(set.Diagnostics);
+
+        Definition campDef = set.Rules!.Find(DefinitionTypes.Campaign, "vale", out _)!;
+        Character hero = CreateHero(set, "Robin", "thief", climbBonus: 0, throwBonus: 0, magicBonus: 0);
+        CampaignState state = CampaignRunner.NewState(set.Rules, campDef, [hero], 51);
+        CampaignRunner runner = new(set.Rules, state);
+        ITalesRandom random = DeterministicRandom.Shared;
+
+        Definition goldRing = set.Rules.Find(DefinitionTypes.Item, "gold_ring", out _)!;
+        state.Inventory.Add(goldRing);
+
+        // `look at healer` still picks the exact-id object ("Healer's Basket").
+        IReadOnlyList<PlayFact> lookFacts = runner.Execute("look at healer", random);
+        Assert.Contains(lookFacts.OfType<TextFact>(), t => t.Text.Contains("decorative basket", StringComparison.Ordinal));
+
+        // `give gold_ring to healer` prefers `healer_counter` because it actually accepts `give gold_ring`.
+        IReadOnlyList<PlayFact> giveFacts = runner.Execute("give gold_ring to healer", random);
+        Assert.DoesNotContain(giveFacts, f => f is RefusedFact);
+        Assert.True(state.Variables["ring_returned"].Boolean);
+    }
+
     private static string WriteAdventureFixture(TempModules modules)
     {
         modules.Module("rules", "ruleset");

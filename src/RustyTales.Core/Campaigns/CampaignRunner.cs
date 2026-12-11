@@ -440,13 +440,33 @@ public sealed partial class CampaignRunner
     {
         List<PlayFact> facts = [];
         string[] words = command.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        string verb = words.Length == 0 ? "" : words[0].ToLowerInvariant();
         if (_state.Ended)
         {
+            if (verb == "journal")
+            {
+                if (words.Length == 1)
+                {
+                    ShowJournal(facts);
+                }
+                else
+                {
+                    ShowCodex(string.Join(" ", words[1..]), facts);
+                }
+
+                return facts;
+            }
+
+            if (verb == "codex")
+            {
+                ShowCodex(words.Length > 1 ? string.Join(" ", words[1..]) : null, facts);
+                return facts;
+            }
+
             facts.Add(new RefusedFact("the adventure has ended."));
             return facts;
         }
 
-        string verb = words.Length == 0 ? "" : words[0].ToLowerInvariant();
         bool plainLook = verb == "look" && words.Length == 1;
         if (_state.PendingCombat is not null && !plainLook && verb != "status")
         {
@@ -511,8 +531,16 @@ public sealed partial class CampaignRunner
 
         if (_state.PendingAsk is not null && !plainLook && verb is not ("ask" or "tell" or "bye" or "leave" or "view" or "status" or "journal" or "codex" or "inspect"))
         {
-            facts.Add(new RefusedFact("finish talking first: use ask <topic> or bye."));
-            return facts;
+            if (verb == "give" && CanAutoCloseAskForGive(command))
+            {
+                _state.PendingAsk = null;
+                _state.DiscoveredAskKeywords.Clear();
+            }
+            else
+            {
+                facts.Add(new RefusedFact("finish talking first: use ask <topic> or bye."));
+                return facts;
+            }
         }
 
         bool leavingPendingService = (verb == "leave" || verb == "bye")
@@ -626,7 +654,7 @@ public sealed partial class CampaignRunner
             case "interact" or "read" or "press" or "pull" or "examine":
                 if (words.Length >= 2
                     && !Facings.TryParse(words[1], out _)
-                    && TryExecuteVerbNoun(command, dice, facts, reportNearMiss: false))
+                    && TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
                 {
                     EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                     break;
@@ -637,7 +665,7 @@ public sealed partial class CampaignRunner
                     Interact(words.Length == 2 ? words[1] : null, dice, facts);
                     EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                 }
-                else if (!TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
+                else
                 {
                     facts.Add(new RefusedFact($"there is nothing matching '{string.Join(" ", words[1..])}' to {verb} here."));
                 }
@@ -646,7 +674,7 @@ public sealed partial class CampaignRunner
             case "open" or "pick" or "force":
                 if (words.Length >= 2
                     && !Facings.TryParse(words[1], out _)
-                    && TryExecuteVerbNoun(command, dice, facts, reportNearMiss: false))
+                    && TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
                 {
                     EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                     break;
@@ -656,7 +684,7 @@ public sealed partial class CampaignRunner
                 {
                     Open(words[0], words.Length == 2 ? words[1] : null, dice, facts);
                 }
-                else if (!TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
+                else
                 {
                     facts.Add(new RefusedFact($"there is nothing matching '{string.Join(" ", words[1..])}' to {verb} here."));
                 }

@@ -334,22 +334,34 @@ internal static partial class SessionProjection
                 ["direction"] = i.Direction is Facing d ? Facings.Name(d) : null,
                 ["command"] = i.Command,
             }).ToArray());
-            projection["objects"] = new JsonArray(runner.ObjectsInReach().Select(obj => (JsonNode)new JsonObject
-            {
-                ["id"] = obj.Id,
-                ["name"] = obj.Name,
-                ["x"] = obj.X,
-                ["y"] = obj.Y,
-                ["direction"] = obj.Direction is Facing d ? Facings.Name(d) : null,
-                ["verbs"] = new JsonArray(obj.Verbs.Select(v => (JsonNode)new JsonObject
+            projection["objects"] = new JsonArray(runner.VisibleObjects()
+                .Where(obj => !runner.IsDarkAtParty()
+                    && runner.IsCellVisible(obj.X, obj.Y, lighting)
+                    && mapVisibility.IsVisible(obj.X, obj.Y))
+                .Select(obj =>
                 {
-                    ["verb"] = v.Verb,
-                    ["label"] = v.Label,
-                    ["command"] = v.Command,
-                    ["available"] = v.Available,
-                    ["hint"] = v.Hint,
-                }).ToArray()),
-            }).ToArray());
+                    int distance = Math.Abs(obj.X - state.X) + Math.Abs(obj.Y - state.Y);
+                    string? bearing = distance > 0 ? Facings.Name(runner.PrimaryDirectionTo(obj.X, obj.Y)) : null;
+                    return (JsonNode)new JsonObject
+                    {
+                        ["id"] = obj.Id,
+                        ["name"] = obj.Name,
+                        ["x"] = obj.X,
+                        ["y"] = obj.Y,
+                        ["distance"] = distance,
+                        ["adjacent"] = obj.InReach,
+                        ["direction"] = obj.Direction is Facing d ? Facings.Name(d) : null,
+                        ["bearing"] = bearing,
+                        ["verbs"] = new JsonArray(obj.Verbs.Select(v => (JsonNode)new JsonObject
+                        {
+                            ["verb"] = v.Verb,
+                            ["label"] = v.Label,
+                            ["command"] = v.Command,
+                            ["available"] = v.Available,
+                            ["hint"] = v.Hint,
+                        }).ToArray()),
+                    };
+                }).ToArray());
             IReadOnlyList<RecipeSummary> recipes = runner.AvailableRecipes();
             projection["recipes"] = recipes.Count > 0
                 ? new JsonArray(recipes.Select(recipe => (JsonNode)new JsonObject
