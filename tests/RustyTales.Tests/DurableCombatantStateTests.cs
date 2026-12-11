@@ -18,6 +18,38 @@ namespace RustyTales.Tests;
 public sealed class DurableCombatantStateTests
 {
     [Fact]
+    public void APartyMembersCastsLeftAndDefeatSurviveTheCharacterFileAndTheSave()
+    {
+        using TempModules scratch = new();
+        CampaignTests.WriteParty(scratch, Rules.ClassicPath);
+        ModuleSet set = ModuleLoader.Load(CampaignTests.SampleCrypt, []);
+        List<ModuleDiagnostic> problems = [];
+        List<Character> party = new[] { "ada.json", "brom.json" }.Select(file => CharacterFile.Read(Path.Combine(scratch.Root, file), set, problems)!).ToList();
+        Assert.Empty(problems);
+        Definition spell = set.Rules!.OfType(DefinitionTypes.Spell).First();
+        party[0].Durable.CastsLeft[spell] = 2;
+        party[0].Durable.Defeated = true;
+
+        string written = CharacterFile.ToJson(party[0]);
+        Assert.Contains("\"casts_left\"", written, StringComparison.Ordinal);
+        Assert.Contains("\"defeated\": true", written, StringComparison.Ordinal);
+        using (System.Text.Json.JsonDocument document = System.Text.Json.JsonDocument.Parse(written))
+        {
+            Character reread = CharacterFile.Read(document.RootElement, "ada.json", "$", set, problems)!;
+            Assert.Empty(problems);
+            Assert.Equal(2, reread.Durable.CastsLeft[spell]);
+            Assert.True(reread.Durable.Defeated);
+        }
+
+        CampaignState state = CampaignRunner.NewState(set.Rules, set.Rules.OfType(DefinitionTypes.Campaign).Single(), party, 3);
+        CampaignState restored = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(state, set)), "game.json", set, problems)!;
+        Assert.Empty(problems);
+        Assert.Equal(2, restored.Party[0].Durable.CastsLeft[spell]);
+        Assert.True(restored.Party[0].Durable.Defeated);
+        Assert.False(restored.Party[1].Durable.Defeated);
+    }
+
+    [Fact]
     public void AClockTimedConditionSurvivesASaveAndEndsWhenTheClockReachesIt()
     {
         using TempModules modules = new();

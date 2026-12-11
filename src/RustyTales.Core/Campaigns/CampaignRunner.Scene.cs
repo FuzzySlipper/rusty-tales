@@ -300,7 +300,7 @@ public sealed partial class CampaignRunner
         bool quietBasic,
         HeldItem? item = null)
     {
-        Scope CurrentScope() => SceneScope(self, target) with { Check = check, Outer = outer, Item = item?.Copy };
+        Scope CurrentScope() => SceneScope(self, target) with { Check = check, Outer = outer, Item = item?.Seen };
 
         (Character AffectedCharacter, int AffectedMember, Creature AffectedCreature) ResolveRecipient(JsonElement operation)
         {
@@ -664,10 +664,17 @@ public sealed partial class CampaignRunner
         character.Durable.DropLostConditions();
     }
 
-    /// <summary>The item copy an item's own operations run for, read and replaced where it lies.</summary>
-    private sealed class HeldItem(Func<ItemCopy?> read, Action<ItemCopy> replace)
+    /// <summary>
+    /// The item copy an item's own operations run for, read and replaced where
+    /// it lies. <see cref="Copy"/> is the copy still there to change (null once
+    /// it is consumed or decayed); <see cref="Seen"/> is what <c>item.*</c>
+    /// expressions read: that copy, or the copy as it was used.
+    /// </summary>
+    private sealed class HeldItem(Func<ItemCopy?> read, Action<ItemCopy> replace, ItemCopy used)
     {
         public ItemCopy? Copy => read();
+
+        public ItemCopy Seen => read() ?? used;
 
         public void Set(ItemCopy copy) => replace(copy);
     }

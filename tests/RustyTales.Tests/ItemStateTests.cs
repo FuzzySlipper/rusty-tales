@@ -152,6 +152,27 @@ public sealed class ItemStateTests
     }
 
     [Fact]
+    public void AConsumedCopysUseStillReadsItsStateAsItWasUsed()
+    {
+        using TempModules modules = new();
+        WriteModules(modules);
+        ModuleSet set = Load(modules);
+        RuleSet rules = set.Rules!;
+        CampaignState state = NewCampaign(rules, set, out Character keeper);
+        Definition salve = rules.Find(DefinitionTypes.Item, "rules:salve", out _)!;
+        state.Inventory.Add(ItemCopy.Default(salve).With("potency", Value.Of(5m)));
+        keeper.Tracks["hp"].Current = 2;
+        CampaignRunner runner = new(rules, state);
+        runner.Begin(DeterministicRandom.Shared);
+
+        // The salve is single-use, so it is gone before its heal reads item.state.potency.
+        runner.Execute("use 1 salve", DeterministicRandom.Shared);
+
+        Assert.Equal(7m, keeper.Tracks["hp"].Current);
+        Assert.DoesNotContain(state.Inventory.Copies, copy => copy.Item == salve);
+    }
+
+    [Fact]
     public void ItemStateDefinitionsAreCheckedAndListedBySchema()
     {
         using TempModules modules = new();
@@ -210,6 +231,10 @@ public sealed class ItemStateTests
               { "type": "item_state", "id": "fuel", "value_type": "number", "initial": "0", "description": "Turns of oil left." },
               { "type": "item_state", "id": "lit", "value_type": "boolean", "initial": "false" },
               { "type": "item_state", "id": "opened", "value_type": "boolean", "initial": "false" },
+              { "type": "item_state", "id": "potency", "value_type": "number", "initial": "0" },
+              { "type": "item", "id": "salve", "name": "Salve", "kind": "misc", "cost": 1, "currency": "gold", "weight": 0,
+                "state": { "potency": "4" },
+                "use": { "target": "self", "operations": [{ "op": "heal", "track": "hp", "amount": "item.state.potency" }] } },
               { "type": "item", "id": "lantern", "name": "Lantern", "kind": "light", "cost": 10, "currency": "gold", "weight": 1,
                 "state": { "fuel": "3", "lit": "true" },
                 "each_step": [{ "op": "set_item_state", "state": "fuel", "value": "max(item.state.fuel - 1, 0)" }] },
