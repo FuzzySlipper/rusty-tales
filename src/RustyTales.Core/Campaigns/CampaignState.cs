@@ -78,7 +78,10 @@ public sealed class CampaignState
     /// Areas this campaign generated, in the order it made them. A save keeps
     /// each one's generator, instance and parameters, and loading makes them again.
     /// </summary>
-    public List<Generation.GeneratedArea> Generated { get; } = [];
+    public List<Generation.GeneratedArea> Generated => RustyTales.Core.Domains.GenerationDomain.Find(Domains) ?? _noGenerated;
+
+    // Without the generation domain the campaign makes no areas.
+    private readonly List<Generation.GeneratedArea> _noGenerated = [];
 
     public int X
     {

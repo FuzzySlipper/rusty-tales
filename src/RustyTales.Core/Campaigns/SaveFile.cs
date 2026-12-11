@@ -36,7 +36,7 @@ public static class SaveFile
 
     private static readonly string[] Fields =
     [
-        "format", "modules", "extensions", "sections", "campaign", "seed", "generated", "commands", "variables", "actor_positions", "actor_waypoints", "actor_stations", "elapsed_days", "elapsed_steps", "clock", "ended",
+        "format", "modules", "extensions", "sections", "campaign", "seed", "commands", "variables", "actor_positions", "actor_waypoints", "actor_stations", "elapsed_days", "elapsed_steps", "clock", "ended",
     ];
 
     /// <summary>
@@ -91,27 +91,6 @@ public static class SaveFile
             writer.WriteEndObject();
             writer.WriteString("campaign", state.Campaign.QualifiedId);
             writer.WriteString("seed", state.Seed.ToString(CultureInfo.InvariantCulture));
-            if (state.Generated.Count > 0)
-            {
-                writer.WriteStartArray("generated");
-                foreach (Generation.GeneratedArea made in state.Generated)
-                {
-                    writer.WriteStartObject();
-                    writer.WriteString("generator", made.Generator.QualifiedId);
-                    writer.WriteString("instance", made.Instance);
-                    writer.WriteStartObject("params");
-                    foreach ((string name, decimal value) in made.Params.OrderBy(entry => entry.Key, StringComparer.Ordinal))
-                    {
-                        writer.WriteNumber(name, value);
-                    }
-
-                    writer.WriteEndObject();
-                    writer.WriteEndObject();
-                }
-
-                writer.WriteEndArray();
-            }
-
             writer.WriteNumber("commands", state.Commands);
             writer.WriteStartObject("variables");
             writer.WriteStartObject("campaign");
@@ -356,7 +335,7 @@ public static class SaveFile
             }
 
             // Generated areas come first: the saved position and state may be in them.
-            List<Generation.GeneratedArea> generated = ReadGenerated(root, seed);
+            ReadGenerated(root, seed);
             Definition? campaign = Find(root, "campaign", DefinitionTypes.Campaign);
             int? commands = Integer(root, "commands");
             if (campaign is null || commands is null || problems.Count > _before)
@@ -375,7 +354,6 @@ public static class SaveFile
             }
 
             CampaignState state = new() { Campaign = campaign, Seed = seed, Commands = commands.Value, Domains = DomainState.New(_rules.Domains) };
-            state.Generated.AddRange(generated);
             ReadVariables(root, state);
             ReadRest(root, state);
             ReadSections(root, state);
@@ -459,85 +437,26 @@ public static class SaveFile
         }
 
         /// <summary>Makes the save's generated areas again, in order, and adds them to the rules the rest of the save reads against.</summary>
-        private List<Generation.GeneratedArea> ReadGenerated(JsonElement root, ulong seed)
+        private void ReadGenerated(JsonElement root, ulong seed)
         {
-            List<Generation.GeneratedArea> generated = [];
-            if (!root.TryGetProperty("generated", out JsonElement entries))
+            if (!root.TryGetProperty("sections", out JsonElement sections)
+                || sections.ValueKind != JsonValueKind.Object
+                || !sections.TryGetProperty(GenerationDomain.SectionId, out JsonElement section)
+                || section.ValueKind != JsonValueKind.Object
+                || !section.TryGetProperty("state", out JsonElement generatedState))
             {
-                return generated;
+                return;
             }
 
-            if (entries.ValueKind != JsonValueKind.Array)
-            {
-                Error("$.generated", "generated is a list of { \"generator\", \"instance\", \"params\" }.");
-                return generated;
-            }
-
-            for (int index = 0; index < entries.GetArrayLength(); index++)
-            {
-                JsonElement entry = entries[index];
-                string at = $"$.generated[{index}]";
-                if (entry.ValueKind != JsonValueKind.Object || !entry.TryGetProperty("generator", out JsonElement generatorId))
-                {
-                    Error(at, "Each generated area is { \"generator\", \"instance\", \"params\" }.");
-                    continue;
-                }
-
-                Definition? generator = Resolve(generatorId, $"{at}.generator", DefinitionTypes.Generator);
-                string? instance = entry.TryGetProperty("instance", out JsonElement key) && key.ValueKind == JsonValueKind.String ? key.GetString() : null;
-                if (instance is null || !Generation.GeneratedAreas.IsValidInstance(instance))
-                {
-                    Error($"{at}.instance", $"instance is a key of {Generation.GeneratedAreas.InstanceFormat}.");
-                    continue;
-                }
-
-                Dictionary<string, decimal> parameters = new(StringComparer.Ordinal);
-                if (entry.TryGetProperty("params", out JsonElement given))
-                {
-                    foreach (JsonProperty parameter in given.ValueKind == JsonValueKind.Object ? given.EnumerateObject() : Enumerable.Empty<JsonProperty>())
-                    {
-                        if (parameter.Value.ValueKind != JsonValueKind.Number)
-                        {
-                            Error($"{at}.params.{parameter.Name}", "A parameter's value is a number.");
-                            continue;
-                        }
-
-                        parameters[parameter.Name] = parameter.Value.GetDecimal();
-                    }
-                }
-
-                if (generator is null)
-                {
-                    continue;
-                }
-
-                if (generated.Any(made => made.Generator == generator && made.Instance == instance))
-                {
-                    Error($"{at}.instance", $"{generator.QualifiedId} instance '{instance}' is listed twice.");
-                    continue;
-                }
-
-                try
-                {
-                    generated.Add(Generation.GeneratedAreas.Make(_rules, generator, seed, instance, parameters));
-                }
-                catch (Exception exception) when (exception is RuleFailure or ArgumentException)
-                {
-                    string message = exception is RuleFailure failure ? failure.Diagnostic.Message : exception.Message;
-                    Error(at, $"{generator.QualifiedId} instance '{instance}' can't be made again under these modules: {message}");
-                }
-            }
-
+            List<Generation.GeneratedArea> generated = GenerationDomain.Remake(generatedState, _rules, seed, $"$.sections.{GenerationDomain.SectionId}.state", Error);
             try
             {
                 _rules = _rules.ModuleRules.With(generated.Select(made => made.Area).ToList());
             }
             catch (RuleFailure failure)
             {
-                Error("$.generated", $"The generated areas don't fit the module set: {failure.Diagnostic.Message}");
+                Error($"$.sections.{GenerationDomain.SectionId}.state.areas", $"The generated areas don't fit the module set: {failure.Diagnostic.Message}");
             }
-
-            return generated;
         }
 
         /// <summary>

@@ -42,7 +42,7 @@ public sealed class GeneratedPlayTests
         using (JsonDocument half = JsonDocument.Parse(halfText))
         {
             Assert.Equal("sample-crypt:catacombs_2", half.RootElement.GetProperty("sections").GetProperty("position").GetProperty("state").GetProperty("area").GetString());
-            Assert.Equal(["1", "2"], half.RootElement.GetProperty("generated").EnumerateArray().Select(made => made.GetProperty("instance").GetString()));
+            Assert.Equal(["1", "2"], half.RootElement.GetProperty("sections").GetProperty("generated").GetProperty("state").GetProperty("areas").EnumerateArray().Select(made => made.GetProperty("instance").GetString()));
         }
 
         // Floor 1 is made again from the seed on load, so climbing back reaches it as it was.
@@ -57,7 +57,7 @@ public sealed class GeneratedPlayTests
         File.WriteAllText(Path.Combine(scratch.Root, "broken.json"), halfText.Replace("\"generator\": \"sample-crypt:catacombs\"", "\"generator\": \"sample-crypt:warrens\"", StringComparison.Ordinal));
         (int code, string output) = CampaignTests.Run(scratch, "play", "--campaign", CampaignTests.SampleCrypt, "--load", "broken.json", "--script", "second.script");
         Assert.NotEqual(0, code);
-        Assert.Contains("$.generated[0].generator", output, StringComparison.Ordinal);
+        Assert.Contains("$.sections.generated.state.areas[0].generator", output, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -1540,12 +1540,12 @@ by depth, stock keyed by `campaign.days`).
   files, with the module set's own definition objects so state keeps
   pointing at them). Hosts read `CampaignRunner.Rules` (the Game's
   `GameSession.Rules`) for anything about play.
-- **Saves.** A save with generated areas writes
-  `"generated": [{ "generator", "instance", "params" }]` in the order they
-  were made (a save without any is unchanged). Loading makes them again from
-  the save's seed before it reads the area, position or state, so a save
-  inside a generated floor resumes exactly; a generator the modules no
-  longer have is a save problem at `$.generated[i]`.
+- **Saves.** The generation domain's `generated` section keeps
+  `{ "areas": [{ "generator", "instance", "params" }] }` in the order they
+  were made. Loading makes them again from the save's seed before any section
+  reads, so the position and other state can be in them and a save inside a
+  generated floor resumes exactly; a generator the modules no longer have is
+  a save problem at `$.sections.generated.state.areas[i]`.
 - **Picks.** A campaign variable gives `pick` (values with weights) instead
   of `initial`; a new campaign draws one with `DrawKeyed(seed,
   "tales.campaign.pick", <variable>)`, so adding draws or variables
