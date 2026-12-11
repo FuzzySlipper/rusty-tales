@@ -142,11 +142,16 @@ renderers` lists the kinds.
 
 Tales owns every world light: the Game sets
 `RustyEngineProductDefaultWorldLights` to `disabled`, and
-`Scene/SceneLights.cs` keeps the scene's three (a hemisphere fill, a sun and
-the light the party carries) from what `CampaignRunner.EvaluateLighting` and
-`EvaluateSky` read out of an area's `lighting` and `sky`:
+`Scene/SceneLights.cs` keeps the scene's four (a hemisphere fill, a key
+light, a sun and the light the party carries) from what
+`CampaignRunner.EvaluateLighting` and `EvaluateSky` read out of an area's
+`lighting` and `sky`:
 
-- the fill and exposure from `ambient` and `tint`;
+- the fill and exposure from `ambient` and `tint`, over a copy of the
+  Engine's neutral rig (its hemisphere and its key from above), so an area
+  that authors no lighting looks as it did under the Engine's default lights;
+  where an area authors lighting the rig follows its ambient, and under a sun
+  the fill keeps the sky's share and the sun replaces the key;
 - the sun (`AreaSun`) from `lighting.sun`, placed by `time` (the hour, an
   expression, so day and night follow whatever the campaign counts) or by a
   fixed `direction`;
