@@ -53,7 +53,40 @@ public sealed class ScenesDomain : ITalesDomain
         domain.Kind(new DefinitionKind("event", Check, RunCheck));
         domain.Kind(new DefinitionKind("event", Effect, RunEffect));
         domain.Fact("check", "A member's ruleset check in a scene: the roll, the target and whether it succeeded.");
+        domain.Fact("damage", "Damage an effect (or any operation list outside combat) dealt to a member's track.");
+        domain.Fact("heal", "Healing an effect (or any operation list outside combat) gave a member's track.");
+        domain.Fact("condition_applied", "A condition an effect put on a member.");
+        domain.Fact("condition_ended", "A condition an effect took off a member.");
+        domain.Fact("stat_altered", "A stat an effect raised or lowered on a member.");
+        domain.Fact("level_altered", "Levels an effect gave or drained from a member.");
+        domain.Fact("item_identified", "Items an identify operation revealed.");
+        domain.Fact("item_uncursed", "Items an uncurse operation freed.");
+        domain.Fact("item_state", "An item copy's charges or state an item operation changed.");
         domain.SetCheck("event.check", CheckMembers);
+        domain.SetCheck("event.effect", CheckEffects);
+    }
+
+    private static void CheckEffects(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
+    {
+        RuleSet rules = CampaignContext.RulesOf(definitions);
+        foreach (Definition definition in rules.OfType(DefinitionTypes.Event).Where(evt => evt.Json.GetProperty("kind").GetString() == Effect.Name))
+        {
+            void Error(string path, string message)
+            {
+                (string module, string file, string jsonPath) = definition.DiagnosticLocation(path);
+                report(new ModuleDiagnostic("event.effect", message, module, file, jsonPath));
+            }
+
+            if (definition.Json.TryGetProperty("member", out JsonElement member) && member.ValueKind == JsonValueKind.Number && member.GetInt32() < 1)
+            {
+                Error("$.member", "An effect member must be a positive 1-based party member number or \"selected\" when given.");
+            }
+
+            if (definition.Json.GetProperty("operations").GetArrayLength() == 0)
+            {
+                Error("$.operations", "An effect needs at least one operation; use a text or branch event for a no-op scene step.");
+            }
+        }
     }
 
     private static IDefinition? RunCheck(DomainContext context, IDefinition evt)

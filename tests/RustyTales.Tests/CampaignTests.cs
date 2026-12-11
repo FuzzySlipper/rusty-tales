@@ -258,6 +258,13 @@ public sealed class CampaignTests
         modules.Write("tale/trap.json", """{ "type": "event", "id": "trap", "kind": "check", "check": "rules:luck", "member": 1 }""");
         Assert.NotEmpty(ModuleLoader.Load(campaign, [modules.Root], domains: noScenes).Diagnostics);
         Assert.Empty(ModuleLoader.Load(campaign, [modules.Root]).Diagnostics);
+
+        // The domain checks its effect's member and operations, in a set that is otherwise sound.
+        File.Delete(Path.Combine(modules.Root, "tale", "trap.json"));
+        modules.Write("tale/spark.json", """{ "type": "event", "id": "spark", "kind": "effect", "member": 0, "operations": [] }""");
+        Assert.Equal(
+            [("event.effect", "$.member"), ("event.effect", "$.operations")],
+            ModuleLoader.Load(campaign, [modules.Root]).Diagnostics.Select(problem => (problem.Rule, problem.JsonPath)).Order());
     }
 
     [Fact]

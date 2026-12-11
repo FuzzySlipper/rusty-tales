@@ -1726,7 +1726,7 @@ public sealed partial class RuleSetBuilder
             case "perception":
                 CheckPerception(definition);
                 break;
-            case "effect":
+            case var effect when effect == RustyTales.Core.Domains.ScenesDomain.Effect.Name && _rules.Domains.FindKind("event", effect) is not null:
                 CheckSceneEffect(definition);
                 break;
             case "treasure":
@@ -1772,20 +1772,14 @@ public sealed partial class RuleSetBuilder
         }
     }
 
+    /// <summary>
+    /// The operation checks every non-combat operation list shares, for the scenes
+    /// domain's effect event; <see cref="RustyTales.Core.Domains.ScenesDomain"/>
+    /// checks the effect's own member and operation count.
+    /// </summary>
     private void CheckSceneEffect(Definition definition)
     {
-        if (definition.Json.TryGetProperty("member", out JsonElement member) && member.ValueKind == JsonValueKind.Number && member.GetInt32() < 1)
-        {
-            Error(definition, "event.effect", "$.member", "An effect member must be a positive 1-based party member number or \"selected\" when given.");
-        }
-
         JsonElement operations = definition.Json.GetProperty("operations");
-        if (operations.GetArrayLength() == 0)
-        {
-            Error(definition, "event.effect", "$.operations", "An effect needs at least one operation; use a text or branch event for a no-op scene step.");
-            return;
-        }
-
         CheckNonCombatOperations(definition, "event.effect", "$.operations", operations, "campaign effects");
         WalkOperations(definition, operations, "$.operations");
     }
