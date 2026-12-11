@@ -74,53 +74,83 @@ public static class BoardCast
     /// <summary>
     /// The positions a blow from <paramref name="from"/> aimed at <paramref name="aim"/> reaches,
     /// in order, as indexes into <paramref name="positions"/>, each with whether its line crosses
-    /// it. The line runs from the position the source falls in, through the one the aim falls in,
-    /// and on until it leaves the board, crossing positions as <see cref="GridSearch.LineCells"/>
-    /// steps a line (where it runs exactly between two, both, the nearer the source first). The
-    /// positions it does not cross follow, nearest the line first, then nearest the source, then
-    /// by y and x. A blow from the aim's own position comes in from straight ahead.
+    /// it. The line is the true line from the source point, kept exact however finely it falls
+    /// between positions, through the aim and on until it leaves the board. It crosses every
+    /// position whose square (a unit square centred on the position, edges included) it touches,
+    /// in the order it reaches them: where it passes exactly through a corner, the positions
+    /// beside the corner come before the one beyond it, the one it keeps its x for first, as
+    /// <see cref="GridSearch.LineCells"/> steps a centre-to-centre line. The positions it does not
+    /// cross follow, nearest the line first, then nearest the source, then by y and x. A blow
+    /// from within the aim's own position comes in from straight ahead.
     /// </summary>
     public static IReadOnlyList<(int Index, bool OnLine)> Cast(IReadOnlyList<(int X, int Y)> positions, BoardPoint from, BoardPoint aim)
     {
-        int reach = Reach(positions);
-        GridCell target = CellOf(aim);
-        GridCell source = CellOf(from);
-        if (source == target)
+        if (CellOf(from) == CellOf(aim))
         {
-            source = new GridCell(target.X, -(reach + 1));
-            if (source == target)
+            from = new BoardPoint(aim.X, CellOf(aim).Y - Reach(positions) - 1);
+        }
+
+        decimal dx = aim.X - from.X;
+        decimal dy = aim.Y - from.Y;
+        List<(int Index, decimal Enter, bool Touch)> crossed = [];
+        for (int i = 0; i < positions.Count; i++)
+        {
+            if (Crossing(positions[i], from, dx, dy) is (decimal enter, decimal exit))
             {
-                source = new GridCell(target.X, target.Y - 1);
+                crossed.Add((i, enter, enter == exit));
             }
         }
 
-        int dx = target.X - source.X;
-        int dy = target.Y - source.Y;
-        GridCell end = target;
-        while (Math.Max(Math.Abs(end.X), Math.Abs(end.Y)) <= reach)
-        {
-            end = new GridCell(end.X + dx, end.Y + dy);
-        }
-
-        Dictionary<(int, int), int> index = positions.Select((position, i) => (position, i)).ToDictionary(entry => entry.position, entry => entry.i);
-        List<(int, bool)> path = [];
-        HashSet<int> crossed = [];
-        foreach (GridCell cell in GridSearch.LineCells(source, end))
-        {
-            if (index.TryGetValue((cell.X, cell.Y), out int i) && crossed.Add(i))
-            {
-                path.Add((i, true));
-            }
-        }
-
+        List<(int, bool)> path = crossed
+            .OrderBy(entry => entry.Enter)
+            .ThenBy(entry => entry.Touch ? 0 : 1)
+            .ThenBy(entry => Math.Sign(dx) * (positions[entry.Index].X - from.X))
+            .ThenBy(entry => Math.Sign(dy) * (positions[entry.Index].Y - from.Y))
+            .ThenBy(entry => positions[entry.Index].X)
+            .ThenBy(entry => positions[entry.Index].Y)
+            .Select(entry => (entry.Index, true))
+            .ToList();
+        HashSet<int> onLine = crossed.Select(entry => entry.Index).ToHashSet();
         IEnumerable<int> rest = Enumerable.Range(0, positions.Count)
-            .Where(i => !crossed.Contains(i))
-            .OrderBy(i => Math.Abs(dx * (positions[i].Y - source.Y) - dy * (positions[i].X - source.X)))
-            .ThenBy(i => dx * (positions[i].X - source.X) + dy * (positions[i].Y - source.Y))
+            .Where(i => !onLine.Contains(i))
+            .OrderBy(i => Math.Abs(dx * (positions[i].Y - from.Y) - dy * (positions[i].X - from.X)))
+            .ThenBy(i => dx * (positions[i].X - from.X) + dy * (positions[i].Y - from.Y))
             .ThenBy(i => positions[i].Y)
             .ThenBy(i => positions[i].X);
         path.AddRange(rest.Select(i => (i, false)));
         return path;
+    }
+
+    /// <summary>
+    /// Where the ray from <paramref name="from"/> along (<paramref name="dx"/>, <paramref name="dy"/>)
+    /// is inside <paramref name="position"/>'s closed unit square, as distances along it (from 0):
+    /// null when it misses, and equal when it only touches an edge or corner.
+    /// </summary>
+    private static (decimal Enter, decimal Exit)? Crossing((int X, int Y) position, BoardPoint from, decimal dx, decimal dy)
+    {
+        decimal enter = 0m;
+        decimal exit = decimal.MaxValue;
+        foreach ((decimal start, decimal step, int centre) in new[] { (from.X, dx, position.X), (from.Y, dy, position.Y) })
+        {
+            decimal low = centre - 0.5m;
+            decimal high = centre + 0.5m;
+            if (step == 0)
+            {
+                if (start < low || start > high)
+                {
+                    return null;
+                }
+
+                continue;
+            }
+
+            decimal near = ((step > 0 ? low : high) - start) / step;
+            decimal far = ((step > 0 ? high : low) - start) / step;
+            enter = Math.Max(enter, near);
+            exit = Math.Min(exit, far);
+        }
+
+        return enter <= exit ? (enter, exit) : null;
     }
 
     /// <summary>The positions straight ahead of <paramref name="from"/> (toward lower y), nearest first: the line a member reaches out along.</summary>

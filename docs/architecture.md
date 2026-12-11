@@ -703,7 +703,10 @@ avatar, has no board and none of this.
   on its body's board, or its body's cell centre without one, or the centre
   of the cell a projectile entered from), which `StruckMember` converts into the body's
   local frame; the line runs from there through the group's centre and on
-  out of the board, stepped by `GridSearch.LineCells`. The cast passes empty
+  out of the board, crossing each position whose closed square the exact
+  line touches (for a centre-to-centre line, the cells
+  `GridSearch.LineCells` steps; a source between positions is never
+  rounded). The cast passes empty
   positions and holders who can't be struck (out of the fight, or
   `strikeable` false), then the positions off the line, nearest it first.
   The read-only `tactics.screen` hook point (`FormationHooks`) gets where the

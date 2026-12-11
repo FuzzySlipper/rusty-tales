@@ -1189,8 +1189,10 @@ One rule says where blows land: a blow is a line through the board. It runs
 from where the blow comes from (the striking member's own point on its
 group's board, or its body's cell centre when it stands on none; for a shot,
 the centre of the cell it entered from) to the struck group's centre and on until
-it leaves the board, both in the struck group's local coordinates, stepped
-as the targeting line is (`GridSearch.LineCells`: where it runs exactly
+it leaves the board, both in the struck group's local coordinates, kept
+exact however finely the source falls between positions. It crosses every
+position whose square it touches, in order, as the targeting line steps
+from centre to centre (`GridSearch.LineCells`: where it runs exactly
 between two positions, both). It passes positions that are empty or whose
 holder can't be struck, and strikes the first holder who can be; when the
 line crosses nobody who can be, the holder nearest the line, then nearest

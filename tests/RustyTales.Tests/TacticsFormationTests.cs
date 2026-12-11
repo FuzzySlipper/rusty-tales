@@ -164,6 +164,26 @@ public sealed class TacticsFormationTests
     }
 
     [Fact]
+    public void ASourceBetweenPositionsIsKeptExactAcrossBoardsOfDifferentPitch()
+    {
+        // The attacker's board reaches 2 (five to a cell), the defender's 1 (three to a cell). The
+        // striking member at local -1,0 stands at world -0.2,-1: -0.6,-3 on the defender's board.
+        // The true line to the centre stays between x -0.3 and -0.1 through the front line, so it
+        // crosses 0,-1 and never -1,-1, which a source rounded to -1,-3 would cross first.
+        BoardFrame attacker = new(0, -1, Facing.North, 5);
+        BoardFrame defender = new(0, 0, Facing.North, 3);
+        BoardPoint world = attacker.ToWorld(new BoardPoint(-1, 0));
+        Assert.Equal(new BoardPoint(-0.2m, -1), world);
+        BoardPoint local = defender.ToLocal(world);
+        Assert.Equal(new BoardPoint(-0.6m, -3), local);
+
+        List<(int X, int Y)> cells = [(-1, -1), (0, -1), (-1, 0), (0, 0), (1, 1)];
+        IReadOnlyList<(int Index, bool OnLine)> path = BoardCast.Cast(cells, local, new BoardPoint(0, 0));
+        Assert.Equal([(0, -1), (0, 0), (-1, -1), (1, 1), (-1, 0)], path.Select(step => cells[step.Index]).ToArray());
+        Assert.Equal([true, true, false, false, false], path.Select(step => step.OnLine).ToArray());
+    }
+
+    [Fact]
     public void WhenTheLineMissesEveryPositionTheNearestToItComeFirst()
     {
         // Two positions either side of the centre line: a blow from straight ahead crosses neither,
