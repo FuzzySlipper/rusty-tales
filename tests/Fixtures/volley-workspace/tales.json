@@ -1,8 +1,18 @@
 {
-  "modules": ["modules"],
+  "modules": [
+    "modules"
+  ],
   "authoring": {
-    "modules": ["modules/volley", "modules/volley-art", "modules/volley-tale"],
+    "modules": [
+      "modules/volley",
+      "modules/volley-art",
+      "modules/volley-tale"
+    ],
     "staging": ".tales/staged",
     "exports": "exports"
+  },
+  "tales": {
+    "repository": "git@github.com:FuzzySlipper/rusty-tales.git",
+    "commit": "81f37e0a7f328abae88048ccc9efd2987e056962"
   }
 }
