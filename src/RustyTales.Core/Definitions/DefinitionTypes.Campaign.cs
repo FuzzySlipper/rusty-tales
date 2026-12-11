@@ -900,43 +900,6 @@ public static partial class DefinitionTypes
         new("end", new TextKind(), false, "Ends the adventure with this closing text."),
     ]);
 
-    public static DefinitionType LootTable { get; } = new(
-        "loot-table",
-        "A reusable weighted reward table rolling currency expressions and weighted item or nested sub-table drops. Referenced by monsters, encounters and treasure events.",
-        [
-            new("name", new TextKind(), false, "Optional display name."),
-            new("currency", new ReferenceKind("currency"), false, "Currency awarded when rolled; required with amount."),
-            new("amount", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "Currency expression rolled when awarded; required with currency."),
-            new("rolls", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "How many weighted picks to roll from entries (defaults to 1 when entries is present)."),
-            new("unidentified", new BooleanKind(), false, "If true, dropped items with unknown_name start unidentified unless an entry overrides it."),
-            new("entries", new ListKind(new ObjectKind(
-            [
-                new("weight", new IntegerKind(), false, "Relative weight (positive whole number; defaults to 1)."),
-                new("item", new ReferenceKind("item"), false, "An item to award when this entry is rolled."),
-                new("count", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "How many copies of item to award (defaults to 1)."),
-                new("table", new ReferenceKind("loot-table"), false, "A nested loot-table to roll when this entry is picked (must not form a cycle)."),
-                new("nothing", new BooleanKind(), false, "If true, this weighted slot yields no item drop."),
-                new("unidentified", new BooleanKind(), false, "Optional per-entry override for whether dropped items start unidentified."),
-                new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; entry is eligible only while true."),
-            ])), false, "Weighted entries picked deterministically per roll. Each entry specifies exactly one of item, table, or nothing: true."),
-        ],
-        """
-        {
-          "type": "loot-table",
-          "id": "floor1_chest",
-          "name": "Floor 1 Chest",
-          "currency": "classic:gold",
-          "amount": "2d20 * 5",
-          "rolls": "1",
-          "unidentified": true,
-          "entries": [
-            { "item": "classic:dagger", "weight": 30 },
-            { "item": "classic:long_sword", "weight": 20 },
-            { "nothing": true, "weight": 50 }
-          ]
-        }
-        """);
-
     public static DefinitionType Scene { get; } = new(
         "scene",
         "A compact, self-contained multi-step scene or NPC dialogue graph. Lowers deterministically into validated campaign events under its own ID so areas, menus, and other scenes reference it like any event, while statically checking node reachability, unguarded menus, and exact scene JSON paths.",

@@ -10,13 +10,13 @@ namespace RustyTales.Tests;
 
 public sealed class DefinitionTests
 {
-    public static TheoryData<string> TypeNames => [.. DefinitionTypes.All.Select(type => type.Name)];
+    public static TheoryData<string> TypeNames => [.. DefinitionTypes.All.Concat(TalesDomains.Default.DefinitionTypes).Select(type => type.Name)];
 
     [Theory]
     [MemberData(nameof(TypeNames))]
     public void SchemaExamplesAreValidDefinitions(string typeName)
     {
-        DefinitionType type = DefinitionTypes.Find(typeName)!;
+        DefinitionType type = DefinitionReader.FindType(typeName, TalesDomains.Default)!;
         using JsonDocument example = JsonDocument.Parse(type.Example);
         List<ModuleDiagnostic> diagnostics = [];
 

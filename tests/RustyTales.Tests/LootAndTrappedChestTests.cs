@@ -904,6 +904,8 @@ public sealed class LootAndTrappedChestTests
         """);
         modules.Write("bad-loot/bad.json", """
         [
+          { "type": "campaign", "id": "main", "name": "Bad Loot", "start": { "area": "vault", "entry": "start" }, "party": { "min": 1, "max": 6 } },
+          { "type": "area", "id": "vault", "name": "Vault", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
           {
             "type": "loot-table",
             "id": "loop_a",

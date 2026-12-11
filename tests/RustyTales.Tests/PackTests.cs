@@ -154,12 +154,15 @@ public sealed class PackTests
         using TempModules modules = new();
         string campaign = ShopTests.Fixture(modules);
         modules.Write("tale/campaign.json", $$"""{ "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 }, "inventory": {{inventory}} }""");
-        modules.Write("rules/slot.json", """{ "type": "slot", "id": "worn", "name": "Worn", "kinds": [] }""");
         ModuleSet set = ModuleLoader.Load(campaign, [modules.Root]);
-        ModuleDiagnostic spaces = set.Diagnostics.First(diagnostic => diagnostic.Rule == "campaign.inventory");
+        ModuleDiagnostic spaces = Assert.Single(set.Diagnostics, diagnostic => diagnostic.Rule == "campaign.inventory");
         Assert.Equal(path, spaces.JsonPath);
         Assert.Contains(message, spaces.Message, StringComparison.Ordinal);
-        Assert.Equal(["slot.id", "slot.kinds"], set.Diagnostics.Where(diagnostic => diagnostic.Rule.StartsWith("slot.", StringComparison.Ordinal)).Select(diagnostic => diagnostic.Rule).Order());
+
+        // A bad slot is the ruleset's error; the pack domain checks a set without one.
+        modules.Write("rules/slot.json", """{ "type": "slot", "id": "worn", "name": "Worn", "kinds": [] }""");
+        ModuleSet badSlot = ModuleLoader.Load(campaign, [modules.Root]);
+        Assert.Equal(["slot.id", "slot.kinds"], badSlot.Diagnostics.Where(diagnostic => diagnostic.Rule.StartsWith("slot.", StringComparison.Ordinal)).Select(diagnostic => diagnostic.Rule).Order());
     }
 
     [Fact]

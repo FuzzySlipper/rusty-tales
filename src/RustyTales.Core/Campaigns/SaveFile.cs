@@ -36,7 +36,7 @@ public static class SaveFile
 
     private static readonly string[] Fields =
     [
-        "format", "modules", "extensions", "sections", "campaign", "seed", "generated", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "fired", "pending_menu", "pending_ask", "ask_keywords", "actor_positions", "actor_waypoints", "actor_stations", "pending_check", "pending_pay", "selected_member", "pending_loot", "pending_events", "pending_combat", "elapsed_days", "elapsed_steps", "elapsed_ticks", "clock", "projectile_sequence", "member_cooldowns", "projectiles", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs", "roster", "stranded",
+        "format", "modules", "extensions", "sections", "campaign", "seed", "generated", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "fired", "pending_menu", "pending_ask", "ask_keywords", "actor_positions", "actor_waypoints", "actor_stations", "pending_check", "pending_pay", "selected_member", "pending_events", "pending_combat", "elapsed_days", "elapsed_steps", "elapsed_ticks", "clock", "projectile_sequence", "member_cooldowns", "projectiles", "picture", "music", "view_event", "ended", "party", "absent_npcs", "roster", "stranded",
     ];
 
     public static string ToJson(CampaignState state, ModuleSet set) => ToJson(state, set, state.PendingCombat);
@@ -157,17 +157,6 @@ public static class SaveFile
             if (state.SelectedMember is int selectedMember)
             {
                 writer.WriteNumber("selected_member", selectedMember);
-            }
-
-            if (state.PendingLootTables.Count > 0)
-            {
-                writer.WriteStartArray("pending_loot");
-                foreach (Definition table in state.PendingLootTables)
-                {
-                    writer.WriteStringValue(table.QualifiedId);
-                }
-
-                writer.WriteEndArray();
             }
 
             if (state.PendingEvents.Count > 0)
@@ -384,20 +373,6 @@ public static class SaveFile
             writer.WriteString("picture", state.Picture?.QualifiedId);
             writer.WriteString("music", state.Music?.QualifiedId);
             writer.WriteString("view_event", state.ViewEvent?.QualifiedId);
-            writer.WriteStartArray("inventory");
-            foreach (ItemCopy? copy in state.Inventory.CopyCells)
-            {
-                if (copy is null)
-                {
-                    writer.WriteNullValue();
-                }
-                else
-                {
-                    CharacterFile.WriteItemCopy(writer, copy);
-                }
-            }
-
-            writer.WriteEndArray();
             writer.WriteBoolean("ended", state.Ended);
             writer.WriteStartArray("party");
             foreach (Character character in state.Party)
@@ -1069,35 +1044,6 @@ public static class SaveFile
                 }
             }
 
-            if (root.TryGetProperty("pending_loot", out JsonElement pendingLoot))
-            {
-                if (pendingLoot.ValueKind != JsonValueKind.Array)
-                {
-                    Error("$.pending_loot", "pending_loot must be an array of loot-table IDs.");
-                }
-                else
-                {
-                    int lootIdx = 0;
-                    foreach (JsonElement entry in pendingLoot.EnumerateArray())
-                    {
-                        if (entry.ValueKind != JsonValueKind.String)
-                        {
-                            Error($"$.pending_loot[{lootIdx}]", "Each pending_loot entry must be a loot-table ID.");
-                        }
-                        else if (_rules.Find(DefinitionTypes.LootTable, entry.GetString()!, out string? lootProblem) is not Definition table)
-                        {
-                            Gone($"$.pending_loot[{lootIdx}]", lootProblem!);
-                        }
-                        else
-                        {
-                            state.PendingLootTables.Add(table);
-                        }
-
-                        lootIdx++;
-                    }
-                }
-            }
-
             if (root.TryGetProperty("pending_events", out JsonElement pendingEvents))
             {
                 if (pendingEvents.ValueKind != JsonValueKind.Array)
@@ -1398,24 +1344,6 @@ public static class SaveFile
             state.Picture = Media(root, "picture");
             state.Music = Media(root, "music");
             ReadViewEvent(root, state);
-
-            if (root.TryGetProperty("inventory", out JsonElement inventory) && inventory.ValueKind == JsonValueKind.Array)
-            {
-                int index = 0;
-                foreach (JsonElement item in inventory.EnumerateArray())
-                {
-                    if (item.ValueKind != JsonValueKind.Null && CharacterFile.ReadItemCopy(item, $"$.inventory[{index}]", _rules, Error, Gone) is ItemCopy copy)
-                    {
-                        state.Inventory.Put(index, copy);
-                    }
-
-                    index++;
-                }
-            }
-            else
-            {
-                Error("$.inventory", "Missing \"inventory\": the items the party carries.");
-            }
 
             state.Ended = root.TryGetProperty("ended", out JsonElement ended) && ended.ValueKind is JsonValueKind.True or JsonValueKind.False
                 ? ended.GetBoolean()

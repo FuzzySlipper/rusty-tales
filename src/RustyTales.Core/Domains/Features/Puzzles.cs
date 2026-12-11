@@ -118,7 +118,7 @@ public sealed class Puzzles(CampaignRunner runner)
 
         if (member is int memberIdx)
         {
-            if (!runner.TryPartyMember(memberIdx, verb, out Character chosen, facts))
+            if (!runner.Equipment.TryPartyMember(memberIdx, verb, out Character chosen, facts))
             {
                 return false;
             }
@@ -164,7 +164,7 @@ public sealed class Puzzles(CampaignRunner runner)
             cellIndex = pack.IndexOf(item);
             if (cellIndex < 0)
             {
-                facts.Add(new RefusedFact($"{item.Name} is not in {runner.PackLabel(character)}. {runner.CarriedGuidance(character)}"));
+                facts.Add(new RefusedFact($"{item.Name} is not in {runner.Equipment.PackLabel(character)}. {runner.Equipment.CarriedGuidance(character)}"));
                 return false;
             }
 
@@ -185,7 +185,7 @@ public sealed class Puzzles(CampaignRunner runner)
             }
         }
 
-        if (runner.TryResolvePackSource(character, itemOrPlace, verb, facts, out CampaignRunner.CellPlace? resolvedSource, out ItemCopy? resolvedCopy)
+        if (runner.Equipment.TryResolvePackSource(character, itemOrPlace, verb, facts, out Equipment.CellPlace? resolvedSource, out ItemCopy? resolvedCopy)
             && resolvedSource?.Cell is int resolvedCell
             && resolvedCopy is not null)
         {
@@ -197,7 +197,7 @@ public sealed class Puzzles(CampaignRunner runner)
 
         if (facts.Count == 0)
         {
-            facts.Add(new RefusedFact($"'{itemOrPlace}' is not in {runner.PackLabel(character)}. {runner.CarriedGuidance(character)}"));
+            facts.Add(new RefusedFact($"'{itemOrPlace}' is not in {runner.Equipment.PackLabel(character)}. {runner.Equipment.CarriedGuidance(character)}"));
         }
 
         return false;
@@ -261,7 +261,7 @@ public sealed class Puzzles(CampaignRunner runner)
         }
         else if (member is int explicitMember)
         {
-            if (!runner.TryPartyMember(explicitMember, "take", out Character chosenMember, facts))
+            if (!runner.Equipment.TryPartyMember(explicitMember, "take", out Character chosenMember, facts))
             {
                 return;
             }

@@ -1,0 +1,152 @@
+using RustyTales.Core.Campaigns;
+using RustyTales.Sdk;
+
+namespace RustyTales.Core.Domains;
+
+/// <summary>
+/// Moving the party's items: equip, unequip, move between places, discard
+/// and identify, over <see cref="Equipment"/>. What a character wears is saved
+/// with the character.
+/// </summary>
+public sealed class EquipmentDomain : ITalesDomain
+{
+    public string Id => "equipment";
+
+    public string Description => "Equipping, moving, discarding and identifying the party's items.";
+
+    public void Register(DomainRegistration domain)
+    {
+        domain.Command(new EquipCommand(equip: true));
+        domain.Command(new EquipCommand(equip: false));
+        domain.Command(new MoveCommand());
+        domain.Command(new DiscardCommand());
+        domain.Command(new IdentifyCommand());
+        domain.Fact("equipped", "A member puts on an item copy.");
+        domain.Fact("unequipped", "A member takes off an item copy.");
+        domain.Fact("stowed", "An item moved to another pack cell or slot.");
+        domain.Fact("discarded", "An item taken out of the game to free its space.");
+    }
+
+    private sealed class EquipCommand(bool equip) : Command<(int Member, string Item)>
+    {
+        public override string Verb => equip ? "equip" : "unequip";
+
+        public override IReadOnlyList<string> Syntax => [equip ? "equip <member> <item-or-place>" : "unequip <member> <item-or-slot>"];
+
+        public override string Description => equip
+            ? "Puts a carried item on the member, by its id or its place."
+            : "Takes an item off the member into a pack, by its id or its slot.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int Member, string Item) payload)
+        {
+            payload = default;
+            if (words.Count != 3 || !CampaignRunner.TryResolveMemberToken(CampaignContext.Of(context).Campaign.Party, words[1], out int member))
+            {
+                return false;
+            }
+
+            payload = (member, words[2]);
+            return true;
+        }
+
+        public override void Run(DomainContext context, (int Member, string Item) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            if (equip)
+            {
+                campaign.Runner.Equipment.Equip(payload.Member, payload.Item, campaign.FactSink);
+            }
+            else
+            {
+                campaign.Runner.Equipment.Unequip(payload.Member, payload.Item, campaign.FactSink);
+            }
+        }
+    }
+
+    private sealed class MoveCommand : Command<(string From, string To)?>
+    {
+        public override string Verb => "move";
+
+        public override IReadOnlyList<string> Syntax => ["move <from> <to>"];
+
+        public override string Description => "Moves an item between pack cells and members' slots; one moved onto another swaps with it.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (string From, string To)? payload)
+        {
+            payload = null;
+            if (words.Count >= 2 && (words[1].Contains(',') || int.TryParse(words[1], out _)))
+            {
+                return true;
+            }
+
+            if (words.Count != 3)
+            {
+                return false;
+            }
+
+            payload = (words[1], words[2]);
+            return true;
+        }
+
+        public override string? Refusal(DomainContext context, (string From, string To)? payload) => payload is null
+            ? "Use north, south, east, or west (or forward/back/left/right) to walk on the map; 'move <from> <to>' rearranges inventory items."
+            : null;
+
+        public override void Run(DomainContext context, (string From, string To)? payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Equipment.MoveItem(payload!.Value.From, payload.Value.To, campaign.FactSink);
+        }
+    }
+
+    private sealed class DiscardCommand : Command<string>
+    {
+        public override string Verb => "discard";
+
+        public override IReadOnlyList<string> Syntax => ["discard <place>"];
+
+        public override string Description => "Takes the item at a place out of the game to free its space.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string payload)
+        {
+            payload = words.Count == 2 ? words[1] : "";
+            return words.Count == 2;
+        }
+
+        public override void Run(DomainContext context, string payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Equipment.Discard(payload, campaign.FactSink);
+        }
+    }
+
+    private sealed class IdentifyCommand : Command<(int Member, string? Place)>
+    {
+        public override string Verb => "identify";
+
+        public override IReadOnlyList<string> Syntax => ["identify <member>", "identify <member> <place>"];
+
+        public override string Description => "The member tries to identify an unidentified item they carry, or the one at a place. In an open shop, identify <n> pays the shop instead.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int Member, string? Place) payload)
+        {
+            payload = default;
+            CampaignContext campaign = CampaignContext.Of(context);
+            if (ShopDomain.StateOf(context.State).Open is not null
+                || words.Count is not (2 or 3)
+                || !CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, words[1], out int member))
+            {
+                return false;
+            }
+
+            payload = (member, words.Count == 3 ? words[2] : null);
+            return true;
+        }
+
+        public override void Run(DomainContext context, (int Member, string? Place) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Equipment.Identify(payload.Member, payload.Place, context.Dice, campaign.FactSink);
+        }
+    }
+}

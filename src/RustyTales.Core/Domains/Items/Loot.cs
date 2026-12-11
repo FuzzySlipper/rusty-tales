@@ -1,3 +1,5 @@
+using RustyTales.Core.Rules;
+using RustyTales.Core.Campaigns;
 using System.Text.Json;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
@@ -5,10 +7,15 @@ using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
 
-namespace RustyTales.Core.Campaigns;
+namespace RustyTales.Core.Domains;
 
-public sealed partial class CampaignRunner
+/// <summary>Rolling loot tables into the party's packs and purses.</summary>
+public sealed class Loot(CampaignRunner runner)
 {
+    private CampaignState State => runner.State;
+
+    private RuleSet Rules => runner.Rules;
+
     private const int MaxLootTableDepth = 16;
 
     /// <summary>
@@ -16,9 +23,9 @@ public sealed partial class CampaignRunner
     /// currency and stowing dropped items (respecting <c>unidentified</c>) into
     /// the party's packs, and records the resulting <see cref="TreasureFact"/>s.
     /// </summary>
-    private void RollLootTables(IReadOnlyList<Definition> tables, DiceRoller dice, List<PlayFact> facts)
+    internal void RollLootTables(IReadOnlyList<Definition> tables, DiceRoller dice, List<PlayFact> facts)
     {
-        if (tables.Count == 0 || _state.Party.Count == 0)
+        if (tables.Count == 0 || State.Party.Count == 0)
         {
             return;
         }
@@ -35,13 +42,13 @@ public sealed partial class CampaignRunner
         {
             if (amount > 0)
             {
-                CurrencyLedger.CreditSplit(_state.Party, currency.Id, amount);
+                CurrencyLedger.CreditSplit(State.Party, currency.Id, amount);
             }
         }
 
         foreach (ItemCopy copy in copies)
         {
-            Packs.Stow(_state, copy);
+            runner.Packs.Stow(State, copy);
         }
 
         List<string> itemNames = copies.Select(copy => copy.DisplayName).ToList();
@@ -85,10 +92,10 @@ public sealed partial class CampaignRunner
         JsonElement json = table.Json;
         if (json.TryGetProperty("currency", out _) && json.TryGetProperty("amount", out _))
         {
-            Definition currency = _rules.Reference(table, "$.currency");
-            decimal amount = Located(table, "$.amount", () =>
+            Definition currency = Rules.Reference(table, "$.currency");
+            decimal amount = CampaignRunner.Located(table, "$.amount", () =>
             {
-                decimal value = Evaluate(table, "$.amount", dice).Number;
+                decimal value = runner.Evaluate(table, "$.amount", dice).Number;
                 if (value < 0)
                 {
                     throw new ExpressionException("Loot-table currency amount must be nonnegative.", 0);
@@ -111,7 +118,7 @@ public sealed partial class CampaignRunner
         int rollCount = 1;
         if (json.TryGetProperty("rolls", out _))
         {
-            decimal rawRolls = Located(table, "$.rolls", () => Evaluate(table, "$.rolls", dice).Number);
+            decimal rawRolls = CampaignRunner.Located(table, "$.rolls", () => runner.Evaluate(table, "$.rolls", dice).Number);
             rollCount = (int)Math.Max(0, decimal.Floor(rawRolls));
         }
 
@@ -125,7 +132,7 @@ public sealed partial class CampaignRunner
         for (int i = 0; i < entries.GetArrayLength(); i++)
         {
             JsonElement entry = entries[i];
-            if (entry.TryGetProperty("when", out _) && !Evaluate(table, $"$.entries[{i}].when", dice).Boolean)
+            if (entry.TryGetProperty("when", out _) && !runner.Evaluate(table, $"$.entries[{i}].when", dice).Boolean)
             {
                 continue;
             }
@@ -160,11 +167,11 @@ public sealed partial class CampaignRunner
                 string entryPath = $"$.entries[{entryIndex}]";
                 if (entry.TryGetProperty("item", out _))
                 {
-                    Definition item = _rules.Reference(table, $"{entryPath}.item");
+                    Definition item = Rules.Reference(table, $"{entryPath}.item");
                     int count = 1;
                     if (entry.TryGetProperty("count", out _))
                     {
-                        decimal rawCount = Located(table, $"{entryPath}.count", () => Evaluate(table, $"{entryPath}.count", dice).Number);
+                        decimal rawCount = CampaignRunner.Located(table, $"{entryPath}.count", () => runner.Evaluate(table, $"{entryPath}.count", dice).Number);
                         count = (int)Math.Max(0, decimal.Floor(rawCount));
                     }
 
@@ -178,7 +185,7 @@ public sealed partial class CampaignRunner
                 }
                 else if (entry.TryGetProperty("table", out _))
                 {
-                    Definition subTable = _rules.Reference(table, $"{entryPath}.table");
+                    Definition subTable = Rules.Reference(table, $"{entryPath}.table");
                     RollLootTableInto(subTable, dice, currencies, copies, depth + 1);
                 }
 

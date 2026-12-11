@@ -103,8 +103,6 @@ public sealed partial class RuleSetBuilder
                     Error(definition, "campaign.party", "$.party", $"Party size needs 1 <= min <= max, but min is {min} and max is {max}.");
                 }
 
-                CheckInventory(definition);
-
                 HashSet<Definition> startingNpcs = [];
                 if (definition.Json.TryGetProperty("starting_party", out JsonElement startingParty))
                 {
@@ -214,7 +212,6 @@ public sealed partial class RuleSetBuilder
             CheckEvent(evt);
         }
 
-        CheckLootTables();
         CheckClockSteps();
 
         foreach (Definition campaign in _rules.OfType(DefinitionTypes.Campaign))
@@ -1708,13 +1705,6 @@ public sealed partial class RuleSetBuilder
             case "effect":
                 CheckSceneEffect(definition);
                 break;
-            case "give" or "take":
-                if (definition.Json.TryGetProperty("count", out JsonElement copies) && copies.GetInt32() <= 0)
-                {
-                    Error(definition, "event.items", "$.count", "An item count must be a positive whole number; omit count for one copy.");
-                }
-
-                break;
             case "treasure":
                 bool hasCurrency = definition.Json.TryGetProperty("currency", out _);
                 bool hasAmount = definition.Json.TryGetProperty("amount", out _);
@@ -1755,94 +1745,6 @@ public sealed partial class RuleSetBuilder
         }
     }
 
-    private void CheckLootTables()
-    {
-        List<Definition> tables = _rules.OfType(DefinitionTypes.LootTable).ToList();
-        foreach (Definition table in tables)
-        {
-            bool hasCurrency = table.Json.TryGetProperty("currency", out _);
-            bool hasAmount = table.Json.TryGetProperty("amount", out _);
-            if (hasCurrency != hasAmount)
-            {
-                Error(table, "loot-table.currency", "$", "A loot-table needs both \"currency\" and \"amount\", or neither.");
-            }
-
-            bool hasEntries = table.Json.TryGetProperty("entries", out JsonElement entries) && entries.GetArrayLength() > 0;
-            if (table.Json.TryGetProperty("entries", out entries) && entries.GetArrayLength() == 0)
-            {
-                Error(table, "loot-table.entries", "$.entries", "entries must not be empty; omit entries for a currency-only loot table.");
-            }
-
-            if (!hasCurrency && !hasEntries)
-            {
-                Error(table, "loot-table.empty", "$", "A loot-table needs currency+amount, entries, or both.");
-            }
-
-            if (!hasEntries)
-            {
-                continue;
-            }
-
-            for (int index = 0; index < entries.GetArrayLength(); index++)
-            {
-                JsonElement entry = entries[index];
-                string path = $"$.entries[{index}]";
-                if (entry.TryGetProperty("weight", out JsonElement weight) && weight.GetInt32() < 1)
-                {
-                    Error(table, "loot-table.weight", $"{path}.weight", "A loot-table entry weight must be at least 1.");
-                }
-
-                bool hasItem = entry.TryGetProperty("item", out _);
-                bool hasSubTable = entry.TryGetProperty("table", out _);
-                bool hasNothing = entry.TryGetProperty("nothing", out JsonElement nothing) && nothing.GetBoolean();
-                int kinds = (hasItem ? 1 : 0) + (hasSubTable ? 1 : 0) + (hasNothing ? 1 : 0);
-                if (kinds != 1)
-                {
-                    Error(table, "loot-table.entry", path, "Each loot-table entry must specify exactly one of \"item\", \"table\", or \"nothing\": true.");
-                }
-            }
-        }
-
-        // Detect cycles across nested loot-table references.
-        Dictionary<Definition, int> state = [];
-        HashSet<Definition> reported = [];
-        foreach (Definition table in tables)
-        {
-            Visit(table, []);
-        }
-
-        void Visit(Definition current, List<Definition> stack)
-        {
-            if (state.TryGetValue(current, out int mark))
-            {
-                if (mark == 1 && reported.Add(current))
-                {
-                    int start = stack.IndexOf(current);
-                    string cycle = string.Join(" -> ", stack.Skip(Math.Max(0, start)).Append(current).Select(d => d.QualifiedId));
-                    Error(current, "loot-table.cycle", "$.entries", $"Nested loot-table references form a cycle ({cycle}). Break the loop so rolling always terminates.");
-                }
-
-                return;
-            }
-
-            state[current] = 1;
-            stack.Add(current);
-            if (current.Json.TryGetProperty("entries", out JsonElement entries))
-            {
-                for (int index = 0; index < entries.GetArrayLength(); index++)
-                {
-                    if (_rules.References.TryGetValue((current, $"$.entries[{index}].table"), out Definition? subTable))
-                    {
-                        Visit(subTable, stack);
-                    }
-                }
-            }
-
-            stack.RemoveAt(stack.Count - 1);
-            state[current] = 2;
-        }
-    }
-
     private void CheckSceneCheck(Definition definition)
     {
         JsonElement member = definition.Json.GetProperty("member");
@@ -1880,32 +1782,6 @@ public sealed partial class RuleSetBuilder
 
         CheckNonCombatOperations(definition, "event.effect", "$.operations", operations, "campaign effects");
         WalkOperations(definition, operations, "$.operations");
-    }
-
-    private void CheckInventory(Definition campaign)
-    {
-        if (!campaign.Json.TryGetProperty("inventory", out _))
-        {
-            return;
-        }
-
-        PackRules packs = PackRules.Of(campaign);
-        if (packs.Spaces < 1)
-        {
-            Error(campaign, "campaign.inventory", "$.inventory.spaces", $"A pack needs at least 1 space; spaces is {packs.Spaces}.");
-        }
-
-        if (packs.Columns < 1)
-        {
-            Error(campaign, "campaign.inventory", "$.inventory.columns", $"A grid row needs at least 1 space; columns is {packs.Columns}.");
-        }
-        else if (packs.Spaces % packs.Columns != 0)
-        {
-            int below = packs.Spaces / packs.Columns * packs.Columns;
-            int above = below + packs.Columns;
-            Error(campaign, "campaign.inventory", "$.inventory.spaces",
-                $"spaces must fill whole rows of {packs.Columns} columns; {packs.Spaces} doesn't. Use {(below > 0 ? $"{below} or " : "")}{above}, or change columns.");
-        }
     }
 
     private void CheckSlot(Definition slot)

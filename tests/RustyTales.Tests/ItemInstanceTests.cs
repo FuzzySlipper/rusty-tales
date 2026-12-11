@@ -116,7 +116,7 @@ public sealed class ItemInstanceTests
         string saveJson = SaveFile.ToJson(state, set);
         using (JsonDocument doc = JsonDocument.Parse(saveJson))
         {
-            JsonElement inv = doc.RootElement.GetProperty("inventory");
+            JsonElement inv = doc.RootElement.GetProperty("sections").GetProperty("pack").GetProperty("state").GetProperty("cells");
             Assert.Equal(JsonValueKind.Object, inv[0].ValueKind);
             Assert.False(inv[0].GetProperty("state").GetProperty("identified").GetBoolean());
             Assert.Equal(JsonValueKind.String, inv[2].ValueKind);

@@ -1,3 +1,5 @@
+using CellPlace = RustyTales.Core.Domains.Equipment.CellPlace;
+using RustyTales.Core.Domains;
 using System.Text.Json;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Characters;
@@ -13,7 +15,7 @@ public sealed partial class CampaignRunner
 {
     private void Use(int member, string itemId, int? targetMember, DiceRoller dice, List<PlayFact> facts)
     {
-        if (!TryPartyMember(member, "use", out Character character, facts))
+        if (!Equipment.TryPartyMember(member, "use", out Character character, facts))
         {
             return;
         }
@@ -27,11 +29,11 @@ public sealed partial class CampaignRunner
             inventoryIndex = pack.IndexOf(item);
             if (inventoryIndex < 0)
             {
-                facts.Add(new RefusedFact($"{item.Name} is not in {PackLabel(character)}. Use use <member> <item-id> [target] with a usable carried item. Carried: {ItemChoices(pack)}"));
+                facts.Add(new RefusedFact($"{item.Name} is not in {Equipment.PackLabel(character)}. Use use <member> <item-id> [target] with a usable carried item. Carried: {Equipment.ItemChoices(pack)}"));
                 return;
             }
         }
-        else if (TryResolvePackSource(character, itemId, "use", facts, out CellPlace? resolvedSource, out ItemCopy? resolvedCopy))
+        else if (Equipment.TryResolvePackSource(character, itemId, "use", facts, out CellPlace? resolvedSource, out ItemCopy? resolvedCopy))
         {
             pack = resolvedSource!.Pack;
             inventoryIndex = resolvedSource.Cell!.Value;
@@ -41,7 +43,7 @@ public sealed partial class CampaignRunner
         {
             if (facts.Count == 0)
             {
-                facts.Add(new RefusedFact($"{problem ?? $"There is no item '{itemId}'."} Use use <member> <item-id> [target] with a usable carried item. Carried: {ItemChoices(pack)}"));
+                facts.Add(new RefusedFact($"{problem ?? $"There is no item '{itemId}'."} Use use <member> <item-id> [target] with a usable carried item. Carried: {Equipment.ItemChoices(pack)}"));
             }
 
             return;
@@ -49,7 +51,7 @@ public sealed partial class CampaignRunner
 
         if (!item.Json.TryGetProperty("use", out JsonElement use))
         {
-            facts.Add(new RefusedFact($"{item.Name} has no use. Use equip <member> <item-id> for carried gear, or choose a usable item. Carried: {ItemChoices(pack)}"));
+            facts.Add(new RefusedFact($"{item.Name} has no use. Use equip <member> <item-id> for carried gear, or choose a usable item. Carried: {Equipment.ItemChoices(pack)}"));
             return;
         }
 
@@ -61,7 +63,7 @@ public sealed partial class CampaignRunner
             {
                 if (targetMember is int chosen)
                 {
-                    if (!TryPartyMember(chosen, "use", out Character recipient, facts))
+                    if (!Equipment.TryPartyMember(chosen, "use", out Character recipient, facts))
                     {
                         return;
                     }

@@ -1,3 +1,5 @@
+using Held = RustyTales.Core.Domains.Items.Held;
+using RustyTales.Core.Domains;
 using System.Globalization;
 using System.Text.Json;
 using RustyTales.Core.Characters;
@@ -951,7 +953,7 @@ public sealed partial class CampaignRunner
         // 3. Consume required item only after both item presence and spell eligibility succeeded.
         if (requiredItem is not null && selectedRule.TryGetProperty("consume_item", out JsonElement consumeEl) && consumeEl.GetBoolean())
         {
-            Holdings().First(h => h.Item == requiredItem).Take();
+            Items.Holdings().First(h => h.Item == requiredItem).Take();
             facts.Add(new ItemsFact(Given: false, requiredItem, 1));
         }
 
@@ -1132,7 +1134,7 @@ public sealed partial class CampaignRunner
         int memberNumber = 0;
         if (requestedMember is int chosen)
         {
-            if (!TryPartyMember(chosen, "cast", out Character explicitCaster, facts))
+            if (!Equipment.TryPartyMember(chosen, "cast", out Character explicitCaster, facts))
             {
                 return false;
             }
@@ -1315,7 +1317,7 @@ public sealed partial class CampaignRunner
         if (container.TryGetProperty("take", out _))
         {
             Definition item = _rules.Reference(_state.Area, $"{path}.take");
-            if (Holdings().FirstOrDefault(h => h.Item == item) is Held held)
+            if (Items.Holdings().FirstOrDefault(h => h.Item == item) is Held held)
             {
                 held.Take();
                 facts.Add(new ItemsFact(Given: false, item, 1));

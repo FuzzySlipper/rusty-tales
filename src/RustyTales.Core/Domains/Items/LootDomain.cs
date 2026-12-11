@@ -1,0 +1,251 @@
+using System.Text.Json;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Rules;
+using RustyTales.Kernel.Definitions;
+using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Modules;
+using RustyTales.Sdk;
+
+namespace RustyTales.Core.Domains;
+
+/// <summary>The loot tables a won fight still owes the party, rolled once its scene ends.</summary>
+public sealed class PendingLoot
+{
+    public List<Definition> Tables { get; } = [];
+}
+
+/// <summary>
+/// Loot: the loot-table type and its checks, rolled over <see cref="Loot"/>,
+/// and the tables a fight's victory still owes, in the <c>loot</c> save
+/// section.
+/// </summary>
+public sealed class LootDomain : ITalesDomain
+{
+    /// <summary>The owed loot tables, saved.</summary>
+    public static LootSection Section { get; } = new();
+
+        /// <summary>A loot table: currency and weighted item, sub-table or nothing entries.</summary>
+    public static DefinitionType Type { get; } = new(
+        "loot-table",
+        "A reusable weighted reward table rolling currency expressions and weighted item or nested sub-table drops. Referenced by monsters, encounters and treasure events.",
+        [
+            new("name", new TextKind(), false, "Optional display name."),
+            new("currency", new ReferenceKind("currency"), false, "Currency awarded when rolled; required with amount."),
+            new("amount", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "Currency expression rolled when awarded; required with currency."),
+            new("rolls", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "How many weighted picks to roll from entries (defaults to 1 when entries is present)."),
+            new("unidentified", new BooleanKind(), false, "If true, dropped items with unknown_name start unidentified unless an entry overrides it."),
+            new("entries", new ListKind(new ObjectKind(
+            [
+                new("weight", new IntegerKind(), false, "Relative weight (positive whole number; defaults to 1)."),
+                new("item", new ReferenceKind("item"), false, "An item to award when this entry is rolled."),
+                new("count", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "How many copies of item to award (defaults to 1)."),
+                new("table", new ReferenceKind("loot-table"), false, "A nested loot-table to roll when this entry is picked (must not form a cycle)."),
+                new("nothing", new BooleanKind(), false, "If true, this weighted slot yields no item drop."),
+                new("unidentified", new BooleanKind(), false, "Optional per-entry override for whether dropped items start unidentified."),
+                new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; entry is eligible only while true."),
+            ])), false, "Weighted entries picked deterministically per roll. Each entry specifies exactly one of item, table, or nothing: true."),
+        ],
+        """
+        {
+          "type": "loot-table",
+          "id": "floor1_chest",
+          "name": "Floor 1 Chest",
+          "currency": "classic:gold",
+          "amount": "2d20 * 5",
+          "rolls": "1",
+          "unidentified": true,
+          "entries": [
+            { "item": "classic:dagger", "weight": 30 },
+            { "item": "classic:long_sword", "weight": 20 },
+            { "nothing": true, "weight": 50 }
+          ]
+        }
+        """);
+
+    public string Id => "loot";
+
+    public string Description => "Loot tables, their checks, and the loot a won fight still owes the party in saves.";
+
+    /// <summary>The owed loot of a running campaign.</summary>
+    public static PendingLoot StateOf(DomainState state) => state.Get(Section);
+
+    public void Register(DomainRegistration domain)
+    {
+        domain.DefinitionType(Type);
+        domain.StateSection(Section);
+        domain.SetCheck("loot-table", Check);
+    }
+
+    private static void Check(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
+    {
+        RuleSet rules = CampaignContext.RulesOf(definitions);
+        void Error(Definition definition, string rule, string path, string message)
+        {
+            (string module, string file, string jsonPath) = definition.DiagnosticLocation(path);
+            report(new ModuleDiagnostic(rule, message, module, file, jsonPath));
+        }
+
+        List<Definition> tables = rules.OfType(Type).ToList();
+        foreach (Definition table in tables)
+        {
+            bool hasCurrency = table.Json.TryGetProperty("currency", out _);
+            bool hasAmount = table.Json.TryGetProperty("amount", out _);
+            if (hasCurrency != hasAmount)
+            {
+                Error(table, "loot-table.currency", "$", "A loot-table needs both \"currency\" and \"amount\", or neither.");
+            }
+
+            bool hasEntries = table.Json.TryGetProperty("entries", out JsonElement entries) && entries.GetArrayLength() > 0;
+            if (table.Json.TryGetProperty("entries", out entries) && entries.GetArrayLength() == 0)
+            {
+                Error(table, "loot-table.entries", "$.entries", "entries must not be empty; omit entries for a currency-only loot table.");
+            }
+
+            if (!hasCurrency && !hasEntries)
+            {
+                Error(table, "loot-table.empty", "$", "A loot-table needs currency+amount, entries, or both.");
+            }
+
+            if (!hasEntries)
+            {
+                continue;
+            }
+
+            for (int index = 0; index < entries.GetArrayLength(); index++)
+            {
+                JsonElement entry = entries[index];
+                string path = $"$.entries[{index}]";
+                if (entry.TryGetProperty("weight", out JsonElement weight) && weight.GetInt32() < 1)
+                {
+                    Error(table, "loot-table.weight", $"{path}.weight", "A loot-table entry weight must be at least 1.");
+                }
+
+                bool hasItem = entry.TryGetProperty("item", out _);
+                bool hasSubTable = entry.TryGetProperty("table", out _);
+                bool hasNothing = entry.TryGetProperty("nothing", out JsonElement nothing) && nothing.GetBoolean();
+                int kinds = (hasItem ? 1 : 0) + (hasSubTable ? 1 : 0) + (hasNothing ? 1 : 0);
+                if (kinds != 1)
+                {
+                    Error(table, "loot-table.entry", path, "Each loot-table entry must specify exactly one of \"item\", \"table\", or \"nothing\": true.");
+                }
+            }
+        }
+
+        // Detect cycles across nested loot-table references.
+        Dictionary<Definition, int> state = [];
+        HashSet<Definition> reported = [];
+        foreach (Definition table in tables)
+        {
+            Visit(table, []);
+        }
+
+        void Visit(Definition current, List<Definition> stack)
+        {
+            if (state.TryGetValue(current, out int mark))
+            {
+                if (mark == 1 && reported.Add(current))
+                {
+                    int start = stack.IndexOf(current);
+                    string cycle = string.Join(" -> ", stack.Skip(Math.Max(0, start)).Append(current).Select(d => d.QualifiedId));
+                    Error(current, "loot-table.cycle", "$.entries", $"Nested loot-table references form a cycle ({cycle}). Break the loop so rolling always terminates.");
+                }
+
+                return;
+            }
+
+            state[current] = 1;
+            stack.Add(current);
+            if (current.Json.TryGetProperty("entries", out JsonElement entries))
+            {
+                for (int index = 0; index < entries.GetArrayLength(); index++)
+                {
+                    if (rules.References.TryGetValue((current, $"$.entries[{index}].table"), out Definition? subTable))
+                    {
+                        Visit(subTable, stack);
+                    }
+                }
+            }
+
+            stack.RemoveAt(stack.Count - 1);
+            state[current] = 2;
+        }
+    }
+}
+
+/// <summary>
+/// <c>{ "pending"?: ["module:table", ...] }</c>: the loot tables a won fight
+/// still owes. A table the modules no longer have is dropped with a warning.
+/// </summary>
+public sealed class LootSection : StateSection<PendingLoot>
+{
+    public override string Id => "loot";
+
+    public override int Version => 1;
+
+    public override PendingLoot Create() => new();
+
+    public override void Write(Utf8JsonWriter writer, PendingLoot state)
+    {
+        if (state.Tables.Count == 0)
+        {
+            return;
+        }
+
+        writer.WriteStartArray("pending");
+        foreach (Definition table in state.Tables)
+        {
+            writer.WriteStringValue(table.QualifiedId);
+        }
+
+        writer.WriteEndArray();
+    }
+
+    public override PendingLoot Read(JsonElement json, StateReadContext context)
+    {
+        PendingLoot state = new();
+        if (json.ValueKind != JsonValueKind.Object)
+        {
+            context.Dropped("$", "The loot state must be an object { \"pending\"? }.");
+            return state;
+        }
+
+        foreach (JsonProperty property in json.EnumerateObject().Where(property => property.Name != "pending"))
+        {
+            context.Dropped($"$.{property.Name}", $"'{property.Name}' is not a loot field. Fields: pending.");
+        }
+
+        if (!json.TryGetProperty("pending", out JsonElement pending))
+        {
+            return state;
+        }
+
+        if (pending.ValueKind != JsonValueKind.Array)
+        {
+            context.Dropped("$.pending", "pending must be an array of loot-table IDs.");
+            return state;
+        }
+
+        RuleSet rules = CampaignContext.RulesOf(context.Definitions);
+        int index = 0;
+        foreach (JsonElement entry in pending.EnumerateArray())
+        {
+            if (entry.ValueKind != JsonValueKind.String)
+            {
+                context.Dropped($"$.pending[{index}]", "Each pending entry must be a loot-table ID.");
+            }
+            else if (rules.Find(LootDomain.Type, entry.GetString()!, out string? problem) is not Definition table)
+            {
+                context.Dropped($"$.pending[{index}]", problem!);
+            }
+            else
+            {
+                state.Tables.Add(table);
+            }
+
+            index++;
+        }
+
+        return state;
+    }
+}

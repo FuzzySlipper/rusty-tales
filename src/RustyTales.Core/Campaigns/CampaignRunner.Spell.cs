@@ -80,7 +80,7 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        if (!TryPartyMember(member, "cast", out Character caster, facts))
+        if (!Equipment.TryPartyMember(member, "cast", out Character caster, facts))
         {
             return;
         }
@@ -126,7 +126,7 @@ public sealed partial class CampaignRunner
                     return;
                 }
 
-                if (!TryPartyMember(chosen, "cast", out Character recipient, facts))
+                if (!Equipment.TryPartyMember(chosen, "cast", out Character recipient, facts))
                 {
                     return;
                 }

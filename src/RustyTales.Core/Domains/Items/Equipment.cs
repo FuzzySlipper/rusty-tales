@@ -1,3 +1,6 @@
+using Held = RustyTales.Core.Domains.Items.Held;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Domains;
 using System.Text.Json;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
@@ -5,7 +8,7 @@ using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
 
-namespace RustyTales.Core.Campaigns;
+namespace RustyTales.Core.Domains;
 
 /// <summary>
 /// Moving items between packs and what members wear. Every move names two
@@ -15,63 +18,13 @@ namespace RustyTales.Core.Campaigns;
 /// <c>2/worn</c> for whichever slot takes the item). An item moved onto
 /// another swaps with it when each can go where the other was.
 /// </summary>
-public sealed partial class CampaignRunner
+public sealed class Equipment(CampaignRunner runner)
 {
+    private CampaignState State => runner.State;
+
+    private RuleSet Rules => runner.Rules;
+
     private const string PlaceForms = "pack[/<cell>], <cell> (A1, C5), <member>/pack[/<cell>], <member>/<cell>, <member>/<slot>[/<n>] or <member>/worn";
-
-    /// <summary>
-    /// Resolves a party member reference: a 1-based number (<c>1</c>),
-    /// <c>party1</c>/<c>p1</c>, or an unambiguous party member name.
-    /// </summary>
-    public static bool TryResolveMemberToken(IReadOnlyList<Character> party, string token, out int member)
-    {
-        member = 0;
-        if (string.IsNullOrWhiteSpace(token))
-        {
-            return false;
-        }
-
-        string trimmed = token.Trim();
-        if (int.TryParse(trimmed, out member))
-        {
-            return true;
-        }
-
-        if (trimmed.StartsWith("party", StringComparison.OrdinalIgnoreCase)
-            && int.TryParse(trimmed[5..], out member))
-        {
-            return true;
-        }
-
-        if ((trimmed.StartsWith('p') || trimmed.StartsWith('P'))
-            && trimmed.Length > 1
-            && int.TryParse(trimmed[1..], out member))
-        {
-            return true;
-        }
-
-        int matchedIndex = -1;
-        for (int index = 0; index < party.Count; index++)
-        {
-            if (string.Equals(party[index].Name, trimmed, StringComparison.OrdinalIgnoreCase))
-            {
-                if (matchedIndex >= 0)
-                {
-                    return false;
-                }
-
-                matchedIndex = index;
-            }
-        }
-
-        if (matchedIndex >= 0)
-        {
-            member = matchedIndex + 1;
-            return true;
-        }
-
-        return false;
-    }
 
     /// <summary>A place an item can be: a cell of a pack (null for the first free one) or a member's equipment.</summary>
     internal abstract record ItemPlace(string Label);
@@ -86,18 +39,18 @@ public sealed partial class CampaignRunner
     private sealed record WornPlace(int Member, Character Character, Definition? Slot, int Position, string Label) : ItemPlace(Label);
 
     /// <summary>Moves one existing carried copy from the member's pack (by item ID or pack cell) to whichever slot takes it.</summary>
-    private void Equip(int member, string itemOrPlace, List<PlayFact> facts)
+    internal void Equip(int member, string itemOrPlace, List<PlayFact> facts)
     {
         if (!TryPartyMember(member, "equip", out Character character, facts))
         {
             return;
         }
 
-        Pack pack = Packs.PackOf(_state, character);
+        Pack pack = runner.Packs.PackOf(State, character);
         int cell;
         CellPlace source;
         ItemCopy copy;
-        if (_rules.Find(DefinitionTypes.Item, itemOrPlace, out string? problem) is Definition item)
+        if (Rules.Find(DefinitionTypes.Item, itemOrPlace, out string? problem) is Definition item)
         {
             cell = pack.IndexOf(item);
             if (cell < 0)
@@ -124,7 +77,7 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        if ((CharacterRules.EquipmentProblem(_rules, character, copy) ?? EquipmentSlots.SlotProblem(_rules, copy.Item)) is string restriction)
+        if ((CharacterRules.EquipmentProblem(Rules, character, copy) ?? EquipmentSlots.SlotProblem(Rules, copy.Item)) is string restriction)
         {
             facts.Add(new RefusedFact($"{restriction} {CarriedGuidance(character)}"));
             return;
@@ -134,7 +87,7 @@ public sealed partial class CampaignRunner
     }
 
     /// <summary>Moves one existing equipped copy (by item ID or slot/worn place) to the first free space of the member's pack.</summary>
-    private void Unequip(int member, string itemOrSlot, List<PlayFact> facts)
+    internal void Unequip(int member, string itemOrSlot, List<PlayFact> facts)
     {
         if (!TryPartyMember(member, "unequip", out Character character, facts))
         {
@@ -143,7 +96,7 @@ public sealed partial class CampaignRunner
 
         WornPlace from;
         ItemCopy copy;
-        if (_rules.Find(DefinitionTypes.Item, itemOrSlot, out string? problem) is Definition item)
+        if (Rules.Find(DefinitionTypes.Item, itemOrSlot, out string? problem) is Definition item)
         {
             int index = character.Equipment.IndexOf(item);
             if (index < 0)
@@ -153,7 +106,7 @@ public sealed partial class CampaignRunner
             }
 
             copy = character.Equipment.CopyAt(index);
-            SlotPlacement? placed = EquipmentSlots.Place(_rules, character.Equipment)[index];
+            SlotPlacement? placed = EquipmentSlots.Place(Rules, character.Equipment)[index];
             from = placed is null
                 ? new WornPlace(member, character, null, Unslotted(character).IndexOf(index), character.Name)
                 : new WornPlace(member, character, placed.Slot, placed.Position, $"{character.Name}'s {placed.Slot.Name}");
@@ -178,7 +131,7 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        Move(from, new CellPlace(Packs.PackOf(_state, character), null, PackLabel(character)), copy, facts);
+        Move(from, new CellPlace(runner.Packs.PackOf(State, character), null, PackLabel(character)), copy, facts);
     }
 
     internal bool TryResolvePackSource(Character character, string target, string verb, List<PlayFact> facts, out CellPlace? source, out ItemCopy? copy)
@@ -214,23 +167,23 @@ public sealed partial class CampaignRunner
             return false;
         }
 
-        if (!Packs.TryParseCell(target, out int cellIndex, out string? cellError))
+        if (!runner.Packs.TryParseCell(target, out int cellIndex, out string? cellError))
         {
             facts.Add(new RefusedFact(cellError ?? $"'{target}' isn't a pack cell."));
             return false;
         }
 
-        Pack pack = Packs.PackOf(_state, character);
-        int limit = Math.Max(Packs.Spaces, pack.Cells.Count);
+        Pack pack = runner.Packs.PackOf(State, character);
+        int limit = Math.Max(runner.Packs.Spaces, pack.Cells.Count);
         if (cellIndex >= limit)
         {
-            facts.Add(new RefusedFact($"{Capital(PackLabel(character))} has {Packs.Spaces} spaces; {target} ({cellIndex + 1}) is past them."));
+            facts.Add(new RefusedFact($"{Capital(PackLabel(character))} has {runner.Packs.Spaces} spaces; {target} ({cellIndex + 1}) is past them."));
             return false;
         }
 
         if (pack.CopyAt(cellIndex) is not ItemCopy located)
         {
-            facts.Add(new RefusedFact($"There is nothing at {target} ({Packs.FormatCell(cellIndex)}) in {PackLabel(character)}."));
+            facts.Add(new RefusedFact($"There is nothing at {target} ({runner.Packs.FormatCell(cellIndex)}) in {PackLabel(character)}."));
             return false;
         }
 
@@ -245,7 +198,7 @@ public sealed partial class CampaignRunner
         copy = null;
         string[] parts = target.Split('/');
         bool looksLikeSlotOrWorn = parts[0] == EquipmentSlots.WornWord
-            || _rules.Slots.Any(slot => slot.Id == parts[0] || slot.QualifiedId == parts[0]);
+            || Rules.Slots.Any(slot => slot.Id == parts[0] || slot.QualifiedId == parts[0]);
         if (!looksLikeSlotOrWorn && !target.Contains('/', StringComparison.Ordinal))
         {
             return false;
@@ -282,7 +235,7 @@ public sealed partial class CampaignRunner
     }
 
     /// <summary>The move command: one item from one place to another.</summary>
-    private void MoveItem(string fromText, string toText, List<PlayFact> facts)
+    internal void MoveItem(string fromText, string toText, List<PlayFact> facts)
     {
         if (ParsePlace(fromText, facts) is not ItemPlace from || ParsePlace(toText, facts) is not ItemPlace to)
         {
@@ -305,7 +258,7 @@ public sealed partial class CampaignRunner
     }
 
     /// <summary>Takes a carried item out of the game for good, freeing its space.</summary>
-    private void Discard(string placeText, List<PlayFact> facts)
+    internal void Discard(string placeText, List<PlayFact> facts)
     {
         if (ParsePlace(placeText, facts) is not ItemPlace place)
         {
@@ -337,7 +290,7 @@ public sealed partial class CampaignRunner
     }
 
     /// <summary>Uses a class's authored <c>identify</c> check to identify an unidentified carried or worn item.</summary>
-    private void Identify(int member, string? placeText, DiceRoller dice, List<PlayFact> facts)
+    internal void Identify(int member, string? placeText, DiceRoller dice, List<PlayFact> facts)
     {
         if (!TryPartyMember(member, "identify", out Character character, facts))
         {
@@ -348,7 +301,7 @@ public sealed partial class CampaignRunner
         Definition? check = null;
         foreach (Definition characterClass in creature.ClassLevels.Keys)
         {
-            if (_rules.TryReference(characterClass, "$.identify") is Definition found)
+            if (Rules.TryReference(characterClass, "$.identify") is Definition found)
             {
                 check = found;
                 break;
@@ -397,7 +350,7 @@ public sealed partial class CampaignRunner
         }
         else
         {
-            Held? held = Holdings().FirstOrDefault(entry => !entry.Copy.Identified);
+            Held? held = runner.Items.Holdings().FirstOrDefault(entry => !entry.Copy.Identified);
             if (held is null)
             {
                 facts.Add(new RefusedFact("there are no unidentified items to identify."));
@@ -408,16 +361,16 @@ public sealed partial class CampaignRunner
             replace = held.Replace;
         }
 
-        Evaluator evaluator = new(_rules, dice);
+        Evaluator evaluator = new(Rules, dice);
         int before = dice.Rolls.Count;
-        CheckResult result = Located(check, "$", () => evaluator.Check(check, creature, null));
+        CheckResult result = CampaignRunner.Located(check, "$", () => evaluator.Check(check, creature, null));
         facts.Add(new SceneCheckFact(member, character.Name, check.Name, result)
         {
             Rolls = dice.Rolls.Skip(before).ToList(),
         });
         if (check.Json.TryGetProperty("skill", out JsonElement skill))
         {
-            RecordSkillPractice(character, skill.GetString()!, result.Success, dice, facts);
+            runner.RecordSkillPractice(character, skill.GetString()!, result.Success, dice, facts);
         }
         if (result.Success)
         {
@@ -454,10 +407,10 @@ public sealed partial class CampaignRunner
         int cell;
         if (to.Cell is int named)
         {
-            int limit = Math.Max(Packs.Spaces, to.Pack.Cells.Count);
+            int limit = Math.Max(runner.Packs.Spaces, to.Pack.Cells.Count);
             if (named >= limit)
             {
-                facts.Add(new RefusedFact($"{Capital(to.Label)} has {Packs.Spaces} spaces; {named + 1} is past them."));
+                facts.Add(new RefusedFact($"{Capital(to.Label)} has {runner.Packs.Spaces} spaces; {named + 1} is past them."));
                 return;
             }
 
@@ -470,10 +423,10 @@ public sealed partial class CampaignRunner
         }
         else
         {
-            cell = to.Pack.FreeCell(Packs.Spaces);
+            cell = to.Pack.FreeCell(runner.Packs.Spaces);
             if (cell < 0)
             {
-                facts.Add(new RefusedFact($"{Capital(to.Label)} is full ({Packs.Spaces} spaces). Move, sell or discard something first, or name a cell to swap with."));
+                facts.Add(new RefusedFact($"{Capital(to.Label)} is full ({runner.Packs.Spaces} spaces). Move, sell or discard something first, or name a cell to swap with."));
                 return;
             }
         }
@@ -507,7 +460,7 @@ public sealed partial class CampaignRunner
         int index = EquipmentIndex(worn);
         if (occupant is not null)
         {
-            if (WearProblem(worn.Character, occupant.Item, EquipmentSlots.Place(_rules, worn.Character.Equipment)[index]?.Slot) is string problem)
+            if (WearProblem(worn.Character, occupant.Item, EquipmentSlots.Place(Rules, worn.Character.Equipment)[index]?.Slot) is string problem)
             {
                 facts.Add(new RefusedFact($"{occupant.DisplayName} can't take {copy.DisplayName}'s place: {problem} Move {copy.DisplayName} to a free cell instead."));
                 return;
@@ -543,16 +496,16 @@ public sealed partial class CampaignRunner
         int occupied = -1;
         if (slot is not null)
         {
-            occupied = EquipmentSlots.IndexAt(_rules, wearer.Equipment, slot, to.Position);
+            occupied = EquipmentSlots.IndexAt(Rules, wearer.Equipment, slot, to.Position);
         }
-        else if (_rules.Slots.Count > 0)
+        else if (Rules.Slots.Count > 0)
         {
             // Whichever slot takes it: the first with room, else the first, swapping with what is there.
             slot = FreeSlot(wearer, item);
             if (slot is null)
             {
-                slot = _rules.Slots.First(each => EquipmentSlots.Takes(each, item));
-                occupied = EquipmentSlots.IndexAt(_rules, wearer.Equipment, slot, 0);
+                slot = Rules.Slots.First(each => EquipmentSlots.Takes(each, item));
+                occupied = EquipmentSlots.IndexAt(Rules, wearer.Equipment, slot, 0);
             }
         }
 
@@ -605,14 +558,14 @@ public sealed partial class CampaignRunner
         }
 
         List<Definition> wornDefs = worn.Select(entry => entry.Item).ToList();
-        if (slot is not null && EquipmentSlots.Place(_rules, wornDefs)[placedIndex]?.Slot != slot)
+        if (slot is not null && EquipmentSlots.Place(Rules, wornDefs)[placedIndex]?.Slot != slot)
         {
             facts.Add(new RefusedFact($"{copy.DisplayName} would sit in {FreeSlot(wearer, item)?.Name ?? "another slot"}, the first that takes it with room."));
             return;
         }
 
         if (!sameWearer && occupant is not null && source is not null
-            && WearProblem(source.Character, occupant.Item, EquipmentSlots.Place(_rules, source.Character.Equipment)[sourceIndex]?.Slot) is string swap)
+            && WearProblem(source.Character, occupant.Item, EquipmentSlots.Place(Rules, source.Character.Equipment)[sourceIndex]?.Slot) is string swap)
         {
             facts.Add(new RefusedFact($"{occupant.DisplayName} can't take {copy.DisplayName}'s place: {swap}"));
             return;
@@ -667,7 +620,7 @@ public sealed partial class CampaignRunner
     /// <summary>Why <paramref name="wearer"/> can't wear <paramref name="item"/> (in <paramref name="slot"/>, when named), or null.</summary>
     private string? WearProblem(Character wearer, Definition item, Definition? slot)
     {
-        if (CharacterRules.EquipmentProblem(_rules, wearer, item) is string refused)
+        if (CharacterRules.EquipmentProblem(Rules, wearer, item) is string refused)
         {
             return refused;
         }
@@ -677,14 +630,14 @@ public sealed partial class CampaignRunner
             return $"{slot.Name} takes {string.Join(" or ", slot.Json.GetProperty("kinds").EnumerateArray().Select(kind => kind.GetString()))} items, and {item.Name} is {item.Json.GetProperty("kind").GetString()}.";
         }
 
-        return EquipmentSlots.SlotProblem(_rules, item);
+        return EquipmentSlots.SlotProblem(Rules, item);
     }
 
     /// <summary>The first slot that takes <paramref name="item"/> and has room on <paramref name="wearer"/>, or null.</summary>
     private Definition? FreeSlot(Character wearer, Definition item)
     {
-        SlotPlacement?[] placed = EquipmentSlots.Place(_rules, wearer.Equipment);
-        return _rules.Slots.FirstOrDefault(slot => EquipmentSlots.Takes(slot, item)
+        SlotPlacement?[] placed = EquipmentSlots.Place(Rules, wearer.Equipment);
+        return Rules.Slots.FirstOrDefault(slot => EquipmentSlots.Takes(slot, item)
             && placed.Count(place => place?.Slot == slot) < EquipmentSlots.CountOf(slot));
     }
 
@@ -704,7 +657,7 @@ public sealed partial class CampaignRunner
     {
         if (place.Slot is Definition slot)
         {
-            return EquipmentSlots.IndexAt(_rules, place.Character.Equipment, slot, place.Position);
+            return EquipmentSlots.IndexAt(Rules, place.Character.Equipment, slot, place.Position);
         }
 
         List<int> unslotted = Unslotted(place.Character);
@@ -714,7 +667,7 @@ public sealed partial class CampaignRunner
     /// <summary>Equipment indexes of the items worn in no slot (every item, in a set without slots).</summary>
     private List<int> Unslotted(Character character)
     {
-        SlotPlacement?[] placed = EquipmentSlots.Place(_rules, character.Equipment);
+        SlotPlacement?[] placed = EquipmentSlots.Place(Rules, character.Equipment);
         return Enumerable.Range(0, placed.Length).Where(index => placed[index] is null).ToList();
     }
 
@@ -730,13 +683,13 @@ public sealed partial class CampaignRunner
         string? refusal = null;
         if (parts.Length == 1 && PackRules.LooksLikeGridCoord(text))
         {
-            if (!Packs.Shared)
+            if (!runner.Packs.Shared)
             {
                 refusal = "each member carries their own pack here; name whose: <member>/pack/<cell> or <member>/<cell>.";
             }
-            else if (Packs.TryParseCell(text, out int coordCell, out string? coordError))
+            else if (runner.Packs.TryParseCell(text, out int coordCell, out string? coordError))
             {
-                return new CellPlace(_state.Inventory, coordCell, "party inventory");
+                return new CellPlace(State.Inventory, coordCell, "party inventory");
             }
             else
             {
@@ -745,7 +698,7 @@ public sealed partial class CampaignRunner
         }
         else if (parts[0] == EquipmentSlots.PackWord)
         {
-            if (!Packs.Shared)
+            if (!runner.Packs.Shared)
             {
                 refusal = "each member carries their own pack here; name whose: <member>/pack[/<cell>].";
             }
@@ -755,49 +708,49 @@ public sealed partial class CampaignRunner
             }
             else if (parts.Length == 2)
             {
-                if (Packs.TryParseCell(parts[1], out int cell, out string? cellError))
+                if (runner.Packs.TryParseCell(parts[1], out int cell, out string? cellError))
                 {
-                    return new CellPlace(_state.Inventory, cell, "party inventory");
+                    return new CellPlace(State.Inventory, cell, "party inventory");
                 }
 
                 refusal = cellError ?? $"'{text}' isn't a pack cell; use pack or pack/<cell> with a cell from 1 or a grid coordinate like C5.";
             }
             else
             {
-                return new CellPlace(_state.Inventory, null, "party inventory");
+                return new CellPlace(State.Inventory, null, "party inventory");
             }
         }
-        else if (parts.Length >= 2 && TryResolveMemberToken(_state.Party, parts[0], out int member))
+        else if (parts.Length >= 2 && CampaignRunner.TryResolveMemberToken(State.Party, parts[0], out int member))
         {
-            if (member < 1 || member > _state.Party.Count)
+            if (member < 1 || member > State.Party.Count)
             {
                 refusal = $"{member} is not a party member. Members: {MemberChoices()}.";
             }
             else
             {
-                Character character = _state.Party[member - 1];
+                Character character = State.Party[member - 1];
                 string word = parts[1];
                 if (word == EquipmentSlots.PackWord && parts.Length <= 3)
                 {
                     if (parts.Length == 3)
                     {
-                        if (Packs.TryParseCell(parts[2], out int cell, out string? cellError))
+                        if (runner.Packs.TryParseCell(parts[2], out int cell, out string? cellError))
                         {
-                            return new CellPlace(Packs.PackOf(_state, character), cell, PackLabel(character));
+                            return new CellPlace(runner.Packs.PackOf(State, character), cell, PackLabel(character));
                         }
 
                         refusal = cellError ?? $"'{text}' isn't a pack cell; cells count from 1 or use a grid coordinate like C5.";
                     }
                     else
                     {
-                        return new CellPlace(Packs.PackOf(_state, character), null, PackLabel(character));
+                        return new CellPlace(runner.Packs.PackOf(State, character), null, PackLabel(character));
                     }
                 }
                 else if (parts.Length == 2 && PackRules.LooksLikeGridCoord(word))
                 {
-                    if (Packs.TryParseCell(word, out int coordCell, out string? coordError))
+                    if (runner.Packs.TryParseCell(word, out int coordCell, out string? coordError))
                     {
-                        return new CellPlace(Packs.PackOf(_state, character), coordCell, PackLabel(character));
+                        return new CellPlace(runner.Packs.PackOf(State, character), coordCell, PackLabel(character));
                     }
 
                     refusal = coordError ?? $"'{text}' isn't a pack cell.";
@@ -814,7 +767,7 @@ public sealed partial class CampaignRunner
                         return new WornPlace(member, character, null, position ?? -1, character.Name);
                     }
                 }
-                else if (_rules.Slots.FirstOrDefault(slot => slot.Id == word || slot.QualifiedId == word) is Definition slot && parts.Length <= 3)
+                else if (Rules.Slots.FirstOrDefault(slot => slot.Id == word || slot.QualifiedId == word) is Definition slot && parts.Length <= 3)
                 {
                     int count = EquipmentSlots.CountOf(slot);
                     int? position = parts.Length == 3 ? Number(2, count) : 0;
@@ -829,7 +782,7 @@ public sealed partial class CampaignRunner
                 }
                 else
                 {
-                    refusal = $"'{word}' is not a pack, worn or a slot. Slots: {EquipmentSlots.Describe(_rules)}.";
+                    refusal = $"'{word}' is not a pack, worn or a slot. Slots: {EquipmentSlots.Describe(Rules)}.";
                 }
             }
         }
@@ -838,50 +791,50 @@ public sealed partial class CampaignRunner
         return null;
     }
 
-    internal string PackLabel(Character character) => Packs.Shared ? "party inventory" : $"{character.Name}'s pack";
+    internal string PackLabel(Character character) => runner.Packs.Shared ? "party inventory" : $"{character.Name}'s pack";
 
     private static string Capital(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
 
     /// <summary>Whether a found or bought item has a free space to go to.</summary>
     internal bool HasRoom()
     {
-        return Packs.Shared || _state.Party.Count == 0
-            ? _state.Inventory.FreeCell(Packs.Spaces) >= 0
-            : _state.Party.Any(member => member.Pack.FreeCell(Packs.Spaces) >= 0);
+        return runner.Packs.Shared || State.Party.Count == 0
+            ? State.Inventory.FreeCell(runner.Packs.Spaces) >= 0
+            : State.Party.Any(member => member.Pack.FreeCell(runner.Packs.Spaces) >= 0);
     }
 
     internal string RoomGuidance()
     {
-        return Packs.Shared
-            ? $"the party's pack is full ({Packs.Spaces} spaces). Sell, move or discard something first."
-            : $"every member's pack is full ({Packs.Spaces} spaces each). Sell, move or discard something first.";
+        return runner.Packs.Shared
+            ? $"the party's pack is full ({runner.Packs.Spaces} spaces). Sell, move or discard something first."
+            : $"every member's pack is full ({runner.Packs.Spaces} spaces each). Sell, move or discard something first.";
     }
 
     internal bool TryPartyMember(int member, string command, out Character character, List<PlayFact> facts)
     {
-        if (member < 1 || member > _state.Party.Count)
+        if (member < 1 || member > State.Party.Count)
         {
             character = null!;
             facts.Add(new RefusedFact($"{member} is not a party member; use {command} <member> <item-id>. Members: {MemberChoices()}."));
             return false;
         }
 
-        character = _state.Party[member - 1];
+        character = State.Party[member - 1];
         return true;
     }
 
-    internal string CarriedGuidance(Character character) => $"Use equip <member> <item-id> with a carried item. Carried: {ItemChoices(Packs.PackOf(_state, character))}";
+    internal string CarriedGuidance(Character character) => $"Use equip <member> <item-id> with a carried item. Carried: {ItemChoices(runner.Packs.PackOf(State, character))}";
 
     private string EquippedGuidance(Character character) => $"Use unequip <member> <item-id> with one of {character.Name}'s equipped items: {ItemChoices(character.Equipment)}";
 
     private string MemberChoices()
     {
-        return _state.Party.Count == 0
+        return State.Party.Count == 0
             ? "none"
-            : string.Join(", ", _state.Party.Select((character, index) => $"{index + 1}={character.Name}"));
+            : string.Join(", ", State.Party.Select((character, index) => $"{index + 1}={character.Name}"));
     }
 
-    private static string ItemChoices(IEnumerable<Definition> items)
+    internal static string ItemChoices(IEnumerable<Definition> items)
     {
         List<string> choices = items
             .GroupBy(item => item.QualifiedId, StringComparer.Ordinal)

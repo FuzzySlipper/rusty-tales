@@ -41,7 +41,7 @@ public sealed class ItemStateTests
         string json = SaveFile.ToJson(state, set);
         using (JsonDocument doc = JsonDocument.Parse(json))
         {
-            JsonElement inventory = doc.RootElement.GetProperty("inventory");
+            JsonElement inventory = doc.RootElement.GetProperty("sections").GetProperty("pack").GetProperty("state").GetProperty("cells");
             Assert.Equal("rules:lantern", inventory[0].GetString());
             Assert.Equal("rules:lantern", inventory[1].GetProperty("item").GetString());
             JsonElement saved = inventory[1].GetProperty("state");
@@ -55,14 +55,22 @@ public sealed class ItemStateTests
         Assert.Equal(fresh, restored.Inventory.CopyAt(0));
         Assert.Equal(burnt, restored.Inventory.CopyAt(1));
 
-        // A key the item doesn't carry, or a value of the wrong type, names the path and the keys it carries.
-        string broken = json.Replace("\"lit\": false", "\"lit\": 2", StringComparison.Ordinal);
-        Assert.Null(SaveFile.Read(Encoding.UTF8.GetBytes(broken), "save.json", set, problems));
-        Assert.Contains(problems, problem => problem.JsonPath == "$.inventory[1].state.lit" && problem.Message.Contains("boolean", StringComparison.Ordinal));
-        problems.Clear();
-        string foreign = json.Replace("\"lit\": false", "\"ammo\": 2", StringComparison.Ordinal);
-        Assert.Null(SaveFile.Read(Encoding.UTF8.GetBytes(foreign), "save.json", set, problems));
-        Assert.Contains(problems, problem => problem.JsonPath == "$.inventory[1].state.ammo" && problem.Message.Contains("carries: fuel, lit", StringComparison.Ordinal));
+        // A key the item doesn't carry, or a value of the wrong type, drops that copy with a warning
+        // that names the path and the keys it carries, and the game goes on.
+        foreach ((string replacement, string path, string says) in new[]
+        {
+            ("\"lit\": 2", "$.sections.pack.state.cells[1].state.lit", "boolean"),
+            ("\"ammo\": 2", "$.sections.pack.state.cells[1].state.ammo", "carries: fuel, lit"),
+        })
+        {
+            string broken = json.Replace("\"lit\": false", replacement, StringComparison.Ordinal);
+            List<ModuleDiagnostic> warnings = [];
+            CampaignState? resumed = SaveFile.Read(Encoding.UTF8.GetBytes(broken), "save.json", set, problems, warnings);
+            Assert.Empty(problems);
+            Assert.Equal(fresh, resumed!.Inventory.CopyAt(0));
+            Assert.Null(resumed.Inventory.CopyAt(1));
+            Assert.Contains(warnings, warning => warning.Rule == "save.dropped" && warning.JsonPath == path && warning.Message.Contains(says, StringComparison.Ordinal));
+        }
     }
 
     [Fact]

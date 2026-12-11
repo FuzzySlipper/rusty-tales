@@ -644,21 +644,6 @@ public sealed partial class CampaignRunner
                     Choose(number, dice, facts);
                     EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                     break;
-                case "equip" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int equipMember):
-                    Equip(equipMember, words[2], facts);
-                    break;
-                case "unequip" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int unequipMember):
-                    Unequip(unequipMember, words[2], facts);
-                    break;
-                case "move" when words.Length >= 2 && (words[1].Contains(',') || int.TryParse(words[1], out _)):
-                    facts.Add(new RefusedFact("Use north, south, east, or west (or forward/back/left/right) to walk on the map; 'move <from> <to>' rearranges inventory items."));
-                    break;
-                case "move" when words.Length == 3:
-                    MoveItem(words[1], words[2], facts);
-                    break;
-                case "discard" when words.Length == 2:
-                    Discard(words[1], facts);
-                    break;
                 case "use" when words.Skip(1).Any(w => w.Equals("on", StringComparison.OrdinalIgnoreCase) || w.Equals("with", StringComparison.OrdinalIgnoreCase) || w.Equals("at", StringComparison.OrdinalIgnoreCase)):
                     if (!TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
                     {
@@ -683,9 +668,6 @@ public sealed partial class CampaignRunner
                     break;
                 case "act" when words.Length == 2:
                     Act(words[1], dice, facts);
-                    break;
-                case "identify" when ShopDomain.StateOf(_state.Domains).Open is null && words.Length is 2 or 3 && TryResolveMemberToken(_state.Party, words[1], out int identifyMember):
-                    Identify(identifyMember, words.Length == 3 ? words[2] : null, dice, facts);
                     break;
                 case "cast" when words.Skip(1).Any(w => w.Equals("at", StringComparison.OrdinalIgnoreCase) || w.Equals("on", StringComparison.OrdinalIgnoreCase)):
                     if (!TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
@@ -1666,8 +1648,6 @@ public sealed partial class CampaignRunner
                 return Next(evt, "$.next");
             case "treasure":
                 return Treasure(evt, dice, facts);
-            case "give" or "take":
-                return ChangeItems(evt, facts);
             case "experience":
                 if (json.TryGetProperty("text", out JsonElement said))
                 {
@@ -1894,14 +1874,14 @@ public sealed partial class CampaignRunner
 
         if (hasLootTable)
         {
-            RollLootTables([_rules.Reference(evt, "$.loot_table")], dice, facts);
+            Loot.RollLootTables([_rules.Reference(evt, "$.loot_table")], dice, facts);
         }
 
         if (fromCombat && _state.PendingLootTables.Count > 0)
         {
             List<Definition> deferred = [.. _state.PendingLootTables];
             _state.PendingLootTables.Clear();
-            RollLootTables(deferred, dice, facts);
+            Loot.RollLootTables(deferred, dice, facts);
         }
 
         return Next(evt, "$.next");
@@ -2277,7 +2257,7 @@ public sealed partial class CampaignRunner
             }
             else if (lootTables.Count > 0)
             {
-                RollLootTables(lootTables, dice, facts);
+                Loot.RollLootTables(lootTables, dice, facts);
             }
         }
 

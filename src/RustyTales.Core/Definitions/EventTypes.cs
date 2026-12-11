@@ -206,28 +206,6 @@ public static class EventTypes
         ],
         """{ "type": "event", "id": "quest_done", "kind": "experience", "amount": "500", "text": "The abbot thanks you.", "next": "abbey" }""");
 
-    public static DefinitionType Give { get; } = new(
-        "give",
-        "Gives copies of an item to the party's carried inventory.",
-        [
-            new("item", new ReferenceKind("item"), true, "The item."),
-            new("count", new IntegerKind(), false, "How many copies, a positive whole number; defaults to 1."),
-            new("unidentified", new BooleanKind(), false, "If true, given copies of an item with unknown_name start unidentified."),
-            Next,
-        ],
-        """{ "type": "event", "id": "supplies", "kind": "give", "item": "classic:dagger", "count": 2, "next": "gate" }""");
-
-    public static DefinitionType Take { get; } = new(
-        "take",
-        "Takes copies of an item, from carried inventory first, then party members' equipment. If there aren't enough, takes nothing and follows on_refused.",
-        [
-            new("item", new ReferenceKind("item"), true, "The item."),
-            new("count", new IntegerKind(), false, "How many copies, a positive whole number; defaults to 1."),
-            Next,
-            new("on_refused", new ReferenceKind("event"), false, "The event when the party lacks the full count; without it, the chain ends."),
-        ],
-        """{ "type": "event", "id": "pay_toll", "kind": "take", "item": "classic:dagger", "next": "through", "on_refused": "gate" }""");
-
     public static DefinitionType Milestone { get; } = new(
         "milestone",
         "Applies a ruleset milestone to one party member or every member. Choices are data, so Fate swaps, raises and new stunts use the same campaign hook.",
@@ -308,7 +286,7 @@ public static class EventTypes
         [new("text", new TextKind(), true, "The closing text.")],
         """{ "type": "event", "id": "victory", "kind": "end", "text": "The crypt is quiet at last." }""");
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Text, Perception, Check, Effect, Menu, Ask, Combat, Set, MoveActor, Branch, Teleport, Treasure, Experience, Give, Take, Pay, Milestone, Improve, SpellReward, Join, Dismiss, End];
+    public static IReadOnlyList<DefinitionType> All { get; } = [Text, Perception, Check, Effect, Menu, Ask, Combat, Set, MoveActor, Branch, Teleport, Treasure, Experience, Pay, Milestone, Improve, SpellReward, Join, Dismiss, End];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(kind => kind.Name == name);
 }

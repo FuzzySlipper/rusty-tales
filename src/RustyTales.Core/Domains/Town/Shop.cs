@@ -1,4 +1,4 @@
-using Held = RustyTales.Core.Campaigns.CampaignRunner.Held;
+using Held = RustyTales.Core.Domains.Items.Held;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Domains;
 using System.Text.Json;
@@ -156,7 +156,7 @@ public sealed class Shop(CampaignRunner runner)
         }
 
         List<(ShopOffer, Held)> carried = [];
-        foreach (Held held in runner.Holdings())
+        foreach (Held held in runner.Items.Holdings())
         {
             Definition item = held.Item;
             ItemCopy copy = held.Copy;
@@ -204,9 +204,9 @@ public sealed class Shop(CampaignRunner runner)
                 break;
             }
 
-            if (!runner.HasRoom())
+            if (!runner.Equipment.HasRoom())
             {
-                facts.Add(new RefusedFact($"there is no room for {offer.Item.Name}: {runner.RoomGuidance()}"));
+                facts.Add(new RefusedFact($"there is no room for {offer.Item.Name}: {runner.Equipment.RoomGuidance()}"));
                 break;
             }
 
