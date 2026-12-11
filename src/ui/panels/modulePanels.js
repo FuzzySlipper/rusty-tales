@@ -122,11 +122,14 @@ export function createModulePanels(send, ui) {
       event.preventDefault();
       if (opened.has(toggled.id)) {
         opened.delete(toggled.id);
-      } else {
-        opened.clear();
-        opened.add(toggled.id);
+        refresh();
+        return;
       }
+      opened.clear();
+      opened.add(toggled.id);
       refresh();
+      // Keys go to the panel, not to play, while one of its controls has focus.
+      panelBody(toggled.id)?.querySelector('button:not([disabled]), select, input')?.focus({ preventScroll: true });
     }
   };
   window.addEventListener('keydown', onKeyDown);
@@ -300,7 +303,7 @@ function meter(control, from) {
 }
 
 function badges(control, from) {
-  return (control.badges ?? []).filter((badge) => shown(badge, from)).map((badge) => element('span', { class: 'gb-mp-badge' }, template(badge.text, from).text));
+  return (control.badges ?? []).filter((badge) => shown(badge, from)).map((badge) => element('span', { class: `gb-mp-badge gb-mp-${badge.tone ?? 'plain'}` }, template(badge.text, from).text));
 }
 
 function actionButton(action, from, draw, focusKey) {
@@ -387,30 +390,47 @@ function integer(text, from) {
   return Number.isFinite(value) && value > 0 ? value : 0;
 }
 
-function grid(control, from, draw, path) {
-  const rows = integer(control.rows, from);
-  const cols = integer(control.cols, from);
-  const cells = read(control.cells, from);
-  const at = new Map();
-  for (const cell of Array.isArray(cells) ? cells : []) {
-    at.set(`${cell?.[control.row]},${cell?.[control.col]}`, cell);
+function whole(value) {
+  const number = Number(value);
+  return Number.isInteger(number) ? number : null;
+}
+
+/** The rows and columns a board spans: 0 to rows and cols less one, or else the cells' own extent. */
+function extent(control, placed, from) {
+  if (control.rows !== undefined || control.cols !== undefined) {
+    return { rows: [0, integer(control.rows ?? 0, from) - 1], cols: [0, integer(control.cols ?? 0, from) - 1] };
   }
-  const picked = draw.state.names[control.pick];
-  const board = element('div', { class: 'gb-mp-grid', role: 'grid', 'aria-label': control.pick });
-  board.style.gridTemplateColumns = `${control.rows_label ? 'auto ' : ''}repeat(${cols}, minmax(4.5em, 1fr))`;
+  const rows = placed.map((entry) => entry.row);
+  const cols = placed.map((entry) => entry.col);
+  return rows.length === 0
+    ? { rows: [0, -1], cols: [0, -1] }
+    : { rows: [Math.min(...rows), Math.max(...rows)], cols: [Math.min(...cols), Math.max(...cols)] };
+}
+
+function grid(control, from, draw, path) {
+  const cells = read(control.cells, from);
+  const placed = (Array.isArray(cells) ? cells : [])
+    .map((cell) => ({ cell, row: whole(walk(cell, control.row.split('.'))), col: whole(walk(cell, control.col.split('.'))) }))
+    .filter((entry) => entry.row !== null && entry.col !== null);
+  const at = new Map(placed.map((entry) => [`${entry.row},${entry.col}`, entry.cell]));
+  const span = extent(control, placed, from);
+  const cols = span.cols[1] - span.cols[0] + 1;
+  const picked = control.pick ? draw.state.names[control.pick] : undefined;
+  const board = element('div', { class: 'gb-mp-grid', role: 'grid', 'aria-label': control.pick ?? control.cells });
+  board.style.gridTemplateColumns = `${control.rows_label ? 'auto ' : ''}repeat(${Math.max(cols, 0)}, minmax(4.5em, 1fr))`;
   if (control.cols_label) {
     if (control.rows_label) {
       board.append(element('span', {}));
     }
-    for (let c = 0; c < cols; c++) {
+    for (let c = span.cols[0]; c <= span.cols[1]; c++) {
       board.append(element('span', { class: 'gb-mp-axis' }, template(control.cols_label, child(from, { col: c })).text));
     }
   }
-  for (let r = 0; r < rows; r++) {
+  for (let r = span.rows[0]; r <= span.rows[1]; r++) {
     if (control.rows_label) {
       board.append(element('span', { class: 'gb-mp-axis' }, template(control.rows_label, child(from, { row: r })).text));
     }
-    for (let c = 0; c < cols; c++) {
+    for (let c = span.cols[0]; c <= span.cols[1]; c++) {
       const data = at.get(`${r},${c}`);
       const cell = { ...(data ?? {}), row: r, col: c };
       const here = child(from, cell);
@@ -418,9 +438,23 @@ function grid(control, from, draw, path) {
       const detail = data && control.detail ? template(control.detail, here).text : '';
       const isPicked = picked !== undefined && picked.row === r && picked.col === c;
       const filled = Boolean(data && label);
-      const place = control.place && picked && !isPicked
-        ? template(control.place.command, { ...here, names: { ...here.names, from: picked, to: cell } })
+      const placing = { ...here, names: { ...here.names, from: picked, to: cell } };
+      const place = control.place && picked && !isPicked && (!control.place.enabled || holds(control.place.enabled, placing))
+        ? template(control.place.command, placing)
         : null;
+      const tip = place && !place.missing
+        ? `${template(control.place.label ?? 'Place', placing).text}: ${place.text}`
+        : control.tip && data ? template(control.tip, here).text : '';
+      const content = [
+        element('span', {}, label || (data ? '' : template(control.empty ?? '·', here).text)),
+        ...(data ? badges(control, here) : []),
+        detail ? element('small', {}, detail) : '',
+      ];
+      const classes = `gb-mp-cell${data ? '' : ' gb-mp-empty'}${isPicked ? ' gb-mp-picked' : ''}${place && !place.missing ? ' gb-mp-target' : ''}`;
+      if (!control.pick) {
+        board.append(element('div', { class: classes, role: 'gridcell', title: tip }, ...content));
+        continue;
+      }
       const node = button('', () => {
         if (isPicked) {
           delete draw.state.names[control.pick];
@@ -434,16 +468,19 @@ function grid(control, from, draw, path) {
           draw.refresh();
         }
       }, {
-        class: `gb-mp-cell${data ? '' : ' gb-mp-empty'}${isPicked ? ' gb-mp-picked' : ''}`,
+        class: classes,
         role: 'gridcell',
         'aria-selected': String(isPicked),
         'data-focus-key': `${path}.c${r}.${c}`,
         'data-cell': '',
-        title: place && !place.missing ? `${template(control.place.label ?? 'Place', here).text}: ${place.text}` : control.tip && data ? template(control.tip, here).text : '',
+        title: tip,
       });
-      node.append(element('span', {}, label || '·'), ...badges(control, here).filter(() => data), detail ? element('small', {}, detail) : '');
+      node.append(...content);
       board.append(node);
     }
+  }
+  if (!control.pick) {
+    return board;
   }
   roving(board, '[data-cell]', cols);
   const hint = picked

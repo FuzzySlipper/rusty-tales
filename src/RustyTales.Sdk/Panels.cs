@@ -33,7 +33,7 @@ public static partial class Panels
         new("label", new TextKind(), true, "What the button says. " + Braces),
         new("command", new TextKind(), true, "The command line it sends, starting with a command's verb (`help` lists them; a module's script commands too), such as \"withdraw {number}\". The same line typed in the console or `tales play` does the same."),
         new("enabled", new TextKind(), false, "A path that must hold for the button to be pressed (a disabled button still shows). " + WhenHelp),
-        new("key", new TextKind(), false, "A key that presses it while the panel is open: a letter or digit, or a name such as Enter or F2, optionally Shift+."),
+        new("key", new TextKind(), false, "A key that presses it while the panel is open: a letter or digit, or a name such as F2, optionally Shift+. Pick one the game doesn't take for play (W, A, S, D, the arrows, X, L, I, the digits, Enter, Space, Escape)."),
         new("confirm", new TextKind(), false, "A question asked before it sends, such as \"Discard the draft?\"."),
         When,
     ]);
@@ -41,6 +41,7 @@ public static partial class Panels
     private static Field Badges { get; } = new("badges", new ListKind(new ObjectKind(
     [
         new("text", new TextKind(), true, "The badge's text. " + Braces),
+        new("tone", new EnumKind(["plain", "good", "bad"]), false, "plain (default), good or bad, such as bad for an exposed approach."),
         When,
     ])), false, "Short tags drawn after the label, each while its when holds.");
 
@@ -76,21 +77,22 @@ public static partial class Panels
             new("actions", new ListKind(Action), false, "Buttons on each row, reading the row's fields."),
             new("empty", new TextKind(), false, "What shows when the list is empty."),
         ], """{ "kind": "list", "items": "stored", "label": "{name}", "badges": [ { "text": "cursed", "when": "cursed" } ], "actions": [ { "label": "Withdraw", "command": "withdraw {number}" } ], "empty": "The vault is empty." }"""),
-        new("grid", "A board of rows and columns whose cells come from a list in the projection; a cell with no entry is empty. A cell is picked, then placed on another, which sends place.", [
-            new("rows", new TextKind(), true, "How many rows: a number, or a path such as {ranks}."),
-            new("cols", new TextKind(), true, "How many columns: a number, or a path such as {files}."),
+        new("grid", "A board of rows and columns whose cells come from a list in the projection, each at the row and column its own fields give; a place with no entry is empty. With pick, a cell is picked, then placed on another, which sends place; without it, the board only shows.", [
+            new("rows", new TextKind(), false, "How many rows, from row 0: a number, or a path such as {ranks}. Without rows and cols the board spans the rows and columns its cells stand in, negative ones too, so a board of positions around 0, 0 draws as it stands."),
+            new("cols", new TextKind(), false, "How many columns, from column 0: a number, or a path such as {files}."),
             new("cells", new TextKind(), true, "The path of the list of cells."),
-            new("row", new TextKind(), true, "The field of a cell that holds its row, from 0 (drawn at the top)."),
-            new("col", new TextKind(), true, "The field of a cell that holds its column, from 0 (drawn at the left)."),
+            new("row", new TextKind(), true, "The path in a cell of its row, a whole number (drawn top to bottom), such as rank, or at.1 for the second number of a cell's at."),
+            new("col", new TextKind(), true, "The path in a cell of its column, a whole number (drawn left to right), such as file or at.0."),
             new("label", new TextKind(), true, "A cell's text, read from the cell. Every cell, empty or not, also reads {row} and {col} as its place on the board."),
+            new("empty", new TextKind(), false, "The text of a place with no cell (default ·), reading {row} and {col}."),
             new("detail", new TextKind(), false, "A second, muted line for a cell."),
             new("tip", new TextKind(), false, "A cell's tooltip."),
             Badges,
-            new("pick", new TextKind(), true, "The name a picked cell's fields read as ({name.field}), as for a list; arrow keys move over the board and Enter picks and places."),
-            new("place", Action, false, "The button that places the picked cell on another: its command reads the picked cell as {from.field} and the other as {to.field}, empty or not, such as \"formation place {from.member} {to.id}\". Pressing Enter (or clicking) on a second cell sends it."),
+            new("pick", new TextKind(), false, "The name a picked cell's fields read as ({name.field}), as for a list; arrow keys move over the board and Enter picks and places. Only a cell whose label reads something can be picked."),
+            new("place", Action, false, "The button that places the picked cell on another: its command reads the picked cell as {from.field} and the other as {to.field}, empty or not, such as \"formation place {from.member} {to.at.0},{to.at.1}\", and so do its enabled and label. Pressing Enter (or clicking) on a second cell sends it."),
             new("rows_label", new TextKind(), false, "Text drawn at the left of each row, reading {row}, such as \"Rank {row}\"."),
             new("cols_label", new TextKind(), false, "Text drawn above each column, reading {col}."),
-        ], """{ "kind": "grid", "rows": "{ranks}", "cols": "{files}", "cells": "positions", "row": "rank", "col": "file", "label": "{holder}", "pick": "slot", "place": { "label": "Move here", "command": "formation place {from.holder} {to.id}" } }"""),
+        ], """{ "kind": "grid", "cells": "positions", "row": "at.1", "col": "at.0", "label": "{member}", "detail": "{label}", "pick": "slot", "place": { "label": "Move here", "command": "formation place {from.member} {to.at.0},{to.at.1}", "enabled": "to.at" } }"""),
         new("actions", "A row of buttons.", [
             new("actions", new ListKind(Action), true, "The buttons."),
         ], """{ "kind": "actions", "actions": [ { "label": "Leave vault", "command": "leave", "key": "Escape" } ] }"""),

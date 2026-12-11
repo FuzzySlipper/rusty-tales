@@ -1,0 +1,87 @@
+$ tales module validate tests/RustyTales.Tests/Fixtures/tactics/tactics-rules
+ok: tactics-rules 0.1.0 (ruleset) is valid.
+[exit 0]
+
+$ tales play --campaign tests/RustyTales.Tests/Fixtures/tactics/tactics-skirmish --modules tests/RustyTales.Tests/Fixtures/tactics --seed 1 --script tests/RustyTales.Tests/Fixtures/scripts/tactics-formation-planner.script
+seed 1
+  The party is in Hedge field at [0, 1], facing east.
+> formation
+  Formation Square (x to the right, y toward the rear):
+  y -1: -1,-1 front-left - | 0,-1 front-center Hale | 1,-1 front-right Pike
+  y 0: -1,0 left-guard - | 0,0 commander* Rook | 1,0 right-guard -
+  y 1: -1,1 rear-left - | 0,1 rear-center - | 1,1 rear-right -
+  a blow from 0,-1 Hale, 1,-1 Pike, 1,0 Rook, 1,1 Rook, 0,1 Rook, -1,1 Rook, -1,0 Rook, -1,-1 Hale
+  exposed from: 1,0, 1,1, 0,1, -1,1, -1,0, -1,-1
+> formation place Pike -1,-1
+  Formation Square, draft (x to the right, y toward the rear):
+  y -1: -1,-1 front-left Pike | 0,-1 front-center Hale | 1,-1 front-right -
+  y 0: -1,0 left-guard - | 0,0 commander* Rook | 1,0 right-guard -
+  y 1: -1,1 rear-left - | 0,1 rear-center - | 1,1 rear-right -
+  a blow from 0,-1 Hale, 1,-1 Hale, 1,0 Rook, 1,1 Rook, 0,1 Rook, -1,1 Rook, -1,0 Rook, -1,-1 Pike
+  exposed from: 1,-1, 1,0, 1,1, 0,1, -1,1, -1,0
+  moves: Pike 1,-1 -> -1,-1
+> formation place Hale 1,-1
+  Formation Square, draft (x to the right, y toward the rear):
+  y -1: -1,-1 front-left Pike | 0,-1 front-center - | 1,-1 front-right Hale
+  y 0: -1,0 left-guard - | 0,0 commander* Rook | 1,0 right-guard -
+  y 1: -1,1 rear-left - | 0,1 rear-center - | 1,1 rear-right -
+  a blow from 0,-1 Rook, 1,-1 Hale, 1,0 Rook, 1,1 Rook, 0,1 Rook, -1,1 Rook, -1,0 Rook, -1,-1 Pike
+  exposed from: 0,-1, 1,0, 1,1, 0,1, -1,1, -1,0
+  moves: Hale 0,-1 -> 1,-1, Pike 1,-1 -> -1,-1
+> formation preview
+  Formation Square, draft (x to the right, y toward the rear):
+  y -1: -1,-1 front-left Pike | 0,-1 front-center - | 1,-1 front-right Hale
+  y 0: -1,0 left-guard - | 0,0 commander* Rook | 1,0 right-guard -
+  y 1: -1,1 rear-left - | 0,1 rear-center - | 1,1 rear-right -
+  a blow from 0,-1 Rook, 1,-1 Hale, 1,0 Rook, 1,1 Rook, 0,1 Rook, -1,1 Rook, -1,0 Rook, -1,-1 Pike
+  exposed from: 0,-1, 1,0, 1,1, 0,1, -1,1, -1,0
+  moves: Hale 0,-1 -> 1,-1, Pike 1,-1 -> -1,-1
+> formation cancel
+  Formation Square (x to the right, y toward the rear):
+  y -1: -1,-1 front-left - | 0,-1 front-center Hale | 1,-1 front-right Pike
+  y 0: -1,0 left-guard - | 0,0 commander* Rook | 1,0 right-guard -
+  y 1: -1,1 rear-left - | 0,1 rear-center - | 1,1 rear-right -
+  a blow from 0,-1 Hale, 1,-1 Pike, 1,0 Rook, 1,1 Rook, 0,1 Rook, -1,1 Rook, -1,0 Rook, -1,-1 Hale
+  exposed from: 1,0, 1,1, 0,1, -1,1, -1,0, -1,-1
+> formation place Hale -1,0
+  Formation Square, draft (x to the right, y toward the rear):
+  y -1: -1,-1 front-left - | 0,-1 front-center - | 1,-1 front-right Pike
+  y 0: -1,0 left-guard Hale | 0,0 commander* Rook | 1,0 right-guard -
+  y 1: -1,1 rear-left - | 0,1 rear-center - | 1,1 rear-right -
+  a blow from 0,-1 Rook, 1,-1 Pike, 1,0 Rook, 1,1 Rook, 0,1 Rook, -1,1 Hale, -1,0 Hale, -1,-1 Hale
+  exposed from: 0,-1, 1,0, 1,1, 0,1, -1,1, -1,-1
+  moves: Hale 0,-1 -> -1,0
+> formation place Pike 1,0
+  Formation Square, draft (x to the right, y toward the rear):
+  y -1: -1,-1 front-left - | 0,-1 front-center - | 1,-1 front-right -
+  y 0: -1,0 left-guard Hale | 0,0 commander* Rook | 1,0 right-guard Pike
+  y 1: -1,1 rear-left - | 0,1 rear-center - | 1,1 rear-right -
+  a blow from 0,-1 Rook, 1,-1 Pike, 1,0 Pike, 1,1 Pike, 0,1 Rook, -1,1 Hale, -1,0 Hale, -1,-1 Hale
+  exposed from: 0,-1, 1,-1, 1,1, 0,1, -1,1, -1,-1
+  moves: Hale 0,-1 -> -1,0, Pike 1,-1 -> 1,0
+> formation execute
+  The party starts to re-form (Square) at 0 ms: Hale 0,-1 -> -1,0, Pike 1,-1 -> 1,0.
+  Hale's Re-form: windup (0-600 ms).
+  Pike's Re-form: windup (0-600 ms).
+> wait 900ms
+  Raider steps from [4, 1] to [3, 1] (0-450 ms).
+  Raider reaches [3, 1] at 450 ms.
+  Raider steps from [3, 1] to [3, 0] (460-910 ms).
+  Hale's Re-form: commit (600-600 ms).
+  Hale's Re-form: effect (600-600 ms).
+  Hale's Re-form: recovery (600-800 ms).
+  Pike's Re-form: commit (600-600 ms).
+  Pike's Re-form: effect (600-600 ms).
+  The party has re-formed (Square) at 600 ms: Hale 0,-1 -> -1,0, Pike 1,-1 -> 1,0.
+  Pike's Re-form: recovery (600-800 ms).
+  Hale finishes Re-form at 800 ms.
+  Pike finishes Re-form at 800 ms.
+> formation
+  Formation Square (x to the right, y toward the rear):
+  y -1: -1,-1 front-left - | 0,-1 front-center - | 1,-1 front-right -
+  y 0: -1,0 left-guard Hale | 0,0 commander* Rook | 1,0 right-guard Pike
+  y 1: -1,1 rear-left - | 0,1 rear-center - | 1,1 rear-right -
+  a blow from 0,-1 Rook, 1,-1 Pike, 1,0 Pike, 1,1 Pike, 0,1 Rook, -1,1 Hale, -1,0 Hale, -1,-1 Hale
+  exposed from: 0,-1, 1,-1, 1,1, 0,1, -1,1, -1,-1
+[exit 0]
+

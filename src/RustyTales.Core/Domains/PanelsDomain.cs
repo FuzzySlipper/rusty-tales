@@ -87,41 +87,53 @@ public sealed class PanelsDomain : ITalesDomain
                 }
             }
 
-            foreach (JsonElement grid in Grids(panel.Json.GetProperty("body")))
+            foreach ((JsonElement grid, string gridPath) in Grids(panel.Json.GetProperty("body"), "$.body"))
             {
-                if (grid.TryGetProperty("place", out JsonElement place) && place.TryGetProperty("command", out JsonElement placeCommand)
-                    && !placeCommand.GetString()!.Contains("{from.", StringComparison.Ordinal))
+                if (!grid.TryGetProperty("place", out JsonElement place))
                 {
-                    diagnostics.Add(Problem(panel, "panel.place", "$.body", $"A grid's place command \"{placeCommand.GetString()}\" reads neither {{from.…}}: it says which picked cell moves."));
+                    continue;
+                }
+
+                if (!grid.TryGetProperty("pick", out _))
+                {
+                    diagnostics.Add(Problem(panel, "panel.place", gridPath + ".pick", "A grid with place has a pick: a cell is picked before it is placed."));
+                }
+                else if (place.TryGetProperty("command", out JsonElement placeCommand) && !placeCommand.GetString()!.Contains("{from.", StringComparison.Ordinal))
+                {
+                    diagnostics.Add(Problem(panel, "panel.place", gridPath + ".place.command", $"A grid's place command \"{placeCommand.GetString()}\" doesn't read {{from.…}}: it says which picked cell moves."));
                 }
             }
         }
     }
 
-    private static IEnumerable<JsonElement> Grids(JsonElement node)
+    /// <summary>Every grid among a panel body's controls, with its JSON path.</summary>
+    private static IEnumerable<(JsonElement Grid, string Path)> Grids(JsonElement node, string path)
     {
         if (node.ValueKind == JsonValueKind.Array)
         {
+            int index = 0;
             foreach (JsonElement item in node.EnumerateArray())
             {
-                foreach (JsonElement grid in Grids(item))
+                foreach ((JsonElement, string) grid in Grids(item, $"{path}[{index}]"))
                 {
                     yield return grid;
                 }
+
+                index++;
             }
         }
         else if (node.ValueKind == JsonValueKind.Object)
         {
             if (node.TryGetProperty("kind", out JsonElement kind) && kind.GetString() == "grid")
             {
-                yield return node;
+                yield return (node, path);
             }
 
             foreach (JsonProperty property in node.EnumerateObject())
             {
                 if (property.Name is "body" or "tabs")
                 {
-                    foreach (JsonElement grid in Grids(property.Value))
+                    foreach ((JsonElement, string) grid in Grids(property.Value, $"{path}.{property.Name}"))
                     {
                         yield return grid;
                     }

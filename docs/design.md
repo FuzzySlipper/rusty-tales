@@ -831,8 +831,12 @@ panel whose source no domain projects or whose command starts with a verb
 nobody takes (`panel.source`, `panel.command`). A panel holds no game state:
 what it keeps is presentation (the tab that shows, the picked row or cell, a
 choice or a typed value not yet sent). A draft a domain plans apart from its
-committed state, such as a formation's, lives in the domain and its slice,
-and the panel shows both. The Game's DOM draws every panel from its
+committed state, such as a formation's, lives in the domain and its slice:
+the formation slice reports the draft's positions, the moves it plans from the
+committed ones and who a blow from each side would strike, and the formation
+planner (`tests/RustyTales.Tests/Fixtures/tactics/tactics-rules/panels.json`)
+shows that and sends `formation place`, `preview`, `execute` and `cancel`. A
+panel computes no rule: exposure is what the domain's casts report. The Game's DOM draws every panel from its
 declaration (`src/ui/panels/modulePanels.js`); a panel with a `key` opens and
 closes with it, one without shows whenever its source and `when` hold, as a
 shop does.

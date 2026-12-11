@@ -1,0 +1,34 @@
+[
+  {
+    "type": "panel",
+    "id": "formation_planner",
+    "title": "Formation: {name}",
+    "source": "formation",
+    "key": "F",
+    "body": [
+      { "kind": "text", "style": "note", "text": "The front is up: x runs to the party's right, y toward its rear. Pick a member, then the position they go to; the plan stays a draft until you execute it." },
+      { "kind": "text", "style": "title", "text": "Draft, not yet executed", "when": "draft" },
+      { "kind": "text", "text": "Re-forming: {change.arrived} of {change.moves} in place.", "when": "change" },
+      { "kind": "section", "layout": "row", "body": [
+        { "kind": "section", "title": "Positions", "body": [
+          { "kind": "grid", "cells": "positions", "row": "at.1", "col": "at.0",
+            "rows_label": "y {row}", "cols_label": "x {col}",
+            "label": "{member}", "detail": "{label} {at.0},{at.1}", "tip": "{label} at {at.0},{at.1}", "empty": "",
+            "badges": [ { "text": "fixed", "when": "fixed" }, { "text": "{roles.0}", "when": "roles" } ],
+            "pick": "mover",
+            "place": { "label": "Move {from.member} here", "command": "formation place {from.member} {to.at.0},{to.at.1}", "enabled": "to.at" } }
+        ] },
+        { "kind": "section", "title": "A blow from each side strikes", "body": [
+          { "kind": "grid", "cells": "coverage", "row": "from.1", "col": "from.0", "label": "{member}", "empty": "the party",
+            "badges": [ { "text": "exposed", "tone": "bad", "when": "exposed" } ] }
+        ] }
+      ] },
+      { "kind": "list", "when": "draft", "items": "moves", "label": "{member}", "detail": "{from} to {to}", "empty": "The draft moves nobody yet." },
+      { "kind": "actions", "actions": [
+        { "label": "Preview", "command": "formation preview", "key": "P", "enabled": "draft" },
+        { "label": "Execute", "command": "formation execute", "key": "E", "enabled": "draft" },
+        { "label": "Cancel draft", "command": "formation cancel", "key": "C", "enabled": "draft" }
+      ] }
+    ]
+  }
+]

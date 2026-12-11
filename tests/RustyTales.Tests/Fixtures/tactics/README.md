@@ -57,3 +57,10 @@ board); `tactics-bandit-yard.script` and `tactics-catacomb.script` (members).
 Each later slice extends these modules and their golden transcripts
 (`tests/RustyTales.Tests/Golden/tactics-*.txt`) and scripts
 (`tests/RustyTales.Tests/Fixtures/scripts/tactics-*.script`).
+
+The formation planner (11547) is `tactics-rules/panels.json`, a module panel
+over the `formation` slice. Its board shows the positions by coordinate, a
+member picked and placed on a position sends `formation place <member>
+<x,y>`, a second board shows who a blow from each side strikes and which
+approaches are exposed, as the domain reports them, and its buttons send
+`formation preview`, `execute` and `cancel` (F opens it).

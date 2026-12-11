@@ -1,0 +1,14 @@
+# The lines the formation planner panel (tactics-rules/panels.json) sends, as
+# the panel builds them: a member picked on the board and placed on a position
+# by its coordinate, the preview and execute buttons, and cancel. What the
+# panel shows of exposure is the domain's report below, never its own.
+formation
+formation place Pike -1,-1
+formation place Hale 1,-1
+formation preview
+formation cancel
+formation place Hale -1,0
+formation place Pike 1,0
+formation execute
+wait 900ms
+formation

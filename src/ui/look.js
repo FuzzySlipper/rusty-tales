@@ -691,6 +691,10 @@ img.gb-picture { object-fit: contain; }
 .gb-mp-pick { text-align: left; }
 .gb-mp-picked > .gb-mp-main > .gb-mp-pick, .gb-mp-cell.gb-mp-picked { outline: 2px solid var(--gb-accent); outline-offset: 1px; }
 .gb-mp-badge { font-size: .72em; padding: .05em .45em; border-radius: .7em; border: 1px solid color-mix(in srgb, var(--gb-accent) 55%, transparent); color: var(--gb-accent); }
+.gb-mp-badge.gb-mp-good { color: var(--gb-good); border-color: color-mix(in srgb, var(--gb-good) 55%, transparent); }
+.gb-mp-badge.gb-mp-bad { color: var(--gb-bad); border-color: color-mix(in srgb, var(--gb-bad) 60%, transparent); }
+.gb-mp-cell.gb-mp-target { border-color: color-mix(in srgb, var(--gb-accent) 70%, var(--gb-border)); }
+div.gb-mp-cell { border: 1px solid var(--gb-border); background: var(--gb-inset); padding: .2em; }
 .gb-mp-meter-row { display: flex; gap: .5em; align-items: center; }
 .gb-mp-meter-label { min-width: 5em; color: var(--gb-muted); }
 .gb-mp-meter { position: relative; flex: 1; height: 1.15em; background: var(--gb-inset); border: 1px solid var(--gb-border); }
