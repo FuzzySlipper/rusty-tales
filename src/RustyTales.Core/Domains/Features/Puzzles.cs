@@ -327,12 +327,6 @@ public sealed class Puzzles(CampaignRunner runner)
             }
         }
 
-        AreaClock clock = runner.EvaluateClock(State.Area);
-        if (clock.IsRealTime && State.CooldownOf(actor) is int cooldown && cooldown > 0)
-        {
-            facts.Add(new RefusedFact($"{actor.Name} is recovering ({cooldown} {(cooldown == 1 ? "tick" : "ticks")} left)."));
-            return;
-        }
 
         // Trace flight path before committing item removal / turn lifecycle.
         Definition landArea = State.Area;
@@ -408,11 +402,6 @@ public sealed class Puzzles(CampaignRunner runner)
                     }
                 }
 
-                if (clock.IsRealTime)
-                {
-                    State.SetCooldown(actor, clock.PartyCooldownTicks);
-                }
-
                 provoked.Add(hitHostile.Id);
                 ApplyThrownItemToHostile(actor, copy, hitHostile, hostileCombat, dice, facts);
                 AddFloorItemToState(State, landArea, cx, cy, copy);
@@ -424,12 +413,12 @@ public sealed class Puzzles(CampaignRunner runner)
                 runner.FinishPartyMemberTurn(memberIndex, hostileCombat, appliedThisTurn, dice, facts);
             }
 
-            if (!clock.IsRealTime && !State.Ended && !runner.IsAwaitingInput())
+            if (!State.Ended && !runner.IsAwaitingInput())
             {
                 runner.TickPartyRoundConditions(hostileCombat, dice, facts, skipMemberIndex: memberIndex);
             }
 
-            if (!clock.IsRealTime && !State.Ended && !runner.IsAwaitingInput())
+            if (!State.Ended && !runner.IsAwaitingInput())
             {
                 runner.ResolveHostileActorTurns(provoked, dice, facts);
             }
@@ -444,11 +433,6 @@ public sealed class Puzzles(CampaignRunner runner)
             {
                 facts.Add(new TextFact($"The thrown {copy.DisplayName} passes straight through an illusory wall!"));
             }
-        }
-
-        if (clock.IsRealTime)
-        {
-            State.SetCooldown(actor, clock.PartyCooldownTicks);
         }
 
         AddFloorItemToState(State, landArea, cx, cy, copy);
@@ -512,11 +496,9 @@ public sealed class Puzzles(CampaignRunner runner)
 
         Definition? combatDef = runner.CombatDefinitionFor(null);
         Evaluator evaluator = new(Rules, dice);
-        AreaClock clock = runner.EvaluateClock(State.Area);
 
         bool IsReady(Character c) =>
-            (combatDef is null || (!runner.IsCharacterDefeated(c, combatDef, evaluator) && CampaignRunner.IncapacitatingConditionPersistingPastTurnStart(c) is null))
-            && (!clock.IsRealTime || State.CooldownOf(c) <= 0);
+            combatDef is null || (!runner.IsCharacterDefeated(c, combatDef, evaluator) && CampaignRunner.IncapacitatingConditionPersistingPastTurnStart(c) is null);
 
         if (runner.Packs.Shared)
         {

@@ -224,10 +224,6 @@ public sealed partial class CampaignRunner
         int? bestMeleeMember = null;
         int? bestRangeMember = null;
 
-        bool isRealTime = EvaluateClock(area).IsRealTime;
-        int? readyMeleeMember = null;
-        int? readyRangeMember = null;
-
         for (int memberIndex = 1; memberIndex <= _state.Party.Count; memberIndex++)
         {
             Character member = _state.Party[memberIndex - 1];
@@ -237,37 +233,28 @@ public sealed partial class CampaignRunner
                 continue;
             }
 
-            bool ready = !isRealTime || _state.CooldownOf(member) <= 0;
             bool canMelee = CanMemberMeleeOnMap(memberIndex);
             if (meleeEdgeOpen && canMelee && PickWeaponUseForDistance(combatant, rangedOnly: false, distance: 1, evaluator, out _) is not null)
             {
                 inMelee = true;
                 inRange = true;
                 bestMeleeMember ??= memberIndex;
-                if (ready)
-                {
-                    readyMeleeMember ??= memberIndex;
-                }
             }
             else if ((distance > 1 || (distance == 1 && !canMelee)) && PickWeaponUseForDistance(combatant, rangedOnly: true, distance: distance, evaluator, out _) is not null)
             {
                 inRange = true;
                 bestRangeMember ??= memberIndex;
-                if (ready)
-                {
-                    readyRangeMember ??= memberIndex;
-                }
             }
         }
 
         if (inMelee)
         {
-            return (true, true, readyMeleeMember ?? bestMeleeMember, "attack");
+            return (true, true, bestMeleeMember, "attack");
         }
 
         if (inRange)
         {
-            return (false, true, readyRangeMember ?? bestRangeMember, "shoot");
+            return (false, true, bestRangeMember, "shoot");
         }
 
         return (false, false, null, null);
@@ -694,13 +681,6 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        AreaClock clock = EvaluateClock(_state.Area);
-        if (clock.IsRealTime && _state.CooldownOf(attacker) is int cooldown && cooldown > 0)
-        {
-            facts.Add(new RefusedFact($"{attacker.Name} is recovering ({cooldown} {(cooldown == 1 ? "tick" : "ticks")} left)."));
-            return;
-        }
-
         bool backRowRangedOnly = rangedOnly || (target.Distance == 1 && !CanMemberMeleeOnMap(memberIndex));
         UseOption? chosenUse = PickWeaponUseForDistance(attackerCombatant, backRowRangedOnly, target.Distance, evaluator, out decimal maxRange);
         if (chosenUse is null)
@@ -732,33 +712,7 @@ public sealed partial class CampaignRunner
         if (canAct && !defeated && !_state.Ended && !IsAwaitingInput())
         {
             provoked.Add(target.Actor.Id);
-            if (clock.IsRealTime)
-            {
-                _state.SetCooldown(attacker, clock.PartyCooldownTicks);
-                bool launched = target.Distance > 1 && TrySpawnCorridorProjectile(
-                    _state.X,
-                    _state.Y,
-                    target.Actor.X,
-                    target.Actor.Y,
-                    fromParty: true,
-                    attacker.Name,
-                    chosenUse,
-                    (int)Math.Max(target.Distance, maxRange),
-                    shooterCharacter: attacker,
-                    shooterActorId: null,
-                    shooterMemberSlot: null,
-                    shooterMonster: null,
-                    dice,
-                    facts);
-                if (!launched)
-                {
-                    ExecutePlayerActionAgainstHostile(memberIndex, chosenUse, target.Actor, combatDef, appliedThisTurn, dice, facts);
-                }
-            }
-            else
-            {
-                ExecutePlayerActionAgainstHostile(memberIndex, chosenUse, target.Actor, combatDef, appliedThisTurn, dice, facts);
-            }
+            ExecutePlayerActionAgainstHostile(memberIndex, chosenUse, target.Actor, combatDef, appliedThisTurn, dice, facts);
         }
 
         if (!defeated && !_state.Ended && !IsAwaitingInput())
@@ -766,12 +720,12 @@ public sealed partial class CampaignRunner
             FinishPartyMemberTurn(memberIndex, combatDef, appliedThisTurn, dice, facts);
         }
 
-        if (!clock.IsRealTime && !_state.Ended && !IsAwaitingInput())
+        if (!_state.Ended && !IsAwaitingInput())
         {
             TickPartyRoundConditions(combatDef, dice, facts, skipMemberIndex: memberIndex);
         }
 
-        if (!clock.IsRealTime && !_state.Ended && !IsAwaitingInput())
+        if (!_state.Ended && !IsAwaitingInput())
         {
             ResolveHostileActorTurns(provoked, dice, facts);
         }
@@ -800,10 +754,8 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        AreaClock clock = EvaluateClock(_state.Area);
         Evaluator previewEvaluator = new(_rules, null);
         bool anyCanReach = false;
-        bool anyReadyCanReach = false;
         bool anyIncapacitated = false;
         for (int memberIndex = 1; memberIndex <= _state.Party.Count; memberIndex++)
         {
@@ -822,22 +774,12 @@ public sealed partial class CampaignRunner
             if (PickQuickTarget(memberIndex, preview, targetToken, initialVisible, previewEvaluator) is not null)
             {
                 anyCanReach = true;
-                if (!clock.IsRealTime || _state.CooldownOf(member) <= 0)
-                {
-                    anyReadyCanReach = true;
-                }
             }
         }
 
         if (!anyCanReach && !anyIncapacitated)
         {
             facts.Add(new RefusedFact("no party member can reach a visible hostile target. Move closer or cast a ranged spell."));
-            return;
-        }
-
-        if (clock.IsRealTime && anyCanReach && !anyReadyCanReach)
-        {
-            facts.Add(new RefusedFact("all party members are recovering; wait a tick."));
             return;
         }
 
@@ -853,11 +795,6 @@ public sealed partial class CampaignRunner
 
             Character attacker = _state.Party[memberIndex - 1];
             if (IsCharacterDefeated(attacker, defaultCombat, evaluator))
-            {
-                continue;
-            }
-
-            if (clock.IsRealTime && _state.CooldownOf(attacker) > 0)
             {
                 continue;
             }
@@ -880,34 +817,7 @@ public sealed partial class CampaignRunner
                 {
                     provoked.Add(target.Actor.Id);
                     Definition targetCombat = CombatDefinitionFor(target.Actor) ?? memberCombat;
-                    if (clock.IsRealTime)
-                    {
-                        _state.SetCooldown(attacker, clock.PartyCooldownTicks);
-                        int maxRange = (int)Math.Max(target.Distance, ActionRange(chosenUse, attackerCombatant.Creature, null, evaluator));
-                        bool launched = target.Distance > 1 && TrySpawnCorridorProjectile(
-                            _state.X,
-                            _state.Y,
-                            target.Actor.X,
-                            target.Actor.Y,
-                            fromParty: true,
-                            attacker.Name,
-                            chosenUse,
-                            maxRange,
-                            shooterCharacter: attacker,
-                            shooterActorId: null,
-                            shooterMemberSlot: null,
-                            shooterMonster: null,
-                            dice,
-                            facts);
-                        if (!launched)
-                        {
-                            ExecutePlayerActionAgainstHostile(memberIndex, chosenUse, target.Actor, targetCombat, appliedThisTurn, dice, facts);
-                        }
-                    }
-                    else
-                    {
-                        ExecutePlayerActionAgainstHostile(memberIndex, chosenUse, target.Actor, targetCombat, appliedThisTurn, dice, facts);
-                    }
+                    ExecutePlayerActionAgainstHostile(memberIndex, chosenUse, target.Actor, targetCombat, appliedThisTurn, dice, facts);
                 }
             }
 
@@ -917,7 +827,7 @@ public sealed partial class CampaignRunner
             }
         }
 
-        if (!clock.IsRealTime && !_state.Ended && !IsAwaitingInput())
+        if (!_state.Ended && !IsAwaitingInput())
         {
             ResolveHostileActorTurns(provoked, dice, facts);
         }
@@ -1026,13 +936,6 @@ public sealed partial class CampaignRunner
             return true;
         }
 
-        AreaClock clock = EvaluateClock(_state.Area);
-        if (clock.IsRealTime && _state.CooldownOf(caster) is int spellCd && spellCd > 0)
-        {
-            facts.Add(new RefusedFact($"{caster.Name} is recovering ({spellCd} {(spellCd == 1 ? "tick" : "ticks")} left)."));
-            return true;
-        }
-
         decimal range = ActionRange(spellUse, casterCombatant.Creature, null, evaluator);
         if (target.Distance > range)
         {
@@ -1073,36 +976,7 @@ public sealed partial class CampaignRunner
             RecordSpellSkillPractice(caster, spell, dice, facts);
 
             provoked.Add(target.Actor.Id);
-            if (clock.IsRealTime)
-            {
-                _state.SetCooldown(caster, clock.PartyCooldownTicks);
-                string targetMode = spellUse.Action.Json.TryGetProperty("target", out JsonElement tm) ? tm.GetString()! : "enemy";
-                bool launched = target.Distance > 1
-                    && targetMode == "enemy"
-                    && TrySpawnCorridorProjectile(
-                        _state.X,
-                        _state.Y,
-                        target.Actor.X,
-                        target.Actor.Y,
-                        fromParty: true,
-                        caster.Name,
-                        spellUse,
-                        (int)Math.Max(target.Distance, range),
-                        shooterCharacter: caster,
-                        shooterActorId: null,
-                        shooterMemberSlot: null,
-                        shooterMonster: null,
-                        dice,
-                        facts);
-                if (!launched)
-                {
-                    ExecutePlayerActionAgainstHostile(memberIndex, spellUse, target.Actor, combatDef, appliedThisTurn, dice, facts);
-                }
-            }
-            else
-            {
-                ExecutePlayerActionAgainstHostile(memberIndex, spellUse, target.Actor, combatDef, appliedThisTurn, dice, facts);
-            }
+            ExecutePlayerActionAgainstHostile(memberIndex, spellUse, target.Actor, combatDef, appliedThisTurn, dice, facts);
         }
 
         if (!defeated && !_state.Ended && !IsAwaitingInput())
@@ -1110,12 +984,12 @@ public sealed partial class CampaignRunner
             FinishPartyMemberTurn(memberIndex, combatDef, appliedThisTurn, dice, facts);
         }
 
-        if (!clock.IsRealTime && !_state.Ended && !IsAwaitingInput())
+        if (!_state.Ended && !IsAwaitingInput())
         {
             TickPartyRoundConditions(combatDef, dice, facts, skipMemberIndex: memberIndex);
         }
 
-        if (!clock.IsRealTime && !_state.Ended && !IsAwaitingInput())
+        if (!_state.Ended && !IsAwaitingInput())
         {
             ResolveHostileActorTurns(provoked, dice, facts);
         }
@@ -1638,5 +1512,11 @@ public sealed partial class CampaignRunner
 
         _state.Ended = true;
         facts.Add(new EndedFact("The party has fallen."));
+    }
+
+    /// <summary>Returns whether the 1-based party slot <paramref name="memberIndex"/> is permitted to make on-map melee attacks: nobody who can be struck stands ahead of it in the formation (the reach cast), or there is no formation.</summary>
+    public bool CanMemberMeleeOnMap(int memberIndex)
+    {
+        return FormationDepth(_state.Party[memberIndex - 1]) is not int depth || depth == 0;
     }
 }

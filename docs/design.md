@@ -1134,7 +1134,7 @@ the campaign's fixed-step clock: whole steps of `clock.step_ms` integer
 milliseconds, each running the registered domains' clock phases with dice
 keyed by the step's index, so the same time gives the same results however a
 host chunks it. The Game feeds the clock the Engine's admitted steps; `tales
-play` feeds it `wait <duration>` (`tick [n]` runs to the next grid beat), and
+play` feeds it `wait <duration>`, and
 `pause`, `resume`, `hold <input>` and `release` work the same in both. A
 command applies at the step boundary the clock has reached.
 

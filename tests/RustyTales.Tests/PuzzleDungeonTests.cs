@@ -922,9 +922,9 @@ public sealed class PuzzleDungeonTests
     }
 
     [Fact]
-    public void ThrownAttacksEnforceDefeatedReadinessPhasedCooldownAndTurnBasedHostileResponse()
+    public void ThrownAttacksEnforceDefeatedReadinessAndTurnBasedHostileResponse()
     {
-        // 1. Turn-based mode: defeated member cannot throw; living member's throw triggers hostile turn response.
+        // Turn-based mode: defeated member cannot throw; living member's throw triggers hostile turn response.
         using TempModules turnScratch = new();
         WriteFixture(
             turnScratch.Root,
@@ -950,27 +950,5 @@ public sealed class PuzzleDungeonTests
         Assert.Equal(6, turnRunner.VisibleHostiles().Single().LeadHp);
         decimal partyHpAfter = (turnRunner.State.Party[0].Tracks["hp"].Current ?? 0) + (turnRunner.State.Party[1].Tracks["hp"].Current ?? 0);
         Assert.Equal(56, partyHpAfter);
-
-        // 2. Phased mode: throwing sets cooldown and recovering member cannot throw again until recovered.
-        using TempModules phasedScratch = new();
-        WriteFixture(
-            phasedScratch.Root,
-            campaignExtras: """ "clock": { "mode": "real_time", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 4 } """,
-            upperExtras: """
-            "actors": [
-              { "id": "slime_1", "name": "Sewer Slime", "at": [2, 0], "sprite": "puz-art:mob_sprite", "movement": "still", "monster": "puz-rules:slime", "aggro_range": 4 }
-            ]
-            """);
-        ModuleSet phasedSet = ModuleLoader.Load(Path.Combine(phasedScratch.Root, "puz-camp"), [phasedScratch.Root]);
-        Assert.True(phasedSet.IsValid, string.Join('\n', phasedSet.Diagnostics.Select(d => d.ToString())));
-        CampaignRunner phasedRunner = Start(phasedSet);
-
-        Assert.DoesNotContain(phasedRunner.Execute("throw 1 dagger east", DeterministicRandom.Shared), f => f is RefusedFact);
-        Assert.Equal(6, phasedRunner.VisibleHostiles().Single().LeadHp);
-        Assert.Equal(2, phasedRunner.State.CooldownOf(phasedRunner.State.Party[0]));
-
-        RefusedFact cdRefusal = Assert.Single(phasedRunner.Execute("throw 1 rock east", DeterministicRandom.Shared).OfType<RefusedFact>());
-        Assert.Contains("recovering (2 ticks left)", cdRefusal.Reason, StringComparison.Ordinal);
-        Assert.Contains(phasedRunner.State.CarriedItems, i => i.Id == "rock");
     }
 }

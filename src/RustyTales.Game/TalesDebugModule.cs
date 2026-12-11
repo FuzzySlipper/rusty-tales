@@ -143,7 +143,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
         "uiScale", "layoutParts", "modules", "stable", "workbench", "table", "tableChat", "you", "waiting", "pendingTurn", "campaigns",
         "hosting", "seed", "extensions", "campaignName", "rulesetId", "rulesetTitle", "importPolicy",
         "partySize", "races", "classes", "creation", "draftScores", "items", "portraits", "party",
-        "fight", "position", "map", "mapFog", "terrainMap", "clock", "projectiles", "menu", "ask", "actors", "hostiles", "sky", "interactions", "objects", "lighting", "recipes", "hud", "campaignActions", "codex", "journal",
+        "fight", "position", "map", "mapFog", "terrainMap", "clock", "menu", "ask", "actors", "hostiles", "sky", "interactions", "objects", "lighting", "recipes", "hud", "campaignActions", "codex", "journal",
         "commands", "elapsedDays", "elapsedSteps", "training", "reclassClasses", "tavern", "vault",
         "strandedHere", "shop", "temple", "inventory", "packs", "ended", "log", "picture", "music",
         "viewEvent", "viewOptions", "view",

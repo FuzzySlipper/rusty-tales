@@ -251,7 +251,7 @@ public sealed class KernelClockTests
     public void TalesPlayWaitsPausesHoldsAndSavesMidClock()
     {
         using TempModules modules = new();
-        DomainContractTests.WriteBeacons(modules, BurningBeacons, """{ "mode": "real_time", "step_ms": 20, "tick_ms": 400 }""");
+        DomainContractTests.WriteBeacons(modules, BurningBeacons, """{ "mode": "real_time", "step_ms": 20 }""");
         modules.Write("burn.script", """
             light tale:hill
             wait 500ms
@@ -263,7 +263,7 @@ public sealed class KernelClockTests
             release bellows
             wait 330ms
             tick
-            tick 2
+            wait 1200ms
             wait 30ms
             """);
         modules.Write("after.script", """

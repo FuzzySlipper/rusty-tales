@@ -907,7 +907,6 @@ public sealed class OnMapCombatTests
         Assert.Equal(1, slinger.State.ConditionRounds[dazed]);
         Assert.Equal(2, slinger.State.ConditionValues[dazed]["burn"]);
         slinger.State.CastsLeft[hex] = 2;
-        slinger.Cooldown = 1;
 
         // A party member carrying timers on every clock: rounds, steps, days and clock milliseconds.
         Character vex = runner.State.Party[0];
@@ -928,7 +927,6 @@ public sealed class OnMapCombatTests
 
         ActorCombatantMember loadedSlinger = loaded!.ActorCombatantOf(loaded.Area, "adj_slinger")!.Members[0];
         Assert.Equal(Durable(slinger.State), Durable(loadedSlinger.State));
-        Assert.Equal(1, loadedSlinger.Cooldown);
         Assert.Equal(2, loadedSlinger.State.CastsLeft[set.Rules.Find(DefinitionTypes.Spell, "corridor-rules:daze_hex", out _)!]);
         for (int index = 0; index < runner.State.Party.Count; index++)
         {
@@ -962,7 +960,7 @@ public sealed class OnMapCombatTests
     }
 
     [Fact]
-    public void CooldownIncapacitationAndTimedConditionsWorkAcrossSaveAndLoad()
+    public void IncapacitationAndTimedConditionsWorkAcrossSaveAndLoad()
     {
         using TempModules scratch = new();
         WriteFixtureModules(
@@ -989,8 +987,7 @@ public sealed class OnMapCombatTests
         Assert.Equal(1, memberBeforeSave.State.ConditionRounds[dazed]);
         Assert.Equal(2, memberBeforeSave.State.ConditionValues[dazed]["burn"]);
 
-        // 2. Set persisted integer Cooldown and save/load round-trip!
-        memberBeforeSave.Cooldown = 3;
+        // 2. Save/load round-trip!
         string savedJson = SaveFile.ToJson(runner.State, set);
         List<ModuleDiagnostic> problems = [];
         CampaignState? loadedState = SaveFile.Read(Encoding.UTF8.GetBytes(savedJson), "daze-save.json", set, problems);
@@ -998,16 +995,9 @@ public sealed class OnMapCombatTests
         Assert.NotNull(loadedState);
 
         ActorCombatantMember memberAfterLoad = loadedState!.ActorCombatantOf(loadedState.Area, "adj_slinger")!.Members[0];
-        Assert.Equal(3, memberAfterLoad.Cooldown);
         Assert.Contains(dazed, memberAfterLoad.State.Conditions);
         Assert.Equal(1, memberAfterLoad.State.ConditionRounds[dazed]);
         Assert.Equal(2, memberAfterLoad.State.ConditionValues[dazed]["burn"]);
-
-        // Reject negative cooldown in save validation.
-        string badCooldownJson = savedJson.Replace("\"cooldown\": 3", "\"cooldown\": -1");
-        List<ModuleDiagnostic> badCooldownProblems = [];
-        Assert.Null(SaveFile.Read(Encoding.UTF8.GetBytes(badCooldownJson), "bad-cooldown.json", set, badCooldownProblems));
-        Assert.Contains(badCooldownProblems, d => d.JsonPath!.EndsWith(".cooldown", StringComparison.Ordinal));
 
         // 3. Turn 2 after load: party member 1 is dazed too -> refused on attack/shoot/cast, skipped in quick;
         //    meanwhile healthy member 2 attacks (or shoots) -> slinger STILL cannot retaliate on Turn 2,

@@ -62,13 +62,13 @@ public sealed class HostileCombatants
 
 /// <summary>
 /// <c>{ "&lt;area&gt;": { "&lt;actor&gt;": { "defeated"?, "members": [ { "name",
-/// "cooldown"?, "tracks", "conditions", "condition_values"?, "condition_rounds"?,
+/// "tracks", "conditions", "condition_values"?, "condition_rounds"?,
 /// "condition_expiry_steps"?, "condition_expiry_days"?, "condition_expiry_ms"?,
 /// "casts_left"?, "defeated"? } ] } } }</c>.
 /// </summary>
 public sealed class CombatantsSection : StateSection<HostileCombatants>
 {
-    private static readonly string[] MemberFields = ["name", "cooldown", .. DurableCombatantState.Fields];
+    private static readonly string[] MemberFields = ["name", .. DurableCombatantState.Fields];
 
     public override string Id => "combatants";
 
@@ -99,10 +99,6 @@ public sealed class CombatantsSection : StateSection<HostileCombatants>
                 {
                     writer.WriteStartObject();
                     writer.WriteString("name", member.Name);
-                    if (member.Cooldown > 0)
-                    {
-                        writer.WriteNumber("cooldown", member.Cooldown);
-                    }
 
                     member.State.WriteTracks(writer);
                     member.State.WriteConditions(writer);
@@ -197,15 +193,8 @@ public sealed class CombatantsSection : StateSection<HostileCombatants>
                 context.Error($"{memberPath}.{property.Name}", $"'{property.Name}' is not a pack member field. Fields: {string.Join(", ", MemberFields)}.");
             }
 
-            int cooldown = 0;
-            if (entry.TryGetProperty("cooldown", out JsonElement cooldownJson)
-                && (cooldownJson.ValueKind != JsonValueKind.Number || !cooldownJson.TryGetInt32(out cooldown) || cooldown < 0))
-            {
-                context.Error($"{memberPath}.cooldown", "cooldown must be a nonnegative whole number of ticks.");
-            }
-
             DurableCombatantState durable = DurableCombatantState.Read(entry, memberPath, rules, context.Error, context.Dropped);
-            actor.Members.Add(new ActorCombatantMember { Name = name.GetString()!, Cooldown = cooldown, State = durable });
+            actor.Members.Add(new ActorCombatantMember { Name = name.GetString()!, State = durable });
         }
 
         return actor;

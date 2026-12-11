@@ -135,4 +135,10 @@ public sealed partial class CampaignRunner
         member.Defeated = down;
         return down;
     }
+
+    /// <summary>Which line of the formation board <paramref name="member"/> stands on, counted back from its leading edge (0 is the first), or null when the campaign names no formation.</summary>
+    public int? FormationRow(Character member) => Domains.Tactics.PartyFormation.RowOf(this, member);
+
+    /// <summary>How many party members who can be struck stand straight ahead of <paramref name="member"/> on the formation board (the reach cast), or null when the campaign names no formation.</summary>
+    public int? FormationDepth(Character member) => Domains.Tactics.PartyFormation.DepthOf(this, member);
 }

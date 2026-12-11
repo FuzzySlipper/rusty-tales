@@ -196,27 +196,9 @@ internal static partial class SessionProjection
                 ["stepMs"] = state.Clock.StepMs,
                 ["step"] = state.Clock.Step,
                 ["elapsedMs"] = state.Clock.ElapsedMs,
-                ["tickMs"] = clock.TickMs,
-                ["partyCooldownTicks"] = clock.PartyCooldownTicks,
-                ["hostileCooldownTicks"] = clock.HostileCooldownTicks,
                 ["paused"] = session.ClockPaused,
                 ["held"] = new JsonArray(runner.HeldInputs.Order(StringComparer.Ordinal).Select(input => (JsonNode)input).ToArray()),
-                ["elapsedTicks"] = state.ElapsedTicks,
             };
-            projection["projectiles"] = new JsonArray(runner.ProjectilesInArea(state.Area)
-                .Where(proj => !runner.IsDarkAtParty()
-                    && runner.Lighting.IsCellVisible(proj.X, proj.Y, lighting)
-                    && mapVisibility.IsVisible(proj.X, proj.Y))
-                .Select(proj => (JsonNode)new JsonObject
-                {
-                    ["id"] = proj.Id,
-                    ["x"] = proj.X,
-                    ["y"] = proj.Y,
-                    ["direction"] = Facings.Name(proj.Direction),
-                    ["fromParty"] = proj.FromParty,
-                    ["source"] = proj.SourceName,
-                    ["useName"] = proj.UseName,
-                }).ToArray());
             projection["floorItems"] = new JsonArray(runner.Puzzles.FloorItemsInArea(state.Area)
                 .Where(stack => !runner.IsDarkAtParty()
                     && runner.Lighting.IsCellVisible(stack.X, stack.Y, lighting)
@@ -458,8 +440,6 @@ internal static partial class SessionProjection
             projection["party"] = new JsonArray(state.Party.Select((character, index) =>
             {
                 JsonObject m = Member(session.Rules!, character, imageUrl, runner);
-                m["cooldown"] = state.CooldownOf(character);
-                m["maxCooldown"] = clock.IsRealTime ? clock.PartyCooldownTicks : 0;
                 if (runner.FormationRow(character) is int row)
                 {
                     m["row"] = row == 0 ? "front" : "back";

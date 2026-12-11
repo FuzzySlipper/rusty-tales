@@ -779,11 +779,6 @@ public sealed partial class CampaignRunner
             DispelAntiMagicConditions(facts);
         }
 
-        ResolveProjectilesAtPartyCell(dice, facts);
-        if (_state.Ended || IsAwaitingInput())
-        {
-            return;
-        }
 
         AdvanceStep(dice, facts);
         Definition beforeStepArea = _state.Area;

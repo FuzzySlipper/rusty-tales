@@ -328,10 +328,7 @@ public static partial class DefinitionTypes
 
     private static readonly Field[] ClockModeFields =
     [
-        new("mode", new EnumKind(["turn", "real_time"]), false, "\"turn\" (the default: time passes only with commands; turn-based exploration and on-map combat) or \"real_time\" (game time runs on the campaign's fixed-step clock: the Game advances it every frame, `tales play` with `wait 500ms` or `tick`; grid beats every tick_ms advance cooldowns, corridor projectiles and ready hostile actors)."),
-        new("tick_ms", new IntegerKind(), false, "Milliseconds between grid beats in \"real_time\" (a whole number of the campaign's clock steps; defaults to 600). `tick` runs to the next beat."),
-        new("party_cooldown_ticks", new IntegerKind(), false, "Grid beats a party member recovers after an on-map attack, shot or cast in \"real_time\" (>= 1, defaults to 2)."),
-        new("hostile_cooldown_ticks", new IntegerKind(), false, "Grid beats a hostile actor recovers after acting in \"real_time\" (>= 1, defaults to 3)."),
+        new("mode", new EnumKind(["turn", "real_time"]), false, "\"turn\" (the default: time passes only with commands; turn-based exploration, area actors move with the party's steps and `tick [n]`) or \"real_time\" (game time runs on the campaign's fixed-step clock: the Game advances it every frame, `tales play` with `wait 500ms`; the area's creatures are its tactics bodies, which move and act on that clock)."),
     ];
 
     internal static readonly ObjectKind AreaClockFieldKind = new(ClockModeFields);
@@ -585,7 +582,7 @@ public static partial class DefinitionTypes
             new("fog_of_war", new EnumKind(["explored", "none"]), false, "Map/minimap Fog of War mode: \"explored\" (the default — tracks unseen, explored, and currently visible cells) or \"none\" (always reveal the full map). Overrides campaign.fog_of_war."),
             new("sight_radius", new IntegerKind(), false, "Optional positive sight radius in tiles (>= 1) for map Fog of War when lighting does not supply an active light_radius/torch_radius (defaults to campaign.sight_radius, else 5 in first_person or 6 in overhead)."),
             RustyTales.Core.Domains.Tactics.TacticsTypes.CellSlots("area"),
-            new("clock", AreaClockFieldKind, false, "Optional clock override for this area (\"turn\" or \"real_time\", with its own grid beat and cooldowns; overrides campaign.clock). The step size is the campaign's."),
+            new("clock", AreaClockFieldKind, false, "Optional clock mode for this area (\"turn\" or \"real_time\"; overrides campaign.clock's mode). The step size is the campaign's."),
             new("party_sprites", PartySpritesFieldKind, false, "Optional conditional figure sheet overrides for the party token in overhead areas (checked before campaign.party_sprites; first matching entry wins)."),
             new("wall_set", new ReferenceKind("asset", "wall_set"), false, "The image the first-person view draws the area with (a wall_set slot: wall and door regions)."),
             new("wandering", new ObjectKind(
@@ -737,7 +734,7 @@ public static partial class DefinitionTypes
             new("fog_of_war", new EnumKind(["explored", "none"]), false, "Default map/minimap Fog of War mode for areas without an explicit fog_of_war field: \"explored\" (the default) or \"none\"."),
             new("sight_radius", new IntegerKind(), false, "Default positive sight radius in tiles (>= 1) for map Fog of War in areas without an explicit sight_radius or active lighting radius."),
             RustyTales.Core.Domains.Tactics.TacticsTypes.CellSlots("campaign"),
-            new("clock", CampaignClockFieldKind, false, "The game clock: its fixed step, and the default mode, grid beat and cooldowns for areas without their own clock (\"turn\" or \"real_time\")."),
+            new("clock", CampaignClockFieldKind, false, "The game clock: its fixed step, and the default mode (\"turn\" or \"real_time\") for areas without their own clock."),
             RustyTales.Core.Domains.Tactics.TacticsFormations.CampaignField,
             new("import", new ObjectKind(
             [

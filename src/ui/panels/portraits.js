@@ -94,9 +94,6 @@ export function createPortraits(send, ui) {
     const fullLabel = [label, controllerText].filter(Boolean).join(', ');
     // Play cards open a sheet. Combat party cards are controller toggles;
     // enemy cards are never rendered in this party roster.
-    const hasCooldown = typeof flags.cooldown === 'number' && flags.cooldown > 0;
-    const maxCd = typeof flags.maxCooldown === 'number' && flags.maxCooldown > 0 ? flags.maxCooldown : flags.cooldown;
-    const cdPct = hasCooldown ? Math.min(100, Math.round((flags.cooldown / maxCd) * 100)) : 0;
     const rowBadge = flags.row === 'front' ? 'F' : flags.row === 'back' ? 'B' : '';
     const portraitState = typeof flags.portraitState === 'string' && flags.portraitState !== 'normal'
       ? flags.portraitState
@@ -124,7 +121,7 @@ export function createPortraits(send, ui) {
       ...(onClick ? { type: 'button' } : {}),
       ...(flags.drop ? { 'data-drop': flags.drop } : {}),
       ...(portraitState ? { 'data-portrait-state': portraitState } : {}),
-      class: `gb-card${flags.acting ? ' gb-acting' : ''}${flags.down ? ' gb-down' : ''}${flags.current ? ' gb-current' : ''}${hasCooldown ? ' gb-recovering' : ''}`,
+      class: `gb-card${flags.acting ? ' gb-acting' : ''}${flags.down ? ' gb-down' : ''}${flags.current ? ' gb-current' : ''}`,
       'data-roster-index': index,
       ...(id ? { 'data-combat-id': id } : {}),
       title: fullLabel,
@@ -134,13 +131,11 @@ export function createPortraits(send, ui) {
         ...(face.length ? face : [name[0] ?? '?']),
         ...(rowBadge ? [element('span', { class: `gb-card-row-badge gb-card-row-${flags.row}`, title: flags.row === 'front' ? 'Front row (melee & ranged)' : 'Back row (ranged & spells)' }, rowBadge)] : []),
         ...condStrip,
-        ...(stateLabel ? [element('span', { class: `gb-card-state-badge gb-state-${portraitState}`, title: `State: ${portraitState}` }, stateLabel)] : []),
-        ...(hasCooldown ? [element('span', { class: 'gb-card-cd-pill', title: `Recovering (${flags.cooldown} ticks left)` }, `CD ${flags.cooldown}`)] : [])),
+        ...(stateLabel ? [element('span', { class: `gb-card-state-badge gb-state-${portraitState}`, title: `State: ${portraitState}` }, stateLabel)] : [])),
       element('span', { class: 'gb-name' }, name, ...(flags.ready ? [element('span', { class: 'gb-flag' }, ' ▲')] : [])),
       ...(flags.mark ?? []),
       ...(controllerBadge ? [element('span', { class: 'gb-amount' }, controllerBadge)] : []),
       ...(flags.showAmount && amount ? [element('span', { class: 'gb-amount' }, `${current}${max === null || max === undefined ? '' : `/${max}`}`)] : []),
-      ...(hasCooldown ? [element('span', { class: 'gb-cd-bar' }, element('i', { style: `width:${cdPct}%` }))] : []),
       bar(current, max));
     if (onClick) {
       item.addEventListener('click', onClick);
@@ -225,8 +220,6 @@ export function createPortraits(send, ui) {
           track: vital?.name,
           mark: ownerMark(view, rosterIndex),
           current: inventory && shown === rosterIndex,
-          cooldown: member.cooldown ?? 0,
-          maxCooldown: member.maxCooldown ?? 0,
           row: member.row ?? null,
           drop: inventory && view.packs.shared === false ? `${rosterIndex + 1}/pack` : null,
         },

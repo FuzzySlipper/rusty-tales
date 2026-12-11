@@ -288,7 +288,7 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Core/Campaigns/PendingCombatState.cs` | The suspended combat event, participant definition/party references, initial presentation metadata and the combat owner's primitive continuation |
 | `src/RustyTales.Core/Campaigns/SaveFile.cs` | Saves (format 2), with every registered domain's state section under `sections` and the game clock under `clock` (`elapsed_ms`, a whole number of steps, and `remainder_ms`), and refusing one made under a different module set or with a section missing, unknown or at another version |
 | `src/RustyTales.Kernel/Clock/KernelClock.cs` | The fixed-step game clock (`KernelClock`: step length, steps run, remainder; runs whole steps and drops time while blocked) and `HostSteps`, which turns a host's fixed steps into whole milliseconds carrying the rest as nanoseconds |
-| `src/RustyTales.Core/Campaigns/CampaignRunner.Phased.cs` | The campaign side of the clock: `Advance`, the clock's own commands (`wait`, `tick`, `pause`, `resume`, `hold`, `release`), each step's keyed dice and clock phases, and the grid beat (cooldowns, corridor projectiles, hostile actors) that real-time areas run every `tick_ms`, until the real-time tactical domain replaces it |
+| `src/RustyTales.Core/Campaigns/CampaignRunner.Clock.cs` | The campaign side of the clock: an area's clock mode (`AreaClock`), `Advance`, the clock's own commands (`wait`, `pause`, `resume`, `hold`, `release`; `tick` is refused in a real-time area), and each step's keyed dice and clock phases. A real-time area's creatures are its tactics bodies, which act in those phases |
 | `src/RustyTales.Core/Campaigns/CampaignRunner.Tactics.cs` | What the tactics domain asks of the campaign: whether an edge lets a body start a step, the party's own step when a party body's move commits, its turn, and a timed action's expressions and operations for the member who acts |
 | `src/RustyTales.Sdk/` | The domain contracts (`ITalesDomain`, `DomainRegistration`, definitions, state sections, commands and gates, projection slices, clock steps, script surface, generator steps, the spatial world) and `DomainRegistry`; see [Domains](#domains) |
 | `src/RustyTales.Sdk/Scripts/` | The script tier over the registered surface: `ScriptSet` (loads each module's compiled `scripts/out/*.js`, runs a hook, event or timer call in a fresh engine and applies its effects after it returns), `ScriptsSection` (the `scripts` save section: each module's declared fields and pending timers), `ScriptFacts` (`script_said`, `script_failed`) and `ScriptDeclarations` (the generated `tales.d.ts` and standard library, and the pinned TypeScript version) |
@@ -428,7 +428,7 @@ the `vault` projection slice.
 `CombatantsDomain` (`Domains/CombatantsDomain.cs`) holds what hostile on-map
 combatants carry between turns and through saves: the `combatants` save
 section (version 1: area, then actor, then `defeated` and `members`, each
-member a `name`, its phased `cooldown`, and a `DurableCombatantState`). That
+member a `name` and a `DurableCombatantState`). That
 state, in `Combat/DurableCombatantState.cs`, is a creature's tracks,
 conditions with their bound values, round, step, day and clock-millisecond
 timers, casts left and defeat, with one codec. A party member keeps one on its
@@ -863,8 +863,7 @@ goes to zero, which also doesn't depend on chunking.
 A command applies at the step boundary the clock has reached: it sees every
 step run so far and none after, and `CampaignRunner.Step` is that boundary.
 Commands keep their own dice (`tales.play.<command count>`); the clock's
-commands (`wait`, `tick` in a real-time area, `pause`, `resume`, `hold`,
-`release`) pass time or change input without counting as commands, so the
+commands (`wait`, `pause`, `resume`, `hold`, `release`) pass time or change input without counting as commands, so the
 Game advancing time on its own and a replay's `wait` leave the same command
 count. `pause` and held inputs belong to the session, not the game: saves keep
 neither. `hold <input>` names a continuous input every step sees in
@@ -879,7 +878,7 @@ both 500 ms, as `wait 500ms` is. Pausing,
 or a menu, sheet or inventory over a real-time area, holds the Engine's
 gameplay time too (`IGameplayTimeService.Hold`, then `RunRealtime`). The
 `SessionRecorder` adds up the steps the Game ran, on its own or for a
-`wait` or `tick` typed in it, and writes them as one `wait <steps ×
+`wait` typed in it, and writes them as one `wait <steps ×
 step_ms>ms` record before the next command, so `tales replay export` gives a
 script that reaches every command at the same step; the typed command's own
 words are left out when it moved the clock, since they would replay from a
@@ -888,8 +887,8 @@ recorded, so a wait typed while paused replays as one.
 Each record carries the step it applied at (`step`).
 
 Publishing follows facts. `GameSession.Update` runs the clock on an
-update's admitted steps and reports a change only when a step reported facts
-or ran a grid beat; a quiet step changes nothing the player sees except the
+update's admitted steps and reports a change only when a step reported
+facts; a quiet step changes nothing the player sees except the
 clock's own readout, so it builds no projection, publishes nothing and, when
 hosting, sends guests nothing (the projection's `clock.step` and `elapsedMs`
 are as of the last publish). In a real-time area the host shares its view only

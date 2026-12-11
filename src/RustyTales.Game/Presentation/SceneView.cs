@@ -44,7 +44,6 @@ internal sealed class SceneView : IDisposable
     private readonly SceneRenderers _renderers;
     private readonly ulong _backdropObject;
     // What an area shows is numbered from the start of these blocks each step, so the same things keep their IDs.
-    private readonly IdBlock _projectileIds;
     private readonly IdBlock _plateIds;
     private readonly IdBlock _floorItemIds;
     private readonly Camera _camera;
@@ -147,7 +146,6 @@ internal sealed class SceneView : IDisposable
         _sceneEye = services.Eye;
         _renderers = renderers.Open(services);
         _backdropObject = _ids.Objects.Take();
-        _projectileIds = _ids.Objects.Reserve(10_000);
         _plateIds = _ids.Objects.Reserve(10_000);
         _floorItemIds = _ids.Objects.Reserve(10_000);
         _camera = engine.CameraView.CreateCamera(Camera(new CameraPose(Vector3.Zero, 0, 0)));
@@ -327,7 +325,6 @@ internal sealed class SceneView : IDisposable
                 ShowPlates(runner, state.Area, facts, dark, isOverhead, lighting);
                 ShowFloorItems(runner, state.Area, facts, dark, isOverhead, lighting);
                 ShowActors(rules, session.Set, runner, state, scene, dark, lighting);
-                ShowProjectiles(runner, state.Area, facts, dark, isOverhead, lighting);
 
                 // The party's own timed move (a real-time area's step, turn or push) carries the camera over its length.
                 float facingRadians = (int)state.Facing * MathF.PI / 2f;
@@ -1135,40 +1132,6 @@ internal sealed class SceneView : IDisposable
             {
                 visual.Figure.Emit(false, facts);
             }
-        }
-    }
-
-    private void ShowProjectiles(CampaignRunner runner, Definition area, List<AppearanceFact> facts, bool dark, bool isOverhead, AreaLighting lighting)
-    {
-        if (dark)
-        {
-            return;
-        }
-
-        IReadOnlyList<MapProjectile> projectiles = runner.ProjectilesInArea(area);
-        if (projectiles.Count == 0)
-        {
-            return;
-        }
-
-        ulong id = 0;
-        float height = isOverhead ? 0.18f : 0.48f;
-        foreach (MapProjectile proj in projectiles)
-        {
-            if (!runner.Lighting.IsCellVisible(proj.X, proj.Y, lighting))
-            {
-                continue;
-            }
-
-            Vector3 scale = proj.Direction is Facing.East or Facing.West
-                ? new Vector3(0.32f, 0.14f, 0.14f)
-                : new Vector3(0.14f, 0.14f, 0.32f);
-            Transform placement = new(
-                new Vector3(proj.X + 0.5f, Floor(proj.X, proj.Y) + height, proj.Y + 0.5f),
-                Quaternion.Identity,
-                scale);
-            Appearance appearance = proj.FromParty ? _partyProjectileAppearance : _hostileProjectileAppearance;
-            facts.Add(new AppearanceFact(_projectileIds[id++], false, 0, placement, appearance, true, RenderLayer.Scene));
         }
     }
 

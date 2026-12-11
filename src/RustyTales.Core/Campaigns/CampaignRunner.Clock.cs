@@ -12,12 +12,8 @@ using RustyTales.Sdk;
 
 namespace RustyTales.Core.Campaigns;
 
-/// <summary>An area's clock: whether time runs on its own, and the grid beat and cooldowns when it does.</summary>
-public sealed record AreaClock(
-    string Mode,
-    int TickMs,
-    int PartyCooldownTicks,
-    int HostileCooldownTicks)
+/// <summary>An area's clock: whether time runs on its own (a real-time area, where the tactics domain acts) or only with commands.</summary>
+public sealed record AreaClock(string Mode)
 {
     public const string RealTime = "real_time";
 
@@ -27,10 +23,6 @@ public sealed record AreaClock(
 
 public sealed partial class CampaignRunner
 {
-    private const int DefaultTickMs = 600;
-    private const int DefaultPartyCooldownTicks = 2;
-    private const int DefaultHostileCooldownTicks = 3;
-
     private readonly HashSet<string> _held = new(StringComparer.Ordinal);
 
     /// <summary>
@@ -69,17 +61,11 @@ public sealed partial class CampaignRunner
             return ReadClock(campClock);
         }
 
-        return new AreaClock("turn", DefaultTickMs, DefaultPartyCooldownTicks, DefaultHostileCooldownTicks);
+        return new AreaClock("turn");
     }
 
-    private static AreaClock ReadClock(JsonElement clock)
-    {
-        string mode = clock.TryGetProperty("mode", out JsonElement modeEl) ? modeEl.GetString()! : "turn";
-        int tickMs = clock.TryGetProperty("tick_ms", out JsonElement msEl) ? Math.Max(1, msEl.GetInt32()) : DefaultTickMs;
-        int partyCd = clock.TryGetProperty("party_cooldown_ticks", out JsonElement pEl) ? Math.Max(1, pEl.GetInt32()) : DefaultPartyCooldownTicks;
-        int hostileCd = clock.TryGetProperty("hostile_cooldown_ticks", out JsonElement hEl) ? Math.Max(1, hEl.GetInt32()) : DefaultHostileCooldownTicks;
-        return new AreaClock(mode, tickMs, partyCd, hostileCd);
-    }
+    private static AreaClock ReadClock(JsonElement clock) =>
+        new(clock.TryGetProperty("mode", out JsonElement modeEl) ? modeEl.GetString()! : "turn");
 
     /// <summary>
     /// Advances game time by <paramref name="deltaMs"/>: runs every whole clock
@@ -121,20 +107,10 @@ public sealed partial class CampaignRunner
         Domains.Tactics.PartyFormation.Settle(_rules, _state);
     }
 
-    /// <summary>The grid beat, run by the grid world's clock step when <paramref name="tick"/> ends on the area's tick_ms.</summary>
-    internal void GridBeat(ClockTick tick, DiceRoller dice, List<PlayFact> facts)
-    {
-        AreaClock clock = EvaluateClock(_state.Area);
-        if (clock.IsRealTime && tick.Ends(clock.TickMs))
-        {
-            RunSingleTick(dice, facts);
-        }
-    }
-
     /// <summary>
     /// The clock's own commands, which aren't game commands and don't use a
     /// command's dice: <c>wait</c>, <c>pause</c>, <c>resume</c>, <c>hold</c>,
-    /// <c>release</c> and, in a real-time area, <c>tick</c>. Null when
+    /// <c>release</c>, and <c>tick</c> refused in a real-time area. Null when
     /// <paramref name="command"/> is none of them.
     /// </summary>
     private List<PlayFact>? ClockCommand(string command, ITalesRandom random)
@@ -155,13 +131,7 @@ public sealed partial class CampaignRunner
 
                 return Wait(waitMs, random);
             case "tick" when EvaluateClock(_state.Area).IsRealTime:
-                int beats = 1;
-                if (words.Length > 2 || (words.Length == 2 && (!int.TryParse(words[1], out beats) || beats < 1)))
-                {
-                    return [new RefusedFact("Usage: tick [n] runs the clock to the n-th next grid beat.")];
-                }
-
-                return Wait(MillisecondsToBeat(beats), random);
+                return [new RefusedFact("Time runs on its own here; pass it with wait <duration>, such as wait 500ms.")];
             case "pause" when words.Length == 1:
                 Paused = true;
                 return [];
@@ -198,8 +168,7 @@ public sealed partial class CampaignRunner
     }
 
     /// <summary>
-    /// Whether <paramref name="command"/> passes game time (<c>wait</c>, or <c>tick</c>
-    /// in a real-time area). A recorder keeps the steps it runs rather than its
+    /// Whether <paramref name="command"/> passes game time (<c>wait</c>). A recorder keeps the steps it runs rather than its
     /// words, since a host's own time may have left part of a step before it.
     /// </summary>
     public bool PassesTime(string command)
@@ -210,9 +179,7 @@ public sealed partial class CampaignRunner
         }
 
         string[] words = command.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return words.Length > 0
-            && (words[0].Equals("wait", StringComparison.OrdinalIgnoreCase)
-                || (words[0].Equals("tick", StringComparison.OrdinalIgnoreCase) && EvaluateClock(_state.Area).IsRealTime));
+        return words.Length > 0 && words[0].Equals("wait", StringComparison.OrdinalIgnoreCase);
     }
 
     private List<PlayFact> Wait(int ms, ITalesRandom random)
@@ -228,15 +195,6 @@ public sealed partial class CampaignRunner
         }
 
         return Advance(ms, random);
-    }
-
-    /// <summary>How long until the <paramref name="beats"/>-th next grid beat in this area.</summary>
-    private int MillisecondsToBeat(int beats)
-    {
-        int tickMs = EvaluateClock(_state.Area).TickMs;
-        KernelClock clock = _state.Clock;
-        long next = ((clock.ElapsedMs / tickMs) + beats) * tickMs;
-        return (int)Math.Min(int.MaxValue, next - clock.ElapsedMs - clock.RemainderMs);
     }
 
     /// <summary>A duration in whole milliseconds: <c>500ms</c>, <c>1.2s</c>, <c>2s</c>. Null when it isn't one.</summary>

@@ -26,7 +26,7 @@ public sealed partial class CampaignRunner
     /// <summary>Using a carried item.</summary>
     internal ItemUse ItemUse => _itemUse ??= new(this);
 
-    // For the kernel-track files (Phased, OnMapCombat, Actors), which 11560 retires.
+    // For the on-map combat and actor partials (OnMapCombat, Actors).
     private void RollLootTables(IReadOnlyList<Definition> tables, DiceRoller dice, List<PlayFact> facts) => Loot.RollLootTables(tables, dice, facts);
 
     private bool TryPartyMember(int member, string command, out Character character, List<PlayFact> facts) => Equipment.TryPartyMember(member, command, out character, facts);

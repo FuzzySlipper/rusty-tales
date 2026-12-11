@@ -469,14 +469,6 @@ img.gb-picture { object-fit: contain; }
 }
 .gb-card-row-front { background: rgba(230, 180, 80, 0.28); color: #ffe49e; border-color: rgba(230, 180, 80, 0.72); }
 .gb-card-row-back { background: rgba(94, 180, 242, 0.24); color: #b9e3ff; border-color: rgba(94, 180, 242, 0.65); }
-.gb-card-cd-pill {
-  position: absolute; bottom: 2px; right: 2px; font-size: 9px; font-weight: 800; line-height: 1;
-  padding: 2px 4px; border-radius: 2px; font-family: var(--gb-mono-font);
-  background: rgba(22, 14, 6, 0.88); color: #ffd166; border: 1px solid rgba(230, 180, 80, 0.75); pointer-events: none;
-}
-.gb-card.gb-recovering .gb-face > img { filter: brightness(0.72) saturate(0.75); }
-.gb-cd-bar { height: .22em; background: rgba(255, 209, 102, 0.14); flex: none; }
-.gb-cd-bar i { display: block; height: 100%; background: var(--gb-warn); transition: width .15s linear; }
 .gb-clock-btn {
   flex: none; padding: .14em .5em; font-size: .78em; font-weight: 700; border-radius: 3px;
   font-family: var(--gb-mono-font); letter-spacing: .02em;
@@ -505,8 +497,6 @@ img.gb-picture { object-fit: contain; }
 .gb-map-door { stroke: var(--gb-accent); stroke-width: 3.5; stroke-linecap: butt; }
 .gb-map-door.gb-map-explored { stroke: color-mix(in srgb, var(--gb-accent) 40%, var(--gb-inset)); stroke-width: 2.8; }
 .gb-map-player { fill: var(--gb-accent); stroke: var(--gb-inset); stroke-width: 1; }
-.gb-map-proj-party { fill: #5ef2ff; stroke: #072228; stroke-width: .9; }
-.gb-map-proj-hostile { fill: #ff5e3a; stroke: #290a06; stroke-width: .9; }
 .gb-map-pit { fill: #07070c; stroke: #6b6b84; stroke-width: 1.2; }
 .gb-map-pit-x { stroke: #4e4e66; stroke-width: 1; }
 .gb-map-plate { fill: none; stroke: #a8a496; stroke-width: 1.1; stroke-dasharray: 2 1.5; }

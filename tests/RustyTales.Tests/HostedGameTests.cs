@@ -226,14 +226,9 @@ public sealed class HostedGameTests
     public void AQuietRealTimeStepSendsGuestsNothing()
     {
         using TempModules scratch = new();
-        PhasedRealTimeTests.WriteFixture(
+        RealTimeClockTests.WriteFixture(
             scratch.Root,
-            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 500 } """,
-            actorsJson: """
-            [
-              { "id": "skel_archer", "name": "Skeleton Archer", "at": [3, 0], "sprite": "phased-art:mob_sprite", "movement": "still", "monster": "phased-rules:archer", "aggro_range": 5 }
-            ]
-            """);
+            campaignExtra: """ "clock": { "mode": "real_time" } """);
         List<string> containers = new[] { "phased-rules", "phased-art", "phased-camp" }
             .Select(id => EngineContentTests.Pack(Path.Combine(scratch.Root, id), scratch))
             .ToList();
@@ -267,19 +262,20 @@ public sealed class HostedGameTests
         Assert.Equal(20, host.Runner!.Step); // twenty-four 60 Hz frames are exactly 400 ms
         Assert.Equal(0, guest.Runner!.Step);
 
-        // The first grid beat (the archer shoots) changes the game, so it goes out.
-        bool beat = false;
-        for (int frame = 0; frame < 8 && !beat; frame++)
+        // The party starts a step; it arrives on a later clock step (400 ms on), which changes the game, so it goes out.
+        hostEngine.Call(engine => host.Execute(engine, "forward"));
+        bool arrived = false;
+        for (int frame = 0; frame < 30 && !arrived; frame++)
         {
-            beat = hostEngine.Call(engine => host.Update(engine, 1, 1.0 / 60.0, changed: false));
+            arrived = hostEngine.Call(engine => host.Update(engine, 1, 1.0 / 60.0, changed: false));
         }
 
-        Assert.True(beat);
+        Assert.True(arrived);
         long shared = host.Runner.Step;
         Stopwatch waited = Stopwatch.StartNew();
         while (guest.Runner!.Step != shared)
         {
-            Assert.True(waited.Elapsed < TimeSpan.FromSeconds(30), "The beat's view didn't reach the guest within 30 s.");
+            Assert.True(waited.Elapsed < TimeSpan.FromSeconds(30), "The arrival's view didn't reach the guest within 30 s.");
             guestEngine.Call(engine => guest.Hosting.Tick(engine));
             hostEngine.Call(engine => host.Hosting.Tick(engine, shareView: false));
             Thread.Sleep(20);

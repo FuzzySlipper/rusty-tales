@@ -18,7 +18,7 @@ using Xunit;
 
 namespace RustyTales.Tests;
 
-public sealed class PhasedRealTimeTests
+public sealed class RealTimeClockTests
 {
     private static byte[] SolidPng(int width, int height, byte r, byte g, byte b)
     {
@@ -85,7 +85,7 @@ public sealed class PhasedRealTimeTests
         string root,
         string? campaignExtra = null,
         string? areaExtra = null,
-        string? actorsJson = null,
+        bool archer = false,
         string? extraRulesJson = null,
         string? h4Class = null,
         string? h4Equipment = null,
@@ -224,6 +224,22 @@ public sealed class PhasedRealTimeTests
                 "track": "hp",
                 "defeated": "self.hp <= 0",
                 "presentation": "first_person"
+              },
+              { "type": "body", "id": "probe_party", "name": "The probe", "size": 4, "faction": "party", "step_ms": 400, "turn_ms": 200, "actions": ["loose"] },
+              { "type": "body", "id": "archer", "name": "Skeleton Archer", "size": 1, "faction": "dead", "step_ms": 600, "turn_ms": 300, "actions": ["bone_bolt"] },
+              { "type": "timed_action", "id": "loose", "name": "Loose", "windup_ms": "300", "effect_ms": "50", "recovery_ms": "400", "target": { "shape": "line", "range": 4, "cell_ms": 100 }, "hit": [ { "op": "damage", "amount": "5", "track": "hp" } ] },
+              { "type": "timed_action", "id": "bone_bolt", "name": "Bone bolt", "windup_ms": "500", "effect_ms": "50", "recovery_ms": "500", "target": { "shape": "line", "range": 4, "cell_ms": 120 }, "hit": [ { "op": "damage", "amount": "4", "track": "hp" } ] },
+              {
+                "type": "tactical_behavior",
+                "id": "sniper",
+                "name": "Sniper",
+                "sight": 5,
+                "view": "around",
+                "start": "wait",
+                "states": {
+                  "wait": { "do": "alert", "to": [ { "state": "shoot", "when": "behavior.foes_seen > 0" } ] },
+                  "shoot": { "do": "hold_range", "act": "bone_bolt", "min": 2, "max": 4 }
+                }
               }{{extraRules}}
             ]
             """);
@@ -272,7 +288,9 @@ public sealed class PhasedRealTimeTests
 
         string campProps = string.IsNullOrWhiteSpace(campaignExtra) ? "" : $"\n    {campaignExtra.Trim().TrimEnd(',')},";
         string areaProps = string.IsNullOrWhiteSpace(areaExtra) ? "" : $"\n    {areaExtra.Trim().TrimEnd(',')},";
-        string actors = actorsJson ?? "[]";
+        string archerBody = archer
+            ? """, { "id": "skel_archer", "body": "phased-rules:archer", "at": [3, 0], "facing": "west", "members": [ { "monster": "phased-rules:archer" } ], "behavior": "phased-rules:sniper" }"""
+            : "";
         string h4ClassRef = h4Class ?? "phased-rules:fighter";
         string h4Equip = h4Equipment ?? """["phased-rules:bow"]""";
         string h4SpellList = h4Spells ?? "[]";
@@ -369,8 +387,13 @@ public sealed class PhasedRealTimeTests
                   "|              |",
                   "+--+--+--+--+--+"
                 ],
-                "entries": { "start": { "at": [0, 0], "facing": "east" } },
-                "actors": {{actors}}
+                "entries": { "start": { "at": [0, 0], "facing": "east" } }
+              },
+              {
+                "type": "tactics",
+                "id": "sewer",
+                "area": "sewer",
+                "bodies": [ { "id": "party", "body": "phased-rules:probe_party", "party": true }{{archerBody}} ]
               }
             ]
             """);
@@ -389,16 +412,11 @@ public sealed class PhasedRealTimeTests
         Assert.Contains("clock", campText, StringComparison.Ordinal);
         Assert.Contains("formation", campText, StringComparison.Ordinal);
 
-        using TempModules badTick = new();
-        WriteFixture(badTick.Root, campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 50 } """);
-        ModuleSet badTickSet = ModuleLoader.Load(Path.Combine(badTick.Root, "phased-camp"), [badTick.Root]);
-        Assert.Contains(badTickSet.Diagnostics, d => d.Rule == "campaign.clock");
-
-        // An area's beat must land on the campaign clock's steps too.
-        using TempModules badAreaTick = new();
-        WriteFixture(badAreaTick.Root, campaignExtra: """ "clock": { "mode": "real_time", "step_ms": 20 } """, areaExtra: """ "clock": { "mode": "real_time", "tick_ms": 450 } """);
-        ModuleSet badAreaTickSet = ModuleLoader.Load(Path.Combine(badAreaTick.Root, "phased-camp"), [badAreaTick.Root]);
-        Assert.Contains(badAreaTickSet.Diagnostics, d => d.Rule == "area.clock" && d.Message.Contains("multiple of 20", StringComparison.Ordinal));
+        // The grid beat and its cooldowns are gone; a clock names only its mode (and the campaign its step).
+        using TempModules oldTick = new();
+        WriteFixture(oldTick.Root, campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 500 } """);
+        ModuleSet oldTickSet = ModuleLoader.Load(Path.Combine(oldTick.Root, "phased-camp"), [oldTick.Root]);
+        Assert.Contains(oldTickSet.Diagnostics, d => d.JsonPath?.Contains("tick_ms", StringComparison.Ordinal) == true);
 
         using TempModules badFront = new();
         WriteFixture(badFront.Root, campaignExtra: """ "formation": "phased-rules:pair" """);
@@ -408,140 +426,23 @@ public sealed class PhasedRealTimeTests
         using TempModules overridden = new();
         WriteFixture(
             overridden.Root,
-            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 700, "party_cooldown_ticks": 3 }, "formation": "phased-rules:rows2" """,
-            areaExtra: """ "clock": { "mode": "real_time", "tick_ms": 440, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 4 } """);
+            campaignExtra: """ "clock": { "mode": "turn", "step_ms": 20 }, "formation": "phased-rules:rows2" """,
+            areaExtra: """ "clock": { "mode": "real_time" } """);
         ModuleSet set = ModuleLoader.Load(Path.Combine(overridden.Root, "phased-camp"), [overridden.Root]);
         Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.ToString())));
         CampaignRunner runner = Start(set);
-        AreaClock clock = runner.EvaluateClock();
-        Assert.True(clock.IsRealTime);
-        Assert.Equal(440, clock.TickMs);
-        Assert.Equal(2, clock.PartyCooldownTicks);
-        Assert.Equal(4, clock.HostileCooldownTicks);
+        Assert.True(runner.EvaluateClock().IsRealTime);
         Assert.Equal([0, 0, 1, 1], runner.State.Party.Select(member => runner.FormationRow(member)!.Value).ToArray());
     }
 
     [Fact]
-    public void PhasedModeCooldownsAndFrontBackRowReachWorkDeterministically()
+    public void AGameSessionsPauseAndOverlaysHoldTheTacticalAreasClock()
     {
         using TempModules scratch = new();
         WriteFixture(
             scratch.Root,
-            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 3 }, "formation": "phased-rules:rows2" """,
-            actorsJson: """
-            [
-              { "id": "goblin_1", "name": "Sewer Goblin", "at": [1, 0], "sprite": "phased-art:mob_sprite", "movement": "still", "monster": "phased-rules:goblin", "aggro_range": 4 }
-            ]
-            """);
-
-        ModuleSet set = ModuleLoader.Load(Path.Combine(scratch.Root, "phased-camp"), [scratch.Root]);
-        Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.ToString())));
-        CampaignRunner runner = Start(set);
-
-        // Front-row member 1 (Alden) strikes immediately without triggering global goblin retaliation.
-        Assert.DoesNotContain(runner.Execute("attack 1 goblin_1", DeterministicRandom.Shared), f => f is RefusedFact);
-        Assert.Equal(2, runner.State.CooldownOf(runner.State.Party[0]));
-        Assert.Equal(0, runner.State.CooldownOf(runner.State.Party[1]));
-        Assert.Equal(30, runner.State.Party[0].Tracks["hp"].Current);
-        Assert.Equal(14, runner.VisibleHostiles().Single().LeadHp);
-
-        // Member 1 cannot double-strike while recovering.
-        RefusedFact recovering = Assert.Single(runner.Execute("attack 1 goblin_1", DeterministicRandom.Shared).OfType<RefusedFact>());
-        Assert.Contains("recovering (2 ticks left)", recovering.Reason, StringComparison.Ordinal);
-
-        // Front-row member 2 (Bryn) is ready and strikes immediately!
-        Assert.DoesNotContain(runner.Execute("attack 2 goblin_1", DeterministicRandom.Shared), f => f is RefusedFact);
-        Assert.Equal(2, runner.State.CooldownOf(runner.State.Party[1]));
-        Assert.Equal(8, runner.VisibleHostiles().Single().LeadHp);
-
-        // Back-row member 3 (Cora, melee-only) cannot melee from row 3.
-        RefusedFact backRow = Assert.Single(runner.Execute("attack 3 goblin_1", DeterministicRandom.Shared).OfType<RefusedFact>());
-        Assert.Contains("can't reach past the member standing ahead in the formation", backRow.Reason, StringComparison.Ordinal);
-
-        // Back-row member 4 (Dax, bow) CAN attack adjacent target with ranged weapon!
-        Assert.DoesNotContain(runner.Execute("attack 4 goblin_1", DeterministicRandom.Shared), f => f is RefusedFact);
-        Assert.Equal(3, runner.VisibleHostiles().Single().LeadHp);
-
-        // Advancing 2 ticks recovers cooldowns to 0 AND lets ready goblin strike once (setting goblin cooldown to 3).
-        runner.Execute("tick 2", DeterministicRandom.Shared);
-        Assert.Equal(2, runner.State.ElapsedTicks);
-        Assert.Equal(0, runner.State.CooldownOf(runner.State.Party[0]));
-        decimal frontHpSum = (runner.State.Party[0].Tracks["hp"].Current ?? 0) + (runner.State.Party[1].Tracks["hp"].Current ?? 0);
-        Assert.Equal(57, frontHpSum); // Goblin struck once for 3 dmg on tick 1, then on cooldown for tick 2!
-    }
-
-    [Fact]
-    public void CorridorProjectilesAdvanceOneTilePerTickCanBeSidestepDodgedAndSurviveSaveLoad()
-    {
-        using TempModules scratch = new();
-        WriteFixture(
-            scratch.Root,
-            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 4 }, "formation": "phased-rules:rows2" """,
-            actorsJson: """
-            [
-              { "id": "skel_archer", "name": "Skeleton Archer", "at": [3, 0], "sprite": "phased-art:mob_sprite", "movement": "still", "monster": "phased-rules:archer", "aggro_range": 5 }
-            ]
-            """);
-
-        ModuleSet set = ModuleLoader.Load(Path.Combine(scratch.Root, "phased-camp"), [scratch.Root]);
-        Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.ToString())));
-        CampaignRunner runner = Start(set);
-
-        // Tick 1: Skeleton Archer at [3, 0] fires west -> spawns projectile at [2, 0] heading west.
-        runner.Execute("tick", DeterministicRandom.Shared);
-        MapProjectile enemyShot = Assert.Single(runner.ProjectilesInArea());
-        Assert.False(enemyShot.FromParty);
-        Assert.Equal((2, 0), (enemyShot.X, enemyShot.Y));
-        Assert.Equal(Facing.West, enemyShot.Direction);
-
-        // Save and reload with projectile mid-flight!
-        string savedJson = SaveFile.ToJson(runner.State, set);
-        List<ModuleDiagnostic> loadErrors = [];
-        CampaignState reloaded = SaveFile.Read(Encoding.UTF8.GetBytes(savedJson), "phased-save.json", set, loadErrors)!;
-        Assert.Empty(loadErrors);
-        CampaignRunner resumed = new(set.Rules!, reloaded);
-        MapProjectile restoredShot = Assert.Single(resumed.ProjectilesInArea());
-        Assert.Equal((2, 0), (restoredShot.X, restoredShot.Y));
-        Assert.Equal(Facing.West, restoredShot.Direction);
-
-        // Tick 2: enemy arrow advances [2, 0] -> [1, 0]. Party sidesteps south to [0, 1] to dodge!
-        resumed.Execute("tick", DeterministicRandom.Shared);
-        Assert.Equal((1, 0), (resumed.ProjectilesInArea().Single().X, resumed.ProjectilesInArea().Single().Y));
-        resumed.Execute("south", DeterministicRandom.Shared);
-        Assert.Equal((0, 1), (resumed.State.X, resumed.State.Y));
-
-        // Tick 3: enemy arrow passes harmlessly through [0, 0]; Tick 4: hits west wall and vanishes! Party took 0 damage!
-        resumed.Execute("tick", DeterministicRandom.Shared);
-        Assert.Equal((0, 0), (resumed.ProjectilesInArea().Single().X, resumed.ProjectilesInArea().Single().Y));
-        resumed.Execute("tick", DeterministicRandom.Shared);
-        Assert.Empty(resumed.ProjectilesInArea());
-        Assert.Equal(30, resumed.State.Party[0].Tracks["hp"].Current);
-        Assert.Equal(30, resumed.State.Party[1].Tracks["hp"].Current);
-
-        // Step back to [0, 0] and fire Dax's bow east at [3, 0] -> spawns party projectile at [1, 0] heading east!
-        resumed.Execute("north", DeterministicRandom.Shared);
-        Assert.DoesNotContain(resumed.Execute("shoot 4 skel_archer", DeterministicRandom.Shared), f => f is RefusedFact);
-        MapProjectile partyShot = Assert.Single(resumed.ProjectilesInArea(), p => p.FromParty);
-        Assert.Equal((1, 0), (partyShot.X, partyShot.Y));
-        Assert.Equal(Facing.East, partyShot.Direction);
-
-        // Advance 2 ticks: [1, 0] -> [2, 0] -> [3, 0] impacting Skeleton Archer (12 -> 7 HP)!
-        resumed.Execute("tick 2", DeterministicRandom.Shared);
-        Assert.Equal(7, resumed.VisibleHostiles().Single().LeadHp);
-    }
-
-    [Fact]
-    public void GameSessionRealTimeClockPauseAndProjectionExposeClockCooldownsAndProjectiles()
-    {
-        using TempModules scratch = new();
-        WriteFixture(
-            scratch.Root,
-            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 4 }, "formation": "phased-rules:rows2" """,
-            actorsJson: """
-            [
-              { "id": "skel_archer", "name": "Skeleton Archer", "at": [3, 0], "sprite": "phased-art:mob_sprite", "movement": "still", "monster": "phased-rules:archer", "aggro_range": 5 }
-            ]
-            """);
+            campaignExtra: """ "clock": { "mode": "real_time" }, "formation": "phased-rules:rows2" """,
+            archer: true);
 
         string rulesPak = EngineContentTests.Pack(Path.Combine(scratch.Root, "phased-rules"), scratch);
         string artPak = EngineContentTests.Pack(Path.Combine(scratch.Root, "phased-art"), scratch);
@@ -563,7 +464,7 @@ public sealed class PhasedRealTimeTests
                 GameCommands.Run(session, engine, open.RootElement);
             }
 
-            // Pause via command -> Engine elapsed time does not advance ticks!
+            // Paused, the Engine's frames pass no game time: the archer never sees the party.
             using (JsonDocument pauseCmd = JsonDocument.Parse("""{"action":"pause","paused":true}"""))
             {
                 GameCommands.Run(session, engine, pauseCmd.RootElement);
@@ -571,12 +472,10 @@ public sealed class PhasedRealTimeTests
 
             Assert.True(session.ClockPaused);
             Assert.True(session.HoldsWorld);
-            Assert.False(Frames(session, engine, 15));
-            Assert.False(Frames(session, engine, 15));
-            Assert.False(Frames(session, engine, 15));
+            Assert.False(Frames(session, engine, 45));
             Assert.Equal(0, session.Runner!.State.Clock.Step);
 
-            // Resume -> 500 ms of 60 Hz frames reaches the first grid beat -> enemy fires projectile at [2, 0]!
+            // Resumed, 250 ms of 60 Hz frames run twelve 20 ms steps, and the archer starts its bolt.
             using (JsonDocument resumeCmd = JsonDocument.Parse("""{"action":"pause","paused":false}"""))
             {
                 GameCommands.Run(session, engine, resumeCmd.RootElement);
@@ -584,39 +483,25 @@ public sealed class PhasedRealTimeTests
 
             Assert.False(session.ClockPaused);
             Assert.False(session.HoldsWorld);
-            Assert.False(Frames(session, engine, 15)); // steps ran, but nothing the player sees changed
-            Assert.Equal(12, session.Runner.State.Clock.Step); // 250 ms: twelve 20 ms steps and 10 ms toward the next
-            Assert.Equal(0, session.Runner.State.ElapsedTicks);
             Assert.True(Frames(session, engine, 15));
-            Assert.Equal(1, session.Runner.State.ElapsedTicks);
-            Assert.Equal(25, session.Runner.State.Clock.Step);
+            Assert.Equal(12, session.Runner.State.Clock.Step);
+            Assert.Contains(session.Log, line => line.Contains("Skeleton Archer's Bone bolt", StringComparison.Ordinal));
 
-            // Shoot with Dax (member 4, back row) -> cooldown 2 & party projectile at [1, 0].
-            session.Execute(engine, "shoot 4 skel_archer");
-
+            // Dax, in the back rank, looses an arrow along the line; the projection shows the clock, ranks and both bodies.
+            session.Execute(engine, "act loose Dax");
             JsonObject projection = SessionProjection.Build(session);
             JsonObject clock = Assert.IsType<JsonObject>(projection["clock"]);
             Assert.Equal("real_time", clock["mode"]!.GetValue<string>());
             Assert.Equal(20, clock["stepMs"]!.GetValue<int>());
-            Assert.Equal(500, clock["elapsedMs"]!.GetValue<long>());
-            Assert.Equal(500, clock["tickMs"]!.GetValue<int>());
+            Assert.Equal(240, clock["elapsedMs"]!.GetValue<long>());
             Assert.False(clock["paused"]!.GetValue<bool>());
-            Assert.Equal(1, clock["elapsedTicks"]!.GetValue<long>());
-
             JsonArray party = Assert.IsType<JsonArray>(projection["party"]);
-            Assert.Equal("front", party[0]!["row"]!.GetValue<string>());
-            Assert.Equal("front", party[1]!["row"]!.GetValue<string>());
-            Assert.Equal("back", party[2]!["row"]!.GetValue<string>());
-            Assert.Equal("back", party[3]!["row"]!.GetValue<string>());
-            Assert.Equal(2, party[3]!["cooldown"]!.GetValue<int>());
-            Assert.Equal(2, party[3]!["maxCooldown"]!.GetValue<int>());
+            Assert.Equal(["front", "front", "back", "back"], party.Select(member => member!["row"]!.GetValue<string>()).ToArray());
+            JsonArray bodies = Assert.IsType<JsonArray>(projection["tactics"]!["bodies"]);
+            Assert.Contains(bodies, body => body!["id"]!.GetValue<string>() == "skel_archer");
 
-            JsonArray projectiles = Assert.IsType<JsonArray>(projection["projectiles"]);
-            Assert.Equal(2, projectiles.Count);
-            Assert.Contains(projectiles, p => p!["fromParty"]!.GetValue<bool>() && p["x"]!.GetValue<int>() == 1);
-            Assert.Contains(projectiles, p => !p!["fromParty"]!.GetValue<bool>() && p["x"]!.GetValue<int>() == 2);
-
-            // R11463-1: Opening a DOM menu/sheet overlay halts the phased clock without clobbering ClockPaused.
+            // An open menu or sheet holds the clock without changing the player's pause.
+            long held = session.Runner.State.Clock.Step;
             using (JsonDocument openOverlay = JsonDocument.Parse("""{"action":"overlay","open":true}"""))
             {
                 GameCommands.Run(session, engine, openOverlay.RootElement);
@@ -626,21 +511,18 @@ public sealed class PhasedRealTimeTests
             Assert.False(session.ClockPaused);
             Assert.True(session.HoldsWorld);
             Assert.False(Frames(session, engine, 60));
-            Assert.Equal(1, session.Runner.State.ElapsedTicks);
+            Assert.Equal(held, session.Runner.State.Clock.Step);
 
-            // Closing the overlay resumes ticking when not explicitly paused.
             using (JsonDocument closeOverlay = JsonDocument.Parse("""{"action":"overlay","open":false}"""))
             {
                 GameCommands.Run(session, engine, closeOverlay.RootElement);
             }
 
             Assert.False(session.OverlayOpen);
-            Assert.False(Frames(session, engine, 15));
-            Assert.Equal(1, session.Runner.State.ElapsedTicks);
-            Assert.True(Frames(session, engine, 15));
-            Assert.Equal(2, session.Runner.State.ElapsedTicks);
+            Frames(session, engine, 15);
+            Assert.True(session.Runner.State.Clock.Step > held);
 
-            // Opening and closing an overlay while explicitly paused preserves explicit ClockPaused = true.
+            // Opening and closing an overlay while paused leaves the clock paused.
             using (JsonDocument pauseAgain = JsonDocument.Parse("""{"action":"pause","paused":true}"""))
             {
                 GameCommands.Run(session, engine, pauseAgain.RootElement);
@@ -656,9 +538,10 @@ public sealed class PhasedRealTimeTests
                 GameCommands.Run(session, engine, closeOverlay2.RootElement);
             }
 
+            held = session.Runner.State.Clock.Step;
             Assert.True(session.ClockPaused);
             Assert.False(Frames(session, engine, 60));
-            Assert.Equal(2, session.Runner.State.ElapsedTicks);
+            Assert.Equal(held, session.Runner.State.Clock.Step);
         });
     }
 
@@ -668,12 +551,8 @@ public sealed class PhasedRealTimeTests
         using TempModules scratch = new();
         WriteFixture(
             scratch.Root,
-            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 4 }, "formation": "phased-rules:rows2" """,
-            actorsJson: """
-            [
-              { "id": "skel_archer", "name": "Skeleton Archer", "at": [3, 0], "sprite": "phased-art:mob_sprite", "movement": "still", "monster": "phased-rules:archer", "aggro_range": 5 }
-            ]
-            """);
+            campaignExtra: """ "clock": { "mode": "real_time" }, "formation": "phased-rules:rows2" """,
+            archer: true);
         List<string> packs = new[] { "phased-rules", "phased-art", "phased-camp" }
             .Select(id => EngineContentTests.Pack(Path.Combine(scratch.Root, id), scratch))
             .ToList();
@@ -701,7 +580,7 @@ public sealed class PhasedRealTimeTests
 
                 // One 30 Hz frame leaves part of a step (33 ms: step 1, 13 ms over); a typed wait then
                 // finishes it (step 2, 3 ms over), and a wait typed while paused passes nothing.
-                Assert.False(session.AdvanceClock(engine, 1, 1.0 / 30.0));
+                session.AdvanceClock(engine, 1, 1.0 / 30.0);
                 Assert.Equal(13, session.Runner!.State.Clock.RemainderMs);
                 Input(session, engine, """{"action":"play","command":"wait 10ms"}""");
                 Assert.Equal(2, session.Runner.Step);
@@ -716,7 +595,7 @@ public sealed class PhasedRealTimeTests
                     session.AdvanceClock(engine, 1, 1.0 / 30.0);
                 }
 
-                Input(session, engine, """{"action":"play","command":"shoot 4 skel_archer"}""");
+                Input(session, engine, """{"action":"play","command":"act loose Dax"}""");
                 for (int i = 0; i < 23; i++)
                 {
                     session.AdvanceClock(engine, 1, 1.0 / 30.0);
@@ -726,7 +605,7 @@ public sealed class PhasedRealTimeTests
                 Assert.False(Frames(session, engine, 40));
                 Input(session, engine, """{"action":"pause","paused":false}""");
                 Frames(session, engine, 61);
-                Input(session, engine, """{"action":"play","command":"shoot 4 skel_archer"}""");
+                Input(session, engine, """{"action":"play","command":"act loose Dax"}""");
                 Frames(session, engine, 47);
                 session.Recorder.Flush(session);
 
@@ -768,7 +647,7 @@ public sealed class PhasedRealTimeTests
 
         Assert.Equal(commandSteps, replaySteps);
         Assert.Equal([("pause", 2L), ("wait 1s", 2L), ("resume", 2L)], replaySteps.Take(3));
-        Assert.Equal(("shoot 4 skel_archer", 30L), replaySteps[3]); // 18 frames are 600 ms: 30 steps
+        Assert.Equal(("act loose Dax", 30L), replaySteps[3]); // 18 frames are 600 ms: 30 steps
         Assert.DoesNotContain("tick", script, StringComparison.Ordinal);
 
         using StringWriter playOut = new();
@@ -790,252 +669,6 @@ public sealed class PhasedRealTimeTests
 
         using JsonDocument replayed = JsonDocument.Parse(File.ReadAllText(savePath));
         Assert.Equal(gameStep * 20, replayed.RootElement.GetProperty("clock").GetProperty("elapsed_ms").GetInt64());
-    }
-
-    [Fact]
-    public void CorridorProjectilesResolveAuthoredChecksAndFullCombatOperationsAcrossSaveLoad()
-    {
-        using TempModules scratch = new();
-        WriteFixture(
-            scratch.Root,
-            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 4 }, "formation": "phased-rules:rows2" """,
-            actorsJson: """
-            [
-              { "id": "wild_archer", "name": "Wild Archer", "at": [3, 0], "sprite": "phased-art:mob_sprite", "movement": "still", "monster": "phased-rules:wild_archer", "aggro_range": 5 }
-            ]
-            """,
-            extraRulesJson: """
-              {
-                "type": "check",
-                "id": "always_miss",
-                "name": "Wild Shot",
-                "roll": "1d20",
-                "bonus": "-100",
-                "target": "target.defense",
-                "succeeds": "at-least"
-              },
-              {
-                "type": "condition",
-                "id": "venom",
-                "name": "Venom",
-                "modifiers": [],
-                "end_of_turn": [
-                  { "op": "damage", "track": "hp", "amount": "2", "damage_type": "poison" }
-                ]
-              },
-              {
-                "type": "action",
-                "id": "wild_bow",
-                "name": "Wild Bow",
-                "cost": { "action": 1 },
-                "target": "enemy",
-                "range": "4",
-                "check": "always_miss",
-                "outcomes": {
-                  "success": [{ "op": "damage", "track": "hp", "amount": "10", "damage_type": "physical" }]
-                }
-              },
-              {
-                "type": "action",
-                "id": "venom_arrow",
-                "name": "Venom Arrow",
-                "cost": { "action": 1 },
-                "target": "enemy",
-                "range": "4",
-                "check": "sure_hit",
-                "outcomes": {
-                  "success": [
-                    { "op": "damage", "track": "hp", "amount": "3", "damage_type": "poison" },
-                    { "op": "apply_condition", "condition": "venom", "rounds": "2" }
-                  ]
-                }
-              },
-              {
-                "type": "class",
-                "id": "ranger",
-                "name": "Ranger",
-                "levels": [
-                  { "xp": 0, "hp": "25" },
-                  { "xp": 500, "hp": "1d8" }
-                ],
-                "actions": [{ "action": "venom_arrow", "from_item": "weapon" }]
-              },
-              {
-                "type": "monster",
-                "id": "wild_archer",
-                "name": "Wild Archer",
-                "xp": 25,
-                "tracks": { "hp": "20", "mp": "0" },
-                "stats": { "might": 10, "defense": 10, "move_speed": 3 },
-                "actions": [{ "action": "wild_bow", "name": "Crooked Bow" }]
-              }
-            """,
-            h4Class: "phased-rules:ranger");
-
-        ModuleSet set = ModuleLoader.Load(Path.Combine(scratch.Root, "phased-camp"), [scratch.Root]);
-        Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.ToString())));
-        CampaignRunner runner = Start(set);
-
-        // Tick 1: Wild Archer fires guaranteed-miss Crooked Bow -> projectile spawns at [2, 0].
-        runner.Execute("tick", DeterministicRandom.Shared);
-        // Dax fires Venom Arrow east -> projectile spawns at [1, 0].
-        Assert.DoesNotContain(runner.Execute("shoot 4 wild_archer", DeterministicRandom.Shared), f => f is RefusedFact);
-        Assert.Equal(2, runner.ProjectilesInArea().Count);
-
-        // Save and reload with both projectiles mid-flight to verify authored action identity round-trips.
-        string savedJson = SaveFile.ToJson(runner.State, set);
-        List<ModuleDiagnostic> loadErrors = [];
-        CampaignState reloaded = SaveFile.Read(Encoding.UTF8.GetBytes(savedJson), "proj-ops-save.json", set, loadErrors)!;
-        Assert.Empty(loadErrors);
-        CampaignRunner resumed = new(set.Rules!, reloaded);
-
-        // Advance 2 ticks: enemy arrow reaches [0, 0] and misses (0 dmg!); Dax's Venom Arrow hits [3, 0] for 3 dmg + Venom!
-        resumed.Execute("tick 2", DeterministicRandom.Shared);
-        Assert.Empty(resumed.ProjectilesInArea());
-        Assert.Equal(30, resumed.State.Party[0].Tracks["hp"].Current);
-        Assert.Equal(30, resumed.State.Party[1].Tracks["hp"].Current);
-        Assert.Equal(17, resumed.VisibleHostiles().Single().LeadHp);
-        ActorCombatantState archerState = resumed.State.ActorCombatantOf(resumed.State.Area, "wild_archer")!;
-        Definition venomCond = Assert.Single(archerState.Members[0].State.Conditions, c => c.Id == "venom");
-        Assert.Equal(2, archerState.Members[0].State.ConditionRounds[venomCond]);
-    }
-
-    [Fact]
-    public void PhasedHostileTurnsEnforcePreventsActionsPeriodicDamageAndTimedConditionExpiry()
-    {
-        using TempModules scratch = new();
-        WriteFixture(
-            scratch.Root,
-            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 500, "party_cooldown_ticks": 1, "hostile_cooldown_ticks": 2 }, "formation": "phased-rules:rows2" """,
-            actorsJson: """
-            [
-              { "id": "goblin_1", "name": "Sewer Goblin", "at": [1, 0], "sprite": "phased-art:mob_sprite", "movement": "still", "monster": "phased-rules:goblin", "aggro_range": 4 }
-            ]
-            """,
-            extraRulesJson: """
-              {
-                "type": "condition",
-                "id": "searing_hold",
-                "name": "Paralyzed",
-                "modifiers": [],
-                "prevents_actions": true,
-                "end_of_turn": [
-                  { "op": "damage", "track": "hp", "amount": "4", "damage_type": "fire" }
-                ]
-              },
-              {
-                "type": "action",
-                "id": "hold_bolt",
-                "name": "Hold Bolt",
-                "cost": { "action": 1 },
-                "target": "enemy",
-                "range": "4",
-                "check": "sure_hit",
-                "outcomes": {
-                  "success": [
-                    { "op": "apply_condition", "condition": "searing_hold", "rounds": "2" }
-                  ]
-                }
-              },
-              {
-                "type": "class",
-                "id": "hexer",
-                "name": "Hexer",
-                "levels": [
-                  { "xp": 0, "hp": "25" },
-                  { "xp": 500, "hp": "1d6" }
-                ],
-                "actions": [{ "action": "hold_bolt", "from_item": "weapon" }]
-              }
-            """,
-            h4Class: "phased-rules:hexer");
-
-        ModuleSet set = ModuleLoader.Load(Path.Combine(scratch.Root, "phased-camp"), [scratch.Root]);
-        Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.ToString())));
-        CampaignRunner runner = Start(set);
-
-        // Apply searing_hold (prevents_actions: true, 4 fire dmg end_of_turn, 2 rounds) to adjacent goblin.
-        Assert.DoesNotContain(runner.Execute("attack 4 goblin_1", DeterministicRandom.Shared), f => f is RefusedFact);
-        ActorCombatantState goblinState = runner.State.ActorCombatantOf(runner.State.Area, "goblin_1")!;
-        Definition holdCond = Assert.Single(goblinState.Members[0].State.Conditions, c => c.Id == "searing_hold");
-        Assert.Equal(2, goblinState.Members[0].State.ConditionRounds[holdCond]);
-
-        // Tick 1 (goblin ready): prevented from attacking party, takes 4 end_of_turn DoT (20 -> 16), rounds 2 -> 1, cooldown = 2.
-        runner.Execute("tick", DeterministicRandom.Shared);
-        Assert.Equal(60, (runner.State.Party[0].Tracks["hp"].Current ?? 0) + (runner.State.Party[1].Tracks["hp"].Current ?? 0));
-        Assert.Equal(16, runner.VisibleHostiles().Single().LeadHp);
-        Assert.Equal(1, goblinState.Members[0].State.ConditionRounds[holdCond]);
-        Assert.Equal(2, goblinState.Members[0].Cooldown);
-
-        // Tick 2 (goblin on cooldown 2 -> 1): no DoT, no attack.
-        runner.Execute("tick", DeterministicRandom.Shared);
-        Assert.Equal(16, runner.VisibleHostiles().Single().LeadHp);
-        Assert.Equal(1, goblinState.Members[0].Cooldown);
-
-        // Tick 3 (goblin ready): still prevented from attacking, takes 4 DoT (16 -> 12), condition expires!
-        runner.Execute("tick", DeterministicRandom.Shared);
-        Assert.Equal(60, (runner.State.Party[0].Tracks["hp"].Current ?? 0) + (runner.State.Party[1].Tracks["hp"].Current ?? 0));
-        Assert.Equal(12, runner.VisibleHostiles().Single().LeadHp);
-        Assert.DoesNotContain(goblinState.Members[0].State.Conditions, c => c.Id == "searing_hold");
-
-        // Tick 4 (cooldown 2 -> 1), Tick 5 (ready): condition has expired -> goblin strikes front row for 3 damage!
-        runner.Execute("tick 2", DeterministicRandom.Shared);
-        Assert.Equal(57, (runner.State.Party[0].Tracks["hp"].Current ?? 0) + (runner.State.Party[1].Tracks["hp"].Current ?? 0));
-    }
-
-    [Fact]
-    public void PartyProjectilePreservesShooterAndWeaponParametersAcrossReorderUnequipAndSaveLoad()
-    {
-        using TempModules scratch = new();
-        WriteFixture(
-            scratch.Root,
-            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 6 }, "formation": "phased-rules:rows2" """,
-            actorsJson: """
-            [
-              { "id": "skel_archer", "name": "Skeleton Archer", "at": [3, 0], "sprite": "phased-art:mob_sprite", "movement": "still", "monster": "phased-rules:archer", "aggro_range": 5 }
-            ]
-            """,
-            h4Pack: """["phased-rules:sword"]""");
-
-        ModuleSet set = ModuleLoader.Load(Path.Combine(scratch.Root, "phased-camp"), [scratch.Root]);
-        Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.ToString())));
-
-        foreach (bool roundTripSave in new[] { false, true })
-        {
-            CampaignRunner runner = Start(set);
-
-            // Dax (slot 4, Short Bow 5 dmg) shoots east at Skeleton Archer (12 HP).
-            Assert.DoesNotContain(runner.Execute("shoot 4 skel_archer", DeterministicRandom.Shared), f => f is RefusedFact);
-            Assert.Single(runner.ProjectilesInArea(), p => p.FromParty);
-
-            // Reorder Dax (4) <-> Alden (1), then unequip Dax's Short Bow and equip Longsword (6 dmg).
-            Assert.DoesNotContain(runner.Execute("reorder 4 1", DeterministicRandom.Shared), f => f is RefusedFact);
-            Assert.Equal("Dax", runner.State.Party[0].Name);
-            Assert.Equal("Alden", runner.State.Party[3].Name);
-            Assert.DoesNotContain(runner.Execute("unequip 1 bow", DeterministicRandom.Shared), f => f is RefusedFact);
-            Assert.DoesNotContain(runner.Execute("equip 1 sword", DeterministicRandom.Shared), f => f is RefusedFact);
-
-            CampaignRunner active = runner;
-            if (roundTripSave)
-            {
-                string savedJson = SaveFile.ToJson(runner.State, set);
-                List<ModuleDiagnostic> loadErrors = [];
-                CampaignState reloaded = SaveFile.Read(Encoding.UTF8.GetBytes(savedJson), "reorder-proj-save.json", set, loadErrors)!;
-                Assert.Empty(loadErrors);
-                active = new CampaignRunner(set.Rules!, reloaded);
-            }
-
-            // Advance 2 ticks: projectile reaches [3, 0] and impacts Skeleton Archer.
-            IReadOnlyList<PlayFact> impactFacts = active.Execute("tick 2", DeterministicRandom.Shared);
-            string log = string.Join('\n', impactFacts.OfType<TextFact>().Select(f => f.Text));
-
-            // Original shooter (Dax) and original bow parameters (5 dmg -> 7 HP, NOT Longsword's 6 dmg -> 6 HP) must survive.
-            Assert.Equal(7, active.VisibleHostiles().Single().LeadHp);
-            Assert.Contains("Dax", log, StringComparison.Ordinal);
-            Assert.Contains("Short Bow", log, StringComparison.Ordinal);
-            Assert.DoesNotContain("Alden", log, StringComparison.Ordinal);
-            Assert.DoesNotContain("Longsword", log, StringComparison.Ordinal);
-        }
     }
 
     /// <summary>Feeds the session <paramref name="frames"/> Engine updates of one 60 Hz step each.</summary>

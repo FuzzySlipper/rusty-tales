@@ -14,16 +14,13 @@ public sealed record ViewPresentation(string Mode, string Text, Definition? Pict
 /// <summary>A character left stranded or fallen at a dungeon cell after a non-fatal party wipe, awaiting recovery by a rescue party.</summary>
 public sealed record StrandedCharacter(Character Character, Definition Area, int X, int Y);
 
-/// <summary>One monster member inside an on-map hostile actor's pack.</summary>
+/// <summary>One monster member: of an on-map hostile actor's pack, or of a tactical body.</summary>
 public sealed class ActorCombatantMember
 {
     public required string Name { get; init; }
 
     /// <summary>Its tracks, conditions, timers and casts left, which on-map combat acts on directly.</summary>
     public DurableCombatantState State { get; init; } = new();
-
-    /// <summary>Integer action cooldown, in grid beats, persisted for real-time areas (#11430).</summary>
-    public int Cooldown { get; set; }
 
     public bool Defeated
     {
@@ -52,56 +49,6 @@ public sealed class FloorItem
     public required ItemCopy Copy { get; init; }
 
     public int Count { get; set; } = 1;
-}
-
-/// <summary>An active corridor projectile advancing 1 cell per grid beat in an area.</summary>
-public sealed class MapProjectile
-{
-    public required string Id { get; init; }
-
-    public required Definition Area { get; init; }
-
-    public int X { get; set; }
-
-    public int Y { get; set; }
-
-    public Facing Direction { get; init; }
-
-    public bool FromParty { get; init; }
-
-    public required string SourceName { get; init; }
-
-    public required Definition Action { get; init; }
-
-    public required string UseName { get; init; }
-
-    public Definition? Spell { get; init; }
-
-    public string? FromItem { get; init; }
-
-    /// <summary>Launched use parameters preserved independently of later equipment swaps or unequipping.</summary>
-    public IReadOnlyDictionary<string, CompiledExpression> Parameters { get; init; } =
-        new Dictionary<string, CompiledExpression>(StringComparer.Ordinal);
-
-    /// <summary>Authored definition/path provenance for <see cref="Parameters"/>, persisted across saves.</summary>
-    public IReadOnlyDictionary<string, ParameterSource> ParameterSources { get; init; } =
-        new Dictionary<string, ParameterSource>(StringComparer.Ordinal);
-
-    /// <summary>Party member reference that fired this projectile when <see cref="FromParty"/> is true (survives party reorder).</summary>
-    public Character? ShooterCharacter { get; init; }
-
-    /// <summary>Hostile area actor ID that fired this projectile when <see cref="FromParty"/> is false.</summary>
-    public string? ShooterActorId { get; init; }
-
-    /// <summary>0-based hostile pack member slot that fired this projectile when <see cref="FromParty"/> is false.</summary>
-    public int? ShooterMemberSlot { get; init; }
-
-    /// <summary>Monster definition of the hostile shooter (preserved even if the shooter falls before impact).</summary>
-    public Definition? ShooterMonster { get; init; }
-
-    public int RangeLeft { get; set; }
-
-    public Definition? Sprite { get; init; }
 }
 
 /// <summary>Everything about a campaign in progress: the one mutable owner of play state.</summary>
@@ -403,34 +350,8 @@ public sealed class CampaignState
     /// <summary>Total exploration steps taken across areas, used for step-duration conditions and wandering checks.</summary>
     public long ElapsedSteps { get; set; }
 
-    /// <summary>Grid beats (each a real-time clock's <c>tick_ms</c>) run in this campaign.</summary>
-    public long ElapsedTicks { get; set; }
-
     /// <summary>The fixed-step game clock: steps run so far and the time toward the next.</summary>
     public KernelClock Clock { get; set; } = new(KernelClock.DefaultStepMs);
-
-    /// <summary>Monotonic sequence for deterministic on-map projectile IDs.</summary>
-    public long ProjectileSequence { get; set; }
-
-    /// <summary>Per-character integer action cooldowns (in grid beats), preserved across party reorders.</summary>
-    public Dictionary<Character, int> MemberCooldowns { get; } = new(ReferenceEqualityComparer.Instance);
-
-    /// <summary>Active on-map corridor projectiles currently in flight.</summary>
-    public List<MapProjectile> Projectiles { get; } = [];
-
-    public int CooldownOf(Character character) => MemberCooldowns.TryGetValue(character, out int cd) && cd > 0 ? cd : 0;
-
-    public void SetCooldown(Character character, int ticks)
-    {
-        if (ticks <= 0)
-        {
-            MemberCooldowns.Remove(character);
-        }
-        else
-        {
-            MemberCooldowns[character] = ticks;
-        }
-    }
 
     /// <summary>The picture the latest event showed, until the party moves or another replaces it.</summary>
     public Definition? Picture { get; set; }

@@ -15,15 +15,16 @@ seed 1
 > release bellows
 > wait 330ms
 > tick
-> tick 2
+  Can't: Time runs on its own here; pass it with wait <duration>, such as wait 500ms.
+> wait 1200ms
   Tower burns out at 2800 ms.
 > wait 30ms
 [exit 0]
 
 $ mid.save.json clock
   "clock": {
-    "elapsed_ms": 3220,
-    "remainder_ms": 10
+    "elapsed_ms": 3560,
+    "remainder_ms": 0
   },
 
 $ tales play --campaign tale --modules . --load mid.save.json --script after.script
@@ -31,7 +32,7 @@ seed 1
 > light tale:coast
   Coast is lit.
 > wait 1s
-  Coast burns out at 3820 ms.
+  Coast burns out at 3980 ms.
 > wait 2s
 [exit 0]
 

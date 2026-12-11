@@ -1335,24 +1335,9 @@ public static class DefinitionReader
 
         private void CheckClock(JsonElement clock, string rule)
         {
-            if (clock.TryGetProperty("tick_ms", out JsonElement tickMs) && tickMs.GetInt32() < 1)
-            {
-                Error(rule, "$.clock.tick_ms", "Clock tick_ms must be at least 1 ms.");
-            }
-
             if (clock.TryGetProperty("step_ms", out JsonElement stepMs) && stepMs.GetInt32() < 1)
             {
                 Error(rule, "$.clock.step_ms", "Clock step_ms must be at least 1 ms.");
-            }
-
-            if (clock.TryGetProperty("party_cooldown_ticks", out JsonElement partyCd) && partyCd.GetInt32() < 1)
-            {
-                Error(rule, "$.clock.party_cooldown_ticks", "Clock party_cooldown_ticks must be at least 1.");
-            }
-
-            if (clock.TryGetProperty("hostile_cooldown_ticks", out JsonElement hostileCd) && hostileCd.GetInt32() < 1)
-            {
-                Error(rule, "$.clock.hostile_cooldown_ticks", "Clock hostile_cooldown_ticks must be at least 1.");
             }
         }
 

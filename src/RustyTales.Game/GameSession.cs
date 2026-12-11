@@ -203,9 +203,8 @@ internal sealed class GameSession(ModuleLibrary library)
     /// Advances the campaign clock by the Engine's admitted steps
     /// (<paramref name="admittedSteps"/> × <paramref name="stepSeconds"/>), carrying
     /// what's under a millisecond to the next update. Returns whether the steps
-    /// changed what the player sees: they reported facts, or ran a grid beat
-    /// (which moves projectiles and actors and counts cooldowns down). A step
-    /// that did neither publishes nothing, so a quiet real-time area costs no
+    /// changed what the player sees: they reported facts. A step that
+    /// reported none publishes nothing, so a quiet real-time area costs no
     /// projection, publish or hosted view.
     /// </summary>
     public bool AdvanceClock(IEngineContext engine, uint admittedSteps, double stepSeconds)
@@ -221,7 +220,6 @@ internal sealed class GameSession(ModuleLibrary library)
         }
 
         long before = runner.Step;
-        long beats = runner.State.ElapsedTicks;
         try
         {
             LastRefusal = null;
@@ -233,7 +231,7 @@ internal sealed class GameSession(ModuleLibrary library)
             }
 
             Recorder.AddClockSteps(ran, runner.State.Clock.StepMs, runner.Step);
-            if (facts.Count == 0 && runner.State.ElapsedTicks == beats)
+            if (facts.Count == 0)
             {
                 return false;
             }

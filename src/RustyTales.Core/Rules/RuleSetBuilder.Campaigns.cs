@@ -212,7 +212,6 @@ public sealed partial class RuleSetBuilder
             CheckEvent(evt);
         }
 
-        CheckClockSteps();
 
         foreach (Definition campaign in _rules.OfType(DefinitionTypes.Campaign))
         {
@@ -239,27 +238,6 @@ public sealed partial class RuleSetBuilder
                 {
                     Error(campaign, "campaign.definition", "$", $"Only campaign modules can define a campaign; '{module.Id}' is a {ModuleKinds.Name(module.Kind)}.");
                 }
-            }
-        }
-    }
-
-    /// <summary>A grid beat (tick_ms) is a whole number of the campaign clock's steps, in the campaign and every area.</summary>
-    private void CheckClockSteps()
-    {
-        if (_rules.OfType(DefinitionTypes.Campaign).ToList() is not [Definition campaign])
-        {
-            return;
-        }
-
-        int stepMs = CampaignRunner.StepMsOf(campaign);
-        foreach (Definition owner in _rules.OfType(DefinitionTypes.Area).Prepend(campaign))
-        {
-            if (owner.Json.TryGetProperty("clock", out JsonElement clock)
-                && clock.TryGetProperty("tick_ms", out JsonElement tickMs)
-                && tickMs.GetInt32() is int tick and > 0
-                && tick % stepMs != 0)
-            {
-                Error(owner, $"{owner.Type.Name}.clock", "$.clock.tick_ms", $"tick_ms {tick} isn't a whole number of the campaign's {stepMs} ms clock steps; make it a multiple of {stepMs}, or change the campaign's clock.step_ms.");
             }
         }
     }

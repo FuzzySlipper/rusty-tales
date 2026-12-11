@@ -1246,4 +1246,19 @@ public sealed partial class CampaignRunner
 
         return false;
     }
+
+    /// <summary>Passes <paramref name="count"/> grid turns in a turn-based area (<c>tick [n]</c>): each moves the area's actors as a party step does.</summary>
+    private void TickSimulation(int count, DiceRoller dice, List<PlayFact> facts)
+    {
+        int steps = Math.Clamp(count, 1, 100);
+        for (int i = 0; i < steps; i++)
+        {
+            if (_state.Ended || IsAwaitingInput())
+            {
+                break;
+            }
+
+            AdvanceActors(dice, facts);
+        }
+    }
 }

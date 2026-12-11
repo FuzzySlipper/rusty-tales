@@ -25,8 +25,8 @@ public sealed partial class CampaignRunner
     /// <summary>Sky, light, sight, fog of war and the player's map.</summary>
     public Lighting Lighting => _lighting ??= new(this);
 
-    // Forwards for the phased, on-map combat and actor partials, which the
-    // kernel track retires in 11560; other code reaches the features directly.
+    // Forwards for the on-map combat and actor partials; other code reaches
+    // the features directly.
     private void SyncWeightedTriggers(Definition area, DiceRoller dice, List<PlayFact> facts) => Puzzles.SyncWeightedTriggers(area, dice, facts);
 
     internal bool DoesCellBlockSight(Definition area, ResolvedTilemap? tilemap, int x, int y) => Lighting.DoesCellBlockSight(area, tilemap, x, y);
