@@ -1,0 +1,28 @@
+# The crawler's crossing (tactics-crawler/crossing.json), past the catacomb: a lurker whose
+# lurk behavior scores a pounce above skulking back. With the tactics-wits extension its
+# script scores the pounce 3 - distance: the lurker skulks back while the delvers are far
+# off and pounces once they come within two steps.
+# From the crypt's stairs the interactable cells lead to the corridor, the ossuary, the
+# catacomb and, from the catacomb's [0, 1], on to the crossing.
+interact
+interact
+interact
+strafe right
+wait 500ms
+interact
+wait 1s
+behaviors
+forward
+wait 500ms
+forward
+wait 500ms
+forward
+wait 500ms
+forward
+wait 500ms
+forward
+wait 500ms
+forward
+wait 1500ms
+behaviors
+bodies

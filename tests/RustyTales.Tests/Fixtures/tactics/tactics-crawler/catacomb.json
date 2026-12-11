@@ -10,7 +10,8 @@
       "|                    |",
       "+--+--+--+--+--+--+--+"
     ],
-    "entries": { "stair": { "at": [0, 0], "facing": "east" } }
+    "entries": { "stair": { "at": [0, 0], "facing": "east" } },
+    "cells": [ { "at": [0, 1], "interact": true, "event": "to_crossing" } ]
   },
   {
     "type": "tactics",

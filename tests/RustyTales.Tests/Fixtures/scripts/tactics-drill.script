@@ -1,0 +1,8 @@
+# The sergeant's drill (tactics-drill, an extension of scripts over the tactics domain's
+# hook points) on the skirmish's hedge field. Hale fires; his reload follows on its own and
+# the drill's follow-up hook calls a hold for 1.5 s, on a script timer. While it stands, the
+# interrupt hook keeps a fixed bayonet from cutting the reload short.
+act fire 1
+wait 700ms
+act fix_bayonet 1
+wait 1s

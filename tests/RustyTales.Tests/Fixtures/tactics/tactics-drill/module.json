@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "id": "tactics-drill",
+  "kind": "extension",
+  "version": "0.1.0",
+  "title": "Tactics drill (test fixture)",
+  "requires": [
+    {
+      "id": "tactics-rules",
+      "version": "^0.1.0"
+    }
+  ],
+  "provenance": "Original test fixture: a sergeant's drill for the skirmish's musket squad, as a script over the tactics domain's hook points.",
+  "scripts": {
+    "files": [
+      "scripts/drill.ts"
+    ],
+    "state": {
+      "drill": "ready"
+    }
+  }
+}

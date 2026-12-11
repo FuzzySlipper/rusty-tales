@@ -1,0 +1,33 @@
+[
+  {
+    "type": "area",
+    "id": "crossing",
+    "name": "Crossing",
+    "map": [
+      "+--+--+--+--+--+--+--+--+",
+      "|                       |",
+      "+  +  +  +  +  +  +  +  +",
+      "|                       |",
+      "+  +  +  +  +  +  +  +  +",
+      "|                       |",
+      "+--+--+--+--+--+--+--+--+"
+    ],
+    "entries": { "ford": { "at": [0, 1], "facing": "east" } }
+  },
+  {
+    "type": "tactics",
+    "id": "crossing",
+    "area": "crossing",
+    "bodies": [
+      { "id": "party", "body": "tactics-rules:delvers", "party": true },
+      { "id": "lurker", "body": "tactics-rules:lurker", "at": [4, 1], "facing": "west", "behavior": "tactics-rules:lurk" }
+    ]
+  },
+  {
+    "type": "event",
+    "id": "to_crossing",
+    "kind": "teleport",
+    "area": "crossing",
+    "entry": "ford"
+  }
+]

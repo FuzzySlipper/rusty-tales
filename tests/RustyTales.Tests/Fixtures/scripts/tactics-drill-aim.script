@@ -1,0 +1,10 @@
+# The drill's targeting on the cart ridge: each musket aims along its own file. Hale, on the
+# board's centre file, takes the nearest raider (the scout, left of the line) where the
+# aimed shot's own centre policy takes the lead; Pike, right of centre, keeps the lead
+# straight on, since the flank on his right is unseen past the hedge.
+interact
+targets aimed_shot 1
+targets aimed_shot 2
+act aimed_shot 1
+act aimed_shot 2
+wait 500ms

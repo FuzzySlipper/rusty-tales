@@ -1,0 +1,90 @@
+$ tales module validate tactics-wits --modules . --modules modules
+ok: tactics-wits 0.1.0 (extension) with 1 required module is valid.
+[exit 0]
+
+$ tales play --campaign tactics-crawler --modules . --modules modules --extension tactics-wits --seed 1 --script tests/RustyTales.Tests/Fixtures/scripts/tactics-crossing.script
+seed 1
+  The party is in Crypt at [0, 0], facing east.
+> interact
+  The party is in Bone corridor at [0, 0], facing east.
+> interact
+  The party is in Ossuary at [0, 1], facing east.
+> interact
+  The party is in Catacomb at [0, 0], facing east.
+> strafe right
+  The lantern crew steps from [0, 0] to [0, 1] (0-400 ms).
+> wait 500ms
+  The party moves to [0, 1], facing east.
+  The lantern crew reaches [0, 1] at 400 ms.
+> interact
+  The party is in Crossing at [0, 1], facing east.
+> wait 1s
+  Lurker goes from lurk to skulk at 500 ms, after The delvers.
+  Lurker goes from skulk to lurk at 1100 ms, after The delvers.
+  Lurker goes from lurk to skulk at 1200 ms, after The delvers.
+> behaviors
+  Behaviors at 1500 ms:
+  Lurker (lurker): skulk since 1200 ms, after The delvers, last saw a foe at [0, 1] at 1400 ms
+> forward
+  The delvers steps from [0, 1] to [1, 1] (1500-1900 ms).
+> wait 500ms
+  Lurker goes from skulk to lurk at 1800 ms, after The delvers.
+  The party moves to [1, 1], facing east.
+  The delvers reaches [1, 1] at 1900 ms.
+  Lurker goes from lurk to skulk at 1900 ms, after The delvers.
+  Lurker steps from [4, 1] to [5, 1] (1900-2300 ms).
+> forward
+  The delvers steps from [1, 1] to [2, 1] (2000-2400 ms).
+> wait 500ms
+  Lurker reaches [5, 1] at 2300 ms.
+  The party moves to [2, 1], facing east.
+  The delvers reaches [2, 1] at 2400 ms.
+  Lurker steps from [5, 1] to [6, 1] (2400-2800 ms).
+> forward
+  The delvers steps from [2, 1] to [3, 1] (2500-2900 ms).
+> wait 500ms
+  Lurker goes from skulk to lurk at 2500 ms, after The delvers.
+  Lurker goes from lurk to skulk at 2600 ms, after The delvers.
+  Lurker reaches [6, 1] at 2800 ms.
+  The party moves to [3, 1], facing east.
+  The delvers reaches [3, 1] at 2900 ms.
+  Lurker steps from [6, 1] to [7, 1] (2900-3300 ms).
+> forward
+  The delvers steps from [3, 1] to [4, 1] (3000-3400 ms).
+> wait 500ms
+  Lurker goes from skulk to lurk at 3200 ms, after The delvers.
+  Lurker reaches [7, 1] at 3300 ms.
+  Lurker goes from lurk to skulk at 3300 ms, after The delvers.
+  The party moves to [4, 1], facing east.
+  The delvers reaches [4, 1] at 3400 ms.
+  Lurker steps from [7, 1] to [7, 0] (3400-3800 ms).
+> forward
+  The delvers steps from [4, 1] to [5, 1] (3500-3900 ms).
+> wait 500ms
+  Lurker reaches [7, 0] at 3800 ms.
+  The party moves to [5, 1], facing east.
+  The delvers reaches [5, 1] at 3900 ms.
+  Lurker goes from skulk to lurk at 3900 ms, after The delvers.
+> forward
+  The delvers steps from [5, 1] to [6, 1] (4000-4400 ms).
+> wait 1500ms
+  Lurker goes from lurk to skulk at 4000 ms, after The delvers.
+  The party moves to [6, 1], facing east.
+  The delvers reaches [6, 1] at 4400 ms.
+  Lurker goes from skulk to lurk at 4600 ms, after The delvers.
+  Lurker goes from lurk to pounce at 4700 ms, after The delvers.
+  Lurker steps from [7, 0] to [7, 1] (4700-5100 ms).
+  Lurker reaches [7, 1] at 5100 ms.
+  Lurker turns to face west (5100-5250 ms).
+  Lurker faces west at 5250 ms.
+  Lurker's Club: windup (5300-5600 ms).
+  Lurker's Club aims at The delvers.
+> behaviors
+  Behaviors at 5500 ms:
+  Lurker (lurker): pounce since 4700 ms, after The delvers, last saw a foe at [6, 1] at 5400 ms
+> bodies
+  Bodies at 5500 ms:
+  lurker (Lurker) at [7, 1] facing west in nw: ready
+  party (The delvers) at [6, 1] facing east in nw,ne,sw,se: ready
+[exit 0]
+

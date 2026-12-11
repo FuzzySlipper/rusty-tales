@@ -1,0 +1,23 @@
+[
+  { "type": "body", "id": "lurker", "name": "Lurker", "size": 1, "faction": "dead", "step_ms": 400, "turn_ms": 150, "actions": ["club"] },
+  {
+    "type": "tactical_behavior",
+    "id": "lurk",
+    "name": "Lurk",
+    "sight": 6,
+    "view": "around",
+    "think_ms": 100,
+    "start": "lurk",
+    "states": {
+      "lurk": {
+        "do": "alert",
+        "to": [
+          { "state": "pounce", "when": "behavior.foes_seen > 0", "score": "2" },
+          { "state": "skulk", "when": "behavior.foes_seen > 0", "score": "1" }
+        ]
+      },
+      "pounce": { "do": "chase", "act": "club", "to": [ { "state": "lurk", "when": "behavior.foes_seen == 0" } ] },
+      "skulk": { "do": "retreat", "distance": 4, "to": [ { "state": "lurk", "when": "behavior.state_ms >= 600" } ] }
+    }
+  }
+]

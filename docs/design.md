@@ -815,6 +815,13 @@ a blow cast through a formation board strikes (`tactics.screen`), a
 targeting tie-break or an AI guard is a hook point, asked at the point the
 C# rule would decide, with that rule registered as the last answer. The
 contract doesn't change when a script or a baked domain starts answering.
+A rule can move between the tiers without its callers noticing: the tactics
+fixtures' lurker scores its pounce the same way as a behavior's `score`
+expression, as a TypeScript hook and as a C# hook, to the same transcript.
+The hooks are asked when a decision comes up (an action starts, aims or
+ends; a body thinks at its behavior's cadence), never once per clock step,
+and a hook that isn't read-only may keep script state and timers: a save
+taken while one is due resumes exactly.
 
 #### Module panels
 

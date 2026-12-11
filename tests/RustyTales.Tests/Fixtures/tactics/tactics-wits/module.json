@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "id": "tactics-wits",
+  "kind": "extension",
+  "version": "0.1.0",
+  "title": "Tactics wits (test fixture)",
+  "requires": [
+    {
+      "id": "tactics-rules",
+      "version": "^0.1.0"
+    }
+  ],
+  "provenance": "Original test fixture: a lurker's judgement for the crawler, as a script answering the behavior score hook point.",
+  "scripts": {
+    "files": [
+      "scripts/wits.ts"
+    ]
+  }
+}

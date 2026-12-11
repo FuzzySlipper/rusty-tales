@@ -1,0 +1,6 @@
+# The drill, continued: the hold is still up, then its timer lifts it at 2100 ms, and the
+# bayonet cuts the reload short as the data says it does.
+act fix_bayonet 1
+wait 600ms
+act fix_bayonet 1
+wait 1s

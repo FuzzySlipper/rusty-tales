@@ -46,13 +46,30 @@ copy no published rules, text or tables.
   `tactics-crawler/catacomb.json` (a catacomb past the ossuary: a lone
   ghoul and three tomb rats as one body).
 
+- Script hooks (11561): two extension modules of TypeScript over the
+  domain's hook points, used with `--extension`, so every other test runs
+  the fixtures as data alone. `tactics-drill/` gives the skirmish a
+  targeting preference (`tactics.select_target`: each musket aims along its
+  own file of the board), a follow-up (`tactics.follow_up`) that calls a
+  hold on a script timer after each shot, and an interrupt rule
+  (`tactics.interrupt`: no reload is cut short while the hold stands).
+  `tactics-wits/` gives the crawler an AI score (`tactics.behavior_score`)
+  for the lurker in `tactics-crawler/crossing.json` (past the catacomb's
+  [0, 1]; its body and `lurk` behavior are `tactics-rules/wits.json`). The
+  hooks are asked when a decision comes up (an action ends, starts or aims,
+  a body thinks), never once per clock step. Validating compiles the
+  scripts beside their sources, so tests copy the fixtures first.
+
 Scripts: `tactics-crawler.script` (movement), `tactics-crawler-actions.script`
 and `tactics-skirmish.script` (actions); `tactics-corridor.script` and
 `tactics-ridge.script` (targeting); `tactics-crawler-formation.script` and
 `tactics-skirmish-formation.script` (formations); `tactics-orchard.script` and
 `tactics-ossuary.script` (behaviors); `tactics-crawler-blows.script` and
 `tactics-skirmish-blows.script` (blows from every side, cast through the
-board); `tactics-bandit-yard.script` and `tactics-catacomb.script` (members).
+board); `tactics-bandit-yard.script` and `tactics-catacomb.script` (members);
+`tactics-drill.script`, `tactics-drill-after.script` and
+`tactics-drill-aim.script` (the drill) and `tactics-crossing.script` (the
+lurker).
 
 Each later slice extends these modules and their golden transcripts
 (`tests/RustyTales.Tests/Golden/tactics-*.txt`) and scripts

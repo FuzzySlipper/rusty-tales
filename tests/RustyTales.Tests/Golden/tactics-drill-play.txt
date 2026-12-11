@@ -1,0 +1,94 @@
+$ tales module validate tactics-drill --modules . --modules modules
+ok: tactics-drill 0.1.0 (extension) with 1 required module is valid.
+[exit 0]
+
+$ tales play --campaign tactics-skirmish --modules . --modules modules --extension tactics-drill --seed 1 --script tests/RustyTales.Tests/Fixtures/scripts/tactics-drill.script --save hold.json
+seed 1
+  The party is in Hedge field at [0, 1], facing east.
+> act fire 1
+  Hale's Fire: windup (0-200 ms).
+> wait 700ms
+  Raider steps from [4, 1] to [3, 1] (0-450 ms).
+  Hale's Fire: commit (200-200 ms).
+  Hale's Musket: loaded is now false.
+  Hale's Fire: effect (200-300 ms).
+  Hale's Fire: recovery (300-600 ms).
+  Raider reaches [3, 1] at 450 ms.
+  Raider steps from [3, 1] to [3, 0] (460-910 ms).
+  Hale finishes Fire at 600 ms.
+  tactics-drill: drill is now hold.
+  The sergeant calls a hold: finish your loads.
+  tactics-drill: timer steady is due at 2100 ms.
+  Hale goes on to Reload: windup (600-2600 ms).
+> act fix_bayonet 1
+  Can't: Hale is busy: Reload windup until 2600 ms.
+> wait 1s
+  Raider reaches [3, 0] at 910 ms.
+  Raider steps from [3, 0] to [4, 0] (920-1370 ms).
+  Raider reaches [4, 0] at 1370 ms.
+  Raider steps from [4, 0] to [4, 1] (1380-1830 ms).
+[exit 0]
+
+$ tales play --campaign tactics-skirmish --modules . --modules modules --extension tactics-drill --load hold.json --script tests/RustyTales.Tests/Fixtures/scripts/tactics-drill-after.script --save resumed.json
+seed 1
+> act fix_bayonet 1
+  Can't: Hale is busy: Reload windup until 2600 ms.
+> wait 600ms
+  Raider reaches [4, 1] at 1830 ms.
+  Raider steps from [4, 1] to [3, 1] (1840-2290 ms).
+  tactics-drill: timer steady runs.
+  tactics-drill: drill is now ready.
+  The sergeant lifts the hold.
+  Raider reaches [3, 1] at 2290 ms.
+> act fix_bayonet 1
+  Hale's Reload is cut short in its windup at 2300 ms (action: tactics-rules:fix_bayonet).
+  Hale's Fix bayonet: windup (2300-2900 ms).
+> wait 1s
+  Raider steps from [3, 1] to [3, 0] (2300-2750 ms).
+  Raider reaches [3, 0] at 2750 ms.
+  Raider steps from [3, 0] to [4, 0] (2760-3210 ms).
+  Hale's Fix bayonet: commit (2900-2900 ms).
+  Hale's Fix bayonet: effect (2900-2900 ms).
+  Hale's Musket: bayonet_fixed is now true.
+  Hale's Fix bayonet: recovery (2900-3100 ms).
+  Hale finishes Fix bayonet at 3100 ms.
+  Raider reaches [4, 0] at 3210 ms.
+  Raider steps from [4, 0] to [4, 1] (3220-3670 ms).
+[exit 0]
+
+$ tales play --campaign tactics-skirmish --modules . --modules modules --extension tactics-drill --seed 1 --script tests/RustyTales.Tests/Fixtures/scripts/tactics-drill-aim.script
+seed 1
+  The party is in Hedge field at [0, 1], facing east.
+> interact
+  The party is in Cart ridge at [0, 1], facing east.
+> targets aimed_shot 1
+  Hale's Aimed shot reaches:
+  Raider scout (scout) at [2, 0]: 2 ahead, 1 left <- aims here
+  Raider lead (lead) at [4, 1]: 4 ahead, straight on
+  Raider flank (flank) at [3, 2]: 3 ahead, 1 right, unseen past Hedge
+> targets aimed_shot 2
+  Pike's Aimed shot reaches:
+  Raider scout (scout) at [2, 0]: 2 ahead, 1 left
+  Raider lead (lead) at [4, 1]: 4 ahead, straight on <- aims here
+  Raider flank (flank) at [3, 2]: 3 ahead, 1 right, unseen past Hedge
+> act aimed_shot 1
+  Hale's Aimed shot: windup (0-400 ms).
+  Hale's Aimed shot aims at Raider scout.
+> act aimed_shot 2
+  Pike's Aimed shot: windup (0-400 ms).
+  Pike's Aimed shot aims at Raider lead.
+> wait 500ms
+  Hale's Aimed shot: commit (400-400 ms).
+  Hale's Musket: loaded is now false.
+  Hale's Aimed shot: effect (400-450 ms).
+  Hale strikes Raider scout at [2, 0] at 400 ms.
+  The blow staggers its mark.
+  Pike's Aimed shot: commit (400-400 ms).
+  Pike's Musket: loaded is now false.
+  Pike's Aimed shot: effect (400-450 ms).
+  Pike strikes Overturned cart at [2, 1] at 400 ms.
+  The blow staggers its mark.
+  Hale's Aimed shot: recovery (450-750 ms).
+  Pike's Aimed shot: recovery (450-750 ms).
+[exit 0]
+
