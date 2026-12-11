@@ -142,6 +142,49 @@ public sealed class CampaignTests
     }
 
     [Fact]
+    public void ACampaignRunsWithoutTheInteractionDomainAndAreaObjectsNeedIt()
+    {
+        using TempModules modules = new();
+        Rules.WriteSmallRuleset(modules);
+        modules.Module("art", "assets");
+        modules.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order", "starting": { "warrior": { "gold": "5" } } }""");
+        modules.Write("rules/folk.json", """{ "type": "race", "id": "folk", "name": "Folk", "classes": ["warrior"] }""");
+        string campaign = modules.Module("tale", "campaign", requires: $"{Require("rules", "*")}, {Require("art", "*")}");
+        modules.Write("tale/hall.json", """{ "type": "area", "id": "hall", "name": "Hall", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } }""");
+        modules.Write("tale/campaign.json", """{ "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 } }""");
+        DomainRegistry noInteraction = DomainRegistry.Build(
+            [.. TalesDomains.BuiltIn.Where(domain => domain is not InteractionDomain)],
+            TalesDomains.DefaultWorld);
+
+        // Without the domain there is no ask kind, no ask section and no interaction verb, and the party explores.
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root], domains: noInteraction);
+        Assert.Empty(set.Diagnostics);
+        Assert.DoesNotContain(noInteraction.Kinds, kind => kind.Shape.Name == "ask");
+        Assert.DoesNotContain(noInteraction.Commands, command => command.Verb is "ask" or "bye" or "interact" or "give");
+        List<Character> party = ShopTests.Party(modules, campaign, set);
+        CampaignRunner runner = new(set.Rules!, CampaignRunner.NewState(set.Rules!, set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!, party, 1));
+        runner.Begin(DeterministicRandom.Shared);
+        Assert.Contains(runner.Execute("forward", DeterministicRandom.Shared), fact => fact is MovedFact);
+        Assert.Contains(runner.Execute("interact", DeterministicRandom.Shared), fact => fact is RefusedFact);
+        Assert.Contains(runner.Execute("pull lever", DeterministicRandom.Shared), fact => fact is RefusedFact);
+        string saved = SaveFile.ToJson(runner.State, set);
+        using (JsonDocument doc = JsonDocument.Parse(saved))
+        {
+            Assert.False(doc.RootElement.GetProperty("sections").TryGetProperty("ask", out _));
+        }
+
+        List<ModuleDiagnostic> problems = [];
+        CampaignState resumed = SaveFile.Read(System.Text.Encoding.UTF8.GetBytes(saved), "save.json", set, problems)!;
+        Assert.Empty(problems);
+        Assert.Equal(saved, SaveFile.ToJson(resumed, set));
+
+        // An area's objects are worked through the domain, so a set without it refuses them.
+        modules.Write("tale/hall.json", """{ "type": "area", "id": "hall", "name": "Hall", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } }, "objects": [{ "id": "lever", "name": "Lever", "at": [1, 0] }] }""");
+        Assert.Contains(ModuleLoader.Load(campaign, [modules.Root], domains: noInteraction).Diagnostics, problem => problem.Rule == "area.objects" && problem.JsonPath == "$.objects");
+        Assert.Empty(ModuleLoader.Load(campaign, [modules.Root]).Diagnostics);
+    }
+
+    [Fact]
     public void ACampaignRunsWithoutTheChoicesDomainAndAMemberChoiceNeedsIt()
     {
         using TempModules modules = new();

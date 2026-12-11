@@ -280,7 +280,7 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Cli/GenCommand.cs` | `tales gen run|bake|sample|set`: running a generator with its trace, baking its area into a module with a recipe in `source/gen/`, surveying a seed range with `--check`, `--onto` a hand-made area file, trying changes in memory with `--set`, and writing them with `set` (`Edit` loads the module with the changed file, `Written` writes it and lists the bakes to redo; the Workbench's Procgen save calls both) |
 | `src/RustyTales.Core/Campaigns/AreaMap.cs` and `Tilemap.cs` | Area grids with edge walls, doors, secret doors, directional one-way edges (`^^`/`vv`/`>`/`<`) and optional toroidal `wrap`, reusable `tileset` definitions, pure-.NET deterministic `AutoTiler` (`4bit`, `wall_top`, `blob47`, coordinate-seeded `variants`), multi-layer `ResolvedTilemap`, and tile-first `AreaMap.FromPassability` synthesis |
 | `src/RustyTales.Core/Campaigns/CampaignState.cs` | Campaign play state: position, `ElapsedDays` and `ElapsedSteps`, campaign and per-area variables, discovered secret edges, opened doors, fired triggers, pending menu, shop or combat, current text-view event and selected member, party and inventory; characters own declared currency balances, equipment, `ConditionExpiryDays`/`ConditionExpirySteps` and perception results |
-| `src/RustyTales.Core/Campaigns/CampaignRunner.cs` and its partials | The play command surface: movement, secret search, locked-door opening, triggers, `area.objects` declarative verb-noun parser (`CampaignRunner.Parser.cs`), event chains, fights, combat start anchors and surprise overrides, flee routing, status and shops; resolves perception checks through the existing evaluator and selects authored member views without changing shared routes; trading changes the existing character balances, party inventory and equipment; equipment commands transfer existing copies through `CharacterRules` restrictions; optional shop buying cash lives in existing campaign/area variables; `CurrencyLedger` owns pooled payments and splits |
+| `src/RustyTales.Core/Campaigns/CampaignRunner.cs` and its partials | The play command surface: movement, secret search, locked-door opening, triggers, event chains (the `area.objects` verb-noun parser is `InteractionDomain`'s `AreaObjects`), fights, combat start anchors and surprise overrides, flee routing, status and shops; resolves perception checks through the existing evaluator and selects authored member views without changing shared routes; trading changes the existing character balances, party inventory and equipment; equipment commands transfer existing copies through `CharacterRules` restrictions; optional shop buying cash lives in existing campaign/area variables; `CurrencyLedger` owns pooled payments and splits |
 | `src/RustyTales.Core/Campaigns/CampaignRunner.Consumable.cs` | The `use <member> <item-id>` command, applying an item's existing scene operations to one carried copy and expiring durable conditions when rest or training advances campaign time |
 | `src/RustyTales.Core/Domains/Spells/Spells.cs` | `SpellsDomain`'s `cast <member> <spell-id> [target]` command and the `FieldSpellsOf` projection helper, spending existing spell tracks and prepared copies to run out-of-combat `spell.field` operations, `locate` readouts, and `return_to_start` recalls |
 | `src/RustyTales.Core/Domains/Spells/SpellRewards.cs` | `SpellsDomain`'s data-driven `spell_reward` event: filters known spells from ruleset castability, chooses the highest eligible active-class level, draws once among that level and adds the selected definition to the character's known spells |
@@ -551,6 +551,22 @@ choices domain. The operations every domain applies to a member or creature
 scope their expressions read are `SceneOperations` (`runner.Operations`) in
 `Campaigns/`, beside `HeldItem`, the item copy an item's own operations run
 for.
+
+Interacting with the area is `InteractionDomain` in `Domains/Interaction/`.
+`AreaObjects` (`runner.AreaObjects`) holds an area's `objects` and their
+verbs and the verb-noun parser (`pull lever`, `use key on door`, `ask the
+guard about the gate`); `Interactions` runs `interact` with the cell ahead and
+the sector exits at an area's edge; `Asking` runs the `ask` event kind, a
+conversation that waits for `ask <topic>` or `bye`. The domain registers
+`ask`/`tell`, `bye`, `interact`/`read`/`press`/`pull`/`examine`, `use … on`,
+`cast … at` and `give`; the runner's default case hands any other verb with an
+object to the parser while the domain is in. It saves the `ask` section
+(version 1: the open `event` and its `keywords`); an event that is gone or no
+longer an ask is dropped with a warning. The refusal while a conversation is
+open stays in the runner's `Execute`, since `give` may close it. Without the
+domain an area may not have `objects` (`area.objects`). NPC talk, wandering,
+patrols and schedules stay in `CampaignRunner.Actors.cs` (11560), which
+reaches the parser's actor-name matching through runner forwards.
 
 An event chain is run by `EventChain` (`runner.Chain`) in `Campaigns/`:
 event by event until one waits for the player, the chain ends, or the

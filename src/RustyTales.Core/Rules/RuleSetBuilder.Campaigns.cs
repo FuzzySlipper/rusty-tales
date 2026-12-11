@@ -12,6 +12,19 @@ namespace RustyTales.Core.Rules;
 public sealed partial class RuleSetBuilder
 {
     /// <summary>A check event that waits for the player to choose its member needs the choices domain.</summary>
+    private void CheckInteraction()
+    {
+        if (RustyTales.Core.Domains.InteractionDomain.IsIn(_rules.Domains))
+        {
+            return;
+        }
+
+        foreach (Definition area in _rules.OfType(DefinitionTypes.Area).Where(area => area.Json.TryGetProperty("objects", out _)))
+        {
+            Error(area, "area.objects", "$.objects", "objects are interacted with through the interaction domain, and this module set leaves it out; remove them or add the domain.");
+        }
+    }
+
     private void CheckChoices()
     {
         if (RustyTales.Core.Domains.ChoicesDomain.IsIn(_rules.Domains))
