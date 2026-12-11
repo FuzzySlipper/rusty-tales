@@ -197,8 +197,14 @@ public sealed class CampaignState
 
     public string EdgeKey(Definition area, AreaEdge edge) => $"{area.QualifiedId}|{edge.Canonical.Key}";
 
+    /// <summary>The event chain's saved state (<see cref="RustyTales.Core.Domains.EventsDomain"/>); unsaved without that domain.</summary>
+    public RustyTales.Core.Domains.ChainState Events => RustyTales.Core.Domains.EventsDomain.Find(Domains) ?? _noEvents;
+
+    // Without the events domain the chain still runs; what fired and what it showed are not saved.
+    private readonly RustyTales.Core.Domains.ChainState _noEvents = new();
+
     /// <summary>Once-only triggers that have run, as "module:area@x,y".</summary>
-    public HashSet<string> Fired { get; } = [];
+    public HashSet<string> Fired => Events.Fired;
 
     /// <summary>Where the event chain waits for a choice (<see cref="RustyTales.Core.Domains.ChoicesDomain"/>); never waiting without that domain.</summary>
     public RustyTales.Core.Domains.ChainChoice Choice => RustyTales.Core.Domains.ChoicesDomain.Find(Domains) ?? _noChoice;
@@ -357,7 +363,7 @@ public sealed class CampaignState
     private readonly List<Definition> _noLoot = [];
 
     /// <summary>Queued follow-up events (such as remaining encounter-trigger events and post-combat outcome continuations) waiting for the current interactive pause to finish.</summary>
-    public List<Definition> PendingEvents { get; } = [];
+    public List<Definition> PendingEvents => Events.Pending;
 
     /// <summary>The fight waiting for a command, saved in the combat section; null without the combat domain.</summary>
     public PendingCombatState? PendingCombat
@@ -382,10 +388,18 @@ public sealed class CampaignState
     public KernelClock Clock { get; set; } = new(KernelClock.DefaultStepMs);
 
     /// <summary>The picture the latest event showed, until the party moves or another replaces it.</summary>
-    public Definition? Picture { get; set; }
+    public Definition? Picture
+    {
+        get => Events.Picture;
+        set => Events.Picture = value;
+    }
 
     /// <summary>The current text event's member-specific presentation alternatives.</summary>
-    public Definition? ViewEvent { get; set; }
+    public Definition? ViewEvent
+    {
+        get => Events.ViewEvent;
+        set => Events.ViewEvent = value;
+    }
 
     /// <summary>
     /// The member whose view was selected in this running session. This is a
@@ -395,7 +409,11 @@ public sealed class CampaignState
     public Character? ViewedCharacter { get; set; }
 
     /// <summary>The music playing: the latest event's that named some.</summary>
-    public Definition? Music { get; set; }
+    public Definition? Music
+    {
+        get => Events.Music;
+        set => Events.Music = value;
+    }
 
     public bool Ended { get; set; }
 

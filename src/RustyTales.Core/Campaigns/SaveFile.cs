@@ -36,7 +36,7 @@ public static class SaveFile
 
     private static readonly string[] Fields =
     [
-        "format", "modules", "extensions", "sections", "campaign", "seed", "generated", "commands", "area", "x", "y", "facing", "variables", "fired", "pending_ask", "ask_keywords", "actor_positions", "actor_waypoints", "actor_stations", "pending_events", "elapsed_days", "elapsed_steps", "clock", "picture", "music", "view_event", "ended",
+        "format", "modules", "extensions", "sections", "campaign", "seed", "generated", "commands", "area", "x", "y", "facing", "variables", "pending_ask", "ask_keywords", "actor_positions", "actor_waypoints", "actor_stations", "elapsed_days", "elapsed_steps", "clock", "ended",
     ];
 
     /// <summary>
@@ -139,24 +139,6 @@ public static class SaveFile
 
             writer.WriteEndObject();
             writer.WriteEndObject();
-            writer.WriteStartArray("fired");
-            foreach (string fired in state.Fired.Order(StringComparer.Ordinal))
-            {
-                writer.WriteStringValue(fired);
-            }
-
-            writer.WriteEndArray();
-            if (state.PendingEvents.Count > 0)
-            {
-                writer.WriteStartArray("pending_events");
-                foreach (Definition queued in state.PendingEvents)
-                {
-                    writer.WriteStringValue(queued.QualifiedId);
-                }
-
-                writer.WriteEndArray();
-            }
-
             if (state.PendingAsk is Definition pendingAsk)
             {
                 writer.WriteString("pending_ask", pendingAsk.QualifiedId);
@@ -259,9 +241,6 @@ public static class SaveFile
                 writer.WriteEndObject();
             }
 
-            writer.WriteString("picture", state.Picture?.QualifiedId);
-            writer.WriteString("music", state.Music?.QualifiedId);
-            writer.WriteString("view_event", state.ViewEvent?.QualifiedId);
             writer.WriteBoolean("ended", state.Ended);
             writer.WriteEndObject();
         }
@@ -749,54 +728,6 @@ public static class SaveFile
 
         private void ReadRest(JsonElement root, CampaignState state)
         {
-            if (root.TryGetProperty("fired", out JsonElement fired) && fired.ValueKind == JsonValueKind.Array)
-            {
-                foreach (JsonElement entry in fired.EnumerateArray())
-                {
-                    if (entry.ValueKind == JsonValueKind.String)
-                    {
-                        state.Fired.Add(entry.GetString()!);
-                    }
-                    else
-                    {
-                        Error("$.fired", "fired must be an array of text.");
-                    }
-                }
-            }
-            else
-            {
-                Error("$.fired", "Missing \"fired\": the once-only triggers that have run.");
-            }
-
-            if (root.TryGetProperty("pending_events", out JsonElement pendingEvents))
-            {
-                if (pendingEvents.ValueKind != JsonValueKind.Array)
-                {
-                    Error("$.pending_events", "pending_events must be an array of event IDs.");
-                }
-                else
-                {
-                    int eventIdx = 0;
-                    foreach (JsonElement entry in pendingEvents.EnumerateArray())
-                    {
-                        if (entry.ValueKind != JsonValueKind.String)
-                        {
-                            Error($"$.pending_events[{eventIdx}]", "Each pending_events entry must be an event ID.");
-                        }
-                        else if (_rules.Find(DefinitionTypes.Event, entry.GetString()!, out string? eventProblem) is not Definition queuedEvt)
-                        {
-                            Gone($"$.pending_events[{eventIdx}]", eventProblem!);
-                        }
-                        else
-                        {
-                            state.PendingEvents.Add(queuedEvt);
-                        }
-
-                        eventIdx++;
-                    }
-                }
-            }
-
             if (!root.TryGetProperty("elapsed_days", out JsonElement elapsed) || elapsed.ValueKind != JsonValueKind.Number || !elapsed.TryGetDecimal(out decimal days) || days < 0)
             {
                 Error("$.elapsed_days", "elapsed_days must be a nonnegative number of fictional campaign days.");
@@ -1035,44 +966,9 @@ public static class SaveFile
                 }
             }
 
-            state.Picture = Media(root, "picture");
-            state.Music = Media(root, "music");
-            ReadViewEvent(root, state);
-
             state.Ended = root.TryGetProperty("ended", out JsonElement ended) && ended.ValueKind is JsonValueKind.True or JsonValueKind.False
                 ? ended.GetBoolean()
                 : Fail<bool>("$.ended", "ended must be true or false.");
-        }
-
-        private void ReadViewEvent(JsonElement root, CampaignState state)
-        {
-            if (!root.TryGetProperty("view_event", out JsonElement value) || value.ValueKind == JsonValueKind.Null)
-            {
-                return;
-            }
-
-            if (value.ValueKind != JsonValueKind.String)
-            {
-                Error("$.view_event", "view_event must be a text event ID with authored views, or null.");
-                return;
-            }
-
-            Definition? eventDefinition = FindOrDrop(root, "view_event", DefinitionTypes.Event);
-            if (eventDefinition is null)
-            {
-                return;
-            }
-
-            if (eventDefinition.Json.GetProperty("kind").GetString() != "text"
-                || !eventDefinition.Json.TryGetProperty("views", out JsonElement views)
-                || views.ValueKind != JsonValueKind.Array
-                || views.GetArrayLength() == 0)
-            {
-                Error("$.view_event", $"{eventDefinition.QualifiedId} is not a text event with authored views.");
-                return;
-            }
-
-            state.ViewEvent = eventDefinition;
         }
 
         private Definition? ResolveProperty(JsonElement parent, string name, string at, DefinitionType type)
@@ -1089,34 +985,6 @@ public static class SaveFile
             }
 
             return Resolve(value, $"$.{name}", type);
-        }
-
-        /// <summary>The asset the save shows or plays as <paramref name="name"/>, which must fit that slot; null when it names none.</summary>
-        private Definition? Media(JsonElement root, string name)
-        {
-            if (!root.TryGetProperty(name, out JsonElement value) || value.ValueKind == JsonValueKind.Null)
-            {
-                return null;
-            }
-
-            if (value.ValueKind == JsonValueKind.String && _rules.Find(DefinitionTypes.Asset, value.GetString()!, out string? missing) is null)
-            {
-                Gone($"$.{name}", missing!);
-                return null;
-            }
-
-            if (Resolve(value, $"$.{name}", DefinitionTypes.Asset) is not Definition asset)
-            {
-                return null;
-            }
-
-            if (Definitions.Media.Problem(name, asset) is string problem)
-            {
-                Error($"$.{name}", problem);
-                return null;
-            }
-
-            return asset;
         }
 
         private Definition? Resolve(JsonElement value, string at, DefinitionType type)

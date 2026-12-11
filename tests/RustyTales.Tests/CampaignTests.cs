@@ -299,15 +299,17 @@ public sealed class CampaignTests
         using (JsonDocument waiting = JsonDocument.Parse(File.ReadAllText(Path.Combine(scratch.Root, "s.json"))))
         {
             // The menu's own sound doesn't replace the picture the chain showed.
-            Assert.Equal("placeholder-art:altar", waiting.RootElement.GetProperty("picture").GetString());
-            Assert.Equal("placeholder-art:crypt_music", waiting.RootElement.GetProperty("music").GetString());
+            JsonElement events = waiting.RootElement.GetProperty("sections").GetProperty("events").GetProperty("state");
+            Assert.Equal("placeholder-art:altar", events.GetProperty("picture").GetString());
+            Assert.Equal("placeholder-art:crypt_music", events.GetProperty("music").GetString());
         }
 
         (code, output) = Run(scratch, "play", "--campaign", campaign, "--load", "s.json", "--script", "second.script", "--save", "t.json", "--modules", library);
         Assert.True(code == 0, output);
         using JsonDocument moved = JsonDocument.Parse(File.ReadAllText(Path.Combine(scratch.Root, "t.json")));
-        Assert.Equal(JsonValueKind.Null, moved.RootElement.GetProperty("picture").ValueKind);
-        Assert.Equal("placeholder-art:crypt_music", moved.RootElement.GetProperty("music").GetString());
+        JsonElement movedEvents = moved.RootElement.GetProperty("sections").GetProperty("events").GetProperty("state");
+        Assert.False(movedEvents.TryGetProperty("picture", out _));
+        Assert.Equal("placeholder-art:crypt_music", movedEvents.GetProperty("music").GetString());
     }
 
     [Fact]
@@ -673,7 +675,7 @@ public sealed class CampaignTests
         edited["x"] = 50;
         edited["commands"] = -1;
         edited["sections"]!["choice"]!["state"]!["menu"] = 5;
-        edited["fired"] = new System.Text.Json.Nodes.JsonArray(3);
+        edited["sections"]!["events"]!["state"]!["fired"] = new System.Text.Json.Nodes.JsonArray(3);
         edited["sections"]!["party"]!["state"]!["members"] = new System.Text.Json.Nodes.JsonArray();
         File.WriteAllText(Path.Combine(scratch.Root, "bad.json"), edited.ToJsonString());
 
@@ -689,15 +691,16 @@ public sealed class CampaignTests
         File.WriteAllText(Path.Combine(scratch.Root, "bad.json"), edited.ToJsonString());
         (_, string again) = Run(scratch, "play", "--campaign", SampleCrypt, "--load", "bad.json", "--script", "empty.script", "--json");
         Assert.Equal(
-            ["$.fired", "$.sections.choice.state.menu"],
+            ["$.sections.choice.state.menu", "$.sections.events.state.fired[0]"],
             JsonDocument.Parse(again).RootElement.GetProperty("diagnostics").EnumerateArray().Select(diagnostic => diagnostic.GetProperty("jsonPath").GetString()).Order());
 
         // The party's size is checked once every section reads.
         edited["sections"]!["choice"]!["state"]!.AsObject().Remove("menu");
+        edited["sections"]!["events"]!["state"]!["fired"] = new System.Text.Json.Nodes.JsonArray();
         File.WriteAllText(Path.Combine(scratch.Root, "bad.json"), edited.ToJsonString());
         (_, string sized) = Run(scratch, "play", "--campaign", SampleCrypt, "--load", "bad.json", "--script", "empty.script", "--json");
         Assert.Equal(
-            ["$.fired", "$.sections.party.state.members"],
+            ["$.sections.party.state.members"],
             JsonDocument.Parse(sized).RootElement.GetProperty("diagnostics").EnumerateArray().Select(diagnostic => diagnostic.GetProperty("jsonPath").GetString()).Order());
     }
 
