@@ -1,0 +1,130 @@
+using System.Text.Json;
+using RustyTales.Core.Characters;
+using RustyTales.Core.Combat;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
+using RustyTales.Core.Grids;
+using RustyTales.Core.Rules;
+using RustyTales.Kernel.Clock;
+using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
+
+namespace RustyTales.Core.Campaigns;
+
+public sealed partial class CampaignRunner
+{
+    /// <summary>Checks the current area's (or cell zone's) step-based wandering encounter policy.</summary>
+    internal void RollWandering(DiceRoller dice, List<PlayFact> facts)
+    {
+        Definition area = _state.Area;
+        if (!area.Json.TryGetProperty("wandering", out JsonElement basePolicy))
+        {
+            return;
+        }
+
+        string? zone = Grid.CellOf(area, _state.X, _state.Y) is (JsonElement cell, _)
+            && cell.TryGetProperty("zone", out JsonElement zoneEl)
+            && zoneEl.ValueKind == JsonValueKind.String
+            ? zoneEl.GetString()
+            : null;
+        JsonElement? zonePolicy = zone is not null
+            && basePolicy.TryGetProperty("zones", out JsonElement zonesEl)
+            && zonesEl.TryGetProperty(zone, out JsonElement matchedZone)
+            ? matchedZone
+            : null;
+        string zonePath = zone is not null ? $"$.wandering.zones.{zone}" : "$.wandering";
+
+        bool TryPolicyField(string name, out JsonElement value, out string path)
+        {
+            if (zonePolicy is JsonElement zp && zp.TryGetProperty(name, out value))
+            {
+                path = $"{zonePath}.{name}";
+                return true;
+            }
+
+            if (basePolicy.TryGetProperty(name, out value))
+            {
+                path = $"$.wandering.{name}";
+                return true;
+            }
+
+            value = default;
+            path = "";
+            return false;
+        }
+
+        int every = TryPolicyField("every", out JsonElement everyEl, out _) ? everyEl.GetInt32() : 1;
+        if (every > 1 && _state.ElapsedSteps % every != 0)
+        {
+            return;
+        }
+
+        if (TryPolicyField("when", out _, out string whenPath) && !Evaluate(area, whenPath, dice).Boolean)
+        {
+            return;
+        }
+
+        decimal chance = TryPolicyField("chance", out JsonElement chanceEl, out _) ? chanceEl.GetDecimal() : 0m;
+        if (chance <= 0m || !dice.Chance(chance))
+        {
+            return;
+        }
+
+        if (TryPolicyField("event", out _, out string eventPath))
+        {
+            Chain.Run(_rules.Reference(area, eventPath), dice, facts);
+            return;
+        }
+
+        if (!TryPolicyField("encounters", out JsonElement encountersEl, out string encountersPath))
+        {
+            return;
+        }
+
+        List<(Definition Encounter, int Weight)> pool = [];
+        int totalWeight = 0;
+        for (int index = 0; index < encountersEl.GetArrayLength(); index++)
+        {
+            JsonElement entry = encountersEl[index];
+            string entryPath = $"{encountersPath}[{index}]";
+            if (entry.TryGetProperty("when", out _) && !Evaluate(area, $"{entryPath}.when", dice).Boolean)
+            {
+                continue;
+            }
+
+            Definition encounter = _rules.Reference(area, $"{entryPath}.encounter");
+            int weight = entry.TryGetProperty("weight", out JsonElement weightEl) ? weightEl.GetInt32() : 1;
+            pool.Add((encounter, weight));
+            totalWeight += weight;
+        }
+
+        if (totalWeight <= 0)
+        {
+            return;
+        }
+
+        long pick = dice.Roll(1, totalWeight);
+        Definition chosen = pool[^1].Encounter;
+        long cursor = 0;
+        foreach ((Definition encounter, int weight) in pool)
+        {
+            cursor += weight;
+            if (pick <= cursor)
+            {
+                chosen = encounter;
+                break;
+            }
+        }
+
+        Definition combat = TryPolicyField("combat", out _, out string combatPath)
+            ? _rules.Reference(area, combatPath)
+            : _rules.OfType(DefinitionTypes.Combat).Single();
+        if (Fights.StartFight(null, chosen, combat, dice, facts) is Definition next)
+        {
+            Chain.Run(next, dice, facts);
+        }
+    }
+}
