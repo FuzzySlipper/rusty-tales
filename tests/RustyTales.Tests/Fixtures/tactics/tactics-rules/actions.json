@@ -1,0 +1,101 @@
+[
+  {
+    "type": "timed_action",
+    "id": "slash",
+    "name": "Slash",
+    "uses": "blade",
+    "windup_ms": "300",
+    "commit_ms": "50",
+    "effect_ms": "100",
+    "recovery_ms": "350",
+    "cooldown_ms": "1200"
+  },
+  {
+    "type": "timed_action",
+    "id": "bash",
+    "name": "Bash",
+    "uses": "mace",
+    "windup_ms": "1000 - self.might * 20",
+    "effect_ms": "150",
+    "recovery_ms": "500",
+    "cooldown_ms": "2000"
+  },
+  {
+    "type": "timed_action",
+    "id": "parry",
+    "name": "Parry",
+    "effect_ms": "400",
+    "recovery_ms": "200",
+    "cooldown_ms": "1000",
+    "actor_cooldown_ms": "800",
+    "interrupts": ["slash", "bash"]
+  },
+  {
+    "type": "timed_action",
+    "id": "fire",
+    "name": "Fire",
+    "uses": "musket",
+    "requires": "item.state.loaded",
+    "unready": "the musket isn't loaded",
+    "windup_ms": "200",
+    "effect_ms": "100",
+    "recovery_ms": "300",
+    "commit": [ { "op": "set_item_state", "state": "loaded", "value": "false" } ],
+    "follow_ups": [ { "action": "reload", "when": "not item.state.loaded" } ]
+  },
+  {
+    "type": "timed_action",
+    "id": "reload",
+    "name": "Reload",
+    "uses": "musket",
+    "requires": "not item.state.loaded",
+    "unready": "the musket is loaded",
+    "windup_ms": "2000",
+    "recovery_ms": "400",
+    "effect": [ { "op": "set_item_state", "state": "loaded", "value": "true" } ]
+  },
+  {
+    "type": "timed_action",
+    "id": "fix_bayonet",
+    "name": "Fix bayonet",
+    "uses": "musket",
+    "requires": "not item.state.bayonet_fixed",
+    "unready": "the bayonet is already fixed",
+    "windup_ms": "600",
+    "recovery_ms": "200",
+    "interrupts": ["reload"],
+    "effect": [ { "op": "set_item_state", "state": "bayonet_fixed", "value": "true" } ]
+  },
+  {
+    "type": "timed_action",
+    "id": "unfix_bayonet",
+    "name": "Unfix bayonet",
+    "uses": "musket",
+    "requires": "item.state.bayonet_fixed",
+    "unready": "the bayonet isn't fixed",
+    "windup_ms": "400",
+    "recovery_ms": "200",
+    "effect": [ { "op": "set_item_state", "state": "bayonet_fixed", "value": "false" } ]
+  },
+  {
+    "type": "timed_action",
+    "id": "thrust",
+    "name": "Thrust",
+    "uses": "musket",
+    "requires": "item.state.bayonet_fixed",
+    "unready": "the bayonet isn't fixed",
+    "windup_ms": "250",
+    "effect_ms": "100",
+    "recovery_ms": "400",
+    "cooldown_ms": "800"
+  },
+  {
+    "type": "timed_action",
+    "id": "howl",
+    "name": "Howl",
+    "windup_ms": "500",
+    "effect_ms": "300",
+    "recovery_ms": "500",
+    "cooldown_ms": "3000"
+  }
+]

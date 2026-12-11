@@ -711,7 +711,9 @@ script decides, native supplies mechanisms.**
   It implements `ITalesDomain` and registers what it has through the same
   `DomainRegistration` the built-in domains use: definition types and checks,
   save sections, commands and gates, facts, projection slices, clock steps,
-  script surface, generator steps, renderer kinds and a spatial world.
+  script surface, generator steps, renderer kinds, a spatial world, and
+  hooks: answers to decisions another domain leaves open, such as the
+  tactics domain's interrupt and follow-up choices.
   Nothing bypasses Kernel state, saves, commands or facts.
 
 A native domain is **baked** into Tales at build time, never loaded at run

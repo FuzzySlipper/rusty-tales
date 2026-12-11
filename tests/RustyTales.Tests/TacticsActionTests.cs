@@ -1,0 +1,172 @@
+using System.Text.Json;
+using RustyTales.Cli;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Domains;
+using RustyTales.Core.Domains.Tactics;
+using RustyTales.Core.Modules;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
+
+namespace RustyTales.Tests;
+
+/// <summary>
+/// The tactics domain's second slice (action timelines, cooldowns, interrupts,
+/// follow-ups and phase facts) on the crawler and squad skirmish fixtures in
+/// <c>Fixtures/tactics</c>.
+/// </summary>
+public sealed class TacticsActionTests
+{
+    private static string Fixtures => TacticsMovementTests.Fixtures;
+
+    private static string Crawler => TacticsMovementTests.Crawler;
+
+    private static string Skirmish => Path.Combine(Fixtures, "tactics-skirmish");
+
+    private static string CrawlerActions => CampaignTests.Script("tactics-crawler-actions.script");
+
+    private static string SkirmishScript => CampaignTests.Script("tactics-skirmish.script");
+
+    [Fact]
+    public void TheCrawlerAttacksWithWindupRecoveryCooldownsAndInterrupts()
+    {
+        using TempModules scratch = new();
+        Golden.Verify("tactics-crawler-actions.txt", CliTranscript.Run(scratch.Root,
+            ["play", "--campaign", Crawler, "--modules", Fixtures, "--seed", "1", "--script", CrawlerActions]));
+    }
+
+    [Fact]
+    public void TheSquadFiresReloadsAndFixesBayonets()
+    {
+        using TempModules scratch = new();
+        Golden.Verify("tactics-skirmish-play.txt", CliTranscript.Run(scratch.Root,
+            ["module", "validate", Skirmish, "--modules", Fixtures],
+            ["play", "--campaign", Skirmish, "--modules", Fixtures, "--seed", "1", "--script", SkirmishScript]));
+    }
+
+    [Theory]
+    [InlineData("crawler", "wait 200ms", "windup")]
+    [InlineData("crawler", "wait 400ms", "recovery")]
+    [InlineData("skirmish", "act fix_bayonet 1", "windup")]
+    [InlineData("skirmish", "wait 500ms", "recovery")]
+    public void ASaveTakenMidActionResumesExactly(string fixture, string splitAfter, string phase)
+    {
+        (string campaign, string script) = fixture == "crawler" ? (Crawler, CrawlerActions) : (Skirmish, SkirmishScript);
+        using TempModules scratch = new();
+        string[] lines = File.ReadAllLines(script).Where(line => line.Length > 0 && !line.StartsWith('#')).ToArray();
+        int split = Array.IndexOf(lines, splitAfter) + 1;
+        Assert.True(split > 0);
+        File.WriteAllLines(Path.Combine(scratch.Root, "first.script"), lines[..split]);
+        File.WriteAllLines(Path.Combine(scratch.Root, "second.script"), lines[split..]);
+
+        JsonElement whole = TacticsMovementTests.Play(scratch, "--campaign", campaign, "--seed", "1", "--script", script, "--save", "whole.json");
+        TacticsMovementTests.Play(scratch, "--campaign", campaign, "--seed", "1", "--script", "first.script", "--save", "half.json");
+        string half = File.ReadAllText(Path.Combine(scratch.Root, "half.json"));
+        Assert.Contains($"\"phase\": \"{phase}\"", half, StringComparison.Ordinal);
+        JsonElement resumed = TacticsMovementTests.Play(scratch, "--campaign", campaign, "--load", "half.json", "--script", "second.script", "--save", "resumed.json");
+
+        List<string> resumedSteps = TacticsMovementTests.Steps(resumed);
+        Assert.Equal(TacticsMovementTests.Steps(whole).TakeLast(resumedSteps.Count).ToList(), resumedSteps);
+        Assert.Equal(File.ReadAllText(Path.Combine(scratch.Root, "whole.json")), File.ReadAllText(Path.Combine(scratch.Root, "resumed.json")));
+    }
+
+    [Theory]
+    [InlineData("crawler")]
+    [InlineData("skirmish")]
+    public void ActionsRunTheSameHoweverTimeIsChunked(string fixture)
+    {
+        (string campaign, string script) = fixture == "crawler" ? (Crawler, CrawlerActions) : (Skirmish, SkirmishScript);
+        string whole = TacticsMovementTests.Run(ms => [ms], script, campaign);
+        Assert.Contains("is cut short in its windup", whole, StringComparison.Ordinal);
+        Assert.Equal(whole, TacticsMovementTests.Run(ms => Enumerable.Repeat(1, ms), script, campaign));
+        Assert.Equal(whole, TacticsMovementTests.Run(ms => TacticsMovementTests.Frames(ms, 30), script, campaign));
+        Assert.Equal(whole, TacticsMovementTests.Run(ms => TacticsMovementTests.Frames(ms, 60), script, campaign));
+    }
+
+    [Fact]
+    public void HooksRegisteredInCSharpDecideInterruptsAndFollowUps()
+    {
+        (_, CampaignRunner runner) = TacticsMovementTests.Start(Skirmish, domains: TalesDomains.Build([new SteadyDrill()]));
+
+        // Hale's shot is followed by nothing: the drill's hook declines the reload.
+        List<PlayFact> facts = [.. runner.Execute("act fire 1", DeterministicRandom.Shared), .. runner.Advance(700, DeterministicRandom.Shared)];
+        Assert.Contains(facts.OfType<ActionDoneFact>(), done => done.Action == "tactics-rules:fire");
+        Assert.DoesNotContain(facts.OfType<ActionPhaseFact>(), phase => phase.FollowUp);
+
+        // The drill also forbids cutting a reload short, so fixing a bayonet finds Hale busy.
+        runner.Execute("act reload 1", DeterministicRandom.Shared);
+        RefusedFact busy = Assert.Single(runner.Execute("act fix_bayonet 1", DeterministicRandom.Shared).OfType<RefusedFact>());
+        Assert.Contains("Hale is busy: Reload windup", busy.Describe(), StringComparison.Ordinal);
+
+        // Without the drill, the data rules decide: the reload follows and the bayonet cuts it short.
+        (_, CampaignRunner plain) = TacticsMovementTests.Start(Skirmish);
+        List<PlayFact> plainFacts = [.. plain.Execute("act fire 1", DeterministicRandom.Shared), .. plain.Advance(700, DeterministicRandom.Shared)];
+        Assert.Contains(plainFacts.OfType<ActionPhaseFact>(), phase => phase.FollowUp && phase.Action == "tactics-rules:reload");
+        Assert.Single(plain.Execute("act fix_bayonet 1", DeterministicRandom.Shared).OfType<ActionInterruptedFact>());
+    }
+
+    [Fact]
+    public void TheRegistryRefusesAHookForAPointNoDomainDeclares()
+    {
+        HookPoint<string, string> nowhere = new("nowhere", "Nothing declares this.");
+        InvalidOperationException problem = Assert.Throws<InvalidOperationException>(() => DomainRegistry.Build([new Stray(nowhere)]));
+        Assert.Contains("which no registered domain declares", problem.Message, StringComparison.Ordinal);
+        Assert.Contains("hook points", Schema("domains"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ABodyThatIsntThePartyActsWithoutItemsOrOperations()
+    {
+        using TempModules modules = new();
+        TacticsMovementTests.CopyFixtures(modules);
+        string bodies = Path.Combine(modules.Root, "tactics-rules", "bodies.json");
+        File.WriteAllText(bodies, File.ReadAllText(bodies).Replace("\"actions\": [\"howl\"]", "\"actions\": [\"howl\", \"fire\"]", StringComparison.Ordinal));
+        ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "tactics-skirmish"), [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        string report = TacticsMovementTests.Report(set);
+        Assert.Contains("tactics.actions", report, StringComparison.Ordinal);
+        Assert.Contains("'Raider' isn't the party", report, StringComparison.Ordinal);
+        Assert.Contains("uses a musket", report, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SchemaDescribesTimedActionsAndTheInterruptEvent()
+    {
+        string timed = Schema("timed_action");
+        Assert.Contains("windup", timed, StringComparison.Ordinal);
+        Assert.Contains("follow_ups", timed, StringComparison.Ordinal);
+        Assert.Contains("interrupt:", Schema("events"), StringComparison.Ordinal);
+        Assert.Contains("act <action> [actor]", Schema("domains"), StringComparison.Ordinal);
+    }
+
+    private static string Schema(string topic)
+    {
+        using StringWriter output = new();
+        Assert.Equal(TalesCli.Ok, TalesCli.Run(["schema", topic], output, Rules.RepositoryRoot));
+        return output.ToString();
+    }
+
+    /// <summary>A native-style domain that answers the tactics hooks in C#: a reload is never cut short, and nothing follows a shot.</summary>
+    private sealed class SteadyDrill : ITalesDomain
+    {
+        public string Id => "steady-drill";
+
+        public string Description => "Test drill: reloads finish, and shots aren't followed up.";
+
+        public void Register(DomainRegistration domain)
+        {
+            domain.Hook(TacticsHooks.Interrupt, "steady.reload", "A reload is never cut short by another action.", (_, query) =>
+                query.Action == "tactics-rules:reload" && query.Cause == "action" ? new InterruptAnswer(false) : null);
+            domain.Hook(TacticsHooks.FollowUp, "steady.no-follow-up", "Nothing follows a shot.", (_, query) =>
+                query.Action == "tactics-rules:fire" ? new FollowUpAnswer(null) : null);
+        }
+    }
+
+    private sealed class Stray(HookPoint<string, string> point) : ITalesDomain
+    {
+        public string Id => "stray";
+
+        public string Description => "Test: a hook for an undeclared point.";
+
+        public void Register(DomainRegistration domain) => domain.Hook(point, "stray.hook", "Answers nothing.", (_, _) => null);
+    }
+}

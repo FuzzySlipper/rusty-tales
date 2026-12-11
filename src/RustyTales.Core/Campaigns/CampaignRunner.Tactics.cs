@@ -1,4 +1,7 @@
+using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Rules;
+using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Grids;
 using RustyTales.Kernel.Random;
@@ -9,7 +12,8 @@ namespace RustyTales.Core.Campaigns;
 /// What the tactics domain (<see cref="Domains.Tactics.TacticsDomain"/>) asks of the
 /// campaign: whether a cell edge lets a body start a step, and the party's own
 /// step when a party body's timed move commits, so doors, triggers and the map
-/// behave as they do for an ordinary step.
+/// behave as they do for an ordinary step; and a timed action's expressions and
+/// operations, read and run for the party member who acts.
 /// </summary>
 public sealed partial class CampaignRunner
 {
@@ -56,5 +60,42 @@ public sealed partial class CampaignRunner
     {
         _state.Facing = facing;
         ClearPresentation();
+    }
+
+    /// <summary>
+    /// The expression at <paramref name="path"/> of <paramref name="owner"/>, read with
+    /// <paramref name="self"/> (a party member, or null for a body acting as itself) and
+    /// <paramref name="item"/> (the copy it acts with).
+    /// </summary>
+    internal Value TacticalValue(Definition owner, string path, Character? self, ItemCopy? item, DiceRoller dice)
+    {
+        Scope scope = SceneScope(self?.ToCreature()) with { Item = item };
+        return new Evaluator(_rules, dice).Evaluate(_rules.Expression(owner, path), scope);
+    }
+
+    /// <summary>
+    /// Runs the operations at <paramref name="path"/> of <paramref name="owner"/> on
+    /// <paramref name="member"/>, with item the copy in its equipment slot
+    /// <paramref name="itemSlot"/> (null: none). set_item_state changes that copy.
+    /// </summary>
+    internal void TacticalOperations(Definition owner, string path, Character member, int? itemSlot, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (!owner.Json.TryGetProperty(path[2..], out System.Text.Json.JsonElement operations))
+        {
+            return;
+        }
+
+        int index = _state.Party.IndexOf(member) + 1;
+        HeldItem? held = null;
+        if (itemSlot is int slot && slot < member.Equipment.Count)
+        {
+            Definition used = member.Equipment[slot];
+            held = new HeldItem(
+                () => slot < member.Equipment.Count && member.Equipment[slot] == used ? member.Equipment.CopyAt(slot) : null,
+                changed => member.Equipment.SetCopy(slot, changed),
+                member.Equipment.CopyAt(slot));
+        }
+
+        ApplySceneOperations(owner, path, operations, member, index, dice, facts, null, item: held);
     }
 }

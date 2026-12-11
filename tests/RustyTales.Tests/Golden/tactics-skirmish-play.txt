@@ -1,0 +1,204 @@
+$ tales module validate tests/RustyTales.Tests/Fixtures/tactics/tactics-skirmish --modules tests/RustyTales.Tests/Fixtures/tactics
+ok: tactics-skirmish 0.1.0 (campaign) with 2 required modules is valid.
+[exit 0]
+
+$ tales play --campaign tests/RustyTales.Tests/Fixtures/tactics/tactics-skirmish --modules tests/RustyTales.Tests/Fixtures/tactics --seed 1 --script tests/RustyTales.Tests/Fixtures/scripts/tactics-skirmish.script
+seed 1
+  The party is in Hedge field at [0, 1], facing east.
+> ready
+  Readiness at 0 ms:
+  Raider (raider): idle
+    Howl: ready
+  Hale (squad): idle
+    Fire: ready
+    Reload: the musket is loaded
+    Fix bayonet: ready
+    Unfix bayonet: the bayonet isn't fixed
+    Thrust: the bayonet isn't fixed
+  Pike (squad): idle
+    Fire: ready
+    Reload: the musket is loaded
+    Fix bayonet: ready
+    Unfix bayonet: the bayonet isn't fixed
+    Thrust: the bayonet isn't fixed
+  Rook (squad): idle
+    Fire: ready
+    Reload: the musket is loaded
+    Fix bayonet: ready
+    Unfix bayonet: the bayonet isn't fixed
+    Thrust: the bayonet isn't fixed
+> act fire 1
+  Hale's Fire: windup (0-200 ms).
+> act fire 2
+  Pike's Fire: windup (0-200 ms).
+> act reload 3
+  Can't: Rook can't Reload: the musket is loaded.
+> wait 700ms
+  Raider steps from [4, 1] to [3, 1] (0-450 ms).
+  Hale's Fire: commit (200-200 ms).
+  Hale's Musket: loaded is now false.
+  Hale's Fire: effect (200-300 ms).
+  Pike's Fire: commit (200-200 ms).
+  Pike's Musket: loaded is now false.
+  Pike's Fire: effect (200-300 ms).
+  Hale's Fire: recovery (300-600 ms).
+  Pike's Fire: recovery (300-600 ms).
+  Raider reaches [3, 1] at 450 ms.
+  Raider steps from [3, 1] to [3, 0] (460-910 ms).
+  Hale finishes Fire at 600 ms.
+  Hale goes on to Reload: windup (600-2600 ms).
+  Pike finishes Fire at 600 ms.
+  Pike goes on to Reload: windup (600-2600 ms).
+> ready
+  Readiness at 700 ms:
+  Raider (raider): idle
+    Howl: ready
+  Hale (squad): Reload windup until 2600 ms, done at 3000 ms
+    Fire: the musket isn't loaded
+    Reload: busy until 3000 ms
+    Fix bayonet: ready
+    Unfix bayonet: the bayonet isn't fixed
+    Thrust: the bayonet isn't fixed
+  Pike (squad): Reload windup until 2600 ms, done at 3000 ms
+    Fire: the musket isn't loaded
+    Reload: busy until 3000 ms
+    Fix bayonet: ready
+    Unfix bayonet: the bayonet isn't fixed
+    Thrust: the bayonet isn't fixed
+  Rook (squad): idle
+    Fire: ready
+    Reload: the musket is loaded
+    Fix bayonet: ready
+    Unfix bayonet: the bayonet isn't fixed
+    Thrust: the bayonet isn't fixed
+> act fix_bayonet 1
+  Hale's Reload is cut short in its windup at 700 ms (action: tactics-rules:fix_bayonet).
+  Hale's Fix bayonet: windup (700-1300 ms).
+> wait 1s
+  Raider reaches [3, 0] at 910 ms.
+  Raider steps from [3, 0] to [4, 0] (920-1370 ms).
+  Hale's Fix bayonet: commit (1300-1300 ms).
+  Hale's Fix bayonet: effect (1300-1300 ms).
+  Hale's Musket: bayonet_fixed is now true.
+  Hale's Fix bayonet: recovery (1300-1500 ms).
+  Raider reaches [4, 0] at 1370 ms.
+  Raider steps from [4, 0] to [4, 1] (1380-1830 ms).
+  Hale finishes Fix bayonet at 1500 ms.
+> ready
+  Readiness at 1700 ms:
+  Raider (raider): idle
+    Howl: ready
+  Hale (squad): idle
+    Fire: the musket isn't loaded
+    Reload: ready
+    Fix bayonet: the bayonet is already fixed
+    Unfix bayonet: ready
+    Thrust: ready
+  Pike (squad): Reload windup until 2600 ms, done at 3000 ms
+    Fire: the musket isn't loaded
+    Reload: busy until 3000 ms
+    Fix bayonet: ready
+    Unfix bayonet: the bayonet isn't fixed
+    Thrust: the bayonet isn't fixed
+  Rook (squad): idle
+    Fire: ready
+    Reload: the musket is loaded
+    Fix bayonet: ready
+    Unfix bayonet: the bayonet isn't fixed
+    Thrust: the bayonet isn't fixed
+> act thrust 1
+  Hale's Thrust: windup (1700-1950 ms).
+> act fire 1
+  Can't: Hale can't Fire: the musket isn't loaded.
+> wait 800ms
+  Raider reaches [4, 1] at 1830 ms.
+  Raider steps from [4, 1] to [3, 1] (1840-2290 ms).
+  Hale's Thrust: commit (1950-1950 ms).
+  Hale's Thrust: effect (1950-2050 ms).
+  Hale's Thrust: recovery (2050-2450 ms).
+  Raider reaches [3, 1] at 2290 ms.
+  Raider steps from [3, 1] to [3, 0] (2300-2750 ms).
+  Hale finishes Thrust at 2450 ms.
+> act thrust 1
+  Can't: Hale can't Thrust: cooling down until 2750 ms.
+> act reload 1
+  Hale's Reload: windup (2500-4500 ms).
+> act fire 3
+  Rook's Fire: windup (2500-2700 ms).
+> wait 500ms
+  Pike's Reload: commit (2600-2600 ms).
+  Pike's Reload: effect (2600-2600 ms).
+  Pike's Musket: loaded is now true.
+  Pike's Reload: recovery (2600-3000 ms).
+  Rook's Fire: commit (2700-2700 ms).
+  Rook's Musket: loaded is now false.
+  Rook's Fire: effect (2700-2800 ms).
+  Raider reaches [3, 0] at 2750 ms.
+  Raider steps from [3, 0] to [4, 0] (2760-3210 ms).
+  Rook's Fire: recovery (2800-3100 ms).
+  Pike finishes Reload at 3000 ms.
+> interrupt hale
+  Hale's Reload is cut short in its windup at 3000 ms (order).
+> ready
+  Readiness at 3000 ms:
+  Raider (raider): idle
+    Howl: ready
+  Hale (squad): idle
+    Fire: the musket isn't loaded
+    Reload: ready
+    Fix bayonet: the bayonet is already fixed
+    Unfix bayonet: ready
+    Thrust: ready
+  Pike (squad): idle
+    Fire: ready
+    Reload: the musket is loaded
+    Fix bayonet: ready
+    Unfix bayonet: the bayonet isn't fixed
+    Thrust: the bayonet isn't fixed
+  Rook (squad): Fire recovery until 3100 ms, done at 3100 ms
+    Fire: the musket isn't loaded
+    Reload: busy until 3100 ms
+    Fix bayonet: busy until 3100 ms
+    Unfix bayonet: the bayonet isn't fixed
+    Thrust: the bayonet isn't fixed
+> wait 2200ms
+  Rook finishes Fire at 3100 ms.
+  Rook goes on to Reload: windup (3100-5100 ms).
+  Raider reaches [4, 0] at 3210 ms.
+  Raider steps from [4, 0] to [4, 1] (3220-3670 ms).
+  Raider reaches [4, 1] at 3670 ms.
+  Raider steps from [4, 1] to [3, 1] (3680-4130 ms).
+  Raider reaches [3, 1] at 4130 ms.
+  Raider steps from [3, 1] to [3, 0] (4140-4590 ms).
+  Raider reaches [3, 0] at 4590 ms.
+  Raider steps from [3, 0] to [4, 0] (4600-5050 ms).
+  Raider reaches [4, 0] at 5050 ms.
+  Raider steps from [4, 0] to [4, 1] (5060-5510 ms).
+  Rook's Reload: commit (5100-5100 ms).
+  Rook's Reload: effect (5100-5100 ms).
+  Rook's Musket: loaded is now true.
+  Rook's Reload: recovery (5100-5500 ms).
+> ready
+  Readiness at 5200 ms:
+  Raider (raider): idle
+    Howl: ready
+  Hale (squad): idle
+    Fire: the musket isn't loaded
+    Reload: ready
+    Fix bayonet: the bayonet is already fixed
+    Unfix bayonet: ready
+    Thrust: ready
+  Pike (squad): idle
+    Fire: ready
+    Reload: the musket is loaded
+    Fix bayonet: ready
+    Unfix bayonet: the bayonet isn't fixed
+    Thrust: the bayonet isn't fixed
+  Rook (squad): Reload recovery until 5500 ms, done at 5500 ms
+    Fire: busy until 5500 ms
+    Reload: the musket is loaded
+    Fix bayonet: busy until 5500 ms
+    Unfix bayonet: the bayonet isn't fixed
+    Thrust: the bayonet isn't fixed
+[exit 0]
+

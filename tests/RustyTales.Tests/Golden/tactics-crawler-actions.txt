@@ -1,0 +1,138 @@
+$ tales play --campaign tests/RustyTales.Tests/Fixtures/tactics/tactics-crawler --modules tests/RustyTales.Tests/Fixtures/tactics --seed 1 --script tests/RustyTales.Tests/Fixtures/scripts/tactics-crawler-actions.script
+seed 1
+  The party is in Crypt at [0, 0], facing east.
+> ready
+  Readiness at 0 ms:
+  Ada (party): idle
+    Slash: ready
+    Bash: no mace equipped
+    Parry: ready
+  Brom (party): idle
+    Slash: no blade equipped
+    Bash: ready
+    Parry: ready
+> act slash ada
+  Ada's Slash: windup (0-300 ms).
+> act bash brom
+  Brom's Bash: windup (0-760 ms).
+> act slash ada
+  Can't: Ada is busy: Slash windup until 300 ms.
+> wait 200ms
+  Bone guard steps from [4, 0] to [4, 1] (0-600 ms).
+  Rat steps from [1, 1] to [2, 1] (0-300 ms).
+  Skeleton waits for [2, 1] at 0 ms: Rat is taking [2, 1].
+> ready
+  Readiness at 200 ms:
+  Ada (party): Slash windup until 300 ms, done at 800 ms
+    Slash: busy until 800 ms
+    Bash: no mace equipped
+    Parry: ready
+  Brom (party): Bash windup until 760 ms, done at 1410 ms
+    Slash: no blade equipped
+    Bash: busy until 1410 ms
+    Parry: ready
+> strafe right
+  The party steps from [0, 0] to [0, 1] (200-600 ms).
+> wait 400ms
+  Ada's Slash: commit (300-350 ms).
+  Rat reaches [2, 1] at 300 ms.
+  Rat steps from [2, 1] to [1, 1] (300-600 ms).
+  Ada's Slash: effect (350-450 ms).
+  Ada's Slash: recovery (450-800 ms).
+  Bone guard reaches [4, 1] at 600 ms.
+  The party moves to [0, 1], facing east.
+  A loose flagstone tips underfoot!
+  Brom's Bash is cut short in its windup at 600 ms (event: tactics-crawler:loose_stone).
+  The party reaches [0, 1] at 600 ms.
+  Rat reaches [1, 1] at 600 ms.
+> ready
+  Readiness at 600 ms:
+  Ada (party): Slash recovery until 800 ms, done at 800 ms
+    Slash: cooling down until 1500 ms
+    Bash: no mace equipped
+    Parry: busy until 800 ms
+  Brom (party): idle
+    Slash: no blade equipped
+    Bash: ready
+    Parry: ready
+> interrupt ada
+  Can't: Ada can't stop now: the action is in its recovery.
+> act slash ada
+  Can't: Ada can't Slash: cooling down until 1500 ms.
+> act bash brom
+  Brom's Bash: windup (600-1360 ms).
+> wait 100ms
+  Skeleton steps from [3, 1] to [2, 1] (600-1200 ms).
+  Bone guard steps from [4, 1] to [5, 1] (600-1200 ms).
+  Rat waits for [2, 1] at 600 ms: Skeleton is taking [2, 1].
+> act parry brom
+  Brom's Bash is cut short in its windup at 700 ms (action: tactics-rules:parry).
+  Brom's Parry: windup (700-700 ms).
+> wait 300ms
+  Brom's Parry: commit (700-700 ms).
+  Brom's Parry: effect (700-1100 ms).
+  Ada finishes Slash at 800 ms.
+> act bash brom
+  Can't: Brom can't Bash: acts again at 1500 ms.
+> wait 1s
+  Brom's Parry: recovery (1100-1300 ms).
+  Bone guard reaches [5, 1] at 1200 ms.
+  Skeleton reaches [2, 1] at 1200 ms.
+  Bone guard steps from [5, 1] to [5, 0] (1200-1800 ms).
+  Skeleton steps from [2, 1] to [3, 1] (1200-1800 ms).
+  Brom finishes Parry at 1300 ms.
+  Bone guard reaches [5, 0] at 1800 ms.
+  Skeleton reaches [3, 1] at 1800 ms.
+  Rat steps from [1, 1] to [2, 1] (1800-2100 ms).
+  Bone guard steps from [5, 0] to [4, 0] (1800-2400 ms).
+  Skeleton waits for [2, 1] at 1800 ms: Rat is taking [2, 1].
+> ready
+  Readiness at 2000 ms:
+  Ada (party): idle
+    Slash: ready
+    Bash: no mace equipped
+    Parry: ready
+  Brom (party): idle
+    Slash: no blade equipped
+    Bash: ready
+    Parry: ready
+> wait 1s
+  Rat reaches [2, 1] at 2100 ms.
+  Rat steps from [2, 1] to [1, 1] (2100-2400 ms).
+  Bone guard reaches [4, 0] at 2400 ms.
+  Rat reaches [1, 1] at 2400 ms.
+  Skeleton steps from [3, 1] to [2, 1] (2400-3000 ms).
+  Bone guard steps from [4, 0] to [4, 1] (2400-3000 ms).
+  Rat waits for [2, 1] at 2400 ms: Skeleton is taking [2, 1].
+  Bone guard reaches [4, 1] at 3000 ms.
+  Skeleton reaches [2, 1] at 3000 ms.
+> act slash
+  Can't: name who acts: Ada, Brom.
+> act slash ada
+  Ada's Slash: windup (3000-3300 ms).
+> wait 1s
+  Bone guard steps from [4, 1] to [5, 1] (3000-3600 ms).
+  Skeleton steps from [2, 1] to [3, 1] (3000-3600 ms).
+  Ada's Slash: commit (3300-3350 ms).
+  Ada's Slash: effect (3350-3450 ms).
+  Ada's Slash: recovery (3450-3800 ms).
+  Bone guard reaches [5, 1] at 3600 ms.
+  Skeleton reaches [3, 1] at 3600 ms.
+  Rat steps from [1, 1] to [2, 1] (3600-3900 ms).
+  Bone guard steps from [5, 1] to [5, 0] (3600-4200 ms).
+  Skeleton waits for [2, 1] at 3600 ms: Rat is taking [2, 1].
+  Ada finishes Slash at 3800 ms.
+  Rat reaches [2, 1] at 3900 ms.
+  Rat steps from [2, 1] to [1, 1] (3900-4200 ms).
+> ready
+  Readiness at 4000 ms:
+  Ada (party): idle
+    Slash: cooling down until 4500 ms
+    Bash: no mace equipped
+    Parry: ready
+  Brom (party): idle
+    Slash: no blade equipped
+    Bash: ready
+    Parry: ready
+[exit 0]
+

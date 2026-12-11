@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "id": "tactics-skirmish",
+  "kind": "campaign",
+  "version": "0.1.0",
+  "title": "Tactics skirmish (test fixture)",
+  "requires": [
+    {
+      "id": "tactics-rules",
+      "version": "^0.1.0"
+    },
+    {
+      "id": "placeholder-art",
+      "version": "^0.1.0"
+    }
+  ],
+  "provenance": "Original test fixture: a musket squad that fires, reloads and fixes bayonets in real time."
+}

@@ -1,4 +1,5 @@
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
@@ -45,6 +46,9 @@ public sealed class CampaignContext(CampaignRunner runner, DiceRoller? dice, Lis
 
     /// <summary>The party's own step toward <paramref name="direction"/> (doors, triggers, the map); whether it now stands on the next cell.</summary>
     public bool StepParty(Facing direction) => runner.StepParty(direction, Dice, FactList);
+
+    /// <summary>Runs the operations at <paramref name="path"/> of <paramref name="owner"/> on a party member, with item the copy in its equipment slot <paramref name="itemSlot"/>.</summary>
+    public void RunOperations(Definition owner, string path, Character member, int? itemSlot) => runner.TacticalOperations(owner, path, member, itemSlot, Dice, FactList);
 
     /// <summary>Sends a wiped party to the nearest tavern, as every command that can empty the party does.</summary>
     public void EnsureEmptyPartyWipeFallback() => runner.EnsureEmptyPartyWipeFallback(runner.State.Area, Dice, FactList);

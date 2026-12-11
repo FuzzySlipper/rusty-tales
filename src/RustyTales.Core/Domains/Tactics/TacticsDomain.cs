@@ -27,7 +27,7 @@ public sealed class TacticsDomain : ITalesDomain
 
     public string Id => "tactics";
 
-    public string Description => "Real-time tactics on the grid: bodies with timed steps, turns and dodges, reserved destination cells, facing, slot layouts for shared cells, and knockback.";
+    public string Description => "Real-time tactics on the grid: bodies with timed steps, turns and dodges, reserved destination cells, facing, slot layouts for shared cells and knockback; actors' timed actions with windup, commit, effect and recovery, cooldowns, interrupts and follow-ups.";
 
     public static TacticsState StateOf(DomainState state) => state.Get(Section);
 
@@ -36,11 +36,14 @@ public sealed class TacticsDomain : ITalesDomain
         domain.DefinitionType(TacticsTypes.SlotLayout);
         domain.DefinitionType(TacticsTypes.Body);
         domain.DefinitionType(TacticsTypes.Tactics);
+        domain.DefinitionType(TacticsActionTypes.TimedAction);
         domain.ReadCheck(TacticsTypes.SlotLayout.Name, null, "slot_layout.slots", CheckLayout);
         domain.ReadCheck(TacticsTypes.Body.Name, null, "body.timing", CheckBody);
         domain.ReadCheck(TacticsTypes.Tactics.Name, null, "tactics.bodies", CheckTactics);
         domain.SetCheck("tactics.area", CheckAreas);
+        domain.SetCheck("tactics.actions", CheckActions);
         domain.Kind(new DefinitionKind("event", TacticsTypes.Knockback, Knockback));
+        domain.Kind(new DefinitionKind("event", TacticsActionTypes.Interrupt, InterruptEvent));
         domain.StateSection(Section);
         foreach (ICommand command in TacticsCommands.All)
         {
@@ -49,12 +52,21 @@ public sealed class TacticsDomain : ITalesDomain
 
         domain.ClockStep(new ClockStep(ClockPhase.Input, "tactics.held", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.Step * tick.StepMs)?.Held(tick.Held)));
         domain.ClockStep(new ClockStep(ClockPhase.Ai, "tactics.routes", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.Step * tick.StepMs)?.WalkRoutes()));
+        domain.ClockStep(new ClockStep(ClockPhase.Actions, "tactics.act", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.Step * tick.StepMs)?.Act(tick.EndMs)));
         domain.ClockStep(new ClockStep(ClockPhase.Movement, "tactics.move", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.Step * tick.StepMs)?.Move(tick.EndMs)));
         domain.Fact("body_motion", "A body starts a step, dodge, turn or knockback: from and to (cell, facing, slots), start_ms and duration_ms in game milliseconds.");
         domain.Fact("body_arrived", "A body's step, dodge or turn committed at at_ms; it stands at its new cell, facing and slots.");
         domain.Fact("body_cancelled", "A body's motion was cut short before it committed (blocked, knockback, moved); it stays where it started.");
         domain.Fact("body_blocked", "A body walking a route waits for a cell another body holds.");
         domain.Fact("bodies", "Where every body of the area stands, and what each is doing (the bodies command).");
+        domain.Fact("action_phase", "An actor's timed action enters a phase (windup, commit, effect, recovery): start_ms and duration_ms in game milliseconds, and whether it is a follow-up.");
+        domain.Fact("action_done", "An actor's timed action finished its recovery at at_ms.");
+        domain.Fact("action_interrupted", "An actor's timed action was cut short in a phase (cause: action, knockback, event, order or item); it has no further effect.");
+        domain.Fact("readiness", "What each actor is doing, and which of its actions it may start now or why not (the ready command).");
+        domain.HookPoint(TacticsHooks.Interrupt);
+        domain.HookPoint(TacticsHooks.FollowUp);
+        domain.Hook(TacticsHooks.Interrupt, "tactics.interrupt.data", "The action's data: cut short in a phase it lists as interruptible, by an action that lists it in interrupts.", (_, query) => new InterruptAnswer(query.ByData));
+        domain.Hook(TacticsHooks.FollowUp, "tactics.follow_up.data", "The action's data: the first ready follow-up, in the order follow_ups lists them.", (_, query) => new FollowUpAnswer(query.Ready.Count > 0 ? query.Ready[0] : null));
         domain.ProjectionSlice(new ProjectionSlice("tactics", context => Project(CampaignContext.Of(context))));
     }
 
@@ -81,6 +93,46 @@ public sealed class TacticsDomain : ITalesDomain
                 ["facing"] = Facings.Name(body.Facing),
                 ["slots"] = new JsonArray(body.Slots.Select(slot => (JsonNode)slot).ToArray()),
             };
+            JsonArray actors = [];
+            foreach ((string actorId, ActorState actor) in body.Actors)
+            {
+                JsonObject actorEntry = new() { ["id"] = actorId };
+                if (actor.Action is RunningAction running)
+                {
+                    actorEntry["action"] = new JsonObject
+                    {
+                        ["id"] = running.Action,
+                        ["phase"] = running.PhaseName,
+                        ["phase_start_ms"] = running.PhaseStartMs,
+                        ["phase_end_ms"] = running.PhaseEndMs,
+                        ["end_ms"] = running.EndMs,
+                    };
+                }
+
+                if (actor.Cooldowns.Count > 0)
+                {
+                    JsonObject cooldowns = [];
+                    foreach ((string action, long until) in actor.Cooldowns)
+                    {
+                        cooldowns[action] = until;
+                    }
+
+                    actorEntry["cooldowns"] = cooldowns;
+                }
+
+                if (actor.ReadyMs > 0)
+                {
+                    actorEntry["ready_ms"] = actor.ReadyMs;
+                }
+
+                actors.Add(actorEntry);
+            }
+
+            if (actors.Count > 0)
+            {
+                entry["actors"] = actors;
+            }
+
             if (body.Motion is BodyMotion motion)
             {
                 entry["motion"] = new JsonObject
@@ -120,6 +172,50 @@ public sealed class TacticsDomain : ITalesDomain
         TacticsState state = StateOf(context.State);
         TacticalWorld.Open(campaign, state.NowMs)?.Knockback(DefinitionJson.Text(evt, "body")!, direction, duration);
         return campaign.Next((Definition)evt, "$.next");
+    }
+
+    private static IDefinition? InterruptEvent(DomainContext context, IDefinition evt)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        if (DefinitionJson.Text(evt, "text") is string text)
+        {
+            context.Emit(new TextFact(text));
+        }
+
+        if (TacticalWorld.Open(campaign, StateOf(context.State).NowMs) is TacticalWorld world && world.Body(DefinitionJson.Text(evt, "body")!) is TacticalBody body)
+        {
+            world.Interrupt(body, DefinitionJson.Text(evt, "actor"), "event", evt.QualifiedId);
+        }
+
+        return campaign.Next((Definition)evt, "$.next");
+    }
+
+    /// <summary>A body that isn't the party acts with no party member: its actions use no item and run no operations.</summary>
+    private static void CheckActions(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
+    {
+        foreach (IDefinition tactics in definitions.OfType(TacticsTypes.Tactics.Name))
+        {
+            TacticsArea setup = TacticsArea.Read(definitions, tactics, definitions.Reference(tactics, "$.area"));
+            for (int index = 0; index < setup.Placements.Count; index++)
+            {
+                BodyPlacement placement = setup.Placements[index];
+                if (placement.Party)
+                {
+                    continue;
+                }
+
+                foreach (TimedAction action in TimedAction.Of(definitions, placement.Body).Where(action => action.Uses is not null || action.RunsOperations))
+                {
+                    (string module, string file, string jsonPath) = tactics.DiagnosticLocation($"$.bodies[{index}].body");
+                    report(new ModuleDiagnostic(
+                        "tactics.actions",
+                        $"'{placement.Name}' isn't the party, so it acts with no party member, but its body lists '{action.Id}', which {(action.Uses is not null ? $"uses a {action.Uses}" : "runs commit or effect operations")}. Give a body that isn't the party actions without uses, commit or effect (an event can carry the effect).",
+                        module,
+                        file,
+                        jsonPath));
+                }
+            }
+        }
     }
 
     private static void CheckLayout(IDefinition layout, Action<string, string> report)

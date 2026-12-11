@@ -16,7 +16,9 @@
       { "id": "south", "slots": ["sw", "se"] }
     ]
   },
-  { "type": "body", "id": "party", "name": "The party", "size": 4, "faction": "party", "step_ms": 400, "turn_ms": 200, "dodge_ms": 240 },
+  { "type": "body", "id": "party", "name": "The party", "size": 4, "faction": "party", "step_ms": 400, "turn_ms": 200, "dodge_ms": 240, "actions": ["slash", "bash", "parry"] },
+  { "type": "body", "id": "squad", "name": "The squad", "size": 4, "faction": "party", "step_ms": 500, "turn_ms": 250, "actions": ["fire", "reload", "fix_bayonet", "unfix_bayonet", "thrust"] },
+  { "type": "body", "id": "raider", "name": "Raider", "size": 1, "faction": "raiders", "step_ms": 450, "turn_ms": 150, "actions": ["howl"] },
   { "type": "body", "id": "skeleton", "name": "Skeleton", "size": 2, "faction": "dead", "step_ms": 600, "turn_ms": 300 },
   { "type": "body", "id": "rat", "name": "Rat", "size": 1, "faction": "vermin", "step_ms": 300, "turn_ms": 100, "dodge_ms": 150 }
 ]

@@ -34,6 +34,8 @@ public sealed class DomainRegistry
         ScriptHooks = registrations.SelectMany(registration => registration.ScriptHooks).ToList();
         GeneratorSteps = registrations.SelectMany(registration => registration.GeneratorSteps).ToList();
         RendererKinds = registrations.SelectMany(registration => registration.RendererKinds).ToList();
+        HookPoints = registrations.SelectMany(registration => registration.HookPoints).ToList();
+        Hooks = registrations.SelectMany(registration => registration.Hooks).ToList();
         World = world;
     }
 
@@ -75,6 +77,11 @@ public sealed class DomainRegistry
     /// <summary>The renderer kinds domains declare, besides the host's own.</summary>
     public IReadOnlyList<RendererKind> RendererKinds { get; }
 
+    /// <summary>The decisions domains leave to hooks, and the hooks that answer them, in registration order.</summary>
+    public IReadOnlyList<HookPoint> HookPoints { get; }
+
+    public IReadOnlyList<Hook> Hooks { get; }
+
     /// <summary>The spatial world the game runs on, or null when no domain registers one.</summary>
     public SpatialWorld? World { get; }
 
@@ -108,6 +115,16 @@ public sealed class DomainRegistry
         Unique(registrations, registration => registration.ScriptHooks.Select(hook => hook.Name), "script hook");
         Unique(registrations, registration => registration.Gates.Select(gate => gate.Kind), "gate");
         Unique(registrations, registration => registration.Worlds.Select(world => world.Id), "spatial world");
+        Unique(registrations, registration => registration.HookPoints.Select(point => point.Name), "hook point");
+        Unique(registrations, registration => registration.Hooks.Select(hook => hook.Id), "hook");
+        foreach (Hook hook in registrations.SelectMany(registration => registration.Hooks))
+        {
+            if (!registrations.Any(registration => registration.HookPoints.Contains(hook.Point)))
+            {
+                throw new InvalidOperationException($"Hook '{hook.Id}' answers '{hook.Point.Name}', which no registered domain declares.");
+            }
+        }
+
         Unique(registrations, registration => registration.RendererKinds.Select(kind => $"{kind.Subject.ToString().ToLowerInvariant()} renderer {kind.Name}"), "renderer kind");
 
         List<SpatialWorld> replacing = registrations.SelectMany(registration => registration.Worlds).Where(world => world.Id != defaultWorld).ToList();
@@ -119,6 +136,26 @@ public sealed class DomainRegistry
         SpatialWorld? world = replacing.FirstOrDefault()
             ?? registrations.SelectMany(registration => registration.Worlds).FirstOrDefault();
         return new DomainRegistry(registrations, world);
+    }
+
+    /// <summary>
+    /// Asks <paramref name="point"/>: the hooks registered for it, the last
+    /// registered first (a baked module's hook before the built-in data rule),
+    /// until one answers; null when none does.
+    /// </summary>
+    public TAnswer? Ask<TQuery, TAnswer>(HookPoint<TQuery, TAnswer> point, DomainContext context, TQuery query)
+        where TAnswer : class
+        where TQuery : notnull
+    {
+        for (int index = Hooks.Count - 1; index >= 0; index--)
+        {
+            if (Hooks[index].Point == point && Hooks[index].Answer(context, query) is TAnswer answer)
+            {
+                return answer;
+            }
+        }
+
+        return null;
     }
 
     public DefinitionType? FindType(string name) => DefinitionTypes.FirstOrDefault(type => type.Name == name);

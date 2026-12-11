@@ -49,6 +49,14 @@ public sealed class DomainRegistration
 
     public IReadOnlyList<RendererKind> RendererKinds => _rendererKinds;
 
+    public IReadOnlyList<HookPoint> HookPoints => _hookPoints;
+
+    public IReadOnlyList<Hook> Hooks => _hooks;
+
+    private readonly List<HookPoint> _hookPoints = [];
+
+    private readonly List<Hook> _hooks = [];
+
     private readonly List<DefinitionType> _types = [];
 
     private readonly List<DefinitionKind> _kinds = [];
@@ -139,4 +147,12 @@ public sealed class DomainRegistration
     /// registers the renderer that draws it in its renderer registry.
     /// </summary>
     public void RendererKind(RendererKind kind) => _rendererKinds.Add(kind);
+
+    /// <summary>A decision this domain asks others to make (see <see cref="Sdk.HookPoint"/>).</summary>
+    public void HookPoint(HookPoint point) => _hookPoints.Add(point);
+
+    /// <summary>An answer to a hook point any domain registered; the last registered hook that answers decides.</summary>
+    public void Hook<TQuery, TAnswer>(HookPoint<TQuery, TAnswer> point, string id, string description, Func<DomainContext, TQuery, TAnswer?> answer)
+        where TAnswer : class
+        => _hooks.Add(Sdk.Hook.For(point, id, description, answer));
 }

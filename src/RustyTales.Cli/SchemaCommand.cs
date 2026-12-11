@@ -1032,6 +1032,8 @@ internal static class SchemaCommand
                 .ToList(),
             steps = registration.GeneratorSteps.Select(step => step.Shape.Name).ToList(),
             renderers = registration.RendererKinds.Select(kind => $"{kind.Subject.ToString().ToLowerInvariant()}/{kind.Name}").ToList(),
+            hook_points = registration.HookPoints.Select(point => point.Name).ToList(),
+            hooks = registration.Hooks.Select(hook => $"{hook.Id} ({hook.Point.Name})").ToList(),
             world = registration.Worlds.Select(world => world.Id).FirstOrDefault(),
         }).ToList();
         if (output.Json)
@@ -1057,6 +1059,8 @@ internal static class SchemaCommand
             Listed("script", domain.script);
             Listed("steps", domain.steps);
             Listed("renderers", domain.renderers);
+            Listed("hook points", domain.hook_points);
+            Listed("hooks", domain.hooks);
             if (domain.world is string world)
             {
                 output.Line($"  world        {world}{(domains.World?.Id == world ? " (in use)" : "")}");

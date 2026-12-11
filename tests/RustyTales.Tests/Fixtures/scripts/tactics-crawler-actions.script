@@ -1,0 +1,26 @@
+# Timed attacks with windup and recovery, a busy actor, cooldowns, a loose
+# stone that interrupts a windup, a recovery that can't be stopped, a parry
+# that cuts a bash short and an actor cooldown.
+ready
+act slash ada
+act bash brom
+act slash ada
+wait 200ms
+ready
+strafe right
+wait 400ms
+ready
+interrupt ada
+act slash ada
+act bash brom
+wait 100ms
+act parry brom
+wait 300ms
+act bash brom
+wait 1s
+ready
+wait 1s
+act slash
+act slash ada
+wait 1s
+ready

@@ -12,7 +12,8 @@
     ],
     "entries": { "stairs": { "at": [0, 0], "facing": "east" } },
     "cells": [
-      { "at": [2, 0], "event": "gust" }
+      { "at": [2, 0], "event": "gust" },
+      { "at": [0, 1], "event": "loose_stone" }
     ]
   },
   {
@@ -33,5 +34,12 @@
     "body": "skel",
     "direction": "east",
     "text": "A cold gust howls down the crypt."
+  },
+  {
+    "type": "event",
+    "id": "loose_stone",
+    "kind": "interrupt",
+    "body": "party",
+    "text": "A loose flagstone tips underfoot!"
   }
 ]

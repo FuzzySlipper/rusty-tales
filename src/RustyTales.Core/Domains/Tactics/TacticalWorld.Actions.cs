@@ -1,0 +1,409 @@
+using RustyTales.Core.Characters;
+using RustyTales.Core.Definitions;
+using RustyTales.Kernel.Expressions;
+using RustyTales.Sdk;
+
+namespace RustyTales.Core.Domains.Tactics;
+
+/// <summary>
+/// Actors and their timed actions. A party body's actors are the party's
+/// members, each with its own timeline; any other body is one actor. An action
+/// runs windup, commit, effect and recovery back to back on the game clock;
+/// every transition happens at its own millisecond, in time order across
+/// actors, whatever the clock step's length.
+/// </summary>
+internal sealed partial class TacticalWorld
+{
+    /// <summary>One actor: a party member of the party body (<see cref="Member"/>), or a body acting as itself.</summary>
+    internal sealed record Actor(TacticalBody Body, string Id, string Name, Character? Member);
+
+    /// <summary>The actors of <paramref name="body"/>, in order: the party's members for the party body, else the body itself.</summary>
+    public IReadOnlyList<Actor> ActorsOf(TacticalBody body)
+    {
+        BodyPlacement placement = PlacementOf(body);
+        return placement.Party
+            ? Campaign.Party.Select(member => new Actor(body, member.Name, member.Name, member)).ToList()
+            : [new Actor(body, body.Id, placement.Name, null)];
+    }
+
+    /// <summary>The actions <paramref name="body"/>'s actors may take.</summary>
+    public IReadOnlyList<TimedAction> ActionsOf(TacticalBody body) => TimedAction.Of(_context.Definitions, PlacementOf(body).Body);
+
+    private ActorState StateOf(Actor actor)
+    {
+        if (!actor.Body.Actors.TryGetValue(actor.Id, out ActorState? state))
+        {
+            state = new ActorState();
+            actor.Body.Actors[actor.Id] = state;
+        }
+
+        return state;
+    }
+
+    private TimedAction ActionNamed(string id) =>
+        TimedAction.Read(_context.Definitions, _context.Definitions.Find(TacticsActionTypes.TimedAction.Name, id)!);
+
+    /// <summary>
+    /// Starts <paramref name="action"/> for <paramref name="actor"/> at <see cref="NowMs"/>:
+    /// returns why it can't, or null when its windup began. An action in progress is cut
+    /// short first when the new action interrupts it (and the hooks agree); otherwise the
+    /// actor is busy.
+    /// </summary>
+    public string? StartAction(Actor actor, TimedAction action, bool followUp = false)
+    {
+        ActorState state = StateOf(actor);
+        if (Unready(actor, state, action, out int? slot, out ItemCopy? item) is string why)
+        {
+            return $"{actor.Name} can't {action.Name}: {why}.";
+        }
+
+        long[] durations = new long[4];
+        try
+        {
+            for (int phase = 0; phase < 4; phase++)
+            {
+                durations[phase] = Milliseconds(action, $"$.{TacticsActionTypes.Phases[phase]}_ms", actor, item);
+            }
+        }
+        catch (ExpressionException problem)
+        {
+            return $"{actor.Name} can't {action.Name}: {problem.Message}";
+        }
+
+        if (state.Action is RunningAction busy)
+        {
+            TimedAction current = ActionNamed(busy.Action);
+            bool byData = current.Interruptible.Contains(busy.PhaseName) && action.Interrupts.Contains(current.Id);
+            if (!Decide(actor, busy, "action", action.Id, byData))
+            {
+                return $"{actor.Name} is busy: {current.Name} {busy.PhaseName} until {busy.PhaseEndMs} ms.";
+            }
+
+            CutShort(actor, state, current, "action", action.Id);
+        }
+
+        state.Action = new RunningAction(action.Id, 0, NowMs, durations, slot, followUp);
+        EmitPhase(actor, action, state.Action);
+        return null;
+    }
+
+    /// <summary>
+    /// Cuts short what <paramref name="body"/>'s actors (or the one named <paramref name="actorId"/>)
+    /// are doing, each where its action allows it in its phase and the hooks agree.
+    /// Returns how many actions were cut short.
+    /// </summary>
+    public int Interrupt(TacticalBody body, string? actorId, string cause, string? by)
+    {
+        int stopped = 0;
+        foreach (Actor actor in ActorsOf(body).Where(actor => actorId is null || actor.Id.Equals(actorId, StringComparison.OrdinalIgnoreCase)))
+        {
+            if (!body.Actors.TryGetValue(actor.Id, out ActorState? state) || state.Action is not RunningAction running)
+            {
+                continue;
+            }
+
+            TimedAction current = ActionNamed(running.Action);
+            if (Decide(actor, running, cause, by, current.Interruptible.Contains(running.PhaseName)))
+            {
+                CutShort(actor, state, current, cause, by);
+                stopped++;
+            }
+        }
+
+        return stopped;
+    }
+
+    /// <summary>
+    /// Moves every action on to the phases that begin by <paramref name="endMs"/>, one
+    /// transition at a time in time order (then body, then actor), and drops cooldowns
+    /// that have passed.
+    /// </summary>
+    public void Act(long endMs)
+    {
+        while (NextTransition(endMs) is (Actor actor, ActorState state))
+        {
+            _state.NowMs = state.Action!.PhaseEndMs;
+            Advance(actor, state);
+        }
+
+        _state.NowMs = endMs;
+        foreach (TacticalBody body in _bodies.Values)
+        {
+            HashSet<string> present = ActorsOf(body).Select(actor => actor.Id).ToHashSet(StringComparer.Ordinal);
+            foreach ((string id, ActorState state) in body.Actors.ToList())
+            {
+                foreach (string action in state.Cooldowns.Where(entry => entry.Value <= endMs).Select(entry => entry.Key).ToList())
+                {
+                    state.Cooldowns.Remove(action);
+                }
+
+                if (state.ReadyMs <= endMs)
+                {
+                    state.ReadyMs = 0;
+                }
+
+                if (state.IsIdle || !present.Contains(id))
+                {
+                    body.Actors.Remove(id);
+                }
+            }
+        }
+    }
+
+    /// <summary>What every actor (or the one given) is doing and which of its actions it may start now.</summary>
+    public ReadinessFact Readiness(Actor? only)
+    {
+        List<ReadinessFact.Actor> listed = [];
+        foreach (TacticalBody body in _bodies.Values)
+        {
+            IReadOnlyList<TimedAction> actions = ActionsOf(body);
+            foreach (Actor actor in ActorsOf(body).Where(actor => only is null || (actor.Body == only.Body && actor.Id == only.Id)))
+            {
+                if (actions.Count == 0 && only is null)
+                {
+                    continue;
+                }
+
+                ActorState state = body.Actors.GetValueOrDefault(actor.Id) ?? new ActorState();
+                RunningAction? running = state.Action;
+                TimedAction? current = running is null ? null : ActionNamed(running.Action);
+                List<ReadinessFact.Option> options = [];
+                foreach (TimedAction action in actions)
+                {
+                    string? why = Unready(actor, state, action, out _, out _);
+                    if (why is null && running is not null
+                        && !(current!.Interruptible.Contains(running.PhaseName) && action.Interrupts.Contains(current.Id)))
+                    {
+                        why = $"busy until {running.EndMs} ms";
+                    }
+
+                    long? cooldown = state.Cooldowns.TryGetValue(action.Id, out long until) && until > NowMs ? until : null;
+                    options.Add(new ReadinessFact.Option(action.Id, action.Name, why, cooldown));
+                }
+
+                listed.Add(new ReadinessFact.Actor(
+                    body.Id,
+                    actor.Id,
+                    actor.Name,
+                    running?.Action,
+                    current?.Name,
+                    running?.PhaseName,
+                    running?.PhaseEndMs,
+                    running?.EndMs,
+                    state.ReadyMs > NowMs ? state.ReadyMs : null,
+                    options));
+            }
+        }
+
+        return new ReadinessFact(Setup.Area.QualifiedId, NowMs, listed);
+    }
+
+    /// <summary>Why <paramref name="actor"/> can't start <paramref name="action"/> now (a clause, such as "cooling down until 900 ms"), setting aside an action in progress; null when it can.</summary>
+    private string? Unready(Actor actor, ActorState state, TimedAction action, out int? slot, out ItemCopy? item)
+    {
+        slot = null;
+        item = null;
+        if (actor.Member is Character down && down.Durable.Defeated)
+        {
+            return "down";
+        }
+
+        if (state.ReadyMs > NowMs)
+        {
+            return $"acts again at {state.ReadyMs} ms";
+        }
+
+        if (state.Cooldowns.TryGetValue(action.Id, out long until) && until > NowMs)
+        {
+            return $"cooling down until {until} ms";
+        }
+
+        if (action.Uses is string tag)
+        {
+            if (actor.Member is not Character member)
+            {
+                return $"no {tag} to use";
+            }
+
+            for (int index = 0; index < member.Equipment.Count; index++)
+            {
+                if (CampaignContext.RulesOf(_context.Definitions).HasTag(member.Equipment[index], tag))
+                {
+                    (slot, item) = (index, member.Equipment.CopyAt(index));
+                    break;
+                }
+            }
+
+            if (slot is null)
+            {
+                return $"no {tag} equipped";
+            }
+        }
+
+        if (action.Definition.Json.TryGetProperty("requires", out _))
+        {
+            try
+            {
+                if (!_context.Runner.TacticalValue(action.Definition, "$.requires", actor.Member, item, _context.Dice).Boolean)
+                {
+                    return DefinitionJson.Text(action.Definition, "unready") ?? "not ready";
+                }
+            }
+            catch (ExpressionException problem)
+            {
+                return problem.Message.TrimEnd('.');
+            }
+        }
+
+        return null;
+    }
+
+    private long Milliseconds(TimedAction action, string path, Actor actor, ItemCopy? item)
+    {
+        if (!action.Definition.Json.TryGetProperty(path[2..], out _))
+        {
+            return 0;
+        }
+
+        decimal value = _context.Runner.TacticalValue(action.Definition, path, actor.Member, item, _context.Dice).Number;
+        return Math.Max(0, (long)decimal.Round(value, MidpointRounding.AwayFromZero));
+    }
+
+    private bool Decide(Actor actor, RunningAction running, string cause, string? by, bool byData)
+    {
+        InterruptQuery query = new(Setup.Area.QualifiedId, actor.Body.Id, actor.Id, running.Action, running.PhaseName, running.PhaseStartMs, NowMs, cause, by, byData);
+        return _context.Rules.Domains.Ask(TacticsHooks.Interrupt, _context, query)?.Interrupt ?? byData;
+    }
+
+    private void CutShort(Actor actor, ActorState state, TimedAction action, string cause, string? by)
+    {
+        RunningAction running = state.Action!;
+        state.Action = null;
+        _context.Emit(new ActionInterruptedFact(Setup.Area.QualifiedId, actor.Body.Id, actor.Id, actor.Name, action.Id, action.Name, running.PhaseName, cause, by, NowMs));
+    }
+
+    private (Actor, ActorState)? NextTransition(long endMs)
+    {
+        (Actor Actor, ActorState State)? next = null;
+        foreach (TacticalBody body in _bodies.Values)
+        {
+            foreach (Actor actor in ActorsOf(body))
+            {
+                if (!body.Actors.TryGetValue(actor.Id, out ActorState? state) || state.Action is not RunningAction running || running.PhaseEndMs > endMs)
+                {
+                    continue;
+                }
+
+                if (next is null || running.PhaseEndMs < next.Value.State.Action!.PhaseEndMs)
+                {
+                    next = (actor, state);
+                }
+            }
+        }
+
+        return next;
+    }
+
+    /// <summary>Ends <paramref name="state"/>'s current phase at <see cref="NowMs"/>: the next phase begins (paying the commit, running the effect), or the action ends.</summary>
+    private void Advance(Actor actor, ActorState state)
+    {
+        RunningAction running = state.Action!;
+        TimedAction action = ActionNamed(running.Action);
+        if (running.Phase == 3)
+        {
+            state.Action = null;
+            _context.Emit(new ActionDoneFact(Setup.Area.QualifiedId, actor.Body.Id, actor.Id, actor.Name, action.Id, action.Name, NowMs));
+            FollowUp(actor, state, action, running);
+            return;
+        }
+
+        int phase = running.Phase + 1;
+        if (phase == 1 && running.ItemSlot is int slot
+            && (actor.Member is not Character holder || slot >= holder.Equipment.Count || !CampaignContext.RulesOf(_context.Definitions).HasTag(holder.Equipment[slot], action.Uses!)))
+        {
+            CutShort(actor, state, action, "item", action.Uses);
+            return;
+        }
+
+        state.Action = running with { Phase = phase, PhaseStartMs = NowMs };
+        EmitPhase(actor, action, state.Action);
+        ItemCopy? item = running.ItemSlot is int used && actor.Member is Character wielder && used < wielder.Equipment.Count ? wielder.Equipment.CopyAt(used) : null;
+        if (phase == 1)
+        {
+            long cooldown = Milliseconds(action, "$.cooldown_ms", actor, item);
+            if (cooldown > 0)
+            {
+                state.Cooldowns[action.Id] = NowMs + cooldown;
+            }
+
+            long rest = Milliseconds(action, "$.actor_cooldown_ms", actor, item);
+            state.ReadyMs = Math.Max(state.ReadyMs, rest > 0 ? NowMs + rest : 0);
+            if (actor.Member is Character member)
+            {
+                _context.RunOperations(action.Definition, "$.commit", member, running.ItemSlot);
+            }
+        }
+        else if (phase == 2)
+        {
+            if (actor.Member is Character member)
+            {
+                _context.RunOperations(action.Definition, "$.effect", member, running.ItemSlot);
+            }
+
+            if (action.Definition.Json.TryGetProperty("event", out _))
+            {
+                _context.RunChain((Definition)_context.Definitions.Reference(action.Definition, "$.event"));
+            }
+        }
+    }
+
+    /// <summary>Offers the follow-ups of a finished action that hold and are ready; the hooks choose one, which starts at once.</summary>
+    private void FollowUp(Actor actor, ActorState state, TimedAction action, RunningAction finished)
+    {
+        if (action.FollowUps.Count == 0 || finished.Durations.Sum() == 0)
+        {
+            return;
+        }
+
+        ItemCopy? item = finished.ItemSlot is int slot && actor.Member is Character member && slot < member.Equipment.Count ? member.Equipment.CopyAt(slot) : null;
+        List<TimedAction> ready = [];
+        foreach (TimedAction.FollowUp offer in action.FollowUps)
+        {
+            if (offer.HasWhen && !_context.Runner.TacticalValue(action.Definition, $"$.follow_ups[{offer.Index}].when", actor.Member, item, _context.Dice).Boolean)
+            {
+                continue;
+            }
+
+            TimedAction next = TimedAction.Read(_context.Definitions, offer.Action);
+            if (ActionsOf(actor.Body).Any(listed => listed.Id == next.Id) && Unready(actor, state, next, out _, out _) is null)
+            {
+                ready.Add(next);
+            }
+        }
+
+        if (ready.Count == 0)
+        {
+            return;
+        }
+
+        FollowUpQuery query = new(Setup.Area.QualifiedId, actor.Body.Id, actor.Id, action.Id, NowMs, ready.Select(next => next.Id).ToList());
+        string? chosen = _context.Rules.Domains.Ask(TacticsHooks.FollowUp, _context, query)?.Action;
+        if (ready.FirstOrDefault(next => next.Id == chosen) is TimedAction start)
+        {
+            StartAction(actor, start, followUp: true);
+        }
+    }
+
+    private void EmitPhase(Actor actor, TimedAction action, RunningAction running) =>
+        _context.Emit(new ActionPhaseFact(
+            Setup.Area.QualifiedId,
+            actor.Body.Id,
+            actor.Id,
+            actor.Name,
+            action.Id,
+            action.Name,
+            running.PhaseName,
+            running.PhaseStartMs,
+            running.Durations[running.Phase],
+            running.FollowUp));
+}

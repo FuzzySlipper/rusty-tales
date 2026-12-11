@@ -8,6 +8,38 @@ namespace RustyTales.Core.Domains.Tactics;
 /// <param name="Kind"><c>step</c>, <c>dodge</c> or <c>turn</c>.</param>
 public sealed record BodyMotion(string Kind, int X, int Y, Facing Facing, IReadOnlyList<string> Slots, long StartMs, long EndMs);
 
+/// <summary>
+/// An action in progress: which phase it is in since when, and the length of
+/// each of its four phases (windup, commit, effect, recovery), worked out when
+/// it started.
+/// </summary>
+/// <param name="ItemSlot">The equipment slot of the item it uses, or null.</param>
+/// <param name="FollowUp">Whether the actor started it on its own after another action.</param>
+public sealed record RunningAction(string Action, int Phase, long PhaseStartMs, IReadOnlyList<long> Durations, int? ItemSlot, bool FollowUp)
+{
+    public string PhaseName => TacticsActionTypes.Phases[Phase];
+
+    public long PhaseEndMs => PhaseStartMs + Durations[Phase];
+
+    /// <summary>When the whole action ends, if nothing cuts it short.</summary>
+    public long EndMs => PhaseStartMs + Durations.Skip(Phase).Sum();
+}
+
+/// <summary>One actor's timeline: a party member of the party body, or a body acting as itself.</summary>
+public sealed class ActorState
+{
+    public RunningAction? Action { get; set; }
+
+    /// <summary>When each action (qualified ID) may start again, from its cooldown_ms.</summary>
+    public SortedDictionary<string, long> Cooldowns { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>When the actor may start any action, from an action's actor_cooldown_ms.</summary>
+    public long ReadyMs { get; set; }
+
+    /// <summary>Whether there is nothing to save: no action and no cooldown (the action clock step drops cooldowns once they pass).</summary>
+    public bool IsIdle => Action is null && ReadyMs == 0 && Cooldowns.Count == 0;
+}
+
 /// <summary>One body's runtime state in an area: the part of the tactics domain that changes in play.</summary>
 public sealed class TacticalBody(string id)
 {
@@ -30,6 +62,12 @@ public sealed class TacticalBody(string id)
     /// <summary>When the body waits for a cell another body holds: its place in the queue (lower goes first).</summary>
     public long? WaitOrder { get; set; }
 
+    /// <summary>
+    /// Its actors' timelines: by party member name for the party body, by the
+    /// body's own ID for any other body. An actor appears once it has acted.
+    /// </summary>
+    public SortedDictionary<string, ActorState> Actors { get; } = new(StringComparer.Ordinal);
+
     public BodyPose Pose => new(X, Y, Facings.Name(Facing), Slots.ToList());
 
     public BodyPose? Destination => Motion is BodyMotion motion ? new(motion.X, motion.Y, Facings.Name(motion.Facing), motion.Slots) : null;
@@ -50,7 +88,8 @@ public sealed class TacticsState
 
 /// <summary>
 /// <c>{ "areas": { "&lt;area&gt;": { "&lt;body&gt;": { "at": [x, y], "facing", "slots": [...],
-/// "route_next"?, "wait"?, "motion"?: { "kind", "to": [x, y], "facing", "slots", "start_ms", "end_ms" } } } },
+/// "route_next"?, "wait"?, "actors"?: { "&lt;actor&gt;": { "action"?: { "id", "phase", "phase_start_ms",
+/// "durations_ms": [4], "item_slot"?, "follow_up"? }, "cooldowns"?: { "&lt;action&gt;": ms }, "ready_ms"? } }, "motion"?: { "kind", "to": [x, y], "facing", "slots", "start_ms", "end_ms" } } } },
 /// "next_wait"? }</c>.
 /// </summary>
 public sealed class TacticsSection : StateSection<TacticsState>
@@ -85,6 +124,7 @@ public sealed class TacticsSection : StateSection<TacticsState>
                     writer.WriteNumber("wait", wait);
                 }
 
+                WriteActors(writer, body);
                 if (body.Motion is BodyMotion motion)
                 {
                     writer.WriteStartObject("motion");
@@ -195,6 +235,11 @@ public sealed class TacticsSection : StateSection<TacticsState>
             body.WaitOrder = order;
         }
 
+        if (!ReadActors(body, json, path, context))
+        {
+            return null;
+        }
+
         if (json.TryGetProperty("motion", out JsonElement motion))
         {
             string? kind = motion.TryGetProperty("kind", out JsonElement kindEl) && kindEl.ValueKind == JsonValueKind.String ? kindEl.GetString() : null;
@@ -213,6 +258,159 @@ public sealed class TacticsSection : StateSection<TacticsState>
         }
 
         return body;
+    }
+
+    private static void WriteActors(Utf8JsonWriter writer, TacticalBody body)
+    {
+        List<KeyValuePair<string, ActorState>> acting = body.Actors.Where(entry => !entry.Value.IsIdle).ToList();
+        if (acting.Count == 0)
+        {
+            return;
+        }
+
+        writer.WriteStartObject("actors");
+        foreach ((string id, ActorState actor) in acting)
+        {
+            writer.WriteStartObject(id);
+            if (actor.Action is RunningAction action)
+            {
+                writer.WriteStartObject("action");
+                writer.WriteString("id", action.Action);
+                writer.WriteString("phase", action.PhaseName);
+                writer.WriteNumber("phase_start_ms", action.PhaseStartMs);
+                writer.WriteStartArray("durations_ms");
+                foreach (long duration in action.Durations)
+                {
+                    writer.WriteNumberValue(duration);
+                }
+
+                writer.WriteEndArray();
+                if (action.ItemSlot is int slot)
+                {
+                    writer.WriteNumber("item_slot", slot);
+                }
+
+                if (action.FollowUp)
+                {
+                    writer.WriteBoolean("follow_up", true);
+                }
+
+                writer.WriteEndObject();
+            }
+
+            if (actor.Cooldowns.Count > 0)
+            {
+                writer.WriteStartObject("cooldowns");
+                foreach ((string cooled, long until) in actor.Cooldowns)
+                {
+                    writer.WriteNumber(cooled, until);
+                }
+
+                writer.WriteEndObject();
+            }
+
+            if (actor.ReadyMs > 0)
+            {
+                writer.WriteNumber("ready_ms", actor.ReadyMs);
+            }
+
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static bool ReadActors(TacticalBody body, JsonElement json, string path, StateReadContext context)
+    {
+        if (!json.TryGetProperty("actors", out JsonElement actors))
+        {
+            return true;
+        }
+
+        if (actors.ValueKind != JsonValueKind.Object)
+        {
+            context.Error($"{path}.actors", "actors is an object of each actor's timeline.");
+            return false;
+        }
+
+        foreach (JsonProperty entry in actors.EnumerateObject())
+        {
+            string actorPath = $"{path}.actors.{entry.Name}";
+            ActorState actor = new();
+            if (entry.Value.TryGetProperty("action", out JsonElement action))
+            {
+                if (ReadAction(action, actorPath, context) is not RunningAction running)
+                {
+                    return false;
+                }
+
+                actor.Action = running;
+            }
+
+            if (entry.Value.TryGetProperty("cooldowns", out JsonElement cooldowns))
+            {
+                foreach (JsonProperty cooldown in cooldowns.EnumerateObject())
+                {
+                    if (!cooldown.Value.TryGetInt64(out long until) || until < 0)
+                    {
+                        context.Error($"{actorPath}.cooldowns.{cooldown.Name}", "A cooldown is the game millisecond the action may start again.");
+                        return false;
+                    }
+
+                    actor.Cooldowns[cooldown.Name] = until;
+                }
+            }
+
+            if (entry.Value.TryGetProperty("ready_ms", out JsonElement ready))
+            {
+                if (!ready.TryGetInt64(out long readyMs) || readyMs < 0)
+                {
+                    context.Error($"{actorPath}.ready_ms", "ready_ms is the game millisecond the actor may act again.");
+                    return false;
+                }
+
+                actor.ReadyMs = readyMs;
+            }
+
+            body.Actors[entry.Name] = actor;
+        }
+
+        return true;
+    }
+
+    private static RunningAction? ReadAction(JsonElement json, string path, StateReadContext context)
+    {
+        string? id = json.TryGetProperty("id", out JsonElement idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() : null;
+        string? phase = json.TryGetProperty("phase", out JsonElement phaseEl) && phaseEl.ValueKind == JsonValueKind.String ? phaseEl.GetString() : null;
+        int phaseIndex = phase is null ? -1 : TacticsActionTypes.Phases.ToList().IndexOf(phase);
+        List<long> durations = [];
+        bool durationsRead = json.TryGetProperty("durations_ms", out JsonElement durationsEl)
+            && durationsEl.ValueKind == JsonValueKind.Array
+            && durationsEl.GetArrayLength() == 4
+            && durationsEl.EnumerateArray().All(duration => duration.TryGetInt64(out long ms) && ms >= 0);
+        if (durationsRead)
+        {
+            durations.AddRange(durationsEl.EnumerateArray().Select(duration => duration.GetInt64()));
+        }
+
+        int? slot = null;
+        if (json.TryGetProperty("item_slot", out JsonElement slotEl))
+        {
+            slot = slotEl.TryGetInt32(out int value) && value >= 0 ? value : -1;
+        }
+
+        if (id is null || context.Definitions.Find(TacticsActionTypes.TimedAction.Name, id) is null
+            || phaseIndex < 0
+            || !json.TryGetProperty("phase_start_ms", out JsonElement startEl) || !startEl.TryGetInt64(out long start) || start < 0
+            || !durationsRead
+            || slot < 0)
+        {
+            context.Error($"{path}.action", "An action has the id of a timed_action the modules declare, a phase (windup, commit, effect or recovery), phase_start_ms, durations_ms (four whole numbers, 0 or more) and optionally item_slot.");
+            return null;
+        }
+
+        bool followUp = json.TryGetProperty("follow_up", out JsonElement followEl) && followEl.ValueKind == JsonValueKind.True;
+        return new RunningAction(id, phaseIndex, start, durations, slot, followUp);
     }
 
     private static void WriteCell(Utf8JsonWriter writer, string name, int x, int y)

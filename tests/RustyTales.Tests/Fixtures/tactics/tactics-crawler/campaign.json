@@ -10,7 +10,7 @@
       "attributes": { "might": 14 },
       "tracks": { "hp": { "current": 20, "max": 20 } },
       "balances": { "gold": 0 },
-      "equipment": [],
+      "equipment": ["tactics-rules:sword"],
       "pack": [],
       "spells": [],
       "conditions": []
@@ -27,7 +27,7 @@
       "attributes": { "might": 12 },
       "tracks": { "hp": { "current": 20, "max": 20 } },
       "balances": { "gold": 0 },
-      "equipment": [],
+      "equipment": ["tactics-rules:mace"],
       "pack": [],
       "spells": [],
       "conditions": []

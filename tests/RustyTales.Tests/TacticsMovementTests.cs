@@ -66,23 +66,23 @@ public sealed class TacticsMovementTests
         Assert.Equal(whole, Run(ms => Enumerable.Repeat(1, ms)));
         Assert.Equal(whole, Run(ms => Frames(ms, 30)));
         Assert.Equal(whole, Run(ms => Frames(ms, 60)));
+    }
 
-        static IEnumerable<int> Frames(int ms, int hertz)
+    /// <summary>Whole host frames at <paramref name="hertz"/>, then what is left under one: the host's chunks, not the script's.</summary>
+    internal static IEnumerable<int> Frames(int ms, int hertz)
+    {
+        HostSteps host = new();
+        int fed = 0;
+        while (ms - fed >= 1000 / hertz + 1)
         {
-            // Whole host frames, then what is left under one: the host's chunks, not the script's.
-            HostSteps host = new();
-            int fed = 0;
-            while (ms - fed >= 1000 / hertz + 1)
-            {
-                int chunk = host.Milliseconds(1, 1.0 / hertz);
-                fed += chunk;
-                yield return chunk;
-            }
+            int chunk = host.Milliseconds(1, 1.0 / hertz);
+            fed += chunk;
+            yield return chunk;
+        }
 
-            if (ms > fed)
-            {
-                yield return ms - fed;
-            }
+        if (ms > fed)
+        {
+            yield return ms - fed;
         }
     }
 
@@ -186,11 +186,12 @@ public sealed class TacticsMovementTests
         Assert.Equal(4, runner.MaxActorsPerCell());
     }
 
-    private static string Run(Func<int, IEnumerable<int>> chunks)
+    /// <summary>Plays <paramref name="script"/> (default the crawler's) on <paramref name="campaign"/>, feeding each wait in <paramref name="chunks"/>; the facts and the final save.</summary>
+    internal static string Run(Func<int, IEnumerable<int>> chunks, string? script = null, string? campaign = null)
     {
-        (ModuleSet set, CampaignRunner runner) = Start();
+        (ModuleSet set, CampaignRunner runner) = Start(campaign);
         StringBuilder transcript = new();
-        foreach (string line in File.ReadAllLines(CrawlerScript).Where(line => line.Length > 0 && !line.StartsWith('#')))
+        foreach (string line in File.ReadAllLines(script ?? CrawlerScript).Where(line => line.Length > 0 && !line.StartsWith('#')))
         {
             List<PlayFact> facts = [];
             if (line.StartsWith("wait ", StringComparison.Ordinal))
@@ -216,9 +217,11 @@ public sealed class TacticsMovementTests
         return transcript.ToString();
     }
 
-    private static (ModuleSet Set, CampaignRunner Runner) Start(string? campaign = null, string? root = null)
+    internal static (ModuleSet Set, CampaignRunner Runner) Start(string? campaign = null, string? root = null, Sdk.DomainRegistry? domains = null)
     {
-        ModuleSet set = ModuleLoader.Load(campaign ?? Crawler, [root ?? Fixtures, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        ModuleSet set = domains is null
+            ? ModuleLoader.Load(campaign ?? Crawler, [root ?? Fixtures, Path.Combine(Rules.RepositoryRoot, "modules")])
+            : ModuleLoader.Load(campaign ?? Crawler, [root ?? Fixtures, Path.Combine(Rules.RepositoryRoot, "modules")], domains: domains);
         Assert.True(set.IsValid, string.Join("\n", set.Diagnostics));
         RuleSet rules = set.Rules!;
         Definition tale = rules.OfType(DefinitionTypes.Campaign).Single();
@@ -228,15 +231,15 @@ public sealed class TacticsMovementTests
         return (set, runner);
     }
 
-    private static string Report(ModuleSet set) => string.Join("\n", set.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}"));
+    internal static string Report(ModuleSet set) => string.Join("\n", set.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}"));
 
-    private static List<string> Steps(JsonElement transcript) =>
+    internal static List<string> Steps(JsonElement transcript) =>
         transcript.GetProperty("transcript").EnumerateArray()
             .Where(step => step.GetProperty("command").ValueKind == JsonValueKind.String)
             .Select(step => step.GetRawText())
             .ToList();
 
-    private static JsonElement Play(TempModules scratch, params string[] args)
+    internal static JsonElement Play(TempModules scratch, params string[] args)
     {
         (int code, string output) = CampaignTests.Run(scratch, ["play", "--json", .. args, "--modules", Fixtures]);
         Assert.True(code == 0, output);

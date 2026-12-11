@@ -42,6 +42,7 @@ public static class TacticsTypes
             new("step_ms", new IntegerKind(), true, "How long one step takes."),
             new("turn_ms", new IntegerKind(), false, "How long a quarter turn takes (default half of step_ms; 0 turns at once)."),
             new("dodge_ms", new IntegerKind(), false, "How long a dodge (a quick sidestep) takes; without it the body can't dodge."),
+            TacticsActionTypes.BodyActions,
         ],
         """{ "type": "body", "id": "skeleton", "name": "Skeleton", "faction": "dead", "step_ms": 600, "turn_ms": 300 }""");
 

@@ -1,0 +1,7 @@
+[
+  { "type": "item_state", "id": "loaded", "value_type": "boolean", "initial": "false", "description": "Whether the musket has a round in it." },
+  { "type": "item_state", "id": "bayonet_fixed", "value_type": "boolean", "initial": "false", "description": "Whether the musket's bayonet is fixed." },
+  { "type": "item", "id": "sword", "name": "Sword", "kind": "weapon", "cost": 10, "currency": "gold", "weight": 3, "tags": ["blade"] },
+  { "type": "item", "id": "mace", "name": "Mace", "kind": "weapon", "cost": 8, "currency": "gold", "weight": 5, "tags": ["mace"] },
+  { "type": "item", "id": "musket", "name": "Musket", "kind": "weapon", "cost": 20, "currency": "gold", "weight": 9, "tags": ["musket"], "state": { "loaded": "true", "bayonet_fixed": "false" } }
+]

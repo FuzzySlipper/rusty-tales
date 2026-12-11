@@ -1,0 +1,64 @@
+[
+  {
+    "type": "area",
+    "id": "field",
+    "name": "Hedge field",
+    "map": [
+      "+--+--+--+--+--+",
+      "|              |",
+      "+  +  +  +  +  +",
+      "|              |",
+      "+  +  +  +  +  +",
+      "|              |",
+      "+--+--+--+--+--+"
+    ],
+    "entries": {
+      "hedge": {
+        "at": [
+          0,
+          1
+        ],
+        "facing": "east"
+      }
+    }
+  },
+  {
+    "type": "tactics",
+    "id": "field",
+    "area": "field",
+    "bodies": [
+      {
+        "id": "squad",
+        "body": "tactics-rules:squad",
+        "party": true
+      },
+      {
+        "id": "raider",
+        "body": "tactics-rules:raider",
+        "at": [
+          4,
+          1
+        ],
+        "facing": "west",
+        "route": [
+          [
+            4,
+            1
+          ],
+          [
+            3,
+            1
+          ],
+          [
+            3,
+            0
+          ],
+          [
+            4,
+            0
+          ]
+        ]
+      }
+    ]
+  }
+]

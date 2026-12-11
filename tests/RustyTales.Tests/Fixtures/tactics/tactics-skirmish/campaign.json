@@ -1,0 +1,124 @@
+[
+  {
+    "type": "npc",
+    "id": "hale",
+    "character": {
+      "name": "Hale",
+      "creation": "tactics-rules:standard",
+      "levels": [
+        {
+          "class": "tactics-rules:fighter",
+          "gain": 20
+        }
+      ],
+      "experience": 0,
+      "attributes": {
+        "might": 13
+      },
+      "tracks": {
+        "hp": {
+          "current": 20,
+          "max": 20
+        }
+      },
+      "balances": {
+        "gold": 0
+      },
+      "equipment": [
+        "tactics-rules:musket"
+      ],
+      "pack": [],
+      "spells": [],
+      "conditions": []
+    }
+  },
+  {
+    "type": "npc",
+    "id": "pike",
+    "character": {
+      "name": "Pike",
+      "creation": "tactics-rules:standard",
+      "levels": [
+        {
+          "class": "tactics-rules:fighter",
+          "gain": 20
+        }
+      ],
+      "experience": 0,
+      "attributes": {
+        "might": 12
+      },
+      "tracks": {
+        "hp": {
+          "current": 20,
+          "max": 20
+        }
+      },
+      "balances": {
+        "gold": 0
+      },
+      "equipment": [
+        "tactics-rules:musket"
+      ],
+      "pack": [],
+      "spells": [],
+      "conditions": []
+    }
+  },
+  {
+    "type": "npc",
+    "id": "rook",
+    "character": {
+      "name": "Rook",
+      "creation": "tactics-rules:standard",
+      "levels": [
+        {
+          "class": "tactics-rules:fighter",
+          "gain": 20
+        }
+      ],
+      "experience": 0,
+      "attributes": {
+        "might": 11
+      },
+      "tracks": {
+        "hp": {
+          "current": 20,
+          "max": 20
+        }
+      },
+      "balances": {
+        "gold": 0
+      },
+      "equipment": [
+        "tactics-rules:musket"
+      ],
+      "pack": [],
+      "spells": [],
+      "conditions": []
+    }
+  },
+  {
+    "type": "campaign",
+    "id": "skirmish",
+    "name": "The Skirmish",
+    "clock": {
+      "mode": "real_time",
+      "step_ms": 20
+    },
+    "cell_slots": "tactics-rules:quad",
+    "start": {
+      "area": "field",
+      "entry": "hedge"
+    },
+    "party": {
+      "min": 1,
+      "max": 4
+    },
+    "starting_party": [
+      "hale",
+      "pike",
+      "rook"
+    ]
+  }
+]

@@ -12,7 +12,7 @@ namespace RustyTales.Core.Domains.Tactics;
 /// will take in the next cell, so no other body can step in; nothing about it
 /// changes until the motion commits at its end time.
 /// </summary>
-internal sealed class TacticalWorld
+internal sealed partial class TacticalWorld
 {
     private readonly CampaignContext _context;
 
@@ -138,6 +138,7 @@ internal sealed class TacticalWorld
         }
 
         BodyPlacement placement = PlacementOf(body);
+        Interrupt(body, null, "knockback", null);
         Cancel(body, "knockback");
         (int toX, int toY) = _context.Runner.Map(Area).StepFrom(body.X, body.Y, direction);
         (IReadOnlyList<string>? slots, _) = _context.Runner.TacticalEdgeOpen(Area, body.X, body.Y, direction, party: false) && Crossing(body, toX, toY) is null

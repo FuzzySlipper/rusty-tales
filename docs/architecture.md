@@ -257,7 +257,7 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Core/Campaigns/SaveFile.cs` | Saves (format 2), with every registered domain's state section under `sections` and the game clock under `clock` (`elapsed_ms`, a whole number of steps, and `remainder_ms`), and refusing one made under a different module set or with a section missing, unknown or at another version |
 | `src/RustyTales.Kernel/Clock/KernelClock.cs` | The fixed-step game clock (`KernelClock`: step length, steps run, remainder; runs whole steps and drops time while blocked) and `HostSteps`, which turns a host's fixed steps into whole milliseconds carrying the rest as nanoseconds |
 | `src/RustyTales.Core/Campaigns/CampaignRunner.Phased.cs` | The campaign side of the clock: `Advance`, the clock's own commands (`wait`, `tick`, `pause`, `resume`, `hold`, `release`), each step's keyed dice and clock phases, and the grid beat (cooldowns, corridor projectiles, hostile actors) that real-time areas run every `tick_ms`, until the real-time tactical domain replaces it |
-| `src/RustyTales.Core/Campaigns/CampaignRunner.Tactics.cs` | What the tactics domain asks of the campaign: whether an edge lets a body start a step, the party's own step when a party body's move commits, and its turn |
+| `src/RustyTales.Core/Campaigns/CampaignRunner.Tactics.cs` | What the tactics domain asks of the campaign: whether an edge lets a body start a step, the party's own step when a party body's move commits, its turn, and a timed action's expressions and operations for the member who acts |
 | `src/RustyTales.Sdk/` | The domain contracts (`ITalesDomain`, `DomainRegistration`, definitions, state sections, commands and gates, projection slices, clock steps, script surface, generator steps, the spatial world) and `DomainRegistry`; see [Domains](#domains) |
 | `src/RustyTales.Sdk/Scripts/` | The script tier over the registered surface: `ScriptSet` (loads each module's compiled `scripts/out/*.js`, runs a hook, event or timer call in a fresh engine and applies its effects after it returns), `ScriptsSection` (the `scripts` save section: each module's declared fields and pending timers), `ScriptFacts` (`script_said`, `script_failed`) and `ScriptDeclarations` (the generated `tales.d.ts` and standard library, and the pinned TypeScript version) |
 | `src/RustyTales.Kernel/Scripts/ScriptProgram.cs` | The Jint engine: preparing a module's JavaScript, the per-call engine without `Date`, `Math.random` or string compilation and with its statement and recursion budget, and values across the boundary (`ScriptValues`) |
@@ -367,6 +367,7 @@ The contract families, in `src/RustyTales.Sdk/`:
 | Script surface | `ScriptHook` (a decision with typed input and answer), `ScriptEvent`, `ScriptOperation`, `ScriptRoot`, `ScriptFunction` | `ScriptSet` (scripts call them; `context.Decide` asks a hook, `context.Raise` raises an event), `ScriptDeclarations` (the generated `tales.d.ts`), `tales schema scripts` and `tales schema domains`; the expression checker doesn't read roots and functions yet |
 | Generator steps | `IGeneratorStep` / `GeneratorStep`, `GenLayer` | `GeneratorRunner`, module loading (a layer's `step` and its fields), `tales schema gen-steps` |
 | Renderer kinds | `Presentation/RendererKind` (name, area or figure, description) | Module validation and `tales schema renderers`; the Engine renderer itself goes in the Game's `RendererRegistry` (see [Scene renderers](#scene-renderers)) |
+| Hooks | `HookPoint<TQuery, TAnswer>` (a decision a domain leaves open), `Hook` (an answer any domain registers); `TacticsHooks` declares the tactics domain's (`tactics.interrupt`, `tactics.follow_up`) | `DomainRegistry.Ask` tries the hooks for a point from the last registered back, until one answers, so a baked module's hook decides before the built-in data rule; `Build` refuses a hook for a point no domain declares; `tales schema domains` lists them. These are the C# side of a decision; a `ScriptHook` lets a module's TypeScript make one (the tactics points aren't offered to scripts yet) |
 | Spatial world | `ISpatialWorld` (contains, distance, sight, propose a move, occupants), `WorldPoint`, `WorldPose`, `MoveResult`, `SpatialWorld` | `CampaignRunner.World`; one build runs one world, the default unless a domain replaces it |
 
 A domain's code runs with a `DomainContext`: the domain state, the loaded
@@ -463,8 +464,41 @@ slot count.
   `body_arrived`, `body_cancelled`, `body_blocked` and `bodies`; the
   `tactics` projection slice lists the layout and the bodies.
 
-The fixture modules are in `tests/RustyTales.Tests/Fixtures/tactics/`, and
-`TacticsMovementTests` covers them.
+Actors act on timelines (`TacticalWorld.Actions.cs`). A party body's actors
+are the party's members, each on its own timeline; any other body is one
+actor, with no self or item, so its actions use no item and run no operations
+(the `tactics.actions` set check).
+
+- A `timed_action` runs four phases back to back: windup, commit, effect and
+  recovery. Each phase's length is a number expression in game ms, worked out
+  when the action starts. `RunningAction` keeps the phase, when it began and
+  all four lengths. `ActorState` keeps the action, cooldowns by action and the
+  actor's `ready_ms`. These are saved in the tactics section under the body's
+  `actors`.
+- A party member acts with its first equipped item that carries the action's
+  `uses` tag. Its expressions read that member as self and the copy as item.
+  The commit operations (costs) and effect operations run on the member
+  through `CampaignRunner.TacticalOperations`, so `set_item_state` changes that
+  copy (loaded, bayonet fixed).
+- At the commit, the action's `cooldown_ms` and `actor_cooldown_ms` start.
+  The effect also runs the action's `event`.
+- `tactics.act` (Actions phase) moves timelines on one transition at a time,
+  in time order, then by body, then by actor. It drops cooldowns once they
+  pass.
+- Interrupts are decided by the `tactics.interrupt` hook; the data hook
+  answers last. An action is cut short if it is in a phase its
+  `interruptible` lists, and either another action names it in `interrupts`
+  or it is hit by a knockback, an `interrupt` event or the `interrupt`
+  command. An action cut short has no further effect and starts no cooldown.
+- When an action that took time ends, the `tactics.follow_up` hook picks a
+  follow-up among the ready `follow_ups` (the data hook takes the first).
+- Commands: `act <action> [actor]`, `interrupt [actor]` and `ready [actor]`.
+- Facts: `action_phase` (with `start_ms` and `duration_ms`), `action_done`,
+  `action_interrupted` and `readiness`. The `tactics` projection slice lists
+  each body's actors.
+
+The fixture modules are in `tests/RustyTales.Tests/Fixtures/tactics/`.
+`TacticsMovementTests` and `TacticsActionTests` cover them.
 
 ### The game clock
 

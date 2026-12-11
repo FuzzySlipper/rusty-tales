@@ -1,4 +1,5 @@
 using RustyTales.Core.Campaigns;
+using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Sdk;
 
@@ -19,6 +20,9 @@ internal static class TacticsCommands
         new BodyVerb("dodge", "dodge [body] <forward|back|left|right|north|east|south|west>", "Starts a quick dodge of a body that can dodge; it keeps its facing."),
         new BodyVerb("turn", "turn [body] <left|right|around>", "Starts a timed turn of a body."),
         new BodiesCommand(),
+        new ActCommand(),
+        new InterruptCommand(),
+        new ReadyCommand(),
     ];
 
     /// <summary>An order to one body: a motion and its direction word.</summary>
@@ -197,6 +201,172 @@ internal static class TacticsCommands
                 world.Setup.Area.QualifiedId,
                 world.NowMs,
                 world.Bodies.Select(body => new BodiesFact.Entry(body.Id, world.PlacementOf(body).Name, body.Pose, body.Motion?.Kind, body.Destination, body.Motion?.EndMs)).ToList()));
+        }
+    }
+
+    /// <summary>
+    /// The actor <paramref name="word"/> names: a party member by number or name, or a body
+    /// by ID; with no word, the only actor the player may order. Returns why none when
+    /// there is no such actor (or, with <paramref name="ordered"/>, the player may not order it).
+    /// </summary>
+    private static (TacticalWorld.Actor? Actor, string? Why) FindActor(TacticalWorld world, string? word, bool ordered)
+    {
+        List<TacticalWorld.Actor> actors = world.Bodies.SelectMany(world.ActorsOf).ToList();
+        List<TacticalWorld.Actor> orderable = actors.Where(actor => world.PlacementOf(actor.Body).Player).ToList();
+        if (word is null)
+        {
+            return orderable.Count == 1
+                ? (orderable[0], null)
+                : (null, "name who acts: " + string.Join(", ", orderable.Select(actor => actor.Member is null ? actor.Id : actor.Name)) + ".");
+        }
+
+        List<TacticalWorld.Actor> members = actors.Where(actor => actor.Member is not null).ToList();
+        TacticalWorld.Actor? found = int.TryParse(word, out int number)
+            ? (number >= 1 && number <= members.Count ? members[number - 1] : null)
+            : members.FirstOrDefault(actor => actor.Name.Equals(word, StringComparison.OrdinalIgnoreCase))
+                ?? actors.FirstOrDefault(actor => actor.Member is null && actor.Id.Equals(word, StringComparison.OrdinalIgnoreCase));
+        if (found is null)
+        {
+            return (null, $"there is no one here called '{word}'.");
+        }
+
+        if (ordered && !world.PlacementOf(found.Body).Player)
+        {
+            return (null, $"{found.Name} isn't yours to order.");
+        }
+
+        return (found, null);
+    }
+
+    /// <summary>The timed action <paramref name="word"/> names (its ID, with or without the module), if any body in the area lists it.</summary>
+    private static TimedAction? FindAction(DomainContext context, IEnumerable<IDefinition> bodies, string word)
+    {
+        foreach (IDefinition body in bodies)
+        {
+            foreach (TimedAction action in TimedAction.Of(context.Definitions, body))
+            {
+                if (action.Definition.Id.Equals(word, StringComparison.OrdinalIgnoreCase) || action.Id.Equals(word, StringComparison.OrdinalIgnoreCase))
+                {
+                    return action;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary><c>act &lt;action&gt; [actor]</c>: starts a timed action.</summary>
+    private sealed class ActCommand : Command<(string Action, string? Actor)>
+    {
+        public override string Verb => "act";
+
+        public override IReadOnlyList<string> Syntax => ["act <action> [actor]"];
+
+        public override string Description => "In a tactical area, starts a timed action of an actor: a party member by number or name, or a body by ID (needed when more than one may act). It runs windup, commit, effect and recovery on the game clock.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (string Action, string? Actor) payload)
+        {
+            payload = ("", null);
+            if (words.Count is not (2 or 3) || !words[0].Equals("act", StringComparison.OrdinalIgnoreCase)
+                || TacticsArea.Find(context.Definitions, CampaignContext.Of(context).Campaign.Area.QualifiedId) is not TacticsArea setup
+                || FindAction(context, setup.Placements.Select(placement => placement.Body), words[1]) is null)
+            {
+                return false;
+            }
+
+            payload = (words[1], words.Count == 3 ? words[2] : null);
+            return true;
+        }
+
+        public override string? Refusal(DomainContext context, (string Action, string? Actor) payload) => RealTimeRefusal(context);
+
+        public override void Run(DomainContext context, (string Action, string? Actor) payload)
+        {
+            TacticalWorld world = World(context)!;
+            (TacticalWorld.Actor? actor, string? why) = FindActor(world, payload.Actor, ordered: true);
+            if (actor is not null)
+            {
+                TimedAction? action = FindAction(context, [world.PlacementOf(actor.Body).Body], payload.Action);
+                why = action is null
+                    ? $"{actor.Name} has no action '{payload.Action}'; it has: {string.Join(", ", world.ActionsOf(actor.Body).Select(listed => listed.Definition.Id))}."
+                    : world.StartAction(actor, action);
+            }
+
+            if (why is not null)
+            {
+                context.Emit(new RefusedFact(why));
+            }
+        }
+    }
+
+    /// <summary><c>interrupt [actor]</c>: cuts short an actor's action, where its phase allows it.</summary>
+    private sealed class InterruptCommand : Command<string?>
+    {
+        public override string Verb => "interrupt";
+
+        public override IReadOnlyList<string> Syntax => ["interrupt [actor]"];
+
+        public override string Description => "In a tactical area, cuts short an actor's timed action if it is in a phase the action lists as interruptible.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string? payload)
+        {
+            payload = words.Count == 2 ? words[1] : null;
+            return words.Count is 1 or 2 && words[0].Equals("interrupt", StringComparison.OrdinalIgnoreCase) && HasTactics(context);
+        }
+
+        public override string? Refusal(DomainContext context, string? payload) => RealTimeRefusal(context);
+
+        public override void Run(DomainContext context, string? payload)
+        {
+            TacticalWorld world = World(context)!;
+            (TacticalWorld.Actor? actor, string? why) = FindActor(world, payload, ordered: true);
+            if (actor is not null)
+            {
+                RunningAction? running = actor.Body.Actors.GetValueOrDefault(actor.Id)?.Action;
+                why = running is null
+                    ? $"{actor.Name} isn't doing anything."
+                    : world.Interrupt(actor.Body, actor.Id, "order", null) == 0
+                        ? $"{actor.Name} can't stop now: the action is in its {running.PhaseName}."
+                        : null;
+            }
+
+            if (why is not null)
+            {
+                context.Emit(new RefusedFact(why));
+            }
+        }
+    }
+
+    /// <summary><c>ready [actor]</c>: what actors are doing and which actions each may start.</summary>
+    private sealed class ReadyCommand : Command<string?>
+    {
+        public override string Verb => "ready";
+
+        public override IReadOnlyList<string> Syntax => ["ready [actor]"];
+
+        public override string Description => "In a tactical area, lists what each actor (or the one named) is doing, its cooldowns, and which of its actions it may start now or why not.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string? payload)
+        {
+            payload = words.Count == 2 ? words[1] : null;
+            return words.Count is 1 or 2 && words[0].Equals("ready", StringComparison.OrdinalIgnoreCase) && HasTactics(context);
+        }
+
+        public override void Run(DomainContext context, string? payload)
+        {
+            TacticalWorld world = World(context)!;
+            TacticalWorld.Actor? actor = null;
+            if (payload is not null)
+            {
+                (actor, string? why) = FindActor(world, payload, ordered: false);
+                if (actor is null)
+                {
+                    context.Emit(new RefusedFact(why!));
+                    return;
+                }
+            }
+
+            context.Emit(world.Readiness(actor));
         }
     }
 }

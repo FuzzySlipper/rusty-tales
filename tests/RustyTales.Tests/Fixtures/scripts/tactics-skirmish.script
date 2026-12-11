@@ -1,0 +1,23 @@
+# Muskets fire and reload on their own; fixing a bayonet cuts a reload's windup
+# short; a loaded musket refuses another reload; a thrust cools down; an order
+# stops a reload; readiness between.
+ready
+act fire 1
+act fire 2
+act reload 3
+wait 700ms
+ready
+act fix_bayonet 1
+wait 1s
+ready
+act thrust 1
+act fire 1
+wait 800ms
+act thrust 1
+act reload 1
+act fire 3
+wait 500ms
+interrupt hale
+ready
+wait 2200ms
+ready
