@@ -103,7 +103,7 @@ public sealed partial class CampaignRunner
     public static CampaignState NewState(RuleSet rules, Definition campaign, IEnumerable<Character> party, ulong seed)
     {
         Definition area = rules.Reference(campaign, "$.start.area");
-        CampaignState state = new() { Campaign = campaign, Seed = seed, Area = area, Domains = DomainState.New(rules.Domains) };
+        CampaignState state = new() { Campaign = campaign, Seed = seed, Domains = DomainState.New(rules.Domains), Area = area };
         if (!PartyDomain.IsIn(rules.Domains) && party.Any())
         {
             throw new RuleFailure(new ModuleDiagnostic(

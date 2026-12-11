@@ -9,7 +9,9 @@ namespace RustyTales.Core.Domains;
 
 /// <summary>
 /// The built-in spatial world: the logical grid of an area's cells and edges,
-/// registered through the spatial seam like any other world. Doors, secrets,
+/// registered through the spatial seam like any other world, with grid
+/// exploration (<see cref="GridExploration"/>: the movement verbs, look and
+/// inspect) and the party's position, saved in the <c>position</c> section. Doors, secrets,
 /// illusions, tile passability and triggers stay the campaign runner's rules;
 /// the world answers the spatial questions over them.
 /// </summary>
@@ -17,12 +19,21 @@ public sealed class GridWorldDomain : ITalesDomain
 {
     public const string WorldId = "grid";
 
+    private static readonly PositionSection Section = new();
+
+    /// <summary>The party's position in <paramref name="state"/>, or null when the module set leaves this domain out.</summary>
+    public static GridPosition? Find(DomainState state) => state.Find(Section);
+
+    /// <summary>Whether <paramref name="domains"/> has this domain.</summary>
+    public static bool IsIn(DomainRegistry domains) => domains.Sections.Contains(Section);
+
     public string Id => "grid";
 
     public string Description => "The logical grid: areas of cells with edges, four facings, one cell per step, line of sight across cells.";
 
     public void Register(DomainRegistration domain)
     {
+        domain.StateSection(Section);
         domain.SpatialWorld(new SpatialWorld(
             WorldId,
             "Spaces are areas (\"module:id\"); points are whole cells, X east and Y south; yaw is 0, 90, 180 or 270; distance is steps.",
@@ -200,7 +211,7 @@ public sealed class GridWorld(CampaignRunner runner) : ISpatialWorld
         CampaignState state = runner.State;
         if (state.Area == area && state.Party.Count > 0)
         {
-            occupants.Add(new WorldOccupant(Party, new WorldPose(Point(area, state.X, state.Y), (int)state.Facing * 90)));
+            occupants.Add(new WorldOccupant(Party, state.Position.Pose));
         }
 
         foreach (ActiveActor actor in runner.ActorsInArea(area))

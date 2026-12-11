@@ -36,7 +36,7 @@ public static class SaveFile
 
     private static readonly string[] Fields =
     [
-        "format", "modules", "extensions", "sections", "campaign", "seed", "generated", "commands", "area", "x", "y", "facing", "variables", "actor_positions", "actor_waypoints", "actor_stations", "elapsed_days", "elapsed_steps", "clock", "ended",
+        "format", "modules", "extensions", "sections", "campaign", "seed", "generated", "commands", "variables", "actor_positions", "actor_waypoints", "actor_stations", "elapsed_days", "elapsed_steps", "clock", "ended",
     ];
 
     /// <summary>
@@ -113,10 +113,6 @@ public static class SaveFile
             }
 
             writer.WriteNumber("commands", state.Commands);
-            writer.WriteString("area", state.Area.QualifiedId);
-            writer.WriteNumber("x", state.X);
-            writer.WriteNumber("y", state.Y);
-            writer.WriteString("facing", Facings.Name(state.Facing));
             writer.WriteStartObject("variables");
             writer.WriteStartObject("campaign");
             foreach ((string id, Value value) in state.Variables.OrderBy(entry => entry.Key, StringComparer.Ordinal))
@@ -362,26 +358,10 @@ public static class SaveFile
             // Generated areas come first: the saved position and state may be in them.
             List<Generation.GeneratedArea> generated = ReadGenerated(root, seed);
             Definition? campaign = Find(root, "campaign", DefinitionTypes.Campaign);
-            Definition? area = Find(root, "area", DefinitionTypes.Area);
-
             int? commands = Integer(root, "commands");
-            int? x = Integer(root, "x");
-            int? y = Integer(root, "y");
-            Facing facing = Facing.North;
-            if (Text(root, "facing") is string facingText && !Facings.TryParse(facingText, out facing))
-            {
-                Error("$.facing", $"'{facingText}' is not a facing: {string.Join(", ", Facings.Names)}.");
-            }
-
-            if (campaign is null || area is null || commands is null || x is null || y is null || problems.Count > _before)
+            if (campaign is null || commands is null || problems.Count > _before)
             {
                 return null;
-            }
-
-            AreaMap map = AutoTiler.MapOf(_rules, area);
-            if (!map.Contains(x.Value, y.Value))
-            {
-                Error(x < 0 || x >= map.Width ? "$.x" : "$.y", $"[{x}, {y}] is outside {area.QualifiedId}, which is {map.Width} wide and {map.Height} high.");
             }
 
             if (commands < 0)
@@ -394,7 +374,7 @@ public static class SaveFile
                 return null;
             }
 
-            CampaignState state = new() { Campaign = campaign, Seed = seed, Area = area, X = x.Value, Y = y.Value, Facing = facing, Commands = commands.Value, Domains = DomainState.New(_rules.Domains) };
+            CampaignState state = new() { Campaign = campaign, Seed = seed, Commands = commands.Value, Domains = DomainState.New(_rules.Domains) };
             state.Generated.AddRange(generated);
             ReadVariables(root, state);
             ReadRest(root, state);

@@ -1,0 +1,116 @@
+using System.Text.Json;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Rules;
+using RustyTales.Kernel.Definitions;
+using RustyTales.Sdk;
+
+namespace RustyTales.Core.Domains;
+
+/// <summary>
+/// Where the party stands in the grid world: its area, cell and facing. The
+/// campaign places it when it starts (<see cref="GridExploration.PlaceAt"/>).
+/// </summary>
+public sealed class GridPosition
+{
+    public Definition? Area { get; set; }
+
+    public int X { get; set; }
+
+    public int Y { get; set; }
+
+    public Facing Facing { get; set; }
+
+    /// <summary>The spatial world's pose of the party: its area as the space, its cell, and its facing as yaw.</summary>
+    public WorldPose Pose => new(GridWorld.Point(Area!, X, Y), (int)Facing * 90);
+}
+
+/// <summary>
+/// The grid world's save section: the party's area, cell and facing. A save
+/// whose area is gone, whose cell is off the map or whose facing is not one of
+/// the four is refused, since play cannot go on without a place to stand.
+/// </summary>
+public sealed class PositionSection : StateSection<GridPosition>
+{
+    private static readonly string[] Fields = ["area", "x", "y", "facing"];
+
+    public override string Id => "position";
+
+    public override int Version => 1;
+
+    public override GridPosition Create() => new();
+
+    public override void Write(Utf8JsonWriter writer, GridPosition state)
+    {
+        writer.WriteString("area", state.Area!.QualifiedId);
+        writer.WriteNumber("x", state.X);
+        writer.WriteNumber("y", state.Y);
+        writer.WriteString("facing", Facings.Name(state.Facing));
+    }
+
+    public override GridPosition Read(JsonElement json, StateReadContext context)
+    {
+        GridPosition position = new();
+        if (json.ValueKind != JsonValueKind.Object)
+        {
+            context.Error("$", "The position state must be an object { \"area\", \"x\", \"y\", \"facing\" }.");
+            return position;
+        }
+
+        foreach (JsonProperty property in json.EnumerateObject().Where(property => !Fields.Contains(property.Name)))
+        {
+            context.Error($"$.{property.Name}", $"'{property.Name}' is not a position field. Fields: {string.Join(", ", Fields)}.");
+        }
+
+        RuleSet rules = CampaignContext.RulesOf(context.Definitions);
+        if (!json.TryGetProperty("area", out JsonElement area) || area.ValueKind != JsonValueKind.String)
+        {
+            context.Error("$.area", "area must be the ID of the area the party stands in.");
+        }
+        else if (rules.Find(DefinitionTypes.Area, area.GetString()!, out string? problem) is not Definition found)
+        {
+            context.Error("$.area", problem!);
+        }
+        else
+        {
+            position.Area = found;
+        }
+
+        int? x = Cell(json, "x", context);
+        int? y = Cell(json, "y", context);
+        if (!json.TryGetProperty("facing", out JsonElement facing) || facing.ValueKind != JsonValueKind.String || !Facings.TryParse(facing.GetString()!, out Facing parsed))
+        {
+            context.Error("$.facing", $"facing must be one of {string.Join(", ", Facings.Names)}.");
+        }
+        else
+        {
+            position.Facing = parsed;
+        }
+
+        if (position.Area is not Definition placed || x is not int cellX || y is not int cellY)
+        {
+            return position;
+        }
+
+        AreaMap map = AutoTiler.MapOf(rules, placed);
+        if (!map.Contains(cellX, cellY))
+        {
+            context.Error(cellX < 0 || cellX >= map.Width ? "$.x" : "$.y", $"[{cellX}, {cellY}] is outside {placed.QualifiedId}, which is {map.Width} wide and {map.Height} high.");
+        }
+
+        position.X = cellX;
+        position.Y = cellY;
+        return position;
+    }
+
+    private static int? Cell(JsonElement json, string name, StateReadContext context)
+    {
+        if (json.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out int cell))
+        {
+            return cell;
+        }
+
+        context.Error($"$.{name}", $"{name} must be a whole number: the party's cell on the area's map.");
+        return null;
+    }
+}

@@ -722,7 +722,7 @@ public sealed class CampaignTests
         Play(scratch, "--party", "ada.json,brom.json", "--script", Script("crypt-early-stairs.script"), "--save", "game.json");
         string save = File.ReadAllText(Path.Combine(scratch.Root, "game.json"));
         System.Text.Json.Nodes.JsonNode edited = System.Text.Json.Nodes.JsonNode.Parse(save)!;
-        edited["x"] = 50;
+        edited["sections"]!["position"]!["state"]!["x"] = 50;
         edited["commands"] = -1;
         edited["sections"]!["choice"]!["state"]!["menu"] = 5;
         edited["sections"]!["events"]!["state"]!["fired"] = new System.Text.Json.Nodes.JsonArray(3);
@@ -734,19 +734,19 @@ public sealed class CampaignTests
 
         Assert.Equal(1, code);
         JsonElement diagnostics = JsonDocument.Parse(output).RootElement.GetProperty("diagnostics");
-        Assert.Equal(["$.commands", "$.x"], diagnostics.EnumerateArray().Select(diagnostic => diagnostic.GetProperty("jsonPath").GetString()).Order());
+        Assert.Equal(["$.commands"], diagnostics.EnumerateArray().Select(diagnostic => diagnostic.GetProperty("jsonPath").GetString()).Order());
 
-        edited["x"] = 0;
         edited["commands"] = 3;
         File.WriteAllText(Path.Combine(scratch.Root, "bad.json"), edited.ToJsonString());
         (_, string again) = Run(scratch, "play", "--campaign", SampleCrypt, "--load", "bad.json", "--script", "empty.script", "--json");
         Assert.Equal(
-            ["$.sections.choice.state.menu", "$.sections.events.state.fired[0]"],
+            ["$.sections.choice.state.menu", "$.sections.events.state.fired[0]", "$.sections.position.state.x"],
             JsonDocument.Parse(again).RootElement.GetProperty("diagnostics").EnumerateArray().Select(diagnostic => diagnostic.GetProperty("jsonPath").GetString()).Order());
 
         // The party's size is checked once every section reads.
         edited["sections"]!["choice"]!["state"]!.AsObject().Remove("menu");
         edited["sections"]!["events"]!["state"]!["fired"] = new System.Text.Json.Nodes.JsonArray();
+        edited["sections"]!["position"]!["state"]!["x"] = 0;
         File.WriteAllText(Path.Combine(scratch.Root, "bad.json"), edited.ToJsonString());
         (_, string sized) = Run(scratch, "play", "--campaign", SampleCrypt, "--load", "bad.json", "--script", "empty.script", "--json");
         Assert.Equal(

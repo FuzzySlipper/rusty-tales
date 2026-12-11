@@ -280,7 +280,7 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Cli/GenCommand.cs` | `tales gen run|bake|sample|set`: running a generator with its trace, baking its area into a module with a recipe in `source/gen/`, surveying a seed range with `--check`, `--onto` a hand-made area file, trying changes in memory with `--set`, and writing them with `set` (`Edit` loads the module with the changed file, `Written` writes it and lists the bakes to redo; the Workbench's Procgen save calls both) |
 | `src/RustyTales.Core/Campaigns/AreaMap.cs` and `Tilemap.cs` | Area grids with edge walls, doors, secret doors, directional one-way edges (`^^`/`vv`/`>`/`<`) and optional toroidal `wrap`, reusable `tileset` definitions, pure-.NET deterministic `AutoTiler` (`4bit`, `wall_top`, `blob47`, coordinate-seeded `variants`), multi-layer `ResolvedTilemap`, and tile-first `AreaMap.FromPassability` synthesis |
 | `src/RustyTales.Core/Campaigns/CampaignState.cs` | Campaign play state: position, `ElapsedDays` and `ElapsedSteps`, campaign and per-area variables, discovered secret edges, opened doors, fired triggers, pending menu, shop or combat, current text-view event and selected member, party and inventory; characters own declared currency balances, equipment, `ConditionExpiryDays`/`ConditionExpirySteps` and perception results |
-| `src/RustyTales.Core/Campaigns/CampaignRunner.cs` and its partials | The play command surface: movement, secret search, locked-door opening, triggers, event chains (the `area.objects` verb-noun parser is `InteractionDomain`'s `AreaObjects`), fights, combat start anchors and surprise overrides, flee routing, status and shops; resolves perception checks through the existing evaluator and selects authored member views without changing shared routes; trading changes the existing character balances, party inventory and equipment; equipment commands transfer existing copies through `CharacterRules` restrictions; optional shop buying cash lives in existing campaign/area variables; `CurrencyLedger` owns pooled payments and splits |
+| `src/RustyTales.Core/Campaigns/CampaignRunner.cs` and its partials | The play command surface (movement, look and inspect are `GridWorldDomain`'s `GridExploration`): secret search, locked-door opening, triggers, event chains (the `area.objects` verb-noun parser is `InteractionDomain`'s `AreaObjects`), fights, combat start anchors and surprise overrides, flee routing, status and shops; resolves perception checks through the existing evaluator and selects authored member views without changing shared routes; trading changes the existing character balances, party inventory and equipment; equipment commands transfer existing copies through `CharacterRules` restrictions; optional shop buying cash lives in existing campaign/area variables; `CurrencyLedger` owns pooled payments and splits |
 | `src/RustyTales.Core/Campaigns/CampaignRunner.Consumable.cs` | The `use <member> <item-id>` command, applying an item's existing scene operations to one carried copy and expiring durable conditions when rest or training advances campaign time |
 | `src/RustyTales.Core/Domains/Spells/Spells.cs` | `SpellsDomain`'s `cast <member> <spell-id> [target]` command and the `FieldSpellsOf` projection helper, spending existing spell tracks and prepared copies to run out-of-combat `spell.field` operations, `locate` readouts, and `return_to_start` recalls |
 | `src/RustyTales.Core/Domains/Spells/SpellRewards.cs` | `SpellsDomain`'s data-driven `spell_reward` event: filters known spells from ruleset castability, chooses the highest eligible active-class level, draws once among that level and adds the selected definition to the character's known spells |
@@ -381,13 +381,15 @@ domain registered twice and any name two domains both claim (type, kind,
 state section, gate, projection key, generator step, script root, function
 or operation, world), and flattens what they added. `TalesDomains`
 (`src/RustyTales.Core/Domains/TalesDomains.cs`) lists the built-in domains,
-`GenerationDomain`, `GridWorldDomain`, `VaultDomain`, `CombatantsDomain`,
+`GenerationDomain`, `VaultDomain`, `CombatantsDomain`,
 `FeaturesDomain`, the four town services (`ShopDomain`, `TempleDomain`,
 `TrainingDomain`, `TavernDomain`), `CraftingDomain`, `RestDomain`,
 `PackDomain`, `EquipmentDomain`, `LootDomain`, `VoxelDomain` (the `voxels` area renderer kind, the
 `surface_set` type and the checks on an area's `voxels` block),
 `TerrainDomain` (the `terrain` area renderer kind and the checks on an area's
-`terrain` block), `TacticsDomain` (real-time tactics on the grid, below), `ScriptsDomain` (the
+`terrain` block), `TacticsDomain` (real-time tactics on the grid, below),
+`GridWorldDomain` (after tactics, whose plain movement verbs take the words
+in a tactical area), `ScriptsDomain` (the
 script tier's save section, facts and timer step) and `RpgScriptsDomain`
 (campaign events, variables and behavior hooks), and `Build(added)`
 appends baked domains after them: the CLI and the Game register
@@ -1074,7 +1076,7 @@ rules, which the grid world reads. `Ground` is the height of the ground under
 a point, in the world's units: the grid world takes fractional points between
 cells and answers in cells from a voxel area's floors or a terrain area's
 heightfield (0 elsewhere), and the scene stands the camera and figures on it
-(`CampaignRunner.GroundAt`). A world that isn't a grid answers it from its own
+(`runner.Grid.GroundAt`). A world that isn't a grid answers it from its own
 terrain; nothing in the renderers reads cells for it. `Trace` follows a
 straight line from one point toward another and returns the points it
 crosses up to the first thing that stops sight (`SightLine`, with `Blocked`
@@ -1082,6 +1084,25 @@ when it stopped short): the grid world walks `GridSearch.LineCells` and stops
 at the first cell `CanSee` can't reach, and tactics sight and shots ask it
 before they look for bodies in the way, so a world that isn't a grid answers
 it from its own geometry.
+
+`GridWorldDomain` (`Domains/Grid/`) also owns grid exploration and the
+party's place in it. `GridExploration` (`runner.Grid`) moves the party a
+cell at a time and completes the step (cell events, tile step effects,
+floor triggers, actors and wandering through the domains that own them),
+and holds `look`, `inspect`, tile passability, cell flags and the visibility
+of a cell's props, effects and sounds, and the area maps. The domain
+registers `forward`/`back`, the compass steps, `left`/`right`/`around`,
+`look` and `inspect` (`look at <object>` is the interaction domain's), the
+`moved`, `turned` and `look` facts, and the `position` section (version 1:
+`area`, `x`, `y`, `facing`), which a save refuses when its area is gone or
+its cell is off the map. `GridPosition.Pose` is the party's world pose; the
+spatial world's occupants report it. A world that isn't a grid would own
+its own position section and report its own pose; `CampaignState.Area`, `X`,
+`Y` and `Facing` forward to the grid position, and much outside the domain
+still reads them as cells: the kernel-track on-map combat and actors
+(11560), interaction, doors, puzzles, lighting and fights, the HUD, step
+events and event kinds, tactics sight and formations, and the Game's
+projection, scene, recorder and debug module.
 
 The two Engine products the seam has to fit, read from their source:
 

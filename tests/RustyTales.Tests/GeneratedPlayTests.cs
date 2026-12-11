@@ -41,7 +41,7 @@ public sealed class GeneratedPlayTests
         string halfText = File.ReadAllText(Path.Combine(scratch.Root, "half.json"));
         using (JsonDocument half = JsonDocument.Parse(halfText))
         {
-            Assert.Equal("sample-crypt:catacombs_2", half.RootElement.GetProperty("area").GetString());
+            Assert.Equal("sample-crypt:catacombs_2", half.RootElement.GetProperty("sections").GetProperty("position").GetProperty("state").GetProperty("area").GetString());
             Assert.Equal(["1", "2"], half.RootElement.GetProperty("generated").EnumerateArray().Select(made => made.GetProperty("instance").GetString()));
         }
 

@@ -62,7 +62,17 @@ public sealed class CampaignState
     /// <summary>The seed every command's dice derive from.</summary>
     public required ulong Seed { get; init; }
 
-    public required Definition Area { get; set; }
+    /// <summary>Where the party stands (<see cref="RustyTales.Core.Domains.GridWorldDomain"/>); an unsaved position without that domain.</summary>
+    public RustyTales.Core.Domains.GridPosition Position => RustyTales.Core.Domains.GridWorldDomain.Find(Domains) ?? _noPosition;
+
+    private readonly RustyTales.Core.Domains.GridPosition _noPosition = new();
+
+    /// <summary>The area the party is in. Set it after <see cref="Domains"/>, which holds it.</summary>
+    public Definition Area
+    {
+        get => Position.Area ?? throw new InvalidOperationException("The campaign has not placed the party in an area yet.");
+        set => Position.Area = value;
+    }
 
     /// <summary>
     /// Areas this campaign generated, in the order it made them. A save keeps
@@ -70,11 +80,23 @@ public sealed class CampaignState
     /// </summary>
     public List<Generation.GeneratedArea> Generated { get; } = [];
 
-    public int X { get; set; }
+    public int X
+    {
+        get => Position.X;
+        set => Position.X = value;
+    }
 
-    public int Y { get; set; }
+    public int Y
+    {
+        get => Position.Y;
+        set => Position.Y = value;
+    }
 
-    public Facing Facing { get; set; }
+    public Facing Facing
+    {
+        get => Position.Facing;
+        set => Position.Facing = value;
+    }
 
     /// <summary>The campaign's characters (<see cref="RustyTales.Core.Domains.PartyDomain"/>); an unsaved, empty party without that domain.</summary>
     public RustyTales.Core.Domains.CampaignParty Characters => RustyTales.Core.Domains.PartyDomain.Find(Domains) ?? _noParty;

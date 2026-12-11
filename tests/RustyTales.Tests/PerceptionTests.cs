@@ -166,10 +166,11 @@ public sealed class PerceptionTests
 
         Golden.Verify("fixture-perception-view.txt", transcript);
         using JsonDocument save = JsonDocument.Parse(File.ReadAllText(Path.Combine(modules.Root, "after.json")));
-        Assert.Equal("tale:hall", save.RootElement.GetProperty("area").GetString());
-        Assert.Equal(1, save.RootElement.GetProperty("x").GetInt32());
-        Assert.Equal(0, save.RootElement.GetProperty("y").GetInt32());
-        Assert.Equal("east", save.RootElement.GetProperty("facing").GetString());
+        JsonElement position = save.RootElement.GetProperty("sections").GetProperty("position").GetProperty("state");
+        Assert.Equal("tale:hall", position.GetProperty("area").GetString());
+        Assert.Equal(1, position.GetProperty("x").GetInt32());
+        Assert.Equal(0, position.GetProperty("y").GetInt32());
+        Assert.Equal("east", position.GetProperty("facing").GetString());
         Assert.False(save.RootElement.GetProperty("variables").GetProperty("campaign").GetProperty("shared").GetBoolean());
         Assert.Equal(2, transcript.Split("Hall [1, 0]", StringSplitOptions.None).Length - 1);
         Assert.Contains("Ada's ", transcript, StringComparison.Ordinal);
