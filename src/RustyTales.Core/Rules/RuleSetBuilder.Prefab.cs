@@ -115,51 +115,6 @@ public sealed partial class RuleSetBuilder
         }
     }
 
-    private void CheckAreaPrefabs(Definition area)
-    {
-        if (!area.Json.TryGetProperty("cells", out JsonElement cells))
-        {
-            return;
-        }
-
-        int idx = 0;
-        foreach (JsonElement cell in cells.EnumerateArray())
-        {
-            string path = $"$.cells[{idx++}].prefab";
-            if (!cell.TryGetProperty("prefab", out JsonElement cellPrefab))
-            {
-                continue;
-            }
-
-            if (cellPrefab.TryGetProperty("scale", out JsonElement scEl) && scEl.GetDouble() <= 0)
-            {
-                Error(area, "area.prefab-scale", $"{path}.scale", "Cell prefab scale must be > 0.");
-            }
-
-            if (_rules.References.TryGetValue((area, $"{path}.prefab"), out Definition? prefabDef)
-                && cellPrefab.TryGetProperty("state", out JsonElement stEl))
-            {
-                string want = stEl.GetString()!;
-                bool found = prefabDef.Json.TryGetProperty("states", out JsonElement states)
-                    && states.EnumerateArray().Any(s => s.GetProperty("id").GetString() == want);
-                if (!found)
-                {
-                    Error(area, "area.prefab-state", $"{path}.state", $"State '{want}' is not declared on prefab '{prefabDef.QualifiedId}'.");
-                }
-            }
-
-            if (cellPrefab.TryGetProperty("var", out JsonElement varEl))
-            {
-                string varId = varEl.GetString()!;
-                bool declared = _rules.Variables.ContainsKey(varId) || _rules.AreaVariables.ContainsKey(varId);
-                if (!declared)
-                {
-                    Error(area, "area.prefab-var", $"{path}.var", $"Variable '{varId}' referenced by cell prefab is not declared as a campaign or area variable.");
-                }
-            }
-        }
-    }
-
     private void CheckPrefabLight(Definition prefab, string path, JsonElement light)
     {
         CheckFxHexColor(prefab, "prefab.color", $"{path}.color", light.GetProperty("color").GetString()!);

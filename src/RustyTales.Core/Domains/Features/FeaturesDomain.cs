@@ -46,6 +46,7 @@ public sealed class FeaturesDomain : ITalesDomain
     {
         domain.Kind(new DefinitionKind("event", OpenEvent, OpenByEvent));
         domain.StateSection(Section);
+        domain.SetCheck("area.features", FeatureChecks.Check);
         foreach (ICommand command in FeatureCommands.All)
         {
             domain.Command(command);

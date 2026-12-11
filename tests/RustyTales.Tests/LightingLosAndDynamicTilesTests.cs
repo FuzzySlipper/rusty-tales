@@ -822,7 +822,13 @@ public sealed class LightingLosAndDynamicTilesTests
         ModuleSet badPass2 = ModuleLoader.Load(badDir, [scratch.Root]);
         Assert.False(badPass2.IsValid);
         Assert.Contains(badPass2.Diagnostics, d => d.Rule == "tileset.frame" && d.JsonPath!.EndsWith(".tile_when[0].tile"));
-        Assert.Contains(badPass2.Diagnostics, d => d.Rule == "area.lighting" && d.JsonPath!.EndsWith(".lighting.tint[0].color"));
+
+        // With the frame fixed, the world features' checks (run once the rest holds) report the lighting.
+        File.WriteAllText(Path.Combine(badDir, "campaign.json"), File.ReadAllText(Path.Combine(badDir, "campaign.json"))
+            .Replace("\"tile\": 99", "\"tile\": 1"));
+        ModuleSet badPass3 = ModuleLoader.Load(badDir, [scratch.Root]);
+        Assert.False(badPass3.IsValid);
+        Assert.Contains(badPass3.Diagnostics, d => d.Rule == "area.lighting" && d.JsonPath!.EndsWith(".lighting.tint[0].color"));
 
         // Verify tales schema documents lighting, tile_when, close_cells, toggle_cells
         StringWriter areaSchema = new();

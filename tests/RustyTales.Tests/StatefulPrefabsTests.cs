@@ -95,8 +95,26 @@ public sealed class StatefulPrefabsTests
         Assert.Contains(badCamp.Diagnostics, d => d.Rule == "prefab.color");
         Assert.Contains(badCamp.Diagnostics, d => d.Rule == "prefab.light");
         Assert.Contains(badCamp.Diagnostics, d => d.Rule == "prefab.empty");
-        Assert.Contains(badCamp.Diagnostics, d => d.Rule == "area.prefab-state");
-        Assert.Contains(badCamp.Diagnostics, d => d.Rule == "area.prefab-var");
+
+        // An area's cell prefabs are checked with the world features, once the prefabs themselves hold.
+        temp.Write("badpref/prefabs.json", """
+        [
+          { "type": "prefab", "id": "brazier", "states": [{ "id": "lit", "sprite": "wizardry-art:brazier_lit" }] },
+          {
+            "type": "area",
+            "id": "test_area",
+            "name": "Test Area",
+            "wall_set": "wizardry-art:catacomb_wall",
+            "map": ["+--+", "|  |", "+--+"],
+            "cells": [{ "at": [0, 0], "prefab": { "prefab": "brazier", "state": "nope", "var": "undeclared_var" } }],
+            "entries": { "start": { "at": [0, 0], "facing": "north" } }
+          },
+          { "type": "campaign", "id": "camp", "name": "Camp", "start": { "area": "test_area", "entry": "start" }, "party": { "min": 1, "max": 6 } }
+        ]
+        """);
+        ModuleSet badPlacement = ModuleLoader.Load(Path.Combine(temp.Root, "badpref"), [temp.Root, modulesRoot]);
+        Assert.Contains(badPlacement.Diagnostics, d => d.Rule == "area.prefab-state");
+        Assert.Contains(badPlacement.Diagnostics, d => d.Rule == "area.prefab-var");
     }
 
     [Fact]

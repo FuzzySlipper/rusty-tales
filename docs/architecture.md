@@ -399,9 +399,22 @@ features: what the party found, opened, dropped and explored, in the
 `opened_doors` as canonical edge keys, `pressed_triggers`, `opened_cells`,
 `closed_cells` and `explored_cells` as keys, and `floor_items` stacks, each
 left out when empty). `CampaignState` forwards its collections to the
-section. It is the grid's own owner, not a shared one: a world whose features
-are real-time hazards or a 3D avatar's triggers registers its own domain with
-its own section, commands and clock steps.
+section. Its behaviour is four classes over the runner, in `Domains/Features/`:
+`Doors` (opening by key, check or event, and searching for secret doors),
+`Puzzles` (floor items, weighted plates, trigger-opened and -closed cells,
+pits), `Prefabs` (cell prefabs) and `Lighting` (sky, light, sight, fog of war,
+the player's map, dynamic tiles), reached as `runner.Doors` and so on. It
+registers the `search`, `open`/`pick`/`force`, `drop`,
+`take`/`pickup`/`get`/`grab`, `throw` and `map` commands
+(`FeatureCommands`), the `open` event kind, the `search` and `door` facts,
+and one set check (`FeatureChecks`: an area's lighting, sky, triggers, pits,
+cell prefabs and tilemap doors, and an encounter's triggers). The area
+reader still checks the shape of an area's `doors`, `triggers`, `pits` and
+`floor_items` as it parses the map, and the prefab type's own checks stay in
+`RuleSetBuilder.Prefab.cs` because they read the module's mesh files. It is
+the grid's own owner, not a shared one: a world whose features are real-time
+hazards or a 3D avatar's triggers registers its own domain with its own
+section, commands and clock steps.
 
 ### Real-time tactics
 

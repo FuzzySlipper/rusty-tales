@@ -37,13 +37,7 @@ public sealed partial class RuleSetBuilder
             else if (definition.Type == DefinitionTypes.Area)
             {
                 CheckAreaWandering(definition);
-                CheckAreaTriggers(definition);
                 CheckAreaObjects(definition);
-                CheckAreaPits(definition);
-            }
-            else if (definition.Type == DefinitionTypes.Encounter)
-            {
-                CheckEncounterTriggers(definition);
             }
             else if (definition.Type == DefinitionTypes.Spell)
             {
@@ -210,11 +204,8 @@ public sealed partial class RuleSetBuilder
         foreach (Definition area in _rules.OfType(DefinitionTypes.Area))
         {
             CheckAreaActors(area);
-            CheckAreaLighting(area);
-            CheckAreaSky(area);
             CheckAreaAtmosphere(area);
             CheckAreaAudio(area);
-            CheckAreaPrefabs(area);
             CheckAreaExits(area);
         }
 
@@ -384,27 +375,6 @@ public sealed partial class RuleSetBuilder
                         {
                             Error(area, "area.entry", $"$.entries.{entry.Name}.at",
                                 $"Entry '{entry.Name}' at [{ex}, {ey}] lands on an impassable tile. Place entries on passable tiles.");
-                        }
-                    }
-
-                    if (area.Json.TryGetProperty("doors", out JsonElement doors))
-                    {
-                        bool wrap = area.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.ValueKind == JsonValueKind.True;
-                        Campaigns.AreaMap synthesized = resolved.SynthesizeAreaMap(wrap, allowConditional: true);
-                        int doorIdx = 0;
-                        foreach (JsonElement door in doors.EnumerateArray())
-                        {
-                            int dx = door.GetProperty("at")[0].GetInt32();
-                            int dy = door.GetProperty("at")[1].GetInt32();
-                            Campaigns.Facing facing = Enum.Parse<Campaigns.Facing>(door.GetProperty("facing").GetString()!, ignoreCase: true);
-                            Campaigns.AreaEdge edge = new Campaigns.AreaEdge(dx, dy, facing).Canonical;
-                            if (!synthesized.ContainsEdge(edge.X, edge.Y, edge.Facing) || synthesized.EdgeOf(edge.X, edge.Y, edge.Facing) != Campaigns.Edge.Door)
-                            {
-                                Error(area, "area.door", $"$.doors[{doorIdx}].at",
-                                    $"Door at [{dx}, {dy}] {Campaigns.Facings.Name(facing)} must border a tile with \"door\": true in the tilemap.");
-                            }
-
-                            doorIdx++;
                         }
                     }
                 }
@@ -2438,156 +2408,6 @@ public sealed partial class RuleSetBuilder
         }
     }
 
-    private void CheckAreaLighting(Definition area)
-    {
-        if (!area.Json.TryGetProperty("lighting", out JsonElement lighting))
-        {
-            return;
-        }
-
-        if (lighting.TryGetProperty("tint", out JsonElement tints))
-        {
-            int index = 0;
-            foreach (JsonElement tint in tints.EnumerateArray())
-            {
-                string color = tint.GetProperty("color").GetString()!;
-                if (!IsColor(color))
-                {
-                    Error(area, "area.lighting", $"$.lighting.tint[{index}].color", $"'{color}' is not a colour; write #rgb, #rrggbb or #rrggbbaa.");
-                }
-
-                index++;
-            }
-        }
-
-        if (lighting.TryGetProperty("sun", out JsonElement sun))
-        {
-            CheckLightColor(area, sun, "$.lighting.sun");
-            bool timed = sun.TryGetProperty("time", out _);
-            bool fixedDirection = sun.TryGetProperty("direction", out JsonElement direction);
-            if (timed == fixedDirection)
-            {
-                Error(area, "area.lighting", "$.lighting.sun", "A sun needs either \"time\" (the hour of the day, which places it) or \"direction\" (a fixed [x, y, z]), not both or neither.");
-            }
-            else if (fixedDirection && direction.EnumerateArray().All(component => component.GetDouble() == 0))
-            {
-                Error(area, "area.lighting", "$.lighting.sun.direction", "A sun's direction can't be [0, 0, 0]; give the way its light travels, for example [0.4, -1, 0.3].");
-            }
-        }
-
-        if (lighting.TryGetProperty("carried", out JsonElement carried))
-        {
-            CheckLightColor(area, carried, "$.lighting.carried");
-            if (carried.TryGetProperty("range", out JsonElement range) && range.GetDouble() <= 0)
-            {
-                Error(area, "area.lighting", "$.lighting.carried.range", "A carried light's range is in cells and must be above 0.");
-            }
-
-            foreach (string name in new[] { "intensity", "decay" })
-            {
-                if (carried.TryGetProperty(name, out JsonElement value) && value.GetDouble() < 0)
-                {
-                    Error(area, "area.lighting", $"$.lighting.carried.{name}", $"A carried light's {name} can't be negative.");
-                }
-            }
-        }
-    }
-
-    private void CheckLightColor(Definition area, JsonElement light, string path)
-    {
-        if (light.TryGetProperty("color", out JsonElement colorEl) && colorEl.GetString() is string color && (!IsColor(color) || color.Length == 9))
-        {
-            Error(area, "area.lighting", $"{path}.color", $"'{color}' is not a light colour; write #rgb or #rrggbb.");
-        }
-    }
-
-    private void CheckAreaSky(Definition area)
-    {
-        if (!area.Json.TryGetProperty("sky", out JsonElement sky))
-        {
-            return;
-        }
-
-        if (sky.TryGetProperty("color", out JsonElement colorEl))
-        {
-            string color = colorEl.GetString()!;
-            if (!IsColor(color))
-            {
-                Error(area, "area.sky", "$.sky.color", $"'{color}' is not a colour; write #rgb, #rrggbb or #rrggbbaa.");
-            }
-        }
-        else if (!sky.TryGetProperty("panorama", out _))
-        {
-            Error(area, "area.sky", "$.sky", "A sky needs a \"color\" or a \"panorama\" to draw.");
-        }
-
-        if (sky.TryGetProperty("night", out JsonElement night))
-        {
-            bool nightColor = night.TryGetProperty("color", out JsonElement nightColorEl);
-            bool nightPanorama = night.TryGetProperty("panorama", out _);
-            if (!nightColor && !nightPanorama)
-            {
-                Error(area, "area.sky", "$.sky.night", "A night sky needs a \"color\", a \"panorama\" or both.");
-            }
-
-            if (nightColor && nightColorEl.GetString() is string c && (!IsColor(c) || c.Length == 9))
-            {
-                Error(area, "area.sky", "$.sky.night.color", $"'{c}' is not a sky colour; write #rgb or #rrggbb.");
-            }
-
-            if (nightPanorama && !sky.TryGetProperty("panorama", out _))
-            {
-                Error(area, "area.sky", "$.sky.night.panorama", "A night panorama blends with the day one; give the sky a \"panorama\" too, or a night \"color\" instead.");
-            }
-
-            bool timedSun = area.Json.TryGetProperty("lighting", out JsonElement lighting)
-                && lighting.TryGetProperty("sun", out JsonElement sun)
-                && sun.TryGetProperty("time", out _);
-            if (!timedSun)
-            {
-                Error(area, "area.sky", "$.sky.night", "A night sky follows the hour of the area's sun; give the area lighting.sun.time, or leave the night out.");
-            }
-        }
-
-        if (sky.TryGetProperty("light", out JsonElement light) && light.GetDouble() < 0)
-        {
-            Error(area, "area.sky", "$.sky.light", "The sky's light can't be negative; 0 turns it off.");
-        }
-
-        if (sky.TryGetProperty("horizon", out JsonElement horizonEl))
-        {
-            string horizon = horizonEl.GetString()!;
-            if (!IsColor(horizon))
-            {
-                Error(area, "area.sky", "$.sky.horizon", $"'{horizon}' is not a colour; write #rgb, #rrggbb or #rrggbbaa.");
-            }
-        }
-
-        if (sky.TryGetProperty("when", out JsonElement overrides))
-        {
-            int index = 0;
-            foreach (JsonElement entry in overrides.EnumerateArray())
-            {
-                string c = entry.GetProperty("color").GetString()!;
-                if (!IsColor(c))
-                {
-                    Error(area, "area.sky", $"$.sky.when[{index}].color", $"'{c}' is not a colour; write #rgb, #rrggbb or #rrggbbaa.");
-                }
-
-                if (entry.TryGetProperty("horizon", out JsonElement hEl))
-                {
-                    string h = hEl.GetString()!;
-                    if (!IsColor(h))
-                    {
-                        Error(area, "area.sky", $"$.sky.when[{index}].horizon", $"'{h}' is not a colour; write #rgb, #rrggbb or #rrggbbaa.");
-                    }
-                }
-
-                index++;
-            }
-        }
-    }
-
     private void CheckAreaExits(Definition area)
     {
         if (!area.Json.TryGetProperty("exits", out JsonElement exits))
@@ -2601,56 +2421,6 @@ public sealed partial class RuleSetBuilder
             {
                 CheckEntry(area, $"$.exits.{side.Name}.area", entryEl.GetString()!, $"$.exits.{side.Name}.entry");
             }
-        }
-    }
-
-    private void CheckAreaTriggers(Definition area)
-    {
-        if (!area.Json.TryGetProperty("triggers", out JsonElement triggers))
-        {
-            return;
-        }
-
-        HashSet<string> doorIds = area.Json.TryGetProperty("doors", out JsonElement doors)
-            ? doors.EnumerateArray().Select(d => d.GetProperty("id").GetString()!).ToHashSet(StringComparer.Ordinal)
-            : [];
-
-        int index = 0;
-        foreach (JsonElement trigger in triggers.EnumerateArray())
-        {
-            string path = $"$.triggers[{index}]";
-            if (trigger.TryGetProperty("open", out JsonElement doorEl))
-            {
-                string doorId = doorEl.GetString()!;
-                if (!doorIds.Contains(doorId))
-                {
-                    Error(area, "area.trigger", $"{path}.open", $"Door '{doorId}' is not declared in area '{area.Id}'.");
-                }
-            }
-
-            if (trigger.TryGetProperty("set", out JsonElement setMap))
-            {
-                CheckTriggerSetTypes(area, setMap, $"{path}.set");
-            }
-
-            if (trigger.TryGetProperty("on_release", out JsonElement onRelease))
-            {
-                if (onRelease.TryGetProperty("close", out JsonElement closeDoorEl))
-                {
-                    string doorId = closeDoorEl.GetString()!;
-                    if (!doorIds.Contains(doorId))
-                    {
-                        Error(area, "area.trigger", $"{path}.on_release.close", $"Door '{doorId}' is not declared in area '{area.Id}'.");
-                    }
-                }
-
-                if (onRelease.TryGetProperty("set", out JsonElement releaseSetMap))
-                {
-                    CheckTriggerSetTypes(area, releaseSetMap, $"{path}.on_release.set");
-                }
-            }
-
-            index++;
         }
     }
 
@@ -2738,6 +2508,18 @@ public sealed partial class RuleSetBuilder
         }
     }
 
+    private void CheckTriggerSetTypes(Definition owner, JsonElement setMap, string path)
+    {
+        foreach (JsonProperty prop in setMap.EnumerateObject())
+        {
+            string valuePath = $"{path}.{prop.Name}";
+            if (_rules.References.TryGetValue((owner, valuePath), out Definition? variable))
+            {
+                CheckValueType(owner, valuePath, variable);
+            }
+        }
+    }
+
     private void CheckAreaObjectOutcome(Definition area, AreaMap? map, HashSet<string> doorIds, JsonElement container, string path)
     {
         if (container.TryGetProperty("open", out JsonElement doorEl))
@@ -2790,93 +2572,6 @@ public sealed partial class RuleSetBuilder
         }
 
         return null;
-    }
-
-    private void CheckAreaPits(Definition area)
-    {
-        if (!area.Json.TryGetProperty("cells", out JsonElement cells))
-        {
-            return;
-        }
-
-        int index = 0;
-        foreach (JsonElement cell in cells.EnumerateArray())
-        {
-            if (cell.TryGetProperty("pit", out JsonElement pit))
-            {
-                string path = $"$.cells[{index}].pit";
-                Definition targetArea = pit.TryGetProperty("to_area", out _)
-                    ? (_rules.TryReference(area, $"{path}.to_area") ?? area)
-                    : area;
-                if (pit.TryGetProperty("to_entry", out JsonElement entryEl))
-                {
-                    string entryName = entryEl.GetString()!;
-                    if (!targetArea.Json.TryGetProperty("entries", out JsonElement entries) || !entries.TryGetProperty(entryName, out _))
-                    {
-                        Error(area, "area.pit", $"{path}.to_entry", $"Area '{targetArea.Id}' has no entry '{entryName}'.");
-                    }
-                }
-                else
-                {
-                    int dx;
-                    int dy;
-                    string coordPath;
-                    if (pit.TryGetProperty("to_at", out JsonElement toAt))
-                    {
-                        dx = toAt[0].GetInt32();
-                        dy = toAt[1].GetInt32();
-                        coordPath = $"{path}.to_at";
-                    }
-                    else
-                    {
-                        JsonElement at = cell.GetProperty("at");
-                        dx = at[0].GetInt32();
-                        dy = at[1].GetInt32();
-                        coordPath = path;
-                    }
-
-                    AreaMap targetMap = AutoTiler.MapOf(_rules, targetArea);
-                    if (!targetMap.Contains(dx, dy))
-                    {
-                        Error(area, "area.pit", coordPath, $"Pit destination [{dx}, {dy}] is outside target area '{targetArea.Id}' ({targetMap.Width}x{targetMap.Height}).");
-                    }
-                }
-            }
-
-            index++;
-        }
-    }
-
-    private void CheckEncounterTriggers(Definition encounter)
-    {
-        if (!encounter.Json.TryGetProperty("triggers", out JsonElement triggers))
-        {
-            return;
-        }
-
-        int index = 0;
-        foreach (JsonElement trigger in triggers.EnumerateArray())
-        {
-            string path = $"$.triggers[{index}]";
-            if (trigger.TryGetProperty("set", out JsonElement setMap))
-            {
-                CheckTriggerSetTypes(encounter, setMap, $"{path}.set");
-            }
-
-            index++;
-        }
-    }
-
-    private void CheckTriggerSetTypes(Definition owner, JsonElement setMap, string path)
-    {
-        foreach (JsonProperty prop in setMap.EnumerateObject())
-        {
-            string valuePath = $"{path}.{prop.Name}";
-            if (_rules.References.TryGetValue((owner, valuePath), out Definition? variable))
-            {
-                CheckValueType(owner, valuePath, variable);
-            }
-        }
     }
 
     private void CheckAreaWandering(Definition area)
