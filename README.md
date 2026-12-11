@@ -54,7 +54,7 @@ or host them in the desktop/browser runtime.
   `extends` inheritance, `patch` overrides, compact `scene` dialogue graphs,
   scoped schema discovery (`tales schema --module`), standalone `puppet-studio`
   baked sheet export (`tales puppet`), and pure-.NET deterministic RNG/rules
-  with zero Engine dependency in `RustyTales.Core`.
+  with zero Engine dependency in `RustyTales.Kernel` and `RustyTales.Core`.
 
 See [docs/design.md](docs/design.md) for the module format and runtime contract,
 and [docs/architecture.md](docs/architecture.md) for current code owners.
@@ -310,15 +310,18 @@ rusty build --project src/RustyTales.Game/RustyTales.Game.csproj
 
 | Path | Responsibility |
 | --- | --- |
-| `src/RustyTales.Core/` | Pure-.NET module format and loading, `patch`/`extends` composition, `scene` lowering, `Grids/` (`IGridTopology`, `GridSearch`, `AreaCombatProjector`), 2D `Tilemap`/`AutoTiler`, expressions, rule evaluation, deterministic RNG (`DeterministicRandom`), characters/stable, combat, campaigns, saves, authoring graph/review store, and genre starter kits |
+| `src/RustyTales.Sdk/` | Public contracts shared by the Kernel, built-in domains and baked native module domains (no types yet) |
+| `src/RustyTales.Kernel/` | Pure-.NET platform infrastructure with no RPG types and no Engine: module manifests, resolution, sources, containers, fetching and the `tales.json` workspace, the expression language, deterministic RNG (`DeterministicRandom`, `DiceRoller`), `IStateStore`, `Grids/` (`IGridTopology`, `GridSearch`), the generator canvas, random scopes and noises, and the `PlayFact` base |
+| `src/RustyTales.Core/` | The pure-.NET RPG over the Kernel: definitions and their checks, `patch`/`extends` composition, `scene` lowering, module set loading, rule evaluation, `AreaCombatProjector`, 2D `Tilemap`/`AutoTiler`, generators, characters/stable, combat, campaigns, saves, authoring graph/review store, and genre starter kits |
 | `src/RustyTales.Cli/` | The `tales` authoring, validation, Workbench Studio (`Workbench/`), `puppet-studio` bridge (`PuppetCommand`, `PuppetStudioSession`), review pin, simulation, playtest, and distribution CLI |
-| `src/RustyTales.Game/` | Engine product: thin Engine adapters, module bundles, live-debug commands, input intents, save slots, 3D & 2D overhead exploration, multi-style combat scenes (`Presentation/`), and session projection |
+| `src/RustyTales.Game/` | Engine product: thin Engine adapters, module bundles, live-debug commands, input intents, save slots, the session, hosting and recording, the session-driven scene view, audio and video (`Presentation/`), and session projection |
+| `src/RustyTales.Presentation/` | Engine renderers the Game composes: 3D & 2D overhead area meshes, sprites, pictures and vignettes, VDTM figures, prefabs, attachments, FX and multi-style combat scenes (references Core for now) |
 | `src/ui/` | DOM companion panels (`main.js`, `panels/`, `screens/`, `layout.js`, `look.js`, `combatOverlay.js`, `workbench.js`) |
 | `modules/` | First-party rulesets (`classic`, `fifth-srd`, `three-action`, `fate-condensed`, `scifi-2d6`, `universal-d100`, `wizardry-rules`, `jrpg-rules`), art packs (`placeholder-art`, `tactical-bestiaire`, `wizardry-art`, `jrpg-art`), and playable showcases (`sample-crypt`, `tactical-expedition`, `wizardry-delve`, `crystal-keep`, `ultima-vale`) |
 | `tales.json` | Workspace module search directories |
 | `modules/<id>/source/` | Per-module authoring sources (prompts, generators, source art, rig workspaces); never loaded or referenced |
 | `scripts/` | Agent helpers such as `playtest-clip.sh` (in-game video for the Workbench feed), `pi-playtest-compact.ts` (mid-run `pi` compaction & `tales notes` checkpointing for solo playtests), and `workbench-service.sh` (the Workbench as a user service) |
-| `tests/RustyTales.Tests/` | Core, grid/tilemap, puppet, Workbench, CLI, kit, scene, and golden transcript tests (`Golden/`, `Fixtures/`) |
+| `tests/RustyTales.Tests/` | Kernel, Core, grid/tilemap, puppet, Workbench, CLI, kit, scene, and golden transcript tests (`Golden/`, `Fixtures/`) |
 | `Directory.Build.props` | Pinned Rusty Engine SDK/runtime version |
 | `docs/` | [design.md](docs/design.md), [architecture.md](docs/architecture.md), [ui.md](docs/ui.md), [authoring-workspaces.md](docs/authoring-workspaces.md), [combat-authoring.md](docs/combat-authoring.md), [agent-review/](docs/agent-review/README.md) |
 

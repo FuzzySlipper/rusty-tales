@@ -49,9 +49,12 @@ using the CLI**, not someone working in a visual editor. So:
 
 | Path | Owns |
 | --- | --- |
-| `src/RustyTales.Core/` | Pure-.NET module format and loading, expressions, operations, ruleset interpretation, deterministic RNG (`DeterministicRandom`), characters/stable, combat, campaign/event runtime and persistence seams (`IStateStore`, `SaveSlots`, `CharacterStableStore`). Zero `Rusty.Engine`, host or UI dependency. |
-| `src/RustyTales.Cli/` | `tales` commands. Thin: parse arguments, call Core, print results. No rules logic. Uses Core's `DeterministicRandom.Shared` directly; keeps a small `EngineBridge` strictly for `.rpak` container reads and Engine `--store` save slots (until standalone `.rpak` support lands in `rusty-engine` #11155). |
-| `src/RustyTales.Game/` | The Engine product: thin Engine adapters (`EngineAdapters.cs`), module bundles, Engine update/input, persistence and projections over Core. |
+| `src/RustyTales.Sdk/` | Public contracts shared by the Kernel, built-in domains and baked native module domains. No references. It holds no types yet; the domain contracts land here as they are built. |
+| `src/RustyTales.Kernel/` | Platform infrastructure: module manifests, kinds, versions, resolution, sources, containers, fetching and the `tales.json` workspace; the expression language; deterministic RNG (`ITalesRandom`, `DeterministicRandom`, `DiceRoller`); `IStateStore`; grid topology and search; the generator canvas, random scopes and noises; the `PlayFact` base. References only `Sdk`: no RPG type, no `Rusty.Engine`, host or UI dependency. |
+| `src/RustyTales.Core/` | The RPG over the Kernel: definitions and their checks, module set loading, operations, ruleset interpretation, characters/stable, combat, campaign/event runtime, saves (`SaveSlots`, `CharacterStableStore`) and RPG authoring. Zero `Rusty.Engine`, host or UI dependency. Some generic machinery is still here because its vocabulary is closed over RPG names; [docs/architecture.md](docs/architecture.md#assemblies) lists it. |
+| `src/RustyTales.Cli/` | `tales` commands. Thin: parse arguments, call Core, print results. No rules logic. Uses the Kernel's `DeterministicRandom.Shared` directly; keeps a small `EngineBridge` strictly for `.rpak` container reads and Engine `--store` save slots (until standalone `.rpak` support lands in `rusty-engine` #11155). |
+| `src/RustyTales.Game/` | The Engine product: thin Engine adapters (`EngineAdapters.cs`), module bundles, Engine update/input, the session, hosting and recording, persistence and projections over Core, and the renderers that read the session itself (`Presentation/SceneView.cs`, `GameAudio.cs`, `GameVideo.cs`). |
+| `src/RustyTales.Presentation/` | Engine renderers the Game composes: area meshes, sprites, pictures, vignettes, VDTM figures, prefabs, attachments, FX and the combat scene. References `Rusty.Engine`, `Kernel` and `Sdk`, and `Core` for now, until rendering reads Kernel and Sdk contracts. |
 | `src/ui/` | DOM companion. Observes projections and submits intents; it owns no game state. |
 | `modules/<id>/` | First-party module sources, each with `module.json`, provenance and, for adapted content, its licence. |
 | `modules/<id>/source/` | What made that module but doesn't run: generation prompts and scripts, source paintings, rig workspaces, with a `README.md` on regenerating the runtime files. Never loaded or referenced. |
@@ -65,15 +68,28 @@ the safe SDK before adding a mechanism. The SDK generates the bind entry point
 and interop under ignored `obj/`, and product code stays safe C#.
 
 There is one Engine-admitted update path in `RustyTales.Game`. Don't add another loop, clock,
-scheduler, renderer or state authority. All gameplay randomness goes through Core's
+scheduler, renderer or state authority. All gameplay randomness goes through the Kernel's
 `ITalesRandom` (`DeterministicRandom.Shared`) with an explicit seed so the CLI,
 desktop Game and any future web client produce identical seeded rolls and saves.
 
 ## Module rules
 
-- Modules are data: JSON plus the expression language. No module carries or
-  loads C# code. New primitive behavior (an operation, an expression function,
-  a combat hook) goes into Core, and only when a real module needs it.
+- Data declares, script decides, native supplies mechanisms. A module
+  declares what it has in JSON and the expression language; bounded scripts
+  make small event-driven decisions; native C# supplies mechanisms that are
+  too heavy or too structural for either (procedural generation, tactical or
+  world simulation, an Engine-backed spatial world). Every tier fills the
+  same Kernel contracts, registered by domain: definition types and their
+  checks, state sections in saves, commands, facts and projections, clock
+  phases, script surface and generator steps, and the spatial world. Nothing
+  bypasses Kernel state, saves, commands or facts.
+- Which tiers exist yet: data and the expression language only. The
+  registered domain contracts, bounded TypeScript scripts, and native module
+  domains baked into Tales at build time against `RustyTales.Sdk` are planned
+  and not built, so today no module carries or loads code, and new primitive
+  behavior (an operation, an expression function, a combat hook) goes into
+  Core, and only when a real module needs it. A native domain is baked into
+  the one Tales host and CLI, never loaded at run time.
 - A module references only the modules listed in its own `requires`, using
   `module:id`. Changing another module's definition takes an explicit `patch`.
   Asset references are logical IDs, never file paths.
@@ -100,7 +116,10 @@ desktop Game and any future web client produce identical seeded rolls and saves.
   `src/RustyTales.Cli/Workbench/vendor/asset-studio/` (updated via
   `studio export-embed`).
 - Rules belong in ruleset data, not in C#. If Core code mentions a specific
-  class, spell, stat name or edition, that's a bug unless it's a fixture.
+  class, spell, stat name or edition, that's a bug unless it's a fixture. The
+  Kernel goes further: it holds no RPG type at all and assumes no grid and no
+  party, and `RustyTales.Kernel.csproj` references neither `RustyTales.Core`
+  nor `Rusty.Engine`.
 - First-party modules may adapt content released under an open licence that
   permits redistribution with attribution: the OGL 1.0a, the ORC License,
   Creative Commons BY or BY-SA, and similar licences whose text you have read.
@@ -137,11 +156,17 @@ task-owned failure it prevents:
   repeated hashing, whole-state rollback, or defensive re-validation of
   first-party state;
 - hard numeric caps or "bounded" limits that aren't game rules;
-- frameworks, generic buses, service locators, reflection discovery, or
-  interfaces with one implementation;
+- generic buses, service locators or reflection discovery (domains are
+  registered explicitly, in a known order);
 - compatibility readers for formats that never shipped.
 
-Validate untrusted input once, where it enters: module loading in Core, CLI
+Contracts are the exception this campaign makes on purpose: a registered
+domain contract (an interface a domain implements and the Kernel reads, or a
+seam an assembly boundary needs, such as `IModuleReader` between the Game and
+Presentation) is wanted even while one implementation fills it, because
+built-in domains, scripts and native module domains all register against it.
+
+Validate untrusted input once, where it enters: module loading in the Kernel and Core, CLI
 arguments, and save loading. After that, trust it. Prefer plain names (load,
 check, apply) over vocabulary like admit, authority or fence.
 
@@ -160,8 +185,8 @@ tasks in the `rusty-goldbox` Den project, not here.
 
 Engine mechanisms this product relies on:
 
-- **Pure Core with thin host adapters.** `RustyTales.Core` has no `Rusty.Engine`
-  reference; it exposes `ITalesRandom` (with pure-C# `DeterministicRandom.Shared`),
+- **Pure Kernel and Core with thin host adapters.** Neither `RustyTales.Kernel`
+  nor `RustyTales.Core` references `Rusty.Engine`; the Kernel exposes `ITalesRandom` (with pure-C# `DeterministicRandom.Shared`),
   `IModuleContainerOpener`, and `IStateStore` (with `FileStateStore`). Both the
   CLI and `RustyTales.Game` use `DeterministicRandom.Shared` for gameplay dice so
   seeded runs, saves and live combat continuations match across hosts.
@@ -175,14 +200,14 @@ Engine mechanisms this product relies on:
   one `RustyEngineContentBundle` per module directory, opened with
   `Content.OpenBundle`. `tales module pack` packs one module with the
   pinned pair's `rusty pack-content`; `ProductContentBundle.OpenContainer`
-  opens an installed one (`InstalledModules`) as a bundle. Core reads either
+  opens an installed one (`InstalledModules`) as a bundle. The Kernel reads either
   through host `ModuleSource` / `IModuleContainerOpener` adapters
   (`BundleModuleSource` in `RustyTales.Game/EngineAdapters.cs` and
   `CliBundleModuleSource` in `RustyTales.Cli/EngineBridge.cs`), and a module's
   content identity is the Engine's bundle identity. Don't write a local
   container format, archive reader or second identity hash.
 - **Persistence.** Saves (`SaveSlots`) and the ruleset-bound character stable
-  (`CharacterStableStore`) operate over Core's `IStateStore`. The Game backs
+  (`CharacterStableStore`) operate over the Kernel's `IStateStore`. The Game backs
   them with `EngineStateStore` (`ProductStateStore` in the Engine persistence
   root); the CLI reaches the same Engine slots through `--store`
   (`CliEngineStateStore`) and standalone callers can use `FileStateStore`. Don't
