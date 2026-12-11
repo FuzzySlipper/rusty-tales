@@ -87,7 +87,8 @@ public sealed class TacticsMemberTests
     [Theory]
     [InlineData("tactics-crawler/catacomb.json", "\"members\": [ { \"monster\": \"tactics-rules:tomb_rat\", \"count\": 3 } ]", "\"members\": [ { \"monster\": \"tactics-rules:tomb_rat\", \"count\": 0 } ]", "count is at least 1")]
     [InlineData("tactics-crawler/catacomb.json", "\"members\": [ { \"monster\": \"tactics-rules:tomb_rat\", \"count\": 3 } ]", "\"members\": [ { \"monster\": \"tactics-rules:tomb_rat\", \"count\": 3, \"id\": \"alpha\" } ]", "A member with an id is one member")]
-    [InlineData("tactics-crawler/catacomb.json", "\"members\": [ { \"monster\": \"tactics-rules:tomb_rat\", \"count\": 3 } ]", "\"members\": [ { \"monster\": \"tactics-rules:tomb_rat\", \"id\": \"alpha\" }, { \"monster\": \"tactics-rules:tomb_rat\", \"id\": \"alpha\" } ]", "Another member of this body already has this ID")]
+    [InlineData("tactics-crawler/catacomb.json", "\"members\": [ { \"monster\": \"tactics-rules:tomb_rat\", \"count\": 3 } ]", "\"members\": [ { \"monster\": \"tactics-rules:tomb_rat\", \"id\": \"alpha\" }, { \"monster\": \"tactics-rules:tomb_rat\", \"id\": \"alpha\" } ]", "This member's ID would be 'alpha', which members[0] already has")]
+    [InlineData("tactics-crawler/catacomb.json", "\"members\": [ { \"monster\": \"tactics-rules:tomb_rat\", \"count\": 3 } ]", "\"members\": [ { \"monster\": \"tactics-rules:tomb_rat\", \"id\": \"rats.2\" }, { \"monster\": \"tactics-rules:tomb_rat\" } ]", "This member's ID would be 'rats.2', which members[0] already has")]
     [InlineData("tactics-crawler/catacomb.json", "\"members\": [ { \"monster\": \"tactics-rules:tomb_rat\", \"count\": 3 } ]", "\"members\": []", "leave members out for a body with none")]
     [InlineData("tactics-crawler/catacomb.json", "\"party\": true }", "\"party\": true, \"members\": [ { \"monster\": \"tactics-rules:ghoul\" } ] }", "The party body's members are the party")]
     [InlineData("tactics-crawler/catacomb.json", "\"party\": true }", "\"party\": true, \"on_defeat\": \"tactics-rules:ghoul_falls\" }", "only other bodies take on_defeat")]
@@ -121,6 +122,31 @@ public sealed class TacticsMemberTests
         Assert.Contains("'rats' has no member 'rats.3' any more", transcript, StringComparison.Ordinal);
         Assert.DoesNotContain("Tomb rat 3", transcript, StringComparison.Ordinal);
         Assert.Contains("Tomb rat 2 (rats.2)", transcript, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("\"windup_ms\": \"400\"", "\"windup_ms\": \"self.hp * 300\"", "Brigand 1's Cudgel: windup (4300-4900 ms).", true)]
+    [InlineData("\"windup_ms\": \"400\"", "\"windup_ms\": \"400\", \"requires\": \"self.hp >= 2\"", "Brigand 1's Cudgel: windup (4300-4700 ms).", true)]
+    [InlineData("\"windup_ms\": \"400\"", "\"windup_ms\": \"400\", \"requires\": \"self.hp > 2\"", "'s Cudgel: windup", false)]
+    public void AMonsterMembersActionReadsItsOwnStateAsSelf(string find, string replace, string expected, bool present)
+    {
+        using TempModules modules = new();
+        TacticsMovementTests.CopyFixtures(modules);
+        string actions = Path.Combine(modules.Root, "tactics-rules", "members.json");
+        string text = File.ReadAllText(actions);
+        int at = text.IndexOf("\"id\": \"brigand_cudgel\"", StringComparison.Ordinal);
+        int windup = text.IndexOf(find, at, StringComparison.Ordinal);
+        File.WriteAllText(actions, text[..windup] + replace + text[(windup + find.Length)..]);
+        string transcript = CliTranscript.Run(modules.Root, ["play", "--campaign", Path.Combine(modules.Root, "tactics-skirmish"), "--modules", modules.Root, "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--seed", "1", "--script", YardScript]);
+        Assert.DoesNotContain("error", transcript, StringComparison.OrdinalIgnoreCase);
+        if (present)
+        {
+            Assert.Contains(expected, transcript, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.DoesNotContain(expected, transcript, StringComparison.Ordinal);
+        }
     }
 
     [Fact]

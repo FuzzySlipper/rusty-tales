@@ -72,7 +72,6 @@ internal static class TacticsMembers
                 report($"{path}.members", "A body with members has at least one; leave members out for a body with none.");
             }
 
-            HashSet<string> ids = new(StringComparer.Ordinal);
             int memberIndex = 0;
             foreach (JsonElement member in members.EnumerateArray())
             {
@@ -84,20 +83,51 @@ internal static class TacticsMembers
                     report($"{memberPath}.count", "count is at least 1.");
                 }
 
-                if (member.TryGetProperty("id", out JsonElement id))
+                if (member.TryGetProperty("id", out _) && count != 1)
                 {
-                    if (count != 1)
-                    {
-                        report($"{memberPath}.id", "A member with an id is one member; leave out count, or leave out id and let the members be numbered.");
-                    }
-
-                    if (!ids.Add(id.GetString()!))
-                    {
-                        report($"{memberPath}.id", "Another member of this body already has this ID.");
-                    }
+                    report($"{memberPath}.id", "A member with an id is one member; leave out count, or leave out id and let the members be numbered.");
                 }
             }
+
+            string bodyId = entry.TryGetProperty("id", out JsonElement bodyIdEl) ? bodyIdEl.GetString()! : "";
+            Dictionary<string, int> first = new(StringComparer.Ordinal);
+            foreach ((string id, int listedAt) in IdsOf(members, bodyId))
+            {
+                if (first.TryAdd(id, listedAt))
+                {
+                    continue;
+                }
+
+                string other = first[id] == listedAt ? "another of its count" : $"members[{first[id]}]";
+                report($"{path}.members[{listedAt}]", $"This member's ID would be '{id}', which {other} already has (a member without an id is numbered '{bodyId}.<n>' by its place in the list, counts expanded). Give each member its own ID.");
+            }
         }
+    }
+
+    /// <summary>
+    /// Each member's ID, in list order with counts expanded, and the index of the entry in
+    /// <paramref name="members"/> it comes from: its id, else the body's ID for a body's only
+    /// member, else <c>&lt;body&gt;.&lt;n&gt;</c> by its place in the expanded list.
+    /// </summary>
+    private static List<(string Id, int ListedAt)> IdsOf(JsonElement members, string bodyId)
+    {
+        List<(string? Id, int ListedAt)> listed = [];
+        int memberIndex = 0;
+        foreach (JsonElement member in members.EnumerateArray())
+        {
+            int count = member.TryGetProperty("count", out JsonElement countEl) ? countEl.GetInt32() : 1;
+            string? id = member.TryGetProperty("id", out JsonElement idEl) ? idEl.GetString() : null;
+            for (int copy = 0; copy < count; copy++)
+            {
+                listed.Add((id, memberIndex));
+            }
+
+            memberIndex++;
+        }
+
+        return listed
+            .Select((entry, n) => (entry.Id ?? (listed.Count == 1 ? bodyId : $"{bodyId}.{n + 1}"), entry.ListedAt))
+            .ToList();
     }
 
     /// <summary>The members <paramref name="entry"/> (the body at <c>$.bodies[index]</c> of <paramref name="tactics"/>) names, with their IDs and names worked out.</summary>
@@ -108,32 +138,22 @@ internal static class TacticsMembers
             return [];
         }
 
-        List<(string? Id, string Name, IDefinition Monster)> listed = [];
-        int memberIndex = 0;
-        foreach (JsonElement member in members.EnumerateArray())
+        List<(string Id, string Name, IDefinition Monster)> listed = [];
+        foreach ((string id, int listedAt) in IdsOf(members, bodyId))
         {
-            IDefinition monster = definitions.Reference(tactics, $"$.bodies[{index}].members[{memberIndex}].monster");
+            JsonElement member = members[listedAt];
+            IDefinition monster = definitions.Reference(tactics, $"$.bodies[{index}].members[{listedAt}].monster");
             string name = member.TryGetProperty("name", out JsonElement nameEl) ? nameEl.GetString()! : monster.Json.GetProperty("name").GetString()!;
-            int count = member.TryGetProperty("count", out JsonElement countEl) ? countEl.GetInt32() : 1;
-            string? id = member.TryGetProperty("id", out JsonElement idEl) ? idEl.GetString() : null;
-            for (int copy = 0; copy < count; copy++)
-            {
-                listed.Add((id, name, monster));
-            }
-
-            memberIndex++;
+            listed.Add((id, name, monster));
         }
 
         List<MemberPlacement> placed = [];
         for (int n = 0; n < listed.Count; n++)
         {
-            (string? id, string name, IDefinition monster) = listed[n];
+            (string id, string name, IDefinition monster) = listed[n];
             int sharing = listed.Count(other => other.Name == name);
             int ordinal = listed.Take(n + 1).Count(other => other.Name == name);
-            placed.Add(new MemberPlacement(
-                id ?? (listed.Count == 1 ? bodyId : $"{bodyId}.{n + 1}"),
-                sharing > 1 ? $"{name} {ordinal}" : name,
-                monster));
+            placed.Add(new MemberPlacement(id, sharing > 1 ? $"{name} {ordinal}" : name, monster));
         }
 
         return placed;
