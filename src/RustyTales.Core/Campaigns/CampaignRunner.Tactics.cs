@@ -97,6 +97,7 @@ public sealed partial class CampaignRunner
             return false;
         }
 
+        bool wasDown = DefeatedRule.Holds(_rules, member);
         int index = _state.Party.IndexOf(member) + 1;
         HeldItem? held = null;
         if (itemSlot is int slot && slot < member.Equipment.Count)
@@ -109,7 +110,7 @@ public sealed partial class CampaignRunner
         }
 
         ApplySceneOperations(owner, path, operations, member, index, dice, facts, null, item: held);
-        return _state.Party.Contains(member) && SettleTacticalMember(member, dice);
+        return _state.Party.Contains(member) && !wasDown && DefeatedRule.Holds(_rules, member);
     }
 
     /// <summary>
@@ -119,7 +120,7 @@ public sealed partial class CampaignRunner
     /// </summary>
     internal void PayTacticalSpoils(IReadOnlyList<Definition> monsters, DiceRoller dice, List<PlayFact> facts)
     {
-        List<bool> standing = _state.Party.Select(member => !member.Durable.Defeated).ToList();
+        List<bool> standing = _state.Party.Select(member => !DefeatedRule.Holds(_rules, member)).ToList();
         foreach (IGrouping<Definition, Definition> kind in monsters.GroupBy(monster => monster))
         {
             if (kind.Key.Json.TryGetProperty("xp", out System.Text.Json.JsonElement xp) && xp.GetDecimal() * kind.Count() is decimal total && total > 0)
@@ -133,19 +134,6 @@ public sealed partial class CampaignRunner
             .Select(monster => _rules.Reference(monster, "$.loot_table"))
             .ToList();
         RollLootTables(tables, dice, facts);
-    }
-
-    /// <summary>
-    /// Whether party <paramref name="member"/> is down in a tactical area: the combat definition's
-    /// defeated rule holds for it (the ruleset's first combat), else its first track is 0 or less.
-    /// Settled after tactical operations run on it, so a tactical heal stands it up; returns whether it newly went down.
-    /// </summary>
-    internal bool SettleTacticalMember(Character member, DiceRoller dice)
-    {
-        bool was = member.Durable.Defeated;
-        bool down = IsCharacterDefeated(member, CombatDefinitionFor(null), new Evaluator(_rules, dice));
-        member.Durable.Defeated = down;
-        return down && !was;
     }
 
     /// <summary>

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Combat;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Domains;
 using RustyTales.Core.Domains.Tactics;
@@ -210,7 +211,7 @@ public sealed class TacticsFormationTests
             Assert.Equal(struck, Cudgel(runner));
 
             // With the commander down, the hook has nobody to expose and the cast's own answer stands.
-            runner.State.Party.Single(member => member.Name == "Rook").Durable.Defeated = true;
+            runner.State.Party.Single(member => member.Name == "Rook").Tracks["hp"].Current = 0;
             Assert.Equal("Hale", Cudgel(runner));
         }
     }
@@ -347,8 +348,15 @@ public sealed class TacticsFormationTests
     public void TheCastPassesAMemberWhoCantBeStruckAndReachesPastThem()
     {
         // Brom behind Ada at -1,1: a blow from straight ahead crosses nobody on the line x 0 and
-        // strikes Ada, the nearest the line and the blow, and Brom can't reach past her.
-        (_, CampaignRunner runner) = TacticsMovementTests.Start(Crawler);
+        // strikes Ada, the nearest the line and the blow, and Brom can't reach past her. The rows'
+        // strikeable is made stricter than the defeated rule (hp 0 or less): self.hp > 5.
+        using TempModules modules = new();
+        string crawler = TacticsMovementTests.CopyFixtures(modules);
+        string formations = Path.Combine(modules.Root, "tactics-rules", "formations.json");
+        string text = File.ReadAllText(formations);
+        Assert.Contains("\"change\": \"reform\",\n    \"strikeable\": \"self.hp > 0\"", text, StringComparison.Ordinal);
+        File.WriteAllText(formations, text.Replace("\"change\": \"reform\",\n    \"strikeable\": \"self.hp > 0\"", "\"change\": \"reform\",\n    \"strikeable\": \"self.hp > 5\"", StringComparison.Ordinal));
+        (_, CampaignRunner runner) = TacticsMovementTests.Start(crawler, modules.Root);
         runner.Execute("formation place brom back-left", DeterministicRandom.Shared);
         runner.Execute("formation execute", DeterministicRandom.Shared);
         runner.Advance(1000, DeterministicRandom.Shared);
@@ -358,18 +366,22 @@ public sealed class TacticsFormationTests
         Assert.Equal(1, runner.FormationDepth(brom));
         Assert.False(runner.CanMemberMeleeOnMap(2));
 
-        // The rows' strikeable is self.hp > 0: at 0 hit points Ada is passed over, though still in the fight.
-        ada.Tracks["hp"].Current = 0;
-        Assert.False(ada.Durable.Defeated);
+        // At 3 hit points Ada is still in the fight, but the strikeable passes her over.
+        ada.Tracks["hp"].Current = 3;
+        Assert.False(DefeatedRule.Holds(runner.Rules, ada));
         Assert.Equal("Brom", StruckFrom(runner, 0, -1));
         Assert.Equal(0, runner.FormationDepth(brom));
         Assert.True(runner.CanMemberMeleeOnMap(2));
 
-        // Out of the fight, she is passed over whatever strikeable says.
-        ada.Tracks["hp"].Current = 20;
-        ada.Durable.Defeated = true;
+        // At 0 she is out of the fight, and passed over as well.
+        ada.Tracks["hp"].Current = 0;
+        Assert.True(DefeatedRule.Holds(runner.Rules, ada));
         Assert.Equal("Brom", StruckFrom(runner, 0, -1));
         Assert.Equal(0, runner.FormationDepth(brom));
+
+        // Healed past the strikeable, outside any fight, she stands in the way again.
+        ada.Tracks["hp"].Current = 20;
+        Assert.Equal("Ada", StruckFrom(runner, 0, -1));
     }
 
     [Fact]

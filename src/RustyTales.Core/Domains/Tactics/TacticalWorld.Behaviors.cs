@@ -261,7 +261,7 @@ internal sealed partial class TacticalWorld
         // Its standing members not already acting, in the order its placement lists them, each
         // try in turn until one starts (one cooling down lets the next act); with formations as boards, only
         // those the reach cast allows.
-        foreach (Actor actor in ActorsOf(body).Where(actor => !actor.Down && body.Actors.GetValueOrDefault(actor.Id)?.Action is null))
+        foreach (Actor actor in ActorsOf(body).Where(actor => !Down(actor) && body.Actors.GetValueOrDefault(actor.Id)?.Action is null))
         {
             if (StartAction(actor, action, at: target.Id) is null)
             {

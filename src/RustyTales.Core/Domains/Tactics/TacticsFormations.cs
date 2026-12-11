@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
+using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
@@ -646,7 +647,7 @@ internal sealed class PartyFormation
     /// <summary>Whether <paramref name="member"/> can be struck: still in the fight, and the formation's strikeable holds.</summary>
     public bool Strikeable(Character member)
     {
-        return !member.Durable.Defeated && FormationCast.Strikeable(_rules, Shape, member.ToCreature());
+        return !DefeatedRule.Holds(_rules, member) && FormationCast.Strikeable(_rules, Shape, member.ToCreature());
     }
 
     /// <summary>The party members holding positions in <paramref name="positions"/>, by position key (x,y): each one's name and whether they can be struck.</summary>

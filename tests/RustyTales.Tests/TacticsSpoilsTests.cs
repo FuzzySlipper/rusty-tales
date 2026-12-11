@@ -52,7 +52,7 @@ public sealed class TacticsSpoilsTests
         runner.Begin(DeterministicRandom.Shared);
 
         // Alden is down, so the scouts' 20 xp goes to the three standing: 6 each.
-        runner.State.Party[0].Durable.Defeated = true;
+        runner.State.Party[0].Tracks["hp"].Current = 0;
         decimal cora = runner.State.Party[2].Experience;
         List<PlayFact> facts = [];
         facts.AddRange(runner.Execute("act loose Dax", DeterministicRandom.Shared));

@@ -1,4 +1,5 @@
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Combat;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains.Tactics;
@@ -45,12 +46,29 @@ public sealed class TacticsPartyDefeatTests
         MemberDownFact first = Assert.Single(facts.OfType<MemberDownFact>());
         Assert.Equal(860, first.AtMs);
         Assert.Equal("Alden", first.Name);
-        Assert.True(runner.State.Party[0].Durable.Defeated);
-        Assert.False(runner.State.Party[1].Durable.Defeated);
+        Assert.True(DefeatedRule.Holds(runner.Rules, runner.State.Party[0]));
+        Assert.False(DefeatedRule.Holds(runner.Rules, runner.State.Party[1]));
         Assert.False(runner.State.Ended);
 
         facts.AddRange(runner.Execute("wait 1200ms", DeterministicRandom.Shared));
         Assert.Equal(["Alden", "Bryn"], facts.OfType<MemberDownFact>().Select(fact => fact.Name).ToArray());
+    }
+
+    [Fact]
+    public void AMemberDownInTheAreaStandsAgainWhenHealedOutsideIt()
+    {
+        using TempModules scratch = new();
+        CampaignRunner runner = Start(scratch.Root, campaignExtra: null);
+        List<PlayFact> facts = [.. runner.Execute("wait 1s", DeterministicRandom.Shared)];
+        Assert.Equal("Alden", Assert.Single(facts.OfType<MemberDownFact>()).Name);
+
+        // A potion or a rest outside the tactical world raises Alden's hit points; nothing else
+        // marks him down, so he is back in the fight, and the next bolt strikes him again.
+        Character alden = runner.State.Party[0];
+        alden.Tracks["hp"].Current = 4;
+        Assert.False(DefeatedRule.Holds(runner.Rules, alden));
+        List<PlayFact> after = runner.Execute("wait 1200ms", DeterministicRandom.Shared);
+        Assert.Equal("Alden", Assert.Single(after.OfType<MemberDownFact>()).Name);
     }
 
     [Fact]

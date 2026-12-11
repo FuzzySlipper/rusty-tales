@@ -1164,8 +1164,10 @@ conditions and casts a hostile pack member has (the same
 lone monster is a body of one member; a group that moves and fights as one is
 a body of several, each its own actor with its own timeline, and a body with
 no members (a thicket, a cart) acts as itself and has nothing a hit can hurt.
-A member is down when the combat's defeated rule holds for it after a hit
-(a party member too, and tactical operations that heal it stand it up); when
+A member is down when the combat's defeated rule holds for it after a hit.
+A party member has one out-of-the-fight state, that rule read live from its
+tracks: every fight reads it the same way, and a potion or rest anywhere that
+lifts it stands the member up. When
 the last is down the body is defeated: it leaves the area for good, the party
 is paid each member's monster's `xp` (shared among the members standing, as a
 won fight's is) and its `loot_table` (rolled once per member), and its

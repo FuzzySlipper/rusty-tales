@@ -266,6 +266,7 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Core/Combat/CombatRunner.cs` and its partials | The live combat owner and shared resolver: surprise and forced surprise, placement, rolled or elective initiative, turns, budgets, legal choices, commands, flee rules, checks and operations, condition durations and defeat; automatic runs drive this same owner |
 | `src/RustyTales.Core/Combat/LiveCombat.cs` and `CombatScript.cs` | Combat command, observation, pending-decision and continuation data, including stable combatant references, plus the shared text combat command parser used by both `tales play` and the running Game console |
 | `src/RustyTales.Core/Definitions/CombatBehavior.cs` | Checked reusable behavior profiles: finite action-use sequences, guards, scores, targets and destination preferences |
+| `src/RustyTales.Core/Combat/DefeatedRule.cs` | Whether a creature is out of the fight: the combat's `defeated` rule, else the first track at 0. A party member's only down state, read live by on-map and tactical fights |
 | `src/RustyTales.Core/Combat/CombatBehaviorController.cs` | Module-authored policy selection over the combat owner's legal choices; when a plan needs to move first, the runner says which endpoints make the intended action legal |
 | `src/RustyTales.Core/Combat/CombatGeometry.cs` | The `combat.*` distances, nearest-enemy, allies-near and sight values that both the resolver and authored tactics evaluate |
 | `src/RustyTales.Core/Combat/Combatant.cs` | A creature in a fight and the uses it can take (from class, monster and equipment data) |
@@ -810,8 +811,11 @@ Bodies have members (`TacticsMembers.cs`, `TacticalWorld.Members.cs`).
   first standing member. Its `hit` operations run on that member's creature
   (`CampaignRunner.ApplyCreatureOperations`, the scene operations with no
   character; a party member's through `CampaignRunner.TacticalOperations`),
-  then the combat's defeated rule decides whether it is down. A party member's
-  is its saved `defeated` (`CampaignRunner.SettleTacticalMember`).
+  then the combat's defeated rule decides whether it is down. A party member
+  has no saved flag: it is out of the fight while the rule holds for it,
+  read live (`Combat/DefeatedRule.cs`, the ruleset's first combat, else the
+  first track at 0), as on-map fights read it and a turn-based fight
+  re-evaluates it, so a heal anywhere stands it up.
 - A member that falls has its action cut short (`down`). When every member
   is down the body is defeated: it leaves the area, its ID goes into the
   section's `defeated` list so it is never placed again, the party is paid

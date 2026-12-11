@@ -138,7 +138,7 @@ internal sealed partial class TacticalWorld
         }
 
         _context.Emit(new MemberDownFact(Area.QualifiedId, body.Id, placement.Name, actor.Id, actor.Name, NowMs));
-        if (ActorsOf(body).All(member => member.Down) && _bodies.ContainsKey(body.Id))
+        if (ActorsOf(body).All(Down) && _bodies.ContainsKey(body.Id))
         {
             if (placement.Party)
             {
@@ -189,7 +189,7 @@ internal sealed partial class TacticalWorld
                     .OrderBy(entry => entry.Key, StringComparer.Ordinal)
                     .Select(entry => new MembersFact.Track(entry.Key, entry.Value.Current, entry.Value.Max))
                     .ToList();
-                entries.Add(new MembersFact.Entry(body.Id, placement.Name, actor.Id, actor.Name, tracks, state.Conditions.Select(condition => condition.Name).ToList(), actor.Down, body.Places.GetValueOrDefault(actor.Id)));
+                entries.Add(new MembersFact.Entry(body.Id, placement.Name, actor.Id, actor.Name, tracks, state.Conditions.Select(condition => condition.Name).ToList(), Down(actor), body.Places.GetValueOrDefault(actor.Id)));
             }
         }
 

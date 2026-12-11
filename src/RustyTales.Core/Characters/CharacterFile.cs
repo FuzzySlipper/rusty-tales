@@ -111,7 +111,6 @@ public static class CharacterFile
         new("condition_values", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.ReferenceKind("condition"), new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.NumberKind())), false, "Explicit numeric values bound to held conditions; every key must also be in conditions."),
         new("condition_expiry_ms", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.ReferenceKind("condition"), new RustyTales.Kernel.Definitions.IntegerKind()), false, "Absolute campaign clock time, in whole milliseconds, when held clock-timed conditions end; every key must also be in conditions."),
         new("casts_left", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.ReferenceKind("spell"), new RustyTales.Kernel.Definitions.IntegerKind()), false, "Casts left in the current on-map fight, by spell; omitted when none are counted."),
-        new("defeated", new RustyTales.Kernel.Definitions.BooleanKind(), false, "Defeated in the current on-map fight; omitted when not."),
         new("portrait", new RustyTales.Kernel.Definitions.ReferenceKind("asset", "picture"), false, "Portrait art (a picture slot; use the portrait tag to mark chooser art)."),
         new("look", new RustyTales.Kernel.Definitions.ObjectKind(
         [

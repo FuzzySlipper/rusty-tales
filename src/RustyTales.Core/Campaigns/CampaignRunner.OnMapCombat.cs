@@ -73,7 +73,7 @@ public sealed partial class CampaignRunner
             return explicitCombat;
         }
 
-        return _rules.Definitions.FirstOrDefault(definition => definition.Type == DefinitionTypes.Combat);
+        return DefeatedRule.DefaultCombat(_rules);
     }
 
     private Definition PrimaryTrackFor(ActiveActor actor)
@@ -338,16 +338,8 @@ public sealed partial class CampaignRunner
         member.Defeated = combatant.Defeated || IsCreatureDefeated(combatant.Creature, combatDef, evaluator);
     }
 
-    private bool IsCreatureDefeated(Creature creature, Definition? combatDef, Evaluator evaluator)
-    {
-        if (combatDef is not null)
-        {
-            return Located(combatDef, "$.defeated", () => evaluator.Evaluate(_rules.Expression(combatDef, "$.defeated"), creature, null).Boolean);
-        }
-
-        Definition track = _rules.Tracks.Values.First();
-        return evaluator.TrackCurrent(creature, track) <= 0;
-    }
+    private bool IsCreatureDefeated(Creature creature, Definition? combatDef, Evaluator evaluator) =>
+        DefeatedRule.Holds(_rules, creature, combatDef, evaluator);
 
     internal bool IsCharacterDefeated(Character character, Definition? combatDef, Evaluator evaluator)
     {

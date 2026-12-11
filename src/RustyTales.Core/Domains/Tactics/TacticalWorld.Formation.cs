@@ -122,7 +122,7 @@ internal sealed partial class TacticalWorld
         {
             if (body.Places.TryGetValue(actor.Id, out string? position))
             {
-                holders[position] = (actor.Id, !actor.Down && SelfOf(actor) is Creature self && FormationCast.Strikeable(_context.Rules, shape, self));
+                holders[position] = (actor.Id, !Down(actor) && SelfOf(actor) is Creature self && FormationCast.Strikeable(_context.Rules, shape, self));
             }
         }
 
@@ -179,6 +179,6 @@ internal sealed partial class TacticalWorld
             return id is null ? null : actors.FirstOrDefault(actor => actor.Id == id);
         }
 
-        return actors.FirstOrDefault(actor => (actor.Member is not null || actor.Fighter is not null) && !actor.Down);
+        return actors.FirstOrDefault(actor => (actor.Member is not null || actor.Fighter is not null) && !Down(actor));
     }
 }

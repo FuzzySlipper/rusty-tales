@@ -1,5 +1,6 @@
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
+using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Sdk;
@@ -19,11 +20,14 @@ internal sealed partial class TacticalWorld
     /// One actor: a party member of the party body (<see cref="Member"/>), a monster member of
     /// another body (<see cref="Fighter"/>), or a body with no members acting as itself.
     /// </summary>
-    internal sealed record Actor(TacticalBody Body, string Id, string Name, Character? Member, ActorCombatantMember? Fighter = null)
-    {
-        /// <summary>Whether the actor is a member who is down.</summary>
-        public bool Down => Member?.Durable.Defeated ?? Fighter?.Defeated ?? false;
-    }
+    internal sealed record Actor(TacticalBody Body, string Id, string Name, Character? Member, ActorCombatantMember? Fighter = null);
+
+    /// <summary>
+    /// Whether <paramref name="actor"/> is a member out of the fight: a party member when the
+    /// combat's defeated rule holds for it (<see cref="DefeatedRule"/>), a monster member when it fell.
+    /// </summary>
+    private bool Down(Actor actor) =>
+        actor.Member is Character member ? DefeatedRule.Holds(_context.Rules, member) : actor.Fighter?.Defeated ?? false;
 
     /// <summary>The actors of <paramref name="body"/>, in order: the party's members for the party body, a body's own members, else the body itself.</summary>
     public IReadOnlyList<Actor> ActorsOf(TacticalBody body)
@@ -232,7 +236,7 @@ internal sealed partial class TacticalWorld
     {
         slot = null;
         item = null;
-        if (actor.Down)
+        if (Down(actor))
         {
             return "down";
         }

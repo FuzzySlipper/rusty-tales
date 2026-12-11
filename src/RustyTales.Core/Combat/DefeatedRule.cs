@@ -1,0 +1,34 @@
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Rules;
+
+namespace RustyTales.Core.Combat;
+
+/// <summary>
+/// Whether a creature is out of the fight: the combat's <c>defeated</c> rule holds for it,
+/// else (a ruleset with no combat) its first track is 0 or less. A party member has no other
+/// "down" state: on-map and tactical fights read this rule live, as a turn-based fight
+/// re-evaluates it after every change, so a potion or a rest outside a fight stands a member up.
+/// </summary>
+public static class DefeatedRule
+{
+    /// <summary>The combat a fight outside an encounter reads the rule from: the ruleset's first.</summary>
+    public static Definition? DefaultCombat(RuleSet rules) =>
+        rules.Definitions.FirstOrDefault(definition => definition.Type == DefinitionTypes.Combat);
+
+    public static bool Holds(RuleSet rules, Creature creature, Definition? combat, Evaluator evaluator)
+    {
+        if (combat is not null)
+        {
+            return CampaignRunner.Located(combat, "$.defeated", () => evaluator.Evaluate(rules.Expression(combat, "$.defeated"), creature, null).Boolean);
+        }
+
+        Definition track = rules.Tracks.Values.First();
+        return evaluator.TrackCurrent(creature, track) <= 0;
+    }
+
+    /// <summary>Whether party member <paramref name="member"/> is out of the fight, by the ruleset's first combat; read without dice.</summary>
+    public static bool Holds(RuleSet rules, Character member) =>
+        Holds(rules, member.ToCreature(member.Name), DefaultCombat(rules), new Evaluator(rules, null));
+}

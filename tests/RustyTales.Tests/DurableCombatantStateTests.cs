@@ -18,7 +18,7 @@ namespace RustyTales.Tests;
 public sealed class DurableCombatantStateTests
 {
     [Fact]
-    public void APartyMembersCastsLeftAndDefeatSurviveTheCharacterFileAndTheSave()
+    public void APartyMembersCastsLeftSurviveTheCharacterFileAndTheSaveAndDefeatIsNotStored()
     {
         using TempModules scratch = new();
         CampaignTests.WriteParty(scratch, Rules.ClassicPath);
@@ -28,25 +28,30 @@ public sealed class DurableCombatantStateTests
         Assert.Empty(problems);
         Definition spell = set.Rules!.OfType(DefinitionTypes.Spell).First();
         party[0].Durable.CastsLeft[spell] = 2;
-        party[0].Durable.Defeated = true;
 
         string written = CharacterFile.ToJson(party[0]);
         Assert.Contains("\"casts_left\"", written, StringComparison.Ordinal);
-        Assert.Contains("\"defeated\": true", written, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"defeated\"", written, StringComparison.Ordinal);
         using (System.Text.Json.JsonDocument document = System.Text.Json.JsonDocument.Parse(written))
         {
             Character reread = CharacterFile.Read(document.RootElement, "ada.json", "$", set, problems)!;
             Assert.Empty(problems);
             Assert.Equal(2, reread.Durable.CastsLeft[spell]);
-            Assert.True(reread.Durable.Defeated);
+        }
+
+        // A party member is out of the fight by the combat's defeated rule, read from its tracks;
+        // a character file has no flag for it.
+        using (System.Text.Json.JsonDocument flagged = System.Text.Json.JsonDocument.Parse(written.Replace("\"casts_left\"", "\"defeated\": true, \"casts_left\"", StringComparison.Ordinal)))
+        {
+            List<ModuleDiagnostic> refused = [];
+            CharacterFile.Read(flagged.RootElement, "ada.json", "$", set, refused);
+            Assert.Contains(refused, problem => problem.JsonPath == "$.defeated" && problem.Message.Contains("is not a character field", StringComparison.Ordinal));
         }
 
         CampaignState state = CampaignRunner.NewState(set.Rules, set.Rules.OfType(DefinitionTypes.Campaign).Single(), party, 3);
         CampaignState restored = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(state, set)), "game.json", set, problems)!;
         Assert.Empty(problems);
         Assert.Equal(2, restored.Party[0].Durable.CastsLeft[spell]);
-        Assert.True(restored.Party[0].Durable.Defeated);
-        Assert.False(restored.Party[1].Durable.Defeated);
     }
 
     [Fact]

@@ -7,7 +7,9 @@ namespace RustyTales.Core.Combat;
 /// <summary>
 /// What a creature carries from one fight into the next and through saves: its
 /// tracks, conditions with the values they were applied with and when they end,
-/// the casts it has left and whether it is down. A party member keeps one on its
+/// the casts it has left and, for a monster member, whether it fell (a party
+/// member is out of the fight by <see cref="DefeatedRule"/>, read live from its
+/// tracks, and stores no flag). A party member keeps one on its
 /// <see cref="Characters.Character"/>, a hostile pack member on its
 /// <see cref="Campaigns.ActorCombatantMember"/>. On-map combat acts on it
 /// directly; a fight's own turn state (budgets, the action timeline) is not here.
@@ -40,7 +42,7 @@ public sealed class DurableCombatantState
     /// <summary>Casts left of the spells it has a number of times a day.</summary>
     public Dictionary<Definition, int> CastsLeft { get; } = [];
 
-    /// <summary>Out of the fight: felled by the combat's defeated rule.</summary>
+    /// <summary>A monster member's fall by the combat's defeated rule; never set for a party member (see <see cref="DefeatedRule"/>).</summary>
     public bool Defeated { get; set; }
 
     /// <summary>A separate copy, for a fight that changes it only when it ends.</summary>
