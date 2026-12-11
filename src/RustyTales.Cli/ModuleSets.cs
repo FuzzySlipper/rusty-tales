@@ -1,6 +1,7 @@
 using Rusty.Engine.Testing;
 using RustyTales.Core.Authoring;
 using RustyTales.Core.Modules;
+using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Cli;
 

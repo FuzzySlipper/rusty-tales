@@ -4,6 +4,9 @@ using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Random;
 using static RustyTales.Tests.TempModules;
 
 namespace RustyTales.Tests;

@@ -2,9 +2,11 @@ using System.Text;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
-using RustyTales.Core.Expressions;
 using RustyTales.Core.Modules;
-using RustyTales.Core.Rules;
+using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Random;
 using Xunit;
 
 namespace RustyTales.Tests;

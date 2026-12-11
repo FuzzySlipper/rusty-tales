@@ -9,6 +9,8 @@ using RustyTales.Core.Rules;
 using static RustyTales.Tests.TempModules;
 
 using RustyTales.Game;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Tests;
 

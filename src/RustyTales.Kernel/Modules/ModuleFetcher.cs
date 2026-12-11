@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace RustyTales.Core.Modules;
+namespace RustyTales.Kernel.Modules;
 
 /// <summary>A module <see cref="ModuleFetcher"/> installed.</summary>
 public sealed record FetchedModule(ReleasedModule Module, ReleaseSource From, string Container);

@@ -1,5 +1,4 @@
 using System.Globalization;
-using RustyTales.Core.Rules;
 
 namespace RustyTales.Core.Combat;
 

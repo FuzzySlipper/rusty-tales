@@ -6,13 +6,14 @@ using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Modules;
 
-namespace RustyTales.Game.Presentation;
+namespace RustyTales.Presentation;
 
-/// <summary>Shared services passed from <see cref="SceneView"/> so attachments can load sprites, static GLB meshes, and enchantment FX.</summary>
-internal sealed record AttachmentHost(
+/// <summary>Shared services passed from <c>SceneView</c> so attachments can load sprites, static GLB meshes, and enchantment FX.</summary>
+public sealed record AttachmentHost(
     IEngineContext Engine,
-    ModuleLibrary Library,
+    IModuleReader Library,
     EnvironmentalFx FxTextures,
     Func<ModuleSet, Definition, RenderResource?> TextureFor);
 
@@ -20,9 +21,9 @@ internal sealed record AttachmentHost(
 /// Manages decoupled socket-mounted equipment attachments (weapons, shields,
 /// torches, staves, and optional looping enchantment FX) for one character
 /// figure in <see cref="Paperdoll"/>, <see cref="CombatScene"/>, or the
-/// overhead party token in <see cref="SceneView"/>.
+/// overhead party token in <c>SceneView</c>.
 /// </summary>
-internal sealed class SocketAttachments : IDisposable
+public sealed class SocketAttachments : IDisposable
 {
     private readonly AttachmentHost _host;
     private readonly ulong _objectIdBase;

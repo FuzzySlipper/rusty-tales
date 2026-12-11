@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using Rusty.Engine;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
+using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Game.Presentation;
 

@@ -3,7 +3,7 @@ using System.Text.Json;
 using Rusty.Engine;
 using RustyTales.Core.Definitions;
 
-namespace RustyTales.Game.Presentation;
+namespace RustyTales.Presentation;
 
 /// <summary>
 /// A sheet asset used as a figure, admitted to the Engine: an atlas of its frames sized in
@@ -12,7 +12,7 @@ namespace RustyTales.Game.Presentation;
 /// to the camera around the vertical axis; <see cref="Scale"/> flips one to
 /// face the other way, since the art faces only one.
 /// </summary>
-internal sealed class SpriteArt : IDisposable
+public sealed class SpriteArt : IDisposable
 {
     private readonly IGraphicsService _graphics;
     private readonly Dictionary<string, (SpritePlaybackFrame[] Frames, bool Loop)> _animations = [];

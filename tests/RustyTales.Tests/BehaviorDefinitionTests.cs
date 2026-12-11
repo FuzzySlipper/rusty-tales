@@ -29,7 +29,7 @@ public sealed class BehaviorDefinitionTests
         Assert.Equal(CombatBehaviorTarget.Enemy, step.Target);
         Assert.Equal("outside", step.Destination!.Kind);
         Assert.Equal("behavior.safe_distance", step.Destination.Distance.Text);
-        Assert.IsType<RustyTales.Core.Expressions.DiceLiteral>(step.Parameters["damage"].Root);
+        Assert.IsType<RustyTales.Kernel.Expressions.DiceLiteral>(step.Parameters["damage"].Root);
     }
 
     [Fact]

@@ -1,6 +1,7 @@
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Grids;
+using RustyTales.Kernel.Facts;
 
 namespace RustyTales.Core.Campaigns;
 

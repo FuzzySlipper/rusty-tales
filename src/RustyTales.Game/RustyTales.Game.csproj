@@ -22,6 +22,7 @@
   <ItemGroup>
     <PackageReference Include="Rusty.Engine" Version="[$(RustyEnginePackageVersion)]" />
     <ProjectReference Include="../RustyTales.Core/RustyTales.Core.csproj" />
+    <ProjectReference Include="../RustyTales.Presentation/RustyTales.Presentation.csproj" />
     <InternalsVisibleTo Include="RustyTales.Tests" />
   </ItemGroup>
 

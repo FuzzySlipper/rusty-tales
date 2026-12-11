@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using RustyTales.Kernel.Generation;
 
 namespace RustyTales.Core.Generation;
 

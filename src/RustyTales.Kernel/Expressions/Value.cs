@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace RustyTales.Core.Expressions;
+namespace RustyTales.Kernel.Expressions;
 
 /// <summary>A number, boolean or text value produced by an expression.</summary>
 public readonly record struct Value(ExprType Type, decimal Number, bool Boolean, string Text)

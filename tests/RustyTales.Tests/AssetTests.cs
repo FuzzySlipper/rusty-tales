@@ -2,6 +2,7 @@ using Rusty.Engine;
 using Rusty.Engine.Testing;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
+using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Tests;
 
@@ -177,12 +178,12 @@ public sealed class AssetTests
         Assert.Empty(set.Diagnostics);
         Definition pixel = set.Rules!.Find(DefinitionTypes.Asset, "pixel", out _)!;
         Definition smooth = set.Rules.Find(DefinitionTypes.Asset, "smooth", out _)!;
-        Assert.Equal(TextureFilter.Nearest, Game.Presentation.TextureSampling.Filter(pixel));
-        Assert.Equal(TextureFilter.Linear, Game.Presentation.TextureSampling.Filter(smooth));
+        Assert.Equal(TextureFilter.Nearest, RustyTales.Presentation.TextureSampling.Filter(pixel));
+        Assert.Equal(TextureFilter.Linear, RustyTales.Presentation.TextureSampling.Filter(smooth));
 
-        Rusty.Engine.SpriteAtlasFrame nearest = Game.Presentation.TextureSampling.Frame(
+        Rusty.Engine.SpriteAtlasFrame nearest = RustyTales.Presentation.TextureSampling.Frame(
             pixel, 1, 0, 48, 32, 48, (32, 96), new System.Numerics.Vector2(32, 48));
-        Rusty.Engine.SpriteAtlasFrame linear = Game.Presentation.TextureSampling.Frame(
+        Rusty.Engine.SpriteAtlasFrame linear = RustyTales.Presentation.TextureSampling.Frame(
             smooth, 1, 0, 48, 32, 48, (32, 96), new System.Numerics.Vector2(32, 48));
 
         Assert.Equal(new System.Numerics.Vector2(0, 0.5f), nearest.UvMin);
@@ -358,7 +359,7 @@ public sealed class AssetTests
         {
             using ContentReference reference = engine.Content.AdmitReference(new ContentAdmissionRequest("skeleton.png", png, Array.Empty<ContentSourceFile>()));
             using RenderResource texture = engine.Graphics.OpenResourceFromContent(new RenderResourceContentRequest(reference, TextureFilter.Nearest, TextureWrap.Clamp)).Handle;
-            using Game.Presentation.SpriteArt art = Game.Presentation.SpriteArt.Admit(engine.Graphics, texture, skeleton, set.Rules.ImageSizes[skeleton]);
+            using RustyTales.Presentation.SpriteArt art = RustyTales.Presentation.SpriteArt.Admit(engine.Graphics, texture, skeleton, set.Rules.ImageSizes[skeleton]);
             using Appearance figure = art.CreateFigure();
 
             Assert.Equal(["idle", "attack"], art.Animations);
@@ -391,7 +392,7 @@ public sealed class AssetTests
                 Definition asset = set.Rules!.Find(Core.Definitions.DefinitionTypes.Asset, id, out _)!;
                 using ContentReference reference = engine.Content.AdmitReference(new ContentAdmissionRequest(file, File.ReadAllBytes(Path.Combine(root, file)), Array.Empty<ContentSourceFile>()));
                 using RenderResource texture = engine.Graphics.OpenResourceFromContent(new RenderResourceContentRequest(reference, TextureFilter.Nearest, TextureWrap.Clamp)).Handle;
-                using Game.Presentation.PictureArt picture = Game.Presentation.PictureArt.Admit(engine.Graphics, texture, asset, set.Rules.ImageSizes[asset]);
+                using RustyTales.Presentation.PictureArt picture = RustyTales.Presentation.PictureArt.Admit(engine.Graphics, texture, asset, set.Rules.ImageSizes[asset]);
                 using SpritePlayback? playback = picture.Play();
 
                 Assert.Equal(animated, picture.Animated);

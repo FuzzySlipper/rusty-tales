@@ -1,5 +1,6 @@
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
+using RustyTales.Kernel.Facts;
 
 namespace RustyTales.Core.Campaigns;
 

@@ -1,7 +1,8 @@
 using System.Text.Json;
 using RustyTales.Core.Definitions;
-using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Random;
 
 namespace RustyTales.Core.Combat;
 
@@ -164,7 +165,7 @@ public static class Encounters
         {
             return work();
         }
-        catch (Exception exception) when (exception is Expressions.ExpressionException or OverflowException)
+        catch (Exception exception) when (exception is Kernel.Expressions.ExpressionException or OverflowException)
         {
             string message = exception is OverflowException ? "A result is too large to be a number." : exception.Message;
             throw new RuleFailure(new ModuleDiagnostic("combat.evaluate", message, owner.Module, owner.File, path));

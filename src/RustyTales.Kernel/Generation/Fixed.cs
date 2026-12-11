@@ -1,4 +1,4 @@
-namespace RustyTales.Core.Generation;
+namespace RustyTales.Kernel.Generation;
 
 /// <summary>
 /// Q16.16 fixed point, the number format of generation: <see cref="One"/> is

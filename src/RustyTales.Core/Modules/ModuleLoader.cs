@@ -1,5 +1,6 @@
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Core.Modules;
 

@@ -1,6 +1,6 @@
 using System.Globalization;
 using System.Text;
-using RustyTales.Core.Grids;
+using RustyTales.Kernel.Grids;
 
 namespace RustyTales.Core.Campaigns;
 

@@ -1,9 +1,11 @@
 using System.Globalization;
 using System.Text.Json;
 using RustyTales.Core.Definitions;
-using RustyTales.Core.Expressions;
-using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Generation;
+using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Random;
 
 namespace RustyTales.Core.Generation;
 

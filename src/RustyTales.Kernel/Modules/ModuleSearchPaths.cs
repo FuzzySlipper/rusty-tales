@@ -1,6 +1,5 @@
-using RustyTales.Core.Authoring;
 
-namespace RustyTales.Core.Modules;
+namespace RustyTales.Kernel.Modules;
 
 /// <summary>
 /// Finds the directories that hold a module's dependencies: explicit

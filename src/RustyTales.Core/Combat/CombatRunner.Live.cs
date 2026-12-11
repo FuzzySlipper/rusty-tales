@@ -1,8 +1,9 @@
 using System.Text.Json;
 using RustyTales.Core.Definitions;
-using RustyTales.Core.Expressions;
-using RustyTales.Core.Grids;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Grids;
+using RustyTales.Kernel.Random;
 
 namespace RustyTales.Core.Combat;
 

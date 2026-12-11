@@ -1,4 +1,4 @@
-namespace RustyTales.Core.Modules;
+namespace RustyTales.Kernel.Modules;
 
 /// <summary>
 /// A set of acceptable versions: <c>*</c>, an exact version, <c>^1.2.0</c>,

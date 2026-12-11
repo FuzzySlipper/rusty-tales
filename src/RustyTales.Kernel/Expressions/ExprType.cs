@@ -1,4 +1,4 @@
-namespace RustyTales.Core.Expressions;
+namespace RustyTales.Kernel.Expressions;
 
 /// <summary>The type of an expression's value.</summary>
 public enum ExprType

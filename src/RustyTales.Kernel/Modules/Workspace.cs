@@ -1,7 +1,6 @@
 using System.Text.Json;
-using RustyTales.Core.Modules;
 
-namespace RustyTales.Core.Authoring;
+namespace RustyTales.Kernel.Modules;
 
 /// <summary>
 /// The path of one entry in <c>tales.json</c>, retaining its source JSON

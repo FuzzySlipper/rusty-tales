@@ -4,7 +4,7 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using RustyTales.Core.Authoring;
-using RustyTales.Core.Modules;
+using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Cli;
 

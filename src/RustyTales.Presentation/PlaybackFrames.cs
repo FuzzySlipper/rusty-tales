@@ -1,6 +1,6 @@
 using Rusty.Engine;
 
-namespace RustyTales.Game.Presentation;
+namespace RustyTales.Presentation;
 
 /// <summary>
 /// Advances sprite playbacks and says when one moved to another frame. The
@@ -8,7 +8,7 @@ namespace RustyTales.Game.Presentation;
 /// a scene republishes when this reports a change; animations then show at
 /// their own rate rather than only when something else publishes.
 /// </summary>
-internal sealed class PlaybackFrames(IGraphicsService graphics)
+public sealed class PlaybackFrames(IGraphicsService graphics)
 {
     private readonly Dictionary<SpritePlayback, uint> _shown = [];
 

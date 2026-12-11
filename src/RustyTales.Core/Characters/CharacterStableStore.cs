@@ -1,4 +1,5 @@
-using RustyTales.Core.Persistence;
+
+using RustyTales.Kernel.Persistence;
 
 namespace RustyTales.Core.Characters;
 

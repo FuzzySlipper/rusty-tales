@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace RustyTales.Core.Modules;
+namespace RustyTales.Kernel.Modules;
 
 /// <summary>
 /// Reads a WebM file's EBML header to check it is the video container the

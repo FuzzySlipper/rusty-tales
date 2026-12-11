@@ -1,5 +1,5 @@
 using Rusty.Engine;
-using RustyTales.Core.Modules;
+using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Game;
 

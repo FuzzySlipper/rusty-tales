@@ -1,4 +1,4 @@
-namespace RustyTales.Core.Grids;
+namespace RustyTales.Kernel.Grids;
 
 /// <summary>Canonical 2D grid coordinate: X west-to-east, Y north-to-south, from 0.</summary>
 public readonly record struct GridCell(int X, int Y);
@@ -18,8 +18,8 @@ public readonly record struct CellTraits(
 
 /// <summary>
 /// Minimal canonical read-only spatial grid interface shared by edge-wall dungeon maps
-/// (<see cref="Campaigns.AreaMap"/>), multi-layer 2D tilemaps (<see cref="Campaigns.ResolvedTilemap"/>),
-/// and tactical battlefields (<see cref="Combat.CombatField"/>).
+/// (<c>AreaMap</c>), multi-layer 2D tilemaps (<c>ResolvedTilemap</c>),
+/// and tactical battlefields (<c>CombatField</c>).
 /// </summary>
 public interface IGridTopology
 {

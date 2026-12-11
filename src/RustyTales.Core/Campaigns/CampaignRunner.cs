@@ -2,10 +2,12 @@ using System.Text.Json;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
-using RustyTales.Core.Expressions;
 using RustyTales.Core.Grids;
-using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Random;
 
 namespace RustyTales.Core.Campaigns;
 

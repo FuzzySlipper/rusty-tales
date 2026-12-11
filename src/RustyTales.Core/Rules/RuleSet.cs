@@ -1,5 +1,5 @@
 using RustyTales.Core.Definitions;
-using RustyTales.Core.Expressions;
+using RustyTales.Kernel.Expressions;
 
 namespace RustyTales.Core.Rules;
 
@@ -15,7 +15,7 @@ public sealed class RuleSet
     }
 
     /// <summary>The modules these rules were built from.</summary>
-    internal IReadOnlyList<Modules.LoadedModule> Modules { get; set; } = [];
+    internal IReadOnlyList<Kernel.Modules.LoadedModule> Modules { get; set; } = [];
 
     /// <summary>
     /// The rules the module set loaded, before a campaign added the areas it
@@ -36,7 +36,7 @@ public sealed class RuleSet
             return ModuleRules;
         }
 
-        List<Modules.ModuleDiagnostic> diagnostics = [];
+        List<Kernel.Modules.ModuleDiagnostic> diagnostics = [];
         RuleSet rules = RuleSetBuilder.Build(ModuleRules.Modules, [.. ModuleRules.Definitions, .. added], diagnostics, readFiles: false);
         if (diagnostics.Count > 0)
         {

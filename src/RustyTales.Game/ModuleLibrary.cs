@@ -1,6 +1,8 @@
 using Rusty.Engine;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
+using RustyTales.Kernel.Modules;
+using RustyTales.Presentation;
 
 namespace RustyTales.Game;
 
@@ -37,7 +39,7 @@ internal sealed record ExtensionChoice(string Id, string Title, ModuleVersion Ve
 /// Runs before each campaign listing (the title screen and its Refresh), for
 /// work too slow for every open, such as packing edited workspace modules.
 /// </param>
-internal sealed class ModuleLibrary(Func<List<string>, List<ProductContentBundle>> open, Action<List<string>>? prepare = null)
+internal sealed class ModuleLibrary(Func<List<string>, List<ProductContentBundle>> open, Action<List<string>>? prepare = null) : IModuleReader
 {
     private static readonly string HowToAdd =
         $"Install it with `tales module pack <dir> --install` or `tales workspace install <workspace>` (into {InstalledModules.DefaultDirectory()}), or put its directory under modules/ and rebuild.";

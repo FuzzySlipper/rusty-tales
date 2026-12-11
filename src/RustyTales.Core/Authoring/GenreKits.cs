@@ -1,5 +1,5 @@
 using System.Text;
-using RustyTales.Core.Modules;
+using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Core.Authoring;
 

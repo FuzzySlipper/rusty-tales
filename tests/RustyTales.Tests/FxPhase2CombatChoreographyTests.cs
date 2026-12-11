@@ -2,7 +2,6 @@ using System.Text.Json;
 using Rusty.Engine;
 using Rusty.Engine.Testing;
 using RustyTales.Cli;
-using RustyTales.Core.Campaigns;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;

@@ -8,6 +8,9 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Generation;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Generation;
+using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Random;
 
 namespace RustyTales.Cli;
 

@@ -1,5 +1,6 @@
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Combat;
+using RustyTales.Kernel.Facts;
 
 namespace RustyTales.Cli;
 

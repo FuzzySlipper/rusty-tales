@@ -2,12 +2,12 @@ using Rusty.Engine;
 using Rusty.Engine.Testing;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
-using RustyTales.Core.Expressions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using static RustyTales.Tests.TempModules;
 
 using RustyTales.Game;
+using RustyTales.Kernel.Random;
 
 namespace RustyTales.Tests;
 

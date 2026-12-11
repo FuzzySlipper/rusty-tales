@@ -3,13 +3,13 @@ using RustyTales.Core.Campaigns;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 
-namespace RustyTales.Game.Presentation;
+namespace RustyTales.Presentation;
 
 /// <summary>A wall set's frames as texture coordinates: left, top, right, bottom (V runs down the image).</summary>
-internal readonly record struct UvRect(float U0, float V0, float U1, float V1);
+public readonly record struct UvRect(float U0, float V0, float U1, float V1);
 
 /// <summary>Generated geometry for one area: one mesh group per material slot.</summary>
-internal sealed record AreaGeometry(Vector3[] Positions, Vector3[] Normals, Vector2[] Uvs, uint[] Indices, IReadOnlyList<(uint Slot, uint Start, uint Count)> Groups);
+public sealed record AreaGeometry(Vector3[] Positions, Vector3[] Normals, Vector2[] Uvs, uint[] Indices, IReadOnlyList<(uint Slot, uint Start, uint Count)> Groups);
 
 /// <summary>
 /// Turns an area's edge-wall map into first-person geometry. Cell (x, y) is
@@ -21,7 +21,7 @@ internal sealed record AreaGeometry(Vector3[] Positions, Vector3[] Normals, Vect
 /// doorway jambs and standalone edges form watertight solids from every angle.
 /// Each cell has a floor and a ceiling.
 /// </summary>
-internal static class AreaMesh
+public static class AreaMesh
 {
     /// <summary>Half the thickness of a wall slab, in cells (full thickness is 1/8 of a cell).</summary>
     public const float WallHalfThickness = 0.0625f;

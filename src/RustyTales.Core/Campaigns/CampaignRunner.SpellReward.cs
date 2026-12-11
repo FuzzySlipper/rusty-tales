@@ -1,7 +1,8 @@
 using System.Text.Json;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
-using RustyTales.Core.Rules;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Random;
 
 namespace RustyTales.Core.Campaigns;
 

@@ -1,4 +1,4 @@
-using RustyTales.Core.Modules;
+using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Tests;
 

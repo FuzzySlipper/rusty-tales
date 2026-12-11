@@ -3,15 +3,15 @@ using System.Text.Json;
 using Rusty.Engine;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
-using RustyTales.Core.Modules;
+using RustyTales.Kernel.Modules;
 
-namespace RustyTales.Game.Presentation;
+namespace RustyTales.Presentation;
 
 /// <summary>
 /// Shared product shader (<c>vdtm.wgsl</c>) and hidden-slot discard material
-/// used by every live GPU Bone-Local VDTM figure in <see cref="SceneView"/>.
+/// used by every live GPU Bone-Local VDTM figure in <c>SceneView</c>.
 /// </summary>
-internal sealed class VdtmShader : IDisposable
+public sealed class VdtmShader : IDisposable
 {
     private const string ShaderPath = "vdtm.wgsl";
 
@@ -57,7 +57,7 @@ internal sealed class VdtmShader : IDisposable
 }
 
 /// <summary>
-internal enum VdtmHandPose
+public enum VdtmHandPose
 {
     BakedOpen,
     Fist,
@@ -65,7 +65,7 @@ internal enum VdtmHandPose
     Hidden,
 }
 
-internal readonly record struct VdtmHandSlots(
+public readonly record struct VdtmHandSlots(
     ushort? HandR,
     ushort? HandL,
     ushort? FistR,
@@ -77,14 +77,14 @@ internal readonly record struct VdtmHandSlots(
 }
 
 /// <summary>Named 3D equipment attachment socket exported in a <c>.vdtm</c> descriptor.</summary>
-internal readonly record struct VdtmSocket(string Name, int BoneIndex, string BoneName, Vector3 RestPos, Vector3 RestDir);
+public readonly record struct VdtmSocket(string Name, int BoneIndex, string BoneName, Vector3 RestPos, Vector3 RestDir);
 
 /// <summary>
 /// One admitted Engine Bone-Local VDTM variant (<c>.vdtm.json</c>): its GPU-skinned
 /// 14-bone <c>.vdtm.glb</c> mesh, calibrated 2D color and 16-bit depth atlases,
 /// calibrated product-shader material, and optional modular hand-slot material.
 /// </summary>
-internal sealed class VdtmVariant : IDisposable
+public sealed class VdtmVariant : IDisposable
 {
     public VdtmVariant(
         RenderResource mesh,
@@ -187,7 +187,7 @@ internal sealed class VdtmVariant : IDisposable
 /// plus any modular wardrobe variants it references. Every Engine Animation and
 /// VDTM material call lives here so baked sheets stay the seamless fallback.
 /// </summary>
-internal sealed class VdtmArt : IDisposable
+public sealed class VdtmArt : IDisposable
 {
     private readonly IAnimationService _animation;
     private readonly VdtmShader _shader;
@@ -231,7 +231,7 @@ internal sealed class VdtmArt : IDisposable
     /// <summary>Loads a checked sheet's <c>"vdtm"</c> descriptor and its wardrobe variants from its module bundle.</summary>
     public static VdtmArt? Load(
         IEngineContext engine,
-        ModuleLibrary library,
+        IModuleReader library,
         ModuleSource source,
         VdtmShader shader,
         Definition sprite,
@@ -655,7 +655,7 @@ internal sealed class VdtmArt : IDisposable
 /// appearance/animation and, when modular head gear uses a different mesh, a
 /// frame-locked head appearance/animation sharing the exact same rig and clips.
 /// </summary>
-internal sealed class VdtmFigure
+public sealed class VdtmFigure
 {
     private const float DefaultBlendSeconds = 0.12f;
 

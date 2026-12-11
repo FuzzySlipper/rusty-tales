@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The platform kernel: module loading, expressions, randomness, grids,
+       generation primitives and persistence seams. Pure .NET: no Rusty.Engine
+       and no RPG assembly reference, so the compiler keeps RPG types out. -->
+  <PropertyGroup>
+    <RootNamespace>RustyTales.Kernel</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../RustyTales.Sdk/RustyTales.Sdk.csproj" />
+  </ItemGroup>
+</Project>

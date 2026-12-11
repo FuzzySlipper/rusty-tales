@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using RustyTales.Cli;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Modules;
+using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Tests;
 

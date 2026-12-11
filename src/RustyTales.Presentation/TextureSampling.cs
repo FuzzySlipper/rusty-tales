@@ -2,7 +2,7 @@ using System.Numerics;
 using Rusty.Engine;
 using RustyTales.Core.Definitions;
 
-namespace RustyTales.Game.Presentation;
+namespace RustyTales.Presentation;
 
 /// <summary>
 /// Translates an asset's authored sampling policy into the existing Engine
@@ -10,7 +10,7 @@ namespace RustyTales.Game.Presentation;
 /// whenever a frame is cut from a larger image, otherwise its filter footprint
 /// can include the adjacent frame.
 /// </summary>
-internal static class TextureSampling
+public static class TextureSampling
 {
     public static TextureFilter Filter(Definition asset)
     {

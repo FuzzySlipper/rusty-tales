@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 
-namespace RustyTales.Core.Modules;
+namespace RustyTales.Kernel.Modules;
 
 /// <summary>
 /// Where a module's files come from: a directory (the CLI, authoring) or an

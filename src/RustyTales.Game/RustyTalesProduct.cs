@@ -1,8 +1,8 @@
 using System.Text.Json.Nodes;
 using Rusty.Engine;
 using Rusty.Engine.Debugging;
-using RustyTales.Core.Modules;
 using RustyTales.Game.Presentation;
+using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Game;
 

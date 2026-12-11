@@ -1,4 +1,4 @@
-namespace RustyTales.Core.Grids;
+namespace RustyTales.Kernel.Grids;
 
 /// <summary>
 /// Canonical pure-.NET pathfinding, line-of-sight, and reachability algorithms operating

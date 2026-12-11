@@ -3,6 +3,7 @@ using RustyTales.Core.Campaigns;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Grids;
 
 namespace RustyTales.Core.Grids;
 

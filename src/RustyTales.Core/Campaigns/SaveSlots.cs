@@ -1,5 +1,5 @@
-using RustyTales.Core.Modules;
-using RustyTales.Core.Persistence;
+using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Persistence;
 
 namespace RustyTales.Core.Campaigns;
 

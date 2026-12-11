@@ -5,6 +5,7 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 
 using RustyTales.Game;
+using RustyTales.Kernel.Random;
 
 namespace RustyTales.Tests;
 

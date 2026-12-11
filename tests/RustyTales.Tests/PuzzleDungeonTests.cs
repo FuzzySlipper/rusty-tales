@@ -7,11 +7,15 @@ using Rusty.Engine.Testing;
 using RustyTales.Cli;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
-using RustyTales.Core.Expressions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Game;
 using RustyTales.Game.Presentation;
+using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Random;
+using RustyTales.Presentation;
 using Xunit;
 
 namespace RustyTales.Tests;

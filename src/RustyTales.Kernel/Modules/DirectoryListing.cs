@@ -1,4 +1,4 @@
-namespace RustyTales.Core.Modules;
+namespace RustyTales.Kernel.Modules;
 
 internal static class DirectoryListing
 {

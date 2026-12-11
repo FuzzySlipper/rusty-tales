@@ -1,4 +1,4 @@
-namespace RustyTales.Core.Expressions;
+namespace RustyTales.Kernel.Expressions;
 
 /// <summary>A parsed expression node. <see cref="Column"/> is 1-based within the expression text.</summary>
 public abstract record Expr(int Column);

@@ -6,14 +6,14 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 
-namespace RustyTales.Game.Presentation;
+namespace RustyTales.Presentation;
 
 /// <summary>
 /// Presentation-only combat choreography beat queue, persistent condition auras,
 /// 3D projectiles/arcs/beams, impact bursts, camera shake, and ground decals
 /// for <see cref="CombatScene"/>. Never gates or mutates Core combat simulation.
 /// </summary>
-internal sealed class CombatChoreography : IDisposable
+public sealed class CombatChoreography : IDisposable
 {
     private const ulong DynamicObjectBase = 860_000;
     private const ulong DynamicObjectSpan = 2_000;

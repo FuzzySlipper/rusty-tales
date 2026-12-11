@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace RustyTales.Core.Expressions;
+namespace RustyTales.Kernel.Expressions;
 
 internal enum TokenKind
 {

@@ -5,16 +5,17 @@ using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Modules;
 
-namespace RustyTales.Game.Presentation;
+namespace RustyTales.Presentation;
 
 /// <summary>
-/// Realizes reusable, multi-state <c>prefab</c> world props in <see cref="SceneView"/>
+/// Realizes reusable, multi-state <c>prefab</c> world props in <c>SceneView</c>
 /// across both first-person 3D and 2D overhead areas: base/state visuals (figure sprites
 /// or static <c>.glb</c> meshes), attached looping <c>fx</c> emitters/sprites/lights/decals,
 /// and per-state flickering dynamic point lights, live-reacting to campaign/area variable changes.
 /// </summary>
-internal sealed class PrefabRenderer : IDisposable
+public sealed class PrefabRenderer : IDisposable
 {
     private const ulong PrefabObjectBase = 900_000;
     private const ulong PrefabObjectSpan = 5_000;
@@ -26,7 +27,7 @@ internal sealed class PrefabRenderer : IDisposable
     private const ulong PrefabDecalSpan = 400;
 
     private readonly IEngineContext _engine;
-    private readonly ModuleLibrary _library;
+    private readonly IModuleReader _library;
     private readonly EnvironmentalFx _fxHost;
     private readonly Func<RuleSet, ModuleSet, Definition, SpriteArt?> _spriteArtFor;
     private readonly Func<ModuleSet, Definition, RenderResource?> _textureFor;
@@ -43,7 +44,7 @@ internal sealed class PrefabRenderer : IDisposable
 
     public PrefabRenderer(
         IEngineContext engine,
-        ModuleLibrary library,
+        IModuleReader library,
         EnvironmentalFx fxHost,
         Func<RuleSet, ModuleSet, Definition, SpriteArt?> spriteArtFor,
         Func<ModuleSet, Definition, RenderResource?> textureFor)

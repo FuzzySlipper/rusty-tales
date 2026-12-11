@@ -1,6 +1,7 @@
 using System.Text.Json;
 using RustyTales.Core.Definitions;
-using RustyTales.Core.Expressions;
+using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Random;
 
 namespace RustyTales.Core.Rules;
 
@@ -47,7 +48,7 @@ public sealed record Scope(
     long? CampaignSteps = null,
     decimal? CampaignDays = null,
     IEnumerable<Creature>? PartyMembers = null,
-    Generation.GenScope? Gen = null);
+    Kernel.Generation.GenScope? Gen = null);
 
 /// <summary>
 /// Evaluates checked expressions against creatures. Dice need a

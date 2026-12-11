@@ -1,6 +1,6 @@
 using System.Security.Cryptography;
 
-namespace RustyTales.Core.Modules;
+namespace RustyTales.Kernel.Modules;
 
 /// <summary>
 /// A module source with some files added or replaced in memory, at the

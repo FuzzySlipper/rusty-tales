@@ -742,7 +742,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
         }
 
         Character target = runner.State.Party[member - 1];
-        List<RustyTales.Core.Modules.ModuleDiagnostic> problems = [];
+        List<RustyTales.Kernel.Modules.ModuleDiagnostic> problems = [];
         if (!CharacterFigure.SetLook(rules, target, sprite, parsed, problems))
         {
             return DebugCommandResult.Failure(DebugCommandStatus.Failed, string.Join(" ", problems.Select(problem => problem.Message)));

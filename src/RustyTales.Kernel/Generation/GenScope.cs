@@ -1,6 +1,6 @@
-using RustyTales.Core.Expressions;
+using RustyTales.Kernel.Expressions;
 
-namespace RustyTales.Core.Generation;
+namespace RustyTales.Kernel.Generation;
 
 /// <summary>
 /// What a generator rule reads: gen.&lt;field&gt; from the canvas and the run,

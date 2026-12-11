@@ -7,6 +7,8 @@ using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Modules;
+using RustyTales.Presentation;
 
 namespace RustyTales.Game.Presentation;
 
@@ -155,9 +157,9 @@ internal sealed class SceneView : IDisposable
         _platePressedMaterial = engine.Graphics.CreateMaterial(new MaterialRequest(new Color(0.46f, 0.32f, 0.10f, 1), default, 0.7f, new Color(1, 1, 1, 1), new Vector3(0.46f, 0.32f, 0.10f), 0.15f, false));
         _partyProjectileMesh = CreateProjectileBoltMesh(engine.Graphics, _partyProjectileMaterial);
         _hostileProjectileMesh = CreateProjectileBoltMesh(engine.Graphics, _hostileProjectileMaterial);
-        _floorItemMesh = CreateBoxMesh(engine.Graphics, _floorItemMaterial);
-        _plateMesh = CreateBoxMesh(engine.Graphics, _plateMaterial);
-        _platePressedMesh = CreateBoxMesh(engine.Graphics, _platePressedMaterial);
+        _floorItemMesh = BoxMesh.Create(engine.Graphics, _floorItemMaterial);
+        _plateMesh = BoxMesh.Create(engine.Graphics, _plateMaterial);
+        _platePressedMesh = BoxMesh.Create(engine.Graphics, _platePressedMaterial);
         _partyProjectileAppearance = engine.Graphics.CreateMeshAppearance(_partyProjectileMesh);
         _hostileProjectileAppearance = engine.Graphics.CreateMeshAppearance(_hostileProjectileMesh);
         _floorItemAppearance = engine.Graphics.CreateMeshAppearance(_floorItemMesh);
@@ -1616,47 +1618,6 @@ internal sealed class SceneView : IDisposable
                 new Vector3(0.14f, 0.06f, 0.14f));
             facts.Add(new AppearanceFact(id++, false, 0, placement, _floorItemAppearance, true, RenderLayer.Scene));
         }
-    }
-
-    internal static MeshResource CreateBoxMesh(IGraphicsService graphics, Material material)
-    {
-        Vector3[] positions =
-        [
-            // Top (+Y)
-            new(-0.5f, 0.5f, -0.5f), new(0.5f, 0.5f, -0.5f), new(0.5f, 0.5f, 0.5f), new(-0.5f, 0.5f, 0.5f),
-            // North (-Z)
-            new(0.5f, 0.5f, -0.5f), new(-0.5f, 0.5f, -0.5f), new(-0.5f, -0.5f, -0.5f), new(0.5f, -0.5f, -0.5f),
-            // South (+Z)
-            new(-0.5f, 0.5f, 0.5f), new(0.5f, 0.5f, 0.5f), new(0.5f, -0.5f, 0.5f), new(-0.5f, -0.5f, 0.5f),
-            // East (+X)
-            new(0.5f, 0.5f, 0.5f), new(0.5f, 0.5f, -0.5f), new(0.5f, -0.5f, -0.5f), new(0.5f, -0.5f, 0.5f),
-            // West (-X)
-            new(-0.5f, 0.5f, -0.5f), new(-0.5f, 0.5f, 0.5f), new(-0.5f, -0.5f, 0.5f), new(-0.5f, -0.5f, -0.5f),
-        ];
-        Vector3[] normals =
-        [
-            Vector3.UnitY, Vector3.UnitY, Vector3.UnitY, Vector3.UnitY,
-            -Vector3.UnitZ, -Vector3.UnitZ, -Vector3.UnitZ, -Vector3.UnitZ,
-            Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ,
-            Vector3.UnitX, Vector3.UnitX, Vector3.UnitX, Vector3.UnitX,
-            -Vector3.UnitX, -Vector3.UnitX, -Vector3.UnitX, -Vector3.UnitX,
-        ];
-        Vector2[] uvs = new Vector2[positions.Length];
-        uint[] indices =
-        [
-            0, 2, 1, 0, 3, 2,
-            4, 6, 5, 4, 7, 6,
-            8, 10, 9, 8, 11, 10,
-            12, 14, 13, 12, 15, 14,
-            16, 18, 17, 16, 19, 18,
-        ];
-        return graphics.CreateMeshResource(new MeshResourceCreateRequest(
-            positions,
-            normals,
-            uvs,
-            indices,
-            new[] { new MeshGroup(0, 0, (uint)indices.Length) },
-            new[] { new MeshMaterialBinding(0, material) }));
     }
 
     private static MeshResource CreateProjectileBoltMesh(IGraphicsService graphics, Material material)

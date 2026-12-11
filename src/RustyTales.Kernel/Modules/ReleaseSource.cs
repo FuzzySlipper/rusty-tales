@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace RustyTales.Core.Modules;
+namespace RustyTales.Kernel.Modules;
 
 /// <summary>
 /// Where a module's releases are published: a GitHub repository whose

@@ -2,9 +2,9 @@ using System.Buffers;
 using System.Globalization;
 using Rusty.Engine;
 using Rusty.Engine.Persistence;
-using RustyTales.Core.Modules;
-using RustyTales.Core.Persistence;
-using RustyTales.Core.Rules;
+using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Persistence;
+using RustyTales.Kernel.Random;
 
 namespace RustyTales.Game;
 

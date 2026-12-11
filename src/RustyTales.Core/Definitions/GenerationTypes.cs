@@ -1,4 +1,5 @@
-using RustyTales.Core.Expressions;
+using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Generation;
 
 namespace RustyTales.Core.Definitions;
 

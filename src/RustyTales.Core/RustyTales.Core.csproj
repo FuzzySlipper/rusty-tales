@@ -1,5 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <!-- The RPG assembly: rules, characters, combat, campaigns and RPG authoring,
+       built on the Kernel and the Sdk contracts. -->
   <PropertyGroup>
     <RootNamespace>RustyTales.Core</RootNamespace>
   </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../RustyTales.Kernel/RustyTales.Kernel.csproj" />
+    <ProjectReference Include="../RustyTales.Sdk/RustyTales.Sdk.csproj" />
+  </ItemGroup>
 </Project>

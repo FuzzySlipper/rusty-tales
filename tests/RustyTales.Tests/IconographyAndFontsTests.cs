@@ -6,7 +6,6 @@ using RustyTales.Cli;
 using RustyTales.Core.Authoring;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
-using RustyTales.Core.Rules;
 using RustyTales.Game;
 using Xunit;
 

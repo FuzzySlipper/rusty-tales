@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace RustyTales.Core.Expressions;
+namespace RustyTales.Kernel.Expressions;
 
 /// <summary>
 /// Parses expression text. Precedence, lowest first: <c>if/then/else</c>,

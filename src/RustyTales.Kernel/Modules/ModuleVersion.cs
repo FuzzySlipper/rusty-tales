@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace RustyTales.Core.Modules;
+namespace RustyTales.Kernel.Modules;
 
 /// <summary>A module version, <c>MAJOR.MINOR.PATCH</c>.</summary>
 public readonly record struct ModuleVersion(int Major, int Minor, int Patch) : IComparable<ModuleVersion>

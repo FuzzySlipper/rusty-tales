@@ -1,7 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using RustyTales.Cli;
-using RustyTales.Core.Modules;
+using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Tests;
 

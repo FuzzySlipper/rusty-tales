@@ -1,4 +1,4 @@
-using RustyTales.Core.Rules;
+using RustyTales.Kernel.Random;
 
 namespace RustyTales.Cli;
 

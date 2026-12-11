@@ -308,9 +308,9 @@ public sealed class Creature
             string tracks = string.Join(", ", rules.Tracks.Keys.SelectMany(id => new[] { id, $"max_{id}" }));
             errors.Add($"{at}: '{property.Name}' is not a stat, track or creature field. Fields: monster, class, classes, race, level, features, conditions, equipment. Tracks: {tracks}. Stats: {stats}.");
         }
-        else if (stat.Type != Expressions.ExprType.Number)
+        else if (stat.Type != Kernel.Expressions.ExprType.Number)
         {
-            errors.Add($"{at}: stat '{property.Name}' is {Expressions.ExprTypes.Name(stat.Type)}; only number stats can be given values.");
+            errors.Add($"{at}: stat '{property.Name}' is {Kernel.Expressions.ExprTypes.Name(stat.Type)}; only number stats can be given values.");
         }
         else if (property.Value.ValueKind != JsonValueKind.Number || !property.Value.TryGetDecimal(out decimal value))
         {

@@ -1,4 +1,4 @@
-namespace RustyTales.Core.Persistence;
+namespace RustyTales.Kernel.Persistence;
 
 /// <summary>
 /// Key-value byte storage for player saves, character stables and settings.

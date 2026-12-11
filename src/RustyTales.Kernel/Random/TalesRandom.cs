@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace RustyTales.Core.Rules;
+namespace RustyTales.Kernel.Random;
 
 /// <summary>A disposable scoped random stream returning uniform integers in <c>[0, exclusiveMaximum)</c>.</summary>
 public interface ITalesRandomStream : IDisposable

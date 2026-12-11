@@ -5,6 +5,8 @@ using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Game;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Tests;
 

@@ -1,6 +1,6 @@
-using RustyTales.Core.Grids;
+using RustyTales.Kernel.Grids;
 
-namespace RustyTales.Core.Generation;
+namespace RustyTales.Kernel.Generation;
 
 /// <summary>One of a generator's terrains: a name, its glyph, and whether it is solid.</summary>
 public sealed record GenTerrain(string Name, char Glyph, bool Solid, int Index);
@@ -147,10 +147,10 @@ public sealed class GenCanvas : IGridTopology
     }
 
     /// <summary>Marks an edge whatever is locked: for reading hand-made content in.</summary>
-    internal void SetEdge(int ax, int ay, int bx, int by, GenEdge edge) => _edges[EdgeKey(ax, ay, bx, by)] = edge;
+    public void SetEdge(int ax, int ay, int bx, int by, GenEdge edge) => _edges[EdgeKey(ax, ay, bx, by)] = edge;
 
     /// <summary>Sets a cell's terrain and region whatever is locked: for reading hand-made content in.</summary>
-    internal void SetCell(int x, int y, GenTerrain terrain, int region)
+    public void SetCell(int x, int y, GenTerrain terrain, int region)
     {
         _terrain[Index(x, y)] = terrain.Index;
         _region[Index(x, y)] = terrain.Solid ? 0 : region;

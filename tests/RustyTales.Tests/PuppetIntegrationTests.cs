@@ -1,6 +1,7 @@
 using System.Text.Json;
 using RustyTales.Cli;
 using RustyTales.Core.Modules;
+using RustyTales.Kernel.Modules;
 using Xunit;
 
 namespace RustyTales.Tests;

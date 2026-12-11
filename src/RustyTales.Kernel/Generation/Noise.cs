@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace RustyTales.Core.Generation;
+namespace RustyTales.Kernel.Generation;
 
 /// <summary>
 /// A noise field. Coordinates are fixed point in cells (a cell's centre is
@@ -15,7 +15,7 @@ public interface INoise
 
 /// <summary>
 /// Builds noises from their JSON (<c>tales schema noise</c>). Adding a kind is
-/// its shape in <see cref="Definitions.GenerationTypes"/>, a class here and a
+/// its shape in <c>GenerationTypes</c> (in the RPG assembly), a class here and a
 /// case in <see cref="Create"/>.
 /// </summary>
 public static class Noises

@@ -88,7 +88,7 @@ internal static class InspectCommand
         {
             if (rules.TryExpression(definition, site.JsonPath, out CompiledExpression? compiled))
             {
-                yield return (site.JsonPath, site.Text, Core.Expressions.ExprTypes.Name(compiled!.Type));
+                yield return (site.JsonPath, site.Text, Kernel.Expressions.ExprTypes.Name(compiled!.Type));
             }
         }
     }

@@ -7,7 +7,7 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 
-namespace RustyTales.Game.Presentation;
+namespace RustyTales.Presentation;
 
 /// <summary>
 /// The combat screen's 3D scene supporting three authored presentation modes
@@ -18,7 +18,7 @@ namespace RustyTales.Game.Presentation;
 /// <item><description><c>side_view</c>: JRPG-style fixed formation stage with enemies on the left and party on the right over a backdrop.</description></item>
 /// </list>
 /// </summary>
-internal sealed class CombatScene : IDisposable
+public sealed class CombatScene : IDisposable
 {
     /// <summary>The field of a tactical fight without positions.</summary>
     public const int Width = 6;
@@ -1077,7 +1077,7 @@ internal sealed class CombatScene : IDisposable
 }
 
 /// <summary>What a combatant is drawn with: its sheet, wardrobe params, and optional decoupled socket attachments.</summary>
-internal sealed record CombatLook(
+public sealed record CombatLook(
     SpriteArt Art,
     IReadOnlyDictionary<string, int> Params,
     IReadOnlyList<EquippedAttachment>? Attachments = null,

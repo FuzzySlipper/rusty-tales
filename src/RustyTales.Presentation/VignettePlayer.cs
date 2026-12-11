@@ -5,8 +5,9 @@ using Rusty.Engine;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Expressions;
 
-namespace RustyTales.Game.Presentation;
+namespace RustyTales.Presentation;
 
 /// <summary>
 /// Renders declarative layered narrative vignettes (<see cref="DefinitionTypes.Vignette"/>)
@@ -15,7 +16,7 @@ namespace RustyTales.Game.Presentation;
 /// sheet layers, and foreground viewport-space ambient FX particles (such as rising
 /// embers, falling snow, or drifting mist).
 /// </summary>
-internal sealed class VignettePlayer : IDisposable
+public sealed class VignettePlayer : IDisposable
 {
     private const ulong LayerObjectBase = 60_000;
     private const ulong FxParticleObjectBase = 60_100;

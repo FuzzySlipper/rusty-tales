@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace RustyTales.Core.Modules;
+namespace RustyTales.Kernel.Modules;
 
 /// <summary>Reads and checks one module's <c>module.json</c>.</summary>
 public static class ManifestReader

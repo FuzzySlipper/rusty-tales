@@ -1,6 +1,6 @@
 namespace RustyTales.Core.Authoring;
 
-using RustyTales.Core.Modules;
+using RustyTales.Kernel.Modules;
 
 /// <summary>Creates the small, editable workspace layout used by agents.</summary>
 public static class WorkspaceScaffold

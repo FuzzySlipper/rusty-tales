@@ -1,5 +1,6 @@
 using System.Runtime.Versioning;
 using RustyTales.Core.Modules;
+using RustyTales.Kernel.Modules;
 using static RustyTales.Tests.TempModules;
 
 namespace RustyTales.Tests;

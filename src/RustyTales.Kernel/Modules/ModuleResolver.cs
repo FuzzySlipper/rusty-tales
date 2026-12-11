@@ -1,4 +1,4 @@
-namespace RustyTales.Core.Modules;
+namespace RustyTales.Kernel.Modules;
 
 /// <summary>
 /// Picks one version of each required module and orders the set so each
@@ -12,7 +12,7 @@ namespace RustyTales.Core.Modules;
 /// it requires) are visited the same way once the root's requirements are,
 /// and load after the root.
 /// </remarks>
-internal sealed class ModuleResolver(ModuleCatalog catalog, List<ModuleDiagnostic> diagnostics)
+public sealed class ModuleResolver(ModuleCatalog catalog, List<ModuleDiagnostic> diagnostics)
 {
     private readonly Dictionary<string, ModuleManifest> _selected = [];
     private readonly Dictionary<string, List<(ModuleManifest By, ModuleRequirement Requirement)>> _constraints = [];

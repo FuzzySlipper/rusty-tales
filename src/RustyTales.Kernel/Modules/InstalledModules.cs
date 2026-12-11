@@ -1,4 +1,4 @@
-namespace RustyTales.Core.Modules;
+namespace RustyTales.Kernel.Modules;
 
 /// <summary>
 /// Modules installed as Engine content containers (<c>.rpak</c> files packed

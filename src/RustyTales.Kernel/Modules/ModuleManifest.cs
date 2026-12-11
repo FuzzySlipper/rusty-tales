@@ -1,4 +1,4 @@
-namespace RustyTales.Core.Modules;
+namespace RustyTales.Kernel.Modules;
 
 /// <summary>One entry of a manifest's <c>requires</c> list.</summary>
 /// <param name="Id">The required module's ID.</param>

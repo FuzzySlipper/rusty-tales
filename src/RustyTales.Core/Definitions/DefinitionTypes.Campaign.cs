@@ -1,5 +1,5 @@
 using RustyTales.Core.Campaigns;
-using RustyTales.Core.Expressions;
+using RustyTales.Kernel.Expressions;
 
 namespace RustyTales.Core.Definitions;
 

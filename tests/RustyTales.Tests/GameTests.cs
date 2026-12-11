@@ -7,7 +7,6 @@ using RustyTales.Core.Characters;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
-using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Game;
 using RustyTales.Game.Presentation;

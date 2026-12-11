@@ -7,6 +7,7 @@ using System.Text.Json.Serialization;
 using RustyTales.Core.Authoring.Uaf;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Core.Authoring.Frua;
 

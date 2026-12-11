@@ -1,8 +1,9 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using RustyTales.Core.Definitions;
-using RustyTales.Core.Grids;
-using RustyTales.Core.Rules;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Grids;
+using RustyTales.Kernel.Random;
 
 namespace RustyTales.Core.Campaigns;
 

@@ -1,6 +1,6 @@
 using System.Buffers.Binary;
 
-namespace RustyTales.Core.Modules;
+namespace RustyTales.Kernel.Modules;
 
 /// <summary>
 /// Reads a PNG's header to check it is the kind of image the Engine renderer

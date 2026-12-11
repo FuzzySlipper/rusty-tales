@@ -1,4 +1,4 @@
-namespace RustyTales.Core.Rules;
+namespace RustyTales.Kernel.Random;
 
 /// <summary>
 /// One roll of a set of dice. <see cref="Kept"/> is how many of the highest

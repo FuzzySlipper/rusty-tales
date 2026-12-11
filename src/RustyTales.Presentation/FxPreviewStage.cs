@@ -5,7 +5,7 @@ using Rusty.Engine;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 
-namespace RustyTales.Game.Presentation;
+namespace RustyTales.Presentation;
 
 /// <summary>
 /// Engine-backed live FX Preview Stage used by Workbench FX Studio and
@@ -14,7 +14,7 @@ namespace RustyTales.Game.Presentation;
 /// bloom inside a dedicated 3D preview room so authoring tweaks match in-game
 /// rendering 1:1 (no divergent browser particle simulator).
 /// </summary>
-internal sealed class FxPreviewStage : IDisposable
+public sealed class FxPreviewStage : IDisposable
 {
     private const ulong StageFloorObject = 950_001;
     private const ulong StageWallObject = 950_002;
@@ -827,12 +827,12 @@ internal sealed class FxPreviewStage : IDisposable
         _targetMat = g.CreateMaterial(new MaterialRequest(new Color(0.46f, 0.20f, 0.20f, 1f), default, 0.65f, new Color(1, 1, 1, 1), new Vector3(0.32f, 0.10f, 0.10f), 0.15f, false));
         _gridMat = g.CreateMaterial(new MaterialRequest(new Color(0.20f, 0.22f, 0.28f, 1f), default, 0.9f, new Color(1, 1, 1, 1), Vector3.Zero, 0, false) with { Unlit = true });
 
-        _floorMesh = SceneView.CreateBoxMesh(g, _floorMat);
-        _wallMesh = SceneView.CreateBoxMesh(g, _wallMat);
-        _pedestalMesh = SceneView.CreateBoxMesh(g, _pedestalMat);
-        _casterMesh = SceneView.CreateBoxMesh(g, _casterMat);
-        _targetMesh = SceneView.CreateBoxMesh(g, _targetMat);
-        _gridMesh = SceneView.CreateBoxMesh(g, _gridMat);
+        _floorMesh = BoxMesh.Create(g, _floorMat);
+        _wallMesh = BoxMesh.Create(g, _wallMat);
+        _pedestalMesh = BoxMesh.Create(g, _pedestalMat);
+        _casterMesh = BoxMesh.Create(g, _casterMat);
+        _targetMesh = BoxMesh.Create(g, _targetMat);
+        _gridMesh = BoxMesh.Create(g, _gridMat);
 
         _floorApp = g.CreateMeshAppearance(_floorMesh);
         _wallApp = g.CreateMeshAppearance(_wallMesh);

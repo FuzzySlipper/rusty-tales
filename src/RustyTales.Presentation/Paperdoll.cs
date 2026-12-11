@@ -1,7 +1,7 @@
 using System.Numerics;
 using Rusty.Engine;
 
-namespace RustyTales.Game.Presentation;
+namespace RustyTales.Presentation;
 
 /// <summary>
 /// The inventory panel's paperdoll: one party member's figure, dressed as
@@ -11,7 +11,7 @@ namespace RustyTales.Game.Presentation;
 /// sees nothing else. Changing what the member wears sets the puppet's params
 /// on the same figure, so the idle keeps playing through a swap.
 /// </summary>
-internal sealed class Paperdoll : IDisposable
+public sealed class Paperdoll : IDisposable
 {
     /// <summary>The UI anchor the paperdoll camera follows: the inventory panel's figure box.</summary>
     public const string Anchor = "paperdoll";

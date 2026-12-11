@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Public contracts shared by the Kernel, built-in domains and baked native
+       module domains. Pure .NET with no project or package references. -->
+  <PropertyGroup>
+    <RootNamespace>RustyTales.Sdk</RootNamespace>
+  </PropertyGroup>
+</Project>

@@ -3,9 +3,9 @@ using System.Text.Json;
 using Rusty.Engine;
 using Rusty.Engine.Testing;
 using RustyTales.Core.Campaigns;
-using RustyTales.Core.Modules;
 using RustyTales.Game;
 using RustyTales.Game.Presentation;
+using RustyTales.Presentation;
 
 namespace RustyTales.Tests;
 

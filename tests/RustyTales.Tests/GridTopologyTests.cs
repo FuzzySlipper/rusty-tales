@@ -6,6 +6,9 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Grids;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Grids;
+using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Random;
 using Xunit;
 
 namespace RustyTales.Tests;

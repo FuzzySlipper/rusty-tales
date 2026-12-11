@@ -1,9 +1,9 @@
 using System.Globalization;
 using System.Text.Json;
 
-namespace RustyTales.Core.Modules;
+namespace RustyTales.Kernel.Modules;
 
-internal static class JsonFiles
+public static class JsonFiles
 {
     private static readonly JsonDocumentOptions Options = new()
     {

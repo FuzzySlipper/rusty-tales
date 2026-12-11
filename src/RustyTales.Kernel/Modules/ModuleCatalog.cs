@@ -1,7 +1,7 @@
-namespace RustyTales.Core.Modules;
+namespace RustyTales.Kernel.Modules;
 
 /// <summary>The modules a load can pick requirements from, by ID.</summary>
-internal sealed class ModuleCatalog
+public sealed class ModuleCatalog
 {
     private readonly Dictionary<string, List<ModuleManifest>> _byId = [];
     private readonly List<string> _unreadable = [];

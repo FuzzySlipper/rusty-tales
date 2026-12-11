@@ -2,20 +2,10 @@ using System.Globalization;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Facts;
 
 namespace RustyTales.Core.Campaigns;
-
-/// <summary>Something that happened in play, recorded after it took effect.</summary>
-public abstract record PlayFact
-{
-    public IReadOnlyList<DiceRoll> Rolls { get; init; } = [];
-
-    public abstract string Kind { get; }
-
-    public abstract string Describe();
-
-    protected static string N(decimal value) => value.ToString("0.############", CultureInfo.InvariantCulture);
-}
 
 public sealed record ArrivedFact(string Area, int X, int Y, Facing Facing) : PlayFact
 {
@@ -256,7 +246,7 @@ public sealed record ChoseFact(int Number, string Label) : PlayFact
     public override string Describe() => $"The party chooses {Number}: {Label}.";
 }
 
-public sealed record VariableFact(string Variable, Expressions.Value Value) : PlayFact
+public sealed record VariableFact(string Variable, Kernel.Expressions.Value Value) : PlayFact
 {
     public override string Kind => "variable";
 

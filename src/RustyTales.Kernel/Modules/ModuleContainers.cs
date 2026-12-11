@@ -1,4 +1,4 @@
-namespace RustyTales.Core.Modules;
+namespace RustyTales.Kernel.Modules;
 
 /// <summary>An opened module container (<c>.rpak</c>) and its underlying lifetime handle.</summary>
 public sealed record OpenedModuleContainer(ModuleSource Source, IDisposable Handle) : IDisposable

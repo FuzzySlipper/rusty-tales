@@ -1,4 +1,4 @@
-namespace RustyTales.Core.Modules;
+namespace RustyTales.Kernel.Modules;
 
 /// <summary>
 /// A module directory's <c>.rusty-exclude</c>: the files the Engine leaves out

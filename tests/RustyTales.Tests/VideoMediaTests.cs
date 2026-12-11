@@ -7,6 +7,7 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Game;
 using RustyTales.Game.Presentation;
+using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Tests;
 

@@ -1,6 +1,6 @@
-using RustyTales.Core.Rules;
+using RustyTales.Kernel.Random;
 
-namespace RustyTales.Core.Generation;
+namespace RustyTales.Kernel.Generation;
 
 /// <summary>
 /// The draws of one generation scope: a run, an attempt, a layer or a noise

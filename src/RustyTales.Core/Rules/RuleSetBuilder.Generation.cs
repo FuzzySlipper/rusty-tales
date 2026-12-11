@@ -1,6 +1,6 @@
 using System.Text.Json;
 using RustyTales.Core.Definitions;
-using RustyTales.Core.Modules;
+using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Core.Rules;
 
@@ -615,7 +615,7 @@ public sealed partial class RuleSetBuilder
         }
 
         if (json.TryGetProperty("instance", out JsonElement instance) && instance.ValueKind == JsonValueKind.String
-            && _rules.TryExpression(teleport, "$.instance", out CompiledExpression? key) && key!.Type == Expressions.ExprType.Boolean)
+            && _rules.TryExpression(teleport, "$.instance", out CompiledExpression? key) && key!.Type == Kernel.Expressions.ExprType.Boolean)
         {
             Error(teleport, "event.instance", "$.instance", $"An instance key is a whole number or text, but '{key.Text}' is true or false.");
         }

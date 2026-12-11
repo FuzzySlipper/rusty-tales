@@ -3,6 +3,9 @@
     <Project Path="src/RustyTales.Cli/RustyTales.Cli.csproj" />
     <Project Path="src/RustyTales.Core/RustyTales.Core.csproj" />
     <Project Path="src/RustyTales.Game/RustyTales.Game.csproj" />
+    <Project Path="src/RustyTales.Kernel/RustyTales.Kernel.csproj" />
+    <Project Path="src/RustyTales.Presentation/RustyTales.Presentation.csproj" />
+    <Project Path="src/RustyTales.Sdk/RustyTales.Sdk.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/RustyTales.Tests/RustyTales.Tests.csproj" />

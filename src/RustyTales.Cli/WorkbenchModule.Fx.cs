@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using RustyTales.Core.Authoring;
 using RustyTales.Core.Modules;
+using RustyTales.Kernel.Modules;
 using static RustyTales.Cli.WorkbenchServer;
 
 namespace RustyTales.Cli;

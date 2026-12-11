@@ -7,16 +7,17 @@ using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Expressions;
 
-namespace RustyTales.Game.Presentation;
+namespace RustyTales.Presentation;
 
 /// <summary>
-/// Realizes declarative environmental FX and area atmospheres in <see cref="SceneView"/>:
+/// Realizes declarative environmental FX and area atmospheres in <c>SceneView</c>:
 /// distance fog, bloom, wind, weather precipitation, looping particle emitters
 /// (<see cref="IPresentationService.CreateEmitter"/>), emissive/additive/wind-swaying FX sprites
 /// (<see cref="SpriteMaterialDescriptor"/>), dynamic flickering point lights, and projected decals.
 /// </summary>
-internal sealed class EnvironmentalFx : IDisposable
+public sealed class EnvironmentalFx : IDisposable
 {
     private const ulong EmitterLogicalIdBase = 500_000;
     private const ulong FxSpriteObjectBase = 600_000;

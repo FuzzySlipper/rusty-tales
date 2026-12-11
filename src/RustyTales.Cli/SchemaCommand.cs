@@ -5,6 +5,8 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Expressions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Cli;
 
@@ -628,7 +630,7 @@ internal static class SchemaCommand
                         },
                     },
                 },
-                editableDirectories = RustyTales.Core.Authoring.Workspace.EditableDirectoryNames,
+                editableDirectories = RustyTales.Kernel.Modules.Workspace.EditableDirectoryNames,
                 generatedDirectories = new[] { ".tales/staged", "exports" },
                 commands = new object[]
                 {

@@ -8,6 +8,8 @@ using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 
 using RustyTales.Game;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Tests;
 

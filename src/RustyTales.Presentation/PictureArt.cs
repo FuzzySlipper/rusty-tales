@@ -2,8 +2,9 @@ using System.Numerics;
 using System.Text.Json;
 using Rusty.Engine;
 using RustyTales.Core.Definitions;
+using RustyTales.Kernel.Expressions;
 
-namespace RustyTales.Game.Presentation;
+namespace RustyTales.Presentation;
 
 /// <summary>
 /// An asset in a picture slot, shown over the view window: an Engine atlas
@@ -12,7 +13,7 @@ namespace RustyTales.Game.Presentation;
 /// animation a sheet has, which play while it shows. Every visual media goes
 /// through here, so a new one is shown in one place.
 /// </summary>
-internal sealed class PictureArt : IDisposable
+public sealed class PictureArt : IDisposable
 {
     private readonly IGraphicsService _graphics;
     private readonly SpritePlaybackFrame[]? _animation;

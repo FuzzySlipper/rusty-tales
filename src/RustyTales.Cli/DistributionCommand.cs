@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Rusty.Engine;
 using Rusty.Engine.Testing;
 using RustyTales.Core.Modules;
+using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Cli;
 

@@ -8,6 +8,8 @@ using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Game;
 
@@ -612,8 +614,8 @@ internal static partial class SessionProjection
         string presentation = session.CombatPresentation(pending.Combat);
         RustyTales.Core.Grids.ProjectedBattlefield? projected = runner.ProjectedBattlefieldFor(pending);
         CombatField? field = CombatField.ForPending(rules, pending, projected);
-        (int fieldWidth, int fieldDepth) = RustyTales.Game.Presentation.CombatScene.FieldSizeFor(presentation, observation, field);
-        Dictionary<string, System.Numerics.Vector3> worldSpots = RustyTales.Game.Presentation.CombatScene.WorldSpotsFor(presentation, observation, field);
+        (int fieldWidth, int fieldDepth) = RustyTales.Presentation.CombatScene.FieldSizeFor(presentation, observation, field);
+        Dictionary<string, System.Numerics.Vector3> worldSpots = RustyTales.Presentation.CombatScene.WorldSpotsFor(presentation, observation, field);
         string fieldMetric = pending.Combat.Json.TryGetProperty("field", out JsonElement fieldJson)
             && fieldJson.TryGetProperty("metric", out JsonElement metricEl)
             && metricEl.GetString() is string metricName
@@ -651,9 +653,9 @@ internal static partial class SessionProjection
             ["camera"] = new JsonObject
             {
                 ["orthographic"] = presentation == "tactical",
-                ["pitch"] = presentation == "tactical" ? RustyTales.Game.Presentation.CombatScene.TacticalPitch : presentation == "first_person" ? 4.0 : 12.0,
+                ["pitch"] = presentation == "tactical" ? RustyTales.Presentation.CombatScene.TacticalPitch : presentation == "first_person" ? 4.0 : 12.0,
                 ["fov"] = presentation == "first_person" ? 36.0 : presentation == "side_view" ? 34.0 : 36.0,
-                ["fill"] = RustyTales.Game.Presentation.CombatScene.Fill,
+                ["fill"] = RustyTales.Presentation.CombatScene.Fill,
             },
             ["track"] = track.Name,
             ["trackId"] = track.QualifiedId,

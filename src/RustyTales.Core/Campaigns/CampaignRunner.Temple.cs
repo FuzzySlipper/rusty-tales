@@ -2,6 +2,8 @@ using System.Text.Json;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Random;
 
 namespace RustyTales.Core.Campaigns;
 
@@ -35,14 +37,14 @@ public sealed partial class CampaignRunner
             decimal price = EvaluateFor(owner, path, character, null).Number;
             if (price < 0)
             {
-                throw new Expressions.ExpressionException("A service cost cannot be negative; change its cost expression.", 0);
+                throw new Kernel.Expressions.ExpressionException("A service cost cannot be negative; change its cost expression.", 0);
             }
 
             return price;
         });
     }
 
-    private Expressions.Value EvaluateFor(Definition owner, string path, Character character, DiceRoller? dice)
+    private Kernel.Expressions.Value EvaluateFor(Definition owner, string path, Character character, DiceRoller? dice)
     {
         Evaluator evaluator = new(_rules, dice);
         return evaluator.Evaluate(_rules.Expression(owner, path), SceneScope(character.ToCreature()));

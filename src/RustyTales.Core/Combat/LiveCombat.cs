@@ -1,5 +1,6 @@
 using System.Text.Json;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Random;
 
 namespace RustyTales.Core.Combat;
 

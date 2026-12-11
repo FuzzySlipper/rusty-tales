@@ -2,8 +2,8 @@ using System.Buffers;
 using System.Globalization;
 using Rusty.Engine;
 using Rusty.Engine.Persistence;
-using RustyTales.Core.Modules;
-using RustyTales.Core.Persistence;
+using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Persistence;
 
 namespace RustyTales.Cli;
 
@@ -12,7 +12,7 @@ namespace RustyTales.Cli;
 /// <c>.rpak</c> module containers (pending standalone rpak tooling in
 /// <c>rusty-engine</c> #11155) and accessing Engine <c>--store</c> save slots.
 /// All CLI dice, combat simulation and campaign execution run on pure .NET
-/// <see cref="RustyTales.Core.Rules.DeterministicRandom.Shared"/>.
+/// <see cref="RustyTales.Kernel.Random.DeterministicRandom.Shared"/>.
 /// </summary>
 internal sealed class CliBundleModuleSource : ModuleSource
 {

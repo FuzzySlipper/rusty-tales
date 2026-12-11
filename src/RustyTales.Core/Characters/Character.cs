@@ -2,6 +2,7 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Core.Characters;
 

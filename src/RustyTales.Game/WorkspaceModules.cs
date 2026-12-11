@@ -1,6 +1,6 @@
 using Rusty.Engine;
 using RustyTales.Core.Authoring;
-using RustyTales.Core.Modules;
+using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Game;
 
