@@ -39,7 +39,6 @@ public sealed record MembersFact(string Area, long AtMs, IReadOnlyList<MembersFa
             tracks = entry.Tracks.ToDictionary(track => track.Id, track => new { current = track.Current, max = track.Max }),
             conditions = entry.Conditions,
             down = entry.Down,
-            position = entry.Position,
         }),
         defeated = Defeated,
     });
@@ -51,8 +50,7 @@ public sealed record MembersFact(string Area, long AtMs, IReadOnlyList<MembersFa
         {
             string tracks = string.Join(", ", entry.Tracks.Select(track => $"{track.Id} {track.Current?.ToString() ?? "-"}{(track.Max is decimal max ? $"/{max}" : "")}"));
             string conditions = entry.Conditions.Count == 0 ? "" : $"; {string.Join(", ", entry.Conditions)}";
-            string at = entry.Position is null ? "" : $" at {entry.Position}";
-            lines.Add($"  {entry.Name} ({entry.Member}) of {entry.BodyName}{at}: {tracks}{conditions}{(entry.Down ? "; down" : "")}");
+            lines.Add($"  {entry.Name} ({entry.Member}) of {entry.BodyName}: {tracks}{conditions}{(entry.Down ? "; down" : "")}");
         }
 
         if (Defeated.Count > 0)
@@ -65,5 +63,5 @@ public sealed record MembersFact(string Area, long AtMs, IReadOnlyList<MembersFa
 
     public sealed record Track(string Id, decimal? Current, decimal? Max);
 
-    public sealed record Entry(string Body, string BodyName, string Member, string Name, IReadOnlyList<Track> Tracks, IReadOnlyList<string> Conditions, bool Down, string? Position = null);
+    public sealed record Entry(string Body, string BodyName, string Member, string Name, IReadOnlyList<Track> Tracks, IReadOnlyList<string> Conditions, bool Down);
 }

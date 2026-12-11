@@ -71,14 +71,6 @@
       "bite": { "do": "chase", "act": "gnaw" }
     }
   },
-  {
-    "type": "formation",
-    "id": "brigand_wedge",
-    "name": "Brigand wedge",
-    "ranks": 2,
-    "files": 2,
-    "positions": [ { "id": "point", "rank": 0, "file": 0 }, { "id": "left", "rank": 1, "file": 0 }, { "id": "right", "rank": 1, "file": 1 } ]
-  },
   { "type": "event", "id": "bandit_purse", "kind": "text", "text": "The bandit's purse spills a handful of coins." },
   { "type": "event", "id": "ghoul_falls", "kind": "text", "text": "The ghoul crumbles into the grave dirt." }
 ]

@@ -91,9 +91,6 @@ public sealed class TacticsMemberTests
     [InlineData("tactics-crawler/catacomb.json", "\"members\": [ { \"monster\": \"tactics-rules:tomb_rat\", \"count\": 3 } ]", "\"members\": []", "leave members out for a body with none")]
     [InlineData("tactics-crawler/catacomb.json", "\"party\": true }", "\"party\": true, \"members\": [ { \"monster\": \"tactics-rules:ghoul\" } ] }", "The party body's members are the party")]
     [InlineData("tactics-crawler/catacomb.json", "\"party\": true }", "\"party\": true, \"on_defeat\": \"tactics-rules:ghoul_falls\" }", "only other bodies take on_defeat")]
-    [InlineData("tactics-crawler/catacomb.json", "\"party\": true }", "\"party\": true, \"formation\": \"tactics-rules:brigand_wedge\" }", "The campaign names the party's formation")]
-    [InlineData("tactics-crawler/ossuary.json", "\"behavior\": \"tactics-rules:sniper\" }", "\"behavior\": \"tactics-rules:sniper\", \"formation\": \"tactics-rules:brigand_wedge\" }", "A formation places members")]
-    [InlineData("tactics-crawler/catacomb.json", "\"count\": 3 } ]", "\"count\": 4 } ], \"formation\": \"tactics-rules:brigand_wedge\"", "has 4 members, but 'tactics-rules:brigand_wedge' places only 3")]
     public void MembersAreCheckedWhenTheyRead(string file, string find, string replace, string expected)
     {
         using TempModules modules = new();
@@ -124,23 +121,6 @@ public sealed class TacticsMemberTests
         Assert.Contains("'rats' has no member 'rats.3' any more", transcript, StringComparison.Ordinal);
         Assert.DoesNotContain("Tomb rat 3", transcript, StringComparison.Ordinal);
         Assert.Contains("Tomb rat 2 (rats.2)", transcript, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void AGroupsMembersHoldTheirFormationsPositionsThroughASave()
-    {
-        using TempModules scratch = new();
-        string[] lines = File.ReadAllLines(YardScript).Where(line => line.Length > 0 && !line.StartsWith('#')).ToArray();
-        File.WriteAllLines(Path.Combine(scratch.Root, "enter.script"), lines[..4]);
-        TacticsMovementTests.Play(scratch, "--campaign", Skirmish, "--seed", "1", "--script", "enter.script", "--save", "save.json");
-        string save = File.ReadAllText(Path.Combine(scratch.Root, "save.json"));
-        Assert.Contains("\"places\": {", save, StringComparison.Ordinal);
-        File.WriteAllLines(Path.Combine(scratch.Root, "members.script"), ["members"]);
-        string transcript = CliTranscript.Run(scratch.Root, ["play", "--campaign", Skirmish, "--modules", Fixtures, "--load", "save.json", "--script", "members.script"]);
-        foreach (string held in new[] { "Brigand 1 (brigands.1) of Brigands at point", "Brigand 2 (brigands.2) of Brigands at left", "Brigand 3 (brigands.3) of Brigands at right" })
-        {
-            Assert.Contains(held, transcript, StringComparison.Ordinal);
-        }
     }
 
     [Fact]

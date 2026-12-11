@@ -770,9 +770,6 @@ Bodies have members (`TacticsMembers.cs`, `TacticalWorld.Members.cs`).
   `on_defeat` event runs.
 - A behavior's act is started by the first standing, idle member, so a
   group's members take turns.
-- A placement may name a `formation` for its members: they take its
-  positions in fill order, saved under the body's `places`. The party's
-  formation stays the campaign's.
 - Command: `members`. Facts: `member_down`, `body_defeated` and `members`.
 
 The fixture modules are in `tests/RustyTales.Tests/Fixtures/tactics/`.

@@ -10,9 +10,9 @@ seed 1
 > members
   Members at 0 ms:
   Bandit (bandit) of Bandit: hp 4/4
-  Brigand 1 (brigands.1) of Brigands at point: hp 2/2
-  Brigand 2 (brigands.2) of Brigands at left: hp 2/2
-  Brigand 3 (brigands.3) of Brigands at right: hp 2/2
+  Brigand 1 (brigands.1) of Brigands: hp 2/2
+  Brigand 2 (brigands.2) of Brigands: hp 2/2
+  Brigand 3 (brigands.3) of Brigands: hp 2/2
   Hale (Hale) of The spear line: hp 20/20
   Pike (Pike) of The spear line: hp 20/20
   Rook (Rook) of The spear line: hp 20/20
@@ -42,9 +42,9 @@ seed 1
   Pike finishes Javelin at 650 ms.
 > members
   Members at 1000 ms:
-  Brigand 1 (brigands.1) of Brigands at point: hp 2/2
-  Brigand 2 (brigands.2) of Brigands at left: hp 2/2
-  Brigand 3 (brigands.3) of Brigands at right: hp 2/2
+  Brigand 1 (brigands.1) of Brigands: hp 2/2
+  Brigand 2 (brigands.2) of Brigands: hp 2/2
+  Brigand 3 (brigands.3) of Brigands: hp 2/2
   Hale (Hale) of The spear line: hp 20/20
   Pike (Pike) of The spear line: hp 20/20
   Rook (Rook) of The spear line: hp 20/20
@@ -76,9 +76,9 @@ seed 1
   Brigands reaches [5, 1] at 4300 ms.
 > members
   Members at 4300 ms:
-  Brigand 1 (brigands.1) of Brigands at point: hp 2/2
-  Brigand 2 (brigands.2) of Brigands at left: hp 2/2
-  Brigand 3 (brigands.3) of Brigands at right: hp 2/2
+  Brigand 1 (brigands.1) of Brigands: hp 2/2
+  Brigand 2 (brigands.2) of Brigands: hp 2/2
+  Brigand 3 (brigands.3) of Brigands: hp 2/2
   Hale (Hale) of The spear line: hp 20/20
   Pike (Pike) of The spear line: hp 20/20
   Rook (Rook) of The spear line: hp 20/20
@@ -112,9 +112,9 @@ seed 1
   Hale loses 1 hit points (18 left).
 > members
   Members at 4940 ms:
-  Brigand 1 (brigands.1) of Brigands at point: hp 0/2; down
-  Brigand 2 (brigands.2) of Brigands at left: hp 2/2
-  Brigand 3 (brigands.3) of Brigands at right: hp 2/2
+  Brigand 1 (brigands.1) of Brigands: hp 0/2; down
+  Brigand 2 (brigands.2) of Brigands: hp 2/2
+  Brigand 3 (brigands.3) of Brigands: hp 2/2
   Hale (Hale) of The spear line: hp 18/20
   Pike (Pike) of The spear line: hp 20/20
   Rook (Rook) of The spear line: hp 20/20

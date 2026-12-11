@@ -65,7 +65,6 @@ public static class TacticsTypes
                 TacticsBehaviors.PlacementBehavior,
                 TacticsMembers.PlacementMembers,
                 TacticsMembers.PlacementOnDefeat,
-                TacticsMembers.PlacementFormation,
             ])), true, "The bodies, in the order they are placed."),
         ],
         """{ "type": "tactics", "id": "crypt", "area": "crypt", "bodies": [ { "id": "party", "body": "party", "party": true }, { "id": "skel", "body": "skeleton", "at": [3, 1], "facing": "west", "route": [[3, 1], [2, 1]] } ] }""");
@@ -173,8 +172,7 @@ public sealed record BodyPlacement(
     IReadOnlyList<(int X, int Y)> Route,
     IDefinition? Behavior = null,
     IReadOnlyList<MemberPlacement>? Members = null,
-    IDefinition? OnDefeat = null,
-    IDefinition? Formation = null)
+    IDefinition? OnDefeat = null)
 {
     /// <summary>The members a body that isn't the party names; none for the party body and for a body that acts as itself.</summary>
     public IReadOnlyList<MemberPlacement> Members { get; } = Members ?? [];
@@ -242,8 +240,7 @@ public sealed class TacticsArea
                 entry.TryGetProperty("route", out JsonElement route) ? route.EnumerateArray().Select(cell => (cell[0].GetInt32(), cell[1].GetInt32())).ToList() : [],
                 entry.TryGetProperty("behavior", out _) ? definitions.Reference(tactics, $"$.bodies[{index}].behavior") : null,
                 TacticsMembers.Read(definitions, tactics, entry, index, entry.GetProperty("id").GetString()!),
-                entry.TryGetProperty("on_defeat", out _) ? definitions.Reference(tactics, $"$.bodies[{index}].on_defeat") : null,
-                entry.TryGetProperty("formation", out _) ? definitions.Reference(tactics, $"$.bodies[{index}].formation") : null));
+                entry.TryGetProperty("on_defeat", out _) ? definitions.Reference(tactics, $"$.bodies[{index}].on_defeat") : null));
             index++;
         }
 

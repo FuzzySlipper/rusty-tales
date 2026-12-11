@@ -21,7 +21,7 @@
     "bodies": [
       { "id": "spears", "body": "tactics-rules:spear_line", "party": true },
       { "id": "bandit", "body": "tactics-rules:bandit", "at": [3, 1], "facing": "west", "members": [ { "monster": "tactics-rules:bandit" } ], "on_defeat": "tactics-rules:bandit_purse" },
-      { "id": "brigands", "body": "tactics-rules:brigands", "at": [7, 1], "facing": "west", "members": [ { "monster": "tactics-rules:brigand", "count": 3 } ], "formation": "tactics-rules:brigand_wedge", "behavior": "tactics-rules:brawl" }
+      { "id": "brigands", "body": "tactics-rules:brigands", "at": [7, 1], "facing": "west", "members": [ { "monster": "tactics-rules:brigand", "count": 3 } ], "behavior": "tactics-rules:brawl" }
     ]
   },
   {

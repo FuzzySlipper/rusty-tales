@@ -22,7 +22,6 @@ internal sealed partial class TacticalWorld
     /// Gives each placed body's members that have no state yet (just placed, or newly named
     /// by its placement) a fresh start from their monster: tracks rolled from a stream keyed
     /// by area, body and member, so a member is the same however it came to be mustered.
-    /// With a formation, a member without a position takes the first free one in its fill order.
     /// </summary>
     private void Muster()
     {
@@ -34,21 +33,8 @@ internal sealed partial class TacticalWorld
                 Combatant built = Combatant.FromMonster(_context.Rules, (Definition)member.Monster, member.Name, new Evaluator(_context.Rules, dice));
                 body.Members[member.Id] = new ActorCombatantMember { Name = member.Name, State = built.Creature.Durable };
             }
-
-            if (PlacementOf(body).Formation is IDefinition formation)
-            {
-                List<string> free = FormationShape.Read(_context.Definitions, formation).Fill.Where(position => !body.Places.ContainsValue(position)).ToList();
-                foreach (MemberPlacement member in PlacementOf(body).Members.Where(member => !body.Places.ContainsKey(member.Id) && free.Count > 0))
-                {
-                    body.Places[member.Id] = free[0];
-                    free.RemoveAt(0);
-                }
-            }
         }
     }
-
-    /// <summary>The position each member of <paramref name="body"/> holds in the formation its placement names, by member ID; empty when it names none.</summary>
-    internal IReadOnlyDictionary<string, string> PlacesOf(TacticalBody body) => body.Places;
 
     /// <summary>
     /// <paramref name="struck"/> is hit by <paramref name="source"/> (a timed action or a
@@ -155,7 +141,7 @@ internal sealed partial class TacticalWorld
                     .OrderBy(entry => entry.Key, StringComparer.Ordinal)
                     .Select(entry => new MembersFact.Track(entry.Key, entry.Value.Current, entry.Value.Max))
                     .ToList();
-                entries.Add(new MembersFact.Entry(body.Id, placement.Name, actor.Id, actor.Name, tracks, state.Conditions.Select(condition => condition.Name).ToList(), actor.Down, body.Places.GetValueOrDefault(actor.Id)));
+                entries.Add(new MembersFact.Entry(body.Id, placement.Name, actor.Id, actor.Name, tracks, state.Conditions.Select(condition => condition.Name).ToList(), actor.Down));
             }
         }
 

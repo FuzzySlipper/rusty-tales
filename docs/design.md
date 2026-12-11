@@ -1123,9 +1123,7 @@ when the last is down the body is defeated: it leaves the area for good and
 its `on_defeat` event runs. One behavior drives a group (one mind), and its
 standing members act for it in the order the placement lists them. What still
 sets the party body apart: only it takes held input and the party's commands,
-its members belong to the roster and the save's party section, and its
-formation is the campaign's, where another body names its own in its
-placement.
+and its members belong to the roster and the save's party section.
 
 Outside turn-based combat, a campaign may name a party `formation`: a board
 of ranks and files with named positions the members hold. A draft is planned

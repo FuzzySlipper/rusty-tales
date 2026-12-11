@@ -35,16 +35,9 @@ internal static class TacticsMembers
         false,
         "An event that runs when the body is defeated (all its members down), after it has left the area: loot, a corpse, a door opening.");
 
-    public static Field PlacementFormation { get; } = new(
-        "formation",
-        new ReferenceKind("formation"),
-        false,
-        "A formation for the body's members: they take its positions in its fill order, as the members list them, and keep them in saves. Not for the party body, whose formation the campaign names.");
-
     public static void Register(DomainRegistration domain)
     {
         domain.ReadCheck(TacticsTypes.Tactics.Name, null, "tactics.members", CheckPlacements);
-        domain.SetCheck("tactics.member_formation", CheckFormations);
         domain.Fact("member_down", "A member of a tactical body falls at at_ms: the combat's defeated rule holds for it after a hit.");
         domain.Fact("body_defeated", "Every member of a tactical body is down at at_ms: it leaves the area for good, and its on_defeat event runs.");
         domain.Fact("members", "Each body's members: their tracks and whether they are down (the members command).");
@@ -67,15 +60,6 @@ internal static class TacticsMembers
             if (party && entry.TryGetProperty("on_defeat", out _))
             {
                 report($"{path}.on_defeat", "The party body is never defeated as a body; only other bodies take on_defeat.");
-            }
-
-            if (party && entry.TryGetProperty("formation", out _))
-            {
-                report($"{path}.formation", "The campaign names the party's formation; only other bodies name one here.");
-            }
-            else if (entry.TryGetProperty("formation", out _) && !entry.TryGetProperty("members", out _))
-            {
-                report($"{path}.formation", "A formation places members; this body has none.");
             }
 
             if (!entry.TryGetProperty("members", out JsonElement members))
@@ -111,35 +95,6 @@ internal static class TacticsMembers
                     {
                         report($"{memberPath}.id", "Another member of this body already has this ID.");
                     }
-                }
-            }
-        }
-    }
-
-    /// <summary>Every body's formation has a position for each of its members.</summary>
-    private static void CheckFormations(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
-    {
-        foreach (IDefinition tactics in definitions.OfType(TacticsTypes.Tactics.Name))
-        {
-            TacticsArea setup = TacticsArea.Read(definitions, tactics, definitions.Reference(tactics, "$.area"));
-            for (int index = 0; index < setup.Placements.Count; index++)
-            {
-                BodyPlacement placement = setup.Placements[index];
-                if (placement.Formation is not IDefinition formation || placement.Party)
-                {
-                    continue;
-                }
-
-                int positions = FormationShape.Read(definitions, formation).Fill.Count;
-                if (positions < placement.Members.Count)
-                {
-                    (string module, string file, string jsonPath) = tactics.DiagnosticLocation($"$.bodies[{index}].formation");
-                    report(new ModuleDiagnostic(
-                        "tactics.member_formation",
-                        $"'{placement.Name}' has {placement.Members.Count} members, but '{formation.QualifiedId}' places only {positions}; name a formation with a position for each, or fewer members.",
-                        module,
-                        file,
-                        jsonPath));
                 }
             }
         }
@@ -193,17 +148,6 @@ public sealed partial class TacticsSection
 {
     private static void WriteMembers(Utf8JsonWriter writer, TacticalBody body)
     {
-        if (body.Places.Count > 0)
-        {
-            writer.WriteStartObject("places");
-            foreach ((string member, string position) in body.Places)
-            {
-                writer.WriteString(member, position);
-            }
-
-            writer.WriteEndObject();
-        }
-
         if (body.Members.Count == 0)
         {
             return;
@@ -224,7 +168,6 @@ public sealed partial class TacticsSection
     /// <summary>Reads a body's members; a member its placement no longer names is left out with a warning (the world gives a newly named one a fresh start).</summary>
     private static void ReadMembers(TacticalBody body, JsonElement json, BodyPlacement placement, string path, StateReadContext context)
     {
-        ReadPlaces(body, json, placement, path, context);
         if (!json.TryGetProperty("members", out JsonElement members))
         {
             return;
@@ -254,34 +197,6 @@ public sealed partial class TacticsSection
 
             Combat.DurableCombatantState state = Combat.DurableCombatantState.Read(entry.Value, memberPath, rules, context.Error, context.Dropped);
             body.Members[named.Id] = new Campaigns.ActorCombatantMember { Name = named.Name, State = state };
-        }
-    }
-
-    /// <summary>Reads where a body's members stand in its formation; a place for a member it no longer has, or a position its formation no longer has, is left out with a warning (the member takes a free one).</summary>
-    private static void ReadPlaces(TacticalBody body, JsonElement json, BodyPlacement placement, string path, StateReadContext context)
-    {
-        if (!json.TryGetProperty("places", out JsonElement places))
-        {
-            return;
-        }
-
-        if (places.ValueKind != JsonValueKind.Object || places.EnumerateObject().Any(place => place.Value.ValueKind != JsonValueKind.String))
-        {
-            context.Error($"{path}.places", "places is an object of each member's position ID by member ID.");
-            return;
-        }
-
-        List<string> positions = placement.Formation is IDefinition formation ? FormationShape.Read(context.Definitions, formation).Fill.ToList() : [];
-        foreach (JsonProperty place in places.EnumerateObject())
-        {
-            string position = place.Value.GetString()!;
-            if (!placement.Members.Any(member => member.Id == place.Name) || !positions.Contains(position) || body.Places.ContainsValue(position))
-            {
-                context.Dropped($"{path}.places.{place.Name}", $"'{body.Id}' has no member '{place.Name}' at a free position '{position}' of its formation any more; it takes a free position.");
-                continue;
-            }
-
-            body.Places[place.Name] = position;
         }
     }
 
