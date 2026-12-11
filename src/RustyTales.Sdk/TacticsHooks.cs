@@ -69,6 +69,21 @@ public static class TacticsHooks
         answer => new FollowUpAnswer(answer?.Text),
         answerMayBeNull: true);
 
+    /// <summary>A body an action's target shape reaches, as a script answering <see cref="SelectTarget"/> sees it.</summary>
+    public static ScriptRecord Candidate { get; } = new(
+        "TargetCandidate",
+        "A body an action's target shape reaches, placed relative to the actor's body along its facing.",
+        [
+            new("body", ExprType.Text, "The body's ID in the area's tactics (the answer names one)."),
+            new("name", ExprType.Text, "The body's name."),
+            new("faction", ExprType.Text, "The body's faction."),
+            new("x", ExprType.Number, "Its cell's column."),
+            new("y", ExprType.Number, "Its cell's row."),
+            new("ahead", ExprType.Number, "Cells ahead of the actor's body (1 is the next cell)."),
+            new("side", ExprType.Number, "Cells to the side: negative is left, 0 straight ahead, positive right."),
+            new("distance", ExprType.Number, "Steps from the actor's cell (ahead plus to the side)."),
+        ]);
+
     /// <summary>Which body an action aims at, among those its target shape reaches.</summary>
     /// <remarks>Read-only: the targets command asks it to show what an action would aim at, and aiming must agree.</remarks>
     public static HookPoint<SelectTargetQuery, SelectTargetAnswer> SelectTarget { get; } = new(
@@ -82,7 +97,7 @@ public static class TacticsHooks
             new("action", ExprType.Text, "The action being aimed (module:id).", "timed_action"),
             new("facing", ExprType.Text, "The way the actor's body faces: north, east, south or west."),
             new("now_ms", ExprType.Number, "The game time now, in milliseconds."),
-            new("candidates", ExprType.Text, "The IDs of the bodies the action's target shape reaches, nearest first (then straightest, then by ID).", List: true),
+            ScriptField.RecordOf("candidates", Candidate, "The bodies the action's target shape reaches, nearest first (then straightest, then by ID).", list: true),
             new("by_data", ExprType.Text, "The body the action's select policy picks."),
         ],
         query =>
@@ -94,7 +109,17 @@ public static class TacticsHooks
             ("action", ScriptArg.Of(query.Action)),
             ("facing", ScriptArg.Of(query.Facing)),
             ("now_ms", ScriptArg.Of(query.NowMs)),
-            ("candidates", ScriptArg.List(query.Candidates.Select(candidate => candidate.Body))),
+            ("candidates", ScriptArg.Records(query.Candidates.Select(candidate => (IReadOnlyList<(string, ScriptArg)>)
+            [
+                ("body", ScriptArg.Of(candidate.Body)),
+                ("name", ScriptArg.Of(candidate.Name)),
+                ("faction", ScriptArg.Of(candidate.Faction)),
+                ("x", ScriptArg.Of(candidate.X)),
+                ("y", ScriptArg.Of(candidate.Y)),
+                ("ahead", ScriptArg.Of(candidate.Ahead)),
+                ("side", ScriptArg.Of(candidate.Side)),
+                ("distance", ScriptArg.Of(candidate.Distance)),
+            ]))),
             ("by_data", ScriptArg.Of(query.ByData ?? "")),
         ],
         ExprType.Text,

@@ -218,6 +218,34 @@ public sealed class TacticsTargetingTests
         Assert.Equal("lead", Assert.Single(plain.Execute("targets aimed_shot 1", DeterministicRandom.Shared).OfType<TargetsFact>()).Chosen);
     }
 
+    [Fact]
+    public void AModulesScriptPicksTheTargetFromEachCandidatesPlace()
+    {
+        // The skirmish's script prefers a raider to the left of the line of fire, reading each
+        // candidate's faction and side; the action's centre policy would pick the lead.
+        using TempModules modules = new();
+        TacticsMovementTests.CopyFixtures(modules);
+        string skirmish = Path.Combine(modules.Root, "tactics-skirmish");
+        string manifest = Path.Combine(skirmish, "module.json");
+        File.WriteAllText(manifest, File.ReadAllText(manifest).Replace("\"provenance\"", "\"scripts\": { \"files\": [\"scripts/aim.ts\"] },\n  \"provenance\"", StringComparison.Ordinal));
+        modules.Write(Path.Combine("tactics-skirmish", "scripts", "aim.ts"), """
+            hook("tactics.select_target", (query) => query.candidates.find((candidate) => candidate.faction === "raiders" && candidate.side < 0)?.body);
+            """);
+        modules.Write(Path.Combine("tactics-skirmish", "scripts", "out", "aim.js"), """
+            "use strict";
+            hook("tactics.select_target", function (query) {
+                var left = query.candidates.filter(function (candidate) { return candidate.faction === "raiders" && candidate.side < 0 && candidate.ahead === 2 && candidate.x === 2 && candidate.y === 0; });
+                return left.length > 0 ? left[0].body : undefined;
+            });
+            """);
+
+        (_, CampaignRunner runner) = TacticsMovementTests.Start(skirmish, modules.Root);
+        runner.Execute("interact", DeterministicRandom.Shared);
+        TargetsFact targets = Assert.Single(runner.Execute("targets aimed_shot 1", DeterministicRandom.Shared).OfType<TargetsFact>());
+        Assert.Equal("scout", targets.Chosen);
+        Assert.Equal("scout", Assert.Single(runner.Execute("act aimed_shot 1", DeterministicRandom.Shared).OfType<ActionAimedFact>()).Target);
+    }
+
     [Theory]
     [InlineData("\"target\": { \"shape\": \"line\", \"range\": 6, \"cell_ms\": 100 }", "\"target\": { \"shape\": \"line\", \"range\": 0, \"cell_ms\": 100 }", "target.range is at least 1")]
     [InlineData("\"target\": { \"shape\": \"line\", \"range\": 6, \"cell_ms\": 100 }", "\"target\": { \"shape\": \"cone\", \"range\": 6, \"lanes\": 2 }", "lanes is for the lane shape only")]

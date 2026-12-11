@@ -605,8 +605,10 @@ and `TacticalWorld.Projectiles.cs`).
   from (`StruckMember`, below), the first standing member without a
   formation.
 - `select` is the data policy (`nearest`, `farthest`, `centre`); the
-  `tactics.select_target` hook may pick another candidate, and an answer
-  that isn't a candidate falls back to the policy. `act ... at <body>` names
+  `tactics.select_target` hook may pick another candidate (a module's
+  script sees each as a `TargetCandidate` record: its body, name, faction,
+  cell, and how far ahead and to the side it stands), and an answer that
+  isn't a candidate falls back to the policy. `act ... at <body>` names
   the target instead. The target is chosen when the action starts and kept
   in the save; if it is out of reach when the effect starts, the action
   picks again.
