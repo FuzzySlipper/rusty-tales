@@ -645,7 +645,7 @@ public static partial class DefinitionTypes
                 new("aggro_range", new IntegerKind(), false, "Optional Manhattan engagement range (>= 0) within line of sight for a hostile on-map actor (defaults to chase_range or 4)."),
                 new("on_defeat", new ReferenceKind("event"), false, "Optional event run when a hostile on-map actor's pack is completely defeated."),
                 new("schedule", new ListKind(ActorScheduleEntryKind), false, "Optional conditional schedule slots evaluated in order (first matching when wins). Slots snap on area enter and walk 1 cell per step while the party is present."),
-            ])), false, "Interactive named NPCs standing, wandering, patrolling, chasing or following schedules in this area, talked to with `talk [direction|name]`."),
+            ])), false, "Interactive named NPCs standing, wandering, patrolling, chasing or following schedules in this area, talked to with `talk [direction|name]`. Turn-based areas only: a real-time area's creatures are the bodies of its tactics definition."),
             new("search", new ReferenceKind("check"), false, "The ruleset check used by the search command to discover secret doors around the party; when omitted, a check named search is used if the ruleset provides one."),
             new("doors", new ListKind(new ObjectKind(
             [

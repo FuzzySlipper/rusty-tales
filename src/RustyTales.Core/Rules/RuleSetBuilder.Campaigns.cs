@@ -201,6 +201,7 @@ public sealed partial class RuleSetBuilder
 
         foreach (Definition area in _rules.OfType(DefinitionTypes.Area))
         {
+            CheckRealTimeAreaHasNoActors(area);
             CheckAreaActors(area);
             CheckAreaAtmosphere(area);
             CheckAreaAudio(area);
@@ -2083,6 +2084,28 @@ public sealed partial class RuleSetBuilder
         if (definition.Json.TryGetProperty("each_step", out JsonElement stepOps))
         {
             CheckNonCombatOperations(definition, "condition.each-step", "$.each_step", stepOps, "condition step ticks");
+        }
+    }
+
+    /// <summary>A real-time area's creatures are its tactics bodies, which act on the clock; area actors move and fight only in turns.</summary>
+    private void CheckRealTimeAreaHasNoActors(Definition area)
+    {
+        if (!area.Json.TryGetProperty("actors", out JsonElement actors) || actors.GetArrayLength() == 0)
+        {
+            return;
+        }
+
+        JsonElement clock;
+        bool hasClock = area.Json.TryGetProperty("clock", out clock);
+        if (!hasClock)
+        {
+            Definition? campaign = _rules.OfType(DefinitionTypes.Campaign).FirstOrDefault(definition => definition.Module == area.Module);
+            hasClock = campaign is not null && campaign.Json.TryGetProperty("clock", out clock);
+        }
+
+        if (hasClock && clock.TryGetProperty("mode", out JsonElement mode) && mode.GetString() == AreaClock.RealTime)
+        {
+            Error(area, "area.real-time-actors", "$.actors", "This area runs in real time, where creatures are tactics bodies that act on the clock; area actors move and fight only in turns. Stage these creatures as bodies of a tactics definition for this area (see `tales schema tactics`), or give the area \"clock\": { \"mode\": \"turn\" }.");
         }
     }
 

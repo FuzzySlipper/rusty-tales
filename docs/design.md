@@ -906,13 +906,14 @@ shop does.
   props from `Look()`, `SessionProjection` and `SceneView`, while the Game
   drives hemisphere ambient/tint, an overhead party torch point light, and a
   batched per-tile shadow mask mesh.
-- **Area actors (`actors`, `schedule`, `talk`, and `move_actor`).** Areas may declare named interactive
+- **Area actors (`actors`, `schedule`, `talk`, and `move_actor`).** Turn-based areas may declare named interactive
   NPCs, patrolling guards, stalking threats, or parked vehicles under `actors` (`id`, `name`, `at`, `sprite`,
   `movement: "still" | "wander" | "patrol" | "chase"`, optional `radius`, `waypoints`, `chase_range`,
   `chase_sight`, `on_contact`, `when`, `event` or `scene`, and optional `schedule`). Active actors render on
   the map, block stepping onto their cell (or trigger their event directly when `on_contact: true`), respond
   to `talk [direction|name]` (plus clickable `Talk` controls in the Game UI), and persist positions and patrol
-  progress in `SaveFile` (`actor_positions`, `actor_waypoints`). Optional `schedule` entries
+  progress in `SaveFile` (`actor_positions`, `actor_waypoints`). A real-time area lists no actors
+  (`area.real-time-actors`): its creatures are the bodies of its tactics definition. Optional `schedule` entries
   (`{ "when": expr, "present"?, "at"?, "movement"?, "radius"?, "waypoints"?, "chase_range"?, "chase_sight"?, "sprite"?, "event"?|"scene"?, "on_contact"? }`)
   evaluate first-match boolean expressions with zero hardcoded clock authority: scheduled actors snap cleanly
   to their active slot's `at` cell on area entry (zero off-screen simulation) and walk 1 cell per party step

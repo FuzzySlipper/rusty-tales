@@ -436,6 +436,26 @@ public sealed class RealTimeClockTests
     }
 
     [Fact]
+    public void ARealTimeAreasCreaturesAreItsTacticsBodiesNotAreaActors()
+    {
+        const string Goblin = """ "actors": [ { "id": "gob", "name": "Goblin", "at": [3, 0], "sprite": "phased-art:mob_sprite", "monster": "phased-rules:goblin" } ] """;
+
+        // The campaign's clock makes the area real-time, so its actor is refused, where it stands.
+        using TempModules realTime = new();
+        WriteFixture(realTime.Root, campaignExtra: """ "clock": { "mode": "real_time" } """, areaExtra: Goblin);
+        ModuleSet refused = ModuleLoader.Load(Path.Combine(realTime.Root, "phased-camp"), [realTime.Root]);
+        ModuleDiagnostic problem = Assert.Single(refused.Diagnostics, d => d.Rule == "area.real-time-actors");
+        Assert.Equal("$[5].actors", problem.JsonPath);
+        Assert.Contains("tactics definition", problem.Message, StringComparison.Ordinal);
+
+        // The area's own turn clock keeps area actors, though the campaign runs in real time.
+        using TempModules turn = new();
+        WriteFixture(turn.Root, campaignExtra: """ "clock": { "mode": "real_time" } """, areaExtra: """ "clock": { "mode": "turn" }, """ + Goblin);
+        ModuleSet kept = ModuleLoader.Load(Path.Combine(turn.Root, "phased-camp"), [turn.Root]);
+        Assert.DoesNotContain(kept.Diagnostics, d => d.Rule == "area.real-time-actors");
+    }
+
+    [Fact]
     public void AGameSessionsPauseAndOverlaysHoldTheTacticalAreasClock()
     {
         using TempModules scratch = new();
