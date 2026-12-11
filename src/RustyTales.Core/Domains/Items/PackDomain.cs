@@ -56,6 +56,9 @@ public sealed class PackDomain : ITalesDomain
     /// <summary>The shared pack of a running campaign.</summary>
     public static PartyPack StateOf(DomainState state) => state.Get(Section);
 
+    /// <summary>The shared pack, or null when the module set leaves this domain out and members carry their own.</summary>
+    public static PartyPack? Find(DomainState state) => state.Find(Section);
+
     public void Register(DomainRegistration domain)
     {
         domain.Kind(new DefinitionKind("event", Give, ChangeItems));

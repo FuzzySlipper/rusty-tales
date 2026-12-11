@@ -70,6 +70,9 @@ public sealed class LootDomain : ITalesDomain
     /// <summary>The owed loot of a running campaign.</summary>
     public static PendingLoot StateOf(DomainState state) => state.Get(Section);
 
+    /// <summary>The owed loot, or null when the module set leaves this domain out.</summary>
+    public static PendingLoot? Find(DomainState state) => state.Find(Section);
+
     public void Register(DomainRegistration domain)
     {
         domain.DefinitionType(Type);

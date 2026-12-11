@@ -12,6 +12,7 @@ public sealed partial class CampaignRunner
     private Equipment? _equipment;
     private Items? _items;
     private Loot? _loot;
+    private ItemUse? _itemUse;
 
     /// <summary>Equipping, moving, discarding and identifying items.</summary>
     internal Equipment Equipment => _equipment ??= new(this);
@@ -21,6 +22,9 @@ public sealed partial class CampaignRunner
 
     /// <summary>Rolling loot tables.</summary>
     internal Loot Loot => _loot ??= new(this);
+
+    /// <summary>Using a carried item.</summary>
+    internal ItemUse ItemUse => _itemUse ??= new(this);
 
     // For the kernel-track files (Phased, OnMapCombat, Actors), which 11560 retires.
     private void RollLootTables(IReadOnlyList<Definition> tables, DiceRoller dice, List<PlayFact> facts) => Loot.RollLootTables(tables, dice, facts);

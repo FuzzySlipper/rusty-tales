@@ -361,7 +361,7 @@ public sealed class Crafting(CampaignRunner runner)
         List<string> granted = [];
         Creature creature = crafter.ToCreature();
         Evaluator evaluator = new(Rules, dice);
-        PackRules packRules = PackRules.Of(State.Campaign);
+        PackRules packRules = PackRules.Of(State.Campaign, State.Domains);
         Pack destination = packRules.Shared ? State.Inventory : crafter.Pack;
 
         int index = 0;

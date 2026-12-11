@@ -1,3 +1,6 @@
+using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
+using System.Text.Json;
 using RustyTales.Core.Domains;
 using System.Text;
 using Rusty.Engine.Testing;
@@ -163,6 +166,53 @@ public sealed class PackTests
         modules.Write("rules/slot.json", """{ "type": "slot", "id": "worn", "name": "Worn", "kinds": [] }""");
         ModuleSet badSlot = ModuleLoader.Load(campaign, [modules.Root]);
         Assert.Equal(["slot.id", "slot.kinds"], badSlot.Diagnostics.Where(diagnostic => diagnostic.Rule.StartsWith("slot.", StringComparison.Ordinal)).Select(diagnostic => diagnostic.Rule).Order());
+    }
+
+    [Fact]
+    public void ACampaignRunsWithoutThePackEquipmentAndLootDomains()
+    {
+        using TempModules modules = new();
+        string campaign = ShopTests.Fixture(modules);
+        DomainRegistry noItems = DomainRegistry.Build(
+            [.. TalesDomains.BuiltIn.Where(domain => domain is not (PackDomain or EquipmentDomain or LootDomain))],
+            TalesDomains.DefaultWorld);
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root], domains: noItems);
+        Assert.Empty(set.Diagnostics);
+        List<Character> party = ShopTests.Party(modules, campaign, set);
+        CampaignRunner runner = new(set.Rules!, CampaignRunner.NewState(set.Rules!, set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!, party, 1));
+
+        // No shared pack: what the party buys goes into a member's own pack.
+        Assert.False(runner.Packs.Shared);
+        runner.Begin(DeterministicRandom.Shared);
+        runner.Execute("buy 1", DeterministicRandom.Shared);
+        Assert.Equal("tool", Assert.Single(party[0].Pack).Id);
+        Assert.Empty(runner.State.Inventory);
+        Assert.Contains(runner.Execute("leave", DeterministicRandom.Shared), fact => fact is TextFact { Text: "Safe travels." });
+
+        Assert.Contains(runner.Execute("status", DeterministicRandom.Shared), fact => fact is not RefusedFact);
+        Assert.IsType<MovedFact>(Assert.Single(runner.Execute("forward", DeterministicRandom.Shared)));
+
+        // The item commands are the domain's: without it, nothing takes them.
+        foreach (string command in new[] { "equip 1 tool", "use 1 tool", "discard pack/1" })
+        {
+            Assert.IsType<RefusedFact>(Assert.Single(runner.Execute(command, DeterministicRandom.Shared)));
+        }
+
+        Assert.DoesNotContain(noItems.Commands, command => command.Verb is "equip" or "use" or "discard");
+
+        // Its saves have neither section, and load back to the same game.
+        string saved = SaveFile.ToJson(runner.State, set);
+        using (JsonDocument doc = JsonDocument.Parse(saved))
+        {
+            JsonElement sections = doc.RootElement.GetProperty("sections");
+            Assert.False(sections.TryGetProperty("pack", out _));
+            Assert.False(sections.TryGetProperty("loot", out _));
+        }
+
+        List<ModuleDiagnostic> problems = [];
+        CampaignState resumed = SaveFile.Read(Encoding.UTF8.GetBytes(saved), "save.json", set, problems)!;
+        Assert.Empty(problems);
+        Assert.Equal(saved, SaveFile.ToJson(resumed, set));
     }
 
     [Fact]

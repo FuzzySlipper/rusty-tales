@@ -53,7 +53,7 @@ public sealed partial class CampaignRunner
     {
         _rules = rules.ModuleRules.With(state.Generated.Select(made => made.Area).ToList());
         _state = state;
-        Packs = PackRules.Of(state.Campaign);
+        Packs = PackRules.Of(state.Campaign, state.Domains);
         int stepMs = StepMsOf(state.Campaign);
         if (state.Clock.StepMs != stepMs)
         {
@@ -251,7 +251,7 @@ public sealed partial class CampaignRunner
             }
         }
 
-        PackRules.Of(campaign).Settle(state);
+        PackRules.Of(campaign, state.Domains).Settle(state);
 
         Evaluator evaluator = new(rules, null);
         foreach (Definition variable in rules.Variables.Values)
@@ -657,12 +657,6 @@ public sealed partial class CampaignRunner
                     }
 
                     EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                    break;
-                case "use" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int useMember):
-                    Use(useMember, words[2], null, dice, facts);
-                    break;
-                case "use" when words.Length == 4 && TryResolveMemberToken(_state.Party, words[1], out int useMemberWithTarget) && TryResolveMemberToken(_state.Party, words[3], out int useTarget):
-                    Use(useMemberWithTarget, words[2], useTarget, dice, facts);
                     break;
                 case "give" when words.Length >= 3:
                     if (!TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))

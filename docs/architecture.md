@@ -490,11 +490,16 @@ or null; a copy that no longer reads is dropped with a warning), owns the
 counts; `CampaignState.Inventory` reads the section. `EquipmentDomain`
 registers `equip`, `unequip`, `move`, `discard` and a member's `identify`
 over `Equipment`, which parses places (`pack/3`, `2/armour`, `2/worn`) and
-moves copies. `LootDomain` owns the `loot-table` type and its checks, rolled
+moves copies, and `use <member> <item> [member]` over `ItemUse` (`use <item>
+on <target>` stays the runner's verb-noun interaction). `LootDomain` owns the `loot-table` type and its checks, rolled
 by `Loot`, and the tables a won fight still owes in the `loot` section
 (`CampaignState.PendingLootTables` reads it). A character's own pack and
 equipment are saved with the character. `Items` holds every carried copy
 with how to take or replace it (`Held`), which shops and `take` read.
+A module set may leave any of the three out (`DomainState.Find` is null for
+a section no domain registered): without `PackDomain` there is no shared
+pack and `PackRules.Of(campaign, domains)` has each member carry their own,
+and without `LootDomain` no fight owes loot.
 
 ### Real-time tactics
 

@@ -1,3 +1,4 @@
+using RustyTales.Core.Campaigns;
 using CellPlace = RustyTales.Core.Domains.Equipment.CellPlace;
 using RustyTales.Core.Domains;
 using System.Text.Json;
@@ -9,31 +10,36 @@ using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
 
-namespace RustyTales.Core.Campaigns;
+namespace RustyTales.Core.Domains;
 
-public sealed partial class CampaignRunner
+/// <summary>Using a carried item: its use action, checks, charges and operations, on its user or another member.</summary>
+public sealed class ItemUse(CampaignRunner runner)
 {
-    private void Use(int member, string itemId, int? targetMember, DiceRoller dice, List<PlayFact> facts)
+    private CampaignState State => runner.State;
+
+    private RuleSet Rules => runner.Rules;
+
+    internal void Use(int member, string itemId, int? targetMember, DiceRoller dice, List<PlayFact> facts)
     {
-        if (!Equipment.TryPartyMember(member, "use", out Character character, facts))
+        if (!runner.Equipment.TryPartyMember(member, "use", out Character character, facts))
         {
             return;
         }
 
-        Pack pack = Packs.PackOf(_state, character);
+        Pack pack = runner.Packs.PackOf(State, character);
         Definition item;
         int inventoryIndex;
-        if (_rules.Find(DefinitionTypes.Item, itemId, out string? problem) is Definition foundItem)
+        if (Rules.Find(DefinitionTypes.Item, itemId, out string? problem) is Definition foundItem)
         {
             item = foundItem;
             inventoryIndex = pack.IndexOf(item);
             if (inventoryIndex < 0)
             {
-                facts.Add(new RefusedFact($"{item.Name} is not in {Equipment.PackLabel(character)}. Use use <member> <item-id> [target] with a usable carried item. Carried: {Equipment.ItemChoices(pack)}"));
+                facts.Add(new RefusedFact($"{item.Name} is not in {runner.Equipment.PackLabel(character)}. Use use <member> <item-id> [target] with a usable carried item. Carried: {Equipment.ItemChoices(pack)}"));
                 return;
             }
         }
-        else if (Equipment.TryResolvePackSource(character, itemId, "use", facts, out CellPlace? resolvedSource, out ItemCopy? resolvedCopy))
+        else if (runner.Equipment.TryResolvePackSource(character, itemId, "use", facts, out CellPlace? resolvedSource, out ItemCopy? resolvedCopy))
         {
             pack = resolvedSource!.Pack;
             inventoryIndex = resolvedSource.Cell!.Value;
@@ -63,7 +69,7 @@ public sealed partial class CampaignRunner
             {
                 if (targetMember is int chosen)
                 {
-                    if (!Equipment.TryPartyMember(chosen, "use", out Character recipient, facts))
+                    if (!runner.Equipment.TryPartyMember(chosen, "use", out Character recipient, facts))
                     {
                         return;
                     }
@@ -96,7 +102,7 @@ public sealed partial class CampaignRunner
                     return;
                 }
 
-                recipients.AddRange(_state.Party.Select((partyMember, index) => (partyMember, index + 1)));
+                recipients.AddRange(State.Party.Select((partyMember, index) => (partyMember, index + 1)));
                 break;
             }
             case "none":
@@ -115,12 +121,12 @@ public sealed partial class CampaignRunner
         if (use.TryGetProperty("duration_days", out _))
         {
             Creature creature = character.ToCreature();
-            Evaluator evaluator = new(_rules, dice);
-            durationDays = Located(item, "$.use.duration_days", () =>
+            Evaluator evaluator = new(Rules, dice);
+            durationDays = CampaignRunner.Located(item, "$.use.duration_days", () =>
             {
                 decimal days = evaluator.Evaluate(
-                    _rules.Expression(item, "$.use.duration_days"),
-                    SceneScope(creature)).Number;
+                    Rules.Expression(item, "$.use.duration_days"),
+                    runner.SceneScope(creature)).Number;
                 if (days < 0)
                 {
                     throw new ExpressionException("A consumable condition duration must be nonnegative fictional campaign days.", 0);
@@ -134,12 +140,12 @@ public sealed partial class CampaignRunner
         if (use.TryGetProperty("duration_steps", out _))
         {
             Creature creature = character.ToCreature();
-            Evaluator evaluator = new(_rules, dice);
-            durationSteps = Located(item, "$.use.duration_steps", () =>
+            Evaluator evaluator = new(Rules, dice);
+            durationSteps = CampaignRunner.Located(item, "$.use.duration_steps", () =>
             {
                 decimal steps = evaluator.Evaluate(
-                    _rules.Expression(item, "$.use.duration_steps"),
-                    SceneScope(creature)).Number;
+                    Rules.Expression(item, "$.use.duration_steps"),
+                    runner.SceneScope(creature)).Number;
                 if (steps < 0)
                 {
                     throw new ExpressionException("A consumable step duration must be nonnegative.", 0);
@@ -151,7 +157,7 @@ public sealed partial class CampaignRunner
 
         ItemCopy copy = pack.CopyAt(inventoryIndex)!;
         bool trackedUses = copy.Charges is not null || ItemProperties.DecayChance(item) is not null;
-        (ItemCopy? remaining, Definition? decayedTo) = ItemProperties.ConsumeOneUse(_rules, copy, dice);
+        (ItemCopy? remaining, Definition? decayedTo) = ItemProperties.ConsumeOneUse(Rules, copy, dice);
         if (remaining is null)
         {
             pack.RemoveAt(inventoryIndex);
@@ -178,16 +184,16 @@ public sealed partial class CampaignRunner
             // but the use's expressions still read it as it was used.
             Pack usedPack = pack;
             int usedCell = inventoryIndex;
-            HeldItem used = new(
+            CampaignRunner.HeldItem used = new(
                 () => remaining is not null && remaining.Item == item && usedPack.CopyAt(usedCell) is ItemCopy current && current.Item == item ? current : null,
                 changed => usedPack.Put(usedCell, changed),
                 copy);
             foreach ((Character recipient, int recipientMember) in recipients)
             {
-                ApplySceneOperations(item, "$.use.operations", operations, recipient, recipientMember, dice, facts, durationDays, character, member, durationSteps, item: used);
+                runner.ApplySceneOperations(item, "$.use.operations", operations, recipient, recipientMember, dice, facts, durationDays, character, member, durationSteps, item: used);
             }
         }
 
-        ApplyFieldUtilities(use, dice, facts);
+        runner.ApplyFieldUtilities(use, dice, facts);
     }
 }

@@ -4,15 +4,15 @@ using RustyTales.Sdk;
 namespace RustyTales.Core.Domains;
 
 /// <summary>
-/// Moving the party's items: equip, unequip, move between places, discard
-/// and identify, over <see cref="Equipment"/>. What a character wears is saved
-/// with the character.
+/// The party's items in hand: equip, unequip, move between places, discard
+/// and identify, over <see cref="Equipment"/>, and use, over
+/// <see cref="ItemUse"/>. What a character wears is saved with the character.
 /// </summary>
 public sealed class EquipmentDomain : ITalesDomain
 {
     public string Id => "equipment";
 
-    public string Description => "Equipping, moving, discarding and identifying the party's items.";
+    public string Description => "Equipping, moving, discarding, identifying and using the party's items.";
 
     public void Register(DomainRegistration domain)
     {
@@ -21,6 +21,7 @@ public sealed class EquipmentDomain : ITalesDomain
         domain.Command(new MoveCommand());
         domain.Command(new DiscardCommand());
         domain.Command(new IdentifyCommand());
+        domain.Command(new UseCommand());
         domain.Fact("equipped", "A member puts on an item copy.");
         domain.Fact("unequipped", "A member takes off an item copy.");
         domain.Fact("stowed", "An item moved to another pack cell or slot.");
@@ -147,6 +148,49 @@ public sealed class EquipmentDomain : ITalesDomain
         {
             CampaignContext campaign = CampaignContext.Of(context);
             campaign.Runner.Equipment.Identify(payload.Member, payload.Place, context.Dice, campaign.FactSink);
+        }
+    }
+
+    private sealed class UseCommand : Command<(int Member, string Item, int? Target)>
+    {
+        private static readonly string[] Aims = ["on", "with", "at"];
+
+        public override string Verb => "use";
+
+        public override IReadOnlyList<string> Syntax => ["use <member> <item>", "use <member> <item> <member>"];
+
+        public override string Description => "The member uses a carried item, on themselves or on another member. use <item> on <target> uses it on something in the world instead.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int Member, string Item, int? Target) payload)
+        {
+            payload = default;
+            IReadOnlyList<Characters.Character> party = CampaignContext.Of(context).Campaign.Party;
+            if (words.Skip(1).Any(word => Aims.Contains(word, StringComparer.OrdinalIgnoreCase))
+                || words.Count is not (3 or 4)
+                || !CampaignRunner.TryResolveMemberToken(party, words[1], out int member))
+            {
+                return false;
+            }
+
+            if (words.Count == 3)
+            {
+                payload = (member, words[2], null);
+                return true;
+            }
+
+            if (!CampaignRunner.TryResolveMemberToken(party, words[3], out int target))
+            {
+                return false;
+            }
+
+            payload = (member, words[2], target);
+            return true;
+        }
+
+        public override void Run(DomainContext context, (int Member, string Item, int? Target) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.ItemUse.Use(payload.Member, payload.Item, payload.Target, context.Dice, campaign.FactSink);
         }
     }
 }

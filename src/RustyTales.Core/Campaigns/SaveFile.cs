@@ -1653,7 +1653,7 @@ public static class SaveFile
                 }
             }
 
-            PackRules.Of(state.Campaign).Settle(state);
+            PackRules.Of(state.Campaign, state.Domains).Settle(state);
         }
 
         private void ReadViewEvent(JsonElement root, CampaignState state)

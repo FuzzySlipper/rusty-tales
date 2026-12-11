@@ -117,6 +117,13 @@ public sealed class DomainState
             : throw new InvalidOperationException($"State section '{section.Id}' isn't registered.");
     }
 
+    /// <summary>The state of <paramref name="section"/>, or null when no domain registered it: a module set that leaves that domain out.</summary>
+    public T? Find<T>(StateSection<T> section)
+        where T : class
+    {
+        return _sections.TryGetValue(section.Id, out object? state) ? (T)state : null;
+    }
+
     internal object Get(string id) => _sections[id];
 
     internal void Set(string id, object state) => _sections[id] = state;

@@ -141,7 +141,10 @@ public sealed class CampaignState
     public List<StrandedCharacter> Stranded { get; } = [];
 
     /// <summary>The party's shared pack; empty when the campaign gives each member their own (<see cref="Character.Pack"/>).</summary>
-    public Pack Inventory => RustyTales.Core.Domains.PackDomain.StateOf(Domains).Pack;
+    public Pack Inventory => RustyTales.Core.Domains.PackDomain.Find(Domains)?.Pack ?? _noSharedPack;
+
+    // Without the pack domain members carry their own packs (PackRules.Of), so this stays empty.
+    private readonly Pack _noSharedPack = new();
 
     /// <summary>All items currently owned by the party: in packs and equipped.</summary>
     public IEnumerable<Definition> CarriedItems => CarriedCopies.Select(copy => copy.Item);
@@ -373,7 +376,10 @@ public sealed class CampaignState
     public int? SelectedMember { get; set; }
 
     /// <summary>Loot tables deferred from a won combat event with <c>defer_loot: true</c> until a downstream treasure event claims them.</summary>
-    public List<Definition> PendingLootTables => RustyTales.Core.Domains.LootDomain.StateOf(Domains).Tables;
+    public List<Definition> PendingLootTables => RustyTales.Core.Domains.LootDomain.Find(Domains)?.Tables ?? _noLoot;
+
+    // Without the loot domain there are no loot tables to owe, so this stays empty.
+    private readonly List<Definition> _noLoot = [];
 
     /// <summary>Queued follow-up events (such as remaining encounter-trigger events and post-combat outcome continuations) waiting for the current interactive pause to finish.</summary>
     public List<Definition> PendingEvents { get; } = [];

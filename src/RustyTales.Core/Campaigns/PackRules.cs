@@ -160,6 +160,17 @@ public sealed record PackRules(bool Shared, int Spaces, int Columns)
             inventory.TryGetProperty("columns", out JsonElement columns) ? columns.GetInt32() : DefaultColumns);
     }
 
+    /// <summary>
+    /// The rules for a running campaign: as <see cref="Of(Definition)"/>, but
+    /// without the pack domain there is no shared pack, so each member carries
+    /// their own.
+    /// </summary>
+    public static PackRules Of(Definition campaign, Sdk.DomainState domains)
+    {
+        PackRules rules = Of(campaign);
+        return Domains.PackDomain.Find(domains) is null ? rules with { Shared = false } : rules;
+    }
+
     /// <summary>The pack <paramref name="character"/> carries from: the party's when packs are shared, else their own.</summary>
     public Pack PackOf(CampaignState state, Character character) => Shared ? state.Inventory : character.Pack;
 
