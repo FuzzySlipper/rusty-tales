@@ -1,5 +1,7 @@
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
+using RustyTales.Core.Rules;
+using RustyTales.Kernel.Definitions;
 using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains.Tactics;
@@ -100,33 +102,60 @@ internal sealed partial class TacticalWorld
     }
 
     /// <summary>
-    /// The formation <paramref name="body"/>'s members stand in: the campaign's for the party
-    /// body. Any other body has no members to stand in one yet, so none (Den 11585 gives bodies
-    /// members; a body's placement then names its formation).
+    /// The board a monster group stands on: the formation its placement names, with who holds
+    /// each position (by x,y) as its actor ID and whether they can be struck (still standing,
+    /// and the formation's strikeable read over the member's own creature). Null for the party
+    /// body, whose board is the campaign's (<see cref="PartyFormation"/>), and for a body whose
+    /// placement names none.
     /// </summary>
-    internal PartyFormation? FormationOf(TacticalBody body) =>
-        PlacementOf(body).Party ? PartyFormation.Of(_context) : null;
+    internal (FormationShape Shape, Dictionary<string, (string Member, bool Strikeable)> Holders)? GroupBoard(TacticalBody body)
+    {
+        BodyPlacement placement = PlacementOf(body);
+        if (placement.Party || placement.Formation is not IDefinition formation)
+        {
+            return null;
+        }
+
+        FormationShape shape = FormationShape.Read(_context.Definitions, formation);
+        Dictionary<string, (string Member, bool Strikeable)> holders = new(StringComparer.Ordinal);
+        foreach (Actor actor in ActorsOf(body))
+        {
+            if (body.Places.TryGetValue(actor.Id, out string? position))
+            {
+                holders[position] = (actor.Id, !actor.Down && SelfOf(actor) is Creature self && FormationCast.Strikeable(_context.Rules, shape, self));
+            }
+        }
+
+        return (shape, holders);
+    }
 
     /// <inheritdoc cref="StruckMember(TacticalBody, BoardPoint)"/>
-    internal Character? StruckMember(TacticalBody body, int fromX, int fromY) => StruckMember(body, new BoardPoint(fromX, fromY));
+    internal Actor? StruckMember(TacticalBody body, int fromX, int fromY) => StruckMember(body, new BoardPoint(fromX, fromY));
 
     /// <summary>
     /// The member a hit on <paramref name="body"/> coming from the world point
     /// <paramref name="from"/> strikes (the centre of the striking body's cell, or of the cell a
-    /// shot entered from; an attacking member's own point once members stand on boards): the
-    /// blow's cast through the body's formation board, standing in its cell and facing its way
-    /// (asking tactics.screen). The party without a formation: its first standing member. Any
-    /// other body: none, until it has members.
+    /// shot entered from): the blow's cast through the body's formation board, standing in its
+    /// cell and facing its way (asking tactics.screen); the party's board is the campaign's
+    /// formation, a monster group's its placement's. Without a board, the first member
+    /// standing, in the order the body lists them; none for a body that acts as itself.
     /// </summary>
-    internal Character? StruckMember(TacticalBody body, BoardPoint from)
+    internal Actor? StruckMember(TacticalBody body, BoardPoint from)
     {
-        if (FormationOf(body) is PartyFormation formation)
+        IReadOnlyList<Actor> actors = ActorsOf(body);
+        if (PlacementOf(body).Party && PartyFormation.Of(_context) is PartyFormation formation)
         {
-            return formation.Struck(_context, formation.Shape.Frame(body.X, body.Y, body.Facing), body.Id, from);
+            Character? struck = formation.Struck(_context, formation.Shape.Frame(body.X, body.Y, body.Facing), body.Id, from);
+            return struck is null ? null : actors.FirstOrDefault(actor => actor.Member == struck);
         }
 
-        return PlacementOf(body).Party
-            ? ActorsOf(body).Select(actor => actor.Member).FirstOrDefault(member => member is { Durable.Defeated: false })
-            : null;
+        if (GroupBoard(body) is (FormationShape shape, Dictionary<string, (string Member, bool Strikeable)> holders))
+        {
+            BoardFrame frame = shape.Frame(body.X, body.Y, body.Facing);
+            string? id = FormationCast.Struck(_context, FormationCast.Query(shape, frame, body.Id, holders, frame.ToLocal(from)));
+            return id is null ? null : actors.FirstOrDefault(actor => actor.Id == id);
+        }
+
+        return actors.FirstOrDefault(actor => (actor.Member is not null || actor.Fighter is not null) && !actor.Down);
     }
 }

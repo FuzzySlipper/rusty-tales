@@ -143,6 +143,9 @@ public sealed class TacticalBody(string id)
     /// <summary>The lasting state of its members (a body that isn't the party), by member ID: tracks, conditions, casts and whether each is down.</summary>
     public SortedDictionary<string, Campaigns.ActorCombatantMember> Members { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>For a body whose placement names a formation: the position each member holds, by member ID.</summary>
+    public SortedDictionary<string, string> Places { get; } = new(StringComparer.Ordinal);
+
     /// <summary>
     /// Its actors' timelines: by party member name for the party body, by the
     /// body's own ID for any other body. An actor appears once it has acted.
@@ -183,7 +186,7 @@ public sealed partial class TacticsState
 
 /// <summary>
 /// <c>{ "areas": { "&lt;area&gt;": { "&lt;body&gt;": { "at": [x, y], "facing", "slots": [...],
-/// "route_next"?, "wait"?, "members"?: { "&lt;member&gt;": { tracks, conditions, ... } }, "actors"?: { "&lt;actor&gt;": { "action"?: { "id", "phase", "phase_start_ms",
+/// "route_next"?, "wait"?, "members"?: { "&lt;member&gt;": { tracks, conditions, ... } }, "places"?: { "&lt;member&gt;": position }, "actors"?: { "&lt;actor&gt;": { "action"?: { "id", "phase", "phase_start_ms",
 /// "durations_ms": [4], "item_slot"?, "follow_up"?, "target"? }, "cooldowns"?: { "&lt;action&gt;": ms }, "ready_ms"? } }, "motion"?: { "kind", "to": [x, y], "facing", "slots", "start_ms", "end_ms" } } } },
 /// "next_wait"?, "defeated"?: { "&lt;area&gt;": [ body IDs ] }, "projectiles"?: [ see <see cref="Projectile"/> ], "next_projectile"? }</c>.
 /// </summary>

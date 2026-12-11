@@ -1123,7 +1123,9 @@ when the last is down the body is defeated: it leaves the area for good and
 its `on_defeat` event runs. One behavior drives a group (one mind), and its
 standing members act for it in the order the placement lists them. What still
 sets the party body apart: only it takes held input and the party's commands,
-and its members belong to the roster and the save's party section.
+its members belong to the roster and the save's party section, and its
+formation is the campaign's, where another body names its own in its
+placement.
 
 Outside turn-based combat, a campaign may name a party `formation`: a board
 of positions at local grid coordinates the members hold. A draft is planned
@@ -1146,7 +1148,10 @@ a one-cell body, and a body's `slot_layout` slots, its footprint in fixed
 world axes, are a different thing), but every member has a point in one
 space finer than cells: by default the board spans its cell, 2r + 1
 positions to a cell for a board reaching r from its origin. A turn of the
-group then needs no special handling anywhere.
+group then needs no special handling anywhere. The party's board is the
+campaign's formation, re-formed through the formation commands; a monster
+group's is the formation its placement names, its members taking positions
+in fill order, and the same casts, depth and hook serve both.
 
 One rule says where blows land: a blow is a line through the board. It runs
 from where the blow comes from (the centre of the striking body's cell, or

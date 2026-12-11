@@ -46,6 +46,17 @@ public sealed class TacticsFormationTests
             ["play", "--campaign", Skirmish, "--modules", Fixtures, "--seed", "1", "--script", SkirmishFormation]));
     }
 
+    [Fact]
+    public void AMonsterGroupIsStruckThroughItsOwnBoardTurnedByItsFacing()
+    {
+        using TempModules scratch = new();
+        TacticsMovementTests.CopyFixtures(scratch);
+        string campaign = Path.Combine(scratch.Root, "tactics-skirmish");
+        StartInTheYard(campaign, "wedge_yard");
+        Golden.Verify("tactics-skirmish-wedge.txt", CliTranscript.Run(scratch.Root,
+            ["play", "--campaign", campaign, "--modules", ".", "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--seed", "1", "--script", CampaignTests.Script("tactics-skirmish-wedge.script")]));
+    }
+
     [Theory]
     [InlineData("tactics-crawler", "tactics-crawler-blows")]
     [InlineData("tactics-skirmish", "tactics-skirmish-blows")]
@@ -363,13 +374,13 @@ public sealed class TacticsFormationTests
     private static FormationShape Shape(CampaignRunner runner) =>
         FormationShape.Read(runner.Rules, runner.Rules.Reference(runner.State.Campaign, "$.formation"));
 
-    /// <summary>Starts <paramref name="campaign"/> (a copy) in its yard.</summary>
-    private static void StartInTheYard(string campaign)
+    /// <summary>Starts <paramref name="campaign"/> (a copy) in <paramref name="area"/>, at its gate.</summary>
+    private static void StartInTheYard(string campaign, string area = "yard")
     {
         string file = Path.Combine(campaign, "campaign.json");
         JsonArray definitions = JsonNode.Parse(File.ReadAllText(file))!.AsArray();
         JsonObject definition = definitions.OfType<JsonObject>().Single(entry => (string?)entry["type"] == "campaign");
-        definition["start"] = new JsonObject { ["area"] = "yard", ["entry"] = "gate" };
+        definition["start"] = new JsonObject { ["area"] = area, ["entry"] = "gate" };
         File.WriteAllText(file, definitions.ToJsonString());
     }
 

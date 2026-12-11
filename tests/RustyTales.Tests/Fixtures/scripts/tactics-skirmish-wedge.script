@@ -1,0 +1,19 @@
+# A monster group on its own formation board (Den 11581, on 11585's members), in
+# the wedge yard (the test starts the campaign there). The brigands stand in
+# their wedge a cell north of the spear line, facing it: Brigand 1 holds the
+# point 0,-1, Brigand 2 the left -1,0 and Brigand 3 the right 1,0.
+members
+# A spear from the south comes in at the wedge's front and strikes the point.
+act spear hale
+wait 500ms
+# The brigands turn to face east: the same thrust from the same cell now comes
+# in at their right flank, and strikes Brigand 3.
+turn brigands left
+wait 300ms
+act spear pike
+wait 500ms
+# Again from their right: Brigand 3 is down, so the line passes it and the
+# empty centre, and strikes Brigand 2 on the left.
+act spear hale
+wait 500ms
+members

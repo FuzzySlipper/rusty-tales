@@ -40,8 +40,8 @@ copy no published rules, text or tables.
   past the corridor, where a bone sniper holds its range and a rat flees).
 - Members (11585), in their own files: `tactics-rules/members.json`
   (monsters, the spear line and lantern crew party bodies, a bandit, the
-  brigands, a ghoul, a rat pack, their actions and behaviors, and
-  on_defeat events), `tactics-skirmish/bandit_yard.json` (a
+  brigands, a ghoul, a rat pack, their actions and behaviors, a brigand
+  formation and on_defeat events), `tactics-skirmish/bandit_yard.json` (a
   bandit yard past the orchard: a lone bandit and three brigands as one body) and
   `tactics-crawler/catacomb.json` (a catacomb past the ossuary: a lone
   ghoul and three tomb rats as one body).

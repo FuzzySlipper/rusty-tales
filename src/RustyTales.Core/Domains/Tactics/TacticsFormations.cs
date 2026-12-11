@@ -392,6 +392,54 @@ public sealed class FormationSection : StateSection<FormationState>
     }
 }
 
+/// <summary>
+/// A blow's cast through a group standing on a formation board, and the tactics.screen hooks'
+/// answer to it: the same for the party and for a monster group. Holders are keyed by
+/// position (x,y) and named by their actor ID (a party member's name).
+/// </summary>
+internal static class FormationCast
+{
+    /// <summary>Whether <paramref name="self"/>, standing in <paramref name="shape"/> and still in the fight, can be struck: the formation's strikeable, read without dice.</summary>
+    public static bool Strikeable(RuleSet rules, FormationShape shape, Creature self) =>
+        !shape.HasStrikeable || new Evaluator(rules, null).Evaluate(rules.Expression((Definition)shape.Definition, "$.strikeable"), new Scope(self, null)).Boolean;
+
+    /// <summary>The cast of a blow from <paramref name="from"/> (local) at the group's centre, through <paramref name="holders"/>.</summary>
+    public static ScreenQuery Query(FormationShape shape, BoardFrame frame, string? body, IReadOnlyDictionary<string, (string Member, bool Strikeable)> holders, BoardPoint from)
+    {
+        List<ScreenStep> path = BoardCast.Cast(shape.Cells, from, new BoardPoint(0, 0))
+            .Select(step =>
+            {
+                FormationPosition position = shape.Positions[step.Index];
+                (string Member, bool Strikeable)? holder = holders.TryGetValue(position.Key, out (string, bool) held) ? held : null;
+                return new ScreenStep(position.Point, frame.ToWorld(position.Point), position.Label, holder?.Member, holder?.Strikeable ?? false, step.OnLine, position.Roles);
+            })
+            .ToList();
+        return new ScreenQuery(shape.Id, body, from, frame.ToWorld(from), path);
+    }
+
+    /// <summary>The tactics.screen hooks' answer to <paramref name="query"/>: a strikeable holder on its path, else the cast's own; null for nobody.</summary>
+    public static string? Struck(DomainContext context, ScreenQuery query)
+    {
+        ScreenAnswer? answer = context.Ask(FormationHooks.Screen, query);
+        if (answer is null)
+        {
+            return query.First;
+        }
+
+        if (answer.Member is null)
+        {
+            return null;
+        }
+
+        return query.Path.Any(step => step.Strikeable && step.Member == answer.Member) ? answer.Member : query.First;
+    }
+
+    /// <summary>How many strikeable holders stand straight ahead of <paramref name="from"/> on <paramref name="shape"/>'s board: the reach cast forward.</summary>
+    public static int Depth(FormationShape shape, IReadOnlyDictionary<string, (string Member, bool Strikeable)> holders, FormationPosition from) =>
+        BoardCast.Ahead(shape.Cells, (from.X, from.Y))
+            .Count(index => holders.TryGetValue(shape.Positions[index].Key, out (string Member, bool Strikeable) holder) && holder.Strikeable);
+}
+
 /// <summary>The campaign's formation with the party in it: who stands where, committed or drafted, and what that covers.</summary>
 internal sealed class PartyFormation
 {
@@ -475,9 +523,7 @@ internal sealed class PartyFormation
             return null;
         }
 
-        Dictionary<string, Character> holders = formation.Holders(formation.Committed());
-        return BoardCast.Ahead(formation.Shape.Cells, (from.X, from.Y))
-            .Count(index => holders.TryGetValue(formation.Shape.Positions[index].Key, out Character? holder) && formation.Strikeable(holder));
+        return FormationCast.Depth(formation.Shape, formation.Holders(formation.Committed()), from);
     }
 
     /// <summary>The committed positions of the party's members: the saved ones (a member who joined mid-command takes a free position until <see cref="Settle"/> stores it).</summary>
@@ -600,22 +646,12 @@ internal sealed class PartyFormation
     /// <summary>Whether <paramref name="member"/> can be struck: still in the fight, and the formation's strikeable holds.</summary>
     public bool Strikeable(Character member)
     {
-        if (member.Durable.Defeated)
-        {
-            return false;
-        }
-
-        if (!Shape.HasStrikeable)
-        {
-            return true;
-        }
-
-        return new Evaluator(_rules, null).Evaluate(_rules.Expression((Definition)Shape.Definition, "$.strikeable"), new Scope(member.ToCreature(), null)).Boolean;
+        return !member.Durable.Defeated && FormationCast.Strikeable(_rules, Shape, member.ToCreature());
     }
 
-    /// <summary>The party members holding positions in <paramref name="positions"/>, by position key (x,y).</summary>
-    private Dictionary<string, Character> Holders(IReadOnlyDictionary<string, string> positions) =>
-        Party.Where(member => positions.ContainsKey(member.Name)).ToDictionary(member => positions[member.Name], member => member, StringComparer.Ordinal);
+    /// <summary>The party members holding positions in <paramref name="positions"/>, by position key (x,y): each one's name and whether they can be struck.</summary>
+    private Dictionary<string, (string Member, bool Strikeable)> Holders(IReadOnlyDictionary<string, string> positions) =>
+        Party.Where(member => positions.ContainsKey(member.Name)).ToDictionary(member => positions[member.Name], member => (member.Name, Strikeable(member)), StringComparer.Ordinal);
 
     /// <summary>The party's board where the party stands: its place and facing in its area.</summary>
     public BoardFrame Frame() => Shape.Frame(_campaign.X, _campaign.Y, _campaign.Facing);
@@ -631,8 +667,8 @@ internal sealed class PartyFormation
         List<FormationFact.Approach> coverage = [];
         foreach ((int x, int y) in BoardCast.Approaches)
         {
-            ScreenQuery query = Query(positions, frame, body, new BoardPoint(x * frame.PerCell, y * frame.PerCell));
-            string? struck = Struck(context, query);
+            ScreenQuery query = FormationCast.Query(Shape, frame, body, Holders(positions), new BoardPoint(x * frame.PerCell, y * frame.PerCell));
+            string? struck = FormationCast.Struck(context, query);
             ScreenStep? entry = query.Path.FirstOrDefault(step => step.OnLine);
             coverage.Add(new FormationFact.Approach(x, y, struck, entry is null || !entry.Strikeable));
         }
@@ -647,40 +683,8 @@ internal sealed class PartyFormation
     /// </summary>
     public Character? Struck(DomainContext context, BoardFrame frame, string? body, BoardPoint from)
     {
-        string? struck = Struck(context, Query(Committed(), frame, body, frame.ToLocal(from)));
+        string? struck = FormationCast.Struck(context, FormationCast.Query(Shape, frame, body, Holders(Committed()), frame.ToLocal(from)));
         return struck is null ? null : Party.First(member => member.Name == struck);
-    }
-
-    /// <summary>The cast of a blow from <paramref name="from"/> (local) at the group's centre through <paramref name="positions"/>.</summary>
-    private ScreenQuery Query(IReadOnlyDictionary<string, string> positions, BoardFrame frame, string? body, BoardPoint from)
-    {
-        Dictionary<string, Character> holders = Holders(positions);
-        List<ScreenStep> path = BoardCast.Cast(Shape.Cells, from, new BoardPoint(0, 0))
-            .Select(step =>
-            {
-                FormationPosition position = Shape.Positions[step.Index];
-                Character? holder = holders.GetValueOrDefault(position.Key);
-                return new ScreenStep(position.Point, frame.ToWorld(position.Point), position.Label, holder?.Name, holder is not null && Strikeable(holder), step.OnLine, position.Roles);
-            })
-            .ToList();
-        return new ScreenQuery(Shape.Id, body, from, frame.ToWorld(from), path);
-    }
-
-    /// <summary>The tactics.screen hooks' answer to <paramref name="query"/>: a strikeable holder on its path, else the cast's own.</summary>
-    private static string? Struck(DomainContext context, ScreenQuery query)
-    {
-        ScreenAnswer? answer = context.Ask(FormationHooks.Screen, query);
-        if (answer is null)
-        {
-            return query.First;
-        }
-
-        if (answer.Member is null)
-        {
-            return null;
-        }
-
-        return query.Path.Any(step => step.Strikeable && step.Member == answer.Member) ? answer.Member : query.First;
     }
 
     /// <summary>The formation fact: the draft (with its moves) when <paramref name="draft"/>, else the committed formation.</summary>

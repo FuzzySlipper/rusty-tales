@@ -709,8 +709,11 @@ avatar, has no board and none of this.
   roles); its data hook takes the first strikeable holder, and a module's
   script or C# hook may pick another holder on the path or answer null
   (nobody), as Rifles' commander exposure does.
-- `TacticalWorld.FormationOf` is the per-body lookup; so far it gives the
-  party body's board only.
+- A monster group's board is its placement's `formation`
+  (`TacticalWorld.GroupBoard`): the same casts strike its members
+  (`StruckMember` returns the struck `Actor`, a party member or a monster
+  member), and its members' depth and `at` read it. Only the party's board
+  can be re-formed.
 - Coverage is the same cast from each of the eight neighbouring cells
   (`BoardCast.Approaches`), for the committed formation or a draft; an
   approach is exposed when the first position its line crosses holds nobody
@@ -784,6 +787,9 @@ Bodies have members (`TacticsMembers.cs`, `TacticalWorld.Members.cs`).
   `on_defeat` event runs.
 - A behavior's act is started by the first standing, idle member, so a
   group's members take turns.
+- A placement may name a `formation` for its members: they take its
+  positions in fill order, saved under the body's `places`. The party's
+  formation stays the campaign's.
 - Command: `members`. Facts: `member_down`, `body_defeated` and `members`.
 
 The fixture modules are in `tests/RustyTales.Tests/Fixtures/tactics/`.

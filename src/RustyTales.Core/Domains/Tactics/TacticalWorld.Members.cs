@@ -22,6 +22,7 @@ internal sealed partial class TacticalWorld
     /// Gives each placed body's members that have no state yet (just placed, or newly named
     /// by its placement) a fresh start from their monster: tracks rolled from a stream keyed
     /// by area, body and member, so a member is the same however it came to be mustered.
+    /// With a formation, a member without a position takes the first free one in its fill order.
     /// </summary>
     private void Muster()
     {
@@ -33,8 +34,21 @@ internal sealed partial class TacticalWorld
                 Combatant built = Combatant.FromMonster(_context.Rules, (Definition)member.Monster, member.Name, new Evaluator(_context.Rules, dice));
                 body.Members[member.Id] = new ActorCombatantMember { Name = member.Name, State = built.Creature.Durable };
             }
+
+            if (PlacementOf(body).Formation is IDefinition formation)
+            {
+                List<string> free = FormationShape.Read(_context.Definitions, formation).Fill.Where(position => !body.Places.ContainsValue(position)).ToList();
+                foreach (MemberPlacement member in PlacementOf(body).Members.Where(member => !body.Places.ContainsKey(member.Id) && free.Count > 0))
+                {
+                    body.Places[member.Id] = free[0];
+                    free.RemoveAt(0);
+                }
+            }
         }
     }
+
+    /// <summary>The position each member of <paramref name="body"/> holds in the formation its placement names, by member ID; empty when it names none.</summary>
+    internal IReadOnlyDictionary<string, string> PlacesOf(TacticalBody body) => body.Places;
 
     /// <summary>
     /// The creature <paramref name="actor"/>'s expressions read as self: a party member's, a
@@ -61,16 +75,17 @@ internal sealed partial class TacticalWorld
     /// projectile event): its hit operations run on the member struck, then its on_hit
     /// event, with <see cref="TacticsTargeting.Struck"/> naming the body struck. The blow
     /// comes from (<paramref name="fromX"/>, <paramref name="fromY"/>): the striking body's
-    /// cell, or the cell a projectile entered from. A party member is struck as the party's
-    /// formation says; another body's struck member is its first standing one, in the order
-    /// its placement lists them. A monster member the hit leaves down falls, and when the
+    /// cell, or the cell a projectile entered from. The member struck is the blow's cast
+    /// through the body's formation board (<see cref="StruckMember(TacticalBody, int, int)"/>);
+    /// without one, its first standing member, in the order the body lists them. A monster member the hit leaves down falls, and when the
     /// last falls the body is defeated.
     /// </summary>
     private void Hit(TacticalBody struck, Definition source, Actor? by, long? projectile, int fromX, int fromY)
     {
         BodyPlacement placement = PlacementOf(struck);
-        Character? member = placement.Party ? StruckMember(struck, fromX, fromY) : null;
-        Actor? fighter = placement.Party ? null : ActorsOf(struck).FirstOrDefault(actor => actor.Fighter is not null && !actor.Down);
+        Actor? hitActor = StruckMember(struck, fromX, fromY);
+        Character? member = hitActor?.Member;
+        Actor? fighter = hitActor?.Fighter is not null ? hitActor : null;
         string? memberName = member?.Name ?? (fighter is not null && placement.Members.Count > 1 ? fighter.Name : null);
         _context.Emit(new BodyHitFact(Area.QualifiedId, struck.Id, placement.Name, memberName, by?.Body.Id, by?.Id, by?.Name, source.QualifiedId, projectile, struck.X, struck.Y, NowMs));
         if (source.Json.TryGetProperty("hit", out _))
@@ -161,7 +176,7 @@ internal sealed partial class TacticalWorld
                     .OrderBy(entry => entry.Key, StringComparer.Ordinal)
                     .Select(entry => new MembersFact.Track(entry.Key, entry.Value.Current, entry.Value.Max))
                     .ToList();
-                entries.Add(new MembersFact.Entry(body.Id, placement.Name, actor.Id, actor.Name, tracks, state.Conditions.Select(condition => condition.Name).ToList(), actor.Down));
+                entries.Add(new MembersFact.Entry(body.Id, placement.Name, actor.Id, actor.Name, tracks, state.Conditions.Select(condition => condition.Name).ToList(), actor.Down, body.Places.GetValueOrDefault(actor.Id)));
             }
         }
 

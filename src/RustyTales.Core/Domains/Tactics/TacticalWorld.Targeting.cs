@@ -19,19 +19,36 @@ internal sealed partial class TacticalWorld
 
     /// <summary>
     /// Where <paramref name="actor"/> stands on its body's formation board, in local
-    /// coordinates: a party member's committed position; 0, 0 for any other actor, or without one.
+    /// coordinates: a party member's committed position, a monster member's place in its
+    /// group's; 0, 0 for an actor on no board.
     /// </summary>
-    internal BoardPoint PositionOf(Actor actor) =>
-        actor.Member is Character member && PartyFormation.PositionOf(_context.Runner, member) is FormationPosition position
+    internal BoardPoint PositionOf(Actor actor)
+    {
+        if (actor.Member is Character member)
+        {
+            return PartyFormation.PositionOf(_context.Runner, member)?.Point ?? new BoardPoint(0, 0);
+        }
+
+        return GroupBoard(actor.Body) is (FormationShape shape, _) && actor.Body.Places.TryGetValue(actor.Id, out string? place) && shape.Position(place) is FormationPosition position
             ? position.Point
             : new BoardPoint(0, 0);
+    }
 
     /// <summary>
     /// How many members who can be struck stand straight ahead of <paramref name="actor"/> on
-    /// its body's formation board: the reach cast forward. 0 for any other body, or without one.
+    /// its body's formation board: the reach cast forward. 0 for an actor on no board.
     /// </summary>
-    internal int DepthOf(Actor actor) =>
-        actor.Member is Character member ? PartyFormation.DepthOf(_context.Runner, member) ?? 0 : 0;
+    internal int DepthOf(Actor actor)
+    {
+        if (actor.Member is Character member)
+        {
+            return PartyFormation.DepthOf(_context.Runner, member) ?? 0;
+        }
+
+        return GroupBoard(actor.Body) is (FormationShape shape, Dictionary<string, (string Member, bool Strikeable)> holders) && actor.Body.Places.TryGetValue(actor.Id, out string? place) && shape.Position(place) is FormationPosition from
+            ? FormationCast.Depth(shape, holders, from)
+            : 0;
+    }
 
     /// <summary>Why <paramref name="actor"/> can't reach past the members ahead of it for <paramref name="shape"/>'s depth, or null.</summary>
     private string? OutOfReach(Actor actor, TargetShape shape)
