@@ -1,0 +1,27 @@
+# The crawler's catacomb on a stepped clock (the campaign's clock.mode set to "stepped", the
+# rat pack standing on the brigand wedge as its board): no waits. Each of the crew's commands
+# runs the clock until the crew is free again, and the ghoul and the rats act in that time.
+interact
+interact
+interact
+members
+# Each javelin's throw runs its windup, flight and recovery; the third brings the ghoul down.
+act javelin 1
+act javelin 2
+act javelin 1
+members
+# Each step runs until the crew arrives, and the ghoul falls to the last javelin on the way.
+forward
+forward
+formation
+# Standing still passes no time; waiting lets the rats notice the crew and swarm it.
+wait 2s
+members
+# Spears: each thrust runs to its recovery, and the rat its line reaches falls.
+act spear 2
+act spear 1
+act spear 2
+members
+# Checking readiness and bodies passes no time.
+ready
+bodies

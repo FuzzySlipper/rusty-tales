@@ -34,7 +34,7 @@ internal static partial class TacticsCommands
         TacticsArea.Find(context.Definitions, CampaignContext.Of(context).Campaign.Area.QualifiedId) is not null;
 
     private static string? RealTimeRefusal(DomainContext context) =>
-        CampaignContext.Of(context).Runner.EvaluateClock().IsRealTime ? null : "tactical movement needs the area's clock in real time.";
+        CampaignContext.Of(context).Runner.EvaluateClock().RunsClock ? null : "tactical movement needs the area's clock in real time or stepped.";
 
     private static string? Refusal(DomainContext context, Order order)
     {

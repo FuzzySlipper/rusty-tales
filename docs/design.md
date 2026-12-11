@@ -1148,7 +1148,13 @@ keyed by the step's index, so the same time gives the same results however a
 host chunks it. The Game feeds the clock the Engine's admitted steps; `tales
 play` feeds it `wait <duration>`, and
 `pause`, `resume`, `hold <input>` and `release` work the same in both. A
-command applies at the step boundary the clock has reached.
+command applies at the step boundary the clock has reached. A stepped area
+(`clock.mode: "stepped"`) runs on the same clock with the same tactics bodies,
+but time doesn't run on its own: after each of the party's commands the runner
+advances the clock, as `wait` does, until the party's actors are free again
+(no step, turn or timed action in progress), so the world moves as far as the
+party's act takes. `wait <duration>` passes more; the Game never advances it
+between commands, and `hold` and `tick` are refused there.
 
 In a tactical area every body that fights has members, and a hit lands on one
 of them. The party body's members are the party. Any other body names its

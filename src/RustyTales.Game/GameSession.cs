@@ -205,13 +205,14 @@ internal sealed class GameSession(ModuleLibrary library)
     /// what's under a millisecond to the next update. Returns whether the steps
     /// changed what the player sees: they reported facts. A step that
     /// reported none publishes nothing, so a quiet real-time area costs no
-    /// projection, publish or hosted view.
+    /// projection, publish or hosted view. Only a real-time area's time runs
+    /// on its own: a stepped area's clock runs after the party's commands.
     /// </summary>
     public bool AdvanceClock(IEngineContext engine, uint admittedSteps, double stepSeconds)
     {
         int ms = _hostSteps.Milliseconds(admittedSteps, stepSeconds);
         if (ms == 0
-            || Screen != Screen.Play
+            || !RunsRealTime
             || Runner is not CampaignRunner runner
             || OverlayOpen
             || InventoryMember is not null)

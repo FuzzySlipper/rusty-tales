@@ -1,0 +1,197 @@
+$ tales play --campaign fixtures/tactics-crawler --modules fixtures --modules modules --seed 1 --script tests/RustyTales.Tests/Fixtures/scripts/tactics-catacomb-stepped.script
+seed 1
+  The party is in Crypt at [0, 0], facing east.
+> interact
+  The party is in Bone corridor at [0, 0], facing east.
+> interact
+  The party is in Ossuary at [0, 1], facing east.
+> interact
+  The party is in Catacomb at [0, 0], facing east.
+> members
+  Members at 0 ms:
+  Ada (Ada) of The lantern crew: hp 20/20
+  Brom (Brom) of The lantern crew: hp 20/20
+  Ghoul (ghoul) of Ghoul: hp 6/6
+  Tomb rat 1 (rats.1) of Rat pack at 0,-1: hp 2/2
+  Tomb rat 2 (rats.2) of Rat pack at -1,0: hp 2/2
+  Tomb rat 3 (rats.3) of Rat pack at 1,0: hp 2/2
+> act javelin 1
+  Ada's Javelin: windup (0-300 ms).
+  Ada's Javelin aims at Ghoul.
+  Ada's Javelin: commit (300-300 ms).
+  Ada's Javelin: effect (300-350 ms).
+  Shot 1 flies from [0, 0] toward [5, 0] (300-800 ms).
+  Ada's Javelin: recovery (350-650 ms).
+  Ada finishes Javelin at 650 ms.
+> act javelin 2
+  Brom's Javelin: windup (660-960 ms).
+  Brom's Javelin aims at Ghoul.
+  Shot 1 (Ada) strikes Ghoul at [4, 0] at 700 ms.
+  Ghoul loses 2 hit points (4 left).
+  Brom's Javelin: commit (960-960 ms).
+  Brom's Javelin: effect (960-1010 ms).
+  Shot 2 flies from [0, 0] toward [5, 0] (960-1460 ms).
+  Brom's Javelin: recovery (1010-1310 ms).
+  Brom finishes Javelin at 1310 ms.
+> act javelin 1
+  Ada's Javelin: windup (1320-1620 ms).
+  Ada's Javelin aims at Ghoul.
+  Shot 2 (Brom) strikes Ghoul at [4, 0] at 1360 ms.
+  Ghoul loses 2 hit points (2 left).
+  Ada's Javelin: commit (1620-1620 ms).
+  Ada's Javelin: effect (1620-1670 ms).
+  Shot 3 flies from [0, 0] toward [5, 0] (1620-2120 ms).
+  Ada's Javelin: recovery (1670-1970 ms).
+  Ada finishes Javelin at 1970 ms.
+> members
+  Members at 1980 ms:
+  Ada (Ada) of The lantern crew: hp 20/20
+  Brom (Brom) of The lantern crew: hp 20/20
+  Ghoul (ghoul) of Ghoul: hp 2/6
+  Tomb rat 1 (rats.1) of Rat pack at 0,-1: hp 2/2
+  Tomb rat 2 (rats.2) of Rat pack at -1,0: hp 2/2
+  Tomb rat 3 (rats.3) of Rat pack at 1,0: hp 2/2
+> forward
+  The lantern crew steps from [0, 0] to [1, 0] (1980-2380 ms).
+  Shot 3 (Ada) strikes Ghoul at [4, 0] at 2020 ms.
+  Ghoul loses 2 hit points (0 left).
+  Ghoul is down at 2020 ms.
+  Ghoul is defeated at [4, 0] at 2020 ms.
+  Experience: Ada 7, Brom 7.
+  The ghoul crumbles into the grave dirt.
+  The party moves to [1, 0], facing east.
+  The lantern crew reaches [1, 0] at 2380 ms.
+> forward
+  The lantern crew steps from [1, 0] to [2, 0] (2380-2780 ms).
+  The party moves to [2, 0], facing east.
+  The lantern crew reaches [2, 0] at 2780 ms.
+> formation
+  Formation Two rows (x to the right, y toward the rear):
+  y 0: -1,0 front-left Ada | 1,0 front-right Brom
+  y 1: -1,1 back-left - | 1,1 back-right -
+  a blow from 0,-1 Ada, 1,-1 Brom, 1,0 Brom, 1,1 Brom, 0,1 Ada, -1,1 Ada, -1,0 Ada, -1,-1 Ada
+  exposed from: 0,-1, 1,1, 0,1, -1,1
+> wait 2s
+  Rat pack goes from wait to bite at 2800 ms, after The lantern crew.
+  Rat pack steps from [6, 1] to [6, 0] (2800-3100 ms).
+  Rat pack reaches [6, 0] at 3100 ms.
+  Rat pack steps from [6, 0] to [5, 0] (3100-3400 ms).
+  Rat pack reaches [5, 0] at 3400 ms.
+  Rat pack steps from [5, 0] to [4, 0] (3400-3700 ms).
+  Rat pack reaches [4, 0] at 3700 ms.
+  Rat pack steps from [4, 0] to [3, 0] (3700-4000 ms).
+  Rat pack reaches [3, 0] at 4000 ms.
+  Tomb rat 1's Gnaw: windup (4000-4200 ms).
+  Tomb rat 1's Gnaw aims at The lantern crew.
+  Tomb rat 2's Gnaw: windup (4100-4300 ms).
+  Tomb rat 2's Gnaw aims at The lantern crew.
+  Tomb rat 1's Gnaw: commit (4200-4200 ms).
+  Tomb rat 1's Gnaw: effect (4200-4250 ms).
+  Tomb rat 1 strikes Ada of The lantern crew at [2, 0] at 4200 ms.
+  Ada loses 1 hit points (19 left).
+  Tomb rat 3's Gnaw: windup (4200-4400 ms).
+  Tomb rat 3's Gnaw aims at The lantern crew.
+  Tomb rat 1's Gnaw: recovery (4250-4650 ms).
+  Tomb rat 2's Gnaw: commit (4300-4300 ms).
+  Tomb rat 2's Gnaw: effect (4300-4350 ms).
+  Tomb rat 2 strikes Brom of The lantern crew at [2, 0] at 4300 ms.
+  Brom loses 1 hit points (19 left).
+  Tomb rat 2's Gnaw: recovery (4350-4750 ms).
+  Tomb rat 3's Gnaw: commit (4400-4400 ms).
+  Tomb rat 3's Gnaw: effect (4400-4450 ms).
+  Tomb rat 3 strikes Ada of The lantern crew at [2, 0] at 4400 ms.
+  Ada loses 1 hit points (18 left).
+  Tomb rat 3's Gnaw: recovery (4450-4850 ms).
+  Tomb rat 1 finishes Gnaw at 4650 ms.
+  Tomb rat 1's Gnaw: windup (4700-4900 ms).
+  Tomb rat 1's Gnaw aims at The lantern crew.
+  Tomb rat 2 finishes Gnaw at 4750 ms.
+> members
+  Members at 4780 ms:
+  Ada (Ada) of The lantern crew: hp 18/20
+  Brom (Brom) of The lantern crew: hp 19/20
+  Tomb rat 1 (rats.1) of Rat pack at 0,-1: hp 2/2
+  Tomb rat 2 (rats.2) of Rat pack at -1,0: hp 2/2
+  Tomb rat 3 (rats.3) of Rat pack at 1,0: hp 2/2
+  defeated here: ghoul
+> act spear 2
+  Brom's Spear: windup (4780-4980 ms).
+  Brom's Spear aims at Rat pack.
+  Tomb rat 2's Gnaw: windup (4800-5000 ms).
+  Tomb rat 2's Gnaw aims at The lantern crew.
+  Tomb rat 3 finishes Gnaw at 4850 ms.
+  Tomb rat 1's Gnaw: commit (4900-4900 ms).
+  Tomb rat 1's Gnaw: effect (4900-4950 ms).
+  Tomb rat 1 strikes Ada of The lantern crew at [2, 0] at 4900 ms.
+  Ada loses 1 hit points (17 left).
+  Tomb rat 3's Gnaw: windup (4900-5100 ms).
+  Tomb rat 3's Gnaw aims at The lantern crew.
+  Tomb rat 1's Gnaw: recovery (4950-5350 ms).
+  Brom's Spear: commit (4980-4980 ms).
+  Brom's Spear: effect (4980-5030 ms).
+  Brom strikes Tomb rat 1 of Rat pack at [3, 0] at 4980 ms.
+  Tomb rat 1 loses 2 hit points (0 left).
+  Tomb rat 1's Gnaw is cut short in its recovery at 4980 ms (down).
+  Tomb rat 1 of Rat pack is down at 4980 ms.
+  Tomb rat 2's Gnaw: commit (5000-5000 ms).
+  Tomb rat 2's Gnaw: effect (5000-5050 ms).
+  Tomb rat 2 strikes Brom of The lantern crew at [2, 0] at 5000 ms.
+  Brom loses 1 hit points (18 left).
+  Brom's Spear: recovery (5030-5280 ms).
+  Tomb rat 2's Gnaw: recovery (5050-5450 ms).
+  Tomb rat 3's Gnaw: commit (5100-5100 ms).
+  Tomb rat 3's Gnaw: effect (5100-5150 ms).
+  Tomb rat 3 strikes Ada of The lantern crew at [2, 0] at 5100 ms.
+  Ada loses 1 hit points (16 left).
+  Tomb rat 3's Gnaw: recovery (5150-5550 ms).
+  Brom finishes Spear at 5280 ms.
+> act spear 1
+  Ada's Spear: windup (5280-5480 ms).
+  Ada's Spear aims at Rat pack.
+  Tomb rat 2 finishes Gnaw at 5450 ms.
+  Ada's Spear: commit (5480-5480 ms).
+  Ada's Spear: effect (5480-5530 ms).
+  Ada strikes Tomb rat 3 of Rat pack at [3, 0] at 5480 ms.
+  Tomb rat 3 loses 2 hit points (0 left).
+  Tomb rat 3's Gnaw is cut short in its recovery at 5480 ms (down).
+  Tomb rat 3 of Rat pack is down at 5480 ms.
+  Tomb rat 2's Gnaw: windup (5500-5700 ms).
+  Tomb rat 2's Gnaw aims at The lantern crew.
+  Ada's Spear: recovery (5530-5780 ms).
+  Tomb rat 2's Gnaw: commit (5700-5700 ms).
+  Tomb rat 2's Gnaw: effect (5700-5750 ms).
+  Tomb rat 2 strikes Brom of The lantern crew at [2, 0] at 5700 ms.
+  Brom loses 1 hit points (17 left).
+  Tomb rat 2's Gnaw: recovery (5750-6150 ms).
+  Ada finishes Spear at 5780 ms.
+> act spear 2
+  Brom's Spear: windup (5780-5980 ms).
+  Brom's Spear aims at Rat pack.
+  Brom's Spear: commit (5980-5980 ms).
+  Brom's Spear: effect (5980-6030 ms).
+  Brom strikes Tomb rat 2 of Rat pack at [3, 0] at 5980 ms.
+  Tomb rat 2 loses 2 hit points (0 left).
+  Tomb rat 2's Gnaw is cut short in its recovery at 5980 ms (down).
+  Tomb rat 2 of Rat pack is down at 5980 ms.
+  Rat pack is defeated at [3, 0] at 5980 ms.
+  Experience: Ada 3, Brom 3.
+  Brom's Spear: recovery (6030-6280 ms).
+  Brom finishes Spear at 6280 ms.
+> members
+  Members at 6280 ms:
+  Ada (Ada) of The lantern crew: hp 16/20
+  Brom (Brom) of The lantern crew: hp 17/20
+  defeated here: ghoul, rats
+> ready
+  Readiness at 6280 ms:
+  Ada (crew): idle
+    Javelin: nothing in reach
+    Spear: nothing in reach
+  Brom (crew): idle
+    Javelin: nothing in reach
+    Spear: nothing in reach
+> bodies
+  Bodies at 6280 ms:
+  crew (The lantern crew) at [2, 0] facing east in nw,ne,sw,se: ready
+[exit 0]
+

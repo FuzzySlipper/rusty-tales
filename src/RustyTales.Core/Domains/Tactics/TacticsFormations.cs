@@ -946,7 +946,7 @@ internal sealed class FormationCommand : Command<string[]>
             return null;
         }
 
-        bool timed = formation.Shape.Change is not null && world?.Setup.Party is not null && campaign.Runner.EvaluateClock().IsRealTime;
+        bool timed = formation.Shape.Change is not null && world?.Setup.Party is not null && campaign.Runner.EvaluateClock().RunsClock;
         if (!timed)
         {
             formation.Apply(moves);

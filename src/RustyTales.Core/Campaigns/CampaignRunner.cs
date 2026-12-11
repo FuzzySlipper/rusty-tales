@@ -196,7 +196,13 @@ public sealed partial class CampaignRunner
         }
 
         _state.Commands++;
-        return WithDice(random, dice => Execute(command, dice));
+        List<PlayFact> facts = WithDice(random, dice => Execute(command, dice));
+        if (!facts.Any(fact => fact is RefusedFact))
+        {
+            RunUntilPartyFree(random, facts);
+        }
+
+        return facts;
     }
 
     /// <summary>Runs an authored event chain directly on its own random scope, for dev console testing.</summary>
@@ -808,7 +814,7 @@ public sealed partial class CampaignRunner
             && !_state.Ended
             && !IsAwaitingInput()
             && _state.Area == beforeStepArea
-            && !EvaluateClock(_state.Area).IsRealTime)
+            && !EvaluateClock(_state.Area).RunsClock)
         {
             contactEventRan = AdvanceActors(dice, facts);
         }

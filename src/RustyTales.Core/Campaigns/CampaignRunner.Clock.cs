@@ -12,13 +12,25 @@ using RustyTales.Sdk;
 
 namespace RustyTales.Core.Campaigns;
 
-/// <summary>An area's clock: whether time runs on its own (a real-time area, where the tactics domain acts) or only with commands.</summary>
+/// <summary>
+/// An area's clock: <c>turn</c> (time passes only with commands), <c>real_time</c> (time runs
+/// on its own, the host advancing the clock) or <c>stepped</c> (the clock runs after each party
+/// command until the party's actors are free again). In the last two the tactics domain acts on the clock.
+/// </summary>
 public sealed record AreaClock(string Mode)
 {
     public const string RealTime = "real_time";
 
-    /// <summary>Whether game time runs on the clock here, rather than only with commands.</summary>
+    public const string Stepped = "stepped";
+
+    /// <summary>Whether game time runs on its own here: the Game advances the clock every frame.</summary>
     public bool IsRealTime => string.Equals(Mode, RealTime, StringComparison.Ordinal);
+
+    /// <summary>Whether the clock runs only after the party's commands, until its actors are free again.</summary>
+    public bool IsStepped => string.Equals(Mode, Stepped, StringComparison.Ordinal);
+
+    /// <summary>Whether this area's time is the campaign clock's (real time or stepped), where the tactics domain acts.</summary>
+    public bool RunsClock => IsRealTime || IsStepped;
 }
 
 public sealed partial class CampaignRunner
@@ -85,7 +97,28 @@ public sealed partial class CampaignRunner
         return facts;
     }
 
-    private bool ClockBlocked() => _state.Ended || IsAwaitingInput() || !EvaluateClock(_state.Area).IsRealTime;
+    private bool ClockBlocked() => _state.Ended || IsAwaitingInput() || !EvaluateClock(_state.Area).RunsClock;
+
+    /// <summary>
+    /// In a stepped area, after a party command: runs the clock, as <c>wait</c> does, until every
+    /// party actor is free again (no step, turn or timed action in progress), so the world moves as
+    /// far as the party's own act takes. Stops when the game ends or waits on the player, the party
+    /// leaves the area, or the clock is paused.
+    /// </summary>
+    private void RunUntilPartyFree(ITalesRandom random, List<PlayFact> facts)
+    {
+        Definition area = _state.Area;
+        while (!_state.Ended
+            && !IsAwaitingInput()
+            && !Paused
+            && _state.Area == area
+            && EvaluateClock(area).IsStepped
+            && Domains.Tactics.TacticsDomain.PartyBusyUntil(new CampaignContext(this, null, [])) is long until)
+        {
+            long steps = Math.Max(1, (until - _state.Clock.ElapsedMs + _state.Clock.StepMs - 1) / _state.Clock.StepMs);
+            facts.AddRange(Advance(_state.Clock.MillisecondsUntil(steps), random));
+        }
+    }
 
     private void RunClockStep(long index, ITalesRandom random, List<PlayFact> facts)
     {
@@ -132,12 +165,16 @@ public sealed partial class CampaignRunner
                 return Wait(waitMs, random);
             case "tick" when EvaluateClock(_state.Area).IsRealTime:
                 return [new RefusedFact("Time runs on its own here; pass it with wait <duration>, such as wait 500ms.")];
+            case "tick" when EvaluateClock(_state.Area).IsStepped:
+                return [new RefusedFact("Time runs here after each of the party's commands; pass more with wait <duration>, such as wait 500ms.")];
             case "pause" when words.Length == 1:
                 Paused = true;
                 return [];
             case "resume" when words.Length == 1:
                 Paused = false;
                 return [];
+            case "hold" when EvaluateClock(_state.Area).IsStepped:
+                return [new RefusedFact("Held inputs need time that runs on its own; here time runs after each of the party's commands.")];
             case "hold":
                 if (words.Length != 2)
                 {
@@ -184,7 +221,7 @@ public sealed partial class CampaignRunner
 
     private List<PlayFact> Wait(int ms, ITalesRandom random)
     {
-        if (!EvaluateClock(_state.Area).IsRealTime)
+        if (!EvaluateClock(_state.Area).RunsClock)
         {
             return [new RefusedFact("Time passes here only with commands: this area's clock is turn-based.")];
         }

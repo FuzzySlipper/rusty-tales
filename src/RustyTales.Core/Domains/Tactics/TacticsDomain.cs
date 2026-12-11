@@ -50,6 +50,32 @@ public sealed class TacticsDomain : ITalesDomain
 
     public static TacticsState StateOf(DomainState state) => state.Get(Section);
 
+    /// <summary>
+    /// When the party's actors are all free again in the party's area: the latest end of the party
+    /// body's motion and its members' timed actions in progress; null when none is busy (or the
+    /// area has no party body).
+    /// </summary>
+    internal static long? PartyBusyUntil(CampaignContext context)
+    {
+        string areaId = context.Campaign.Area.QualifiedId;
+        if (TacticsArea.Find(context.Definitions, areaId)?.Party is not BodyPlacement party
+            || StateOf(context.State).Areas.GetValueOrDefault(areaId)?.GetValueOrDefault(party.Id) is not TacticalBody body)
+        {
+            return null;
+        }
+
+        long? until = body.Motion?.EndMs;
+        foreach (ActorState actor in body.Actors.Values)
+        {
+            if (actor.Action is RunningAction running && (until is null || running.EndMs > until))
+            {
+                until = running.EndMs;
+            }
+        }
+
+        return until;
+    }
+
     public void Register(DomainRegistration domain)
     {
         domain.DefinitionType(TacticsTypes.SlotLayout);
@@ -380,9 +406,9 @@ public sealed class TacticsDomain : ITalesDomain
                 Report(tactics, "$.area", $"Area '{area.QualifiedId}' already has tactics; an area has one.");
             }
 
-            if (area.Json.TryGetProperty("clock", out JsonElement clock) && clock.TryGetProperty("mode", out JsonElement mode) && mode.GetString() != AreaClock.RealTime)
+            if (area.Json.TryGetProperty("clock", out JsonElement clock) && clock.TryGetProperty("mode", out JsonElement mode) && mode.GetString() is not (AreaClock.RealTime or AreaClock.Stepped))
             {
-                Report(tactics, "$.area", $"Area '{area.QualifiedId}' runs in turns; a tactical area needs \"clock\": {{ \"mode\": \"real_time\" }}.");
+                Report(tactics, "$.area", $"Area '{area.QualifiedId}' runs in turns; a tactical area needs \"clock\": {{ \"mode\": \"real_time\" }} or {{ \"mode\": \"stepped\" }}.");
             }
 
             TacticsArea setup = TacticsArea.Read(definitions, tactics, area);
