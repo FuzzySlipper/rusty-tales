@@ -1,3 +1,5 @@
+using RustyTales.Baked;
+using RustyTales.Baked.Game;
 using RustyTales.Core.Domains;
 using RustyTales.Presentation.Scene;
 using RustyTales.Sdk;
@@ -5,17 +7,23 @@ using RustyTales.Sdk;
 namespace RustyTales.Game;
 
 /// <summary>
-/// The domains and renderers this build of the Game is baked with. A native
-/// domain baked into Tales joins <see cref="Domains"/> (through
-/// <see cref="TalesDomains.Build"/>), and the renderers for the area and
-/// figure kinds it declares join <see cref="Renderers"/>
-/// (<see cref="RendererRegistry.AddArea"/>, <see cref="RendererRegistry.AddFigure"/>).
+/// The domains and renderers this build of the Game is baked with. The
+/// native module domains baked in (<see cref="BakedDomains"/>, generated from
+/// the workspaces the build names) join <see cref="Domains"/> after the
+/// built-in ones, and the renderers for the area and figure kinds they
+/// declare join <see cref="Renderers"/> (<see cref="BakedRenderers"/>, which
+/// calls each module's <c>native/game/</c> <c>Register</c>).
 /// Modules load under these domains, and the scene refuses to open when its
 /// renderers don't match the kinds they declare.
 /// </summary>
 internal static class GameComposition
 {
-    public static DomainRegistry Domains => TalesDomains.Default;
+    public static DomainRegistry Domains { get; } = TalesDomains.Build(BakedDomains.All);
 
-    public static RendererRegistry Renderers() => RendererRegistry.BuiltIn();
+    public static RendererRegistry Renderers()
+    {
+        RendererRegistry renderers = RendererRegistry.BuiltIn();
+        BakedRenderers.Register(renderers);
+        return renderers;
+    }
 }

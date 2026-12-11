@@ -26,6 +26,24 @@ public sealed record AuthoringWorkspace(
 }
 
 /// <summary>
+/// The Tales a workspace with native module domains builds against: the
+/// repository to fetch it from and the exact commit. A consumer repository
+/// records it so the pair that worked is written down; its build starts from
+/// the consumer and fetches Tales at that commit.
+/// </summary>
+/// <param name="Repository">A git URL or local path of a <c>rusty-tales</c> repository.</param>
+/// <param name="Commit">The full 40-character commit ID.</param>
+public sealed record TalesPairing(string Repository, string Commit)
+{
+    public const string FormatDescription = "{ \"repository\": \"https://github.com/FuzzySlipper/rusty-tales.git\", \"commit\": \"<40-character commit ID>\" }";
+
+    public static bool IsCommit(string text)
+    {
+        return text.Length == 40 && text.All(character => character is (>= '0' and <= '9') or (>= 'a' and <= 'f'));
+    }
+}
+
+/// <summary>
 /// The shared <c>tales.json</c> workspace contract. The top-level
 /// <c>modules</c> list remains the dependency search path used by existing
 /// module commands. <c>authoring</c> is optional so standalone modules and
@@ -49,12 +67,14 @@ public sealed class Workspace
         string rootDirectory,
         string manifestPath,
         IReadOnlyList<WorkspacePath> modulePaths,
-        AuthoringWorkspace? authoring)
+        AuthoringWorkspace? authoring,
+        TalesPairing? tales)
     {
         RootDirectory = rootDirectory;
         ManifestPath = manifestPath;
         ModulePaths = modulePaths;
         Authoring = authoring;
+        Tales = tales;
     }
 
     public string RootDirectory { get; }
@@ -69,6 +89,9 @@ public sealed class Workspace
 
     /// <summary>The optional authoring contract.</summary>
     public AuthoringWorkspace? Authoring { get; }
+
+    /// <summary>The Tales commit the workspace builds against, when it records one (a workspace with native domains does).</summary>
+    public TalesPairing? Tales { get; }
 
     /// <summary>Finds the nearest workspace manifest from a file or directory path.</summary>
     public static string? FindManifest(string start)
@@ -123,11 +146,11 @@ public sealed class Workspace
 
         foreach (JsonProperty property in root.EnumerateObject())
         {
-            if (property.Name is not ("modules" or "authoring"))
+            if (property.Name is not ("modules" or "authoring" or "tales"))
             {
                 diagnostics.Add(new ModuleDiagnostic(
                     "workspace.unknown-field",
-                    $"'{property.Name}' is not a {FileName} field. Use \"modules\" and optional \"authoring\": {Shape}.",
+                    $"'{property.Name}' is not a {FileName} field. Use \"modules\", optional \"authoring\": {Shape}, and optional \"tales\": {TalesPairing.FormatDescription}.",
                     File: manifestPath,
                     JsonPath: $"$.{property.Name}"));
             }
@@ -149,7 +172,13 @@ public sealed class Workspace
             authoring = ReadAuthoring(authoringElement, manifestPath, rootDirectory, diagnostics);
         }
 
-        return new Workspace(rootDirectory, manifestPath, modulePaths, authoring);
+        TalesPairing? tales = null;
+        if (root.TryGetProperty("tales", out JsonElement talesElement))
+        {
+            tales = ReadTales(talesElement, manifestPath, diagnostics);
+        }
+
+        return new Workspace(rootDirectory, manifestPath, modulePaths, authoring, tales);
     }
 
     /// <summary>Reads the nearest workspace from a file or directory path.</summary>
@@ -178,6 +207,43 @@ public sealed class Workspace
         return EditableDirectoryNames
             .Select(name => new WorkspaceDirectory(name, Path.GetFullPath(Path.Combine(RootDirectory, name)), Directory.Exists(Path.Combine(RootDirectory, name))))
             .ToList();
+    }
+
+    private static TalesPairing? ReadTales(JsonElement tales, string manifestPath, List<ModuleDiagnostic> diagnostics)
+    {
+        string shape = TalesPairing.FormatDescription;
+        if (tales.ValueKind != JsonValueKind.Object)
+        {
+            diagnostics.Add(new ModuleDiagnostic("workspace.tales.type", $"'tales' must be an object like {shape}.", File: manifestPath, JsonPath: "$.tales"));
+            return null;
+        }
+
+        int errorsBefore = diagnostics.Count;
+        foreach (JsonProperty property in tales.EnumerateObject())
+        {
+            if (property.Name is not ("repository" or "commit"))
+            {
+                diagnostics.Add(new ModuleDiagnostic("workspace.tales.unknown-field", $"'{property.Name}' is not a tales field. Use \"repository\" and \"commit\": {shape}.", File: manifestPath, JsonPath: $"$.tales.{property.Name}"));
+            }
+        }
+
+        string? repository = tales.TryGetProperty("repository", out JsonElement repositoryValue) && repositoryValue.ValueKind == JsonValueKind.String
+            ? repositoryValue.GetString()
+            : null;
+        if (string.IsNullOrWhiteSpace(repository))
+        {
+            diagnostics.Add(new ModuleDiagnostic("workspace.tales.repository", $"'tales' needs \"repository\": the git URL or local path of the rusty-tales repository, like {shape}.", File: manifestPath, JsonPath: "$.tales.repository"));
+        }
+
+        string? commit = tales.TryGetProperty("commit", out JsonElement commitValue) && commitValue.ValueKind == JsonValueKind.String
+            ? commitValue.GetString()
+            : null;
+        if (commit is null || !TalesPairing.IsCommit(commit))
+        {
+            diagnostics.Add(new ModuleDiagnostic("workspace.tales.commit", "'tales' needs \"commit\": the full 40-character lowercase commit ID of Tales this workspace builds against (`git rev-parse HEAD` in that Tales checkout, or `tales workspace pair`).", File: manifestPath, JsonPath: "$.tales.commit"));
+        }
+
+        return diagnostics.Count > errorsBefore ? null : new TalesPairing(repository!, commit!);
     }
 
     private static AuthoringWorkspace? ReadAuthoring(

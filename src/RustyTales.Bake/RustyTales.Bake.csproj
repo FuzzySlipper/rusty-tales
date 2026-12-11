@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The build step that bakes native module domains: reads the workspaces
+       TalesWorkspaces names with the Kernel's own tales.json and module.json
+       readers, and writes the generated registration list and the source
+       lists RustyTales.Baked and RustyTales.Baked.Game compile. Run by their
+       MSBuild targets only when something is baked. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>RustyTales.Bake</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="RustyTales.Tests" />
+    <ProjectReference Include="../RustyTales.Kernel/RustyTales.Kernel.csproj" />
+  </ItemGroup>
+</Project>

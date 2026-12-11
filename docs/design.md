@@ -73,7 +73,7 @@ loses that file there (`module.file-name`).
 }
 ```
 
-Every field but `releases` is required and unknown fields are errors. IDs are lowercase
+Every field but `releases` and `native` is required and unknown fields are errors. IDs are lowercase
 letters, digits and single hyphens, starting with a letter. Versions are
 `MAJOR.MINOR.PATCH`. A `requires` entry is `{ "id": "classic", "version":
 "^0.1.0" }`; ranges are an exact version, `^1.2.0` (same major; same minor
@@ -96,10 +96,18 @@ a new game resolves the newest version each range allows, while loading a
 save pins every module it names to the exact version and content it was made
 under whenever that copy is present.
 
+The optional `native` names the module's own C# domain, kept in its
+`native/` folder and baked into Tales at build time (see
+[Module logic tiers](#module-logic-tiers)):
+
+```json
+"native": { "domain": "Volley.Native.VolleyDomain", "game": "Volley.Native.Game.VolleyRenderers", "sdk": "^0.1.0" }
+```
+
 Every other `.json` file in the module directory is a definition file: either a
 single JSON object or a JSON array of definition objects, each with a `type`
 field naming its definition type. Other files (media, `PROVENANCE.md`) are not
-read as definitions.
+read as definitions, and neither is anything under `native/`.
 
 A module's `source/` folder holds what made it but isn't part of what runs:
 generation prompts and scripts, source paintings, rig workspaces, reference
@@ -572,14 +580,11 @@ modifiers, proficiency ranks, other action economies) but copying none of
 their text or tables, check that claim alongside the licensed rulesets. Core features stay
 edition-neutral and are exercised by more than one ruleset shape.
 
-**Plugin boundary.** Modules are the plugins. They are data only and load at
-runtime with no compilation. New *primitive* behavior, such as an operation,
-an expression function or a combat-procedure hook, is added to Core in this
-repository and becomes available to every module. That is a deliberate choice:
-NativeAOT can't load assemblies, and data-only modules stay safe to share,
-validate and diff. Add a primitive when a real ruleset needs one. Prefer one
-general operation over a ruleset-specific special case, but don't build a
-universal effect system ahead of a concrete need.
+**Plugin boundary.** Modules are the plugins, and their logic has three
+tiers: data, script and native (see [Module logic tiers](#module-logic-tiers)).
+New *primitive* behavior every ruleset may use, such as an operation, an
+expression function or a combat-procedure hook, is added to Core in this
+repository when a real ruleset needs one.
 
 The combat procedure (rounds, initiative, the per-turn action budget and
 movement) is a fixed, resumable Core procedure with ruleset-supplied formulas
@@ -668,6 +673,50 @@ Combat is built so that no die convention is assumed:
 - **Kit and rules.** Core owns the mechanism (turn order, budgets, targeting,
   durations, when operations run); ruleset data owns every number and word.
   Core names no class, stat, condition or die size.
+
+### Module logic tiers
+
+Modules are the plugins, and their logic comes in three tiers that fill the
+same domain contracts (`RustyTales.Sdk`, over the Kernel): **data declares,
+script decides, native supplies mechanisms.**
+
+- **Data** is JSON definitions and the expression language. Every module has
+  it, and a data-only module loads in a stock Tales with no compilation. New
+  *primitive* behavior that every ruleset may use (an operation, an
+  expression function, a combat-procedure hook) is added to Core here, when a
+  real ruleset needs it. Prefer one general operation over a ruleset-specific
+  special case, but don't build a universal effect system ahead of a concrete
+  need.
+- **Script** is bounded TypeScript for small event-driven decisions (task
+  11540; not built yet). Scripts will load in a stock Tales too.
+- **Native** is a module's own C# domain in its `native/` folder, for
+  mechanisms too heavy or too structural for data and scripts: procedural
+  generation, tactical or world simulation, an Engine-backed spatial world.
+  It implements `ITalesDomain` and registers what it has through the same
+  `DomainRegistration` the built-in domains use: definition types and checks,
+  save sections, commands and gates, facts, projection slices, clock steps,
+  script surface, generator steps, renderer kinds and a spatial world.
+  Nothing bypasses Kernel state, saves, commands or facts.
+
+A native domain is **baked** into Tales at build time, never loaded at run
+time: NativeAOT can't load assemblies, and Tales stays the one host, the one
+`tales` CLI and the one Engine pin. A build names authoring workspaces with
+`TalesWorkspaces` (or `TALES_WORKSPACES`, the variable the Game already reads
+their content from), and every authored module there that declares `native`
+is compiled in: `native/` against the Sdk into `RustyTales.Baked`, which both
+`tales` and the Game register, and `native/game/` (the Engine renderers for
+the renderer kinds the domain declares) into the Game-only
+`RustyTales.Baked.Game`. Registration is a generated list, not discovery. A
+determinism lint (`BannedApiAnalyzers`) keeps baked code off unseeded
+randomness, the wall clock, threads and the file system. A module whose
+domain a build lacks doesn't load, and validation says how to bake it.
+
+`native/` is part of the module: in its bundle, its container and its content
+identity, so a save notes a changed domain as a changed module, and the
+domain's own save section carries its format version. A consumer repository
+with native modules records the Tales commit it builds against in its
+`tales.json` (`tales workspace pair`) and builds from its own side
+(`node tales.mjs dev`), so a working pair is always written down.
 
 ### Campaign content
 
@@ -1403,7 +1452,9 @@ regression checks for module and rules behavior.
 ## Non-goals
 
 - A visual editor, or human-facing authoring UI.
-- Loading C# code from modules.
+- Loading C# code from modules at run time. A module's native domain is baked
+  in at build time; dynamic loading waits until the Sdk contracts settle
+  (task 11545).
 - A general-purpose scripting language. Expressions plus fixed operations come
   first; anything larger needs a concrete module that can't be written without
   it.

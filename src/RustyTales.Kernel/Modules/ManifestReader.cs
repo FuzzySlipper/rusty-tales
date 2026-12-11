@@ -26,12 +26,15 @@ public static class ManifestReader
         ("requires", "array of { \"id\": <module id>, \"version\": <version range>, \"releases\": <optional release source> }; may be empty"),
         ("provenance", "string: where the content comes from and under which license, for example \"Original content.\""),
         ("releases", $"optional string: where this module's releases are published, {ReleaseSource.FormatDescription}"),
+        ("native", $"optional object: the C# domain in the module's native/ folder that a Tales build bakes in, {ModuleNative.FormatDescription}"),
     ];
 
     /// <summary>Fields a manifest may leave out.</summary>
-    public static IReadOnlyList<string> OptionalFields { get; } = ["releases"];
+    public static IReadOnlyList<string> OptionalFields { get; } = ["releases", "native"];
 
     private static readonly string[] RequirementFields = ["id", "version", "releases"];
+
+    private static readonly string[] NativeFields = ["domain", "game", "sdk"];
 
     /// <summary>
     /// Reads <c>module.json</c> from <paramref name="moduleDirectory"/>. Every
@@ -105,13 +108,16 @@ public static class ManifestReader
             ReleaseSource? releases = root.TryGetProperty("releases", out JsonElement releasesValue)
                 ? ReadReleases(releasesValue, "$.releases")
                 : null;
+            ModuleNative? native = root.TryGetProperty("native", out JsonElement nativeValue)
+                ? ReadNative(nativeValue)
+                : null;
 
             if (diagnostics.Count > _errorsBefore)
             {
                 return null;
             }
 
-            return new ModuleManifest(source, format!.Value, id!, kind!.Value, version!.Value, title!, requires, provenance!, releases);
+            return new ModuleManifest(source, format!.Value, id!, kind!.Value, version!.Value, title!, requires, provenance!, releases, native);
         }
 
         private void CheckUnknownFields(JsonElement root)
@@ -288,6 +294,60 @@ public static class ManifestReader
             }
 
             return releases;
+        }
+
+        private ModuleNative? ReadNative(JsonElement value)
+        {
+            const string Example = "{ \"domain\": \"Volley.Native.VolleyDomain\" }";
+            if (value.ValueKind != JsonValueKind.Object)
+            {
+                Error("manifest.field-type", "$.native", $"\"native\" must be an object like {Example}, but it is {JsonFiles.Describe(value.ValueKind)}.");
+                return null;
+            }
+
+            int errorsBefore = diagnostics.Count;
+            foreach (JsonProperty property in value.EnumerateObject())
+            {
+                if (!NativeFields.Contains(property.Name))
+                {
+                    Error("manifest.unknown-field", $"$.native.{property.Name}", $"'{property.Name}' is not a native field. Fields are: {string.Join(", ", NativeFields)}.");
+                }
+            }
+
+            string? domain = null;
+            if (!value.TryGetProperty("domain", out JsonElement domainValue))
+            {
+                Error("manifest.field-required", "$.native", $"\"native\" has no \"domain\": name the class in {ModuleNative.Directory}/ that implements ITalesDomain, like {Example}.");
+            }
+            else
+            {
+                domain = ReadTypeName(domainValue, "$.native.domain", ModuleNative.Directory);
+            }
+
+            string? game = value.TryGetProperty("game", out JsonElement gameValue)
+                ? ReadTypeName(gameValue, "$.native.game", ModuleNative.GameDirectory)
+                : null;
+            VersionRange? sdk = null;
+            if (value.TryGetProperty("sdk", out JsonElement sdkValue))
+            {
+                if (sdkValue.ValueKind != JsonValueKind.String || !VersionRange.TryParse(sdkValue.GetString()!, out sdk))
+                {
+                    Error("manifest.native.sdk", "$.native.sdk", $"\"sdk\" must be a version range string of RustyTales.Sdk, {VersionRange.FormatDescription}.");
+                }
+            }
+
+            return diagnostics.Count > errorsBefore ? null : new ModuleNative(domain!, game, sdk);
+        }
+
+        private string? ReadTypeName(JsonElement value, string at, string folder)
+        {
+            if (value.ValueKind != JsonValueKind.String || !ModuleNative.IsTypeName(value.GetString()!))
+            {
+                Error("manifest.native.type", at, $"This must be the full name of a C# class in the module's {folder}/ folder, its namespace and name joined by dots, like \"Volley.Native.VolleyDomain\".");
+                return null;
+            }
+
+            return value.GetString();
         }
 
         private string? ReadEntryString(JsonElement entry, string name, string at)

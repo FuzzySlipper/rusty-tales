@@ -1,0 +1,7 @@
+[
+  { "type": "currency", "id": "gold", "name": "Gold" },
+  { "type": "track", "id": "hit_points", "name": "Hit points", "from_levels": true },
+  { "type": "attribute", "id": "str", "name": "Strength", "min": 3, "max": 18, "default": 10 },
+  { "type": "class", "id": "musketeer", "name": "Musketeer", "levels": [ { "xp": 0, "hp": "1d8" } ] },
+  { "type": "character-creation", "id": "recruit", "name": "Recruit", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" }
+]

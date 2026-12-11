@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The Game half of baked native module domains: each baked module's
+       native/game/ sources, which draw the renderer kinds its domain declares
+       with the Engine and the Game's renderer contracts, and the generated
+       BakedRenderers list the Game registers. Only the Game references it.
+       See ../RustyTales.Baked/Baking.targets. -->
+  <PropertyGroup>
+    <RootNamespace>RustyTales.Baked.Game</RootNamespace>
+    <TalesBakeHalf>game</TalesBakeHalf>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../RustyTales.Baked/RustyTales.Baked.csproj" />
+    <ProjectReference Include="../RustyTales.Presentation/RustyTales.Presentation.csproj" />
+  </ItemGroup>
+
+  <Import Project="../RustyTales.Baked/Baking.targets" />
+</Project>

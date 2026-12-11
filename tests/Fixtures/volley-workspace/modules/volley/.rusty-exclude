@@ -1,0 +1,6 @@
+# Left out of the module's content bundle, its packed container and its identity
+# (the Engine's .rusty-exclude rule): what made the module but never runs, and
+# Windows thumbnail caches. native/ stays in: the domain's sources are part of
+# what the module is, so a change to them changes its identity.
+source/**
+**/Thumbs.db

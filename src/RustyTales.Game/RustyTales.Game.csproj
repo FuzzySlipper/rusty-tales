@@ -23,8 +23,22 @@
     <PackageReference Include="Rusty.Engine" Version="[$(RustyEnginePackageVersion)]" />
     <ProjectReference Include="../RustyTales.Core/RustyTales.Core.csproj" />
     <ProjectReference Include="../RustyTales.Presentation/RustyTales.Presentation.csproj" />
+    <!-- The native module domains this build bakes in and their renderers
+         (none unless TalesWorkspaces, or TALES_WORKSPACES, names workspaces). -->
+    <ProjectReference Include="../RustyTales.Baked.Game/RustyTales.Baked.Game.csproj" />
     <InternalsVisibleTo Include="RustyTales.Tests" />
   </ItemGroup>
+
+  <!-- rusty dev rebuilds when a baked module's native/ sources change, as it
+       does for the Game's own. -->
+  <Target Name="TalesWatchBakedSources" AfterTargets="_RustyEngineWatchReferencedProjects" Condition="'$(_RustyEngineWatchReferencedProjects)' == 'true'">
+    <MSBuild Projects="../RustyTales.Baked/RustyTales.Baked.csproj" Targets="TalesBakedWatchPaths" Properties="Configuration=$(Configuration)">
+      <Output TaskParameter="TargetOutputs" ItemName="_TalesBakedWatch" />
+    </MSBuild>
+    <PropertyGroup>
+      <RustyEngineWatchPaths Condition="'@(_TalesBakedWatch)' != ''">$(RustyEngineWatchPaths);@(_TalesBakedWatch)</RustyEngineWatchPaths>
+    </PropertyGroup>
+  </Target>
 
   <!-- Every module directory under modules/ is its own content bundle, named
        after the directory. The Game opens them with Content.OpenBundle;

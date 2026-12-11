@@ -1,3 +1,6 @@
+using RustyTales.Baked;
 using RustyTales.Cli;
+using RustyTales.Core.Domains;
 
-return TalesCli.Run(args, Console.Out, Directory.GetCurrentDirectory());
+// The built-in domains, then the native module domains this build bakes in.
+return TalesCli.Run(args, Console.Out, Directory.GetCurrentDirectory(), TalesDomains.Build(BakedDomains.All));

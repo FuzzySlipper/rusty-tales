@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "id": "unseeded",
+  "kind": "extension",
+  "version": "0.1.0",
+  "title": "Unseeded",
+  "requires": [],
+  "provenance": "Original test content: native code the determinism lint must report.",
+  "native": { "domain": "Unseeded.Native.UnseededDomain" }
+}

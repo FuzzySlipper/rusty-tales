@@ -265,7 +265,7 @@ internal static class TalesCli
             case "schema":
                 return SchemaCommand.Run(args.Skip(1), printer, workingDirectory, domains);
             case "workspace":
-                return WorkspaceCommand.Run(args.Skip(1), printer, workingDirectory);
+                return WorkspaceCommand.Run(args.Skip(1), printer, workingDirectory, domains);
             case "import":
                 return ImportCommand.Run(args.Skip(1), printer, workingDirectory);
             case "authoring":

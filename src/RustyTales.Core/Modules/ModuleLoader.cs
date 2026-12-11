@@ -141,6 +141,16 @@ public static class ModuleLoader
     {
         ModuleResolver resolver = new(catalog, diagnostics);
         List<LoadedModule> order = resolver.Resolve(root, extensions);
+
+        // A module's definitions read only under its native domain, so one
+        // that isn't baked in stops here, rather than as every type it adds.
+        List<ModuleDiagnostic> unbaked = NativeDomains.Check(order, domains);
+        if (unbaked.Count > 0)
+        {
+            diagnostics.AddRange(unbaked);
+            return new ModuleSet(root, searched, order, null, diagnostics);
+        }
+
         List<RawDefinition> rawDefinitions = [];
         foreach (LoadedModule loaded in order)
         {

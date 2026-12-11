@@ -1,0 +1,4 @@
+[
+  { "type": "firearm", "id": "musket", "name": "Musket", "drill": ["bite the cartridge", "prime the pan", "ram the ball"], "misfire": 0.25 },
+  { "type": "firearm", "id": "pistol", "name": "Pistol", "drill": ["prime the pan", "ram the ball"] }
+]

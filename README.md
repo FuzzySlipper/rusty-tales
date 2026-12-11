@@ -218,7 +218,31 @@ update, and remove published module repositories. Installed containers live in
 `$TALES_MODULE_LIBRARY` (default `$XDG_DATA_HOME/rusty-tales/modules`, or
 `~/.local/share/rusty-tales/modules`).
 
-### 5. Import a Dungeon Craft (UAF) or FRUA (.DSN) design
+### 5. Bake a module's own C# domain
+
+A module may carry a C# domain in its `native/` folder (`"native"` in its
+`module.json`) for mechanisms data can't express: procedural generation,
+tactical or world simulation. Tales bakes it in at build time: name the
+authoring workspace that owns the module and build. The default build bakes
+nothing.
+
+```bash
+# A baked tales, and a baked Game that serves the same workspace's modules
+dotnet build src/RustyTales.Cli -p:TalesWorkspaces=tests/Fixtures/volley-workspace
+TALES_WORKSPACES=$PWD/tests/Fixtures/volley-workspace rusty dev
+```
+
+A repository of its own (such as a game built on Tales) records the Tales
+commit it builds against and builds from its own side:
+
+```bash
+dotnet run --project src/RustyTales.Cli -- workspace pair ../my-game
+cd ../my-game && node tales.mjs dev
+```
+
+See `tales schema native` and [docs/authoring-workspaces.md](docs/authoring-workspaces.md).
+
+### 6. Import a Dungeon Craft (UAF) or FRUA (.DSN) design
 
 See [docs/importing-frua-uaf.md](docs/importing-frua-uaf.md) (or `tales schema import`) for the full migration guide, event mapping table, and `conversion-report.json` TODO workflow.
 

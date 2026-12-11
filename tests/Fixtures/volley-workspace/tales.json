@@ -1,0 +1,8 @@
+{
+  "modules": ["modules"],
+  "authoring": {
+    "modules": ["modules/volley", "modules/volley-art", "modules/volley-tale"],
+    "staging": ".tales/staged",
+    "exports": "exports"
+  }
+}

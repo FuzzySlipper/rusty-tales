@@ -1,5 +1,6 @@
 using RustyTales.Core.Modules;
 using RustyTales.Kernel.Modules;
+using RustyTales.Sdk;
 
 namespace RustyTales.Core.Authoring;
 
@@ -50,7 +51,8 @@ public static class WorkspaceBuilder
     /// service lets the normal module loader resolve installed containers as
     /// dependencies while the CLI runs inside its tool host.
     /// </summary>
-    public static WorkspaceBuildResult Build(Workspace workspace, IModuleContainerOpener? containers = null)
+    /// <param name="domains">The registered domains authored modules load under (their baked native domains included); the built-in ones when null.</param>
+    public static WorkspaceBuildResult Build(Workspace workspace, IModuleContainerOpener? containers = null, DomainRegistry? domains = null)
     {
         List<ModuleDiagnostic> diagnostics = [];
         List<WorkspaceDependency> unresolved = [];
@@ -111,7 +113,7 @@ public static class WorkspaceBuilder
         foreach (WorkspaceModule authored in inspection.AuthoredModules)
         {
             ModuleManifest manifest = authored.Manifest!;
-            ModuleSet set = ModuleLoader.Load(authored.Path, authoredDirectories, containers);
+            ModuleSet set = ModuleLoader.Load(authored.Path, authoredDirectories, containers, domains: domains);
             if (!set.IsValid)
             {
                 diagnostics.AddRange(set.Diagnostics);

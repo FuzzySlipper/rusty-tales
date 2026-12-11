@@ -47,7 +47,7 @@ internal sealed class WorkspaceModules
                 continue;
             }
 
-            WorkspaceBuildResult result = WorkspaceBuilder.Build(workspace, new EngineContainerOpener(content));
+            WorkspaceBuildResult result = WorkspaceBuilder.Build(workspace, new EngineContainerOpener(content), GameComposition.Domains);
             if (!result.IsValid)
             {
                 problems.Add($"Workspace {root} doesn't build, so its last packed modules are used: {Describe(result.Diagnostics)} Run `tales workspace build {root}` for every error.");

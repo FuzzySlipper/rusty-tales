@@ -1,0 +1,12 @@
+{
+  "type": "generator",
+  "id": "trenches",
+  "size": [9, 8],
+  "terrain": { "earth": { "glyph": "#", "solid": true }, "field": { "glyph": "." }, "trench": { "glyph": "=", "solid": true } },
+  "layers": [
+    { "id": "open", "step": "fill", "terrain": "field", "where": "cell.border > 0" },
+    { "id": "lines", "step": "volley_trenches", "terrain": "trench", "spacing": 2, "gaps": 2 },
+    { "id": "muster", "step": "place", "feature": "muster", "where": "cell.is.field" }
+  ],
+  "emit": { "view": "first_person", "area": { "name": "The trench field" }, "entries": { "muster": "muster" } }
+}

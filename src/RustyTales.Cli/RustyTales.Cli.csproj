@@ -35,9 +35,31 @@
     <EmbeddedResource Include="Workbench/plugin/*">
       <LogicalName>RustyTales.Cli.Workbench.plugin.%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
+    <!-- The driver `tales workspace pair` writes into a consumer workspace. -->
+    <EmbeddedResource Include="Pairing/tales.mjs">
+      <LogicalName>RustyTales.Cli.Pairing.tales.mjs</LogicalName>
+    </EmbeddedResource>
     <!-- module pack runs the pinned pair's own rusty when it is installed here. -->
     <AssemblyMetadata Include="RustyEnginePairRusty" Value="$(RustyEngineCache)/pairs/$(RustyEnginePackageVersion)/runtime-pack/bin/rusty" />
     <PackageReference Include="Rusty.Engine" Version="[$(RustyEnginePackageVersion)]" />
     <ProjectReference Include="../RustyTales.Core/RustyTales.Core.csproj" />
+    <!-- The native module domains this build bakes in (none unless TalesWorkspaces is set). -->
+    <ProjectReference Include="../RustyTales.Baked/RustyTales.Baked.csproj" />
   </ItemGroup>
+
+  <!-- The Tales commit and origin this tales is built from, which
+       `tales workspace pair` records in a consumer workspace. Without git
+       (a source archive) they stay empty and pair asks for them. -->
+  <Target Name="TalesStampCommit" BeforeTargets="GetAssemblyAttributes">
+    <Exec Command="git rev-parse HEAD" WorkingDirectory="$(MSBuildProjectDirectory)" ConsoleToMSBuild="true" StandardOutputImportance="low" StandardErrorImportance="low" IgnoreExitCode="true" ContinueOnError="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_TalesCommit" />
+    </Exec>
+    <Exec Command="git config --get remote.origin.url" WorkingDirectory="$(MSBuildProjectDirectory)" ConsoleToMSBuild="true" StandardOutputImportance="low" StandardErrorImportance="low" IgnoreExitCode="true" ContinueOnError="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_TalesRepository" />
+    </Exec>
+    <ItemGroup>
+      <AssemblyMetadata Include="TalesCommit" Value="$(_TalesCommit)" />
+      <AssemblyMetadata Include="TalesRepository" Value="$(_TalesRepository)" />
+    </ItemGroup>
+  </Target>
 </Project>

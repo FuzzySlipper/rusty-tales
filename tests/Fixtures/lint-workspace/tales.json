@@ -1,0 +1,4 @@
+{
+  "modules": ["modules"],
+  "authoring": { "modules": ["modules/unseeded"], "staging": ".tales/staged", "exports": "exports" }
+}

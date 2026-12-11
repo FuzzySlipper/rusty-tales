@@ -1,0 +1,60 @@
+<Project>
+  <!-- Baking native module domains, shared by RustyTales.Baked (TalesBakeHalf
+       "domains") and RustyTales.Baked.Game ("game").
+
+       TalesWorkspaces names authoring workspaces (directories holding a
+       tales.json), separated like PATH; it defaults to $(TALES_WORKSPACES),
+       the variable the Game reads their content from, so one name brings a
+       workspace's content and its native code. Every module in a workspace's
+       authoring.modules whose module.json declares "native" is baked: its
+       native/ sources (outside native/game/) compile into RustyTales.Baked,
+       its native/game/ sources into RustyTales.Baked.Game, and the generated
+       Baked.g.cs lists its domain (and Game renderers) by name. Without
+       TalesWorkspaces nothing is baked and the Unbaked/ lists, which are
+       empty, compile instead. -->
+  <PropertyGroup>
+    <TalesWorkspaces Condition="'$(TalesWorkspaces)' == ''">$(TALES_WORKSPACES)</TalesWorkspaces>
+    <TalesBaking Condition="'$(TalesWorkspaces)' != ''">true</TalesBaking>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(TalesBaking)' == 'true'">
+    <Compile Remove="Unbaked/**" />
+    <!-- The bake tool: built (and restored) first, never referenced. -->
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../RustyTales.Bake/RustyTales.Bake.csproj"
+                      ReferenceOutputAssembly="false"
+                      Private="false"
+                      GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishAot;_IsPublishing" />
+  </ItemGroup>
+
+  <Import Project="NativeLint.targets" />
+
+  <Target Name="TalesBake" BeforeTargets="CoreCompile" Condition="'$(TalesBaking)' == 'true'">
+    <PropertyGroup>
+      <_TalesBakeDirectory>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'baked'))</_TalesBakeDirectory>
+      <_TalesDotnet>$(DOTNET_HOST_PATH)</_TalesDotnet>
+      <_TalesDotnet Condition="'$(_TalesDotnet)' == ''">dotnet</_TalesDotnet>
+    </PropertyGroup>
+    <MSBuild Projects="$(MSBuildThisFileDirectory)../RustyTales.Bake/RustyTales.Bake.csproj"
+             Targets="GetTargetPath"
+             RemoveProperties="RuntimeIdentifier;SelfContained;PublishAot;_IsPublishing">
+      <Output TaskParameter="TargetOutputs" PropertyName="_TalesBakeTool" />
+    </MSBuild>
+    <Exec Command="&quot;$(_TalesDotnet)&quot; &quot;$(_TalesBakeTool)&quot; $(TalesBakeHalf) &quot;$(_TalesBakeDirectory.TrimEnd('/\'))&quot; &quot;$(TalesWorkspaces)&quot;" />
+    <ReadLinesFromFile File="$(_TalesBakeDirectory)sources.txt">
+      <Output TaskParameter="Lines" ItemName="_TalesBakedSource" />
+    </ReadLinesFromFile>
+    <ItemGroup>
+      <Compile Include="@(_TalesBakedSource)" />
+      <Compile Include="$(_TalesBakeDirectory)Baked.g.cs" />
+      <FileWrites Include="$(_TalesBakeDirectory)Baked.g.cs;$(_TalesBakeDirectory)sources.txt;$(_TalesBakeDirectory)watch.txt" />
+    </ItemGroup>
+  </Target>
+
+  <!-- The native/ folders of what is baked, for the Game to add to
+       RustyEngineWatchPaths so `rusty dev` rebuilds on a domain edit. -->
+  <Target Name="TalesBakedWatchPaths" Returns="@(_TalesBakedWatch)" DependsOnTargets="TalesBake" Condition="'$(TalesBaking)' == 'true'">
+    <ReadLinesFromFile File="$(_TalesBakeDirectory)watch.txt">
+      <Output TaskParameter="Lines" ItemName="_TalesBakedWatch" />
+    </ReadLinesFromFile>
+  </Target>
+</Project>

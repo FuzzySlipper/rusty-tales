@@ -1,5 +1,8 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/RustyTales.Bake/RustyTales.Bake.csproj" />
+    <Project Path="src/RustyTales.Baked/RustyTales.Baked.csproj" />
+    <Project Path="src/RustyTales.Baked.Game/RustyTales.Baked.Game.csproj" />
     <Project Path="src/RustyTales.Cli/RustyTales.Cli.csproj" />
     <Project Path="src/RustyTales.Core/RustyTales.Core.csproj" />
     <Project Path="src/RustyTales.Game/RustyTales.Game.csproj" />
@@ -10,5 +13,6 @@
   <Folder Name="/tests/">
     <Project Path="tests/RustyTales.Tests/RustyTales.Tests.csproj" />
     <Project Path="tests/RustyTales.Tests.Beacons/RustyTales.Tests.Beacons.csproj" />
+    <Project Path="tests/RustyTales.Tests.Volley/RustyTales.Tests.Volley.csproj" />
   </Folder>
 </Solution>

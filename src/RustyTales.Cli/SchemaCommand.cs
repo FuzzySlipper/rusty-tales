@@ -2,6 +2,7 @@ using System.Text.Json;
 using RustyTales.Core.Authoring;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Expressions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
@@ -44,7 +45,7 @@ internal static class SchemaCommand
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--module", "--modules", "--extension"], []);
         if (error is null && parsed.Positionals.Count > 1)
         {
-            error = "Usage: tales schema [type | kits | workspace | module | expressions | operations | events | media | style | puppets | live-combat | import] | tales schema --module <path> [--modules <dir>]... [--extension <id>]...";
+            error = "Usage: tales schema [type | kits | workspace | module | expressions | operations | events | media | style | puppets | live-combat | import | domains | native] | tales schema --module <path> [--modules <dir>]... [--extension <id>]...";
         }
 
         string? moduleArg = parsed.Single("--module");
@@ -158,11 +159,16 @@ internal static class SchemaCommand
             return Domains(output, domains);
         }
 
+        if (topic == "native")
+        {
+            return Native(output, domains);
+        }
+
         DefinitionType? type = DefinitionReader.FindType(topic, domains);
         if (type is null)
         {
             string types = string.Join(", ", DefinitionReader.AllTypes(domains).Select(definition => definition.Name));
-            return output.UsageError($"'{topic}' is not a schema topic. Topics: {types}, kits, workspace, module, expressions, operations, events, gen-steps, noise, media, renderers, puppets, live-combat, import, domains.");
+            return output.UsageError($"'{topic}' is not a schema topic. Topics: {types}, kits, workspace, module, expressions, operations, events, gen-steps, noise, media, renderers, puppets, live-combat, import, domains, native.");
         }
 
         return Type(output, type, domains);
@@ -269,7 +275,7 @@ internal static class SchemaCommand
             output.WriteJson(new
             {
                 types = DefinitionReader.AllTypes(domains).Select(type => new { name = type.Name, description = type.Description }),
-                topics = new[] { "kits", "workspace", "module", "expressions", "operations", "events", "gen-steps", "noise", "media", "renderers", "puppets", "live-combat", "import", "domains" },
+                topics = new[] { "kits", "workspace", "module", "expressions", "operations", "events", "gen-steps", "noise", "media", "renderers", "puppets", "live-combat", "import", "domains", "native" },
                 scopedDiscovery = "tales schema --module <path> [--modules <dir>]... [--json]",
             });
             return TalesCli.Ok;
@@ -303,6 +309,7 @@ internal static class SchemaCommand
         output.Line("  live-combat         Script commands and JSON observations for a suspended fight.");
         output.Line("  import              Dungeon Craft (UAF) and binary FRUA (.DSN) module importers.");
         output.Line("  domains             The registered domains and what each adds: types, kinds, commands, save sections, steps.");
+        output.Line("  native              A module's own C# domain (native/), baked into Tales at build time.");
         return TalesCli.Ok;
     }
 
@@ -643,6 +650,18 @@ internal static class SchemaCommand
                             new { name = "exports", required = true, kind = "directory path", description = "Generated exported content root." },
                         },
                     },
+                    new
+                    {
+                        name = "tales",
+                        required = false,
+                        kind = "object",
+                        description = "The Tales a workspace with native module domains builds against. `tales workspace pair` writes it and the tales.mjs driver; `node tales.mjs dev|build|tales` fetches Tales at the commit and builds it with the workspace's native domains baked in.",
+                        fields = new object[]
+                        {
+                            new { name = "repository", required = true, kind = "git URL or path", description = "The rusty-tales repository to fetch from." },
+                            new { name = "commit", required = true, kind = "40-character commit ID", description = "The exact Tales commit the workspace builds against." },
+                        },
+                    },
                 },
                 editableDirectories = RustyTales.Kernel.Modules.Workspace.EditableDirectoryNames,
                 generatedDirectories = new[] { ".tales/staged", "exports" },
@@ -651,6 +670,7 @@ internal static class SchemaCommand
                     new { name = "workspace build", description = "Validate each explicit authored module and replace staging with its runtime files." },
                     new { name = "workspace export", description = "Build first, then pack each staged module independently into exports as an Engine container." },
                     new { name = "workspace install", description = "Build first, then pack each staged module into the Game's module library, where the title screen's Refresh finds it." },
+                    new { name = "workspace pair", description = "Record the Tales commit the workspace builds against (this tales's own, or --commit) and write the tales.mjs driver." },
                 },
                 example = System.Text.Json.JsonDocument.Parse(WorkspaceExample).RootElement,
             });
@@ -665,6 +685,9 @@ internal static class SchemaCommand
         output.Line("    modules (required): explicit module source directories; canon, prompts and art stay outside them.");
         output.Line("    staging (required): generated clean staging directory, commonly .tales/staged.");
         output.Line("    exports (required): generated exported container directory, commonly exports.");
+        output.Line("  tales (optional): { \"repository\", \"commit\" }, the Tales a workspace with native domains builds against.");
+        output.Line("    `tales workspace pair [<path>]` records this tales's own commit and writes tales.mjs; `node tales.mjs dev` then");
+        output.Line("    fetches Tales at that commit into .tales/rusty-tales and runs the Game with the workspace baked in (`tales schema native`).");
         output.Line("Run `tales workspace build` to validate and stage only authoring.modules; run `tales workspace export` to pack each staged module independently, or `tales workspace install` to pack them into the Game's module library.");
         output.Line("Build reports included runtime files and unresolved dependencies as JSON. A generated root must stay outside module sources and editable roots before it can be cleaned.");
         output.Line();
@@ -675,6 +698,83 @@ internal static class SchemaCommand
         output.Line(WorkspaceExample.Trim());
         return TalesCli.Ok;
     }
+
+    private static int Native(Output output, DomainRegistry domains)
+    {
+        List<ITalesDomain> baked = domains.Domains.Skip(TalesDomains.BuiltIn.Count).ToList();
+        string[] text =
+        [
+            "A module may carry its own C# domain in its native/ folder: rules too heavy or too structural for data",
+            "and scripts (procedural generation, tactical or world simulation). Tales bakes it in at build time; nothing",
+            "loads code at run time. Declare it in module.json:",
+            "",
+            "  \"native\": { \"domain\": \"Volley.Native.VolleyDomain\", \"game\": \"Volley.Native.Game.VolleyRenderers\", \"sdk\": \"^0.1.0\" }",
+            "",
+            "  domain (required): the class in native/ implementing RustyTales.Sdk.ITalesDomain, with a public no-argument",
+            "    constructor. Its Register(DomainRegistration) adds definition types and checks, save sections, commands and",
+            "    gates, facts, projection slices, clock steps, script surface, generator steps, renderer kinds and a spatial",
+            "    world, the same contracts the built-in domains fill (`tales schema domains` lists them).",
+            "  game (optional): a static class in native/game/ with `public static void Register(RendererRegistry renderers)`,",
+            "    adding the Engine renderer for each renderer kind the domain declares. Only the Game compiles native/game/;",
+            "    it may use Rusty.Engine and RustyTales.Presentation.Scene. The Game won't start if a declared kind has no renderer.",
+            "  sdk (optional): the RustyTales.Sdk versions the domain is written for; recorded, not yet checked.",
+            "",
+            "native/ (outside native/game/) compiles against RustyTales.Sdk and the Kernel only, into RustyTales.Baked, which",
+            "both `tales` and the Game register. Its sources are part of the module, in its bundle and its identity, so a save",
+            "notes a changed domain as a changed module; the domain's own save section carries its version.",
+            "A determinism lint (RS0030, BannedApiAnalyzers) refuses System.Random, the wall clock (DateTime.Now, Stopwatch),",
+            "threads and tasks, and System.IO file access in baked code: use the context's dice, the generator layer's Random,",
+            "the Kernel clock, and definitions and save sections.",
+            "",
+            "Baking: build Tales with TalesWorkspaces (MSBuild) or TALES_WORKSPACES (environment) naming authoring workspaces,",
+            "separated like PATH. Each authored module (tales.json authoring.modules) that declares native is baked, and",
+            "the Game serves the same workspaces' modules:",
+            "  dotnet build src/RustyTales.Cli -p:TalesWorkspaces=<workspace>      a baked tales",
+            "  TALES_WORKSPACES=<workspace> rusty dev                               a baked Game; it rebuilds on native/ edits",
+            "A consumer repository records the Tales commit it builds against with `tales workspace pair <workspace>` and",
+            "builds from its own side with `node tales.mjs dev | build | tales ...` (`tales schema workspace`).",
+            "A module whose domain this build lacks doesn't load: module validation names it (native.not-baked) and says how to bake it.",
+        ];
+        if (output.Json)
+        {
+            output.WriteJson(new
+            {
+                name = "native",
+                manifest = new
+                {
+                    field = "native",
+                    fields = new object[]
+                    {
+                        new { name = "domain", required = true, kind = "C# type name", description = "The class in native/ implementing ITalesDomain." },
+                        new { name = "game", required = false, kind = "C# type name", description = "The static class in native/game/ whose Register(RendererRegistry) adds the Engine renderers for the domain's renderer kinds." },
+                        new { name = "sdk", required = false, kind = "version range", description = "The RustyTales.Sdk versions the domain is written for; recorded, not yet checked." },
+                    },
+                    example = System.Text.Json.JsonDocument.Parse(NativeExample).RootElement,
+                },
+                baked = baked.Select(domain => new { id = domain.Id, type = domain.GetType().FullName, description = domain.Description }),
+                text,
+            });
+            return TalesCli.Ok;
+        }
+
+        foreach (string line in text)
+        {
+            output.Line(line);
+        }
+
+        output.Line();
+        output.Line(baked.Count == 0 ? "This build bakes in no native domains." : "This build bakes in:");
+        foreach (ITalesDomain domain in baked)
+        {
+            output.Line($"  {domain.Id,-19} {domain.GetType().FullName}: {domain.Description}");
+        }
+
+        return TalesCli.Ok;
+    }
+
+    private const string NativeExample = """
+        { "domain": "Volley.Native.VolleyDomain", "game": "Volley.Native.Game.VolleyRenderers", "sdk": "^0.1.0" }
+        """;
 
     private static int Operations(Output output)
     {

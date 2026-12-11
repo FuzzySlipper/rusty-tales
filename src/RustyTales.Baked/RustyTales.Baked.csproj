@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The native module domains this build bakes in: each baked module's
+       native/ sources (outside native/game/), compiled against the Sdk, and
+       the generated BakedDomains list both the tales CLI and the Game
+       register. With nothing baked it holds the empty list in Unbaked/.
+       See Baking.targets. -->
+  <PropertyGroup>
+    <RootNamespace>RustyTales.Baked</RootNamespace>
+    <TalesBakeHalf>domains</TalesBakeHalf>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../RustyTales.Sdk/RustyTales.Sdk.csproj" />
+  </ItemGroup>
+
+  <Import Project="Baking.targets" />
+</Project>

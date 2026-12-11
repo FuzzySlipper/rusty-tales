@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "id": "volley",
+  "kind": "ruleset",
+  "version": "0.1.0",
+  "title": "Volley",
+  "requires": [],
+  "provenance": "Original test content for Rusty Tales' baked native domains.",
+  "native": {
+    "domain": "Volley.Native.VolleyDomain",
+    "game": "Volley.Native.Game.VolleyRenderers",
+    "sdk": "^0.1.0"
+  }
+}

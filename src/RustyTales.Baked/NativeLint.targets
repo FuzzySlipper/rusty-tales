@@ -1,0 +1,11 @@
+<Project>
+  <!-- The determinism lint on native module domain code: it doesn't reach
+       unseeded randomness, the wall clock, threads or the file system
+       (BannedSymbols.txt says what to use instead). RS0030 reports a use, and
+       TreatWarningsAsErrors fails the build. It is a lint for honest code, not
+       a sandbox. Baking.targets imports it for the baked assemblies. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="4.14.0" PrivateAssets="all" />
+    <AdditionalFiles Include="$(MSBuildThisFileDirectory)BannedSymbols.txt" />
+  </ItemGroup>
+</Project>

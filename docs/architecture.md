@@ -33,9 +33,21 @@ wrong way doesn't build.
 | `RustyTales.Core` | `Kernel`, `Sdk` | The RPG: definitions, rules, characters, combat, campaigns and RPG authoring, and the built-in domains (`Domains/`). Files here keep their `RustyTales.Core.*` namespaces. |
 | `RustyTales.Presentation` | `Rusty.Engine`, `Kernel`, `Sdk`, `Core` | Engine renderers the Game composes: the scene's renderer contracts and registry (`Scene/`), area meshes, sprites, pictures and vignettes, VDTM and rigged glTF figures, prefabs, socket attachments, environmental FX, the combat scene and its choreography, the paperdoll and the FX preview stage. Its reference to `Core` is temporary: the renderers read `CampaignRunner`, `CampaignState`, `CombatObservation`, `AreaMap`, `RuleSet` and definitions directly until rendering moves onto Kernel and Sdk contracts. |
 
-`RustyTales.Cli` references `Core`; `RustyTales.Game` references `Core` and
-`Presentation`. `tests/RustyTales.Tests.Beacons` references only the Sdk: it
+Baked native module domains (see [Domains](#domains)) add two:
+
+| Assembly | References | Holds |
+| --- | --- | --- |
+| `RustyTales.Baked` | `Sdk` | Each baked module's `native/` sources (outside `native/game/`) and the generated `BakedDomains` list (`All`, `Modules`). With nothing baked it compiles `Unbaked/BakedDomains.cs`, an empty list. |
+| `RustyTales.Baked.Game` | `Baked`, `Presentation` | Each baked module's `native/game/` renderers and the generated `BakedRenderers.Register`; empty (`Unbaked/`) with nothing baked. |
+
+`RustyTales.Cli` references `Core` and `Baked`; `RustyTales.Game` references
+`Core`, `Presentation` and `Baked.Game`. `RustyTales.Bake` is the build tool
+that writes the baked lists (it references only the Kernel, and nothing
+references its output). `tests/RustyTales.Tests.Beacons` references only the Sdk: it
 is the test domain that proves the contracts need nothing from Core.
+`tests/RustyTales.Tests.Volley` compiles the volley fixture workspace's native
+domain (`tests/Fixtures/volley-workspace`) for the tests, the way a bake
+does.
 
 Some generic machinery still lives in Core because it closes over RPG names.
 Domains already add to it through the registry; what stays, and why:
@@ -111,7 +123,9 @@ subject, description))`, so module validation and `tales schema renderers`
 know it without the Engine (`RendererKinds.All(domains)`: the built-in kinds,
 then the declared ones; declaring a built-in name is refused). The Game then
 registers the factory that draws it with `RendererRegistry.AddArea` or
-`AddFigure`. Both halves meet in `src/RustyTales.Game/GameComposition.cs`:
+`AddFigure`. A baked module's `native/game/` class does the second half
+(`BakedRenderers`, see [Baked native domains](#baked-native-domains)).
+Both halves meet in `src/RustyTales.Game/GameComposition.cs`:
 its `Domains` are what `ModuleLibrary` loads modules under, and its
 `Renderers()` are what `SceneView` draws with. `SceneView` checks them
 against each other when it opens (`RendererRegistry.CheckAgainst`): a
@@ -267,8 +281,11 @@ state section, gate, projection key, generator step, script root, function
 or operation, world), and flattens what they added. `TalesDomains`
 (`src/RustyTales.Core/Domains/TalesDomains.cs`) lists the built-in domains,
 `GenerationDomain`, `GridWorldDomain` and `VaultDomain`, and `Build(added)`
-appends baked domains after them. `ModuleLoader.Load`, `TalesCli.Run` and the
-Game take a registry; without one they use `TalesDomains.Default`. The
+appends baked domains after them: the CLI and the Game register
+`TalesDomains.Build(BakedDomains.All)`, the native module domains the build
+bakes in (see [Baked native domains](#baked-native-domains)).
+`ModuleLoader.Load` and `TalesCli.Run` take a registry; without one they use
+`TalesDomains.Default`. The
 `RuleSet` a load builds carries its registry (`RuleSet.Domains`), so a save,
 a runner or a generator reads the one that loaded the modules.
 
@@ -334,6 +351,51 @@ gameplay time too (`IGameplayTimeService.Hold`, then `RunRealtime`). The
 one `wait <steps × step_ms>ms` record before the next command, so `tales
 replay export` gives a script that reaches every command at the same step.
 Each record carries the step it applied at (`step`).
+
+### Baked native domains
+
+A module's own C# domain lives in its `native/` folder and is named by
+`module.json` (`"native": { "domain", "game", "sdk" }`, read into
+`ModuleNative` by the Kernel's `ManifestReader`). A build bakes it in:
+
+- `src/RustyTales.Baked/Baking.targets` reads `TalesWorkspaces`, which
+  defaults to `$(TALES_WORKSPACES)`. When it is set, a target before
+  `CoreCompile` runs `RustyTales.Bake` (a `ProjectReference` that is built,
+  never referenced), which reads each workspace's `tales.json` and authored
+  module manifests with the Kernel's own `Workspace` and `ManifestReader`, and
+  writes `Baked.g.cs` (the registration list), `sources.txt` and `watch.txt`
+  under `obj/…/baked/`, rewriting only what changed. The target adds the
+  listed sources and the list to `Compile`. Without it, `Unbaked/` compiles.
+- `RustyTales.Baked` compiles each module's `native/` outside `native/game/`
+  against the Sdk and lists `new global::<domain>()` in `BakedDomains.All`;
+  `RustyTales.Baked.Game` compiles `native/game/` against `Presentation` and
+  lists each `game` class's `Register(renderers)` in `BakedRenderers`.
+- `NativeLint.targets` adds `Microsoft.CodeAnalysis.BannedApiAnalyzers` with
+  `BannedSymbols.txt` (unseeded randomness, the wall clock, threads and
+  tasks, `System.IO` files) to both.
+- The CLI's `Program` passes `TalesDomains.Build(BakedDomains.All)` to
+  `TalesCli.Run`; `GameComposition` registers the same domains and adds
+  `BakedRenderers` to the Game's renderers, which the scene checks against
+  them. The Game's `TalesWatchBakedSources` target adds each baked `native/`
+  folder to `RustyEngineWatchPaths`, so `rusty dev` rebuilds on a domain edit.
+- `ModuleLoader` checks, once modules resolve, that every module declaring
+  `native` has its domain registered (`NativeDomains`, by the domain class's
+  full name) and otherwise stops with `native.not-baked` and the commands
+  that bake it. `WorkspaceBuilder` loads authored modules under the registry
+  it is given, so `tales workspace build` and the Game's `TALES_WORKSPACES`
+  repacking see baked domains.
+- `native/` stays in the module's bundle and identity, and the definition
+  reader skips it, like `source/`.
+
+A consumer repository records the Tales it builds against in its
+`tales.json` (`"tales": { "repository", "commit" }`, `TalesPairing`), written
+with the `tales.mjs` driver by `tales workspace pair`
+(`src/RustyTales.Cli/Pairing/`); the CLI stamps its own commit and origin into
+its assembly metadata at build. `tests/Fixtures/volley-workspace` is the
+fixture: a Rifles-shaped `volley` ruleset whose domain adds the `firearm`
+type, `load` and `fire`, the `volley` save section, the `volley_trenches`
+generator step and the `volley_rank` figure kind (drawn in `native/game/`).
+`tests/Fixtures/lint-workspace` holds code the lint must refuse.
 
 ### The spatial seam
 

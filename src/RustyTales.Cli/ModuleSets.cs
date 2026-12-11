@@ -19,10 +19,10 @@ internal static class ModuleSets
     }
 
     /// <summary>Builds an authoring workspace with the same Engine content service the CLI uses for module loads.</summary>
-    public static WorkspaceBuildResult BuildWorkspace(Workspace workspace)
+    public static WorkspaceBuildResult BuildWorkspace(Workspace workspace, DomainRegistry domains)
     {
         using EngineTestHost host = EngineTestHost.Create();
-        return host.Call(engine => WorkspaceBuilder.Build(workspace, new CliContainerOpener(engine.Content)));
+        return host.Call(engine => WorkspaceBuilder.Build(workspace, new CliContainerOpener(engine.Content), domains));
     }
 
     /// <summary>The extension IDs given with <c>--extension</c>, which may repeat or list several: <c>--extension a,b</c>.</summary>

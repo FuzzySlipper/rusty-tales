@@ -1,0 +1,27 @@
+T:System.Random; Gameplay randomness is seeded: use the dice the DomainContext gives (context.Dice) or the generator layer's Random.
+P:System.Random.Shared; Gameplay randomness is seeded: use the dice the DomainContext gives (context.Dice) or the generator layer's Random.
+T:System.Security.Cryptography.RandomNumberGenerator; Gameplay randomness is seeded: use the dice the DomainContext gives (context.Dice) or the generator layer's Random.
+P:System.DateTime.Now; Results can't depend on the wall clock: read time from the Kernel clock or campaign state.
+P:System.DateTime.UtcNow; Results can't depend on the wall clock: read time from the Kernel clock or campaign state.
+P:System.DateTime.Today; Results can't depend on the wall clock: read time from the Kernel clock or campaign state.
+P:System.DateTimeOffset.Now; Results can't depend on the wall clock: read time from the Kernel clock or campaign state.
+P:System.DateTimeOffset.UtcNow; Results can't depend on the wall clock: read time from the Kernel clock or campaign state.
+T:System.TimeProvider; Results can't depend on the wall clock: read time from the Kernel clock or campaign state.
+T:System.Diagnostics.Stopwatch; Results can't depend on the wall clock: read time from the Kernel clock or campaign state.
+P:System.Environment.TickCount; Results can't depend on the wall clock: read time from the Kernel clock or campaign state.
+P:System.Environment.TickCount64; Results can't depend on the wall clock: read time from the Kernel clock or campaign state.
+T:System.Threading.Thread; A domain runs on the host's one update path: don't start threads or tasks.
+T:System.Threading.ThreadPool; A domain runs on the host's one update path: don't start threads or tasks.
+T:System.Threading.Timer; A domain runs on the host's one update path: register a ClockStep instead of a timer.
+T:System.Threading.Tasks.Parallel; A domain runs on the host's one update path: don't start threads or tasks.
+M:System.Threading.Tasks.Task.Run``1(System.Func{``0}); A domain runs on the host's one update path: don't start threads or tasks.
+M:System.Threading.Tasks.Task.Run(System.Action); A domain runs on the host's one update path: don't start threads or tasks.
+M:System.Threading.Tasks.Task.Run(System.Action,System.Threading.CancellationToken); A domain runs on the host's one update path: don't start threads or tasks.
+M:System.Threading.Tasks.Task.Run(System.Func{System.Threading.Tasks.Task}); A domain runs on the host's one update path: don't start threads or tasks.
+M:System.Threading.Tasks.Task.Run``1(System.Func{System.Threading.Tasks.Task{``0}}); A domain runs on the host's one update path: don't start threads or tasks.
+P:System.Threading.Tasks.Task.Factory; A domain runs on the host's one update path: don't start threads or tasks.
+T:System.IO.File; A domain reads module content through its definitions and state through the Kernel, not the file system.
+T:System.IO.Directory; A domain reads module content through its definitions and state through the Kernel, not the file system.
+T:System.IO.FileInfo; A domain reads module content through its definitions and state through the Kernel, not the file system.
+T:System.IO.DirectoryInfo; A domain reads module content through its definitions and state through the Kernel, not the file system.
+T:System.IO.FileStream; A domain reads module content through its definitions and state through the Kernel, not the file system.

@@ -1,5 +1,6 @@
 using RustyTales.Core.Authoring;
 using RustyTales.Kernel.Modules;
+using RustyTales.Sdk;
 
 namespace RustyTales.Cli;
 
@@ -8,12 +9,12 @@ internal sealed record WorkspaceExport(ModuleManifest Module, string Container);
 /// <summary><c>tales workspace</c>: create and discover an authoring workspace.</summary>
 internal static class WorkspaceCommand
 {
-    public static int Run(IEnumerable<string> args, Output output, string workingDirectory)
+    public static int Run(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
-        (Arguments parsed, string? error) = Arguments.Parse(args, ["--kit", "--id", "--title"], []);
+        (Arguments parsed, string? error) = Arguments.Parse(args, ["--kit", "--id", "--title", "--commit", "--repository"], []);
         if (error is null && parsed.Positionals.Count == 0)
         {
-            error = "Usage: tales workspace new <dir> [--kit <id>] [--id <campaign-id>] [--title <title>] | inspect [<path>] | build [<path>] | export [<path>] | install [<path>]";
+            error = "Usage: tales workspace new <dir> [--kit <id>] [--id <campaign-id>] [--title <title>] | inspect [<path>] | build [<path>] | export [<path>] | install [<path>] | pair [<path>] [--commit <sha>] [--repository <url>]";
         }
 
         if (error is not null)
@@ -27,14 +28,20 @@ internal static class WorkspaceCommand
             return output.UsageError($"--kit, --id and --title only apply to `tales workspace new`.");
         }
 
+        if (command != "pair" && (parsed.Single("--commit") is not null || parsed.Single("--repository") is not null))
+        {
+            return output.UsageError("--commit and --repository only apply to `tales workspace pair`.");
+        }
+
         return command switch
         {
             "new" => New(parsed, output, workingDirectory),
             "inspect" => Inspect(parsed.Positionals.Skip(1), output, workingDirectory),
-            "build" => Build(parsed.Positionals.Skip(1), output, workingDirectory),
-            "export" => Export(parsed.Positionals.Skip(1), output, workingDirectory, install: false),
-            "install" => Export(parsed.Positionals.Skip(1), output, workingDirectory, install: true),
-            _ => output.UsageError($"Unknown workspace command '{command}'. Use new, inspect, build, export or install."),
+            "build" => Build(parsed.Positionals.Skip(1), output, workingDirectory, domains),
+            "export" => Export(parsed.Positionals.Skip(1), output, workingDirectory, domains, install: false),
+            "install" => Export(parsed.Positionals.Skip(1), output, workingDirectory, domains, install: true),
+            "pair" => Pair(parsed, output, workingDirectory),
+            _ => output.UsageError($"Unknown workspace command '{command}'. Use new, inspect, build, export, install or pair."),
         };
     }
 
@@ -59,6 +66,44 @@ internal static class WorkspaceCommand
         return output.WorkspaceCreated(workspace, diagnostics, kitId is null ? null : GenreKits.Find(kitId));
     }
 
+    /// <summary>
+    /// Records in the workspace's <c>tales.json</c> the Tales commit it builds
+    /// against (this CLI's own, unless <c>--commit</c> says), and writes the
+    /// <c>tales.mjs</c> driver that builds and runs the workspace on it.
+    /// </summary>
+    private static int Pair(Arguments parsed, Output output, string workingDirectory)
+    {
+        string[] values = parsed.Positionals.Skip(1).ToArray();
+        if (values.Length > 1)
+        {
+            return output.UsageError("Usage: tales workspace pair [<path>] [--commit <sha>] [--repository <url>]");
+        }
+
+        string? commit = parsed.Single("--commit") ?? TalesBuild.Commit;
+        string? repository = parsed.Single("--repository") ?? TalesBuild.Repository;
+        if (commit is null || repository is null)
+        {
+            return output.UsageError("This tales wasn't built from a git checkout, so it can't tell which Tales to record: pass --commit <sha> and --repository <url>.");
+        }
+
+        if (!TalesPairing.IsCommit(commit))
+        {
+            return output.UsageError($"'{commit}' is not a full 40-character lowercase commit ID.");
+        }
+
+        List<ModuleDiagnostic> diagnostics = [];
+        string path = values.Length == 0 ? workingDirectory : Path.GetFullPath(values[0], workingDirectory);
+        Workspace? workspace = Workspace.Find(path, diagnostics);
+        if (workspace is null || diagnostics.Count > 0)
+        {
+            return output.WorkspacePaired(null, null, diagnostics);
+        }
+
+        TalesPairing pairing = new(repository, commit);
+        WorkspacePairing.Write(workspace, pairing);
+        return output.WorkspacePaired(workspace, pairing, diagnostics);
+    }
+
     private static int Inspect(IEnumerable<string> positionals, Output output, string workingDirectory)
     {
         string[] values = positionals.ToArray();
@@ -73,7 +118,7 @@ internal static class WorkspaceCommand
         return output.WorkspaceInspected(inspection, diagnostics);
     }
 
-    private static int Build(IEnumerable<string> positionals, Output output, string workingDirectory)
+    private static int Build(IEnumerable<string> positionals, Output output, string workingDirectory, DomainRegistry domains)
     {
         string[] values = positionals.ToArray();
         if (values.Length > 1)
@@ -89,7 +134,7 @@ internal static class WorkspaceCommand
             return output.WorkspaceBuilt(null, diagnostics);
         }
 
-        WorkspaceBuildResult result = ModuleSets.BuildWorkspace(workspace);
+        WorkspaceBuildResult result = ModuleSets.BuildWorkspace(workspace, domains);
         return output.WorkspaceBuilt(result, diagnostics);
     }
 
@@ -98,7 +143,7 @@ internal static class WorkspaceCommand
     /// directory, or with <paramref name="install"/> into the Game's module
     /// library, replacing the same versions installed before.
     /// </summary>
-    private static int Export(IEnumerable<string> positionals, Output output, string workingDirectory, bool install)
+    private static int Export(IEnumerable<string> positionals, Output output, string workingDirectory, DomainRegistry domains, bool install)
     {
         string step = install ? "install" : "export";
         string[] values = positionals.ToArray();
@@ -115,7 +160,7 @@ internal static class WorkspaceCommand
             return output.WorkspaceExported(null, [], diagnostics, step);
         }
 
-        WorkspaceBuildResult result = ModuleSets.BuildWorkspace(workspace);
+        WorkspaceBuildResult result = ModuleSets.BuildWorkspace(workspace, domains);
         if (!result.IsValid)
         {
             return output.WorkspaceExported(result, [], diagnostics, step);

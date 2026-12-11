@@ -52,11 +52,15 @@ using the CLI**, not someone working in a visual editor. So:
 | `src/RustyTales.Sdk/` | The domain contracts every domain registers against (definition types and kinds, reader and set checks, state sections, commands and gates, facts, projection slices, clock steps, script surface, generator steps, the spatial world) and the `DomainRegistry`. References only `Kernel`, whose types the contracts name. A baked native module domain compiles against it. |
 | `src/RustyTales.Kernel/` | Platform infrastructure: module manifests, kinds, versions, resolution, sources, containers, fetching and the `tales.json` workspace; the expression language; deterministic RNG (`ITalesRandom`, `DeterministicRandom`, `DiceRoller`); `IStateStore`; grid topology and search; the generator canvas, random scopes and noises; definition shapes (`DefinitionType`, `IDefinition`, generic field kinds); the `PlayFact` base. References nothing: no RPG type, no `Rusty.Engine`, host or UI dependency. |
 | `src/RustyTales.Core/` | The RPG over the Kernel: definitions and their checks, module set loading, operations, ruleset interpretation, characters/stable, combat, campaign/event runtime, saves (`SaveSlots`, `CharacterStableStore`), RPG authoring and the built-in domains (`Domains/`: generation steps, the grid world, the vault). Zero `Rusty.Engine`, host or UI dependency. Some generic machinery is still here because its vocabulary is closed over RPG names; [docs/architecture.md](docs/architecture.md#assemblies) lists it. |
+| `src/RustyTales.Bake/` | The build step that bakes native module domains: reads the workspaces `TalesWorkspaces` names and writes the generated registration list and source lists. |
+| `src/RustyTales.Baked/` | The native module domains a build bakes in (each baked module's `native/`, compiled against the Sdk) and the generated `BakedDomains` list the CLI and the Game register; `Baking.targets` and the determinism lint (`BannedSymbols.txt`) live here. Empty unless a build names workspaces. |
+| `src/RustyTales.Baked.Game/` | The Game half of baked domains: each module's `native/game/` renderers and the generated `BakedRenderers` list. Only the Game references it. |
 | `src/RustyTales.Cli/` | `tales` commands. Thin: parse arguments, call Core, print results. No rules logic. Uses the Kernel's `DeterministicRandom.Shared` directly; keeps a small `EngineBridge` strictly for `.rpak` container reads and Engine `--store` save slots (until standalone `.rpak` support lands in `rusty-engine` #11155). |
 | `src/RustyTales.Game/` | The Engine product: thin Engine adapters (`EngineAdapters.cs`), module bundles, Engine update/input, the session, hosting and recording, persistence and projections over Core, and the renderers that read the session itself (`Presentation/SceneView.cs`, `GameAudio.cs`, `GameVideo.cs`). |
 | `src/RustyTales.Presentation/` | Engine renderers the Game composes: area meshes, sprites, pictures, vignettes, VDTM figures, prefabs, attachments, FX and the combat scene. References `Rusty.Engine`, `Kernel` and `Sdk`, and `Core` for now, until rendering reads Kernel and Sdk contracts. |
 | `src/ui/` | DOM companion. Observes projections and submits intents; it owns no game state. |
 | `modules/<id>/` | First-party module sources, each with `module.json`, provenance and, for adapted content, its licence. |
+| `modules/<id>/native/` | A module's own C# domain, baked into Tales at build time (`native/game/`: its Game renderers). Part of the module and its identity. |
 | `modules/<id>/source/` | What made that module but doesn't run: generation prompts and scripts, source paintings, rig workspaces, with a `README.md` on regenerating the runtime files. Never loaded or referenced. |
 | `tests/` | Focused checks and golden transcripts. |
 | `scripts/` | Small agent helpers that drive external tools, such as `playtest-clip.sh` for in-game video. |
@@ -84,15 +88,28 @@ desktop Game and any future web client produce identical seeded rolls and saves.
   checks, state sections in saves, commands, facts and projections, clock
   phases, script surface and generator steps, and the spatial world. Nothing
   bypasses Kernel state, saves, commands or facts.
-- Which tiers exist yet: data and the expression language, and the
-  registered domain contracts, which Core's built-in domains (generator steps,
-  the grid world, the vault) fill; [docs/architecture.md](docs/architecture.md#domains)
-  lists them and what reads each. Bounded TypeScript scripts and native module
-  domains baked into Tales at build time against `RustyTales.Sdk` are planned
-  and not built, so today no module carries or loads code, and new primitive
-  behavior (an operation, an expression function, a combat hook) goes into
-  Core, and only when a real module needs it. A native domain is baked into
-  the one Tales host and CLI, never loaded at run time.
+- Which tiers exist: data and the expression language; native module domains
+  baked into Tales at build time; bounded TypeScript scripts are planned
+  (task 11540) and not built. A native domain lives in its module's
+  `native/` folder (`"native": { "domain": ... }` in `module.json`), compiles
+  against `RustyTales.Sdk` only (`native/game/`, its Engine renderers, against
+  the Game's renderer contracts), and registers through `ITalesDomain` like the
+  built-in domains (generator steps, the grid world, the vault;
+  [docs/architecture.md](docs/architecture.md#domains) lists them). A build
+  bakes the native modules of the workspaces `TalesWorkspaces` or
+  `TALES_WORKSPACES` names into the one Tales host and the one `tales`
+  CLI, from a generated list; nothing is discovered or loaded at run time,
+  and a normal build bakes nothing. `tales schema native` explains it.
+- Native domain code keeps to the Sdk surface and stays deterministic: the
+  `BannedApiAnalyzers` lint refuses `System.Random`, the wall clock, threads
+  and `System.IO` file access in baked code. Use the context's dice, the
+  generator layer's `Random`, definitions and save sections. It is a lint,
+  not a sandbox.
+- Where a mechanism belongs: a rule a real module needs and others could use
+  is a Core primitive (an operation, an expression function, a combat hook)
+  or a built-in domain, added here when the module needs it; a mechanism only
+  one consumer has (Rifles' musket drill, Crawler's place graph) is that
+  module's native domain, in its own repository.
 - A module references only the modules listed in its own `requires`, using
   `module:id`. Changing another module's definition takes an explicit `patch`.
   Asset references are logical IDs, never file paths.
@@ -181,6 +198,16 @@ deliberately: read the release notes it lists, then run the checks below.
 Don't make an adjacent Engine checkout a build dependency, and don't modify
 one as part of work here.
 
+A consumer repository whose modules carry native domains (`rusty-rifles`,
+`rusty-crawler`, `rusty-underworld`) builds on Tales' Engine pin, not its
+own: its `tales.json` records the Tales commit it builds against
+(`tales workspace pair`), and `node tales.mjs dev|build|tales` fetches that
+commit and builds the Tales Game and CLI with the workspace baked in. When a
+consumer needs a newer Engine than Tales pins, the pin moves in Tales first
+(`rusty update` here, with its checks), and the consumer pairs with that
+Tales commit. Never build Tales against a sibling checkout with no recorded
+commit.
+
 If a mechanism is missing, verify the safe API, name the blocked behavior and
 upstream owner, and file or link one narrow Engine request when that's
 authorized. Stop that slice and continue independent work. Track open gaps as
@@ -224,6 +251,14 @@ Run what covers the change. The checks are:
 dotnet test tests/RustyTales.Tests
 dotnet run --project src/RustyTales.Cli -- module validate modules/<id>
 rusty build --project src/RustyTales.Game/RustyTales.Game.csproj
+```
+
+When you change baking, the Sdk or a contract a native domain fills, also
+build a baked `tales` from the fixture workspace (the default build bakes
+nothing):
+
+```bash
+dotnet build src/RustyTales.Cli -p:TalesWorkspaces=tests/Fixtures/volley-workspace
 ```
 
 Golden transcripts live in `tests/RustyTales.Tests/Golden/`. After an

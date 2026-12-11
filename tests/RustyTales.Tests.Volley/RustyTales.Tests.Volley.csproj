@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The volley fixture workspace's native domain
+       (tests/Fixtures/volley-workspace/modules/volley/native/), compiled here
+       for the tests the way a bake compiles it: the domain against the Sdk,
+       native/game/ against the Game's renderer contracts, under the same
+       determinism lint. A real bake (TalesWorkspaces) compiles the same files
+       into RustyTales.Baked and RustyTales.Baked.Game instead. -->
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../Fixtures/volley-workspace/modules/volley/native/**/*.cs" />
+    <ProjectReference Include="../../src/RustyTales.Sdk/RustyTales.Sdk.csproj" />
+    <ProjectReference Include="../../src/RustyTales.Presentation/RustyTales.Presentation.csproj" />
+  </ItemGroup>
+
+  <Import Project="../../src/RustyTales.Baked/NativeLint.targets" />
+</Project>

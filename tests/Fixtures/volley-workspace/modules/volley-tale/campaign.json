@@ -1,0 +1,6 @@
+[
+  { "type": "campaign", "id": "volley_tale", "name": "Volley Tale", "start": { "area": "field", "entry": "muster" }, "party": { "min": 1, "max": 4 }, "starting_party": ["sergeant"] },
+  { "type": "area", "id": "field", "name": "The trench field", "generate": { "generator": "trenches", "seed": 7, "instance": "field" } },
+  { "type": "npc", "id": "sergeant", "character": { "name": "Sergeant", "creation": "volley:recruit", "levels": [{ "class": "volley:musketeer", "gain": 8 }], "experience": 0,
+    "attributes": { "str": 12 }, "tracks": { "hit_points": { "current": 8, "max": 8 } }, "balances": {}, "equipment": [], "conditions": [] } }
+]

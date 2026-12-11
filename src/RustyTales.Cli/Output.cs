@@ -120,6 +120,36 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
         return ok ? TalesCli.Ok : TalesCli.Invalid;
     }
 
+    public int WorkspacePaired(Workspace? workspace, TalesPairing? pairing, IReadOnlyList<ModuleDiagnostic> diagnostics)
+    {
+        bool ok = workspace is not null && pairing is not null && diagnostics.Count == 0;
+        if (json)
+        {
+            WriteJson(new
+            {
+                ok,
+                workspace = workspace is null ? null : Display(workspace.RootDirectory),
+                tales = pairing is null ? null : new { repository = pairing.Repository, commit = pairing.Commit },
+                driver = workspace is null ? null : Display(Path.Combine(workspace.RootDirectory, WorkspacePairing.DriverName)),
+                diagnostics = diagnostics.Select(ToJson),
+            });
+        }
+        else if (ok)
+        {
+            writer.WriteLine($"{Display(workspace!.ManifestPath)} now builds against Tales {pairing!.Commit} ({pairing.Repository}).");
+            writer.WriteLine($"  {Display(Path.Combine(workspace.RootDirectory, WorkspacePairing.DriverName))} builds and runs it from the workspace:");
+            writer.WriteLine("    node tales.mjs dev        the Game, with the workspace's native domains baked in and its modules served");
+            writer.WriteLine("    node tales.mjs tales ...  the baked tales CLI");
+            writer.WriteLine($"  Tales is fetched into {WorkspacePairing.CheckoutDirectory} (ignored by git); TALES_SOURCE=<checkout> uses one of yours instead.");
+        }
+        else
+        {
+            WriteDiagnostics(diagnostics);
+        }
+
+        return ok ? TalesCli.Ok : TalesCli.Invalid;
+    }
+
     public int WorkspaceInspected(WorkspaceInspection? inspection, IReadOnlyList<ModuleDiagnostic> diagnostics)
     {
         bool ok = inspection is not null && diagnostics.Count == 0;
@@ -156,7 +186,8 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
                     string identity = module.Manifest is null
                         ? "(manifest unavailable)"
                         : $"{module.Manifest.Id} {module.Manifest.Version} ({ModuleKinds.Name(module.Manifest.Kind)})";
-                    writer.WriteLine($"  {identity}  {Display(module.Path)}");
+                    string native = module.Manifest?.Native is ModuleNative domain ? $"  native {domain.Domain}" : string.Empty;
+                    writer.WriteLine($"  {identity}  {Display(module.Path)}{native}");
                 }
 
                 writer.WriteLine($"Staging: {Display(authoring.StagingDirectory)}");
@@ -167,6 +198,9 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
                 writer.WriteLine("Authoring: not configured (modules-only workspace).");
             }
 
+            writer.WriteLine(workspace.Tales is TalesPairing tales
+                ? $"Tales: {tales.Commit} ({tales.Repository}); `node tales.mjs dev` builds and runs on it."
+                : "Tales: not paired (a workspace with native domains records its Tales with `tales workspace pair`).");
             writer.WriteLine($"Documentation: {Display(Path.Combine(workspace.RootDirectory, "README.md"))} and {Display(Path.Combine(workspace.RootDirectory, "docs"))}.");
 
             writer.WriteLine("Editable roots:");
@@ -588,12 +622,14 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
                         id = module.Id,
                         kind = module.Kind,
                         version = module.Version,
+                        native = module.Manifest?.Native?.Domain,
                     }),
                     modulePaths = authoring.ModulePaths.Select(path => new { entry = path.Entry, path = Display(path.FullPath), jsonPath = path.JsonPath }),
                     staging = Display(authoring.StagingDirectory),
                     exports = Display(authoring.ExportsDirectory),
                 }
                 : null,
+            tales = workspace.Tales is TalesPairing tales ? new { repository = tales.Repository, commit = tales.Commit } : null,
             editable = inspection.EditableDirectories.Select(directory => new { name = directory.Name, path = Display(directory.Path), exists = directory.Exists }),
             documentation = new[]
             {

@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "id": "volley-tale",
+  "kind": "campaign",
+  "version": "0.1.0",
+  "title": "Volley Tale",
+  "requires": [ { "id": "volley", "version": "^0.1.0" }, { "id": "volley-art", "version": "^0.1.0" } ],
+  "provenance": "Original test content for Rusty Tales' baked native domains."
+}
