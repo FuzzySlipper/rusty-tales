@@ -1,0 +1,22 @@
+[
+  {
+    "type": "slot_layout",
+    "id": "quad",
+    "name": "Four corners",
+    "slots": [
+      { "id": "nw", "x": -0.25, "y": -0.25 },
+      { "id": "ne", "x": 0.25, "y": -0.25 },
+      { "id": "sw", "x": -0.25, "y": 0.25 },
+      { "id": "se", "x": 0.25, "y": 0.25 }
+    ],
+    "groups": [
+      { "id": "west", "slots": ["nw", "sw"] },
+      { "id": "east", "slots": ["ne", "se"] },
+      { "id": "north", "slots": ["nw", "ne"] },
+      { "id": "south", "slots": ["sw", "se"] }
+    ]
+  },
+  { "type": "body", "id": "party", "name": "The party", "size": 4, "faction": "party", "step_ms": 400, "turn_ms": 200, "dodge_ms": 240 },
+  { "type": "body", "id": "skeleton", "name": "Skeleton", "size": 2, "faction": "dead", "step_ms": 600, "turn_ms": 300 },
+  { "type": "body", "id": "rat", "name": "Rat", "size": 1, "faction": "vermin", "step_ms": 300, "turn_ms": 100, "dodge_ms": 150 }
+]

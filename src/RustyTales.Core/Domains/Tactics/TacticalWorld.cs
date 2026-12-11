@@ -1,0 +1,409 @@
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Definitions;
+using RustyTales.Kernel.Facts;
+
+namespace RustyTales.Core.Domains.Tactics;
+
+/// <summary>
+/// The bodies of the current tactical area at one moment of game time
+/// (<see cref="NowMs"/>): placing them, starting and committing their motions,
+/// and resolving who gets a contested cell. A body in motion still stands
+/// where it started (its source cell is authoritative) and holds the slots it
+/// will take in the next cell, so no other body can step in; nothing about it
+/// changes until the motion commits at its end time.
+/// </summary>
+internal sealed class TacticalWorld
+{
+    private readonly CampaignContext _context;
+
+    private readonly TacticsState _state;
+
+    private readonly SlotLayout _layout;
+
+    private readonly SortedDictionary<string, TacticalBody> _bodies;
+
+    private TacticalWorld(CampaignContext context, TacticsArea setup, long nowMs)
+    {
+        _context = context;
+        _state = TacticsDomain.StateOf(context.State);
+        _state.NowMs = nowMs;
+        Setup = setup;
+        _layout = SlotLayout.For(context.Definitions, setup.Area, context.Campaign.Campaign);
+        string areaId = setup.Area.QualifiedId;
+        if (!_state.Areas.TryGetValue(areaId, out SortedDictionary<string, TacticalBody>? bodies))
+        {
+            bodies = new SortedDictionary<string, TacticalBody>(StringComparer.Ordinal);
+            _state.Areas[areaId] = bodies;
+        }
+
+        _bodies = bodies;
+        Place();
+        SyncParty();
+    }
+
+    public TacticsArea Setup { get; }
+
+    public long NowMs => _state.NowMs;
+
+    private CampaignState Campaign => _context.Campaign;
+
+    private Definition Area => (Definition)Setup.Area;
+
+    private bool PartyHere => Campaign.Area == Area && Campaign.Party.Count > 0;
+
+    /// <summary>The bodies of the party's area at <paramref name="nowMs"/>, placed and with the party body where the party is; null when the area has no tactics.</summary>
+    public static TacticalWorld? Open(CampaignContext context, long nowMs) =>
+        TacticsArea.Find(context.Definitions, context.Campaign.Area.QualifiedId) is TacticsArea setup ? new TacticalWorld(context, setup, nowMs) : null;
+
+    public TacticalBody? Body(string id) => _bodies.GetValueOrDefault(id);
+
+    public BodyPlacement PlacementOf(TacticalBody body) => Setup.Placement(body.Id)!;
+
+    public IEnumerable<TacticalBody> Bodies => _bodies.Values;
+
+    /// <summary>
+    /// Starts a step (or dodge) of <paramref name="body"/> toward <paramref name="direction"/>
+    /// at <see cref="NowMs"/>, facing <paramref name="facing"/> when it arrives. Returns
+    /// why it can't, or null when it started.
+    /// </summary>
+    public string? StartStep(TacticalBody body, Facing direction, string kind, Facing facing)
+    {
+        BodyPlacement placement = PlacementOf(body);
+        if (body.Motion is BodyMotion busy)
+        {
+            return $"{placement.Name} is still in a {busy.Kind} until {busy.EndMs} ms.";
+        }
+
+        int? duration = kind == "dodge" ? placement.DodgeMs : placement.StepMs;
+        if (duration is not int ms)
+        {
+            return $"{placement.Name} can't dodge.";
+        }
+
+        if (!_context.Runner.TacticalEdgeOpen(Area, body.X, body.Y, direction, placement.Party))
+        {
+            return $"a wall blocks {placement.Name}'s way {Facings.Name(direction)}.";
+        }
+
+        (int toX, int toY) = _context.Runner.Map(Area).StepFrom(body.X, body.Y, direction);
+        if (Crossing(body, toX, toY) is TacticalBody oncoming)
+        {
+            return $"{PlacementOf(oncoming).Name} is coming through from [{toX}, {toY}].";
+        }
+
+        (IReadOnlyList<string>? slots, string? why) = Fit(body, toX, toY);
+        if (slots is null)
+        {
+            return why;
+        }
+
+        BodyPose from = body.Pose;
+        body.Motion = new BodyMotion(kind, toX, toY, facing, slots, NowMs, NowMs + ms);
+        body.WaitOrder = null;
+        _context.Emit(new BodyMotionFact(Area.QualifiedId, body.Id, placement.Name, kind, from, body.Destination!, NowMs, ms));
+        return null;
+    }
+
+    /// <summary>Starts a turn of <paramref name="quarterTurns"/> (negative is left; 2 is around). A body that turns in 0 ms faces the new way at once.</summary>
+    public string? StartTurn(TacticalBody body, int quarterTurns)
+    {
+        BodyPlacement placement = PlacementOf(body);
+        if (body.Motion is BodyMotion busy)
+        {
+            return $"{placement.Name} is still in a {busy.Kind} until {busy.EndMs} ms.";
+        }
+
+        Facing facing = Facings.Turn(body.Facing, quarterTurns);
+        int ms = placement.TurnMs * Math.Abs(quarterTurns);
+        BodyPose from = body.Pose;
+        body.Motion = new BodyMotion("turn", body.X, body.Y, facing, body.Slots.ToList(), NowMs, NowMs + ms);
+        _context.Emit(new BodyMotionFact(Area.QualifiedId, body.Id, placement.Name, "turn", from, body.Destination!, NowMs, ms));
+        if (ms == 0)
+        {
+            Commit(body);
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Pushes <paramref name="id"/> a cell toward <paramref name="direction"/>, cutting short
+    /// what it was doing. It lands at once when the edge is open and a slot fits it.
+    /// </summary>
+    public void Knockback(string id, Facing direction, int durationMs)
+    {
+        if (Body(id) is not TacticalBody body)
+        {
+            return;
+        }
+
+        BodyPlacement placement = PlacementOf(body);
+        Cancel(body, "knockback");
+        (int toX, int toY) = _context.Runner.Map(Area).StepFrom(body.X, body.Y, direction);
+        (IReadOnlyList<string>? slots, _) = _context.Runner.TacticalEdgeOpen(Area, body.X, body.Y, direction, party: false) && Crossing(body, toX, toY) is null
+            ? Fit(body, toX, toY)
+            : (null, null);
+        if (slots is null)
+        {
+            _context.Emit(new TextFact($"{placement.Name} is slammed against the way {Facings.Name(direction)} and holds its ground."));
+            return;
+        }
+
+        BodyPose from = body.Pose;
+        BodyPose to = new(toX, toY, Facings.Name(body.Facing), slots);
+        _context.Emit(new BodyMotionFact(Area.QualifiedId, body.Id, placement.Name, "knockback", from, to, NowMs, durationMs));
+        if (placement.Party)
+        {
+            if (_context.StepParty(direction))
+            {
+                body.Slots = slots.ToList();
+            }
+
+            SyncParty();
+            return;
+        }
+
+        (body.X, body.Y, body.Slots) = (toX, toY, slots.ToList());
+        body.WaitOrder = null;
+    }
+
+    /// <summary>The party body's held inputs: when it isn't moving, the first held one starts.</summary>
+    public void Held(IReadOnlySet<string> held)
+    {
+        if (Setup.Party is not BodyPlacement party || Body(party.Id) is not TacticalBody body || body.Motion is not null)
+        {
+            return;
+        }
+
+        string? input = TacticsDomain.HeldInputs.FirstOrDefault(held.Contains);
+        switch (input)
+        {
+            case "forward" or "back" or "strafe-left" or "strafe-right":
+                int turns = input switch { "forward" => 0, "back" => 2, "strafe-left" => -1, _ => 1 };
+                StartStep(body, Facings.Turn(body.Facing, turns), "step", body.Facing);
+                break;
+            case "left" or "right":
+                StartTurn(body, input == "left" ? -1 : 1);
+                break;
+        }
+    }
+
+    /// <summary>Bodies with a route that aren't moving start their next step; waiting bodies go first, oldest first, then by ID.</summary>
+    public void WalkRoutes()
+    {
+        List<TacticalBody> walkers = _bodies.Values
+            .Where(body => body.Motion is null && PlacementOf(body).Route.Count > 1)
+            .OrderBy(body => body.WaitOrder ?? long.MaxValue)
+            .ThenBy(body => body.Id, StringComparer.Ordinal)
+            .ToList();
+        foreach (TacticalBody body in walkers)
+        {
+            IReadOnlyList<(int X, int Y)> route = PlacementOf(body).Route;
+            body.RouteNext %= route.Count;
+            if (route[body.RouteNext] == (body.X, body.Y))
+            {
+                body.RouteNext = (body.RouteNext + 1) % route.Count;
+            }
+
+            (int X, int Y) target = route[body.RouteNext];
+            Facing direction = target.X != body.X
+                ? (target.X > body.X ? Facing.East : Facing.West)
+                : (target.Y > body.Y ? Facing.South : Facing.North);
+            if (StartStep(body, direction, "step", direction) is string why && body.WaitOrder is null)
+            {
+                body.WaitOrder = _state.NextWait++;
+                _context.Emit(new BodyBlockedFact(Area.QualifiedId, body.Id, PlacementOf(body).Name, target.X, target.Y, why.TrimEnd('.'), NowMs));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Commits every motion that ends by <paramref name="endMs"/>, in end-time order, and
+    /// cuts short the steps whose way closed while they were under way.
+    /// </summary>
+    public void Move(long endMs)
+    {
+        foreach (TacticalBody body in _bodies.Values.Where(body => body.Motion is not null).OrderBy(body => body.Motion!.EndMs).ThenBy(body => body.Id, StringComparer.Ordinal).ToList())
+        {
+            if (body.Motion is not BodyMotion motion || !_bodies.ContainsKey(body.Id))
+            {
+                continue;
+            }
+
+            if (motion.EndMs <= endMs)
+            {
+                _state.NowMs = motion.EndMs;
+                Commit(body);
+                continue;
+            }
+
+            if (motion.Kind != "turn" && !PlacementOf(body).Party && !_context.Runner.TacticalEdgeOpen(Area, body.X, body.Y, Direction(body, motion), party: false))
+            {
+                _state.NowMs = endMs;
+                Cancel(body, "blocked");
+            }
+        }
+
+        _state.NowMs = endMs;
+    }
+
+    private void Commit(TacticalBody body)
+    {
+        BodyMotion motion = body.Motion!;
+        BodyPlacement placement = PlacementOf(body);
+        body.Motion = null;
+        if (motion.Kind == "turn")
+        {
+            body.Facing = motion.Facing;
+            if (placement.Party)
+            {
+                _context.Runner.FaceParty(motion.Facing);
+            }
+
+            _context.Emit(new BodyArrivedFact(Area.QualifiedId, body.Id, placement.Name, motion.Kind, body.Pose, NowMs));
+            return;
+        }
+
+        BodyPose intended = new(motion.X, motion.Y, Facings.Name(motion.Facing), motion.Slots);
+        Facing direction = Direction(body, motion);
+        if (placement.Party)
+        {
+            (int fromX, int fromY) = (body.X, body.Y);
+            if (_context.StepParty(direction))
+            {
+                (body.X, body.Y, body.Slots) = (motion.X, motion.Y, motion.Slots.ToList());
+                body.Facing = Campaign.Facing;
+                _context.Emit(new BodyArrivedFact(Area.QualifiedId, body.Id, placement.Name, motion.Kind, body.Pose, NowMs));
+            }
+            else if (Campaign.Area == Area && (Campaign.X, Campaign.Y) == (fromX, fromY))
+            {
+                _context.Emit(new BodyCancelledFact(Area.QualifiedId, body.Id, placement.Name, motion.Kind, body.Pose, intended, "blocked", NowMs));
+            }
+
+            SyncParty();
+            return;
+        }
+
+        if (!_context.Runner.TacticalEdgeOpen(Area, body.X, body.Y, direction, party: false))
+        {
+            _context.Emit(new BodyCancelledFact(Area.QualifiedId, body.Id, placement.Name, motion.Kind, body.Pose, intended, "blocked", NowMs));
+            return;
+        }
+
+        (body.X, body.Y, body.Facing, body.Slots) = (motion.X, motion.Y, motion.Facing, motion.Slots.ToList());
+        _context.Emit(new BodyArrivedFact(Area.QualifiedId, body.Id, placement.Name, motion.Kind, body.Pose, NowMs));
+    }
+
+    private void Cancel(TacticalBody body, string reason)
+    {
+        if (body.Motion is not BodyMotion motion)
+        {
+            return;
+        }
+
+        body.Motion = null;
+        BodyPose intended = new(motion.X, motion.Y, Facings.Name(motion.Facing), motion.Slots);
+        _context.Emit(new BodyCancelledFact(Area.QualifiedId, body.Id, PlacementOf(body).Name, motion.Kind, body.Pose, intended, reason, NowMs));
+    }
+
+    private static Facing Direction(TacticalBody body, BodyMotion motion) =>
+        motion.X != body.X
+            ? (motion.X > body.X ? Facing.East : Facing.West)
+            : (motion.Y > body.Y ? Facing.South : Facing.North);
+
+    /// <summary>Places the bodies the area's tactics declare that aren't placed yet, in their declared order; the party body only while the party is here.</summary>
+    private void Place()
+    {
+        foreach (BodyPlacement placement in Setup.Placements)
+        {
+            if (_bodies.ContainsKey(placement.Id))
+            {
+                continue;
+            }
+
+            if (placement.Party && !PartyHere)
+            {
+                continue;
+            }
+
+            TacticalBody body = new(placement.Id);
+            (body.X, body.Y) = placement.Party ? (Campaign.X, Campaign.Y) : placement.At!.Value;
+            body.Facing = placement.Party ? Campaign.Facing : placement.Facing;
+            body.Slots = (Fit(body, body.X, body.Y).Slots ?? _layout.Choose(placement.Size, [], new HashSet<string>()) ?? [_layout.Slots[0].Id]).ToList();
+            _bodies[placement.Id] = body;
+        }
+    }
+
+    /// <summary>
+    /// Keeps the party body where the party is: it leaves the area with the party, and
+    /// when something else moved the party (an event, a teleport) its motion is cut short
+    /// and it stands where the party now stands.
+    /// </summary>
+    private void SyncParty()
+    {
+        if (Setup.Party is not BodyPlacement party)
+        {
+            return;
+        }
+
+        if (!PartyHere)
+        {
+            _bodies.Remove(party.Id);
+            return;
+        }
+
+        if (Body(party.Id) is not TacticalBody body)
+        {
+            Place();
+            return;
+        }
+
+        if ((body.X, body.Y) != (Campaign.X, Campaign.Y))
+        {
+            Cancel(body, "moved");
+            (body.X, body.Y) = (Campaign.X, Campaign.Y);
+            body.Slots = (Fit(body, body.X, body.Y).Slots ?? _layout.Choose(party.Size, [], new HashSet<string>()) ?? body.Slots).ToList();
+        }
+
+        if (body.Motion is null || body.Motion.Kind != "turn")
+        {
+            body.Facing = Campaign.Facing;
+        }
+    }
+
+    /// <summary>The slots <paramref name="body"/> would take at (x, y) among the bodies standing or arriving there, or why none fit.</summary>
+    private (IReadOnlyList<string>? Slots, string? Why) Fit(TacticalBody body, int x, int y)
+    {
+        BodyPlacement placement = PlacementOf(body);
+        HashSet<string> taken = new(StringComparer.Ordinal);
+        foreach (TacticalBody other in _bodies.Values.Where(other => other.Id != body.Id))
+        {
+            bool standing = (other.X, other.Y) == (x, y);
+            bool arriving = other.Motion is BodyMotion motion && motion.Kind != "turn" && (motion.X, motion.Y) == (x, y);
+            if (!standing && !arriving)
+            {
+                continue;
+            }
+
+            BodyPlacement otherPlacement = PlacementOf(other);
+            if (otherPlacement.Faction != placement.Faction)
+            {
+                return (null, $"{otherPlacement.Name} {(standing ? "holds" : "is taking")} [{x}, {y}].");
+            }
+
+            taken.UnionWith(standing ? other.Slots : other.Motion!.Slots);
+        }
+
+        List<string> preferred = body.Motion is BodyMotion own && (own.X, own.Y) == (x, y) ? own.Slots.ToList() : body.Slots;
+        IReadOnlyList<string>? slots = _layout.Choose(placement.Size, preferred, taken);
+        return slots is null ? (null, $"[{x}, {y}] has no room for {placement.Name}.") : (slots, null);
+    }
+
+    /// <summary>Another body stepping across the same edge the other way (from (x, y) into <paramref name="body"/>'s cell).</summary>
+    private TacticalBody? Crossing(TacticalBody body, int x, int y) =>
+        _bodies.Values.FirstOrDefault(other => other.Id != body.Id
+            && other.Motion is BodyMotion motion
+            && motion.Kind != "turn"
+            && (other.X, other.Y) == (x, y)
+            && (motion.X, motion.Y) == (body.X, body.Y));
+}

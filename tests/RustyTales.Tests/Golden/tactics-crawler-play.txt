@@ -1,0 +1,97 @@
+$ tales module validate tests/RustyTales.Tests/Fixtures/tactics/tactics-crawler --modules tests/RustyTales.Tests/Fixtures/tactics
+ok: tactics-crawler 0.1.0 (campaign) with 2 required modules is valid.
+[exit 0]
+
+$ tales play --campaign tests/RustyTales.Tests/Fixtures/tactics/tactics-crawler --modules tests/RustyTales.Tests/Fixtures/tactics --seed 1 --script tests/RustyTales.Tests/Fixtures/scripts/tactics-crawler.script
+seed 1
+  The party is in Crypt at [0, 0], facing east.
+> bodies
+  Bodies at 0 ms:
+  guard (Bone guard) at [4, 0] facing south in nw,sw: ready
+  party (The party) at [0, 0] facing east in nw,ne,sw,se: ready
+  rat (Rat) at [1, 1] facing east in nw: ready
+  skel (Skeleton) at [3, 1] facing west in nw,sw: ready
+> forward
+  The party steps from [0, 0] to [1, 0] (0-400 ms).
+> forward
+  Can't: The party is still in a step until 400 ms.
+> wait 400ms
+  Bone guard steps from [4, 0] to [4, 1] (0-600 ms).
+  Rat steps from [1, 1] to [2, 1] (0-300 ms).
+  Skeleton waits for [2, 1] at 0 ms: Rat is taking [2, 1].
+  Rat reaches [2, 1] at 300 ms.
+  Rat steps from [2, 1] to [1, 1] (300-600 ms).
+  The party moves to [1, 0], facing east.
+  The party reaches [1, 0] at 400 ms.
+> strafe right
+  Can't: Rat is taking [1, 1].
+> forward
+  The party steps from [1, 0] to [2, 0] (400-800 ms).
+> wait 400ms
+  Bone guard reaches [4, 1] at 600 ms.
+  Rat reaches [1, 1] at 600 ms.
+  Skeleton steps from [3, 1] to [2, 1] (600-1200 ms).
+  Bone guard steps from [4, 1] to [5, 1] (600-1200 ms).
+  Rat waits for [2, 1] at 600 ms: Skeleton is taking [2, 1].
+  The party moves to [2, 0], facing east.
+  A cold gust howls down the crypt.
+  Skeleton's step to [2, 1] is cut short at 800 ms (knockback); it stays at [3, 1].
+  Skeleton is knocked back to [4, 1] (800-1000 ms).
+  The party reaches [2, 0] at 800 ms.
+> bodies
+  Bodies at 800 ms:
+  guard (Bone guard) at [4, 1] facing south in nw,sw: step to [5, 1] facing east until 1200 ms
+  party (The party) at [2, 0] facing east in nw,ne,sw,se: ready
+  rat (Rat) at [1, 1] facing west in nw: ready
+  skel (Skeleton) at [4, 1] facing west in ne,se: ready
+> strafe right
+  Can't: a wall blocks The party's way south.
+> right
+  The party turns to face south (800-1000 ms).
+> left
+  Can't: The party is still in a turn until 1000 ms.
+> wait 200ms
+  Rat steps from [1, 1] to [2, 1] (800-1100 ms).
+  Skeleton steps from [4, 1] to [3, 1] (800-1400 ms).
+  The party faces south at 1000 ms.
+> left
+  The party turns to face east (1000-1200 ms).
+> wait 200ms
+  Rat reaches [2, 1] at 1100 ms.
+  Rat steps from [2, 1] to [1, 1] (1100-1400 ms).
+  Bone guard reaches [5, 1] at 1200 ms.
+  The party faces east at 1200 ms.
+> dodge back
+  The party dodges from [2, 0] to [1, 0] (1200-1440 ms).
+> wait 240ms
+  Bone guard steps from [5, 1] to [5, 0] (1200-1800 ms).
+  Rat reaches [1, 1] at 1400 ms.
+  Skeleton reaches [3, 1] at 1400 ms.
+  Rat steps from [1, 1] to [2, 1] (1400-1700 ms).
+  Skeleton waits for [2, 1] at 1400 ms: Rat is taking [2, 1].
+  The party moves to [1, 0], facing east.
+  The party reaches [1, 0] at 1440 ms.
+> bodies
+  Bodies at 1440 ms:
+  guard (Bone guard) at [5, 1] facing east in nw,sw: step to [5, 0] facing north until 1800 ms
+  party (The party) at [1, 0] facing east in nw,ne,sw,se: ready
+  rat (Rat) at [1, 1] facing west in nw: step to [2, 1] facing east until 1700 ms
+  skel (Skeleton) at [3, 1] facing west in ne,se: ready
+> wait 1s
+  Rat reaches [2, 1] at 1700 ms.
+  Rat steps from [2, 1] to [1, 1] (1700-2000 ms).
+  Bone guard reaches [5, 0] at 1800 ms.
+  Bone guard steps from [5, 0] to [4, 0] (1800-2400 ms).
+  Rat reaches [1, 1] at 2000 ms.
+  Skeleton steps from [3, 1] to [2, 1] (2000-2600 ms).
+  Rat waits for [2, 1] at 2000 ms: Skeleton is taking [2, 1].
+  Bone guard reaches [4, 0] at 2400 ms.
+  Bone guard steps from [4, 0] to [4, 1] (2400-3000 ms).
+> bodies
+  Bodies at 2440 ms:
+  guard (Bone guard) at [4, 0] facing west in nw,sw: step to [4, 1] facing south until 3000 ms
+  party (The party) at [1, 0] facing east in nw,ne,sw,se: ready
+  rat (Rat) at [1, 1] facing west in nw: ready
+  skel (Skeleton) at [3, 1] facing west in ne,se: step to [2, 1] facing west until 2600 ms
+[exit 0]
+

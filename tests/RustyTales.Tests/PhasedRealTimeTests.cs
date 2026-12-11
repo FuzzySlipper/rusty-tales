@@ -101,6 +101,10 @@ public sealed class PhasedRealTimeTests
         File.WriteAllText(Path.Combine(rulesDir, "rules.json"), $$"""
             [
               { "type": "attribute", "id": "might", "name": "Might", "min": 1, "max": 30, "default": 14 },
+              { "type": "slot_layout", "id": "slots2", "name": "2 to a cell", "slots": [ { "id": "s1", "x": 0, "y": 0 }, { "id": "s2", "x": 0, "y": 0 } ] },
+              { "type": "slot_layout", "id": "slots3", "name": "3 to a cell", "slots": [ { "id": "s1", "x": 0, "y": 0 }, { "id": "s2", "x": 0, "y": 0 }, { "id": "s3", "x": 0, "y": 0 } ] },
+              { "type": "slot_layout", "id": "slots4", "name": "4 to a cell", "slots": [ { "id": "s1", "x": 0, "y": 0 }, { "id": "s2", "x": 0, "y": 0 }, { "id": "s3", "x": 0, "y": 0 }, { "id": "s4", "x": 0, "y": 0 } ] },
+              { "type": "slot_layout", "id": "slots6", "name": "6 to a cell", "slots": [ { "id": "s1", "x": 0, "y": 0 }, { "id": "s2", "x": 0, "y": 0 }, { "id": "s3", "x": 0, "y": 0 }, { "id": "s4", "x": 0, "y": 0 }, { "id": "s5", "x": 0, "y": 0 }, { "id": "s6", "x": 0, "y": 0 } ] },
               { "type": "currency", "id": "gold", "name": "Gold" },
               { "type": "economy", "id": "standard", "sell_fraction": 0.5 },
               { "type": "derived", "id": "defense", "name": "Defense", "value": "10" },
@@ -355,7 +359,7 @@ public sealed class PhasedRealTimeTests
                 "id": "sewer",
                 "name": "Upper Sewer",
                 "wall_set": "phased-art:walls",
-                "max_actors_per_cell": 4,{{areaProps}}
+                "cell_slots": "phased-rules:slots4",{{areaProps}}
                 "map": [
                   "+--+--+--+--+--+",
                   "|              |",

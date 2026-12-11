@@ -1,0 +1,60 @@
+using RustyTales.Core.Definitions;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Grids;
+using RustyTales.Kernel.Random;
+
+namespace RustyTales.Core.Campaigns;
+
+/// <summary>
+/// What the tactics domain (<see cref="Domains.Tactics.TacticsDomain"/>) asks of the
+/// campaign: whether a cell edge lets a body start a step, and the party's own
+/// step when a party body's timed move commits, so doors, triggers and the map
+/// behave as they do for an ordinary step.
+/// </summary>
+public sealed partial class CampaignRunner
+{
+    /// <summary>
+    /// Whether a body may start a step from (<paramref name="x"/>, <paramref name="y"/>)
+    /// toward <paramref name="direction"/>: the next cell is on the map and the edge
+    /// lets it through. The party may start through a closed door, which its step
+    /// opens (or is refused at) when it commits; other bodies need an open edge.
+    /// </summary>
+    internal bool TacticalEdgeOpen(Definition area, int x, int y, Facing direction, bool party)
+    {
+        AreaMap map = Map(area);
+        (int toX, int toY) = map.StepFrom(x, y, direction);
+        if (!map.Contains(toX, toY))
+        {
+            return false;
+        }
+
+        if (!party)
+        {
+            return SightGrid(area).CanStep(new GridCell(x, y), new GridCell(toX, toY));
+        }
+
+        Edge edge = AreaMap.EffectiveEdge(EdgeFor(map, x, y, direction), direction);
+        return edge is not (Edge.Wall or Edge.Secret);
+    }
+
+    /// <summary>
+    /// The party's step toward <paramref name="direction"/>, as <c>forward</c> takes it:
+    /// doors, actors, the map's edge, then the cell's triggers. Returns whether the
+    /// party now stands on the next cell.
+    /// </summary>
+    internal bool StepParty(Facing direction, DiceRoller dice, List<PlayFact> facts)
+    {
+        AreaMap map = Map(_state.Area);
+        (int toX, int toY) = map.StepFrom(_state.X, _state.Y, direction);
+        Definition area = _state.Area;
+        Move(direction, dice, facts);
+        return _state.Area == area && _state.X == toX && _state.Y == toY;
+    }
+
+    /// <summary>Turns the party to <paramref name="facing"/>, as <c>left</c> and <c>right</c> do.</summary>
+    internal void FaceParty(Facing facing)
+    {
+        _state.Facing = facing;
+        ClearPresentation();
+    }
+}

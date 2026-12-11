@@ -23,6 +23,7 @@ public static class TalesDomains
         new CombatantsDomain(),
         new FeaturesDomain(),
         new VoxelDomain(),
+        new Tactics.TacticsDomain(),
     ];
 
     /// <summary>The registry of <see cref="BuiltIn"/>.</summary>

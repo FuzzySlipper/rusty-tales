@@ -208,24 +208,11 @@ public sealed partial class CampaignRunner
     }
 
     /// <summary>
-    /// Returns the maximum number of distinct actors allowed to share a single map cell in
-    /// <paramref name="area"/> (falling back to <c>campaign.max_actors_per_cell</c>, or <c>1</c>).
+    /// How many distinct actors may share one map cell in <paramref name="area"/>: the
+    /// number of slots in its slot layout (<c>cell_slots</c>, else the campaign's), or 1.
     /// </summary>
-    public int MaxActorsPerCell(Definition? area = null)
-    {
-        Definition targetArea = area ?? _state.Area;
-        if (targetArea.Json.TryGetProperty("max_actors_per_cell", out JsonElement areaMax))
-        {
-            return Math.Max(1, areaMax.GetInt32());
-        }
-
-        if (_state.Campaign.Json.TryGetProperty("max_actors_per_cell", out JsonElement campaignMax))
-        {
-            return Math.Max(1, campaignMax.GetInt32());
-        }
-
-        return 1;
-    }
+    public int MaxActorsPerCell(Definition? area = null) =>
+        Domains.Tactics.SlotLayout.For(_rules, area ?? _state.Area, _state.Campaign).Slots.Count;
 
     private sealed class CellOccupancy
     {

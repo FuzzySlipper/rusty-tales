@@ -191,11 +191,6 @@ public static class DefinitionReader
                     Error("campaign.sight_radius", "$.sight_radius", "Campaign sight_radius must be at least 1.");
                 }
 
-                if (root.TryGetProperty("max_actors_per_cell", out JsonElement campMaxActors) && campMaxActors.GetInt32() < 1)
-                {
-                    Error("campaign.max_actors_per_cell", "$.max_actors_per_cell", "Campaign max_actors_per_cell must be at least 1.");
-                }
-
                 if (root.TryGetProperty("front_row_size", out JsonElement campFrontRow) && campFrontRow.GetInt32() < 1)
                 {
                     Error("campaign.front_row_size", "$.front_row_size", "Campaign front_row_size must be at least 1.");
@@ -1079,11 +1074,6 @@ public static class DefinitionReader
             if (root.TryGetProperty("sight_radius", out JsonElement areaSightRadius) && areaSightRadius.GetInt32() < 1)
             {
                 Error("area.sight_radius", "$.sight_radius", "Area sight_radius must be at least 1.");
-            }
-
-            if (root.TryGetProperty("max_actors_per_cell", out JsonElement areaMaxActors) && areaMaxActors.GetInt32() < 1)
-            {
-                Error("area.max_actors_per_cell", "$.max_actors_per_cell", "Area max_actors_per_cell must be at least 1.");
             }
 
             if (root.TryGetProperty("clock", out JsonElement areaClock))

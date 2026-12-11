@@ -1,0 +1,37 @@
+[
+  {
+    "type": "area",
+    "id": "crypt",
+    "name": "Crypt",
+    "map": [
+      "+--+--+--+--+--+--+",
+      "|           |     |",
+      "+  +  +--+  +  +  +",
+      "|                 |",
+      "+--+--+--+--+--+--+"
+    ],
+    "entries": { "stairs": { "at": [0, 0], "facing": "east" } },
+    "cells": [
+      { "at": [2, 0], "event": "gust" }
+    ]
+  },
+  {
+    "type": "tactics",
+    "id": "crypt",
+    "area": "crypt",
+    "bodies": [
+      { "id": "party", "body": "tactics-rules:party", "party": true },
+      { "id": "rat", "body": "tactics-rules:rat", "at": [1, 1], "facing": "east", "route": [[1, 1], [2, 1]] },
+      { "id": "skel", "body": "tactics-rules:skeleton", "at": [3, 1], "facing": "west", "route": [[3, 1], [2, 1]] },
+      { "id": "guard", "body": "tactics-rules:skeleton", "name": "Bone guard", "at": [4, 0], "facing": "south", "route": [[4, 0], [4, 1], [5, 1], [5, 0]] }
+    ]
+  },
+  {
+    "type": "event",
+    "id": "gust",
+    "kind": "knockback",
+    "body": "skel",
+    "direction": "east",
+    "text": "A cold gust howls down the crypt."
+  }
+]

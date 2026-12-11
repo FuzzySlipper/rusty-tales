@@ -1,0 +1,234 @@
+using System.Text.Json;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Definitions;
+using RustyTales.Kernel.Definitions;
+using RustyTales.Sdk;
+
+namespace RustyTales.Core.Domains.Tactics;
+
+/// <summary>The tactics domain's definition types and field shapes.</summary>
+public static class TacticsTypes
+{
+    private static readonly EnumKind FacingKind = new(["north", "east", "south", "west"]);
+
+    private static readonly ListKind CellKind = new(new IntegerKind(), 2);
+
+    public static DefinitionType SlotLayout { get; } = new(
+        "slot_layout",
+        "How bodies share one cell: named slots (sub-cell spots, in cell units from the centre, x east and y south, each from -0.5 to 0.5) and the groups of slots a body bigger than one slot takes. A body of size 1 takes one free slot; a body of size n takes a free group of exactly n slots (a body as big as the layout takes the whole cell). Bodies of different factions never share a cell. An area or campaign names its layout with cell_slots; without one, a cell holds one body.",
+        [
+            new("name", new TextKind(), true, "What the layout is called."),
+            new("slots", new ListKind(new ObjectKind(
+            [
+                new("id", new TextKind(), true, "The slot's name, unique in the layout."),
+                new("x", new NumberKind(), true, "Its offset east of the cell's centre, in cells (-0.5 to 0.5)."),
+                new("y", new NumberKind(), true, "Its offset south of the cell's centre, in cells (-0.5 to 0.5)."),
+            ])), true, "The slots, in the order bodies are given them."),
+            new("groups", new ListKind(new ObjectKind(
+            [
+                new("id", new TextKind(), true, "The group's name."),
+                new("slots", new ListKind(new TextKind()), true, "The slot IDs it covers."),
+            ])), false, "Groups of slots a body of that many slots takes, in the order they are tried."),
+        ],
+        """{ "type": "slot_layout", "id": "quad", "name": "Four corners", "slots": [ { "id": "nw", "x": -0.25, "y": -0.25 }, { "id": "ne", "x": 0.25, "y": -0.25 }, { "id": "sw", "x": -0.25, "y": 0.25 }, { "id": "se", "x": 0.25, "y": 0.25 } ], "groups": [ { "id": "west", "slots": ["nw", "sw"] }, { "id": "east", "slots": ["ne", "se"] } ] }""");
+
+    public static DefinitionType Body { get; } = new(
+        "body",
+        "How something moves in a tactical area: its size in cell slots, its faction and how long its motions take, in game milliseconds. A step commits when its time is up; until then the body stands where it started and holds its slots in the next cell.",
+        [
+            new("name", new TextKind(), true, "What the body is called in facts."),
+            new("size", new IntegerKind(), false, "How many slots of a cell it takes (default 1)."),
+            new("faction", new TextKind(), false, "Bodies of one faction may share a cell; others never do (default \"neutral\")."),
+            new("step_ms", new IntegerKind(), true, "How long one step takes."),
+            new("turn_ms", new IntegerKind(), false, "How long a quarter turn takes (default half of step_ms; 0 turns at once)."),
+            new("dodge_ms", new IntegerKind(), false, "How long a dodge (a quick sidestep) takes; without it the body can't dodge."),
+        ],
+        """{ "type": "body", "id": "skeleton", "name": "Skeleton", "faction": "dead", "step_ms": 600, "turn_ms": 300 }""");
+
+    public static DefinitionType Tactics { get; } = new(
+        "tactics",
+        "Turns an area with a real-time clock into a tactical area: the bodies in it, where each starts, and which the player moves. Its party body stands where the party stands and the movement verbs (forward, back, left, right, strafe, step, turn, dodge) drive it with timed moves; a single avatar is a party of one. Other bodies stand still or walk a route.",
+        [
+            new("area", new ReferenceKind("area"), true, "The area, which needs a real-time clock."),
+            new("bodies", new ListKind(new ObjectKind(
+            [
+                new("id", new TextKind(), true, "The body's ID in the area: commands and facts name it."),
+                new("body", new ReferenceKind("body"), true, "How it moves."),
+                new("name", new TextKind(), false, "Its name in facts, instead of the body's."),
+                new("party", new BooleanKind(), false, "It is the party: it stands where the party stands, the plain movement verbs move it, and its steps are the party's. At most one."),
+                new("control", new EnumKind(["player", "none"]), false, "Whether step, turn and dodge may name it (default player for the party body, none for others)."),
+                new("at", CellKind, false, "Its starting cell [x, y]; every body but the party's has one."),
+                new("facing", FacingKind, false, "Its starting facing (default north)."),
+                new("route", new ListKind(CellKind), false, "A loop of cells it walks when it isn't moving, starting with at; each cell is next to the one before, and the last next to the first."),
+            ])), true, "The bodies, in the order they are placed."),
+        ],
+        """{ "type": "tactics", "id": "crypt", "area": "crypt", "bodies": [ { "id": "party", "body": "party", "party": true }, { "id": "skel", "body": "skeleton", "at": [3, 1], "facing": "west", "route": [[3, 1], [2, 1]] } ] }""");
+
+    /// <summary>The <c>cell_slots</c> field areas and campaigns take.</summary>
+    public static Field CellSlots(string owner) => new(
+        "cell_slots",
+        new ReferenceKind("slot_layout"),
+        false,
+        owner == "area"
+            ? "The slot layout bodies and stacked actors share this area's cells by (see `tales schema slot_layout`); defaults to the campaign's, then one per cell."
+            : "The slot layout bodies and stacked actors share cells by in areas that don't name their own (see `tales schema slot_layout`); without it, one per cell.");
+
+    /// <summary>A <c>knockback</c> event: pushes a body in the current tactical area one cell, cutting short what it was doing.</summary>
+    public static DefinitionType Knockback { get; } = new(
+        "knockback",
+        "Pushes a body of the current tactical area one cell (a gust, a blast, a shove). Whatever motion it was in is cut short. It lands in the next cell at once if that cell's edge is open and a slot fits it there; duration_ms is how long the push takes to show. A party body's push is the party's step, so the cell's triggers fire.",
+        [
+            new("body", new TextKind(), true, "The body's ID in the area's tactics."),
+            new("direction", FacingKind, true, "Which way it is pushed."),
+            new("duration_ms", new IntegerKind(), false, "How long the push takes to show (default 200)."),
+            new("text", new TextKind(), false, "Narration before the push."),
+            EventTypes.Next,
+        ],
+        """{ "type": "event", "id": "gust", "kind": "knockback", "body": "skel", "direction": "east", "text": "A gust howls down the corridor." }""");
+}
+
+/// <summary>A slot layout read from its definition, or the default one-slot cell.</summary>
+public sealed record SlotLayout(string Id, IReadOnlyList<SlotLayout.Slot> Slots, IReadOnlyList<SlotLayout.Group> Groups)
+{
+    public sealed record Slot(string Id, double X, double Y);
+
+    public sealed record Group(string Id, IReadOnlyList<string> Slots);
+
+    /// <summary>One body per cell.</summary>
+    public static SlotLayout Single { get; } = new("cell", [new Slot("cell", 0, 0)], []);
+
+    public static SlotLayout Read(IDefinition definition)
+    {
+        List<Slot> slots = [];
+        foreach (JsonElement slot in definition.Json.GetProperty("slots").EnumerateArray())
+        {
+            slots.Add(new Slot(slot.GetProperty("id").GetString()!, slot.GetProperty("x").GetDouble(), slot.GetProperty("y").GetDouble()));
+        }
+
+        List<Group> groups = [];
+        if (definition.Json.TryGetProperty("groups", out JsonElement groupsEl))
+        {
+            foreach (JsonElement group in groupsEl.EnumerateArray())
+            {
+                groups.Add(new Group(group.GetProperty("id").GetString()!, group.GetProperty("slots").EnumerateArray().Select(slot => slot.GetString()!).ToList()));
+            }
+        }
+
+        return new SlotLayout(definition.QualifiedId, slots, groups);
+    }
+
+    /// <summary>The layout <paramref name="area"/> names with <c>cell_slots</c>, else <paramref name="campaign"/>'s, else <see cref="Single"/>.</summary>
+    public static SlotLayout For(IDefinitionLookup definitions, IDefinition area, IDefinition? campaign)
+    {
+        foreach (IDefinition? owner in new[] { area, campaign })
+        {
+            if (owner is not null && owner.Json.TryGetProperty("cell_slots", out _))
+            {
+                return Read(definitions.Reference(owner, "$.cell_slots"));
+            }
+        }
+
+        return Single;
+    }
+
+    /// <summary>Whether a body of <paramref name="size"/> slots has somewhere to stand in an empty cell.</summary>
+    public bool CanHold(int size) => size == 1 || size == Slots.Count || Groups.Any(group => group.Slots.Count == size);
+
+    /// <summary>
+    /// The slots a body of <paramref name="size"/> takes in a cell where
+    /// <paramref name="taken"/> are held, keeping <paramref name="preferred"/>
+    /// (the ones it holds now) when they are free; null when none fit.
+    /// </summary>
+    public IReadOnlyList<string>? Choose(int size, IReadOnlyList<string> preferred, IReadOnlySet<string> taken)
+    {
+        IEnumerable<IReadOnlyList<string>> candidates = size == 1
+            ? Slots.Select(slot => (IReadOnlyList<string>)[slot.Id])
+            : Groups.Where(group => group.Slots.Count == size).Select(group => group.Slots)
+                .Concat(size == Slots.Count ? [Slots.Select(slot => slot.Id).ToList()] : []);
+        List<IReadOnlyList<string>> fitting = candidates.Where(slots => !slots.Any(taken.Contains)).ToList();
+        return fitting.FirstOrDefault(slots => slots.Order().SequenceEqual(preferred.Order())) ?? fitting.FirstOrDefault();
+    }
+}
+
+/// <summary>One body the tactics of an area place, with its body definition read.</summary>
+public sealed record BodyPlacement(
+    string Id,
+    string Name,
+    IDefinition Body,
+    int Size,
+    string Faction,
+    int StepMs,
+    int TurnMs,
+    int? DodgeMs,
+    bool Party,
+    bool Player,
+    (int X, int Y)? At,
+    Facing Facing,
+    IReadOnlyList<(int X, int Y)> Route);
+
+/// <summary>The tactics an area declares, read: its bodies and where they start.</summary>
+public sealed class TacticsArea
+{
+    private TacticsArea(IDefinition definition, IDefinition area, IReadOnlyList<BodyPlacement> placements)
+    {
+        Definition = definition;
+        Area = area;
+        Placements = placements;
+    }
+
+    public IDefinition Definition { get; }
+
+    public IDefinition Area { get; }
+
+    public IReadOnlyList<BodyPlacement> Placements { get; }
+
+    public BodyPlacement? Party => Placements.FirstOrDefault(placement => placement.Party);
+
+    public BodyPlacement? Placement(string id) => Placements.FirstOrDefault(placement => placement.Id == id);
+
+    /// <summary>The tactics for the area <paramref name="areaId"/> (qualified), or null.</summary>
+    public static TacticsArea? Find(IDefinitionLookup definitions, string areaId)
+    {
+        foreach (IDefinition tactics in definitions.OfType(TacticsTypes.Tactics.Name))
+        {
+            IDefinition area = definitions.Reference(tactics, "$.area");
+            if (area.QualifiedId == areaId)
+            {
+                return Read(definitions, tactics, area);
+            }
+        }
+
+        return null;
+    }
+
+    public static TacticsArea Read(IDefinitionLookup definitions, IDefinition tactics, IDefinition area)
+    {
+        List<BodyPlacement> placements = [];
+        int index = 0;
+        foreach (JsonElement entry in tactics.Json.GetProperty("bodies").EnumerateArray())
+        {
+            IDefinition body = definitions.Reference(tactics, $"$.bodies[{index}].body");
+            bool party = entry.TryGetProperty("party", out JsonElement partyEl) && partyEl.GetBoolean();
+            bool player = entry.TryGetProperty("control", out JsonElement control) ? control.GetString() == "player" : party;
+            int stepMs = body.Json.GetProperty("step_ms").GetInt32();
+            Facings.TryParse(entry.TryGetProperty("facing", out JsonElement facingEl) ? facingEl.GetString()! : "north", out Facing facing);
+            placements.Add(new BodyPlacement(
+                entry.GetProperty("id").GetString()!,
+                entry.TryGetProperty("name", out JsonElement name) ? name.GetString()! : body.Json.GetProperty("name").GetString()!,
+                body,
+                body.Json.TryGetProperty("size", out JsonElement size) ? size.GetInt32() : 1,
+                body.Json.TryGetProperty("faction", out JsonElement faction) ? faction.GetString()! : "neutral",
+                stepMs,
+                body.Json.TryGetProperty("turn_ms", out JsonElement turn) ? turn.GetInt32() : stepMs / 2,
+                body.Json.TryGetProperty("dodge_ms", out JsonElement dodge) ? dodge.GetInt32() : null,
+                party,
+                player,
+                entry.TryGetProperty("at", out JsonElement at) ? (at[0].GetInt32(), at[1].GetInt32()) : null,
+                facing,
+                entry.TryGetProperty("route", out JsonElement route) ? route.EnumerateArray().Select(cell => (cell[0].GetInt32(), cell[1].GetInt32())).ToList() : []));
+            index++;
+        }
+
+        return new TacticsArea(tactics, area, placements);
+    }
+}

@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "id": "tactics-rules",
+  "kind": "ruleset",
+  "version": "0.1.0",
+  "title": "Tactics rules (test fixture)",
+  "requires": [],
+  "provenance": "Original test fixture for the real-time tactics domain."
+}

@@ -1,0 +1,46 @@
+[
+  {
+    "type": "npc",
+    "id": "ada",
+    "character": {
+      "name": "Ada",
+      "creation": "tactics-rules:standard",
+      "levels": [{ "class": "tactics-rules:fighter", "gain": 20 }],
+      "experience": 0,
+      "attributes": { "might": 14 },
+      "tracks": { "hp": { "current": 20, "max": 20 } },
+      "balances": { "gold": 0 },
+      "equipment": [],
+      "pack": [],
+      "spells": [],
+      "conditions": []
+    }
+  },
+  {
+    "type": "npc",
+    "id": "brom",
+    "character": {
+      "name": "Brom",
+      "creation": "tactics-rules:standard",
+      "levels": [{ "class": "tactics-rules:fighter", "gain": 20 }],
+      "experience": 0,
+      "attributes": { "might": 12 },
+      "tracks": { "hp": { "current": 20, "max": 20 } },
+      "balances": { "gold": 0 },
+      "equipment": [],
+      "pack": [],
+      "spells": [],
+      "conditions": []
+    }
+  },
+  {
+    "type": "campaign",
+    "id": "crawl",
+    "name": "The Crawl",
+    "clock": { "mode": "real_time", "step_ms": 20 },
+    "cell_slots": "tactics-rules:quad",
+    "start": { "area": "crypt", "entry": "stairs" },
+    "party": { "min": 1, "max": 4 },
+    "starting_party": ["ada", "brom"]
+  }
+]

@@ -1,0 +1,298 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Definitions;
+using RustyTales.Kernel.Definitions;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Modules;
+using RustyTales.Sdk;
+
+namespace RustyTales.Core.Domains.Tactics;
+
+/// <summary>
+/// The real-time tactical domain on the logical grid: bodies that take time to
+/// step, turn and dodge, reserve the cell they step into, share cells by slot
+/// layouts and are pushed by knockback. It assumes no party: a tactics
+/// definition may name one body as the party (or a single avatar), and every
+/// other body stands still or walks a route. Rules about what a body is for
+/// (combat, AI, formations) belong to later parts of the domain and to modules.
+/// </summary>
+public sealed class TacticsDomain : ITalesDomain
+{
+    /// <summary>The domain's saved state.</summary>
+    public static TacticsSection Section { get; } = new();
+
+    /// <summary>The continuous inputs <c>hold</c> takes for a party body, in the order they are tried.</summary>
+    public static IReadOnlyList<string> HeldInputs { get; } = ["forward", "back", "strafe-left", "strafe-right", "left", "right"];
+
+    public string Id => "tactics";
+
+    public string Description => "Real-time tactics on the grid: bodies with timed steps, turns and dodges, reserved destination cells, facing, slot layouts for shared cells, and knockback.";
+
+    public static TacticsState StateOf(DomainState state) => state.Get(Section);
+
+    public void Register(DomainRegistration domain)
+    {
+        domain.DefinitionType(TacticsTypes.SlotLayout);
+        domain.DefinitionType(TacticsTypes.Body);
+        domain.DefinitionType(TacticsTypes.Tactics);
+        domain.ReadCheck(TacticsTypes.SlotLayout.Name, null, "slot_layout.slots", CheckLayout);
+        domain.ReadCheck(TacticsTypes.Body.Name, null, "body.timing", CheckBody);
+        domain.ReadCheck(TacticsTypes.Tactics.Name, null, "tactics.bodies", CheckTactics);
+        domain.SetCheck("tactics.area", CheckAreas);
+        domain.Kind(new DefinitionKind("event", TacticsTypes.Knockback, Knockback));
+        domain.StateSection(Section);
+        foreach (ICommand command in TacticsCommands.All)
+        {
+            domain.Command(command);
+        }
+
+        domain.ClockStep(new ClockStep(ClockPhase.Input, "tactics.held", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.Step * tick.StepMs)?.Held(tick.Held)));
+        domain.ClockStep(new ClockStep(ClockPhase.Ai, "tactics.routes", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.Step * tick.StepMs)?.WalkRoutes()));
+        domain.ClockStep(new ClockStep(ClockPhase.Movement, "tactics.move", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.Step * tick.StepMs)?.Move(tick.EndMs)));
+        domain.Fact("body_motion", "A body starts a step, dodge, turn or knockback: from and to (cell, facing, slots), start_ms and duration_ms in game milliseconds.");
+        domain.Fact("body_arrived", "A body's step, dodge or turn committed at at_ms; it stands at its new cell, facing and slots.");
+        domain.Fact("body_cancelled", "A body's motion was cut short before it committed (blocked, knockback, moved); it stays where it started.");
+        domain.Fact("body_blocked", "A body walking a route waits for a cell another body holds.");
+        domain.Fact("bodies", "Where every body of the area stands, and what each is doing (the bodies command).");
+        domain.ProjectionSlice(new ProjectionSlice("tactics", context => Project(CampaignContext.Of(context))));
+    }
+
+    private static JsonNode? Project(CampaignContext context)
+    {
+        string areaId = context.Campaign.Area.QualifiedId;
+        if (!StateOf(context.State).Areas.TryGetValue(areaId, out SortedDictionary<string, TacticalBody>? bodies) || TacticsArea.Find(context.Definitions, areaId) is not TacticsArea setup)
+        {
+            return null;
+        }
+
+        JsonArray list = [];
+        foreach (TacticalBody body in bodies.Values)
+        {
+            BodyPlacement placement = setup.Placement(body.Id)!;
+            JsonObject entry = new()
+            {
+                ["id"] = body.Id,
+                ["name"] = placement.Name,
+                ["party"] = placement.Party,
+                ["faction"] = placement.Faction,
+                ["x"] = body.X,
+                ["y"] = body.Y,
+                ["facing"] = Facings.Name(body.Facing),
+                ["slots"] = new JsonArray(body.Slots.Select(slot => (JsonNode)slot).ToArray()),
+            };
+            if (body.Motion is BodyMotion motion)
+            {
+                entry["motion"] = new JsonObject
+                {
+                    ["kind"] = motion.Kind,
+                    ["x"] = motion.X,
+                    ["y"] = motion.Y,
+                    ["facing"] = Facings.Name(motion.Facing),
+                    ["slots"] = new JsonArray(motion.Slots.Select(slot => (JsonNode)slot).ToArray()),
+                    ["start_ms"] = motion.StartMs,
+                    ["end_ms"] = motion.EndMs,
+                };
+            }
+
+            list.Add(entry);
+        }
+
+        SlotLayout layout = SlotLayout.For(context.Definitions, setup.Area, context.Campaign.Campaign);
+        return new JsonObject
+        {
+            ["area"] = areaId,
+            ["slots"] = new JsonArray(layout.Slots.Select(slot => (JsonNode)new JsonObject { ["id"] = slot.Id, ["x"] = slot.X, ["y"] = slot.Y }).ToArray()),
+            ["bodies"] = list,
+        };
+    }
+
+    private static IDefinition? Knockback(DomainContext context, IDefinition evt)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        if (DefinitionJson.Text(evt, "text") is string text)
+        {
+            context.Emit(new TextFact(text));
+        }
+
+        Facings.TryParse(DefinitionJson.Text(evt, "direction")!, out Facing direction);
+        int duration = evt.Json.TryGetProperty("duration_ms", out JsonElement durationEl) ? durationEl.GetInt32() : 200;
+        TacticsState state = StateOf(context.State);
+        TacticalWorld.Open(campaign, state.NowMs)?.Knockback(DefinitionJson.Text(evt, "body")!, direction, duration);
+        return campaign.Next((Definition)evt, "$.next");
+    }
+
+    private static void CheckLayout(IDefinition layout, Action<string, string> report)
+    {
+        HashSet<string> ids = new(StringComparer.Ordinal);
+        int index = 0;
+        foreach (JsonElement slot in layout.Json.GetProperty("slots").EnumerateArray())
+        {
+            if (!ids.Add(slot.GetProperty("id").GetString()!))
+            {
+                report($"$.slots[{index}].id", "Another slot already has this ID; name each slot once.");
+            }
+
+            foreach (string axis in new[] { "x", "y" })
+            {
+                double offset = slot.GetProperty(axis).GetDouble();
+                if (offset < -0.5 || offset > 0.5)
+                {
+                    report($"$.slots[{index}].{axis}", $"A slot's {axis} is an offset from the cell's centre, from -0.5 to 0.5; {offset} is outside the cell.");
+                }
+            }
+
+            index++;
+        }
+
+        if (index == 0)
+        {
+            report("$.slots", "A slot layout needs at least one slot.");
+        }
+
+        if (!layout.Json.TryGetProperty("groups", out JsonElement groups))
+        {
+            return;
+        }
+
+        index = 0;
+        foreach (JsonElement group in groups.EnumerateArray())
+        {
+            List<string> slots = group.GetProperty("slots").EnumerateArray().Select(slot => slot.GetString()!).ToList();
+            if (slots.Count < 2 || slots.Distinct(StringComparer.Ordinal).Count() != slots.Count)
+            {
+                report($"$.groups[{index}].slots", "A group names two or more different slots.");
+            }
+
+            foreach (string slot in slots.Where(slot => !ids.Contains(slot)))
+            {
+                report($"$.groups[{index}].slots", $"The layout has no slot '{slot}'; a group names slots from its slots list.");
+            }
+
+            index++;
+        }
+    }
+
+    private static void CheckBody(IDefinition body, Action<string, string> report)
+    {
+        foreach ((string field, int min) in new[] { ("size", 1), ("step_ms", 1), ("turn_ms", 0), ("dodge_ms", 1) })
+        {
+            if (body.Json.TryGetProperty(field, out JsonElement value) && value.GetInt32() < min)
+            {
+                report($"$.{field}", $"{field} is at least {min}.");
+            }
+        }
+    }
+
+    private static void CheckTactics(IDefinition tactics, Action<string, string> report)
+    {
+        HashSet<string> ids = new(StringComparer.Ordinal);
+        int parties = 0;
+        int index = 0;
+        foreach (JsonElement entry in tactics.Json.GetProperty("bodies").EnumerateArray())
+        {
+            string path = $"$.bodies[{index}]";
+            if (!ids.Add(entry.GetProperty("id").GetString()!))
+            {
+                report($"{path}.id", "Another body in these tactics already has this ID.");
+            }
+
+            bool party = entry.TryGetProperty("party", out JsonElement partyEl) && partyEl.GetBoolean();
+            if (party)
+            {
+                parties++;
+                if (entry.TryGetProperty("at", out _) || entry.TryGetProperty("route", out _))
+                {
+                    report(path, "The party body stands where the party stands; leave out at and route.");
+                }
+            }
+            else if (!entry.TryGetProperty("at", out _))
+            {
+                report($"{path}.at", "Every body but the party's starts at a cell: give at [x, y].");
+            }
+
+            if (entry.TryGetProperty("route", out JsonElement route) && entry.TryGetProperty("at", out JsonElement at))
+            {
+                List<(int X, int Y)> cells = route.EnumerateArray().Select(cell => (cell[0].GetInt32(), cell[1].GetInt32())).ToList();
+                if (cells.Count < 2 || cells[0] != (at[0].GetInt32(), at[1].GetInt32()))
+                {
+                    report($"{path}.route", "A route is a loop of two or more cells that starts with the body's at.");
+                }
+                else
+                {
+                    for (int step = 0; step < cells.Count; step++)
+                    {
+                        (int X, int Y) from = cells[step];
+                        (int X, int Y) to = cells[(step + 1) % cells.Count];
+                        if (Math.Abs(from.X - to.X) + Math.Abs(from.Y - to.Y) != 1)
+                        {
+                            report($"{path}.route[{(step + 1) % cells.Count}]", $"[{to.X}, {to.Y}] isn't next to [{from.X}, {from.Y}]; each route cell is one step from the one before, and the last one step from the first.");
+                        }
+                    }
+                }
+            }
+
+            index++;
+        }
+
+        if (parties > 1)
+        {
+            report("$.bodies", "At most one body is the party.");
+        }
+    }
+
+    /// <summary>One tactics per area; every body fits the area's slot layout; bodies that start in one cell fit there together.</summary>
+    private static void CheckAreas(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
+    {
+        HashSet<string> areas = new(StringComparer.Ordinal);
+        IDefinition? campaignWithSlots = definitions.OfType(DefinitionTypes.Campaign.Name).FirstOrDefault(campaign => campaign.Json.TryGetProperty("cell_slots", out _));
+        foreach (IDefinition tactics in definitions.OfType(TacticsTypes.Tactics.Name))
+        {
+            IDefinition area = definitions.Reference(tactics, "$.area");
+            if (!areas.Add(area.QualifiedId))
+            {
+                Report(tactics, "$.area", $"Area '{area.QualifiedId}' already has tactics; an area has one.");
+            }
+
+            if (area.Json.TryGetProperty("clock", out JsonElement clock) && clock.TryGetProperty("mode", out JsonElement mode) && mode.GetString() != AreaClock.RealTime)
+            {
+                Report(tactics, "$.area", $"Area '{area.QualifiedId}' runs in turns; a tactical area needs \"clock\": {{ \"mode\": \"real_time\" }}.");
+            }
+
+            TacticsArea setup = TacticsArea.Read(definitions, tactics, area);
+            SlotLayout layout = SlotLayout.For(definitions, area, campaignWithSlots);
+            Dictionary<(int X, int Y), (HashSet<string> Taken, string Faction)> cells = [];
+            for (int index = 0; index < setup.Placements.Count; index++)
+            {
+                BodyPlacement placement = setup.Placements[index];
+                if (!layout.CanHold(placement.Size))
+                {
+                    Report(tactics, $"$.bodies[{index}].body", $"'{placement.Name}' takes {placement.Size} slots, and the slot layout '{layout.Id}' has no slot or group of {placement.Size}; give the layout such a group, or name a layout with cell_slots.");
+                    continue;
+                }
+
+                if (placement.At is not (int X, int Y) at)
+                {
+                    continue;
+                }
+
+                (HashSet<string> Taken, string Faction) cell = cells.TryGetValue(at, out var held) ? held : (new HashSet<string>(StringComparer.Ordinal), placement.Faction);
+                IReadOnlyList<string>? slots = cell.Faction == placement.Faction ? layout.Choose(placement.Size, [], cell.Taken) : null;
+                if (slots is null)
+                {
+                    Report(tactics, $"$.bodies[{index}].at", $"'{placement.Name}' doesn't fit at [{at.X}, {at.Y}] with the bodies placed there before it: bodies of different factions never share a cell, and the layout '{layout.Id}' has no free slot for it.");
+                    continue;
+                }
+
+                cell.Taken.UnionWith(slots);
+                cells[at] = cell;
+            }
+        }
+
+        void Report(IDefinition definition, string path, string message)
+        {
+            (string module, string file, string jsonPath) = definition.DiagnosticLocation(path);
+            report(new ModuleDiagnostic("tactics.area", message, module, file, jsonPath));
+        }
+    }
+}

@@ -257,8 +257,9 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Core/Campaigns/SaveFile.cs` | Saves (format 2), with every registered domain's state section under `sections` and the game clock under `clock` (`elapsed_ms`, a whole number of steps, and `remainder_ms`), and refusing one made under a different module set or with a section missing, unknown or at another version |
 | `src/RustyTales.Kernel/Clock/KernelClock.cs` | The fixed-step game clock (`KernelClock`: step length, steps run, remainder; runs whole steps and drops time while blocked) and `HostSteps`, which turns a host's fixed steps into whole milliseconds carrying the rest as nanoseconds |
 | `src/RustyTales.Core/Campaigns/CampaignRunner.Phased.cs` | The campaign side of the clock: `Advance`, the clock's own commands (`wait`, `tick`, `pause`, `resume`, `hold`, `release`), each step's keyed dice and clock phases, and the grid beat (cooldowns, corridor projectiles, hostile actors) that real-time areas run every `tick_ms`, until the real-time tactical domain replaces it |
+| `src/RustyTales.Core/Campaigns/CampaignRunner.Tactics.cs` | What the tactics domain asks of the campaign: whether an edge lets a body start a step, the party's own step when a party body's move commits, and its turn |
 | `src/RustyTales.Sdk/` | The domain contracts (`ITalesDomain`, `DomainRegistration`, definitions, state sections, commands and gates, projection slices, clock steps, script surface, generator steps, the spatial world) and `DomainRegistry`; see [Domains](#domains) |
-| `src/RustyTales.Core/Domains/` | The built-in domains and their list (`TalesDomains`): `GenerationDomain` (the ten generator steps), `GridWorldDomain` (`GridWorld`, the default spatial world), `VaultDomain`, `CombatantsDomain` (hostile on-map combatants' saved state), `FeaturesDomain` (`Features/`: the grid's world features) and `VoxelDomain` (voxel areas); `CampaignContext`, the context the campaign runner gives domains |
+| `src/RustyTales.Core/Domains/` | The built-in domains and their list (`TalesDomains`): `GenerationDomain` (the ten generator steps), `GridWorldDomain` (`GridWorld`, the default spatial world), `VaultDomain`, `CombatantsDomain` (hostile on-map combatants' saved state), `FeaturesDomain` (`Features/`: the grid's world features), `VoxelDomain` (voxel areas) and `TacticsDomain` (`Tactics/`: real-time tactics on the grid); `CampaignContext`, the context the campaign runner gives domains |
 | `src/RustyTales.Kernel/Persistence/StateStore.cs` and `src/RustyTales.Core/Campaigns/SaveSlots.cs` | Host-agnostic `IStateStore` seam (with atomic `FileStateStore`) and named save slots shared by the Game (`EngineStateStore`), `tales play --store` (`CliEngineStateStore`), and standalone callers |
 | `src/RustyTales.Core/Authoring/` | Editable workspace authoring over the Kernel's `tales.json` manifest, scaffolding (`WorkspaceScaffold` with `--kit` genre starter kits in `GenreKits` and procedural 8-bit RGBA starter art in `StarterPng`), inspection, validated runtime staging, shared module style profiles (`StyleProfile.cs` reading/checking `source/style.json` with asset sampling drift advisories), editable FX source workspaces (`FxWorkspace.cs` managing `source/fx/<id>/` recipes, `generation.json` drafts, `review-flags.json` human-to-agent flags, and deterministic zero-GPU `tales-export.json` exports/rebuilds), diagnostic navigation/map/event/asset/skin/style graph analysis (`ModuleGraph.cs`), atomic workspace-sidecar review pins with provenance & stale-approval detection (`ReviewStore.cs`), layout-keeping generator edits by JSON path (`GeneratorEditor.cs`, for `tales gen set` and the Workbench Procgen tab), the Stage 1 Dungeon Craft (UAF) flat-text module importer (`Authoring/Uaf/`: `UafTextParser`, `UafImageConverter`, `UafDatabaseConverter`, `UafImporter`), and the Stage 2 binary FRUA (`.DSN`) module importer (`Authoring/Frua/`: `FruaGeoParser`, `FruaDatabaseParser`, `FruaEventParser`, `FruaBinaryContainers`, `FruaImporter`); shares its module search paths with module loading |
 | `src/RustyTales.Cli/ImportCommand.cs` | `tales import uaf|frua` CLI command arguments and text/`--json` reporting over Core's `UafImporter` and `FruaImporter` |
@@ -338,8 +339,9 @@ state section, gate, projection key, generator step, script root, function
 or operation, world), and flattens what they added. `TalesDomains`
 (`src/RustyTales.Core/Domains/TalesDomains.cs`) lists the built-in domains,
 `GenerationDomain`, `GridWorldDomain`, `VaultDomain`, `CombatantsDomain`,
-`FeaturesDomain` and `VoxelDomain` (the `voxels` area renderer kind, the `surface_set` type and the
-checks on an area's `voxels` block), and `Build(added)`
+`FeaturesDomain`, `VoxelDomain` (the `voxels` area renderer kind, the
+`surface_set` type and the checks on an area's `voxels` block) and
+`TacticsDomain` (real-time tactics on the grid, below), and `Build(added)`
 appends baked domains after them: the CLI and the Game register
 `TalesDomains.Build(BakedDomains.All)`, the native module domains the build
 bakes in (see [Baked native domains](#baked-native-domains)).
@@ -400,6 +402,51 @@ left out when empty). `CampaignState` forwards its collections to the
 section. It is the grid's own owner, not a shared one: a world whose features
 are real-time hazards or a 3D avatar's triggers registers its own domain with
 its own section, commands and clock steps.
+
+### Real-time tactics
+
+`TacticsDomain` (`Domains/Tactics/`) is the real-time tactical domain on the
+logical grid (Den task 11542, built in slices). It assumes no party. Its
+definitions are `slot_layout` (named sub-cell slots and the groups a bigger
+body takes), `body` (size in slots, faction, `step_ms`, `turn_ms`, `dodge_ms`)
+and `tactics` (an area's bodies: where each starts, whether it is the party
+body, whether the player may order it, and a route loop). Areas and campaigns
+name their layout with `cell_slots`, which replaced `max_actors_per_cell`; the
+legacy actor stacking (`CampaignRunner.MaxActorsPerCell`) reads the layout's
+slot count.
+
+- `TacticalWorld` is the current area's bodies at one game time. It places
+  them from the `tactics` definition, keeps the party body where the party
+  stands (the party body leaves with the party), and starts and commits
+  motions. `TacticsState` and `TacticsSection` (the `tactics` save section,
+  version 1) hold each area's bodies: cell, facing, slots, route index,
+  waiting place and the motion in progress.
+- A step or dodge starts at a command's step boundary (`Clock.ElapsedMs`) or
+  a clock step's start. It reserves slots in the next cell and commits at
+  `start + duration`, in the first clock step that ends at or after that time.
+  Until then the body stands in its source cell and holds its source slots.
+  A step can't start across an edge another body is crossing the other way.
+- Bodies of different factions never share a cell. Within a faction, a body
+  takes free slots by the layout, keeping the slots it had when they are free.
+- `tactics.held` (Input phase) starts the party body's held input
+  (`hold forward`). `tactics.routes` (Ai phase) starts route steps; a body
+  that can't start takes a waiting place and goes before non-waiting bodies
+  afterwards, oldest first, then by ID. `tactics.move` (Movement phase)
+  commits motions in end-time order and cuts short a step whose edge closed.
+- A party body's step commits through `CampaignRunner.StepParty`
+  (`CampaignRunner.Tactics.cs`), the party's ordinary step, so doors,
+  triggers and the map apply; the party may start toward a closed door,
+  which the commit opens or is refused at. The `knockback` event kind cuts
+  short a body's motion and pushes it a cell at once.
+- Commands take their words only in an area with tactics: `forward`, `back`,
+  `left`, `right`, `around`, the compass steps and `strafe` for the party
+  body, `step`, `dodge` and `turn` naming any body the player may order, and
+  `bodies`. Facts: `body_motion` (from, to, `start_ms`, `duration_ms`),
+  `body_arrived`, `body_cancelled`, `body_blocked` and `bodies`; the
+  `tactics` projection slice lists the layout and the bodies.
+
+The fixture modules are in `tests/RustyTales.Tests/Fixtures/tactics/`, and
+`TacticsMovementTests` covers them.
 
 ### The game clock
 

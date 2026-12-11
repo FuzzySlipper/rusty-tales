@@ -38,6 +38,9 @@ public sealed class CampaignContext(CampaignRunner runner, DiceRoller? dice, Lis
     /// <summary>Runs the grid beat if <paramref name="tick"/> ends on one in a real-time area.</summary>
     public void GridBeat(ClockTick tick) => runner.GridBeat(tick, Dice, FactList);
 
+    /// <summary>The party's own step toward <paramref name="direction"/> (doors, triggers, the map); whether it now stands on the next cell.</summary>
+    public bool StepParty(Facing direction) => runner.StepParty(direction, Dice, FactList);
+
     /// <summary>Sends a wiped party to the nearest tavern, as every command that can empty the party does.</summary>
     public void EnsureEmptyPartyWipeFallback() => runner.EnsureEmptyPartyWipeFallback(runner.State.Area, Dice, FactList);
 }

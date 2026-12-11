@@ -1,0 +1,21 @@
+# Timed steps, a busy refusal, a contested cell, slots shared by one faction,
+# knockback mid-step, a wall, turns and a dodge.
+bodies
+forward
+forward
+wait 400ms
+strafe right
+forward
+wait 400ms
+bodies
+strafe right
+right
+left
+wait 200ms
+left
+wait 200ms
+dodge back
+wait 240ms
+bodies
+wait 1s
+bodies

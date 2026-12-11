@@ -97,6 +97,10 @@ public sealed class MultiActorCellTests
         File.WriteAllText(Path.Combine(rulesDir, "rules.json"), """
             [
               { "type": "attribute", "id": "might", "name": "Might", "min": 1, "max": 30, "default": 14 },
+              { "type": "slot_layout", "id": "slots2", "name": "2 to a cell", "slots": [ { "id": "s1", "x": 0, "y": 0 }, { "id": "s2", "x": 0, "y": 0 } ] },
+              { "type": "slot_layout", "id": "slots3", "name": "3 to a cell", "slots": [ { "id": "s1", "x": 0, "y": 0 }, { "id": "s2", "x": 0, "y": 0 }, { "id": "s3", "x": 0, "y": 0 } ] },
+              { "type": "slot_layout", "id": "slots4", "name": "4 to a cell", "slots": [ { "id": "s1", "x": 0, "y": 0 }, { "id": "s2", "x": 0, "y": 0 }, { "id": "s3", "x": 0, "y": 0 }, { "id": "s4", "x": 0, "y": 0 } ] },
+              { "type": "slot_layout", "id": "slots6", "name": "6 to a cell", "slots": [ { "id": "s1", "x": 0, "y": 0 }, { "id": "s2", "x": 0, "y": 0 }, { "id": "s3", "x": 0, "y": 0 }, { "id": "s4", "x": 0, "y": 0 }, { "id": "s5", "x": 0, "y": 0 }, { "id": "s6", "x": 0, "y": 0 } ] },
               { "type": "currency", "id": "gold", "name": "Gold" },
               { "type": "economy", "id": "standard", "sell_fraction": 0.5 },
               { "type": "derived", "id": "defense", "name": "Defense", "value": "10" },
@@ -313,36 +317,31 @@ public sealed class MultiActorCellTests
     }
 
     [Fact]
-    public void SchemaDescribesAndRejectsInvalidMaxActorsPerCell()
+    public void SchemaDescribesAndRejectsInvalidCellSlots()
     {
         using StringWriter areaOut = new();
         Assert.Equal(TalesCli.Ok, TalesCli.Run(["schema", "area"], areaOut, Rules.RepositoryRoot));
-        Assert.Contains("max_actors_per_cell", areaOut.ToString(), StringComparison.Ordinal);
+        Assert.Contains("cell_slots", areaOut.ToString(), StringComparison.Ordinal);
 
         using StringWriter campOut = new();
         Assert.Equal(TalesCli.Ok, TalesCli.Run(["schema", "campaign"], campOut, Rules.RepositoryRoot));
-        Assert.Contains("max_actors_per_cell", campOut.ToString(), StringComparison.Ordinal);
+        Assert.Contains("cell_slots", campOut.ToString(), StringComparison.Ordinal);
 
         using TempModules badArea = new();
-        WriteFixture(badArea.Root, areaExtra: """ "max_actors_per_cell": 0 """);
+        WriteFixture(badArea.Root, areaExtra: """ "cell_slots": "multi-rules:nowhere" """);
         ModuleSet badAreaSet = ModuleLoader.Load(Path.Combine(badArea.Root, "multi-camp"), [badArea.Root]);
-        Assert.Contains(badAreaSet.Diagnostics, d => d.Rule == "area.max_actors_per_cell");
+        Assert.Contains(badAreaSet.Diagnostics, d => d.JsonPath!.EndsWith(".cell_slots", StringComparison.Ordinal));
 
-        using TempModules badCamp = new();
-        WriteFixture(badCamp.Root, campaignExtra: """ "max_actors_per_cell": 0 """);
-        ModuleSet badCampSet = ModuleLoader.Load(Path.Combine(badCamp.Root, "multi-camp"), [badCamp.Root]);
-        Assert.Contains(badCampSet.Diagnostics, d => d.Rule == "campaign.max_actors_per_cell");
-
-        // Campaign default + area override resolution.
+        // Campaign default + area override resolution: the layout's slot count.
         using TempModules inherited = new();
-        WriteFixture(inherited.Root, campaignExtra: """ "max_actors_per_cell": 3 """);
+        WriteFixture(inherited.Root, campaignExtra: """ "cell_slots": "multi-rules:slots3" """);
         ModuleSet inheritedSet = ModuleLoader.Load(Path.Combine(inherited.Root, "multi-camp"), [inherited.Root]);
         Assert.True(inheritedSet.IsValid, string.Join('\n', inheritedSet.Diagnostics.Select(d => d.ToString())));
         CampaignRunner inheritedRunner = Start(inheritedSet);
         Assert.Equal(3, inheritedRunner.MaxActorsPerCell());
 
         using TempModules overridden = new();
-        WriteFixture(overridden.Root, campaignExtra: """ "max_actors_per_cell": 3 """, areaExtra: """ "max_actors_per_cell": 4 """);
+        WriteFixture(overridden.Root, campaignExtra: """ "cell_slots": "multi-rules:slots3" """, areaExtra: """ "cell_slots": "multi-rules:slots4" """);
         ModuleSet overriddenSet = ModuleLoader.Load(Path.Combine(overridden.Root, "multi-camp"), [overridden.Root]);
         Assert.True(overriddenSet.IsValid, string.Join('\n', overriddenSet.Diagnostics.Select(d => d.ToString())));
         CampaignRunner overriddenRunner = Start(overriddenSet);
@@ -355,7 +354,7 @@ public sealed class MultiActorCellTests
         using TempModules scratch = new();
         WriteFixture(
             scratch.Root,
-            areaExtra: """ "max_actors_per_cell": 4 """,
+            areaExtra: """ "cell_slots": "multi-rules:slots4" """,
             actorsJson: """
             [
               { "id": "goblin_a", "name": "Goblin A", "at": [1, 0], "sprite": "multi-art:actor_sprite", "movement": "still", "monster": "multi-rules:goblin" },
@@ -430,7 +429,7 @@ public sealed class MultiActorCellTests
         // then advances and stacks with raider_2 once raider_1 is defeated.
         using (TempModules capped = new())
         {
-            WriteFixture(capped.Root, areaExtra: """ "max_actors_per_cell": 2 """, actorsJson: corridorActors);
+            WriteFixture(capped.Root, areaExtra: """ "cell_slots": "multi-rules:slots2" """, actorsJson: corridorActors);
             ModuleSet set = ModuleLoader.Load(Path.Combine(capped.Root, "multi-camp"), [capped.Root]);
             Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.ToString())));
             CampaignRunner runner = Start(set);
@@ -477,7 +476,7 @@ public sealed class MultiActorCellTests
         using TempModules scratch = new();
         WriteFixture(
             scratch.Root,
-            areaExtra: """ "max_actors_per_cell": 4 """,
+            areaExtra: """ "cell_slots": "multi-rules:slots4" """,
             actorsJson: """
             [
               { "id": "alice", "name": "Alice", "at": [1, 0], "sprite": "multi-art:actor_sprite", "movement": "still", "event": "alice_talk" },
@@ -535,7 +534,7 @@ public sealed class MultiActorCellTests
         using TempModules scratch = new();
         WriteFixture(
             scratch.Root,
-            areaExtra: """ "max_actors_per_cell": 2 """,
+            areaExtra: """ "cell_slots": "multi-rules:slots2" """,
             actorsJson: """
             [
               { "id": "npc_1", "name": "NPC 1", "at": [4, 0], "sprite": "multi-art:actor_sprite", "movement": "still", "event": "greet", "schedule": [{ "when": "true", "at": [2, 0] }] },
@@ -590,7 +589,7 @@ public sealed class MultiActorCellTests
         using TempModules scratch = new();
         WriteFixture(
             scratch.Root,
-            areaExtra: """ "max_actors_per_cell": 4 """,
+            areaExtra: """ "cell_slots": "multi-rules:slots4" """,
             actorsJson: """
             [
               { "id": "goblin_a", "name": "Goblin A", "at": [1, 0], "sprite": "multi-art:actor_sprite", "movement": "still", "monster": "multi-rules:goblin" },

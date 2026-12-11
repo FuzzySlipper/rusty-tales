@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "id": "tactics-crawler",
+  "kind": "campaign",
+  "version": "0.1.0",
+  "title": "Tactics crawler (test fixture)",
+  "requires": [
+    {
+      "id": "tactics-rules",
+      "version": "^0.1.0"
+    },
+    {
+      "id": "placeholder-art",
+      "version": "^0.1.0"
+    }
+  ],
+  "provenance": "Original test fixture: a Grimrock-style real-time crawl through a small crypt."
+}
