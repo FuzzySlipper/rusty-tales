@@ -11,3 +11,30 @@ hook("tactics.behavior_score", (query) => {
 
     return undefined;
 });
+
+// An objective over the domain's events: clear the catacomb of its ghoul and
+// its pack of tomb rats. Each monster member that goes down is counted with
+// who felled it; each body defeated (raised last, after its spoils and its
+// on_defeat event) counts toward the two, and the second meets the objective.
+on("tactics.member_down", (down, state) => {
+    if (down.area !== "tactics-crawler:catacomb" || down.party) {
+        return;
+    }
+
+    set("felled", state.felled + 1);
+    const by = down.by_actor === "" ? "something" : down.by_actor;
+    say(`Objective: ${by} fells ${down.member} of ${down.body} at ${down.now_ms} ms (${state.felled + 1} felled).`);
+});
+
+on("tactics.body_defeated", (defeated, state) => {
+    if (defeated.area !== "tactics-crawler:catacomb" || defeated.faction === "party") {
+        return;
+    }
+
+    set("cleared", state.cleared + 1);
+    say(`Objective: ${defeated.body} is beaten (${defeated.monsters.length} ${defeated.monsters.length === 1 ? "member" : "members"}), ${state.cleared + 1} of 2.`);
+    if (state.cleared + 1 === 2) {
+        set("clear", true);
+        say(`Objective met at ${defeated.now_ms} ms: the catacomb is clear, ${state.felled} felled.`);
+    }
+});

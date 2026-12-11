@@ -9,7 +9,7 @@ namespace RustyTales.Tests;
 /// extension modules of scripts beside the tactics fixtures (<c>Fixtures/tactics</c>):
 /// <c>tactics-drill</c> for the skirmish (a targeting preference, an interrupt rule and a
 /// follow-up that runs a small state machine on a script timer) and <c>tactics-wits</c> for the
-/// crawler (an AI score). The fixtures are copied to scratch, since validating compiles the
+/// crawler (an AI score, and an objective kept from the domain's defeat events). The fixtures are copied to scratch, since validating compiles the
 /// scripts through Node beside their sources.
 /// </summary>
 public sealed class TacticsScriptTests
@@ -68,6 +68,23 @@ public sealed class TacticsScriptTests
         // The lurk behavior's own scores always pounce.
         string plain = CliTranscript.Run(scratch.Root, ["play", "--campaign", "tactics-crawler", "--modules", ".", "--modules", Art, "--seed", "1", "--script", crossing]);
         Assert.Contains("Lurker goes from lurk to pounce at 500 ms", plain, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheCatacombObjectiveIsKeptFromTheDomainsDefeatEvents()
+    {
+        // tactics-wits handles tactics.member_down and tactics.body_defeated in the catacomb: it
+        // counts each monster member felled, with who felled it, and meets its objective when the
+        // second body, the rat pack, is beaten.
+        using TempModules scratch = new();
+        Copy(scratch);
+        string transcript = CliTranscript.Run(scratch.Root,
+            ["module", "validate", "tactics-wits", "--modules", ".", "--modules", Art],
+            ["play", "--campaign", "tactics-crawler", "--modules", ".", "--modules", Art, "--extension", "tactics-wits", "--seed", "1", "--script", CampaignTests.Script("tactics-catacomb.script"), "--save", "clear.json"]);
+        Assert.Contains("Objective: Ada fells ghoul of ghoul at 1700 ms (1 felled).", transcript, StringComparison.Ordinal);
+        Assert.Contains("Objective met at 5740 ms: the catacomb is clear, 4 felled.", transcript, StringComparison.Ordinal);
+        Assert.Contains("\"clear\": true", File.ReadAllText(Path.Combine(scratch.Root, "clear.json")), StringComparison.Ordinal);
+        Golden.Verify("tactics-catacomb-objective.txt", transcript);
     }
 
     [Fact]

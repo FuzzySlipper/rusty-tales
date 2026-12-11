@@ -10,10 +10,15 @@
       "version": "^0.1.0"
     }
   ],
-  "provenance": "Original test fixture: a lurker's judgement for the crawler, as a script answering the behavior score hook point.",
+  "provenance": "Original test fixture: a lurker's judgement for the crawler, as a script answering the behavior score hook point, and an objective in the catacomb kept from the domain's defeat events.",
   "scripts": {
     "files": [
       "scripts/wits.ts"
-    ]
+    ],
+    "state": {
+      "felled": 0,
+      "cleared": 0,
+      "clear": false
+    }
   }
 }

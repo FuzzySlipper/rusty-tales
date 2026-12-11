@@ -55,7 +55,10 @@ copy no published rules, text or tables.
   (`tactics.interrupt`: no reload is cut short while the hold stands).
   `tactics-wits/` gives the crawler an AI score (`tactics.behavior_score`)
   for the lurker in `tactics-crawler/crossing.json` (past the catacomb's
-  [0, 1]; its body and `lurk` behavior are `tactics-rules/wits.json`). The
+  [0, 1]; its body and `lurk` behavior are `tactics-rules/wits.json`), and
+  an objective in the catacomb kept from the domain's events
+  (`tactics.member_down`, `tactics.body_defeated`): it counts the monsters
+  felled and is met when both bodies are beaten. The
   hooks are asked when a decision comes up (an action ends, starts or aims,
   a body thinks), never once per clock step. Validating compiles the
   scripts beside their sources, so tests copy the fixtures first.
