@@ -20,6 +20,7 @@ public static class TalesDomains
         new GenerationDomain(),
         new GridWorldDomain(),
         new VaultDomain(),
+        new CombatantsDomain(),
     ];
 
     /// <summary>The registry of <see cref="BuiltIn"/>.</summary>

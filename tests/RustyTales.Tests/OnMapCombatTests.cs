@@ -8,6 +8,7 @@ using RustyTales.Cli;
 using RustyTales.Core.Authoring;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
+using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
@@ -833,13 +834,7 @@ public sealed class OnMapCombatTests
         });
     }
 
-    [Fact]
-    public void CooldownIncapacitationAndTimedConditionsWorkAcrossSaveAndLoad()
-    {
-        using TempModules scratch = new();
-        WriteFixtureModules(
-            scratch.Root,
-            extraRulesJson: """
+    private const string DazeRulesJson = """
               {
                 "type": "condition",
                 "id": "dazed",
@@ -880,9 +875,11 @@ public sealed class OnMapCombatTests
                 "cost": { "mp": "2" },
                 "effect": { "action": "daze_action" }
               }
-            """,
-            mageSpellsJson: """["corridor-rules:flame_burst", "corridor-rules:daze_hex"]""",
-            hostileActorsJson: """
+            """;
+
+    private const string DazeMageSpellsJson = """["corridor-rules:flame_burst", "corridor-rules:daze_hex"]""";
+
+    private const string AdjacentSlingerJson = """
               {
                 "id": "adj_slinger",
                 "name": "Adjacent Slinger",
@@ -892,7 +889,87 @@ public sealed class OnMapCombatTests
                 "monster": "corridor-rules:slinger",
                 "aggro_range": 4
               }
-            """);
+            """;
+
+    [Fact]
+    public void CombatantStateSavedMidFightKeepsTracksConditionsCastsAndTimers()
+    {
+        using TempModules scratch = new();
+        WriteFixtureModules(scratch.Root, extraRulesJson: DazeRulesJson, mageSpellsJson: DazeMageSpellsJson, hostileActorsJson: AdjacentSlingerJson);
+        ModuleSet set = LoadValid(scratch.Root);
+        CampaignRunner runner = Start(set, 55UL);
+        Definition dazed = set.Rules!.Find(DefinitionTypes.Condition, "corridor-rules:dazed", out _)!;
+        Definition hex = set.Rules.Find(DefinitionTypes.Spell, "corridor-rules:daze_hex", out _)!;
+
+        // Mid-fight: the hex leaves the slinger dazed with a round timer and a bound value, and costs the caster mp.
+        Assert.DoesNotContain(runner.Execute("cast 2 daze_hex adj_slinger", DeterministicRandom.Shared), fact => fact is RefusedFact);
+        ActorCombatantMember slinger = runner.State.ActorCombatantOf(runner.State.Area, "adj_slinger")!.Members[0];
+        Assert.Equal(1, slinger.State.ConditionRounds[dazed]);
+        Assert.Equal(2, slinger.State.ConditionValues[dazed]["burn"]);
+        slinger.State.CastsLeft[hex] = 2;
+        slinger.Cooldown = 1;
+
+        // A party member carrying timers on every clock: rounds, steps, days and clock milliseconds.
+        Character vex = runner.State.Party[0];
+        vex.Tracks["hp"].Current = 17;
+        vex.Conditions.Add(dazed);
+        vex.ConditionRounds[dazed] = 3;
+        vex.ConditionValues[dazed] = new Dictionary<string, decimal>(StringComparer.Ordinal) { ["burn"] = 4 };
+        vex.ConditionExpirySteps[dazed] = runner.State.ElapsedSteps + 12;
+        vex.ConditionExpiryDays[dazed] = runner.State.ElapsedDays + 1.5m;
+        vex.Durable.ConditionExpiryMs[dazed] = 90_000;
+
+        string saved = SaveFile.ToJson(runner.State, set);
+        List<ModuleDiagnostic> problems = [];
+        CampaignState? loaded = SaveFile.Read(Encoding.UTF8.GetBytes(saved), "mid-fight.json", set, problems);
+        Assert.Empty(problems);
+        Assert.NotNull(loaded);
+        Assert.Contains("\"combatants\"", saved, StringComparison.Ordinal);
+
+        ActorCombatantMember loadedSlinger = loaded!.ActorCombatantOf(loaded.Area, "adj_slinger")!.Members[0];
+        Assert.Equal(Durable(slinger.State), Durable(loadedSlinger.State));
+        Assert.Equal(1, loadedSlinger.Cooldown);
+        Assert.Equal(2, loadedSlinger.State.CastsLeft[set.Rules.Find(DefinitionTypes.Spell, "corridor-rules:daze_hex", out _)!]);
+        for (int index = 0; index < runner.State.Party.Count; index++)
+        {
+            Assert.Equal(Durable(runner.State.Party[index].Durable), Durable(loaded.Party[index].Durable));
+        }
+
+        Assert.Equal(90_000, loaded.Party[0].Durable.ConditionExpiryMs.Single().Value);
+        Assert.Equal(saved, SaveFile.ToJson(loaded, set));
+
+        // The fight goes on over the loaded state itself: the slinger's own entry is what the next turn changes.
+        CampaignRunner restored = new(set.Rules, loaded);
+        decimal before = loadedSlinger.State.Tracks["hp"].Current!.Value;
+        restored.Execute("quick", DeterministicRandom.Shared);
+        Assert.NotEqual(before, loadedSlinger.State.Tracks["hp"].Current);
+        Assert.DoesNotContain(dazed, loadedSlinger.State.Conditions);
+        Assert.False(loadedSlinger.State.ConditionRounds.ContainsKey(dazed));
+    }
+
+    private static string Durable(DurableCombatantState state)
+    {
+        using MemoryStream stream = new();
+        using (Utf8JsonWriter writer = new(stream))
+        {
+            writer.WriteStartObject();
+            state.WriteTracks(writer);
+            state.WriteConditions(writer);
+            writer.WriteEndObject();
+        }
+
+        return Encoding.UTF8.GetString(stream.ToArray());
+    }
+
+    [Fact]
+    public void CooldownIncapacitationAndTimedConditionsWorkAcrossSaveAndLoad()
+    {
+        using TempModules scratch = new();
+        WriteFixtureModules(
+            scratch.Root,
+            extraRulesJson: DazeRulesJson,
+            mageSpellsJson: DazeMageSpellsJson,
+            hostileActorsJson: AdjacentSlingerJson);
 
         ModuleSet set = LoadValid(scratch.Root);
         CampaignRunner runner = Start(set, 55UL);
@@ -907,10 +984,10 @@ public sealed class OnMapCombatTests
         Assert.Equal(partyHpStart, runner.State.Party.Sum(c => c.Tracks["hp"].Current ?? 0));
 
         ActorCombatantMember memberBeforeSave = runner.State.ActorCombatantOf(runner.State.Area, "adj_slinger")!.Members[0];
-        Assert.Equal(10, memberBeforeSave.Tracks["hp"].Current);
-        Assert.Contains(dazed, memberBeforeSave.Conditions);
-        Assert.Equal(1, memberBeforeSave.ConditionRounds[dazed]);
-        Assert.Equal(2, memberBeforeSave.ConditionValues[dazed]["burn"]);
+        Assert.Equal(10, memberBeforeSave.State.Tracks["hp"].Current);
+        Assert.Contains(dazed, memberBeforeSave.State.Conditions);
+        Assert.Equal(1, memberBeforeSave.State.ConditionRounds[dazed]);
+        Assert.Equal(2, memberBeforeSave.State.ConditionValues[dazed]["burn"]);
 
         // 2. Set persisted integer Cooldown and save/load round-trip!
         memberBeforeSave.Cooldown = 3;
@@ -922,9 +999,9 @@ public sealed class OnMapCombatTests
 
         ActorCombatantMember memberAfterLoad = loadedState!.ActorCombatantOf(loadedState.Area, "adj_slinger")!.Members[0];
         Assert.Equal(3, memberAfterLoad.Cooldown);
-        Assert.Contains(dazed, memberAfterLoad.Conditions);
-        Assert.Equal(1, memberAfterLoad.ConditionRounds[dazed]);
-        Assert.Equal(2, memberAfterLoad.ConditionValues[dazed]["burn"]);
+        Assert.Contains(dazed, memberAfterLoad.State.Conditions);
+        Assert.Equal(1, memberAfterLoad.State.ConditionRounds[dazed]);
+        Assert.Equal(2, memberAfterLoad.State.ConditionValues[dazed]["burn"]);
 
         // Reject negative cooldown in save validation.
         string badCooldownJson = savedJson.Replace("\"cooldown\": 3", "\"cooldown\": -1");
@@ -942,8 +1019,8 @@ public sealed class OnMapCombatTests
         Assert.Contains(blockedAttack, f => f is RefusedFact r && r.Reason.Contains("cannot act while dazed", StringComparison.OrdinalIgnoreCase));
 
         // Give slinger extra HP so it survives Lyra's hit and we can observe Turn 2 (skip + expire) and Turn 3 (retaliate!).
-        memberAfterLoad.Tracks["hp"].Current = 30;
-        memberAfterLoad.Tracks["hp"].Max = 30;
+        memberAfterLoad.State.Tracks["hp"].Current = 30;
+        memberAfterLoad.State.Tracks["hp"].Max = 30;
         decimal partyHpBeforeTurn2 = restored.State.Party.Sum(c => c.Tracks["hp"].Current ?? 0);
         IReadOnlyList<PlayFact> turn2Facts = restored.Execute("quick", DeterministicRandom.Shared);
         Assert.DoesNotContain(turn2Facts, f => f is RefusedFact);
@@ -951,8 +1028,8 @@ public sealed class OnMapCombatTests
         // Vex's own 1-round dazed burned Vex for default burn=1 via end_of_turn (42 -> 41) and expired,
         // while the slinger skipped retaliation (0 damage from slinger!), burned 2 via end_of_turn (24 -> 22), and expired!
         Assert.Equal(partyHpBeforeTurn2 - 1, restored.State.Party.Sum(c => c.Tracks["hp"].Current ?? 0));
-        Assert.Equal(22, memberAfterLoad.Tracks["hp"].Current);
-        Assert.DoesNotContain(dazed, memberAfterLoad.Conditions);
+        Assert.Equal(22, memberAfterLoad.State.Tracks["hp"].Current);
+        Assert.DoesNotContain(dazed, memberAfterLoad.State.Conditions);
         Assert.DoesNotContain(dazed, restored.State.Party[0].Conditions);
 
         // 4. Turn 3: both Vex and slinger are awake -> Vex can attack again AND slinger retaliates for 2 damage!
@@ -1218,8 +1295,8 @@ public sealed class OnMapCombatTests
             // Sleeping Giant Rat skips retaliation (mage HP unchanged) and has classic:asleep with remaining rounds (5 -> 4 after Turn 1)!
             Assert.Equal(hpBefore, runner.State.Party[0].Tracks["hit_points"].Current);
             ActorCombatantMember rat = runner.State.ActorCombatantOf(runner.State.Area, "giant_rat")!.Members[0];
-            Assert.Contains(asleep, rat.Conditions);
-            Assert.Equal(4, rat.ConditionRounds[asleep]);
+            Assert.Contains(asleep, rat.State.Conditions);
+            Assert.Equal(4, rat.State.ConditionRounds[asleep]);
         }
     }
 

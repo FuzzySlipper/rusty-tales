@@ -195,7 +195,7 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Kernel/Random/TalesRandom.cs` and `DiceRoller.cs` | Pure-.NET deterministic RNG (`ITalesRandom`, `DeterministicRandom.Shared`) and dice roller with roll records; scoped streams for continuous commands and keyed draws for persisted live battles |
 | `src/RustyTales.Core/Characters/Character.cs` | A character's state, including the persisted term-career ledger, authored perception scope/mode and absolute campaign-day condition expiries, and the creature view expressions read |
 | `src/RustyTales.Core/Characters/CharacterRules.cs` and `LifepathRules.cs` | Creating characters (attributes, race, class checks, level-1 hit points, declared currency balances, staged profession/personal skill choices, starting equipment and data-driven term careers), giving them a portrait asset, applying milestones and skill improvements, and gaining levels in one class or several, from character-creation, lifepath, advancement, race and class data; lifepath throws use the caller's Engine-backed dice and apply table choices to the existing attributes, stat bonuses, balances and equipment |
-| `src/RustyTales.Core/Characters/CharacterFile.cs` | The character JSON file, including staged skill-choice progress, lifepath age, choices, rolls and results, saved `condition_expiry` values and refusing one made under a different module set |
+| `src/RustyTales.Core/Characters/CharacterFile.cs` | The character JSON file, including staged skill-choice progress, lifepath age, choices, rolls and results, saved condition timers (through `DurableCombatantState`) and refusing one made under a different module set |
 | `src/RustyTales.Core/Characters/CharacterImport.cs`, `CharacterRoster.cs` and `CharacterStableStore.cs` | Best-effort fail-open ruleset-bound character importer (honouring campaign `import` level policy and logging every item, spell, stat, feature and portrait adjustment), portable JSON codec for the player's persistent character stable, and `IStateStore`-backed stable persistence |
 | `src/RustyTales.Core/Characters/ItemCopy.cs`, `Pack.cs` and `EquipmentSlots.cs` | Per-copy item state (`ItemCopy`, `ItemStates`, `ItemProperties`, `ItemList`): one value per state key the item carries, the built-in `identified`, `cursed` and `charges` and the `item_state` keys its `state` lists, with start values worked out when the rule set is built (`Definition.ItemStateStart`); `decay_chance`/`decay_to` and `combat_use`, grid packs holding `ItemCopy` cells, and a character's equipment laid on the ruleset's `slot` definitions (each item in the first slot that takes its kind with room, in equipment order) |
 | `src/RustyTales.Core/Campaigns/PackRules.cs` and `CampaignRunner.Equipment.cs` | The campaign's `inventory` rules (one shared pack or one each, spaces, columns, plus `A1`/`C5` column-row grid coordinate parsing/formatting; where found items go; settling packs when a party forms, a member joins or a save loads) and the `equip`, `unequip`, `move <from> <to>`, `discard <place>` and `identify <member> [place]` commands over pack cells, grid coordinates, slots and member aliases (`1`, `party1`, `p1`, character name), enforcing curse locks, swaps and space checks |
@@ -210,6 +210,7 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Core/Combat/CombatBehaviorController.cs` | Module-authored policy selection over the combat owner's legal choices; when a plan needs to move first, the runner says which endpoints make the intended action legal |
 | `src/RustyTales.Core/Combat/CombatGeometry.cs` | The `combat.*` distances, nearest-enemy, allies-near and sight values that both the resolver and authored tactics evaluate |
 | `src/RustyTales.Core/Combat/Combatant.cs` | A creature in a fight and the uses it can take (from class, monster and equipment data) |
+| `src/RustyTales.Core/Combat/DurableCombatantState.cs` | What a creature carries between fights and through saves (tracks, conditions with values and timers, casts left, defeat) and its one codec; on-map combat acts on it directly |
 | `src/RustyTales.Core/Combat/CombatFact.cs` | What happened in a fight, in order: the transcript |
 | `src/RustyTales.Core/Combat/Encounters.cs` | Rolling an encounter's monsters into combatants and keeping combatant names distinct across sides |
 | `src/RustyTales.Kernel/Generation/` and `src/RustyTales.Core/Generation/` | Procedural generation, with the canvas, random scopes, expression scope, noises and fixed-point arithmetic (`GenCanvas`, `GenRandom`, `GenScope`, `Noises`, `Fixed`) in the Kernel and the rest in Core: `GeneratorRunner` runs a `generator` definition's layers over a `GenCanvas` (terrain, regions, Q16.16 channels, edge marks, features; an `IGridTopology`) attempt by attempt until its `require` checks pass, drawing every value from `GenRandom` scopes `tales.gen.<generator>.<instance>.<attempt>.<layer id>` over `ITalesRandom`; `GenSteps` (one method per step; `GenSteps.Wfc.cs` holds wave function collapse, whose layer fails its attempt when every try contradicts itself) and `Noises` (one class per noise kind) implement the shapes in `Definitions/GenerationTypes.cs`, `Fixed` is the fixed-point arithmetic, `GenScope` answers the `gen` and `cell` expression roots (`GenNames` checks them at load), and `GenEmitter` turns a canvas into an ordinary first_person or overhead `area`; `GenOnto` reads a hand-made area into a canvas with its cells locked and writes the result back over it; `GeneratedAreas` makes a campaign's runtime instance (`<emit id>_<instance>`) from the campaign seed, and `LoadExpansion` turns areas with `generate` into definitions while a module set loads (a first build without them runs the generators; the full build checks the result) |
@@ -230,7 +231,7 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Kernel/Clock/KernelClock.cs` | The fixed-step game clock (`KernelClock`: step length, steps run, remainder; runs whole steps and drops time while blocked) and `HostSteps`, which turns a host's fixed steps into whole milliseconds carrying the rest as nanoseconds |
 | `src/RustyTales.Core/Campaigns/CampaignRunner.Phased.cs` | The campaign side of the clock: `Advance`, the clock's own commands (`wait`, `tick`, `pause`, `resume`, `hold`, `release`), each step's keyed dice and clock phases, and the grid beat (cooldowns, corridor projectiles, hostile actors) that real-time areas run every `tick_ms`, until the real-time tactical domain replaces it |
 | `src/RustyTales.Sdk/` | The domain contracts (`ITalesDomain`, `DomainRegistration`, definitions, state sections, commands and gates, projection slices, clock steps, script surface, generator steps, the spatial world) and `DomainRegistry`; see [Domains](#domains) |
-| `src/RustyTales.Core/Domains/` | The built-in domains and their list (`TalesDomains`): `GenerationDomain` (the ten generator steps), `GridWorldDomain` (`GridWorld`, the default spatial world) and `VaultDomain`; `CampaignContext`, the context the campaign runner gives domains |
+| `src/RustyTales.Core/Domains/` | The built-in domains and their list (`TalesDomains`): `GenerationDomain` (the ten generator steps), `GridWorldDomain` (`GridWorld`, the default spatial world), `VaultDomain` and `CombatantsDomain` (hostile on-map combatants' saved state); `CampaignContext`, the context the campaign runner gives domains |
 | `src/RustyTales.Kernel/Persistence/StateStore.cs` and `src/RustyTales.Core/Campaigns/SaveSlots.cs` | Host-agnostic `IStateStore` seam (with atomic `FileStateStore`) and named save slots shared by the Game (`EngineStateStore`), `tales play --store` (`CliEngineStateStore`), and standalone callers |
 | `src/RustyTales.Core/Authoring/` | Editable workspace authoring over the Kernel's `tales.json` manifest, scaffolding (`WorkspaceScaffold` with `--kit` genre starter kits in `GenreKits` and procedural 8-bit RGBA starter art in `StarterPng`), inspection, validated runtime staging, shared module style profiles (`StyleProfile.cs` reading/checking `source/style.json` with asset sampling drift advisories), editable FX source workspaces (`FxWorkspace.cs` managing `source/fx/<id>/` recipes, `generation.json` drafts, `review-flags.json` human-to-agent flags, and deterministic zero-GPU `tales-export.json` exports/rebuilds), diagnostic navigation/map/event/asset/skin/style graph analysis (`ModuleGraph.cs`), atomic workspace-sidecar review pins with provenance & stale-approval detection (`ReviewStore.cs`), layout-keeping generator edits by JSON path (`GeneratorEditor.cs`, for `tales gen set` and the Workbench Procgen tab), the Stage 1 Dungeon Craft (UAF) flat-text module importer (`Authoring/Uaf/`: `UafTextParser`, `UafImageConverter`, `UafDatabaseConverter`, `UafImporter`), and the Stage 2 binary FRUA (`.DSN`) module importer (`Authoring/Frua/`: `FruaGeoParser`, `FruaDatabaseParser`, `FruaEventParser`, `FruaBinaryContainers`, `FruaImporter`); shares its module search paths with module loading |
 | `src/RustyTales.Cli/ImportCommand.cs` | `tales import uaf|frua` CLI command arguments and text/`--json` reporting over Core's `UafImporter` and `FruaImporter` |
@@ -309,7 +310,7 @@ domain registered twice and any name two domains both claim (type, kind,
 state section, gate, projection key, generator step, script root, function
 or operation, world), and flattens what they added. `TalesDomains`
 (`src/RustyTales.Core/Domains/TalesDomains.cs`) lists the built-in domains,
-`GenerationDomain`, `GridWorldDomain` and `VaultDomain`, and `Build(added)`
+`GenerationDomain`, `GridWorldDomain`, `VaultDomain` and `CombatantsDomain`, and `Build(added)`
 appends baked domains after them: the CLI and the Game register
 `TalesDomains.Build(BakedDomains.All)`, the native module domains the build
 bakes in (see [Baked native domains](#baked-native-domains)).
@@ -345,6 +346,20 @@ onto the contracts: the `vault` event kind (its `Run` opens the vault), the
 that refuses other verbs while it is open, the `vault` save section (version
 1: `open`, `items`, `balances`), the `vault` and `vault_transfer` facts and
 the `vault` projection slice.
+
+`CombatantsDomain` (`Domains/CombatantsDomain.cs`) holds what hostile on-map
+combatants carry between turns and through saves: the `combatants` save
+section (version 1: area, then actor, then `defeated` and `members`, each
+member a `name`, its phased `cooldown`, and a `DurableCombatantState`). That
+state, in `Combat/DurableCombatantState.cs`, is a creature's tracks,
+conditions with their bound values, round, step, day and clock-millisecond
+timers, casts left and defeat, with one codec. A party member keeps one on its
+`Character` (`Character.Durable`, written by `CharacterFile`), a pack member
+on its `ActorCombatantMember`. On-map combat builds its `Combatant`s over
+these states (`Combatant.FromCharacter(..., live: true)`,
+`Combatant.FromMonsterState(..., state)`), so an action changes the saved
+state directly; an encounter `CombatRunner` fight works on copies and hands
+them back when it ends.
 
 ### The game clock
 
@@ -641,7 +656,7 @@ missing `use` data and equipped-only copies are refusals. A timed durable
 condition stores its absolute expiry on `Character`; `CampaignRunner.Rest.cs`
 and `CampaignRunner.Training.cs` advance the existing `ElapsedDays` and call
 the same expiry cleanup. `CharacterFile` writes the map as
-`condition_expiry`, and `SaveFile` embeds it with each party character.
+`condition_expiry_days`, and `SaveFile` embeds it with each party character.
 
 `CampaignRunner.SpellReward.cs` handles the `spell_reward` event from
 `EventTypes`. For each named member, or every active member when omitted, it

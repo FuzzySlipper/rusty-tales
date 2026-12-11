@@ -123,7 +123,7 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
     public bool Escaped { get; set; }
 
     /// <summary>Rounds left for timed conditions; a condition without an entry lasts until removed.</summary>
-    public Dictionary<Definition, decimal> ConditionRounds { get; } = [];
+    public Dictionary<Definition, decimal> ConditionRounds => Creature.Durable.ConditionRounds;
 
     /// <summary>Timed conditions applied during this creature's own current turn; they start counting at its next turn's end.</summary>
     public HashSet<Definition> AppliedThisTurn { get; } = [];
@@ -139,7 +139,7 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
     public List<Definition> Prepared { get; } = [];
 
     /// <summary>Casts left of spells it has a number of times a day; those cost nothing else.</summary>
-    public Dictionary<Definition, int> CastsLeft { get; } = [];
+    public Dictionary<Definition, int> CastsLeft => Creature.Durable.CastsLeft;
 
     /// <summary>Equipped and carried item copies tracked during this combat.</summary>
     public List<CombatItemCopy> Items { get; } = [];
@@ -203,7 +203,7 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
             return this;
         }
 
-        Creature renamed = new(newName)
+        Creature renamed = new(newName, Creature.Durable.Copy())
         {
             Class = Creature.Class,
             Race = Creature.Race,
@@ -218,11 +218,6 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
         renamed.LevelsTaken.AddRange(Creature.LevelsTaken);
         renamed.Features.AddRange(Creature.Features);
 
-        foreach ((string id, TrackValue value) in Creature.Tracks)
-        {
-            renamed.Tracks[id] = new TrackValue { Current = value.Current, Max = value.Max };
-        }
-
         foreach ((string id, decimal value) in Creature.Values)
         {
             renamed.Values[id] = value;
@@ -233,8 +228,7 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
             renamed.AdvancementBonuses[id] = bonus;
         }
 
-        renamed.Conditions.AddRange(Creature.Conditions);
-        renamed.Equipment.AddRange(Creature.Equipment);
+        renamed.Equipment.AddCopies(Creature.Equipment.Copies);
         renamed.Row = Creature.Row;
         renamed.Group = Creature.Group;
         renamed.Age = Creature.Age;
@@ -255,11 +249,6 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
         copy.Reactions.AddRange(Reactions);
         copy.Preparing.UnionWith(Preparing);
         copy.Prepared.AddRange(Prepared);
-        foreach ((Definition spell, int left) in CastsLeft)
-        {
-            copy.CastsLeft[spell] = left;
-        }
-
         copy.Items.AddRange(Items);
         return copy;
     }
@@ -292,9 +281,14 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
     /// from its equipment, then combat-usable items. A use already given (the same action, name and item key) is
     /// listed once.
     /// </summary>
-    public static Combatant FromCharacter(RuleSet rules, Character character, IReadOnlyList<CombatItemCopy>? sharedItems = null)
+    /// <remarks>
+    /// With <paramref name="live"/> the combatant acts on the character's own
+    /// <see cref="Character.Durable"/> state, as on-map combat does; otherwise it
+    /// has a copy that a fight hands back when it ends.
+    /// </remarks>
+    public static Combatant FromCharacter(RuleSet rules, Character character, IReadOnlyList<CombatItemCopy>? sharedItems = null, bool live = false)
     {
-        Creature creature = character.ToCreature(character.Name);
+        Creature creature = live ? character.ToLiveCreature(character.Name) : character.ToCreature(character.Name);
         List<CombatItemCopy> items = [];
         for (int index = 0; index < character.Equipment.Count; index++)
         {
@@ -481,11 +475,13 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
     /// Rebuilds a monster's definition-backed actions without starting any
     /// tracks or evaluating a random expression. A continuation restore calls
     /// this source builder, then overwrites every mutable combat value from
-    /// its saved <see cref="CombatantState"/>.
+    /// its saved <see cref="CombatantState"/>. Given a <paramref name="state"/>,
+    /// the combatant acts on it, as on-map combat does with a hostile pack
+    /// member's own state, and its casts left are the state's.
     /// </summary>
-    internal static Combatant FromMonsterState(RuleSet rules, Definition monster, string name)
+    internal static Combatant FromMonsterState(RuleSet rules, Definition monster, string name, DurableCombatantState? state = null)
     {
-        Creature creature = new(name);
+        Creature creature = new(name, state);
         creature.Become(rules, monster);
         List<UseOption> uses = [];
         Dictionary<Definition, int> casts = [];
@@ -505,9 +501,12 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
         uses.AddRange(ReadUses(rules, monster, "$.actions", []));
         Combatant combatant = new(name, creature, uses);
         combatant.AddReactions(rules, [monster]);
-        foreach ((Definition spell, int count) in casts)
+        if (state is null)
         {
-            combatant.CastsLeft[spell] = count;
+            foreach ((Definition spell, int count) in casts)
+            {
+                combatant.CastsLeft[spell] = count;
+            }
         }
 
         return combatant;

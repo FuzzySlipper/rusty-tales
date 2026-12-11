@@ -19,22 +19,17 @@ public sealed class ActorCombatantMember
 {
     public required string Name { get; init; }
 
-    public Dictionary<string, TrackValue> Tracks { get; } = new(StringComparer.Ordinal);
-
-    public List<Definition> Conditions { get; } = [];
-
-    /// <summary>Remaining rounds for timed conditions on this hostile combatant.</summary>
-    public Dictionary<Definition, decimal> ConditionRounds { get; } = [];
-
-    /// <summary>Explicit numeric values bound when a condition was applied to this hostile combatant.</summary>
-    public Dictionary<Definition, Dictionary<string, decimal>> ConditionValues { get; } = [];
-
-    public Dictionary<Definition, int> CastsLeft { get; } = [];
+    /// <summary>Its tracks, conditions, timers and casts left, which on-map combat acts on directly.</summary>
+    public DurableCombatantState State { get; init; } = new();
 
     /// <summary>Integer action cooldown, in grid beats, persisted for real-time areas (#11430).</summary>
     public int Cooldown { get; set; }
 
-    public bool Defeated { get; set; }
+    public bool Defeated
+    {
+        get => State.Defeated;
+        set => State.Defeated = value;
+    }
 }
 
 /// <summary>Live persisted state of one hostile on-map combatant actor (pack members and defeat status).</summary>
@@ -349,7 +344,8 @@ public sealed class CampaignState
     }
 
     /// <summary>Live combatant state for hostile on-map actors, keyed by area qualified ID then actor ID.</summary>
-    public Dictionary<string, Dictionary<string, ActorCombatantState>> ActorCombatants { get; } = new(StringComparer.Ordinal);
+    /// <remarks>Held and saved by the <see cref="RustyTales.Core.Domains.CombatantsDomain"/> state section.</remarks>
+    public Dictionary<string, Dictionary<string, ActorCombatantState>> ActorCombatants => RustyTales.Core.Domains.CombatantsDomain.StateOf(Domains).Actors;
 
     /// <summary>Returns the persisted combatant state for a hostile area actor, or <see langword="null"/> if uninitialized.</summary>
     public ActorCombatantState? ActorCombatantOf(Definition area, string actorId)

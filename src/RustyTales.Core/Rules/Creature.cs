@@ -18,10 +18,18 @@ public sealed class TrackValue
 /// </summary>
 public sealed class Creature
 {
-    public Creature(string label)
+    /// <param name="durable">
+    /// The tracks, conditions and timers it acts on: a party member's or hostile
+    /// pack member's own, so changes last, or (by default) a fresh one.
+    /// </param>
+    public Creature(string label, Combat.DurableCombatantState? durable = null)
     {
         Label = label;
+        Durable = durable ?? new Combat.DurableCombatantState();
     }
+
+    /// <summary>The state this creature carries between fights: tracks, conditions, their values and timers, casts left.</summary>
+    public Combat.DurableCombatantState Durable { get; }
 
     /// <summary>How the creature is named in messages: "self" or "target".</summary>
     public string Label { get; }
@@ -65,7 +73,7 @@ public sealed class Creature
     public List<(Definition Class, int ClassLevel)> LevelsTaken { get; } = [];
 
     /// <summary>Track values by track ID.</summary>
-    public Dictionary<string, TrackValue> Tracks { get; } = [];
+    public Dictionary<string, TrackValue> Tracks => Durable.Tracks;
 
     public TrackValue Track(string id)
     {
@@ -84,10 +92,10 @@ public sealed class Creature
     /// <summary>Persistent character advancement bonuses added after authored modifiers.</summary>
     public Dictionary<string, decimal> AdvancementBonuses { get; } = [];
 
-    public List<Definition> Conditions { get; } = [];
+    public List<Definition> Conditions => Durable.Conditions;
 
     /// <summary>Values conditions were applied with, by condition; a condition without an entry has its defaults.</summary>
-    public Dictionary<Definition, Dictionary<string, decimal>> ConditionValues { get; } = [];
+    public Dictionary<Definition, Dictionary<string, decimal>> ConditionValues => Durable.ConditionValues;
 
     /// <summary>How many times the creature has rolled each check (by ID) since its latest turn began, read as self.rolled.&lt;check&gt;.</summary>
     public Dictionary<string, int> Rolled { get; } = [];

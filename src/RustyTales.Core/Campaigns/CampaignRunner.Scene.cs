@@ -642,35 +642,26 @@ public sealed partial class CampaignRunner
             PartyMembers: _state.Party.Select(character => character.ToCreature()));
     }
 
+    /// <summary>
+    /// Takes a creature's tracks and conditions back onto the character, unless
+    /// the creature acted on the character's own state, then forgets the timers
+    /// and values of conditions the character no longer has.
+    /// </summary>
     private static void SyncCharacter(Character character, Creature creature)
     {
-        character.Tracks.Clear();
-        foreach ((string id, TrackValue value) in creature.Tracks)
+        if (!ReferenceEquals(creature.Durable, character.Durable))
         {
-            character.Tracks[id] = new TrackValue { Current = value.Current, Max = value.Max };
+            character.Tracks.Clear();
+            foreach ((string id, TrackValue value) in creature.Tracks)
+            {
+                character.Tracks[id] = new TrackValue { Current = value.Current, Max = value.Max };
+            }
+
+            character.Conditions.Clear();
+            character.Conditions.AddRange(creature.Conditions);
         }
 
-        character.Conditions.Clear();
-        character.Conditions.AddRange(creature.Conditions);
-        foreach (Definition condition in character.ConditionExpiryDays.Keys.Where(condition => !character.Conditions.Contains(condition)).ToList())
-        {
-            character.ConditionExpiryDays.Remove(condition);
-        }
-
-        foreach (Definition condition in character.ConditionExpirySteps.Keys.Where(condition => !character.Conditions.Contains(condition)).ToList())
-        {
-            character.ConditionExpirySteps.Remove(condition);
-        }
-
-        foreach (Definition condition in character.ConditionRounds.Keys.Where(condition => !character.Conditions.Contains(condition)).ToList())
-        {
-            character.ConditionRounds.Remove(condition);
-        }
-
-        foreach (Definition condition in character.ConditionValues.Keys.Where(condition => !character.Conditions.Contains(condition)).ToList())
-        {
-            character.ConditionValues.Remove(condition);
-        }
+        character.Durable.DropLostConditions();
     }
 
     /// <summary>The item copy an item's own operations run for, read and replaced where it lies.</summary>

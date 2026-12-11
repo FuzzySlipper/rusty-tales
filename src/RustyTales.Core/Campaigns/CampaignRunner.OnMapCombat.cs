@@ -59,18 +59,7 @@ public sealed partial class CampaignRunner
         {
             string name = count == 1 ? actor.Name : $"{actor.Name} {i + 1}";
             Combatant built = Combatant.FromMonster(_rules, monster, name, evaluator);
-            ActorCombatantMember member = new() { Name = name };
-            foreach ((string trackId, TrackValue tv) in built.Creature.Tracks)
-            {
-                member.Tracks[trackId] = new TrackValue { Current = tv.Current, Max = tv.Max };
-            }
-
-            foreach ((Definition spell, int left) in built.CastsLeft)
-            {
-                member.CastsLeft[spell] = left;
-            }
-
-            created.Members.Add(member);
+            created.Members.Add(new ActorCombatantMember { Name = name, State = built.Creature.Durable });
         }
 
         _state.SetActorCombatant(area, actor.Id, created);
@@ -298,7 +287,7 @@ public sealed partial class CampaignRunner
             decimal totalMax = 0;
             foreach (ActorCombatantMember member in cState.Members)
             {
-                decimal cur = member.Tracks.TryGetValue(primaryTrack.Id, out TrackValue? tv) ? Math.Max(0, tv.Current ?? 0) : 0;
+                decimal cur = member.State.Tracks.TryGetValue(primaryTrack.Id, out TrackValue? tv) ? Math.Max(0, tv.Current ?? 0) : 0;
                 decimal max = tv?.Max ?? cur;
                 totalMax += max;
                 if (!member.Defeated)
@@ -333,113 +322,32 @@ public sealed partial class CampaignRunner
         return (count, count, estHp, estHp, estHp * count, estHp * count);
     }
 
+    /// <summary>A party member as a combatant acting on the character's own durable state.</summary>
     private Combatant BuildPartyCombatant(Character character, Definition? combatDef, Evaluator evaluator)
     {
-        Combatant combatant = Combatant.FromCharacter(_rules, character);
-        combatant.ConditionRounds.Clear();
-        foreach ((Definition condition, decimal rounds) in character.ConditionRounds)
-        {
-            combatant.ConditionRounds[condition] = rounds;
-        }
-
-        combatant.Creature.ConditionValues.Clear();
-        foreach ((Definition condition, Dictionary<string, decimal> values) in character.ConditionValues)
-        {
-            combatant.Creature.ConditionValues[condition] = new Dictionary<string, decimal>(values, StringComparer.Ordinal);
-        }
-
+        Combatant combatant = Combatant.FromCharacter(_rules, character, live: true);
         combatant.Defeated = IsCreatureDefeated(combatant.Creature, combatDef, evaluator);
         return combatant;
     }
 
-    private void SyncCharacterFromCombatant(Character character, Combatant combatant)
+    /// <summary>Settles a party member after an on-map action: timers of conditions it lost go.</summary>
+    private static void SyncCharacterFromCombatant(Character character, Combatant combatant)
     {
         SyncCharacter(character, combatant.Creature);
-        character.ConditionRounds.Clear();
-        foreach ((Definition condition, decimal rounds) in combatant.ConditionRounds)
-        {
-            if (character.Conditions.Contains(condition))
-            {
-                character.ConditionRounds[condition] = rounds;
-            }
-        }
-
-        character.ConditionValues.Clear();
-        foreach ((Definition condition, Dictionary<string, decimal> values) in combatant.Creature.ConditionValues)
-        {
-            if (character.Conditions.Contains(condition) && values.Count > 0)
-            {
-                character.ConditionValues[condition] = new Dictionary<string, decimal>(values, StringComparer.Ordinal);
-            }
-        }
     }
 
+    /// <summary>A hostile pack member as a combatant acting on the member's own durable state.</summary>
     private Combatant RebuildMonsterCombatant(Definition monster, ActorCombatantMember member)
     {
-        Combatant combatant = Combatant.FromMonsterState(_rules, monster, member.Name);
-        foreach ((string trackId, TrackValue tv) in member.Tracks)
-        {
-            combatant.Creature.Tracks[trackId] = new TrackValue { Current = tv.Current, Max = tv.Max };
-        }
-
-        combatant.Creature.Conditions.Clear();
-        combatant.Creature.Conditions.AddRange(member.Conditions);
-        combatant.ConditionRounds.Clear();
-        foreach ((Definition condition, decimal rounds) in member.ConditionRounds)
-        {
-            combatant.ConditionRounds[condition] = rounds;
-        }
-
-        combatant.Creature.ConditionValues.Clear();
-        foreach ((Definition condition, Dictionary<string, decimal> values) in member.ConditionValues)
-        {
-            combatant.Creature.ConditionValues[condition] = new Dictionary<string, decimal>(values, StringComparer.Ordinal);
-        }
-
-        combatant.CastsLeft.Clear();
-        foreach ((Definition spell, int left) in member.CastsLeft)
-        {
-            combatant.CastsLeft[spell] = left;
-        }
-
+        Combatant combatant = Combatant.FromMonsterState(_rules, monster, member.Name, member.State);
         combatant.Defeated = member.Defeated;
         return combatant;
     }
 
+    /// <summary>Settles a hostile pack member after an on-map action: lost conditions' timers go and its defeat is decided.</summary>
     private void SyncMemberFromCombatant(ActorCombatantMember member, Combatant combatant, Definition? combatDef, Evaluator evaluator)
     {
-        member.Tracks.Clear();
-        foreach ((string trackId, TrackValue tv) in combatant.Creature.Tracks)
-        {
-            member.Tracks[trackId] = new TrackValue { Current = tv.Current, Max = tv.Max };
-        }
-
-        member.Conditions.Clear();
-        member.Conditions.AddRange(combatant.Creature.Conditions);
-        member.ConditionRounds.Clear();
-        foreach ((Definition condition, decimal rounds) in combatant.ConditionRounds)
-        {
-            if (member.Conditions.Contains(condition))
-            {
-                member.ConditionRounds[condition] = rounds;
-            }
-        }
-
-        member.ConditionValues.Clear();
-        foreach ((Definition condition, Dictionary<string, decimal> values) in combatant.Creature.ConditionValues)
-        {
-            if (member.Conditions.Contains(condition) && values.Count > 0)
-            {
-                member.ConditionValues[condition] = new Dictionary<string, decimal>(values, StringComparer.Ordinal);
-            }
-        }
-
-        member.CastsLeft.Clear();
-        foreach ((Definition spell, int left) in combatant.CastsLeft)
-        {
-            member.CastsLeft[spell] = left;
-        }
-
+        member.State.DropLostConditions();
         member.Defeated = combatant.Defeated || IsCreatureDefeated(combatant.Creature, combatDef, evaluator);
     }
 
@@ -1454,7 +1362,7 @@ public sealed partial class CampaignRunner
             bool inSight = HasLineOfSightTo(_state.Area, actor.X, actor.Y, lighting, mapVisibility);
             int aggroRange = actor.AggroRange ?? actor.ChaseRange ?? DefaultHostileAggroRange;
             bool engaged = (inSight && dist <= aggroRange) || provokedActorIds.Contains(actor.Id);
-            bool hasTimedOrPeriodic = cState.Members.Any(m => !m.Defeated && HasCombatTurnCondition(m.Conditions, m.ConditionRounds));
+            bool hasTimedOrPeriodic = cState.Members.Any(m => !m.Defeated && HasCombatTurnCondition(m.State.Conditions, m.State.ConditionRounds));
 
             if (!engaged && !allowNonAggroMovement && !hasTimedOrPeriodic)
             {

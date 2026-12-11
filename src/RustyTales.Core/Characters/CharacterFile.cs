@@ -105,10 +105,11 @@ public static class CharacterFile
         new("memorised", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ReferenceKind("spell")), false, "Memorised copies."),
         new("prepared", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ReferenceKind("spell")), false, "Unspent prepared copies; omit for the full plan."),
         new("conditions", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ReferenceKind("condition")), true, "Held conditions."),
-        new("condition_expiry", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.ReferenceKind("condition"), new RustyTales.Kernel.Definitions.NumberKind()), false, "Absolute fictional campaign days when held durable conditions end; every key must also be in conditions."),
+        new("condition_expiry_days", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.ReferenceKind("condition"), new RustyTales.Kernel.Definitions.NumberKind()), false, "Absolute fictional campaign days when held durable conditions end; every key must also be in conditions."),
         new("condition_expiry_steps", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.ReferenceKind("condition"), new RustyTales.Kernel.Definitions.IntegerKind()), false, "Absolute exploration step count when held step-timed durable conditions end; every key must also be in conditions."),
         new("condition_rounds", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.ReferenceKind("condition"), new RustyTales.Kernel.Definitions.NumberKind()), false, "Remaining combat rounds for held round-timed conditions; every key must also be in conditions."),
         new("condition_values", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.ReferenceKind("condition"), new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.NumberKind())), false, "Explicit numeric values bound to held conditions; every key must also be in conditions."),
+        new("condition_expiry_ms", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.ReferenceKind("condition"), new RustyTales.Kernel.Definitions.IntegerKind()), false, "Absolute campaign clock time, in whole milliseconds, when held clock-timed conditions end; every key must also be in conditions."),
         new("portrait", new RustyTales.Kernel.Definitions.ReferenceKind("asset", "picture"), false, "Portrait art (a picture slot; use the portrait tag to mark chooser art)."),
         new("look", new RustyTales.Kernel.Definitions.ObjectKind(
         [
@@ -316,24 +317,7 @@ public static class CharacterFile
                 WriteReferences(writer, "milestone_features", character.MilestoneFeatures);
             }
 
-            writer.WriteStartObject("tracks");
-            foreach ((string id, TrackValue value) in character.Tracks)
-            {
-                writer.WriteStartObject(id);
-                if (value.Current is decimal current)
-                {
-                    writer.WriteNumber("current", current);
-                }
-
-                if (value.Max is decimal max)
-                {
-                    writer.WriteNumber("max", max);
-                }
-
-                writer.WriteEndObject();
-            }
-
-            writer.WriteEndObject();
+            character.Durable.WriteTracks(writer);
             writer.WriteStartObject("balances");
             foreach ((string currency, decimal amount) in character.Balances.OrderBy(entry => entry.Key, StringComparer.Ordinal))
             {
@@ -391,56 +375,7 @@ public static class CharacterFile
                 WriteReferences(writer, "prepared", prepared);
             }
 
-            WriteReferences(writer, "conditions", character.Conditions);
-            if (character.ConditionExpiryDays.Count > 0)
-            {
-                writer.WriteStartObject("condition_expiry");
-                foreach ((Definition condition, decimal days) in character.ConditionExpiryDays.OrderBy(entry => entry.Key.QualifiedId, StringComparer.Ordinal))
-                {
-                    writer.WriteNumber(condition.QualifiedId, days);
-                }
-
-                writer.WriteEndObject();
-            }
-
-            if (character.ConditionExpirySteps.Count > 0)
-            {
-                writer.WriteStartObject("condition_expiry_steps");
-                foreach ((Definition condition, long steps) in character.ConditionExpirySteps.OrderBy(entry => entry.Key.QualifiedId, StringComparer.Ordinal))
-                {
-                    writer.WriteNumber(condition.QualifiedId, steps);
-                }
-
-                writer.WriteEndObject();
-            }
-
-            if (character.ConditionRounds.Count > 0)
-            {
-                writer.WriteStartObject("condition_rounds");
-                foreach ((Definition condition, decimal rounds) in character.ConditionRounds.OrderBy(entry => entry.Key.QualifiedId, StringComparer.Ordinal))
-                {
-                    writer.WriteNumber(condition.QualifiedId, rounds);
-                }
-
-                writer.WriteEndObject();
-            }
-
-            if (character.ConditionValues.Count > 0)
-            {
-                writer.WriteStartObject("condition_values");
-                foreach ((Definition condition, Dictionary<string, decimal> values) in character.ConditionValues.OrderBy(entry => entry.Key.QualifiedId, StringComparer.Ordinal))
-                {
-                    writer.WriteStartObject(condition.QualifiedId);
-                    foreach ((string key, decimal val) in values.OrderBy(entry => entry.Key, StringComparer.Ordinal))
-                    {
-                        writer.WriteNumber(key, val);
-                    }
-
-                    writer.WriteEndObject();
-                }
-
-                writer.WriteEndObject();
-            }
+            character.Durable.WriteConditions(writer);
 
             if (character.Portrait is Definition portrait)
             {
@@ -729,11 +664,6 @@ public static class CharacterFile
                 character.Npc = Reference(root, "npc", DefinitionTypes.Npc);
             }
 
-            ReadList(root, "conditions", DefinitionTypes.Condition, character.Conditions);
-            ReadConditionExpiry(root, character);
-            ReadConditionExpirySteps(root, character);
-            ReadConditionRounds(root, character);
-            ReadConditionValues(root, character);
             ReadList(root, "spells", DefinitionTypes.Spell, character.Spells);
             bool allowRetainedSpells = CharacterMutations.AllowsRetainedSpells(_rules);
             for (int index = 0; index < character.Spells.Count; index++)
@@ -851,170 +781,6 @@ public static class CharacterFile
             if (scope is not null && mode is not null && !string.IsNullOrWhiteSpace(scope) && !string.IsNullOrWhiteSpace(mode))
             {
                 character.Perception = new PerceptionState(scope, mode);
-            }
-        }
-
-        private void ReadConditionExpiry(JsonElement root, Character character)
-        {
-            if (!root.TryGetProperty("condition_expiry", out JsonElement expiry))
-            {
-                return;
-            }
-
-            if (expiry.ValueKind != JsonValueKind.Object)
-            {
-                Error("$.condition_expiry", "condition_expiry must be an object mapping condition IDs to absolute fictional campaign days.");
-                return;
-            }
-
-            foreach (JsonProperty entry in expiry.EnumerateObject())
-            {
-                string path = $"$.condition_expiry.{entry.Name}";
-                Definition? condition = Resolve(entry.Name, path, DefinitionTypes.Condition);
-                if (condition is null)
-                {
-                    continue;
-                }
-
-                if (entry.Value.ValueKind != JsonValueKind.Number || !entry.Value.TryGetDecimal(out decimal days) || days < 0)
-                {
-                    Error(path, "A condition expiry must be a nonnegative number of absolute fictional campaign days.");
-                    continue;
-                }
-
-                if (!character.Conditions.Contains(condition))
-                {
-                    Error(path, $"Condition expiry names {condition.QualifiedId}, but that condition is not held in conditions.");
-                    continue;
-                }
-
-                character.ConditionExpiryDays[condition] = days;
-            }
-        }
-
-        private void ReadConditionExpirySteps(JsonElement root, Character character)
-        {
-            if (!root.TryGetProperty("condition_expiry_steps", out JsonElement expiry))
-            {
-                return;
-            }
-
-            if (expiry.ValueKind != JsonValueKind.Object)
-            {
-                Error("$.condition_expiry_steps", "condition_expiry_steps must be an object mapping condition IDs to absolute exploration step counts.");
-                return;
-            }
-
-            foreach (JsonProperty entry in expiry.EnumerateObject())
-            {
-                string path = $"$.condition_expiry_steps.{entry.Name}";
-                Definition? condition = Resolve(entry.Name, path, DefinitionTypes.Condition);
-                if (condition is null)
-                {
-                    continue;
-                }
-
-                if (entry.Value.ValueKind != JsonValueKind.Number || !entry.Value.TryGetInt64(out long steps) || steps < 0)
-                {
-                    Error(path, "condition_expiry_steps values must be nonnegative whole numbers.");
-                    continue;
-                }
-
-                if (!character.Conditions.Contains(condition))
-                {
-                    Error(path, $"{condition.QualifiedId} is in condition_expiry_steps but not in conditions.");
-                    continue;
-                }
-
-                character.ConditionExpirySteps[condition] = steps;
-            }
-        }
-
-        private void ReadConditionRounds(JsonElement root, Character character)
-        {
-            if (!root.TryGetProperty("condition_rounds", out JsonElement roundsEl))
-            {
-                return;
-            }
-
-            if (roundsEl.ValueKind != JsonValueKind.Object)
-            {
-                Error("$.condition_rounds", "condition_rounds must be an object mapping condition IDs to remaining rounds.");
-                return;
-            }
-
-            foreach (JsonProperty entry in roundsEl.EnumerateObject())
-            {
-                string path = $"$.condition_rounds.{entry.Name}";
-                Definition? condition = Resolve(entry.Name, path, DefinitionTypes.Condition);
-                if (condition is null)
-                {
-                    continue;
-                }
-
-                if (entry.Value.ValueKind != JsonValueKind.Number || !entry.Value.TryGetDecimal(out decimal rounds) || rounds <= 0)
-                {
-                    Error(path, "condition_rounds values must be positive numbers.");
-                    continue;
-                }
-
-                if (!character.Conditions.Contains(condition))
-                {
-                    Error(path, $"{condition.QualifiedId} is in condition_rounds but not in conditions.");
-                    continue;
-                }
-
-                character.ConditionRounds[condition] = rounds;
-            }
-        }
-
-        private void ReadConditionValues(JsonElement root, Character character)
-        {
-            if (!root.TryGetProperty("condition_values", out JsonElement valuesEl))
-            {
-                return;
-            }
-
-            if (valuesEl.ValueKind != JsonValueKind.Object)
-            {
-                Error("$.condition_values", "condition_values must be an object mapping condition IDs to value maps.");
-                return;
-            }
-
-            foreach (JsonProperty entry in valuesEl.EnumerateObject())
-            {
-                string path = $"$.condition_values.{entry.Name}";
-                Definition? condition = Resolve(entry.Name, path, DefinitionTypes.Condition);
-                if (condition is null)
-                {
-                    continue;
-                }
-
-                if (entry.Value.ValueKind != JsonValueKind.Object)
-                {
-                    Error(path, "condition_values entries must be objects mapping value names to numbers.");
-                    continue;
-                }
-
-                if (!character.Conditions.Contains(condition))
-                {
-                    Error(path, $"{condition.QualifiedId} is in condition_values but not in conditions.");
-                    continue;
-                }
-
-                Dictionary<string, decimal> parsed = new(StringComparer.Ordinal);
-                foreach (JsonProperty valEntry in entry.Value.EnumerateObject())
-                {
-                    if (valEntry.Value.ValueKind != JsonValueKind.Number || !valEntry.Value.TryGetDecimal(out decimal number))
-                    {
-                        Error($"{path}.{valEntry.Name}", "condition_values values must be numbers.");
-                        continue;
-                    }
-
-                    parsed[valEntry.Name] = number;
-                }
-
-                character.ConditionValues[condition] = parsed;
             }
         }
 
@@ -1416,43 +1182,10 @@ public static class CharacterFile
             }
         }
 
+        /// <summary>Reads the tracks, conditions and their timers through the combatant state codec.</summary>
         private void ReadTracks(JsonElement root, Character character)
         {
-            if (!root.TryGetProperty("tracks", out JsonElement tracks) || tracks.ValueKind != JsonValueKind.Object)
-            {
-                Error("$.tracks", "Missing \"tracks\": { <track>: { \"current\", \"max\"? } } for each track of the module set.");
-                return;
-            }
-
-            foreach (JsonProperty entry in tracks.EnumerateObject())
-            {
-                string at = $"$.tracks.{entry.Name}";
-                if (!_rules.Tracks.ContainsKey(entry.Name))
-                {
-                    Error(at, $"'{entry.Name}' is not a track of this module set. Tracks: {string.Join(", ", _rules.Tracks.Keys)}.");
-                    continue;
-                }
-
-                if (entry.Value.ValueKind != JsonValueKind.Object)
-                {
-                    Error(at, "A track entry must be an object { \"current\", \"max\"? }.");
-                    continue;
-                }
-
-                TrackValue value = new() { Current = Number(entry.Value, "current", at) };
-                if (entry.Value.TryGetProperty("max", out _))
-                {
-                    value.Max = Number(entry.Value, "max", at);
-                }
-
-                character.Tracks[entry.Name] = value;
-            }
-
-            foreach (string missing in _rules.Tracks.Keys.Where(id => !character.Tracks.ContainsKey(id)))
-            {
-                Error("$.tracks", $"Missing track {missing}.");
-            }
-
+            DurableCombatantState.Read(root, "$", _rules, Error).CopyInto(character.Durable);
             if (_rules.LevelTrack is Definition levelTrack && character.Tracks.TryGetValue(levelTrack.Id, out TrackValue? level) && level.Max is null)
             {
                 Error($"$.tracks.{levelTrack.Id}", $"{levelTrack.Id} is built from level gains, so it needs \"max\".");

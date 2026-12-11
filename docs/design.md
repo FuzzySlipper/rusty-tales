@@ -430,7 +430,7 @@ training interaction; equipped copies are not carried consumables. The
 duration expression is evaluated once on use in the selected member's
 `self`, campaign and area scope. It is fictional campaign time: `ElapsedDays`
 advances through authored rest and training, and the resulting absolute day
-is saved in the character's optional `condition_expiry` map. Consumable
+is saved in the character's optional `condition_expiry_days` map. Consumable
 conditions remain ordinary durable conditions; combat rounds, transient
 condition values and turn hooks are invalid in this path. Validation and
 runtime expression failures identify paths such as
@@ -1063,6 +1063,15 @@ Command *n* of a campaign rolls on its own random scope, so a game saved and
 resumed rolls exactly as one played straight through. Loading a save under a different module set is
 refused with a message that names the differences. Save migration is out of
 scope until a real module release needs it.
+
+A creature's durable combat state (its tracks, conditions with their bound
+values, timers in combat rounds, exploration steps, campaign days and clock
+milliseconds, casts left and defeat) has one saved form, written with each
+party character and, for hostile on-map actors, in the `combatants` state
+section by area, actor and pack member. On-map combat acts on that state
+itself, so a game saved between any two on-map actions resumes the fight with
+nothing lost. Turn state that belongs to tactical play (action timelines,
+reservations, facing, readiness) is not part of it.
 
 ## Procedural generation
 

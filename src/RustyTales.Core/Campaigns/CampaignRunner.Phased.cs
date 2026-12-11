@@ -750,7 +750,7 @@ public sealed partial class CampaignRunner
             bool inSight = HasLineOfSightTo(_state.Area, actor.X, actor.Y, lighting, mapVisibility);
             int aggroRange = actor.AggroRange ?? actor.ChaseRange ?? DefaultHostileAggroRange;
             bool engaged = inSight && dist <= aggroRange;
-            bool hasTimedOrPeriodic = cState.Members.Any(m => !m.Defeated && HasCombatTurnCondition(m.Conditions, m.ConditionRounds));
+            bool hasTimedOrPeriodic = cState.Members.Any(m => !m.Defeated && HasCombatTurnCondition(m.State.Conditions, m.State.ConditionRounds));
 
             if (!engaged && !hasTimedOrPeriodic)
             {

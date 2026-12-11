@@ -181,7 +181,10 @@ public sealed class Character
     /// Track values by track ID: every track's current value, and the maximum
     /// for the track built from level gains.
     /// </summary>
-    public Dictionary<string, TrackValue> Tracks { get; } = [];
+    public Dictionary<string, TrackValue> Tracks => Durable.Tracks;
+
+    /// <summary>What the character carries from fight to fight: tracks, conditions, their values and timers. On-map combat acts on it directly.</summary>
+    public DurableCombatantState Durable { get; } = new();
 
     /// <summary>Money carried by currency ID. A ruleset with no currencies leaves this empty.</summary>
     public Dictionary<string, decimal> Balances { get; } = [];
@@ -204,19 +207,19 @@ public sealed class Character
     /// <summary>The prepared copies not yet cast since the last rest that prepared spells; null when all of them are left.</summary>
     public List<Definition>? Prepared { get; set; }
 
-    public List<Definition> Conditions { get; } = [];
+    public List<Definition> Conditions => Durable.Conditions;
 
     /// <summary>Absolute fictional campaign days when durable conditions end, keyed on this character's conditions.</summary>
-    public Dictionary<Definition, decimal> ConditionExpiryDays { get; } = [];
+    public Dictionary<Definition, decimal> ConditionExpiryDays => Durable.ConditionExpiryDays;
 
     /// <summary>Absolute exploration step counts when step-timed durable conditions end, keyed on this character's conditions.</summary>
-    public Dictionary<Definition, long> ConditionExpirySteps { get; } = [];
+    public Dictionary<Definition, long> ConditionExpirySteps => Durable.ConditionExpirySteps;
 
     /// <summary>Rounds remaining for round-timed conditions held across on-map turns, keyed on this character's conditions.</summary>
-    public Dictionary<Definition, decimal> ConditionRounds { get; } = [];
+    public Dictionary<Definition, decimal> ConditionRounds => Durable.ConditionRounds;
 
     /// <summary>Explicit numeric values bound when a condition was applied, keyed on this character's conditions.</summary>
-    public Dictionary<Definition, Dictionary<string, decimal>> ConditionValues { get; } = [];
+    public Dictionary<Definition, Dictionary<string, decimal>> ConditionValues => Durable.ConditionValues;
 
     public Definition? Npc { get; set; }
 
@@ -250,26 +253,7 @@ public sealed class Character
 
         copy.Spells.AddRange(Spells);
         copy.Memorised.AddRange(Memorised);
-        copy.Conditions.AddRange(Conditions);
-        foreach (var entry in ConditionExpiryDays)
-        {
-            copy.ConditionExpiryDays.Add(entry.Key, entry.Value);
-        }
-
-        foreach (var entry in ConditionExpirySteps)
-        {
-            copy.ConditionExpirySteps.Add(entry.Key, entry.Value);
-        }
-
-        foreach (var entry in ConditionRounds)
-        {
-            copy.ConditionRounds.Add(entry.Key, entry.Value);
-        }
-
-        foreach (var entry in ConditionValues)
-        {
-            copy.ConditionValues.Add(entry.Key, new Dictionary<string, decimal>(entry.Value, StringComparer.Ordinal));
-        }
+        Durable.CopyInto(copy.Durable);
 
         copy.MilestoneFeatures.AddRange(MilestoneFeatures);
         foreach (var entry in ClassExperience)
@@ -302,11 +286,6 @@ public sealed class Character
             copy.SkillMarks.Add(entry.Key, entry.Value);
         }
 
-        foreach (var entry in Tracks)
-        {
-            copy.Tracks.Add(entry.Key, new TrackValue { Current = entry.Value.Current, Max = entry.Value.Max });
-        }
-
         return copy;
     }
 
@@ -316,10 +295,19 @@ public sealed class Character
     /// <summary>The character's own figure look, when one was chosen; see <see cref="CharacterFigure"/>.</summary>
     public CharacterLook? Look { get; set; }
 
-    /// <summary>The character as a creature expressions can read.</summary>
-    public Creature ToCreature(string label = "self")
+    /// <summary>The character as a creature expressions can read, with its own copy of the character's tracks and conditions.</summary>
+    public Creature ToCreature(string label = "self") => ToCreature(label, live: false);
+
+    /// <summary>
+    /// The character as a creature that acts on the character's own
+    /// <see cref="Durable"/> state, so damage, conditions and timers it takes
+    /// stay with the character: on-map combat uses it.
+    /// </summary>
+    public Creature ToLiveCreature(string label) => ToCreature(label, live: true);
+
+    private Creature ToCreature(string label, bool live)
     {
-        Creature creature = new(label) { Class = Class, Race = Race, Level = Level, Age = Age };
+        Creature creature = new(label, live ? Durable : Durable.Copy()) { Class = Class, Race = Race, Level = Level, Age = Age };
         Dictionary<Definition, int> reached = [];
         foreach (LevelTaken taken in Levels.Where(taken => taken.Class is not null))
         {
@@ -341,11 +329,6 @@ public sealed class Character
         creature.AdvancingClasses = reached.Keys.Count(characterClass => !LeftClasses.Contains(characterClass));
         creature.FormerLevel = LeftClasses.Select(characterClass => reached.GetValueOrDefault(characterClass)).DefaultIfEmpty(0).Max();
 
-        foreach ((string id, TrackValue value) in Tracks)
-        {
-            creature.Tracks[id] = new TrackValue { Current = value.Current, Max = value.Max };
-        }
-
         foreach ((string id, decimal score) in Attributes)
         {
             creature.Values[id] = score;
@@ -358,11 +341,6 @@ public sealed class Character
 
         creature.Features.AddRange(Features);
         creature.Equipment.AddCopies(Equipment.Copies);
-        creature.Conditions.AddRange(Conditions);
-        foreach ((Definition cond, Dictionary<string, decimal> vals) in ConditionValues)
-        {
-            creature.ConditionValues[cond] = new Dictionary<string, decimal>(vals, StringComparer.Ordinal);
-        }
         return creature;
     }
 

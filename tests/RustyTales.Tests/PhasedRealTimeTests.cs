@@ -854,8 +854,8 @@ public sealed class PhasedRealTimeTests
         Assert.Equal(30, resumed.State.Party[1].Tracks["hp"].Current);
         Assert.Equal(17, resumed.VisibleHostiles().Single().LeadHp);
         ActorCombatantState archerState = resumed.State.ActorCombatantOf(resumed.State.Area, "wild_archer")!;
-        Definition venomCond = Assert.Single(archerState.Members[0].Conditions, c => c.Id == "venom");
-        Assert.Equal(2, archerState.Members[0].ConditionRounds[venomCond]);
+        Definition venomCond = Assert.Single(archerState.Members[0].State.Conditions, c => c.Id == "venom");
+        Assert.Equal(2, archerState.Members[0].State.ConditionRounds[venomCond]);
     }
 
     [Fact]
@@ -915,14 +915,14 @@ public sealed class PhasedRealTimeTests
         // Apply searing_hold (prevents_actions: true, 4 fire dmg end_of_turn, 2 rounds) to adjacent goblin.
         Assert.DoesNotContain(runner.Execute("attack 4 goblin_1", DeterministicRandom.Shared), f => f is RefusedFact);
         ActorCombatantState goblinState = runner.State.ActorCombatantOf(runner.State.Area, "goblin_1")!;
-        Definition holdCond = Assert.Single(goblinState.Members[0].Conditions, c => c.Id == "searing_hold");
-        Assert.Equal(2, goblinState.Members[0].ConditionRounds[holdCond]);
+        Definition holdCond = Assert.Single(goblinState.Members[0].State.Conditions, c => c.Id == "searing_hold");
+        Assert.Equal(2, goblinState.Members[0].State.ConditionRounds[holdCond]);
 
         // Tick 1 (goblin ready): prevented from attacking party, takes 4 end_of_turn DoT (20 -> 16), rounds 2 -> 1, cooldown = 2.
         runner.Execute("tick", DeterministicRandom.Shared);
         Assert.Equal(60, (runner.State.Party[0].Tracks["hp"].Current ?? 0) + (runner.State.Party[1].Tracks["hp"].Current ?? 0));
         Assert.Equal(16, runner.VisibleHostiles().Single().LeadHp);
-        Assert.Equal(1, goblinState.Members[0].ConditionRounds[holdCond]);
+        Assert.Equal(1, goblinState.Members[0].State.ConditionRounds[holdCond]);
         Assert.Equal(2, goblinState.Members[0].Cooldown);
 
         // Tick 2 (goblin on cooldown 2 -> 1): no DoT, no attack.
@@ -934,7 +934,7 @@ public sealed class PhasedRealTimeTests
         runner.Execute("tick", DeterministicRandom.Shared);
         Assert.Equal(60, (runner.State.Party[0].Tracks["hp"].Current ?? 0) + (runner.State.Party[1].Tracks["hp"].Current ?? 0));
         Assert.Equal(12, runner.VisibleHostiles().Single().LeadHp);
-        Assert.DoesNotContain(goblinState.Members[0].Conditions, c => c.Id == "searing_hold");
+        Assert.DoesNotContain(goblinState.Members[0].State.Conditions, c => c.Id == "searing_hold");
 
         // Tick 4 (cooldown 2 -> 1), Tick 5 (ready): condition has expired -> goblin strikes front row for 3 damage!
         runner.Execute("tick 2", DeterministicRandom.Shared);
