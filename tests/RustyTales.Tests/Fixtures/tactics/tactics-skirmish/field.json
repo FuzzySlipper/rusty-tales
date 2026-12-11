@@ -20,7 +20,17 @@
         ],
         "facing": "east"
       }
-    }
+    },
+    "cells": [
+      {
+        "at": [
+          0,
+          1
+        ],
+        "interact": true,
+        "event": "to_ridge"
+      }
+    ]
   },
   {
     "type": "tactics",

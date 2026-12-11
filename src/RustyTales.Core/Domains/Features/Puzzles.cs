@@ -675,7 +675,8 @@ public sealed class Puzzles(CampaignRunner runner)
             int ty = at[1].GetInt32();
             bool hasWeight = (State.Area == area && State.X == tx && State.Y == ty)
                 || FloorItemsAt(area, tx, ty).Count > 0
-                || runner.ActorsAt(area, tx, ty).Count > 0;
+                || runner.ActorsAt(area, tx, ty).Count > 0
+                || Tactics.TacticsTargeting.BodyStandsAt(State, Rules, area, tx, ty);
             bool guardOk = !trigger.TryGetProperty("when", out _) || runner.IsTrue(area, $"{path}.when");
             bool shouldBePressed = hasWeight && guardOk;
 

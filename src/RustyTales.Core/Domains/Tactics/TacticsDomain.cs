@@ -87,6 +87,7 @@ public sealed class TacticsDomain : ITalesDomain
         domain.Hook(TacticsHooks.Interrupt, "tactics.interrupt.data", "The action's data: cut short in a phase it lists as interruptible, by an action that lists it in interrupts.", (_, query) => new InterruptAnswer(query.ByData));
         domain.Hook(TacticsHooks.FollowUp, "tactics.follow_up.data", "The action's data: the first ready follow-up, in the order follow_ups lists them.", (_, query) => new FollowUpAnswer(query.Ready.Count > 0 ? query.Ready[0] : null));
         domain.ProjectionSlice(new ProjectionSlice("tactics", context => Project(CampaignContext.Of(context))));
+        TacticsTargeting.Register(domain);
     }
 
     private static JsonNode? Project(CampaignContext context)
@@ -189,7 +190,7 @@ public sealed class TacticsDomain : ITalesDomain
         Facings.TryParse(DefinitionJson.Text(evt, "direction")!, out Facing direction);
         int duration = evt.Json.TryGetProperty("duration_ms", out JsonElement durationEl) ? durationEl.GetInt32() : 200;
         TacticsState state = StateOf(context.State);
-        TacticalWorld.Open(campaign, state.Now(campaign.Campaign.Clock))?.Knockback(DefinitionJson.Text(evt, "body")!, direction, duration);
+        TacticalWorld.Open(campaign, state.Now(campaign.Campaign.Clock))?.Knockback(state.BodyNamed(DefinitionJson.Text(evt, "body")!), direction, duration);
         return campaign.Next((Definition)evt, "$.next");
     }
 
@@ -201,7 +202,7 @@ public sealed class TacticsDomain : ITalesDomain
             context.Emit(new TextFact(text));
         }
 
-        if (TacticalWorld.Open(campaign, StateOf(context.State).Now(campaign.Campaign.Clock)) is TacticalWorld world && world.Body(DefinitionJson.Text(evt, "body")!) is TacticalBody body)
+        if (TacticalWorld.Open(campaign, StateOf(context.State).Now(campaign.Campaign.Clock)) is TacticalWorld world && world.Body(StateOf(context.State).BodyNamed(DefinitionJson.Text(evt, "body")!)) is TacticalBody body)
         {
             world.Interrupt(body, DefinitionJson.Text(evt, "actor"), "event", evt.QualifiedId);
         }
@@ -310,6 +311,11 @@ public sealed class TacticsDomain : ITalesDomain
             if (!ids.Add(entry.GetProperty("id").GetString()!))
             {
                 report($"{path}.id", "Another body in these tactics already has this ID.");
+            }
+
+            if (entry.GetProperty("id").GetString() == TacticsTargeting.Struck)
+            {
+                report($"{path}.id", $"\"{TacticsTargeting.Struck}\" names the body a hit struck in knockback and interrupt events; give this body another ID.");
             }
 
             bool party = entry.TryGetProperty("party", out JsonElement partyEl) && partyEl.GetBoolean();

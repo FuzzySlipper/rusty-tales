@@ -68,7 +68,60 @@ public static class TacticsHooks
         ExprType.Text,
         answer => new FollowUpAnswer(answer?.Text),
         answerMayBeNull: true);
+
+    /// <summary>Which body an action aims at, among those its target shape reaches.</summary>
+    /// <remarks>Read-only: the targets command asks it to show what an action would aim at, and aiming must agree.</remarks>
+    public static HookPoint<SelectTargetQuery, SelectTargetAnswer> SelectTarget { get; } = new(
+        "tactics.select_target",
+        "Which body an actor's action aims at, among the candidates its target shape reaches (a tie-break such as preferring one's own lane), or null to aim at none. The query carries the data policy's choice; an answer that isn't a candidate counts as the policy's.",
+        [
+            new("area", ExprType.Text, "The area (module:id).", "area"),
+            new("body", ExprType.Text, "The body the actor belongs to (for a party member, the party body)."),
+            new("actor", ExprType.Text, "The actor: a party member's name, or the body's ID."),
+            new("rank", ExprType.Number, "The actor's rank in its body (0 is the front)."),
+            new("action", ExprType.Text, "The action being aimed (module:id).", "timed_action"),
+            new("facing", ExprType.Text, "The way the actor's body faces: north, east, south or west."),
+            new("now_ms", ExprType.Number, "The game time now, in milliseconds."),
+            new("candidates", ExprType.Text, "The IDs of the bodies the action's target shape reaches, nearest first (then straightest, then by ID).", List: true),
+            new("by_data", ExprType.Text, "The body the action's select policy picks."),
+        ],
+        query =>
+        [
+            ("area", ScriptArg.Of(query.Area)),
+            ("body", ScriptArg.Of(query.Body)),
+            ("actor", ScriptArg.Of(query.Actor)),
+            ("rank", ScriptArg.Of(query.Rank)),
+            ("action", ScriptArg.Of(query.Action)),
+            ("facing", ScriptArg.Of(query.Facing)),
+            ("now_ms", ScriptArg.Of(query.NowMs)),
+            ("candidates", ScriptArg.List(query.Candidates.Select(candidate => candidate.Body))),
+            ("by_data", ScriptArg.Of(query.ByData ?? "")),
+        ],
+        ExprType.Text,
+        answer => new SelectTargetAnswer(answer?.Text),
+        answerMayBeNull: true,
+        readOnly: true);
 }
+
+/// <summary>
+/// A body an action's target shape reaches, placed relative to the actor's body: how many
+/// cells ahead (<paramref name="Ahead"/>, 1 is the next cell) and to the side
+/// (<paramref name="Side"/>, negative is left, 0 is straight ahead) along its facing.
+/// </summary>
+/// <param name="Distance">Steps from the actor's cell (ahead plus to the side).</param>
+public sealed record TargetCandidate(string Body, string Name, string Faction, int X, int Y, int Ahead, int Side, int Distance);
+
+/// <summary>
+/// <paramref name="Actor"/> of <paramref name="Body"/>, facing <paramref name="Facing"/>, aims
+/// <paramref name="Action"/>. <paramref name="Candidates"/> are the bodies its target shape
+/// reaches, nearest first; <paramref name="ByData"/> is the body the action's <c>select</c>
+/// policy picks.
+/// </summary>
+/// <param name="Rank">The actor's rank in its body (0 is the front).</param>
+public sealed record SelectTargetQuery(string Area, string Body, string Actor, int Rank, string Action, string Facing, long NowMs, IReadOnlyList<TargetCandidate> Candidates, string? ByData);
+
+/// <summary>The body to aim at (one of the candidates), or null for none.</summary>
+public sealed record SelectTargetAnswer(string? Body);
 
 /// <summary>
 /// Whether <paramref name="Actor"/>'s <paramref name="Action"/>, in <paramref name="Phase"/>

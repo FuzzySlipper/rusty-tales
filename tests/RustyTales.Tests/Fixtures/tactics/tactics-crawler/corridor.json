@@ -1,0 +1,56 @@
+[
+  {
+    "type": "area",
+    "id": "corridor",
+    "name": "Bone corridor",
+    "map": [
+      "+--+--+--+--+--+--+--+",
+      "|                    |",
+      "+  +--+--+--+--+--+  +",
+      "|                    |",
+      "+--+--+--+--+--+--+--+"
+    ],
+    "entries": { "door": { "at": [0, 0], "facing": "east" } },
+    "triggers": [
+      { "at": [3, 1], "weight_triggered": true, "event": "dart_trap" }
+    ]
+  },
+  {
+    "type": "tactics",
+    "id": "corridor",
+    "area": "corridor",
+    "bodies": [
+      { "id": "party", "body": "tactics-rules:delvers", "party": true },
+      { "id": "archer", "body": "tactics-rules:archer", "at": [5, 0], "facing": "west", "control": "player" },
+      { "id": "scuttler", "body": "tactics-rules:rat", "name": "Scuttler", "at": [2, 1], "facing": "east", "route": [[2, 1], [3, 1]] }
+    ]
+  },
+  {
+    "type": "event",
+    "id": "to_corridor",
+    "kind": "teleport",
+    "area": "corridor",
+    "entry": "door"
+  },
+  {
+    "type": "event",
+    "id": "dart_trap",
+    "kind": "projectile",
+    "from": [6, 1],
+    "direction": "west",
+    "range": 6,
+    "cell_ms": 100,
+    "text": "Something clicks under the flagstones.",
+    "hit": [ { "op": "damage", "amount": "1", "track": "tactics-rules:hp" } ],
+    "on_hit": "dart_sting"
+  },
+  {
+    "type": "event",
+    "id": "dart_sting",
+    "kind": "knockback",
+    "body": "target",
+    "direction": "west",
+    "duration_ms": 100,
+    "text": "A dart stings its mark."
+  }
+]

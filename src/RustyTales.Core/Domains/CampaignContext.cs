@@ -50,6 +50,9 @@ public sealed class CampaignContext(CampaignRunner runner, DiceRoller? dice, Lis
     /// <summary>Runs the operations at <paramref name="path"/> of <paramref name="owner"/> on a party member, with item the copy in its equipment slot <paramref name="itemSlot"/>.</summary>
     public void RunOperations(Definition owner, string path, Character member, int? itemSlot) => runner.TacticalOperations(owner, path, member, itemSlot, Dice, FactList);
 
+    /// <summary>Presses or releases <paramref name="area"/>'s weighted plates for what now stands on them.</summary>
+    public void PressPlates(Definition area) => runner.Puzzles.SyncWeightedTriggers(area, Dice, FactList);
+
     /// <summary>Sends a wiped party to the nearest tavern, as every command that can empty the party does.</summary>
     public void EnsureEmptyPartyWipeFallback() => runner.EnsureEmptyPartyWipeFallback(runner.State.Area, Dice, FactList);
 }

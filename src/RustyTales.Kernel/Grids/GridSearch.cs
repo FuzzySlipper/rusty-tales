@@ -140,6 +140,43 @@ public static class GridSearch
         return true;
     }
 
+    /// <summary>
+    /// The cells a centre-to-centre line from <paramref name="from"/> to <paramref name="to"/>
+    /// passes, in order, sampled at half-cell spacing as <see cref="CanSee"/> walks it: not
+    /// <paramref name="from"/>, ending with <paramref name="to"/>. Where the line runs exactly
+    /// between cells, both are listed.
+    /// </summary>
+    public static IReadOnlyList<GridCell> LineCells(GridCell from, GridCell to)
+    {
+        List<GridCell> cells = [];
+        if (from == to)
+        {
+            return cells;
+        }
+
+        int dx = to.X - from.X;
+        int dy = to.Y - from.Y;
+        int steps = Math.Max(Math.Abs(dx), Math.Abs(dy)) * 2;
+        for (int step = 1; step <= steps; step++)
+        {
+            List<int> xs = Covering(from.X * steps * 2 + dx * step * 2 + steps, steps * 2);
+            List<int> ys = Covering(from.Y * steps * 2 + dy * step * 2 + steps, steps * 2);
+            foreach (int x in xs)
+            {
+                foreach (int y in ys)
+                {
+                    GridCell cell = new(x, y);
+                    if (cell != from && !cells.Contains(cell))
+                    {
+                        cells.Add(cell);
+                    }
+                }
+            }
+        }
+
+        return cells;
+    }
+
     private static bool IsTransitionSightBlocked(IGridTopology grid, GridCell from, GridCell to)
     {
         if (!grid.Contains(from) || !grid.Contains(to))

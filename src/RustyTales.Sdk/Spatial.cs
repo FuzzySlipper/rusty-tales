@@ -20,6 +20,15 @@ public sealed record WorldOccupant(string Id, WorldPose Pose);
 public sealed record MoveResult(WorldPose Reached, bool Blocked, string? BlockedBy = null);
 
 /// <summary>
+/// What a straight line from one point toward another passes, in order: the points
+/// it crosses (a grid's cells, not the start, the end included when reached), and
+/// whether something that blocks sight (a wall, a closed door) stopped it first. A
+/// continuous world may answer with just the end or the point where it was stopped.
+/// Who stands on those points is the asking domain's business, not the world's.
+/// </summary>
+public sealed record SightLine(IReadOnlyList<WorldPoint> Points, bool Blocked);
+
+/// <summary>
 /// The spatial model a game runs on: topology, occupancy, movement legality,
 /// line of sight and the ground's height. The built-in one is the logical grid; a game that isn't
 /// a grid registers its own, usually Engine-backed. Rules about what a move
@@ -36,6 +45,12 @@ public interface ISpatialWorld
 
     /// <summary>Whether <paramref name="to"/> can be seen from <paramref name="from"/>: nothing that blocks sight lies between them.</summary>
     bool InSight(WorldPoint from, WorldPoint to);
+
+    /// <summary>
+    /// The straight line from <paramref name="from"/> toward <paramref name="to"/>: the points
+    /// it passes in order, up to where something blocking sight stops it. Changes nothing.
+    /// </summary>
+    SightLine Trace(WorldPoint from, WorldPoint to);
 
     /// <summary>Whether <paramref name="mover"/> may go from <paramref name="from"/> to <paramref name="to"/>, and where it ends up. Changes nothing.</summary>
     MoveResult Propose(string mover, WorldPose from, WorldPose to);

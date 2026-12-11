@@ -13,7 +13,8 @@
     "entries": { "stairs": { "at": [0, 0], "facing": "east" } },
     "cells": [
       { "at": [2, 0], "event": "gust" },
-      { "at": [0, 1], "event": "loose_stone" }
+      { "at": [0, 1], "event": "loose_stone" },
+      { "at": [0, 0], "interact": true, "event": "to_corridor" }
     ]
   },
   {

@@ -1,0 +1,96 @@
+$ tales module validate tests/RustyTales.Tests/Fixtures/tactics/tactics-skirmish --modules tests/RustyTales.Tests/Fixtures/tactics
+ok: tactics-skirmish 0.1.0 (campaign) with 2 required modules is valid.
+[exit 0]
+
+$ tales play --campaign tests/RustyTales.Tests/Fixtures/tactics/tactics-skirmish --modules tests/RustyTales.Tests/Fixtures/tactics --seed 1 --script tests/RustyTales.Tests/Fixtures/scripts/tactics-ridge.script
+seed 1
+  The party is in Hedge field at [0, 1], facing east.
+> interact
+  The party is in Cart ridge at [0, 1], facing east.
+> bodies
+  Bodies at 0 ms:
+  cart (Overturned cart) at [2, 1] facing east in nw,ne,sw,se: ready
+  flank (Raider flank) at [3, 2] facing west in nw: ready
+  hedge (Hedge) at [2, 2] facing east in nw,ne,sw,se: ready
+  lead (Raider lead) at [4, 1] facing west in nw: ready
+  scout (Raider scout) at [2, 0] facing west in nw: ready
+  squad (The firing line) at [0, 1] facing east in nw,ne,sw,se: ready
+> targets aimed_shot 1
+  Hale's Aimed shot reaches:
+  Raider scout (scout) at [2, 0]: 2 ahead, 1 left
+  Raider lead (lead) at [4, 1]: 4 ahead, straight on <- aims here
+  Raider flank (flank) at [3, 2]: 3 ahead, 1 right, unseen past Hedge
+> targets hurl 1
+  Hale's Hurl reaches:
+  Raider scout (scout) at [2, 0]: 2 ahead, 1 left <- aims here
+> sight flank
+  The firing line can't see Raider flank: Hedge is in the way.
+> sight squad lead
+  The firing line can see Raider lead.
+> act aimed_shot 1
+  Hale's Aimed shot: windup (0-400 ms).
+  Hale's Aimed shot aims at Raider lead.
+> act aimed_shot 2 at scout
+  Pike's Aimed shot: windup (0-400 ms).
+  Pike's Aimed shot aims at Raider scout.
+> act aimed_shot 3 at flank
+  Can't: Rook can't Aimed shot at flank: Raider flank can't be seen past Hedge.
+> act hurl 3
+  Can't: Rook can't Hurl: it reaches only from the front rank.
+> act sling lead at squad
+  Raider lead's Sling: windup (0-300 ms).
+  Raider lead's Sling aims at The firing line.
+> wait 500ms
+  Raider lead's Sling: commit (300-300 ms).
+  Raider lead's Sling: effect (300-350 ms).
+  Shot 1 flies from [4, 1] toward [0, 1] (300-900 ms).
+  Raider lead's Sling: recovery (350-750 ms).
+  Hale's Aimed shot: commit (400-400 ms).
+  Hale's Musket: loaded is now false.
+  Hale's Aimed shot: effect (400-450 ms).
+  Hale strikes Overturned cart at [2, 1] at 400 ms.
+  The blow staggers its mark.
+  Pike's Aimed shot: commit (400-400 ms).
+  Pike's Musket: loaded is now false.
+  Pike's Aimed shot: effect (400-450 ms).
+  Pike strikes Raider scout at [2, 0] at 400 ms.
+  The blow staggers its mark.
+  Hale's Aimed shot: recovery (450-750 ms).
+  Pike's Aimed shot: recovery (450-750 ms).
+> wait 600ms
+  Shot 1 (Raider lead) strikes Overturned cart at [2, 1] at 600 ms.
+  Raider lead finishes Sling at 750 ms.
+  Hale finishes Aimed shot at 750 ms.
+  Pike finishes Aimed shot at 750 ms.
+> act hurl 1
+  Hale's Hurl: windup (1100-1400 ms).
+  Hale's Hurl aims at Raider scout.
+> wait 800ms
+  Hale's Hurl: commit (1400-1400 ms).
+  Hale's Hurl: effect (1400-1450 ms).
+  Hale strikes Raider scout at [2, 0] at 1400 ms.
+  The blow staggers its mark.
+  Hale's Hurl: recovery (1450-1850 ms).
+  Hale finishes Hurl at 1850 ms.
+> ready
+  Readiness at 1900 ms:
+  Raider flank (flank): idle
+    Sling: ready
+  Raider lead (lead): idle
+    Sling: ready
+  Raider scout (scout): idle
+    Sling: nothing in reach
+  Hale (squad): idle
+    Aimed shot: the musket isn't loaded
+    Hurl: cooling down until 3400 ms
+    Reload: ready
+  Pike (squad): idle
+    Aimed shot: the musket isn't loaded
+    Hurl: ready
+    Reload: ready
+  Rook (squad): idle
+    Aimed shot: ready
+    Hurl: it reaches only from the front rank
+    Reload: the musket is loaded
+[exit 0]
+

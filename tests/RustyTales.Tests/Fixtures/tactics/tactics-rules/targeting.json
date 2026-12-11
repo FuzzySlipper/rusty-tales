@@ -1,0 +1,80 @@
+[
+  { "type": "body", "id": "delvers", "name": "The delvers", "size": 4, "faction": "party", "step_ms": 400, "turn_ms": 200, "dodge_ms": 240, "actions": ["slash", "crossbow"] },
+  { "type": "body", "id": "firing_line", "name": "The firing line", "size": 4, "faction": "party", "step_ms": 500, "turn_ms": 250, "actions": ["aimed_shot", "hurl", "reload"] },
+  { "type": "body", "id": "archer", "name": "Bone archer", "size": 2, "faction": "dead", "step_ms": 600, "turn_ms": 300, "actions": ["bone_bolt"] },
+  { "type": "body", "id": "slinger", "name": "Slinger", "size": 1, "faction": "raiders", "step_ms": 450, "turn_ms": 150, "actions": ["sling"] },
+  { "type": "body", "id": "cart", "name": "Overturned cart", "size": 4, "faction": "party", "step_ms": 1000, "blocks": ["shots"] },
+  { "type": "body", "id": "hedge", "name": "Hedge", "size": 4, "faction": "party", "step_ms": 1000, "blocks": ["sight"] },
+  {
+    "type": "timed_action",
+    "id": "crossbow",
+    "name": "Crossbow",
+    "windup_ms": "400",
+    "effect_ms": "50",
+    "recovery_ms": "300",
+    "cooldown_ms": "1500",
+    "target": { "shape": "line", "range": 6, "cell_ms": 100 },
+    "on_hit": "bolt_knock"
+  },
+  {
+    "type": "timed_action",
+    "id": "bone_bolt",
+    "name": "Bone bolt",
+    "windup_ms": "500",
+    "effect_ms": "50",
+    "recovery_ms": "500",
+    "target": { "shape": "line", "range": 6, "cell_ms": 120 },
+    "hit": [ { "op": "damage", "amount": "3", "track": "hp" } ]
+  },
+  {
+    "type": "timed_action",
+    "id": "aimed_shot",
+    "name": "Aimed shot",
+    "uses": "musket",
+    "requires": "item.state.loaded",
+    "unready": "the musket isn't loaded",
+    "windup_ms": "400",
+    "effect_ms": "50",
+    "recovery_ms": "300",
+    "commit": [ { "op": "set_item_state", "state": "loaded", "value": "false" } ],
+    "target": { "shape": "lane", "range": 5, "lanes": 1, "select": "centre" },
+    "on_hit": "stagger"
+  },
+  {
+    "type": "timed_action",
+    "id": "hurl",
+    "name": "Hurl",
+    "windup_ms": "300",
+    "effect_ms": "50",
+    "recovery_ms": "400",
+    "cooldown_ms": "2000",
+    "target": { "shape": "cone", "range": 2, "ranks": 1, "select": "farthest" },
+    "on_hit": "stagger"
+  },
+  {
+    "type": "timed_action",
+    "id": "sling",
+    "name": "Sling",
+    "windup_ms": "300",
+    "effect_ms": "50",
+    "recovery_ms": "400",
+    "target": { "shape": "line", "range": 5, "cell_ms": 150 },
+    "hit": [ { "op": "damage", "amount": "2", "track": "hp" } ]
+  },
+  {
+    "type": "event",
+    "id": "bolt_knock",
+    "kind": "knockback",
+    "body": "target",
+    "direction": "east",
+    "duration_ms": 150,
+    "text": "The bolt slams home."
+  },
+  {
+    "type": "event",
+    "id": "stagger",
+    "kind": "interrupt",
+    "body": "target",
+    "text": "The blow staggers its mark."
+  }
+]

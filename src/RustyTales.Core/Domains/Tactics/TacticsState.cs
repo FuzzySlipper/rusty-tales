@@ -15,7 +15,7 @@ public sealed record BodyMotion(string Kind, int X, int Y, Facing Facing, IReadO
 /// </summary>
 /// <param name="Item">The item copy it uses, or null.</param>
 /// <param name="FollowUp">Whether the actor started it on its own after another action.</param>
-public sealed record RunningAction(string Action, int Phase, long PhaseStartMs, IReadOnlyList<long> Durations, ItemBinding? Item, bool FollowUp)
+public sealed record RunningAction(string Action, int Phase, long PhaseStartMs, IReadOnlyList<long> Durations, ItemBinding? Item, bool FollowUp, string? Target = null)
 {
     public string PhaseName => TacticsActionTypes.Phases[Phase];
 
@@ -149,7 +149,7 @@ public sealed class TacticalBody(string id)
 }
 
 /// <summary>The tactics domain's saved state: every area's bodies, as they stand and move.</summary>
-public sealed class TacticsState
+public sealed partial class TacticsState
 {
     /// <summary>Bodies by area qualified ID, then body ID. An area appears once its bodies have been placed.</summary>
     public SortedDictionary<string, SortedDictionary<string, TacticalBody>> Areas { get; } = new(StringComparer.Ordinal);
@@ -175,10 +175,10 @@ public sealed class TacticsState
 /// <summary>
 /// <c>{ "areas": { "&lt;area&gt;": { "&lt;body&gt;": { "at": [x, y], "facing", "slots": [...],
 /// "route_next"?, "wait"?, "actors"?: { "&lt;actor&gt;": { "action"?: { "id", "phase", "phase_start_ms",
-/// "durations_ms": [4], "item_slot"?, "follow_up"? }, "cooldowns"?: { "&lt;action&gt;": ms }, "ready_ms"? } }, "motion"?: { "kind", "to": [x, y], "facing", "slots", "start_ms", "end_ms" } } } },
-/// "next_wait"? }</c>.
+/// "durations_ms": [4], "item_slot"?, "follow_up"?, "target"? }, "cooldowns"?: { "&lt;action&gt;": ms }, "ready_ms"? } }, "motion"?: { "kind", "to": [x, y], "facing", "slots", "start_ms", "end_ms" } } } },
+/// "next_wait"?, "projectiles"?: [ see <see cref="Projectile"/> ], "next_projectile"? }</c>.
 /// </summary>
-public sealed class TacticsSection : StateSection<TacticsState>
+public sealed partial class TacticsSection : StateSection<TacticsState>
 {
     private static readonly string[] MotionKinds = ["step", "dodge", "turn"];
 
@@ -234,6 +234,8 @@ public sealed class TacticsSection : StateSection<TacticsState>
         {
             writer.WriteNumber("next_wait", state.NextWait);
         }
+
+        WriteProjectiles(writer, state);
     }
 
     public override TacticsState Read(JsonElement json, StateReadContext context)
@@ -286,6 +288,7 @@ public sealed class TacticsSection : StateSection<TacticsState>
             state.Areas[area.Name] = bodies;
         }
 
+        ReadProjectiles(json, state, context);
         return state;
     }
 
@@ -379,6 +382,11 @@ public sealed class TacticsSection : StateSection<TacticsState>
                 if (action.FollowUp)
                 {
                     writer.WriteBoolean("follow_up", true);
+                }
+
+                if (action.Target is string target)
+                {
+                    writer.WriteString("target", target);
                 }
 
                 writer.WriteEndObject();
@@ -496,7 +504,8 @@ public sealed class TacticsSection : StateSection<TacticsState>
         }
 
         bool followUp = json.TryGetProperty("follow_up", out JsonElement followEl) && followEl.ValueKind == JsonValueKind.True;
-        return new RunningAction(id, phaseIndex, start, durations, slot is int saved ? ItemBinding.Saved(saved) : null, followUp);
+        string? target = json.TryGetProperty("target", out JsonElement targetEl) && targetEl.ValueKind == JsonValueKind.String ? targetEl.GetString() : null;
+        return new RunningAction(id, phaseIndex, start, durations, slot is int saved ? ItemBinding.Saved(saved) : null, followUp, target);
     }
 
     private static void WriteCell(Utf8JsonWriter writer, string name, int x, int y)

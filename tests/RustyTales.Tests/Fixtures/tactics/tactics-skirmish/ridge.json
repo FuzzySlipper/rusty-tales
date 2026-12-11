@@ -1,0 +1,37 @@
+[
+  {
+    "type": "area",
+    "id": "ridge",
+    "name": "Cart ridge",
+    "map": [
+      "+--+--+--+--+--+--+",
+      "|                 |",
+      "+  +  +  +  +  +  +",
+      "|                 |",
+      "+  +  +  +  +  +  +",
+      "|                 |",
+      "+--+--+--+--+--+--+"
+    ],
+    "entries": { "crest": { "at": [0, 1], "facing": "east" } }
+  },
+  {
+    "type": "tactics",
+    "id": "ridge",
+    "area": "ridge",
+    "bodies": [
+      { "id": "squad", "body": "tactics-rules:firing_line", "party": true },
+      { "id": "cart", "body": "tactics-rules:cart", "at": [2, 1], "facing": "east" },
+      { "id": "hedge", "body": "tactics-rules:hedge", "at": [2, 2], "facing": "east" },
+      { "id": "lead", "body": "tactics-rules:slinger", "name": "Raider lead", "at": [4, 1], "facing": "west", "control": "player" },
+      { "id": "scout", "body": "tactics-rules:slinger", "name": "Raider scout", "at": [2, 0], "facing": "west" },
+      { "id": "flank", "body": "tactics-rules:slinger", "name": "Raider flank", "at": [3, 2], "facing": "west" }
+    ]
+  },
+  {
+    "type": "event",
+    "id": "to_ridge",
+    "kind": "teleport",
+    "area": "ridge",
+    "entry": "crest"
+  }
+]

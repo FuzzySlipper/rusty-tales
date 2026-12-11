@@ -49,7 +49,7 @@ internal sealed partial class TacticalWorld
     /// short first when the new action interrupts it (and the hooks agree); otherwise the
     /// actor is busy.
     /// </summary>
-    public string? StartAction(Actor actor, TimedAction action, bool followUp = false)
+    public string? StartAction(Actor actor, TimedAction action, bool followUp = false, string? at = null)
     {
         ActorState state = StateOf(actor);
         if (Unready(actor, state, action, out int? slot, out ItemCopy? item) is string why)
@@ -70,6 +70,12 @@ internal sealed partial class TacticalWorld
             return $"{actor.Name} can't {action.Name}: {problem.Message}";
         }
 
+        (string? target, string? aimWhy) = Aim(actor, action, at);
+        if (aimWhy is not null)
+        {
+            return $"{actor.Name} can't {action.Name}{(at is null ? "" : $" at {at}")}: {aimWhy}.";
+        }
+
         if (state.Action is RunningAction busy)
         {
             TimedAction current = ActionNamed(busy.Action);
@@ -82,8 +88,13 @@ internal sealed partial class TacticalWorld
         }
 
         ItemBinding? binding = slot is int held && actor.Member is Character holder ? ItemBinding.To(holder, held) : null;
-        state.Action = new RunningAction(action.Id, 0, NowMs, durations, binding, followUp);
+        state.Action = new RunningAction(action.Id, 0, NowMs, durations, binding, followUp, target);
         EmitPhase(actor, action, state.Action);
+        if (target is not null)
+        {
+            _context.Emit(new ActionAimedFact(Setup.Area.QualifiedId, actor.Body.Id, actor.Id, actor.Name, action.Id, action.Name, target, PlacementOf(Body(target)!).Name, NowMs));
+        }
+
         return null;
     }
 
@@ -254,7 +265,7 @@ internal sealed partial class TacticalWorld
             }
         }
 
-        return null;
+        return CantAim(actor, action);
     }
 
     private long Milliseconds(TimedAction action, string path, Actor actor, ItemCopy? item)
@@ -365,6 +376,11 @@ internal sealed partial class TacticalWorld
             if (action.Definition.Json.TryGetProperty("event", out _))
             {
                 _context.RunChain((Definition)_context.Definitions.Reference(action.Definition, "$.event"));
+            }
+
+            if (action.Target is not null && state.Action is not null)
+            {
+                Strike(actor, action, running);
             }
         }
     }

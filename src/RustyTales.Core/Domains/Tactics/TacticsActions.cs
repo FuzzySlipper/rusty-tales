@@ -21,7 +21,7 @@ public static class TacticsActionTypes
 
     public static DefinitionType TimedAction { get; } = new(
         "timed_action",
-        "Something an actor in a tactical area does over time: a swing, a shot, a reload. It runs four phases on the game clock: windup (preparing; nothing has happened yet), commit (the point of no return: its costs are paid and its cooldowns start), effect (its effect operations and event run as it starts) and recovery (the actor can't start another action until it ends). Each phase's length is a number expression in game milliseconds, worked out when the action starts. An action in a phase it lists as interruptible can be cut short by another action that names it in interrupts, a knockback, an interrupt event or the interrupt command; it then has no effect and starts no cooldown. When it ends, the first of its follow_ups that holds and is ready starts on its own. A party member acts as its own actor, with its stats as self and the item it uses as item; any other body acts as itself, with no self or item. Bodies list the actions they may take (body.actions).",
+        "Something an actor in a tactical area does over time: a swing, a shot, a reload. It runs four phases on the game clock: windup (preparing; nothing has happened yet), commit (the point of no return: its costs are paid and its cooldowns start), effect (its effect operations and event run as it starts) and recovery (the actor can't start another action until it ends). Each phase's length is a number expression in game milliseconds, worked out when the action starts. An action in a phase it lists as interruptible can be cut short by another action that names it in interrupts, a knockback, an interrupt event or the interrupt command; it then has no effect and starts no cooldown. When it ends, the first of its follow_ups that holds and is ready starts on its own. A party member acts as its own actor, with its stats as self and the item it uses as item; any other body acts as itself, with no self or item. Bodies list the actions they may take (body.actions). An action with a target aims when it starts, at a body in the shape it reaches from where its body faces, and strikes as its effect starts: at once, or as a shot that flies a cell at a time when the target gives cell_ms.",
         [
             new("name", new TextKind(), true, "What the action is called in facts."),
             new("uses", new TextKind(), false, "An item tag: a party member acts with its first equipped item carrying the tag (item in its expressions and operations) and can't start the action without one. Bodies that aren't the party can't take such an action."),
@@ -43,8 +43,11 @@ public static class TacticsActionTypes
                 new("action", new ReferenceKind("timed_action"), true, "The action to start."),
                 new("when", new ExpressionKind(ExprType.Boolean, Reads), false, "Whether to offer it, read with this action's actor and item (default true)."),
             ])), false, "Actions the actor starts on its own when this one ends, in the order they are offered; the first whose when holds and that the actor may start is chosen (a hook may choose another). An action that took no time starts no follow-up."),
+            TacticsTargeting.Target,
+            TacticsTargeting.Hit,
+            TacticsTargeting.OnHit,
         ],
-        """{ "type": "timed_action", "id": "fire", "name": "Fire", "uses": "musket", "requires": "item.state.loaded", "unready": "the musket isn't loaded", "windup_ms": "300", "effect_ms": "100", "recovery_ms": "400", "commit": [ { "op": "set_item_state", "state": "loaded", "value": "false" } ], "follow_ups": [ { "action": "reload", "when": "not item.state.loaded" } ] }""");
+        """{ "type": "timed_action", "id": "fire", "name": "Fire", "uses": "musket", "requires": "item.state.loaded", "unready": "the musket isn't loaded", "windup_ms": "300", "effect_ms": "100", "recovery_ms": "400", "commit": [ { "op": "set_item_state", "state": "loaded", "value": "false" } ], "follow_ups": [ { "action": "reload", "when": "not item.state.loaded" } ], "target": { "shape": "lane", "range": 5, "select": "centre" }, "on_hit": "stagger" }""");
 
     /// <summary>An <c>interrupt</c> event: cuts short what a body's actors are doing, where their actions allow it.</summary>
     public static DefinitionType Interrupt { get; } = new(
@@ -74,7 +77,8 @@ public sealed record TimedAction(
     IReadOnlyList<string> Interruptible,
     IReadOnlyList<string> Interrupts,
     IReadOnlyList<TimedAction.FollowUp> FollowUps,
-    bool RunsOperations)
+    bool RunsOperations,
+    TargetShape? Target)
 {
     /// <summary>A follow-up: the action, and its index in follow_ups (for its <c>when</c>).</summary>
     public sealed record FollowUp(Definition Action, int Index, bool HasWhen);
@@ -114,7 +118,8 @@ public sealed record TimedAction(
             interruptible,
             interrupts,
             followUps,
-            json.TryGetProperty("commit", out _) || json.TryGetProperty("effect", out _));
+            json.TryGetProperty("commit", out _) || json.TryGetProperty("effect", out _),
+            TargetShape.Of(definition));
     }
 
     /// <summary>The actions <paramref name="body"/> lists, read.</summary>

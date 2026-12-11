@@ -16,9 +16,17 @@ copy no published rules, text or tables.
 - `tactics-skirmish/` — a musket squad of three on a hedge field: shots
   followed by automatic reloads, a fixed bayonet cutting a reload short, and
   a raider walking a route.
+- Targeting (11557), in its own files: `tactics-rules/targeting.json` (the
+  bodies, aimed actions and hit events), `tactics-crawler/corridor.json` (a
+  bone corridor through the interactable stairs cell, where a crossbow and a
+  bone archer shoot along the passages and a rat's route crosses a weighted
+  plate that looses darts) and `tactics-skirmish/ridge.json` (a cart ridge
+  through the interactable hedge cell, with lane and cone targeting, a hedge
+  that blocks sight and an overturned cart that blocks shots).
 
 Scripts: `tactics-crawler.script` (movement), `tactics-crawler-actions.script`
-and `tactics-skirmish.script` (actions).
+and `tactics-skirmish.script` (actions); `tactics-corridor.script` and
+`tactics-ridge.script` (targeting).
 
 Each later slice extends these modules and their golden transcripts
 (`tests/RustyTales.Tests/Golden/tactics-*.txt`) and scripts

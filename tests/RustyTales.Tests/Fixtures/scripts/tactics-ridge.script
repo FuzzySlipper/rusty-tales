@@ -1,0 +1,21 @@
+# The skirmish's cart ridge (tactics-skirmish/ridge.json): lane and cone targeting, sight, and a body blocking a shot.
+# From the hedge, the interactable cell leads to the ridge.
+interact
+bodies
+targets aimed_shot 1
+targets hurl 1
+sight flank
+sight squad lead
+# Hale aims down the centre lane at the raider lead; the overturned cart takes the shot.
+act aimed_shot 1
+# Pike names the scout; Rook can't see the flank past the hedge, and stands in the back rank for a hurl.
+act aimed_shot 2 at scout
+act aimed_shot 3 at flank
+act hurl 3
+# The lead slings at the squad; the cart stops the stone in flight.
+act sling lead at squad
+wait 500ms
+wait 600ms
+act hurl 1
+wait 800ms
+ready

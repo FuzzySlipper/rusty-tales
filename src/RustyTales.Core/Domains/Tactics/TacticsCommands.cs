@@ -11,7 +11,7 @@ namespace RustyTales.Core.Domains.Tactics;
 /// the plain verbs need a party body there. A motion starts at the command's
 /// step boundary and commits when its time is up.
 /// </summary>
-internal static class TacticsCommands
+internal static partial class TacticsCommands
 {
     public static IReadOnlyList<ICommand> All { get; } =
     [
@@ -256,31 +256,37 @@ internal static class TacticsCommands
     }
 
     /// <summary><c>act &lt;action&gt; [actor]</c>: starts a timed action.</summary>
-    private sealed class ActCommand : Command<(string Action, string? Actor)>
+    private sealed class ActCommand : Command<(string Action, string? Actor, string? At)>
     {
         public override string Verb => "act";
 
-        public override IReadOnlyList<string> Syntax => ["act <action> [actor]"];
+        public override IReadOnlyList<string> Syntax => ["act <action> [actor] [at <body>]"];
 
-        public override string Description => "In a tactical area, starts a timed action of an actor: a party member by number or name, or a body by ID (needed when more than one may act). It runs windup, commit, effect and recovery on the game clock.";
+        public override string Description => "In a tactical area, starts a timed action of an actor: a party member by number or name, or a body by ID (needed when more than one may act). It runs windup, commit, effect and recovery on the game clock. An action with a target aims at the body at names (which it must reach and see), else at the one its select policy picks.";
 
-        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (string Action, string? Actor) payload)
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (string Action, string? Actor, string? At) payload)
         {
-            payload = ("", null);
-            if (words.Count is not (2 or 3) || !words[0].Equals("act", StringComparison.OrdinalIgnoreCase)
+            payload = ("", null, null);
+            if (words.Count is < 2 or > 5 || !words[0].Equals("act", StringComparison.OrdinalIgnoreCase)
                 || TacticsArea.Find(context.Definitions, CampaignContext.Of(context).Campaign.Area.QualifiedId) is not TacticsArea setup
                 || FindAction(context, setup.Placements.Select(placement => placement.Body), words[1]) is null)
             {
                 return false;
             }
 
-            payload = (words[1], words.Count == 3 ? words[2] : null);
+            int at = words.Count >= 4 && words[^2].Equals("at", StringComparison.OrdinalIgnoreCase) ? words.Count - 2 : words.Count;
+            if (at < words.Count - 2 || at > 3)
+            {
+                return false;
+            }
+
+            payload = (words[1], at == 3 ? words[2] : null, at < words.Count ? words[^1] : null);
             return true;
         }
 
-        public override string? Refusal(DomainContext context, (string Action, string? Actor) payload) => RealTimeRefusal(context);
+        public override string? Refusal(DomainContext context, (string Action, string? Actor, string? At) payload) => RealTimeRefusal(context);
 
-        public override void Run(DomainContext context, (string Action, string? Actor) payload)
+        public override void Run(DomainContext context, (string Action, string? Actor, string? At) payload)
         {
             TacticalWorld world = World(context)!;
             (TacticalWorld.Actor? actor, string? why) = FindActor(world, payload.Actor, ordered: true);
@@ -289,7 +295,7 @@ internal static class TacticsCommands
                 TimedAction? action = FindAction(context, [world.PlacementOf(actor.Body).Body], payload.Action);
                 why = action is null
                     ? $"{actor.Name} has no action '{payload.Action}'; it has: {string.Join(", ", world.ActionsOf(actor.Body).Select(listed => listed.Definition.Id))}."
-                    : world.StartAction(actor, action);
+                    : world.StartAction(actor, action, at: payload.At);
             }
 
             if (why is not null)

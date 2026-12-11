@@ -1,0 +1,23 @@
+# The crawler's bone corridor (tactics-crawler/corridor.json): corridor projectiles and a pressure plate.
+# From the crypt's stairs, the interactable cell leads to the corridor.
+interact
+bodies
+targets crossbow 1
+sight archer
+# Ada looses a crossbow bolt down the corridor as the archer draws on the party.
+act crossbow 1
+act bone_bolt archer
+wait 300ms
+# The party dodges into the lower passage; the archer's bolt flies on to the wall.
+dodge south
+wait 400ms
+wait 1000ms
+# The scuttler's route crosses the plate: the dart trap fires along the lower passage.
+bodies
+wait 1500ms
+bodies
+# Back in the upper passage, the party takes the archer's next bolt.
+step north
+wait 500ms
+act bone_bolt archer
+wait 1300ms

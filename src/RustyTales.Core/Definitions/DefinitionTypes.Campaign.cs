@@ -288,7 +288,7 @@ public static partial class DefinitionTypes
         new("at", new ListKind(new IntegerKind(), 2), true, "Floor cell [x, y] where stepping, weighting, or interacting activates this trigger."),
         new("facing", new EnumKind(["north", "east", "south", "west"]), false, "Optional facing guard; activates only while the party faces this direction."),
         new("interact", new BooleanKind(), false, "If true, this trigger activates on explicit face interaction (`read`, `press`, `pull`, `examine`, `interact`, or `search`) instead of automatically on stepping onto the cell."),
-        new("weight_triggered", new BooleanKind(), false, "If true, this trigger is a weighted pressure plate that stays depressed while the party, an actor, or at least one floor item rests on [x, y], and releases when weight is removed."),
+        new("weight_triggered", new BooleanKind(), false, "If true, this trigger is a weighted pressure plate that stays depressed while the party, an actor, a tactical body other than the party, or at least one floor item rests on [x, y], and releases when weight is removed."),
         new("requires_item", new ReferenceKind("item"), false, "Optional item required in party inventory to activate this trigger (for example a keyhole, gem socket, or altar niche)."),
         new("consume_item", new BooleanKind(), false, "If true (requires requires_item), consumes one copy of requires_item when the trigger activates."),
         new("missing_item_text", new TextKind(), false, "Optional refusal narration shown when requires_item is missing from party inventory."),

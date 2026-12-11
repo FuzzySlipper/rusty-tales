@@ -57,6 +57,29 @@ public sealed class GridWorld(CampaignRunner runner) : ISpatialWorld
         return GridSearch.CanSee(runner.SightGrid(area), start, end);
     }
 
+    /// <summary>The cells a line from one cell's centre to another's crosses, up to the first one it can't see.</summary>
+    public SightLine Trace(WorldPoint from, WorldPoint to)
+    {
+        if (from.Space != to.Space || Area(from.Space) is not Definition area || Cell(from) is not GridCell start || Cell(to) is not GridCell end)
+        {
+            return new SightLine([], true);
+        }
+
+        IGridTopology grid = runner.SightGrid(area);
+        List<WorldPoint> points = [];
+        foreach (GridCell cell in GridSearch.LineCells(start, end))
+        {
+            if (!grid.Contains(cell) || !GridSearch.CanSee(grid, start, cell))
+            {
+                return new SightLine(points, true);
+            }
+
+            points.Add(Point(area, cell.X, cell.Y));
+        }
+
+        return new SightLine(points, false);
+    }
+
     public MoveResult Propose(string mover, WorldPose from, WorldPose to)
     {
         if (from.Point.Space != to.Point.Space || Area(from.Point.Space) is not Definition area)

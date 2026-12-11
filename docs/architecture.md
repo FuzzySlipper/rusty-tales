@@ -405,7 +405,7 @@ The contract families, in `src/RustyTales.Sdk/`:
 | Generator steps | `IGeneratorStep` / `GeneratorStep`, `GenLayer` | `GeneratorRunner`, module loading (a layer's `step` and its fields), `tales schema gen-steps` |
 | Renderer kinds | `Presentation/RendererKind` (name, area or figure, description) | Module validation and `tales schema renderers`; the Engine renderer itself goes in the Game's `RendererRegistry` (see [Scene renderers](#scene-renderers)) |
 | Hooks and events | `HookPoint<TQuery, TAnswer>` (a decision a domain leaves open: its typed query and answer, how a script sees them, and whether it is a read-only query), `Hook` (a C# answer any domain registers); `EventPoint<TEvent>` (a moment a domain announces) and `EventHandler` (a C# handler, `On`); `TacticsHooks` and `RpgHooks` declare the built-in ones | `DomainRegistry.Ask` (or `context.Ask`) asks the loaded module whose script answers the point, then the C# hooks from the last registered back, until one answers, so a script decides before a baked module's hook, and both before the owner's data rule (registered first); a script's `undefined` and a hook's null pass the question on. `DomainRegistry.Raise` (or `context.Raise`) runs the C# handlers in registration order, then the scripts in load order. `Build` refuses a hook or handler for a point no domain declares; `tales schema scripts` lists each point once with its C# answers, and `tales schema --module` names what answers it in that module set |
-| Spatial world | `ISpatialWorld` (contains, distance, sight, propose a move, occupants, the ground's height), `WorldPoint`, `WorldPose`, `MoveResult`, `SpatialWorld` | `CampaignRunner.World`; one build runs one world, the default unless a domain replaces it |
+| Spatial world | `ISpatialWorld` (contains, distance, sight, a traced line, propose a move, occupants, the ground's height), `WorldPoint`, `WorldPose`, `MoveResult`, `SpatialWorld` | `CampaignRunner.World`; one build runs one world, the default unless a domain replaces it |
 
 A domain's code runs with a `DomainContext`: the domain state, the loaded
 definitions, the dice for the step (a projection has none), the facts it
@@ -571,13 +571,55 @@ actor, with no self or item, so its actions use no item and run no operations
 - When an action that took time ends, the `tactics.follow_up` hook point picks a
   follow-up among the ready `follow_ups` (the data hook takes the first; a
   script may answer `null` for none).
-- Commands: `act <action> [actor]`, `interrupt [actor]` and `ready [actor]`.
+- Commands: `act <action> [actor] [at <body>]`, `interrupt [actor]` and
+  `ready [actor]`.
 - Facts: `action_phase` (with `start_ms` and `duration_ms`), `action_done`,
   `action_interrupted` and `readiness`. The `tactics` projection slice lists
   each body's actors.
 
+Actions aim and strike (`TacticsTargeting.cs`, `TacticalWorld.Targeting.cs`
+and `TacticalWorld.Projectiles.cs`).
+
+- An action's `target` is a shape its body reaches from where it faces:
+  `line` (straight ahead), `lane` (`lanes` cells either side) or `cone`
+  (widening a cell each side per cell ahead), out to `range`. It reaches
+  foes by default (`hits: "any"` for every body). With `sight`, a body
+  behind a wall or a body that `blocks` sight is out of reach.
+- `ranks` is how many ranks of the party may take it; `RankOf` puts the
+  first `front_row_size` members in rank 0 and the rest in rank 1, and a hit
+  on the party strikes its first standing front-rank member (`StruckMember`).
+  Formations will replace both.
+- `select` is the data policy (`nearest`, `farthest`, `centre`); the
+  `tactics.select_target` hook may pick another candidate, and an answer
+  that isn't a candidate falls back to the policy. `act ... at <body>` names
+  the target instead. The target is chosen when the action starts and kept
+  in the save; if it is out of reach when the effect starts, the action
+  picks again.
+- At the effect the action strikes. With no `cell_ms`, it strikes at once
+  along the traced line. With `cell_ms` it looses a projectile that enters a
+  cell every `cell_ms`. Either way the shot strikes the first body on its
+  line that is its target or `blocks` shots (a body blocks sight and shots
+  unless its `blocks` lists fewer), or stops at a wall or its range. The `projectile` event looses one from a cell
+  (a dart trap). Projectiles are in the tactics save section, and
+  `tactics.fly` (Movement phase, after `tactics.move`) moves them, so a save
+  with a shot in flight continues exactly.
+- A hit runs the action's `hit` operations on the struck party member, then
+  its `on_hit` event, where the body ID `target` names the body struck (so
+  no body may be called `target`).
+- A body other than the party weighs down a weighted plate it stands on
+  (`TacticsTargeting.BodyStandsAt`, read by `Puzzles`): bodies press plates
+  when they arrive, are knocked back or are displaced.
+- Commands: `targets <action> [actor]` lists what an action reaches and what
+  it would pick; `sight [from] <to>` says whether one body sees another.
+- Facts: `action_aimed`, `action_missed`, `body_hit`, `projectile_motion`
+  (from, to, `cell_ms`, `start_ms`, `duration_ms`), `projectile_stopped`,
+  `targets` and `sight`. A knockback a hit causes cancels the struck body's
+  step and pushes it in the same clock step, so a renderer gets
+  `body_cancelled` and the knockback's `body_motion` together.
+
 The fixture modules are in `tests/RustyTales.Tests/Fixtures/tactics/`.
-`TacticsMovementTests` and `TacticsActionTests` cover them.
+`TacticsMovementTests`, `TacticsActionTests` and `TacticsTargetingTests`
+cover them.
 
 ### The game clock
 
@@ -707,7 +749,13 @@ a point, in the world's units: the grid world takes fractional points between
 cells and answers in cells from a voxel area's floors or a terrain area's
 heightfield (0 elsewhere), and the scene stands the camera and figures on it
 (`CampaignRunner.GroundAt`). A world that isn't a grid answers it from its own
-terrain; nothing in the renderers reads cells for it.
+terrain; nothing in the renderers reads cells for it. `Trace` follows a
+straight line from one point toward another and returns the points it
+crosses up to the first thing that stops sight (`SightLine`, with `Blocked`
+when it stopped short): the grid world walks `GridSearch.LineCells` and stops
+at the first cell `CanSee` can't reach, and tactics sight and shots ask it
+before they look for bodies in the way, so a world that isn't a grid answers
+it from its own geometry.
 
 The two Engine products the seam has to fit, read from their source:
 

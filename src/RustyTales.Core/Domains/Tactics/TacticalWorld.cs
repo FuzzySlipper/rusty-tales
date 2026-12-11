@@ -167,6 +167,7 @@ internal sealed partial class TacticalWorld
 
         (body.X, body.Y, body.Slots) = (toX, toY, slots.ToList());
         body.WaitOrder = null;
+        _context.PressPlates(Area);
     }
 
     /// <summary>The party body's held inputs: when it isn't moving, the first held one starts.</summary>
@@ -294,6 +295,7 @@ internal sealed partial class TacticalWorld
 
         (body.X, body.Y, body.Facing, body.Slots) = (motion.X, motion.Y, motion.Facing, motion.Slots.ToList());
         _context.Emit(new BodyArrivedFact(Area.QualifiedId, body.Id, placement.Name, motion.Kind, body.Pose, NowMs));
+        _context.PressPlates(Area);
     }
 
     private void Cancel(TacticalBody body, string reason)
@@ -442,6 +444,7 @@ internal sealed partial class TacticalWorld
                     (body.X, body.Y, body.Slots) = (nextX, nextY, slots.ToList());
                     body.WaitOrder = null;
                     _context.Emit(new BodyMotionFact(Area.QualifiedId, body.Id, placement.Name, "displaced", from, body.Pose, NowMs, 0));
+                    _context.PressPlates(Area);
                     return;
                 }
 
