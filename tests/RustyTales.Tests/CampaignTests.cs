@@ -94,7 +94,7 @@ public sealed class CampaignTests
         modules.Write("rules/folk.json", """{ "type": "race", "id": "folk", "name": "Folk", "classes": ["warrior"] }""");
         string campaign = modules.Module("tale", "campaign", requires: $"{Require("rules", "*")}, {Require("art", "*")}");
         modules.Write("tale/hall.json", """{ "type": "area", "id": "hall", "name": "Hall", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } }""");
-        modules.Write("tale/campaign.json", """{ "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 } }""");
+        modules.Write("tale/campaign.json", """{ "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" } }""");
         DomainRegistry noParty = DomainRegistry.Build(
             [.. TalesDomains.BuiltIn.Where(domain => domain is not PartyDomain)],
             TalesDomains.DefaultWorld);
@@ -104,7 +104,7 @@ public sealed class CampaignTests
         Assert.Empty(set.Diagnostics);
         Assert.DoesNotContain(noParty.Kinds, kind => kind.Shape.Name is "join" or "experience");
         Definition tale = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
-        RustyTales.Core.Rules.RuleFailure refused = Assert.Throws<RustyTales.Core.Rules.RuleFailure>(() => CampaignRunner.NewState(set.Rules!, tale, ShopTests.Party(modules, campaign, ModuleLoader.Load(campaign, [modules.Root])), 1));
+        RustyTales.Core.Rules.RuleFailure refused = Assert.Throws<RustyTales.Core.Rules.RuleFailure>(() => CampaignRunner.NewState(set.Rules!, tale, ShopTests.Party(modules, Path.Combine(modules.Root, "rules"), set), 1));
         Assert.Equal("play.party", refused.Diagnostic.Rule);
         CampaignRunner runner = new(set.Rules!, CampaignRunner.NewState(set.Rules!, tale, [], 1));
         runner.Begin(DeterministicRandom.Shared);
@@ -122,17 +122,23 @@ public sealed class CampaignTests
         Assert.Empty(problems);
         Assert.Equal(saved, SaveFile.ToJson(resumed, set));
 
+        // The default registry has the party domain, so it asks this campaign for a party size, and nothing else.
+        Assert.Equal([("campaign.party", "$")], ModuleLoader.Load(campaign, [modules.Root]).Diagnostics.Select(problem => (problem.Rule, problem.JsonPath)));
+
         // A turn fight, a tavern and a starting party all need a party, so a set without the domain refuses them.
         modules.Write("tale/guards.json", """{ "type": "event", "id": "guards", "kind": "combat", "encounter": "rules:statues" }""");
         Assert.Contains(ModuleLoader.Load(campaign, [modules.Root], domains: noParty).Diagnostics, problem => problem.Rule == "event.combat" && problem.JsonPath == "$.kind");
-        Assert.Empty(ModuleLoader.Load(campaign, [modules.Root]).Diagnostics);
+        Assert.Equal(["campaign.party"], ModuleLoader.Load(campaign, [modules.Root]).Diagnostics.Select(problem => problem.Rule));
         File.Delete(Path.Combine(modules.Root, "tale", "guards.json"));
         modules.Write("tale/inn.json", """{ "type": "event", "id": "inn", "kind": "tavern", "text": "An inn." }""");
         Assert.Contains(ModuleLoader.Load(campaign, [modules.Root], domains: noParty).Diagnostics, problem => problem.Rule == "event.tavern" && problem.JsonPath == "$.kind");
-        Assert.Empty(ModuleLoader.Load(campaign, [modules.Root]).Diagnostics);
+        Assert.Equal(["campaign.party"], ModuleLoader.Load(campaign, [modules.Root]).Diagnostics.Select(problem => problem.Rule));
         File.Delete(Path.Combine(modules.Root, "tale", "inn.json"));
-        modules.Write("tale/campaign.json", """{ "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 }, "starting_roster": [] }""");
+        modules.Write("tale/campaign.json", """{ "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "starting_roster": [] }""");
         Assert.Contains(ModuleLoader.Load(campaign, [modules.Root], domains: noParty).Diagnostics, problem => problem.Rule == "campaign.starting-roster" && problem.JsonPath == "$.starting_roster");
+        modules.Write("tale/campaign.json", """{ "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 } }""");
+        Assert.Equal([("campaign.party", "$.party")], ModuleLoader.Load(campaign, [modules.Root], domains: noParty).Diagnostics.Select(problem => (problem.Rule, problem.JsonPath)));
+        Assert.Empty(ModuleLoader.Load(campaign, [modules.Root]).Diagnostics);
     }
 
     [Fact]

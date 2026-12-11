@@ -705,7 +705,7 @@ public static partial class DefinitionTypes
             [
                 new("min", new IntegerKind(), true, "Fewest characters."),
                 new("max", new IntegerKind(), true, "Most characters."),
-            ]), true, "Party size."),
+            ]), false, "Party size. Required when the module set has the party domain; left out when it doesn't."),
             new("inventory", new ObjectKind(
             [
                 new("shared", new BooleanKind(), false, "If true (the default), the party carries one pack between them; if false, each character carries their own, and what the party finds or buys goes to the first member with room."),

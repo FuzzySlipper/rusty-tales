@@ -110,6 +110,20 @@ public sealed class PartyDomain : ITalesDomain
     /// <summary>The campaign's characters, or null when the module set leaves this domain out.</summary>
     public static CampaignParty? Find(DomainState state) => state.Find(Section);
 
+    /// <summary>
+    /// The campaign's party size: its <c>party</c> field, which a module set with
+    /// this domain must give, or none (0 to 0) in a campaign without a party.
+    /// </summary>
+    public static (int Min, int Max) SizeOf(Definition campaign)
+    {
+        if (!campaign.Json.TryGetProperty("party", out JsonElement party))
+        {
+            return (0, 0);
+        }
+
+        return (party.GetProperty("min").GetInt32(), party.GetProperty("max").GetInt32());
+    }
+
     /// <summary>Whether <paramref name="domains"/> has this domain: without it the campaign has no party.</summary>
     public static bool IsIn(DomainRegistry domains) => domains.Sections.Contains(Section);
 

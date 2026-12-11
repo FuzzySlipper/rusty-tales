@@ -493,9 +493,9 @@ public sealed class TalesDebugModule : IDebugCommandModule
 
         if (!_session.HasFixedStartingParty)
         {
-            JsonElement party = openCampaign.Json.GetProperty("party");
-            int min = Math.Max(1, party.GetProperty("min").GetInt32());
-            int max = party.TryGetProperty("max", out JsonElement maxEl) ? Math.Max(min, maxEl.GetInt32()) : min;
+            (int partyMin, int partyMax) = RustyTales.Core.Domains.PartyDomain.SizeOf(openCampaign);
+            int min = Math.Max(1, partyMin);
+            int max = Math.Max(min, partyMax);
             int needed = Math.Clamp(4, min, max);
             List<Definition> races = rules.OfType(DefinitionTypes.Race).ToList();
             List<Definition> classes = rules.OfType(DefinitionTypes.Class).ToList();

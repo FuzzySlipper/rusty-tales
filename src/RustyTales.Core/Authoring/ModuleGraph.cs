@@ -484,7 +484,7 @@ public static class ModuleGraphBuilder
             startAreaId = startArea.QualifiedId;
             startEntryName = campaignDef.Json.GetProperty("start").GetProperty("entry").GetString()!;
             introEventId = TryRef(rules, campaignDef, "$.intro")?.QualifiedId;
-            JsonElement party = campaignDef.Json.GetProperty("party");
+            (int partyMin, int partyMax) = RustyTales.Core.Domains.PartyDomain.SizeOf(campaignDef);
             campaignInfo = new GraphCampaignInfo(
                 campaignDef.QualifiedId,
                 campaignDef.Id,
@@ -493,8 +493,8 @@ public static class ModuleGraphBuilder
                 startAreaId,
                 startEntryName,
                 introEventId,
-                party.GetProperty("min").GetInt32(),
-                party.GetProperty("max").GetInt32(),
+                partyMin,
+                partyMax,
                 campaignDef.Json.TryGetProperty("starting_party", out _),
                 TryString(campaignDef.Json, "combat_presentation"),
                 TryRef(rules, campaignDef, "$.skin")?.QualifiedId);

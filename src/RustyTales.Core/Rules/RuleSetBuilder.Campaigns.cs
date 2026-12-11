@@ -112,16 +112,26 @@ public sealed partial class RuleSetBuilder
             else if (definition.Type == DefinitionTypes.Campaign)
             {
                 CheckEntry(definition, "$.start.area", definition.Json.GetProperty("start").GetProperty("entry").GetString()!, "$.start.entry");
-                JsonElement party = definition.Json.GetProperty("party");
-                int min = party.GetProperty("min").GetInt32();
-                int max = party.GetProperty("max").GetInt32();
-                if (min < 1 || max < min)
-                {
-                    Error(definition, "campaign.party", "$.party", $"Party size needs 1 <= min <= max, but min is {min} and max is {max}.");
-                }
-
                 HashSet<Definition> startingNpcs = [];
                 bool hasParty = RustyTales.Core.Domains.PartyDomain.IsIn(_rules.Domains);
+                if (definition.Json.TryGetProperty("party", out JsonElement party))
+                {
+                    int min = party.GetProperty("min").GetInt32();
+                    int max = party.GetProperty("max").GetInt32();
+                    if (!hasParty)
+                    {
+                        Error(definition, "campaign.party", "$.party", "party sizes a party, and this module set has no party domain; remove it or add the domain.");
+                    }
+                    else if (min < 1 || max < min)
+                    {
+                        Error(definition, "campaign.party", "$.party", $"Party size needs 1 <= min <= max, but min is {min} and max is {max}.");
+                    }
+                }
+                else if (hasParty)
+                {
+                    Error(definition, "campaign.party", "$", "A campaign needs a party size (\"party\": { \"min\": 1, \"max\": 6 }) when the module set has the party domain.");
+                }
+
                 foreach (string field in new[] { "starting_party", "starting_roster" }.Where(field => !hasParty && definition.Json.TryGetProperty(field, out _)))
                 {
                     Error(definition, $"campaign.{field.Replace('_', '-')}", $"$.{field}", $"{field} names party characters, and this module set has no party domain; remove it or add the domain.");
@@ -130,7 +140,8 @@ public sealed partial class RuleSetBuilder
                 if (definition.Json.TryGetProperty("starting_party", out JsonElement startingParty))
                 {
                     int count = startingParty.GetArrayLength();
-                    if (count < min || count > max)
+                    (int min, int max) = RustyTales.Core.Domains.PartyDomain.SizeOf(definition);
+                    if (hasParty && (count < min || count > max))
                     {
                         Error(definition, "campaign.starting-party", "$.starting_party", $"starting_party has {count} member(s), outside the campaign's party size {min}..{max}.");
                     }

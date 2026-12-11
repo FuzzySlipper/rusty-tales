@@ -20,13 +20,13 @@ public sealed class PartyMembers(CampaignRunner runner)
         Character? present = State.Party.FirstOrDefault(character => character.Npc == npc);
         StrandedCharacter? stranded = State.Stranded.FirstOrDefault(entry => entry.Character.Npc == npc);
         bool joining = evt.Json.GetProperty("kind").GetString() == "join";
-        var size = State.Campaign.Json.GetProperty("party");
+        (int Min, int Max) size = PartyDomain.SizeOf(State.Campaign);
         string? refused = joining
             ? present is not null ? $"{present.Name} is already in the party."
                 : stranded is not null ? $"{stranded.Character.Name} is stranded in {stranded.Area.Name} and must be rescued before rejoining."
-                : State.Party.Count >= size.GetProperty("max").GetInt32() ? "The party is at its campaign maximum; dismiss a member before recruiting." : null
+                : State.Party.Count >= size.Max ? "The party is at its campaign maximum; dismiss a member before recruiting." : null
             : present is null ? $"{Rules.Npcs[npc].Name} is not in the party."
-                : State.Party.Count <= size.GetProperty("min").GetInt32() ? "Dismissal would take the party below its campaign minimum." : null;
+                : State.Party.Count <= size.Min ? "Dismissal would take the party below its campaign minimum." : null;
         if (refused is not null)
         {
             facts.Add(new RefusedFact(refused));

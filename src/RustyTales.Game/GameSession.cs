@@ -1073,7 +1073,7 @@ internal sealed class GameSession(ModuleLibrary library)
             return;
         }
 
-        int maxParty = Campaign.Json.GetProperty("party").GetProperty("max").GetInt32();
+        int maxParty = PartyDomain.SizeOf(Campaign).Max;
         if (Party.Count >= maxParty)
         {
             Notes.Add($"{Campaign.Name} allows at most {maxParty} party members.");
@@ -1130,7 +1130,7 @@ internal sealed class GameSession(ModuleLibrary library)
         {
             if (Screen == Screen.Party && Set is not null && Campaign is not null)
             {
-                int maxParty = Campaign.Json.GetProperty("party").GetProperty("max").GetInt32();
+                int maxParty = PartyDomain.SizeOf(Campaign).Max;
                 if (Party.Count >= maxParty)
                 {
                     Notes.Add($"{Campaign.Name} allows at most {maxParty} party members.");
@@ -1475,12 +1475,11 @@ internal sealed class GameSession(ModuleLibrary library)
             return;
         }
 
-        JsonElement size = Campaign!.Json.GetProperty("party");
-        int min = size.GetProperty("min").GetInt32();
-        int max = size.GetProperty("max").GetInt32();
+        Definition campaign = Campaign!;
+        (int min, int max) = PartyDomain.SizeOf(campaign);
         if (Party.Count < min || Party.Count > max)
         {
-            Notes.Add($"{Campaign.Name} takes a party of {min} to {max}; this one has {Party.Count}.");
+            Notes.Add($"{campaign.Name} takes a party of {min} to {max}; this one has {Party.Count}.");
             return;
         }
 
@@ -1491,7 +1490,7 @@ internal sealed class GameSession(ModuleLibrary library)
             List<string>? initialPartyJson = !HasFixedStartingParty
                 ? Party.Select(CharacterFile.ToJson).ToList()
                 : null;
-            Runner = new CampaignRunner(rules, CampaignRunner.NewState(rules, Campaign, Party, Seed));
+            Runner = new CampaignRunner(rules, CampaignRunner.NewState(rules, campaign, Party, Seed));
             // The Game is the ordinary player-facing host, so party actors
             // wait for a visible choice. Core still owns every rule and
             // automatically advances eligible non-party actors.

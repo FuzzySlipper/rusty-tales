@@ -58,7 +58,7 @@ public sealed class Tavern(CampaignRunner runner)
             return;
         }
 
-        int max = State.Campaign.Json.GetProperty("party").GetProperty("max").GetInt32();
+        int max = PartyDomain.SizeOf(State.Campaign).Max;
         if (State.Party.Count >= max)
         {
             facts.Add(new RefusedFact($"the party is full ({max} members). Remove or swap someone first."));
@@ -210,7 +210,7 @@ public sealed class Tavern(CampaignRunner runner)
     internal void LeaveTavern(DiceRoller dice, List<PlayFact> facts)
     {
         Definition tavern = Opened.Open!;
-        int min = State.Campaign.Json.GetProperty("party").GetProperty("min").GetInt32();
+        int min = PartyDomain.SizeOf(State.Campaign).Min;
         if (State.Party.Count < min)
         {
             facts.Add(new RefusedFact($"you need at least {min} active party member{(min == 1 ? "" : "s")} before leaving the tavern (currently {State.Party.Count}). Use add <roster>."));
@@ -252,7 +252,7 @@ public sealed class Tavern(CampaignRunner runner)
             return;
         }
 
-        int max = State.Campaign.Json.GetProperty("party").GetProperty("max").GetInt32();
+        int max = PartyDomain.SizeOf(State.Campaign).Max;
         int room = max - State.Party.Count;
         if (room <= 0)
         {

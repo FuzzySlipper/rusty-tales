@@ -500,9 +500,7 @@ public static class SaveFile
             state.Domains = domains;
             if (PartyDomain.Find(domains) is CampaignParty party)
             {
-                JsonElement size = state.Campaign.Json.GetProperty("party");
-                int min = size.GetProperty("min").GetInt32();
-                int max = size.GetProperty("max").GetInt32();
+                (int min, int max) = PartyDomain.SizeOf(state.Campaign);
                 bool allowEmpty = TavernDomain.StateOf(domains).Open is not null || party.Stranded.Count > 0;
                 if ((!allowEmpty && party.Members.Count < min) || party.Members.Count > max)
                 {

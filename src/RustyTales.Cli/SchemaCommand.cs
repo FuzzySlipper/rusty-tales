@@ -523,7 +523,8 @@ internal static class SchemaCommand
         {
             string partyMode = campaign.Json.TryGetProperty("starting_party", out JsonElement sp)
                 ? $"fixed starting_party ({sp.GetArrayLength()} NPCs)"
-                : $"custom party ({campaign.Json.GetProperty("party").GetProperty("min").GetInt32()}..{campaign.Json.GetProperty("party").GetProperty("max").GetInt32()})";
+                : campaign.Json.TryGetProperty("party", out _) ? $"custom party ({PartyDomain.SizeOf(campaign).Min}..{PartyDomain.SizeOf(campaign).Max})"
+                : "no party";
             output.Line($"  party mode:          {partyMode}");
         }
 

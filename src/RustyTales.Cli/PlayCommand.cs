@@ -418,9 +418,7 @@ internal static class PlayCommand
             return null;
         }
 
-        System.Text.Json.JsonElement size = campaigns[0].Json.GetProperty("party");
-        int min = size.GetProperty("min").GetInt32();
-        int max = size.GetProperty("max").GetInt32();
+        (int min, int max) = PartyDomain.SizeOf(campaigns[0]);
         if (problems.Count == 0 && PartyDomain.IsIn(rules.Domains) && (party.Count < min || party.Count > max))
         {
             problems.Add(new ModuleDiagnostic("play.party", $"{campaigns[0].Name} takes a party of {min} to {max}; this one has {party.Count}.", campaigns[0].Module, campaigns[0].File, "$.party"));

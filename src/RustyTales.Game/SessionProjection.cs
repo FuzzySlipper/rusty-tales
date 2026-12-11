@@ -106,10 +106,11 @@ internal static partial class SessionProjection
         {
             RuleSet rules = session.Rules!;
             ModuleSet set = session.Set!;
-            JsonElement size = session.Campaign!.Json.GetProperty("party");
-            CharacterImportPolicy importPolicy = CharacterImportPolicy.FromCampaign(session.Campaign);
+            Definition campaign = session.Campaign!;
+            (int Min, int Max) size = PartyDomain.SizeOf(campaign);
+            CharacterImportPolicy importPolicy = CharacterImportPolicy.FromCampaign(campaign);
             LoadedModule? rulesetModule = set.LoadOrder.FirstOrDefault(loaded => loaded.Manifest.Kind == ModuleKind.Ruleset);
-            projection["campaignName"] = session.Campaign.Name;
+            projection["campaignName"] = campaign.Name;
             projection["rulesetId"] = rulesetModule?.Manifest.Id;
             projection["rulesetTitle"] = rulesetModule?.Manifest.Title;
             projection["importPolicy"] = new JsonObject
@@ -117,7 +118,7 @@ internal static partial class SessionProjection
                 ["allowHigherLevel"] = importPolicy.AllowHigherLevel,
                 ["maxLevel"] = importPolicy.MaxLevel,
             };
-            projection["partySize"] = new JsonObject { ["min"] = size.GetProperty("min").GetInt32(), ["max"] = size.GetProperty("max").GetInt32() };
+            projection["partySize"] = new JsonObject { ["min"] = size.Min, ["max"] = size.Max };
             projection["races"] = RaceChoices(rules);
             projection["classes"] = ClassChoices(rules);
             Creation(rules, projection);
