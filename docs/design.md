@@ -804,7 +804,7 @@ campaign variable with its variable fact.
 
 A tactical domain fills its decision points the same way: an interrupt
 decision (`tactics.interrupt`), a follow-up choice (`tactics.follow_up`), who
-a blow cast through the party formation strikes (`tactics.screen`), a
+a blow cast through a formation board strikes (`tactics.screen`), a
 targeting tie-break or an AI guard is a hook point, asked at the point the
 C# rule would decide, with that rule registered as the last answer. The
 contract doesn't change when a script or a baked domain starts answering.
@@ -1126,41 +1126,60 @@ sets the party body apart: only it takes held input and the party's commands,
 and its members belong to the roster and the save's party section.
 
 Outside turn-based combat, a campaign may name a party `formation`: a board
-of ranks and files with named positions the members hold. A draft is planned
-apart from the committed formation (`formation place`, `preview`, `cancel`)
-and `formation execute` re-forms the party, in a tactical area as a timed
-action each mover runs. A campaign without one (a single avatar, a party that
-never ranks up) has no board, and every member may do everything.
+of positions at local grid coordinates the members hold. A draft is planned
+apart from the committed formation (`formation place <member> <x,y>`,
+`preview`, `cancel`) and `formation execute` re-forms the party, in a
+tactical area as a timed action each mover runs. A campaign without one (a
+single avatar, a party that never forms up) has no board, and every member
+may do everything.
 
-The formation is held as positions, not as tables of who covers what, and
-one rule says where blows land: a blow is cast through the board. It comes
-in from the side it comes from, relative to the party's facing (whichever is
-farther, ahead or aside; an exact diagonal counts as front or rear), along
-one line of the board: a file from the front or rear, a rank from a flank,
-picked by how far aside the blow comes against how far it comes, spread so
-that the formation's `edge_ratio` (default 1, a diagonal) reaches the
-outermost line. It passes positions that are empty or whose holder can't be
-struck, and strikes the first holder who can be; when its whole line is
-empty it goes on along the nearest other lines. Who can be struck is the
-formation's `strikeable` expression over the member (a member out of the
-fight never can be), so dead and incapacitated members are passed over by
-the ruleset's own definition. Reach is the same cast outward: a member's
-depth is how many strikeable members stand ahead of it in its file, so a
-member behind a fallen one reaches as if at the front (a timed action's
-`target.ranks`, and on-map melee, which needs depth 0). The draft preview
-uses the same casts, so the planner shows what play will do. A ruleset's
-own screening rules sit over the cast in the `tactics.screen` hook point,
-which is handed the cast's path as records: Rifles' "a gap where a blow
-comes in exposes the commander" is answered from its own domain, not
-written into Core.
+A formation is plain coordinates, not named slots: x runs to the group's
+right and y toward its rear, one per position, with 0, 0 at the centre of
+the group's cell; facing north they run the world's way. A position may
+carry a label and roles for display and hooks, but no rule reads a label,
+and nothing in Core is keyed on front, rear, left or right: front is
+whatever the group's facing makes it. One pair of functions converts
+(`BoardFrame`): local to world turns the coordinate by the body's facing,
+scales it by the board's pitch and adds the body's cell; world to local
+undoes it. The board claims no cells and has no collision (a group is still
+a one-cell body, and a body's `slot_layout` slots, its footprint in fixed
+world axes, are a different thing), but every member has a point in one
+space finer than cells: by default the board spans its cell, 2r + 1
+positions to a cell for a board reaching r from its origin. A turn of the
+group then needs no special handling anywhere.
+
+One rule says where blows land: a blow is a line through the board. It runs
+from where the blow comes from (the centre of the striking body's cell, or
+of the cell a shot entered from; an attacking member's own point once
+groups' members stand on boards) to the struck group's centre and on until
+it leaves the board, both in the struck group's local coordinates, stepped
+as the targeting line is (`GridSearch.LineCells`: where it runs exactly
+between two positions, both). It passes positions that are empty or whose
+holder can't be struck, and strikes the first holder who can be; when the
+line crosses nobody who can be, the holder nearest the line, then nearest
+the blow. A diagonal blow is a diagonal through the board, and a blow from
+behind comes in at the rear. Who can be struck is the formation's
+`strikeable` expression over the member (a member out of the fight never
+can be), so dead and incapacitated members are passed over by the ruleset's
+own definition. Reach is a line outward: a member's depth is how many
+strikeable members stand straight ahead of it on the board, so a member
+behind a fallen one reaches as if nobody stood there (a timed action's
+`target.depth`, and on-map melee, which needs depth 0). The draft preview
+casts a blow from each neighbouring cell, so the planner shows what play
+will do. A ruleset's own screening rules sit over the cast in the
+`tactics.screen` hook point, which is handed where the blow came from and
+the cast's path as records of local and world coordinates: Rifles' "a gap
+where a blow comes in exposes the commander", or its lanes over several
+files, are answered from its own domain, not written into Core.
 
 A turn-based fight's rows are the combat definition's: `front_row_size`
 turns rows on for fights of that kind and lays out every side by its count
 (monster groups, summons, an encounter's explicit `row`), and a ruleset's
 combat definition serves every campaign built on it, formation or none. So
 the field stays, and only the party side defers: in a fight with rows, a
-campaign with a formation gives each member the row of its rank (rank 0 is
-row 1, rank 1 row 2, and so on), instead of the count over party order. One
+campaign with a formation gives each member the row of its line on the
+board, counted back from the leading edge (the lowest y is row 1), instead
+of the count over party order. One
 thing decides where the party stands, the formation when there is one.
 
 Core holds one mutable owner per domain: party and characters, the campaign

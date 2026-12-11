@@ -93,7 +93,7 @@ public static class TacticsHooks
             new("area", ExprType.Text, "The area (module:id).", "area"),
             new("body", ExprType.Text, "The body the actor belongs to (for a party member, the party body)."),
             new("actor", ExprType.Text, "The actor: a party member's name, or the body's ID."),
-            new("rank", ExprType.Number, "The actor's rank in its body (0 is the front)."),
+            ScriptField.RecordOf("at", FormationHooks.Point, "Where the actor stands on its body's formation board, in local coordinates (x to the right, y toward the rear); 0, 0 for a body with no board."),
             new("action", ExprType.Text, "The action being aimed (module:id).", "timed_action"),
             new("facing", ExprType.Text, "The way the actor's body faces: north, east, south or west."),
             new("now_ms", ExprType.Number, "The game time now, in milliseconds."),
@@ -105,7 +105,7 @@ public static class TacticsHooks
             ("area", ScriptArg.Of(query.Area)),
             ("body", ScriptArg.Of(query.Body)),
             ("actor", ScriptArg.Of(query.Actor)),
-            ("rank", ScriptArg.Of(query.Rank)),
+            ("at", FormationHooks.Arg(query.At)),
             ("action", ScriptArg.Of(query.Action)),
             ("facing", ScriptArg.Of(query.Facing)),
             ("now_ms", ScriptArg.Of(query.NowMs)),
@@ -218,7 +218,7 @@ public sealed record TargetCandidate(string Body, string Name, string Faction, i
 /// policy picks.
 /// </summary>
 /// <param name="Rank">The actor's rank in its body (0 is the front).</param>
-public sealed record SelectTargetQuery(string Area, string Body, string Actor, int Rank, string Action, string Facing, long NowMs, IReadOnlyList<TargetCandidate> Candidates, string? ByData);
+public sealed record SelectTargetQuery(string Area, string Body, string Actor, BoardPoint At, string Action, string Facing, long NowMs, IReadOnlyList<TargetCandidate> Candidates, string? ByData);
 
 /// <summary>The body to aim at (one of the candidates), or null for none.</summary>
 public sealed record SelectTargetAnswer(string? Body);

@@ -460,10 +460,10 @@ internal static partial class SessionProjection
                 JsonObject m = Member(session.Rules!, character, imageUrl, runner);
                 m["cooldown"] = state.CooldownOf(character);
                 m["maxCooldown"] = clock.IsRealTime ? clock.PartyCooldownTicks : 0;
-                if (runner.FormationRank(character) is int rank)
+                if (runner.FormationRow(character) is int row)
                 {
-                    m["row"] = rank == 0 ? "front" : "back";
-                    m["rank"] = rank;
+                    m["row"] = row == 0 ? "front" : "back";
+                    m["rank"] = row;
                 }
 
                 return (JsonNode)m;

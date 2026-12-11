@@ -309,12 +309,12 @@ public sealed class Fights(CampaignRunner runner)
         List<Combatant> party = State.Party.Select(character => Combatant.FromCharacter(Rules, character, sharedItems)).ToList();
         if (CombatRunner.FrontRowSize(combat) is not null)
         {
-            // A fight with rows takes the party's from its formation: rank 0 is row 1.
+            // A fight with rows takes the party's from its formation: the board's leading line is row 1.
             for (int index = 0; index < party.Count; index++)
             {
-                if (runner.FormationRank(State.Party[index]) is int rank)
+                if (runner.FormationRow(State.Party[index]) is int row)
                 {
-                    party[index].ExplicitRow = rank + 1;
+                    party[index].ExplicitRow = row + 1;
                 }
             }
         }

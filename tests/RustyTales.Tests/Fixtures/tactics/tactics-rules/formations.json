@@ -10,13 +10,11 @@
     "type": "formation",
     "id": "rows",
     "name": "Two rows",
-    "ranks": 2,
-    "files": 2,
     "positions": [
-      { "id": "front-left", "name": "Front left", "rank": 0, "file": 0 },
-      { "id": "front-right", "name": "Front right", "rank": 0, "file": 1 },
-      { "id": "back-left", "name": "Back left", "rank": 1, "file": 0 },
-      { "id": "back-right", "name": "Back right", "rank": 1, "file": 1 }
+      { "at": [-1, 0], "label": "front-left" },
+      { "at": [1, 0], "label": "front-right" },
+      { "at": [-1, 1], "label": "back-left" },
+      { "at": [1, 1], "label": "back-right" }
     ],
     "change": "reform",
     "strikeable": "self.hp > 0"
@@ -25,20 +23,18 @@
     "type": "formation",
     "id": "square",
     "name": "Square",
-    "ranks": 3,
-    "files": 3,
     "positions": [
-      { "id": "front-left", "name": "Front left", "rank": 0, "file": 0 },
-      { "id": "front-center", "name": "Front center", "rank": 0, "file": 1 },
-      { "id": "front-right", "name": "Front right", "rank": 0, "file": 2 },
-      { "id": "left-guard", "name": "Left guard", "rank": 1, "file": 0 },
-      { "id": "commander", "name": "Commander", "rank": 1, "file": 1, "roles": ["commander"], "fixed": true },
-      { "id": "right-guard", "name": "Right guard", "rank": 1, "file": 2 },
-      { "id": "rear-left", "name": "Rear left", "rank": 2, "file": 0 },
-      { "id": "rear-center", "name": "Rear center", "rank": 2, "file": 1 },
-      { "id": "rear-right", "name": "Rear right", "rank": 2, "file": 2 }
+      { "at": [-1, -1], "label": "front-left" },
+      { "at": [0, -1], "label": "front-center" },
+      { "at": [1, -1], "label": "front-right" },
+      { "at": [-1, 0], "label": "left-guard" },
+      { "at": [0, 0], "label": "commander", "roles": ["commander"], "fixed": true },
+      { "at": [1, 0], "label": "right-guard" },
+      { "at": [-1, 1], "label": "rear-left" },
+      { "at": [0, 1], "label": "rear-center" },
+      { "at": [1, 1], "label": "rear-right" }
     ],
-    "fill": ["front-center", "front-right", "commander", "front-left", "left-guard", "right-guard", "rear-center", "rear-left", "rear-right"],
+    "fill": [[0, -1], [1, -1], [0, 0], [-1, -1], [-1, 0], [1, 0], [0, 1], [-1, 1], [1, 1]],
     "change": "reform",
     "strikeable": "self.hp > 0"
   }

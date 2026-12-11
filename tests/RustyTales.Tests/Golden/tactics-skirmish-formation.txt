@@ -1,5 +1,5 @@
 $ tales schema formation
-formation: A party formation: a board of ranks (0 is the front) and files (0 is the left, facing the way the party faces) with named positions, each held by one party member. A blow at the party is cast through the board: it comes in from the side it comes from (front, right, rear or left of the party's facing, by whichever is farther: ahead or aside; an exact diagonal counts as front or rear) along one line, a file for a blow from the front or rear and a rank for one from a flank, chosen by how far aside the blow comes (see edge_ratio). It passes positions that are empty or whose holder can't be struck (see strikeable) and strikes the first holder who can be; when nobody on its line can be, it goes on along the nearest other lines. The tactics.screen hook point may decide otherwise. An approach is exposed when the first position on its line holds nobody who can be struck. Reach is the same cast outward: a party member's depth is how many members who can be struck stand ahead of it in its file (a timed action's target.ranks limits it). A campaign names its formation with formation; members fill positions in the order fill lists them (default: as listed), and the formation commands plan a draft and re-form the party, as the change action when there is one.
+formation: A formation: a board of positions at local grid coordinates, each held by one member of the group standing in it (the party's is the campaign's formation). Local coordinates: x runs to the group's right and y toward its rear, one per position, and 0, 0 is the centre of the group's cell; facing north they run the world's way (x east, y south). The board turns with the group: a position's place in the world is the cell centre plus its coordinate turned by the group's facing, times the board's pitch, and the pitch makes the board span its cell (2r + 1 positions to a cell, r the largest coordinate either way). The board claims no cells of its own. A blow at the group is a line from where it comes from (the centre of the striking body's cell, or of the cell a shot entered from) to the group's centre and on through the board: it passes positions that are empty or whose holder can't be struck (see strikeable) and strikes the first holder who can be, or, when nobody on the line can be, the holder nearest the line (then nearest the blow); a blow from the group's own cell comes in from straight ahead. The tactics.screen hook point may decide otherwise. The formation command shows a blow from each neighbouring cell, and which are exposed: the first position the line crosses holds nobody who can be struck. Reach is a line outward: a member's depth is how many holders who can be struck stand straight ahead of it (toward lower y), which a timed action's target.depth limits. Labels and roles are for display and hooks: no rule reads a label. Members fill positions in the order fill lists them (default: as listed); the formation commands plan a draft and re-form the party, as the change action when there is one.
 
 Fields:
   type (required): text
@@ -10,89 +10,67 @@ Fields:
       Optional ID ("id" or "module:id") of another definition of the same type to inherit top-level fields from. Fields set here replace the parent's; set an optional field to null to remove it.
   name (required): text
       What the formation is called.
-  ranks (required): whole number
-      How many ranks deep it is, at least 1; rank 0 is the front.
-  files (required): whole number
-      How many files wide it is, at least 1; file 0 is the left.
-  positions (required): array of object { id, name?, rank, file, roles?, fixed? }
-      Its positions, at most one per cell of the board. A cell with no position is a gap a blow passes through.
-      id (required): text
-          The position's name, unique in the formation; the formation commands name it.
-      name (optional): text
-          What it is called in facts (default its ID).
-      rank (required): whole number
-          Its rank, from 0 (the front).
-      file (required): whole number
-          Its file, from 0 (the left).
+  positions (required): array of object { at, label?, roles?, fixed? }
+      Its positions, at most one at each coordinate. A coordinate with no position is a gap a blow passes through.
+      at (required): array of exactly 2 of whole number
+          Where it stands on the board: [x, y] in local coordinates (x to the right, y toward the rear; 0, 0 is the group's cell centre). The formation commands address it as x,y.
+      label (optional): text
+          What it is called in facts; the formation commands accept it in place of x,y where no other position has it. No rule reads it.
       roles (optional): array of text
           Named roles it carries (such as commander), for hooks and modules; the domain only reports them.
       fixed (optional): true or false
           Whoever holds it stays: a draft can't move them out or anyone in.
-  fill (optional): array of text
-      The position IDs members take, in party order, when they have none yet (default: as positions lists them).
+  fill (optional): array of array of exactly 2 of whole number
+      The positions ([x, y]) members take, in party order, when they have none yet (default: as positions lists them).
   change (optional): reference to a timed_action ("id" or "module:id")
       The timed action each moving member runs to re-form, in a tactical area: the new positions hold once every mover reaches its effect phase. Without it, or outside a tactical area, the party re-forms at once.
   strikeable (optional): expression (boolean; may read self)
       Whether a member standing in the formation can be struck, and so stops a blow and blocks reach past it, read with self as that member, for example "self.hp > 0". A member out of the fight never can be. Default: every member still in the fight. It is read, never rolled.
-  edge_ratio (optional): number
-      How far aside a blow comes, as a fraction of how far ahead (or, from a flank, how far aside), when it comes in along the board's outermost line; the lines between share the range evenly, and a blow exactly between two lines takes the one nearer the middle. Default 1: a blow from an exact diagonal comes in along the edge. Larger pulls blows toward the middle lines, as a distant crowd's would.
 
 Example:
-{ "type": "formation", "id": "rows", "name": "Two rows", "ranks": 2, "files": 2, "positions": [ { "id": "front-left", "rank": 0, "file": 0 }, { "id": "front-right", "rank": 0, "file": 1 }, { "id": "back-left", "rank": 1, "file": 0 }, { "id": "back-right", "rank": 1, "file": 1 } ], "change": "rules:reform", "strikeable": "self.hp > 0" }
+{ "type": "formation", "id": "rows", "name": "Two rows", "positions": [ { "at": [-1, 0], "label": "front-left" }, { "at": [1, 0], "label": "front-right" }, { "at": [-1, 1], "label": "back-left" }, { "at": [1, 1], "label": "back-right" } ], "change": "rules:reform", "strikeable": "self.hp > 0" }
 [exit 0]
 
 $ tales play --campaign tests/RustyTales.Tests/Fixtures/tactics/tactics-skirmish --modules tests/RustyTales.Tests/Fixtures/tactics --seed 1 --script tests/RustyTales.Tests/Fixtures/scripts/tactics-skirmish-formation.script
 seed 1
   The party is in Hedge field at [0, 1], facing east.
 > formation
-  Formation Square (3x3):
-  rank 0: front-left - | front-center Hale | front-right Pike
-  rank 1: left-guard - | commander* Rook | right-guard -
-  rank 2: rear-left - | rear-center - | rear-right -
-  from the front, by file: 0 Hale, 1 Hale, 2 Pike
-  from the right, by rank: 0 Pike, 1 Rook, 2 Rook
-  from the rear, by file: 0 Rook, 1 Rook, 2 Pike
-  from the left, by rank: 0 Hale, 1 Rook, 2 Rook
-  exposed: front/0, right/1, right/2, rear/0, rear/1, rear/2, left/0, left/1, left/2
+  Formation Square (x to the right, y toward the rear):
+  y -1: -1,-1 front-left - | 0,-1 front-center Hale | 1,-1 front-right Pike
+  y 0: -1,0 left-guard - | 0,0 commander* Rook | 1,0 right-guard -
+  y 1: -1,1 rear-left - | 0,1 rear-center - | 1,1 rear-right -
+  a blow from 0,-1 Hale, 1,-1 Pike, 1,0 Rook, 1,1 Rook, 0,1 Rook, -1,1 Rook, -1,0 Rook, -1,-1 Hale
+  exposed from: 1,0, 1,1, 0,1, -1,1, -1,0, -1,-1
 > formation place rook front-left
-  Can't: Rook holds Commander, which is fixed.
+  Can't: Rook holds commander (0,0), which is fixed.
 > formation place hale commander
-  Can't: Commander is fixed: nobody moves in.
+  Can't: commander (0,0) is fixed: nobody moves in.
 > formation place hale front-left
-  Formation Square (3x3), draft:
-  rank 0: front-left Hale | front-center - | front-right Pike
-  rank 1: left-guard - | commander* Rook | right-guard -
-  rank 2: rear-left - | rear-center - | rear-right -
-  from the front, by file: 0 Hale, 1 Rook, 2 Pike
-  from the right, by rank: 0 Pike, 1 Rook, 2 Rook
-  from the rear, by file: 0 Hale, 1 Rook, 2 Pike
-  from the left, by rank: 0 Hale, 1 Rook, 2 Rook
-  exposed: front/1, right/1, right/2, rear/0, rear/1, rear/2, left/1, left/2
-  moves: Hale front-center -> front-left
-> formation place pike rear-center
-  Formation Square (3x3), draft:
-  rank 0: front-left Hale | front-center - | front-right -
-  rank 1: left-guard - | commander* Rook | right-guard -
-  rank 2: rear-left - | rear-center Pike | rear-right -
-  from the front, by file: 0 Hale, 1 Rook, 2 Rook
-  from the right, by rank: 0 Hale, 1 Rook, 2 Pike
-  from the rear, by file: 0 Hale, 1 Pike, 2 Pike
-  from the left, by rank: 0 Hale, 1 Rook, 2 Pike
-  exposed: front/1, front/2, right/0, right/1, right/2, rear/0, rear/2, left/1, left/2
-  moves: Hale front-center -> front-left, Pike front-right -> rear-center
+  Formation Square, draft (x to the right, y toward the rear):
+  y -1: -1,-1 front-left Hale | 0,-1 front-center - | 1,-1 front-right Pike
+  y 0: -1,0 left-guard - | 0,0 commander* Rook | 1,0 right-guard -
+  y 1: -1,1 rear-left - | 0,1 rear-center - | 1,1 rear-right -
+  a blow from 0,-1 Rook, 1,-1 Pike, 1,0 Rook, 1,1 Rook, 0,1 Rook, -1,1 Rook, -1,0 Rook, -1,-1 Hale
+  exposed from: 0,-1, 1,0, 1,1, 0,1, -1,1, -1,0
+  moves: Hale 0,-1 -> -1,-1
+> formation place pike 0,1
+  Formation Square, draft (x to the right, y toward the rear):
+  y -1: -1,-1 front-left Hale | 0,-1 front-center - | 1,-1 front-right -
+  y 0: -1,0 left-guard - | 0,0 commander* Rook | 1,0 right-guard -
+  y 1: -1,1 rear-left - | 0,1 rear-center Pike | 1,1 rear-right -
+  a blow from 0,-1 Rook, 1,-1 Rook, 1,0 Rook, 1,1 Pike, 0,1 Pike, -1,1 Pike, -1,0 Rook, -1,-1 Hale
+  exposed from: 0,-1, 1,-1, 1,0, 1,1, -1,1, -1,0
+  moves: Hale 0,-1 -> -1,-1, Pike 1,-1 -> 0,1
 > formation preview
-  Formation Square (3x3), draft:
-  rank 0: front-left Hale | front-center - | front-right -
-  rank 1: left-guard - | commander* Rook | right-guard -
-  rank 2: rear-left - | rear-center Pike | rear-right -
-  from the front, by file: 0 Hale, 1 Rook, 2 Rook
-  from the right, by rank: 0 Hale, 1 Rook, 2 Pike
-  from the rear, by file: 0 Hale, 1 Pike, 2 Pike
-  from the left, by rank: 0 Hale, 1 Rook, 2 Pike
-  exposed: front/1, front/2, right/0, right/1, right/2, rear/0, rear/2, left/1, left/2
-  moves: Hale front-center -> front-left, Pike front-right -> rear-center
+  Formation Square, draft (x to the right, y toward the rear):
+  y -1: -1,-1 front-left Hale | 0,-1 front-center - | 1,-1 front-right -
+  y 0: -1,0 left-guard - | 0,0 commander* Rook | 1,0 right-guard -
+  y 1: -1,1 rear-left - | 0,1 rear-center Pike | 1,1 rear-right -
+  a blow from 0,-1 Rook, 1,-1 Rook, 1,0 Rook, 1,1 Pike, 0,1 Pike, -1,1 Pike, -1,0 Rook, -1,-1 Hale
+  exposed from: 0,-1, 1,-1, 1,0, 1,1, -1,1, -1,0
+  moves: Hale 0,-1 -> -1,-1, Pike 1,-1 -> 0,1
 > formation execute
-  The party starts to re-form (Square) at 0 ms: Hale front-center -> front-left, Pike front-right -> rear-center.
+  The party starts to re-form (Square) at 0 ms: Hale 0,-1 -> -1,-1, Pike 1,-1 -> 0,1.
   Hale's Re-form: windup (0-600 ms).
   Pike's Re-form: windup (0-600 ms).
 > act fire hale
@@ -106,16 +84,13 @@ seed 1
   Rook's Fire: effect (200-300 ms).
   Rook's Fire: recovery (300-600 ms).
 > formation
-  Formation Square (3x3):
-  rank 0: front-left - | front-center Hale | front-right Pike
-  rank 1: left-guard - | commander* Rook | right-guard -
-  rank 2: rear-left - | rear-center - | rear-right -
-  from the front, by file: 0 Hale, 1 Hale, 2 Pike
-  from the right, by rank: 0 Pike, 1 Rook, 2 Rook
-  from the rear, by file: 0 Rook, 1 Rook, 2 Pike
-  from the left, by rank: 0 Hale, 1 Rook, 2 Rook
-  exposed: front/0, right/1, right/2, rear/0, rear/1, rear/2, left/0, left/1, left/2
-  re-forming since 0 ms (0/2 in place): Hale front-center -> front-left, Pike front-right -> rear-center
+  Formation Square (x to the right, y toward the rear):
+  y -1: -1,-1 front-left - | 0,-1 front-center Hale | 1,-1 front-right Pike
+  y 0: -1,0 left-guard - | 0,0 commander* Rook | 1,0 right-guard -
+  y 1: -1,1 rear-left - | 0,1 rear-center - | 1,1 rear-right -
+  a blow from 0,-1 Hale, 1,-1 Pike, 1,0 Rook, 1,1 Rook, 0,1 Rook, -1,1 Rook, -1,0 Rook, -1,-1 Hale
+  exposed from: 1,0, 1,1, 0,1, -1,1, -1,0, -1,-1
+  re-forming since 0 ms (0/2 in place): Hale 0,-1 -> -1,-1, Pike 1,-1 -> 0,1
 > wait 600ms
   Raider reaches [3, 1] at 450 ms.
   Raider steps from [3, 1] to [3, 0] (460-910 ms).
@@ -124,22 +99,19 @@ seed 1
   Hale's Re-form: recovery (600-800 ms).
   Pike's Re-form: commit (600-600 ms).
   Pike's Re-form: effect (600-600 ms).
-  The party has re-formed (Square) at 600 ms: Hale front-center -> front-left, Pike front-right -> rear-center.
+  The party has re-formed (Square) at 600 ms: Hale 0,-1 -> -1,-1, Pike 1,-1 -> 0,1.
   Pike's Re-form: recovery (600-800 ms).
   Rook finishes Fire at 600 ms.
   Rook goes on to Reload: windup (600-2600 ms).
   Hale finishes Re-form at 800 ms.
   Pike finishes Re-form at 800 ms.
 > formation
-  Formation Square (3x3):
-  rank 0: front-left Hale | front-center - | front-right -
-  rank 1: left-guard - | commander* Rook | right-guard -
-  rank 2: rear-left - | rear-center Pike | rear-right -
-  from the front, by file: 0 Hale, 1 Rook, 2 Rook
-  from the right, by rank: 0 Hale, 1 Rook, 2 Pike
-  from the rear, by file: 0 Hale, 1 Pike, 2 Pike
-  from the left, by rank: 0 Hale, 1 Rook, 2 Pike
-  exposed: front/1, front/2, right/0, right/1, right/2, rear/0, rear/2, left/1, left/2
+  Formation Square (x to the right, y toward the rear):
+  y -1: -1,-1 front-left Hale | 0,-1 front-center - | 1,-1 front-right -
+  y 0: -1,0 left-guard - | 0,0 commander* Rook | 1,0 right-guard -
+  y 1: -1,1 rear-left - | 0,1 rear-center Pike | 1,1 rear-right -
+  a blow from 0,-1 Rook, 1,-1 Rook, 1,0 Rook, 1,1 Pike, 0,1 Pike, -1,1 Pike, -1,0 Rook, -1,-1 Hale
+  exposed from: 0,-1, 1,-1, 1,0, 1,1, -1,1, -1,0
 > interact
   The party is in Cart ridge at [0, 1], facing east.
 > targets hurl 2

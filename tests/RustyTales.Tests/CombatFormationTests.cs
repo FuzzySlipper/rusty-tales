@@ -138,8 +138,8 @@ public sealed class CombatFormationTests
             [
               { "type": "campaign", "id": "tale", "name": "Rank Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 3 }, "formation": "column" },
               {
-                "type": "formation", "id": "column", "name": "Column", "ranks": 3, "files": 1,
-                "positions": [ { "id": "point", "rank": 0, "file": 0 }, { "id": "middle", "rank": 1, "file": 0 }, { "id": "tail", "rank": 2, "file": 0 } ]
+                "type": "formation", "id": "column", "name": "Column",
+                "positions": [ { "at": [0, -1], "label": "point" }, { "at": [0, 0], "label": "middle" }, { "at": [0, 1], "label": "tail" } ]
               },
               { "type": "encounter", "id": "imps", "name": "Imps", "monsters": [{ "monster": "rules:imp", "count": "2", "identified": true }] },
               { "type": "event", "id": "fight", "kind": "combat", "encounter": "imps", "combat": "rules:battle" },
@@ -168,7 +168,7 @@ public sealed class CombatFormationTests
         runner.Execute("formation place mage2 point", DeterministicRandom.Shared);
         Assert.Contains(runner.Execute("formation execute", DeterministicRandom.Shared).OfType<FormationChangeFact>(), change => change.Status == "done");
 
-        // The fight has rows (front_row_size 2), but the party's come from its ranks, not its order; the imps keep the count's.
+        // The fight has rows (front_row_size 2), but the party's come from its lines on the board, not its order; the imps keep the count's.
         runner.Execute("east", DeterministicRandom.Shared);
         CombatObservation obs = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
         Assert.Equal(1, obs.Combatants.Single(c => c.Name == "Mage2").Row);

@@ -261,10 +261,10 @@ public sealed partial class CampaignRunner
         return null;
     }
 
-    /// <summary>The formation rank (0 is the front) <paramref name="member"/> holds, or null when the campaign names no formation.</summary>
-    public int? FormationRank(Character member) => Domains.Tactics.PartyFormation.RankOf(this, member);
+    /// <summary>Which line of the formation board <paramref name="member"/> stands on, counted back from its leading edge (0 is the first), or null when the campaign names no formation.</summary>
+    public int? FormationRow(Character member) => Domains.Tactics.PartyFormation.RowOf(this, member);
 
-    /// <summary>How many party members who can be struck stand ahead of <paramref name="member"/> in its file of the formation (the reach cast), or null when the campaign names no formation.</summary>
+    /// <summary>How many party members who can be struck stand straight ahead of <paramref name="member"/> on the formation board (the reach cast), or null when the campaign names no formation.</summary>
     public int? FormationDepth(Character member) => Domains.Tactics.PartyFormation.DepthOf(this, member);
 
     /// <summary>Returns whether the 1-based party slot <paramref name="memberIndex"/> is permitted to make on-map melee attacks: nobody who can be struck stands ahead of it in the formation (the reach cast), or there is no formation.</summary>

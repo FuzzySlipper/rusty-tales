@@ -2,15 +2,12 @@ $ tales play --campaign tactics-skirmish --modules . --modules modules --seed 1 
 seed 1
   The party is in Yard at [2, 2], facing north.
 > formation
-  Formation Square (3x3):
-  rank 0: front-left - | front-center Hale | front-right Pike
-  rank 1: left-guard - | commander* Rook | right-guard -
-  rank 2: rear-left - | rear-center - | rear-right -
-  from the front, by file: 0 Hale, 1 Hale, 2 Pike
-  from the right, by rank: 0 Pike, 1 Rook, 2 Rook
-  from the rear, by file: 0 Rook, 1 Rook, 2 Pike
-  from the left, by rank: 0 Hale, 1 Rook, 2 Rook
-  exposed: front/0, right/1, right/2, rear/0, rear/1, rear/2, left/0, left/1, left/2
+  Formation Square (x to the right, y toward the rear):
+  y -1: -1,-1 front-left - | 0,-1 front-center Hale | 1,-1 front-right Pike
+  y 0: -1,0 left-guard - | 0,0 commander* Rook | 1,0 right-guard -
+  y 1: -1,1 rear-left - | 0,1 rear-center - | 1,1 rear-right -
+  a blow from 0,-1 Hale, 1,-1 Pike, 1,0 Rook, 1,1 Rook, 0,1 Rook, -1,1 Rook, -1,0 Rook, -1,-1 Hale
+  exposed from: 1,0, 1,1, 0,1, -1,1, -1,0, -1,-1
 > act cudgel brute
   Brute's Cudgel: windup (0-200 ms).
   Brute's Cudgel aims at The squad.
@@ -96,37 +93,28 @@ seed 1
 > wait 600ms
   The squad faces south at 5600 ms.
 > formation place pike rear-center
-  Formation Square (3x3), draft:
-  rank 0: front-left - | front-center Hale | front-right -
-  rank 1: left-guard - | commander* Rook | right-guard -
-  rank 2: rear-left - | rear-center Pike | rear-right -
-  from the front, by file: 0 Hale, 1 Hale, 2 Hale
-  from the right, by rank: 0 Hale, 1 Rook, 2 Pike
-  from the rear, by file: 0 Pike, 1 Pike, 2 Pike
-  from the left, by rank: 0 Hale, 1 Rook, 2 Pike
-  exposed: front/0, front/2, right/0, right/1, right/2, rear/0, rear/2, left/0, left/1, left/2
-  moves: Pike front-right -> rear-center
+  Formation Square, draft (x to the right, y toward the rear):
+  y -1: -1,-1 front-left - | 0,-1 front-center Hale | 1,-1 front-right -
+  y 0: -1,0 left-guard - | 0,0 commander* Rook | 1,0 right-guard -
+  y 1: -1,1 rear-left - | 0,1 rear-center Pike | 1,1 rear-right -
+  a blow from 0,-1 Hale, 1,-1 Hale, 1,0 Rook, 1,1 Pike, 0,1 Pike, -1,1 Pike, -1,0 Rook, -1,-1 Hale
+  exposed from: 1,-1, 1,0, 1,1, -1,1, -1,0, -1,-1
+  moves: Pike 1,-1 -> 0,1
 > formation preview
-  Formation Square (3x3), draft:
-  rank 0: front-left - | front-center Hale | front-right -
-  rank 1: left-guard - | commander* Rook | right-guard -
-  rank 2: rear-left - | rear-center Pike | rear-right -
-  from the front, by file: 0 Hale, 1 Hale, 2 Hale
-  from the right, by rank: 0 Hale, 1 Rook, 2 Pike
-  from the rear, by file: 0 Pike, 1 Pike, 2 Pike
-  from the left, by rank: 0 Hale, 1 Rook, 2 Pike
-  exposed: front/0, front/2, right/0, right/1, right/2, rear/0, rear/2, left/0, left/1, left/2
-  moves: Pike front-right -> rear-center
+  Formation Square, draft (x to the right, y toward the rear):
+  y -1: -1,-1 front-left - | 0,-1 front-center Hale | 1,-1 front-right -
+  y 0: -1,0 left-guard - | 0,0 commander* Rook | 1,0 right-guard -
+  y 1: -1,1 rear-left - | 0,1 rear-center Pike | 1,1 rear-right -
+  a blow from 0,-1 Hale, 1,-1 Hale, 1,0 Rook, 1,1 Pike, 0,1 Pike, -1,1 Pike, -1,0 Rook, -1,-1 Hale
+  exposed from: 1,-1, 1,0, 1,1, -1,1, -1,0, -1,-1
+  moves: Pike 1,-1 -> 0,1
 > formation cancel
-  Formation Square (3x3):
-  rank 0: front-left - | front-center Hale | front-right Pike
-  rank 1: left-guard - | commander* Rook | right-guard -
-  rank 2: rear-left - | rear-center - | rear-right -
-  from the front, by file: 0 Hale, 1 Hale, 2 Pike
-  from the right, by rank: 0 Pike, 1 Rook, 2 Rook
-  from the rear, by file: 0 Rook, 1 Rook, 2 Pike
-  from the left, by rank: 0 Hale, 1 Rook, 2 Rook
-  exposed: front/0, right/1, right/2, rear/0, rear/1, rear/2, left/0, left/1, left/2
+  Formation Square (x to the right, y toward the rear):
+  y -1: -1,-1 front-left - | 0,-1 front-center Hale | 1,-1 front-right Pike
+  y 0: -1,0 left-guard - | 0,0 commander* Rook | 1,0 right-guard -
+  y 1: -1,1 rear-left - | 0,1 rear-center - | 1,1 rear-right -
+  a blow from 0,-1 Hale, 1,-1 Pike, 1,0 Rook, 1,1 Rook, 0,1 Rook, -1,1 Rook, -1,0 Rook, -1,-1 Hale
+  exposed from: 1,0, 1,1, 0,1, -1,1, -1,0, -1,-1
 > act cudgel brute
   Brute's Cudgel: windup (5700-5900 ms).
   Brute's Cudgel aims at The squad.
@@ -158,15 +146,12 @@ seed 1
   Brute's Cudgel: recovery (6950-7150 ms).
   Brute finishes Cudgel at 7150 ms.
 > formation
-  Formation Square (3x3):
-  rank 0: front-left - | front-center Hale | front-right Pike
-  rank 1: left-guard - | commander* Rook | right-guard -
-  rank 2: rear-left - | rear-center - | rear-right -
-  from the front, by file: 0 Rook, 1 Rook, 2 Pike
-  from the right, by rank: 0 Pike, 1 Rook, 2 Rook
-  from the rear, by file: 0 Rook, 1 Rook, 2 Pike
-  from the left, by rank: 0 Pike, 1 Rook, 2 Rook
-  exposed: front/0, front/1, right/1, right/2, rear/0, rear/1, rear/2, left/0, left/1, left/2
+  Formation Square (x to the right, y toward the rear):
+  y -1: -1,-1 front-left - | 0,-1 front-center Hale | 1,-1 front-right Pike
+  y 0: -1,0 left-guard - | 0,0 commander* Rook | 1,0 right-guard -
+  y 1: -1,1 rear-left - | 0,1 rear-center - | 1,1 rear-right -
+  a blow from 0,-1 Rook, 1,-1 Pike, 1,0 Rook, 1,1 Rook, 0,1 Rook, -1,1 Rook, -1,0 Rook, -1,-1 Rook
+  exposed from: 0,-1, 1,0, 1,1, 0,1, -1,1, -1,0, -1,-1
 > act cudgel brute
   Brute's Cudgel: windup (7200-7400 ms).
   Brute's Cudgel aims at The squad.

@@ -2,14 +2,11 @@ $ tales play --campaign tactics-crawler --modules . --modules modules --seed 1 -
 seed 1
   The party is in Yard at [2, 2], facing north.
 > formation
-  Formation Two rows (2x2):
-  rank 0: front-left Ada | front-right Brom
-  rank 1: back-left - | back-right -
-  from the front, by file: 0 Ada, 1 Brom
-  from the right, by rank: 0 Brom, 1 Brom
-  from the rear, by file: 0 Ada, 1 Brom
-  from the left, by rank: 0 Ada, 1 Ada
-  exposed: right/1, rear/0, rear/1, left/1
+  Formation Two rows (x to the right, y toward the rear):
+  y 0: -1,0 front-left Ada | 1,0 front-right Brom
+  y 1: -1,1 back-left - | 1,1 back-right -
+  a blow from 0,-1 Ada, 1,-1 Brom, 1,0 Brom, 1,1 Brom, 0,1 Ada, -1,1 Ada, -1,0 Ada, -1,-1 Ada
+  exposed from: 0,-1, 1,1, 0,1, -1,1
 > act cudgel brute
   Brute's Cudgel: windup (0-200 ms).
   Brute's Cudgel aims at The party.
@@ -91,27 +88,21 @@ seed 1
   Brute's Cudgel: recovery (4850-5050 ms).
   Brute finishes Cudgel at 5050 ms.
 > formation place brom back-left
-  Formation Two rows (2x2), draft:
-  rank 0: front-left Ada | front-right -
-  rank 1: back-left Brom | back-right -
-  from the front, by file: 0 Ada, 1 Ada
-  from the right, by rank: 0 Ada, 1 Brom
-  from the rear, by file: 0 Brom, 1 Brom
-  from the left, by rank: 0 Ada, 1 Brom
-  exposed: front/1, right/0, right/1, rear/1
-  moves: Brom front-right -> back-left
+  Formation Two rows, draft (x to the right, y toward the rear):
+  y 0: -1,0 front-left Ada | 1,0 front-right -
+  y 1: -1,1 back-left Brom | 1,1 back-right -
+  a blow from 0,-1 Ada, 1,-1 Ada, 1,0 Ada, 1,1 Ada, 0,1 Brom, -1,1 Brom, -1,0 Ada, -1,-1 Ada
+  exposed from: 0,-1, 1,-1, 1,0, 1,1, 0,1
+  moves: Brom 1,0 -> -1,1
 > formation preview
-  Formation Two rows (2x2), draft:
-  rank 0: front-left Ada | front-right -
-  rank 1: back-left Brom | back-right -
-  from the front, by file: 0 Ada, 1 Ada
-  from the right, by rank: 0 Ada, 1 Brom
-  from the rear, by file: 0 Brom, 1 Brom
-  from the left, by rank: 0 Ada, 1 Brom
-  exposed: front/1, right/0, right/1, rear/1
-  moves: Brom front-right -> back-left
+  Formation Two rows, draft (x to the right, y toward the rear):
+  y 0: -1,0 front-left Ada | 1,0 front-right -
+  y 1: -1,1 back-left Brom | 1,1 back-right -
+  a blow from 0,-1 Ada, 1,-1 Ada, 1,0 Ada, 1,1 Ada, 0,1 Brom, -1,1 Brom, -1,0 Ada, -1,-1 Ada
+  exposed from: 0,-1, 1,-1, 1,0, 1,1, 0,1
+  moves: Brom 1,0 -> -1,1
 > formation execute
-  The party starts to re-form (Two rows) at 5100 ms: Brom front-right -> back-left.
+  The party starts to re-form (Two rows) at 5100 ms: Brom 1,0 -> -1,1.
   Brom's Re-form: windup (5100-5700 ms).
 > around
   The party turns to face south (5100-5500 ms).
@@ -119,7 +110,7 @@ seed 1
   The party faces south at 5500 ms.
   Brom's Re-form: commit (5700-5700 ms).
   Brom's Re-form: effect (5700-5700 ms).
-  The party has re-formed (Two rows) at 5700 ms: Brom front-right -> back-left.
+  The party has re-formed (Two rows) at 5700 ms: Brom 1,0 -> -1,1.
   Brom's Re-form: recovery (5700-5900 ms).
   Brom finishes Re-form at 5900 ms.
 > act cudgel brute
@@ -143,14 +134,11 @@ seed 1
   Brute's Cudgel: recovery (6750-6950 ms).
   Brute finishes Cudgel at 6950 ms.
 > formation
-  Formation Two rows (2x2):
-  rank 0: front-left Ada | front-right -
-  rank 1: back-left Brom | back-right -
-  from the front, by file: 0 Brom, 1 Brom
-  from the right, by rank: 0 Brom, 1 Brom
-  from the rear, by file: 0 Brom, 1 Brom
-  from the left, by rank: 0 Brom, 1 Brom
-  exposed: front/0, front/1, right/0, right/1, rear/1, left/0
+  Formation Two rows (x to the right, y toward the rear):
+  y 0: -1,0 front-left Ada | 1,0 front-right -
+  y 1: -1,1 back-left Brom | 1,1 back-right -
+  a blow from 0,-1 Brom, 1,-1 Brom, 1,0 Brom, 1,1 Brom, 0,1 Brom, -1,1 Brom, -1,0 Brom, -1,-1 Brom
+  exposed from: 0,-1, 1,-1, 1,0, 1,1, 0,1, -1,0, -1,-1
 > act cudgel brute
   Brute's Cudgel: windup (7000-7200 ms).
   Brute's Cudgel aims at The party.

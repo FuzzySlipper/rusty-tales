@@ -6,7 +6,7 @@ formation
 formation place rook front-left
 formation place hale commander
 formation place hale front-left
-formation place pike rear-center
+formation place pike 0,1
 formation preview
 formation execute
 act fire hale

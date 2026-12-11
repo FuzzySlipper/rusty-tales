@@ -2,58 +2,43 @@ $ tales play --campaign tests/RustyTales.Tests/Fixtures/tactics/tactics-crawler 
 seed 1
   The party is in Crypt at [0, 0], facing east.
 > formation
-  Formation Two rows (2x2):
-  rank 0: front-left Ada | front-right Brom
-  rank 1: back-left - | back-right -
-  from the front, by file: 0 Ada, 1 Brom
-  from the right, by rank: 0 Brom, 1 Brom
-  from the rear, by file: 0 Ada, 1 Brom
-  from the left, by rank: 0 Ada, 1 Ada
-  exposed: right/1, rear/0, rear/1, left/1
+  Formation Two rows (x to the right, y toward the rear):
+  y 0: -1,0 front-left Ada | 1,0 front-right Brom
+  y 1: -1,1 back-left - | 1,1 back-right -
+  a blow from 0,-1 Ada, 1,-1 Brom, 1,0 Brom, 1,1 Brom, 0,1 Ada, -1,1 Ada, -1,0 Ada, -1,-1 Ada
+  exposed from: 0,-1, 1,1, 0,1, -1,1
 > formation preview
-  Can't: no formation draft is open: formation place <member> <position> starts one.
-> formation place brom back-left
-  Formation Two rows (2x2), draft:
-  rank 0: front-left Ada | front-right -
-  rank 1: back-left Brom | back-right -
-  from the front, by file: 0 Ada, 1 Ada
-  from the right, by rank: 0 Ada, 1 Brom
-  from the rear, by file: 0 Brom, 1 Brom
-  from the left, by rank: 0 Ada, 1 Brom
-  exposed: front/1, right/0, right/1, rear/1
-  moves: Brom front-right -> back-left
-> formation place ada back-right
-  Formation Two rows (2x2), draft:
-  rank 0: front-left - | front-right -
-  rank 1: back-left Brom | back-right Ada
-  from the front, by file: 0 Brom, 1 Ada
-  from the right, by rank: 0 Ada, 1 Ada
-  from the rear, by file: 0 Brom, 1 Ada
-  from the left, by rank: 0 Brom, 1 Brom
-  exposed: front/0, front/1, right/0, left/0
-  moves: Ada front-left -> back-right, Brom front-right -> back-left
+  Can't: no formation draft is open: formation place <member> <x,y> starts one.
+> formation place brom -1,1
+  Formation Two rows, draft (x to the right, y toward the rear):
+  y 0: -1,0 front-left Ada | 1,0 front-right -
+  y 1: -1,1 back-left Brom | 1,1 back-right -
+  a blow from 0,-1 Ada, 1,-1 Ada, 1,0 Ada, 1,1 Ada, 0,1 Brom, -1,1 Brom, -1,0 Ada, -1,-1 Ada
+  exposed from: 0,-1, 1,-1, 1,0, 1,1, 0,1
+  moves: Brom 1,0 -> -1,1
+> formation place ada 1,1
+  Formation Two rows, draft (x to the right, y toward the rear):
+  y 0: -1,0 front-left - | 1,0 front-right -
+  y 1: -1,1 back-left Brom | 1,1 back-right Ada
+  a blow from 0,-1 Brom, 1,-1 Brom, 1,0 Ada, 1,1 Ada, 0,1 Brom, -1,1 Brom, -1,0 Brom, -1,-1 Ada
+  exposed from: 0,-1, 1,-1, 1,0, 0,1, -1,0, -1,-1
+  moves: Ada -1,0 -> 1,1, Brom 1,0 -> -1,1
 > formation place ada front-left
-  Formation Two rows (2x2), draft:
-  rank 0: front-left Ada | front-right -
-  rank 1: back-left Brom | back-right -
-  from the front, by file: 0 Ada, 1 Ada
-  from the right, by rank: 0 Ada, 1 Brom
-  from the rear, by file: 0 Brom, 1 Brom
-  from the left, by rank: 0 Ada, 1 Brom
-  exposed: front/1, right/0, right/1, rear/1
-  moves: Brom front-right -> back-left
+  Formation Two rows, draft (x to the right, y toward the rear):
+  y 0: -1,0 front-left Ada | 1,0 front-right -
+  y 1: -1,1 back-left Brom | 1,1 back-right -
+  a blow from 0,-1 Ada, 1,-1 Ada, 1,0 Ada, 1,1 Ada, 0,1 Brom, -1,1 Brom, -1,0 Ada, -1,-1 Ada
+  exposed from: 0,-1, 1,-1, 1,0, 1,1, 0,1
+  moves: Brom 1,0 -> -1,1
 > formation preview
-  Formation Two rows (2x2), draft:
-  rank 0: front-left Ada | front-right -
-  rank 1: back-left Brom | back-right -
-  from the front, by file: 0 Ada, 1 Ada
-  from the right, by rank: 0 Ada, 1 Brom
-  from the rear, by file: 0 Brom, 1 Brom
-  from the left, by rank: 0 Ada, 1 Brom
-  exposed: front/1, right/0, right/1, rear/1
-  moves: Brom front-right -> back-left
+  Formation Two rows, draft (x to the right, y toward the rear):
+  y 0: -1,0 front-left Ada | 1,0 front-right -
+  y 1: -1,1 back-left Brom | 1,1 back-right -
+  a blow from 0,-1 Ada, 1,-1 Ada, 1,0 Ada, 1,1 Ada, 0,1 Brom, -1,1 Brom, -1,0 Ada, -1,-1 Ada
+  exposed from: 0,-1, 1,-1, 1,0, 1,1, 0,1
+  moves: Brom 1,0 -> -1,1
 > formation execute
-  The party starts to re-form (Two rows) at 0 ms: Brom front-right -> back-left.
+  The party starts to re-form (Two rows) at 0 ms: Brom 1,0 -> -1,1.
   Brom's Re-form: windup (0-600 ms).
 > act bash brom
   Can't: Brom is busy: Re-form windup until 600 ms.
@@ -63,20 +48,17 @@ seed 1
   Skeleton waits for [2, 1] at 0 ms: Rat is taking [2, 1].
   Rat reaches [2, 1] at 300 ms.
 > formation
-  Formation Two rows (2x2):
-  rank 0: front-left Ada | front-right Brom
-  rank 1: back-left - | back-right -
-  from the front, by file: 0 Ada, 1 Brom
-  from the right, by rank: 0 Brom, 1 Brom
-  from the rear, by file: 0 Ada, 1 Brom
-  from the left, by rank: 0 Ada, 1 Ada
-  exposed: right/1, rear/0, rear/1, left/1
-  re-forming since 0 ms (0/1 in place): Brom front-right -> back-left
+  Formation Two rows (x to the right, y toward the rear):
+  y 0: -1,0 front-left Ada | 1,0 front-right Brom
+  y 1: -1,1 back-left - | 1,1 back-right -
+  a blow from 0,-1 Ada, 1,-1 Brom, 1,0 Brom, 1,1 Brom, 0,1 Ada, -1,1 Ada, -1,0 Ada, -1,-1 Ada
+  exposed from: 0,-1, 1,1, 0,1, -1,1
+  re-forming since 0 ms (0/1 in place): Brom 1,0 -> -1,1
 > wait 400ms
   Rat steps from [2, 1] to [1, 1] (300-600 ms).
   Brom's Re-form: commit (600-600 ms).
   Brom's Re-form: effect (600-600 ms).
-  The party has re-formed (Two rows) at 600 ms: Brom front-right -> back-left.
+  The party has re-formed (Two rows) at 600 ms: Brom 1,0 -> -1,1.
   Brom's Re-form: recovery (600-800 ms).
   Bone guard reaches [4, 1] at 600 ms.
   Rat reaches [1, 1] at 600 ms.
@@ -84,30 +66,24 @@ seed 1
   Bone guard steps from [4, 1] to [5, 1] (600-1200 ms).
   Rat waits for [2, 1] at 600 ms: Skeleton is taking [2, 1].
 > formation
-  Formation Two rows (2x2):
-  rank 0: front-left Ada | front-right -
-  rank 1: back-left Brom | back-right -
-  from the front, by file: 0 Ada, 1 Ada
-  from the right, by rank: 0 Ada, 1 Brom
-  from the rear, by file: 0 Brom, 1 Brom
-  from the left, by rank: 0 Ada, 1 Brom
-  exposed: front/1, right/0, right/1, rear/1
+  Formation Two rows (x to the right, y toward the rear):
+  y 0: -1,0 front-left Ada | 1,0 front-right -
+  y 1: -1,1 back-left Brom | 1,1 back-right -
+  a blow from 0,-1 Ada, 1,-1 Ada, 1,0 Ada, 1,1 Ada, 0,1 Brom, -1,1 Brom, -1,0 Ada, -1,-1 Ada
+  exposed from: 0,-1, 1,-1, 1,0, 1,1, 0,1
 > formation place brom front-right
-  Formation Two rows (2x2), draft:
-  rank 0: front-left Ada | front-right Brom
-  rank 1: back-left - | back-right -
-  from the front, by file: 0 Ada, 1 Brom
-  from the right, by rank: 0 Brom, 1 Brom
-  from the rear, by file: 0 Ada, 1 Brom
-  from the left, by rank: 0 Ada, 1 Ada
-  exposed: right/1, rear/0, rear/1, left/1
-  moves: Brom back-left -> front-right
+  Formation Two rows, draft (x to the right, y toward the rear):
+  y 0: -1,0 front-left Ada | 1,0 front-right Brom
+  y 1: -1,1 back-left - | 1,1 back-right -
+  a blow from 0,-1 Ada, 1,-1 Brom, 1,0 Brom, 1,1 Brom, 0,1 Ada, -1,1 Ada, -1,0 Ada, -1,-1 Ada
+  exposed from: 0,-1, 1,1, 0,1, -1,1
+  moves: Brom -1,1 -> 1,0
 > formation execute
   Can't: Brom is busy: Re-form recovery until 800 ms.
 > wait 100ms
   Brom finishes Re-form at 800 ms.
 > formation execute
-  The party starts to re-form (Two rows) at 800 ms: Brom back-left -> front-right.
+  The party starts to re-form (Two rows) at 800 ms: Brom -1,1 -> 1,0.
   Brom's Re-form: windup (800-1400 ms).
 > strafe right
   The party steps from [0, 0] to [0, 1] (800-1200 ms).
@@ -120,36 +96,27 @@ seed 1
   The party reaches [0, 1] at 1200 ms.
   Skeleton reaches [2, 1] at 1200 ms.
 > formation
-  Formation Two rows (2x2):
-  rank 0: front-left Ada | front-right -
-  rank 1: back-left Brom | back-right -
-  from the front, by file: 0 Ada, 1 Ada
-  from the right, by rank: 0 Ada, 1 Brom
-  from the rear, by file: 0 Brom, 1 Brom
-  from the left, by rank: 0 Ada, 1 Brom
-  exposed: front/1, right/0, right/1, rear/1
+  Formation Two rows (x to the right, y toward the rear):
+  y 0: -1,0 front-left Ada | 1,0 front-right -
+  y 1: -1,1 back-left Brom | 1,1 back-right -
+  a blow from 0,-1 Ada, 1,-1 Ada, 1,0 Ada, 1,1 Ada, 0,1 Brom, -1,1 Brom, -1,0 Ada, -1,-1 Ada
+  exposed from: 0,-1, 1,-1, 1,0, 1,1, 0,1
 > formation place brom 9
-  Can't: formation Two rows has no position '9'; it has front-left, front-right, back-left, back-right.
+  Can't: formation Two rows has no position '9'; it has front-left (-1,0), front-right (1,0), back-left (-1,1), back-right (1,1).
 > formation place brom front-right
-  Formation Two rows (2x2), draft:
-  rank 0: front-left Ada | front-right Brom
-  rank 1: back-left - | back-right -
-  from the front, by file: 0 Ada, 1 Brom
-  from the right, by rank: 0 Brom, 1 Brom
-  from the rear, by file: 0 Ada, 1 Brom
-  from the left, by rank: 0 Ada, 1 Ada
-  exposed: right/1, rear/0, rear/1, left/1
-  moves: Brom back-left -> front-right
+  Formation Two rows, draft (x to the right, y toward the rear):
+  y 0: -1,0 front-left Ada | 1,0 front-right Brom
+  y 1: -1,1 back-left - | 1,1 back-right -
+  a blow from 0,-1 Ada, 1,-1 Brom, 1,0 Brom, 1,1 Brom, 0,1 Ada, -1,1 Ada, -1,0 Ada, -1,-1 Ada
+  exposed from: 0,-1, 1,1, 0,1, -1,1
+  moves: Brom -1,1 -> 1,0
 > formation cancel
-  Formation Two rows (2x2):
-  rank 0: front-left Ada | front-right -
-  rank 1: back-left Brom | back-right -
-  from the front, by file: 0 Ada, 1 Ada
-  from the right, by rank: 0 Ada, 1 Brom
-  from the rear, by file: 0 Brom, 1 Brom
-  from the left, by rank: 0 Ada, 1 Brom
-  exposed: front/1, right/0, right/1, rear/1
+  Formation Two rows (x to the right, y toward the rear):
+  y 0: -1,0 front-left Ada | 1,0 front-right -
+  y 1: -1,1 back-left Brom | 1,1 back-right -
+  a blow from 0,-1 Ada, 1,-1 Ada, 1,0 Ada, 1,1 Ada, 0,1 Brom, -1,1 Brom, -1,0 Ada, -1,-1 Ada
+  exposed from: 0,-1, 1,-1, 1,0, 1,1, 0,1
 > formation preview
-  Can't: no formation draft is open: formation place <member> <position> starts one.
+  Can't: no formation draft is open: formation place <member> <x,y> starts one.
 [exit 0]
 

@@ -1,8 +1,9 @@
 # Blows cast through the two rows (Den 11581), in the yard (the test starts the
-# campaign there). Ada holds the front left, Brom the front right; a brute the
-# script steers cudgels the party from the front (file 0: Ada), an exact diagonal
-# (front, file 1: Brom), the right flank (rank 0, from the right: Brom) and the
-# rear (file 0 from behind: the back left is empty, so Ada).
+# campaign there). The party faces north; Ada holds -1,0 and Brom 1,0, abreast
+# either side of the centre line. A brute the script steers cudgels the party,
+# each blow a line from the brute's cell to the party's centre and on through
+# the board: from the front (it crosses nobody, so the nearest: Ada), an exact
+# diagonal (front right: Brom), the right flank (Brom) and the rear (Ada).
 formation
 act cudgel brute
 wait 500ms

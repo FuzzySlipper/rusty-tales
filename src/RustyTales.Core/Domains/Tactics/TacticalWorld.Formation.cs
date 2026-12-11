@@ -1,5 +1,6 @@
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
+using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains.Tactics;
 
@@ -99,24 +100,33 @@ internal sealed partial class TacticalWorld
     }
 
     /// <summary>
-    /// The party member a hit on <paramref name="party"/> coming from (<paramref name="fromX"/>,
-    /// <paramref name="fromY"/>) strikes: the blow's cast through the campaign's formation from
-    /// that side, along the line it comes in by (asking tactics.screen). Without a formation, the
-    /// first standing member.
+    /// The formation <paramref name="body"/>'s members stand in: the campaign's for the party
+    /// body. Any other body has no members to stand in one yet, so none (Den 11585 gives bodies
+    /// members; a body's placement then names its formation).
     /// </summary>
-    internal Character? StruckMember(TacticalBody party, int fromX, int fromY)
+    internal PartyFormation? FormationOf(TacticalBody body) =>
+        PlacementOf(body).Party ? PartyFormation.Of(_context) : null;
+
+    /// <inheritdoc cref="StruckMember(TacticalBody, BoardPoint)"/>
+    internal Character? StruckMember(TacticalBody body, int fromX, int fromY) => StruckMember(body, new BoardPoint(fromX, fromY));
+
+    /// <summary>
+    /// The member a hit on <paramref name="body"/> coming from the world point
+    /// <paramref name="from"/> strikes (the centre of the striking body's cell, or of the cell a
+    /// shot entered from; an attacking member's own point once members stand on boards): the
+    /// blow's cast through the body's formation board, standing in its cell and facing its way
+    /// (asking tactics.screen). The party without a formation: its first standing member. Any
+    /// other body: none, until it has members.
+    /// </summary>
+    internal Character? StruckMember(TacticalBody body, BoardPoint from)
     {
-        if (PartyFormation.Of(_context) is not PartyFormation formation)
+        if (FormationOf(body) is PartyFormation formation)
         {
-            return ActorsOf(party).Select(actor => actor.Member).FirstOrDefault(member => member is { Durable.Defeated: false });
+            return formation.Struck(_context, formation.Shape.Frame(body.X, body.Y, body.Facing), body.Id, from);
         }
 
-        (int aheadX, int aheadY) = Facings.Step(party.Facing);
-        (int rightX, int rightY) = (-aheadY, aheadX);
-        (int dx, int dy) = (fromX - party.X, fromY - party.Y);
-        int ahead = dx * aheadX + dy * aheadY;
-        int side = dx * rightX + dy * rightY;
-        (string sector, int line) = formation.Shape.Approach(ahead, side);
-        return formation.Struck(_context, sector, line);
+        return PlacementOf(body).Party
+            ? ActorsOf(body).Select(actor => actor.Member).FirstOrDefault(member => member is { Durable.Defeated: false })
+            : null;
     }
 }

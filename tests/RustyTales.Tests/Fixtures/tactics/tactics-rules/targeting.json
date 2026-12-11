@@ -48,7 +48,7 @@
     "effect_ms": "50",
     "recovery_ms": "400",
     "cooldown_ms": "2000",
-    "target": { "shape": "cone", "range": 2, "ranks": 1, "select": "farthest" },
+    "target": { "shape": "cone", "range": 2, "depth": 0, "select": "farthest" },
     "on_hit": "stagger"
   },
   {

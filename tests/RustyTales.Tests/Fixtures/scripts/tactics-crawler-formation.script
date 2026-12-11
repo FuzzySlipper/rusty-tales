@@ -1,11 +1,12 @@
-# The two-row formation: Ada and Brom start in front; a draft moves Brom back,
+# The two-row formation: Ada and Brom start in front; a draft moves Brom back
+# (positions are addressed by coordinate, x,y, or by their label),
 # the preview shows what that leaves exposed, and re-forming runs as a timed
 # action Brom is busy with; a loose stone cuts a second re-forming short, and
 # the party keeps its formation.
 formation
 formation preview
-formation place brom back-left
-formation place ada back-right
+formation place brom -1,1
+formation place ada 1,1
 formation place ada front-left
 formation preview
 formation execute

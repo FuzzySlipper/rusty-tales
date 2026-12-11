@@ -42,7 +42,7 @@ public static class TacticsTargeting
             new("shape", new EnumKind(Shapes), true, "Which cells it reaches, along the actor's facing: line (straight ahead), lane (ahead, within lanes cells to either side) or cone (ahead, as far to the side as it is ahead)."),
             new("range", new IntegerKind(), true, "How many cells ahead it reaches (at least 1; 1 is the next cell)."),
             new("lanes", new IntegerKind(), false, "For lane: how many cells to either side of straight ahead (default 1)."),
-            new("ranks", new IntegerKind(), false, "How deep in the party's formation an actor may stand and still use it, counted by the reach cast: 1 + how many members who can be struck stand ahead of it in its file (default: any). 1 needs nobody standing ahead, as for a short blade; 2 reaches past one, as a pike does. A member behind a fallen one reaches as if at the front."),
+            new("depth", new IntegerKind(), false, "How deep in its group's formation an actor may stand and still use it: the most members who can be struck that may stand straight ahead of it on its board (toward lower y; default: any). 0 needs nobody standing ahead, as for a short blade; 1 reaches past one, as a pike does. A member behind a fallen one reaches as if nobody stood there."),
             new("hits", new EnumKind(["foes", "any"]), false, "Which bodies it aims at: foes (another faction; default) or any body but the actor's own."),
             new("sight", new BooleanKind(), false, "Whether the actor must see the body it aims at (default true): no wall and no body that blocks sight between them."),
             new("select", new EnumKind(Policies), false, "Which reachable body it aims at when no actor is named: nearest (fewest steps, then nearest straight ahead; default), farthest, or centre (nearest straight ahead, then fewest steps). Ties go to the body ID. The tactics.select_target hook may pick another."),
@@ -136,7 +136,7 @@ public static class TacticsTargeting
             return;
         }
 
-        foreach ((string field, int min) in new[] { ("range", 1), ("lanes", 0), ("ranks", 1), ("cell_ms", 1) })
+        foreach ((string field, int min) in new[] { ("range", 1), ("lanes", 0), ("depth", 0), ("cell_ms", 1) })
         {
             if (target.TryGetProperty(field, out JsonElement value) && value.GetInt32() < min)
             {
@@ -182,7 +182,7 @@ public static class TacticsTargeting
 }
 
 /// <summary>An action's target shape, read from its <c>target</c>.</summary>
-public sealed record TargetShape(string Shape, int Range, int Lanes, int? Ranks, bool Foes, bool Sight, string Select, int? CellMs)
+public sealed record TargetShape(string Shape, int Range, int Lanes, int? Depth, bool Foes, bool Sight, string Select, int? CellMs)
 {
     public static TargetShape? Of(IDefinition action)
     {
@@ -195,7 +195,7 @@ public sealed record TargetShape(string Shape, int Range, int Lanes, int? Ranks,
             target.GetProperty("shape").GetString()!,
             target.GetProperty("range").GetInt32(),
             target.TryGetProperty("lanes", out JsonElement lanes) ? lanes.GetInt32() : 1,
-            target.TryGetProperty("ranks", out JsonElement ranks) ? ranks.GetInt32() : null,
+            target.TryGetProperty("depth", out JsonElement depth) ? depth.GetInt32() : null,
             !target.TryGetProperty("hits", out JsonElement hits) || hits.GetString() == "foes",
             !target.TryGetProperty("sight", out JsonElement sight) || sight.GetBoolean(),
             target.TryGetProperty("select", out JsonElement select) ? select.GetString()! : "nearest",

@@ -12,9 +12,10 @@ using RustyTales.Sdk;
 namespace RustyTales.Tests;
 
 /// <summary>
-/// The tactics domain's party formation (Den tasks 11558 and 11581): an N×M board, blows
-/// and reach cast through it, a draft apart from the committed formation, and a timed
-/// re-forming, on the crawler's two rows and the skirmish's square in <c>Fixtures/tactics</c>.
+/// The tactics domain's party formation (Den tasks 11558 and 11581): a board of local grid
+/// coordinates turned with the party's facing, blows and reach cast through it as lines, a
+/// draft apart from the committed formation, and a timed re-forming, on the crawler's two rows
+/// and the skirmish's square in <c>Fixtures/tactics</c>.
 /// </summary>
 public sealed class TacticsFormationTests
 {
@@ -95,103 +96,134 @@ public sealed class TacticsFormationTests
     }
 
     [Theory]
-    [InlineData(0, 0, "front", 1)]
-    [InlineData(3, 0, "front", 1)]
-    [InlineData(3, 1, "front", 1)]
-    [InlineData(3, 2, "front", 2)]
-    [InlineData(3, -2, "front", 0)]
-    [InlineData(2, 2, "front", 2)]
-    [InlineData(-2, -2, "rear", 0)]
-    [InlineData(-3, 1, "rear", 1)]
-    [InlineData(1, 3, "right", 1)]
-    [InlineData(2, 3, "right", 0)]
-    [InlineData(-2, -3, "left", 2)]
-    public void ABlowComesInFromTheFartherSideAlongTheLineItsSlantPicks(int ahead, int side, string sector, int line)
+    [InlineData(Facing.North)]
+    [InlineData(Facing.East)]
+    [InlineData(Facing.South)]
+    [InlineData(Facing.West)]
+    public void LocalAndWorldConvertBothWaysAtEveryFacing(Facing facing)
     {
-        // The square: three files, three ranks, edge_ratio 1 (a diagonal comes in along the edge).
+        BoardFrame frame = new(5, 7, facing, 3);
+        (int aheadX, int aheadY) = Facings.Step(facing);
+        (int rightX, int rightY) = Facings.Step(Facings.Turn(facing, 1));
+
+        // Local ahead (0, -1) and right (1, 0) land a third of a cell from the cell centre, the way the body faces and to its right.
+        Assert.Equal(new BoardPoint(5 + aheadX / 3m, 7 + aheadY / 3m), frame.ToWorld(new BoardPoint(0, -1)));
+        Assert.Equal(new BoardPoint(5 + rightX / 3m, 7 + rightY / 3m), frame.ToWorld(new BoardPoint(1, 0)));
+        Assert.Equal(new BoardPoint(5, 7), frame.ToWorld(new BoardPoint(0, 0)));
+
+        // World to local undoes local to world, and a neighbouring cell is three positions away along its direction.
+        foreach (BoardPoint local in new BoardPoint[] { new(-1, 1), new(-1, 0), new(1, 1), new(2, -3) })
+        {
+            Assert.Equal(local, frame.ToLocal(frame.ToWorld(local)));
+        }
+
+        Assert.Equal(new BoardPoint(0, -3), frame.ToLocal(new BoardPoint(5 + aheadX, 7 + aheadY)));
+        Assert.Equal(new BoardPoint(3, 0), frame.ToLocal(new BoardPoint(5 + rightX, 7 + rightY)));
+    }
+
+    [Fact]
+    public void AGroupFacingSouthHasItsOneOneMemberToTheNorthWest()
+    {
+        // Patch's example: (1, 1) is to the right and behind; facing south, that is west and north.
+        BoardFrame frame = new(4, 4, Facing.South, 3);
+        BoardPoint world = frame.ToWorld(new BoardPoint(1, 1));
+        Assert.True(world.X < 4 && world.Y < 4);
+        Assert.Equal(new BoardPoint(4 - 1 / 3m, 4 - 1 / 3m), world);
+    }
+
+    [Theory]
+    [InlineData(0, -3, "0,-1 0,0 0,1")]
+    [InlineData(3, -3, "1,-1 1,0 0,-1 0,0 0,1 -1,0 -1,1")]
+    [InlineData(6, 0, "1,0 0,0 -1,0")]
+    [InlineData(0, 6, "0,1 0,0 0,-1")]
+    [InlineData(-3, 3, "-1,1 -1,0 0,1 0,0 0,-1 1,0 1,-1")]
+    [InlineData(-3, -6, "-1,-1 0,-1 0,0 0,1 1,1")]
+    [InlineData(0, 0, "0,-1 0,0 0,1")]
+    public void ABlowIsALineFromWhereItComesThroughTheBoardsCentre(int fromX, int fromY, string onLine)
+    {
+        // The square's nine positions, from a neighbouring cell (3 positions to a cell), a cell
+        // farther, a knight's move (where the line runs exactly between two positions, both, the
+        // nearer first), and from the group's own cell (straight ahead). A diagonal through the
+        // positions' corners crosses the two beside each corner before the one beyond.
         (_, CampaignRunner runner) = TacticsMovementTests.Start(Skirmish);
-        Assert.Equal((sector, line), Shape(runner).Approach(ahead, side));
-    }
-
-    [Fact]
-    public void TheEdgeRatioPullsBlowsTowardTheMiddleLines()
-    {
-        using TempModules modules = new();
-        TacticsMovementTests.CopyFixtures(modules);
-        string formations = Path.Combine(modules.Root, "tactics-rules", "formations.json");
-        File.WriteAllText(formations, File.ReadAllText(formations).Replace("\"fill\": [", "\"edge_ratio\": 3, \"fill\": [", StringComparison.Ordinal));
-        (_, CampaignRunner runner) = TacticsMovementTests.Start(Path.Combine(modules.Root, "tactics-skirmish"), modules.Root);
         FormationShape shape = Shape(runner);
-
-        // Two aside in three ahead comes in along the edge file by default (the theory above); here
-        // along the middle one, and so does even a diagonal.
-        Assert.Equal(("front", 1), shape.Approach(3, 2));
-        Assert.Equal(("front", 1), shape.Approach(3, 3));
-        Assert.Equal(("rear", 1), shape.Approach(-2, -2));
+        IReadOnlyList<(int Index, bool OnLine)> path = BoardCast.Cast(shape.Cells, new BoardPoint(fromX, fromY), new BoardPoint(0, 0));
+        Assert.Equal(onLine, string.Join(" ", path.Where(step => step.OnLine).Select(step => shape.Positions[step.Index].Key)));
+        Assert.Equal(9, path.Count);
     }
 
     [Fact]
-    public void ACSharpHookOverTheCastExposesTheCommanderThroughAGap()
+    public void WhenTheLineMissesEveryPositionTheNearestToItComeFirst()
     {
-        // The square: Hale front center, Pike front right, Rook the commander; every other position is empty.
-        // The cast passes the empty front left and its file, and strikes the nearest line's Hale.
-        (_, CampaignRunner plain) = TacticsMovementTests.Start(Skirmish);
-        Assert.Equal("Hale", StruckFrom(plain, "front", 0));
-        Assert.Equal("Rook", StruckFrom(plain, "right", 1));
+        // Two positions either side of the centre line: a blow from straight ahead crosses neither,
+        // and goes to the left one (equally near the line and the blow, then lower x).
+        List<(int X, int Y)> cells = [(1, 0), (-1, 0), (0, 2)];
+        IReadOnlyList<(int Index, bool OnLine)> path = BoardCast.Cast(cells, new BoardPoint(0, -5), new BoardPoint(0, 0));
+        Assert.Equal([(0, 2), (-1, 0), (1, 0)], path.Select(step => cells[step.Index]).ToArray());
+        Assert.Equal([true, false, false], path.Select(step => step.OnLine).ToArray());
+    }
 
-        // Rifles' rule, from its own domain: a gap where the blow comes in exposes the commander.
-        (_, CampaignRunner rifles) = TacticsMovementTests.Start(Skirmish, domains: TalesDomains.Build([new GapExposesTheCommander()]));
-        Assert.Equal("Rook", StruckFrom(rifles, "front", 0));
-        Assert.Equal("Hale", StruckFrom(rifles, "front", 1));
-        Assert.Equal("Pike", StruckFrom(rifles, "front", 2));
-        Assert.Equal("Rook", StruckFrom(rifles, "left", 0));
-        FormationFact shown = Assert.Single(rifles.Execute("formation", DeterministicRandom.Shared).OfType<FormationFact>());
-        Assert.Contains("front/0", shown.Describe(), StringComparison.Ordinal);
+    [Theory]
+    [InlineData(false, "Hale")]
+    [InlineData(true, "Rook")]
+    public void ACSharpHookOverTheCastExposesTheCommanderThroughAGap(bool rifles, string struck)
+    {
+        // The brute a knight's move off (one west, two north) cudgels the square: its line comes in
+        // between the empty front left and Hale's front center, the empty one first. The cast passes
+        // the gap and strikes Hale; Rifles' rule, from its own domain, exposes the commander.
+        string yard = InTheKnightsYard(out TempModules modules);
+        using (modules)
+        {
+            (_, CampaignRunner runner) = TacticsMovementTests.Start(yard, modules.Root, domains: rifles ? TalesDomains.Build([new GapExposesTheCommander()]) : null);
+            Assert.Equal(struck, Cudgel(runner));
 
-        // With the commander down, the hook has nobody to expose and the cast's own answer stands.
-        rifles.State.Party.Single(member => member.Name == "Rook").Durable.Defeated = true;
-        Assert.Equal("Hale", StruckFrom(rifles, "front", 0));
+            // With the commander down, the hook has nobody to expose and the cast's own answer stands.
+            runner.State.Party.Single(member => member.Name == "Rook").Durable.Defeated = true;
+            Assert.Equal("Hale", Cudgel(runner));
+        }
     }
 
     [Fact]
     public void AModulesScriptAnswersTheScreenFromTheCastsPath()
     {
-        using TempModules modules = new();
-        TacticsMovementTests.CopyFixtures(modules);
-        string skirmish = Path.Combine(modules.Root, "tactics-skirmish");
-        string manifest = Path.Combine(skirmish, "module.json");
-        File.WriteAllText(manifest, File.ReadAllText(manifest).Replace("\"provenance\"", "\"scripts\": { \"files\": [\"scripts/gap.ts\"] },\n  \"provenance\"", StringComparison.Ordinal));
-        modules.Write(Path.Combine("tactics-skirmish", "scripts", "gap.ts"), """
-            hook("tactics.screen", (query) => query.path[0].strikeable ? undefined : query.path.find((step) => step.roles.includes("commander") && step.strikeable)?.member);
-            """);
-        modules.Write(Path.Combine("tactics-skirmish", "scripts", "out", "gap.js"), """
-            "use strict";
-            hook("tactics.screen", function (query) {
-                if (query.path[0].strikeable) { return undefined; }
-                var commander = query.path.filter(function (step) { return step.roles.indexOf("commander") >= 0 && step.strikeable && step.line === 1 && step.rank === 1; });
-                return commander.length > 0 ? commander[0].member : undefined;
-            });
-            """);
+        string skirmish = InTheKnightsYard(out TempModules modules);
+        using (modules)
+        {
+            string manifest = Path.Combine(skirmish, "module.json");
+            File.WriteAllText(manifest, File.ReadAllText(manifest).Replace("\"provenance\"", "\"scripts\": { \"files\": [\"scripts/gap.ts\"] },\n  \"provenance\"", StringComparison.Ordinal));
+            modules.Write(Path.Combine("tactics-skirmish", "scripts", "gap.ts"), """
+                hook("tactics.screen", (query) => query.path[0].strikeable ? undefined : query.path.find((step) => step.roles.includes("commander") && step.strikeable)?.member);
+                """);
+            modules.Write(Path.Combine("tactics-skirmish", "scripts", "out", "gap.js"), """
+                "use strict";
+                hook("tactics.screen", function (query) {
+                    if (query.path[0].strikeable || !query.path[0].on_line || query.from.y !== -6) { return undefined; }
+                    var commander = query.path.filter(function (step) { return step.roles.indexOf("commander") >= 0 && step.strikeable && step.at.x === 0 && step.world.x === 2; });
+                    return commander.length > 0 ? commander[0].member : undefined;
+                });
+                """);
 
-        (_, CampaignRunner runner) = TacticsMovementTests.Start(skirmish, modules.Root);
-        Assert.Equal("Rook", StruckFrom(runner, "front", 0));
-        Assert.Equal("Hale", StruckFrom(runner, "front", 1));
+            (_, CampaignRunner runner) = TacticsMovementTests.Start(skirmish, modules.Root);
+            Assert.Equal("Rook", Cudgel(runner));
+            Assert.Equal("Hale", StruckFrom(runner, 0, -1));
+        }
     }
 
     [Theory]
     [InlineData(false, false, "Ada")]
-    [InlineData(true, false, "Ada")]
-    [InlineData(true, true, "Brom")]
-    public void AHitOnThePartyStrikesWhomTheCastFromItsSideReaches(bool reformed, bool hooked, string struck)
+    [InlineData(true, false, "Brom")]
+    [InlineData(true, true, "Ada")]
+    public void AHitOnThePartyStrikesWhomTheLineFromWhereItComesReaches(bool reformed, bool hooked, string struck)
     {
-        // The corridor's archer shoots straight down the party's front: file 0, Ada's.
-        // Re-formed, Ada stands behind the empty front left, and the cast passes it to her;
-        // a hook that keeps blows on the front rank strikes Brom there instead.
-        (_, CampaignRunner runner) = TacticsMovementTests.Start(Crawler, domains: hooked ? TalesDomains.Build([new FrontRankFirst()]) : null);
+        // The corridor's archer shoots straight down the party's centre line, x 0, between Ada
+        // (-1,0) and Brom (1,0): it crosses nobody, and strikes the nearest the line and the shot,
+        // the lower x first: Ada. With Ada moved back to -1,1, Brom is nearer; a hook that keeps
+        // blows on the board's left file strikes Ada there instead.
+        (_, CampaignRunner runner) = TacticsMovementTests.Start(Crawler, domains: hooked ? TalesDomains.Build([new LeftFileFirst()]) : null);
         runner.Execute("interact", DeterministicRandom.Shared);
         if (reformed)
         {
-            runner.Execute("formation place ada back-left", DeterministicRandom.Shared);
+            runner.Execute("formation place ada -1,1", DeterministicRandom.Shared);
             runner.Execute("formation execute", DeterministicRandom.Shared);
             Assert.Contains(runner.Advance(1000, DeterministicRandom.Shared).OfType<FormationChangeFact>(), change => change.Status == "done");
         }
@@ -205,7 +237,7 @@ public sealed class TacticsFormationTests
     public void ReorderingThePartyMovesNobodyInTheFormationDraftOrChange()
     {
         (_, CampaignRunner runner) = TacticsMovementTests.Start(Skirmish);
-        string Places(FormationFact fact) => string.Join(", ", fact.Places.Select(place => $"{place.Id} {place.Member ?? "-"}"));
+        string Places(FormationFact fact) => string.Join(", ", fact.Places.Select(place => $"{place.Label} {place.Member ?? "-"}"));
         FormationFact Show(string command) => Assert.Single(runner.Execute(command, DeterministicRandom.Shared).OfType<FormationFact>());
 
         // Before any re-forming: Rook keeps the fixed commander's place, and coverage doesn't change.
@@ -253,42 +285,43 @@ public sealed class TacticsFormationTests
         Assert.Equal(["Hale", "Pike", "Rook"], runner.State.Party.Select(member => member.Name).ToArray());
         FormationState state = runner.State.Domains.Get(TacticsFormations.Section);
         Assert.Equal(
-            new SortedDictionary<string, string>(StringComparer.Ordinal) { ["Hale"] = "front-center", ["Pike"] = "front-right", ["Rook"] = "commander" },
+            new SortedDictionary<string, string>(StringComparer.Ordinal) { ["Hale"] = "0,-1", ["Pike"] = "1,-1", ["Rook"] = "0,0" },
             state.Committed);
-        Assert.Equal(1, runner.FormationRank(runner.State.Party[2]));
+        Assert.Equal(1, runner.FormationRow(runner.State.Party[2]));
 
         // A reorder as the first command moves nobody: Rook keeps the fixed commander's place.
         runner.Execute("reorder 1 3", DeterministicRandom.Shared);
-        Assert.Equal("commander", state.Committed["Rook"]);
-        Assert.Equal("front-right", state.Committed["Pike"]);
-        Assert.Equal(1, runner.FormationRank(runner.State.Party.Single(member => member.Name == "Rook")));
+        Assert.Equal("0,0", state.Committed["Rook"]);
+        Assert.Equal("1,-1", state.Committed["Pike"]);
+        Assert.Equal(1, runner.FormationRow(runner.State.Party.Single(member => member.Name == "Rook")));
     }
 
     [Fact]
     public void TheCastPassesAMemberWhoCantBeStruckAndReachesPastThem()
     {
-        // Brom behind Ada in file 0: a blow down it strikes Ada, and Brom can't reach past her.
+        // Brom behind Ada at -1,1: a blow from straight ahead crosses nobody on the line x 0 and
+        // strikes Ada, the nearest the line and the blow, and Brom can't reach past her.
         (_, CampaignRunner runner) = TacticsMovementTests.Start(Crawler);
         runner.Execute("formation place brom back-left", DeterministicRandom.Shared);
         runner.Execute("formation execute", DeterministicRandom.Shared);
         runner.Advance(1000, DeterministicRandom.Shared);
         Character ada = runner.State.Party[0];
         Character brom = runner.State.Party[1];
-        Assert.Equal("Ada", StruckFrom(runner, "front", 0));
+        Assert.Equal("Ada", StruckFrom(runner, 0, -1));
         Assert.Equal(1, runner.FormationDepth(brom));
         Assert.False(runner.CanMemberMeleeOnMap(2));
 
         // The rows' strikeable is self.hp > 0: at 0 hit points Ada is passed over, though still in the fight.
         ada.Tracks["hp"].Current = 0;
         Assert.False(ada.Durable.Defeated);
-        Assert.Equal("Brom", StruckFrom(runner, "front", 0));
+        Assert.Equal("Brom", StruckFrom(runner, 0, -1));
         Assert.Equal(0, runner.FormationDepth(brom));
         Assert.True(runner.CanMemberMeleeOnMap(2));
 
         // Out of the fight, she is passed over whatever strikeable says.
         ada.Tracks["hp"].Current = 20;
         ada.Durable.Defeated = true;
-        Assert.Equal("Brom", StruckFrom(runner, "front", 0));
+        Assert.Equal("Brom", StruckFrom(runner, 0, -1));
         Assert.Equal(0, runner.FormationDepth(brom));
     }
 
@@ -303,7 +336,7 @@ public sealed class TacticsFormationTests
 
         RefusedFact refused = Assert.Single(runner.Execute("formation", DeterministicRandom.Shared).OfType<RefusedFact>());
         Assert.Contains("no party formation", refused.Reason, StringComparison.Ordinal);
-        Assert.Null(runner.FormationRank(runner.State.Party[1]));
+        Assert.Null(runner.FormationRow(runner.State.Party[1]));
         Assert.True(runner.CanMemberMeleeOnMap(2));
         Assert.DoesNotContain(runner.Execute("act bash brom", DeterministicRandom.Shared), fact => fact is RefusedFact);
     }
@@ -315,15 +348,16 @@ public sealed class TacticsFormationTests
         string crawler = TacticsMovementTests.CopyFixtures(modules);
         string formations = Path.Combine(modules.Root, "tactics-rules", "formations.json");
         File.WriteAllText(formations, File.ReadAllText(formations)
-            .Replace("""{ "id": "back-right", "name": "Back right", "rank": 1, "file": 1 }""", """{ "id": "back-right", "name": "Back right", "rank": 1, "file": 0 }""", StringComparison.Ordinal)
-            .Replace("""{ "id": "rear-center", "name": "Rear center", "rank": 2, "file": 1 }""", """{ "id": "rear-center", "name": "Rear center", "rank": 3, "file": 1 }""", StringComparison.Ordinal)
-            .Replace("\"fill\": [\"front-center\",", "\"edge_ratio\": 0, \"fill\": [\"captain\",", StringComparison.Ordinal));
+            .Replace("""{ "at": [1, 1], "label": "back-right" }""", """{ "at": [1, 0], "label": "back-right" }""", StringComparison.Ordinal)
+            .Replace("\"label\": \"rear-center\"", "\"label\": \"0,1\"", StringComparison.Ordinal)
+            .Replace("\"label\": \"rear-right\"", "\"label\": \"rear-left\"", StringComparison.Ordinal)
+            .Replace("\"fill\": [[0, -1],", "\"fill\": [[5, 5],", StringComparison.Ordinal));
         ModuleSet set = ModuleLoader.Load(crawler, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
         string report = TacticsMovementTests.Report(set);
-        Assert.Contains("formation.positions $[1].positions[3]: Another position already stands at rank 1, file 0.", report, StringComparison.Ordinal);
-        Assert.Contains("formation.positions $[2].positions[7]: Rank 3, file 1 is outside the formation's 3 rank(s) and 3 file(s).", report, StringComparison.Ordinal);
-        Assert.Contains("formation.positions $[2].edge_ratio: edge_ratio is a positive number", report, StringComparison.Ordinal);
-        Assert.Contains("formation.positions $[2].fill[0]: The formation has no position 'captain'", report, StringComparison.Ordinal);
+        Assert.Contains("formation.positions $[1].positions[3].at: Another position already stands at 1,0.", report, StringComparison.Ordinal);
+        Assert.Contains("formation.positions $[2].positions[7].label: A label is one word that doesn't read as a coordinate x,y", report, StringComparison.Ordinal);
+        Assert.Contains("formation.positions $[2].positions[8].label: positions[6] already has the label 'rear-left'", report, StringComparison.Ordinal);
+        Assert.Contains("formation.positions $[2].fill[0]: The formation has no position at 5,5", report, StringComparison.Ordinal);
     }
 
     private static FormationShape Shape(CampaignRunner runner) =>
@@ -339,11 +373,31 @@ public sealed class TacticsFormationTests
         File.WriteAllText(file, definitions.ToJsonString());
     }
 
-    /// <summary>Who a blow from <paramref name="sector"/> along <paramref name="line"/> strikes, as the formation command reports it.</summary>
-    private static string? StruckFrom(CampaignRunner runner, string sector, int line)
+    /// <summary>Who a blow from the neighbouring cell in local direction (<paramref name="x"/>, <paramref name="y"/>) strikes, as the formation command reports it.</summary>
+    private static string? StruckFrom(CampaignRunner runner, int x, int y)
     {
         FormationFact fact = Assert.Single(runner.Execute("formation", DeterministicRandom.Shared).OfType<FormationFact>());
-        return fact.Coverage.Single(approach => approach.Sector == sector && approach.Line == line).Member;
+        return fact.Coverage.Single(approach => approach.X == x && approach.Y == y).Member;
+    }
+
+    /// <summary>A copy of the skirmish starting in its yard, with the brute a knight's move off the party: one cell west and two north, facing south.</summary>
+    private static string InTheKnightsYard(out TempModules modules)
+    {
+        modules = new TempModules();
+        TacticsMovementTests.CopyFixtures(modules);
+        string skirmish = Path.Combine(modules.Root, "tactics-skirmish");
+        StartInTheYard(skirmish);
+        string yard = Path.Combine(skirmish, "yard.json");
+        File.WriteAllText(yard, File.ReadAllText(yard).Replace("\"at\": [2, 0]", "\"at\": [1, 0]", StringComparison.Ordinal));
+        return skirmish;
+    }
+
+    /// <summary>The brute cudgels the party; who it strikes.</summary>
+    private static string? Cudgel(CampaignRunner runner)
+    {
+        Assert.DoesNotContain(runner.Execute("act cudgel brute", DeterministicRandom.Shared), fact => fact is RefusedFact);
+        BodyHitFact hit = Assert.Single(runner.Advance(500, DeterministicRandom.Shared).OfType<BodyHitFact>());
+        return hit.Member;
     }
 
     /// <summary>
@@ -359,21 +413,21 @@ public sealed class TacticsFormationTests
         public void Register(DomainRegistration domain)
         {
             domain.Hook(FormationHooks.Screen, "gap-exposes-the-commander.screen", "A gap where the blow comes in exposes the commander.", (_, query) =>
-                query.Path[0].Strikeable ? null : query.Path.FirstOrDefault(step => step.Roles.Contains("commander") && step.Strikeable) is ScreenStep commander ? new ScreenAnswer(commander.Member) : null);
+                query.Path[0].Strikeable || !query.Path[0].OnLine ? null : query.Path.FirstOrDefault(step => step.Roles.Contains("commander") && step.Strikeable) is ScreenStep commander ? new ScreenAnswer(commander.Member) : null);
         }
     }
 
-    /// <summary>A native-style domain that keeps blows on the front rank: the first strikeable holder in rank 0 on the path.</summary>
-    private sealed class FrontRankFirst : ITalesDomain
+    /// <summary>A native-style domain that keeps blows on the board's left file: the first strikeable holder at x below 0 on the path.</summary>
+    private sealed class LeftFileFirst : ITalesDomain
     {
-        public string Id => "front-rank-first";
+        public string Id => "left-file-first";
 
-        public string Description => "Test: blows fall on the front rank first.";
+        public string Description => "Test: blows fall on the left file first.";
 
         public void Register(DomainRegistration domain)
         {
-            domain.Hook(FormationHooks.Screen, "front-rank-first.screen", "The first strikeable holder in rank 0.", (_, query) =>
-                query.Path.FirstOrDefault(step => step.Rank == 0 && step.Strikeable) is ScreenStep front ? new ScreenAnswer(front.Member) : null);
+            domain.Hook(FormationHooks.Screen, "left-file-first.screen", "The first strikeable holder at x below 0.", (_, query) =>
+                query.Path.FirstOrDefault(step => step.At.X < 0 && step.Strikeable) is ScreenStep front ? new ScreenAnswer(front.Member) : null);
         }
     }
 }

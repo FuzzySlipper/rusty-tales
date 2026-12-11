@@ -18,31 +18,32 @@ internal sealed partial class TacticalWorld
     internal sealed record Reach(TacticalBody Body, TargetCandidate Candidate, bool Seen, string? BlockedBy);
 
     /// <summary>
-    /// Which rank of its body an actor stands in: 0 is the front. A party member holds the
-    /// rank of its position in the campaign's formation (the front without one); any other
-    /// body is its own front rank.
+    /// Where <paramref name="actor"/> stands on its body's formation board, in local
+    /// coordinates: a party member's committed position; 0, 0 for any other actor, or without one.
     /// </summary>
-    internal int RankOf(Actor actor) =>
-        actor.Member is Character member ? PartyFormation.RankOf(_context.Runner, member) ?? 0 : 0;
+    internal BoardPoint PositionOf(Actor actor) =>
+        actor.Member is Character member && PartyFormation.PositionOf(_context.Runner, member) is FormationPosition position
+            ? position.Point
+            : new BoardPoint(0, 0);
 
     /// <summary>
-    /// How many party members who can be struck stand ahead of <paramref name="actor"/> in its
-    /// file of the campaign's formation: the reach cast forward. 0 for any other body, or without one.
+    /// How many members who can be struck stand straight ahead of <paramref name="actor"/> on
+    /// its body's formation board: the reach cast forward. 0 for any other body, or without one.
     /// </summary>
     internal int DepthOf(Actor actor) =>
         actor.Member is Character member ? PartyFormation.DepthOf(_context.Runner, member) ?? 0 : 0;
 
-    /// <summary>Why <paramref name="actor"/> can't reach past the members ahead of it for <paramref name="shape"/>'s ranks, or null.</summary>
+    /// <summary>Why <paramref name="actor"/> can't reach past the members ahead of it for <paramref name="shape"/>'s depth, or null.</summary>
     private string? OutOfReach(Actor actor, TargetShape shape)
     {
         int depth = DepthOf(actor);
-        if (shape.Ranks is not int ranks || depth < ranks)
+        if (shape.Depth is not int most || depth <= most)
         {
             return null;
         }
 
         string ahead = depth == 1 ? "1 stands ahead" : $"{depth} stand ahead";
-        return ranks == 1 ? $"it reaches only with nobody standing ahead in the formation ({ahead})" : $"it reaches past at most {ranks - 1} standing ahead in the formation ({ahead})";
+        return most == 0 ? $"it reaches only with nobody standing ahead in the formation ({ahead})" : $"it reaches past at most {most} standing ahead in the formation ({ahead})";
     }
 
     /// <summary>Whether <paramref name="body"/> stops <paramref name="what"/> (sight or shots) crossing its cell.</summary>
@@ -145,7 +146,7 @@ internal sealed partial class TacticalWorld
             Area.QualifiedId,
             actor.Body.Id,
             actor.Id,
-            RankOf(actor),
+            PositionOf(actor),
             action.Id,
             Facings.Name(actor.Body.Facing),
             NowMs,

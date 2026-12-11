@@ -8,8 +8,9 @@ copy no published rules, text or tables.
   hit points, a fighter, slot layouts, the bodies they share, weapons with
   per-copy state (`loaded`, `bayonet_fixed`) and the timed actions (slash,
   bash, parry; fire, reload, fix and unfix bayonet, thrust; howl). Its
-  `formations.json` holds the party formations (`rows`, two by two, and
-  `square`, three by three around a fixed commander, both with
+  `formations.json` holds the party formations, at local coordinates (`rows`,
+  two files abreast at x -1 and 1 with the centre line between them, two
+  deep; `square`, three by three around a fixed commander at 0,0; both with
   `strikeable: self.hp > 0`) and the `reform` action they re-form with.
 - `tactics-crawler/` — a Grimrock-style real-time crawler: the party moves as
   one body with timed steps, turns and dodges through a crypt where skeletons

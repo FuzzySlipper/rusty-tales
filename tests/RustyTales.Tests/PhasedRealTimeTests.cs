@@ -105,8 +105,8 @@ public sealed class PhasedRealTimeTests
               { "type": "slot_layout", "id": "slots3", "name": "3 to a cell", "slots": [ { "id": "s1", "x": 0, "y": 0 }, { "id": "s2", "x": 0, "y": 0 }, { "id": "s3", "x": 0, "y": 0 } ] },
               { "type": "slot_layout", "id": "slots4", "name": "4 to a cell", "slots": [ { "id": "s1", "x": 0, "y": 0 }, { "id": "s2", "x": 0, "y": 0 }, { "id": "s3", "x": 0, "y": 0 }, { "id": "s4", "x": 0, "y": 0 } ] },
               { "type": "slot_layout", "id": "slots6", "name": "6 to a cell", "slots": [ { "id": "s1", "x": 0, "y": 0 }, { "id": "s2", "x": 0, "y": 0 }, { "id": "s3", "x": 0, "y": 0 }, { "id": "s4", "x": 0, "y": 0 }, { "id": "s5", "x": 0, "y": 0 }, { "id": "s6", "x": 0, "y": 0 } ] },
-              { "type": "formation", "id": "rows2", "name": "Two by two", "ranks": 2, "files": 2, "positions": [ { "id": "front-left", "rank": 0, "file": 0 }, { "id": "front-right", "rank": 0, "file": 1 }, { "id": "back-left", "rank": 1, "file": 0 }, { "id": "back-right", "rank": 1, "file": 1 } ] },
-              { "type": "formation", "id": "pair", "name": "A pair", "ranks": 1, "files": 2, "positions": [ { "id": "left", "rank": 0, "file": 0 }, { "id": "right", "rank": 0, "file": 1 } ] },
+              { "type": "formation", "id": "rows2", "name": "Two by two", "positions": [ { "at": [-1, 0], "label": "front-left" }, { "at": [1, 0], "label": "front-right" }, { "at": [-1, 1], "label": "back-left" }, { "at": [1, 1], "label": "back-right" } ] },
+              { "type": "formation", "id": "pair", "name": "A pair", "positions": [ { "at": [-1, 0], "label": "left" }, { "at": [1, 0], "label": "right" } ] },
               { "type": "currency", "id": "gold", "name": "Gold" },
               { "type": "economy", "id": "standard", "sell_fraction": 0.5 },
               { "type": "derived", "id": "defense", "name": "Defense", "value": "10" },
@@ -418,7 +418,7 @@ public sealed class PhasedRealTimeTests
         Assert.Equal(440, clock.TickMs);
         Assert.Equal(2, clock.PartyCooldownTicks);
         Assert.Equal(4, clock.HostileCooldownTicks);
-        Assert.Equal([0, 0, 1, 1], runner.State.Party.Select(member => runner.FormationRank(member)!.Value).ToArray());
+        Assert.Equal([0, 0, 1, 1], runner.State.Party.Select(member => runner.FormationRow(member)!.Value).ToArray());
     }
 
     [Fact]

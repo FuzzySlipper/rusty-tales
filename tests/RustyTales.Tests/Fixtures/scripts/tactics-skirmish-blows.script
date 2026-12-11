@@ -1,9 +1,9 @@
 # Blows cast through the square (Den 11581), in the yard (the test starts the
-# campaign there). Hale holds the front center, Pike the front right and Rook
-# the commander's place; a brute the script steers cudgels the squad from the
-# front (file 1: Hale), an exact diagonal (front, file 2: Pike), the right flank
-# (rank 1 from the right: the right guard is empty, so Rook) and the rear
-# (file 1 from behind: the rear center is empty, so Rook).
+# campaign there). The squad faces north; Hale holds 0,-1, Pike 1,-1 and Rook
+# the commander's 0,0. A brute the script steers cudgels the squad, each blow a
+# line from the brute's cell to the squad's centre and on through the board:
+# from the front (Hale), an exact diagonal (Pike), the right flank (the right
+# guard 1,0 is empty, so Rook) and the rear (the rear center is empty: Rook).
 formation
 act cudgel brute
 wait 500ms
@@ -33,8 +33,10 @@ turn brute right
 wait 150ms
 act cudgel brute
 wait 500ms
-# The squad turns to face the brute. A draft that would move Pike to the
-# rear center previews where the blows would land, and is dropped.
+# The squad turns about to face the brute: from the same cell to the south, a
+# blow now comes in from its front and strikes Hale, not Rook. A draft that
+# would move Pike to the rear center previews where the blows would land, and
+# is dropped.
 around
 wait 600ms
 formation place pike rear-center
