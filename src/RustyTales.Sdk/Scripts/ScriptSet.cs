@@ -1,8 +1,11 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Jint;
 using Jint.Native;
+using Jint.Native.Array;
 using Jint.Native.Object;
+using Jint.Runtime;
 using Jint.Runtime.Interop;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Modules;
@@ -266,8 +269,7 @@ public sealed class ScriptSet
         Function(engine, "op", 1, args =>
         {
             JsValue operation = Arg(args, 0);
-            string json = operation.IsObject() ? new Jint.Native.Json.JsonSerializer(engine).Serialize(operation).AsString() : "";
-            using JsonDocument document = JsonDocument.Parse(json.Length > 0 ? json : "null");
+            using JsonDocument document = JsonDocument.Parse(operation.IsObject() && !operation.IsArray() ? OperationJson(operation) : "null");
             string name = document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("op", out JsonElement op) && op.ValueKind == JsonValueKind.String
                 ? op.GetString()!
                 : throw new ScriptValueException("op(...) takes an operation object like { op: \"<name>\", ... }");
@@ -320,6 +322,75 @@ public sealed class ScriptSet
 
                 return ScriptValues.ToScript(function.Call(values));
             });
+        }
+    }
+
+    /// <summary>
+    /// An operation object as JSON, with every number passed through the same
+    /// conversion as <c>set()</c> and hook answers (<see cref="ScriptValues.Number"/>):
+    /// rounded to 6 places, and a call failure when it is not finite or out of
+    /// range. A function or symbol in it is a failure too; undefined fields are left out.
+    /// </summary>
+    private static string OperationJson(JsValue operation)
+    {
+        using MemoryStream buffer = new();
+        using (Utf8JsonWriter writer = new(buffer))
+        {
+            WriteJson(writer, operation, "op");
+        }
+
+        return Encoding.UTF8.GetString(buffer.ToArray());
+    }
+
+    private static void WriteJson(Utf8JsonWriter writer, JsValue value, string path)
+    {
+        if (value.IsNull())
+        {
+            writer.WriteNullValue();
+        }
+        else if (value.IsBoolean())
+        {
+            writer.WriteBooleanValue(value.AsBoolean());
+        }
+        else if (value.IsString())
+        {
+            writer.WriteStringValue(value.AsString());
+        }
+        else if (value.IsNumber())
+        {
+            writer.WriteNumberValue(ScriptValues.Number(value.AsNumber(), path));
+        }
+        else if (value.IsArray())
+        {
+            ArrayInstance array = value.AsArray();
+            writer.WriteStartArray();
+            for (uint index = 0; index < (uint)array.Get("length").AsNumber(); index++)
+            {
+                JsValue item = array.Get(index.ToString(CultureInfo.InvariantCulture));
+                WriteJson(writer, item.IsUndefined() ? JsValue.Null : item, $"{path}[{index}]");
+            }
+
+            writer.WriteEndArray();
+        }
+        else if (value.IsObject() && !value.IsCallable())
+        {
+            ObjectInstance obj = value.AsObject();
+            writer.WriteStartObject();
+            foreach (JsValue key in obj.GetOwnPropertyKeys(Types.String))
+            {
+                JsValue field = obj.Get(key);
+                if (!field.IsUndefined() && obj.GetOwnProperty(key).Enumerable)
+                {
+                    writer.WritePropertyName(key.AsString());
+                    WriteJson(writer, field, $"{path}.{key.AsString()}");
+                }
+            }
+
+            writer.WriteEndObject();
+        }
+        else
+        {
+            throw new ScriptValueException($"{path} must be a number, boolean, text, null, array or object, but the script gave {value.Type.ToString().ToLowerInvariant()}");
         }
     }
 

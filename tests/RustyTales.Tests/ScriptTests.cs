@@ -281,6 +281,45 @@ public sealed class ScriptTests
         Assert.DoesNotContain(facts, fact => fact is ScriptStateFact);
     }
 
+    [Fact]
+    public void Operation_numbers_convert_like_set_and_an_unrepresentable_one_fails_the_call()
+    {
+        string modules = Path.Combine(Rules.RepositoryRoot, "modules");
+        using TempModules scratch = new();
+        string tale = ScriptedGallery(scratch, "numbers", "");
+        File.Delete(Path.Combine(tale, "scripts", "tactics.ts"));
+        File.WriteAllText(Path.Combine(tale, "module.json"), File.ReadAllText(Path.Combine(tale, "module.json")).Replace("\"policy\": \"\"", "\"policy\": 0", StringComparison.Ordinal));
+        scratch.Write(Path.Combine("numbers", "tactical-expedition", "variables", "third.json"), """{ "type": "variable", "id": "third", "value_type": "number", "initial": "0" }""");
+        scratch.Write(Path.Combine("numbers", "tactical-expedition", "scripts", "out", "tactics.js"), """
+            "use strict";
+            on("campaign.event", function (e) {
+                if (e.event === "tactical-expedition:sentries") {
+                    set("policy", 1 / 3);
+                    op({ op: "set_variable", variable: "tactical-expedition:third", value: 1 / 3 });
+                }
+
+                if (e.event === "tactical-expedition:sentries_down") {
+                    set("cleared", 1);
+                    op({ op: "set_variable", variable: "tactical-expedition:third", value: Math.pow(10, 100) });
+                }
+            });
+            """);
+
+        ModuleSet set = ModuleLoader.Load(tale, [modules]);
+        Assert.Empty(set.Diagnostics);
+        List<PlayFact> facts = Gallery(set).Facts;
+
+        Assert.Equal(0.333333m, Assert.Single(facts.OfType<ScriptStateFact>()).Value.Number);
+        Assert.Equal(0.333333m, Assert.Single(facts.OfType<VariableFact>(), fact => fact.Variable == "third").Value.Number);
+        ScriptFailedFact failed = Assert.Single(facts.OfType<ScriptFailedFact>());
+        Assert.Contains("on campaign.event", failed.Call, StringComparison.Ordinal);
+        Assert.Contains("op.value must be a finite number", failed.Reason, StringComparison.Ordinal);
+
+        // The failed call applied nothing: neither its set() nor its operation.
+        Assert.DoesNotContain(facts, fact => fact is ScriptStateFact { Field: "cleared" });
+        Assert.Equal("""{"op":"set_variable","variable":"tactical-expedition:third","value":0.333333}""", Assert.Single(facts.OfType<ScriptOperationFact>()).Json);
+    }
+
     /// <summary>A copy of the tactical gallery campaign named <paramref name="name"/> carrying <paramref name="script"/> and a variable for it to set.</summary>
     private static string ScriptedGallery(TempModules scratch, string name, string script)
     {

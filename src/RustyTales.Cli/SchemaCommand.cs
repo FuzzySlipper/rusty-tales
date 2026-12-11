@@ -805,7 +805,7 @@ internal static class SchemaCommand
             "Math.random, no timers or I/O, at most 100000 statements and 64 nested calls. Time comes from after(), on the",
             "kernel clock (a real-time area's game time), and randomness from roll(). What a script remembers is its state,",
             "saved in the save's scripts section with its pending timers, so a save taken at any step reloads to the same play.",
-            "Numbers are decimals in the game and doubles in a script; a script's number comes back rounded to 6 places.",
+            "Numbers are decimals in the game and doubles in a script; a script's number (in set(), a hook answer or an op's fields) comes back rounded to 6 places, and one too large is a failure.",
             "A failing call (a throw, the budget, a wrong type) reports script_failed; a hook's domain falls back to its rule.",
             "Every effect is a fact: script_state, script_timer_set, script_timer, script_said, and script_operation followed by",
             "the operation's own facts.",
