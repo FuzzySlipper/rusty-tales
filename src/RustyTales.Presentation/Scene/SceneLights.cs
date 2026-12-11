@@ -253,8 +253,10 @@ public sealed class SceneLights : IDisposable
 
         // A panorama blends only with another image, so a panorama sky with a night colour blends with a plain
         // image of that colour.
+        string? plainNight = null;
         if (open && sun is not null && day is not null && night is null && sky!.NightColor is string nightColor)
         {
+            plainNight = nightColor;
             night = PlainSky(nightColor);
         }
 
@@ -282,7 +284,7 @@ public sealed class SceneLights : IDisposable
         bool hasHaze = open && AreaMaterials.TryParseHexColor(sky!.Horizon, out haze);
         bool sunDisc = open && sun is { Up: true };
         float skyLight = open ? sky!.Light : 0f;
-        string key = $"{open}|{dayAsset?.QualifiedId}|{nightAsset?.QualifiedId}|{nightAmount:F2}|{background.R:F4},{background.G:F4},{background.B:F4}|{hasHaze}:{haze}|{sunDisc}|{skyLight:F3}";
+        string key = $"{open}|{dayAsset?.QualifiedId}|{nightAsset?.QualifiedId ?? plainNight}|{nightAmount:F2}|{background.R:F4},{background.G:F4},{background.B:F4}|{hasHaze}:{haze}|{sunDisc}|{skyLight:F3}";
         if (key == _skyKey)
         {
             return;
