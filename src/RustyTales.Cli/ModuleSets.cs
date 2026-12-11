@@ -18,6 +18,40 @@ internal static class ModuleSets
         return host.Call(engine => ModuleLoader.Load(path, searchDirectories, new CliContainerOpener(engine.Content), extensions, saved, domains));
     }
 
+    /// <summary>
+    /// Loads a module set, first typechecking and compiling the scripts of its
+    /// loose modules (see <see cref="Scripts.ScriptCompiler"/>), so what loads
+    /// is the JavaScript of the TypeScript on disk. Compiler errors stand in
+    /// for the "not compiled" ones they explain.
+    /// </summary>
+    public static ModuleSet LoadCompiled(string path, IReadOnlyList<string> searchDirectories, DomainRegistry domains, IReadOnlyList<string>? extensions = null)
+    {
+        ModuleSet set = Load(path, searchDirectories, domains, extensions);
+        (bool ran, List<ModuleDiagnostic> problems) = Scripts.ScriptCompiler.Compile(set, domains);
+        if (problems.Count > 0)
+        {
+            return set.WithDiagnostics([.. set.Diagnostics.Where(diagnostic => diagnostic.Rule != "script.not-compiled"), .. problems]);
+        }
+
+        return ran ? Load(path, searchDirectories, domains, extensions) : set;
+    }
+
+    /// <summary>Compiles the scripts of the workspace's authoring modules before they are staged and packed; the problems found.</summary>
+    public static List<ModuleDiagnostic> CompileWorkspaceScripts(Workspace workspace, DomainRegistry domains)
+    {
+        List<ModuleDiagnostic> problems = [];
+        foreach (string module in workspace.Authoring?.ModuleDirectories ?? [])
+        {
+            if (ManifestReader.Read(module, [])?.Scripts is not null)
+            {
+                ModuleSet set = LoadCompiled(module, workspace.ModuleDirectories, domains);
+                problems.AddRange(set.Diagnostics.Where(diagnostic => diagnostic.Rule.StartsWith("script.", StringComparison.Ordinal)));
+            }
+        }
+
+        return problems;
+    }
+
     /// <summary>Builds an authoring workspace with the same Engine content service the CLI uses for module loads.</summary>
     public static WorkspaceBuildResult BuildWorkspace(Workspace workspace, DomainRegistry domains)
     {

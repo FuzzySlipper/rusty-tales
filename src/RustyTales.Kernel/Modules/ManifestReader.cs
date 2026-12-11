@@ -1,4 +1,5 @@
 using System.Text.Json;
+using RustyTales.Kernel.Expressions;
 
 namespace RustyTales.Kernel.Modules;
 
@@ -27,14 +28,17 @@ public static class ManifestReader
         ("provenance", "string: where the content comes from and under which license, for example \"Original content.\""),
         ("releases", $"optional string: where this module's releases are published, {ReleaseSource.FormatDescription}"),
         ("native", $"optional object: the C# domain in the module's native/ folder that a Tales build bakes in, {ModuleNative.FormatDescription}"),
+        ("scripts", $"optional object: the module's TypeScript and the state it keeps, {ModuleScripts.FormatDescription}"),
     ];
 
     /// <summary>Fields a manifest may leave out.</summary>
-    public static IReadOnlyList<string> OptionalFields { get; } = ["releases", "native"];
+    public static IReadOnlyList<string> OptionalFields { get; } = ["releases", "native", "scripts"];
 
     private static readonly string[] RequirementFields = ["id", "version", "releases"];
 
     private static readonly string[] NativeFields = ["domain", "game", "sdk"];
+
+    private static readonly string[] ScriptsFields = ["files", "state"];
 
     /// <summary>
     /// Reads <c>module.json</c> from <paramref name="moduleDirectory"/>. Every
@@ -111,13 +115,16 @@ public static class ManifestReader
             ModuleNative? native = root.TryGetProperty("native", out JsonElement nativeValue)
                 ? ReadNative(nativeValue)
                 : null;
+            ModuleScripts? scripts = root.TryGetProperty("scripts", out JsonElement scriptsValue)
+                ? ReadScripts(scriptsValue)
+                : null;
 
             if (diagnostics.Count > _errorsBefore)
             {
                 return null;
             }
 
-            return new ModuleManifest(source, format!.Value, id!, kind!.Value, version!.Value, title!, requires, provenance!, releases, native);
+            return new ModuleManifest(source, format!.Value, id!, kind!.Value, version!.Value, title!, requires, provenance!, releases, native, scripts);
         }
 
         private void CheckUnknownFields(JsonElement root)
@@ -404,6 +411,89 @@ public static class ManifestReader
         private static string Describe(string field)
         {
             return Fields.First(entry => entry.Name == field).Description;
+        }
+
+        private ModuleScripts? ReadScripts(JsonElement value)
+        {
+            const string Example = "{ \"files\": [\"scripts/drill.ts\"], \"state\": { \"phase\": \"clear\" } }";
+            int errorsBefore = diagnostics.Count;
+            if (value.ValueKind != JsonValueKind.Object)
+            {
+                Error("manifest.field-type", "$.scripts", $"\"scripts\" must be an object like {Example}, but it is {JsonFiles.Describe(value.ValueKind)}.");
+                return null;
+            }
+
+            foreach (JsonProperty property in value.EnumerateObject())
+            {
+                if (!ScriptsFields.Contains(property.Name))
+                {
+                    Error("manifest.unknown-field", $"$.scripts.{property.Name}", $"'{property.Name}' is not a scripts field. Fields are: {string.Join(", ", ScriptsFields)}.");
+                }
+            }
+
+            List<string> files = [];
+            if (!value.TryGetProperty("files", out JsonElement filesValue) || filesValue.ValueKind != JsonValueKind.Array || filesValue.GetArrayLength() == 0)
+            {
+                Error("manifest.scripts.files", "$.scripts.files", $"\"scripts\" needs \"files\": a non-empty array of TypeScript paths under {ModuleScripts.Directory}/, like {Example}.");
+            }
+            else
+            {
+                int index = 0;
+                foreach (JsonElement file in filesValue.EnumerateArray())
+                {
+                    string at = $"$.scripts.files[{index++}]";
+                    if (file.ValueKind != JsonValueKind.String || !ModuleScripts.IsSourcePath(file.GetString()!))
+                    {
+                        Error("manifest.scripts.files", at, $"Each script file is a path under {ModuleScripts.Directory}/ (not {ModuleScripts.OutDirectory}/) ending in .ts, with forward slashes, like \"scripts/drill.ts\".");
+                    }
+                    else if (files.Contains(file.GetString()!))
+                    {
+                        Error("manifest.scripts.files", at, $"{file.GetString()} is listed twice.");
+                    }
+                    else
+                    {
+                        files.Add(file.GetString()!);
+                    }
+                }
+            }
+
+            List<(string, Value)> state = [];
+            if (value.TryGetProperty("state", out JsonElement stateValue))
+            {
+                if (stateValue.ValueKind != JsonValueKind.Object)
+                {
+                    Error("manifest.field-type", "$.scripts.state", $"\"state\" must be an object of field names to starting values, like {Example}.");
+                }
+                else
+                {
+                    foreach (JsonProperty field in stateValue.EnumerateObject())
+                    {
+                        string at = $"$.scripts.state.{field.Name}";
+                        Value? start = field.Value.ValueKind switch
+                        {
+                            JsonValueKind.Number => Value.Of(field.Value.GetDecimal()),
+                            JsonValueKind.True => Value.Of(true),
+                            JsonValueKind.False => Value.Of(false),
+                            JsonValueKind.String => Value.Of(field.Value.GetString()!),
+                            _ => null,
+                        };
+                        if (!ModuleScripts.IsFieldName(field.Name))
+                        {
+                            Error("manifest.scripts.state", at, $"'{field.Name}' isn't a state field name: use a lowercase letter, then lowercase letters, digits and underscores.");
+                        }
+                        else if (start is null)
+                        {
+                            Error("manifest.scripts.state", at, "A state field's starting value is a number, true or false, or a string; its type is the field's type.");
+                        }
+                        else
+                        {
+                            state.Add((field.Name, start.Value));
+                        }
+                    }
+                }
+            }
+
+            return diagnostics.Count > errorsBefore ? null : new ModuleScripts(files, state);
         }
 
         private void Error(string rule, string jsonPath, string message)

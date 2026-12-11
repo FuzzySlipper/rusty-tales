@@ -1,8 +1,8 @@
-$ tales module validate tests/Fixtures/volley-workspace/modules/volley-tale
+$ tales module validate modules/volley-tale
 ok: volley-tale 0.1.0 (campaign) with 2 required modules is valid.
 [exit 0]
 
-$ tales gen run trenches --module tests/Fixtures/volley-workspace/modules/volley-tale --seed 7
+$ tales gen run trenches --module modules/volley-tale --seed 7
 volley-tale:trenches, seed 7, instance main: attempt 1
 
 canvas:
@@ -51,7 +51,7 @@ emits:
   }
 [exit 0]
 
-$ tales play --campaign tests/Fixtures/volley-workspace/modules/volley-tale --seed 3 --script drill.script --save drill.json
+$ tales play --campaign modules/volley-tale --seed 3 --script drill.script --save drill.json
 seed 3
   The party is in The trench field at [7, 3], facing south.
 > load volley:musket
@@ -66,12 +66,13 @@ seed 3
   Pistol: prime the pan (1/2).
 [exit 0]
 
-$ tales play --campaign tests/Fixtures/volley-workspace/modules/volley-tale --load drill.json --script again.script
+$ tales play --campaign modules/volley-tale --load drill.json --script again.script
 seed 3
 > load volley:musket
   Can't: the Musket is loaded already; fire it.
 > fire volley:musket
   The Musket fires. Shots so far: 1.
+  Powder smoke hangs over the rank after volley 1.
 > load volley:musket
   Musket: bite the cartridge (1/3).
 > load volley:musket
@@ -79,9 +80,10 @@ seed 3
 > load volley:musket
   Musket: ram the ball (3/3).
 > fire volley:musket
-  The Musket fires. Shots so far: 2.
+  The Musket flashes in the pan: a misfire.
+  The sergeant barks: clear the pan, and start the pistol's drill again too!
 > fire volley:pistol
-  Can't: the Pistol isn't loaded: 1 drill step(s) to go.
+  Can't: the Pistol isn't loaded: 2 drill step(s) to go.
 [exit 0]
 
 $ tales schema firearm

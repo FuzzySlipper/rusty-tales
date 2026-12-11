@@ -43,7 +43,7 @@ public sealed class DrillSection : StateSection<DrillState>
             {
                 if (context.Definitions.Find("firearm", entry.Name) is null)
                 {
-                    context.Error($"$.drill.{entry.Name}", $"{entry.Name} is not a loaded firearm.");
+                    context.Dropped($"$.drill.{entry.Name}", $"{entry.Name} is not a loaded firearm; its drill is dropped.");
                 }
                 else if (entry.Value.ValueKind != JsonValueKind.Number || !entry.Value.TryGetInt32(out int steps) || steps < 0)
                 {

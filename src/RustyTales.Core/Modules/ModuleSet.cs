@@ -41,4 +41,8 @@ public sealed class ModuleSet
     public IReadOnlyList<ModuleDiagnostic> Diagnostics { get; }
 
     public bool IsValid => Diagnostics.Count == 0;
+
+    /// <summary>This set with <paramref name="diagnostics"/> in place of its own, for a tool that checked more than loading does.</summary>
+    public ModuleSet WithDiagnostics(IReadOnlyList<ModuleDiagnostic> diagnostics) =>
+        new(Root, Searched, LoadOrder, Rules, diagnostics) { Extensions = Extensions, Patches = Patches };
 }

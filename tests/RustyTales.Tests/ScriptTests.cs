@@ -1,0 +1,223 @@
+using RustyTales.Cli;
+using RustyTales.Core.Domains;
+using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Scripts;
+using RustyTales.Sdk;
+using Volley.Native;
+
+namespace RustyTales.Tests;
+
+/// <summary>
+/// The script tier, proved on the volley fixture: volley-tale (data and
+/// TypeScript, no native code of its own) answers the volley domain's
+/// <c>volley.misfires</c> hook, handles its <c>volley.fired</c> event, asks for
+/// its <c>volley_unload</c> operation and runs a timer on the kernel clock.
+/// Tests that typecheck run the pinned TypeScript compiler through Node;
+/// the runtime tests load hand-written JavaScript and need no Node.
+/// </summary>
+public sealed class ScriptTests
+{
+    private static readonly DomainRegistry Baked = TalesDomains.Build([new VolleyDomain()]);
+
+    private const string Volley = """
+        load volley:musket
+        load volley:musket
+        load volley:musket
+        fire volley:musket   # smoke hangs; a timer will clear it in 1.5s
+        """;
+
+    private const string AfterSmoke = """
+        load volley:musket
+        load volley:musket
+        load volley:musket
+        fire volley:musket   # fired blind into the smoke: the script says it misfires
+        wait 2s              # the timer clears the smoke
+        load volley:musket
+        load volley:musket
+        load volley:musket
+        fire volley:musket   # the dice decide again
+        """;
+
+    [Fact]
+    public void A_script_answers_a_hook_handles_an_event_and_runs_a_timer_and_a_save_mid_timer_resumes_exactly()
+    {
+        using TempModules scratch = new();
+        string tale = VolleyCopy.Into(scratch);
+        scratch.Write("volley.script", Volley);
+        scratch.Write("after.script", AfterSmoke);
+        scratch.Write("whole.script", Volley + "\n" + AfterSmoke);
+
+        Golden.Verify("script-volley.txt", CliTranscript.RunUnder(Baked, scratch.Root,
+            ["module", "validate", tale],
+            ["play", "--campaign", tale, "--seed", "3", "--script", "volley.script", "--save", "smoke.json"],
+            ["play", "--campaign", tale, "--load", "smoke.json", "--script", "after.script", "--save", "resumed.json"],
+            ["schema", "scripts"]));
+
+        string smoke = File.ReadAllText(Path.Combine(scratch.Root, "smoke.json"));
+        Assert.Contains("\"timer\": \"clear_smoke\"", smoke, StringComparison.Ordinal);
+        Assert.Equal(0, Tales(scratch, "play", "--campaign", tale, "--seed", "3", "--script", "whole.script", "--save", "whole.json").Code);
+        Assert.Equal(File.ReadAllText(Path.Combine(scratch.Root, "whole.json")), File.ReadAllText(Path.Combine(scratch.Root, "resumed.json")));
+
+        // The second validate finds its inputs unchanged and doesn't run the compiler.
+        string checkedPath = Path.Combine(tale, ModuleScripts.OutDirectory, "checked");
+        DateTime compiled = File.GetLastWriteTimeUtc(checkedPath);
+        Assert.Equal(0, Tales(scratch, "module", "validate", tale).Code);
+        Assert.Equal(compiled, File.GetLastWriteTimeUtc(checkedPath));
+    }
+
+    [Fact]
+    public void Validate_reports_type_errors_undeclared_ids_and_the_clock_or_ambient_randomness()
+    {
+        using TempModules scratch = new();
+        string tale = VolleyCopy.Into(scratch);
+        File.WriteAllText(Path.Combine(tale, "scripts", "drill.ts"), """
+            hook("volley.misfires", (shot, state) => {
+                if (shot.firearm === "volley:rifle") {
+                    return true;
+                }
+
+                const now: number = Date.now();
+                return Math.random() < shot.chance + now;
+            });
+
+            on("volley.fired", () => {
+                set("volleys", "three");
+            });
+            """);
+
+        (int code, string output) = Tales(scratch, "module", "validate", tale);
+
+        Assert.Equal(TalesCli.Invalid, code);
+        Assert.Contains("error[script.ts2367]", output, StringComparison.Ordinal);
+        Assert.Contains("scripts/drill.ts(2,9)", output, StringComparison.Ordinal);
+        Assert.Contains("'\"volley:rifle\"'", output, StringComparison.Ordinal);
+        Assert.Contains("error[script.ts2304]", output, StringComparison.Ordinal);
+        Assert.Contains("Cannot find name 'Date'", output, StringComparison.Ordinal);
+        Assert.Contains("error[script.ts2339]", output, StringComparison.Ordinal);
+        Assert.Contains("Property 'random' does not exist on type 'Math'", output, StringComparison.Ordinal);
+        Assert.Contains("error[script.ts2345]", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("script.not-compiled", output, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(tale, "scripts", "out", "drill.js")));
+    }
+
+    [Fact]
+    public void Each_call_runs_fresh_without_date_or_random_and_a_failing_call_applies_nothing()
+    {
+        using TempModules scratch = new();
+        string tale = Probe(scratch, """
+            "use strict";
+            var calls = 0;
+            hook("volley.misfires", function (shot, state) {
+                calls++;
+                say("call " + calls + "; Date is " + typeof Date + "; Math.random is " + typeof Math.random + "; volleys " + state.volleys);
+                if (shot.shots >= 1) {
+                    while (true) { }
+                }
+                return false;
+            });
+            on("volley.fired", function (shot, state) {
+                try { state.volleys = 99; } catch (e) { say("state is read-only"); }
+                set("volleys", state.volleys + 1);
+            });
+            """);
+        scratch.Write("probe.script", """
+            load volley:musket
+            load volley:musket
+            load volley:musket
+            fire volley:musket
+            load volley:musket
+            load volley:musket
+            load volley:musket
+            fire volley:musket
+            """);
+
+        (int code, string output) = Tales(scratch, "play", "--campaign", tale, "--seed", "3", "--script", "probe.script");
+
+        Assert.Equal(0, code);
+        Assert.Contains("call 1; Date is undefined; Math.random is undefined; volleys 0", output, StringComparison.Ordinal);
+        Assert.Contains("state is read-only", output, StringComparison.Ordinal);
+        Assert.Contains($"Script error in volley-tale (hook volley.misfires): the script ran more than {ScriptProgram.StatementBudget} statements in one call.", output, StringComparison.Ordinal);
+
+        // The failed call's say() didn't apply, and its domain rolled the dice instead.
+        Assert.DoesNotContain("call 2", output, StringComparison.Ordinal);
+        Assert.Contains("Shots so far", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_script_that_acts_at_its_top_level_or_names_an_unknown_hook_doesnt_load()
+    {
+        using TempModules scratch = new();
+        string tale = Probe(scratch, """
+            "use strict";
+            say("too early");
+            """);
+
+        (int code, string output) = Tales(scratch, "play", "--campaign", tale, "--seed", "3", "--script", "none.script");
+        Assert.NotEqual(0, code);
+        Assert.Contains("error[script.load]", output, StringComparison.Ordinal);
+        Assert.Contains("say() runs only inside a hook, event or timer handler", output, StringComparison.Ordinal);
+
+        File.WriteAllText(Path.Combine(tale, "scripts", "out", "probe.js"), """hook("volley.reloads", function () { return true; });""");
+        (code, output) = Tales(scratch, "play", "--campaign", tale, "--seed", "3", "--script", "none.script");
+        Assert.NotEqual(0, code);
+        Assert.Contains("error[script.unknown-hook]", output, StringComparison.Ordinal);
+        Assert.Contains("Hooks: volley.misfires", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Numbers_cross_the_boundary_rounded_to_six_places()
+    {
+        Assert.Equal(0.3m, ScriptValues.Number(0.1 + 0.2, "x"));
+        Assert.Equal(2.5m, ScriptValues.Number(2.5, "x"));
+        Assert.Equal(0.000002m, ScriptValues.Number(0.0000015, "x"));
+        Assert.Throws<ScriptValueException>(() => ScriptValues.Number(double.NaN, "x"));
+        Assert.Equal(Value.Of(0.25m).Number, ScriptValues.FromScript(ScriptValues.ToScript(Value.Of(0.25m)), ExprType.Number, "x").Number);
+    }
+
+    [Fact]
+    public void The_manifest_declares_scripts_and_their_state_and_reports_a_malformed_one()
+    {
+        using TempModules scratch = new();
+        string good = scratch.Manifest("good", """
+            { "format": 1, "id": "good", "kind": "campaign", "version": "0.1.0", "title": "Good", "requires": [], "provenance": "Test.",
+              "scripts": { "files": ["scripts/a.ts", "scripts/deep/b.ts"], "state": { "phase": "idle", "count": 0, "lit": false } } }
+            """);
+        List<ModuleDiagnostic> problems = [];
+        ModuleScripts scripts = ManifestReader.Read(good, problems)!.Scripts!;
+        Assert.Empty(problems);
+        Assert.Equal(["scripts/a.ts", "scripts/deep/b.ts"], scripts.Files);
+        Assert.Equal("scripts/out/deep/b.js", ModuleScripts.CompiledPath("scripts/deep/b.ts"));
+        Assert.Equal([("phase", Value.Of("idle")), ("count", Value.Of(0m)), ("lit", Value.Of(false))], scripts.State);
+
+        string bad = scratch.Manifest("bad", """
+            { "format": 1, "id": "bad", "kind": "campaign", "version": "0.1.0", "title": "Bad", "requires": [], "provenance": "Test.",
+              "scripts": { "files": ["drill.js", "scripts/out/x.ts"], "state": { "Phase": "idle", "list": [] }, "entry": "x" } }
+            """);
+        Assert.Null(ManifestReader.Read(bad, problems));
+        Assert.Contains(problems, problem => problem.Rule == "manifest.unknown-field" && problem.JsonPath == "$.scripts.entry");
+        Assert.Contains(problems, problem => problem.Rule == "manifest.scripts.files" && problem.JsonPath == "$.scripts.files[0]");
+        Assert.Contains(problems, problem => problem.Rule == "manifest.scripts.files" && problem.JsonPath == "$.scripts.files[1]");
+        Assert.Contains(problems, problem => problem.Rule == "manifest.scripts.state" && problem.JsonPath == "$.scripts.state.Phase");
+        Assert.Contains(problems, problem => problem.Rule == "manifest.scripts.state" && problem.JsonPath == "$.scripts.state.list");
+    }
+
+    /// <summary>A volley copy whose campaign module carries <paramref name="javascript"/> as its compiled script, with no TypeScript.</summary>
+    private static string Probe(TempModules scratch, string javascript)
+    {
+        string tale = VolleyCopy.Into(scratch);
+        File.Delete(Path.Combine(tale, "scripts", "drill.ts"));
+        string manifest = Path.Combine(tale, "module.json");
+        File.WriteAllText(manifest, File.ReadAllText(manifest).Replace("scripts/drill.ts", "scripts/probe.ts", StringComparison.Ordinal));
+        scratch.Write(Path.Combine("modules", "volley-tale", "scripts", "out", "probe.js"), javascript);
+        scratch.Write("none.script", "status");
+        return tale;
+    }
+
+    private static (int Code, string Output) Tales(TempModules scratch, params string[] args)
+    {
+        using StringWriter output = new();
+        int code = TalesCli.Run(args, output, scratch.Root, Baked);
+        return (code, output.ToString());
+    }
+}

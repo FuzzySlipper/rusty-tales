@@ -1,3 +1,4 @@
+using RustyTales.Kernel.Expressions;
 using System.Text.Json;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Facts;
@@ -102,13 +103,25 @@ internal sealed class FireCommand : Command<IDefinition?>
     {
         DrillState state = context.State.Get(VolleyDomain.Drill);
         state.Steps.Remove(firearm!.QualifiedId);
-        bool misfired = context.Dice.Chance(Firearms.Misfire(firearm));
+        // A module's script may decide the misfire (hook volley.misfires);
+        // without one, the firearm's own chance is rolled.
+        Value? decided = context.Decide(
+            VolleyDomain.Misfires.Name,
+            ("firearm", Value.Of(firearm.QualifiedId)),
+            ("chance", Value.Of(Firearms.Misfire(firearm))),
+            ("shots", Value.Of(state.Shots)));
+        bool misfired = decided?.Boolean ?? context.Dice.Chance(Firearms.Misfire(firearm));
         if (!misfired)
         {
             state.Shots++;
         }
 
         context.Emit(new VolleyFiredFact(firearm.QualifiedId, Firearms.Name(firearm), misfired, state.Shots));
+        context.Raise(
+            VolleyDomain.Fired.Name,
+            ("firearm", Value.Of(firearm.QualifiedId)),
+            ("misfired", Value.Of(misfired)),
+            ("shots", Value.Of(state.Shots)));
     }
 }
 

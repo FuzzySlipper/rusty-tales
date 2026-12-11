@@ -134,6 +134,12 @@ internal static class WorkspaceCommand
             return output.WorkspaceBuilt(null, diagnostics);
         }
 
+        diagnostics.AddRange(ModuleSets.CompileWorkspaceScripts(workspace, domains));
+        if (diagnostics.Count > 0)
+        {
+            return output.WorkspaceBuilt(null, diagnostics);
+        }
+
         WorkspaceBuildResult result = ModuleSets.BuildWorkspace(workspace, domains);
         return output.WorkspaceBuilt(result, diagnostics);
     }
@@ -156,6 +162,12 @@ internal static class WorkspaceCommand
         string path = values.Length == 0 ? workingDirectory : Path.GetFullPath(values[0], workingDirectory);
         Workspace? workspace = Workspace.Find(path, diagnostics);
         if (workspace is null || diagnostics.Count > 0)
+        {
+            return output.WorkspaceExported(null, [], diagnostics, step);
+        }
+
+        diagnostics.AddRange(ModuleSets.CompileWorkspaceScripts(workspace, domains));
+        if (diagnostics.Count > 0)
         {
             return output.WorkspaceExported(null, [], diagnostics, step);
         }

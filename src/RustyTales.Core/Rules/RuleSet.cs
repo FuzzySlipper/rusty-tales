@@ -3,6 +3,8 @@ using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Sdk;
 
+using RustyTales.Sdk.Scripts;
+
 namespace RustyTales.Core.Rules;
 
 /// <summary>
@@ -18,6 +20,9 @@ public sealed class RuleSet : IDefinitionLookup
 
     /// <summary>The domains registered when these rules were built: their definition types, state sections, commands and the rest.</summary>
     public DomainRegistry Domains { get; internal set; } = null!;
+
+    /// <summary>The loaded modules' scripts, bound to <see cref="Domains"/>.</summary>
+    public ScriptSet Scripts { get; internal set; } = null!;
 
     IDefinition? IDefinitionLookup.Find(string type, string qualifiedId)
     {

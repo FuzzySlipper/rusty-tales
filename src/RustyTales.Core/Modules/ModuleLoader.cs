@@ -4,6 +4,8 @@ using RustyTales.Core.Rules;
 using RustyTales.Kernel.Modules;
 using RustyTales.Sdk;
 
+using RustyTales.Sdk.Scripts;
+
 namespace RustyTales.Core.Modules;
 
 /// <summary>One module a save was made under: its ID, version and content identity.</summary>
@@ -189,6 +191,11 @@ public static class ModuleLoader
         if (diagnostics.Count == 0)
         {
             rules = RuleSetBuilder.Build(order, definitions, diagnostics, domains);
+        }
+
+        if (rules is not null)
+        {
+            rules.Scripts = ScriptSet.Load(order.Select(loaded => loaded.Manifest).ToList(), domains, diagnostics);
         }
 
         ModuleSet set = new(root, searched, order, rules, diagnostics)

@@ -24,6 +24,7 @@ public static class TalesDomains
         new FeaturesDomain(),
         new VoxelDomain(),
         new Tactics.TacticsDomain(),
+        new ScriptsDomain(),
     ];
 
     /// <summary>The registry of <see cref="BuiltIn"/>.</summary>

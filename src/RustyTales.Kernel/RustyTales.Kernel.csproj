@@ -1,9 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- The platform kernel: module loading, definition shapes, expressions,
        randomness, grids, generation primitives and persistence seams. Pure
-       .NET with no references: no Rusty.Engine and no RPG assembly, so the
-       compiler keeps RPG types out. -->
+       .NET with no project references: no Rusty.Engine and no RPG assembly,
+       so the compiler keeps RPG types out. Its one package is Jint, the
+       JavaScript interpreter the script tier runs compiled module scripts on. -->
   <PropertyGroup>
     <RootNamespace>RustyTales.Kernel</RootNamespace>
   </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Jint" Version="4.18.2" />
+  </ItemGroup>
 </Project>

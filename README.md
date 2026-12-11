@@ -242,6 +242,18 @@ cd ../my-game && node tales.mjs dev
 
 See `tales schema native` and [docs/authoring-workspaces.md](docs/authoring-workspaces.md).
 
+A module that only needs small decisions at the hooks and events a domain
+offers can carry TypeScript instead (`"scripts"` in its `module.json`) and
+load in a stock Tales. `tales module validate` typechecks it against the
+generated `scripts/out/tales.d.ts` and compiles it to `scripts/out/` with the
+pinned TypeScript through `npx` (Node.js 20 or later); playing needs no Node.
+
+```bash
+tales module validate tests/Fixtures/volley-workspace/modules/volley-tale
+```
+
+See `tales schema scripts`.
+
 ### 6. Import a Dungeon Craft (UAF) or FRUA (.DSN) design
 
 See [docs/importing-frua-uaf.md](docs/importing-frua-uaf.md) (or `tales schema import`) for the full migration guide, event mapping table, and `conversion-report.json` TODO workflow.

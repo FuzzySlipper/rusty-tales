@@ -111,6 +111,35 @@ naming the command that bakes it. `tales workspace build`, `export` and
 `install` load authored modules under the running tales's domains, so run
 them with a baked tales.
 
+## Scripts
+
+A module may carry TypeScript for small decisions at the points domains
+offer, declared in its `module.json`:
+
+```json
+"scripts": { "files": ["scripts/drill.ts"], "state": { "smoke": false, "volleys": 0 } }
+```
+
+`tales schema scripts` lists the hooks, events, operations and roots the
+running tales's domains offer, and the script API. The volley fixture's
+`modules/volley-tale/scripts/drill.ts` is a worked example.
+
+Scripts are checked and compiled at the tool boundary. `tales module
+validate`, `tales module pack` and `tales workspace build`, `export` and
+`install` write `scripts/out/` beside the sources: `tales.d.ts`, generated
+from the registered domains and the loaded definitions (so an unknown ID is a
+type error), a small standard library without `Date` or `Math.random`, a
+tsconfig, and one `.js` per script. They run the pinned TypeScript
+(`npx --package typescript@5.9.3 -- tsc`, under `cmd.exe` on Windows), which
+needs Node.js 20 or later, and skip it when nothing it reads has changed.
+Git-ignore `scripts/out/`.
+
+The Game and `tales play` load only the compiled JavaScript and never run
+Node. A packed module carries it. A loose module served by `rusty dev` uses
+what `tales module validate` last wrote: run it again after editing a script,
+then reload; a module whose JavaScript is missing doesn't load
+(`script.not-compiled`) and says so.
+
 ## Pairing a repository with Tales
 
 A repository that keeps its own modules and native domains (Rusty Rifles,

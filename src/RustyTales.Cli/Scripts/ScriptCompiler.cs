@@ -1,0 +1,221 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using RustyTales.Core.Modules;
+using RustyTales.Kernel.Modules;
+using RustyTales.Sdk;
+using RustyTales.Sdk.Scripts;
+
+namespace RustyTales.Cli.Scripts;
+
+/// <summary>
+/// Typechecks and compiles a loose module's TypeScript at the tool boundary
+/// (<c>tales module validate</c>, <c>pack</c>, <c>workspace build</c>): writes
+/// the generated declarations and a tsconfig into <c>scripts/out/</c>, runs the
+/// pinned TypeScript compiler through <c>npx</c>, and maps its errors to module
+/// diagnostics. A run whose inputs haven't changed since the last clean one is
+/// skipped (<c>scripts/out/checked</c> holds their hash). Modules without
+/// scripts never reach Node.
+/// </summary>
+internal static partial class ScriptCompiler
+{
+    private const string CheckedFile = "checked";
+
+    /// <summary>Compiles the scripts of every loose module in <paramref name="set"/>; whether any compiler ran, and the problems it found.</summary>
+    public static (bool Ran, List<ModuleDiagnostic> Problems) Compile(ModuleSet set, DomainRegistry domains)
+    {
+        List<ModuleDiagnostic> problems = [];
+        bool ran = false;
+        if (set.Rules is null)
+        {
+            return (false, problems);
+        }
+
+        List<(string, string)> definitions = set.Rules.Definitions.Select(definition => (definition.Type.Name, definition.QualifiedId)).ToList();
+        foreach (LoadedModule loaded in set.LoadOrder)
+        {
+            if (loaded.Manifest.Scripts is not null && loaded.Manifest.Source is DirectoryModuleSource source)
+            {
+                ran |= CompileModule(loaded.Manifest, source.Directory, ScriptDeclarations.Generate(domains, definitions, loaded.Manifest), problems);
+            }
+        }
+
+        return (ran, problems);
+    }
+
+    private static bool CompileModule(ModuleManifest manifest, string directory, string declarations, List<ModuleDiagnostic> problems)
+    {
+        ModuleScripts scripts = manifest.Scripts!;
+        string outDirectory = Path.Combine(directory, ModuleScripts.OutDirectory);
+        string tsconfig = TsConfig(scripts);
+        string key = Key(directory, scripts, declarations, tsconfig);
+        string checkedPath = Path.Combine(outDirectory, CheckedFile);
+        if (File.Exists(checkedPath) && File.ReadAllText(checkedPath) == key
+            && scripts.Files.All(file => File.Exists(Path.Combine(directory, ModuleScripts.CompiledPath(file)))))
+        {
+            return false;
+        }
+
+        foreach (string file in scripts.Files.Where(file => !File.Exists(Path.Combine(directory, file))))
+        {
+            problems.Add(new ModuleDiagnostic("script.missing", $"The script {file} listed in \"scripts.files\" isn't in the module.", manifest.Id, manifest.ManifestPath, "$.scripts.files"));
+        }
+
+        if (problems.Count > 0)
+        {
+            return true;
+        }
+
+        if (Directory.Exists(outDirectory))
+        {
+            Directory.Delete(outDirectory, recursive: true);
+        }
+
+        Directory.CreateDirectory(outDirectory);
+        File.WriteAllText(Path.Combine(outDirectory, "tales-lib.d.ts"), ScriptDeclarations.Library + "\n");
+        File.WriteAllText(Path.Combine(outDirectory, "tales.d.ts"), declarations);
+        File.WriteAllText(Path.Combine(outDirectory, "tsconfig.json"), tsconfig);
+        int before = problems.Count;
+        if (Run(manifest, directory, outDirectory, problems) && problems.Count == before)
+        {
+            File.WriteAllText(checkedPath, key);
+        }
+
+        return true;
+    }
+
+    private static bool Run(ModuleManifest manifest, string directory, string outDirectory, List<ModuleDiagnostic> problems)
+    {
+        // One npx invocation on every OS: cmd.exe resolves npx.cmd on Windows.
+        string[] npx = ["npx", "--yes", "--package", ScriptDeclarations.TypeScriptPackage, "--", "tsc", "-p", "tsconfig.json", "--pretty", "false"];
+        ProcessStartInfo start = OperatingSystem.IsWindows()
+            ? new ProcessStartInfo("cmd.exe") { ArgumentList = { "/d", "/c" } }
+            : new ProcessStartInfo(npx[0]);
+        foreach (string argument in OperatingSystem.IsWindows() ? npx : npx[1..])
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        start.WorkingDirectory = outDirectory;
+        start.RedirectStandardOutput = true;
+        start.RedirectStandardError = true;
+        start.UseShellExecute = false;
+        string output;
+        string errors;
+        int exitCode;
+        try
+        {
+            using Process process = Process.Start(start)!;
+            Task<string> stderr = process.StandardError.ReadToEndAsync();
+            output = process.StandardOutput.ReadToEnd();
+            process.WaitForExit();
+            errors = stderr.Result;
+            exitCode = process.ExitCode;
+        }
+        catch (Win32Exception)
+        {
+            problems.Add(NodeMissing(manifest));
+            return false;
+        }
+
+        if (OperatingSystem.IsWindows() && exitCode != 0 && output.Length == 0 && errors.Contains("'npx' is not recognized", StringComparison.Ordinal))
+        {
+            problems.Add(NodeMissing(manifest));
+            return false;
+        }
+
+        ModuleDiagnostic? last = null;
+        foreach (string line in output.Split('\n').Select(line => line.TrimEnd('\r')))
+        {
+            Match match = DiagnosticLine().Match(line);
+            if (match.Success)
+            {
+                string file = Path.GetRelativePath(directory, Path.GetFullPath(match.Groups["file"].Value, outDirectory)).Replace('\\', '/');
+                last = new ModuleDiagnostic(
+                    $"script.{match.Groups["code"].Value.ToLowerInvariant()}",
+                    $"{file}({match.Groups["line"].Value},{match.Groups["column"].Value}): {match.Groups["message"].Value}",
+                    manifest.Id,
+                    Path.Combine(directory, file),
+                    $"{match.Groups["line"].Value}:{match.Groups["column"].Value}");
+                problems.Add(last);
+            }
+            else if (last is not null && line.StartsWith(' '))
+            {
+                problems[^1] = last = last with { Message = last.Message + " " + line.Trim() };
+            }
+        }
+
+        if (exitCode != 0 && problems.Count == 0)
+        {
+            problems.Add(new ModuleDiagnostic("script.compiler", $"The TypeScript compiler ({ScriptDeclarations.TypeScriptPackage} through npx) failed: {(output + errors).Trim()}", manifest.Id, directory));
+        }
+
+        return exitCode == 0;
+    }
+
+    private static ModuleDiagnostic NodeMissing(ModuleManifest manifest) => new(
+        "script.node-missing",
+        $"Checking and compiling the module's scripts runs the TypeScript compiler ({ScriptDeclarations.TypeScriptPackage}) through Node.js's npx, which isn't installed or isn't on PATH. Install Node.js 20 or later (https://nodejs.org); the first run fetches the compiler. Modules without scripts don't need Node, and a packed module carries its compiled scripts.",
+        manifest.Id,
+        manifest.ManifestPath,
+        "$.scripts");
+
+    private static string TsConfig(ModuleScripts scripts)
+    {
+        using MemoryStream buffer = new();
+        using (Utf8JsonWriter writer = new(buffer, new JsonWriterOptions { Indented = true }))
+        {
+            writer.WriteStartObject();
+            writer.WriteStartObject("compilerOptions");
+            writer.WriteString("target", "ES5");
+            writer.WriteString("module", "none");
+            writer.WriteBoolean("noLib", true);
+            writer.WriteBoolean("strict", true);
+            writer.WriteBoolean("noImplicitReturns", true);
+            writer.WriteBoolean("noFallthroughCasesInSwitch", true);
+            writer.WriteBoolean("noEmitOnError", true);
+            writer.WriteString("newLine", "lf");
+            writer.WriteString("rootDir", "..");
+            writer.WriteString("outDir", ".");
+            writer.WriteStartArray("types");
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+            writer.WriteStartArray("files");
+            writer.WriteStringValue("tales-lib.d.ts");
+            writer.WriteStringValue("tales.d.ts");
+            foreach (string file in scripts.Files)
+            {
+                writer.WriteStringValue("../" + file[(ModuleScripts.Directory.Length + 1)..]);
+            }
+
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }
+
+        return Encoding.UTF8.GetString(buffer.ToArray()) + "\n";
+    }
+
+    private static string Key(string directory, ModuleScripts scripts, string declarations, string tsconfig)
+    {
+        using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        foreach (string part in new[] { ScriptDeclarations.TypeScriptPackage, ScriptDeclarations.Library, declarations, tsconfig })
+        {
+            hash.AppendData(Encoding.UTF8.GetBytes(part + "\0"));
+        }
+
+        foreach (string file in scripts.Files)
+        {
+            string path = Path.Combine(directory, file);
+            hash.AppendData(Encoding.UTF8.GetBytes(file + "\0"));
+            hash.AppendData(File.Exists(path) ? File.ReadAllBytes(path) : []);
+        }
+
+        return Convert.ToHexStringLower(hash.GetHashAndReset());
+    }
+
+    [GeneratedRegex(@"^(?<file>.+?)\((?<line>\d+),(?<column>\d+)\): error (?<code>TS\d+): (?<message>.*)$")]
+    private static partial Regex DiagnosticLine();
+}

@@ -701,8 +701,10 @@ script decides, native supplies mechanisms.**
   real ruleset needs it. Prefer one general operation over a ruleset-specific
   special case, but don't build a universal effect system ahead of a concrete
   need.
-- **Script** is bounded TypeScript for small event-driven decisions (task
-  11540; not built yet). Scripts will load in a stock Tales too.
+- **Script** is bounded TypeScript for small event-driven decisions: answering
+  a domain's hook, handling the events it raises, running timers on the
+  kernel clock. A data+TS module loads in a stock Tales too; see
+  [Scripts](#scripts).
 - **Native** is a module's own C# domain in its `native/` folder, for
   mechanisms too heavy or too structural for data and scripts: procedural
   generation, tactical or world simulation, an Engine-backed spatial world.
@@ -731,6 +733,47 @@ domain's own save section carries its format version. A consumer repository
 with native modules records the Tales commit it builds against in its
 `tales.json` (`tales workspace pair`) and builds from its own side
 (`node tales.mjs dev`), so a working pair is always written down.
+
+#### Scripts
+
+A module lists TypeScript files and the state they keep in `module.json`
+(`"scripts": { "files": [...], "state": { field: start } }`). A script
+registers handlers at its top level and acts only inside them:
+
+- `hook(name, (input, state) => answer)` answers a decision a domain offers.
+  The domain registers a `ScriptHook` (name, typed input, answer type) and
+  asks with `context.Decide(name, input...)`; with no module answering, or
+  when the call fails, `Decide` returns nothing and the domain keeps its own
+  C# rule. One module answers a hook.
+- `on(name, (event, state) => ...)` handles a `ScriptEvent` the domain raises
+  with `context.Raise`; every module's handler runs, in load order.
+- `timer(name, (state) => ...)` handles a timer set with `after(ms, name)`,
+  due on the kernel clock (`ScriptsDomain`'s Events-phase clock step).
+
+Inside a handler a script reads its state (frozen), the domain's script roots
+(`read`) and the seeded dice (`roll`), and asks for effects: `set`, `after`,
+`say` and a domain's `ScriptOperation` (`op({ op, ... })`). Effects apply in
+order once the handler returns, and none apply if it fails; a failure is a
+`script_failed` fact. Every call runs in a fresh Jint engine over the prepared
+program, in strict mode, without `Date`, `Math.random` or string compilation,
+with a statement budget and a recursion limit, so a script keeps nothing a
+save doesn't: its declared fields and pending timers live in the `scripts`
+save section, and a save taken at any step reloads to identical play.
+
+Checking is a tool-boundary step. `tales module validate`, `module pack` and
+`workspace build` generate `scripts/out/tales.d.ts` from the registered
+domains (hooks, events, operations, roots, functions) and the loaded
+definitions' IDs, run the pinned TypeScript compiler through `npx`, map its
+errors to module diagnostics, and write the JavaScript to `scripts/out/`,
+skipping the compiler when a hash of its inputs is unchanged. The Game and
+`tales play` load only that JavaScript; neither runs Node or re-checks a
+script. A packed module carries its compiled scripts.
+
+A tactical domain fills its decision points the same way: an interrupt
+decision, a follow-up choice, a targeting tie-break or an AI guard is a
+`ScriptHook` the domain registers with typed input and answer, asked with
+`context.Decide` at the point the C# rule would decide, with that rule as the
+fallback. The contract doesn't change when a script starts answering.
 
 ### Campaign content
 
@@ -1505,8 +1548,9 @@ regression checks for module and rules behavior.
   in at build time; dynamic loading waits until the Sdk contracts settle
   (task 11545).
 - A general-purpose scripting language. Expressions plus fixed operations come
-  first; anything larger needs a concrete module that can't be written without
-  it.
+  first; scripts make bounded decisions at the hooks and events domains
+  offer, and change state only through their declared fields and domain
+  operations.
 - Importing UA/Dungeon Craft data files or keeping compatibility with them.
 - Save migration across module versions.
 

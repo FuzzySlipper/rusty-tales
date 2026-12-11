@@ -51,12 +51,13 @@ public sealed class NativeDomainTests
         using TempModules scratch = new();
         scratch.Write("drill.script", Drill);
         scratch.Write("again.script", Again);
+        string tale = VolleyCopy.Into(scratch);
 
         Golden.Verify("native-volley.txt", CliTranscript.RunUnder(Baked, scratch.Root,
-            ["module", "validate", Tale],
-            ["gen", "run", "trenches", "--module", Tale, "--seed", "7"],
-            ["play", "--campaign", Tale, "--seed", "3", "--script", "drill.script", "--save", "drill.json"],
-            ["play", "--campaign", Tale, "--load", "drill.json", "--script", "again.script"],
+            ["module", "validate", tale],
+            ["gen", "run", "trenches", "--module", tale, "--seed", "7"],
+            ["play", "--campaign", tale, "--seed", "3", "--script", "drill.script", "--save", "drill.json"],
+            ["play", "--campaign", tale, "--load", "drill.json", "--script", "again.script"],
             ["schema", "firearm"]));
     }
 
@@ -67,14 +68,16 @@ public sealed class NativeDomainTests
         scratch.Write("drill.script", Drill);
         scratch.Write("again.script", Again);
         scratch.Write("whole.script", Drill + "\n" + Again);
+        string tale = VolleyCopy.Into(scratch);
+        Assert.Equal(0, Tales(scratch, "module", "validate", tale).Code);
 
-        Assert.Equal(0, Tales(scratch, "play", "--campaign", Tale, "--seed", "5", "--script", "whole.script", "--save", "whole.json").Code);
-        Assert.Equal(0, Tales(scratch, "play", "--campaign", Tale, "--seed", "5", "--script", "drill.script", "--save", "half.json").Code);
+        Assert.Equal(0, Tales(scratch, "play", "--campaign", tale, "--seed", "5", "--script", "whole.script", "--save", "whole.json").Code);
+        Assert.Equal(0, Tales(scratch, "play", "--campaign", tale, "--seed", "5", "--script", "drill.script", "--save", "half.json").Code);
         string half = File.ReadAllText(Path.Combine(scratch.Root, "half.json"));
         Assert.Contains("\"volley\"", half, StringComparison.Ordinal);
         Assert.Contains("\"volley:musket\": 3", half, StringComparison.Ordinal);
 
-        Assert.Equal(0, Tales(scratch, "play", "--campaign", Tale, "--load", "half.json", "--script", "again.script", "--save", "resumed.json").Code);
+        Assert.Equal(0, Tales(scratch, "play", "--campaign", tale, "--load", "half.json", "--script", "again.script", "--save", "resumed.json").Code);
         Assert.Equal(File.ReadAllText(Path.Combine(scratch.Root, "whole.json")), File.ReadAllText(Path.Combine(scratch.Root, "resumed.json")));
     }
 

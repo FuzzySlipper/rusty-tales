@@ -31,6 +31,7 @@ public sealed class DomainRegistry
         ScriptFunctions = registrations.SelectMany(registration => registration.ScriptFunctions).ToList();
         ScriptOperations = registrations.SelectMany(registration => registration.ScriptOperations).ToList();
         ScriptEvents = registrations.SelectMany(registration => registration.ScriptEvents).ToList();
+        ScriptHooks = registrations.SelectMany(registration => registration.ScriptHooks).ToList();
         GeneratorSteps = registrations.SelectMany(registration => registration.GeneratorSteps).ToList();
         RendererKinds = registrations.SelectMany(registration => registration.RendererKinds).ToList();
         World = world;
@@ -67,6 +68,8 @@ public sealed class DomainRegistry
 
     public IReadOnlyList<ScriptEvent> ScriptEvents { get; }
 
+    public IReadOnlyList<ScriptHook> ScriptHooks { get; }
+
     public IReadOnlyList<IGeneratorStep> GeneratorSteps { get; }
 
     /// <summary>The renderer kinds domains declare, besides the host's own.</summary>
@@ -101,6 +104,8 @@ public sealed class DomainRegistry
         Unique(registrations, registration => registration.ScriptRoots.Select(root => root.Name), "script root");
         Unique(registrations, registration => registration.ScriptFunctions.Select(function => function.Name), "script function");
         Unique(registrations, registration => registration.ScriptOperations.Select(operation => operation.Shape.Name), "script operation");
+        Unique(registrations, registration => registration.ScriptEvents.Select(scriptEvent => scriptEvent.Name), "script event");
+        Unique(registrations, registration => registration.ScriptHooks.Select(hook => hook.Name), "script hook");
         Unique(registrations, registration => registration.Gates.Select(gate => gate.Kind), "gate");
         Unique(registrations, registration => registration.Worlds.Select(world => world.Id), "spatial world");
         Unique(registrations, registration => registration.RendererKinds.Select(kind => $"{kind.Subject.ToString().ToLowerInvariant()} renderer {kind.Name}"), "renderer kind");

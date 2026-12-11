@@ -97,6 +97,7 @@ internal static class DefinitionFiles
             && file != ManifestReader.FileName
             && parts[0] != ManifestReader.SourceDirectory
             && parts[0] != ModuleNative.Directory
+            && parts[0] != ModuleScripts.Directory
             && !parts[..^1].Any(part => part.StartsWith('.'));
     }
 }

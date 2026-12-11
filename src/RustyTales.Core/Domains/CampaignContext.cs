@@ -13,8 +13,10 @@ namespace RustyTales.Core.Domains;
 /// grid world). A domain with no RPG code uses only <see cref="DomainContext"/>.
 /// </summary>
 public sealed class CampaignContext(CampaignRunner runner, DiceRoller? dice, List<PlayFact> facts)
-    : DomainContext(runner.State.Domains, runner.Rules, dice, facts)
+    : DomainContext(runner.State.Domains, runner.Rules, dice, facts, runner.Rules.Scripts)
 {
+    public override long NowMs => runner.State.Clock.ElapsedMs;
+
     public CampaignRunner Runner => runner;
 
     public CampaignState Campaign => runner.State;

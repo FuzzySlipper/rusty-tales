@@ -38,7 +38,7 @@ internal static class PackCommand
             return output.UsageError(error);
         }
 
-        ModuleSet set = ModuleSets.Load(path, parsed.All("--modules").Select(directory => Path.GetFullPath(directory, workingDirectory)).ToList(), domains);
+        ModuleSet set = ModuleSets.LoadCompiled(path, parsed.All("--modules").Select(directory => Path.GetFullPath(directory, workingDirectory)).ToList(), domains);
         if (set.Root is null || !set.IsValid)
         {
             return output.ModuleErrors(set);

@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using RustyTales.Kernel.Definitions;
+using RustyTales.Kernel.Expressions;
 using RustyTales.Sdk;
 using RustyTales.Sdk.Presentation;
 using Volley.Native.Procgen;
@@ -26,6 +27,36 @@ public sealed class VolleyDomain : ITalesDomain
             new("misfire", new NumberKind(), false, "The chance from 0 to 1 that a loaded shot misfires; 0 without it."),
         ],
         """{ "type": "firearm", "id": "musket", "name": "Musket", "drill": ["bite the cartridge", "prime the pan", "ram the ball"], "misfire": 0.25 }""");
+
+    /// <summary>The misfire decision a module's script may make in the dice's place.</summary>
+    public static ScriptHook Misfires { get; } = new(
+        "volley.misfires",
+        "Whether a loaded firearm misfires as it fires; without a script, its misfire chance is rolled.",
+        [
+            new("firearm", ExprType.Text, "The firearm firing (module:id).", "firearm"),
+            new("chance", ExprType.Number, "Its misfire chance, 0 to 1."),
+            new("shots", ExprType.Number, "Shots fired so far, before this one."),
+        ],
+        ExprType.Boolean);
+
+    /// <summary>Raised after every shot, misfire or not.</summary>
+    public static ScriptEvent Fired { get; } = new(
+        "volley.fired",
+        "A loaded firearm fired or misfired.",
+        [
+            new("firearm", ExprType.Text, "The firearm (module:id).", "firearm"),
+            new("misfired", ExprType.Boolean, "Whether it misfired."),
+            new("shots", ExprType.Number, "Shots fired so far, this one included."),
+        ]);
+
+    /// <summary><c>{ "op": "volley_unload", "firearm": "volley:musket" }</c>: clears a firearm's drill, so it must be loaded again from the first step.</summary>
+    public static DefinitionType Unload { get; } = new(
+        "volley_unload",
+        "Clears a firearm's loading drill: it must be loaded again from the first step.",
+        [
+            new("firearm", new ReferenceKind("firearm"), true, "The firearm to unload (module:id)."),
+        ],
+        """{ "op": "volley_unload", "firearm": "volley:musket" }""");
 
     public string Id => "volley";
 
@@ -63,6 +94,27 @@ public sealed class VolleyDomain : ITalesDomain
 
             return new JsonObject { ["loaded"] = loaded, ["shots"] = state.Shots };
         }));
+        domain.ScriptHook(Misfires);
+        domain.ScriptEvent(Fired);
+        domain.ScriptOperation(new ScriptOperation(Unload, (context, json) =>
+        {
+            string firearm = json.GetProperty("firearm").GetString()!;
+            context.State.Get(Drill).Steps.Remove(firearm);
+        }));
+        domain.ScriptRoot(new ScriptRoot(
+            "volley",
+            "The drill: volley.shots, and volley.steps.<module:id> for each firearm's loading steps done.",
+            ["shots", "steps.<firearm>"],
+            (context, member) =>
+            {
+                DrillState state = context.State.Get(Drill);
+                if (member == "shots")
+                {
+                    return Value.Of(state.Shots);
+                }
+
+                return member.StartsWith("steps.", StringComparison.Ordinal) ? Value.Of(state.StepsOf(member["steps.".Length..])) : null;
+            }));
         domain.GeneratorStep(new GeneratorStep(TrenchStep.Shape, TrenchStep.Run));
         domain.RendererKind(new RendererKind(Ranks.Kind, RendererSubject.Figure, "A front rank: one figure drawn as a shoulder-to-shoulder rank of musketeers."));
     }

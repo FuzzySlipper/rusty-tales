@@ -4,6 +4,24 @@
   "kind": "campaign",
   "version": "0.1.0",
   "title": "Volley Tale",
-  "requires": [ { "id": "volley", "version": "^0.1.0" }, { "id": "volley-art", "version": "^0.1.0" } ],
-  "provenance": "Original test content for Rusty Tales' baked native domains."
+  "requires": [
+    {
+      "id": "volley",
+      "version": "^0.1.0"
+    },
+    {
+      "id": "volley-art",
+      "version": "^0.1.0"
+    }
+  ],
+  "provenance": "Original test content for Rusty Tales' baked native domains.",
+  "scripts": {
+    "files": [
+      "scripts/drill.ts"
+    ],
+    "state": {
+      "smoke": false,
+      "volleys": 0
+    }
+  }
 }

@@ -9,7 +9,9 @@ using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Scripts;
 using RustyTales.Sdk;
+using RustyTales.Sdk.Scripts;
 
 namespace RustyTales.Cli;
 
@@ -164,6 +166,11 @@ internal static class SchemaCommand
             return Native(output, domains);
         }
 
+        if (topic == "scripts")
+        {
+            return Scripts(output, domains);
+        }
+
         DefinitionType? type = DefinitionReader.FindType(topic, domains);
         if (type is null)
         {
@@ -275,7 +282,7 @@ internal static class SchemaCommand
             output.WriteJson(new
             {
                 types = DefinitionReader.AllTypes(domains).Select(type => new { name = type.Name, description = type.Description }),
-                topics = new[] { "kits", "workspace", "module", "expressions", "operations", "events", "gen-steps", "noise", "media", "renderers", "puppets", "live-combat", "import", "domains", "native" },
+                topics = new[] { "kits", "workspace", "module", "expressions", "operations", "events", "gen-steps", "noise", "media", "renderers", "puppets", "live-combat", "import", "domains", "native", "scripts" },
                 scopedDiscovery = "tales schema --module <path> [--modules <dir>]... [--json]",
             });
             return TalesCli.Ok;
@@ -771,6 +778,132 @@ internal static class SchemaCommand
 
         return TalesCli.Ok;
     }
+
+    private static int Scripts(Output output, DomainRegistry domains)
+    {
+        string[] text =
+        [
+            "A module may carry TypeScript for small event-driven decisions: a stock Tales loads it, with no native build.",
+            "Declare the files, and the state the scripts keep in saves, in module.json:",
+            "",
+            "  \"scripts\": { \"files\": [\"scripts/drill.ts\"], \"state\": { \"smoke\": false, \"volleys\": 0 } }",
+            "",
+            "  files (required): TypeScript under scripts/, run in this order. Each file is a plain script: no import or export.",
+            "  state (optional): field names and starting values (number, boolean or string, which fixes the field's type).",
+            "",
+            "A script registers handlers at its top level, and does everything else inside them:",
+            "  hook(name, (input, state) => answer)   answers a decision a domain lets scripts make; one module answers a hook,",
+            "                                         and without one the domain keeps its own rule",
+            "  on(name, (event, state) => { ... })    handles an event a domain raises; every module's handler runs, in load order",
+            "  timer(name, (state) => { ... })        handles a timer set with after()",
+            "Inside a handler: state.<field> reads the module's state (read-only); set(field, value), after(ms, timer), say(text)",
+            "and op({ op: name, ... }) apply in order when the handler returns, and not at all if it fails; roll(sides) rolls",
+            "the game's seeded dice; read(\"root.member\") reads a value a domain exposes; and domains' functions are globals.",
+            "",
+            "Scripts are deterministic and keep nothing between calls: every call runs in a fresh engine, with no Date, no",
+            "Math.random, no timers or I/O, at most 100000 statements and 64 nested calls. Time comes from after(), on the",
+            "kernel clock (a real-time area's game time), and randomness from roll(). What a script remembers is its state,",
+            "saved in the save's scripts section with its pending timers, so a save taken at any step reloads to the same play.",
+            "Numbers are decimals in the game and doubles in a script; a script's number comes back rounded to 6 places.",
+            "A failing call (a throw, the budget, a wrong type) reports script_failed; a hook's domain falls back to its rule.",
+            "",
+            "Checking and compiling happen at the tool boundary, never in the Game: `tales module validate`, `module pack` and",
+            $"`workspace build` write scripts/out/tales.d.ts (generated from the registered domains and loaded definitions) and",
+            $"run {ScriptDeclarations.TypeScriptPackage} through Node's npx, writing scripts/out/<file>.js beside the sources",
+            "(git-ignore scripts/out/). Type errors, unknown IDs and uses of Date or Math.random are errors (script.ts<code>).",
+            "The Game and `tales play` load only the compiled JavaScript; a packed module carries it, so playing needs no Node.",
+            "A loose module under `rusty dev` uses what validate last compiled: run it again after editing a script.",
+        ];
+        if (output.Json)
+        {
+            output.WriteJson(new
+            {
+                name = "scripts",
+                manifest = new
+                {
+                    field = "scripts",
+                    example = System.Text.Json.JsonDocument.Parse(ScriptsExample).RootElement,
+                },
+                typescript = ScriptDeclarations.TypeScriptPackage,
+                hooks = domains.ScriptHooks.Select(hook => new { name = hook.Name, description = hook.Description, input = hook.Input.Select(ScriptFieldJson), returns = ScriptValues.TypeName(hook.Returns) }),
+                events = domains.ScriptEvents.Select(scriptEvent => new { name = scriptEvent.Name, description = scriptEvent.Description, fields = scriptEvent.Fields.Select(ScriptFieldJson) }),
+                operations = domains.ScriptOperations.Select(operation => new { name = operation.Shape.Name, description = operation.Shape.Description, example = operation.Shape.Example }),
+                roots = domains.ScriptRoots.Select(root => new { name = root.Name, description = root.Description, members = root.Members }),
+                functions = domains.ScriptFunctions.Select(function => new { name = function.Name, description = function.Description, parameters = function.Parameters.Select(ScriptValues.TypeName), returns = ScriptValues.TypeName(function.Returns) }),
+                text,
+            });
+            return TalesCli.Ok;
+        }
+
+        foreach (string line in text)
+        {
+            output.Line(line);
+        }
+
+        output.Line();
+        output.Line("Example (scripts/drill.ts):");
+        foreach (string line in ScriptExample.Split('\n'))
+        {
+            output.Line("  " + line);
+        }
+
+        output.Line();
+        output.Line(domains.ScriptHooks.Count == 0 ? "Hooks: none registered." : "Hooks:");
+        foreach (ScriptHook hook in domains.ScriptHooks)
+        {
+            output.Line($"  {hook.Name}({string.Join(", ", hook.Input.Select(ScriptFieldText))}) => {ScriptValues.TypeName(hook.Returns)}: {hook.Description}");
+        }
+
+        output.Line(domains.ScriptEvents.Count == 0 ? "Events: none registered." : "Events:");
+        foreach (ScriptEvent scriptEvent in domains.ScriptEvents)
+        {
+            output.Line($"  {scriptEvent.Name} {{ {string.Join(", ", scriptEvent.Fields.Select(ScriptFieldText))} }}: {scriptEvent.Description}");
+        }
+
+        output.Line(domains.ScriptOperations.Count == 0 ? "Operations: none registered." : "Operations:");
+        foreach (ScriptOperation operation in domains.ScriptOperations)
+        {
+            output.Line($"  {operation.Shape.Example}: {operation.Shape.Description}");
+        }
+
+        output.Line(domains.ScriptRoots.Count == 0 ? "Roots: none registered." : "Roots:");
+        foreach (ScriptRoot root in domains.ScriptRoots)
+        {
+            output.Line($"  {string.Join(", ", root.Members.Select(member => root.Name + "." + member))}: {root.Description}");
+        }
+
+        foreach (ScriptFunction function in domains.ScriptFunctions)
+        {
+            output.Line($"  function {function.Name}({string.Join(", ", function.Parameters.Select(ScriptValues.TypeName))}) => {ScriptValues.TypeName(function.Returns)}: {function.Description}");
+        }
+
+        return TalesCli.Ok;
+    }
+
+    private static object ScriptFieldJson(ScriptField field) => new { name = field.Name, type = ScriptValues.TypeName(field.Type), of = field.Of, description = field.Description };
+
+    private static string ScriptFieldText(ScriptField field) => $"{field.Name}: {(field.Of is string of ? $"Ids[\"{of}\"]" : ScriptValues.TypeName(field.Type))}";
+
+    private const string ScriptsExample = """
+        { "scripts": { "files": ["scripts/drill.ts"], "state": { "smoke": false, "volleys": 0 } } }
+        """;
+
+    private const string ScriptExample = """
+        hook("volley.misfires", (shot, state) => state.smoke || roll(100) <= shot.chance * 100);
+
+        on("volley.fired", (shot, state) => {
+            set("volleys", state.volleys + 1);
+            if (!shot.misfired) {
+                set("smoke", true);
+                after(1500, "clear_smoke");
+            }
+        });
+
+        timer("clear_smoke", () => {
+            set("smoke", false);
+            say("The smoke clears.");
+        });
+        """;
 
     private const string NativeExample = """
         { "domain": "Volley.Native.VolleyDomain", "game": "Volley.Native.Game.VolleyRenderers", "sdk": "^0.1.0" }

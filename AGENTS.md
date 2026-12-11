@@ -50,7 +50,7 @@ using the CLI**, not someone working in a visual editor. So:
 | Path | Owns |
 | --- | --- |
 | `src/RustyTales.Sdk/` | The domain contracts every domain registers against (definition types and kinds, reader and set checks, state sections, commands and gates, facts, projection slices, clock steps, script surface, generator steps, the spatial world) and the `DomainRegistry`. References only `Kernel`, whose types the contracts name. A baked native module domain compiles against it. |
-| `src/RustyTales.Kernel/` | Platform infrastructure: module manifests, kinds, versions, resolution, sources, containers, fetching and the `tales.json` workspace; the expression language; deterministic RNG (`ITalesRandom`, `DeterministicRandom`, `DiceRoller`); `IStateStore`; grid topology and search; the generator canvas, random scopes and noises; definition shapes (`DefinitionType`, `IDefinition`, generic field kinds); the `PlayFact` base. References nothing: no RPG type, no `Rusty.Engine`, host or UI dependency. |
+| `src/RustyTales.Kernel/` | Platform infrastructure: module manifests, kinds, versions, resolution, sources, containers, fetching and the `tales.json` workspace; the expression language; deterministic RNG (`ITalesRandom`, `DeterministicRandom`, `DiceRoller`); `IStateStore`; grid topology and search; the generator canvas, random scopes and noises; definition shapes (`DefinitionType`, `IDefinition`, generic field kinds); the `PlayFact` base; the script engine (Jint, its one package). References no project: no RPG type, no `Rusty.Engine`, host or UI dependency. |
 | `src/RustyTales.Core/` | The RPG over the Kernel: definitions and their checks, module set loading, operations, ruleset interpretation, characters/stable, combat, campaign/event runtime, saves (`SaveSlots`, `CharacterStableStore`), RPG authoring and the built-in domains (`Domains/`: generation steps, the grid world, the vault). Zero `Rusty.Engine`, host or UI dependency. Some generic machinery is still here because its vocabulary is closed over RPG names; [docs/architecture.md](docs/architecture.md#assemblies) lists it. |
 | `src/RustyTales.Bake/` | The build step that bakes native module domains: reads the workspaces `TalesWorkspaces` names and writes the generated registration list and source lists. |
 | `src/RustyTales.Baked/` | The native module domains a build bakes in (each baked module's `native/`, compiled against the Sdk) and the generated `BakedDomains` list the CLI and the Game register; `Baking.targets` and the determinism lint (`BannedSymbols.txt`) live here. Empty unless a build names workspaces. |
@@ -88,9 +88,12 @@ desktop Game and any future web client produce identical seeded rolls and saves.
   checks, state sections in saves, commands, facts and projections, clock
   phases, script surface and generator steps, and the spatial world. Nothing
   bypasses Kernel state, saves, commands or facts.
-- Which tiers exist: data and the expression language; native module domains
-  baked into Tales at build time; bounded TypeScript scripts are planned
-  (task 11540) and not built. A native domain lives in its module's
+- Which tiers exist: data and the expression language; bounded TypeScript
+  scripts (`"scripts"` in `module.json`: hooks, events and timers a domain
+  offers, run by Jint in the Kernel, typechecked and compiled to
+  `scripts/out/` by `tales module validate` through Node; the Game loads only
+  the JavaScript; `tales schema scripts` explains it); and native module
+  domains baked into Tales at build time. A native domain lives in its module's
   `native/` folder (`"native": { "domain": ... }` in `module.json`), compiles
   against `RustyTales.Sdk` only (`native/game/`, its Engine renderers, against
   the Game's renderer contracts), and registers through `ITalesDomain` like the

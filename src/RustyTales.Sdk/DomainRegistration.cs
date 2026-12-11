@@ -41,6 +41,8 @@ public sealed class DomainRegistration
 
     public IReadOnlyList<ScriptEvent> ScriptEvents => _scriptEvents;
 
+    public IReadOnlyList<ScriptHook> ScriptHooks => _scriptHooks;
+
     public IReadOnlyList<IGeneratorStep> GeneratorSteps => _generatorSteps;
 
     public IReadOnlyList<SpatialWorld> Worlds => _worlds;
@@ -74,6 +76,8 @@ public sealed class DomainRegistration
     private readonly List<ScriptOperation> _scriptOperations = [];
 
     private readonly List<ScriptEvent> _scriptEvents = [];
+
+    private readonly List<ScriptHook> _scriptHooks = [];
 
     private readonly List<IGeneratorStep> _generatorSteps = [];
 
@@ -115,6 +119,9 @@ public sealed class DomainRegistration
     public void ScriptOperation(ScriptOperation operation) => _scriptOperations.Add(operation);
 
     public void ScriptEvent(ScriptEvent scriptEvent) => _scriptEvents.Add(scriptEvent);
+
+    /// <summary>A decision scripts may make in the domain's place; the domain keeps its own rule for when none does.</summary>
+    public void ScriptHook(ScriptHook hook) => _scriptHooks.Add(hook);
 
     public void GeneratorStep(IGeneratorStep step) => _generatorSteps.Add(step);
 

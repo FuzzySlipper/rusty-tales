@@ -1,0 +1,100 @@
+$ tales module validate modules/volley-tale
+ok: volley-tale 0.1.0 (campaign) with 2 required modules is valid.
+[exit 0]
+
+$ tales play --campaign modules/volley-tale --seed 3 --script volley.script --save smoke.json
+seed 3
+  The party is in The trench field at [7, 3], facing south.
+> load volley:musket
+  Musket: bite the cartridge (1/3).
+> load volley:musket
+  Musket: prime the pan (2/3).
+> load volley:musket
+  Musket: ram the ball (3/3).
+> fire volley:musket
+  The Musket fires. Shots so far: 1.
+  Powder smoke hangs over the rank after volley 1.
+[exit 0]
+
+$ tales play --campaign modules/volley-tale --load smoke.json --script after.script --save resumed.json
+seed 3
+> load volley:musket
+  Musket: bite the cartridge (1/3).
+> load volley:musket
+  Musket: prime the pan (2/3).
+> load volley:musket
+  Musket: ram the ball (3/3).
+> fire volley:musket
+  The Musket flashes in the pan: a misfire.
+  The sergeant barks: clear the pan, and start the pistol's drill again too!
+> wait 2s
+  The smoke clears.
+> load volley:musket
+  Musket: bite the cartridge (1/3).
+> load volley:musket
+  Musket: prime the pan (2/3).
+> load volley:musket
+  Musket: ram the ball (3/3).
+> fire volley:musket
+  The Musket fires. Shots so far: 2.
+  Powder smoke hangs over the rank after volley 3.
+[exit 0]
+
+$ tales schema scripts
+A module may carry TypeScript for small event-driven decisions: a stock Tales loads it, with no native build.
+Declare the files, and the state the scripts keep in saves, in module.json:
+
+  "scripts": { "files": ["scripts/drill.ts"], "state": { "smoke": false, "volleys": 0 } }
+
+  files (required): TypeScript under scripts/, run in this order. Each file is a plain script: no import or export.
+  state (optional): field names and starting values (number, boolean or string, which fixes the field's type).
+
+A script registers handlers at its top level, and does everything else inside them:
+  hook(name, (input, state) => answer)   answers a decision a domain lets scripts make; one module answers a hook,
+                                         and without one the domain keeps its own rule
+  on(name, (event, state) => { ... })    handles an event a domain raises; every module's handler runs, in load order
+  timer(name, (state) => { ... })        handles a timer set with after()
+Inside a handler: state.<field> reads the module's state (read-only); set(field, value), after(ms, timer), say(text)
+and op({ op: name, ... }) apply in order when the handler returns, and not at all if it fails; roll(sides) rolls
+the game's seeded dice; read("root.member") reads a value a domain exposes; and domains' functions are globals.
+
+Scripts are deterministic and keep nothing between calls: every call runs in a fresh engine, with no Date, no
+Math.random, no timers or I/O, at most 100000 statements and 64 nested calls. Time comes from after(), on the
+kernel clock (a real-time area's game time), and randomness from roll(). What a script remembers is its state,
+saved in the save's scripts section with its pending timers, so a save taken at any step reloads to the same play.
+Numbers are decimals in the game and doubles in a script; a script's number comes back rounded to 6 places.
+A failing call (a throw, the budget, a wrong type) reports script_failed; a hook's domain falls back to its rule.
+
+Checking and compiling happen at the tool boundary, never in the Game: `tales module validate`, `module pack` and
+`workspace build` write scripts/out/tales.d.ts (generated from the registered domains and loaded definitions) and
+run typescript@5.9.3 through Node's npx, writing scripts/out/<file>.js beside the sources
+(git-ignore scripts/out/). Type errors, unknown IDs and uses of Date or Math.random are errors (script.ts<code>).
+The Game and `tales play` load only the compiled JavaScript; a packed module carries it, so playing needs no Node.
+A loose module under `rusty dev` uses what validate last compiled: run it again after editing a script.
+
+Example (scripts/drill.ts):
+  hook("volley.misfires", (shot, state) => state.smoke || roll(100) <= shot.chance * 100);
+  
+  on("volley.fired", (shot, state) => {
+      set("volleys", state.volleys + 1);
+      if (!shot.misfired) {
+          set("smoke", true);
+          after(1500, "clear_smoke");
+      }
+  });
+  
+  timer("clear_smoke", () => {
+      set("smoke", false);
+      say("The smoke clears.");
+  });
+
+Hooks:
+  volley.misfires(firearm: Ids["firearm"], chance: number, shots: number) => boolean: Whether a loaded firearm misfires as it fires; without a script, its misfire chance is rolled.
+Events:
+  volley.fired { firearm: Ids["firearm"], misfired: boolean, shots: number }: A loaded firearm fired or misfired.
+Operations:
+  { "op": "volley_unload", "firearm": "volley:musket" }: Clears a firearm's loading drill: it must be loaded again from the first step.
+Roots:
+  volley.shots, volley.steps.<firearm>: The drill: volley.shots, and volley.steps.<module:id> for each firearm's loading steps done.
+[exit 0]
+

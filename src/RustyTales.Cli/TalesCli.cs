@@ -423,7 +423,9 @@ internal static class TalesCli
 
         string path = Path.GetFullPath(parsed.Positionals[0], workingDirectory);
         List<string> searchDirectories = parsed.All("--modules").Select(directory => Path.GetFullPath(directory, workingDirectory)).ToList();
-        return ModuleSets.Load(path, searchDirectories, domains, ModuleSets.Extensions(parsed));
+        return command == "validate"
+            ? ModuleSets.LoadCompiled(path, searchDirectories, domains, ModuleSets.Extensions(parsed))
+            : ModuleSets.Load(path, searchDirectories, domains, ModuleSets.Extensions(parsed));
     }
 
     private static int Print(TextWriter output, string text)

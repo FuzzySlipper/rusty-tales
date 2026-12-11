@@ -1,0 +1,406 @@
+using System.Text;
+using System.Text.Json;
+using Jint;
+using Jint.Native;
+using Jint.Native.Object;
+using Jint.Runtime.Interop;
+using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Scripts;
+
+namespace RustyTales.Sdk.Scripts;
+
+/// <summary>
+/// The loaded modules' scripts, bound to the registered domains' script
+/// surface. Each call (a hook, an event, a timer) runs the module's compiled
+/// JavaScript in a fresh engine, calls the handler, and then applies what it
+/// asked for, in order: state it set, timers, operations and lines it said.
+/// A call that fails applies nothing and reports a <see cref="ScriptFailedFact"/>.
+/// </summary>
+public sealed class ScriptSet
+{
+    private readonly List<ModuleScriptsLoaded> _modules;
+
+    private readonly DomainRegistry _registry;
+
+    private ScriptSet(List<ModuleScriptsLoaded> modules, DomainRegistry registry)
+    {
+        _modules = modules;
+        _registry = registry;
+    }
+
+    /// <summary>The modules with scripts, in load order.</summary>
+    public IReadOnlyList<ModuleScriptsLoaded> Modules => _modules;
+
+    /// <summary>
+    /// Loads the compiled JavaScript of every module with <c>scripts</c>, runs
+    /// each once to learn the hooks, events and timers it handles, and checks
+    /// them against the registered surface. Problems name the module and file.
+    /// </summary>
+    public static ScriptSet Load(IReadOnlyList<ModuleManifest> modules, DomainRegistry registry, List<ModuleDiagnostic> problems)
+    {
+        List<ModuleScriptsLoaded> loaded = [];
+        Dictionary<string, string> hookOwners = new(StringComparer.Ordinal);
+        foreach (ModuleManifest manifest in modules)
+        {
+            if (manifest.Scripts is not ModuleScripts declared)
+            {
+                continue;
+            }
+
+            int before = problems.Count;
+            List<ScriptFile> files = [];
+            foreach (string source in declared.Files)
+            {
+                string compiled = ModuleScripts.CompiledPath(source);
+                if (!manifest.Source.Contains(source) && !manifest.Source.Contains(compiled))
+                {
+                    problems.Add(new ModuleDiagnostic("script.missing", $"The script {source} listed in \"scripts.files\" isn't in the module.", manifest.Id, manifest.ManifestPath, "$.scripts.files"));
+                }
+                else if (!manifest.Source.Contains(compiled))
+                {
+                    problems.Add(new ModuleDiagnostic("script.not-compiled", $"{source} has no compiled {compiled}. Run `tales module validate {manifest.Source.Location}` to typecheck and compile the module's scripts (it needs Node.js); a packed module carries them already.", manifest.Id, manifest.Source.PathOf(source)));
+                }
+                else
+                {
+                    files.Add(new ScriptFile(compiled, Encoding.UTF8.GetString(manifest.Source.Read(compiled))));
+                }
+            }
+
+            ScriptProgram? program = problems.Count == before ? ScriptProgram.Prepare(manifest.Id, manifest.Source.Location, files, problems) : null;
+            if (program is null)
+            {
+                continue;
+            }
+
+            ModuleScriptsLoaded module = new(manifest.Id, program, declared);
+            Engine engine = ScriptProgram.Open();
+            Handlers handlers = Handlers.Install(engine);
+            InstallRefusing(engine);
+            try
+            {
+                program.Run(engine);
+            }
+            catch (Exception error) when (ScriptProgram.Describe(error) is string reason)
+            {
+                problems.Add(new ModuleDiagnostic("script.load", $"Running the module's scripts failed: {reason}.", manifest.Id, manifest.Source.Location));
+                continue;
+            }
+
+            foreach (string hook in handlers.Hooks.Keys)
+            {
+                if (registry.ScriptHooks.All(registered => registered.Name != hook))
+                {
+                    problems.Add(new ModuleDiagnostic("script.unknown-hook", $"The scripts answer hook \"{hook}\", which no registered domain has. Hooks: {Names(registry.ScriptHooks.Select(h => h.Name))} (`tales schema scripts`).", manifest.Id, manifest.Source.Location));
+                }
+                else if (hookOwners.TryGetValue(hook, out string? owner))
+                {
+                    problems.Add(new ModuleDiagnostic("script.hook-twice", $"Hook \"{hook}\" is answered by {owner} already; one module answers a hook.", manifest.Id, manifest.Source.Location));
+                }
+                else
+                {
+                    hookOwners[hook] = manifest.Id;
+                    module.Hooks.Add(hook);
+                }
+            }
+
+            foreach (string scriptEvent in handlers.Events.Keys)
+            {
+                if (registry.ScriptEvents.All(registered => registered.Name != scriptEvent))
+                {
+                    problems.Add(new ModuleDiagnostic("script.unknown-event", $"The scripts handle event \"{scriptEvent}\", which no registered domain raises. Events: {Names(registry.ScriptEvents.Select(e => e.Name))} (`tales schema scripts`).", manifest.Id, manifest.Source.Location));
+                }
+                else
+                {
+                    module.Events.Add(scriptEvent);
+                }
+            }
+
+            module.Timers.UnionWith(handlers.Timers.Keys);
+            loaded.Add(module);
+        }
+
+        return new ScriptSet(loaded, registry);
+    }
+
+    /// <summary>The answer of the module that answers <paramref name="hook"/>, or null when none does or its script failed.</summary>
+    public Value? Decide(DomainContext context, string hook, IReadOnlyList<(string Name, Value Value)> input)
+    {
+        ModuleScriptsLoaded? module = _modules.FirstOrDefault(candidate => candidate.Hooks.Contains(hook));
+        if (module is null)
+        {
+            return null;
+        }
+
+        ScriptHook declared = _registry.ScriptHooks.First(registered => registered.Name == hook);
+        Value? answer = null;
+        Call(context, module, $"hook {hook}", handlers => handlers.Hooks[hook], (engine, handler, state) =>
+        {
+            JsValue result = engine.Invoke(handler, JsValue.Undefined, [Fields(engine, input), state]);
+            answer = ScriptValues.FromScript(result, declared.Returns, $"hook {hook}'s answer");
+        });
+        return answer;
+    }
+
+    /// <summary>Runs every module's handler of <paramref name="scriptEvent"/>, in load order.</summary>
+    public void Raise(DomainContext context, string scriptEvent, IReadOnlyList<(string Name, Value Value)> fields)
+    {
+        foreach (ModuleScriptsLoaded module in _modules.Where(candidate => candidate.Events.Contains(scriptEvent)))
+        {
+            Call(context, module, $"on {scriptEvent}", handlers => handlers.Events[scriptEvent], (engine, handler, state) =>
+                engine.Invoke(handler, JsValue.Undefined, [Fields(engine, fields), state]));
+        }
+    }
+
+    /// <summary>
+    /// Fires the timers due by <paramref name="untilMs"/>, earliest first (in the
+    /// order they were set when two are due together), module by module. A
+    /// timer set while they fire waits for a later call.
+    /// </summary>
+    public void RunTimers(DomainContext context, long untilMs)
+    {
+        ScriptState all = context.State.Get(ScriptsSection.Instance);
+        foreach (ModuleScriptsLoaded module in _modules)
+        {
+            ModuleScriptState state = all.Of(module.Id);
+            List<ScriptTimer> due = state.Timers.Where(timer => timer.AtMs <= untilMs).OrderBy(timer => timer.AtMs).ToList();
+            foreach (ScriptTimer timer in due)
+            {
+                state.Timers.Remove(timer);
+                if (module.Timers.Contains(timer.Name))
+                {
+                    Call(context, module, $"timer {timer.Name}", handlers => handlers.Timers[timer.Name], (engine, handler, scriptState) =>
+                        engine.Invoke(handler, JsValue.Undefined, [scriptState]));
+                }
+            }
+        }
+    }
+
+    /// <summary>The value of <paramref name="module"/>'s state field <paramref name="field"/>: what its scripts last set, else its declared start.</summary>
+    public static Value Field(DomainContext context, ModuleScriptsLoaded module, string field)
+    {
+        ModuleScriptState state = context.State.Get(ScriptsSection.Instance).Of(module.Id);
+        Value start = module.Declared.State.First(declared => declared.Name == field).Start;
+        return state.Fields.TryGetValue(field, out Value value) && value.Type == start.Type ? value : start;
+    }
+
+    private void Call(DomainContext context, ModuleScriptsLoaded module, string call, Func<Handlers, JsValue> handlerOf, Action<Engine, JsValue, JsValue> invoke)
+    {
+        List<Action> effects = [];
+        try
+        {
+            Engine engine = ScriptProgram.Open();
+            Handlers handlers = Handlers.Install(engine);
+            InstallCall(engine, context, module, effects);
+            module.Program.Run(engine);
+            invoke(engine, handlerOf(handlers), State(engine, context, module));
+        }
+        catch (Exception error) when (ScriptProgram.Describe(error) is string reason)
+        {
+            context.Emit(new ScriptFailedFact(module.Id, call, reason));
+            return;
+        }
+
+        foreach (Action effect in effects)
+        {
+            effect();
+        }
+    }
+
+    private void InstallCall(Engine engine, DomainContext context, ModuleScriptsLoaded module, List<Action> effects)
+    {
+        ModuleScriptState state = context.State.Get(ScriptsSection.Instance).Of(module.Id);
+        Function(engine, "set", 2, args =>
+        {
+            string field = Text(args, 0, "set's field");
+            (string Name, Value Start)? declared = module.Declared.State.FirstOrDefault(entry => entry.Name == field);
+            if (declared is null)
+            {
+                throw new ScriptValueException($"set(\"{field}\", ...) names no state field of {module.Id}; its fields are {Names(module.Declared.State.Select(entry => entry.Name))}");
+            }
+
+            Value value = ScriptValues.FromScript(Arg(args, 1), declared.Value.Start.Type, $"state field {field}");
+            effects.Add(() => state.Fields[field] = value);
+            return JsValue.Undefined;
+        });
+        Function(engine, "after", 2, args =>
+        {
+            double ms = Arg(args, 0).IsNumber() ? Arg(args, 0).AsNumber() : -1;
+            string name = Text(args, 1, "after's timer");
+            if (ms < 1 || ms != Math.Floor(ms) || ms > int.MaxValue)
+            {
+                throw new ScriptValueException($"after(ms, \"{name}\") takes a whole number of milliseconds, 1 or more, but the script gave {Arg(args, 0)}");
+            }
+
+            long at = context.NowMs + (long)ms;
+            effects.Add(() => state.Timers.Add(new ScriptTimer(at, name)));
+            return JsValue.Undefined;
+        });
+        Function(engine, "say", 1, args =>
+        {
+            string text = Text(args, 0, "say's text");
+            effects.Add(() => context.Emit(new ScriptSaidFact(module.Id, text)));
+            return JsValue.Undefined;
+        });
+        Function(engine, "op", 1, args =>
+        {
+            JsValue operation = Arg(args, 0);
+            string json = operation.IsObject() ? new Jint.Native.Json.JsonSerializer(engine).Serialize(operation).AsString() : "";
+            using JsonDocument document = JsonDocument.Parse(json.Length > 0 ? json : "null");
+            string name = document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("op", out JsonElement op) && op.ValueKind == JsonValueKind.String
+                ? op.GetString()!
+                : throw new ScriptValueException("op(...) takes an operation object like { op: \"<name>\", ... }");
+            ScriptOperation registered = _registry.ScriptOperations.FirstOrDefault(candidate => candidate.Shape.Name == name)
+                ?? throw new ScriptValueException($"op \"{name}\" isn't a registered operation; operations: {Names(_registry.ScriptOperations.Select(candidate => candidate.Shape.Name))}");
+            JsonElement fields = document.RootElement.Clone();
+            effects.Add(() => registered.Apply(context, fields));
+            return JsValue.Undefined;
+        });
+        Function(engine, "roll", 1, args =>
+        {
+            double sides = Arg(args, 0).IsNumber() ? Arg(args, 0).AsNumber() : 0;
+            if (sides < 1 || sides != Math.Floor(sides) || sides > int.MaxValue)
+            {
+                throw new ScriptValueException($"roll(sides) takes a whole number of sides, 1 or more, but the script gave {Arg(args, 0)}");
+            }
+
+            return JsNumber.Create(context.Dice.Roll(1, (int)sides));
+        });
+        Function(engine, "read", 1, args =>
+        {
+            string path = Text(args, 0, "read's path");
+            int dot = path.IndexOf('.', StringComparison.Ordinal);
+            ScriptRoot? root = dot > 0 ? _registry.ScriptRoots.FirstOrDefault(candidate => candidate.Name == path[..dot]) : null;
+            Value? value = root?.Read(context, path[(dot + 1)..]);
+            return value is Value found
+                ? ScriptValues.ToScript(found)
+                : throw new ScriptValueException($"read(\"{path}\") names nothing; roots: {Names(_registry.ScriptRoots.Select(candidate => candidate.Name + ".*"))}");
+        });
+        foreach (ScriptFunction function in _registry.ScriptFunctions)
+        {
+            Function(engine, function.Name, function.Parameters.Count, args =>
+            {
+                List<Value> values = [];
+                for (int index = 0; index < function.Parameters.Count; index++)
+                {
+                    values.Add(ScriptValues.FromScript(Arg(args, index), function.Parameters[index], $"{function.Name}'s argument {index + 1}"));
+                }
+
+                return ScriptValues.ToScript(function.Call(values));
+            });
+        }
+    }
+
+    /// <summary>At load, the top level may only register handlers: the effect functions refuse.</summary>
+    private static void InstallRefusing(Engine engine)
+    {
+        foreach (string name in new[] { "set", "after", "say", "op", "roll", "read" })
+        {
+            Function(engine, name, 0, _ => throw new ScriptValueException($"{name}() runs only inside a hook, event or timer handler, not at a script's top level"));
+        }
+    }
+
+    private static JsValue State(Engine engine, DomainContext context, ModuleScriptsLoaded module)
+    {
+        JsObject state = new(engine);
+        foreach ((string name, Value _) in module.Declared.State)
+        {
+            state.Set(name, ScriptValues.ToScript(Field(context, module, name)));
+        }
+
+        state.PreventExtensions();
+        Freeze(engine, state);
+        return state;
+    }
+
+    private static JsValue Fields(Engine engine, IReadOnlyList<(string Name, Value Value)> fields)
+    {
+        JsObject result = new(engine);
+        foreach ((string name, Value value) in fields)
+        {
+            result.Set(name, ScriptValues.ToScript(value));
+        }
+
+        Freeze(engine, result);
+        return result;
+    }
+
+    private static void Freeze(Engine engine, ObjectInstance value)
+    {
+        engine.Invoke(engine.Global.Get("Object").AsObject().Get("freeze"), JsValue.Undefined, [value]);
+    }
+
+    private static void Function(Engine engine, string name, int length, Func<JsValue[], JsValue> body)
+    {
+        engine.SetValue(name, new ClrFunction(engine, name, (_, args) => body(args), length));
+    }
+
+    private static JsValue Arg(JsValue[] args, int index) => index < args.Length ? args[index] : JsValue.Undefined;
+
+    private static string Text(JsValue[] args, int index, string what)
+    {
+        JsValue value = Arg(args, index);
+        return value.IsString() ? value.AsString() : throw new ScriptValueException($"{what} must be a string, but the script gave {value}");
+    }
+
+    private static string Names(IEnumerable<string> names)
+    {
+        List<string> list = names.ToList();
+        return list.Count == 0 ? "(none)" : string.Join(", ", list);
+    }
+
+    /// <summary>The handlers a module's scripts registered in one engine.</summary>
+    private sealed class Handlers
+    {
+        public Dictionary<string, JsValue> Hooks { get; } = new(StringComparer.Ordinal);
+
+        public Dictionary<string, JsValue> Events { get; } = new(StringComparer.Ordinal);
+
+        public Dictionary<string, JsValue> Timers { get; } = new(StringComparer.Ordinal);
+
+        public static Handlers Install(Engine engine)
+        {
+            Handlers handlers = new();
+            Register(engine, "hook", handlers.Hooks);
+            Register(engine, "on", handlers.Events);
+            Register(engine, "timer", handlers.Timers);
+            return handlers;
+        }
+
+        private static void Register(Engine engine, string name, Dictionary<string, JsValue> into)
+        {
+            Function(engine, name, 2, args =>
+            {
+                string key = Text(args, 0, $"{name}'s name");
+                JsValue handler = Arg(args, 1);
+                if (!handler.IsObject() || handler.AsObject() is not Jint.Native.Function.Function)
+                {
+                    throw new ScriptValueException($"{name}(\"{key}\", handler) needs a function as its handler");
+                }
+
+                if (!into.TryAdd(key, handler))
+                {
+                    throw new ScriptValueException($"{name}(\"{key}\", ...) is registered twice");
+                }
+
+                return JsValue.Undefined;
+            });
+        }
+    }
+}
+
+/// <summary>One module's loaded scripts and what they handle.</summary>
+public sealed class ModuleScriptsLoaded(string id, ScriptProgram program, ModuleScripts declared)
+{
+    public string Id => id;
+
+    public ScriptProgram Program => program;
+
+    public ModuleScripts Declared => declared;
+
+    public HashSet<string> Hooks { get; } = new(StringComparer.Ordinal);
+
+    public HashSet<string> Events { get; } = new(StringComparer.Ordinal);
+
+    public HashSet<string> Timers { get; } = new(StringComparer.Ordinal);
+}
