@@ -183,7 +183,7 @@ internal static class GameCommands
 
     /// <summary>Gameplay and table actions captured in <see cref="SessionRecorder"/> once a campaign is active.</summary>
     private static readonly HashSet<string> RecordedActions =
-        ["play", "reorder", "combat-control", "combat-mode", "combat-action", "combat-end-turn", "combat-decide", "continue", "save", "load", "chat", "pass-lead", "decide", "console", "debug-goto", "debug-event"];
+        ["play", "pause", "reorder", "combat-control", "combat-mode", "combat-action", "combat-end-turn", "combat-decide", "continue", "save", "load", "chat", "pass-lead", "decide", "console", "debug-goto", "debug-event"];
 
     /// <summary>Runs one <c>tales.command.v1</c> payload: <c>{ "action": ..., fields }</c>.</summary>
     public static void Run(GameSession session, IEngineContext engine, JsonElement payload, string source = "ui")
@@ -568,7 +568,8 @@ internal static class GameCommands
                         session.ToggleClockPaused();
                     }
 
-                    break;
+                    // Replays pause too, so a wait typed while paused passes nothing there either.
+                    return session.Runner is null ? [] : [session.ClockPaused ? "pause" : "resume"];
                 case "overlay":
                     session.SetOverlayOpen(payload.TryGetProperty("open", out JsonElement openEl) && openEl.ValueKind == JsonValueKind.True);
                     break;

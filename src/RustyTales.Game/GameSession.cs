@@ -1498,6 +1498,7 @@ internal sealed class GameSession(ModuleLibrary library)
     /// <summary>Runs one play command, including movement, search, door opening, event choices and status.</summary>
     public void Execute(IEngineContext engine, string command)
     {
+        _passedTime = false;
         Notes.Clear();
         LastRefusal = null;
         if (Screen == Screen.Combat)
@@ -1531,7 +1532,13 @@ internal sealed class GameSession(ModuleLibrary library)
 
         try
         {
-            Record(command, Runner!.Execute(command, DeterministicRandom.Shared));
+            CampaignRunner runner = Runner!;
+            bool passesTime = runner.PassesTime(command);
+            long before = runner.Step;
+            int remainderBefore = runner.State.Clock.RemainderMs;
+            Record(command, runner.Execute(command, DeterministicRandom.Shared));
+            Recorder.AddClockSteps((int)(runner.Step - before), runner.State.Clock.StepMs, runner.Step);
+            _passedTime = passesTime && (runner.Step != before || runner.State.Clock.RemainderMs != remainderBefore);
             SyncCombat(engine);
         }
         catch (RuleFailure failure)
@@ -1539,6 +1546,20 @@ internal sealed class GameSession(ModuleLibrary library)
             LastRefusal = Describe(failure.Diagnostic);
             Notes.Add(LastRefusal);
         }
+    }
+
+    private bool _passedTime;
+
+    /// <summary>
+    /// Whether the play command just run passed game time (<c>wait</c>, <c>tick</c>)
+    /// and moved the clock; the recorder writes the steps it ran, not its words,
+    /// and asks once.
+    /// </summary>
+    public bool TakePassedTime()
+    {
+        bool passed = _passedTime;
+        _passedTime = false;
+        return passed;
     }
 
     /// <summary>Changes the Core controller for one live combatant.</summary>

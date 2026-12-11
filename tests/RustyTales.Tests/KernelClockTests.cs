@@ -33,6 +33,16 @@ public sealed class KernelClockTests
     /// <summary>A command, then the time that passes before the next one.</summary>
     private readonly record struct Segment(string Command, int WaitMs);
 
+    /// <summary>A session whose waits are whole 30 Hz and 60 Hz frames (multiples of 100 ms).</summary>
+    private static readonly Segment[] FrameSession =
+    [
+        new("light tale:hill", 1000),
+        new("hold bellows", 300),
+        new("release bellows", 2100),
+        new("light tale:coast", 200),
+        new("light tale:hill", 1800),
+    ];
+
     private static readonly Segment[] Session =
     [
         new("light tale:hill", 1013),
@@ -50,18 +60,26 @@ public sealed class KernelClockTests
 
         (string facts, string save) whole = Run(campaign, (runner, ms) => runner.Advance(ms, DeterministicRandom.Shared));
         (string facts, string save) byMillisecond = Run(campaign, (runner, ms) => Chunks(ms, Enumerable.Repeat(1, ms)).SelectMany(chunk => runner.Advance(chunk, DeterministicRandom.Shared)).ToList());
-        (string facts, string save) at30Hz = Run(campaign, HostPattern(1.0 / 30.0));
-        (string facts, string save) at60Hz = Run(campaign, HostPattern(1.0 / 60.0));
         (string facts, string save) scripted = Run(campaign, (runner, ms) => runner.Execute($"wait {ms}ms", DeterministicRandom.Shared));
 
         Assert.Contains("Hill burns out", whole.facts, StringComparison.Ordinal);
         Assert.Contains("Coast burns out", whole.facts, StringComparison.Ordinal);
         Assert.Contains("\"remainder_ms\"", whole.save, StringComparison.Ordinal);
-        foreach ((string facts, string save) other in new[] { byMillisecond, at30Hz, at60Hz, scripted })
+        foreach ((string facts, string save) other in new[] { byMillisecond, scripted })
         {
             Assert.Equal(whole.facts, other.facts);
             Assert.Equal(whole.save, other.save);
         }
+
+        // Host frames: a whole number of 30 Hz and 60 Hz frames per wait, as the Engine admits them, no chunk cut short.
+        (string facts, string save) wholeFrames = Run(campaign, (runner, ms) => runner.Advance(ms, DeterministicRandom.Shared), FrameSession);
+        (string facts, string save) at30Hz = Run(campaign, HostFrames(30), FrameSession);
+        (string facts, string save) at60Hz = Run(campaign, HostFrames(60), FrameSession);
+        Assert.Contains("burns out", wholeFrames.facts, StringComparison.Ordinal);
+        Assert.Equal(wholeFrames.facts, at30Hz.facts);
+        Assert.Equal(wholeFrames.save, at30Hz.save);
+        Assert.Equal(wholeFrames.facts, at60Hz.facts);
+        Assert.Equal(wholeFrames.save, at60Hz.save);
     }
 
     [Fact]
@@ -182,18 +200,51 @@ public sealed class KernelClockTests
         Assert.Equal(ms, CampaignRunner.ParseDuration(text));
     }
 
-    [Fact]
-    public void HostStepsCarryWhatIsUnderAMillisecond()
+    [Theory]
+    [InlineData(15, 30, 500)]
+    [InlineData(30, 60, 500)]
+    [InlineData(30, 30, 1000)]
+    [InlineData(1, 30, 33)]
+    [InlineData(2, 30, 66)]
+    [InlineData(3, 30, 100)]
+    public void HostStepsAddUpExactly(int frames, int hertz, int ms)
     {
         HostSteps steps = new();
         int total = 0;
-        for (int i = 0; i < 30; i++)
+        for (int i = 0; i < frames; i++)
         {
-            total += steps.Milliseconds(1, 1.0 / 30.0);
+            total += steps.Milliseconds(1, 1.0 / hertz);
         }
 
-        Assert.Equal(999, total);
-        Assert.Equal(1, steps.Milliseconds(1, 1.0 / 30.0) - 33);
+        Assert.Equal(ms, total);
+    }
+
+    [Fact]
+    public void HalfASecondOfFramesAtEitherRateIsWait500ms()
+    {
+        using TempModules modules = new();
+        string campaign = DomainContractTests.WriteBeacons(modules, BurningBeacons, RealTime);
+        string Frames(int frames, int hertz)
+        {
+            (ModuleSet set, CampaignRunner runner) = Start(campaign);
+            runner.Execute("light tale:coast", DeterministicRandom.Shared);
+            HostSteps host = new();
+            List<PlayFact> facts = [];
+            for (int i = 0; i < frames; i++)
+            {
+                facts.AddRange(runner.Advance(host.Milliseconds(1, 1.0 / hertz), DeterministicRandom.Shared));
+            }
+
+            Assert.Equal(25, runner.Step);
+            Assert.Equal(0, runner.State.Clock.RemainderMs);
+            return Describe(facts) + "\n" + SaveFile.ToJson(runner.State, set);
+        }
+
+        (ModuleSet waitSet, CampaignRunner waited) = Start(campaign);
+        waited.Execute("light tale:coast", DeterministicRandom.Shared);
+        string byWait = Describe(waited.Execute("wait 500ms", DeterministicRandom.Shared)) + "\n" + SaveFile.ToJson(waited.State, waitSet);
+        Assert.Equal(byWait, Frames(15, 30));
+        Assert.Equal(byWait, Frames(30, 60));
     }
 
     [Fact]
@@ -241,11 +292,11 @@ public sealed class KernelClockTests
     }
 
     /// <summary>Runs <see cref="Session"/>, passing each wait to <paramref name="wait"/>; returns every fact and the final save.</summary>
-    private static (string Facts, string Save) Run(string campaign, Func<CampaignRunner, int, List<PlayFact>> wait)
+    private static (string Facts, string Save) Run(string campaign, Func<CampaignRunner, int, List<PlayFact>> wait, Segment[]? session = null)
     {
         (ModuleSet set, CampaignRunner runner) = Start(campaign);
         List<PlayFact> facts = [];
-        foreach (Segment segment in Session)
+        foreach (Segment segment in session ?? Session)
         {
             facts.AddRange(runner.Execute(segment.Command, DeterministicRandom.Shared));
             facts.AddRange(wait(runner, segment.WaitMs));
@@ -254,28 +305,25 @@ public sealed class KernelClockTests
         return (Describe(facts), SaveFile.ToJson(runner.State, set));
     }
 
-    /// <summary>A host's frames of <paramref name="stepSeconds"/>, turned to whole milliseconds, with the last frame cut to end on the wait.</summary>
-    private static Func<CampaignRunner, int, List<PlayFact>> HostPattern(double stepSeconds)
+    /// <summary>Feeds each wait as whole host frames at <paramref name="hertz"/>, one admitted step a frame, through one <see cref="HostSteps"/>.</summary>
+    private static Func<CampaignRunner, int, List<PlayFact>> HostFrames(int hertz)
     {
         HostSteps host = new();
         return (runner, ms) =>
         {
+            Assert.Equal(0, ms * hertz % 1000);
             List<PlayFact> facts = [];
-            foreach (int chunk in Chunks(ms, Frames(host, stepSeconds)))
+            int fed = 0;
+            for (int frame = 0; frame < ms * hertz / 1000; frame++)
             {
+                int chunk = host.Milliseconds(1, 1.0 / hertz);
+                fed += chunk;
                 facts.AddRange(runner.Advance(chunk, DeterministicRandom.Shared));
             }
 
+            Assert.Equal(ms, fed);
             return facts;
         };
-    }
-
-    private static IEnumerable<int> Frames(HostSteps host, double stepSeconds)
-    {
-        while (true)
-        {
-            yield return host.Milliseconds(1, stepSeconds);
-        }
     }
 
     private static IEnumerable<int> Chunks(int total, IEnumerable<int> sizes)

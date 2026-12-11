@@ -196,6 +196,24 @@ public sealed partial class CampaignRunner
         }
     }
 
+    /// <summary>
+    /// Whether <paramref name="command"/> passes game time (<c>wait</c>, or <c>tick</c>
+    /// in a real-time area). A recorder keeps the steps it runs rather than its
+    /// words, since a host's own time may have left part of a step before it.
+    /// </summary>
+    public bool PassesTime(string command)
+    {
+        if (_state.Ended || _state.PendingCombat is not null)
+        {
+            return false;
+        }
+
+        string[] words = command.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return words.Length > 0
+            && (words[0].Equals("wait", StringComparison.OrdinalIgnoreCase)
+                || (words[0].Equals("tick", StringComparison.OrdinalIgnoreCase) && EvaluateClock(_state.Area).IsRealTime));
+    }
+
     private List<PlayFact> Wait(int ms, ITalesRandom random)
     {
         if (!EvaluateClock(_state.Area).IsRealTime)

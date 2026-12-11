@@ -87,16 +87,17 @@ public sealed class KernelClock
 /// <summary>
 /// Turns a host's fixed steps (a whole number of steps of a fixed length in
 /// seconds, such as the Engine's admitted steps at 30 Hz) into whole
-/// milliseconds for <see cref="KernelClock"/>, carrying what's left under a
-/// millisecond as whole nanoseconds so nothing is lost between frames.
+/// milliseconds for <see cref="KernelClock"/>. It counts the steps and works the
+/// total out from the count, never from rounded step lengths, so 15 steps at
+/// 30 Hz and 30 at 60 Hz are both exactly 500 ms, as <c>wait 500ms</c> is.
 /// </summary>
 public sealed class HostSteps
 {
-    private const long NanosecondsPerMillisecond = 1_000_000;
+    private double _stepSeconds;
+    private long _steps;
+    private long _milliseconds;
 
-    private long _carryNs;
-
-    /// <summary>The whole milliseconds <paramref name="steps"/> host steps of <paramref name="stepSeconds"/> add up to, with earlier carry.</summary>
+    /// <summary>The whole milliseconds <paramref name="steps"/> more host steps of <paramref name="stepSeconds"/> add, with what earlier steps left under a millisecond.</summary>
     public int Milliseconds(uint steps, double stepSeconds)
     {
         if (steps == 0 || stepSeconds <= 0)
@@ -104,13 +105,43 @@ public sealed class HostSteps
             return 0;
         }
 
-        long stepNs = (long)Math.Round(stepSeconds * 1_000_000_000d);
-        _carryNs += steps * stepNs;
-        long ms = _carryNs / NanosecondsPerMillisecond;
-        _carryNs %= NanosecondsPerMillisecond;
-        return (int)ms;
+        if (stepSeconds != _stepSeconds)
+        {
+            // A new step length starts a new count; what the old one left under a millisecond is dropped.
+            _stepSeconds = stepSeconds;
+            _steps = 0;
+            _milliseconds = 0;
+        }
+
+        _steps += steps;
+        long total = TotalMilliseconds(_steps, stepSeconds);
+        int added = (int)(total - _milliseconds);
+        _milliseconds = total;
+        return added;
     }
 
-    /// <summary>Forgets the carry, for a new game.</summary>
-    public void Reset() => _carryNs = 0;
+    /// <summary>Forgets the count, for a new game.</summary>
+    public void Reset()
+    {
+        _stepSeconds = 0;
+        _steps = 0;
+        _milliseconds = 0;
+    }
+
+    /// <summary>
+    /// The whole milliseconds in <paramref name="steps"/> steps. At a whole
+    /// number of steps a second (30 Hz, 60 Hz) it is exact integer arithmetic;
+    /// any other rate rounds the product once, not each step.
+    /// </summary>
+    private static long TotalMilliseconds(long steps, double stepSeconds)
+    {
+        double rate = 1d / stepSeconds;
+        long hertz = (long)Math.Round(rate);
+        if (hertz > 0 && Math.Abs(rate - hertz) < 1e-6 * rate)
+        {
+            return steps * 1000 / hertz;
+        }
+
+        return (long)Math.Floor((steps * stepSeconds * 1000d) + 1e-6);
+    }
 }

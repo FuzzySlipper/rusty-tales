@@ -264,14 +264,14 @@ public sealed class HostedGameTests
             Thread.Sleep(10);
         }
 
-        Assert.Equal(19, host.Runner!.Step);
+        Assert.Equal(20, host.Runner!.Step); // twelve 30 Hz frames are exactly 400 ms
         Assert.Equal(0, guest.Runner!.Step);
 
         // The first grid beat (the archer shoots) changes the game, so it goes out.
         bool beat = false;
-        for (int frame = 0; frame < 4; frame++)
+        for (int frame = 0; frame < 4 && !beat; frame++)
         {
-            beat |= hostEngine.Call(engine => host.Update(engine, 1, 1.0 / 30.0, changed: false));
+            beat = hostEngine.Call(engine => host.Update(engine, 1, 1.0 / 30.0, changed: false));
         }
 
         Assert.True(beat);

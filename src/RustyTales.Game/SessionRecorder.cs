@@ -309,6 +309,14 @@ internal sealed class SessionRecorder
             return;
         }
 
+        // A wait typed in the Game that moved the clock went into the coalesced
+        // steps; its words would replay from a whole step where the Game started
+        // part of one in. One that didn't (paused, blocked) replays as it is.
+        if (session.TakePassedTime())
+        {
+            scriptLines = [];
+        }
+
         FlushWait(session);
         _seq++;
         CampaignState? state = session.Runner?.State;
@@ -379,15 +387,13 @@ internal sealed class SessionRecorder
                 if (payload.TryGetProperty("command", out JsonElement cmdEl) && cmdEl.ValueKind == JsonValueKind.String)
                 {
                     string cmd = cmdEl.GetString()!.Trim();
-                    if (cmd.Length == 0
-                        || cmd.Equals("pause", StringComparison.OrdinalIgnoreCase)
-                        || cmd.Equals("resume", StringComparison.OrdinalIgnoreCase)
-                        || cmd.Equals("unpause", StringComparison.OrdinalIgnoreCase))
+                    if (cmd.Length == 0)
                     {
                         return [];
                     }
 
-                    return [cmd];
+                    // The console's unpause is resume to the campaign's clock.
+                    return [cmd.Equals("unpause", StringComparison.OrdinalIgnoreCase) ? "resume" : cmd];
                 }
 
                 return [];

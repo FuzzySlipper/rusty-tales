@@ -389,12 +389,19 @@ neither. `hold <input>` names a continuous input every step sees in
 
 The Game turns the Engine's admitted steps (`AdmittedStepCount ×
 FixedDeltaSeconds`) into whole milliseconds with `HostSteps`, so its time
-follows held time, slow motion and inspection steps, not wall time. Pausing,
+follows held time, slow motion and inspection steps, not wall time.
+`HostSteps` counts steps and works the total out from the count (exactly, at
+a whole number of steps a second), so 15 frames at 30 Hz and 30 at 60 Hz are
+both 500 ms, as `wait 500ms` is. Pausing,
 or a menu, sheet or inventory over a real-time area, holds the Engine's
 gameplay time too (`IGameplayTimeService.Hold`, then `RunRealtime`). The
-`SessionRecorder` adds up the steps the Game ran on its own and writes them as
-one `wait <steps × step_ms>ms` record before the next command, so `tales
-replay export` gives a script that reaches every command at the same step.
+`SessionRecorder` adds up the steps the Game ran, on its own or for a
+`wait` or `tick` typed in it, and writes them as one `wait <steps ×
+step_ms>ms` record before the next command, so `tales replay export` gives a
+script that reaches every command at the same step; the typed command's own
+words are left out when it moved the clock, since they would replay from a
+whole step where the Game started part of one in. `pause` and `resume` are
+recorded, so a wait typed while paused replays as one.
 Each record carries the step it applied at (`step`).
 
 Publishing follows facts. `GameSession.Update` runs the clock on an

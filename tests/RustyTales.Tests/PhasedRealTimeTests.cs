@@ -676,6 +676,7 @@ public sealed class PhasedRealTimeTests
         string? logPath = null;
         List<string> gameFacts = [];
         long gameStep = 0;
+        List<(string Command, long Step)> commandSteps = [];
 
         using (EngineTestHost host = EngineTestHost.Create())
         {
@@ -692,6 +693,17 @@ public sealed class PhasedRealTimeTests
 
                 Assert.True(session.Recorder.Active);
                 logPath = session.Recorder.LogPath;
+
+                // One 30 Hz frame leaves part of a step (33 ms: step 1, 13 ms over); a typed wait then
+                // finishes it (step 2, 3 ms over), and a wait typed while paused passes nothing.
+                Assert.False(session.AdvanceClock(engine, 1, 1.0 / 30.0));
+                Assert.Equal(13, session.Runner!.State.Clock.RemainderMs);
+                Input(session, engine, """{"action":"play","command":"wait 10ms"}""");
+                Assert.Equal(2, session.Runner.Step);
+                Input(session, engine, """{"action":"pause","paused":true}""");
+                Input(session, engine, """{"action":"play","command":"wait 1s"}""");
+                Input(session, engine, """{"action":"pause","paused":false}""");
+                Assert.Equal(2, session.Runner.Step);
 
                 // 30 Hz frames, a shot between steps, a pause the Engine holds, then 60 Hz frames.
                 for (int i = 0; i < 17; i++)
@@ -713,6 +725,10 @@ public sealed class PhasedRealTimeTests
                 Frames(session, engine, 47);
                 session.Recorder.Flush(session);
 
+                commandSteps = session.Recorder.Entries
+                    .Where(entry => entry.Action != "wait" && entry.Accepted && entry.ScriptLines.Count > 0)
+                    .Select(entry => (entry.ScriptLines[0], entry.Step!.Value))
+                    .ToList();
                 gameStep = session.Runner!.Step;
                 gameFacts = session.Log.Where(line => !line.StartsWith("> ", StringComparison.Ordinal)).ToList();
                 Assert.Contains(session.Recorder.Entries, entry => entry.Action == "wait" && entry.Step == 0);
@@ -726,7 +742,28 @@ public sealed class PhasedRealTimeTests
         using JsonDocument export = JsonDocument.Parse(exportOut.ToString());
         List<string> partyFiles = export.RootElement.GetProperty("partyFiles").EnumerateArray().Select(file => file.GetString()!).ToList();
         string script = File.ReadAllText(scriptPath);
-        Assert.Contains("wait 560ms\nshoot 4 skel_archer\nwait 1780ms\n", script.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        // Every command the Game took is reached at the same step by the exported waits (20 ms steps).
+        List<(string Command, long Step)> replaySteps = [];
+        long replayMs = 0;
+        bool paused = false;
+        foreach (string line in script.ReplaceLineEndings("\n").Split('\n').Where(line => line.Length > 0 && !line.StartsWith('#')))
+        {
+            paused = line == "pause" || (paused && line != "resume");
+            if (line.StartsWith("wait ", StringComparison.Ordinal) && !paused)
+            {
+                int ms = CampaignRunner.ParseDuration(line[5..])!.Value;
+                Assert.Equal(0, ms % 20);
+                replayMs += ms;
+            }
+            else
+            {
+                replaySteps.Add((line, replayMs / 20));
+            }
+        }
+
+        Assert.Equal(commandSteps, replaySteps);
+        Assert.Equal([("pause", 2L), ("wait 1s", 2L), ("resume", 2L)], replaySteps.Take(3));
+        Assert.Equal(("shoot 4 skel_archer", 30L), replaySteps[3]); // 18 frames are 600 ms: 30 steps
         Assert.DoesNotContain("tick", script, StringComparison.Ordinal);
 
         using StringWriter playOut = new();
