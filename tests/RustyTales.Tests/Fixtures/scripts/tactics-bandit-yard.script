@@ -1,0 +1,33 @@
+# The skirmish's bandit yard (tactics-skirmish/bandit_yard.json): a lone bandit is struck until it is
+# defeated, then a group of three brigands that moves as one body closes in; its members take
+# turns with their cudgels and fall one by one.
+# From the hedge, the interactable cells lead to the ridge, the orchard and on to the yard.
+interact
+interact
+interact
+members
+# Two javelins bring the bandit down; its purse spills (its on_defeat event).
+act javelin hale
+act javelin pike
+wait 1s
+members
+# The spear line walks up; the brigands notice it and come on.
+forward
+wait 600ms
+forward
+wait 600ms
+forward
+wait 600ms
+forward
+wait 1500ms
+members
+# Spears: each blow fells the brigand at the front of the group.
+act spear hale
+wait 650ms
+members
+act spear pike
+wait 600ms
+act spear rook
+wait 1s
+members
+bodies

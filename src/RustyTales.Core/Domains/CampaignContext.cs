@@ -50,6 +50,14 @@ public sealed class CampaignContext(CampaignRunner runner, DiceRoller? dice, Lis
     /// <summary>Runs the operations at <paramref name="path"/> of <paramref name="owner"/> on a party member, with item the copy in its equipment slot <paramref name="itemSlot"/>.</summary>
     public void RunOperations(Definition owner, string path, Character member, int? itemSlot) => runner.TacticalOperations(owner, path, member, itemSlot, Dice, FactList);
 
+    /// <summary>
+    /// Runs <paramref name="owner"/>'s operations at <paramref name="path"/> on a monster member
+    /// (<paramref name="monster"/>, with <paramref name="member"/>'s lasting state); returns
+    /// whether that leaves it down, by the combat's defeated rule (marking it so).
+    /// </summary>
+    public bool RunOperations(Definition owner, string path, Definition monster, ActorCombatantMember member) =>
+        runner.TacticalMemberOperations(owner, path, monster, member, Dice, FactList);
+
     /// <summary>Presses or releases <paramref name="area"/>'s weighted plates for what now stands on them.</summary>
     public void PressPlates(Definition area) => runner.Puzzles.SyncWeightedTriggers(area, Dice, FactList);
 

@@ -49,7 +49,7 @@ public static class TacticsTypes
 
     public static DefinitionType Tactics { get; } = new(
         "tactics",
-        "Turns an area with a real-time clock into a tactical area: the bodies in it, where each starts, and which the player moves. Its party body stands where the party stands and the movement verbs (forward, back, left, right, strafe, step, turn, dodge) drive it with timed moves; a single avatar is a party of one. Other bodies stand still, walk a route, or act on their own with a behavior.",
+        "Turns an area with a real-time clock into a tactical area: the bodies in it, where each starts, and which the player moves. Its party body stands where the party stands and the movement verbs (forward, back, left, right, strafe, step, turn, dodge) drive it with timed moves; a single avatar is a party of one. Other bodies stand still, walk a route, or act on their own with a behavior; a body's members (monsters) are what a hit lands on, and when all of them are down the body is defeated.",
         [
             new("area", new ReferenceKind("area"), true, "The area, which needs a real-time clock."),
             new("bodies", new ListKind(new ObjectKind(
@@ -63,6 +63,9 @@ public static class TacticsTypes
                 new("facing", FacingKind, false, "Its starting facing (default north)."),
                 new("route", new ListKind(CellKind), false, "A loop of cells it walks when it isn't moving, starting with at; each cell is next to the one before, and the last next to the first. With a behavior, it walks it only while patrolling."),
                 TacticsBehaviors.PlacementBehavior,
+                TacticsMembers.PlacementMembers,
+                TacticsMembers.PlacementOnDefeat,
+                TacticsMembers.PlacementFormation,
             ])), true, "The bodies, in the order they are placed."),
         ],
         """{ "type": "tactics", "id": "crypt", "area": "crypt", "bodies": [ { "id": "party", "body": "party", "party": true }, { "id": "skel", "body": "skeleton", "at": [3, 1], "facing": "west", "route": [[3, 1], [2, 1]] } ] }""");
@@ -168,7 +171,14 @@ public sealed record BodyPlacement(
     (int X, int Y)? At,
     Facing Facing,
     IReadOnlyList<(int X, int Y)> Route,
-    IDefinition? Behavior = null);
+    IDefinition? Behavior = null,
+    IReadOnlyList<MemberPlacement>? Members = null,
+    IDefinition? OnDefeat = null,
+    IDefinition? Formation = null)
+{
+    /// <summary>The members a body that isn't the party names; none for the party body and for a body that acts as itself.</summary>
+    public IReadOnlyList<MemberPlacement> Members { get; } = Members ?? [];
+}
 
 /// <summary>The tactics an area declares, read: its bodies and where they start.</summary>
 public sealed class TacticsArea
@@ -230,7 +240,10 @@ public sealed class TacticsArea
                 entry.TryGetProperty("at", out JsonElement at) ? (at[0].GetInt32(), at[1].GetInt32()) : null,
                 facing,
                 entry.TryGetProperty("route", out JsonElement route) ? route.EnumerateArray().Select(cell => (cell[0].GetInt32(), cell[1].GetInt32())).ToList() : [],
-                entry.TryGetProperty("behavior", out _) ? definitions.Reference(tactics, $"$.bodies[{index}].behavior") : null));
+                entry.TryGetProperty("behavior", out _) ? definitions.Reference(tactics, $"$.bodies[{index}].behavior") : null,
+                TacticsMembers.Read(definitions, tactics, entry, index, entry.GetProperty("id").GetString()!),
+                entry.TryGetProperty("on_defeat", out _) ? definitions.Reference(tactics, $"$.bodies[{index}].on_defeat") : null,
+                entry.TryGetProperty("formation", out _) ? definitions.Reference(tactics, $"$.bodies[{index}].formation") : null));
             index++;
         }
 

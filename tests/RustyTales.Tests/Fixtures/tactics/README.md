@@ -37,6 +37,13 @@ copy no published rules, text or tables.
   past the ridge, where a warden patrols, notices the squad, chases it and
   searches behind a thicket) and `tactics-crawler/ossuary.json` (an ossuary
   past the corridor, where a bone sniper holds its range and a rat flees).
+- Members (11585), in their own files: `tactics-rules/members.json`
+  (monsters, the spear line and lantern crew party bodies, a bandit, the
+  brigands, a ghoul, a rat pack, their actions and behaviors, a brigand
+  formation and on_defeat events), `tactics-skirmish/bandit_yard.json` (a
+  bandit yard past the orchard: a lone bandit and three brigands as one body) and
+  `tactics-crawler/catacomb.json` (a catacomb past the ossuary: a lone
+  ghoul and three tomb rats as one body).
 
 Scripts: `tactics-crawler.script` (movement), `tactics-crawler-actions.script`
 and `tactics-skirmish.script` (actions); `tactics-corridor.script` and
@@ -44,7 +51,7 @@ and `tactics-skirmish.script` (actions); `tactics-corridor.script` and
 `tactics-skirmish-formation.script` (formations); `tactics-orchard.script` and
 `tactics-ossuary.script` (behaviors); `tactics-crawler-blows.script` and
 `tactics-skirmish-blows.script` (blows from every side, cast through the
-board).
+board); `tactics-bandit-yard.script` and `tactics-catacomb.script` (members).
 
 Each later slice extends these modules and their golden transcripts
 (`tests/RustyTales.Tests/Golden/tactics-*.txt`) and scripts

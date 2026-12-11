@@ -1,0 +1,31 @@
+# The crawler's catacomb (tactics-crawler/catacomb.json): a lone ghoul is struck until it is
+# defeated, then a pack of three tomb rats that moves as one body swarms the crew; the rats
+# take turns gnawing and fall one by one.
+# From the crypt's stairs, the interactable cells lead to the corridor, the ossuary and on to the catacomb.
+interact
+interact
+interact
+members
+# Three javelins bring the ghoul down; it crumbles (its on_defeat event).
+act javelin 1
+act javelin 2
+wait 1s
+act javelin 1
+wait 1s
+members
+# The crew walks in; the rats notice it and swarm.
+forward
+wait 500ms
+forward
+wait 2s
+members
+# Spears: each thrust fells the rat at the front of the pack.
+act spear 2
+wait 450ms
+members
+act spear 1
+wait 600ms
+act spear 2
+wait 1s
+members
+bodies

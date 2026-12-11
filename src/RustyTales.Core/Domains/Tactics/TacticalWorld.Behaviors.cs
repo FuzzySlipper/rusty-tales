@@ -162,8 +162,19 @@ internal sealed partial class TacticalWorld
     {
         (int X, int Y)? goal = Goal(mind, foes);
         TacticalBody? target = foes.Any(foe => foe.Body == mind.Target) ? Body(mind.Target!) : null;
-        if (body.Motion is not null || Acting(body))
+        if (body.Motion is not null)
         {
+            return;
+        }
+
+        if (Acting(body))
+        {
+            // While one member acts the body holds still, but another may join in.
+            if (state.Do is "chase" or "retreat" or "hold_range")
+            {
+                TryAct(body, state, target);
+            }
+
             return;
         }
 
@@ -239,7 +250,7 @@ internal sealed partial class TacticalWorld
     /// <summary>Whether the body's actor is in the middle of an action.</summary>
     private bool Acting(TacticalBody body) => body.Actors.Values.Any(actor => actor.Action is not null);
 
-    /// <summary>Starts the state's act on <paramref name="target"/>; whether it started.</summary>
+    /// <summary>Starts the state's act on <paramref name="target"/> by the first of the body's standing members that can; whether one did.</summary>
     private bool TryAct(TacticalBody body, BehaviorState state, TacticalBody? target)
     {
         if (state.Act is not string act || target is null || ActionsOf(body).FirstOrDefault(action => action.Id == act) is not TimedAction action)
@@ -247,7 +258,18 @@ internal sealed partial class TacticalWorld
             return false;
         }
 
-        return StartAction(ActorsOf(body)[0], action, at: target.Id) is null;
+        // Its standing members not already acting, in the order its placement lists them, each
+        // try in turn until one starts (one cooling down lets the next act); with formations as boards, only
+        // those the reach cast allows.
+        foreach (Actor actor in ActorsOf(body).Where(actor => !actor.Down && body.Actors.GetValueOrDefault(actor.Id)?.Action is null))
+        {
+            if (StartAction(actor, action, at: target.Id) is null)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Turns <paramref name="body"/> toward <paramref name="goal"/> along the axis it is farther along.</summary>

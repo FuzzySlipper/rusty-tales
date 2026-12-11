@@ -1,3 +1,4 @@
+using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Kernel.Expressions;
@@ -14,16 +15,34 @@ namespace RustyTales.Core.Domains.Tactics;
 /// </summary>
 internal sealed partial class TacticalWorld
 {
-    /// <summary>One actor: a party member of the party body (<see cref="Member"/>), or a body acting as itself.</summary>
-    internal sealed record Actor(TacticalBody Body, string Id, string Name, Character? Member);
+    /// <summary>
+    /// One actor: a party member of the party body (<see cref="Member"/>), a monster member of
+    /// another body (<see cref="Fighter"/>), or a body with no members acting as itself.
+    /// </summary>
+    internal sealed record Actor(TacticalBody Body, string Id, string Name, Character? Member, ActorCombatantMember? Fighter = null)
+    {
+        /// <summary>Whether the actor is a member who is down.</summary>
+        public bool Down => Member?.Durable.Defeated ?? Fighter?.Defeated ?? false;
+    }
 
-    /// <summary>The actors of <paramref name="body"/>, in order: the party's members for the party body, else the body itself.</summary>
+    /// <summary>The actors of <paramref name="body"/>, in order: the party's members for the party body, a body's own members, else the body itself.</summary>
     public IReadOnlyList<Actor> ActorsOf(TacticalBody body)
     {
         BodyPlacement placement = PlacementOf(body);
-        return placement.Party
-            ? Campaign.Party.Select(member => new Actor(body, member.Name, member.Name, member)).ToList()
-            : [new Actor(body, body.Id, placement.Name, null)];
+        if (placement.Party)
+        {
+            return Campaign.Party.Select(member => new Actor(body, member.Name, member.Name, member)).ToList();
+        }
+
+        if (placement.Members.Count > 0)
+        {
+            return placement.Members
+                .Where(member => body.Members.ContainsKey(member.Id))
+                .Select(member => new Actor(body, member.Id, member.Name, null, body.Members[member.Id]))
+                .ToList();
+        }
+
+        return [new Actor(body, body.Id, placement.Name, null)];
     }
 
     /// <summary>The actions <paramref name="body"/>'s actors may take.</summary>
@@ -213,7 +232,7 @@ internal sealed partial class TacticalWorld
     {
         slot = null;
         item = null;
-        if (actor.Member is Character down && down.Durable.Defeated)
+        if (actor.Down)
         {
             return "down";
         }

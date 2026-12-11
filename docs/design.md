@@ -1110,6 +1110,23 @@ play` feeds it `wait <duration>` (`tick [n]` runs to the next grid beat), and
 `pause`, `resume`, `hold <input>` and `release` work the same in both. A
 command applies at the step boundary the clock has reached.
 
+In a tactical area every body that fights has members, and a hit lands on one
+of them. The party body's members are the party. Any other body names its
+members in its placement (`members`): each is a monster, with the tracks,
+conditions and casts a hostile pack member has (the same
+`ActorCombatantMember` shape), saved with the body in the tactics section. A
+lone monster is a body of one member; a group that moves and fights as one is
+a body of several, each its own actor with its own timeline, and a body with
+no members (a thicket, a cart) acts as itself and has nothing a hit can hurt.
+A member is down when the combat's defeated rule holds for it after a hit;
+when the last is down the body is defeated: it leaves the area for good and
+its `on_defeat` event runs. One behavior drives a group (one mind), and its
+standing members act for it in the order the placement lists them. What still
+sets the party body apart: only it takes held input and the party's commands,
+its members belong to the roster and the save's party section, and its
+formation is the campaign's, where another body names its own in its
+placement.
+
 Outside turn-based combat, a campaign may name a party `formation`: a board
 of ranks and files with named positions the members hold. A draft is planned
 apart from the committed formation (`formation place`, `preview`, `cancel`)

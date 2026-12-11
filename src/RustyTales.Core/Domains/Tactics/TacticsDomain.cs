@@ -81,7 +81,7 @@ public sealed class TacticsDomain : ITalesDomain
         domain.Fact("bodies", "Where every body of the area stands, and what each is doing (the bodies command).");
         domain.Fact("action_phase", "An actor's timed action enters a phase (windup, commit, effect, recovery): start_ms and duration_ms in game milliseconds, and whether it is a follow-up.");
         domain.Fact("action_done", "An actor's timed action finished its recovery at at_ms.");
-        domain.Fact("action_interrupted", "An actor's timed action was cut short in a phase (cause: action, knockback, event, order or item); it has no further effect.");
+        domain.Fact("action_interrupted", "An actor's timed action was cut short in a phase (cause: action, knockback, event, order, item, or down when its member fell); it has no further effect.");
         domain.Fact("readiness", "What each actor is doing, and which of its actions it may start now or why not (the ready command).");
         domain.HookPoint(TacticsHooks.Interrupt);
         domain.HookPoint(TacticsHooks.FollowUp);
@@ -91,6 +91,7 @@ public sealed class TacticsDomain : ITalesDomain
         TacticsTargeting.Register(domain);
         TacticsFormations.Register(domain);
         TacticsBehaviors.Register(domain);
+        TacticsMembers.Register(domain);
     }
 
     private static JsonNode? Project(CampaignContext context)

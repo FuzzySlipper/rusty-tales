@@ -140,6 +140,12 @@ public sealed class TacticalBody(string id)
     /// <summary>What it remembers when it runs a behavior; null until it first thinks.</summary>
     public BehaviorMind? Mind { get; set; }
 
+    /// <summary>The lasting state of its members (a body that isn't the party), by member ID: tracks, conditions, casts and whether each is down.</summary>
+    public SortedDictionary<string, Campaigns.ActorCombatantMember> Members { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>For a body whose placement names a formation: the position each member holds, by member ID.</summary>
+    public SortedDictionary<string, string> Places { get; } = new(StringComparer.Ordinal);
+
     /// <summary>
     /// Its actors' timelines: by party member name for the party body, by the
     /// body's own ID for any other body. An actor appears once it has acted.
@@ -160,6 +166,9 @@ public sealed partial class TacticsState
     /// <summary>The next waiting body's place in the queue.</summary>
     public long NextWait { get; set; }
 
+    /// <summary>The bodies defeated for good, by area qualified ID: they are never placed again.</summary>
+    public SortedDictionary<string, SortedSet<string>> Defeated { get; } = new(StringComparer.Ordinal);
+
     /// <summary>The game time the domain is working at (a command's step boundary, a clock step's start or a commit). Not saved: set before every use.</summary>
     internal long NowMs { get; set; }
 
@@ -177,9 +186,9 @@ public sealed partial class TacticsState
 
 /// <summary>
 /// <c>{ "areas": { "&lt;area&gt;": { "&lt;body&gt;": { "at": [x, y], "facing", "slots": [...],
-/// "route_next"?, "wait"?, "actors"?: { "&lt;actor&gt;": { "action"?: { "id", "phase", "phase_start_ms",
+/// "route_next"?, "wait"?, "members"?: { "&lt;member&gt;": { tracks, conditions, ... } }, "places"?: { "&lt;member&gt;": position }, "actors"?: { "&lt;actor&gt;": { "action"?: { "id", "phase", "phase_start_ms",
 /// "durations_ms": [4], "item_slot"?, "follow_up"?, "target"? }, "cooldowns"?: { "&lt;action&gt;": ms }, "ready_ms"? } }, "motion"?: { "kind", "to": [x, y], "facing", "slots", "start_ms", "end_ms" } } } },
-/// "next_wait"?, "projectiles"?: [ see <see cref="Projectile"/> ], "next_projectile"? }</c>.
+/// "next_wait"?, "defeated"?: { "&lt;area&gt;": [ body IDs ] }, "projectiles"?: [ see <see cref="Projectile"/> ], "next_projectile"? }</c>.
 /// </summary>
 public sealed partial class TacticsSection : StateSection<TacticsState>
 {
@@ -215,6 +224,7 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
 
                 WriteActors(writer, body);
                 WriteMind(writer, body);
+                WriteMembers(writer, body);
                 if (body.Motion is BodyMotion motion)
                 {
                     writer.WriteStartObject("motion");
@@ -239,6 +249,7 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
             writer.WriteNumber("next_wait", state.NextWait);
         }
 
+        WriteDefeated(writer, state);
         WriteProjectiles(writer, state);
     }
 
@@ -286,6 +297,7 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
                 if (ReadBody(entry.Name, entry.Value, path, context) is TacticalBody body)
                 {
                     KeepMind(body, setup.Placement(entry.Name)!, path, context);
+                    ReadMembers(body, entry.Value, setup.Placement(entry.Name)!, path, context);
                     bodies[body.Id] = body;
                 }
             }
@@ -293,6 +305,7 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
             state.Areas[area.Name] = bodies;
         }
 
+        ReadDefeated(json, state, context);
         ReadProjectiles(json, state, context);
         return state;
     }

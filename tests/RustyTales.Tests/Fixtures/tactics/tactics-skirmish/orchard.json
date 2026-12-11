@@ -12,7 +12,8 @@
       "|                    |",
       "+--+--+--+--+--+--+--+"
     ],
-    "entries": { "gate": { "at": [0, 2], "facing": "east" } }
+    "entries": { "gate": { "at": [0, 2], "facing": "east" } },
+    "cells": [ { "at": [0, 2], "interact": true, "event": "to_bandit_yard" } ]
   },
   {
     "type": "tactics",

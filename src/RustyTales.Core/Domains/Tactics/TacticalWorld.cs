@@ -40,6 +40,7 @@ internal sealed partial class TacticalWorld
         _bodies = bodies;
         Place();
         SyncParty();
+        Muster();
     }
 
     public TacticsArea Setup { get; }
@@ -325,7 +326,7 @@ internal sealed partial class TacticalWorld
     {
         foreach (BodyPlacement placement in Setup.Placements)
         {
-            if (_bodies.ContainsKey(placement.Id))
+            if (_bodies.ContainsKey(placement.Id) || Defeated(placement.Id))
             {
                 continue;
             }

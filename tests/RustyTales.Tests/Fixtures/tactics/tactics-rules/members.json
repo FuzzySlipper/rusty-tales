@@ -1,0 +1,84 @@
+[
+  { "type": "monster", "id": "bandit", "name": "Bandit", "tracks": { "hp": "4" }, "actions": [], "xp": 10 },
+  { "type": "monster", "id": "brigand", "name": "Brigand", "tracks": { "hp": "2" }, "actions": [], "xp": 5 },
+  { "type": "monster", "id": "ghoul", "name": "Ghoul", "tracks": { "hp": "6" }, "actions": [], "xp": 15 },
+  { "type": "monster", "id": "tomb_rat", "name": "Tomb rat", "tracks": { "hp": "2" }, "actions": [], "xp": 2 },
+  { "type": "body", "id": "spear_line", "name": "The spear line", "size": 4, "faction": "party", "step_ms": 500, "turn_ms": 250, "actions": ["javelin", "spear"] },
+  { "type": "body", "id": "lantern_crew", "name": "The lantern crew", "size": 4, "faction": "party", "step_ms": 400, "turn_ms": 200, "actions": ["javelin", "spear"] },
+  { "type": "body", "id": "bandit", "name": "Bandit", "size": 1, "faction": "raiders", "step_ms": 450, "turn_ms": 150 },
+  { "type": "body", "id": "brigands", "name": "Brigands", "size": 4, "faction": "raiders", "step_ms": 500, "turn_ms": 200, "actions": ["brigand_cudgel"] },
+  { "type": "body", "id": "ghoul", "name": "Ghoul", "size": 2, "faction": "dead", "step_ms": 700, "turn_ms": 300 },
+  { "type": "body", "id": "rat_pack", "name": "Rat pack", "size": 2, "faction": "dead", "step_ms": 300, "turn_ms": 100, "actions": ["gnaw"] },
+  {
+    "type": "timed_action",
+    "id": "javelin",
+    "name": "Javelin",
+    "windup_ms": "300",
+    "effect_ms": "50",
+    "recovery_ms": "300",
+    "target": { "shape": "line", "range": 5, "cell_ms": 100 },
+    "hit": [ { "op": "damage", "amount": "2", "track": "hp" } ]
+  },
+  {
+    "type": "timed_action",
+    "id": "spear",
+    "name": "Spear",
+    "windup_ms": "200",
+    "effect_ms": "50",
+    "recovery_ms": "250",
+    "target": { "shape": "line", "range": 1 },
+    "hit": [ { "op": "damage", "amount": "2", "track": "hp" } ]
+  },
+  {
+    "type": "timed_action",
+    "id": "brigand_cudgel",
+    "name": "Cudgel",
+    "windup_ms": "400",
+    "effect_ms": "50",
+    "recovery_ms": "600",
+    "target": { "shape": "line", "range": 1 },
+    "hit": [ { "op": "damage", "amount": "1", "track": "hp" } ]
+  },
+  {
+    "type": "timed_action",
+    "id": "gnaw",
+    "name": "Gnaw",
+    "windup_ms": "200",
+    "effect_ms": "50",
+    "recovery_ms": "400",
+    "target": { "shape": "line", "range": 1 },
+    "hit": [ { "op": "damage", "amount": "1", "track": "hp" } ]
+  },
+  {
+    "type": "tactical_behavior",
+    "id": "brawl",
+    "name": "Brawl",
+    "think_ms": 100,
+    "start": "wait",
+    "states": {
+      "wait": { "do": "alert", "to": [ { "state": "fight", "when": "behavior.foes_seen > 0 and behavior.distance <= 3" } ] },
+      "fight": { "do": "chase", "act": "brigand_cudgel" }
+    }
+  },
+  {
+    "type": "tactical_behavior",
+    "id": "swarm",
+    "name": "Swarm",
+    "think_ms": 100,
+    "start": "wait",
+    "states": {
+      "wait": { "do": "alert", "to": [ { "state": "bite", "when": "behavior.foes_seen > 0" } ] },
+      "bite": { "do": "chase", "act": "gnaw" }
+    }
+  },
+  {
+    "type": "formation",
+    "id": "brigand_wedge",
+    "name": "Brigand wedge",
+    "ranks": 2,
+    "files": 2,
+    "positions": [ { "id": "point", "rank": 0, "file": 0 }, { "id": "left", "rank": 1, "file": 0 }, { "id": "right", "rank": 1, "file": 1 } ]
+  },
+  { "type": "event", "id": "bandit_purse", "kind": "text", "text": "The bandit's purse spills a handful of coins." },
+  { "type": "event", "id": "ghoul_falls", "kind": "text", "text": "The ghoul crumbles into the grave dirt." }
+]

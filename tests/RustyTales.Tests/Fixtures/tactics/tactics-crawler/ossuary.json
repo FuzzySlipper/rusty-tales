@@ -12,7 +12,8 @@
       "|                    |",
       "+--+--+--+--+--+--+--+"
     ],
-    "entries": { "arch": { "at": [0, 1], "facing": "east" } }
+    "entries": { "arch": { "at": [0, 1], "facing": "east" } },
+    "cells": [ { "at": [0, 1], "interact": true, "event": "to_catacomb" } ]
   },
   {
     "type": "tactics",

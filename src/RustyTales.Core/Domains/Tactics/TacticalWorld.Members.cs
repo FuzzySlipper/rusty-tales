@@ -1,26 +1,86 @@
+using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
+using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
+using RustyTales.Kernel.Definitions;
+using RustyTales.Kernel.Random;
+using RustyTales.Core.Rules;
 
 namespace RustyTales.Core.Domains.Tactics;
 
-/// <summary>A body's members: who a hit lands on.</summary>
+/// <summary>
+/// A body's members: who a hit lands on, who falls, and when a body is defeated. The party
+/// body's members are the party; another body's are the monsters its placement names, each
+/// with lasting state saved with the body. A body with no members acts as itself.
+/// </summary>
 internal sealed partial class TacticalWorld
 {
+    /// <summary>Whether <paramref name="id"/> was defeated in this area: it is never placed again.</summary>
+    private bool Defeated(string id) => _state.Defeated.TryGetValue(Area.QualifiedId, out SortedSet<string>? defeated) && defeated.Contains(id);
+
+    /// <summary>
+    /// Gives each placed body's members that have no state yet (just placed, or newly named
+    /// by its placement) a fresh start from their monster: tracks rolled from a stream keyed
+    /// by area, body and member, so a member is the same however it came to be mustered.
+    /// With a formation, a member without a position takes the first free one in its fill order.
+    /// </summary>
+    private void Muster()
+    {
+        foreach (TacticalBody body in _bodies.Values)
+        {
+            foreach (MemberPlacement member in PlacementOf(body).Members.Where(member => !body.Members.ContainsKey(member.Id)))
+            {
+                DiceRoller dice = _context.Dice.Keyed(Campaign.Seed, $"tactics.member:{Area.QualifiedId}:{body.Id}:{member.Id}");
+                Combatant built = Combatant.FromMonster(_context.Rules, (Definition)member.Monster, member.Name, new Evaluator(_context.Rules, dice));
+                body.Members[member.Id] = new ActorCombatantMember { Name = member.Name, State = built.Creature.Durable };
+            }
+
+            if (PlacementOf(body).Formation is IDefinition formation)
+            {
+                List<string> free = FormationShape.Read(_context.Definitions, formation).Fill.Where(position => !body.Places.ContainsValue(position)).ToList();
+                foreach (MemberPlacement member in PlacementOf(body).Members.Where(member => !body.Places.ContainsKey(member.Id) && free.Count > 0))
+                {
+                    body.Places[member.Id] = free[0];
+                    free.RemoveAt(0);
+                }
+            }
+        }
+    }
+
+    /// <summary>The position each member of <paramref name="body"/> holds in the formation its placement names, by member ID; empty when it names none.</summary>
+    internal IReadOnlyDictionary<string, string> PlacesOf(TacticalBody body) => body.Places;
+
     /// <summary>
     /// <paramref name="struck"/> is hit by <paramref name="source"/> (a timed action or a
-    /// projectile event): its hit operations run on the party member struck, then its
-    /// on_hit event, with <see cref="TacticsTargeting.Struck"/> naming the body struck. The
-    /// blow comes from (<paramref name="fromX"/>, <paramref name="fromY"/>): the striking
-    /// body's cell, or the cell a projectile entered from.
+    /// projectile event): its hit operations run on the member struck, then its on_hit
+    /// event, with <see cref="TacticsTargeting.Struck"/> naming the body struck. The blow
+    /// comes from (<paramref name="fromX"/>, <paramref name="fromY"/>): the striking body's
+    /// cell, or the cell a projectile entered from. A party member is struck as the party's
+    /// formation says; another body's struck member is its first standing one, in the order
+    /// its placement lists them. A monster member the hit leaves down falls, and when the
+    /// last falls the body is defeated.
     /// </summary>
     private void Hit(TacticalBody struck, Definition source, Actor? by, long? projectile, int fromX, int fromY)
     {
         BodyPlacement placement = PlacementOf(struck);
         Character? member = placement.Party ? StruckMember(struck, fromX, fromY) : null;
-        _context.Emit(new BodyHitFact(Area.QualifiedId, struck.Id, placement.Name, member?.Name, by?.Body.Id, by?.Id, by?.Name, source.QualifiedId, projectile, struck.X, struck.Y, NowMs));
-        if (member is not null && source.Json.TryGetProperty("hit", out _))
+        Actor? fighter = placement.Party ? null : ActorsOf(struck).FirstOrDefault(actor => actor.Fighter is not null && !actor.Down);
+        string? memberName = member?.Name ?? (fighter is not null && placement.Members.Count > 1 ? fighter.Name : null);
+        _context.Emit(new BodyHitFact(Area.QualifiedId, struck.Id, placement.Name, memberName, by?.Body.Id, by?.Id, by?.Name, source.QualifiedId, projectile, struck.X, struck.Y, NowMs));
+        if (source.Json.TryGetProperty("hit", out _))
         {
-            _context.RunOperations(source, "$.hit", member, null);
+            if (member is not null)
+            {
+                _context.RunOperations(source, "$.hit", member, null);
+            }
+            else if (fighter is not null)
+            {
+                MemberPlacement named = placement.Members.First(entry => entry.Id == fighter.Id);
+                if (_context.RunOperations(source, "$.hit", (Definition)named.Monster, fighter.Fighter!))
+                {
+                    Fall(fighter);
+                }
+            }
         }
 
         if (source.Json.TryGetProperty("on_hit", out _))
@@ -36,5 +96,70 @@ internal sealed partial class TacticalWorld
                 _state.Struck = before;
             }
         }
+    }
+
+    /// <summary>
+    /// <paramref name="actor"/>, a monster member, is down: what it was doing is cut short, and
+    /// if it was the last of its body standing, the body is defeated.
+    /// </summary>
+    private void Fall(Actor actor)
+    {
+        TacticalBody body = actor.Body;
+        BodyPlacement placement = PlacementOf(body);
+        if (body.Actors.TryGetValue(actor.Id, out ActorState? state) && state.Action is RunningAction running)
+        {
+            CutShort(actor, state, ActionNamed(running.Action), "down", null);
+        }
+
+        _context.Emit(new MemberDownFact(Area.QualifiedId, body.Id, placement.Name, actor.Id, actor.Name, NowMs));
+        if (ActorsOf(body).All(member => member.Down) && _bodies.ContainsKey(body.Id))
+        {
+            Defeat(body);
+        }
+    }
+
+    /// <summary>
+    /// Every member of <paramref name="body"/> is down: it leaves the area for good (its
+    /// motion, actions and what it remembered go with it, and it is never placed again), then
+    /// its placement's on_defeat event runs.
+    /// </summary>
+    private void Defeat(TacticalBody body)
+    {
+        BodyPlacement placement = PlacementOf(body);
+        _bodies.Remove(body.Id);
+        if (!_state.Defeated.TryGetValue(Area.QualifiedId, out SortedSet<string>? defeated))
+        {
+            defeated = new SortedSet<string>(StringComparer.Ordinal);
+            _state.Defeated[Area.QualifiedId] = defeated;
+        }
+
+        defeated.Add(body.Id);
+        _context.Emit(new BodyDefeatedFact(Area.QualifiedId, body.Id, placement.Name, body.X, body.Y, NowMs));
+        if (placement.OnDefeat is IDefinition onDefeat)
+        {
+            _context.RunChain((Definition)onDefeat);
+        }
+    }
+
+    /// <summary>The <c>members</c> command: each body's members, their tracks and whether they are down.</summary>
+    public MembersFact Members()
+    {
+        List<MembersFact.Entry> entries = [];
+        foreach (TacticalBody body in _bodies.Values)
+        {
+            BodyPlacement placement = PlacementOf(body);
+            foreach (Actor actor in ActorsOf(body).Where(actor => actor.Member is not null || actor.Fighter is not null))
+            {
+                DurableCombatantState state = actor.Member?.Durable ?? actor.Fighter!.State;
+                List<MembersFact.Track> tracks = state.Tracks
+                    .OrderBy(entry => entry.Key, StringComparer.Ordinal)
+                    .Select(entry => new MembersFact.Track(entry.Key, entry.Value.Current, entry.Value.Max))
+                    .ToList();
+                entries.Add(new MembersFact.Entry(body.Id, placement.Name, actor.Id, actor.Name, tracks, state.Conditions.Select(condition => condition.Name).ToList(), actor.Down, body.Places.GetValueOrDefault(actor.Id)));
+            }
+        }
+
+        List<string> defeated = _state.Defeated.TryGetValue(Area.QualifiedId, out SortedSet<string>? gone) ? gone.ToList() : [];
+        return new MembersFact(Area.QualifiedId, NowMs, entries, defeated);
     }
 }

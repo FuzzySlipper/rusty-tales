@@ -1,4 +1,5 @@
 using RustyTales.Core.Characters;
+using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Expressions;
@@ -108,5 +109,30 @@ public sealed partial class CampaignRunner
         }
 
         ApplySceneOperations(owner, path, operations, member, index, dice, facts, null, item: held);
+    }
+
+    /// <summary>
+    /// Runs <paramref name="owner"/>'s operations at <paramref name="path"/> on a tactical body's
+    /// monster member, acting on its lasting state; returns whether that newly leaves it down.
+    /// A member is down when the combat definition's defeated rule holds for it (the ruleset's
+    /// first combat), else when its first track is 0 or less.
+    /// </summary>
+    internal bool TacticalMemberOperations(Definition owner, string path, Definition monster, ActorCombatantMember member, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (!owner.Json.TryGetProperty(path[2..], out System.Text.Json.JsonElement operations) || member.Defeated)
+        {
+            return false;
+        }
+
+        Creature creature = Combatant.FromMonsterState(_rules, monster, member.Name, member.State).Creature;
+        ApplyCreatureOperations(owner, path, operations, creature, dice, facts);
+        member.State.DropLostConditions();
+        Definition? combat = CombatDefinitionFor(null);
+        Evaluator evaluator = new(_rules, dice);
+        bool down = combat is not null
+            ? Located(combat, "$.defeated", () => evaluator.Evaluate(_rules.Expression(combat, "$.defeated"), creature, null).Boolean)
+            : evaluator.TrackCurrent(creature, _rules.Tracks.Values.First()) <= 0;
+        member.Defeated = down;
+        return down;
     }
 }

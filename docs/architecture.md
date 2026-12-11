@@ -750,9 +750,34 @@ Bodies act on their own with behaviors (`TacticsBehaviors.cs`,
 - Command: `behaviors`. Facts: `behavior_state` (from, to, target) and
   `behaviors`.
 
+Bodies have members (`TacticsMembers.cs`, `TacticalWorld.Members.cs`).
+
+- The party body's members are the party. Another body's placement names
+  them in `members`: each a monster (`count` for several), with an ID and a
+  name worked out from the list. A body without `members` acts as itself.
+- Each member is an `ActorCombatantMember` (a name and a
+  `DurableCombatantState`), mustered from its monster with dice keyed by
+  area, body and member, and saved with the body under `members`. Each is its
+  own actor (`TacticalWorld.Actor.Fighter`).
+- A hit lands on the party member the formation says, or on another body's
+  first standing member. Its `hit` operations run on that member's creature
+  (`CampaignRunner.ApplyCreatureOperations`, the scene operations with no
+  character), then the combat's defeated rule decides whether it is down.
+- A member that falls has its action cut short (`down`). When every member
+  is down the body is defeated: it leaves the area, its ID goes into the
+  section's `defeated` list so it is never placed again, and its placement's
+  `on_defeat` event runs.
+- A behavior's act is started by the first standing, idle member, so a
+  group's members take turns.
+- A placement may name a `formation` for its members: they take its
+  positions in fill order, saved under the body's `places`. The party's
+  formation stays the campaign's.
+- Command: `members`. Facts: `member_down`, `body_defeated` and `members`.
+
 The fixture modules are in `tests/RustyTales.Tests/Fixtures/tactics/`.
 `TacticsMovementTests`, `TacticsActionTests`, `TacticsTargetingTests`,
-`TacticsFormationTests` and `TacticsBehaviorTests` cover them.
+`TacticsFormationTests`, `TacticsBehaviorTests` and `TacticsMemberTests`
+cover them.
 
 How it is drawn (`Presentation/Scene/TacticalFigures.cs`, owned by
 `SceneView`):
