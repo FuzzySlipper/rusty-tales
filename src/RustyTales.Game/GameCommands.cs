@@ -550,7 +550,7 @@ internal static class GameCommands
                     session.SetSpells(Integer(payload, "member"), Texts(payload, "spells"));
                     break;
                 case "memorise":
-                    session.SetMemorised(Integer(payload, "member"), Texts(payload, "spells"));
+                    session.SetMemorised(engine, Integer(payload, "member"), Texts(payload, "spells"));
                     break;
                 case "begin":
                     session.Begin(engine);

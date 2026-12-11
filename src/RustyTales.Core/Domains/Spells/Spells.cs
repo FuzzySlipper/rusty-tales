@@ -1,3 +1,4 @@
+using RustyTales.Kernel.Modules;
 using RustyTales.Core.Campaigns;
 using System.Text.Json;
 using RustyTales.Core.Characters;
@@ -286,5 +287,37 @@ public sealed class Spells(CampaignRunner runner)
         }
 
         runner.ApplyFieldUtilities(field, dice, facts);
+    }
+
+    /// <summary>
+    /// Sets the copies <paramref name="member"/> (1-based) memorises each day,
+    /// in order: an empty list memorises its known spells in order. During an
+    /// adventure the copies left stay as they are, and the new list is
+    /// prepared at the next rest that prepares spells.
+    /// </summary>
+    internal void Memorise(int member, IReadOnlyList<string> spellIds, List<PlayFact> facts)
+    {
+        if (!runner.Equipment.TryPartyMember(member, "memorise", out Character character, facts))
+        {
+            return;
+        }
+
+        List<ModuleDiagnostic> problems = [];
+        if (!CharacterRules.SetMemorised(Rules, character, spellIds, problems, prepareNow: false))
+        {
+            facts.Add(new RefusedFact(string.Join(" ", problems.Select(problem => problem.Message))));
+            return;
+        }
+
+        facts.Add(new MemorisedFact(member, character.Name, CharacterRules.MemorisedPlan(Rules, character)));
+    }
+
+    /// <summary>A rest that prepares spells: each member prepares its memorised copies again.</summary>
+    internal void PrepareAfterRest()
+    {
+        foreach (Character character in State.Party)
+        {
+            character.Prepared = null;
+        }
     }
 }

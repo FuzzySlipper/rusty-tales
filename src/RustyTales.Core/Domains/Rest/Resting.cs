@@ -78,10 +78,7 @@ public sealed class Resting(CampaignRunner runner)
 
         if (json.TryGetProperty("prepare", out JsonElement prepare) && prepare.GetBoolean())
         {
-            foreach (Character character in State.Party)
-            {
-                character.Prepared = null;
-            }
+            runner.Spells.PrepareAfterRest();
         }
 
         ClearRestConditions(facts);

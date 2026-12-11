@@ -208,11 +208,17 @@ public sealed class FieldSpellTests
 
         // Nothing takes cast: the party walks, but no field spell is cast.
         Assert.IsType<RefusedFact>(Assert.Single(runner.Execute("cast 1 map_sense", DeterministicRandom.Shared)));
-        Assert.DoesNotContain(noSpells.Commands, command => command.Verb == "cast");
+        Assert.IsType<RefusedFact>(Assert.Single(runner.Execute("memorise 1 map_sense", DeterministicRandom.Shared)));
+        Assert.DoesNotContain(noSpells.Commands, command => command.Verb is "cast" or "memorise");
         Assert.DoesNotContain(noSpells.DefinitionTypes, type => type.Name == "spell_reward");
         Assert.Contains(runner.Execute("forward", DeterministicRandom.Shared), fact => fact is MovedFact);
 
         Assert.Contains(TalesDomains.Default.Commands, command => command.Verb == "cast");
+
+        // A rest that prepares spells needs the domain.
+        modules.Write("tale/camp.json", """{ "type": "event", "id": "camp", "kind": "rest", "text": "You camp.", "resting": "rules:day_rest", "periods": 1, "tracks": ["rules:mp"], "prepare": true }""");
+        Assert.Contains(ModuleLoader.Load(Path.Combine(modules.Root, "tale"), [modules.Root], domains: noSpells).Diagnostics, problem => problem.Rule == "event.rest" && problem.JsonPath == "$.prepare");
+        Assert.Empty(ModuleLoader.Load(Path.Combine(modules.Root, "tale"), [modules.Root]).Diagnostics);
     }
 
     private static void WriteUtilityModules(TempModules modules)

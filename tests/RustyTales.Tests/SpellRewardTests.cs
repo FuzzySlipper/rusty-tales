@@ -1,3 +1,4 @@
+using RustyTales.Core.Domains;
 using System.Text;
 using Rusty.Engine;
 using Rusty.Engine.Testing;
@@ -275,8 +276,9 @@ public sealed class SpellRewardTests
             Assert.Equal(1, reward.Level);
             Assert.Contains(character.Spells, spell => spell.QualifiedId == "ascend:flare");
 
-            Assert.True(CharacterRules.SetMemorised(set.Rules!, character, ["flare"], problems, prepareNow: false));
-            Assert.Empty(problems);
+            MemorisedFact memorised = Assert.IsType<MemorisedFact>(Assert.Single(runner.Execute("memorise 1 flare", new EngineRandom(engine.Random))));
+            Assert.Equal(["ascend:flare"], memorised.Spells.Select(spell => spell.QualifiedId));
+            Assert.IsType<RefusedFact>(Assert.Single(runner.Execute("memorise 1 nope", new EngineRandom(engine.Random))));
             Assert.Equal(["ascend:flare"], character.Memorised.Select(spell => spell.QualifiedId));
             Assert.Equal(["ascend:flare"], character.Prepared!.Select(spell => spell.QualifiedId));
 

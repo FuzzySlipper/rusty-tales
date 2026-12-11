@@ -504,10 +504,14 @@ and without `LootDomain` no fight owes loot.
 Spells outside a fight are `SpellsDomain` in `Domains/Spells/`: `cast
 <member> <spell> [target]` over `Spells` (`cast <spell> at <target>` stays
 the runner's verb-noun interaction, and an on-map fight's cast is
-OnMapCombat's), and the `spell_reward` event kind over `SpellRewards`, with
-its `event.spell-reward` check. It has no state: what a character knows and
-has prepared is saved with the character. `ApplyFieldUtilities`, which item
-use shares, stays on the runner. Without the domain nothing takes `cast`.
+OnMapCombat's), `memorise <member> [spell ...]` (the Game's memorise intent
+in play runs it; making the party it edits the character directly), the
+preparation a rest with `prepare` asks for, and the `spell_reward` event
+kind over `SpellRewards`, with its `event.spell-reward` check. It has no
+state: what a character knows, memorises and has prepared is saved with the
+character. `ApplyFieldUtilities`, which item use shares, stays on the
+runner. Without the domain nothing takes `cast` or `memorise`, and a rest
+may not `prepare` (`event.rest`).
 
 The campaign side of turn fights is `CombatDomain` in `Domains/Combat/`.
 `Fights` starts a fight from a combat event, a wandering encounter or a camp

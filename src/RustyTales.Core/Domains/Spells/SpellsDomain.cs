@@ -4,12 +4,14 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Facts;
 using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains;
 
 /// <summary>
-/// Spells outside a fight: <c>cast</c> over <see cref="Spells"/>, and the
+/// Spells outside a fight: <c>cast</c> and <c>memorise</c> over
+/// <see cref="Spells"/>, preparing them again at a rest that says so, and the
 /// spell_reward event kind over <see cref="SpellRewards"/>, with its check.
 /// What a character knows and has prepared is saved with the character, and
 /// casting in a turn fight is the fight's own.
@@ -32,12 +34,15 @@ public sealed class SpellsDomain : ITalesDomain
 
     public string Id => "spells";
 
-    public string Description => "Casting outside a fight and spell reward events.";
+    public string Description => "Casting outside a fight, memorising spells and spell reward events.";
 
     public void Register(DomainRegistration domain)
     {
         domain.Kind(new DefinitionKind("event", Reward, RunReward));
         domain.Command(new CastCommand());
+        domain.Command(new MemoriseCommand());
+        domain.Fact("spell_reward", "A spell reward teaches a member a spell, or explains why it can't.");
+        domain.Fact("memorised", "A member's daily list of memorised copies, prepared at the next rest that prepares spells.");
         domain.SetCheck("event.spell-reward", Check);
     }
 
@@ -98,4 +103,41 @@ public sealed class SpellsDomain : ITalesDomain
             campaign.Runner.Spells.Cast(payload.Member, payload.Spell, payload.Target, context.Dice, campaign.FactSink, payload.TargetToken);
         }
     }
+
+    private sealed class MemoriseCommand : Command<(int Member, string[] Spells)>
+    {
+        public override string Verb => "memorise";
+
+        public override IReadOnlyList<string> Syntax => ["memorise <member>", "memorise <member> <spell> [<spell> ...]"];
+
+        public override string Description => "Sets the copies the member memorises each day, in order (a spell twice for two copies); with no spells, its known spells in order. They are prepared at the next rest that prepares spells.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int Member, string[] Spells) payload)
+        {
+            payload = default;
+            if (words.Count < 2 || !CampaignRunner.TryResolveMemberToken(CampaignContext.Of(context).Campaign.Party, words[1], out int member))
+            {
+                return false;
+            }
+
+            payload = (member, [.. words.Skip(2)]);
+            return true;
+        }
+
+        public override void Run(DomainContext context, (int Member, string[] Spells) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Spells.Memorise(payload.Member, payload.Spells, campaign.FactSink);
+        }
+    }
+}
+
+/// <summary>A member's new daily list of memorised copies, prepared at the next rest that prepares spells.</summary>
+public sealed record MemorisedFact(int Member, string Who, IReadOnlyList<Definition> Spells) : PlayFact
+{
+    public override string Kind => "memorised";
+
+    public override string Describe() => Spells.Count == 0
+        ? $"{Who} will memorise nothing at the next rest that prepares spells."
+        : $"{Who} will memorise {string.Join(", ", Spells.Select(spell => spell.Name))} at the next rest that prepares spells.";
 }

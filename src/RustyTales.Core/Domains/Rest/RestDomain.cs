@@ -117,6 +117,11 @@ public sealed class RestDomain : ITalesDomain
                 Error(definition, "event.rest", "$.wandering.event", "The wandering event must have kind combat, with an encounter and its outcome chains.");
             }
 
+            if (definition.Json.TryGetProperty("prepare", out JsonElement prepare) && prepare.GetBoolean() && !rules.Domains.Domains.Any(registered => registered is SpellsDomain))
+            {
+                Error(definition, "event.rest", "$.prepare", "Preparing spells is the spells domain's, and this module set leaves it out; leave prepare out.");
+            }
+
             if (definition.Json.TryGetProperty("ambush", out JsonElement ambush))
             {
                 if (!CombatDomain.IsIn(rules.Domains))

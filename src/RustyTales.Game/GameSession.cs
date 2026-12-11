@@ -1438,10 +1438,17 @@ internal sealed class GameSession(ModuleLibrary library)
     /// <summary>
     /// Sets the copies a party member memorises each day (an empty list: its
     /// known spells in order). Making the party, they are prepared at once; in
-    /// play, at the next rest that prepares spells.
+    /// play, the spells domain's <c>memorise</c> command sets them for the next
+    /// rest that prepares spells.
     /// </summary>
-    public void SetMemorised(int member, IReadOnlyList<string> spells)
+    public void SetMemorised(IEngineContext engine, int member, IReadOnlyList<string> spells)
     {
+        if (Screen == Screen.Play)
+        {
+            Execute(engine, string.Join(' ', ["memorise", (member + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), .. spells]));
+            return;
+        }
+
         Notes.Clear();
         List<Character>? party = Screen switch
         {
