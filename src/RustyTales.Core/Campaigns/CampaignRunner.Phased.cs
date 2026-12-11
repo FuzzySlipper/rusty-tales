@@ -118,6 +118,7 @@ public sealed partial class CampaignRunner
         }
 
         RecordExploredCells();
+        Domains.Tactics.PartyFormation.Settle(_rules, _state);
     }
 
     /// <summary>The grid beat, run by the grid world's clock step when <paramref name="tick"/> ends on the area's tick_ms.</summary>

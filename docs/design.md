@@ -1117,8 +1117,16 @@ place`, `preview`, `cancel`) and `formation execute` re-forms the party, in a
 tactical area as a timed action each mover runs. Ranks gate what a member may
 do (a timed action's `ranks`; on-map melee needs the front rank), and who
 screens an approach is a hook point. A campaign without one (a single
-avatar, a party that never ranks up) has no ranks; the combat definition's
-own `front_row_size` is a different, turn-based rule.
+avatar, a party that never ranks up) has no ranks.
+
+A turn-based fight's rows are the combat definition's: `front_row_size`
+turns rows on for fights of that kind and lays out every side by its count
+(monster groups, summons, an encounter's explicit `row`), and a ruleset's
+combat definition serves every campaign built on it, formation or none. So
+the field stays, and only the party side defers: in a fight with rows, a
+campaign with a formation gives each member the row of its rank (rank 0 is
+row 1, rank 1 row 2, and so on), instead of the count over party order. One
+thing decides where the party stands, the formation when there is one.
 
 Core holds one mutable owner per domain: party and characters, the campaign
 position and variables, the active event, and the active combat. Commands in
@@ -1138,8 +1146,9 @@ where the other was. These commands are refused while a live
 combat or another pending menu, shop, temple or training interaction owns
 commands. `use` also refuses an ended adventure or an item without a `use`
 definition. `reorder <from> <to>` swaps two 1-based party positions (or
-`reorder <1> <2> ...` sets a complete permutation), persisted in saves and
-driving formation ranks when a `combat` sets `front_row_size` (`self.row` /
+`reorder <1> <2> ...` sets a complete permutation), persisted in saves and,
+in a campaign without a party formation, driving formation ranks when a
+`combat` sets `front_row_size` (`self.row` /
 `target.row` = 1 front, 2 back; back rows advance automatically if the front
 row collapses). Encounters preserve per-group identity (`self.group` /
 `target.group`), support optional `chance`, `group`, `row`, `identified`, and

@@ -214,6 +214,7 @@ public sealed partial class CampaignRunner
         Definition area = rules.Reference(campaign, "$.start.area");
         CampaignState state = new() { Campaign = campaign, Seed = seed, Area = area, Domains = DomainState.New(rules.Domains) };
         state.Party.AddRange(party);
+        Domains.Tactics.PartyFormation.Settle(rules, state);
         foreach (Character character in state.Party)
         {
             // A character file is reusable input. Perception belongs to this
@@ -297,11 +298,15 @@ public sealed partial class CampaignRunner
         // campaign command scope used after combat completes.
         if (_state.Ended || _state.PendingCombat is not null)
         {
-            return WithDice(random, dice => Execute(command, dice));
+            List<PlayFact> inCombat = WithDice(random, dice => Execute(command, dice));
+            Domains.Tactics.PartyFormation.Settle(_rules, _state);
+            return inCombat;
         }
 
         _state.Commands++;
-        return WithDice(random, dice => Execute(command, dice));
+        List<PlayFact> facts = WithDice(random, dice => Execute(command, dice));
+        Domains.Tactics.PartyFormation.Settle(_rules, _state);
+        return facts;
     }
 
     /// <summary>Runs an authored event chain directly on its own random scope, for dev console testing.</summary>
@@ -313,6 +318,7 @@ public sealed partial class CampaignRunner
             List<PlayFact> facts = [];
             RunChain(evt, dice, facts);
             Lighting.RecordExploredCells();
+            Domains.Tactics.PartyFormation.Settle(_rules, _state);
             return facts;
         });
     }
@@ -2056,6 +2062,18 @@ public sealed partial class CampaignRunner
         DiceRoller combatDice = dice.Keyed(_state.Seed, CombatScope(evt ?? encounter, combatSequence));
         List<CombatItemCopy>? sharedItems = Packs.Shared ? Combatant.SharedPackItems(_state.Inventory) : null;
         List<Combatant> party = _state.Party.Select(character => Combatant.FromCharacter(_rules, character, sharedItems)).ToList();
+        if (CombatRunner.FrontRowSize(combat) is not null)
+        {
+            // A fight with rows takes the party's from its formation: rank 0 is row 1.
+            for (int index = 0; index < party.Count; index++)
+            {
+                if (FormationRank(_state.Party[index]) is int rank)
+                {
+                    party[index].ExplicitRow = rank + 1;
+                }
+            }
+        }
+
         List<CombatSide> sides = Encounters.Distinct(
         [
             new CombatSide("Party", party),

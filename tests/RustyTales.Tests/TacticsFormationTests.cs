@@ -118,6 +118,37 @@ public sealed class TacticsFormationTests
     }
 
     [Fact]
+    public void ReorderingThePartyMovesNobodyInTheFormationDraftOrChange()
+    {
+        (_, CampaignRunner runner) = TacticsMovementTests.Start(Skirmish);
+        string Places(FormationFact fact) => string.Join(", ", fact.Places.Select(place => $"{place.Id} {place.Member ?? "-"}"));
+        FormationFact Show(string command) => Assert.Single(runner.Execute(command, DeterministicRandom.Shared).OfType<FormationFact>());
+
+        // Before any re-forming: Rook keeps the fixed commander's place, and coverage doesn't change.
+        FormationFact before = Show("formation");
+        Assert.Contains("commander Rook", Places(before), StringComparison.Ordinal);
+        Assert.Empty(runner.Execute("reorder 1 3", DeterministicRandom.Shared).OfType<RefusedFact>());
+        FormationFact after = Show("formation");
+        Assert.Equal(Places(before), Places(after));
+        Assert.Equal(before.Coverage, after.Coverage);
+
+        // With a draft open, a reorder changes neither the draft nor the committed formation.
+        FormationFact draft = Show("formation place hale front-left");
+        runner.Execute("reorder 1 2", DeterministicRandom.Shared);
+        Assert.Equal(Places(draft), Places(Show("formation preview")));
+        Assert.Equal(Places(before), Places(Show("formation")));
+
+        // Mid-change, too; only the change's completion moves anyone.
+        runner.Execute("formation execute", DeterministicRandom.Shared);
+        runner.Execute("reorder 1 3", DeterministicRandom.Shared);
+        Assert.Equal(Places(before), Places(Show("formation")));
+        runner.Advance(1000, DeterministicRandom.Shared);
+        FormationFact done = Show("formation");
+        Assert.Contains("front-left Hale", Places(done), StringComparison.Ordinal);
+        Assert.Contains("commander Rook", Places(done), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void ADownedMemberScreensNothing()
     {
         (_, CampaignRunner runner) = TacticsMovementTests.Start(Crawler);

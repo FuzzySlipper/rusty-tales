@@ -663,7 +663,10 @@ single avatar, has no ranks and none of this.
   to the standing member nearest that side.
 - A targeted action's `ranks` and on-map melee in a real-time campaign
   (`CampaignRunner.CanMemberMeleeOnMap`, which needs the front rank) read
-  the formation's ranks; without a formation every member is in front.
+  the formation's ranks; without a formation every member is in front. A
+  turn-based fight whose combat sets `front_row_size` gives the party the
+  rows of their ranks (`CampaignRunner.StartFight`: rank 0 is row 1); the
+  count still lays out the other sides.
 - Facts: `formation` (positions, coverage, exposed approaches, a draft's
   moves) and `formation_change` (started, done, cancelled). The `formation`
   projection slice is the formation fact for the current draft or formation.

@@ -1,3 +1,4 @@
+using RustyTales.Core.Domains.Tactics;
 using System.Numerics;
 using System.Text;
 using RustyTales.Core.Campaigns;
@@ -119,6 +120,61 @@ public sealed class CombatFormationTests
               }
             ]
             """);
+    }
+
+    [Fact]
+    public void APartyFormationGivesThePartyItsRowsInAFightWithRows()
+    {
+        using TempModules modules = new();
+        WriteFormationRuleset(modules);
+        modules.Write("art/module.json", """
+            { "format": 1, "id": "art", "kind": "assets", "version": "0.1.0", "title": "Empty Art", "requires": [], "provenance": "Test" }
+            """);
+        modules.Write("tale/module.json", """
+            { "format": 1, "id": "tale", "kind": "campaign", "version": "0.1.0", "title": "Rank Tale",
+              "requires": [{ "id": "rules", "version": "^0.1.0" }, { "id": "art", "version": "^0.1.0" }], "provenance": "Test" }
+            """);
+        modules.Write("tale/campaign.json", """
+            [
+              { "type": "campaign", "id": "tale", "name": "Rank Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 3 }, "formation": "column" },
+              {
+                "type": "formation", "id": "column", "name": "Column", "ranks": 3, "files": 1,
+                "positions": [ { "id": "point", "rank": 0, "file": 0 }, { "id": "middle", "rank": 1, "file": 0 }, { "id": "tail", "rank": 2, "file": 0 } ]
+              },
+              { "type": "encounter", "id": "imps", "name": "Imps", "monsters": [{ "monster": "rules:imp", "count": "2", "identified": true }] },
+              { "type": "event", "id": "fight", "kind": "combat", "encounter": "imps", "combat": "rules:battle" },
+              {
+                "type": "area", "id": "hall", "name": "Hall",
+                "map": ["+--+--+", "|     |", "+--+--+"],
+                "cells": [{ "at": [1, 0], "event": "fight", "once": true }],
+                "entries": { "in": { "at": [0, 0], "facing": "east" } }
+              }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "tale"), [modules.Root]);
+        Assert.Empty(set.Diagnostics);
+        RuleSet rules = set.Rules!;
+        List<ModuleDiagnostic> problems = [];
+        Dictionary<string, decimal> attrs = new() { ["power"] = 12 };
+        List<Character> party = new[] { "Front1", "Mage1", "Mage2" }
+            .Select((name, index) => CharacterRules.Create(rules, Character.StampsOf(set), new CreationRequest(name, name.StartsWith("Front", StringComparison.Ordinal) ? "rules:fighter" : "rules:mage", null, Attributes: attrs), new DiceRoller(DeterministicRandom.Shared, (ulong)index + 1, name), problems)!)
+            .ToList();
+        Assert.Empty(problems);
+        CampaignRunner runner = new(rules, CampaignRunner.NewState(rules, rules.Find(DefinitionTypes.Campaign, "tale", out _)!, party, 7)) { DefaultCombatControl = CombatControlMode.Manual };
+        runner.Begin(DeterministicRandom.Shared);
+
+        // Outside a tactical area the column re-forms at once: Mage2 takes the point, Front1 the tail.
+        runner.Execute("formation place mage2 point", DeterministicRandom.Shared);
+        Assert.Contains(runner.Execute("formation execute", DeterministicRandom.Shared).OfType<FormationChangeFact>(), change => change.Status == "done");
+
+        // The fight has rows (front_row_size 2), but the party's come from its ranks, not its order; the imps keep the count's.
+        runner.Execute("east", DeterministicRandom.Shared);
+        CombatObservation obs = runner.ObserveCombat(DeterministicRandom.Shared)!;
+        Assert.Equal(1, obs.Combatants.Single(c => c.Name == "Mage2").Row);
+        Assert.Equal(2, obs.Combatants.Single(c => c.Name == "Mage1").Row);
+        Assert.Equal(3, obs.Combatants.Single(c => c.Name == "Front1").Row);
+        Assert.All(obs.Combatants.Where(c => c.Side == 1), imp => Assert.Equal(1, imp.Row));
     }
 
     [Fact]

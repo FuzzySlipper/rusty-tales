@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
@@ -408,16 +409,38 @@ internal sealed class PartyFormation
     /// <summary>The campaign's formation, or null when it names none.</summary>
     public static PartyFormation? Of(CampaignContext context) => Of(context.Runner);
 
-    public static PartyFormation? Of(CampaignRunner runner)
+    public static PartyFormation? Of(CampaignRunner runner) => Of(runner.Rules, runner.State);
+
+    public static PartyFormation? Of(RuleSet rules, CampaignState state)
     {
-        Definition campaign = runner.State.Campaign;
-        if (!campaign.Json.TryGetProperty("formation", out _))
+        if (!state.Campaign.Json.TryGetProperty("formation", out _))
         {
             return null;
         }
 
-        FormationShape shape = FormationShape.Read(runner.Rules, runner.Rules.Reference(campaign, "$.formation"));
-        return new PartyFormation(shape, runner.State.Domains.Get(TacticsFormations.Section), runner.State.Party);
+        FormationShape shape = FormationShape.Read(rules, rules.Reference(state.Campaign, "$.formation"));
+        return new PartyFormation(shape, state.Domains.Get(TacticsFormations.Section), state.Party);
+    }
+
+    /// <summary>
+    /// Stores a position for every member without one, and forgets members who left: in the
+    /// committed formation (free positions in fill order, in party order) and in an open
+    /// draft (the member's committed position if the draft leaves it free). The campaign
+    /// runs this when it starts and after every command and clock step, so where a member
+    /// stands is saved state, and reordering the party moves nobody.
+    /// </summary>
+    public static void Settle(RuleSet rules, CampaignState state)
+    {
+        if (Of(rules, state) is not PartyFormation formation)
+        {
+            return;
+        }
+
+        formation.State.Committed = new SortedDictionary<string, string>(formation.Assign(formation.State.Committed, null), StringComparer.Ordinal);
+        if (formation.State.Draft is SortedDictionary<string, string> draft)
+        {
+            formation.State.Draft = new SortedDictionary<string, string>(formation.Assign(draft, formation.State.Committed), StringComparer.Ordinal);
+        }
     }
 
     /// <summary>The rank (0 is the front) <paramref name="member"/> holds in the campaign's formation, or null when it has none.</summary>
@@ -426,13 +449,14 @@ internal sealed class PartyFormation
             ? formation.Shape.Position(position)!.Rank
             : null;
 
-    /// <summary>The committed positions of the party's members, in party order: saved ones that still hold, then free positions in fill order.</summary>
-    public IReadOnlyDictionary<string, string> Committed() => Assign(State.Committed);
+    /// <summary>The committed positions of the party's members: the saved ones (a member who joined mid-command takes a free position until <see cref="Settle"/> stores it).</summary>
+    public IReadOnlyDictionary<string, string> Committed() => Assign(State.Committed, null);
 
     /// <summary>The draft's positions, or the committed ones when no draft is open.</summary>
-    public IReadOnlyDictionary<string, string> Drafted() => Assign(State.Draft ?? State.Committed);
+    public IReadOnlyDictionary<string, string> Drafted() => State.Draft is SortedDictionary<string, string> draft ? Assign(draft, Committed()) : Committed();
 
-    private Dictionary<string, string> Assign(IReadOnlyDictionary<string, string> saved)
+    /// <summary>The party's positions from <paramref name="saved"/>, then <paramref name="fallback"/> where still free, then free positions in fill order; members not in the party are left out.</summary>
+    private Dictionary<string, string> Assign(IReadOnlyDictionary<string, string> saved, IReadOnlyDictionary<string, string>? fallback)
     {
         Dictionary<string, string> assigned = new(StringComparer.Ordinal);
         HashSet<string> taken = new(StringComparer.Ordinal);
@@ -441,6 +465,14 @@ internal sealed class PartyFormation
             if (saved.TryGetValue(member.Name, out string? position) && Shape.Position(position) is FormationPosition known && taken.Add(known.Id))
             {
                 assigned[member.Name] = known.Id;
+            }
+        }
+
+        foreach (Character member in Party.Where(member => !assigned.ContainsKey(member.Name)))
+        {
+            if (fallback is not null && fallback.TryGetValue(member.Name, out string? kept) && Shape.Position(kept) is FormationPosition old && taken.Add(old.Id))
+            {
+                assigned[member.Name] = old.Id;
             }
         }
 
