@@ -43,6 +43,7 @@ In priority order:
 | `src/RustyTales.Core/` | Module format and loading, the expression language, ruleset interpretation, characters, combat, the campaign/event runtime and save data. No host and no UI. |
 | `src/RustyTales.Game/` | The Engine `IEngineProduct`: opens module bundles, runs Core under Engine update and input, persists saves and publishes projections. |
 | `src/RustyTales.Cli/` | The `tales` authoring and testing CLI over Core. |
+| `src/RustyTales.Baked/`, `src/RustyTales.Baked.Game/` | The native module domains a build bakes in from the workspaces it names, and their Game renderers; empty in a normal build. |
 | `src/ui/` | DOM companion: the panels around the Engine view, laid out for the window's shape. |
 | `modules/` | First-party module sources, one directory per module. |
 | `tests/` | Focused checks: module fixtures, expression cases and golden play transcripts. |
