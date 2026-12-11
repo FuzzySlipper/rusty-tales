@@ -198,7 +198,8 @@ public sealed class PackTests
             Assert.IsType<RefusedFact>(Assert.Single(runner.Execute(command, DeterministicRandom.Shared)));
         }
 
-        Assert.DoesNotContain(noItems.Commands, command => command.Verb is "equip" or "use" or "discard");
+        // The interaction domain's use … on aims at an object here; the equipment domain's own use is gone.
+        Assert.DoesNotContain(noItems.Commands, command => command.Verb is "equip" or "discard" || (command.Verb == "use" && !command.Syntax.Any(syntax => syntax.Contains(" on "))));
 
         // Its saves have neither section, and load back to the same game.
         string saved = SaveFile.ToJson(runner.State, set);

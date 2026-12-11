@@ -2,6 +2,9 @@ using System.Text.Json;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Definitions;
+using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Facts;
 using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains;
@@ -25,6 +28,33 @@ public sealed class InteractionDomain : ITalesDomain
     /// <summary>The open conversation, saved.</summary>
     public static AskSection Section { get; } = new();
 
+    /// <summary>The ask event kind: a conversation that waits for topics.</summary>
+    public static DefinitionType Ask { get; } = new(
+        "ask",
+        "Opens a keyword/topic conversation; play waits for `ask <keyword>` or `bye` / `leave`.",
+        [
+            new("text", new TextKind(), true, "Prompt shown when the conversation opens."),
+            new("speaker", new TextKind(), false, "Optional speaker name shown on the dialogue panel."),
+            new("suggested", new ListKind(new TextKind()), false, "Starter topic chips offered immediately (for example [\"name\", \"job\", \"health\"])."),
+            new("topics", new ListKind(new ObjectKind(
+            [
+                new("keywords", new ListKind(new TextKind()), true, "Primary keyword (first) and optional aliases matched case-insensitively."),
+                new("when", EventTypes.Guard, false, "Matched only while this holds."),
+                new("text", new TextKind(), false, "Reply text; bracketed words or mentioned topic keywords automatically unlock as clickable topic chips."),
+                new("unlocks", new ListKind(new TextKind()), false, "Optional explicit topic keywords unlocked as clickable chips when this topic is asked."),
+                new("next", new ReferenceKind("event"), false, "Optional event to run when this topic is asked."),
+                new("exit", new BooleanKind(), false, "If true, leaves the conversation after running this topic instead of staying at the ask prompt."),
+            ])), true, "Keyword topics the player may ask about."),
+            new("default_text", new TextKind(), false, "Fallback reply when an unknown keyword is asked."),
+            new("default_next", new ReferenceKind("event"), false, "Optional fallback event when an unknown keyword is asked."),
+            new("bye_text", new TextKind(), false, "Optional farewell line emitted on `bye` or `leave`."),
+            new("bye_next", new ReferenceKind("event"), false, "Optional event that follows `bye` or `leave`."),
+            EventTypes.Picture,
+            EventTypes.Sound,
+            EventTypes.Music,
+        ],
+        """{ "type": "event", "id": "ask_bard", "kind": "ask", "speaker": "Iolo", "text": "What wouldst thou ask?", "suggested": ["name", "job"], "topics": [{ "keywords": ["name"], "text": "Iolo: I am Iolo, keeper of the [mantra]." }, { "keywords": ["mantra"], "text": "Iolo: The mantra is MU." }], "bye_text": "Iolo: Farewell!" }""");
+
     public string Id => "interaction";
 
     public string Description => "Interacting with the area: objects and their verbs, the verb-noun parser, interact and sector exits, and asking NPCs about topics.";
@@ -41,6 +71,182 @@ public sealed class InteractionDomain : ITalesDomain
     public void Register(DomainRegistration domain)
     {
         domain.StateSection(Section);
+        domain.Kind(new DefinitionKind("event", Ask, RunAsk));
+        domain.Command(new AskCommand("ask"));
+        domain.Command(new AskCommand("tell"));
+        domain.Command(new ByeCommand());
+        foreach (string verb in new[] { "interact", "read", "press", "pull", "examine" })
+        {
+            domain.Command(new InteractCommand(verb));
+        }
+
+        domain.Command(new AimedCommand("use", ["on", "with", "at"], "use <member> <item> on <target>", "Uses a member's item on an object or actor here.", "there is nothing matching that target to use an item on here."));
+        domain.Command(new AimedCommand("cast", ["at", "on"], "cast <member> <spell> at <target>", "Casts a member's spell at an object or actor here.", "there is nothing matching that target to cast a spell at here."));
+        domain.Command(new GiveCommand());
+        domain.Fact("ask", "An open conversation: its speaker, prompt and the topics the player can ask about.");
+    }
+
+    private static IDefinition? RunAsk(DomainContext context, IDefinition evt)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        campaign.Runner.Asking.OpenAsk((Definition)evt, campaign.FactSink);
+        return null;
+    }
+
+    /// <summary>Runs <paramref name="command"/> on the area's objects and actors, then the empty-party fallback; false when nothing here matches.</summary>
+    private static bool VerbNoun(DomainContext context, string command)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        if (!campaign.Runner.AreaObjects.TryExecuteVerbNoun(command, context.Dice, campaign.FactSink, reportNearMiss: true))
+        {
+            return false;
+        }
+
+        campaign.Runner.EnsureEmptyPartyWipeFallback(campaign.Campaign.Area, context.Dice, campaign.FactSink);
+        return true;
+    }
+
+    /// <summary><c>ask</c>/<c>tell</c>: asks the open conversation, or an NPC here, about a topic.</summary>
+    private sealed class AskCommand(string verb) : Command<string>
+    {
+        public override string Verb => verb;
+
+        public override IReadOnlyList<string> Syntax => [$"{verb} <topic>", $"{verb} <npc> about <topic>"];
+
+        public override string Description => "Asks the open conversation about a topic, or an NPC beside the party about one.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string payload)
+        {
+            payload = string.Join(" ", words.Skip(1));
+            return true;
+        }
+
+        public override void Run(DomainContext context, string payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            if (!campaign.Runner.AreaObjects.TryAskNpcAbout(payload, context.Dice, campaign.FactSink))
+            {
+                campaign.Runner.Asking.AskTopic(payload, context.Dice, campaign.FactSink);
+            }
+
+            campaign.Runner.EnsureEmptyPartyWipeFallback(campaign.Campaign.Area, context.Dice, campaign.FactSink);
+        }
+    }
+
+    /// <summary><c>bye</c>: leaves the open conversation.</summary>
+    private sealed class ByeCommand : Command<bool>
+    {
+        public override string Verb => "bye";
+
+        public override IReadOnlyList<string> Syntax => ["bye"];
+
+        public override string Description => "Leaves the open conversation.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out bool payload)
+        {
+            payload = true;
+            return words.Count == 1;
+        }
+
+        public override void Run(DomainContext context, bool payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Asking.LeaveAsk(context.Dice, campaign.FactSink);
+            campaign.Runner.EnsureEmptyPartyWipeFallback(campaign.Campaign.Area, context.Dice, campaign.FactSink);
+        }
+    }
+
+    /// <summary>
+    /// <c>interact</c>, <c>read</c>, <c>press</c>, <c>pull</c>, <c>examine</c>: an
+    /// object named after the verb, or else the cell ahead or in a direction.
+    /// </summary>
+    private sealed class InteractCommand(string verb) : Command<IReadOnlyList<string>>
+    {
+        public override string Verb => verb;
+
+        public override IReadOnlyList<string> Syntax => [verb, $"{verb} <direction>", $"{verb} <object>"];
+
+        public override string Description => "Interacts with an object here by name, or with the cell ahead or in a direction.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out IReadOnlyList<string> payload)
+        {
+            payload = words;
+            return true;
+        }
+
+        public override void Run(DomainContext context, IReadOnlyList<string> words)
+        {
+            if (words.Count >= 2 && !Facings.TryParse(words[1], out _) && VerbNoun(context, string.Join(" ", words)))
+            {
+                return;
+            }
+
+            CampaignContext campaign = CampaignContext.Of(context);
+            if (words.Count is 1 or 2)
+            {
+                campaign.Runner.Interactions.Interact(words.Count == 2 ? words[1] : null, context.Dice, campaign.FactSink);
+                campaign.Runner.EnsureEmptyPartyWipeFallback(campaign.Campaign.Area, context.Dice, campaign.FactSink);
+                return;
+            }
+
+            campaign.FactSink.Add(new RefusedFact($"there is nothing matching '{string.Join(" ", words.Skip(1))}' to {verb} here."));
+        }
+    }
+
+    /// <summary><c>use … on</c> and <c>cast … at</c>: an item or spell aimed at an object or actor here.</summary>
+    private sealed class AimedCommand(string verb, string[] aims, string syntax, string description, string refusal) : Command<string>
+    {
+        public override string Verb => verb;
+
+        public override IReadOnlyList<string> Syntax => [syntax];
+
+        public override string Description => description;
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string payload)
+        {
+            payload = string.Join(" ", words);
+            return words.Skip(1).Any(word => aims.Contains(word, StringComparer.OrdinalIgnoreCase));
+        }
+
+        public override void Run(DomainContext context, string payload)
+        {
+            if (VerbNoun(context, payload))
+            {
+                return;
+            }
+
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.FactSink.Add(new RefusedFact(refusal));
+            campaign.Runner.EnsureEmptyPartyWipeFallback(campaign.Campaign.Area, context.Dice, campaign.FactSink);
+        }
+    }
+
+    /// <summary><c>give &lt;item&gt; to &lt;target&gt;</c>: hands an item to an actor or object here.</summary>
+    private sealed class GiveCommand : Command<string>
+    {
+        public override string Verb => "give";
+
+        public override IReadOnlyList<string> Syntax => ["give <item> to <target>"];
+
+        public override string Description => "Gives an item to an actor or object here.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string payload)
+        {
+            payload = string.Join(" ", words);
+            return words.Count >= 3;
+        }
+
+        public override void Run(DomainContext context, string payload)
+        {
+            if (VerbNoun(context, payload))
+            {
+                return;
+            }
+
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.FactSink.Add(new RefusedFact("give what to whom? Use `give <item> to <target>`."));
+            campaign.Runner.EnsureEmptyPartyWipeFallback(campaign.Campaign.Area, context.Dice, campaign.FactSink);
+        }
     }
 }
 

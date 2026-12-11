@@ -42,32 +42,6 @@ public static class EventTypes
         ],
         """{ "type": "event", "id": "brugh_entry", "kind": "perception", "scope": "brugh-entry", "check": "int_save", "modifier": "-2", "reset": true, "success_mode": "truth", "failure_mode": "glamour", "next": "mirror_room" }""");
 
-    public static DefinitionType Ask { get; } = new(
-        "ask",
-        "Opens a keyword/topic conversation; play waits for `ask <keyword>` or `bye` / `leave`.",
-        [
-            new("text", new TextKind(), true, "Prompt shown when the conversation opens."),
-            new("speaker", new TextKind(), false, "Optional speaker name shown on the dialogue panel."),
-            new("suggested", new ListKind(new TextKind()), false, "Starter topic chips offered immediately (for example [\"name\", \"job\", \"health\"])."),
-            new("topics", new ListKind(new ObjectKind(
-            [
-                new("keywords", new ListKind(new TextKind()), true, "Primary keyword (first) and optional aliases matched case-insensitively."),
-                new("when", Guard, false, "Matched only while this holds."),
-                new("text", new TextKind(), false, "Reply text; bracketed words or mentioned topic keywords automatically unlock as clickable topic chips."),
-                new("unlocks", new ListKind(new TextKind()), false, "Optional explicit topic keywords unlocked as clickable chips when this topic is asked."),
-                new("next", new ReferenceKind("event"), false, "Optional event to run when this topic is asked."),
-                new("exit", new BooleanKind(), false, "If true, leaves the conversation after running this topic instead of staying at the ask prompt."),
-            ])), true, "Keyword topics the player may ask about."),
-            new("default_text", new TextKind(), false, "Fallback reply when an unknown keyword is asked."),
-            new("default_next", new ReferenceKind("event"), false, "Optional fallback event when an unknown keyword is asked."),
-            new("bye_text", new TextKind(), false, "Optional farewell line emitted on `bye` or `leave`."),
-            new("bye_next", new ReferenceKind("event"), false, "Optional event that follows `bye` or `leave`."),
-            Picture,
-            Sound,
-            Music,
-        ],
-        """{ "type": "event", "id": "ask_bard", "kind": "ask", "speaker": "Iolo", "text": "What wouldst thou ask?", "suggested": ["name", "job"], "topics": [{ "keywords": ["name"], "text": "Iolo: I am Iolo, keeper of the [mantra]." }, { "keywords": ["mantra"], "text": "Iolo: The mantra is MU." }], "bye_text": "Iolo: Farewell!" }""");
-
     public static DefinitionType Set { get; } = new(
         "set",
         "Sets a campaign variable.",
@@ -138,7 +112,7 @@ public static class EventTypes
         [new("text", new TextKind(), true, "The closing text.")],
         """{ "type": "event", "id": "victory", "kind": "end", "text": "The crypt is quiet at last." }""");
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Text, Perception, Ask, Set, MoveActor, Branch, Teleport, Treasure, End];
+    public static IReadOnlyList<DefinitionType> All { get; } = [Text, Perception, Set, MoveActor, Branch, Teleport, Treasure, End];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(kind => kind.Name == name);
 }

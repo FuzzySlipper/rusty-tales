@@ -209,7 +209,8 @@ public sealed class FieldSpellTests
         // Nothing takes cast: the party walks, but no field spell is cast.
         Assert.IsType<RefusedFact>(Assert.Single(runner.Execute("cast 1 map_sense", DeterministicRandom.Shared)));
         Assert.IsType<RefusedFact>(Assert.Single(runner.Execute("memorise 1 map_sense", DeterministicRandom.Shared)));
-        Assert.DoesNotContain(noSpells.Commands, command => command.Verb is "cast" or "memorise");
+        // The interaction domain's cast … at aims at an object here; the spells domain's own cast is gone.
+        Assert.DoesNotContain(noSpells.Commands, command => command.Verb == "memorise" || (command.Verb == "cast" && !command.Syntax.Any(syntax => syntax.Contains(" at "))));
         Assert.DoesNotContain(noSpells.DefinitionTypes, type => type.Name == "spell_reward");
         Assert.Contains(runner.Execute("forward", DeterministicRandom.Shared), fact => fact is MovedFact);
 

@@ -359,21 +359,6 @@ public sealed partial class CampaignRunner
                     Talk(words.Length > 1 ? string.Join(" ", words[1..]) : null, dice, facts);
                     EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                     break;
-                case "ask" or "tell":
-                {
-                    string rest = words.Length >= 2 ? string.Join(" ", words[1..]) : "";
-                    if (!AreaObjects.TryAskNpcAbout(rest, dice, facts))
-                    {
-                        Asking.AskTopic(rest, dice, facts);
-                    }
-
-                    EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                    break;
-                }
-                case "bye" when words.Length == 1:
-                    Asking.LeaveAsk(dice, facts);
-                    EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                    break;
                 case "attack" or "strike" when words.Length is >= 1 and <= 3:
                     if (words.Length >= 2 && TryResolveMemberToken(_state.Party, words[1], out int atkMember))
                     {
@@ -419,52 +404,8 @@ public sealed partial class CampaignRunner
                 case "codex":
                     ShowCodex(words.Length > 1 ? string.Join(" ", words[1..]) : null, facts);
                     break;
-                case "interact" or "read" or "press" or "pull" or "examine":
-                    if (words.Length >= 2
-                        && !Facings.TryParse(words[1], out _)
-                        && AreaObjects.TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
-                    {
-                        EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                        break;
-                    }
-
-                    if (words.Length is 1 or 2)
-                    {
-                        Interactions.Interact(words.Length == 2 ? words[1] : null, dice, facts);
-                        EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                    }
-                    else
-                    {
-                        facts.Add(new RefusedFact($"there is nothing matching '{string.Join(" ", words[1..])}' to {verb} here."));
-                    }
-
-                    break;
-                case "use" when words.Skip(1).Any(w => w.Equals("on", StringComparison.OrdinalIgnoreCase) || w.Equals("with", StringComparison.OrdinalIgnoreCase) || w.Equals("at", StringComparison.OrdinalIgnoreCase)):
-                    if (!AreaObjects.TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
-                    {
-                        facts.Add(new RefusedFact($"there is nothing matching that target to use an item on here."));
-                    }
-
-                    EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                    break;
-                case "give" when words.Length >= 3:
-                    if (!AreaObjects.TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
-                    {
-                        facts.Add(new RefusedFact("give what to whom? Use `give <item> to <target>`."));
-                    }
-
-                    EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                    break;
                 case "act" when words.Length == 2:
                     Act(words[1], dice, facts);
-                    break;
-                case "cast" when words.Skip(1).Any(w => w.Equals("at", StringComparison.OrdinalIgnoreCase) || w.Equals("on", StringComparison.OrdinalIgnoreCase)):
-                    if (!AreaObjects.TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
-                    {
-                        facts.Add(new RefusedFact("there is nothing matching that target to cast a spell at here."));
-                    }
-
-                    EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                     break;
                 case "leave" when words.Length == 1:
                     if (OpenGate() is CommandGate openGate)
@@ -530,7 +471,7 @@ public sealed partial class CampaignRunner
                         break;
                     }
 
-                    if (words.Length >= 2 && AreaObjects.TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
+                    if (words.Length >= 2 && InteractionDomain.IsIn(_rules.Domains) && AreaObjects.TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
                     {
                         EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                         break;

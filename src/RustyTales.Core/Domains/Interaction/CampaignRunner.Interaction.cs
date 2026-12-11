@@ -26,12 +26,11 @@ public sealed partial class CampaignRunner
 
     internal static string ActorNames(IReadOnlyList<ActiveActor> actors) => FormatActorNames(actors);
 
-    // ...and Actors.cs reaches the parser's actor-name matching and the ask through these.
+    // ...and Actors.cs reaches the parser's actor-name matching through these.
     private static (ActiveActor Actor, Facing Direction)? FindMatchingAdjacentActor(IReadOnlyList<(ActiveActor Actor, Facing Direction)> adjacent, string token) => AreaObjects.FindMatchingAdjacentActor(adjacent, token);
 
     private static bool MatchesActorName(string token, string id, string name) => AreaObjects.MatchesActorName(token, id, name);
 
     private static string StripLeadingArticles(string phrase) => AreaObjects.StripLeadingArticles(phrase);
 
-    private void OpenAsk(Definition ask, List<PlayFact> facts) => Asking.OpenAsk(ask, facts);
 }

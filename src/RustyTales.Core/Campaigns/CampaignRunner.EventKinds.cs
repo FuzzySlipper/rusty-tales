@@ -30,9 +30,6 @@ public sealed partial class CampaignRunner
             case "perception":
                 ResolvePerception(evt, dice, facts);
                 return Chain.Next(evt, "$.next");
-            case "ask":
-                OpenAsk(evt, facts);
-                return null;
             case "set":
                 SetVariable(_rules.Reference(evt, "$.variable"), Evaluate(evt, "$.value", dice), facts);
                 return Chain.Next(evt, "$.next");
