@@ -1702,9 +1702,6 @@ public sealed partial class RuleSetBuilder
             case "perception":
                 CheckPerception(definition);
                 break;
-            case "check":
-                CheckSceneCheck(definition);
-                break;
             case "effect":
                 CheckSceneEffect(definition);
                 break;
@@ -1739,15 +1736,6 @@ public sealed partial class RuleSetBuilder
             case "teleport":
                 CheckTeleport(definition);
                 break;
-        }
-    }
-
-    private void CheckSceneCheck(Definition definition)
-    {
-        JsonElement member = definition.Json.GetProperty("member");
-        if (member.ValueKind == JsonValueKind.Number && member.GetInt32() < 1)
-        {
-            Error(definition, "event.check", "$.member", "A scene check member must be a positive 1-based party member number, \"choose\", or \"selected\".");
         }
     }
 

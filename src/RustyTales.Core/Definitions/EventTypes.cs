@@ -42,30 +42,6 @@ public static class EventTypes
         ],
         """{ "type": "event", "id": "brugh_entry", "kind": "perception", "scope": "brugh-entry", "check": "int_save", "modifier": "-2", "reset": true, "success_mode": "truth", "failure_mode": "glamour", "next": "mirror_room" }""");
 
-    public static DefinitionType Check { get; } = new(
-        "check",
-        "Resolves an authored check for one active party member (fixed 1-based number, \"choose\" to prompt the player to pick a member, or \"selected\" to reuse the last chosen member) and follows the authored success or failure event.",
-        [
-            new("check", new ReferenceKind("check"), true, "The check the selected party member makes."),
-            new("member", new MemberSelectorKind(AllowChoose: true, AllowSelected: true), true, "The 1-based active party member who rolls, \"choose\" to pause and prompt the player to select a member, or \"selected\" to use the last chosen member."),
-            new("prompt", new TextKind(), false, "Optional prompt shown when member is \"choose\", for example \"Who attempts to disarm the trap?\"."),
-            new("spell", new ReferenceKind("spell"), false, "Optional spell that the chosen member must know and pay the cost of (for example Calfo trap divination or Knock); if the member cannot cast it, the check fails without rolling."),
-            new("modifier", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false, "An optional extra modifier evaluated with the selected member as self."),
-            new("on_success", new ReferenceKind("event"), false, "The event after a successful check."),
-            new("on_failure", new ReferenceKind("event"), false, "The event after a failed check."),
-        ],
-        """{ "type": "event", "id": "safe_landing", "kind": "check", "check": "rules:reflex_save", "member": "choose", "prompt": "Who checks the trap?", "on_success": "continue", "on_failure": "fall" }""");
-
-    public static DefinitionType Effect { get; } = new(
-        "effect",
-        "Applies noncombat track, condition, structural stat/level and branching operations to one active party member, the last \"selected\" member, or every active member, then follows the authored event.",
-        [
-            new("member", new MemberSelectorKind(AllowChoose: false, AllowSelected: true), false, "The 1-based active party member, \"selected\" for the member chosen by the latest check, or omit to apply the operations to every active member."),
-            new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "identify", "uncurse", "alter_stat", "alter_level", "check", "if"])), true, "Non-combat track, condition, identify, uncurse, alter_stat, alter_level, check and if operations. Give damage and heal an explicit track; campaign effects use non-timed conditions with their authored defaults."),
-            Next,
-        ],
-        """{ "type": "event", "id": "fall", "kind": "effect", "member": "selected", "operations": [{ "op": "damage", "track": "rules:hit_points", "amount": "1d6" }, { "op": "apply_condition", "condition": "rules:shaken" }], "next": "after_fall" }""");
-
     public static DefinitionType Ask { get; } = new(
         "ask",
         "Opens a keyword/topic conversation; play waits for `ask <keyword>` or `bye` / `leave`.",
@@ -162,7 +138,7 @@ public static class EventTypes
         [new("text", new TextKind(), true, "The closing text.")],
         """{ "type": "event", "id": "victory", "kind": "end", "text": "The crypt is quiet at last." }""");
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Text, Perception, Check, Effect, Ask, Set, MoveActor, Branch, Teleport, Treasure, End];
+    public static IReadOnlyList<DefinitionType> All { get; } = [Text, Perception, Ask, Set, MoveActor, Branch, Teleport, Treasure, End];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(kind => kind.Name == name);
 }

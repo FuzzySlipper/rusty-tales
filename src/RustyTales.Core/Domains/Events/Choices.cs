@@ -34,7 +34,7 @@ public sealed class Choices(CampaignRunner runner)
 
             State.PendingCheck = null;
             facts.Add(new ChoseFact(number, State.Party[number - 1].Name));
-            if (runner.ResolveSceneCheck(pendingCheck, number, dice, facts) is Definition checkNext)
+            if (runner.SceneEvents.ResolveSceneCheck(pendingCheck, number, dice, facts) is Definition checkNext)
             {
                 runner.RunChain(checkNext, dice, facts);
             }
@@ -88,7 +88,7 @@ public sealed class Choices(CampaignRunner runner)
     {
         if (State.PendingCheck is Definition pendingCheck)
         {
-            return runner.CheckMemberOptions(pendingCheck);
+            return runner.SceneEvents.CheckMemberOptions(pendingCheck);
         }
 
         if (State.PendingPay is Definition pendingPay)

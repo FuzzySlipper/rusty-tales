@@ -1,3 +1,4 @@
+using RustyTales.Core.Campaigns;
 using System.Text.Json;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
@@ -6,11 +7,16 @@ using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
 
-namespace RustyTales.Core.Campaigns;
+namespace RustyTales.Core.Domains;
 
-public sealed partial class CampaignRunner
+/// <summary>The check and effect event kinds: a member makes a ruleset check, or operations run on members.</summary>
+public sealed class SceneEvents(CampaignRunner runner)
 {
-    private Definition? RunSceneCheck(Definition evt, DiceRoller dice, List<PlayFact> facts)
+    private CampaignState State => runner.State;
+
+    private RuleSet Rules => runner.Rules;
+
+    internal Definition? Check(Definition evt, DiceRoller dice, List<PlayFact> facts)
     {
         JsonElement memberElement = evt.Json.GetProperty("member");
         if (memberElement.ValueKind == JsonValueKind.String)
@@ -18,14 +24,14 @@ public sealed partial class CampaignRunner
             string mode = memberElement.GetString()!;
             if (mode == "choose")
             {
-                if (_state.Party.Count == 0)
+                if (State.Party.Count == 0)
                 {
                     facts.Add(new RefusedFact("the active party is empty; nobody can attempt this check."));
                     return null;
                 }
 
-                _state.PendingCheck = evt;
-                Definition check = _rules.Reference(evt, "$.check");
+                State.PendingCheck = evt;
+                Definition check = Rules.Reference(evt, "$.check");
                 string prompt = evt.Json.TryGetProperty("prompt", out JsonElement promptEl) && !string.IsNullOrWhiteSpace(promptEl.GetString())
                     ? promptEl.GetString()!
                     : $"Who attempts {check.Name}?";
@@ -34,7 +40,7 @@ public sealed partial class CampaignRunner
             }
 
             // "selected": reuse the last chosen/checked active party member, falling back to 1.
-            int selected = Math.Clamp(_state.SelectedMember ?? 1, 1, Math.Max(1, _state.Party.Count));
+            int selected = Math.Clamp(State.SelectedMember ?? 1, 1, Math.Max(1, State.Party.Count));
             return ResolveSceneCheck(evt, selected, dice, facts);
         }
 
@@ -43,48 +49,48 @@ public sealed partial class CampaignRunner
 
     internal Definition? ResolveSceneCheck(Definition evt, int member, DiceRoller dice, List<PlayFact> facts)
     {
-        if (member < 1 || member > _state.Party.Count)
+        if (member < 1 || member > State.Party.Count)
         {
-            facts.Add(new RefusedFact($"{member} is not an active party member; members are 1 to {_state.Party.Count}."));
+            facts.Add(new RefusedFact($"{member} is not an active party member; members are 1 to {State.Party.Count}."));
             return null;
         }
 
-        _state.SelectedMember = member;
-        Character character = _state.Party[member - 1];
+        State.SelectedMember = member;
+        Character character = State.Party[member - 1];
         if (evt.Json.TryGetProperty("spell", out _))
         {
-            Definition spell = _rules.Reference(evt, "$.spell");
+            Definition spell = Rules.Reference(evt, "$.spell");
             if (!TrySpendCheckSpell(character, member, spell, dice, facts))
             {
-                return Next(evt, "$.on_failure");
+                return runner.Next(evt, "$.on_failure");
             }
         }
 
         Creature creature = character.ToCreature();
-        Definition check = _rules.Reference(evt, "$.check");
-        Evaluator evaluator = new(_rules, dice);
+        Definition check = Rules.Reference(evt, "$.check");
+        Evaluator evaluator = new(Rules, dice);
         int before = dice.Rolls.Count;
         decimal modifier = evt.Json.TryGetProperty("modifier", out _)
-            ? Located(evt, "$.modifier", () => evaluator.Evaluate(
-                _rules.Expression(evt, "$.modifier"),
-                Operations.Scope(creature))).Number
+            ? CampaignRunner.Located(evt, "$.modifier", () => evaluator.Evaluate(
+                Rules.Expression(evt, "$.modifier"),
+                runner.Operations.Scope(creature))).Number
             : 0;
-        CheckResult result = Located(evt, "$.check", () => evaluator.Check(check, creature, null, modifier));
+        CheckResult result = CampaignRunner.Located(evt, "$.check", () => evaluator.Check(check, creature, null, modifier));
         facts.Add(new SceneCheckFact(member, character.Name, check.Name, result)
         {
             Rolls = dice.Rolls.Skip(before).ToList(),
         });
         if (check.Json.TryGetProperty("skill", out JsonElement skill))
         {
-            RecordSkillPractice(character, skill.GetString()!, result.Success, dice, facts);
+            runner.RecordSkillPractice(character, skill.GetString()!, result.Success, dice, facts);
         }
 
-        return Next(evt, result.Success ? "$.on_success" : "$.on_failure");
+        return runner.Next(evt, result.Success ? "$.on_success" : "$.on_failure");
     }
 
-    private bool TrySpendCheckSpell(Character caster, int member, Definition spell, DiceRoller dice, List<PlayFact> facts)
+    internal bool TrySpendCheckSpell(Character caster, int member, Definition spell, DiceRoller dice, List<PlayFact> facts)
     {
-        if (IsAntiMagicAtParty())
+        if (runner.IsAntiMagicAtParty())
         {
             facts.Add(new TextFact($"{caster.Name} tries to cast {spell.Name}, but magic fails in this anti-magic zone."));
             return false;
@@ -96,8 +102,8 @@ public sealed partial class CampaignRunner
             return false;
         }
 
-        bool needsPreparing = CharacterRules.NeedsPreparing(_rules, caster, spell);
-        List<Definition> preparedLeft = needsPreparing ? CharacterRules.PreparedLeft(_rules, caster) : [];
+        bool needsPreparing = CharacterRules.NeedsPreparing(Rules, caster, spell);
+        List<Definition> preparedLeft = needsPreparing ? CharacterRules.PreparedLeft(Rules, caster) : [];
         if (needsPreparing && !preparedLeft.Contains(spell))
         {
             facts.Add(new TextFact($"{caster.Name} has no prepared copy of {spell.Name} left."));
@@ -105,15 +111,15 @@ public sealed partial class CampaignRunner
         }
 
         Creature casterCreature = caster.ToCreature();
-        Evaluator evaluator = new(_rules, dice);
+        Evaluator evaluator = new(Rules, dice);
         List<(Definition Track, decimal Amount)> prices = [];
         if (spell.Json.TryGetProperty("cost", out JsonElement cost))
         {
             foreach (JsonProperty entry in cost.EnumerateObject())
             {
-                Definition track = _rules.Reference(spell, $"$.cost.{entry.Name}");
-                decimal amount = Located(spell, $"$.cost.{entry.Name}", () => Math.Max(0, evaluator.Evaluate(
-                    _rules.Expression(spell, $"$.cost.{entry.Name}"), new Scope(casterCreature, null)).Number));
+                Definition track = Rules.Reference(spell, $"$.cost.{entry.Name}");
+                decimal amount = CampaignRunner.Located(spell, $"$.cost.{entry.Name}", () => Math.Max(0, evaluator.Evaluate(
+                    Rules.Expression(spell, $"$.cost.{entry.Name}"), new Scope(casterCreature, null)).Number));
                 decimal left = evaluator.TrackCurrent(casterCreature, track);
                 if (left < amount)
                 {
@@ -151,17 +157,17 @@ public sealed partial class CampaignRunner
         }
 
         facts.Add(new SpellCastFact(member, caster.Name, spell, null, null, spent));
-        RecordSpellSkillPractice(caster, spell, dice, facts);
+        runner.RecordSpellSkillPractice(caster, spell, dice, facts);
         return true;
     }
 
     internal List<(int Number, string Label)> CheckMemberOptions(Definition checkEvt)
     {
-        Definition? requiredSpell = checkEvt.Json.TryGetProperty("spell", out _) ? _rules.Reference(checkEvt, "$.spell") : null;
+        Definition? requiredSpell = checkEvt.Json.TryGetProperty("spell", out _) ? Rules.Reference(checkEvt, "$.spell") : null;
         List<(int Number, string Label)> options = [];
-        for (int index = 0; index < _state.Party.Count; index++)
+        for (int index = 0; index < State.Party.Count; index++)
         {
-            Character c = _state.Party[index];
+            Character c = State.Party[index];
             string cls = string.IsNullOrWhiteSpace(c.ClassText) ? $"Level {c.Level}" : c.ClassText;
             string suffix = "";
             if (requiredSpell is not null)
@@ -170,7 +176,7 @@ public sealed partial class CampaignRunner
                 {
                     suffix = $" (does not know {requiredSpell.Name})";
                 }
-                else if (Spells.FieldSpellProblem(c, requiredSpell) is not null)
+                else if (runner.Spells.FieldSpellProblem(c, requiredSpell) is not null)
                 {
                     suffix = " (no slots)";
                 }
@@ -186,7 +192,7 @@ public sealed partial class CampaignRunner
         return options;
     }
 
-    private Definition? RunSceneEffect(Definition evt, DiceRoller dice, List<PlayFact> facts)
+    internal Definition? Effect(Definition evt, DiceRoller dice, List<PlayFact> facts)
     {
         IEnumerable<(Character Character, int Member)> targets;
         if (evt.Json.TryGetProperty("member", out JsonElement memberValue))
@@ -194,37 +200,37 @@ public sealed partial class CampaignRunner
             int member;
             if (memberValue.ValueKind == JsonValueKind.String && memberValue.GetString() == "selected")
             {
-                if (_state.Party.Count == 0)
+                if (State.Party.Count == 0)
                 {
                     facts.Add(new RefusedFact("the active party is empty."));
                     return null;
                 }
 
-                member = Math.Clamp(_state.SelectedMember ?? 1, 1, _state.Party.Count);
+                member = Math.Clamp(State.SelectedMember ?? 1, 1, State.Party.Count);
             }
             else
             {
                 member = memberValue.GetInt32();
-                if (member < 1 || member > _state.Party.Count)
+                if (member < 1 || member > State.Party.Count)
                 {
-                    facts.Add(new RefusedFact($"{member} is not an active party member; members are 1 to {_state.Party.Count}."));
+                    facts.Add(new RefusedFact($"{member} is not an active party member; members are 1 to {State.Party.Count}."));
                     return null;
                 }
             }
 
-            targets = [(_state.Party[member - 1], member)];
+            targets = [(State.Party[member - 1], member)];
         }
         else
         {
-            targets = _state.Party.Select((character, index) => (character, index + 1)).ToList();
+            targets = State.Party.Select((character, index) => (character, index + 1)).ToList();
         }
 
         JsonElement operations = evt.Json.GetProperty("operations");
         foreach ((Character character, int member) in targets)
         {
-            Operations.Apply(evt, "$.operations", operations, character, member, dice, facts, null);
+            runner.Operations.Apply(evt, "$.operations", operations, character, member, dice, facts, null);
         }
 
-        return Next(evt, "$.next");
+        return runner.Next(evt, "$.next");
     }
 }

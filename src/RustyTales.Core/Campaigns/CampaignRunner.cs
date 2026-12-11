@@ -1280,10 +1280,6 @@ public sealed partial class CampaignRunner
             case "perception":
                 ResolvePerception(evt, dice, facts);
                 return Next(evt, "$.next");
-            case "check":
-                return RunSceneCheck(evt, dice, facts);
-            case "effect":
-                return RunSceneEffect(evt, dice, facts);
             case "ask":
                 OpenAsk(evt, facts);
                 return null;
