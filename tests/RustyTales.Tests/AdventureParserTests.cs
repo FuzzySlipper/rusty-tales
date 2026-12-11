@@ -317,7 +317,7 @@ public sealed class AdventureParserTests
                   "aliases": ["mirror"],
                   "verbs": [
                     {
-                      "verb": "look", "once": true,
+                      "verb": "look", "aliases": ["view"], "once": true,
                       "text": "A ring drops from the frame!",
                       "give": "rules:gold_ring"
                     }
@@ -335,14 +335,16 @@ public sealed class AdventureParserTests
         CampaignRunner runner = new(set.Rules, state) { DefaultCombatControl = CombatControlMode.Manual };
         ITalesRandom random = DeterministicRandom.Shared;
 
-        // 1. During PendingMenu: plain `look` works, `look at mirror` is refused and grants nothing.
+        // 1. During PendingMenu: plain `look` works, `look at mirror` and alias `view mirror` are refused and grant nothing.
         state.PendingMenu = set.Rules.Find(DefinitionTypes.Event, "choose_path", out _)!;
         Assert.Single(runner.Execute("look", random).OfType<LookFact>());
         IReadOnlyList<PlayFact> menuLook = runner.Execute("look at mirror", random);
         Assert.Contains(menuLook.OfType<RefusedFact>(), r => r.Reason.Contains("choose an option first", StringComparison.Ordinal));
+        IReadOnlyList<PlayFact> menuViewAlias = runner.Execute("view mirror", random);
+        Assert.Contains(menuViewAlias.OfType<RefusedFact>(), _ => true);
         Assert.DoesNotContain(state.CarriedItems, item => item.Id == "gold_ring");
 
-        // 2. During PendingCombat: plain `look` works, `look at mirror` is refused and grants nothing.
+        // 2. During PendingCombat: plain `look` works, `look at mirror` and alias `view mirror` are refused and grant nothing.
         state.PendingMenu = null;
         runner.Execute("east", random);
         Assert.NotNull(state.PendingCombat);
@@ -350,7 +352,16 @@ public sealed class AdventureParserTests
         Assert.Single(runner.Execute("look", random).OfType<LookFact>());
         IReadOnlyList<PlayFact> combatLook = runner.Execute("look at mirror", random);
         Assert.Contains(combatLook.OfType<RefusedFact>(), r => r.Reason.Contains("combat is waiting", StringComparison.Ordinal));
+        IReadOnlyList<PlayFact> combatViewAlias = runner.Execute("view mirror", random);
+        Assert.Contains(combatViewAlias.OfType<RefusedFact>(), _ => true);
         Assert.DoesNotContain(state.CarriedItems, item => item.Id == "gold_ring");
+
+        // 3. Once back in free exploration at [0, 0], the unconsumed `view mirror` alias executes normally.
+        state.PendingCombat = null;
+        state.X = 0;
+        state.Y = 0;
+        IReadOnlyList<PlayFact> freeView = runner.Execute("view mirror", random);
+        Assert.Contains(freeView.OfType<ItemsFact>(), f => f.Given && f.Item.Id == "gold_ring");
     }
 
     private static string WriteAdventureFixture(TempModules modules)

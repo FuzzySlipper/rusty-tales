@@ -466,7 +466,7 @@ public sealed partial class CampaignRunner
     /// </summary>
     private bool TryExecuteVerbNoun(string rawCommand, DiceRoller dice, List<PlayFact> facts, bool reportNearMiss)
     {
-        if (IsDarkAtParty())
+        if (IsAwaitingInput() || _state.Party.Count == 0 || IsDarkAtParty())
         {
             return false;
         }
