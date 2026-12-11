@@ -204,7 +204,8 @@ internal sealed class HostedGame(GameSession game)
     /// Takes what the session observed and acts on it; the host then shares
     /// its view if the game changed. True when anything shown changed.
     /// </summary>
-    public bool Tick(IEngineContext engine)
+    /// <param name="shareView">Whether to send the host's view if it changed. Messages applied in this tick share it anyway.</param>
+    public bool Tick(IEngineContext engine, bool shareView = true)
     {
         if (_session is null)
         {
@@ -263,7 +264,7 @@ internal sealed class HostedGame(GameSession game)
             SendOutbox(engine);
             RetryPendingView(engine);
         }
-        else
+        else if (shareView || changed)
         {
             changed |= ShareView(engine);
         }

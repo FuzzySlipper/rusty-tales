@@ -222,6 +222,72 @@ public sealed class HostedGameTests
         }
     }
 
+    [Fact]
+    public void AQuietRealTimeStepSendsGuestsNothing()
+    {
+        using TempModules scratch = new();
+        PhasedRealTimeTests.WriteFixture(
+            scratch.Root,
+            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 500 } """,
+            actorsJson: """
+            [
+              { "id": "skel_archer", "name": "Skeleton Archer", "at": [3, 0], "sprite": "phased-art:mob_sprite", "movement": "still", "monster": "phased-rules:archer", "aggro_range": 5 }
+            ]
+            """);
+        List<string> containers = new[] { "phased-rules", "phased-art", "phased-camp" }
+            .Select(id => EngineContentTests.Pack(Path.Combine(scratch.Root, id), scratch))
+            .ToList();
+        using EngineTestHost hostEngine = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = Path.Combine(scratch.Root, "host-store") });
+        using EngineTestHost guestEngine = EngineTestHost.Create(new EngineTestHostOptions { PersistenceRoot = Path.Combine(scratch.Root, "guest-store") });
+        GameSession host = hostEngine.Call(engine => new GameSession(Library(engine, containers)));
+        GameSession guest = guestEngine.Call(engine => new GameSession(Library(engine, containers)));
+        host.Refresh();
+        guest.Refresh();
+        hostEngine.Call(engine =>
+        {
+            Run(host, engine, JsonSerializer.Serialize(new { action = "host", name = "Hana", relay = "" }));
+            Run(host, engine, JsonSerializer.Serialize(new { action = "open", campaign = Assert.Single(host.Campaigns).Bundle, seed = "1" }));
+        });
+        string invitation = Until(hostEngine, engine => { host.Hosting.Tick(engine); return host.Hosting.Invitation(engine); });
+        guestEngine.Call(engine => Run(guest, engine, JsonSerializer.Serialize(new { action = "join", name = "Ann", invitation })));
+        Until(hostEngine, guestEngine, host, guest, () => guest.Screen == Screen.Party);
+        hostEngine.Call(engine => Run(host, engine, """{ "action": "begin" }"""));
+        Until(hostEngine, guestEngine, host, guest, () => guest.Screen == Screen.Play && guest.Runner is not null);
+        Assert.True(host.RunsRealTime);
+        Assert.Equal(0, guest.Runner!.Step);
+
+        // 400 ms of 30 Hz frames: clock steps run, nothing happens, nothing is published or sent.
+        for (int frame = 0; frame < 12; frame++)
+        {
+            Assert.False(hostEngine.Call(engine => host.Update(engine, 1, 1.0 / 30.0, changed: false)));
+            guestEngine.Call(engine => guest.Hosting.Tick(engine));
+            Thread.Sleep(10);
+        }
+
+        Assert.Equal(19, host.Runner!.Step);
+        Assert.Equal(0, guest.Runner!.Step);
+
+        // The first grid beat (the archer shoots) changes the game, so it goes out.
+        bool beat = false;
+        for (int frame = 0; frame < 4; frame++)
+        {
+            beat |= hostEngine.Call(engine => host.Update(engine, 1, 1.0 / 30.0, changed: false));
+        }
+
+        Assert.True(beat);
+        long shared = host.Runner.Step;
+        Stopwatch waited = Stopwatch.StartNew();
+        while (guest.Runner!.Step != shared)
+        {
+            Assert.True(waited.Elapsed < TimeSpan.FromSeconds(30), "The beat's view didn't reach the guest within 30 s.");
+            guestEngine.Call(engine => guest.Hosting.Tick(engine));
+            hostEngine.Call(engine => host.Hosting.Tick(engine, shareView: false));
+            Thread.Sleep(20);
+        }
+
+        hostEngine.Call(engine => host.Hosting.Leave(engine));
+    }
+
     private static ModuleLibrary Library(IEngineContext engine, List<string> containers) =>
         new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
 

@@ -381,6 +381,32 @@ one `wait <steps × step_ms>ms` record before the next command, so `tales
 replay export` gives a script that reaches every command at the same step.
 Each record carries the step it applied at (`step`).
 
+Publishing follows facts. `GameSession.Update` runs the clock on an
+update's admitted steps and reports a change only when a step reported facts
+or ran a grid beat; a quiet step changes nothing the player sees except the
+clock's own readout, so it builds no projection, publishes nothing and, when
+hosting, sends guests nothing (the projection's `clock.step` and `elapsedMs`
+are as of the last publish). In a real-time area the host shares its view only
+on an update that changed something, because the saved game it carries moves
+every step; turn-based hosting still compares the view every update. A clock
+step that changes what players see reports a fact.
+
+Hosted real-time play is coarse for now: a guest sees the host's view after
+each change and sends commands that apply at the host's step when they
+arrive. Remote seats in real time still need:
+
+- commands stamped with the step the guest meant, and an input delay or
+  rollback so they apply there rather than when they arrive;
+- views as facts and state-section changes per step instead of the whole
+  save (`GameView` carries `SaveFile.ToJson` and reads `InstalledSources` from
+  disk each time it is built);
+- a guest running the clock between views, so its projection doesn't stand
+  still between changes.
+
+Views can already be derived from facts and state sections (each domain's
+section is versioned in saves), and each recorded command names its seat and
+step.
+
 ### Baked native domains
 
 A module's own C# domain lives in its `native/` folder and is named by

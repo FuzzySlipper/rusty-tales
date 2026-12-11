@@ -81,7 +81,7 @@ public sealed class PhasedRealTimeTests
         return runner;
     }
 
-    private static void WriteFixture(
+    internal static void WriteFixture(
         string root,
         string? campaignExtra = null,
         string? areaExtra = null,
@@ -578,7 +578,8 @@ public sealed class PhasedRealTimeTests
 
             Assert.False(session.ClockPaused);
             Assert.False(session.HoldsWorld);
-            Assert.True(Frames(session, engine, 15));
+            Assert.False(Frames(session, engine, 15)); // steps ran, but nothing the player sees changed
+            Assert.Equal(12, session.Runner.State.Clock.Step); // 250 ms: twelve 20 ms steps and 10 ms toward the next
             Assert.Equal(0, session.Runner.State.ElapsedTicks);
             Assert.True(Frames(session, engine, 15));
             Assert.Equal(1, session.Runner.State.ElapsedTicks);
@@ -629,7 +630,7 @@ public sealed class PhasedRealTimeTests
             }
 
             Assert.False(session.OverlayOpen);
-            Assert.True(Frames(session, engine, 15));
+            Assert.False(Frames(session, engine, 15));
             Assert.Equal(1, session.Runner.State.ElapsedTicks);
             Assert.True(Frames(session, engine, 15));
             Assert.Equal(2, session.Runner.State.ElapsedTicks);

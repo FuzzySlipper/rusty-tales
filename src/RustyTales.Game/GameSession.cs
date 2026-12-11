@@ -180,9 +180,31 @@ internal sealed class GameSession(ModuleLibrary library)
         && (ClockPaused || OverlayOpen || InventoryMember is not null);
 
     /// <summary>
+    /// One Engine update's time and hosting, after its input: runs the clock on
+    /// the admitted steps, then takes the hosted session's events and shares the
+    /// host's view. In a real-time area the saved game moves every clock step, so
+    /// the view goes to guests only on an update that changed something
+    /// (<paramref name="changed"/>, the clock, or a guest's message). Returns
+    /// whether anything shown changed.
+    /// </summary>
+    public bool Update(IEngineContext engine, uint admittedSteps, double stepSeconds, bool changed)
+    {
+        changed |= AdvanceClock(engine, admittedSteps, stepSeconds);
+        changed |= Hosting.Tick(engine, shareView: changed || !RunsRealTime);
+        return changed;
+    }
+
+    /// <summary>Whether play is in a real-time area, where the clock runs between commands.</summary>
+    public bool RunsRealTime => Screen == Screen.Play && Runner is CampaignRunner runner && runner.EvaluateClock().IsRealTime;
+
+    /// <summary>
     /// Advances the campaign clock by the Engine's admitted steps
     /// (<paramref name="admittedSteps"/> × <paramref name="stepSeconds"/>), carrying
-    /// what's under a millisecond to the next update. Returns whether a clock step ran.
+    /// what's under a millisecond to the next update. Returns whether the steps
+    /// changed what the player sees: they reported facts, or ran a grid beat
+    /// (which moves projectiles and actors and counts cooldowns down). A step
+    /// that did neither publishes nothing, so a quiet real-time area costs no
+    /// projection, publish or hosted view.
     /// </summary>
     public bool AdvanceClock(IEngineContext engine, uint admittedSteps, double stepSeconds)
     {
@@ -197,6 +219,7 @@ internal sealed class GameSession(ModuleLibrary library)
         }
 
         long before = runner.Step;
+        long beats = runner.State.ElapsedTicks;
         try
         {
             LastRefusal = null;
@@ -208,6 +231,11 @@ internal sealed class GameSession(ModuleLibrary library)
             }
 
             Recorder.AddClockSteps(ran, runner.State.Clock.StepMs, runner.Step);
+            if (facts.Count == 0 && runner.State.ElapsedTicks == beats)
+            {
+                return false;
+            }
+
             Record(null, facts);
             SyncCombat(engine);
             return true;
