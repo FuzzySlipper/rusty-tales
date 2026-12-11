@@ -353,7 +353,7 @@ rusty build --project src/RustyTales.Game/RustyTales.Game.csproj
 | `src/RustyTales.Cli/` | The `tales` authoring, validation, Workbench Studio (`Workbench/`), `puppet-studio` bridge (`PuppetCommand`, `PuppetStudioSession`), review pin, simulation, playtest, and distribution CLI |
 | `src/RustyTales.Game/` | Engine product: thin Engine adapters, module bundles, live-debug commands, input intents, save slots, the session, hosting and recording, the session-driven scene view, audio and video (`Presentation/`), and session projection |
 | `src/RustyTales.Presentation/` | Engine renderers the Game composes: area and figure renderer contracts with a registry by kind (`Scene/`), 3D & 2D overhead area meshes, sprites, pictures and vignettes, VDTM and rigged glTF figures, prefabs, attachments, FX and multi-style combat scenes (references Core for now) |
-| `src/ui/` | DOM companion panels (`main.js`, `panels/`, `screens/`, `layout.js`, `look.js`, `combatOverlay.js`, `workbench.js`) |
+| `src/ui/` | DOM companion panels (`main.js`, `panels/`, `screens/`, `layout.js`, `look.js`, `svgPaint.js`, `combatOverlay.js`, `workbench.js`) |
 | `modules/` | First-party rulesets (`classic`, `fifth-srd`, `three-action`, `fate-condensed`, `scifi-2d6`, `universal-d100`, `wizardry-rules`, `jrpg-rules`), art packs (`placeholder-art`, `tactical-bestiaire`, `wizardry-art`, `jrpg-art`), and playable showcases (`sample-crypt`, `tactical-expedition`, `wizardry-delve`, `crystal-keep`, `ultima-vale`) |
 | `tales.json` | Workspace module search directories |
 | `modules/<id>/source/` | Per-module authoring sources (prompts, generators, source art, rig workspaces); never loaded or referenced |

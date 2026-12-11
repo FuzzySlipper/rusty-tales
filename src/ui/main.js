@@ -11,6 +11,7 @@
  */
 import { element } from './dom.js';
 import { BASE_LOOK, skinLook } from './look.js';
+import { paintInlineSvg } from './svgPaint.js';
 import { applyLayout, arrangementFor } from './layout.js';
 import { createStatus } from './panels/status.js';
 import { createLog } from './panels/log.js';
@@ -157,6 +158,8 @@ export function mountProductUi(root, context) {
   const frame = element('div', { class: 'gb-frame' });
   const panel = element('div', { 'aria-label': 'Rusty Tales', 'data-tales-panel': '' }, frame, videoSkip, workbench.node);
   root.append(skinStyle, panel);
+  // The desktop window draws inline SVG from its markup alone, so its paint is written onto it.
+  const svgPaint = paintInlineSvg(root);
 
   // The player's interface scale is the Engine's UI scale, which the stylesheet multiplies every size by.
   // The saved one is applied when it arrives; the menu slider sets it live and saves it.
@@ -332,6 +335,7 @@ export function mountProductUi(root, context) {
       combatOverlay.dispose();
       inventory.dispose();
       workbench.dispose();
+      svgPaint.dispose();
       panel.remove();
       skinStyle.remove();
     },
