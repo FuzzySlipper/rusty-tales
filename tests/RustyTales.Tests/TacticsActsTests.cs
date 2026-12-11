@@ -1,5 +1,6 @@
 using RustyTales.Cli;
 using RustyTales.Core.Domains;
+using RustyTales.Sdk;
 using RustyTales.Tests.Beacons;
 
 namespace RustyTales.Tests;
@@ -94,6 +95,68 @@ public sealed class TacticsActsTests
         Assert.Contains("Brom finishes Javelin at 1970 ms.", transcript, StringComparison.Ordinal);
         Assert.DoesNotContain("Skipped:", transcript, StringComparison.Ordinal);
         Assert.Contains("> act spear all\n  Can't: Ada can't Spear: nothing in reach. Brom can't Spear: nothing in reach.\n", transcript, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void OperationsThatFellTheLastMemberOutsideATacticalAreaDefeatTheParty()
+    {
+        // A native command runs lethal operations on the only member in a plain grid hall: with
+        // no wipe policy the game ends, and with one the party is stranded and sent on, as when
+        // the last member falls in a tactical area.
+        DomainRegistry domains = TalesDomains.Build([new BeaconDomain(), new Pyre()]);
+        foreach (bool wipe in new[] { false, true })
+        {
+            using TempModules modules = new();
+            string campaign = DomainContractTests.WriteBeacons(modules, "[]");
+            modules.Write("tale/pyre.json", """{ "type": "operations", "id": "pyre", "operations": [ { "op": "damage", "track": "rules:hit_points", "amount": "99" } ] }""");
+            if (wipe)
+            {
+                string path = Path.Combine(campaign, "campaign.json");
+                File.WriteAllText(path, File.ReadAllText(path).Replace("\"starting_party\"", "\"wipe\": { \"area\": \"hall\", \"entry\": \"in\" }, \"starting_party\"", StringComparison.Ordinal));
+            }
+
+            modules.Write("pyre.script", "pyre Keeper\nlook\n");
+            using StringWriter output = new();
+            TalesCli.Run(["play", "--campaign", campaign, "--seed", "1", "--script", "pyre.script"], output, modules.Root, domains);
+            string transcript = output.ToString();
+            Assert.True(transcript.Contains("Keeper loses 99 hit points", StringComparison.Ordinal), transcript);
+            if (wipe)
+            {
+                Assert.Contains("Stranded", transcript, StringComparison.OrdinalIgnoreCase);
+            }
+            else
+            {
+                Assert.Contains("party has fallen.\n> look\n  Can't: the a", transcript, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    /// <summary><c>pyre &lt;creature&gt;</c>: a native command running the tale's lethal operations on a creature.</summary>
+    private sealed class Pyre : ITalesDomain
+    {
+        public string Id => "pyre";
+
+        public string Description => "Test command: runs tale:pyre on a creature.";
+
+        public void Register(DomainRegistration domain) => domain.Command(new PyreCommand());
+
+        private sealed class PyreCommand : Command<string>
+        {
+            public override string Verb => "pyre";
+
+            public override IReadOnlyList<string> Syntax => ["pyre <creature>"];
+
+            public override string Description => "Runs tale:pyre on a creature.";
+
+            public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string payload)
+            {
+                payload = words.Count == 2 ? words[1] : "";
+                return words.Count == 2;
+            }
+
+            public override void Run(DomainContext context, string payload) =>
+                Assert.Null(context.RunOperations("tale:pyre", payload));
+        }
     }
 
     private static readonly string[] Play = ["play", "--campaign", "tactics-crawler", "--modules", ".", "--modules", Art];
