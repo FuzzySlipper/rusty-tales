@@ -1,15 +1,15 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
 
-namespace RustyTales.Cli;
+namespace RustyTales.Kernel.Modules;
 
 /// <summary>
 /// Minimal pure-.NET 8-bit RGBA PNG decoder, encoder, alpha-blitter and
-/// premultiplied-alpha box resizer used by <see cref="PuppetBridge"/> to pack
-/// baked puppet clips into single-page Rusty Tales sprite sheets with zero
-/// native or external package dependencies.
+/// premultiplied-alpha box resizer: the CLI packs baked puppet clips into
+/// sprite sheets with it, and an area's terrain reads its height and ground
+/// maps with it, with no native or external package dependency.
 /// </summary>
-internal sealed class PngRgba
+public sealed class PngRgba
 {
     private static readonly byte[] Signature = [0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A];
     private static readonly uint[] CrcTable = BuildCrcTable();

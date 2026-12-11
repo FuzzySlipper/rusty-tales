@@ -42,8 +42,8 @@ public sealed class RendererContractTests
 
         // A kind is registered once; a native domain adds kinds of its own beside the built-in ones.
         RendererRegistry registry = RendererRegistry.BuiltIn();
-        Assert.Equal(["edge_walls", "tilemap", "voxels"], registry.AreaKinds.Order());
-        Assert.Equal(["billboard", "rigged_glb", "vdtm"], registry.FigureKinds.Order());
+        Assert.Equal(["edge_walls", "terrain", "tilemap", "voxels"], registry.AreaKinds.Order());
+        Assert.Equal(["billboard", "directional_stills", "rigged_glb", "vdtm"], registry.FigureKinds.Order());
         Assert.Throws<InvalidOperationException>(() => registry.AddFigure("vdtm", services => new VdtmFigureRenderer(services)));
         Assert.Throws<InvalidOperationException>(() => registry.AddArea("voxels", services => new EdgeWallAreaRenderer(services)));
         registry.AddArea("heightfield", services => new EdgeWallAreaRenderer(services));
@@ -119,7 +119,7 @@ public sealed class RendererContractTests
         Hall("\"renderer\": \"heightfield\",");
         ModuleDiagnostic unknown = Assert.Single(ModuleLoader.Load(tale, []).Diagnostics);
         Assert.Equal(("area.renderer", "$.renderer"), (unknown.Rule, unknown.JsonPath));
-        Assert.Contains("edge_walls, tilemap, voxels", unknown.Message, StringComparison.Ordinal);
+        Assert.Contains("edge_walls, tilemap, voxels, terrain", unknown.Message, StringComparison.Ordinal);
 
         // The voxels kind, declared by the built-in voxel domain, builds from a voxels block.
         Hall("\"renderer\": \"voxels\",");

@@ -60,7 +60,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         }
 
         AreaVoxels voxels = _voxels!;
-        return new AreaLayout(1f, voxels.EyeHeightInCells, voxels.Width, voxels.Height, null, voxels.GroundAt);
+        return new AreaLayout(1f, voxels.EyeHeightInCells, voxels.Width, voxels.Height, null);
     }
 
     public bool Tick(PlaybackFrames frames) => false;

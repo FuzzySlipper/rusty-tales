@@ -923,6 +923,17 @@ public sealed partial class RuleSetBuilder
         }
 
         _rules.ImageSizes[asset] = (width, height);
+        if (_rules.References.Any(reference => reference.Value == asset && AreaTerrain.ReadsMap(reference.Key.Path)))
+        {
+            try
+            {
+                _rules.MapImages[asset] = PngRgba.Decode(bytes);
+            }
+            catch (Exception exception) when (exception is InvalidDataException or NotSupportedException)
+            {
+                Error(asset, "asset.image", "$.file", $"'{file}' can't be read as a map: {exception.Message} Save it as an 8-bit RGBA PNG.");
+            }
+        }
         if (asset.Json.TryGetProperty("fallback", out _))
         {
             Error(asset, "asset.video", "$.fallback", "\"fallback\" is only for video assets.");

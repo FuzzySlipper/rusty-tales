@@ -17,9 +17,13 @@ public sealed partial class RuleSetBuilder
 
         foreach (Definition asset in _rules.OfType(DefinitionTypes.Asset))
         {
-            if (Media.MediaOf(asset) != "model" && asset.Json.TryGetProperty("figure", out _))
+            if (Media.MediaOf(asset) == "sheet" && asset.Json.TryGetProperty("figure", out JsonElement figure))
             {
-                Error(asset, "asset.figure", "$.figure", $"\"figure\" is for model assets; this asset is {Media.MediaOf(asset)}. A sheet is drawn as a billboard, or as its VDTM puppet when it names a \"vdtm\".");
+                CheckSheetFigure(asset, figure);
+            }
+            else if (Media.MediaOf(asset) != "model" && asset.Json.TryGetProperty("figure", out _))
+            {
+                Error(asset, "asset.figure", "$.figure", $"\"figure\" is for model assets and directional_stills sheets; this asset is {Media.MediaOf(asset)}.");
             }
         }
 
@@ -30,6 +34,41 @@ public sealed partial class RuleSetBuilder
             {
                 Error(from, "prefab.sprite", path, $"{target.QualifiedId} is a model; a prefab's \"sprite\" is a figure sheet. Draw a static model with the prefab's \"mesh\".");
             }
+        }
+    }
+
+    /// <summary>A sheet's figure block names directional_stills and how many views each pose has; the frames hold whole poses.</summary>
+    private void CheckSheetFigure(Definition asset, JsonElement figure)
+    {
+        if (figure.GetProperty("kind").GetString() != RendererKinds.DirectionalStills)
+        {
+            Error(asset, "asset.figure", "$.figure", "A sheet's \"figure\" block is for \"kind\": \"directional_stills\"; without one a sheet is drawn as a billboard, or as its VDTM puppet when it names a \"vdtm\".");
+            return;
+        }
+
+        if (!figure.TryGetProperty("views", out JsonElement viewsJson) || viewsJson.GetInt32() is not (1 or 2 or 4 or 8 or 16))
+        {
+            Error(asset, "asset.figure", "$.figure.views", "A directional_stills sheet says how many views each pose has, evenly around the figure: 1, 2, 4, 8 or 16.");
+            return;
+        }
+
+        int views = viewsJson.GetInt32();
+        if (asset.Json.TryGetProperty("vdtm", out _))
+        {
+            Error(asset, "asset.figure", "$.vdtm", "A directional_stills sheet draws its own views; it names no VDTM puppet.");
+        }
+
+        if (!_rules.ImageSizes.TryGetValue(asset, out (int Width, int Height) image) || !asset.Json.TryGetProperty("frame_size", out JsonElement frameSize))
+        {
+            return;
+        }
+
+        int frames = asset.Json.TryGetProperty("frame_count", out JsonElement count)
+            ? count.GetInt32()
+            : image.Width / frameSize[0].GetInt32() * (image.Height / frameSize[1].GetInt32());
+        if (frames < views || frames % views != 0)
+        {
+            Error(asset, "asset.figure", "$.figure.views", $"The sheet has {frames} frames, which isn't a whole number of poses of {views} views each.");
         }
     }
 
@@ -85,13 +124,17 @@ public sealed partial class RuleSetBuilder
         }
 
         string kind = figure.GetProperty("kind").GetString()!;
-        if (RendererKinds.Find(RendererSubject.Figure, kind, _rules.Domains) is null || kind is RendererKinds.Billboard or RendererKinds.Vdtm)
+        if (RendererKinds.Find(RendererSubject.Figure, kind, _rules.Domains) is null || kind is RendererKinds.Billboard or RendererKinds.Vdtm or RendererKinds.DirectionalStills)
         {
-            string known = string.Join(", ", RendererKinds.All(_rules.Domains).Where(k => k.Subject == RendererSubject.Figure && k.Name is not (RendererKinds.Billboard or RendererKinds.Vdtm)).Select(k => k.Name));
-            Error(asset, "asset.figure", "$.figure.kind", $"'{kind}' is not a figure kind that draws a model. Model kinds: {known} (`tales schema renderers`); billboard and vdtm draw sheets.");
+            string known = string.Join(", ", RendererKinds.All(_rules.Domains).Where(k => k.Subject == RendererSubject.Figure && k.Name is not (RendererKinds.Billboard or RendererKinds.Vdtm or RendererKinds.DirectionalStills)).Select(k => k.Name));
+            Error(asset, "asset.figure", "$.figure.kind", $"'{kind}' is not a figure kind that draws a model. Model kinds: {known} (`tales schema renderers`); billboard, vdtm and directional_stills draw sheets.");
         }
 
-        if (figure.GetProperty("height").GetDouble() <= 0)
+        if (!figure.TryGetProperty("height", out JsonElement height))
+        {
+            Error(asset, "asset.figure", "$.figure", "A model's figure block says how tall it stands: \"height\", in cells.");
+        }
+        else if (height.GetDouble() <= 0)
         {
             Error(asset, "asset.figure", "$.figure.height", "height must be greater than 0 cells.");
         }

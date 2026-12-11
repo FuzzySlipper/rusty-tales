@@ -23,6 +23,7 @@ public static class TalesDomains
         new CombatantsDomain(),
         new FeaturesDomain(),
         new VoxelDomain(),
+        new TerrainDomain(),
         new Tactics.TacticsDomain(),
         new ScriptsDomain(),
     ];

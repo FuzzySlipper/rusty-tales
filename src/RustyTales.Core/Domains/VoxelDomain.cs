@@ -22,8 +22,9 @@ public sealed class VoxelDomain : ITalesDomain
 
     public static DefinitionType SurfaceSet { get; } = new(
         "surface_set",
-        "Named surfaces a voxel area's faces are textured with: each a picture repeated across the faces it covers, at a size in metres, with a tint, roughness and glow. "
-        + "An area's \"voxels\" block names a surface set and which of its surfaces its walls, floors, ceilings and doors wear. Keep surface sets in an art module so several campaigns can share them.",
+        "Named surfaces a voxel area's faces or a terrain's grounds are textured with: each a picture repeated across the faces it covers, at a size in metres, with a tint, roughness and glow. "
+        + "An area's \"voxels\" block names a surface set and which of its surfaces its walls, floors, ceilings and doors wear; a \"terrain\" block names one for its grounds. "
+        + "Keep surface sets in an art module so several campaigns can share them.",
         [
             new("surfaces", new MapKind(new TextKind(), new ObjectKind(
             [

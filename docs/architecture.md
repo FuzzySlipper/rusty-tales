@@ -92,28 +92,34 @@ What the view window draws is made by renderers chosen by kind, in
 `src/RustyTales.Presentation/Scene/`:
 
 - An `IAreaRenderer` draws the world an area is made of (walls, floor, tiles,
-  or a retained Engine presentation such as a voxel scene it updates itself)
-  and returns the `AreaLayout` the camera fits to: cell size, eye height and,
-  for areas whose floors rise and fall, the `Ground` height under a point,
-  which the first-person eye, props, actors, prefabs and cell FX stand on.
+  or a retained Engine presentation such as a voxel scene or a heightfield it
+  updates itself) and returns the `AreaLayout` the camera fits to: cell size,
+  eye height and whether the ground rolls smoothly (`SmoothGround`, so the
+  first-person eye follows it between cells). The ground's height is not the
+  renderer's: the first-person eye, props, actors, prefabs and cell FX stand
+  on `CampaignRunner.GroundAt`, which asks the spatial world
+  (`ISpatialWorld.Ground`, see [The spatial seam](#the-spatial-seam)).
   The kind is the area's `renderer`, else `tilemap` for an area with a
   tilemap, else `edge_walls` (`RendererKinds.AreaKindOf`). `SceneView` keeps
   one renderer per kind it has shown and calls `Leave` on the old one when the
   kind changes or no area shows (combat, the title).
 - An `IFigureRenderer` makes `IFigure`s from a figure-slot asset: combatants and
   terrain in `CombatScene`, the overhead party token, area props and actors in
-  `SceneView`, and the `Paperdoll`. The kind is a model's `figure.kind`, else
-  `vdtm` for a sheet naming one, else `billboard` (`RendererKinds.FigureKindOf`).
+  `SceneView`, and the `Paperdoll`. The kind is the asset's `figure.kind` (a
+  model's, or `directional_stills` for a sheet of views), else `vdtm` for a
+  sheet naming one, else `billboard` (`RendererKinds.FigureKindOf`).
   A figure is placed (`FigurePose`: ground, yaw, flip, scale), plays named
   animations, emits its appearances into `SceneFacts`, reports sockets
   (`FigureSocket`: parent object, joint, grip) that `SocketAttachments` hang
   equipment on, and retires its handles. Timed motion is the scene's to add on
   top of `Place`. `BoxFigure` stands in where there is no art.
 - `RendererRegistry` holds the factories by kind; `BuiltIn()` registers
-  `edge_walls`, `tilemap`, `billboard`, `vdtm` and `rigged_glb`, and
-  `voxels`, which the built-in `VoxelDomain` declares, and `Open`
-  makes one scene's `SceneRenderers` over `SceneServices` (the Engine, the
-  scene's `SceneIds` and its `SceneArt`).
+  `edge_walls`, `tilemap`, `billboard`, `vdtm`, `rigged_glb` and
+  `directional_stills`, and `voxels` and `terrain`, which the built-in
+  `VoxelDomain` and `TerrainDomain` declare, and `Open` makes one scene's
+  `SceneRenderers` over `SceneServices` (the Engine, the scene's `SceneIds`,
+  its `SceneArt`, and its `SceneEye`: where the camera stands, which
+  `SceneView` sets whenever it moves the camera).
 - `SceneIds` hands out every Engine ID a scene uses, in four namespaces
   (objects, emitters, lights, decals): `Take()` for one, `Reserve(n)` for a
   block numbered from its start each step. IDs are never reused.
@@ -160,6 +166,31 @@ fields (eye height, surface sizes) into cells. The voxels are presentation:
 the map still says where the party may go, and `tales play` never builds
 them.
 
+`terrain` (`TerrainAreaRenderer.cs`) draws open country from an area's
+`terrain` block over the Engine's `Heightfield` and `Vegetation` services.
+`AreaTerrain` (Core) reads the block: a height map stretched over the map
+(a pixel's level is its red channel with green as finer steps), the grounds
+and the ground map that says which lies where, and the vegetation layers;
+the height and ground map images are decoded as the module set loads
+(`RuleSet.MapImages`), since the Game can't read its modules afterwards.
+Heightfield and vegetation units are metres, scaled into the scene's cells
+by 1 / `cell_size` with the map's north-west corner at the origin. A
+`HeightfieldStreamer` samples tiles on the Engine's workers from the
+immutable `AreaTerrain` (heights, and one-hot terrain layer weights from the
+ground map), drawn with a terrain layer material blending the grounds'
+`VoxelSurfaceMaterials`; a `VegetationStreamer` samples the same heights and
+the ground classes each layer grows on, with hand-placed copies as tile
+records, and each layer grows a `VegetationSprite` (an upright picture).
+Both focus on the camera (`SceneEye`). The map's walls aren't drawn; the map still says
+where the party may go, and the spatial world says where the ground is.
+
+`directional_stills` (`DirectionalStillsFigures.cs`) draws a sheet of still
+views of a figure (`figure.views`: 1, 2, 4, 8 or 16, view 0 its front and
+each next one a turn clockwise around it, Crawler's convention): one upright
+sprite whose paused playback holds the views, with the view chosen from where
+`SceneEye` stands relative to the figure's ground and yaw, and selected with
+`SelectSpritePlaybackFrame` as the camera moves. A prop's `facing` turns it.
+
 ### Lights, sky and renderer settings
 
 Tales owns every world light: the Game sets
@@ -202,6 +233,7 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Kernel/Modules/ModuleManifest.cs`, `ModuleIds.cs`, `ModuleKind.cs`, `ModuleVersion.cs` and `VersionRange.cs` | A manifest's fields, module ID rules, the module kinds, versions and `requires` ranges |
 | `src/RustyTales.Kernel/Modules/ReleaseSource.cs`, `ReleaseIndex.cs`, `ModuleFetcher.cs` and `InstalledSources.cs` | Where a module is published, the `module-index.json` a release carries, fetching a module and its missing requirements into the library (the download's SHA-256 checked against the index before it moves in, then the container's identity), and the library's `sources.json` record. A fetch hands out read and download steps (`ModuleFetch`), which the CLI does at once with .NET and the Game does over Engine `Http` across updates |
 | `src/RustyTales.Core/Modules/ModuleSet.cs` and `src/RustyTales.Kernel/Modules/ModuleDiagnostic.cs` | A loaded module set with its rules, and a diagnostic naming module, file, JSON path and rule |
+| `src/RustyTales.Kernel/Modules/PngImage.cs` and `PngRgba.cs` | Checking a PNG's header, and a pure .NET 8-bit RGB(A) PNG decoder and encoder: puppet sheets in the CLI, terrain height and ground maps in Core |
 | `src/RustyTales.Kernel/Modules/JsonFiles.cs` and `DirectoryListing.cs` | Reading JSON files with located parse errors, and listing a module's files in a stable order |
 | `src/RustyTales.Kernel/Modules/ModuleSearchPaths.cs` and `Workspace.cs` | Search directories from `--modules` and `tales.json`, and the `tales.json` workspace manifest (its `modules` list and optional `authoring` part) |
 | `src/RustyTales.Kernel/Modules/ModuleResolver.cs` and `LoadedModule.cs` | Version selection, load order, cycles and kind rules; each resolved module with what its requirements resolved to |
@@ -263,7 +295,7 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Kernel/Scripts/ScriptProgram.cs` | The Jint engine: preparing a module's JavaScript, the per-call engine without `Date`, `Math.random` or string compilation and with its statement and recursion budget, and values across the boundary (`ScriptValues`) |
 | `src/RustyTales.Core/Domains/ScriptsDomain.cs` | Registers the `scripts` save section, the script facts and the Events-phase clock step that runs due timers |
 | `src/RustyTales.Cli/Scripts/ScriptCompiler.cs` | The tool-boundary compile: writes `scripts/out/` (declarations, library, tsconfig), runs the pinned `tsc` through `npx`, maps its errors to module diagnostics and caches on a hash of its inputs; `ModuleSets.LoadCompiled` runs it for `module validate` and `module pack`, `CompileWorkspaceScripts` for `workspace build`/`export`/`install` |
-| `src/RustyTales.Core/Domains/` | The built-in domains and their list (`TalesDomains`): `GenerationDomain` (the ten generator steps), `GridWorldDomain` (`GridWorld`, the default spatial world), `VaultDomain`, `CombatantsDomain` (hostile on-map combatants' saved state), `FeaturesDomain` (`Features/`: the grid's world features), `VoxelDomain` (voxel areas), `TacticsDomain` (`Tactics/`: real-time tactics on the grid) and `ScriptsDomain` (the script tier); `CampaignContext`, the context the campaign runner gives domains |
+| `src/RustyTales.Core/Domains/` | The built-in domains and their list (`TalesDomains`): `GenerationDomain` (the ten generator steps), `GridWorldDomain` (`GridWorld`, the default spatial world), `VaultDomain`, `CombatantsDomain` (hostile on-map combatants' saved state), `FeaturesDomain` (`Features/`: the grid's world features), `VoxelDomain` (voxel areas), `TerrainDomain` (terrain areas), `TacticsDomain` (`Tactics/`: real-time tactics on the grid) and `ScriptsDomain` (the script tier); `CampaignContext`, the context the campaign runner gives domains |
 | `src/RustyTales.Kernel/Persistence/StateStore.cs` and `src/RustyTales.Core/Campaigns/SaveSlots.cs` | Host-agnostic `IStateStore` seam (with atomic `FileStateStore`) and named save slots shared by the Game (`EngineStateStore`), `tales play --store` (`CliEngineStateStore`), and standalone callers |
 | `src/RustyTales.Core/Authoring/` | Editable workspace authoring over the Kernel's `tales.json` manifest, scaffolding (`WorkspaceScaffold` with `--kit` genre starter kits in `GenreKits` and procedural 8-bit RGBA starter art in `StarterPng`), inspection, validated runtime staging, shared module style profiles (`StyleProfile.cs` reading/checking `source/style.json` with asset sampling drift advisories), editable FX source workspaces (`FxWorkspace.cs` managing `source/fx/<id>/` recipes, `generation.json` drafts, `review-flags.json` human-to-agent flags, and deterministic zero-GPU `tales-export.json` exports/rebuilds), diagnostic navigation/map/event/asset/skin/style graph analysis (`ModuleGraph.cs`), atomic workspace-sidecar review pins with provenance & stale-approval detection (`ReviewStore.cs`), layout-keeping generator edits by JSON path (`GeneratorEditor.cs`, for `tales gen set` and the Workbench Procgen tab), the Stage 1 Dungeon Craft (UAF) flat-text module importer (`Authoring/Uaf/`: `UafTextParser`, `UafImageConverter`, `UafDatabaseConverter`, `UafImporter`), and the Stage 2 binary FRUA (`.DSN`) module importer (`Authoring/Frua/`: `FruaGeoParser`, `FruaDatabaseParser`, `FruaEventParser`, `FruaBinaryContainers`, `FruaImporter`); shares its module search paths with module loading |
 | `src/RustyTales.Cli/ImportCommand.cs` | `tales import uaf|frua` CLI command arguments and text/`--json` reporting over Core's `UafImporter` and `FruaImporter` |
@@ -273,7 +305,7 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Core/Definitions/EventTypes.cs` | The event kind vocabulary and its fields (the `schema events` source), including `spell_reward`, finite shop stock and optional buying policy, plus combat placement, surprise and flee branches |
 | `src/RustyTales.Core/Modules/ModuleLoader.cs` | Entry point: load a module and everything it requires into a `ModuleSet` |
 | `src/RustyTales.Core/Modules/ModuleScaffold.cs` | Writing a new module's starting manifest |
-| `src/RustyTales.Cli/` | `tales` argument parsing (`TalesCli`, `SchemaCommand`, `EvalCommand`, `InspectCommand`, `GraphCommand`, `ReviewCommand`, `PuppetCommand` + `PuppetBridge` + `PngRgba` for standalone `puppet-studio` audits/flags, tight-union baked sheet export and `--puppet` `.clm` shipping (recorded in `tales-export.json`), `new`/`generate`/`drafts`/`pick`/`rebuild` over puppet-studio's rounds of template drafts (reviewed and picked in the embedded Puppet Studio's Drafts view) and record-driven rebuilds, and `wardrobe new`/`outfit`/`head`/`build`/`bake` over puppet-studio wardrobes (exported with the sheet's `wardrobe` choices), `WorkbenchCommand` + `WorkbenchServer` (one server for every module in its search directories: `/api/modules` lists them, each opens on first use at `/m/<id>/`, and `/` and `/api/*` stand for the default module) + `WorkbenchModule` + `WorkbenchModule.Fx.cs` + `WorkbenchModule.Procgen.cs` (one open module's set, graph, reviews, live state, FX Studio `/api/fx/*` endpoints, Procgen `/api/procgen` generator list and traced `run`/`save` over `GeneratorRunner` and `GenCommand.Edit`/`Written`, and sessions) + `PlaytestSession` + `PuppetStudioSession` serving the embedded `Workbench/` diagnostic & review SPA (with a module menu, Engine-backed FX Studio tab, and Procgen tab in `procgen.js`), `/api/reviews`, `/api/live-state`, `/api/playtest/*` browser-streamed `rusty dev --output stream --live-debug` playtest lifecycle, and `/api/puppets/*` embedded Puppet Studio lifecycle and background preview bakes (`puppet-studio build --bake` of each rig's `combat_reel` and `puppet-studio wardrobe looks` of each wardrobe's outfit-and-head looks, for those missing one when the tab opens or all on demand), `CharacterCommand`, `SimCommand`, `MapCommand`, `GenCommand`, `PlayCommand` with `LiveCombatCli` for its `combat ...` script lines, `LiveCommand` (`tales live list|observe|act|play|history|wake|watch|seat|cmd` experimental proxy-player, session-history, push-wake and external-seat bridge over `rusty-live-debug`), `ReplayCommand` (`tales replay list|export` turning recorded `.runtime/sessions/*.jsonl` logs into deterministic `tales play --script` files), `NotesCommand` (`tales notes` optional per-session Markdown mini-wiki with tags and search for companion/sherpa agents), `PackCommand`, `DistributionCommand` for `module release` and `module get` over `gh` and .NET HTTP), checked arguments (`Arguments`), pure deterministic dice (`EngineDice`), thin Engine bridge for `.rpak`/`--store` (`EngineBridge`, `ModuleSets`), and text/JSON output (`Output`) |
+| `src/RustyTales.Cli/` | `tales` argument parsing (`TalesCli`, `SchemaCommand`, `EvalCommand`, `InspectCommand`, `GraphCommand`, `ReviewCommand`, `PuppetCommand` + `PuppetBridge` (with the Kernel's `PngRgba`) for standalone `puppet-studio` audits/flags, tight-union baked sheet export and `--puppet` `.clm` shipping (recorded in `tales-export.json`), `new`/`generate`/`drafts`/`pick`/`rebuild` over puppet-studio's rounds of template drafts (reviewed and picked in the embedded Puppet Studio's Drafts view) and record-driven rebuilds, and `wardrobe new`/`outfit`/`head`/`build`/`bake` over puppet-studio wardrobes (exported with the sheet's `wardrobe` choices), `WorkbenchCommand` + `WorkbenchServer` (one server for every module in its search directories: `/api/modules` lists them, each opens on first use at `/m/<id>/`, and `/` and `/api/*` stand for the default module) + `WorkbenchModule` + `WorkbenchModule.Fx.cs` + `WorkbenchModule.Procgen.cs` (one open module's set, graph, reviews, live state, FX Studio `/api/fx/*` endpoints, Procgen `/api/procgen` generator list and traced `run`/`save` over `GeneratorRunner` and `GenCommand.Edit`/`Written`, and sessions) + `PlaytestSession` + `PuppetStudioSession` serving the embedded `Workbench/` diagnostic & review SPA (with a module menu, Engine-backed FX Studio tab, and Procgen tab in `procgen.js`), `/api/reviews`, `/api/live-state`, `/api/playtest/*` browser-streamed `rusty dev --output stream --live-debug` playtest lifecycle, and `/api/puppets/*` embedded Puppet Studio lifecycle and background preview bakes (`puppet-studio build --bake` of each rig's `combat_reel` and `puppet-studio wardrobe looks` of each wardrobe's outfit-and-head looks, for those missing one when the tab opens or all on demand), `CharacterCommand`, `SimCommand`, `MapCommand`, `GenCommand`, `PlayCommand` with `LiveCombatCli` for its `combat ...` script lines, `LiveCommand` (`tales live list|observe|act|play|history|wake|watch|seat|cmd` experimental proxy-player, session-history, push-wake and external-seat bridge over `rusty-live-debug`), `ReplayCommand` (`tales replay list|export` turning recorded `.runtime/sessions/*.jsonl` logs into deterministic `tales play --script` files), `NotesCommand` (`tales notes` optional per-session Markdown mini-wiki with tags and search for companion/sherpa agents), `PackCommand`, `DistributionCommand` for `module release` and `module get` over `gh` and .NET HTTP), checked arguments (`Arguments`), pure deterministic dice (`EngineDice`), thin Engine bridge for `.rpak`/`--store` (`EngineBridge`, `ModuleSets`), and text/JSON output (`Output`) |
 | `src/RustyTales.Game/EngineAdapters.cs` | Thin Engine adapters implementing the Kernel's host seams (`BundleModuleSource`, `EngineContainerOpener`, `EngineStateStore`, `EngineRandom`) |
 | `src/RustyTales.Game/RustyTalesProduct.cs` | Lifecycle callbacks, opening the module bundles, feeding the game clock the Engine's admitted steps and holding Engine gameplay time while a real-time area is paused, configuring `SessionRecorder` log output, registering `TalesDebugModule` with the Engine debug catalog, and publishing the projection |
 | `src/RustyTales.Game/TalesDebugModule.cs` | Compiled `IDebugCommandModule` dev console shortcuts (`tales.help`, `tales.state`, `tales.observe`, `tales.act`, `tales.history`, `tales.wake`, `tales.seat-*`, `tales.campaigns`, `tales.start`, `tales.play`, `tales.goto`, `tales.tp`, `tales.event`, `tales.heal`, `tales.fx.*` live Engine FX Preview Stage controls, `tales.workbench`, `tales.quit`) over `rusty-live-debug` |
@@ -345,7 +377,8 @@ or operation, world), and flattens what they added. `TalesDomains`
 `GenerationDomain`, `GridWorldDomain`, `VaultDomain`, `CombatantsDomain`,
 `FeaturesDomain`, `VoxelDomain` (the `voxels` area renderer kind, the
 `surface_set` type and the checks on an area's `voxels` block),
-`TacticsDomain` (real-time tactics on the grid, below) and `ScriptsDomain` (the
+`TerrainDomain` (the `terrain` area renderer kind and the checks on an area's
+`terrain` block), `TacticsDomain` (real-time tactics on the grid, below) and `ScriptsDomain` (the
 script tier's save section, facts and timer step), and `Build(added)`
 appends baked domains after them: the CLI and the Game register
 `TalesDomains.Build(BakedDomains.All)`, the native module domains the build
@@ -368,7 +401,7 @@ The contract families, in `src/RustyTales.Sdk/`:
 | Generator steps | `IGeneratorStep` / `GeneratorStep`, `GenLayer` | `GeneratorRunner`, module loading (a layer's `step` and its fields), `tales schema gen-steps` |
 | Renderer kinds | `Presentation/RendererKind` (name, area or figure, description) | Module validation and `tales schema renderers`; the Engine renderer itself goes in the Game's `RendererRegistry` (see [Scene renderers](#scene-renderers)) |
 | Hooks | `HookPoint<TQuery, TAnswer>` (a decision a domain leaves open), `Hook` (an answer any domain registers); `TacticsHooks` declares the tactics domain's (`tactics.interrupt`, `tactics.follow_up`) | `DomainRegistry.Ask` tries the hooks for a point from the last registered back, until one answers, so a baked module's hook decides before the built-in data rule; `Build` refuses a hook for a point no domain declares; `tales schema domains` lists them. These are the C# side of a decision; a `ScriptHook` lets a module's TypeScript make one (the tactics points aren't offered to scripts yet) |
-| Spatial world | `ISpatialWorld` (contains, distance, sight, propose a move, occupants), `WorldPoint`, `WorldPose`, `MoveResult`, `SpatialWorld` | `CampaignRunner.World`; one build runs one world, the default unless a domain replaces it |
+| Spatial world | `ISpatialWorld` (contains, distance, sight, propose a move, occupants, the ground's height), `WorldPoint`, `WorldPose`, `MoveResult`, `SpatialWorld` | `CampaignRunner.World`; one build runs one world, the default unless a domain replaces it |
 
 A domain's code runs with a `DomainContext`: the domain state, the loaded
 definitions, the dice for the step (a projection has none), the facts it
@@ -623,7 +656,12 @@ point as a whole cell, a step as one cell across an open edge, and answers
 sight with `GridSearch.CanSee` over the area's live doors and sight-blocking
 cells; the runner's actor chase and on-map combat sight checks go through it.
 Doors, secrets, illusions, tile passability and triggers stay the runner's
-rules, which the grid world reads.
+rules, which the grid world reads. `Ground` is the height of the ground under
+a point, in the world's units: the grid world takes fractional points between
+cells and answers in cells from a voxel area's floors or a terrain area's
+heightfield (0 elsewhere), and the scene stands the camera and figures on it
+(`CampaignRunner.GroundAt`). A world that isn't a grid answers it from its own
+terrain; nothing in the renderers reads cells for it.
 
 The two Engine products the seam has to fit, read from their source:
 

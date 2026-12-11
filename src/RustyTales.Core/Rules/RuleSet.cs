@@ -68,6 +68,11 @@ public sealed class RuleSet : IDefinitionLookup
             rules.ImageSizes[asset] = size;
         }
 
+        foreach ((Definition asset, Kernel.Modules.PngRgba map) in ModuleRules.MapImages)
+        {
+            rules.MapImages[asset] = map;
+        }
+
         rules.ModuleRules = ModuleRules;
         return rules;
     }
@@ -203,6 +208,13 @@ public sealed class RuleSet : IDefinitionLookup
 
     /// <summary>Each asset's image size in pixels, read when its PNG was checked.</summary>
     public Dictionary<Definition, (int Width, int Height)> ImageSizes { get; } = [];
+
+    /// <summary>
+    /// The decoded pixels of the images an area reads as data (a terrain's
+    /// height and ground maps), read with the module's files: a host may not
+    /// be able to read its modules once they are loaded.
+    /// </summary>
+    public Dictionary<Definition, Kernel.Modules.PngRgba> MapImages { get; } = [];
 
     /// <summary>
     /// The still image or sheet that represents a picture-slot <paramref name="asset"/>

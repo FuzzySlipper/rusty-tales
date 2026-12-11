@@ -1092,6 +1092,10 @@ internal static class SchemaCommand
 
     private const string VoxelAreaExample = """{ "type": "area", "id": "crypt_ramp", "name": "Crypt Ramp", "renderer": "voxels", "map": ["+--+--+--+", "|        |", "+--+--+--+"], "voxels": { "surfaces": "art:crypt_stone", "walls": "stone", "floors": "flags", "doors": "oak", "ceiling": 12, "eye_height": 1.5, "profiles": { "r": { "shape": "slope", "rises": "east", "rise": 4 }, "u": { "floor": 4, "floors": "stone" } }, "cells": [".ru"] }, "entries": { "in": { "at": [0, 0], "facing": "east" } } }""";
 
+    private const string TerrainAreaExample = """{ "type": "area", "id": "meadow", "name": "Meadow", "renderer": "terrain", "map": ["+--+--+--+", "|        |", "+  +  +  +", "|        |", "+--+--+--+"], "terrain": { "surfaces": "art:meadow_ground", "cell_size": 5, "heights": { "image": "art:meadow_heights", "low": 0, "high": 12 }, "grounds": [{ "id": "grass", "surface": "grass", "key": "#3a7d2c" }, { "id": "path", "surface": "earth", "key": "#8a6a3a" }], "ground_map": "art:meadow_grounds", "vegetation": [{ "id": "tufts", "sprite": "art:tuft", "height": 0.5, "density": 0.6, "grounds": ["grass"], "scale": [0.7, 1.3], "reach": 40 }, { "id": "oaks", "sprite": "art:oak", "height": 8, "shadows": true, "placed": [{ "at": [1.5, 0.4], "yaw": 30 }] }] }, "entries": { "in": { "at": [0, 1], "facing": "east" } } }""";
+
+    private const string DirectionalStillsExample = """{ "type": "asset", "id": "scarecrow", "media": "sheet", "sampling": "linear", "file": "sprites/scarecrow.png", "frame_size": [256, 384], "faces": "right", "anchor": [128, 383], "height": 0.52, "figure": { "kind": "directional_stills", "views": 8 } }""";
+
     private const string PuppetFigureExample = """{ "type": "asset", "id": "bone_guard", "media": "sheet", "sampling": "linear", "file": "sprites/bone_guard.png", "puppet": "puppets/bone_guard.clm", "frame_size": [150, 160], "faces": "right", "anchor": [60, 159], "height": 1.1, "animations": { "idle": { "frames": [0, 1, 2, 3], "fps": 12 }, "attack": { "frames": [4, 5, 6], "fps": 12, "loop": false } } }""";
 
     private static int RenderersTopic(Output output, DomainRegistry domains)
@@ -1102,8 +1106,8 @@ internal static class SchemaCommand
             {
                 kinds = RendererKinds.All(domains).Select(kind => new { name = kind.Name, subject = kind.Subject.ToString().ToLowerInvariant(), description = kind.Description }),
                 areaDefault = "an area's \"renderer\", else tilemap when it has a tilemap, else edge_walls",
-                figureDefault = "a model's \"figure.kind\", else vdtm for a sheet with \"vdtm\", else billboard",
-                examples = new[] { ModelFigureExample, VoxelAreaExample }.Select(example => System.Text.Json.JsonDocument.Parse(example).RootElement),
+                figureDefault = "the asset's \"figure.kind\" (a model's, or directional_stills for a sheet of views), else vdtm for a sheet with \"vdtm\", else billboard",
+                examples = new[] { ModelFigureExample, DirectionalStillsExample, VoxelAreaExample, TerrainAreaExample }.Select(example => System.Text.Json.JsonDocument.Parse(example).RootElement),
             });
             return TalesCli.Ok;
         }
@@ -1114,14 +1118,14 @@ internal static class SchemaCommand
         output.Line("Area kinds (an area's \"renderer\"; without one, a tilemap area is drawn as a tilemap and any other from its map):");
         foreach (Sdk.Presentation.RendererKind kind in RendererKinds.All(domains).Where(kind => kind.Subject == Sdk.Presentation.RendererSubject.Area))
         {
-            output.Line($"  {kind.Name,-11} {kind.Description}");
+            output.Line($"  {kind.Name,-18} {kind.Description}");
         }
 
         output.Line();
-        output.Line("Figure kinds (what a figure slot's asset is drawn as: a model's \"figure.kind\"; a sheet is a billboard, or vdtm when it names a \"vdtm\"):");
+        output.Line("Figure kinds (what a figure slot's asset is drawn as: its \"figure.kind\"; else a sheet is a billboard, or vdtm when it names a \"vdtm\"):");
         foreach (Sdk.Presentation.RendererKind kind in RendererKinds.All(domains).Where(kind => kind.Subject == Sdk.Presentation.RendererSubject.Figure))
         {
-            output.Line($"  {kind.Name,-11} {kind.Description}");
+            output.Line($"  {kind.Name,-18} {kind.Description}");
         }
 
         output.Line();
@@ -1130,7 +1134,9 @@ internal static class SchemaCommand
         output.Line("are held on sockets (hand_r, hand_l, head, back): a VDTM bone, a model's \"figure.sockets\" joint, or beside a flat figure.");
         output.Line();
         output.Line($"Example rigged model figure: {ModelFigureExample}");
+        output.Line($"Example directional_stills sheet (8 views of a figure, frame v seen from v * 45 degrees clockwise around its front): {DirectionalStillsExample}");
         output.Line($"Example voxel area (a ramp up to a raised floor; surfaces from `tales schema surface_set`): {VoxelAreaExample}");
+        output.Line($"Example terrain area (a height map and ground map over a 3 x 2 map of 5-metre cells; grounds from a `tales schema surface_set`, plants and maps are image assets): {TerrainAreaExample}");
         output.Line("Fields: `tales schema asset` (figure), `tales schema area` (renderer).");
         return TalesCli.Ok;
     }

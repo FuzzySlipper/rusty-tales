@@ -104,6 +104,47 @@ public sealed class GridWorld(CampaignRunner runner) : ISpatialWorld
         return occupants;
     }
 
+    /// <summary>
+    /// The ground under a point, in cells: a voxel area's floors or a terrain
+    /// area's heightfield, read once per area; 0 for any other area. A whole
+    /// point is a cell's centre.
+    /// </summary>
+    public double Ground(WorldPoint point)
+    {
+        if (Area(point.Space) is not Definition area)
+        {
+            return 0;
+        }
+
+        if (!_grounds.TryGetValue(area, out Func<double, double, double>? ground))
+        {
+            ground = GroundOf(area);
+            _grounds[area] = ground;
+        }
+
+        return ground?.Invoke(point.X + 0.5, point.Y + 0.5) ?? 0;
+    }
+
+    private readonly Dictionary<Definition, Func<double, double, double>?> _grounds = [];
+
+    private Func<double, double, double>? GroundOf(Definition area)
+    {
+        string kind = RendererKinds.AreaKindOf(area);
+        if (kind == VoxelDomain.Kind && area.Json.TryGetProperty("voxels", out _))
+        {
+            AreaMap map = runner.PlayerMap(area);
+            AreaVoxels voxels = AreaVoxels.Read(area, runner.Rules.Reference(area, "$.voxels.surfaces").QualifiedId, map.Width, map.Height);
+            return (x, y) => voxels.GroundAt((float)x, (float)y);
+        }
+
+        if (kind == TerrainDomain.Kind && area.Json.TryGetProperty("terrain", out _))
+        {
+            return AreaTerrain.Of(runner.Rules, runner, area).GroundAt;
+        }
+
+        return null;
+    }
+
     private Definition? Area(string space) => ((IDefinitionLookup)runner.Rules).Find(DefinitionTypes.Area.Name, space) as Definition;
 
     private static GridCell? Cell(WorldPoint point)

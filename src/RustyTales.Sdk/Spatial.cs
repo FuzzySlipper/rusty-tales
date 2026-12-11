@@ -20,8 +20,8 @@ public sealed record WorldOccupant(string Id, WorldPose Pose);
 public sealed record MoveResult(WorldPose Reached, bool Blocked, string? BlockedBy = null);
 
 /// <summary>
-/// The spatial model a game runs on: topology, occupancy, movement legality
-/// and line of sight. The built-in one is the logical grid; a game that isn't
+/// The spatial model a game runs on: topology, occupancy, movement legality,
+/// line of sight and the ground's height. The built-in one is the logical grid; a game that isn't
 /// a grid registers its own, usually Engine-backed. Rules about what a move
 /// means (doors, traps, triggers, falling) stay in the domain that owns them;
 /// the world answers only the spatial questions.
@@ -42,6 +42,14 @@ public interface ISpatialWorld
 
     /// <summary>Who occupies <paramref name="space"/> now.</summary>
     IReadOnlyList<WorldOccupant> Occupants(string space);
+
+    /// <summary>
+    /// The height of the ground under <paramref name="point"/> (its X and Y;
+    /// its Z is ignored), in the world's units: 0 where the ground is flat.
+    /// Fractional points between a grid's cells are allowed. A renderer stands
+    /// the camera and figures on it; nothing about movement changes.
+    /// </summary>
+    double Ground(WorldPoint point);
 }
 
 /// <summary>

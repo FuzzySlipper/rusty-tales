@@ -106,33 +106,136 @@
     "id": "downs",
     "name": "Barrow Downs",
     "view": "first_person",
-    "wall_set": "placeholder-art:stone_wall",
-    "sky": {
-      "color": "#6fa8dc",
-      "horizon": "#f2c58c",
-      "night": { "color": "#0b1026" },
-      "light": 0.35
+    "renderer": "terrain",
+    "terrain": {
+      "surfaces": "downs_ground",
+      "cell_size": 5,
+      "eye_height": 1.6,
+      "heights": { "image": "downs_heights", "low": 0, "high": 16 },
+      "grounds": [
+        { "id": "grass", "surface": "grass", "key": "#3a7d2c" },
+        { "id": "earth", "surface": "earth", "key": "#8a6a3a" },
+        { "id": "rock", "surface": "rock", "key": "#8c8c8c" }
+      ],
+      "ground_map": "downs_grounds",
+      "sharpness": 3,
+      "vegetation": [
+        {
+          "id": "grass_tufts",
+          "sprite": "tuft",
+          "height": 0.55,
+          "density": 0.6,
+          "grounds": ["grass"],
+          "scale": [0.7, 1.3],
+          "reach": 40,
+          "tint": ["#b0c088", "#ffffff"]
+        },
+        {
+          "id": "bushes",
+          "sprite": "bush",
+          "height": 1.3,
+          "density": 0.012,
+          "grounds": ["grass"],
+          "scale": [0.8, 1.2],
+          "reach": 120,
+          "tint": ["#c8d0b0", "#ffffff"],
+          "placed": [
+            { "at": [3.15, 6.0], "yaw": 216, "scale": 1.02 },
+            { "at": [3.5, 6.0], "yaw": 251, "scale": 0.96 },
+            { "at": [3.85, 6.0], "yaw": 286, "scale": 1.14 },
+            { "at": [4.15, 6.0], "yaw": 283, "scale": 1.14 },
+            { "at": [4.5, 6.0], "yaw": 318, "scale": 1.08 },
+            { "at": [4.85, 6.0], "yaw": 353, "scale": 0.96 },
+            { "at": [5.15, 6.0], "yaw": 350, "scale": 0.96 },
+            { "at": [5.5, 6.0], "yaw": 25, "scale": 0.9 },
+            { "at": [5.85, 6.0], "yaw": 60, "scale": 1.08 },
+            { "at": [6.15, 6.0], "yaw": 57, "scale": 1.08 },
+            { "at": [6.5, 6.0], "yaw": 92, "scale": 1.02 },
+            { "at": [6.85, 6.0], "yaw": 127, "scale": 0.9 },
+            { "at": [8.0, 0.15], "yaw": 15, "scale": 1.0 },
+            { "at": [8.0, 0.5], "yaw": 50, "scale": 1.0 },
+            { "at": [8.0, 0.85], "yaw": 85, "scale": 0.95 },
+            { "at": [8.0, 1.15], "yaw": 56, "scale": 0.95 },
+            { "at": [8.0, 1.5], "yaw": 91, "scale": 0.95 },
+            { "at": [8.0, 1.85], "yaw": 126, "scale": 1.1 }
+          ]
+        },
+        {
+          "id": "pines",
+          "sprite": "pine",
+          "height": 11,
+          "density": 0.03,
+          "grounds": ["rock"],
+          "slope_limit": 40,
+          "scale": [0.8, 1.25],
+          "reach": 320,
+          "tint": ["#a8b8a0", "#ffffff"],
+          "shadows": true,
+          "placed": [
+            { "at": [0.6, 0.7], "scale": 1.1 },
+            { "at": [11.3, 7.2] },
+            { "at": [0.5, 7.4], "scale": 0.9 },
+            { "at": [11.5, 0.5], "scale": 1.2 }
+          ]
+        },
+        {
+          "id": "oaks",
+          "sprite": "oak",
+          "height": 8,
+          "grounds": ["grass"],
+          "reach": 320,
+          "shadows": true,
+          "placed": [
+            { "at": [2.3, 1.4], "yaw": 20 },
+            { "at": [6.6, 6.7], "yaw": 200, "scale": 1.15 },
+            { "at": [9.4, 6.3], "yaw": 110, "scale": 0.9 },
+            { "at": [3.6, 7.3], "yaw": 300 },
+            { "at": [5.4, 0.6], "yaw": 75, "scale": 1.05 }
+          ]
+        }
+      ]
     },
+    "sky": { "color": "#6fa8dc", "horizon": "#f2c58c", "night": { "color": "#0b1026" }, "light": 0.35 },
     "lighting": {
       "ambient": "0.3 + 0.7 * max(0, min(1, ((campaign.var.hour + campaign.steps / 6) % 24 - 5) / 2, (20 - (campaign.var.hour + campaign.steps / 6) % 24) / 2))",
       "sun": { "time": "(campaign.var.hour + campaign.steps / 6) % 24", "intensity": "3", "shadows": true },
-      "carried": { "color": "#ffb45c", "intensity": 3.0, "range": 6, "decay": 1.5, "when": "(campaign.var.hour + campaign.steps / 6) % 24 < 6 or (campaign.var.hour + campaign.steps / 6) % 24 >= 19.5" }
+      "carried": {
+        "color": "#ffb45c",
+        "intensity": 3.0,
+        "range": 6,
+        "decay": 1.5,
+        "when": "(campaign.var.hour + campaign.steps / 6) % 24 < 6 or (campaign.var.hour + campaign.steps / 6) % 24 >= 19.5"
+      }
+    },
+    "atmosphere": {
+      "fog": { "mode": "linear", "color": "#c8d2d4", "start": 6, "end": 44 },
+      "wind": { "direction": [0.85, 0.35], "strength": 0.45, "gust": 0.25 }
     },
     "map": [
-      "+--+--+--+--+",
-      "|           |",
-      "+  +--+  +  +",
-      "|     |     |",
-      "+--+--+--+--+"
+      "+--+--+--+--+--+--+--+--+--+--+--+--+",
+      "|                       |           |",
+      "+  +  +  +  +  +  +  +  +  +  +  +  +",
+      "|                       |           |",
+      "+  +  +  +  +  +  +  +  +  +  +  +  +",
+      "|                                   |",
+      "+  +  +  +  +  +  +  +  +  +  +  +  +",
+      "|                                   |",
+      "+  +  +  +  +  +  +  +  +  +  +  +  +",
+      "|                                   |",
+      "+  +  +  +  +  +  +  +  +  +  +  +  +",
+      "|                                   |",
+      "+  +  +  +--+--+--+--+  +  +  +  +  +",
+      "|                                   |",
+      "+  +  +  +  +  +  +  +  +  +  +  +  +",
+      "|                                   |",
+      "+--+--+--+--+--+--+--+--+--+--+--+--+"
     ],
     "cells": [
-      { "at": [0, 1], "event": "leave_downs" },
-      { "at": [3, 0], "event": "enter_barrow" }
+      { "at": [0, 4], "event": "leave_downs" },
+      { "at": [10, 3], "event": "enter_barrow" },
+      { "at": [5, 3], "prop": { "sprite": "scarecrow", "facing": "south" } }
     ],
-    "entries": {
-      "road": { "at": [0, 0], "facing": "east" },
-      "from_barrow": { "at": [3, 1], "facing": "west" }
-    }
+    "entries": { "road": { "at": [1, 4], "facing": "east" }, "from_barrow": { "at": [9, 3], "facing": "west" } }
   },
   {
     "type": "area",
@@ -270,7 +373,7 @@
     "type": "event",
     "id": "enter_downs_text",
     "kind": "text",
-    "text": "The road climbs onto the open downs, where ruined stone walls ring the barrow mound under the sky."
+    "text": "The road climbs onto the open downs, where pines crown the ridges and a lone scarecrow keeps watch over the road to the barrow mound."
   },
   {
     "type": "event",

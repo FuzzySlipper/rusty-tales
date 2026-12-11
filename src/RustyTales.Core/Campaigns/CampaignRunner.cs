@@ -2553,6 +2553,13 @@ public sealed partial class CampaignRunner
     /// The spatial world the campaign runs on: the registered one, normally the
     /// built-in grid. Sight checks between cells go through it.
     /// </summary>
+    /// <summary>
+    /// The ground's height in cells under (<paramref name="x"/>, <paramref name="y"/>)
+    /// in <paramref name="area"/>, as the spatial world says: a whole point is
+    /// a cell's centre. 0 where the area's ground is flat.
+    /// </summary>
+    public double GroundAt(Definition area, double x, double y) => World.Ground(new WorldPoint(area.QualifiedId, x, y));
+
     internal ISpatialWorld World => _world ??= (_rules.Domains.World ?? throw new InvalidOperationException("No spatial world is registered.")).Open(new CampaignContext(this, null, []));
 
     /// <summary>The registered domain gate (a vault) holding the party, if one is open.</summary>

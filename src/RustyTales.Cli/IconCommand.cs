@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using RustyTales.Core.Authoring;
+using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Cli;
 

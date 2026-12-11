@@ -1,0 +1,32 @@
+[
+  { "type": "asset", "id": "downs_heights", "media": "image", "file": "terrain/downs_heights.png" },
+  { "type": "asset", "id": "downs_grounds", "media": "image", "file": "terrain/downs_grounds.png" },
+  { "type": "asset", "id": "downs_grass", "media": "image", "sampling": "linear", "file": "terrain/grass.png" },
+  { "type": "asset", "id": "downs_earth", "media": "image", "sampling": "linear", "file": "terrain/earth.png" },
+  { "type": "asset", "id": "downs_rock", "media": "image", "sampling": "linear", "file": "terrain/rock.png" },
+  { "type": "asset", "id": "tuft", "media": "image", "sampling": "linear", "file": "plants/tuft.png" },
+  { "type": "asset", "id": "bush", "media": "image", "sampling": "linear", "file": "plants/bush.png" },
+  { "type": "asset", "id": "pine", "media": "image", "sampling": "linear", "file": "plants/pine.png" },
+  { "type": "asset", "id": "oak", "media": "image", "sampling": "linear", "file": "plants/oak.png" },
+  {
+    "type": "surface_set",
+    "id": "downs_ground",
+    "surfaces": {
+      "grass": { "texture": "downs_grass", "size": [3, 3], "roughness": 0.95 },
+      "earth": { "texture": "downs_earth", "size": [3, 3], "roughness": 0.9 },
+      "rock": { "texture": "downs_rock", "size": [4, 4], "roughness": 0.85 }
+    }
+  },
+  {
+    "type": "asset",
+    "id": "scarecrow",
+    "media": "sheet",
+    "sampling": "linear",
+    "file": "sprites/scarecrow.png",
+    "frame_size": [256, 384],
+    "faces": "right",
+    "anchor": [128, 383],
+    "height": 0.52,
+    "figure": { "kind": "directional_stills", "views": 8 }
+  }
+]

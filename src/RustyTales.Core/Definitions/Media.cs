@@ -49,8 +49,12 @@ public static class Media
             "an image with wall and door regions (and optionally floor and ceiling)"),
         new("tileset", "A grid of equal-sized tiles used by a tileset definition to draw 2D overhead areas and tiled combat arenas.",
             "a sheet with frame_size"),
-        new("surface", "A texture repeated across a voxel area's walls, floors or ceilings (a surface set's surfaces).",
+        new("surface", "A texture repeated across a voxel area's walls, floors or ceilings, or a terrain's grounds (a surface set's surfaces).",
             "an image that tiles, drawn whole (no regions, no frames)"),
+        new("map", "An image read as data rather than drawn: a terrain's height map or ground map.",
+            "an image, read whole"),
+        new("plant", "A picture growing upright on a terrain: a tree, a bush, a tuft of grass (a terrain's vegetation).",
+            "an image with transparency, drawn whole, standing on its bottom edge"),
         new("border", "A border or button face cut into nine by a skin's slice.", "an image, drawn whole (no frames, no animation)"),
         new("sound", "A sound played once or looped in a cue/emitter: an event's sound effect, combat cue, UI cue, or ambient emitter.", "audio asset or sound_bank"),
         new("music", "Music that loops until something else changes it: an event's music.", "audio"),
@@ -124,6 +128,10 @@ public static class Media
                 return null;
             case "surface":
                 return media == "image" ? null : $"{asset.QualifiedId} is {WithArticle(media)}, but a surface is an image repeated across a face.";
+            case "map":
+                return media == "image" ? null : $"{asset.QualifiedId} is {WithArticle(media)}, but a terrain's height or ground map is an image.";
+            case "plant":
+                return media == "image" ? null : $"{asset.QualifiedId} is {WithArticle(media)}, but a terrain's vegetation is an image standing upright.";
             case "border":
                 return media == "image" ? null : $"{asset.QualifiedId} is a {media}, but a border is an image cut into nine.";
             case "figure":

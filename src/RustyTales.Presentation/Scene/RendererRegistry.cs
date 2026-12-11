@@ -1,3 +1,4 @@
+using System.Numerics;
 using Rusty.Engine;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
@@ -7,7 +8,21 @@ using RustyTales.Sdk.Presentation;
 namespace RustyTales.Presentation.Scene;
 
 /// <summary>What every renderer in one scene shares: the Engine, its ID allocator and its art.</summary>
-public sealed record SceneServices(IEngineContext Engine, SceneIds Ids, SceneArt Art);
+public sealed record SceneServices(IEngineContext Engine, SceneIds Ids, SceneArt Art)
+{
+    /// <summary>Where the camera showing the scene stands; the scene moves it with the camera.</summary>
+    public SceneEye Eye { get; } = new();
+}
+
+/// <summary>
+/// Where the scene's camera stands now, in world units, for figures that look
+/// different from different sides (<see cref="DirectionalStillsFigure"/>). The
+/// scene that owns the camera sets it whenever it moves the camera.
+/// </summary>
+public sealed class SceneEye
+{
+    public Vector3 Position { get; set; }
+}
 
 /// <summary>
 /// The area and figure renderers the Game can draw with, by kind. Tales adds
@@ -29,9 +44,11 @@ public sealed class RendererRegistry
 
         // The kinds Tales' own built-in domains declare.
         registry.AddArea(VoxelDomain.Kind, services => new VoxelAreaRenderer(services));
+        registry.AddArea(TerrainDomain.Kind, services => new TerrainAreaRenderer(services));
         registry.AddFigure(RendererKinds.Billboard, services => new BillboardFigureRenderer(services));
         registry.AddFigure(RendererKinds.Vdtm, services => new VdtmFigureRenderer(services));
         registry.AddFigure(RendererKinds.RiggedGlb, services => new RiggedGlbFigureRenderer(services));
+        registry.AddFigure(RendererKinds.DirectionalStills, services => new DirectionalStillsFigureRenderer(services));
         return registry;
     }
 

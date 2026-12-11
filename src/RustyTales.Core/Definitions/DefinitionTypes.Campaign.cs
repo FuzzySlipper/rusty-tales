@@ -72,8 +72,9 @@ public static partial class DefinitionTypes
     /// <summary>A model asset's figure block: what draws it and how it stands, plays and holds things.</summary>
     internal static readonly ObjectKind FigureFieldKind = new(
     [
-        new("kind", new TextKind(), true, "The figure renderer that draws the model: \"rigged_glb\", or a kind a native domain registers (`tales schema renderers`)."),
-        new("height", new NumberKind(), true, "How tall the figure stands, in cells, from the model's lowest point to its highest; the model is scaled to it."),
+        new("kind", new TextKind(), true, "The figure renderer that draws the asset: \"rigged_glb\" for a model, \"directional_stills\" for a sheet of views, or a kind a native domain registers (`tales schema renderers`)."),
+        new("height", new NumberKind(), false, "A model: how tall the figure stands, in cells, from the model's lowest point to its highest; the model is scaled to it. Required for a model; a sheet stands its own \"height\"."),
+        new("views", new IntegerKind(), false, "directional_stills: how many views of the figure the sheet holds, evenly around it (1, 2, 4, 8 or 16). Frame p * views + v is pose p seen from view v: view 0 from in front, then each a turn of 360 / views degrees clockwise (from above) around the figure, so of 8, view 2 is its right side, 4 its back and 6 its left."),
         new("facing", new NumberKind(), false, "Degrees about +Y that turn the model to look along +Z (glTF's forward). Defaults to 0; 180 for a model authored looking along -Z."),
         new("clips", new MapKind(new TextKind(), new ObjectKind(
         [
@@ -370,6 +371,47 @@ public static partial class DefinitionTypes
         new("cells", new ListKind(new TextKind()), false, "A row of characters for each row of the map, one for each cell: a profile's character, or '.' for a plain cell. Without it every cell is plain."),
     ]);
 
+    internal static readonly ObjectKind AreaTerrainFieldKind = new(
+    [
+        new("surfaces", new ReferenceKind("surface_set"), true, "The surface set the grounds are textured from."),
+        new("cell_size", new NumberKind(), false, "Metres across one map cell. Defaults to 4. Heights, eye_height, the surfaces' sizes and the vegetation are in metres."),
+        new("size", new ListKind(new IntegerKind(), 2), false, "[width, depth] in cells the height and ground maps stretch over, from the area's north-west corner. Defaults to the map's size; a world that isn't a grid gives it in its own units."),
+        new("eye_height", new NumberKind(), false, "The first-person eye above the ground, in metres. Defaults to 1.6."),
+        new("heights", new ObjectKind(
+        [
+            new("image", new ReferenceKind("asset", "map"), true, "The height map: an image stretched over the whole map, its first column on the map's west edge and its last on the east, its rows north to south. A pixel's level is its red channel, with green as finer steps of 1/256, so a grey image's level is its value / 255."),
+            new("low", new NumberKind(), false, "The height in metres of level 0 (black). Defaults to 0."),
+            new("high", new NumberKind(), true, "The height in metres of level 1 (white)."),
+        ]), true, "The ground's height over the map."),
+        new("grounds", new ListKind(new ObjectKind(
+        [
+            new("id", new TextKind(), true, "The ground's name, which vegetation names to grow on it."),
+            new("surface", new TextKind(), true, "The surface of the surface set it is drawn with."),
+            new("key", new TextKind(), false, "#rgb or #rrggbb marking it on the ground map; each pixel is the ground whose key is nearest its colour. Needed with a ground_map."),
+        ])), true, "The grounds covering the terrain, at most 32. Without a ground_map the first covers it all."),
+        new("ground_map", new ReferenceKind("asset", "map"), false, "Which ground lies where: an image stretched over the map as the height map is, coloured with the grounds' keys. Grounds blend where they meet."),
+        new("sharpness", new NumberKind(), false, "How sharply grounds meet, 1 or more: 1 blends them across a whole sample, higher narrows each edge. Defaults to 4."),
+        new("vegetation", new ListKind(new ObjectKind(
+        [
+            new("id", new TextKind(), true, "The layer's name."),
+            new("sprite", new ReferenceKind("asset", "plant"), true, "The picture each copy draws, standing upright on its bottom edge and turned to the camera."),
+            new("height", new NumberKind(), true, "How tall a copy stands at scale 1, in metres; its width follows the picture."),
+            new("density", new NumberKind(), false, "Copies scattered to the square metre over its grounds. Defaults to 0: only the placed copies."),
+            new("grounds", new ListKind(new TextKind()), false, "The grounds it grows on. Defaults to all of them."),
+            new("slope_limit", new NumberKind(), false, "The steepest ground it grows on, in degrees. Defaults to 35."),
+            new("scale", new ListKind(new NumberKind(), 2), false, "[smallest, largest] scale of a scattered copy. Defaults to [1, 1]."),
+            new("reach", new NumberKind(), false, "Metres from the party it is drawn to, fading out over the last quarter. Defaults to 120."),
+            new("tint", new ListKind(new TextKind(), 2), false, "[#rrggbb, #rrggbb]: copies are tinted between the two. Defaults to white."),
+            new("shadows", new BooleanKind(), false, "Whether copies cast shadows. Defaults to false."),
+            new("placed", new ListKind(new ObjectKind(
+            [
+                new("at", new ListKind(new NumberKind(), 2), true, "[x, y] in cells from the map's north-west corner, fractions allowed (a cell's centre is [x + 0.5, y + 0.5]): the point it stands on."),
+                new("yaw", new NumberKind(), false, "Degrees clockwise from north it is turned. Defaults to 0."),
+                new("scale", new NumberKind(), false, "Its scale. Defaults to 1."),
+            ])), false, "Copies placed by hand, standing on the ground wherever they are put, as well as any scattered."),
+        ])), false, "What grows on the terrain: trees, bushes, grass."),
+    ]);
+
     internal static readonly ObjectKind AreaSkyFieldKind = new(
     [
         new("color", new TextKind(), false, "Sky color as #rgb, #rrggbb or #rrggbbaa (for example \"#5ca4e8\"), drawn behind the world where no panorama is; setting sky on a first_person area omits the dungeon ceiling and renders an open sky. A sky needs a color or a panorama."),
@@ -522,7 +564,7 @@ public static partial class DefinitionTypes
         [
             new("name", new TextKind(), true, "Display name."),
             new("view", new EnumKind(["first_person", "overhead"]), false, "How this area is explored: \"first_person\" (3D first-person dungeon or outdoor view, the default) or \"overhead\" (2D top-down tilemap view with cardinal movement)."),
-            new("renderer", new TextKind(), false, "The area renderer kind that draws it (`tales schema renderers`): \"edge_walls\" (from its map), \"tilemap\" (from its tilemap), \"voxels\" (from its map and its \"voxels\" block) or a kind a native domain registers. Omit it to draw a tilemap area as a tilemap and any other from its map."),
+            new("renderer", new TextKind(), false, "The area renderer kind that draws it (`tales schema renderers`): \"edge_walls\" (from its map), \"tilemap\" (from its tilemap), \"voxels\" (from its map and its \"voxels\" block), \"terrain\" (its \"terrain\" block) or a kind a native domain registers. Omit it to draw a tilemap area as a tilemap and any other from its map."),
             new("generate", new ObjectKind(
             [
                 new("generator", new ReferenceKind("generator"), true, "The generator (`tales schema generator`) that makes this area's map or tilemap, cells and entries."),
@@ -534,6 +576,7 @@ public static partial class DefinitionTypes
             new("wrap", new BooleanKind(), false, "If true, stepping across a passable outer border edge wraps toroidally to the opposite edge of the map."),
             new("exits", AreaExitsFieldKind, false, "Optional seamless border exits (north/east/south/west) for multi-sector worlds, preserving the orthogonal coordinate across borders."),
             new("tilemap", TilemapFieldKind, false, "Multi-layer 2D auto-tiled tilemap. Required when map is omitted; also renders the ground plane (and extruded blocks_sight boundaries) in first_person outdoor sectors."),
+            new("terrain", AreaTerrainFieldKind, false, "With \"renderer\": \"terrain\": the heightfield ground under the area's map, its grounds and its vegetation (see `tales schema renderers`), in metres."),
             new("voxels", AreaVoxelsFieldKind, false, "With \"renderer\": \"voxels\": how the area is built from voxels over its map (see `tales schema renderers`), with heights in voxels and sizes in metres."),
             new("sky", AreaSkyFieldKind, false, "Optional open sky and horizon backdrop for first_person outdoor sectors (omits the closed dungeon ceiling and supports conditional day/dusk/night sky colors)."),
             new("lighting", AreaLightingFieldKind, false, "Optional dynamic ambient lighting, conditional tint, torch/light radius, and overhead line-of-sight visibility settings."),
@@ -565,6 +608,7 @@ public static partial class DefinitionTypes
                 new("prop", new ObjectKind(
                 [
                     new("sprite", new ReferenceKind("asset", "figure"), true, "The sheet standing in the cell (a figure slot): a chest, a pillar, bones, a guard."),
+                    new("facing", new EnumKind(Campaigns.Facings.Names), false, "The side a figure that turns (a model, a directional_stills sheet) faces. Defaults to south."),
                     new("hidden", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false,
                         "While this is true the prop isn't there, for example \"campaign.var.chest_opened\" or \"area.var.chest_opened\"; it may read campaign.var, area.var, campaign.steps or campaign.days."),
                     new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false,

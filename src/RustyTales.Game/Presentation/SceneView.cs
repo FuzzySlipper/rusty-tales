@@ -78,6 +78,15 @@ internal sealed class SceneView : IDisposable
 
     /// <summary>How the area showing now is laid out: where its floor lies, for the camera and the figures standing on it.</summary>
     private AreaLayout _layout = AreaLayout.Grid(1, 1);
+
+    /// <summary>Where the camera stands, shared with the figures that choose a view of themselves by it.</summary>
+    private readonly SceneEye _sceneEye;
+
+    /// <summary>The area showing and the runner whose spatial world says where its ground lies.</summary>
+    private (CampaignRunner Runner, Definition Area)? _groundArea;
+
+    /// <summary>The first-person eye above the ground while it follows a smooth ground (a terrain's); null when it eases straight between cells.</summary>
+    private float? _eyeOverGround;
     private IAreaRenderer? _areaRenderer;
     private string? _areaKey;
     private string? _figuresKey;
@@ -115,7 +124,9 @@ internal sealed class SceneView : IDisposable
         _engine = engine;
         _library = library;
         _art = new SceneArt(engine, library);
-        _renderers = renderers.Open(new SceneServices(engine, _ids, _art));
+        SceneServices services = new(engine, _ids, _art);
+        _sceneEye = services.Eye;
+        _renderers = renderers.Open(services);
         _backdropObject = _ids.Objects.Take();
         _projectileIds = _ids.Objects.Reserve(10_000);
         _plateIds = _ids.Objects.Reserve(10_000);
@@ -274,6 +285,7 @@ internal sealed class SceneView : IDisposable
                 ShowProjectiles(runner, state.Area, facts, dark, isOverhead, lighting);
                 if (isOverhead)
                 {
+                    _eyeOverGround = null;
                     SetOverheadCamera(state.Area.QualifiedId, new Vector3(state.X + 0.5f, 0f, state.Y + 0.5f), state.Facing);
                     _lights.Carry(CurrentCameraEye());
                     ShowPartyLeader(rules, session.Set, runner, state, facts, jointAttachments);
@@ -282,6 +294,7 @@ internal sealed class SceneView : IDisposable
                 else
                 {
                     RetirePartyLeader();
+                    _eyeOverGround = layout.SmoothGround ? layout.EyeHeight : null;
                     SetFirstPersonCamera(state.Area.QualifiedId, new Vector3(state.X + 0.5f, Floor(state.X, state.Y) + layout.EyeHeight, state.Y + 0.5f), (int)state.Facing * 90);
                 }
 
@@ -343,6 +356,7 @@ internal sealed class SceneView : IDisposable
             _areaRenderer?.Leave();
             _areaRenderer = null;
             _layout = AreaLayout.Grid(1, 1);
+            _groundArea = null;
         }
 
         if (!_showingCombat)
@@ -497,6 +511,7 @@ internal sealed class SceneView : IDisposable
             _cameraTweenStep = CameraTweenSteps;
             _hasCameraPose = true;
             _engine.CameraView.UpdateCamera(new CameraUpdateRequest(_camera, Camera(new CameraPose(targetEye, 0, targetYaw))));
+            _sceneEye.Position = targetEye;
             _lights.Carry(targetEye);
             return;
         }
@@ -526,6 +541,7 @@ internal sealed class SceneView : IDisposable
         _cameraTweenStep++;
         Vector3 eye = CurrentCameraEye();
         _engine.CameraView.UpdateCamera(new CameraUpdateRequest(_camera, Camera(new CameraPose(eye, 0, CurrentCameraYaw()))));
+        _sceneEye.Position = eye;
         _lights.Carry(eye);
     }
 
@@ -651,6 +667,7 @@ internal sealed class SceneView : IDisposable
         Vector3 target = new(cx, 0f, cz);
         CameraPose pose = new(target - (forward * 18f), -OverheadPitch, 0);
         _engine.CameraView.UpdateCamera(new CameraUpdateRequest(_camera, OrthographicCamera(pose, orthoH)));
+        _sceneEye.Position = pose.Position;
         return false;
     }
 
@@ -715,7 +732,10 @@ internal sealed class SceneView : IDisposable
     private Vector3 CurrentCameraEye()
     {
         float eased = EaseOutCubic((float)_cameraTweenStep / CameraTweenSteps);
-        return Vector3.Lerp(_cameraFrom, _cameraTo, eased);
+        Vector3 eye = Vector3.Lerp(_cameraFrom, _cameraTo, eased);
+
+        // Over a smooth ground the eye walks on it, rather than cutting through a rise between two cells.
+        return _eyeOverGround is float above ? eye with { Y = GroundUnder(eye.X, eye.Z) + above } : eye;
     }
 
     private double CurrentCameraYaw()
@@ -768,6 +788,7 @@ internal sealed class SceneView : IDisposable
             ? OrthographicCamera(posed, _combat.OrthographicHeightIn(aspect))
             : Camera(posed, _combat.ActiveFieldOfView);
         _engine.CameraView.UpdateCamera(new CameraUpdateRequest(_camera, descriptor));
+        _sceneEye.Position = posed.Position;
         return true;
     }
 
@@ -825,6 +846,7 @@ internal sealed class SceneView : IDisposable
 
         _areaKey = AreaBuildKey.Of(area.Set, area.Runner, area.Area);
         _layout = renderer.Show(area, facts);
+        _groundArea = (area.Runner, area.Area);
         string figuresKey = $"{area.Area.QualifiedId}@{SceneArt.SourceOf(area.Set, area.Area).CacheKey}";
         if (figuresKey != _figuresKey)
         {
@@ -837,8 +859,29 @@ internal sealed class SceneView : IDisposable
         return _layout;
     }
 
+    /// <summary>Which way a prop faces, as a yaw (0 along +Z, south): its "facing", or south toward a party coming from the north.</summary>
+    private static float PropYaw(JsonElement prop)
+    {
+        if (!prop.TryGetProperty("facing", out JsonElement facing) || !Facings.TryParse(facing.GetString()!, out Facing side))
+        {
+            return 0f;
+        }
+
+        return side switch
+        {
+            Facing.North => MathF.PI,
+            Facing.East => MathF.PI / 2,
+            Facing.West => -MathF.PI / 2,
+            _ => 0f,
+        };
+    }
+
     /// <summary>The floor's height at the centre of cell (x, y) of the area showing, in world units.</summary>
-    private float Floor(int x, int y) => _layout.GroundAt(x + 0.5f, y + 0.5f);
+    private float Floor(int x, int y) => GroundUnder(x + 0.5f, y + 0.5f);
+
+    /// <summary>The ground's height in world units under world point (x, z) of the area showing, as its spatial world says; 0 with no area showing.</summary>
+    private float GroundUnder(float x, float z) =>
+        _groundArea is { } shown ? (float)shown.Runner.GroundAt(shown.Area, x - 0.5, z - 0.5) * _layout.CellSize : 0f;
 
     /// <summary>A figure for an area's prop or actor: turned to the camera, and lifted a hair off the tiles from above.</summary>
     private IFigure? AreaFigure(RuleSet rules, ModuleSet set, Definition asset, bool overhead)
@@ -866,7 +909,7 @@ internal sealed class SceneView : IDisposable
                 int cellX = at[0].GetInt32();
                 int cellY = at[1].GetInt32();
                 figure.Play("idle");
-                figure.Place(new FigurePose(new Vector3(cellX + 0.5f, overhead ? 0.04f : Floor(cellX, cellY), cellY + 0.5f), 0f, figure.FacesRight));
+                figure.Place(new FigurePose(new Vector3(cellX + 0.5f, overhead ? 0.04f : Floor(cellX, cellY), cellY + 0.5f), PropYaw(cell.GetProperty("prop")), figure.FacesRight));
                 _props.Add(new Prop(figure, cellIndex, cellX, cellY));
             }
         }
@@ -1017,7 +1060,7 @@ internal sealed class SceneView : IDisposable
                 int slotCount = cellTotals.GetValueOrDefault(cellKey, 1);
                 (float offsetX, float offsetZ, float scaleFactor) = ActorSubCellSlot(slotIndex, slotCount);
 
-                Vector3 ground = new(actor.X + 0.5f + offsetX, visual.Overhead ? 0.04f : Floor(actor.X, actor.Y), actor.Y + 0.5f + offsetZ);
+                Vector3 ground = new(actor.X + 0.5f + offsetX, visual.Overhead ? 0.04f : GroundUnder(actor.X + 0.5f + offsetX, actor.Y + 0.5f + offsetZ), actor.Y + 0.5f + offsetZ);
                 // A solid actor turns to face the party.
                 float yaw = MathF.Atan2(state.X + 0.5f - ground.X, state.Y + 0.5f - ground.Z);
                 visual.Figure.Place(new FigurePose(ground, yaw, visual.Figure.FacesRight, scaleFactor));
@@ -1131,7 +1174,7 @@ internal sealed class SceneView : IDisposable
             };
             float offsetZ = slot == 0 ? 0f : (slot % 2 == 0 ? 0.14f : -0.14f);
             Transform placement = new(
-                new Vector3(stack.X + 0.5f + offsetX, Floor(stack.X, stack.Y) + baseY, stack.Y + 0.5f + offsetZ),
+                new Vector3(stack.X + 0.5f + offsetX, GroundUnder(stack.X + 0.5f + offsetX, stack.Y + 0.5f + offsetZ) + baseY, stack.Y + 0.5f + offsetZ),
                 Quaternion.Identity,
                 new Vector3(0.14f, 0.06f, 0.14f));
             facts.Add(new AppearanceFact(_floorItemIds[id++], false, 0, placement, _floorItemAppearance, true, RenderLayer.Scene));
