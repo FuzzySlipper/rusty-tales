@@ -270,7 +270,11 @@ internal sealed partial class TacticalWorld
         }
     }
 
-    /// <summary>A step along the shortest open way to <paramref name="goal"/> (north, east, south, west breaking ties); none when there is no way.</summary>
+    /// <summary>
+    /// A step along the shortest way to <paramref name="goal"/> through cells the body has
+    /// room in now (north, east, south, west breaking ties); the goal itself may be taken,
+    /// as a target's cell is. None when there is no way.
+    /// </summary>
     private void StepToward(TacticalBody body, (int X, int Y) goal)
     {
         if (goal == (body.X, body.Y))
@@ -294,7 +298,10 @@ internal sealed partial class TacticalWorld
             foreach (Facing way in Ways)
             {
                 (int nx, int ny) = map.StepFrom(x, y, way);
-                if (!first.ContainsKey((nx, ny)) && _context.Runner.TacticalEdgeOpen(Area, x, y, way, false))
+                bool enters = (nx, ny) == goal
+                    ? _context.Runner.TacticalEdgeOpen(Area, x, y, way, false)
+                    : CanEnter(body, (x, y), way, (nx, ny));
+                if (!first.ContainsKey((nx, ny)) && enters)
                 {
                     first[(nx, ny)] = (x, y) == (body.X, body.Y) ? way : first[(x, y)];
                     open.Enqueue((nx, ny));
@@ -304,7 +311,7 @@ internal sealed partial class TacticalWorld
     }
 
     /// <summary>
-    /// A step to the open neighbouring cell farthest from <paramref name="threat"/>, if one
+    /// A step to the neighbouring cell it has room in that is farthest from <paramref name="threat"/>, if one
     /// is farther than here (among equals, one still in line with it, so a straight shot
     /// reaches it; then north, east, south, west), backing off without turning; otherwise it
     /// turns to face it.
@@ -319,7 +326,7 @@ internal sealed partial class TacticalWorld
             (int nx, int ny) = map.StepFrom(body.X, body.Y, way);
             int distance = Math.Abs(nx - threat.X) + Math.Abs(ny - threat.Y);
             int rank = distance * 2 + (nx == threat.X || ny == threat.Y ? 1 : 0);
-            if (rank > bestRank && _context.Runner.TacticalEdgeOpen(Area, body.X, body.Y, way, false))
+            if (rank > bestRank && CanEnter(body, (body.X, body.Y), way, (nx, ny)))
             {
                 (best, bestRank) = (way, rank);
             }
@@ -336,10 +343,11 @@ internal sealed partial class TacticalWorld
         }
     }
 
-    /// <summary>A step to an open neighbouring cell picked at random from the body's keyed stream for this millisecond.</summary>
+    /// <summary>A step to a neighbouring cell it has room in, picked at random from the body's keyed stream for this millisecond.</summary>
     private void Wander(TacticalBody body)
     {
-        List<Facing> ways = Ways.Where(way => _context.Runner.TacticalEdgeOpen(Area, body.X, body.Y, way, false)).ToList();
+        AreaMap map = _context.Runner.Map(Area);
+        List<Facing> ways = Ways.Where(way => CanEnter(body, (body.X, body.Y), way, map.StepFrom(body.X, body.Y, way))).ToList();
         if (ways.Count == 0)
         {
             return;
@@ -348,6 +356,27 @@ internal sealed partial class TacticalWorld
         DiceRoller dice = _context.Dice.Keyed(Campaign.Seed, $"tactics.behavior:{Area.QualifiedId}:{body.Id}:{NowMs}");
         Facing pick = ways[(int)dice.Roll(1, ways.Count) - 1];
         StartStep(body, pick, "step", pick);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="body"/> could step from <paramref name="from"/> toward
+    /// <paramref name="way"/> into <paramref name="to"/> as things stand: the edge is open,
+    /// the cell has room for it (StartStep's own rules), and, for its first step, nobody is
+    /// coming through the other way.
+    /// </summary>
+    private bool CanEnter(TacticalBody body, (int X, int Y) from, Facing way, (int X, int Y) to)
+    {
+        if (!_context.Runner.TacticalEdgeOpen(Area, from.X, from.Y, way, false))
+        {
+            return false;
+        }
+
+        if (from == (body.X, body.Y) && Crossing(body, to.X, to.Y) is not null)
+        {
+            return false;
+        }
+
+        return Fit(body, to.X, to.Y).Slots is not null;
     }
 
     private static int Steps(TacticalBody body, (int X, int Y) cell) => Math.Abs(cell.X - body.X) + Math.Abs(cell.Y - body.Y);

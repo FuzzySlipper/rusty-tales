@@ -131,6 +131,7 @@ public sealed class TacticsBehaviorTests
     [InlineData("{ \"state\": \"keep_off\", \"when\"", "{ \"state\": \"keep_away\", \"when\"", "'keep_away' isn't one of this behavior's states")]
     [InlineData("\"wait\": { \"do\": \"alert\",", "\"wait\": { \"do\": \"alert\", \"min\": 1,", "min is for a state that does hold_range, not alert")]
     [InlineData("\"min\": 2, \"max\": 3", "\"min\": 3, \"max\": 2", "max is at least min")]
+    [InlineData("\"min\": 2, \"max\": 3", "\"max\": 1", "max is at least min (2, the default)")]
     [InlineData("\"parameters\": { \"give_up_ms\": 2400 }", "\"parameters\": { \"distance\": 2400 }", "behavior.distance is what the body knows as it thinks")]
     [InlineData("\"when\": \"behavior.since_seen_ms > 2000\"", "\"when\": \"behavior.patience > 2000\"", "'patience' is not a parameter of this behavior")]
     public void BehaviorsAreCheckedWhenTheyRead(string find, string replace, string expected)
@@ -143,6 +144,61 @@ public sealed class TacticsBehaviorTests
         File.WriteAllText(behaviors, text.Replace(find, replace, StringComparison.Ordinal));
         ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "tactics-crawler"), [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
         Assert.Contains(expected, TacticsMovementTests.Report(set), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AMaxNoLessThanTheDefaultMinReadsClean()
+    {
+        using TempModules modules = new();
+        TacticsMovementTests.CopyFixtures(modules);
+        string behaviors = Path.Combine(modules.Root, "tactics-rules", "behaviors.json");
+        File.WriteAllText(behaviors, File.ReadAllText(behaviors).Replace("\"min\": 2, \"max\": 3", "\"max\": 2", StringComparison.Ordinal));
+        ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "tactics-crawler"), [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        Assert.DoesNotContain("max is at least min", TacticsMovementTests.Report(set), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AChaserGoesAroundABodyInItsWay()
+    {
+        // A thicket that hides nothing stands in the warden's straight way to the squad: it
+        // goes round by the north rather than trying the thicket's cell forever.
+        using TempModules modules = new();
+        TacticsMovementTests.CopyFixtures(modules);
+        Rewrite(Path.Combine(modules.Root, "tactics-rules", "behaviors.json"), "\"blocks\": [\"sight\"]", "\"blocks\": []");
+        Rewrite(Path.Combine(modules.Root, "tactics-skirmish", "orchard.json"), "\"at\": [2, 1], \"facing\": \"east\"", "\"at\": [5, 2], \"facing\": \"east\"");
+        Rewrite(Path.Combine(modules.Root, "tactics-skirmish", "orchard.json"), "\"at\": [6, 0], \"facing\": \"west\", \"route\": [[6, 0], [5, 0], [5, 1], [6, 1]],", "\"at\": [6, 2], \"facing\": \"west\",");
+        string script = Path.Combine(modules.Root, "detour.script");
+        File.WriteAllLines(script, ["interact", "interact", "forward", "wait 4s", "bodies"]);
+
+        string transcript = TacticsMovementTests.Run(ms => [ms], script, Path.Combine(modules.Root, "tactics-skirmish"), modules.Root);
+        Assert.Contains("Orchard warden goes from alert to chase", transcript, StringComparison.Ordinal);
+        Assert.Contains("Orchard warden steps from [6, 2] to [6, 1]", transcript, StringComparison.Ordinal);
+        Assert.Contains("Orchard warden steps from [5, 1] to [4, 1]", transcript, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AFleeingBodyTakesAnotherWayWhenItsBestIsTaken()
+    {
+        // The rat's best way off (east, still in line) is a thicket's cell: it backs off north instead.
+        using TempModules modules = new();
+        TacticsMovementTests.CopyFixtures(modules);
+        string ossuary = Path.Combine(modules.Root, "tactics-crawler", "ossuary.json");
+        Rewrite(ossuary, "\"at\": [2, 0], \"facing\": \"south\"", "\"at\": [3, 1], \"facing\": \"west\"");
+        Rewrite(ossuary, "{ \"id\": \"sniper\", \"body\": \"tactics-rules:archer\", \"name\": \"Bone sniper\", \"at\": [5, 1], \"facing\": \"west\", \"behavior\": \"tactics-rules:sniper\" }", "{ \"id\": \"thicket\", \"body\": \"tactics-rules:thicket\", \"at\": [4, 1], \"facing\": \"west\" }");
+        string script = Path.Combine(modules.Root, "flee.script");
+        File.WriteAllLines(script, ["interact", "interact", "forward", "wait 2s", "bodies"]);
+
+        string transcript = TacticsMovementTests.Run(ms => [ms], script, Path.Combine(modules.Root, "tactics-crawler"), modules.Root);
+        Assert.Contains("Carrion rat goes from watch to flee", transcript, StringComparison.Ordinal);
+        Assert.Contains("Carrion rat steps from [3, 1] to [3, 0]", transcript, StringComparison.Ordinal);
+        Assert.DoesNotContain("Carrion rat steps from [3, 1] to [4, 1]", transcript, StringComparison.Ordinal);
+    }
+
+    private static void Rewrite(string path, string find, string replace)
+    {
+        string text = File.ReadAllText(path);
+        Assert.Contains(find, text, StringComparison.Ordinal);
+        File.WriteAllText(path, text.Replace(find, replace, StringComparison.Ordinal));
     }
 
     [Fact]

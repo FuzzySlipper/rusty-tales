@@ -16,6 +16,9 @@ namespace RustyTales.Core.Domains.Tactics;
 /// </summary>
 internal static class TacticsBehaviors
 {
+    /// <summary>The nearest a hold_range state lets its target come when it names no min.</summary>
+    internal const int DefaultMin = 2;
+
     /// <summary>What a state does.</summary>
     public static readonly string[] Kinds = ["patrol", "alert", "chase", "search", "retreat", "hold_range"];
 
@@ -116,9 +119,14 @@ internal static class TacticsBehaviors
                 }
             }
 
-            if (state.Value.TryGetProperty("min", out JsonElement minEl) && state.Value.TryGetProperty("max", out JsonElement maxEl) && maxEl.GetInt32() < minEl.GetInt32())
+            if (kind == "hold_range" && state.Value.TryGetProperty("max", out JsonElement maxEl))
             {
-                report($"{path}.max", "max is at least min.");
+                // Against the min it will hold, authored or the default.
+                int min = state.Value.TryGetProperty("min", out JsonElement minEl) ? minEl.GetInt32() : DefaultMin;
+                if (maxEl.GetInt32() < min)
+                {
+                    report($"{path}.max", $"max is at least min ({min}{(minEl.ValueKind == JsonValueKind.Undefined ? ", the default" : "")}).");
+                }
             }
 
             if (!state.Value.TryGetProperty("to", out JsonElement to))
@@ -165,7 +173,7 @@ internal sealed record TacticalBehavior(Definition Definition, int ThinkMs, int 
         foreach (JsonProperty state in json.GetProperty("states").EnumerateObject())
         {
             string kind = state.Value.GetProperty("do").GetString()!;
-            int min = state.Value.TryGetProperty("min", out JsonElement minEl) ? minEl.GetInt32() : 2;
+            int min = state.Value.TryGetProperty("min", out JsonElement minEl) ? minEl.GetInt32() : TacticsBehaviors.DefaultMin;
             List<BehaviorTransition> to = [];
             if (state.Value.TryGetProperty("to", out JsonElement toEl))
             {
