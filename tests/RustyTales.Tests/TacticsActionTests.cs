@@ -155,6 +155,33 @@ public sealed class TacticsActionTests
         }
     }
 
+    [Fact]
+    public void AnActionWhoseItemLeftTheEquipmentEndsTheSameWithOrWithoutASaveInBetween()
+    {
+        // Hale unequips the musket he is fixing a bayonet on, the game is saved, and he equips it again.
+        (ModuleSet set, CampaignRunner straight) = TacticsMovementTests.Start(Skirmish);
+        straight.Execute("act fix_bayonet 1", DeterministicRandom.Shared);
+        Assert.DoesNotContain(straight.Execute("unequip 1 tactics-rules:musket", DeterministicRandom.Shared), fact => fact is RefusedFact);
+        List<ModuleDiagnostic> problems = [];
+        CampaignState? loaded = SaveFile.Read(System.Text.Encoding.UTF8.GetBytes(SaveFile.ToJson(straight.State, set)), "unequipped", set, problems);
+        Assert.True(loaded is not null, string.Join("\n", problems));
+        CampaignRunner resumed = new(set.Rules!, loaded);
+
+        // Leaving the equipment ended the action's hold on the copy in both: the commit finds it gone.
+        List<string>[] runs = new List<string>[2];
+        foreach ((CampaignRunner runner, int index) in new[] { (straight, 0), (resumed, 1) })
+        {
+            Assert.DoesNotContain(runner.Execute("equip 1 tactics-rules:musket", DeterministicRandom.Shared), fact => fact is RefusedFact);
+            List<PlayFact> facts = runner.Advance(1000, DeterministicRandom.Shared);
+            ActionInterruptedFact lost = Assert.Single(facts.OfType<ActionInterruptedFact>());
+            Assert.Equal(("tactics-rules:fix_bayonet", "item"), (lost.Action, lost.Cause));
+            Assert.False(runner.State.Party[0].Equipment.CopyAt(0).State["bayonet_fixed"].Boolean);
+            runs[index] = facts.Select(fact => fact.Describe()).ToList();
+        }
+
+        Assert.Equal(runs[0], runs[1]);
+    }
+
     private static Definition ItemNamed(ModuleSet set, string id) =>
         set.Rules!.OfType(DefinitionTypes.Item).Single(item => item.QualifiedId == $"tactics-rules:{id}");
 

@@ -635,8 +635,7 @@ public sealed partial class CampaignRunner
             }
         }
 
-        wearer.Equipment.Clear();
-        wearer.Equipment.AddCopies(worn);
+        wearer.Equipment.Replace(worn);
         if (source is not null && !sameWearer)
         {
             facts.Add(new EquipmentFact(false, source.Member, source.Character.Name, copy.Item, copy.DisplayName));

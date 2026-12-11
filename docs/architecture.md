@@ -524,10 +524,13 @@ actor, with no self or item, so its actions use no item and run no operations
   through `CampaignRunner.TacticalOperations`, so `set_item_state` changes that
   copy (loaded, bayonet fixed).
 - The action stays bound to that copy (`ItemBinding`, over
-  `ItemCopy.Identity`) wherever it moves in the member's equipment. If the
-  copy is unequipped or replaced before the commit, the action is cut short
-  with cause `item`; it never moves to another copy. A save records the copy's
-  slot, and loading binds the copy in that slot again.
+  `ItemCopy.Identity`) wherever it moves in the member's equipment. Once the
+  copy leaves the equipment (unequipped, replaced, handed over), the binding
+  is gone, even if the copy comes back; the equipment list (`ItemList.Watch`
+  and `Left`) records that. The action is then cut short at the commit with
+  cause `item`, and it never moves to another copy. A save records the copy's
+  slot, or -1 when it is gone, and loading binds the copy in that slot again,
+  so play after a load matches play straight through.
 - At the commit, the action's `cooldown_ms` and `actor_cooldown_ms` start.
   The effect also runs the action's `event`.
 - `tactics.act` (Actions phase) moves timelines on one transition at a time,

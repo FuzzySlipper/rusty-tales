@@ -26,9 +26,11 @@ public sealed record RunningAction(string Action, int Phase, long PhaseStartMs, 
 }
 
 /// <summary>
-/// The item copy a running action uses: the copy itself, wherever it moves in its
-/// holder's equipment, never another one in its place. A save records its slot;
-/// loading binds the copy in that slot again (<see cref="TacticsDomain.BindItems"/>).
+/// The item copy a running action uses, wherever it moves in its holder's equipment.
+/// Once it leaves the equipment (unequipped, replaced, handed over) the binding is
+/// gone for good, even if the copy comes back, so play after loading a save taken in
+/// between matches play straight through. A save records the copy's slot (-1 when
+/// gone); loading binds the copy in that slot again (<see cref="TacticsDomain.BindItems"/>).
 /// </summary>
 public sealed class ItemBinding
 {
@@ -48,15 +50,38 @@ public sealed class ItemBinding
     public int SavedSlot { get; private set; }
 
     /// <summary>Binds the copy in <paramref name="holder"/>'s equipment slot <paramref name="slot"/>.</summary>
-    public static ItemBinding To(Characters.Character holder, int slot) => new(holder, holder.Equipment.CopyAt(slot).Identity, slot);
+    public static ItemBinding To(Characters.Character holder, int slot)
+    {
+        object copy = holder.Equipment.CopyAt(slot).Identity;
+        holder.Equipment.Watch(copy);
+        return new ItemBinding(holder, copy, slot);
+    }
 
     /// <summary>A binding read from a save, bound when play resumes.</summary>
     public static ItemBinding Saved(int slot) => new(null, null, slot);
 
-    /// <summary>The copy's equipment slot now, or -1 when it is no longer equipped (unequipped, replaced, or never bound again).</summary>
-    public int Slot => Holder is null
-        ? -1
-        : Holder.Equipment.Copies.Select((copy, index) => (copy, index)).FirstOrDefault(entry => ReferenceEquals(entry.copy.Identity, Copy), (null!, -1)).Item2;
+    /// <summary>The copy's equipment slot now, or -1 once it has left the equipment (or was never bound again).</summary>
+    public int Slot
+    {
+        get
+        {
+            if (Holder is null || Copy is null || Holder.Equipment.Left(Copy))
+            {
+                return -1;
+            }
+
+            IReadOnlyList<Characters.ItemCopy> copies = Holder.Equipment.Copies;
+            for (int index = 0; index < copies.Count; index++)
+            {
+                if (ReferenceEquals(copies[index].Identity, Copy))
+                {
+                    return index;
+                }
+            }
+
+            return -1;
+        }
+    }
 
     /// <summary>The slot to save: where the copy is now, or the saved one when it was never bound.</summary>
     internal int SlotToSave => Holder is null ? SavedSlot : Slot;
@@ -68,6 +93,7 @@ public sealed class ItemBinding
         {
             Holder = holder;
             Copy = holder.Equipment.CopyAt(SavedSlot).Identity;
+            holder.Equipment.Watch(Copy);
         }
 
         SavedSlot = -1;

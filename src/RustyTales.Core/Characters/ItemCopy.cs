@@ -332,6 +332,11 @@ public sealed class ItemList : IList<Definition>, IReadOnlyList<Definition>
 {
     private readonly List<ItemCopy> _copies = [];
 
+    // Copies something holds on to while they stay in this list (a running action's
+    // item), and those of them that have left it since; neither is saved.
+    private HashSet<object>? _watched;
+    private HashSet<object>? _left;
+
     public IReadOnlyList<ItemCopy> Copies => _copies;
 
     public int Count => _copies.Count;
@@ -341,12 +346,59 @@ public sealed class ItemList : IList<Definition>, IReadOnlyList<Definition>
     public Definition this[int index]
     {
         get => _copies[index].Item;
-        set => _copies[index] = ItemCopy.Default(value);
+        set
+        {
+            Leaving(_copies[index]);
+            _copies[index] = ItemCopy.Default(value);
+        }
     }
 
     public ItemCopy CopyAt(int index) => _copies[index];
 
-    public void SetCopy(int index, ItemCopy copy) => _copies[index] = copy;
+    public void SetCopy(int index, ItemCopy copy)
+    {
+        if (!ReferenceEquals(_copies[index].Identity, copy.Identity))
+        {
+            Leaving(_copies[index]);
+        }
+
+        _copies[index] = copy;
+    }
+
+    /// <summary>
+    /// Makes the list hold <paramref name="copies"/>, in that order: copies it held and
+    /// still holds stay (they haven't left), the others leave.
+    /// </summary>
+    public void Replace(IEnumerable<ItemCopy> copies)
+    {
+        List<ItemCopy> kept = copies.ToList();
+        HashSet<object> staying = kept.Select(copy => copy.Identity).ToHashSet(ReferenceEqualityComparer.Instance);
+        foreach (ItemCopy copy in _copies.Where(copy => !staying.Contains(copy.Identity)))
+        {
+            Leaving(copy);
+        }
+
+        _copies.Clear();
+        _copies.AddRange(kept);
+    }
+
+    /// <summary>Starts watching the copy with <paramref name="identity"/>: from now, <see cref="Left"/> says whether it has left the list.</summary>
+    internal void Watch(object identity)
+    {
+        (_watched ??= new HashSet<object>(ReferenceEqualityComparer.Instance)).Add(identity);
+        _left?.Remove(identity);
+    }
+
+    /// <summary>Whether the watched copy with <paramref name="identity"/> has left the list since it was watched, even if it is back.</summary>
+    internal bool Left(object identity) => _left?.Contains(identity) == true;
+
+    private void Leaving(ItemCopy copy)
+    {
+        if (_watched?.Contains(copy.Identity) == true)
+        {
+            (_left ??= new HashSet<object>(ReferenceEqualityComparer.Instance)).Add(copy.Identity);
+        }
+    }
 
     public void Add(Definition item) => _copies.Add(ItemCopy.Default(item));
 
@@ -362,7 +414,7 @@ public sealed class ItemList : IList<Definition>, IReadOnlyList<Definition>
 
     public void AddCopies(IEnumerable<ItemCopy> copies) => _copies.AddRange(copies);
 
-    public void Clear() => _copies.Clear();
+    public void Clear() => Replace([]);
 
     public bool Contains(Definition item) => IndexOf(item) >= 0;
 
@@ -399,11 +451,15 @@ public sealed class ItemList : IList<Definition>, IReadOnlyList<Definition>
             return false;
         }
 
-        _copies.RemoveAt(index);
+        RemoveAt(index);
         return true;
     }
 
-    public void RemoveAt(int index) => _copies.RemoveAt(index);
+    public void RemoveAt(int index)
+    {
+        Leaving(_copies[index]);
+        _copies.RemoveAt(index);
+    }
 
     public IEnumerator<Definition> GetEnumerator() => _copies.Select(copy => copy.Item).GetEnumerator();
 
