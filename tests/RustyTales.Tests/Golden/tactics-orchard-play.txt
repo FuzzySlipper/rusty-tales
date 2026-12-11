@@ -1,0 +1,91 @@
+$ tales play --campaign tests/RustyTales.Tests/Fixtures/tactics/tactics-skirmish --modules tests/RustyTales.Tests/Fixtures/tactics --seed 1 --script tests/RustyTales.Tests/Fixtures/scripts/tactics-orchard.script
+seed 1
+  The party is in Hedge field at [0, 1], facing east.
+> interact
+  The party is in Cart ridge at [0, 1], facing east.
+> interact
+  The party is in Walled orchard at [0, 2], facing east.
+> behaviors
+  Behaviors at 0 ms:
+  Orchard warden (warden): patrol since 0 ms
+> forward
+  The firing line steps from [0, 2] to [1, 2] (0-500 ms).
+> wait 600ms
+  Orchard warden steps from [6, 0] to [5, 0] (0-450 ms).
+  Orchard warden reaches [5, 0] at 450 ms.
+  Orchard warden steps from [5, 0] to [5, 1] (460-910 ms).
+  The party moves to [1, 2], facing east.
+  The firing line reaches [1, 2] at 500 ms.
+> forward
+  The firing line steps from [1, 2] to [2, 2] (600-1100 ms).
+> wait 2s
+  Orchard warden reaches [5, 1] at 910 ms.
+  Orchard warden steps from [5, 1] to [6, 1] (920-1370 ms).
+  Orchard warden goes from patrol to alert at 1000 ms, after The firing line.
+  The party moves to [2, 2], facing east.
+  The firing line reaches [2, 2] at 1100 ms.
+  Orchard warden reaches [6, 1] at 1370 ms.
+  Orchard warden turns to face west (1400-1700 ms).
+  Orchard warden faces west at 1700 ms.
+  Orchard warden goes from alert to chase at 1800 ms, after The firing line.
+  Orchard warden steps from [6, 1] to [6, 2] (1800-2250 ms).
+  Orchard warden reaches [6, 2] at 2250 ms.
+  Orchard warden steps from [6, 2] to [5, 2] (2400-2850 ms).
+> behaviors
+  Behaviors at 2600 ms:
+  Orchard warden (warden): chase since 1800 ms, after The firing line, last saw a foe at [2, 2] at 2400 ms
+> step west
+  The firing line steps from [2, 2] to [1, 2] (2600-3100 ms).
+> wait 600ms
+  Orchard warden reaches [5, 2] at 2850 ms.
+  Orchard warden steps from [5, 2] to [4, 2] (3000-3450 ms).
+  The party moves to [1, 2], facing east.
+  The firing line reaches [1, 2] at 3100 ms.
+> step north
+  The firing line steps from [1, 2] to [1, 1] (3200-3700 ms).
+> wait 1100ms
+  Orchard warden reaches [4, 2] at 3450 ms.
+  Orchard warden steps from [4, 2] to [3, 2] (3600-4050 ms).
+  The party moves to [1, 1], facing east.
+  The firing line reaches [1, 1] at 3700 ms.
+  Orchard warden goes from chase to search at 3800 ms, after The firing line.
+  Orchard warden reaches [3, 2] at 4050 ms.
+  Orchard warden steps from [3, 2] to [2, 2] (4200-4650 ms).
+> behaviors
+  Behaviors at 4300 ms:
+  Orchard warden (warden): search since 3800 ms, after The firing line, last saw a foe at [1, 2] at 3600 ms
+> wait 1s
+  Orchard warden reaches [2, 2] at 4650 ms.
+  Orchard warden steps from [2, 2] to [1, 2] (4800-5250 ms).
+  Orchard warden reaches [1, 2] at 5250 ms.
+> behaviors
+  Behaviors at 5300 ms:
+  Orchard warden (warden): search since 3800 ms, after The firing line, last saw a foe at [1, 2] at 3600 ms
+> wait 2s
+  Orchard warden goes from search to chase at 5400 ms, after The firing line.
+  Orchard warden turns to face north (5400-5550 ms).
+  Orchard warden faces north at 5550 ms.
+  Orchard warden's Club: windup (5600-5900 ms).
+  Orchard warden's Club aims at The firing line.
+  Orchard warden's Club: commit (5900-5900 ms).
+  Orchard warden's Club: effect (5900-5950 ms).
+  Orchard warden strikes Pike of The firing line at [1, 1] at 5900 ms.
+  Pike loses 2 hit points (18 left).
+  Orchard warden's Club: recovery (5950-6350 ms).
+  Orchard warden finishes Club at 6350 ms.
+  Orchard warden's Club: windup (7000-7300 ms).
+  Orchard warden's Club aims at The firing line.
+  Orchard warden's Club: commit (7300-7300 ms).
+  Orchard warden's Club: effect (7300-7350 ms).
+  Orchard warden strikes Pike of The firing line at [1, 1] at 7300 ms.
+  Pike loses 2 hit points (16 left).
+> behaviors
+  Behaviors at 7300 ms:
+  Orchard warden (warden): chase since 5400 ms, after The firing line, last saw a foe at [1, 1] at 7200 ms
+> bodies
+  Bodies at 7300 ms:
+  squad (The firing line) at [1, 1] facing east in nw,ne,sw,se: ready
+  thicket (Thicket) at [2, 1] facing east in nw,ne,sw,se: ready
+  warden (Orchard warden) at [1, 2] facing north in nw: ready
+[exit 0]
+

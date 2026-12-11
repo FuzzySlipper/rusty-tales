@@ -1,0 +1,373 @@
+using RustyTales.Kernel.Definitions;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Definitions;
+using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
+
+namespace RustyTales.Core.Domains.Tactics;
+
+/// <summary>
+/// Bodies acting on their own: each body with a behavior thinks every think_ms of game
+/// time. It looks for foes, takes the transition of its state whose guard holds with the
+/// highest score (asking the behavior hooks), and does its state's thing: a step, a turn or
+/// one of its actions. Bodies think in ID order; a body's random choices come from a stream
+/// keyed by the area, the body and the millisecond it thinks, so they don't depend on how
+/// time was stepped.
+/// </summary>
+internal sealed partial class TacticalWorld
+{
+    private static readonly Facing[] Ways = [Facing.North, Facing.East, Facing.South, Facing.West];
+
+    /// <summary>The behavior <paramref name="body"/> runs, or null.</summary>
+    internal TacticalBehavior? BehaviorOf(TacticalBody body) =>
+        PlacementOf(body).Behavior is IDefinition behavior ? TacticalBehavior.Of(_context.Definitions, behavior) : null;
+
+    /// <summary>Whether <paramref name="body"/> walks its route now: it has no behavior, or its behavior's state patrols.</summary>
+    private bool Patrols(TacticalBody body) =>
+        BehaviorOf(body) is not TacticalBehavior behavior
+        || behavior.States[body.Mind?.State ?? behavior.Start].Do == "patrol";
+
+    /// <summary>The <c>tactics.think</c> clock step: every body with a behavior whose time has come thinks.</summary>
+    public void Think()
+    {
+        foreach (TacticalBody body in _bodies.Values.ToList())
+        {
+            if (!_bodies.ContainsKey(body.Id) || BehaviorOf(body) is not TacticalBehavior behavior)
+            {
+                continue;
+            }
+
+            BehaviorMind mind = body.Mind ??= new BehaviorMind { State = behavior.Start, SinceMs = NowMs, NextMs = NowMs };
+            if (NowMs < mind.NextMs)
+            {
+                continue;
+            }
+
+            mind.NextMs = NowMs + behavior.ThinkMs;
+            List<BehaviorFoe> foes = Look(body, behavior);
+            if (foes.Count > 0)
+            {
+                BehaviorFoe after = foes.FirstOrDefault(foe => foe.Body == mind.Target) ?? foes[0];
+                (mind.Target, mind.Seen, mind.SeenMs, mind.Searched) = (after.Body, (after.X, after.Y), NowMs, false);
+            }
+
+            Decide(body, behavior, mind, foes);
+            Do(body, behavior.States[mind.State], mind, foes);
+        }
+    }
+
+    /// <summary>The foes <paramref name="body"/> sees: bodies of another faction (not neutral) in sight and view, not hidden; nearest first, then by ID.</summary>
+    private List<BehaviorFoe> Look(TacticalBody body, TacticalBehavior behavior)
+    {
+        string faction = PlacementOf(body).Faction;
+        (int aheadX, int aheadY) = Facings.Step(body.Facing);
+        List<BehaviorFoe> foes = [];
+        foreach (TacticalBody other in _bodies.Values)
+        {
+            BodyPlacement placement = PlacementOf(other);
+            int distance = Steps(body, (other.X, other.Y));
+            if (other == body || placement.Faction == faction || placement.Faction == "neutral" || distance > behavior.Sight)
+            {
+                continue;
+            }
+
+            if (!behavior.Around && (other.X - body.X) * aheadX + (other.Y - body.Y) * aheadY < 0)
+            {
+                continue;
+            }
+
+            if (Sees(body, other).Seen)
+            {
+                foes.Add(new BehaviorFoe(other.Id, placement.Name, placement.Faction, other.X, other.Y, distance));
+            }
+        }
+
+        return foes.OrderBy(foe => foe.Distance).ThenBy(foe => foe.Body, StringComparer.Ordinal).ToList();
+    }
+
+    private void Decide(TacticalBody body, TacticalBehavior behavior, BehaviorMind mind, List<BehaviorFoe> foes)
+    {
+        BehaviorState state = behavior.States[mind.State];
+        Dictionary<string, Value> values = Knows(body, behavior, mind, foes);
+        BehaviorTransition? best = null;
+        decimal bestScore = 0;
+        foreach (BehaviorTransition transition in state.To)
+        {
+            string path = $"$.states.{state.Name}.to[{transition.Index}]";
+            BehaviorMoment at = new(
+                Area.QualifiedId,
+                body.Id,
+                behavior.Definition.QualifiedId,
+                state.Name,
+                transition.State,
+                transition.Index,
+                NowMs,
+                (long)values["state_ms"].Number,
+                (long)values["since_seen_ms"].Number,
+                (int)values["distance"].Number,
+                mind.Target,
+                foes);
+            bool byWhen = !transition.HasWhen || _context.Runner.BehaviorValue(behavior.Definition, $"{path}.when", values, _context.Dice).Boolean;
+            bool holds = _context.Rules.Domains.Ask(TacticsHooks.BehaviorGuard, _context, new BehaviorGuardQuery(at, byWhen))?.Holds ?? byWhen;
+            if (!holds)
+            {
+                continue;
+            }
+
+            decimal byScore = transition.HasScore ? _context.Runner.BehaviorValue(behavior.Definition, $"{path}.score", values, _context.Dice).Number : 0;
+            decimal score = _context.Rules.Domains.Ask(TacticsHooks.BehaviorScore, _context, new BehaviorScoreQuery(at, byScore))?.Score ?? byScore;
+            if (best is null || score > bestScore)
+            {
+                (best, bestScore) = (transition, score);
+            }
+        }
+
+        if (best is null || best.State == mind.State)
+        {
+            return;
+        }
+
+        string from = mind.State;
+        (mind.State, mind.SinceMs) = (best.State, NowMs);
+        string? targetName = mind.Target is string target && Body(target) is TacticalBody after ? PlacementOf(after).Name : null;
+        _context.Emit(new BehaviorStateFact(Area.QualifiedId, body.Id, PlacementOf(body).Name, behavior.Definition.QualifiedId, from, best.State, mind.Target, targetName, NowMs));
+    }
+
+    /// <summary>What <paramref name="body"/> knows as it thinks: the values its guards and scores read as behavior.&lt;name&gt;.</summary>
+    private Dictionary<string, Value> Knows(TacticalBody body, TacticalBehavior behavior, BehaviorMind mind, List<BehaviorFoe> foes)
+    {
+        (int X, int Y)? goal = Goal(mind, foes);
+        Dictionary<string, Value> values = new(StringComparer.Ordinal)
+        {
+            ["foes_seen"] = Value.Of(foes.Count),
+            ["distance"] = Value.Of(goal is (int, int) cell ? Steps(body, cell) : -1),
+            ["state_ms"] = Value.Of(NowMs - mind.SinceMs),
+            ["since_seen_ms"] = Value.Of(mind.SeenMs is long seen ? NowMs - seen : -1),
+            ["at_last_seen"] = Value.Of(mind.Seen == (body.X, body.Y) ? 1 : 0),
+        };
+        foreach ((string name, decimal value) in behavior.Parameters)
+        {
+            values[name] = Value.Of(value);
+        }
+
+        return values;
+    }
+
+    /// <summary>Where the body's target is: its cell while it sees it, else where it last saw a foe.</summary>
+    private (int X, int Y)? Goal(BehaviorMind mind, List<BehaviorFoe> foes) =>
+        foes.FirstOrDefault(foe => foe.Body == mind.Target) is BehaviorFoe seen ? (seen.X, seen.Y) : mind.Seen;
+
+    private void Do(TacticalBody body, BehaviorState state, BehaviorMind mind, List<BehaviorFoe> foes)
+    {
+        (int X, int Y)? goal = Goal(mind, foes);
+        TacticalBody? target = foes.Any(foe => foe.Body == mind.Target) ? Body(mind.Target!) : null;
+        if (body.Motion is not null || Acting(body))
+        {
+            return;
+        }
+
+        switch (state.Do)
+        {
+            case "alert":
+                Face(body, goal);
+                break;
+            case "chase":
+                // It closes in, next to a target it sees, onto the cell where it last saw one.
+                if (goal is not (int, int) chased || TryAct(body, state, target))
+                {
+                    break;
+                }
+
+                if (Steps(body, chased) > (target is null ? 0 : 1))
+                {
+                    StepToward(body, chased);
+                }
+                else
+                {
+                    Face(body, goal);
+                }
+
+                break;
+            case "search":
+                // It goes to where it last saw a foe, then wanders until it sees one again.
+                if (mind.Seen is (int, int) last && (body.X, body.Y) != last && !mind.Searched)
+                {
+                    StepToward(body, last);
+                }
+                else
+                {
+                    mind.Searched = true;
+                    Wander(body);
+                }
+
+                break;
+            case "retreat":
+                if (goal is (int, int) threat && Steps(body, threat) < state.Distance)
+                {
+                    StepAway(body, threat);
+                }
+                else if (!TryAct(body, state, target))
+                {
+                    Face(body, goal);
+                }
+
+                break;
+            case "hold_range":
+                if (goal is not (int, int) held)
+                {
+                    break;
+                }
+
+                if (Steps(body, held) < state.Min)
+                {
+                    StepAway(body, held);
+                }
+                else if (Steps(body, held) > state.Max)
+                {
+                    StepToward(body, held);
+                }
+                else if (!TryAct(body, state, target))
+                {
+                    Face(body, goal);
+                }
+
+                break;
+        }
+    }
+
+    /// <summary>Whether the body's actor is in the middle of an action.</summary>
+    private bool Acting(TacticalBody body) => body.Actors.Values.Any(actor => actor.Action is not null);
+
+    /// <summary>Starts the state's act on <paramref name="target"/>; whether it started.</summary>
+    private bool TryAct(TacticalBody body, BehaviorState state, TacticalBody? target)
+    {
+        if (state.Act is not string act || target is null || ActionsOf(body).FirstOrDefault(action => action.Id == act) is not TimedAction action)
+        {
+            return false;
+        }
+
+        return StartAction(ActorsOf(body)[0], action, at: target.Id) is null;
+    }
+
+    /// <summary>Turns <paramref name="body"/> toward <paramref name="goal"/> along the axis it is farther along.</summary>
+    private void Face(TacticalBody body, (int X, int Y)? goal)
+    {
+        if (goal is not (int x, int y) || (x, y) == (body.X, body.Y))
+        {
+            return;
+        }
+
+        (int dx, int dy) = (x - body.X, y - body.Y);
+        Facing toward = Math.Abs(dx) >= Math.Abs(dy) ? (dx > 0 ? Facing.East : Facing.West) : (dy > 0 ? Facing.South : Facing.North);
+        foreach (int quarterTurns in new[] { 1, -1, 2 })
+        {
+            if (Facings.Turn(body.Facing, quarterTurns) == toward)
+            {
+                StartTurn(body, quarterTurns);
+                return;
+            }
+        }
+    }
+
+    /// <summary>A step along the shortest open way to <paramref name="goal"/> (north, east, south, west breaking ties); none when there is no way.</summary>
+    private void StepToward(TacticalBody body, (int X, int Y) goal)
+    {
+        if (goal == (body.X, body.Y))
+        {
+            return;
+        }
+
+        AreaMap map = _context.Runner.Map(Area);
+        Dictionary<(int X, int Y), Facing> first = new() { [(body.X, body.Y)] = Facing.North };
+        Queue<(int X, int Y)> open = new([(body.X, body.Y)]);
+        while (open.Count > 0)
+        {
+            (int x, int y) = open.Dequeue();
+            if ((x, y) == goal)
+            {
+                Facing way = first[(x, y)];
+                StartStep(body, way, "step", way);
+                return;
+            }
+
+            foreach (Facing way in Ways)
+            {
+                (int nx, int ny) = map.StepFrom(x, y, way);
+                if (!first.ContainsKey((nx, ny)) && _context.Runner.TacticalEdgeOpen(Area, x, y, way, false))
+                {
+                    first[(nx, ny)] = (x, y) == (body.X, body.Y) ? way : first[(x, y)];
+                    open.Enqueue((nx, ny));
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// A step to the open neighbouring cell farthest from <paramref name="threat"/>, if one
+    /// is farther than here (among equals, one still in line with it, so a straight shot
+    /// reaches it; then north, east, south, west), backing off without turning; otherwise it
+    /// turns to face it.
+    /// </summary>
+    private void StepAway(TacticalBody body, (int X, int Y) threat)
+    {
+        AreaMap map = _context.Runner.Map(Area);
+        Facing? best = null;
+        int bestRank = Steps(body, threat) * 2 + 1;
+        foreach (Facing way in Ways)
+        {
+            (int nx, int ny) = map.StepFrom(body.X, body.Y, way);
+            int distance = Math.Abs(nx - threat.X) + Math.Abs(ny - threat.Y);
+            int rank = distance * 2 + (nx == threat.X || ny == threat.Y ? 1 : 0);
+            if (rank > bestRank && _context.Runner.TacticalEdgeOpen(Area, body.X, body.Y, way, false))
+            {
+                (best, bestRank) = (way, rank);
+            }
+        }
+
+        if (best is Facing away)
+        {
+            // It backs off still facing the way it faced.
+            StartStep(body, away, "step", body.Facing);
+        }
+        else
+        {
+            Face(body, threat);
+        }
+    }
+
+    /// <summary>A step to an open neighbouring cell picked at random from the body's keyed stream for this millisecond.</summary>
+    private void Wander(TacticalBody body)
+    {
+        List<Facing> ways = Ways.Where(way => _context.Runner.TacticalEdgeOpen(Area, body.X, body.Y, way, false)).ToList();
+        if (ways.Count == 0)
+        {
+            return;
+        }
+
+        DiceRoller dice = _context.Dice.Keyed(Campaign.Seed, $"tactics.behavior:{Area.QualifiedId}:{body.Id}:{NowMs}");
+        Facing pick = ways[(int)dice.Roll(1, ways.Count) - 1];
+        StartStep(body, pick, "step", pick);
+    }
+
+    private static int Steps(TacticalBody body, (int X, int Y) cell) => Math.Abs(cell.X - body.X) + Math.Abs(cell.Y - body.Y);
+
+    /// <summary>The <c>behaviors</c> command: what each body with a behavior is doing and remembers.</summary>
+    public BehaviorsFact Behaviors()
+    {
+        List<BehaviorsFact.Entry> entries = [];
+        foreach (TacticalBody body in _bodies.Values)
+        {
+            if (BehaviorOf(body) is not TacticalBehavior behavior)
+            {
+                continue;
+            }
+
+            BehaviorMind mind = body.Mind ?? new BehaviorMind { State = behavior.Start, SinceMs = NowMs, NextMs = NowMs };
+            string? targetName = mind.Target is string target && Body(target) is TacticalBody after ? PlacementOf(after).Name : null;
+            entries.Add(new BehaviorsFact.Entry(body.Id, PlacementOf(body).Name, behavior.Definition.QualifiedId, mind.State, mind.SinceMs, mind.Target, targetName, mind.Seen?.X, mind.Seen?.Y, mind.SeenMs, mind.Searched));
+        }
+
+        return new BehaviorsFact(Area.QualifiedId, NowMs, entries);
+    }
+}

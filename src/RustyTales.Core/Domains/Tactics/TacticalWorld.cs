@@ -195,7 +195,7 @@ internal sealed partial class TacticalWorld
     public void WalkRoutes()
     {
         List<TacticalBody> walkers = _bodies.Values
-            .Where(body => body.Motion is null && PlacementOf(body).Route.Count > 1)
+            .Where(body => body.Motion is null && PlacementOf(body).Route.Count > 1 && Patrols(body))
             .OrderBy(body => body.WaitOrder ?? long.MaxValue)
             .ThenBy(body => body.Id, StringComparer.Ordinal)
             .ToList();

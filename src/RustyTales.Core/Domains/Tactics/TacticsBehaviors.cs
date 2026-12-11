@@ -1,0 +1,318 @@
+using System.Text.Json;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Definitions;
+using RustyTales.Kernel.Definitions;
+using RustyTales.Kernel.Expressions;
+using RustyTales.Sdk;
+
+namespace RustyTales.Core.Domains.Tactics;
+
+/// <summary>
+/// Real-time behavior machines: a body that isn't the party runs a
+/// <c>tactical_behavior</c>, a set of named states that each do one thing (patrol, alert,
+/// chase, search, retreat, hold_range) and move to another when a transition's guard
+/// holds, the highest score first. The body remembers what it was after and where it last
+/// saw it; it thinks every think_ms of game time, in the clock's Ai phase.
+/// </summary>
+internal static class TacticsBehaviors
+{
+    /// <summary>What a state does.</summary>
+    public static readonly string[] Kinds = ["patrol", "alert", "chase", "search", "retreat", "hold_range"];
+
+    /// <summary>What a body knows as it thinks, read by guards and scores as behavior.&lt;name&gt;.</summary>
+    public static readonly string[] Values = ["foes_seen", "distance", "state_ms", "since_seen_ms", "at_last_seen"];
+
+    private const Roots Reads = Roots.Behavior | Roots.Campaign | Roots.Area;
+
+    private const string WhatItKnows = "behavior.foes_seen (how many foes it sees), behavior.distance (steps to the foe it is after, or to where it last saw one; -1: none), behavior.state_ms (how long it has been in this state), behavior.since_seen_ms (since it last saw a foe; -1: never), behavior.at_last_seen (1 when it stands where it last saw one) and its parameters";
+
+    public static DefinitionType Type { get; } = new(
+        "tactical_behavior",
+        "How a body that isn't the party acts on its own in a tactical area: named states, each doing one thing, and the transitions between them. patrol walks the body's route; alert stands and faces the foe it noticed; chase goes after its target and uses act when the target is in reach; search goes to where it last saw a foe and then wanders; retreat backs away from the threat until it is distance steps off; hold_range keeps its target between min and max steps away and uses act from there. A foe is a body of another faction (not neutral) within sight steps that it can see. Every think_ms of game time the body looks, takes the transition of its state whose guard holds with the highest score (the first listed on a tie), and does its state's thing. Guards and scores read " + WhatItKnows + ". Put the behavior on a body in an area's tactics (behavior).",
+        [
+            new("name", new TextKind(), true, "What the behavior is called."),
+            new("think_ms", new IntegerKind(), false, "How often the body thinks, in game milliseconds (default 200)."),
+            new("sight", new IntegerKind(), false, "How many steps away it can see a foe (default 5)."),
+            new("view", new EnumKind(["front", "around"]), false, "front (the default): it sees only what isn't behind it; around: every way."),
+            new("parameters", new MapKind(new TextKind(), new NumberKind()), false, "Named numbers its guards and scores read as behavior.<name>."),
+            new("start", new TextKind(), true, "The state it starts in."),
+            new("states", new MapKind(new TextKind(), new ObjectKind(
+            [
+                new("do", new EnumKind(Kinds), true, "What the body does in this state."),
+                new("act", new ReferenceKind(TacticsActionTypes.TimedAction.Name), false, "chase, retreat and hold_range: one of the body's actions it uses on its target when it can (the action's target shape decides what it reaches)."),
+                new("min", new IntegerKind(), false, "hold_range: the nearest it lets its target come, in steps (default 2)."),
+                new("max", new IntegerKind(), false, "hold_range: the farthest it lets its target get, in steps (default min + 2)."),
+                new("distance", new IntegerKind(), false, "retreat: how many steps from the threat it backs away to (default 3)."),
+                new("to", new ListKind(new ObjectKind(
+                [
+                    new("state", new TextKind(), true, "The state it moves to."),
+                    new("when", new ExpressionKind(ExprType.Boolean, Reads), false, $"The guard: whether it may move now (default true). Reads {WhatItKnows}."),
+                    new("score", new ExpressionKind(ExprType.Number, Reads), false, "How strongly it prefers this transition when its guard holds (default 0): the highest wins."),
+                ])), false, "Where it may go from here, in order; it stays when no guard holds."),
+            ])), true, "Its states by name."),
+        ],
+        """{ "type": "tactical_behavior", "id": "sentry", "name": "Sentry", "sight": 4, "start": "patrol", "states": { "patrol": { "do": "patrol", "to": [ { "state": "alert", "when": "behavior.foes_seen > 0" } ] }, "alert": { "do": "alert", "to": [ { "state": "chase", "when": "behavior.state_ms >= 400" } ] }, "chase": { "do": "chase", "act": "howl", "to": [ { "state": "search", "when": "behavior.foes_seen == 0" } ] }, "search": { "do": "search", "to": [ { "state": "chase", "when": "behavior.foes_seen > 0" }, { "state": "patrol", "when": "behavior.state_ms >= 3000" } ] } } }""");
+
+    /// <summary>The <c>behavior</c> field of a body in an area's tactics.</summary>
+    public static Field PlacementBehavior { get; } = new("behavior", new ReferenceKind(Type.Name), false, "A tactical_behavior it runs on its own (see `tales schema tactical_behavior`); not for the party body.");
+
+    public static void Register(DomainRegistration domain)
+    {
+        domain.DefinitionType(Type);
+        domain.ReadCheck(Type.Name, null, "tactical_behavior.states", CheckStates);
+        domain.ReadCheck(TacticsTypes.Tactics.Name, null, "tactics.behavior", CheckPlacements);
+        domain.Fact("behavior_state", "A body with a behavior moves from one of its states to another at at_ms: from, to, and the foe it is after.");
+        domain.Fact("behaviors", "What each body with a behavior is doing and remembers: its state since when, its target, and where and when it last saw a foe (the behaviors command).");
+        domain.HookPoint(TacticsHooks.BehaviorGuard);
+        domain.HookPoint(TacticsHooks.BehaviorScore);
+        domain.Hook(TacticsHooks.BehaviorGuard, "tactics.behavior_guard.data", "The transition's when.", (_, query) => new BehaviorGuardAnswer(query.ByData));
+        domain.Hook(TacticsHooks.BehaviorScore, "tactics.behavior_score.data", "The transition's score.", (_, query) => new BehaviorScoreAnswer(query.ByData));
+        domain.Command(new TacticsCommands.BehaviorsCommand());
+    }
+
+    private static void CheckStates(IDefinition behavior, Action<string, string> report)
+    {
+        JsonElement states = behavior.Json.GetProperty("states");
+        HashSet<string> names = states.EnumerateObject().Select(state => state.Name).ToHashSet(StringComparer.Ordinal);
+        string start = behavior.Json.GetProperty("start").GetString()!;
+        if (!names.Contains(start))
+        {
+            report("$.start", $"start names a state; this behavior's states are {string.Join(", ", names.Order(StringComparer.Ordinal))}.");
+        }
+
+        foreach ((string field, int min) in new[] { ("think_ms", 1), ("sight", 1) })
+        {
+            if (behavior.Json.TryGetProperty(field, out JsonElement value) && value.GetInt32() < min)
+            {
+                report($"$.{field}", $"{field} is at least {min}.");
+            }
+        }
+
+        if (behavior.Json.TryGetProperty("parameters", out JsonElement parameters))
+        {
+            foreach (JsonProperty parameter in parameters.EnumerateObject().Where(parameter => Values.Contains(parameter.Name)))
+            {
+                report($"$.parameters.{parameter.Name}", $"behavior.{parameter.Name} is what the body knows as it thinks; call the parameter something else.");
+            }
+        }
+
+        foreach (JsonProperty state in states.EnumerateObject())
+        {
+            string path = $"$.states.{state.Name}";
+            string kind = state.Value.GetProperty("do").GetString()!;
+            foreach ((string field, string[] kinds) in new[] { ("act", new[] { "chase", "retreat", "hold_range" }), ("min", ["hold_range"]), ("max", ["hold_range"]), ("distance", ["retreat"]) })
+            {
+                if (state.Value.TryGetProperty(field, out _) && !kinds.Contains(kind))
+                {
+                    report($"{path}.{field}", $"{field} is for a state that does {string.Join(" or ", kinds)}, not {kind}.");
+                }
+            }
+
+            foreach (string field in new[] { "min", "max", "distance" })
+            {
+                if (state.Value.TryGetProperty(field, out JsonElement value) && value.GetInt32() < 0)
+                {
+                    report($"{path}.{field}", $"{field} is a number of steps, 0 or more.");
+                }
+            }
+
+            if (state.Value.TryGetProperty("min", out JsonElement minEl) && state.Value.TryGetProperty("max", out JsonElement maxEl) && maxEl.GetInt32() < minEl.GetInt32())
+            {
+                report($"{path}.max", "max is at least min.");
+            }
+
+            if (!state.Value.TryGetProperty("to", out JsonElement to))
+            {
+                continue;
+            }
+
+            int index = 0;
+            foreach (JsonElement transition in to.EnumerateArray())
+            {
+                string target = transition.GetProperty("state").GetString()!;
+                if (!names.Contains(target))
+                {
+                    report($"{path}.to[{index}].state", $"'{target}' isn't one of this behavior's states ({string.Join(", ", names.Order(StringComparer.Ordinal))}).");
+                }
+
+                index++;
+            }
+        }
+    }
+
+    private static void CheckPlacements(IDefinition tactics, Action<string, string> report)
+    {
+        int index = 0;
+        foreach (JsonElement entry in tactics.Json.GetProperty("bodies").EnumerateArray())
+        {
+            if (entry.TryGetProperty("behavior", out _) && entry.TryGetProperty("party", out JsonElement party) && party.ValueKind == JsonValueKind.True)
+            {
+                report($"$.bodies[{index}].behavior", "The party body moves as the player orders; only other bodies take a behavior.");
+            }
+
+            index++;
+        }
+    }
+}
+
+/// <summary>A tactical_behavior, read.</summary>
+internal sealed record TacticalBehavior(Definition Definition, int ThinkMs, int Sight, bool Around, string Start, IReadOnlyDictionary<string, BehaviorState> States, IReadOnlyDictionary<string, decimal> Parameters)
+{
+    public static TacticalBehavior Of(IDefinitionLookup definitions, IDefinition behavior)
+    {
+        JsonElement json = behavior.Json;
+        Dictionary<string, BehaviorState> states = new(StringComparer.Ordinal);
+        foreach (JsonProperty state in json.GetProperty("states").EnumerateObject())
+        {
+            string kind = state.Value.GetProperty("do").GetString()!;
+            int min = state.Value.TryGetProperty("min", out JsonElement minEl) ? minEl.GetInt32() : 2;
+            List<BehaviorTransition> to = [];
+            if (state.Value.TryGetProperty("to", out JsonElement toEl))
+            {
+                int index = 0;
+                foreach (JsonElement transition in toEl.EnumerateArray())
+                {
+                    to.Add(new BehaviorTransition(index, transition.GetProperty("state").GetString()!, transition.TryGetProperty("when", out _), transition.TryGetProperty("score", out _)));
+                    index++;
+                }
+            }
+
+            states[state.Name] = new BehaviorState(
+                state.Name,
+                kind,
+                state.Value.TryGetProperty("act", out _) ? definitions.Reference(behavior, $"$.states.{state.Name}.act").QualifiedId : null,
+                min,
+                state.Value.TryGetProperty("max", out JsonElement maxEl) ? maxEl.GetInt32() : min + 2,
+                state.Value.TryGetProperty("distance", out JsonElement distance) ? distance.GetInt32() : 3,
+                to);
+        }
+
+        return new TacticalBehavior(
+            (Definition)behavior,
+            json.TryGetProperty("think_ms", out JsonElement think) ? think.GetInt32() : 200,
+            json.TryGetProperty("sight", out JsonElement sight) ? sight.GetInt32() : 5,
+            json.TryGetProperty("view", out JsonElement view) && view.GetString() == "around",
+            json.GetProperty("start").GetString()!,
+            states,
+            json.TryGetProperty("parameters", out JsonElement parameters)
+                ? parameters.EnumerateObject().ToDictionary(parameter => parameter.Name, parameter => parameter.Value.GetDecimal(), StringComparer.Ordinal)
+                : new Dictionary<string, decimal>(StringComparer.Ordinal));
+    }
+}
+
+/// <summary>One state of a behavior: what it does (<paramref name="Do"/>) and where it may go.</summary>
+internal sealed record BehaviorState(string Name, string Do, string? Act, int Min, int Max, int Distance, IReadOnlyList<BehaviorTransition> To);
+
+/// <summary>A transition, the <paramref name="Index"/>th of its state's to list.</summary>
+internal sealed record BehaviorTransition(int Index, string State, bool HasWhen, bool HasScore);
+
+/// <summary>
+/// What a body with a behavior remembers, saved with the body: its state and since when,
+/// when it next thinks, the foe it is after, and where and when it last saw one.
+/// </summary>
+public sealed class BehaviorMind
+{
+    public required string State { get; set; }
+
+    public long SinceMs { get; set; }
+
+    public long NextMs { get; set; }
+
+    public string? Target { get; set; }
+
+    public (int X, int Y)? Seen { get; set; }
+
+    public long? SeenMs { get; set; }
+
+    /// <summary>Whether its search reached where it last saw a foe; it then wanders until it sees one again.</summary>
+    public bool Searched { get; set; }
+}
+
+/// <summary>The tactics section's part for behaviors: a body's mind, saved under "mind".</summary>
+public sealed partial class TacticsSection
+{
+    private static void WriteMind(Utf8JsonWriter writer, TacticalBody body)
+    {
+        if (body.Mind is not BehaviorMind mind)
+        {
+            return;
+        }
+
+        writer.WriteStartObject("mind");
+        writer.WriteString("state", mind.State);
+        writer.WriteNumber("since_ms", mind.SinceMs);
+        writer.WriteNumber("next_ms", mind.NextMs);
+        if (mind.Target is string target)
+        {
+            writer.WriteString("target", target);
+        }
+
+        if (mind.Seen is (int x, int y))
+        {
+            WriteCell(writer, "seen", x, y);
+            writer.WriteNumber("seen_ms", mind.SeenMs ?? 0);
+        }
+
+        if (mind.Searched)
+        {
+            writer.WriteBoolean("searched", true);
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static bool ReadMind(TacticalBody body, JsonElement json, string path, StateReadContext context)
+    {
+        if (!json.TryGetProperty("mind", out JsonElement mind))
+        {
+            return true;
+        }
+
+        bool hasSeen = mind.TryGetProperty("seen", out _);
+        int seenX = 0;
+        int seenY = 0;
+        long seenMs = 0;
+        if (mind.ValueKind != JsonValueKind.Object
+            || !mind.TryGetProperty("state", out JsonElement state) || state.ValueKind != JsonValueKind.String
+            || !mind.TryGetProperty("since_ms", out JsonElement since) || !since.TryGetInt64(out long sinceMs) || sinceMs < 0
+            || !mind.TryGetProperty("next_ms", out JsonElement next) || !next.TryGetInt64(out long nextMs) || nextMs < 0
+            || (mind.TryGetProperty("target", out JsonElement target) && target.ValueKind != JsonValueKind.String)
+            || (hasSeen && (!TryCell(mind, "seen", out seenX, out seenY) || !mind.TryGetProperty("seen_ms", out JsonElement seenEl) || !seenEl.TryGetInt64(out seenMs) || seenMs < 0)))
+        {
+            context.Error($"{path}.mind", "A body's mind has its state, since_ms and next_ms (0 or more), and may have a target, seen [x, y] with seen_ms, and searched.");
+            return false;
+        }
+
+        body.Mind = new BehaviorMind
+        {
+            State = state.GetString()!,
+            SinceMs = sinceMs,
+            NextMs = nextMs,
+            Target = mind.TryGetProperty("target", out JsonElement targetEl) ? targetEl.GetString() : null,
+            Seen = hasSeen ? (seenX, seenY) : null,
+            SeenMs = hasSeen ? seenMs : null,
+            Searched = mind.TryGetProperty("searched", out JsonElement searched) && searched.ValueKind == JsonValueKind.True,
+        };
+        return true;
+    }
+
+    /// <summary>Keeps a body's mind only while its placement runs a behavior that has the mind's state; otherwise it starts afresh.</summary>
+    private static void KeepMind(TacticalBody body, BodyPlacement placement, string path, StateReadContext context)
+    {
+        if (body.Mind is not BehaviorMind mind)
+        {
+            return;
+        }
+
+        if (placement.Behavior is not IDefinition behavior)
+        {
+            context.Dropped($"{path}.mind", $"'{body.Id}' no longer runs a behavior; what it remembered is left out.");
+            body.Mind = null;
+        }
+        else if (!behavior.Json.GetProperty("states").TryGetProperty(mind.State, out _))
+        {
+            context.Dropped($"{path}.mind", $"'{behavior.QualifiedId}' has no state '{mind.State}' any more; '{body.Id}' starts its behavior afresh.");
+            body.Mind = null;
+        }
+    }
+}

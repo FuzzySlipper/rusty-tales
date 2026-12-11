@@ -126,6 +126,81 @@ public static class TacticsHooks
         answer => new SelectTargetAnswer(answer?.Text),
         answerMayBeNull: true,
         readOnly: true);
+
+    /// <summary>A body a behaving body sees, as a script answering a behavior hook sees it.</summary>
+    public static ScriptRecord Foe { get; } = new(
+        "TacticalFoe",
+        "A body of another faction that a body with a behavior sees: in its sight, in view and not hidden.",
+        [
+            new("body", ExprType.Text, "The body's ID in the area's tactics."),
+            new("name", ExprType.Text, "The body's name."),
+            new("faction", ExprType.Text, "The body's faction."),
+            new("x", ExprType.Number, "Its cell's column."),
+            new("y", ExprType.Number, "Its cell's row."),
+            new("distance", ExprType.Number, "Steps from the behaving body's cell."),
+        ]);
+
+    /// <summary>Whether a behaving body's transition to another state holds now.</summary>
+    /// <remarks>Read-only: a body asks it of each transition every time it thinks, whichever it takes.</remarks>
+    public static HookPoint<BehaviorGuardQuery, BehaviorGuardAnswer> BehaviorGuard { get; } = new(
+        "tactics.behavior_guard",
+        "Whether a body with a behavior may move from its state to another now (a guard: \"sees a foe\", \"searched long enough\"). The query carries the transition's when.",
+        [.. MomentFields(), new("by_data", ExprType.Boolean, "The transition's when (true without one).")],
+        query => [.. MomentArgs(query.At), ("by_data", ScriptArg.Of(query.ByData))],
+        ExprType.Boolean,
+        answer => new BehaviorGuardAnswer(answer!.Value.Boolean),
+        readOnly: true);
+
+    /// <summary>How strongly a behaving body prefers a transition whose guard holds; the highest wins.</summary>
+    /// <remarks>Read-only: asked of each transition that holds, every time the body thinks.</remarks>
+    public static HookPoint<BehaviorScoreQuery, BehaviorScoreAnswer> BehaviorScore { get; } = new(
+        "tactics.behavior_score",
+        "How strongly a body with a behavior prefers a transition whose guard holds: the highest score wins, and a tie goes to the transition listed first. The query carries the transition's score.",
+        [.. MomentFields(), new("by_data", ExprType.Number, "The transition's score (0 without one).")],
+        query => [.. MomentArgs(query.At), ("by_data", ScriptArg.Of(query.ByData))],
+        ExprType.Number,
+        answer => new BehaviorScoreAnswer(answer!.Value.Number),
+        readOnly: true);
+
+    private static List<ScriptField> MomentFields() =>
+    [
+        new("area", ExprType.Text, "The area (module:id).", "area"),
+        new("body", ExprType.Text, "The body that is thinking."),
+        new("behavior", ExprType.Text, "Its behavior (module:id).", "tactical_behavior"),
+        new("state", ExprType.Text, "The state it is in."),
+        new("to", ExprType.Text, "The state the transition leads to."),
+        new("transition", ExprType.Number, "The transition's index in the state's to list."),
+        new("now_ms", ExprType.Number, "The game time now, in milliseconds."),
+        new("state_ms", ExprType.Number, "How long it has been in its state."),
+        new("since_seen_ms", ExprType.Number, "How long since it last saw a foe (-1: never)."),
+        new("distance", ExprType.Number, "Steps to the foe it is after, or to where it last saw one (-1: none)."),
+        new("target", ExprType.Text, "The foe it is after (empty: none)."),
+        ScriptField.RecordOf("foes", Foe, "The foes it sees now, nearest first (then by ID).", list: true),
+    ];
+
+    private static List<(string Name, ScriptArg Value)> MomentArgs(BehaviorMoment at) =>
+    [
+        ("area", ScriptArg.Of(at.Area)),
+        ("body", ScriptArg.Of(at.Body)),
+        ("behavior", ScriptArg.Of(at.Behavior)),
+        ("state", ScriptArg.Of(at.State)),
+        ("to", ScriptArg.Of(at.To)),
+        ("transition", ScriptArg.Of(at.Transition)),
+        ("now_ms", ScriptArg.Of(at.NowMs)),
+        ("state_ms", ScriptArg.Of(at.StateMs)),
+        ("since_seen_ms", ScriptArg.Of(at.SinceSeenMs)),
+        ("distance", ScriptArg.Of(at.Distance)),
+        ("target", ScriptArg.Of(at.Target ?? "")),
+        ("foes", ScriptArg.Records(at.Foes.Select(foe => (IReadOnlyList<(string, ScriptArg)>)
+        [
+            ("body", ScriptArg.Of(foe.Body)),
+            ("name", ScriptArg.Of(foe.Name)),
+            ("faction", ScriptArg.Of(foe.Faction)),
+            ("x", ScriptArg.Of(foe.X)),
+            ("y", ScriptArg.Of(foe.Y)),
+            ("distance", ScriptArg.Of(foe.Distance)),
+        ]))),
+    ];
 }
 
 /// <summary>
@@ -169,3 +244,26 @@ public sealed record FollowUpQuery(string Area, string Body, string Actor, strin
 
 /// <summary>The follow-up to start (one of the ready ones), or null for none.</summary>
 public sealed record FollowUpAnswer(string? Action);
+
+/// <summary>A foe a body with a behavior sees.</summary>
+/// <param name="Distance">Steps from the behaving body's cell.</param>
+public sealed record BehaviorFoe(string Body, string Name, string Faction, int X, int Y, int Distance);
+
+/// <summary>
+/// <paramref name="Body"/>, running <paramref name="Behavior"/> in <paramref name="State"/>,
+/// weighs its transition <paramref name="Transition"/> to <paramref name="To"/>: what it knows
+/// as it thinks at <paramref name="NowMs"/>.
+/// </summary>
+/// <param name="SinceSeenMs">How long since it last saw a foe; -1 when it never has.</param>
+/// <param name="Distance">Steps to its target, or to where it last saw one; -1 when it has none.</param>
+public sealed record BehaviorMoment(string Area, string Body, string Behavior, string State, string To, int Transition, long NowMs, long StateMs, long SinceSeenMs, int Distance, string? Target, IReadOnlyList<BehaviorFoe> Foes);
+
+/// <summary>Whether the transition in <paramref name="At"/> holds; <paramref name="ByData"/> is its when.</summary>
+public sealed record BehaviorGuardQuery(BehaviorMoment At, bool ByData);
+
+public sealed record BehaviorGuardAnswer(bool Holds);
+
+/// <summary>How strongly the transition in <paramref name="At"/> is preferred; <paramref name="ByData"/> is its score.</summary>
+public sealed record BehaviorScoreQuery(BehaviorMoment At, decimal ByData);
+
+public sealed record BehaviorScoreAnswer(decimal Score);

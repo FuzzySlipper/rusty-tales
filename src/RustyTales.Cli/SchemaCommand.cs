@@ -588,6 +588,7 @@ internal static class SchemaCommand
             {
                 ObjectKind obj => obj.Fields,
                 ListKind { Item: ObjectKind obj } => obj.Fields,
+                MapKind { Value: ObjectKind obj } => obj.Fields,
                 _ => null,
             };
             if (nested is not null)
@@ -603,6 +604,7 @@ internal static class SchemaCommand
         {
             ObjectKind obj => obj.Fields,
             ListKind { Item: ObjectKind obj } => obj.Fields,
+            MapKind { Value: ObjectKind obj } => obj.Fields,
             _ => null,
         };
         return new

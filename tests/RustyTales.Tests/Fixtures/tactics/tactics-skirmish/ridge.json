@@ -12,7 +12,8 @@
       "|                 |",
       "+--+--+--+--+--+--+"
     ],
-    "entries": { "crest": { "at": [0, 1], "facing": "east" } }
+    "entries": { "crest": { "at": [0, 1], "facing": "east" } },
+    "cells": [ { "at": [0, 1], "interact": true, "event": "to_orchard" } ]
   },
   {
     "type": "tactics",

@@ -27,10 +27,18 @@ copy no published rules, text or tables.
   through the interactable hedge cell, with lane and cone targeting, a hedge
   that blocks sight and an overturned cart that blocks shots).
 
+- Behaviors (11559), in their own files: `tactics-rules/behaviors.json` (a
+  warden, a thicket, a carrion rat, a club, and the sentry, sniper and
+  skittish behaviors), `tactics-skirmish/orchard.json` (a walled orchard
+  past the ridge, where a warden patrols, notices the squad, chases it and
+  searches behind a thicket) and `tactics-crawler/ossuary.json` (an ossuary
+  past the corridor, where a bone sniper holds its range and a rat flees).
+
 Scripts: `tactics-crawler.script` (movement), `tactics-crawler-actions.script`
 and `tactics-skirmish.script` (actions); `tactics-corridor.script` and
 `tactics-ridge.script` (targeting); `tactics-crawler-formation.script` and
-`tactics-skirmish-formation.script` (formations).
+`tactics-skirmish-formation.script` (formations); `tactics-orchard.script` and
+`tactics-ossuary.script` (behaviors).
 
 Each later slice extends these modules and their golden transcripts
 (`tests/RustyTales.Tests/Golden/tactics-*.txt`) and scripts

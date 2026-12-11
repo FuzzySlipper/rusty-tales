@@ -766,11 +766,14 @@ public sealed partial class RuleSetBuilder
     /// <summary>The named values an authored combat behavior may read as behavior.&lt;name&gt;.</summary>
     private static List<string> BehaviorParameters(Definition definition)
     {
-        return definition.Type == DefinitionTypes.CombatBehavior
-            && definition.Json.TryGetProperty("parameters", out JsonElement parameters)
-            && parameters.ValueKind == JsonValueKind.Object
-            ? parameters.EnumerateObject().Select(parameter => parameter.Name).ToList()
-            : [];
+        List<string> names = definition.Type.Name == Domains.Tactics.TacticsBehaviors.Type.Name ? [.. Domains.Tactics.TacticsBehaviors.Values] : [];
+        bool hasParameters = definition.Type == DefinitionTypes.CombatBehavior || definition.Type.Name == Domains.Tactics.TacticsBehaviors.Type.Name;
+        if (hasParameters && definition.Json.TryGetProperty("parameters", out JsonElement parameters) && parameters.ValueKind == JsonValueKind.Object)
+        {
+            names.AddRange(parameters.EnumerateObject().Select(parameter => parameter.Name));
+        }
+
+        return names;
     }
 
     private void ExpressionError(Definition definition, ExpressionSite site, string rule, ExpressionException exception)

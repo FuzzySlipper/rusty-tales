@@ -543,7 +543,8 @@ slot count.
   clock step, else the clock's elapsed time, so it doesn't depend on what ran
   before a save.
 - `tactics.held` (Input phase) starts the party body's held input
-  (`hold forward`). `tactics.routes` (Ai phase) starts route steps; a body
+  (`hold forward`). `tactics.think` (Ai phase) runs behaviors (below);
+  `tactics.routes` (Ai phase, after it) starts route steps; a body
   that can't start takes a waiting place and goes before non-waiting bodies
   afterwards, oldest first, then by ID. `tactics.move` (Movement phase)
   commits motions in end-time order and cuts short a step whose edge closed.
@@ -684,10 +685,46 @@ single avatar, has no ranks and none of this.
   moves) and `formation_change` (started, done, cancelled). The `formation`
   projection slice is the formation fact for the current draft or formation.
 
+Bodies act on their own with behaviors (`TacticsBehaviors.cs`,
+`TacticalWorld.Behaviors.cs`).
+
+- A `tactical_behavior` is a set of named states. Each does one thing:
+  - `patrol` walks the body's route;
+  - `alert` faces the foe it noticed;
+  - `chase` goes after its target and uses `act` when it reaches;
+  - `search` goes to where it last saw a foe, then wanders;
+  - `retreat` backs away to `distance` steps;
+  - `hold_range` keeps its target `min` to `max` steps away and uses `act`.
+- Each state lists its transitions (`to`), with a `when` guard and a `score`.
+  Both are expressions that read `behavior.<name>`: `foes_seen`, `distance`,
+  `state_ms`, `since_seen_ms`, `at_last_seen` and the behavior's
+  `parameters` (the `Behavior` root, which combat behaviors also use).
+- They are also the `tactics.behavior_guard` and `tactics.behavior_score`
+  hook points: read-only queries whose `foes` field is a list of
+  `TacticalFoe` records, answered by a module's script, then C# hooks, then
+  the data hook (the expression's value).
+- A body with a behavior on its placement (`behavior` in an area's
+  `tactics`; never the party) thinks every `think_ms` of game time, in ID
+  order, on `tactics.think`:
+  - it looks for foes (other factions, not neutral, within `sight`, in view
+    and seen past walls and sight-blocking bodies);
+  - it takes the transition whose guard holds with the highest score (the
+    first listed on a tie);
+  - it does its state's thing: a step, a turn or its action.
+  Route walking pauses outside patrol states.
+- What it remembers (`BehaviorMind`) is saved with the body under `mind`:
+  its state and since when, when it next thinks, its target, where and when
+  it last saw a foe, and whether its search got there. Loading drops a mind
+  whose behavior or state is gone.
+- Random choices (where a search wanders) come from a stream keyed by the
+  area, the body and the millisecond it thinks, so they don't depend on how
+  time was stepped.
+- Command: `behaviors`. Facts: `behavior_state` (from, to, target) and
+  `behaviors`.
+
 The fixture modules are in `tests/RustyTales.Tests/Fixtures/tactics/`.
-`TacticsMovementTests`, `TacticsActionTests`, `TacticsTargetingTests` and
-`TacticsFormationTests`
-cover them.
+`TacticsMovementTests`, `TacticsActionTests`, `TacticsTargetingTests`,
+`TacticsFormationTests` and `TacticsBehaviorTests` cover them.
 
 How it is drawn (`Presentation/Scene/TacticalFigures.cs`, owned by
 `SceneView`):

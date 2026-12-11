@@ -70,6 +70,7 @@ public sealed class TacticsDomain : ITalesDomain
         }
 
         domain.ClockStep(new ClockStep(ClockPhase.Input, "tactics.held", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.Step * tick.StepMs)?.Held(tick.Held)));
+        domain.ClockStep(new ClockStep(ClockPhase.Ai, "tactics.think", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.Step * tick.StepMs)?.Think()));
         domain.ClockStep(new ClockStep(ClockPhase.Ai, "tactics.routes", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.Step * tick.StepMs)?.WalkRoutes()));
         domain.ClockStep(new ClockStep(ClockPhase.Actions, "tactics.act", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.Step * tick.StepMs)?.Act(tick.EndMs)));
         domain.ClockStep(new ClockStep(ClockPhase.Movement, "tactics.move", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.Step * tick.StepMs)?.Move(tick.EndMs)));
@@ -89,6 +90,7 @@ public sealed class TacticsDomain : ITalesDomain
         domain.ProjectionSlice(new ProjectionSlice("tactics", context => Project(CampaignContext.Of(context))));
         TacticsTargeting.Register(domain);
         TacticsFormations.Register(domain);
+        TacticsBehaviors.Register(domain);
     }
 
     private static JsonNode? Project(CampaignContext context)

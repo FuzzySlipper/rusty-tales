@@ -1,0 +1,83 @@
+$ tales module validate tests/RustyTales.Tests/Fixtures/tactics/tactics-rules --modules tests/RustyTales.Tests/Fixtures/tactics
+ok: tactics-rules 0.1.0 (ruleset) is valid.
+[exit 0]
+
+$ tales play --campaign tests/RustyTales.Tests/Fixtures/tactics/tactics-crawler --modules tests/RustyTales.Tests/Fixtures/tactics --seed 1 --script tests/RustyTales.Tests/Fixtures/scripts/tactics-ossuary.script
+seed 1
+  The party is in Crypt at [0, 0], facing east.
+> interact
+  The party is in Bone corridor at [0, 0], facing east.
+> interact
+  The party is in Ossuary at [0, 1], facing east.
+> behaviors
+  Behaviors at 0 ms:
+  Carrion rat (rat): watch since 0 ms
+  Bone sniper (sniper): wait since 0 ms
+> wait 1500ms
+  Carrion rat turns to face west (0-100 ms).
+  Bone sniper goes from wait to keep_off at 0 ms, after The delvers.
+  Bone sniper steps from [5, 1] to [4, 1] (0-600 ms).
+  Carrion rat faces west at 100 ms.
+  Bone sniper reaches [4, 1] at 600 ms.
+  Bone sniper steps from [4, 1] to [3, 1] (600-1200 ms).
+  Bone sniper reaches [3, 1] at 1200 ms.
+  Bone sniper's Bone bolt: windup (1200-1700 ms).
+  Bone sniper's Bone bolt aims at The delvers.
+> forward
+  The delvers steps from [0, 1] to [1, 1] (1500-1900 ms).
+> wait 600ms
+  Bone sniper's Bone bolt: commit (1700-1700 ms).
+  Bone sniper's Bone bolt: effect (1700-1750 ms).
+  Shot 1 flies from [3, 1] toward [0, 1] (1700-2060 ms).
+  Bone sniper's Bone bolt: recovery (1750-2250 ms).
+  The party moves to [1, 1], facing east.
+  The delvers reaches [1, 1] at 1900 ms.
+  Carrion rat goes from watch to flee at 1900 ms, after The delvers.
+  Carrion rat steps from [2, 0] to [3, 0] (1900-2200 ms).
+  Shot 1 (Bone sniper) strikes Ada of The delvers at [1, 1] at 1940 ms.
+  Ada loses 3 hit points (17 left).
+> forward
+  The delvers steps from [1, 1] to [2, 1] (2100-2500 ms).
+> wait 1s
+  Carrion rat reaches [3, 0] at 2200 ms.
+  Carrion rat steps from [3, 0] to [4, 0] (2200-2500 ms).
+  Bone sniper finishes Bone bolt at 2250 ms.
+  Bone sniper's Bone bolt: windup (2400-2900 ms).
+  Bone sniper's Bone bolt aims at The delvers.
+  The party moves to [2, 1], facing east.
+  The delvers reaches [2, 1] at 2500 ms.
+  Carrion rat reaches [4, 0] at 2500 ms.
+  Carrion rat goes from flee to watch at 2500 ms, after The delvers.
+  Bone sniper's Bone bolt: commit (2900-2900 ms).
+  Bone sniper's Bone bolt: effect (2900-2950 ms).
+  Shot 2 flies from [3, 1] toward [0, 1] (2900-3260 ms).
+  Bone sniper's Bone bolt: recovery (2950-3450 ms).
+  Shot 2 (Bone sniper) strikes Ada of The delvers at [2, 1] at 3020 ms.
+  Ada loses 3 hit points (14 left).
+> behaviors
+  Behaviors at 3100 ms:
+  Carrion rat (rat): watch since 2500 ms, after The delvers, last saw a foe at [1, 1] at 2400 ms
+  Bone sniper (sniper): keep_off since 0 ms, after The delvers, last saw a foe at [2, 1] at 3000 ms
+> wait 2s
+  Bone sniper finishes Bone bolt at 3450 ms.
+  Bone sniper steps from [3, 1] to [4, 1] (3600-4200 ms).
+  Bone sniper reaches [4, 1] at 4200 ms.
+  Bone sniper's Bone bolt: windup (4200-4700 ms).
+  Bone sniper's Bone bolt aims at The delvers.
+  Bone sniper's Bone bolt: commit (4700-4700 ms).
+  Bone sniper's Bone bolt: effect (4700-4750 ms).
+  Shot 3 flies from [4, 1] toward [0, 1] (4700-5180 ms).
+  Bone sniper's Bone bolt: recovery (4750-5250 ms).
+  Shot 3 (Bone sniper) strikes Ada of The delvers at [2, 1] at 4940 ms.
+  Ada loses 3 hit points (11 left).
+> behaviors
+  Behaviors at 5100 ms:
+  Carrion rat (rat): watch since 2500 ms, after The delvers, last saw a foe at [2, 1] at 5000 ms
+  Bone sniper (sniper): keep_off since 0 ms, after The delvers, last saw a foe at [2, 1] at 5000 ms
+> bodies
+  Bodies at 5100 ms:
+  party (The delvers) at [2, 1] facing east in nw,ne,sw,se: ready
+  rat (Carrion rat) at [4, 0] facing west in nw: ready
+  sniper (Bone sniper) at [4, 1] facing west in nw,sw: ready
+[exit 0]
+

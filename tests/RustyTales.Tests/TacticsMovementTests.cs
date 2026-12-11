@@ -244,9 +244,9 @@ public sealed class TacticsMovementTests
     }
 
     /// <summary>Plays <paramref name="script"/> (default the crawler's) on <paramref name="campaign"/>, feeding each wait in <paramref name="chunks"/>; the facts and the final save.</summary>
-    internal static string Run(Func<int, IEnumerable<int>> chunks, string? script = null, string? campaign = null)
+    internal static string Run(Func<int, IEnumerable<int>> chunks, string? script = null, string? campaign = null, string? root = null)
     {
-        (ModuleSet set, CampaignRunner runner) = Start(campaign);
+        (ModuleSet set, CampaignRunner runner) = Start(campaign, root);
         StringBuilder transcript = new();
         foreach (string line in File.ReadAllLines(script ?? CrawlerScript).Where(line => line.Length > 0 && !line.StartsWith('#')))
         {

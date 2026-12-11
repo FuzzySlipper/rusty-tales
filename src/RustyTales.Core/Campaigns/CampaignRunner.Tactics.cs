@@ -74,6 +74,17 @@ public sealed partial class CampaignRunner
     }
 
     /// <summary>
+    /// The guard or score at <paramref name="path"/> of a tactical_behavior, read with
+    /// <paramref name="values"/> as behavior.&lt;name&gt;: what the body knows as it thinks,
+    /// and the behavior's parameters.
+    /// </summary>
+    internal Value BehaviorValue(Definition behavior, string path, IReadOnlyDictionary<string, Value> values, DiceRoller dice)
+    {
+        Scope scope = SceneScope(null) with { BehaviorValues = values };
+        return new Evaluator(_rules, dice).Evaluate(_rules.Expression(behavior, path), scope);
+    }
+
+    /// <summary>
     /// Runs the operations at <paramref name="path"/> of <paramref name="owner"/> on
     /// <paramref name="member"/>, with item the copy in its equipment slot
     /// <paramref name="itemSlot"/> (null: none). set_item_state changes that copy.

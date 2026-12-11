@@ -11,6 +11,7 @@
       "+--+--+--+--+--+--+--+"
     ],
     "entries": { "door": { "at": [0, 0], "facing": "east" } },
+    "cells": [ { "at": [0, 0], "interact": true, "event": "to_ossuary" } ],
     "triggers": [
       { "at": [3, 1], "weight_triggered": true, "event": "dart_trap" }
     ]

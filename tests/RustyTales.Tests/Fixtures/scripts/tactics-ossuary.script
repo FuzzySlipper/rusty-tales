@@ -1,0 +1,16 @@
+# The crawler's ossuary (tactics-crawler/ossuary.json): a bone sniper holds its range and
+# shoots, and a carrion rat flees when the party comes near.
+# From the crypt's stairs, the interactable cells lead to the corridor and on to the ossuary.
+interact
+interact
+behaviors
+wait 1500ms
+# The delvers advance: the rat backs off, and the sniper shoots, then backs off in line.
+forward
+wait 600ms
+forward
+wait 1s
+behaviors
+wait 2s
+behaviors
+bodies

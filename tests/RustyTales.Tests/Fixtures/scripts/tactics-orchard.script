@@ -1,0 +1,23 @@
+# The skirmish's walled orchard (tactics-skirmish/orchard.json): a warden's sentry behavior
+# goes patrol -> alert -> chase -> search, and finds the squad again.
+# From the hedge, the interactable cells lead to the ridge and on to the orchard.
+interact
+interact
+behaviors
+# The squad walks in; the warden, patrolling its route, notices it, turns and gives chase.
+forward
+wait 600ms
+forward
+wait 2s
+behaviors
+# The squad slips behind the thicket; the warden loses sight and searches where it last saw it.
+step west
+wait 600ms
+step north
+wait 1100ms
+behaviors
+wait 1s
+behaviors
+wait 2s
+behaviors
+bodies

@@ -1,0 +1,67 @@
+[
+  { "type": "body", "id": "warden", "name": "Warden", "size": 1, "faction": "raiders", "step_ms": 450, "turn_ms": 150, "actions": ["club"] },
+  { "type": "body", "id": "thicket", "name": "Thicket", "size": 4, "step_ms": 1000, "blocks": ["sight"] },
+  { "type": "body", "id": "carrion_rat", "name": "Carrion rat", "size": 1, "faction": "dead", "step_ms": 300, "turn_ms": 100 },
+  {
+    "type": "timed_action",
+    "id": "club",
+    "name": "Club",
+    "windup_ms": "300",
+    "effect_ms": "50",
+    "recovery_ms": "400",
+    "cooldown_ms": "1000",
+    "target": { "shape": "line", "range": 1 },
+    "hit": [ { "op": "damage", "amount": "2", "track": "hp" } ]
+  },
+  {
+    "type": "tactical_behavior",
+    "id": "sentry",
+    "name": "Sentry",
+    "sight": 5,
+    "start": "patrol",
+    "parameters": { "give_up_ms": 2400 },
+    "states": {
+      "patrol": { "do": "patrol", "to": [ { "state": "alert", "when": "behavior.foes_seen > 0" } ] },
+      "alert": {
+        "do": "alert",
+        "to": [
+          { "state": "chase", "when": "behavior.foes_seen > 0 and behavior.state_ms >= 400" },
+          { "state": "search", "when": "behavior.foes_seen == 0 and behavior.state_ms >= 800" }
+        ]
+      },
+      "chase": { "do": "chase", "act": "club", "to": [ { "state": "search", "when": "behavior.foes_seen == 0" } ] },
+      "search": {
+        "do": "search",
+        "to": [
+          { "state": "chase", "when": "behavior.foes_seen > 0", "score": "2" },
+          { "state": "patrol", "when": "behavior.state_ms >= behavior.give_up_ms", "score": "1" }
+        ]
+      }
+    }
+  },
+  {
+    "type": "tactical_behavior",
+    "id": "sniper",
+    "name": "Sniper",
+    "sight": 6,
+    "view": "around",
+    "start": "wait",
+    "states": {
+      "wait": { "do": "alert", "to": [ { "state": "keep_off", "when": "behavior.foes_seen > 0" } ] },
+      "keep_off": { "do": "hold_range", "act": "bone_bolt", "min": 2, "max": 3, "to": [ { "state": "wait", "when": "behavior.since_seen_ms > 2000" } ] }
+    }
+  },
+  {
+    "type": "tactical_behavior",
+    "id": "skittish",
+    "name": "Skittish",
+    "sight": 5,
+    "view": "around",
+    "think_ms": 100,
+    "start": "watch",
+    "states": {
+      "watch": { "do": "alert", "to": [ { "state": "flee", "when": "behavior.foes_seen > 0 and behavior.distance < 3" } ] },
+      "flee": { "do": "retreat", "distance": 4, "to": [ { "state": "watch", "when": "behavior.distance >= 4" } ] }
+    }
+  }
+]

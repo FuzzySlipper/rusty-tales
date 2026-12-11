@@ -134,8 +134,8 @@ internal sealed class ExpressionChecker(
         {
             if (!_behaviorParameters.Contains(path.Name))
             {
-                string known = _behaviorParameters.Count == 0 ? "This behavior has no parameters." : $"Parameters: {string.Join(", ", _behaviorParameters)}.";
-                throw new ExpressionException($"'{path.Name}' is not a parameter of this combat behavior. {known} Declare it in the behavior's \"parameters\".", path.Column);
+                string known = _behaviorParameters.Count == 0 ? "This behavior has no parameters." : $"It reads: {string.Join(", ", _behaviorParameters)}.";
+                throw new ExpressionException($"'{path.Name}' is not a parameter of this behavior. {known} Declare it in the behavior's \"parameters\".", path.Column);
             }
 
             return ExprType.Number;

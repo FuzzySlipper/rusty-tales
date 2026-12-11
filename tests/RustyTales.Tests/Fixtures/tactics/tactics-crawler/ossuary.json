@@ -1,0 +1,34 @@
+[
+  {
+    "type": "area",
+    "id": "ossuary",
+    "name": "Ossuary",
+    "map": [
+      "+--+--+--+--+--+--+--+",
+      "|                    |",
+      "+  +  +  +  +  +  +  +",
+      "|                    |",
+      "+  +  +  +  +  +  +  +",
+      "|                    |",
+      "+--+--+--+--+--+--+--+"
+    ],
+    "entries": { "arch": { "at": [0, 1], "facing": "east" } }
+  },
+  {
+    "type": "tactics",
+    "id": "ossuary",
+    "area": "ossuary",
+    "bodies": [
+      { "id": "party", "body": "tactics-rules:delvers", "party": true },
+      { "id": "sniper", "body": "tactics-rules:archer", "name": "Bone sniper", "at": [5, 1], "facing": "west", "behavior": "tactics-rules:sniper" },
+      { "id": "rat", "body": "tactics-rules:carrion_rat", "at": [2, 0], "facing": "south", "behavior": "tactics-rules:skittish" }
+    ]
+  },
+  {
+    "type": "event",
+    "id": "to_ossuary",
+    "kind": "teleport",
+    "area": "ossuary",
+    "entry": "arch"
+  }
+]

@@ -137,6 +137,9 @@ public sealed class TacticalBody(string id)
     /// <summary>When the body waits for a cell another body holds: its place in the queue (lower goes first).</summary>
     public long? WaitOrder { get; set; }
 
+    /// <summary>What it remembers when it runs a behavior; null until it first thinks.</summary>
+    public BehaviorMind? Mind { get; set; }
+
     /// <summary>
     /// Its actors' timelines: by party member name for the party body, by the
     /// body's own ID for any other body. An actor appears once it has acted.
@@ -211,6 +214,7 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
                 }
 
                 WriteActors(writer, body);
+                WriteMind(writer, body);
                 if (body.Motion is BodyMotion motion)
                 {
                     writer.WriteStartObject("motion");
@@ -281,6 +285,7 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
 
                 if (ReadBody(entry.Name, entry.Value, path, context) is TacticalBody body)
                 {
+                    KeepMind(body, setup.Placement(entry.Name)!, path, context);
                     bodies[body.Id] = body;
                 }
             }
@@ -324,7 +329,7 @@ public sealed partial class TacticsSection : StateSection<TacticsState>
             body.WaitOrder = order;
         }
 
-        if (!ReadActors(body, json, path, context))
+        if (!ReadActors(body, json, path, context) || !ReadMind(body, json, path, context))
         {
             return null;
         }
