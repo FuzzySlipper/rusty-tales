@@ -173,11 +173,15 @@ internal sealed class ModuleLibrary(Func<List<string>, List<ProductContentBundle
         string? found = null;
         WithBundles([], sources =>
         {
-            found = sources
-                .Select(source => (Source: source, Manifest: ManifestReader.Read(source, [])))
-                .Where(entry => entry.Manifest?.Id == id)
-                .MaxBy(entry => entry.Manifest!.Version)
-                .Source?.Location;
+            ModuleVersion? newest = null;
+            foreach (BundleModuleSource source in sources)
+            {
+                if (ManifestReader.Read(source, []) is ModuleManifest manifest && manifest.Id == id && (newest is null || manifest.Version.CompareTo(newest.Value) > 0))
+                {
+                    newest = manifest.Version;
+                    found = source.Location;
+                }
+            }
         });
         return found;
     }

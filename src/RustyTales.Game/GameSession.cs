@@ -2019,7 +2019,12 @@ internal sealed class GameSession(ModuleLibrary library)
         }
     }
 
-    /// <summary>The module set a view is played with, reusing the loaded one when it is the same campaign at the same content.</summary>
+    /// <summary>
+    /// The module set a view is played with, reusing the loaded one when it is
+    /// the same campaign at the same content. A view with a save needs every
+    /// module the host plays at the same version and content: unlike loading a
+    /// save, a guest never plays a view on different rules.
+    /// </summary>
     private ModuleSet? ViewSet((string Id, string Version, string? Identity, List<string> Extensions)? campaign, IReadOnlyList<SavedModule>? saved)
     {
         if (campaign is not (string id, string version, var identity, List<string> extensions))
@@ -2029,7 +2034,8 @@ internal sealed class GameSession(ModuleLibrary library)
         }
 
         if (Set?.Root is ModuleManifest root && root.Id == id && root.Version.ToString() == version && root.Source.Identity == identity
-            && Set.Extensions.Order().SequenceEqual(extensions.Order()))
+            && Set.Extensions.Order().SequenceEqual(extensions.Order())
+            && (saved is null || ModuleLoader.Differences(Set, saved) is { Unmatched.Count: 0, Extra.Count: 0 }))
         {
             Missing = null;
             return Set;
@@ -2049,6 +2055,24 @@ internal sealed class GameSession(ModuleLibrary library)
         {
             Notes.AddRange(set.Diagnostics.Select(Describe));
             return null;
+        }
+
+        if (saved is not null)
+        {
+            (List<SavedModule> unmatched, List<ModuleManifest> extra) = ModuleLoader.Differences(set, saved);
+            if (unmatched.Count + extra.Count > 0)
+            {
+                if (unmatched.Count > 0)
+                {
+                    Missing = (unmatched[0].Id, unmatched[0].Version);
+                }
+
+                List<string> differences = unmatched.Select(module => $"{module.Id} {module.Version} isn't installed here with the same content")
+                    .Concat(extra.Select(manifest => $"{manifest.Id} {manifest.Version} is loaded here but the host doesn't play it"))
+                    .ToList();
+                Notes.Add($"The host's modules differ from this machine's: {string.Join("; ", differences)}.");
+                return null;
+            }
         }
 
         return set;

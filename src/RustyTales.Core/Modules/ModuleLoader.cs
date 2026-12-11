@@ -99,6 +99,24 @@ public static class ModuleLoader
             .ToList();
     }
 
+    /// <summary>
+    /// How a loaded set differs from a recorded one, for a use that needs the
+    /// same content, such as showing a host's view: each recorded module with
+    /// no loaded copy at its version and (where recorded) identity, and each
+    /// loaded module the record doesn't name. Loading a save only warns about
+    /// these (<see cref="Campaigns.SaveFile"/>).
+    /// </summary>
+    public static (List<SavedModule> Unmatched, List<ModuleManifest> Extra) Differences(ModuleSet set, IReadOnlyList<SavedModule> saved)
+    {
+        List<ModuleManifest> loaded = set.LoadOrder.Select(module => module.Manifest).ToList();
+        List<SavedModule> unmatched = saved
+            .Where(module => !loaded.Any(manifest => manifest.Id == module.Id && manifest.Version.ToString() == module.Version
+                && (module.Identity is null || manifest.Source.Identity == module.Identity)))
+            .ToList();
+        List<ModuleManifest> extra = loaded.Where(manifest => saved.All(module => module.Id != manifest.Id)).ToList();
+        return (unmatched, extra);
+    }
+
     private static ModuleManifest? ReadContainer(string path, IModuleContainerOpener? containers, List<IDisposable> opened, List<ModuleDiagnostic> diagnostics)
     {
         if (containers is null)

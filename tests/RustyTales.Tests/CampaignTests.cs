@@ -579,7 +579,7 @@ public sealed class CampaignTests
         File.WriteAllText(path, node.ToJsonString());
     }
 
-    private static void Copy(string from, string to)
+    internal static void Copy(string from, string to)
     {
         foreach (string file in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
         {

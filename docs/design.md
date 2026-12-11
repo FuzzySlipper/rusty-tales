@@ -1088,6 +1088,12 @@ something it needs:
 | a definition no longer in the modules: a pending menu, check, payment, shop, temple, training, tavern or ask, a viewed event, pending loot or a pending event, a floor item or its area, an item carried, packed, equipped or in the vault, a spell known, memorised or prepared, a milestone or level feature, a condition or a track value, casts left for a spell, an asset, a vault currency or the open vault event, an actor's or combatant's area or actor | warns `save.dropped` and goes on without it (a track left out starts at its start value) |
 | the area the party stands in, the campaign, a party member's class or race, or a value in the wrong shape | refuses (`save.file`, or a section's `save.section`), naming the definition or field |
 
+A hosted game's view is read in the save format too, but stays exact: a
+guest shows it only when every module the host plays is installed at the
+same version and content and nothing else is loaded; otherwise it names the
+differences and offers to install the first missing one from the host's
+sources.
+
 Save migration is out of scope until a real module release needs it.
 
 A creature's durable combat state (its tracks, conditions with their bound
