@@ -552,6 +552,20 @@ scope their expressions read are `SceneOperations` (`runner.Operations`) in
 `Campaigns/`, beside `HeldItem`, the item copy an item's own operations run
 for.
 
+An event chain is run by `EventChain` (`runner.Chain`) in `Campaigns/`:
+event by event until one waits for the player, the chain ends, or the
+adventure does, with a cap that reports a loop as `event.loop`. Each step
+shows the event's media, raises the campaign-event hook, and runs the kind a
+domain registers, or else one of the runner's built-in kinds
+(`RunBuiltInEvent` in `CampaignRunner.EventKinds.cs`: text, perception, ask,
+set, move_actor, branch, teleport, treasure and the end). Events queued while
+something waits run once nothing does (`RunQueued`). Domains, scripts and
+native domains run a chain through `CampaignContext.RunChain`. What the chain
+keeps between commands is `EventsDomain`'s `events` save section (version 1:
+`fired`, the queued events as `pending`, and the `picture`, `music` and
+`view_event` the latest events left); a queued event, asset or view event
+that is gone or no longer fits is dropped with a warning.
+
 An event chain's choices are `ChoicesDomain` in `Domains/Events/`. `Choices`
 opens the `menu` event kind and answers `choose <n>`: a menu's option, or the
 member who makes a check or pays when the event's member is "choose"
@@ -574,10 +588,12 @@ and writes; `SaveFile` checks the party's size and the waiting fight against
 it once the sections load. The formation keeps its own state in its own
 section, and party rows come from it. Without the domain a campaign starts with
 no party and nothing refuses a command for an empty one; a set may not then
-use turn fights, wandering encounters, camp ambushes, taverns or a
-`starting_party`/`starting_roster` (`event.combat`, `area.wandering`,
-`event.rest`, `event.tavern`, `campaign.starting-party`,
-`campaign.starting-roster`).
+use turn fights, wandering encounters, camp ambushes, taverns, a campaign
+`party` size or a `starting_party`/`starting_roster` (`event.combat`,
+`area.wandering`, `event.rest`, `event.tavern`, `campaign.party`,
+`campaign.starting-party`, `campaign.starting-roster`). With the domain a
+campaign must give its `party` size; everything that reads it goes through
+`PartyDomain.SizeOf`.
 
 ### Real-time tactics
 
