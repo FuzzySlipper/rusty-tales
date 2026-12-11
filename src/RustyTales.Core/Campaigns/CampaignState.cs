@@ -384,8 +384,18 @@ public sealed class CampaignState
     /// <summary>Queued follow-up events (such as remaining encounter-trigger events and post-combat outcome continuations) waiting for the current interactive pause to finish.</summary>
     public List<Definition> PendingEvents { get; } = [];
 
-    /// <summary>The event currently suspended by a live combat, if any.</summary>
-    public PendingCombatState? PendingCombat { get; set; }
+    /// <summary>The fight waiting for a command, saved in the combat section; null without the combat domain.</summary>
+    public PendingCombatState? PendingCombat
+    {
+        get => RustyTales.Core.Domains.CombatDomain.Find(Domains)?.Pending;
+        set
+        {
+            if (value is not null || RustyTales.Core.Domains.CombatDomain.Find(Domains) is not null)
+            {
+                RustyTales.Core.Domains.CombatDomain.StateOf(Domains).Pending = value;
+            }
+        }
+    }
 
     /// <summary>Fictional campaign time in days, advanced by authored training and rest.</summary>
     public decimal ElapsedDays { get; set; }
@@ -443,6 +453,4 @@ public sealed class CampaignState
     /// <summary>Commands taken so far; command n rolls on random scope tales.play.n.</summary>
     public int Commands { get; set; }
 
-    /// <summary>Monotonic identity for each combat started by this campaign.</summary>
-    public long CombatSequence { get; set; }
 }

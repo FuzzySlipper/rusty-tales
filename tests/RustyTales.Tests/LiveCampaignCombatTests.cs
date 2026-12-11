@@ -1,3 +1,4 @@
+using RustyTales.Core.Domains;
 using System.Text;
 using System.Text.Json.Nodes;
 using Rusty.Engine.Testing;
@@ -69,8 +70,8 @@ public sealed class LiveCampaignCombatTests
             List<PlayFact> facts = [];
             while (!facts.OfType<FightFact>().Any())
             {
-                string actor = manual.ObserveCombat(new EngineRandom(engine.Random))!.PendingDecision!.ActorId;
-                facts.AddRange(manual.SetCombatController(actor, CombatControlMode.Automatic, new EngineRandom(engine.Random)).Facts);
+                string actor = manual.Fights.ObserveCombat(new EngineRandom(engine.Random))!.PendingDecision!.ActorId;
+                facts.AddRange(manual.Fights.SetCombatController(actor, CombatControlMode.Automatic, new EngineRandom(engine.Random)).Facts);
             }
 
             FightFact actual = facts.OfType<FightFact>().First();
@@ -103,8 +104,8 @@ public sealed class LiveCampaignCombatTests
         {
             host.Call(engine =>
             {
-                string actor = manual.ObserveCombat(new EngineRandom(engine.Random))!.PendingDecision!.ActorId;
-                facts.AddRange(manual.SetCombatController(actor, CombatControlMode.Automatic, new EngineRandom(engine.Random)).Facts);
+                string actor = manual.Fights.ObserveCombat(new EngineRandom(engine.Random))!.PendingDecision!.ActorId;
+                facts.AddRange(manual.Fights.SetCombatController(actor, CombatControlMode.Automatic, new EngineRandom(engine.Random)).Facts);
             });
         }
 
@@ -136,13 +137,13 @@ public sealed class LiveCampaignCombatTests
             Assert.NotNull(state.PendingCombat!.Continuation.RandomScope);
             Assert.True(state.PendingCombat.Continuation.NextRandomKey >= 0);
 
-            CombatObservation before = Assert.IsType<CombatObservation>(runner.ObserveCombat(new EngineRandom(engine.Random)));
+            CombatObservation before = Assert.IsType<CombatObservation>(runner.Fights.ObserveCombat(new EngineRandom(engine.Random)));
             Assert.NotEqual(CombatPhase.Ended, before.Phase);
             Assert.NotNull(before.PendingDecision);
             Assert.Equal(before.Combatants.Select(member => member.Id), state.PendingCombat!.Continuation.Combatants.Select(member => member.Id));
 
             string json = SaveFile.ToJson(state, set);
-            Assert.Contains("\"pending_combat\"", json, StringComparison.Ordinal);
+            Assert.Contains("\"pending\": {", json, StringComparison.Ordinal);
             Assert.Contains("\"continuation\"", json, StringComparison.Ordinal);
 
             List<ModuleDiagnostic> problems = [];
@@ -154,7 +155,7 @@ public sealed class LiveCampaignCombatTests
             {
                 DefaultCombatControl = CombatControlMode.Manual,
             };
-            CombatObservation after = Assert.IsType<CombatObservation>(resumed.ObserveCombat(new EngineRandom(engine.Random)));
+            CombatObservation after = Assert.IsType<CombatObservation>(resumed.Fights.ObserveCombat(new EngineRandom(engine.Random)));
             Assert.Equal(before.Phase, after.Phase);
             Assert.Equal(before.Round, after.Round);
             Assert.Equal(before.ActiveActorId, after.ActiveActorId);
@@ -164,8 +165,8 @@ public sealed class LiveCampaignCombatTests
 
             Assert.Equal(CombatDecisionKind.Action, before.PendingDecision!.Kind);
             CombatCommand.EndTurn endTurn = new(before.ActiveActorId!);
-            CampaignCombatCommandResult uninterrupted = runner.SubmitCombat(endTurn, new EngineRandom(engine.Random));
-            CampaignCombatCommandResult resumedResult = resumed.SubmitCombat(endTurn, new EngineRandom(engine.Random));
+            CampaignCombatCommandResult uninterrupted = runner.Fights.SubmitCombat(endTurn, new EngineRandom(engine.Random));
+            CampaignCombatCommandResult resumedResult = resumed.Fights.SubmitCombat(endTurn, new EngineRandom(engine.Random));
             Assert.Equal(uninterrupted.Accepted, resumedResult.Accepted);
             Assert.Equal(uninterrupted.Facts.Select(fact => fact.Describe()), resumedResult.Facts.Select(fact => fact.Describe()));
             Assert.Equal(uninterrupted.Observation.Phase, resumedResult.Observation.Phase);
@@ -193,7 +194,7 @@ public sealed class LiveCampaignCombatTests
         {
             runner.Begin(new EngineRandom(engine.Random));
             PendingCombatState pending = Assert.IsType<PendingCombatState>(state.PendingCombat);
-            CombatObservation observation = Assert.IsType<CombatObservation>(runner.Combat);
+            CombatObservation observation = Assert.IsType<CombatObservation>(runner.Fights.Current);
             Dictionary<string, Cell?> live = observation.Combatants.ToDictionary(member => member.Id, member => member.Position, StringComparer.Ordinal);
 
             Assert.Equal(pending.Members.Count, live.Count);
@@ -220,28 +221,28 @@ public sealed class LiveCampaignCombatTests
         host.Call(engine =>
         {
             runner.Begin(new EngineRandom(engine.Random));
-            CombatObservation initial = Assert.IsType<CombatObservation>(runner.ObserveCombat(new EngineRandom(engine.Random)));
+            CombatObservation initial = Assert.IsType<CombatObservation>(runner.Fights.ObserveCombat(new EngineRandom(engine.Random)));
             CombatCommand opening = CommandFor(initial);
-            CampaignCombatCommandResult openingResult = runner.SubmitCombat(opening, new EngineRandom(engine.Random));
+            CampaignCombatCommandResult openingResult = runner.Fights.SubmitCombat(opening, new EngineRandom(engine.Random));
             Assert.True(openingResult.Accepted, openingResult.Reason);
             Assert.NotNull(state.PendingCombat);
-            Assert.Equal(1, state.CombatSequence);
+            Assert.Equal(1, CombatDomain.StateOf(state.Domains).Sequence);
 
             string json = SaveFile.ToJson(state, set);
             List<ModuleDiagnostic> problems = [];
             CampaignState loaded = SaveFile.Read(Encoding.UTF8.GetBytes(json), "outcome-save.json", set, problems)!;
             Assert.Empty(problems);
-            Assert.Equal(state.CombatSequence, loaded.CombatSequence);
+            Assert.Equal(CombatDomain.StateOf(state.Domains).Sequence, CombatDomain.StateOf(loaded.Domains).Sequence);
 
             CampaignRunner resumed = new(set.Rules, loaded) { DefaultCombatControl = CombatControlMode.Manual };
-            CombatObservation waiting = Assert.IsType<CombatObservation>(resumed.ObserveCombat(new EngineRandom(engine.Random)));
+            CombatObservation waiting = Assert.IsType<CombatObservation>(resumed.Fights.ObserveCombat(new EngineRandom(engine.Random)));
             Assert.Equal(openingResult.Observation.PendingDecision?.Id, waiting.PendingDecision?.Id);
 
             List<PlayFact> uninterrupted = FinishCombatChain(runner, engine.Random);
             List<PlayFact> resumedFacts = FinishCombatChain(resumed, engine.Random);
             Assert.Equal(uninterrupted.Select(fact => fact.Describe()), resumedFacts.Select(fact => fact.Describe()));
-            Assert.Equal(2, state.CombatSequence);
-            Assert.Equal(2, loaded.CombatSequence);
+            Assert.Equal(2, CombatDomain.StateOf(state.Domains).Sequence);
+            Assert.Equal(2, CombatDomain.StateOf(loaded.Domains).Sequence);
             Assert.Null(state.PendingCombat);
             Assert.Null(loaded.PendingCombat);
             Assert.Equal(state.Party.Select(member => member.Experience), loaded.Party.Select(member => member.Experience));
@@ -268,14 +269,14 @@ public sealed class LiveCampaignCombatTests
         host.Call(engine =>
         {
             runner.Begin(new EngineRandom(engine.Random));
-            CombatObservation initial = Assert.IsType<CombatObservation>(runner.ObserveCombat(new EngineRandom(engine.Random)));
+            CombatObservation initial = Assert.IsType<CombatObservation>(runner.Fights.ObserveCombat(new EngineRandom(engine.Random)));
             string reactor = Assert.Single(state.PendingCombat!.Participants, participant => participant.Side == 1).Id;
-            CampaignCombatCommandResult controller = runner.SetCombatController(reactor, CombatControlMode.Manual, new EngineRandom(engine.Random));
+            CampaignCombatCommandResult controller = runner.Fights.SetCombatController(reactor, CombatControlMode.Manual, new EngineRandom(engine.Random));
             Assert.True(controller.Accepted, controller.Reason);
-            CombatObservation action = Assert.IsType<CombatObservation>(runner.ObserveCombat(new EngineRandom(engine.Random)));
+            CombatObservation action = Assert.IsType<CombatObservation>(runner.Fights.ObserveCombat(new EngineRandom(engine.Random)));
 
             CombatCommand.UseAction attack = Assert.IsType<CombatCommand.UseAction>(CommandFor(action));
-            CampaignCombatCommandResult hit = runner.SubmitCombat(attack, new EngineRandom(engine.Random));
+            CampaignCombatCommandResult hit = runner.Fights.SubmitCombat(attack, new EngineRandom(engine.Random));
             Assert.True(hit.Accepted, hit.Reason);
             Assert.Equal(CombatDecisionKind.Interrupt, hit.Observation.PendingDecision?.Kind);
             Assert.NotNull(state.PendingCombat!.Continuation.PendingInterrupt);
@@ -285,7 +286,7 @@ public sealed class LiveCampaignCombatTests
             List<PlayFact> inspection = runner.Execute("forward", new EngineRandom(engine.Random));
             Assert.Single(inspection.OfType<RefusedFact>());
             Assert.Equal(nextKey, state.PendingCombat.Continuation.NextRandomKey);
-            CombatObservation observed = Assert.IsType<CombatObservation>(runner.ObserveCombat(new EngineRandom(engine.Random)));
+            CombatObservation observed = Assert.IsType<CombatObservation>(runner.Fights.ObserveCombat(new EngineRandom(engine.Random)));
             Assert.Equal(hit.Observation.PendingDecision?.Id, observed.PendingDecision?.Id);
 
             string json = SaveFile.ToJson(state, set);
@@ -295,7 +296,7 @@ public sealed class LiveCampaignCombatTests
             Assert.NotNull(loaded.PendingCombat!.Continuation.PendingInterrupt);
 
             CampaignRunner resumed = new(set.Rules, loaded) { DefaultCombatControl = CombatControlMode.Manual };
-            CombatObservation restored = Assert.IsType<CombatObservation>(resumed.ObserveCombat(new EngineRandom(engine.Random)));
+            CombatObservation restored = Assert.IsType<CombatObservation>(resumed.Fights.ObserveCombat(new EngineRandom(engine.Random)));
             Assert.Equal(observed.PendingDecision?.Id, restored.PendingDecision?.Id);
             Assert.Equal(observed.PendingDecision?.Kind, restored.PendingDecision?.Kind);
             Assert.Equal(observed.PendingDecision?.Interrupt, restored.PendingDecision?.Interrupt);
@@ -303,8 +304,8 @@ public sealed class LiveCampaignCombatTests
             Assert.Equal(observed.Facts.Select(fact => fact.Describe()), restored.Facts.Select(fact => fact.Describe()));
 
             CombatCommand.Decide decline = new(observed.PendingDecision!.Id);
-            CampaignCombatCommandResult left = runner.SubmitCombat(decline, new EngineRandom(engine.Random));
-            CampaignCombatCommandResult right = resumed.SubmitCombat(decline, new EngineRandom(engine.Random));
+            CampaignCombatCommandResult left = runner.Fights.SubmitCombat(decline, new EngineRandom(engine.Random));
+            CampaignCombatCommandResult right = resumed.Fights.SubmitCombat(decline, new EngineRandom(engine.Random));
             Assert.True(left.Accepted, left.Reason);
             Assert.True(right.Accepted, right.Reason);
             Assert.Equal(left.Facts.Select(fact => fact.Describe()), right.Facts.Select(fact => fact.Describe()));
@@ -329,7 +330,7 @@ public sealed class LiveCampaignCombatTests
         {
             runner.Begin(new EngineRandom(engine.Random));
             JsonObject save = JsonNode.Parse(SaveFile.ToJson(state, set))!.AsObject();
-            JsonObject pending = save["pending_combat"]!.AsObject();
+            JsonObject pending = save["sections"]!["combat"]!["state"]!["pending"]!.AsObject();
             JsonArray participants = pending["participants"]!.AsArray();
             JsonObject partySource = participants
                 .Select(node => node!.AsObject())
@@ -344,7 +345,7 @@ public sealed class LiveCampaignCombatTests
             List<ModuleDiagnostic> problems = [];
             Assert.Null(SaveFile.Read(Encoding.UTF8.GetBytes(save.ToJsonString()), "bad-side-save.json", set, problems));
             Assert.Contains(problems, problem => problem.JsonPath is string path
-                && path.Contains("$.pending_combat.continuation.Combatants[", StringComparison.Ordinal)
+                && path.Contains("$.sections.combat.state.pending.continuation.Combatants[", StringComparison.Ordinal)
                 && path.EndsWith(".Side", StringComparison.Ordinal)
                 && problem.Message.Contains("participant source", StringComparison.Ordinal));
         });
@@ -367,14 +368,14 @@ public sealed class LiveCampaignCombatTests
         {
             runner.Begin(new EngineRandom(engine.Random));
             JsonObject save = JsonNode.Parse(SaveFile.ToJson(state, set))!.AsObject();
-            JsonObject continuation = save["pending_combat"]!["continuation"]!.AsObject();
+            JsonObject continuation = save["sections"]!["combat"]!["state"]!["pending"]!["continuation"]!.AsObject();
             int orderLength = continuation["TurnOrder"]!.AsArray().Count;
             continuation["TurnIndex"] = orderLength + 1;
 
             List<ModuleDiagnostic> problems = [];
             Assert.Null(SaveFile.Read(Encoding.UTF8.GetBytes(save.ToJsonString()), "bad-turn-index-save.json", set, problems));
             Assert.Contains(problems, problem =>
-                problem.JsonPath == "$.pending_combat.continuation.TurnIndex"
+                problem.JsonPath == "$.sections.combat.state.pending.continuation.TurnIndex"
                 && problem.Message.Contains("TurnOrder length", StringComparison.Ordinal));
         });
     }
@@ -396,14 +397,14 @@ public sealed class LiveCampaignCombatTests
         {
             runner.Begin(new EngineRandom(engine.Random));
             JsonObject save = JsonNode.Parse(SaveFile.ToJson(state, set))!.AsObject();
-            JsonArray tookTurns = save["pending_combat"]!["continuation"]!["TookTurns"]!.AsArray();
+            JsonArray tookTurns = save["sections"]!["combat"]!["state"]!["pending"]!["continuation"]!["TookTurns"]!.AsArray();
             int invalidIndex = tookTurns.Count;
             tookTurns.Add("missing-combatant");
 
             List<ModuleDiagnostic> problems = [];
             Assert.Null(SaveFile.Read(Encoding.UTF8.GetBytes(save.ToJsonString()), "bad-took-turn-save.json", set, problems));
             Assert.Contains(problems, problem =>
-                problem.JsonPath == $"$.pending_combat.continuation.TookTurns[{invalidIndex}]"
+                problem.JsonPath == $"$.sections.combat.state.pending.continuation.TookTurns[{invalidIndex}]"
                 && problem.Message.Contains("unknown combatant", StringComparison.Ordinal));
         });
     }
@@ -425,12 +426,12 @@ public sealed class LiveCampaignCombatTests
         {
             runner.Begin(new EngineRandom(engine.Random));
             JsonObject save = JsonNode.Parse(SaveFile.ToJson(state, set))!.AsObject();
-            save["pending_combat"]!["continuation"]!["ActiveActorId"] = "missing-combatant";
+            save["sections"]!["combat"]!["state"]!["pending"]!["continuation"]!["ActiveActorId"] = "missing-combatant";
 
             List<ModuleDiagnostic> problems = [];
             Assert.Null(SaveFile.Read(Encoding.UTF8.GetBytes(save.ToJsonString()), "bad-active-actor-save.json", set, problems));
             Assert.Contains(problems, problem =>
-                problem.JsonPath == "$.pending_combat.continuation.ActiveActorId"
+                problem.JsonPath == "$.sections.combat.state.pending.continuation.ActiveActorId"
                 && problem.Message.Contains("unknown combatant", StringComparison.Ordinal));
         });
     }
@@ -452,12 +453,12 @@ public sealed class LiveCampaignCombatTests
         {
             runner.Begin(new EngineRandom(engine.Random));
             JsonObject save = JsonNode.Parse(SaveFile.ToJson(state, set))!.AsObject();
-            save["pending_combat"]!["continuation"]!["Combatants"]!.AsArray()[0]!["Id"] = null;
+            save["sections"]!["combat"]!["state"]!["pending"]!["continuation"]!["Combatants"]!.AsArray()[0]!["Id"] = null;
 
             List<ModuleDiagnostic> problems = [];
             Assert.Null(SaveFile.Read(Encoding.UTF8.GetBytes(save.ToJsonString()), "bad-null-combatant-save.json", set, problems));
             Assert.Contains(problems, problem =>
-                problem.JsonPath == "$.pending_combat.continuation.Combatants[0].Id"
+                problem.JsonPath == "$.sections.combat.state.pending.continuation.Combatants[0].Id"
                 && problem.Message.Contains("nonempty ID", StringComparison.Ordinal));
         });
     }
@@ -479,14 +480,14 @@ public sealed class LiveCampaignCombatTests
         {
             runner.Begin(new EngineRandom(engine.Random));
             JsonObject save = JsonNode.Parse(SaveFile.ToJson(state, set))!.AsObject();
-            JsonArray facts = save["pending_combat"]!["continuation"]!["Facts"]!.AsArray();
+            JsonArray facts = save["sections"]!["combat"]!["state"]!["pending"]!["continuation"]!["Facts"]!.AsArray();
             Assert.NotEmpty(facts);
             facts[0] = null;
 
             List<ModuleDiagnostic> problems = [];
             Assert.Null(SaveFile.Read(Encoding.UTF8.GetBytes(save.ToJsonString()), "bad-null-fact-save.json", set, problems));
             Assert.Contains(problems, problem =>
-                problem.JsonPath == "$.pending_combat.continuation.Facts[0]"
+                problem.JsonPath == "$.sections.combat.state.pending.continuation.Facts[0]"
                 && !string.IsNullOrWhiteSpace(problem.Message));
         });
     }
@@ -513,7 +514,7 @@ public sealed class LiveCampaignCombatTests
         {
             runner.Begin(new EngineRandom(engine.Random));
             JsonObject save = JsonNode.Parse(SaveFile.ToJson(state, set))!.AsObject();
-            JsonArray facts = save["pending_combat"]!["continuation"]!["Facts"]!.AsArray();
+            JsonArray facts = save["sections"]!["combat"]!["state"]!["pending"]!["continuation"]!["Facts"]!.AsArray();
             Assert.NotEmpty(facts);
             JsonObject fact = facts[0]!.AsObject();
             fact[field] = null;
@@ -521,7 +522,7 @@ public sealed class LiveCampaignCombatTests
             List<ModuleDiagnostic> problems = [];
             Assert.Null(SaveFile.Read(Encoding.UTF8.GetBytes(save.ToJsonString()), $"bad-null-fact-{field}.json", set, problems));
             Assert.Contains(problems, problem =>
-                problem.JsonPath == $"$.pending_combat.continuation.Facts[0].{field}"
+                problem.JsonPath == $"$.sections.combat.state.pending.continuation.Facts[0].{field}"
                 && !string.IsNullOrWhiteSpace(problem.Message));
         });
     }
@@ -543,7 +544,7 @@ public sealed class LiveCampaignCombatTests
         {
             runner.Begin(new EngineRandom(engine.Random));
             JsonObject save = JsonNode.Parse(SaveFile.ToJson(state, set))!.AsObject();
-            JsonArray facts = save["pending_combat"]!["continuation"]!["Facts"]!.AsArray();
+            JsonArray facts = save["sections"]!["combat"]!["state"]!["pending"]!["continuation"]!["Facts"]!.AsArray();
             Assert.NotEmpty(facts);
             facts[0]!.AsObject()["Description"] = string.Empty;
 
@@ -552,15 +553,15 @@ public sealed class LiveCampaignCombatTests
             Assert.Empty(problems);
 
             CampaignRunner resumed = new(set.Rules, loaded) { DefaultCombatControl = CombatControlMode.Manual };
-            CombatObservation restored = Assert.IsType<CombatObservation>(resumed.ObserveCombat(new EngineRandom(engine.Random)));
+            CombatObservation restored = Assert.IsType<CombatObservation>(resumed.Fights.ObserveCombat(new EngineRandom(engine.Random)));
             Assert.NotEmpty(restored.Facts);
             Assert.Equal(string.Empty, restored.Facts[0].Describe());
         });
     }
 
     [Theory]
-    [InlineData("entry", "$.pending_combat.continuation.Facts[0].Rolls[0]")]
-    [InlineData("faces", "$.pending_combat.continuation.Facts[0].Rolls[0].Faces")]
+    [InlineData("entry", "$.sections.combat.state.pending.continuation.Facts[0].Rolls[0]")]
+    [InlineData("faces", "$.sections.combat.state.pending.continuation.Facts[0].Rolls[0].Faces")]
     public void MalformedCampaignSaveRejectsNullContinuationFactRollParts(string mutation, string expectedPath)
     {
         using TempModules modules = new();
@@ -577,7 +578,7 @@ public sealed class LiveCampaignCombatTests
         {
             runner.Begin(new EngineRandom(engine.Random));
             JsonObject save = JsonNode.Parse(SaveFile.ToJson(state, set))!.AsObject();
-            JsonObject fact = save["pending_combat"]!["continuation"]!["Facts"]!.AsArray()[0]!.AsObject();
+            JsonObject fact = save["sections"]!["combat"]!["state"]!["pending"]!["continuation"]!["Facts"]!.AsArray()[0]!.AsObject();
             JsonArray rolls = new();
             if (mutation == "entry")
             {
@@ -627,7 +628,7 @@ public sealed class LiveCampaignCombatTests
         {
             runner.Begin(new EngineRandom(engine.Random));
             JsonObject save = JsonNode.Parse(SaveFile.ToJson(state, set))!.AsObject();
-            JsonObject continuation = save["pending_combat"]!["continuation"]!.AsObject();
+            JsonObject continuation = save["sections"]!["combat"]!["state"]!["pending"]!["continuation"]!.AsObject();
             JsonArray rolls = new();
             if (mutation == "entry")
             {
@@ -649,21 +650,21 @@ public sealed class LiveCampaignCombatTests
             List<ModuleDiagnostic> problems = [];
             Assert.Null(SaveFile.Read(Encoding.UTF8.GetBytes(save.ToJsonString()), $"bad-{field}-{mutation}-save.json", set, problems));
             Assert.Contains(problems, problem =>
-                problem.JsonPath == $"$.pending_combat.continuation.{field}[0]{(mutation == "faces" ? ".Faces" : "")}"
+                problem.JsonPath == $"$.sections.combat.state.pending.continuation.{field}[0]{(mutation == "faces" ? ".Faces" : "")}"
                 && !string.IsNullOrWhiteSpace(problem.Message));
         });
     }
 
     [Theory]
-    [InlineData("action-id-null", "$.pending_combat.continuation.PendingDecision.Actions[0].Id", "nonempty")]
-    [InlineData("action-id-empty", "$.pending_combat.continuation.PendingDecision.Actions[0].Id", "nonempty")]
-    [InlineData("action-cost-null", "$.pending_combat.continuation.PendingDecision.Actions[0].Cost", "cost must be an object")]
-    [InlineData("action-moves-null", "$.pending_combat.continuation.PendingDecision.Actions[0].Moves", "Moves must be an array")]
-    [InlineData("action-move-null", "$.pending_combat.continuation.PendingDecision.Actions[0].Moves[0]", "move choice must be an object")]
-    [InlineData("action-move-path-null", "$.pending_combat.continuation.PendingDecision.Actions[0].Moves[0].Path", "path must be an array")]
-    [InlineData("decision-moves-null", "$.pending_combat.continuation.PendingDecision.Moves", "Moves must be an array")]
-    [InlineData("decision-move-null", "$.pending_combat.continuation.PendingDecision.Moves[0]", "move choice must be an object")]
-    [InlineData("decision-move-path-null", "$.pending_combat.continuation.PendingDecision.Moves[0].Path", "path must be an array")]
+    [InlineData("action-id-null", "$.sections.combat.state.pending.continuation.PendingDecision.Actions[0].Id", "nonempty")]
+    [InlineData("action-id-empty", "$.sections.combat.state.pending.continuation.PendingDecision.Actions[0].Id", "nonempty")]
+    [InlineData("action-cost-null", "$.sections.combat.state.pending.continuation.PendingDecision.Actions[0].Cost", "cost must be an object")]
+    [InlineData("action-moves-null", "$.sections.combat.state.pending.continuation.PendingDecision.Actions[0].Moves", "Moves must be an array")]
+    [InlineData("action-move-null", "$.sections.combat.state.pending.continuation.PendingDecision.Actions[0].Moves[0]", "move choice must be an object")]
+    [InlineData("action-move-path-null", "$.sections.combat.state.pending.continuation.PendingDecision.Actions[0].Moves[0].Path", "path must be an array")]
+    [InlineData("decision-moves-null", "$.sections.combat.state.pending.continuation.PendingDecision.Moves", "Moves must be an array")]
+    [InlineData("decision-move-null", "$.sections.combat.state.pending.continuation.PendingDecision.Moves[0]", "move choice must be an object")]
+    [InlineData("decision-move-path-null", "$.sections.combat.state.pending.continuation.PendingDecision.Moves[0].Path", "path must be an array")]
     public void MalformedCampaignSaveRejectsNullPendingDecisionShapes(string mutation, string expectedPath, string expectedMessage)
     {
         using TempModules modules = new();
@@ -680,7 +681,7 @@ public sealed class LiveCampaignCombatTests
         {
             runner.Begin(new EngineRandom(engine.Random));
             JsonObject save = JsonNode.Parse(SaveFile.ToJson(state, set))!.AsObject();
-            JsonObject continuation = save["pending_combat"]!["continuation"]!.AsObject();
+            JsonObject continuation = save["sections"]!["combat"]!["state"]!["pending"]!["continuation"]!.AsObject();
             JsonObject decision = continuation["PendingDecision"]!.AsObject();
             JsonObject action = decision["Actions"]!.AsArray()[0]!.AsObject();
 
@@ -750,7 +751,7 @@ public sealed class LiveCampaignCombatTests
         {
             runner.Begin(new EngineRandom(engine.Random));
             JsonObject uncommittedSave = JsonNode.Parse(SaveFile.ToJson(state, set))!.AsObject();
-            JsonObject uncommittedAction = uncommittedSave["pending_combat"]!["continuation"]!["PendingDecision"]!["Actions"]!.AsArray()[0]!.AsObject();
+            JsonObject uncommittedAction = uncommittedSave["sections"]!["combat"]!["state"]!["pending"]!["continuation"]!["PendingDecision"]!["Actions"]!.AsArray()[0]!.AsObject();
             uncommittedAction["SpellId"] = "classic:magic_missile";
             uncommittedAction["SpellCosts"] = null;
 
@@ -765,14 +766,14 @@ public sealed class LiveCampaignCombatTests
             {
                 DefaultCombatControl = CombatControlMode.Manual,
             };
-            CombatObservation uncommittedObservation = Assert.IsType<CombatObservation>(uncommittedRunner.ObserveCombat(new EngineRandom(engine.Random)));
+            CombatObservation uncommittedObservation = Assert.IsType<CombatObservation>(uncommittedRunner.Fights.ObserveCombat(new EngineRandom(engine.Random)));
             CombatActionChoice uncommittedChoice = Assert.Single(
                 uncommittedObservation.PendingDecision!.Actions,
                 action => action.SpellId == "classic:magic_missile");
             Assert.Null(uncommittedChoice.SpellCosts);
 
             JsonObject committedSave = JsonNode.Parse(SaveFile.ToJson(state, set))!.AsObject();
-            JsonObject committedAction = committedSave["pending_combat"]!["continuation"]!["PendingDecision"]!["Actions"]!.AsArray()[0]!.AsObject();
+            JsonObject committedAction = committedSave["sections"]!["combat"]!["state"]!["pending"]!["continuation"]!["PendingDecision"]!["Actions"]!.AsArray()[0]!.AsObject();
             committedAction["SpellId"] = "classic:magic_missile";
             committedAction["SpellCosts"] = new JsonObject { ["spells_1"] = 1 };
 
@@ -787,7 +788,7 @@ public sealed class LiveCampaignCombatTests
             {
                 DefaultCombatControl = CombatControlMode.Manual,
             };
-            CombatObservation committedObservation = Assert.IsType<CombatObservation>(committedRunner.ObserveCombat(new EngineRandom(engine.Random)));
+            CombatObservation committedObservation = Assert.IsType<CombatObservation>(committedRunner.Fights.ObserveCombat(new EngineRandom(engine.Random)));
             CombatActionChoice committedChoice = Assert.Single(
                 committedObservation.PendingDecision!.Actions,
                 action => action.SpellId == "classic:magic_missile");
@@ -812,7 +813,7 @@ public sealed class LiveCampaignCombatTests
         {
             runner.Begin(new EngineRandom(engine.Random));
             JsonObject save = JsonNode.Parse(SaveFile.ToJson(state, set))!.AsObject();
-            JsonObject continuation = save["pending_combat"]!["continuation"]!.AsObject();
+            JsonObject continuation = save["sections"]!["combat"]!["state"]!["pending"]!["continuation"]!.AsObject();
             JsonObject action = continuation["PendingDecision"]!["Actions"]!.AsArray()[0]!.AsObject();
             action["SpellId"] = "classic:magic_missile";
             action["SpellCosts"] = new JsonObject { ["wrong_entry"] = 1 };
@@ -845,7 +846,7 @@ public sealed class LiveCampaignCombatTests
         {
             runner.Begin(new EngineRandom(engine.Random));
             JsonObject save = JsonNode.Parse(SaveFile.ToJson(state, set))!.AsObject();
-            JsonObject continuation = save["pending_combat"]!["continuation"]!.AsObject();
+            JsonObject continuation = save["sections"]!["combat"]!["state"]!["pending"]!["continuation"]!.AsObject();
             string actorId = continuation["Combatants"]!.AsArray()[0]!["Id"]!.GetValue<string>();
             JsonObject behaviorState = new()
             {
@@ -869,10 +870,10 @@ public sealed class LiveCampaignCombatTests
             List<ModuleDiagnostic> problems = [];
             Assert.Null(SaveFile.Read(Encoding.UTF8.GetBytes(save.ToJsonString()), "bad-behavior-step-save.json", set, problems));
             Assert.Contains(problems, problem =>
-                problem.JsonPath == $"$.pending_combat.continuation.BehaviorStates.{actorId}.StepIndex"
+                problem.JsonPath == $"$.sections.combat.state.pending.continuation.BehaviorStates.{actorId}.StepIndex"
                 && problem.Message.Contains("cannot be negative", StringComparison.Ordinal));
             Assert.Contains(problems, problem =>
-                problem.JsonPath == "$.pending_combat.continuation.BehaviorPendingRuleIndex"
+                problem.JsonPath == "$.sections.combat.state.pending.continuation.BehaviorPendingRuleIndex"
                 && problem.Message.Contains("outside", StringComparison.Ordinal));
         });
     }
@@ -893,12 +894,12 @@ public sealed class LiveCampaignCombatTests
         host.Call(engine =>
         {
             runner.Begin(new EngineRandom(engine.Random));
-            CombatObservation initial = Assert.IsType<CombatObservation>(runner.ObserveCombat(new EngineRandom(engine.Random)));
+            CombatObservation initial = Assert.IsType<CombatObservation>(runner.Fights.ObserveCombat(new EngineRandom(engine.Random)));
             CombatantObservation preferenceActor = initial.Combatants
                 .Where(member => member.Side == 0)
                 .Single(member => member.Id != initial.ActiveActorId);
 
-            CampaignCombatCommandResult changed = runner.SetCombatController(preferenceActor.Id, CombatControlMode.Automatic, new EngineRandom(engine.Random));
+            CampaignCombatCommandResult changed = runner.Fights.SetCombatController(preferenceActor.Id, CombatControlMode.Automatic, new EngineRandom(engine.Random));
             Assert.True(changed.Accepted, changed.Reason);
             int partyIndex = state.PendingCombat!.Participants.Single(participant => participant.Id == preferenceActor.Id).PartyIndex!.Value;
             Assert.Equal(CombatControlMode.Automatic, state.Party[partyIndex].CombatControlPreference);
@@ -910,15 +911,15 @@ public sealed class LiveCampaignCombatTests
             Assert.Equal(CombatControlMode.Automatic, loaded.Party[partyIndex].CombatControlPreference);
 
             CampaignRunner resumed = new(set.Rules, loaded) { DefaultCombatControl = CombatControlMode.Manual };
-            CombatObservation restored = Assert.IsType<CombatObservation>(resumed.ObserveCombat(new EngineRandom(engine.Random)));
+            CombatObservation restored = Assert.IsType<CombatObservation>(resumed.Fights.ObserveCombat(new EngineRandom(engine.Random)));
             Assert.Equal(CombatControlMode.Automatic, restored.Combatants.Single(member => member.Id == preferenceActor.Id).Controller);
 
             ReachCombatSequence(runner, engine.Random, 2);
             ReachCombatSequence(resumed, engine.Random, 2);
-            CombatObservation next = Assert.IsType<CombatObservation>(runner.Combat);
-            CombatObservation resumedNext = Assert.IsType<CombatObservation>(resumed.Combat);
-            Assert.Equal(2, state.CombatSequence);
-            Assert.Equal(2, loaded.CombatSequence);
+            CombatObservation next = Assert.IsType<CombatObservation>(runner.Fights.Current);
+            CombatObservation resumedNext = Assert.IsType<CombatObservation>(resumed.Fights.Current);
+            Assert.Equal(2, CombatDomain.StateOf(state.Domains).Sequence);
+            Assert.Equal(2, CombatDomain.StateOf(loaded.Domains).Sequence);
             Assert.Equal(CombatControlMode.Automatic, next.Combatants.Single(member => member.Id == preferenceActor.Id).Controller);
             Assert.Equal(CombatControlMode.Automatic, resumedNext.Combatants.Single(member => member.Id == preferenceActor.Id).Controller);
             Assert.Equal(next.PendingDecision?.Kind, resumedNext.PendingDecision?.Kind);
@@ -932,8 +933,8 @@ public sealed class LiveCampaignCombatTests
         for (int steps = 0; runner.State.PendingCombat is not null; steps++)
         {
             Assert.True(steps < 100, "The campaign combat chain did not reach a terminal outcome.");
-            CombatObservation observation = Assert.IsType<CombatObservation>(runner.ObserveCombat(talesRandom));
-            CampaignCombatCommandResult result = runner.SubmitCombat(CommandFor(observation), talesRandom);
+            CombatObservation observation = Assert.IsType<CombatObservation>(runner.Fights.ObserveCombat(talesRandom));
+            CampaignCombatCommandResult result = runner.Fights.SubmitCombat(CommandFor(observation), talesRandom);
             Assert.True(result.Accepted, result.Reason);
             facts.AddRange(result.Facts);
         }
@@ -944,14 +945,14 @@ public sealed class LiveCampaignCombatTests
     private static void ReachCombatSequence(CampaignRunner runner, Rusty.Engine.IRandomService random, long sequence)
     {
         EngineRandom talesRandom = new(random);
-        for (int steps = 0; steps < 100 && runner.State.PendingCombat is not null && runner.State.CombatSequence < sequence; steps++)
+        for (int steps = 0; steps < 100 && runner.State.PendingCombat is not null && CombatDomain.StateOf(runner.State.Domains).Sequence < sequence; steps++)
         {
-            CombatObservation observation = Assert.IsType<CombatObservation>(runner.ObserveCombat(talesRandom));
-            CampaignCombatCommandResult result = runner.SubmitCombat(CommandFor(observation), talesRandom);
+            CombatObservation observation = Assert.IsType<CombatObservation>(runner.Fights.ObserveCombat(talesRandom));
+            CampaignCombatCommandResult result = runner.Fights.SubmitCombat(CommandFor(observation), talesRandom);
             Assert.True(result.Accepted, result.Reason);
         }
 
-        Assert.Equal(sequence, runner.State.CombatSequence);
+        Assert.Equal(sequence, CombatDomain.StateOf(runner.State.Domains).Sequence);
         Assert.NotNull(runner.State.PendingCombat);
     }
 

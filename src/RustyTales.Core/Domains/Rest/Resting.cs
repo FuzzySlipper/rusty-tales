@@ -136,7 +136,7 @@ public sealed class Resting(CampaignRunner runner)
         Definition combat = ambush.TryGetProperty("combat", out _)
             ? Rules.Reference(evt, "$.ambush.combat")
             : Rules.OfType(DefinitionTypes.Combat).Single();
-        next = runner.StartFight(evt, encounter, combat, dice, facts);
+        next = runner.Fights.StartFight(evt, encounter, combat, dice, facts);
         return true;
     }
 

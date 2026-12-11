@@ -319,7 +319,7 @@ internal sealed class GameSession(ModuleLibrary library)
     // Finishing a fight clears Core's pending state. Keep the finished fight's
     // last observation on screen, with its stable IDs and resources, until
     // Continue is pressed.
-    public CombatObservation? Combat => _completedCombat ?? Runner?.Combat;
+    public CombatObservation? Combat => _completedCombat ?? Runner?.Fights.Current;
 
     /// <summary>The metadata captured at the live combat boundary, including after a terminal command.</summary>
     public PendingCombatState? CombatMetadata => Runner?.State.PendingCombat ?? _completedCombatMetadata;
@@ -1590,7 +1590,7 @@ internal sealed class GameSession(ModuleLibrary library)
         try
         {
             PendingCombatState? before = Runner.State.PendingCombat;
-            ApplyCombat(Runner.SetCombatController(actorId, mode, DeterministicRandom.Shared), before);
+            ApplyCombat(Runner.Fights.SetCombatController(actorId, mode, DeterministicRandom.Shared), before);
         }
         catch (RuleFailure failure)
         {
@@ -1631,7 +1631,7 @@ internal sealed class GameSession(ModuleLibrary library)
         try
         {
             PendingCombatState? before = Runner.State.PendingCombat;
-            ApplyCombat(Runner.SubmitCombat(command, DeterministicRandom.Shared), before);
+            ApplyCombat(Runner.Fights.SubmitCombat(command, DeterministicRandom.Shared), before);
         }
         catch (RuleFailure failure)
         {
@@ -1658,7 +1658,7 @@ internal sealed class GameSession(ModuleLibrary library)
     {
         if (Runner?.State.PendingCombat is not null)
         {
-            CombatObservation? observation = Runner.ObserveCombat(DeterministicRandom.Shared);
+            CombatObservation? observation = Runner.Fights.ObserveCombat(DeterministicRandom.Shared);
             if (observation is not null)
             {
                 AppendCombatFacts(observation, Runner.State.PendingCombat);
@@ -1829,7 +1829,7 @@ internal sealed class GameSession(ModuleLibrary library)
             // it, ensuring the continuation written here is the current one.
             if (Screen == Screen.Combat && Runner.State.PendingCombat is not null)
             {
-                Runner.ObserveCombat(DeterministicRandom.Shared);
+                Runner.Fights.ObserveCombat(DeterministicRandom.Shared);
             }
 
             using SaveSlots slots = new(new EngineStateStore(engine, SaveSlots.Scope));
@@ -1973,14 +1973,14 @@ internal sealed class GameSession(ModuleLibrary library)
                 Runner = new CampaignRunner(set.Rules!, state);
                 if (state.PendingCombat is not null)
                 {
-                    Runner.ObserveCombat(DeterministicRandom.Shared);
+                    Runner.Fights.ObserveCombat(DeterministicRandom.Shared);
                 }
 
                 _completedCombat = null;
                 _completedCombatMetadata = null;
                 if (view.TryGetProperty("finished", out JsonElement finished) && finished.ValueKind == JsonValueKind.Object
                     && SaveFile.Read(System.Text.Encoding.UTF8.GetBytes(finished.GetRawText()), "the host's finished fight", set, problems) is CampaignState ended
-                    && new CampaignRunner(set.Rules!, ended).ObserveCombat(DeterministicRandom.Shared) is CombatObservation last)
+                    && new CampaignRunner(set.Rules!, ended).Fights.ObserveCombat(DeterministicRandom.Shared) is CombatObservation last)
                 {
                     _completedCombat = last;
                     _completedCombatMetadata = ended.PendingCombat;

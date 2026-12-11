@@ -1,4 +1,5 @@
 using System.Text.Json;
+using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
@@ -12,17 +13,30 @@ using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
 using RustyTales.Sdk;
 
-namespace RustyTales.Core.Campaigns;
+namespace RustyTales.Core.Domains;
 
-public sealed partial class CampaignRunner
+/// <summary>
+/// The campaign's turn fights (<see cref="CombatDomain"/>): starting one from
+/// an event, an encounter or a rest ambush, the waiting fight's typed
+/// commands, restoring a saved one and finishing it. The fight itself is
+/// <see cref="CombatRunner"/>'s.
+/// </summary>
+public sealed class Fights(CampaignRunner runner)
 {
+    private CombatRunner? _combat;
+    private DiceRoller? _combatDice;
+
+    private CampaignState State => runner.State;
+
+    private RuleSet Rules => runner.Rules;
+
     /// <summary>The current live combat view, or null while campaign events run.</summary>
-    public CombatObservation? Combat => _combat?.Observe();
+    public CombatObservation? Current => _combat?.Observe();
 
     /// <summary>Loads a saved live combat when needed and observes it without advancing or drawing.</summary>
     public CombatObservation? ObserveCombat(ITalesRandom random)
     {
-        if (_state.PendingCombat is null)
+        if (State.PendingCombat is null)
         {
             return null;
         }
@@ -34,7 +48,7 @@ public sealed partial class CampaignRunner
     public CampaignCombatCommandResult SubmitCombat(CombatCommand command, ITalesRandom random)
     {
         ArgumentNullException.ThrowIfNull(command);
-        if (_state.PendingCombat is null)
+        if (State.PendingCombat is null)
         {
             return NoCombat();
         }
@@ -49,7 +63,7 @@ public sealed partial class CampaignRunner
     /// <summary>Changes one combatant's controller without changing its turn or resources.</summary>
     public CampaignCombatCommandResult SetCombatController(string actorId, CombatControlMode mode, ITalesRandom random)
     {
-        if (_state.PendingCombat is null)
+        if (State.PendingCombat is null)
         {
             return NoCombat();
         }
@@ -73,7 +87,7 @@ public sealed partial class CampaignRunner
     /// <summary>Temporarily resolves one manual actor's current turn automatically.</summary>
     public CampaignCombatCommandResult StepCombatAutomatically(string actorId, ITalesRandom random)
     {
-        if (_state.PendingCombat is null)
+        if (State.PendingCombat is null)
         {
             return NoCombat();
         }
@@ -98,7 +112,7 @@ public sealed partial class CampaignRunner
         try
         {
             T result = step();
-            Domains.Tactics.PartyFormation.Settle(_rules, _state);
+            Domains.Tactics.PartyFormation.Settle(Rules, State);
             return result;
         }
         catch
@@ -116,16 +130,16 @@ public sealed partial class CampaignRunner
         List<PlayFact> facts = [];
         if (accepted)
         {
-            SyncPendingCombat(_state.PendingCombat!);
+            SyncPendingCombat(State.PendingCombat!);
             DiceRoller dice = _combatDice!;
             if (_combat!.Phase == CombatPhase.Ended)
             {
                 if (CompleteCombat(dice, facts) is Definition next)
                 {
-                    RunChain(next, dice, facts);
+                    runner.RunChain(next, dice, facts);
                 }
 
-                DrainPendingEvents(dice, facts);
+                runner.DrainPendingEvents(dice, facts);
             }
         }
 
@@ -151,19 +165,19 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        if (_state.PendingCombat is not PendingCombatState pending)
+        if (State.PendingCombat is not PendingCombatState pending)
         {
             throw new InvalidOperationException("No campaign combat is pending.");
         }
 
         string scope = pending.Continuation.RandomScope
             ?? throw new InvalidOperationException("A campaign combat continuation has no random scope.");
-        _combatDice = new DiceRoller(random, _state.Seed, scope, pending.Continuation.NextRandomKey);
+        _combatDice = new DiceRoller(random, State.Seed, scope, pending.Continuation.NextRandomKey);
         (List<CombatSide> sides, _) = RestoreSides(pending);
         ProjectedBattlefield? projected = ProjectedBattlefieldFor(pending);
-        _combat = CombatRunner.Restore(_rules, pending.Combat, sides, _combatDice, pending.Continuation, pending.Encounter, Setup(pending.Event), projected);
-        _combat.CollectBehaviorTraces = CollectCombatBehaviorTraces;
-        _combat.Domains = _state.Domains;
+        _combat = CombatRunner.Restore(Rules, pending.Combat, sides, _combatDice, pending.Continuation, pending.Encounter, Setup(pending.Event), projected);
+        _combat.CollectBehaviorTraces = runner.CollectCombatBehaviorTraces;
+        _combat.Domains = State.Domains;
     }
 
     /// <summary>
@@ -182,7 +196,7 @@ public sealed partial class CampaignRunner
             return null;
         }
 
-        Definition? area = _rules.Find(DefinitionTypes.Area, origin.AreaId, out _);
+        Definition? area = Rules.Find(DefinitionTypes.Area, origin.AreaId, out _);
         if (area is null)
         {
             return null;
@@ -190,21 +204,21 @@ public sealed partial class CampaignRunner
 
         int width = fieldEl.GetProperty("width").GetInt32();
         int height = fieldEl.GetProperty("height").GetInt32();
-        return AreaCombatProjector.Project(_rules, area, StructuralMap(area), origin.X, origin.Y, origin.Facing, width, height);
+        return AreaCombatProjector.Project(Rules, area, StructuralMap(area), origin.X, origin.Y, origin.Facing, width, height);
     }
 
     /// <summary>Returns an area's structural map: discovered secrets become doorways while opened doors remain doorways.</summary>
     private AreaMap StructuralMap(Definition area)
     {
-        AreaMap map = Map(area);
+        AreaMap map = runner.Map(area);
         return map.WithEdges((x, y, facing, edge) =>
         {
-            if (edge == Edge.Secret && _state.FoundSecrets.Contains(_state.EdgeKey(area, new AreaEdge(x, y, facing))))
+            if (edge == Edge.Secret && State.FoundSecrets.Contains(State.EdgeKey(area, new AreaEdge(x, y, facing))))
             {
                 return Edge.Door;
             }
 
-            if (edge == Edge.Illusory && _state.FoundIllusions.Contains(_state.EdgeKey(area, new AreaEdge(x, y, facing))))
+            if (edge == Edge.Illusory && State.FoundIllusions.Contains(State.EdgeKey(area, new AreaEdge(x, y, facing))))
             {
                 return Edge.Open;
             }
@@ -215,7 +229,7 @@ public sealed partial class CampaignRunner
 
     private (List<CombatSide> Sides, List<Combatant> Members) RestoreSides(PendingCombatState pending)
     {
-        List<CombatItemCopy>? sharedItems = Packs.Shared ? Combatant.SharedPackItems(_state.Inventory) : null;
+        List<CombatItemCopy>? sharedItems = runner.Packs.Shared ? Combatant.SharedPackItems(State.Inventory) : null;
         List<Combatant> party = [];
         List<Combatant> monsters = [];
         foreach (PendingCombatantSource source in pending.Participants)
@@ -223,13 +237,13 @@ public sealed partial class CampaignRunner
             Combatant member;
             if (source.PartyIndex is int partyIndex)
             {
-                member = Combatant.FromCharacter(_rules, _state.Party[partyIndex], sharedItems);
+                member = Combatant.FromCharacter(Rules, State.Party[partyIndex], sharedItems);
             }
             else if (source.MonsterId is string monsterId)
             {
-                Definition monster = _rules.Find(DefinitionTypes.Monster, monsterId, out string? problem)
+                Definition monster = Rules.Find(DefinitionTypes.Monster, monsterId, out string? problem)
                     ?? throw new RuleFailure(new ModuleDiagnostic("save.combat", problem ?? $"Unknown monster '{monsterId}'.", pending.Encounter.Module, pending.Encounter.File, "$.monsters"));
-                member = Combatant.FromMonsterState(_rules, monster, source.Name);
+                member = Combatant.FromMonsterState(Rules, monster, source.Name);
             }
             else
             {
@@ -252,8 +266,8 @@ public sealed partial class CampaignRunner
     /// <summary>Who is in a fight and where they start on its track, for presenting it.</summary>
     private List<FightMember> Members(Definition combat, IReadOnlyList<CombatSide> sides)
     {
-        Definition track = _rules.Reference(combat, "$.track");
-        Evaluator evaluator = new(_rules, null);
+        Definition track = Rules.Reference(combat, "$.track");
+        Evaluator evaluator = new(Rules, null);
         List<FightMember> members = [];
         for (int side = 0; side < sides.Count; side++)
         {
@@ -270,35 +284,35 @@ public sealed partial class CampaignRunner
         return members;
     }
 
-    private Definition? Fight(Definition evt, DiceRoller dice, List<PlayFact> facts)
+    internal Definition? Fight(Definition evt, DiceRoller dice, List<PlayFact> facts)
     {
-        Definition encounter = _rules.Reference(evt, "$.encounter");
+        Definition encounter = Rules.Reference(evt, "$.encounter");
         Definition combat = evt.Json.TryGetProperty("combat", out _)
-            ? _rules.Reference(evt, "$.combat")
-            : _rules.OfType(DefinitionTypes.Combat).Single();
+            ? Rules.Reference(evt, "$.combat")
+            : Rules.OfType(DefinitionTypes.Combat).Single();
         return StartFight(evt, encounter, combat, dice, facts);
     }
 
     internal Definition? StartFight(Definition? evt, Definition encounter, Definition combat, DiceRoller dice, List<PlayFact> facts)
     {
-        if (_state.PendingCombat is not null)
+        if (State.PendingCombat is not null)
         {
             throw new InvalidOperationException("A campaign combat is already pending.");
         }
 
-        long combatSequence = checked(++_state.CombatSequence);
+        long combatSequence = checked(++CombatDomain.StateOf(State.Domains).Sequence);
         // Every campaign fight draws from its own keyed scope, so the same seed
         // rolls the same fight whether members are manual or automatic, and a
         // saved fight resumes without replaying the caller's command stream.
-        DiceRoller combatDice = dice.Keyed(_state.Seed, CombatScope(evt ?? encounter, combatSequence));
-        List<CombatItemCopy>? sharedItems = Packs.Shared ? Combatant.SharedPackItems(_state.Inventory) : null;
-        List<Combatant> party = _state.Party.Select(character => Combatant.FromCharacter(_rules, character, sharedItems)).ToList();
+        DiceRoller combatDice = dice.Keyed(State.Seed, CombatScope(evt ?? encounter, combatSequence));
+        List<CombatItemCopy>? sharedItems = runner.Packs.Shared ? Combatant.SharedPackItems(State.Inventory) : null;
+        List<Combatant> party = State.Party.Select(character => Combatant.FromCharacter(Rules, character, sharedItems)).ToList();
         if (CombatRunner.FrontRowSize(combat) is not null)
         {
             // A fight with rows takes the party's from its formation: rank 0 is row 1.
             for (int index = 0; index < party.Count; index++)
             {
-                if (FormationRank(_state.Party[index]) is int rank)
+                if (runner.FormationRank(State.Party[index]) is int rank)
                 {
                     party[index].ExplicitRow = rank + 1;
                 }
@@ -308,17 +322,17 @@ public sealed partial class CampaignRunner
         List<CombatSide> sides = Encounters.Distinct(
         [
             new CombatSide("Party", party),
-            new CombatSide(encounter.Name, Encounters.Spawn(_rules, encounter, combatDice)),
+            new CombatSide(encounter.Name, Encounters.Spawn(Rules, encounter, combatDice)),
         ]);
         CombatSetup? setup = Setup(evt);
-        CombatAreaOrigin? areaOrigin = AreaCombatProjector.UsesAreaLayout(_state.Campaign, combat, encounter)
-            ? new CombatAreaOrigin(_state.Area.QualifiedId, _state.X, _state.Y, _state.Facing)
+        CombatAreaOrigin? areaOrigin = AreaCombatProjector.UsesAreaLayout(State.Campaign, combat, encounter)
+            ? new CombatAreaOrigin(State.Area.QualifiedId, State.X, State.Y, State.Facing)
             : null;
         ProjectedBattlefield? projected = areaOrigin is CombatAreaOrigin origin && combat.Json.TryGetProperty("field", out JsonElement fieldEl)
             ? AreaCombatProjector.Project(
-                _rules,
-                _state.Area,
-                StructuralMap(_state.Area),
+                Rules,
+                State.Area,
+                StructuralMap(State.Area),
                 origin.X,
                 origin.Y,
                 origin.Facing,
@@ -326,9 +340,9 @@ public sealed partial class CampaignRunner
                 fieldEl.GetProperty("height").GetInt32())
             : null;
         _combatDice = combatDice;
-        _combat = CombatRunner.Create(_rules, combat, sides, combatDice, encounter, setup, projected);
-        _combat.CollectBehaviorTraces = CollectCombatBehaviorTraces;
-        _combat.Domains = _state.Domains;
+        _combat = CombatRunner.Create(Rules, combat, sides, combatDice, encounter, setup, projected);
+        _combat.CollectBehaviorTraces = runner.CollectCombatBehaviorTraces;
+        _combat.Domains = State.Domains;
         ApplyDefaultControllers(_combat);
         PendingCombatState pending = new()
         {
@@ -340,7 +354,7 @@ public sealed partial class CampaignRunner
         };
         pending.Participants.AddRange(Sources(_combat.Sides));
         pending.Members.AddRange(Members(combat, _combat.Sides).Select(ToPendingMember));
-        _state.PendingCombat = pending;
+        State.PendingCombat = pending;
 
         _combat.Start(CombatRunner.RoundLimit(combat));
         SyncPendingCombat(pending);
@@ -387,11 +401,11 @@ public sealed partial class CampaignRunner
             {
                 "automatic" => CombatControlMode.Automatic,
                 "manual" => CombatControlMode.Manual,
-                _ => DefaultCombatControl,
+                _ => runner.DefaultCombatControl,
             };
         }
 
-        return DefaultCombatControl;
+        return runner.DefaultCombatControl;
     }
 
     private List<PendingCombatantSource> Sources(IReadOnlyList<CombatSide> sides)
@@ -402,7 +416,7 @@ public sealed partial class CampaignRunner
             foreach (Combatant member in sides[side].Members)
             {
                 int? partyIndex = member.Character is Character character
-                    ? _state.Party.FindIndex(candidate => ReferenceEquals(candidate, character))
+                    ? State.Party.FindIndex(candidate => ReferenceEquals(candidate, character))
                     : null;
                 sources.Add(new PendingCombatantSource(
                     member.Id,
@@ -427,7 +441,7 @@ public sealed partial class CampaignRunner
 
     private Definition? CompleteCombat(DiceRoller dice, List<PlayFact> facts)
     {
-        if (_state.PendingCombat is not PendingCombatState pending || _combat is null)
+        if (State.PendingCombat is not PendingCombatState pending || _combat is null)
         {
             return null;
         }
@@ -459,11 +473,11 @@ public sealed partial class CampaignRunner
             {
                 if (change.AreaScoped)
                 {
-                    _state.ValuesFor(_state.Area)[change.VariableId] = change.Value;
+                    State.ValuesFor(State.Area)[change.VariableId] = change.Value;
                 }
                 else
                 {
-                    _state.Variables[change.VariableId] = change.Value;
+                    State.Variables[change.VariableId] = change.Value;
                 }
 
                 facts.Add(new VariableFact(change.VariableId, change.Value));
@@ -476,7 +490,7 @@ public sealed partial class CampaignRunner
             : 0;
         if (earned > 0)
         {
-            Award(pending.Event ?? pending.Encounter, pending.Event is null ? "$" : "$.encounter", earned, false, result.Sides[0].Members.Select(member => !member.Defeated).ToList(), dice, facts);
+            runner.Award(pending.Event ?? pending.Encounter, pending.Event is null ? "$" : "$.encounter", earned, false, result.Sides[0].Members.Select(member => !member.Defeated).ToList(), dice, facts);
         }
 
         if (outcome == FightOutcome.Won)
@@ -484,7 +498,7 @@ public sealed partial class CampaignRunner
             List<Definition> lootTables = [];
             if (pending.Encounter.Json.TryGetProperty("loot_table", out _))
             {
-                lootTables.Add(_rules.Reference(pending.Encounter, "$.loot_table"));
+                lootTables.Add(Rules.Reference(pending.Encounter, "$.loot_table"));
             }
 
             if (result.Sides.Count > 1)
@@ -494,7 +508,7 @@ public sealed partial class CampaignRunner
                     Definition monster = defeated.Creature.Monster!;
                     if (monster.Json.TryGetProperty("loot_table", out _))
                     {
-                        lootTables.Add(_rules.Reference(monster, "$.loot_table"));
+                        lootTables.Add(Rules.Reference(monster, "$.loot_table"));
                     }
                 }
             }
@@ -502,11 +516,11 @@ public sealed partial class CampaignRunner
             bool deferLoot = pending.Event?.Json.TryGetProperty("defer_loot", out JsonElement deferEl) == true && deferEl.GetBoolean();
             if (deferLoot)
             {
-                _state.PendingLootTables.AddRange(lootTables);
+                State.PendingLootTables.AddRange(lootTables);
             }
             else if (lootTables.Count > 0)
             {
-                Loot.RollLootTables(lootTables, dice, facts);
+                runner.Loot.RollLootTables(lootTables, dice, facts);
             }
         }
 
@@ -525,21 +539,21 @@ public sealed partial class CampaignRunner
                 };
                 if (outcomeField is not null && ambushEl.TryGetProperty(outcomeField, out _))
                 {
-                    next = _rules.Reference(combatEvt, $"$.ambush.{outcomeField}");
+                    next = Rules.Reference(combatEvt, $"$.ambush.{outcomeField}");
                 }
             }
             else
             {
                 next = outcome switch
                 {
-                    FightOutcome.Won => Next(combatEvt, "$.on_win"),
-                    FightOutcome.Undecided => Next(combatEvt, "$.on_draw"),
-                    FightOutcome.Fled => Next(combatEvt, "$.on_flee"),
-                    _ => combatEvt.Json.TryGetProperty("on_lose", out _) ? Next(combatEvt, "$.on_lose") : null,
+                    FightOutcome.Won => runner.Next(combatEvt, "$.on_win"),
+                    FightOutcome.Undecided => runner.Next(combatEvt, "$.on_draw"),
+                    FightOutcome.Fled => runner.Next(combatEvt, "$.on_flee"),
+                    _ => combatEvt.Json.TryGetProperty("on_lose", out _) ? runner.Next(combatEvt, "$.on_lose") : null,
                 };
             }
         }
-        _state.PendingCombat = null;
+        State.PendingCombat = null;
         _combat = null;
         _combatDice = null;
 
@@ -548,7 +562,7 @@ public sealed partial class CampaignRunner
             List<Definition> queued = [];
             foreach (string triggerEventId in triggerEventIds)
             {
-                if (_rules.Find(DefinitionTypes.Event, triggerEventId, out _) is Definition triggerEvt)
+                if (Rules.Find(DefinitionTypes.Event, triggerEventId, out _) is Definition triggerEvt)
                 {
                     queued.Add(triggerEvt);
                 }
@@ -562,62 +576,62 @@ public sealed partial class CampaignRunner
 
             if (queued.Count > 0)
             {
-                _state.PendingEvents.InsertRange(0, queued);
-                DrainPendingEvents(dice, facts);
+                State.PendingEvents.InsertRange(0, queued);
+                runner.DrainPendingEvents(dice, facts);
             }
         }
 
         if (outcome == FightOutcome.Lost && next is null)
         {
-            _state.PendingLootTables.Clear();
-            _state.PendingEvents.Clear();
-            if (_state.Campaign.Json.TryGetProperty("wipe", out JsonElement wipe))
+            State.PendingLootTables.Clear();
+            State.PendingEvents.Clear();
+            if (State.Campaign.Json.TryGetProperty("wipe", out JsonElement wipe))
             {
-                Definition strandedArea = _state.Area;
-                int sx = _state.X;
-                int sy = _state.Y;
+                Definition strandedArea = State.Area;
+                int sx = State.X;
+                int sy = State.Y;
                 List<string> fallen = [];
-                foreach (Character character in _state.Party)
+                foreach (Character character in State.Party)
                 {
-                    _state.Stranded.Add(new StrandedCharacter(character, strandedArea, sx, sy));
+                    State.Stranded.Add(new StrandedCharacter(character, strandedArea, sx, sy));
                     fallen.Add(character.Name);
                 }
 
-                _state.Party.Clear();
+                State.Party.Clear();
                 facts.Add(new StrandedFact(strandedArea.Name, sx, sy, fallen));
                 if (wipe.TryGetProperty("text", out JsonElement wipeText) && wipeText.GetString() is string narration && !string.IsNullOrWhiteSpace(narration))
                 {
                     facts.Add(new TextFact(narration));
                 }
 
-                Definition hubArea = _rules.Reference(_state.Campaign, "$.wipe.area");
+                Definition hubArea = Rules.Reference(State.Campaign, "$.wipe.area");
                 string hubEntry = wipe.GetProperty("entry").GetString()!;
-                ClearPresentation();
-                PlaceAt(_state, hubArea, hubArea.Json.GetProperty("entries").GetProperty(hubEntry));
-                SnapScheduledActors(_state.Area);
-                InitializeHostileActors(_state.Area, dice);
-                facts.Add(new ArrivedFact(hubArea.Name, _state.X, _state.Y, _state.Facing));
+                runner.ClearPresentation();
+                CampaignRunner.PlaceAt(State, hubArea, hubArea.Json.GetProperty("entries").GetProperty(hubEntry));
+                runner.SnapScheduledActors(State.Area);
+                runner.InitializeHostileActors(State.Area, dice);
+                facts.Add(new ArrivedFact(hubArea.Name, State.X, State.Y, State.Facing));
                 if (wipe.TryGetProperty("event", out _))
                 {
-                    next = _rules.Reference(_state.Campaign, "$.wipe.event");
+                    next = Rules.Reference(State.Campaign, "$.wipe.event");
                 }
                 else
                 {
-                    if (CellOf(hubArea, _state.X, _state.Y) is (JsonElement cell, int cellIndex) && cell.TryGetProperty("event", out _))
+                    if (runner.CellOf(hubArea, State.X, State.Y) is (JsonElement cell, int cellIndex) && cell.TryGetProperty("event", out _))
                     {
-                        Definition entryEvent = _rules.Reference(hubArea, $"$.cells[{cellIndex}].event");
-                        RunChain(entryEvent, dice, facts);
+                        Definition entryEvent = Rules.Reference(hubArea, $"$.cells[{cellIndex}].event");
+                        runner.RunChain(entryEvent, dice, facts);
                     }
 
-                    if (NeedsEmptyPartyWipeFallback())
+                    if (runner.NeedsEmptyPartyWipeFallback())
                     {
-                        next = FindWipeFallbackTavern(hubArea);
+                        next = runner.FindWipeFallbackTavern(hubArea);
                     }
                 }
             }
             else
             {
-                _state.Ended = true;
+                State.Ended = true;
                 facts.Add(new EndedFact("The party has fallen."));
             }
         }
@@ -630,22 +644,22 @@ public sealed partial class CampaignRunner
         HashSet<string> syncedShared = new(StringComparer.Ordinal);
         foreach (PendingCombatantSource source in sources.Where(source => source.Side == 0 && source.PartyIndex is int))
         {
-            Character character = _state.Party[source.PartyIndex!.Value];
+            Character character = State.Party[source.PartyIndex!.Value];
             Combatant member = partySide.Members.Single(member => member.Id == source.Id);
             if (member.PendingLevelDelta < 0)
             {
-                CharacterMutations.ApplyAlterLevel(_rules, character, member.PendingLevelDelta, out _);
+                CharacterMutations.ApplyAlterLevel(Rules, character, member.PendingLevelDelta, out _);
             }
 
             foreach ((string stat, decimal delta) in member.PendingStatDeltas)
             {
-                if (delta != 0 && !(_rules.TryTrack(stat, out _, out bool isMax) && isMax))
+                if (delta != 0 && !(Rules.TryTrack(stat, out _, out bool isMax) && isMax))
                 {
-                    CharacterMutations.ApplyAlterStat(_rules, character, stat, delta, out _);
+                    CharacterMutations.ApplyAlterStat(Rules, character, stat, delta, out _);
                 }
             }
 
-            SyncCharacter(character, member.Creature);
+            CampaignRunner.SyncCharacter(character, member.Creature);
             character.Prepared = member.Preparing.Count == 0 ? character.Prepared : member.Prepared.ToList();
 
             foreach (CombatItemCopy copy in member.Items.Where(item => item.IsEquipped).OrderByDescending(item => item.SlotIndex))
@@ -686,11 +700,11 @@ public sealed partial class CampaignRunner
 
                 if (copy.Consumed)
                 {
-                    _state.Inventory.RemoveAt(copy.SlotIndex);
+                    State.Inventory.RemoveAt(copy.SlotIndex);
                 }
                 else
                 {
-                    _state.Inventory.Put(copy.SlotIndex, copy.ToItemCopy());
+                    State.Inventory.Put(copy.SlotIndex, copy.ToItemCopy());
                 }
             }
         }
@@ -698,23 +712,23 @@ public sealed partial class CampaignRunner
 
     private FightMember ToFightMember(PendingFightMember member, string? id)
     {
-        Definition? monster = member.MonsterId is string monsterId ? _rules.Find(DefinitionTypes.Monster, monsterId, out _) : null;
-        Definition? characterClass = member.ClassId is string classId ? _rules.Find(DefinitionTypes.Class, classId, out _) : null;
+        Definition? monster = member.MonsterId is string monsterId ? Rules.Find(DefinitionTypes.Monster, monsterId, out _) : null;
+        Definition? characterClass = member.ClassId is string classId ? Rules.Find(DefinitionTypes.Class, classId, out _) : null;
         return new FightMember(member.Name, member.Side, monster, characterClass, member.Start, member.Max, member.Position, id);
     }
 
     private CombatSetup Setup(Definition? evt)
     {
-        bool antiMagic = IsAntiMagicAtParty();
-        Scope campaignScope = SceneScope();
+        bool antiMagic = runner.IsAntiMagicAtParty();
+        Scope campaignScope = runner.SceneScope();
         if (evt is null)
         {
             return new CombatSetup([], AntiMagic: antiMagic, CampaignScope: campaignScope);
         }
 
         List<Cell?> starts = [];
-        Cell? party = Coordinate(evt, "$.party_start");
-        Cell? monsters = Coordinate(evt, "$.monsters_start");
+        Cell? party = CampaignRunner.Coordinate(evt, "$.party_start");
+        Cell? monsters = CampaignRunner.Coordinate(evt, "$.monsters_start");
         if (party is not null || monsters is not null)
         {
             starts.Add(party);

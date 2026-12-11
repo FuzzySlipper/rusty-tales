@@ -1,3 +1,7 @@
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
+using RustyTales.Core.Domains;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Rusty.Engine.Testing;
@@ -17,6 +21,60 @@ public sealed class CampaignTests
     internal static string SampleCrypt => Path.Combine(Rules.RepositoryRoot, "modules", "sample-crypt");
 
     internal static string Script(string name) => Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures", "scripts", name);
+
+    [Fact]
+    public void ACampaignRunsWithoutTheCombatDomainAndAFightNeedsIt()
+    {
+        using TempModules modules = new();
+        Rules.WriteSmallRuleset(modules);
+        modules.Module("art", "assets");
+        modules.Write("rules/stalemate.json", """
+            { "type": "combat", "id": "stalemate", "name": "Stalemate", "initiative": "1", "initiative_by": "side", "initiative_order": "highest-first",
+              "initiative_each": "combat", "round_seconds": 6, "round_limit": 3, "budget": [ { "id": "turn", "per_turn": 1 } ], "track": "hit_points",
+              "defeated": "self.hit_points <= 0" }
+            """);
+        modules.Write("rules/wait.json", """{ "type": "action", "id": "wait", "name": "Wait", "cost": { "turn": 1 }, "target": "self", "always": [ { "op": "heal", "amount": "0" } ] }""");
+        modules.Write("rules/statue.json", """{ "type": "monster", "id": "statue", "name": "Statue", "tracks": { "hit_points": "5" }, "actions": [ { "action": "wait" } ], "xp": 0 }""");
+        modules.Write("rules/statues.json", """{ "type": "encounter", "id": "statues", "name": "Statues", "monsters": [ { "monster": "statue", "count": "1" } ] }""");
+        modules.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order", "starting": { "warrior": { "gold": "5" } } }""");
+        modules.Write("rules/folk.json", """{ "type": "race", "id": "folk", "name": "Folk", "classes": ["warrior"] }""");
+        string campaign = modules.Module("tale", "campaign", requires: $"{Require("rules", "*")}, {Require("art", "*")}");
+        modules.Write("tale/hall.json", """{ "type": "area", "id": "hall", "name": "Hall", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } }""");
+        modules.Write("tale/campaign.json", """{ "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 } }""");
+        DomainRegistry noCombat = DomainRegistry.Build(
+            [.. TalesDomains.BuiltIn.Where(domain => domain is not CombatDomain)],
+            TalesDomains.DefaultWorld);
+
+        // Without the domain there is no combat event kind and no combat section, and the party explores.
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root], domains: noCombat);
+        Assert.Empty(set.Diagnostics);
+        Assert.DoesNotContain(noCombat.Kinds, kind => kind.Shape.Name == "combat");
+        List<Character> party = ShopTests.Party(modules, campaign, set);
+        CampaignRunner runner = new(set.Rules!, CampaignRunner.NewState(set.Rules!, set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!, party, 1));
+        runner.Begin(DeterministicRandom.Shared);
+        Assert.DoesNotContain(runner.Execute("status", DeterministicRandom.Shared), fact => fact is RefusedFact);
+        Assert.Contains(runner.Execute("forward", DeterministicRandom.Shared), fact => fact is MovedFact);
+        Assert.Null(runner.State.PendingCombat);
+        string saved = SaveFile.ToJson(runner.State, set);
+        using (JsonDocument doc = JsonDocument.Parse(saved))
+        {
+            Assert.False(doc.RootElement.GetProperty("sections").TryGetProperty("combat", out _));
+        }
+
+        List<ModuleDiagnostic> problems = [];
+        CampaignState resumed = SaveFile.Read(System.Text.Encoding.UTF8.GetBytes(saved), "save.json", set, problems)!;
+        Assert.Empty(problems);
+        Assert.Equal(saved, SaveFile.ToJson(resumed, set));
+
+        // Wandering encounters and a camp ambush start fights, so a set without the domain refuses them.
+        modules.Write("tale/wild.json", """{ "type": "area", "id": "wild", "name": "Wild", "map": ["+--+", "|  |", "+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } }, "wandering": { "every": 1, "chance": 1.0, "encounters": [ { "encounter": "rules:statues" } ] } }""");
+        Assert.Contains(ModuleLoader.Load(campaign, [modules.Root], domains: noCombat).Diagnostics, problem => problem.Rule == "area.wandering" && problem.JsonPath == "$.wandering.encounters");
+        Assert.Empty(ModuleLoader.Load(campaign, [modules.Root]).Diagnostics);
+        File.Delete(Path.Combine(modules.Root, "tale", "wild.json"));
+        modules.Write("tale/camp.json", """{ "type": "event", "id": "camp", "kind": "rest", "text": "You camp.", "tracks": ["rules:hit_points"], "ambush": { "chance": 0.5, "encounter": "rules:statues" } }""");
+        Assert.Contains(ModuleLoader.Load(campaign, [modules.Root], domains: noCombat).Diagnostics, problem => problem.Rule == "event.rest" && problem.JsonPath == "$.ambush");
+        Assert.Empty(ModuleLoader.Load(campaign, [modules.Root]).Diagnostics);
+    }
 
     [Fact]
     public void SampleCryptPlaysFromStartToFinish()

@@ -606,7 +606,7 @@ internal static partial class SessionProjection
         }
 
         string presentation = session.CombatPresentation(pending.Combat);
-        RustyTales.Core.Grids.ProjectedBattlefield? projected = runner.ProjectedBattlefieldFor(pending);
+        RustyTales.Core.Grids.ProjectedBattlefield? projected = runner.Fights.ProjectedBattlefieldFor(pending);
         CombatField? field = CombatField.ForPending(rules, pending, projected);
         (int fieldWidth, int fieldDepth) = RustyTales.Presentation.CombatScene.FieldSizeFor(presentation, observation, field);
         Dictionary<string, System.Numerics.Vector3> worldSpots = RustyTales.Presentation.CombatScene.WorldSpotsFor(presentation, observation, field);

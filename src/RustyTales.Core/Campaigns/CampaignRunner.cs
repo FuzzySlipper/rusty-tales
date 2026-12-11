@@ -34,9 +34,7 @@ public sealed partial class CampaignRunner
     private readonly CampaignState _state;
     private RuleSet _rules;
     private readonly Dictionary<Definition, AreaMap> _maps = [];
-    private CombatRunner? _combat;
     private ISpatialWorld? _world;
-    private DiceRoller? _combatDice;
 
     /// <summary>
     /// The default controller for party combatants created by this runner.
@@ -551,7 +549,7 @@ public sealed partial class CampaignRunner
         return facts;
     }
 
-    private void DrainPendingEvents(DiceRoller dice, List<PlayFact> facts)
+    internal void DrainPendingEvents(DiceRoller dice, List<PlayFact> facts)
     {
         while (!_state.Ended && !IsAwaitingInput() && _state.PendingEvents.Count > 0)
         {
@@ -1214,7 +1212,7 @@ public sealed partial class CampaignRunner
         Definition combat = TryPolicyField("combat", out _, out string combatPath)
             ? _rules.Reference(area, combatPath)
             : _rules.OfType(DefinitionTypes.Combat).Single();
-        if (StartFight(null, chosen, combat, dice, facts) is Definition next)
+        if (Fights.StartFight(null, chosen, combat, dice, facts) is Definition next)
         {
             RunChain(next, dice, facts);
         }
@@ -1419,8 +1417,6 @@ public sealed partial class CampaignRunner
                 return Milestone(evt, dice, facts);
             case "improve":
                 return Improve(evt, dice, facts);
-            case "combat":
-                return Fight(evt, dice, facts);
             case string registered when _rules.Domains.FindKind("event", registered) is { Run: { } run }:
                 return (Definition?)run(Context(dice, facts), evt);
             default:
@@ -1649,7 +1645,7 @@ public sealed partial class CampaignRunner
     /// (<paramref name="standing"/> for survivors). Levels that need no
     /// choice come at once; the others wait for a level command.
     /// </summary>
-    private void Award(Definition owner, string path, decimal amount, bool each, List<bool> standing, DiceRoller dice, List<PlayFact> facts)
+    internal void Award(Definition owner, string path, decimal amount, bool each, List<bool> standing, DiceRoller dice, List<PlayFact> facts)
     {
         string? to = _rules.Advancement?.Json.TryGetProperty("experience_to", out JsonElement split) == true ? split.GetString() : null;
         each = each || to == "each";
@@ -1786,7 +1782,7 @@ public sealed partial class CampaignRunner
     /// <summary>The context registered domains run in for this command.</summary>
     private CampaignContext Context(DiceRoller dice, List<PlayFact> facts) => new(this, dice, facts);
 
-    private bool NeedsEmptyPartyWipeFallback() =>
+    internal bool NeedsEmptyPartyWipeFallback() =>
         _state.Party.Count == 0
         && !_state.Ended
         && _state.PendingMenu is null
@@ -1802,7 +1798,7 @@ public sealed partial class CampaignRunner
         }
     }
 
-    private Definition? FindWipeFallbackTavern(Definition hubArea)
+    internal Definition? FindWipeFallbackTavern(Definition hubArea)
     {
         if (hubArea.Json.TryGetProperty("cells", out JsonElement cells))
         {
@@ -1825,7 +1821,7 @@ public sealed partial class CampaignRunner
             .FirstOrDefault(evt => evt.Json.GetProperty("kind").GetString() == "tavern");
     }
 
-    private static Cell? Coordinate(Definition owner, string path)
+    internal static Cell? Coordinate(Definition owner, string path)
     {
         if (!owner.Json.TryGetProperty(path[2..], out JsonElement coordinate))
         {
@@ -2349,7 +2345,7 @@ public sealed partial class CampaignRunner
         return map;
     }
 
-    private static void PlaceAt(CampaignState state, Definition area, JsonElement entry)
+    internal static void PlaceAt(CampaignState state, Definition area, JsonElement entry)
     {
         state.PendingLootTables.Clear();
         state.Area = area;

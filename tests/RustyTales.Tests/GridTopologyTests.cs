@@ -331,7 +331,7 @@ public sealed class GridTopologyTests
 
         Definition bridgeEvent = rules.Find(DefinitionTypes.Event, "ultima-vale:bridge_ambush", out _)!;
         runner.RunEvent(bridgeEvent, DeterministicRandom.Shared);
-        CombatObservation? bridgeObs = runner.ObserveCombat(DeterministicRandom.Shared);
+        CombatObservation? bridgeObs = runner.Fights.ObserveCombat(DeterministicRandom.Shared);
         Assert.NotNull(bridgeObs);
         Assert.Equal(CombatPhase.AwaitingAction, bridgeObs!.Phase);
         Assert.NotNull(bridgeObs.PendingDecision);
@@ -359,7 +359,7 @@ public sealed class GridTopologyTests
         Assert.NotNull(barrowRunner.State.PendingCombat!.AreaOrigin);
         Assert.Equal("ultima-vale:barrow", barrowRunner.State.PendingCombat.AreaOrigin!.Value.AreaId);
 
-        ProjectedBattlefield? projected = barrowRunner.ProjectedBattlefieldFor(barrowRunner.State.PendingCombat);
+        ProjectedBattlefield? projected = barrowRunner.Fights.ProjectedBattlefieldFor(barrowRunner.State.PendingCombat);
         Assert.NotNull(projected);
         Assert.True(projected!.Terrain.ContainsKey(new Cell(5, 1)));
         Assert.False(projected.Terrain.ContainsKey(new Cell(5, 2))); // 1-tile doorway chokepoint!
@@ -374,11 +374,11 @@ public sealed class GridTopologyTests
         Assert.Equal(barrowRunner.State.PendingCombat.AreaOrigin, loaded!.PendingCombat?.AreaOrigin);
 
         CampaignRunner resumed = new(rules, loaded) { DefaultCombatControl = CombatControlMode.Manual };
-        ProjectedBattlefield? resumedProjected = resumed.ProjectedBattlefieldFor(loaded.PendingCombat!);
+        ProjectedBattlefield? resumedProjected = resumed.Fights.ProjectedBattlefieldFor(loaded.PendingCombat!);
         Assert.NotNull(resumedProjected);
         Assert.Equal(projected.Terrain.Count, resumedProjected!.Terrain.Count);
 
-        CombatObservation? barrowObs = resumed.ObserveCombat(DeterministicRandom.Shared);
+        CombatObservation? barrowObs = resumed.Fights.ObserveCombat(DeterministicRandom.Shared);
         Assert.NotNull(barrowObs);
         Assert.Equal(CombatPhase.AwaitingAction, barrowObs!.Phase);
         CombatActionChoice barrowMove = barrowObs.PendingDecision!.Actions.First(a => a.IsMoveAction);

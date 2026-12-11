@@ -833,19 +833,19 @@ public sealed class AuthoredTacticsTests
 
             runner.Execute("forward", new EngineRandom(engine.Random));
             Assert.NotNull(state.PendingCombat);
-            CombatObservation waiting = Assert.IsType<CombatObservation>(runner.Combat);
+            CombatObservation waiting = Assert.IsType<CombatObservation>(runner.Fights.Current);
             Assert.Equal(CombatPhase.AwaitingAction, waiting.Phase);
             CombatantObservation ivyView = Assert.Single(waiting.Combatants, member => member.Name == ivy.Name);
             Assert.Equal(CombatControlMode.Automatic, ivyView.Controller);
             Assert.Equal(fontBefore, ivyView.Tracks["font"]);
 
-            CampaignCombatCommandResult manualResult = runner.SetCombatController(ivyView.Id, CombatControlMode.Manual, new EngineRandom(engine.Random));
+            CampaignCombatCommandResult manualResult = runner.Fights.SetCombatController(ivyView.Id, CombatControlMode.Manual, new EngineRandom(engine.Random));
             Assert.True(manualResult.Accepted, manualResult.Reason);
             CombatantObservation ivyManual = Assert.Single(manualResult.Observation.Combatants, member => member.Id == ivyView.Id);
             Assert.Equal(CombatControlMode.Manual, ivyManual.Controller);
             Assert.Equal(fontBefore, ivyManual.Tracks["font"]);
 
-            CampaignCombatCommandResult switchResult = runner.SetCombatController(ivyView.Id, CombatControlMode.Automatic, new EngineRandom(engine.Random));
+            CampaignCombatCommandResult switchResult = runner.Fights.SetCombatController(ivyView.Id, CombatControlMode.Automatic, new EngineRandom(engine.Random));
             Assert.True(switchResult.Accepted, switchResult.Reason);
             Assert.Equal(CombatControlMode.Automatic, switchResult.Observation.Combatants.Single(member => member.Id == ivyView.Id).Controller);
             Assert.Equal(fontBefore, switchResult.Observation.Combatants.Single(member => member.Id == ivyView.Id).Tracks["font"]);
@@ -853,7 +853,7 @@ public sealed class AuthoredTacticsTests
             List<PlayFact> facts = [.. switchResult.Facts];
             while (state.PendingCombat is not null)
             {
-                CombatObservation observation = Assert.IsType<CombatObservation>(runner.Combat);
+                CombatObservation observation = Assert.IsType<CombatObservation>(runner.Fights.Current);
                 List<string> manualParty = observation.Combatants
                     .Where(member => member.Side == 0 && member.Controller == CombatControlMode.Manual && !member.Defeated)
                     .Select(member => member.Id)
@@ -861,7 +861,7 @@ public sealed class AuthoredTacticsTests
                 Assert.NotEmpty(manualParty);
                 foreach (string actorId in manualParty)
                 {
-                    CampaignCombatCommandResult result = runner.SetCombatController(actorId, CombatControlMode.Automatic, new EngineRandom(engine.Random));
+                    CampaignCombatCommandResult result = runner.Fights.SetCombatController(actorId, CombatControlMode.Automatic, new EngineRandom(engine.Random));
                     Assert.True(result.Accepted, result.Reason);
                     facts.AddRange(result.Facts);
                     if (state.PendingCombat is null)
@@ -932,12 +932,12 @@ public sealed class AuthoredTacticsTests
                 Assert.Empty(problems);
                 Assert.NotNull(state);
                 CampaignRunner runner = new(installed.Rules!, state!);
-                Assert.NotNull(runner.ObserveCombat(new EngineRandom(engine.Random)));
+                Assert.NotNull(runner.Fights.ObserveCombat(new EngineRandom(engine.Random)));
 
                 List<PlayFact> facts = [];
                 while (state!.PendingCombat is not null)
                 {
-                    CombatObservation observation = Assert.IsType<CombatObservation>(runner.Combat);
+                    CombatObservation observation = Assert.IsType<CombatObservation>(runner.Fights.Current);
                     List<string> manualParty = observation.Combatants
                         .Where(member => member.Side == 0 && member.Controller == CombatControlMode.Manual && !member.Defeated)
                         .Select(member => member.Id)
@@ -945,7 +945,7 @@ public sealed class AuthoredTacticsTests
                     Assert.NotEmpty(manualParty);
                     foreach (string actorId in manualParty)
                     {
-                        CampaignCombatCommandResult result = runner.SetCombatController(actorId, CombatControlMode.Automatic, new EngineRandom(engine.Random));
+                        CampaignCombatCommandResult result = runner.Fights.SetCombatController(actorId, CombatControlMode.Automatic, new EngineRandom(engine.Random));
                         Assert.True(result.Accepted, result.Reason);
                         facts.AddRange(result.Facts);
                         if (state.PendingCombat is null)

@@ -509,6 +509,23 @@ its `event.spell-reward` check. It has no state: what a character knows and
 has prepared is saved with the character. `ApplyFieldUtilities`, which item
 use shares, stays on the runner. Without the domain nothing takes `cast`.
 
+The campaign side of turn fights is `CombatDomain` in `Domains/Combat/`.
+`Fights` starts a fight from a combat event, a wandering encounter or a camp
+ambush (`StartFight` builds the sides, giving the party the rows of its
+formation), holds the waiting `CombatRunner` behind the typed API the hosts
+call (`runner.Fights`: `ObserveCombat`, `SubmitCombat`,
+`SetCombatController`, `StepCombatAutomatically`, `ProjectedBattlefieldFor`),
+restores a saved one and finishes it (`CompleteCombat`: outcomes, loot,
+experience, the party's tracks). The domain registers the `combat` event kind
+and its `event.combat` check, and saves the `combat` section (version 1:
+`sequence`, how many fights the campaign has started, each drawing from its
+own random scope, and `pending`, the waiting fight with its continuation).
+`FightSave` reads that section and refuses a save whose fight would not
+resume; `SaveFile` keeps the checks against the party and the other waits.
+The fight itself, its rows and reach, is `Combat/`'s. Without the domain a
+set may not use wandering encounters or camp ambushes (`area.wandering`,
+`event.rest`), and `PendingCombat` is always null.
+
 ### Real-time tactics
 
 `TacticsDomain` (`Domains/Tactics/`) is the real-time tactical domain on the
@@ -686,7 +703,7 @@ without one, such as a single avatar, has no ranks and none of this.
   strikeable members stand ahead in its file); without a formation every
   member is at depth 0. A
   turn-based fight whose combat sets `front_row_size` gives the party the
-  rows of their ranks (`CampaignRunner.StartFight`: rank 0 is row 1); the
+  rows of their ranks (`Fights.StartFight`: rank 0 is row 1); the
   count still lays out the other sides.
 - Facts: `formation` (positions, who each approach strikes, exposed approaches, a draft's
   moves) and `formation_change` (started, done, cancelled). The `formation`

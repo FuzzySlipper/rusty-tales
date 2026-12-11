@@ -720,7 +720,7 @@ public sealed class StepEventsRecipesAndTriggersTests
         runner.Execute("east", DeterministicRandom.Shared);
         Assert.NotNull(runner.State.PendingCombat);
 
-        CombatObservation obs0 = runner.ObserveCombat(DeterministicRandom.Shared)!;
+        CombatObservation obs0 = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
         CombatField field0 = CombatField.ForPending(set.Rules!, runner.State.PendingCombat!)!;
         Assert.False(field0.Passable(new Cell(2, 1)));
 
@@ -729,7 +729,7 @@ public sealed class StepEventsRecipesAndTriggersTests
         string actorId = decision.ActorId;
         CombatActionChoice moveChoice = decision.Actions.Single(a => a.ActionId.EndsWith(":step_move", StringComparison.Ordinal));
 
-        CampaignCombatCommandResult moveRes = runner.SubmitCombat(
+        CampaignCombatCommandResult moveRes = runner.Fights.SubmitCombat(
             new CombatCommand.UseAction(actorId, moveChoice.Id, [], [new Cell(1, 1)]),
             DeterministicRandom.Shared);
         Assert.True(moveRes.Accepted, moveRes.Reason);
@@ -744,12 +744,12 @@ public sealed class StepEventsRecipesAndTriggersTests
         Assert.Empty(saveProblems);
         CampaignRunner restored = new(set.Rules!, restoredState);
 
-        CombatObservation restoredObs = restored.ObserveCombat(DeterministicRandom.Shared)!;
+        CombatObservation restoredObs = restored.Fights.ObserveCombat(DeterministicRandom.Shared)!;
         Assert.Contains(new Cell(2, 1), restoredObs.OpenedCells);
         Assert.True(CombatField.ForPending(set.Rules!, restored.State.PendingCombat!)!.Passable(new Cell(2, 1)));
 
         // Hand control to Automatic so the party walks through the opened gap (2,1) and defeats the golem!
-        CampaignCombatCommandResult finishRes = restored.SetCombatController(actorId, CombatControlMode.Automatic, DeterministicRandom.Shared);
+        CampaignCombatCommandResult finishRes = restored.Fights.SetCombatController(actorId, CombatControlMode.Automatic, DeterministicRandom.Shared);
         Assert.True(finishRes.Accepted, finishRes.Reason);
         Assert.Null(restored.State.PendingCombat);
         Assert.Contains(finishRes.Facts.OfType<FightFact>(), f => f.Outcome == FightOutcome.Won);
@@ -1136,14 +1136,14 @@ public sealed class StepEventsRecipesAndTriggersTests
         runner.Execute("east", DeterministicRandom.Shared);
         Assert.NotNull(runner.State.PendingCombat);
 
-        CombatObservation beforeObs = runner.ObserveCombat(DeterministicRandom.Shared)!;
+        CombatObservation beforeObs = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
         CombatField beforeField = CombatField.ForPending(set.Rules!, runner.State.PendingCombat!)!;
         string fightKey = runner.State.PendingCombat!.Continuation.RandomScope!;
 
         // Step onto (1,1) to open wall (2,1).
         CombatDecision decision = beforeObs.PendingDecision!;
         CombatActionChoice moveChoice = decision.Actions.Single(a => a.ActionId.EndsWith(":step_move", StringComparison.Ordinal));
-        CampaignCombatCommandResult afterMove = runner.SubmitCombat(
+        CampaignCombatCommandResult afterMove = runner.Fights.SubmitCombat(
             new CombatCommand.UseAction(decision.ActorId, moveChoice.Id, [], [new Cell(1, 1)]),
             DeterministicRandom.Shared);
         Assert.True(afterMove.Accepted, afterMove.Reason);
@@ -1156,7 +1156,7 @@ public sealed class StepEventsRecipesAndTriggersTests
         CampaignState reloadedState = SaveFile.Read(Encoding.UTF8.GetBytes(saved), "tactical-wall.json", set, saveProblems)!;
         Assert.Empty(saveProblems);
         CampaignRunner reloaded = new(set.Rules!, reloadedState);
-        CombatObservation reloadedObs = reloaded.ObserveCombat(DeterministicRandom.Shared)!;
+        CombatObservation reloadedObs = reloaded.Fights.ObserveCombat(DeterministicRandom.Shared)!;
         CombatField reloadedField = CombatField.ForPending(set.Rules!, reloaded.State.PendingCombat!)!;
 
         // Also build a tilemap-backed tactical floor (same 5x3 layout with '#' at (2,0), (2,1), (2,2)) to verify tilemap wall replacement!
@@ -1341,16 +1341,16 @@ public sealed class StepEventsRecipesAndTriggersTests
         Assert.NotNull(runner.State.PendingCombat);
 
         // Move onto (1,1) then (1,0) in one path: fires BOTH Trigger 1 (trigger_menu + opens (2,1)) and Trigger 2 (second_trigger_evt)!
-        CombatObservation obs0 = runner.ObserveCombat(DeterministicRandom.Shared)!;
+        CombatObservation obs0 = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
         string actorId = obs0.PendingDecision!.ActorId;
         CombatActionChoice move0 = obs0.PendingDecision.Actions.Single(a => a.ActionId.EndsWith(":step_move", StringComparison.Ordinal));
-        CampaignCombatCommandResult step1 = runner.SubmitCombat(
+        CampaignCombatCommandResult step1 = runner.Fights.SubmitCombat(
             new CombatCommand.UseAction(actorId, move0.Id, [], [new Cell(1, 1), new Cell(1, 0)]),
             DeterministicRandom.Shared);
         Assert.True(step1.Accepted, step1.Reason);
 
         // Hand control to Automatic: Aurelia steps through (2,1) (triggering second_plate!) and defeats the golem.
-        CampaignCombatCommandResult finish = runner.SetCombatController(actorId, CombatControlMode.Automatic, DeterministicRandom.Shared);
+        CampaignCombatCommandResult finish = runner.Fights.SetCombatController(actorId, CombatControlMode.Automatic, DeterministicRandom.Shared);
         Assert.True(finish.Accepted, finish.Reason);
         Assert.Null(runner.State.PendingCombat);
 

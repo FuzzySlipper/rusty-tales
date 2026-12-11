@@ -170,7 +170,7 @@ public sealed class CombatFormationTests
 
         // The fight has rows (front_row_size 2), but the party's come from its ranks, not its order; the imps keep the count's.
         runner.Execute("east", DeterministicRandom.Shared);
-        CombatObservation obs = runner.ObserveCombat(DeterministicRandom.Shared)!;
+        CombatObservation obs = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
         Assert.Equal(1, obs.Combatants.Single(c => c.Name == "Mage2").Row);
         Assert.Equal(2, obs.Combatants.Single(c => c.Name == "Mage1").Row);
         Assert.Equal(3, obs.Combatants.Single(c => c.Name == "Front1").Row);
@@ -240,7 +240,7 @@ public sealed class CombatFormationTests
         // Enter combat: Front1 & Front2 are row 1, Mage1 & Mage2 are row 2.
         CampaignRunner combatRunner = new(rules, loaded) { DefaultCombatControl = CombatControlMode.Manual };
         combatRunner.Execute("east", DeterministicRandom.Shared);
-        CombatObservation obs = combatRunner.ObserveCombat(DeterministicRandom.Shared)!;
+        CombatObservation obs = combatRunner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
         Assert.Equal(1, obs.Combatants.Single(c => c.Name == "Front1").Row);
         Assert.Equal(1, obs.Combatants.Single(c => c.Name == "Front2").Row);
         Assert.Equal(2, obs.Combatants.Single(c => c.Name == "Mage1").Row);
@@ -249,10 +249,10 @@ public sealed class CombatFormationTests
         // Front1 and Front2 wait; Mage1 (row 2) cannot offer Melee (available: self.row == 1)!
         CombatDecision d1 = obs.PendingDecision!;
         CombatActionChoice wait1 = d1.Actions.Single(a => a.Name == "Wait");
-        obs = combatRunner.SubmitCombat(new CombatCommand.UseAction(d1.ActorId, wait1.Id, [d1.ActorId]), DeterministicRandom.Shared).Observation;
+        obs = combatRunner.Fights.SubmitCombat(new CombatCommand.UseAction(d1.ActorId, wait1.Id, [d1.ActorId]), DeterministicRandom.Shared).Observation;
         CombatDecision d2 = obs.PendingDecision!;
         CombatActionChoice wait2 = d2.Actions.Single(a => a.Name == "Wait");
-        obs = combatRunner.SubmitCombat(new CombatCommand.UseAction(d2.ActorId, wait2.Id, [d2.ActorId]), DeterministicRandom.Shared).Observation;
+        obs = combatRunner.Fights.SubmitCombat(new CombatCommand.UseAction(d2.ActorId, wait2.Id, [d2.ActorId]), DeterministicRandom.Shared).Observation;
 
         CombatDecision d3 = obs.PendingDecision!;
         Assert.Equal(obs.Combatants.Single(c => c.Name == "Mage1").Id, d3.ActorId);
@@ -265,7 +265,7 @@ public sealed class CombatFormationTests
         {
             CombatDecision d = obs.PendingDecision!;
             CombatActionChoice wait = d.Actions.Single(a => a.Name == "Wait");
-            obs = combatRunner.SubmitCombat(new CombatCommand.UseAction(d.ActorId, wait.Id, [d.ActorId]), DeterministicRandom.Shared).Observation;
+            obs = combatRunner.Fights.SubmitCombat(new CombatCommand.UseAction(d.ActorId, wait.Id, [d.ActorId]), DeterministicRandom.Shared).Observation;
             if (obs.Combatants.Single(c => c.Name == "Front1").Defeated
                 && obs.Combatants.Single(c => c.Name == "Front2").Defeated)
             {
@@ -417,10 +417,10 @@ public sealed class CombatFormationTests
         runner.Execute("east", DeterministicRandom.Shared);
 
         // Advance until Necromancer takes its Round 1 summon turn (hero ends turn if hero acts first).
-        CombatObservation obs = runner.ObserveCombat(DeterministicRandom.Shared)!;
+        CombatObservation obs = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
         for (int i = 0; i < 4 && obs.Phase == CombatPhase.AwaitingAction && !obs.Combatants.Any(c => c.Summoned); i++)
         {
-            obs = runner.SubmitCombat(new CombatCommand.EndTurn(obs.PendingDecision!.ActorId), DeterministicRandom.Shared).Observation;
+            obs = runner.Fights.SubmitCombat(new CombatCommand.EndTurn(obs.PendingDecision!.ActorId), DeterministicRandom.Shared).Observation;
         }
 
         List<CombatantObservation> summoned = obs.Combatants.Where(c => c.Summoned).ToList();
@@ -442,7 +442,7 @@ public sealed class CombatFormationTests
         Assert.Empty(saveProblems);
 
         CampaignRunner resumed = new(rules, restored);
-        CombatObservation restoredObs = resumed.ObserveCombat(DeterministicRandom.Shared)!;
+        CombatObservation restoredObs = resumed.Fights.ObserveCombat(DeterministicRandom.Shared)!;
         List<CombatantObservation> restoredSummoned = restoredObs.Combatants.Where(c => c.Summoned).ToList();
         Assert.Equal(2, restoredSummoned.Count);
         Assert.All(restoredSummoned, s => Assert.NotNull(s.Position));
@@ -453,7 +453,7 @@ public sealed class CombatFormationTests
             .ToList();
         Assert.Equal(restoredCells.Count, restoredCells.Distinct().Count());
 
-        CampaignCombatCommandResult finish = resumed.SetCombatController(restoredObs.PendingDecision!.ActorId, CombatControlMode.Automatic, DeterministicRandom.Shared);
+        CampaignCombatCommandResult finish = resumed.Fights.SetCombatController(restoredObs.PendingDecision!.ActorId, CombatControlMode.Automatic, DeterministicRandom.Shared);
         Assert.True(finish.Accepted);
         Assert.Equal(CombatPhase.Ended, finish.Observation.Phase);
         Assert.Null(restored.PendingCombat);
@@ -543,7 +543,7 @@ public sealed class CombatFormationTests
         runner.Execute("east", DeterministicRandom.Shared);
 
         // Round 1: Caller acts first (power 20 > 10) and tries count=2 on a 3x1 grid with only 1 free cell ([1,0]).
-        CombatObservation obs1 = runner.ObserveCombat(DeterministicRandom.Shared)!;
+        CombatObservation obs1 = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
         Assert.Equal(CombatPhase.AwaitingAction, obs1.Phase);
         List<CombatantObservation> r1Summoned = obs1.Combatants.Where(c => c.Summoned).ToList();
         Assert.Single(r1Summoned);
@@ -555,7 +555,7 @@ public sealed class CombatFormationTests
         Assert.Equal(3, r1Cells.Distinct().Count());
 
         // End hero's Round 1 turn -> Round 2 Caller tries count=1 on the now completely full 3-cell grid!
-        CombatObservation obs2 = runner.SubmitCombat(new CombatCommand.EndTurn(obs1.PendingDecision!.ActorId), DeterministicRandom.Shared).Observation;
+        CombatObservation obs2 = runner.Fights.SubmitCombat(new CombatCommand.EndTurn(obs1.PendingDecision!.ActorId), DeterministicRandom.Shared).Observation;
         Assert.Equal(CombatPhase.AwaitingAction, obs2.Phase);
         List<CombatantObservation> r2Summoned = obs2.Combatants.Where(c => c.Summoned).ToList();
         Assert.Single(r2Summoned);
@@ -572,7 +572,7 @@ public sealed class CombatFormationTests
         CampaignState restored = SaveFile.Read(Encoding.UTF8.GetBytes(midSave), "tight-summon.json", set, saveProblems)!;
         Assert.Empty(saveProblems);
         CampaignRunner resumed = new(rules, restored);
-        CombatObservation restoredObs = resumed.ObserveCombat(DeterministicRandom.Shared)!;
+        CombatObservation restoredObs = resumed.Fights.ObserveCombat(DeterministicRandom.Shared)!;
         Assert.Single(restoredObs.Combatants, c => c.Summoned);
         List<Cell> restoredCells = restoredObs.Combatants.Where(c => !c.Defeated && c.Position is not null).Select(c => c.Position!.Value).ToList();
         Assert.Equal(3, restoredCells.Count);
@@ -654,7 +654,7 @@ public sealed class CombatFormationTests
         runner.Begin(DeterministicRandom.Shared);
         runner.Execute("east", DeterministicRandom.Shared);
 
-        CombatObservation obs = runner.ObserveCombat(DeterministicRandom.Shared)!;
+        CombatObservation obs = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
         List<CombatantObservation> foes = obs.Combatants.Where(c => c.Side == 1).ToList();
         Assert.Equal(4, foes.Count);
         Assert.All(foes, f => Assert.False(f.Identified));
@@ -667,7 +667,7 @@ public sealed class CombatFormationTests
         for (int round = 0; round < 2 && obs.PendingDecision is CombatDecision waitDec; round++)
         {
             CombatActionChoice wait = waitDec.Actions.Single(a => a.Name == "Wait");
-            obs = runner.SubmitCombat(new CombatCommand.UseAction(waitDec.ActorId, wait.Id, [waitDec.ActorId]), DeterministicRandom.Shared).Observation;
+            obs = runner.Fights.SubmitCombat(new CombatCommand.UseAction(waitDec.ActorId, wait.Id, [waitDec.ActorId]), DeterministicRandom.Shared).Observation;
         }
 
         Assert.Contains(obs.Facts.OfType<SpentFact>(), f => f.Who.StartsWith("Hooded Figure", StringComparison.Ordinal));
@@ -679,7 +679,7 @@ public sealed class CombatFormationTests
         // Cast Reveal All (identify_enemies scope: all) and verify all enemy groups reveal their true names.
         CombatDecision decision = obs.PendingDecision!;
         CombatActionChoice reveal = decision.Actions.Single(a => a.Name == "Reveal All");
-        CombatCommandResult revealed = runner.SubmitCombat(new CombatCommand.UseAction(decision.ActorId, reveal.Id, [decision.ActorId]), DeterministicRandom.Shared).ToCombatResult();
+        CombatCommandResult revealed = runner.Fights.SubmitCombat(new CombatCommand.UseAction(decision.ActorId, reveal.Id, [decision.ActorId]), DeterministicRandom.Shared).ToCombatResult();
         Assert.True(revealed.Accepted);
         Assert.All(revealed.Observation.Combatants.Where(c => c.Side == 1), f => Assert.True(f.Identified));
         Assert.Contains(revealed.Observation.Combatants, c => c.Name.StartsWith("Goblin", StringComparison.Ordinal));
@@ -693,7 +693,7 @@ public sealed class CombatFormationTests
         CampaignState loaded = SaveFile.Read(Encoding.UTF8.GetBytes(saveJson), "id-save.json", set, saveProblems)!;
         Assert.Empty(saveProblems);
         CampaignRunner resumed = new(rules, loaded);
-        Assert.All(resumed.ObserveCombat(DeterministicRandom.Shared)!.Combatants.Where(c => c.Side == 1), f => Assert.True(f.Identified));
+        Assert.All(resumed.Fights.ObserveCombat(DeterministicRandom.Shared)!.Combatants.Where(c => c.Side == 1), f => Assert.True(f.Identified));
     }
 
     [Fact]
@@ -741,7 +741,7 @@ public sealed class CombatFormationTests
         IReadOnlyList<PlayFact> moveFacts = runner.Execute("east", DeterministicRandom.Shared);
         Assert.NotNull(state.PendingCombat);
 
-        CombatObservation obs = runner.ObserveCombat(DeterministicRandom.Shared)!;
+        CombatObservation obs = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
         CombatantObservation frontHero = obs.Combatants.Single(c => c.Name == "Kira");
         CombatantObservation backHero = obs.Combatants.Single(c => c.Name == "Sora");
         Assert.Equal(1, frontHero.Row);

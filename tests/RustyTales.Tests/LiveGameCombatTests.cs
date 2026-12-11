@@ -1,3 +1,4 @@
+using RustyTales.Core.Domains;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Rusty.Engine;
@@ -67,7 +68,7 @@ public sealed class LiveGameCombatTests
             {
                 CombatObservation observation = Assert.IsType<CombatObservation>(session.Combat);
                 CombatDecision decision = Assert.IsType<CombatDecision>(observation.PendingDecision);
-                if (session.Runner.State.CombatSequence == 2)
+                if (CombatDomain.StateOf(session.Runner.State.Domains).Sequence == 2)
                 {
                     reachedSecond = true;
                     Assert.Equal("tale:fight2", session.Runner.State.PendingCombat.Event.QualifiedId);

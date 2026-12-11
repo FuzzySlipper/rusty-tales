@@ -179,7 +179,7 @@ public sealed class ExplorationStepTests
         // Combat inside anti-magic cell blocks combat spell (spark), while mundane Strike remains legal!
         Definition amFight = rules.Find(DefinitionTypes.Event, "tale:am_fight", out _)!;
         runner.RunEvent(amFight, DeterministicRandom.Shared);
-        CombatObservation obs = runner.ObserveCombat(DeterministicRandom.Shared)!;
+        CombatObservation obs = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
         Assert.Equal(CombatPhase.AwaitingAction, obs.Phase);
         Assert.DoesNotContain(obs.PendingDecision!.Actions, a => a.SpellId is not null);
         Assert.Contains(obs.PendingDecision.UnavailableActions!, u => u.SpellId == "rules:spark" && u.Reason.Contains("anti-magic"));
@@ -398,8 +398,8 @@ public sealed class ExplorationStepTests
 
         // Finish the restored wandering fight automatically and verify clean return to exploration.
         CampaignRunner resumed = new(rules, restored);
-        CombatObservation obs = resumed.ObserveCombat(DeterministicRandom.Shared)!;
-        CampaignCombatCommandResult finish = resumed.SetCombatController(obs.PendingDecision!.ActorId, CombatControlMode.Automatic, DeterministicRandom.Shared);
+        CombatObservation obs = resumed.Fights.ObserveCombat(DeterministicRandom.Shared)!;
+        CampaignCombatCommandResult finish = resumed.Fights.SetCombatController(obs.PendingDecision!.ActorId, CombatControlMode.Automatic, DeterministicRandom.Shared);
         Assert.True(finish.Accepted);
         Assert.Equal(CombatPhase.Ended, finish.Observation.Phase);
         Assert.Null(restored.PendingCombat);

@@ -109,28 +109,6 @@ public static class EventTypes
         ],
         """{ "type": "event", "id": "ask_bard", "kind": "ask", "speaker": "Iolo", "text": "What wouldst thou ask?", "suggested": ["name", "job"], "topics": [{ "keywords": ["name"], "text": "Iolo: I am Iolo, keeper of the [mantra]." }, { "keywords": ["mantra"], "text": "Iolo: The mantra is MU." }], "bye_text": "Iolo: Farewell!" }""");
 
-    public static DefinitionType Combat { get; } = new(
-        "combat",
-        "Fights an encounter with the ruleset's combat loop. The party keeps the damage it takes.",
-        [
-            new("encounter", new ReferenceKind("encounter"), true, "The monsters."),
-            new("combat", new ReferenceKind("combat"), false, "The combat definition; needed only when the module set has more than one."),
-            new("party_start", new ListKind(new IntegerKind(), 2), false, "On a combat field, the party's starting cell [x, y]; members deploy outward from it. Without it, the combat definition chooses the party's edge."),
-            new("monsters_start", new ListKind(new IntegerKind(), 2), false, "On a combat field, the monsters' starting cell [x, y]; members deploy outward from it. Without it, the combat definition chooses the monsters' edge."),
-            new("surprise", new EnumKind(["party", "monsters"]), false, "The side that starts surprised, instead of rolling the combat definition's surprise; one round unless surprise_rounds says otherwise."),
-            new("surprise_rounds", new IntegerKind(), false, "How many rounds the side named by surprise loses; at least 1."),
-            new("on_win", new ReferenceKind("event"), false, "The event after a win."),
-            new("on_lose", new ReferenceKind("event"), false, "The event after a loss; without it, the adventure ends."),
-            new("on_draw", new ReferenceKind("event"), false, "The event when neither side wins within the combat's round limit; without it, the chain ends and play goes on."),
-            new("on_flee", new ReferenceKind("event"), false, "The event after either side flees, whether by a flee action, a flee rule or (when flee_on_draw is true) the round limit."),
-            new("flee_on_draw", new BooleanKind(), false, "Treat an undecided fight at its round limit as a flee outcome and use on_flee."),
-            new("defer_loot", new BooleanKind(), false, "If true, encounter and defeated-monster loot_table drops are deferred instead of awarded immediately on win, so a downstream treasure event with from_combat: true (such as a trapped chest) claims them."),
-            Picture,
-            Sound,
-            Music,
-        ],
-        """{ "type": "event", "id": "guards", "kind": "combat", "encounter": "classic:crypt_guard", "music": "crypt-art:battle", "on_win": "loot" }""");
-
     public static DefinitionType Set { get; } = new(
         "set",
         "Sets a campaign variable.",
@@ -273,7 +251,7 @@ public static class EventTypes
         [new("text", new TextKind(), true, "The closing text.")],
         """{ "type": "event", "id": "victory", "kind": "end", "text": "The crypt is quiet at last." }""");
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Text, Perception, Check, Effect, Menu, Ask, Combat, Set, MoveActor, Branch, Teleport, Treasure, Experience, Pay, Milestone, Improve, Join, Dismiss, End];
+    public static IReadOnlyList<DefinitionType> All { get; } = [Text, Perception, Check, Effect, Menu, Ask, Set, MoveActor, Branch, Teleport, Treasure, Experience, Pay, Milestone, Improve, Join, Dismiss, End];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(kind => kind.Name == name);
 }

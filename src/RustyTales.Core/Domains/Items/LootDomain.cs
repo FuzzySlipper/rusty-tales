@@ -25,7 +25,7 @@ public sealed class LootDomain : ITalesDomain
     /// <summary>The owed loot tables, saved.</summary>
     public static LootSection Section { get; } = new();
 
-        /// <summary>A loot table: currency and weighted item, sub-table or nothing entries.</summary>
+    /// <summary>A loot table: currency and weighted item, sub-table or nothing entries.</summary>
     public static DefinitionType Type { get; } = new(
         "loot-table",
         "A reusable weighted reward table rolling currency expressions and weighted item or nested sub-table drops. Referenced by monsters, encounters and treasure events.",

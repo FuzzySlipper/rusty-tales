@@ -324,7 +324,7 @@ public sealed class ItemInstanceTests
         runner.Begin(DeterministicRandom.Shared);
         runner.Execute("forward", DeterministicRandom.Shared);
 
-        CombatObservation obs = runner.ObserveCombat(DeterministicRandom.Shared)!;
+        CombatObservation obs = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
         Assert.Equal(CombatPhase.AwaitingAction, obs.Phase);
         CombatDecision decision1 = obs.PendingDecision!;
 
@@ -335,7 +335,7 @@ public sealed class ItemInstanceTests
         string enemyId = staffChoice.Targets[0].Id;
 
         // Hero 1 invokes decaying_staff (100% decay_chance -> decays into plain_staff immediately).
-        CampaignCombatCommandResult step1 = runner.SubmitCombat(
+        CampaignCombatCommandResult step1 = runner.Fights.SubmitCombat(
             new CombatCommand.UseAction(decision1.ActorId, staffChoice.Id, [enemyId]),
             DeterministicRandom.Shared);
         Assert.True(step1.Accepted);
@@ -349,12 +349,12 @@ public sealed class ItemInstanceTests
         CampaignRunner resumed = new(rules, restoredState) { DefaultCombatControl = CombatControlMode.Manual };
 
         // Hero 2's turn after reload: uses shared combat_tonic on Hero 1, consuming it from the shared pack.
-        CombatObservation obs2 = resumed.ObserveCombat(DeterministicRandom.Shared)!;
+        CombatObservation obs2 = resumed.Fights.ObserveCombat(DeterministicRandom.Shared)!;
         Assert.Equal(CombatPhase.AwaitingAction, obs2.Phase);
         CombatDecision decision2 = obs2.PendingDecision!;
         CombatActionChoice tonic2 = Assert.Single(decision2.Actions, action => action.ItemId == "rules:combat_tonic");
         string hero1Id = tonic2.Targets.Single(t => t.Name == "Kael").Id;
-        CampaignCombatCommandResult step2 = resumed.SubmitCombat(
+        CampaignCombatCommandResult step2 = resumed.Fights.SubmitCombat(
             new CombatCommand.UseAction(decision2.ActorId, tonic2.Id, [hero1Id]),
             DeterministicRandom.Shared);
         Assert.True(step2.Accepted);
@@ -367,7 +367,7 @@ public sealed class ItemInstanceTests
         Assert.DoesNotContain(decision3.Actions, action => action.ItemId == "rules:decaying_staff");
         Assert.DoesNotContain(decision3.Actions, action => action.ItemId == "rules:combat_tonic");
         CombatActionChoice wandChoice = Assert.Single(decision3.Actions, action => action.ItemId == "rules:spark_wand" && action.ItemCharges == 2);
-        CampaignCombatCommandResult step3 = resumed.SubmitCombat(
+        CampaignCombatCommandResult step3 = resumed.Fights.SubmitCombat(
             new CombatCommand.UseAction(decision3.ActorId, wandChoice.Id, [wandChoice.Targets[0].Id]),
             DeterministicRandom.Shared);
         Assert.True(step3.Accepted);
@@ -457,12 +457,12 @@ public sealed class ItemInstanceTests
         runner.Begin(DeterministicRandom.Shared);
         runner.Execute("forward", DeterministicRandom.Shared);
 
-        CombatObservation obs = runner.ObserveCombat(DeterministicRandom.Shared)!;
+        CombatObservation obs = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
         Assert.Equal(CombatPhase.AwaitingAction, obs.Phase);
         CombatActionChoice wandChoice = Assert.Single(obs.PendingDecision!.Actions, action => action.ItemId == "wands:wand_of_missiles");
         Assert.Equal(2, wandChoice.ItemCharges);
 
-        CampaignCombatCommandResult fire = runner.SubmitCombat(
+        CampaignCombatCommandResult fire = runner.Fights.SubmitCombat(
             new CombatCommand.UseAction(obs.PendingDecision.ActorId, wandChoice.Id, [wandChoice.Targets[0].Id]),
             DeterministicRandom.Shared);
         Assert.True(fire.Accepted);
@@ -705,10 +705,10 @@ public sealed class ItemInstanceTests
         runner.Execute("forward", DeterministicRandom.Shared);
 
         // Round 1, Hero 1: initially has Strike (Heavy Decay Staff); invokes its combat_use -> decays into Plain Staff.
-        CombatDecision r1Hero1 = runner.ObserveCombat(DeterministicRandom.Shared)!.PendingDecision!;
+        CombatDecision r1Hero1 = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!.PendingDecision!;
         Assert.Contains(r1Hero1.Actions, action => action.Name == "Strike (Heavy Decay Staff)");
         CombatActionChoice staffUse = Assert.Single(r1Hero1.Actions, action => action.ItemId == "tale:heavy_decay_staff");
-        CampaignCombatCommandResult afterStaffDecay = runner.SubmitCombat(
+        CampaignCombatCommandResult afterStaffDecay = runner.Fights.SubmitCombat(
             new CombatCommand.UseAction(r1Hero1.ActorId, staffUse.Id, [staffUse.Targets[0].Id]),
             DeterministicRandom.Shared);
         Assert.True(afterStaffDecay.Accepted);
@@ -717,7 +717,7 @@ public sealed class ItemInstanceTests
         CombatDecision r1Hero2 = afterStaffDecay.Observation.PendingDecision!;
         Assert.Contains(r1Hero2.Actions, action => action.Name == "Strike (Fragile Blade)");
         CombatActionChoice bladeUse = Assert.Single(r1Hero2.Actions, action => action.ItemId == "tale:fragile_blade");
-        CampaignCombatCommandResult afterBladeConsume = runner.SubmitCombat(
+        CampaignCombatCommandResult afterBladeConsume = runner.Fights.SubmitCombat(
             new CombatCommand.UseAction(r1Hero2.ActorId, bladeUse.Id, [bladeUse.Targets[0].Id]),
             DeterministicRandom.Shared);
         Assert.True(afterBladeConsume.Accepted);
@@ -726,7 +726,7 @@ public sealed class ItemInstanceTests
         CombatDecision r2Hero1 = afterBladeConsume.Observation.PendingDecision!;
         Assert.DoesNotContain(r2Hero1.Actions, action => action.Name == "Strike (Heavy Decay Staff)");
         CombatActionChoice plainStrikeLive = Assert.Single(r2Hero1.Actions, action => action.Name == "Strike (Plain Staff)");
-        CampaignCombatCommandResult afterLiveStrike = runner.SubmitCombat(
+        CampaignCombatCommandResult afterLiveStrike = runner.Fights.SubmitCombat(
             new CombatCommand.UseAction(r2Hero1.ActorId, plainStrikeLive.Id, [plainStrikeLive.Targets[0].Id]),
             DeterministicRandom.Shared);
         Assert.True(afterLiveStrike.Accepted);
@@ -748,11 +748,11 @@ public sealed class ItemInstanceTests
         CampaignRunner resumed = new(rules, restoredState) { DefaultCombatControl = CombatControlMode.Manual };
 
         // Round 2, Hero 2 (AFTER RELOAD): Fragile Blade strike is STILL gone.
-        CombatDecision r2Hero2Reloaded = resumed.ObserveCombat(DeterministicRandom.Shared)!.PendingDecision!;
+        CombatDecision r2Hero2Reloaded = resumed.Fights.ObserveCombat(DeterministicRandom.Shared)!.PendingDecision!;
         Assert.Equal(r1Hero2.ActorId, r2Hero2Reloaded.ActorId);
         Assert.DoesNotContain(r2Hero2Reloaded.Actions, action => action.Name.Contains("Strike"));
         Assert.Contains(r2Hero2Reloaded.Actions, action => action.Name == "Mend");
-        CampaignCombatCommandResult afterHero2Pass = resumed.SubmitCombat(
+        CampaignCombatCommandResult afterHero2Pass = resumed.Fights.SubmitCombat(
             new CombatCommand.EndTurn(r2Hero2Reloaded.ActorId),
             DeterministicRandom.Shared);
         Assert.True(afterHero2Pass.Accepted);
@@ -762,7 +762,7 @@ public sealed class ItemInstanceTests
         Assert.Equal(r1Hero1.ActorId, r3Hero1Reloaded.ActorId);
         Assert.DoesNotContain(r3Hero1Reloaded.Actions, action => action.Name == "Strike (Heavy Decay Staff)");
         CombatActionChoice plainStrikeReloaded = Assert.Single(r3Hero1Reloaded.Actions, action => action.Name == "Strike (Plain Staff)");
-        CampaignCombatCommandResult afterReloadStrike = resumed.SubmitCombat(
+        CampaignCombatCommandResult afterReloadStrike = resumed.Fights.SubmitCombat(
             new CombatCommand.UseAction(r3Hero1Reloaded.ActorId, plainStrikeReloaded.Id, [plainStrikeReloaded.Targets[0].Id]),
             DeterministicRandom.Shared);
         Assert.True(afterReloadStrike.Accepted);
@@ -856,9 +856,9 @@ public sealed class ItemInstanceTests
 
         // Round 1: Invoke the 1-charge One-Shot Arc Wand (9 dmg) with empty target list -> enters Targets prompt.
         // Its charge is spent and its UseOption is removed from actor.Uses while Weak Arc Wand (2 dmg) shifts into its slot!
-        CombatDecision r1Decision = runner.ObserveCombat(DeterministicRandom.Shared)!.PendingDecision!;
+        CombatDecision r1Decision = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!.PendingDecision!;
         CombatActionChoice oneShotChoice = Assert.Single(r1Decision.Actions, a => a.ItemId == "tale:one_shot_wand");
-        CampaignCombatCommandResult commit1 = runner.SubmitCombat(
+        CampaignCombatCommandResult commit1 = runner.Fights.SubmitCombat(
             new CombatCommand.UseAction(r1Decision.ActorId, oneShotChoice.Id, []),
             DeterministicRandom.Shared);
         Assert.True(commit1.Accepted);
@@ -871,14 +871,14 @@ public sealed class ItemInstanceTests
         Assert.Empty(saveProblems1);
         CampaignRunner resumed1 = new(rules, restored1) { DefaultCombatControl = CombatControlMode.Manual };
 
-        CombatDecision reloadedTargets1 = resumed1.ObserveCombat(DeterministicRandom.Shared)!.PendingDecision!;
+        CombatDecision reloadedTargets1 = resumed1.Fights.ObserveCombat(DeterministicRandom.Shared)!.PendingDecision!;
         Assert.Equal(CombatDecisionKind.Targets, reloadedTargets1.Kind);
         string[] enemyIds = reloadedTargets1.Actions[0].Targets.Select(t => t.Id).ToArray();
         Assert.Equal(2, enemyIds.Length);
 
         // Submit the two targets after reload: must resolve the original 9-damage One-Shot Arc Wand (NOT the 2-damage Weak Arc Wand!)
         // and must NOT spend Weak Arc Wand charges or refuse the committed target choice!
-        CampaignCombatCommandResult resolved1 = resumed1.SubmitCombat(
+        CampaignCombatCommandResult resolved1 = resumed1.Fights.SubmitCombat(
             new CombatCommand.UseAction(reloadedTargets1.ActorId, reloadedTargets1.ActionId!, enemyIds),
             DeterministicRandom.Shared);
         Assert.True(resolved1.Accepted, resolved1.Reason ?? "");
@@ -893,7 +893,7 @@ public sealed class ItemInstanceTests
         Assert.Equal(3, weakChoice.ItemCharges);
         CombatActionChoice decayChoice = Assert.Single(r2Decision.Actions, a => a.ItemId == "tale:decay_arc_staff");
 
-        CampaignCombatCommandResult commit2 = resumed1.SubmitCombat(
+        CampaignCombatCommandResult commit2 = resumed1.Fights.SubmitCombat(
             new CombatCommand.UseAction(r2Decision.ActorId, decayChoice.Id, []),
             DeterministicRandom.Shared);
         Assert.True(commit2.Accepted);
@@ -906,9 +906,9 @@ public sealed class ItemInstanceTests
         Assert.Empty(saveProblems2);
         CampaignRunner resumed2 = new(rules, restored2) { DefaultCombatControl = CombatControlMode.Manual };
 
-        CombatDecision reloadedTargets2 = resumed2.ObserveCombat(DeterministicRandom.Shared)!.PendingDecision!;
+        CombatDecision reloadedTargets2 = resumed2.Fights.ObserveCombat(DeterministicRandom.Shared)!.PendingDecision!;
         Assert.Equal(CombatDecisionKind.Targets, reloadedTargets2.Kind);
-        CampaignCombatCommandResult resolved2 = resumed2.SubmitCombat(
+        CampaignCombatCommandResult resolved2 = resumed2.Fights.SubmitCombat(
             new CombatCommand.UseAction(reloadedTargets2.ActorId, reloadedTargets2.ActionId!, enemyIds),
             DeterministicRandom.Shared);
         Assert.True(resolved2.Accepted, resolved2.Reason ?? "");

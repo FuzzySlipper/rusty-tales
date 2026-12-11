@@ -1026,7 +1026,7 @@ public sealed class OutdoorSectorsAndRestBuffsTests
         IReadOnlyList<PlayFact> northFacts = wanderRun.Execute("north", DeterministicRandom.Shared); // crosses into wild_sector (2, 2)
         Assert.Contains(northFacts, f => f is ArrivedFact a && a.Area == "Wild Sector" && a.X == 2 && a.Y == 2);
         Assert.Contains(northFacts, f => f is FightFact c && c.Encounter == "Wild Wolves");
-        Assert.Equal(1L, wanderRun.State.CombatSequence);
+        Assert.Equal(1L, CombatDomain.StateOf(wanderRun.State.Domains).Sequence);
 
         // 3. Crossing south onto a cell with a menu event preserves the pending-input guard: neither actor nor wandering runs.
         CampaignRunner guardRun = Start(set);
@@ -1037,7 +1037,7 @@ public sealed class OutdoorSectorsAndRestBuffsTests
         Assert.NotNull(guardRun.State.PendingMenu);
         Assert.Null(guardRun.State.PendingCombat);
         Assert.DoesNotContain(southFacts, f => f is FightFact);
-        Assert.Equal(0L, guardRun.State.CombatSequence);
+        Assert.Equal(0L, CombatDomain.StateOf(guardRun.State.Domains).Sequence);
         Assert.False(guardRun.State.Variables["guard_acted"].Boolean);
         ActiveActor checkpointGuard = Assert.Single(guardRun.ActorsInArea());
         Assert.Equal((2, 0), (checkpointGuard.X, checkpointGuard.Y));

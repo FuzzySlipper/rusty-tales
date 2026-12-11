@@ -24,7 +24,7 @@ namespace RustyTales.Core.Campaigns;
 /// or with a section missing, unknown or at another version, is refused,
 /// naming every difference.
 /// </summary>
-public static partial class SaveFile
+public static class SaveFile
 {
     public const int CurrentFormat = 2;
 
@@ -36,10 +36,8 @@ public static partial class SaveFile
 
     private static readonly string[] Fields =
     [
-        "format", "modules", "extensions", "sections", "campaign", "seed", "generated", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "fired", "pending_menu", "pending_ask", "ask_keywords", "actor_positions", "actor_waypoints", "actor_stations", "pending_check", "pending_pay", "selected_member", "pending_events", "pending_combat", "elapsed_days", "elapsed_steps", "elapsed_ticks", "clock", "projectile_sequence", "member_cooldowns", "projectiles", "picture", "music", "view_event", "ended", "party", "absent_npcs", "roster", "stranded",
+        "format", "modules", "extensions", "sections", "campaign", "seed", "generated", "commands", "area", "x", "y", "facing", "variables", "fired", "pending_menu", "pending_ask", "ask_keywords", "actor_positions", "actor_waypoints", "actor_stations", "pending_check", "pending_pay", "selected_member", "pending_events", "elapsed_days", "elapsed_steps", "elapsed_ticks", "clock", "projectile_sequence", "member_cooldowns", "projectiles", "picture", "music", "view_event", "ended", "party", "absent_npcs", "roster", "stranded",
     ];
-
-    public static string ToJson(CampaignState state, ModuleSet set) => ToJson(state, set, state.PendingCombat);
 
     /// <summary>
     /// The save with <paramref name="pendingCombat"/> in place of the state's
@@ -47,6 +45,20 @@ public static partial class SaveFile
     /// multiplayer guest can show its last moment as the host does.
     /// </summary>
     public static string ToJson(CampaignState state, ModuleSet set, PendingCombatState? pendingCombat)
+    {
+        PendingCombatState? own = state.PendingCombat;
+        state.PendingCombat = pendingCombat;
+        try
+        {
+            return ToJson(state, set);
+        }
+        finally
+        {
+            state.PendingCombat = own;
+        }
+    }
+
+    public static string ToJson(CampaignState state, ModuleSet set)
     {
         using MemoryStream stream = new();
         using (Utf8JsonWriter writer = new(stream, WriterOptions))
@@ -101,7 +113,6 @@ public static partial class SaveFile
             }
 
             writer.WriteNumber("commands", state.Commands);
-            writer.WriteNumber("combat_sequence", state.CombatSequence);
             writer.WriteString("area", state.Area.QualifiedId);
             writer.WriteNumber("x", state.X);
             writer.WriteNumber("y", state.Y);
@@ -259,7 +270,6 @@ public static partial class SaveFile
             }
 
 
-            WritePendingCombat(writer, pendingCombat);
             writer.WriteNumber("elapsed_days", state.ElapsedDays);
             if (state.ElapsedSteps > 0)
             {
@@ -514,7 +524,7 @@ public static partial class SaveFile
         return document is null ? null : new Reader(location, set, problems, warnings ?? []).Read(document.RootElement);
     }
 
-    private sealed partial class Reader(string path, ModuleSet set, List<ModuleDiagnostic> problems, List<ModuleDiagnostic> warnings)
+    private sealed class Reader(string path, ModuleSet set, List<ModuleDiagnostic> problems, List<ModuleDiagnostic> warnings)
     {
         private RuleSet _rules = set.Rules!;
         private readonly int _before = problems.Count;
@@ -555,7 +565,6 @@ public static partial class SaveFile
             Definition? area = Find(root, "area", DefinitionTypes.Area);
 
             int? commands = Integer(root, "commands");
-            long? combatSequence = OptionalLong(root, "combat_sequence", 0);
             int? x = Integer(root, "x");
             int? y = Integer(root, "y");
             Facing facing = Facing.North;
@@ -564,7 +573,7 @@ public static partial class SaveFile
                 Error("$.facing", $"'{facingText}' is not a facing: {string.Join(", ", Facings.Names)}.");
             }
 
-            if (campaign is null || area is null || commands is null || combatSequence is null || x is null || y is null || problems.Count > _before)
+            if (campaign is null || area is null || commands is null || x is null || y is null || problems.Count > _before)
             {
                 return null;
             }
@@ -580,17 +589,12 @@ public static partial class SaveFile
                 Error("$.commands", "commands can't be negative.");
             }
 
-            if (combatSequence < 0)
-            {
-                Error("$.combat_sequence", "combat_sequence can't be negative.");
-            }
-
             if (problems.Count > _before)
             {
                 return null;
             }
 
-            CampaignState state = new() { Campaign = campaign, Seed = seed, Area = area, X = x.Value, Y = y.Value, Facing = facing, Commands = commands.Value, CombatSequence = combatSequence.Value, Domains = DomainState.New(_rules.Domains) };
+            CampaignState state = new() { Campaign = campaign, Seed = seed, Area = area, X = x.Value, Y = y.Value, Facing = facing, Commands = commands.Value, Domains = DomainState.New(_rules.Domains) };
             state.Generated.AddRange(generated);
             ReadVariables(root, state);
             ReadRest(root, state);
@@ -1250,7 +1254,6 @@ public static partial class SaveFile
                 }
             }
 
-            ReadPendingCombat(root, state);
 
             state.Picture = Media(root, "picture");
             state.Music = Media(root, "music");
@@ -1553,13 +1556,18 @@ public static partial class SaveFile
                 Error("$.absent_npcs", $"NPC {duplicate.Key!.QualifiedId} appears more than once; keep one copy across party, roster, absent_npcs and stranded.");
             }
 
+            if (state.PendingCombat is not null && (state.PendingMenu is not null || state.PendingAsk is not null || state.PendingCheck is not null || state.PendingPay is not null))
+            {
+                Error("$.sections.combat.state.pending", "A save can wait at only one interactive event or combat.");
+            }
+
             if (state.PendingCombat is PendingCombatState pendingCombat)
             {
                 foreach (PendingCombatantSource participant in pendingCombat.Participants.Where(participant => participant.PartyIndex is int))
                 {
                     if (participant.PartyIndex!.Value >= state.Party.Count)
                     {
-                        Error("$.pending_combat.participants", $"Combatant '{participant.Id}' names party_index {participant.PartyIndex.Value}, but the save has {state.Party.Count} party members.");
+                        Error("$.sections.combat.state.pending.participants", $"Combatant '{participant.Id}' names party_index {participant.PartyIndex.Value}, but the save has {state.Party.Count} party members.");
                     }
                 }
             }

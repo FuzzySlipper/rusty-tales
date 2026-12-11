@@ -119,6 +119,11 @@ public sealed class RestDomain : ITalesDomain
 
             if (definition.Json.TryGetProperty("ambush", out JsonElement ambush))
             {
+                if (!CombatDomain.IsIn(rules.Domains))
+                {
+                    Error(definition, "event.rest", "$.ambush", "A camp ambush starts a turn fight, and this module set leaves out the combat domain.");
+                }
+
                 decimal chance = ambush.GetProperty("chance").GetDecimal();
                 if (chance < 0 || chance > 1)
                 {

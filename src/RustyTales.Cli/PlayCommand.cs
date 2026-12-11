@@ -208,7 +208,7 @@ internal static class PlayCommand
     {
         if (command is CombatInspectCommand)
         {
-            CombatObservation? observation = runner.ObserveCombat(random);
+            CombatObservation? observation = runner.Fights.ObserveCombat(random);
             return observation is null
                 ? new CampaignCombatCommandResult(false, "No combat is waiting for a command.", CombatScript.EmptyObservation(), [])
                 : new CampaignCombatCommandResult(true, null, observation, []);
@@ -216,7 +216,7 @@ internal static class PlayCommand
 
         if (command is CombatAutoStepCommand)
         {
-            CombatObservation? observation = runner.ObserveCombat(random);
+            CombatObservation? observation = runner.Fights.ObserveCombat(random);
             if (observation is null)
             {
                 return new CampaignCombatCommandResult(false, "No combat is waiting for a command.", CombatScript.EmptyObservation(), []);
@@ -233,16 +233,16 @@ internal static class PlayCommand
                 return new CampaignCombatCommandResult(false, $"Active actor '{activeActor}' is already automatic; use combat control {activeActor} manual before auto-step, or keep the persistent automatic controller.", observation, []);
             }
 
-            return runner.StepCombatAutomatically(activeActor, random);
+            return runner.Fights.StepCombatAutomatically(activeActor, random);
         }
 
         return command switch
         {
-            CombatControlCommand control => runner.SetCombatController(control.ActorId, control.Mode, random),
-            CombatUseActionCommand action => runner.SubmitCombat(new CombatCommand.UseAction(action.ActorId, action.ActionId, action.TargetIds, action.Path), random),
-            CombatMoveCommand move => runner.SubmitCombat(new CombatCommand.UseAction(move.ActorId, move.ActionId, [move.TargetId], move.Path), random),
-            CombatEndTurnCommand endTurn => runner.SubmitCombat(new CombatCommand.EndTurn(endTurn.ActorId), random),
-            CombatDecisionCommand decision => runner.SubmitCombat(new CombatCommand.Decide(decision.DecisionId, decision.OptionId), random),
+            CombatControlCommand control => runner.Fights.SetCombatController(control.ActorId, control.Mode, random),
+            CombatUseActionCommand action => runner.Fights.SubmitCombat(new CombatCommand.UseAction(action.ActorId, action.ActionId, action.TargetIds, action.Path), random),
+            CombatMoveCommand move => runner.Fights.SubmitCombat(new CombatCommand.UseAction(move.ActorId, move.ActionId, [move.TargetId], move.Path), random),
+            CombatEndTurnCommand endTurn => runner.Fights.SubmitCombat(new CombatCommand.EndTurn(endTurn.ActorId), random),
+            CombatDecisionCommand decision => runner.Fights.SubmitCombat(new CombatCommand.Decide(decision.DecisionId, decision.OptionId), random),
             _ => new CampaignCombatCommandResult(false, "The combat script command is not supported.", CombatScript.EmptyObservation(), []),
         };
     }

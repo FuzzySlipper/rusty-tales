@@ -282,7 +282,7 @@ internal sealed class SceneView : IDisposable
             if (session.Screen == Screen.Combat && session.Combat is CombatObservation live && session.CombatMetadata is PendingCombatState pending)
             {
                 _showingCombat = true;
-                RustyTales.Core.Grids.ProjectedBattlefield? projected = runner.ProjectedBattlefieldFor(pending);
+                RustyTales.Core.Grids.ProjectedBattlefield? projected = runner.Fights.ProjectedBattlefieldFor(pending);
                 CombatField? field = CombatField.ForPending(rules, pending, projected);
                 string presentation = session.CombatPresentation(pending.Combat);
                 (ResolvedTilemap Tilemap, Material Material, Definition Sheet, (int Width, int Height) Size)? tiledFloor = null;

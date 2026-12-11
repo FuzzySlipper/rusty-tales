@@ -580,7 +580,7 @@ public sealed class StructuralMutationAndRosterTests
         CampaignState activeState = state;
         for (int step = 0; step < 12 && activeState.PendingCombat is not null; step++)
         {
-            CombatObservation? obs = activeRunner.ObserveCombat(DeterministicRandom.Shared);
+            CombatObservation? obs = activeRunner.Fights.ObserveCombat(DeterministicRandom.Shared);
             if (obs is null || obs.Phase == CombatPhase.Ended)
             {
                 break;
@@ -590,7 +590,7 @@ public sealed class StructuralMutationAndRosterTests
             {
                 CombatActionChoice strike = decision.Actions.First();
                 CombatTargetChoice target = strike.Targets.First();
-                activeRunner.SubmitCombat(new CombatCommand.UseAction(decision.ActorId, strike.Id, [target.Id]), DeterministicRandom.Shared);
+                activeRunner.Fights.SubmitCombat(new CombatCommand.UseAction(decision.ActorId, strike.Id, [target.Id]), DeterministicRandom.Shared);
             }
 
             if (!savedMidCombat && activeState.PendingCombat is not null && activeState.PendingCombat.Continuation.Combatants.Any(c => c.PendingLevelDelta < 0))
@@ -1371,10 +1371,10 @@ public sealed class StructuralMutationAndRosterTests
         runner.RunEvent(fightEv, DeterministicRandom.Shared);
 
         // Turn 1: Titan uses buff_str (+1 clamped at max 18 => appliedDelta = 0).
-        CombatObservation obs1 = runner.ObserveCombat(DeterministicRandom.Shared)!;
+        CombatObservation obs1 = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
         CombatDecision dec1 = obs1.PendingDecision!;
         CombatActionChoice buff = dec1.Actions.Single(a => a.Name == "Surge");
-        runner.SubmitCombat(new CombatCommand.UseAction(dec1.ActorId, buff.Id, [buff.Targets[0].Id]), DeterministicRandom.Shared);
+        runner.Fights.SubmitCombat(new CombatCommand.UseAction(dec1.ActorId, buff.Id, [buff.Targets[0].Id]), DeterministicRandom.Shared);
 
         // Save mid-combat right after the saturated +1 (and enemy's -1 sap or before it), then reload and finish!
         string midSave = SaveFile.ToJson(state, set);
@@ -1384,7 +1384,7 @@ public sealed class StructuralMutationAndRosterTests
         // Finish combat using strike.
         for (int i = 0; i < 12 && state.PendingCombat is not null; i++)
         {
-            CombatObservation? obs = runner.ObserveCombat(DeterministicRandom.Shared);
+            CombatObservation? obs = runner.Fights.ObserveCombat(DeterministicRandom.Shared);
             if (obs is null || obs.Phase == CombatPhase.Ended)
             {
                 break;
@@ -1393,7 +1393,7 @@ public sealed class StructuralMutationAndRosterTests
             if (obs.PendingDecision is CombatDecision d)
             {
                 CombatActionChoice strike = d.Actions.First(a => a.Name == "Strike");
-                runner.SubmitCombat(new CombatCommand.UseAction(d.ActorId, strike.Id, [strike.Targets[0].Id]), DeterministicRandom.Shared);
+                runner.Fights.SubmitCombat(new CombatCommand.UseAction(d.ActorId, strike.Id, [strike.Targets[0].Id]), DeterministicRandom.Shared);
             }
         }
 
@@ -1551,8 +1551,8 @@ public sealed class StructuralMutationAndRosterTests
         bool verifiedPostReloadStrike = false;
         for (int step = 0; step < 30 && (stateA.PendingCombat is not null || stateB.PendingCombat is not null); step++)
         {
-            CombatObservation? obsA = stateA.PendingCombat is not null ? runnerA.ObserveCombat(DeterministicRandom.Shared) : null;
-            CombatObservation? obsB = stateB.PendingCombat is not null ? runnerB.ObserveCombat(DeterministicRandom.Shared) : null;
+            CombatObservation? obsA = stateA.PendingCombat is not null ? runnerA.Fights.ObserveCombat(DeterministicRandom.Shared) : null;
+            CombatObservation? obsB = stateB.PendingCombat is not null ? runnerB.Fights.ObserveCombat(DeterministicRandom.Shared) : null;
 
             if (!reloadedOnce && stateB.PendingCombat is not null && stateB.PendingCombat.Continuation.Combatants.Any(c => c.PendingLevelDelta < 0))
             {
@@ -1562,7 +1562,7 @@ public sealed class StructuralMutationAndRosterTests
                 string json = SaveFile.ToJson(stateB, set);
                 stateB = ReadSave(json, set);
                 runnerB = new CampaignRunner(rules, stateB) { DefaultCombatControl = CombatControlMode.Manual };
-                obsB = runnerB.ObserveCombat(DeterministicRandom.Shared);
+                obsB = runnerB.Fights.ObserveCombat(DeterministicRandom.Shared);
 
                 // Re-capturing after reload must NOT have applied HP max loss a second time.
                 decimal postReloadMaxHp = stateB.PendingCombat!.Continuation.Combatants.Single(c => c.Name == "Alden").TrackMaximums["hit_points"];
@@ -1574,14 +1574,14 @@ public sealed class StructuralMutationAndRosterTests
             if (obsA?.PendingDecision is CombatDecision dA)
             {
                 CombatActionChoice actA = dA.Actions.First();
-                resA = runnerA.SubmitCombat(new CombatCommand.UseAction(dA.ActorId, actA.Id, [actA.Targets[0].Id]), DeterministicRandom.Shared);
+                resA = runnerA.Fights.SubmitCombat(new CombatCommand.UseAction(dA.ActorId, actA.Id, [actA.Targets[0].Id]), DeterministicRandom.Shared);
             }
 
             CampaignCombatCommandResult? resB = null;
             if (obsB?.PendingDecision is CombatDecision dB)
             {
                 CombatActionChoice actB = dB.Actions.First();
-                resB = runnerB.SubmitCombat(new CombatCommand.UseAction(dB.ActorId, actB.Id, [actB.Targets[0].Id]), DeterministicRandom.Shared);
+                resB = runnerB.Fights.SubmitCombat(new CombatCommand.UseAction(dB.ActorId, actB.Id, [actB.Targets[0].Id]), DeterministicRandom.Shared);
             }
 
             if (reloadedOnce && !verifiedPostReloadStrike && resA is not null && resB is not null)
