@@ -604,8 +604,40 @@ public static class SaveFile
                 return null;
             }
 
+            // The sections hold the waiting fight and the shared pack, so what
+            // reads them against the party runs once they have loaded.
+            CheckWaitingFight(state);
+            if (problems.Count > _before)
+            {
+                return null;
+            }
+
+            PackRules.Of(state.Campaign, state.Domains).Settle(state);
+
             Domains.Tactics.TacticsDomain.BindItems(state);
             return state;
+        }
+
+        /// <summary>The waiting fight against the rest of the save: it is the only wait, and its party members are in the party.</summary>
+        private void CheckWaitingFight(CampaignState state)
+        {
+            if (state.PendingCombat is not PendingCombatState pendingCombat)
+            {
+                return;
+            }
+
+            if (state.PendingMenu is not null || state.PendingAsk is not null || state.PendingCheck is not null || state.PendingPay is not null)
+            {
+                Error("$.sections.combat.state.pending", "A save can wait at only one interactive event or combat.");
+            }
+
+            foreach (PendingCombatantSource participant in pendingCombat.Participants.Where(participant => participant.PartyIndex is int))
+            {
+                if (participant.PartyIndex!.Value >= state.Party.Count)
+                {
+                    Error("$.sections.combat.state.pending.participants", $"Combatant '{participant.Id}' names party_index {participant.PartyIndex.Value}, but the save has {state.Party.Count} party members.");
+                }
+            }
         }
 
         /// <summary>Reads every registered domain's state section, and checks the save waits at no more than one place.</summary>
@@ -1556,23 +1588,6 @@ public static class SaveFile
                 Error("$.absent_npcs", $"NPC {duplicate.Key!.QualifiedId} appears more than once; keep one copy across party, roster, absent_npcs and stranded.");
             }
 
-            if (state.PendingCombat is not null && (state.PendingMenu is not null || state.PendingAsk is not null || state.PendingCheck is not null || state.PendingPay is not null))
-            {
-                Error("$.sections.combat.state.pending", "A save can wait at only one interactive event or combat.");
-            }
-
-            if (state.PendingCombat is PendingCombatState pendingCombat)
-            {
-                foreach (PendingCombatantSource participant in pendingCombat.Participants.Where(participant => participant.PartyIndex is int))
-                {
-                    if (participant.PartyIndex!.Value >= state.Party.Count)
-                    {
-                        Error("$.sections.combat.state.pending.participants", $"Combatant '{participant.Id}' names party_index {participant.PartyIndex.Value}, but the save has {state.Party.Count} party members.");
-                    }
-                }
-            }
-
-            PackRules.Of(state.Campaign, state.Domains).Settle(state);
         }
 
         private void ReadViewEvent(JsonElement root, CampaignState state)

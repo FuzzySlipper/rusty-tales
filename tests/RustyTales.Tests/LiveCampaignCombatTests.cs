@@ -351,6 +351,47 @@ public sealed class LiveCampaignCombatTests
         });
     }
 
+    [Theory]
+    [InlineData("party-index", "$.sections.combat.state.pending.participants", "party_index")]
+    [InlineData("menu-too", "$.sections.combat.state.pending", "only one interactive event")]
+    public void MalformedCampaignSaveRejectsAFightThatDisagreesWithTheRestOfTheSave(string mutation, string expectedPath, string expectedMessage)
+    {
+        using TempModules modules = new();
+        string campaign = CampaignFixture(modules);
+        modules.Write("tale/gate.json", """{ "type": "event", "id": "gate", "kind": "menu", "text": "Gate", "options": [{ "label": "Leave" }] }""");
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
+        Assert.Empty(set.Diagnostics);
+        List<Character> party = Party(modules, campaign, set);
+        Definition campaignDefinition = set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!;
+        CampaignState state = CampaignRunner.NewState(set.Rules, campaignDefinition, party, 31);
+        CampaignRunner runner = new(set.Rules, state) { DefaultCombatControl = CombatControlMode.Manual };
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            runner.Begin(new EngineRandom(engine.Random));
+            JsonObject save = JsonNode.Parse(SaveFile.ToJson(state, set))!.AsObject();
+            List<ModuleDiagnostic> sound = [];
+            Assert.NotNull(SaveFile.Read(Encoding.UTF8.GetBytes(save.ToJsonString()), "sound-save.json", set, sound));
+            Assert.Empty(sound);
+            if (mutation == "party-index")
+            {
+                JsonObject partySource = save["sections"]!["combat"]!["state"]!["pending"]!["participants"]!.AsArray()
+                    .Select(node => node!.AsObject())
+                    .First(node => node["side"]!.GetValue<int>() == 0);
+                partySource["party_index"] = party.Count;
+            }
+            else
+            {
+                save["pending_menu"] = "tale:gate";
+            }
+
+            List<ModuleDiagnostic> problems = [];
+            Assert.Null(SaveFile.Read(Encoding.UTF8.GetBytes(save.ToJsonString()), "bad-save.json", set, problems));
+            Assert.Contains(problems, problem => problem.JsonPath == expectedPath && problem.Message.Contains(expectedMessage, StringComparison.Ordinal));
+        });
+    }
+
     [Fact]
     public void MalformedCampaignSaveRejectsContinuationTurnIndexPastTurnOrder()
     {
