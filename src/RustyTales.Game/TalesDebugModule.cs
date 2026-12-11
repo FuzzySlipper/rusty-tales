@@ -296,6 +296,27 @@ public sealed class TalesDebugModule : IDebugCommandModule
         }
 
         compact.Remove("events");
+        compact.Remove("camera");
+        if (compact["members"] is JsonArray members)
+        {
+            foreach (JsonNode? memberNode in members)
+            {
+                if (memberNode is not JsonObject member)
+                {
+                    continue;
+                }
+
+                member.Remove("worldPos");
+                member.Remove("figurePicture");
+                member.Remove("portraitPicture");
+                member.Remove("portraitState");
+                member.Remove("figure");
+                member.Remove("sprite");
+                member.Remove("conditionIcons");
+                member.Remove("attachments");
+            }
+        }
+
         if (compact["decision"] is JsonObject decision && decision["actions"] is JsonArray actions)
         {
             foreach (JsonNode? node in actions)
@@ -304,6 +325,9 @@ public sealed class TalesDebugModule : IDebugCommandModule
                 {
                     continue;
                 }
+
+                action.Remove("iconPicture");
+                action.Remove("icon");
 
                 if (action["freeMoves"] is JsonArray freeMoves && freeMoves.Count > 0)
                 {
@@ -548,6 +572,8 @@ public sealed class TalesDebugModule : IDebugCommandModule
         }
 
         List<string> logBefore = [.. _session.Log];
+        string? areaBeforeId = _session.Runner?.State.Area.QualifiedId;
+        string? areaBeforeName = _session.Runner?.State.Area.Name;
         List<string> combatBefore = _session.Combat is CombatObservation combatSnap
             ? combatSnap.Facts.Select(fact => fact.Describe()).ToList()
             : [];
@@ -574,6 +600,10 @@ public sealed class TalesDebugModule : IDebugCommandModule
             CampaignState state = runner.State;
             string ended = state.Ended ? " [ended]" : "";
             lines.Add($"{_session.Screen}: {state.Area.Id} [{state.X}, {state.Y}] {Facings.Name(state.Facing)}{ended}");
+            if (areaBeforeId is not null && !string.Equals(areaBeforeId, state.Area.QualifiedId, StringComparison.Ordinal))
+            {
+                lines.Add($"Area transition: left {areaBeforeName} and entered {state.Area.Name} at [{state.X}, {state.Y}].");
+            }
             lines.AddRange(DiffSuffix(logBefore, _session.Log));
 
             IReadOnlyList<(int Number, string Label)> menu = runner.MenuOptions();

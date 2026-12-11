@@ -416,8 +416,8 @@ internal static class ConsoleCommands
         // Ergonomic short combat commands for interactive console play.
         switch (verb)
         {
-            case "end" or "pass" or "end-turn":
-                string? endActor = words.Length >= 2
+            case "end" or "pass" or "wait" or "end-turn":
+                string? endActor = words.Length >= 2 && !(words.Length == 2 && string.Equals(words[1], "turn", StringComparison.OrdinalIgnoreCase))
                     ? ResolveCombatActor(session, combat, string.Join(' ', words[1..]), out notice)
                     : decision?.ActorId ?? combat.ActiveActorId;
                 if (endActor is null)
@@ -482,7 +482,7 @@ internal static class ConsoleCommands
             case "move":
                 return TryShortMove(decision, words, out payload, out notice);
 
-            case "act" or "attack" or "use" or "cast":
+            case "act" or "attack" or "strike" or "shoot" or "use" or "cast":
                 return TryShortAction(session, combat, decision, verb, words, out payload, out notice);
 
             default:
@@ -776,7 +776,7 @@ internal static class ConsoleCommands
 
         CombatActionChoice? choice;
         string[] targetArgs;
-        if (verb == "attack")
+        if (verb is "attack" or "strike" or "shoot")
         {
             choice = decision.Actions.FirstOrDefault(action => !action.IsMoveAction && action.SpellId is null && action.ItemId is null)
                 ?? decision.Actions.FirstOrDefault(action => !action.IsMoveAction);
@@ -797,15 +797,50 @@ internal static class ConsoleCommands
                 return false;
             }
 
-            choice = ResolveActionChoice(decision.Actions, words[1]);
+            int actionIndex = 1;
+            choice = ResolveActionChoice(decision.Actions, words[actionIndex]);
+            if (choice is null && words.Length >= 3)
+            {
+                string? namedActor = ResolveCombatActor(session, combat, words[1], out _);
+                if (namedActor is not null)
+                {
+                    if (!string.Equals(namedActor, decision.ActorId, StringComparison.Ordinal))
+                    {
+                        string activeName = combat.Combatants.FirstOrDefault(c => c.Id == decision.ActorId)?.Name ?? decision.ActorId;
+                        string otherName = combat.Combatants.FirstOrDefault(c => c.Id == namedActor)?.Name ?? namedActor;
+                        notice = $"It is {activeName}'s turn, not {otherName}'s.";
+                        return false;
+                    }
+
+                    actionIndex = 2;
+                    choice = ResolveActionChoice(decision.Actions, words[actionIndex]);
+                }
+            }
+
             if (choice is null)
             {
                 string list = string.Join(", ", decision.Actions.Select(action => $"{action.Name} ({ShortActionId(action)})"));
-                notice = $"'{words[1]}' is not a legal action now. Available: {list}.";
+                notice = $"'{words[actionIndex]}' is not a legal action now. Available: {list}.";
                 return false;
             }
 
-            targetArgs = words[2..];
+            targetArgs = words[(actionIndex + 1)..];
+        }
+
+        // Allow `act <move-action> <x,y>` or `act <move-action> <x> <y>` (including Blink/step actions).
+        if (choice.IsMoveAction && choice.FreeMoves is { Count: > 0 } && targetArgs.Length is 1 or 2
+            && TryParseCellArgs(targetArgs, out int destX, out int destY))
+        {
+            CombatMoveChoice? step = choice.FreeMoves.FirstOrDefault(move => move.Destination.X == destX && move.Destination.Y == destY);
+            if (step is not null)
+            {
+                payload = BuildCombatActionPayload(decision.ActorId, choice.Id, [], step.Path);
+                return true;
+            }
+
+            string sample = string.Join(", ", choice.FreeMoves.Take(12).Select(move => $"{move.Destination.X},{move.Destination.Y}"));
+            notice = $"Cell ({destX},{destY}) is not reachable with {choice.Name}. Reachable: {sample}{(choice.FreeMoves.Count > 12 ? ", …" : "")}.";
+            return false;
         }
 
         List<string> targets;
@@ -1127,6 +1162,23 @@ internal static class ConsoleCommands
             ? $"empty (0/{packs.Spaces})"
             : $"({packEntries.Count}/{packs.Spaces}): {string.Join(", ", packEntries)}";
         return $"{character.Name} — Worn: {wornText} | {packName} {packText}";
+    }
+
+    private static bool TryParseCellArgs(string[] args, out int x, out int y)
+    {
+        x = 0;
+        y = 0;
+        if (args.Length == 1)
+        {
+            string[] pair = args[0].Split(',', StringSplitOptions.TrimEntries);
+            return pair.Length == 2
+                && int.TryParse(pair[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out x)
+                && int.TryParse(pair[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out y);
+        }
+
+        return args.Length == 2
+            && int.TryParse(args[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out x)
+            && int.TryParse(args[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out y);
     }
 
     private static string HelpFor(GameSession session)

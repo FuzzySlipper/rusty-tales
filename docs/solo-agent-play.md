@@ -36,6 +36,12 @@ tales live cmd --instance solo-play tales.start sample-crypt 3
   instead of `dotnet run` so each turn takes milliseconds instead of seconds.
 - **Teardown:** Stop the instance cleanly when done:
   `rusty dev stop --instance solo-play`.
+- **Concurrent playtests:** Multiple `rusty dev --instance <name>` processes
+  run side by side cleanly (separate ports, logs, session `.jsonl` files, and
+  `tales notes --session <name>` notebooks). Note that `.runtime/persistence`
+  is shared across `rusty dev` instances of the same checkout, so give parallel
+  agents distinct save slot names (e.g. `save <instance>-1`) instead of bare
+  `save`.
 
 ### Optional Pi mid-run compaction & notebook helper (`scripts/pi-playtest-compact.ts`)
 
@@ -124,9 +130,11 @@ shortcuts (`tales live cmd`, `tales.goto`, `tales.tp`, `tales.event`,
   `cast <member> <spell> [target]`, `buy <n> [qty]`, `sell <n>`, `leave`,
   `recipes`, `mix <recipe>` (supports full ID, display name, or unique
   shorthand like `mix light`).
-- **Combat:** `inspect`, `attack <target>`, `act <action> [target]`,
-  `move <x,y>`, `end`, `auto [actor|all]`, `manual [actor|all]`,
-  `combatmode <auto|manual> [member]`, `continue` (once combat ends).
+- **Combat:** `inspect`, `journal`, `attack`/`strike`/`shoot` `<target>`,
+  `act`/`cast`/`use` `[actor] <action> [target]`, `move <x,y>` (or
+  `act <move-action> <x,y>`), `end`/`end turn`/`pass`/`wait`,
+  `auto [actor|all]`, `manual [actor|all]`, `combatmode <auto|manual> [member]`,
+  `continue` (once combat ends).
 - **Saves:** `save <slot>` and `load <slot>` (lowercase letters, digits, and
   hyphens, starting with a letter — e.g. `slot-1`, `before-boss`).
 

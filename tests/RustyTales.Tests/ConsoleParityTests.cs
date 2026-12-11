@@ -432,4 +432,83 @@ public sealed class ConsoleParityTests
             Assert.Contains("Blink", blinkHint, StringComparison.Ordinal);
         });
     }
+
+    [Fact]
+    public void ErgonomicSweepCoversMoveDirectionsCoordHintCombatEndTurnCastActorAndCompactFight()
+    {
+        using TempModules scratch = new();
+        List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
+            .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), scratch))
+            .ToList();
+
+        using EngineTestHost host = EngineTestHost.Create();
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList());
+            GameSession session = new(library);
+            TalesDebugModule debug = new(session, engine, () => { });
+            Assert.True(debug.Start("sample-crypt", "3").Succeeded);
+
+            // Exploration `move <direction>` executes that step directly instead of failing.
+            DebugCommandResult moveDir = debug.Play("move right");
+            Assert.True(moveDir.Succeeded, moveDir.Message);
+            Assert.DoesNotContain("is not a command", moveDir.Message, StringComparison.Ordinal);
+
+            // Exploration `move <x,y>` gives a concise map-walking hint instead of dumping 60 commands or inventory errors.
+            DebugCommandResult moveCoord = debug.Play("move 4,3");
+            Assert.True(moveCoord.Succeeded, moveCoord.Message);
+            Assert.Contains("north, south, east, or west", moveCoord.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("reclass", moveCoord.Message, StringComparison.Ordinal);
+
+            // Enter combat and verify compact summary strips UI-only rendering fields.
+            Assert.True(debug.Event("guards").Succeeded);
+            DebugCommandResult summary = debug.Observe("summary");
+            Assert.True(summary.Succeeded, summary.Message);
+            using (JsonDocument doc = JsonDocument.Parse(summary.Message))
+            {
+                JsonElement fight = doc.RootElement.GetProperty("fight");
+                Assert.False(fight.TryGetProperty("camera", out _));
+                foreach (JsonElement member in fight.GetProperty("members").EnumerateArray())
+                {
+                    Assert.False(member.TryGetProperty("worldPos", out _));
+                    Assert.False(member.TryGetProperty("portraitPicture", out _));
+                }
+            }
+
+            // `end turn` and `wait` translate cleanly to combat-end-turn for the active actor.
+            string activeId = session.Combat!.PendingDecision!.ActorId;
+            Assert.True(ConsoleCommands.TryTranslate(session, "end turn", out JsonObject? endTurnPayload, out string? endNotice), endNotice);
+            Assert.Equal("combat-end-turn", (string?)endTurnPayload!["action"]);
+            Assert.Equal(activeId, (string?)endTurnPayload["actor"]);
+
+            Assert.True(ConsoleCommands.TryTranslate(session, "wait", out JsonObject? waitPayload, out string? waitNotice), waitNotice);
+            Assert.Equal("combat-end-turn", (string?)waitPayload!["action"]);
+
+            // `strike <target>` works as an alias for `attack <target>`.
+            CombatActionChoice? melee = session.Combat.PendingDecision.Actions
+                .FirstOrDefault(action => !action.IsMoveAction && action.Targets.Count > 0);
+            if (melee is not null)
+            {
+                string targetId = melee.Targets[0].Id;
+                Assert.True(ConsoleCommands.TryTranslate(session, $"strike {targetId}", out JsonObject? strikePayload, out string? strikeNotice), strikeNotice);
+                Assert.Equal("combat-action", (string?)strikePayload!["action"]);
+
+                // Leading active actor token in `act <actor> <action> <target>` is accepted cleanly.
+                Assert.True(ConsoleCommands.TryTranslate(session, $"act {activeId} {melee.Id} {targetId}", out JsonObject? actorActPayload, out string? actorActNotice), actorActNotice);
+                Assert.Equal("combat-action", (string?)actorActPayload!["action"]);
+                Assert.Equal(melee.Id, (string?)actorActPayload["choice"]);
+            }
+
+            // `act <move-action> <x> <y>` executes free-move coordinates cleanly.
+            CombatActionChoice? moveAction = session.Combat.PendingDecision.Actions
+                .FirstOrDefault(action => action.IsMoveAction && action.FreeMoves is { Count: > 0 });
+            if (moveAction is not null)
+            {
+                Cell dest = moveAction.FreeMoves![0].Destination;
+                Assert.True(ConsoleCommands.TryTranslate(session, $"act {moveAction.Id} {dest.X} {dest.Y}", out JsonObject? actMovePayload, out string? actMoveNotice), actMoveNotice);
+                Assert.Equal("combat-action", (string?)actMovePayload!["action"]);
+                Assert.Equal(moveAction.Id, (string?)actMovePayload["choice"]);
+            }
+        });
+    }
 }

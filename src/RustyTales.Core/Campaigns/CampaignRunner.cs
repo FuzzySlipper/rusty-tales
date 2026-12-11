@@ -526,6 +526,13 @@ public sealed partial class CampaignRunner
             return facts;
         }
 
+        if (verb == "move" && words.Length == 2
+            && words[1].ToLowerInvariant() is "north" or "south" or "east" or "west" or "forward" or "back" or "left" or "right" or "around")
+        {
+            words = [words[1]];
+            verb = words[0].ToLowerInvariant();
+        }
+
         switch (verb)
         {
             case "forward" or "back" when words.Length == 1:
@@ -633,6 +640,9 @@ public sealed partial class CampaignRunner
                 break;
             case "unequip" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int unequipMember):
                 Unequip(unequipMember, words[2], facts);
+                break;
+            case "move" when words.Length >= 2 && (words[1].Contains(',') || int.TryParse(words[1], out _)):
+                facts.Add(new RefusedFact("Use north, south, east, or west (or forward/back/left/right) to walk on the map; 'move <from> <to>' rearranges inventory items."));
                 break;
             case "move" when words.Length == 3:
                 MoveItem(words[1], words[2], facts);
