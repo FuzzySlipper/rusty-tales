@@ -1,0 +1,322 @@
+using System.Text.Json;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Definitions;
+using RustyTales.Kernel.Definitions;
+using RustyTales.Kernel.Modules;
+using RustyTales.Sdk;
+using RustyTales.Sdk.Presentation;
+
+namespace RustyTales.Core.Domains;
+
+/// <summary>
+/// Voxel areas: the <c>voxels</c> area renderer kind, the <c>surface_set</c>
+/// definitions its faces are textured from, and the checks that an area's
+/// <c>voxels</c> block fits its map and its surface set. The voxels are
+/// presentation over the logical grid; nothing here changes where the party
+/// may go.
+/// </summary>
+public sealed class VoxelDomain : ITalesDomain
+{
+    /// <summary>The area renderer kind.</summary>
+    public const string Kind = "voxels";
+
+    public static DefinitionType SurfaceSet { get; } = new(
+        "surface_set",
+        "Named surfaces a voxel area's faces are textured with: each a picture repeated across the faces it covers, at a size in metres, with a tint, roughness and glow. "
+        + "An area's \"voxels\" block names a surface set and which of its surfaces its walls, floors, ceilings and doors wear. Keep surface sets in an art module so several campaigns can share them.",
+        [
+            new("surfaces", new MapKind(new TextKind(), new ObjectKind(
+            [
+                new("texture", new ReferenceKind("asset", "surface"), true, "The picture repeated across the surface (a surface slot: an image that tiles)."),
+                new("size", new ListKind(new NumberKind(), 2), false, "[width, height] in metres one repeat of the texture covers. Defaults to [1, 1]."),
+                new("color", new TextKind(), false, "#rgb or #rrggbb the texture is multiplied by. Defaults to white."),
+                new("roughness", new NumberKind(), false, "From 0 (polished) to 1 (matte). Defaults to 0.9."),
+                new("glow", new TextKind(), false, "#rgb or #rrggbb light the surface gives off itself, unlit by anything. Defaults to none."),
+            ])), true, "The surfaces by name."),
+        ],
+        """{ "type": "surface_set", "id": "crypt_stone", "surfaces": { "stone": { "texture": "crypt_wall", "size": [1.5, 1.5] }, "flags": { "texture": "crypt_floor", "size": [1, 1], "roughness": 0.8 }, "oak": { "texture": "crypt_door", "size": [1.5, 2.25], "color": "#d8c8b0" } } }""");
+
+    public string Id => "voxels";
+
+    public string Description => "Voxel areas: the voxels area renderer kind and the surface sets its faces are textured with.";
+
+    public void Register(DomainRegistration domain)
+    {
+        domain.DefinitionType(SurfaceSet);
+        domain.ReadCheck("surface_set", null, "surface_set.surface", CheckSurfaceSet);
+        domain.SetCheck("area.voxels", CheckAreas);
+        domain.RendererKind(new RendererKind(
+            Kind,
+            RendererSubject.Area,
+            "The area built from voxels over its edge-wall \"map\" and its \"voxels\" block: thick walls on the map's edges, doors and arches, "
+            + "floors and ceilings at each cell's height (raised, sloped, diagonal or solid rock, from \"voxels.profiles\"), "
+            + "faced with the surfaces of a \"surface_set\" (walls on the sides, floors on top, ceilings beneath), lit and shadowed by the area's lights. "
+            + "No ceiling under a \"sky\". The camera and figures stand on each cell's floor."));
+    }
+
+    private static void CheckSurfaceSet(IDefinition definition, Action<string, string> report)
+    {
+        JsonElement surfaces = ((Definition)definition).Json.GetProperty("surfaces");
+        foreach (JsonProperty surface in surfaces.EnumerateObject())
+        {
+            string path = $"$.surfaces.{surface.Name}";
+            if (surface.Value.TryGetProperty("size", out JsonElement size) && size.EnumerateArray().Any(side => side.GetDouble() <= 0))
+            {
+                report($"{path}.size", "A surface's size is [width, height] in metres, both above 0.");
+            }
+
+            foreach (string field in new[] { "color", "glow" })
+            {
+                if (surface.Value.TryGetProperty(field, out JsonElement color) && !IsColor(color.GetString()!))
+                {
+                    report($"{path}.{field}", $"'{color.GetString()}' is not a colour; write #rgb or #rrggbb.");
+                }
+            }
+
+            if (surface.Value.TryGetProperty("roughness", out JsonElement roughness) && roughness.GetDouble() is < 0 or > 1)
+            {
+                report($"{path}.roughness", "roughness runs from 0 (polished) to 1 (matte).");
+            }
+        }
+    }
+
+    private static void CheckAreas(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
+    {
+        foreach (Definition area in definitions.OfType("area").Cast<Definition>())
+        {
+            bool voxelArea = area.Json.TryGetProperty("renderer", out JsonElement renderer) && renderer.GetString() == Kind;
+            bool hasVoxels = area.Json.TryGetProperty("voxels", out JsonElement voxels);
+            if (!voxelArea && !hasVoxels)
+            {
+                continue;
+            }
+
+            void Problem(string path, string message)
+            {
+                (string module, string file, string jsonPath) = area.DiagnosticLocation(path);
+                report(new ModuleDiagnostic("area.voxels", message, module, file, jsonPath));
+            }
+
+            if (!hasVoxels)
+            {
+                Problem("$.renderer", "The voxels renderer builds the area from its \"voxels\" block, and this area has none. Add one (`tales schema area` shows it), or use \"edge_walls\".");
+                continue;
+            }
+
+            if (!voxelArea)
+            {
+                Problem("$.voxels", "Only the voxels renderer reads \"voxels\". Add \"renderer\": \"voxels\", or remove the block.");
+                continue;
+            }
+
+            if (area.Json.TryGetProperty("generate", out _))
+            {
+                continue;
+            }
+
+            if (!area.Json.TryGetProperty("map", out JsonElement mapJson))
+            {
+                Problem("$.renderer", "The voxels renderer builds the area over its edge-wall \"map\", and this area has none.");
+                continue;
+            }
+
+            AreaMap? map = AreaMap.Parse(mapJson.EnumerateArray().Select(row => row.GetString()!).ToList(), []);
+            if (map is null)
+            {
+                continue;
+            }
+
+            Definition surfaceSet = (Definition)definitions.Reference(area, "$.voxels.surfaces");
+            CheckVoxels(area, voxels, map, surfaceSet, Problem);
+        }
+    }
+
+    private static void CheckVoxels(Definition area, JsonElement voxels, AreaMap map, Definition surfaceSet, Action<string, string> problem)
+    {
+        HashSet<string> surfaces = surfaceSet.Json.GetProperty("surfaces").EnumerateObject().Select(surface => surface.Name).ToHashSet(StringComparer.Ordinal);
+        void Surface(JsonElement json, string field, string path)
+        {
+            if (json.TryGetProperty(field, out JsonElement name) && !surfaces.Contains(name.GetString()!))
+            {
+                problem($"{path}.{field}", $"'{name.GetString()}' is not a surface of {surfaceSet.QualifiedId}, which has {string.Join(", ", surfaces.Order(StringComparer.Ordinal))}.");
+            }
+        }
+
+        foreach (string field in new[] { "walls", "floors", "ceilings", "doors" })
+        {
+            Surface(voxels, field, "$.voxels");
+        }
+
+        int resolution = Integer(voxels, "resolution", 8);
+        int ceiling = Integer(voxels, "ceiling", resolution);
+        int thickness = Integer(voxels, "wall_thickness", 1);
+        double cellSize = Number(voxels, "cell_size", 3);
+        if (resolution < 1)
+        {
+            problem("$.voxels.resolution", "resolution is how many voxels a cell is across, at least 1.");
+            return;
+        }
+
+        if (cellSize <= 0)
+        {
+            problem("$.voxels.cell_size", "cell_size is how many metres a cell is across, above 0.");
+            return;
+        }
+
+        if (thickness < 0 || thickness * 2 >= resolution)
+        {
+            problem("$.voxels.wall_thickness", $"An edge wall reaches wall_thickness voxels into each cell it bounds, so it is from 0 to {(resolution - 1) / 2} at resolution {resolution}, leaving room to stand.");
+        }
+
+        if (ceiling < 1)
+        {
+            problem("$.voxels.ceiling", "ceiling is the height in voxels of a cell's ceiling above the area's base, at least 1.");
+        }
+
+        if (voxels.TryGetProperty("door_height", out JsonElement doorHeight) && (doorHeight.GetInt32() < 1 || doorHeight.GetInt32() > ceiling))
+        {
+            problem("$.voxels.door_height", $"door_height is how many voxels a door stands, from 1 to the ceiling ({ceiling}).");
+        }
+
+        double eye = Number(voxels, "eye_height", cellSize * 0.5);
+        if (eye <= 0 || eye * resolution / cellSize >= ceiling)
+        {
+            problem("$.voxels.eye_height", $"eye_height is metres above the floor, above 0 and under the ceiling ({ceiling * cellSize / resolution:0.##} m at this resolution and cell size).");
+        }
+
+        Dictionary<char, JsonElement> profiles = [];
+        if (voxels.TryGetProperty("profiles", out JsonElement profilesJson))
+        {
+            foreach (JsonProperty profile in profilesJson.EnumerateObject())
+            {
+                string path = $"$.voxels.profiles['{profile.Name}']";
+                if (profile.Name.Length != 1 || profile.Name == AreaVoxels.Default)
+                {
+                    problem(path, $"A profile is named by the one character that marks its cells in \"cells\", and '{AreaVoxels.Default}' is the plain cell.");
+                    continue;
+                }
+
+                profiles[profile.Name[0]] = profile.Value;
+                CheckProfile(profile.Value, path, ceiling, problem);
+                foreach (string field in new[] { "walls", "floors", "ceilings" })
+                {
+                    Surface(profile.Value, field, path);
+                }
+            }
+        }
+
+        if (!voxels.TryGetProperty("cells", out JsonElement cells))
+        {
+            return;
+        }
+
+        List<string> rows = cells.EnumerateArray().Select(row => row.GetString()!).ToList();
+        if (rows.Count != map.Height)
+        {
+            problem("$.voxels.cells", $"\"cells\" has a row for each row of the map: {map.Height}, not {rows.Count}.");
+            return;
+        }
+
+        for (int y = 0; y < rows.Count; y++)
+        {
+            if (rows[y].Length != map.Width)
+            {
+                problem($"$.voxels.cells[{y}]", $"Each row of \"cells\" has a character for each cell of the map: {map.Width}, not {rows[y].Length}.");
+                continue;
+            }
+
+            for (int x = 0; x < map.Width; x++)
+            {
+                char key = rows[y][x];
+                if (key != AreaVoxels.Default[0] && !profiles.ContainsKey(key))
+                {
+                    problem($"$.voxels.cells[{y}]", $"'{key}' at column {x} is not a profile; add it to \"voxels.profiles\", or use '{AreaVoxels.Default}' for a plain cell.");
+                }
+            }
+        }
+
+        // Solid rock can't be walked into: every edge it shares with an open neighbour is a wall.
+        bool IsSolid(int x, int y) =>
+            profiles.TryGetValue(rows[y][x], out JsonElement profile)
+            && profile.TryGetProperty("shape", out JsonElement shape)
+            && shape.GetString() == "solid";
+        for (int y = 0; y < map.Height; y++)
+        {
+            if (rows[y].Length != map.Width)
+            {
+                continue;
+            }
+
+            for (int x = 0; x < map.Width; x++)
+            {
+                if (!IsSolid(x, y))
+                {
+                    continue;
+                }
+
+                foreach (Facing facing in Enum.GetValues<Facing>())
+                {
+                    (int nx, int ny) = map.StepFrom(x, y, facing);
+                    bool neighbourOpen = map.Contains(nx, ny) && rows[ny].Length == map.Width && !IsSolid(nx, ny);
+                    if (neighbourOpen && map.EdgeOf(x, y, facing) != Edge.Wall)
+                    {
+                        problem($"$.voxels.cells[{y}]", $"The solid cell at ({x}, {y}) is open to the {Facings.Name(facing)} on the map, so the party could walk into rock. Wall that edge, or make the cell open.");
+                    }
+                }
+            }
+        }
+    }
+
+    private static void CheckProfile(JsonElement profile, string path, int areaCeiling, Action<string, string> problem)
+    {
+        string shape = profile.TryGetProperty("shape", out JsonElement shapeJson) ? shapeJson.GetString()! : "open";
+        int floor = Integer(profile, "floor", 0);
+        int ceiling = Integer(profile, "ceiling", areaCeiling);
+        int rise = Integer(profile, "rise", 0);
+        if (floor < 0)
+        {
+            problem($"{path}.floor", "floor is the height in voxels above the area's base, 0 or more.");
+        }
+
+        if (shape != "solid" && floor + Math.Max(rise, 0) >= ceiling)
+        {
+            problem(path, $"The floor (up to {floor + Math.Max(rise, 0)} voxels) must stay under the ceiling ({ceiling}).");
+        }
+
+        if (shape == "slope")
+        {
+            if (!profile.TryGetProperty("rises", out _))
+            {
+                problem(path, "A slope says which side its floor rises toward in \"rises\": north, east, south or west.");
+            }
+
+            if (rise < 1)
+            {
+                problem($"{path}.rise", "A slope's rise is how many voxels its floor climbs across the cell, at least 1.");
+            }
+        }
+        else
+        {
+            if (profile.TryGetProperty("rises", out _) || profile.TryGetProperty("rise", out _))
+            {
+                problem(path, "Only a slope has \"rises\" and \"rise\".");
+            }
+        }
+
+        if (shape == "diagonal" ? !profile.TryGetProperty("open", out _) : profile.TryGetProperty("open", out _))
+        {
+            problem(path, shape == "diagonal"
+                ? "A diagonal says which corner its open half lies in with \"open\": north_east, north_west, south_east or south_west."
+                : "Only a diagonal has \"open\".");
+        }
+    }
+
+    private static bool IsColor(string text) =>
+        text.Length is 4 or 7 && text[0] == '#' && text.Skip(1).All(char.IsAsciiHexDigit);
+
+    private static int Integer(JsonElement json, string field, int fallback) =>
+        json.TryGetProperty(field, out JsonElement value) ? value.GetInt32() : fallback;
+
+    private static double Number(JsonElement json, string field, double fallback) =>
+        json.TryGetProperty(field, out JsonElement value) ? value.GetDouble() : fallback;
+}

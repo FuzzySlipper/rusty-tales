@@ -20,6 +20,8 @@ namespace RustyTales.Presentation;
 /// </summary>
 public sealed class EnvironmentalFx : IDisposable
 {
+    /// <summary>The floor's height under a cell of the area showing, for areas whose floors rise and fall.</summary>
+    private Func<int, int, float>? _floor;
     private readonly IEngineContext _engine;
     private readonly IdBlock _emitterIds;
     private readonly IdBlock _spriteIds;
@@ -60,8 +62,10 @@ public sealed class EnvironmentalFx : IDisposable
         Func<ModuleSet, Definition, RenderResource?> textureFor,
         bool dark,
         AreaLighting lighting,
-        List<AppearanceFact> facts)
+        List<AppearanceFact> facts,
+        Func<int, int, float>? floor = null)
     {
+        _floor = floor;
         ApplyAtmosphere(area, areaKey);
 
         if (_areaKey != areaKey)
@@ -71,7 +75,7 @@ public sealed class EnvironmentalFx : IDisposable
             BuildInstances(rules, set, area, textureFor);
         }
 
-        Vector3 partyAnchor = new(runner.State.X + 0.5f, 0f, runner.State.Y + 0.5f);
+        Vector3 partyAnchor = new(runner.State.X + 0.5f, _floor?.Invoke(runner.State.X, runner.State.Y) ?? 0f, runner.State.Y + 0.5f);
         ulong spriteObjectId = _spriteIds.First;
 
         foreach (FxInstance instance in _instances)
@@ -284,7 +288,7 @@ public sealed class EnvironmentalFx : IDisposable
             {
                 int cx = cell.GetProperty("at")[0].GetInt32();
                 int cy = cell.GetProperty("at")[1].GetInt32();
-                Vector3 cellPos = new(cx + 0.5f, 0f, cy + 0.5f);
+                Vector3 cellPos = new(cx + 0.5f, _floor?.Invoke(cx, cy) ?? 0f, cy + 0.5f);
 
                 if (cell.TryGetProperty("prop", out JsonElement prop) && prop.TryGetProperty("fx", out _))
                 {

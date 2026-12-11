@@ -100,5 +100,14 @@
   },
   { "type": "event", "id": "boss_won", "kind": "set", "variable": "dread_slain", "value": "true", "next": "victory_end" },
   { "type": "event", "id": "victory_end", "kind": "end", "text": "The Dread Knight collapses in a ring of dying embers. The Catacombs of Ash fall silent — victory!" },
-  { "type": "event", "id": "party_fallen", "kind": "end", "text": "The torches gutter out. The catacombs claim another party." }
+  { "type": "event", "id": "party_fallen", "kind": "end", "text": "The torches gutter out. The catacombs claim another party." },
+  { "type": "event", "id": "descend_ossuary", "kind": "teleport", "area": "ossuary", "entry": "stair", "next": "descend_ossuary_text" },
+  {
+    "type": "event",
+    "id": "descend_ossuary_text",
+    "kind": "text",
+    "text": "A worn stair winds down into a vaulted ossuary. A brazier burns beside a raised dais, where something of brass stands very still."
+  },
+  { "type": "event", "id": "climb_catacombs", "kind": "teleport", "area": "catacombs", "entry": "ossuary_stair", "next": "climb_catacombs_text" },
+  { "type": "event", "id": "climb_catacombs_text", "kind": "text", "text": "You climb back up into the Catacombs of Ash." }
 ]

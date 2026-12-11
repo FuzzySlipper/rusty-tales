@@ -21,6 +21,7 @@ public static class TalesDomains
         new GridWorldDomain(),
         new VaultDomain(),
         new CombatantsDomain(),
+        new VoxelDomain(),
     ];
 
     /// <summary>The registry of <see cref="BuiltIn"/>.</summary>

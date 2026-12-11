@@ -340,6 +340,36 @@ public static partial class DefinitionTypes
         new("step_ms", new IntegerKind(), false, "The game clock's fixed step in milliseconds (>= 1, defaults to 20; pick one that divides 1000 so `wait 1s` lands on a step). Every clock step runs the registered domains' clock phases; results don't depend on how a host chunks time."),
     ]);
 
+    internal static readonly ObjectKind AreaVoxelProfileFieldKind = new(
+    [
+        new("shape", new EnumKind(Campaigns.AreaVoxels.ShapeNames), false, "\"open\" (the default), \"solid\" (rock from floor to ceiling, walled off on the map), \"slope\" (the floor climbs \"rise\" voxels toward \"rises\") or \"diagonal\" (a wall across the cell, its \"open\" half standing open)."),
+        new("floor", new IntegerKind(), false, "The floor's height in voxels above the area's base. Defaults to 0."),
+        new("ceiling", new IntegerKind(), false, "The ceiling's height in voxels above the area's base. Defaults to the area's \"ceiling\"."),
+        new("rises", new EnumKind(Campaigns.Facings.Names), false, "slope only: the side the floor rises toward."),
+        new("rise", new IntegerKind(), false, "slope only: how many voxels the floor climbs across the cell."),
+        new("open", new EnumKind(Campaigns.AreaVoxels.CornerNames), false, "diagonal only: the corner the open half lies in."),
+        new("walls", new TextKind(), false, "The surface this cell's walls wear, instead of the area's."),
+        new("floors", new TextKind(), false, "The surface this cell's floor wears, instead of the area's."),
+        new("ceilings", new TextKind(), false, "The surface this cell's ceiling wears, instead of the area's."),
+    ]);
+
+    internal static readonly ObjectKind AreaVoxelsFieldKind = new(
+    [
+        new("surfaces", new ReferenceKind("surface_set"), true, "The surface set the faces are textured from."),
+        new("walls", new TextKind(), true, "The surface walls wear on their sides."),
+        new("floors", new TextKind(), true, "The surface floors wear on top."),
+        new("ceilings", new TextKind(), false, "The surface ceilings wear underneath. Defaults to the walls'."),
+        new("doors", new TextKind(), false, "The surface a closed door wears. Defaults to the walls'."),
+        new("cell_size", new NumberKind(), false, "Metres across one cell, which turns eye_height and the surfaces' sizes into cells: 3 (the default) for classic dungeon proportions, 4.8 for a company-sized cell. Figures stay as tall as their \"height\" in cells."),
+        new("resolution", new IntegerKind(), false, "Voxels across one cell. Defaults to 8. Heights (floor, ceiling, rise, door_height) are in voxels."),
+        new("ceiling", new IntegerKind(), false, "The ceiling's height in voxels above the area's base. Defaults to resolution, a cube."),
+        new("eye_height", new NumberKind(), false, "The first-person eye above the floor, in metres. Defaults to half a cell."),
+        new("wall_thickness", new IntegerKind(), false, "Voxels an edge wall on the map reaches into each cell it bounds. Defaults to 1."),
+        new("door_height", new IntegerKind(), false, "Voxels a door stands; wall fills above it. Defaults to three quarters of the ceiling. An opened door stands as an arch."),
+        new("profiles", new MapKind(new TextKind(), AreaVoxelProfileFieldKind), false, "Cell profiles by the one character that marks them in \"cells\": raised or sunken floors, slopes, diagonals, solid rock and other surfaces."),
+        new("cells", new ListKind(new TextKind()), false, "A row of characters for each row of the map, one for each cell: a profile's character, or '.' for a plain cell. Without it every cell is plain."),
+    ]);
+
     internal static readonly ObjectKind AreaSkyFieldKind = new(
     [
         new("color", new TextKind(), false, "Sky color as #rgb, #rrggbb or #rrggbbaa (for example \"#5ca4e8\"), drawn behind the world where no panorama is; setting sky on a first_person area omits the dungeon ceiling and renders an open sky. A sky needs a color or a panorama."),
@@ -492,7 +522,7 @@ public static partial class DefinitionTypes
         [
             new("name", new TextKind(), true, "Display name."),
             new("view", new EnumKind(["first_person", "overhead"]), false, "How this area is explored: \"first_person\" (3D first-person dungeon or outdoor view, the default) or \"overhead\" (2D top-down tilemap view with cardinal movement)."),
-            new("renderer", new TextKind(), false, "The area renderer kind that draws it (`tales schema renderers`): \"edge_walls\" (from its map) or \"tilemap\" (from its tilemap), or a kind a native domain registers. Omit it to draw a tilemap area as a tilemap and any other from its map."),
+            new("renderer", new TextKind(), false, "The area renderer kind that draws it (`tales schema renderers`): \"edge_walls\" (from its map), \"tilemap\" (from its tilemap), \"voxels\" (from its map and its \"voxels\" block) or a kind a native domain registers. Omit it to draw a tilemap area as a tilemap and any other from its map."),
             new("generate", new ObjectKind(
             [
                 new("generator", new ReferenceKind("generator"), true, "The generator (`tales schema generator`) that makes this area's map or tilemap, cells and entries."),
@@ -504,6 +534,7 @@ public static partial class DefinitionTypes
             new("wrap", new BooleanKind(), false, "If true, stepping across a passable outer border edge wraps toroidally to the opposite edge of the map."),
             new("exits", AreaExitsFieldKind, false, "Optional seamless border exits (north/east/south/west) for multi-sector worlds, preserving the orthogonal coordinate across borders."),
             new("tilemap", TilemapFieldKind, false, "Multi-layer 2D auto-tiled tilemap. Required when map is omitted; also renders the ground plane (and extruded blocks_sight boundaries) in first_person outdoor sectors."),
+            new("voxels", AreaVoxelsFieldKind, false, "With \"renderer\": \"voxels\": how the area is built from voxels over its map (see `tales schema renderers`), with heights in voxels and sizes in metres."),
             new("sky", AreaSkyFieldKind, false, "Optional open sky and horizon backdrop for first_person outdoor sectors (omits the closed dungeon ceiling and supports conditional day/dusk/night sky colors)."),
             new("lighting", AreaLightingFieldKind, false, "Optional dynamic ambient lighting, conditional tint, torch/light radius, and overhead line-of-sight visibility settings."),
             new("atmosphere", AreaAtmosphereFieldKind, false, "Optional environmental FX atmosphere for this area: distance fog, bloom budget, wind, weather precipitation (rain/snow/dust/spores), and looping ambient fx definitions."),

@@ -116,3 +116,9 @@ python3 modules/wizardry-art/source/icons/make_icons.py paint --comfy 192.168.1.
 `models/clockwork_sentinel.glb` is built from code alone; see
 [`rigs/clockwork_sentinel/README.md`](rigs/clockwork_sentinel/README.md) to
 regenerate it.
+
+## `surfaces/`: the voxel surfaces
+
+`crop.py` cuts the textures `surfaces.json` repeats across voxel areas' walls,
+floors, ceilings and doors out of the catacomb wall set; see
+`surfaces/README.md`.

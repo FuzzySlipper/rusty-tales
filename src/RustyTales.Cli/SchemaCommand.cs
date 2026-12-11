@@ -953,6 +953,8 @@ internal static class SchemaCommand
 
     private const string ModelFigureExample = """{ "type": "asset", "id": "clockwork_sentinel", "media": "model", "file": "models/clockwork_sentinel.glb", "figure": { "kind": "rigged_glb", "height": 1.0, "clips": { "idle": { "clip": "idle" }, "attack": { "clip": "attack", "loop": false } }, "sockets": { "hand_r": { "joint": "hand_r", "offset": [0, -0.03, 0] } } } }""";
 
+    private const string VoxelAreaExample = """{ "type": "area", "id": "crypt_ramp", "name": "Crypt Ramp", "renderer": "voxels", "map": ["+--+--+--+", "|        |", "+--+--+--+"], "voxels": { "surfaces": "art:crypt_stone", "walls": "stone", "floors": "flags", "doors": "oak", "ceiling": 12, "eye_height": 1.5, "profiles": { "r": { "shape": "slope", "rises": "east", "rise": 4 }, "u": { "floor": 4, "floors": "stone" } }, "cells": [".ru"] }, "entries": { "in": { "at": [0, 0], "facing": "east" } } }""";
+
     private const string PuppetFigureExample = """{ "type": "asset", "id": "bone_guard", "media": "sheet", "sampling": "linear", "file": "sprites/bone_guard.png", "puppet": "puppets/bone_guard.clm", "frame_size": [150, 160], "faces": "right", "anchor": [60, 159], "height": 1.1, "animations": { "idle": { "frames": [0, 1, 2, 3], "fps": 12 }, "attack": { "frames": [4, 5, 6], "fps": 12, "loop": false } } }""";
 
     private static int RenderersTopic(Output output, DomainRegistry domains)
@@ -964,7 +966,7 @@ internal static class SchemaCommand
                 kinds = RendererKinds.All(domains).Select(kind => new { name = kind.Name, subject = kind.Subject.ToString().ToLowerInvariant(), description = kind.Description }),
                 areaDefault = "an area's \"renderer\", else tilemap when it has a tilemap, else edge_walls",
                 figureDefault = "a model's \"figure.kind\", else vdtm for a sheet with \"vdtm\", else billboard",
-                examples = new[] { ModelFigureExample }.Select(example => System.Text.Json.JsonDocument.Parse(example).RootElement),
+                examples = new[] { ModelFigureExample, VoxelAreaExample }.Select(example => System.Text.Json.JsonDocument.Parse(example).RootElement),
             });
             return TalesCli.Ok;
         }
@@ -991,6 +993,7 @@ internal static class SchemaCommand
         output.Line("are held on sockets (hand_r, hand_l, head, back): a VDTM bone, a model's \"figure.sockets\" joint, or beside a flat figure.");
         output.Line();
         output.Line($"Example rigged model figure: {ModelFigureExample}");
+        output.Line($"Example voxel area (a ramp up to a raised floor; surfaces from `tales schema surface_set`): {VoxelAreaExample}");
         output.Line("Fields: `tales schema asset` (figure), `tales schema area` (renderer).");
         return TalesCli.Ok;
     }

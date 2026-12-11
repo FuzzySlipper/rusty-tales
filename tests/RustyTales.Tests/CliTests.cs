@@ -128,7 +128,7 @@ public sealed class CliTests
         Assert.Equal(TalesCli.Ok, code);
         using JsonDocument json = JsonDocument.Parse(output);
         Assert.Equal(
-            Core.Definitions.DefinitionTypes.All.Select(type => type.Name),
+            Core.Definitions.DefinitionTypes.All.Concat(Core.Domains.TalesDomains.Default.DefinitionTypes).Select(type => type.Name),
             json.RootElement.GetProperty("types").EnumerateArray().Select(type => type.GetProperty("name").GetString()));
         Assert.Contains("levels (required)", RunInRepository("schema", "class").Output, StringComparison.Ordinal);
         string mediaSchema = RunInRepository("schema", "media", "--json").Output;

@@ -105,5 +105,20 @@
         "label": "Consult Oracle Shrine"
       }
     ]
+  },
+  {
+    "type": "prefab",
+    "id": "ossuary_brazier",
+    "name": "Ossuary Brazier",
+    "anchor": "floor",
+    "default_state": "lit",
+    "states": [
+      {
+        "id": "lit",
+        "sprite": "wizardry-art:brazier_lit",
+        "fx": ["wizardry-art:catacomb_embers"],
+        "light": { "color": "#ff9e42", "intensity": 2.6, "range": 5.5, "offset": [0, 0.72, 0], "flicker_speed": 6.0, "flicker_amount": 0.15, "shadows": true }
+      }
+    ]
   }
 ]

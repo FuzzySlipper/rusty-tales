@@ -20,6 +20,7 @@ public sealed class SceneArt : IDisposable
     private readonly IModuleReader _library;
     private readonly Dictionary<string, Art> _art = [];
     private readonly Dictionary<string, IDisposable?> _models = [];
+    private readonly Dictionary<string, RenderResource> _repeating = [];
     private VdtmShader? _vdtmShader;
 
     public SceneArt(IEngineContext engine, IModuleReader library)
@@ -64,6 +65,38 @@ public sealed class SceneArt : IDisposable
         Art art = new(texture, material);
         _art[key] = art;
         return art;
+    }
+
+    /// <summary>The image asset's texture opened to repeat across a surface (a voxel face), or null when its module is no longer there.</summary>
+    public RenderResource? RepeatingTextureFor(ModuleSet set, Definition asset)
+    {
+        ModuleSource source = SourceOf(set, asset);
+        string key = $"{asset.QualifiedId}@{source.CacheKey}";
+        if (_repeating.TryGetValue(key, out RenderResource? cached))
+        {
+            return cached;
+        }
+
+        string file = asset.Json.GetProperty("file").GetString()!;
+        RenderResource? texture = _library.ReadModule(source.Location, bundle =>
+        {
+            using ContentReference reference = bundle.OpenReference(file);
+            return _engine.Graphics.OpenResourceFromContent(new RenderResourceContentRequest(reference, TextureSampling.Filter(asset), TextureWrap.Repeat)).Handle;
+        });
+        if (texture is not null)
+        {
+            _repeating[key] = texture;
+        }
+
+        return texture;
+    }
+
+    /// <summary>The SHA-256 of the asset's file, in lowercase hex, which the Engine's authored catalogs pin a texture by; null when its module is no longer there.</summary>
+    public string? ContentHashOf(ModuleSet set, Definition asset)
+    {
+        string file = asset.Json.GetProperty("file").GetString()!;
+        byte[]? bytes = _library.ReadModule(SourceOf(set, asset).Location, bundle => bundle.ReadBytes(file).ToArray());
+        return bytes is null ? null : Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
     }
 
     /// <summary>The asset's texture, or null.</summary>
@@ -141,6 +174,12 @@ public sealed class SceneArt : IDisposable
         }
 
         _models.Clear();
+        foreach (RenderResource texture in _repeating.Values)
+        {
+            texture.Dispose();
+        }
+
+        _repeating.Clear();
         foreach (Art art in _art.Values)
         {
             art.Figures?.Dispose();

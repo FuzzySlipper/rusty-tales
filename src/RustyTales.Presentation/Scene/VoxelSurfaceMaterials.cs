@@ -1,0 +1,156 @@
+using System.Numerics;
+using System.Text.Json;
+using Rusty.Engine;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Modules;
+using RustyTales.Core.Rules;
+
+namespace RustyTales.Presentation.Scene;
+
+/// <summary>
+/// One surface set's Engine materials at one voxel size: an authored catalog
+/// holding a material and a repeating voxel surface for each surface (its
+/// texture repeating every <c>size</c> metres), and the material made from
+/// each. Ported from Rusty Rifles' dungeon materials.
+/// </summary>
+internal sealed class VoxelSurfaceMaterials : IDisposable
+{
+    private const uint CatalogVersion = 1;
+
+    private readonly AuthoredCatalog _catalog;
+    private readonly Dictionary<string, Material> _materials;
+
+    private VoxelSurfaceMaterials(AuthoredCatalog catalog, Dictionary<string, Material> materials)
+    {
+        _catalog = catalog;
+        _materials = materials;
+    }
+
+    /// <summary>The material for the surface named <paramref name="surface"/>.</summary>
+    public Material this[string surface] => _materials[surface];
+
+    /// <summary>
+    /// The materials of <paramref name="surfaceSet"/> for voxels
+    /// <paramref name="voxelMetres"/> metres across, or null when a texture's
+    /// module can't be read.
+    /// </summary>
+    public static VoxelSurfaceMaterials? Create(IEngineContext engine, SceneArt art, RuleSet rules, ModuleSet set, Definition surfaceSet, double voxelMetres)
+    {
+        List<Surface> surfaces = [];
+        foreach (JsonProperty entry in surfaceSet.Json.GetProperty("surfaces").EnumerateObject())
+        {
+            Definition texture = rules.Reference(surfaceSet, $"$.surfaces.{entry.Name}.texture");
+            RenderResource? resource = art.RepeatingTextureFor(set, texture);
+            string? hash = art.ContentHashOf(set, texture);
+            if (resource is null || hash is null)
+            {
+                return null;
+            }
+
+            JsonElement json = entry.Value;
+            float[] size = json.TryGetProperty("size", out JsonElement sizeJson) ? sizeJson.EnumerateArray().Select(side => side.GetSingle()).ToArray() : [1f, 1f];
+            (int width, int height) = rules.ImageSizes[texture];
+            surfaces.Add(new Surface(
+                entry.Name,
+                texture,
+                resource,
+                hash,
+                (uint)width,
+                (uint)height,
+                Color(json, "color", Vector3.One),
+                json.TryGetProperty("roughness", out JsonElement roughness) ? roughness.GetSingle() : 0.9f,
+                Color(json, "glow", Vector3.Zero),
+                (float)(size[0] / voxelMetres),
+                (float)(size[1] / voxelMetres)));
+        }
+
+        List<Surface> textures = surfaces.DistinctBy(surface => surface.TextureId).ToList();
+        AuthoredCatalog catalog = engine.AuthoredContent.AdmitCatalogPayload(new AuthoredCatalogPayloadAdmitRequest(
+            textures.Select(surface => new AuthoredCatalogEntryInput(surface.TextureId, CatalogVersion, true, surface.Hash, false, string.Empty, true, $"{surfaceSet.QualifiedId} texture {surface.Texture.QualifiedId}"))
+                .Concat(surfaces.Select(surface => new AuthoredCatalogEntryInput(surface.MaterialId, CatalogVersion, false, string.Empty, false, string.Empty, true, $"{surfaceSet.QualifiedId} {surface.Name}")))
+                .ToArray(),
+            surfaces.Select(surface => new AuthoredCatalogDependencyInput(surface.MaterialId, surface.TextureId, AssetVersionRequirementKind.Exact, CatalogVersion, true, surface.Hash)).ToArray(),
+            surfaces.Select(surface => new AuthoredMaterialInput(
+                surface.MaterialId, true, true, true, AuthoredStructuralClass.Solid,
+                new Color(surface.Tint.X, surface.Tint.Y, surface.Tint.Z, 1), true, surface.TextureId,
+                AssetVersionRequirementKind.Exact, CatalogVersion, true, surface.Hash, surface.Roughness,
+                new Color(1, 1, 1, 1), new Color(surface.Glow.X, surface.Glow.Y, surface.Glow.Z, 1), surface.Glow == Vector3.Zero ? 0 : 1,
+                AuthoredUvStrategy.Planar)).ToArray(),
+            textures.Select(surface => new AuthoredTextureInput(
+                surface.TextureId, surface.Width, surface.Height,
+                Media.SamplingOf(surface.Texture) == "linear" ? AuthoredTextureFilter.Linear : AuthoredTextureFilter.Nearest,
+                AuthoredTextureWrap.Repeat)).ToArray(),
+            Array.Empty<AuthoredVoxelAtlasInput>(),
+            Array.Empty<AuthoredAtlasRegionInput>(),
+            surfaces.Select(surface => new AuthoredVoxelSurfaceInput(
+                surface.MaterialId, CatalogVersion, AuthoredVoxelSurfaceMappingKind.Repeat, surface.TextureId,
+                AssetVersionRequirementKind.Exact, CatalogVersion, true, surface.Hash, string.Empty,
+                AssetVersionRequirementKind.Any, 0, false, string.Empty, string.Empty,
+                surface.RepeatX, surface.RepeatY, 0, 0, AuthoredVoxelAlphaModeKind.Opaque, 0)).ToArray()));
+
+        Dictionary<string, Material> materials = new(StringComparer.Ordinal);
+        try
+        {
+            foreach (Surface surface in surfaces)
+            {
+                materials[surface.Name] = engine.Graphics.CreateAuthoredMaterial(
+                    new AuthoredMaterialAppearanceRequest(catalog, surface.MaterialId, new RenderResourceReference(surface.Resource)));
+            }
+        }
+        catch
+        {
+            foreach (Material material in materials.Values)
+            {
+                material.Dispose();
+            }
+
+            catalog.Dispose();
+            throw;
+        }
+
+        return new VoxelSurfaceMaterials(catalog, materials);
+    }
+
+    public void Dispose()
+    {
+        foreach (Material material in _materials.Values)
+        {
+            material.Dispose();
+        }
+
+        _materials.Clear();
+        _catalog.Dispose();
+    }
+
+    private static Vector3 Color(JsonElement json, string field, Vector3 fallback)
+    {
+        if (!json.TryGetProperty(field, out JsonElement color) || !AreaMaterials.TryParseHexColor(color.GetString(), out Vector3 rgb))
+        {
+            return fallback;
+        }
+
+        return rgb;
+    }
+
+    /// <summary>A catalog ID: its kind ("texture" or "material"), then a name of lowercase letters, digits and hyphens.</summary>
+    private static string CatalogId(string kind, params string[] parts) =>
+        kind + "/" + string.Join('-', parts.Select(part => new string(part.ToLowerInvariant().Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-').ToArray())));
+
+    private sealed record Surface(
+        string Name,
+        Definition Texture,
+        RenderResource Resource,
+        string Hash,
+        uint Width,
+        uint Height,
+        Vector3 Tint,
+        float Roughness,
+        Vector3 Glow,
+        float RepeatX,
+        float RepeatY)
+    {
+        public string TextureId => CatalogId("texture", Texture.Module, Texture.Id);
+
+        public string MaterialId => CatalogId("material", Name);
+    }
+}

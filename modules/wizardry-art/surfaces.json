@@ -1,0 +1,17 @@
+[
+  { "type": "asset", "id": "catacomb_stone", "media": "image", "file": "surfaces/catacomb_stone.png" },
+  { "type": "asset", "id": "catacomb_flags", "media": "image", "file": "surfaces/catacomb_flags.png" },
+  { "type": "asset", "id": "catacomb_vault", "media": "image", "file": "surfaces/catacomb_vault.png" },
+  { "type": "asset", "id": "catacomb_planks", "media": "image", "file": "surfaces/catacomb_planks.png" },
+  {
+    "type": "surface_set",
+    "id": "catacomb_surfaces",
+    "surfaces": {
+      "stone": { "texture": "catacomb_stone", "size": [1.5, 1.5], "roughness": 0.92 },
+      "flags": { "texture": "catacomb_flags", "size": [1.5, 1.5], "roughness": 0.85 },
+      "vault": { "texture": "catacomb_vault", "size": [1.5, 1.5] },
+      "bone": { "texture": "catacomb_stone", "size": [0.75, 0.75], "color": "#d9cdb4" },
+      "planks": { "texture": "catacomb_planks", "size": [1.2, 2.1], "roughness": 0.7 }
+    }
+  }
+]

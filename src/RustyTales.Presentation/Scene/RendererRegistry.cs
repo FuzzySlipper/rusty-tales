@@ -1,5 +1,6 @@
 using Rusty.Engine;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Sdk;
 using RustyTales.Sdk.Presentation;
 
@@ -19,12 +20,15 @@ public sealed class RendererRegistry
     private readonly Dictionary<string, Func<SceneServices, IAreaRenderer>> _areas = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Func<SceneServices, IFigureRenderer>> _figures = new(StringComparer.Ordinal);
 
-    /// <summary>A registry holding the renderers Tales draws with itself.</summary>
+    /// <summary>A registry holding the renderers Tales draws with itself: its built-in kinds and the kinds its built-in domains declare.</summary>
     public static RendererRegistry BuiltIn()
     {
         RendererRegistry registry = new();
         registry.AddArea(RendererKinds.EdgeWalls, services => new EdgeWallAreaRenderer(services));
         registry.AddArea(RendererKinds.Tilemap, services => new TilemapAreaRenderer(services));
+
+        // The kinds Tales' own built-in domains declare.
+        registry.AddArea(VoxelDomain.Kind, services => new VoxelAreaRenderer(services));
         registry.AddFigure(RendererKinds.Billboard, services => new BillboardFigureRenderer(services));
         registry.AddFigure(RendererKinds.Vdtm, services => new VdtmFigureRenderer(services));
         registry.AddFigure(RendererKinds.RiggedGlb, services => new RiggedGlbFigureRenderer(services));

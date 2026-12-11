@@ -3369,7 +3369,8 @@ public sealed partial class CampaignRunner
         return null;
     }
 
-    private AreaMap Map(Definition area)
+    /// <summary>The area's map as written (or generated), before the party's discoveries; <see cref="PlayerMap"/> is the map as the party knows it.</summary>
+    public AreaMap Map(Definition area)
     {
         if (!area.Json.TryGetProperty("map", out _)
             && _rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap)

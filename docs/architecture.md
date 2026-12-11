@@ -93,10 +93,13 @@ What the view window draws is made by renderers chosen by kind, in
 
 - An `IAreaRenderer` draws the world an area is made of (walls, floor, tiles,
   or a retained Engine presentation such as a voxel scene it updates itself)
-  and returns the `AreaLayout` the camera fits to. The kind is the area's
-  `renderer`, else `tilemap` for an area with a tilemap, else `edge_walls`
-  (`RendererKinds.AreaKindOf`). `SceneView` keeps one renderer per kind it has
-  shown and calls `Leave` on the old one when the kind changes.
+  and returns the `AreaLayout` the camera fits to: cell size, eye height and,
+  for areas whose floors rise and fall, the `Ground` height under a point,
+  which the first-person eye, props, actors, prefabs and cell FX stand on.
+  The kind is the area's `renderer`, else `tilemap` for an area with a
+  tilemap, else `edge_walls` (`RendererKinds.AreaKindOf`). `SceneView` keeps
+  one renderer per kind it has shown and calls `Leave` on the old one when the
+  kind changes or no area shows (combat, the title).
 - An `IFigureRenderer` makes `IFigure`s from a figure-slot asset: combatants and
   terrain in `CombatScene`, the overhead party token, area props and actors in
   `SceneView`, and the `Paperdoll`. The kind is a model's `figure.kind`, else
@@ -107,7 +110,8 @@ What the view window draws is made by renderers chosen by kind, in
   equipment on, and retires its handles. Timed motion is the scene's to add on
   top of `Place`. `BoxFigure` stands in where there is no art.
 - `RendererRegistry` holds the factories by kind; `BuiltIn()` registers
-  `edge_walls`, `tilemap`, `billboard`, `vdtm` and `rigged_glb`, and `Open`
+  `edge_walls`, `tilemap`, `billboard`, `vdtm` and `rigged_glb`, and
+  `voxels`, which the built-in `VoxelDomain` declares, and `Open`
   makes one scene's `SceneRenderers` over `SceneServices` (the Engine, the
   scene's `SceneIds` and its `SceneArt`).
 - `SceneIds` hands out every Engine ID a scene uses, in four namespaces
@@ -137,6 +141,24 @@ playing the glTF animations `figure.clips` maps, with `figure.sockets` riding
 joints through `MeshJointAttachment`. Core checks a model against its GLB
 (`Rules/GlbModel.cs`, `RuleSetBuilder.Renderers.cs`), and `tales schema
 renderers` lists the kinds.
+
+`voxels` (`VoxelAreaRenderer.cs`, ported from Rusty Rifles' dungeon scene)
+builds an area from voxels over its map: `VoxelArchitecture` (plain C#)
+turns the map's edges into walls `wall_thickness` voxels into each cell,
+with posts where walls meet, doors to `door_height` and arches when they
+open, and each cell's floor and ceiling at the heights its profile in the
+area's `voxels` block gives (`AreaVoxels` in Core: open, solid rock, a slope
+or a diagonal, at floor and ceiling heights in voxels, the shapes
+Underworld's tiles need). The voxels live in an Engine spatial session,
+edited by difference when a door opens or a secret is found, and show
+through a retained directional voxel scene: each distinct block (the
+surface on its sides, and on its top or bottom when a floor or ceiling) is
+one material slot, faced with `VoxelSurfaceMaterials`, an authored catalog of
+a `surface_set`'s surfaces repeating every `size` metres. The area is laid out
+one world unit a cell like every other; `cell_size` turns its metre-valued
+fields (eye height, surface sizes) into cells. The voxels are presentation:
+the map still says where the party may go, and `tales play` never builds
+them.
 
 ### Lights, sky and renderer settings
 
@@ -236,7 +258,7 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Kernel/Clock/KernelClock.cs` | The fixed-step game clock (`KernelClock`: step length, steps run, remainder; runs whole steps and drops time while blocked) and `HostSteps`, which turns a host's fixed steps into whole milliseconds carrying the rest as nanoseconds |
 | `src/RustyTales.Core/Campaigns/CampaignRunner.Phased.cs` | The campaign side of the clock: `Advance`, the clock's own commands (`wait`, `tick`, `pause`, `resume`, `hold`, `release`), each step's keyed dice and clock phases, and the grid beat (cooldowns, corridor projectiles, hostile actors) that real-time areas run every `tick_ms`, until the real-time tactical domain replaces it |
 | `src/RustyTales.Sdk/` | The domain contracts (`ITalesDomain`, `DomainRegistration`, definitions, state sections, commands and gates, projection slices, clock steps, script surface, generator steps, the spatial world) and `DomainRegistry`; see [Domains](#domains) |
-| `src/RustyTales.Core/Domains/` | The built-in domains and their list (`TalesDomains`): `GenerationDomain` (the ten generator steps), `GridWorldDomain` (`GridWorld`, the default spatial world), `VaultDomain` and `CombatantsDomain` (hostile on-map combatants' saved state); `CampaignContext`, the context the campaign runner gives domains |
+| `src/RustyTales.Core/Domains/` | The built-in domains and their list (`TalesDomains`): `GenerationDomain` (the ten generator steps), `GridWorldDomain` (`GridWorld`, the default spatial world), `VaultDomain`, `CombatantsDomain` (hostile on-map combatants' saved state) and `VoxelDomain` (voxel areas); `CampaignContext`, the context the campaign runner gives domains |
 | `src/RustyTales.Kernel/Persistence/StateStore.cs` and `src/RustyTales.Core/Campaigns/SaveSlots.cs` | Host-agnostic `IStateStore` seam (with atomic `FileStateStore`) and named save slots shared by the Game (`EngineStateStore`), `tales play --store` (`CliEngineStateStore`), and standalone callers |
 | `src/RustyTales.Core/Authoring/` | Editable workspace authoring over the Kernel's `tales.json` manifest, scaffolding (`WorkspaceScaffold` with `--kit` genre starter kits in `GenreKits` and procedural 8-bit RGBA starter art in `StarterPng`), inspection, validated runtime staging, shared module style profiles (`StyleProfile.cs` reading/checking `source/style.json` with asset sampling drift advisories), editable FX source workspaces (`FxWorkspace.cs` managing `source/fx/<id>/` recipes, `generation.json` drafts, `review-flags.json` human-to-agent flags, and deterministic zero-GPU `tales-export.json` exports/rebuilds), diagnostic navigation/map/event/asset/skin/style graph analysis (`ModuleGraph.cs`), atomic workspace-sidecar review pins with provenance & stale-approval detection (`ReviewStore.cs`), layout-keeping generator edits by JSON path (`GeneratorEditor.cs`, for `tales gen set` and the Workbench Procgen tab), the Stage 1 Dungeon Craft (UAF) flat-text module importer (`Authoring/Uaf/`: `UafTextParser`, `UafImageConverter`, `UafDatabaseConverter`, `UafImporter`), and the Stage 2 binary FRUA (`.DSN`) module importer (`Authoring/Frua/`: `FruaGeoParser`, `FruaDatabaseParser`, `FruaEventParser`, `FruaBinaryContainers`, `FruaImporter`); shares its module search paths with module loading |
 | `src/RustyTales.Cli/ImportCommand.cs` | `tales import uaf|frua` CLI command arguments and text/`--json` reporting over Core's `UafImporter` and `FruaImporter` |
@@ -315,7 +337,9 @@ domain registered twice and any name two domains both claim (type, kind,
 state section, gate, projection key, generator step, script root, function
 or operation, world), and flattens what they added. `TalesDomains`
 (`src/RustyTales.Core/Domains/TalesDomains.cs`) lists the built-in domains,
-`GenerationDomain`, `GridWorldDomain`, `VaultDomain` and `CombatantsDomain`, and `Build(added)`
+`GenerationDomain`, `GridWorldDomain`, `VaultDomain`, `CombatantsDomain` and
+`VoxelDomain` (the `voxels` area renderer kind, the `surface_set` type and the
+checks on an area's `voxels` block), and `Build(added)`
 appends baked domains after them: the CLI and the Game register
 `TalesDomains.Build(BakedDomains.All)`, the native module domains the build
 bakes in (see [Baked native domains](#baked-native-domains)).

@@ -1,0 +1,72 @@
+$ tales map render ossuary --module modules/wizardry-delve --modules modules
+Sunken Ossuary (wizardry-delve:ossuary), 7 x 3; x runs east, y south, from 0
++--+--+--+--+--+--+--+
+|  |  |        |  |  |
++--+--+  +  +  +--+--+
+|>S               D  |
++--+--+  +  +  +--+--+
+|  |  |        |  |  |
++--+--+--+--+--+--+--+
+Legend: '--' '|' wall, 'DD' 'D' door, 'SS' 'S' secret door, '^^' 'vv' '>' '<' one-way; DK dark, AM anti-magic, SP spinner, !1 once-only event, !<arrow> event when facing that way, <arrow><letter> entry.
+  [0, 1] event climb_catacombs
+  [3, 2] 
+  [0, 1] entry stair, facing east
+[exit 0]
+
+$ tales play --campaign modules/wizardry-delve --modules modules --seed 7 --fail-on-refusal --script tests/RustyTales.Tests/Fixtures/scripts/ossuary.script
+seed 7
+  The party is in Catacombs of Ash at [0, 2], facing north.
+  [picture wizardry-art:catacomb_intro_vignette]
+  Torchlight trembles across the Catacombs of Ash. The iron seal of the inner sanctum waits to the northeast; step north to speak with the Gate Warden.
+> right
+  The party faces east.
+> forward
+  The party moves to [1, 2], facing east.
+  [picture wizardry-art:shrine]
+  Emerald candlelight dances around an obsidian reliquary. As Seraphina chants a brief prayer, the Lantern Sigil lifts gently from the altar stone.
+  shrine_blessed is now true.
+  The party receives 1 × Lantern Sigil.
+> left
+  The party faces north.
+> forward
+  The party moves to [1, 1], facing north.
+> interact
+  The party is in Sunken Ossuary at [0, 1], facing east.
+  A worn stair winds down into a vaulted ossuary. A brazier burns beside a raised dais, where something of brass stands very still.
+> forward
+  The party moves to [1, 1], facing east.
+> forward
+  The party moves to [2, 1], facing east.
+> forward
+  The party moves to [3, 1], facing east.
+> look
+  Sunken Ossuary [3, 1], facing east. east: open; south: open; west: open; north: open; Objects: Clockwork Sentinel (look).
+> forward
+  The party moves to [4, 1], facing east.
+> forward
+  The party moves to [5, 1], facing east.
+> open east
+  The party opens the door east (unlocked).
+> forward
+  The party moves to [6, 1], facing east.
+> look
+  Sunken Ossuary [6, 1], facing east. east: wall; south: wall; west: open; north: wall; Objects: Bone Guard (look).
+> around
+  The party faces west.
+> forward
+  The party moves to [5, 1], facing west.
+> forward
+  The party moves to [4, 1], facing west.
+> forward
+  The party moves to [3, 1], facing west.
+> forward
+  The party moves to [2, 1], facing west.
+> forward
+  The party moves to [1, 1], facing west.
+> forward
+  The party moves to [0, 1], facing west.
+> interact
+  The party is in Catacombs of Ash at [1, 1], facing south.
+  You climb back up into the Catacombs of Ash.
+[exit 0]
+

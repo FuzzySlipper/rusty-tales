@@ -66,10 +66,18 @@ public sealed record AreaScene(
 /// <param name="Width">Width of the area in cells.</param>
 /// <param name="Height">Depth of the area in cells.</param>
 /// <param name="OverheadZoom">Cells tall the overhead camera shows, when the area chooses it.</param>
-public readonly record struct AreaLayout(float CellSize, float EyeHeight, int Width, int Height, double? OverheadZoom)
+/// <param name="Ground">
+/// The floor's height in world units under a point given in cells (a cell's
+/// centre is x + 0.5, y + 0.5), for areas whose floors rise and fall; the
+/// camera's eye and the figures stand on it. Without it the floor is flat at 0.
+/// </param>
+public readonly record struct AreaLayout(float CellSize, float EyeHeight, int Width, int Height, double? OverheadZoom, Func<float, float, float>? Ground = null)
 {
     /// <summary>The classic grid: one world unit a cell, eyes half a cell up.</summary>
     public static AreaLayout Grid(int width, int height, double? overheadZoom = null) => new(1f, 0.5f, width, height, overheadZoom);
+
+    /// <summary>The floor's height in world units under the point (x, y) in cells.</summary>
+    public float GroundAt(float x, float y) => Ground?.Invoke(x, y) * CellSize ?? 0f;
 }
 
 /// <summary>The key an area's built geometry is cached under; it changes whenever anything the built-in renderers build from changes.</summary>

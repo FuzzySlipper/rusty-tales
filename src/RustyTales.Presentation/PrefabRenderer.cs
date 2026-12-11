@@ -18,6 +18,8 @@ namespace RustyTales.Presentation;
 /// </summary>
 public sealed class PrefabRenderer : IDisposable
 {
+    /// <summary>The floor's height under a cell of the area showing, for areas whose floors rise and fall.</summary>
+    private Func<int, int, float>? _floor;
     private readonly IEngineContext _engine;
     private readonly IModuleReader _library;
     private readonly EnvironmentalFx _fxHost;
@@ -77,8 +79,10 @@ public sealed class PrefabRenderer : IDisposable
         bool dark,
         AreaLighting lighting,
         bool overhead,
-        List<AppearanceFact> facts)
+        List<AppearanceFact> facts,
+        Func<int, int, float>? floor = null)
     {
+        _floor = floor;
         string areaId = area.QualifiedId;
         if (_areaKey != areaId)
         {
@@ -180,7 +184,7 @@ public sealed class PrefabRenderer : IDisposable
         };
         Vector3 worldPos = new(
             resolved.X + 0.5f + resolved.OffsetX,
-            anchorY + resolved.OffsetY,
+            anchorY + (_floor?.Invoke(resolved.X, resolved.Y) ?? 0f) + resolved.OffsetY,
             resolved.Y + 0.5f + resolved.OffsetZ);
         float yaw = resolved.Facing switch
         {
