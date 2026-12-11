@@ -30,18 +30,18 @@ public sealed class InventoryTests
         host.Call(engine =>
         {
             Assert.Contains(runner.Begin(new EngineRandom(engine.Random)), fact => fact is ItemsFact { Given: true, Count: 2 });
-            Assert.Equal("Offer three", runner.MenuOptions()[0].Label);
+            Assert.Equal("Offer three", runner.Choices.Options()[0].Label);
             Assert.Equal(3, runner.State.CarriedItems.Count());
 
             List<ModuleDiagnostic> problems = [];
             CampaignState resumed = SaveFile.Read(Encoding.UTF8.GetBytes(SaveFile.ToJson(runner.State, set)), "save.json", set, problems)!;
             Assert.Empty(problems);
             runner = new CampaignRunner(set.Rules, resumed);
-            Assert.Equal("Offer three", runner.MenuOptions()[0].Label);
+            Assert.Equal("Offer three", runner.Choices.Options()[0].Label);
             Assert.Contains(runner.Execute("choose 1", new EngineRandom(engine.Random)), fact => fact is ItemsFact { Given: false, Count: 3 });
             Assert.Empty(runner.State.Inventory);
             Assert.Empty(runner.State.Party.SelectMany(member => member.Equipment));
-            Assert.Equal("Empty", Assert.Single(runner.MenuOptions()).Label);
+            Assert.Equal("Empty", Assert.Single(runner.Choices.Options()).Label);
         });
     }
 
@@ -69,7 +69,7 @@ public sealed class InventoryTests
             Assert.Contains(runner.Begin(new EngineRandom(engine.Random)), fact => fact is RefusedFact);
             Assert.Single(state.Inventory);
             Assert.Single(absent.Equipment);
-            Assert.Equal("One owned", runner.MenuOptions()[0].Label);
+            Assert.Equal("One owned", runner.Choices.Options()[0].Label);
         });
     }
 

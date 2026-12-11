@@ -41,7 +41,7 @@ public sealed partial class CampaignRunner
         return ResolveSceneCheck(evt, memberElement.GetInt32(), dice, facts);
     }
 
-    private Definition? ResolveSceneCheck(Definition evt, int member, DiceRoller dice, List<PlayFact> facts)
+    internal Definition? ResolveSceneCheck(Definition evt, int member, DiceRoller dice, List<PlayFact> facts)
     {
         if (member < 1 || member > _state.Party.Count)
         {
@@ -155,7 +155,7 @@ public sealed partial class CampaignRunner
         return true;
     }
 
-    private List<(int Number, string Label)> CheckMemberOptions(Definition checkEvt)
+    internal List<(int Number, string Label)> CheckMemberOptions(Definition checkEvt)
     {
         Definition? requiredSpell = checkEvt.Json.TryGetProperty("spell", out _) ? _rules.Reference(checkEvt, "$.spell") : null;
         List<(int Number, string Label)> options = [];

@@ -556,14 +556,14 @@ public sealed class MinimapMobIconsTests
 
         // Open a pending menu interaction with the adjacent Quartermaster.
         runner.Execute("talk east", DeterministicRandom.Shared);
-        Assert.Equal(2, runner.MenuOptions().Count);
+        Assert.Equal(2, runner.Choices.Options().Count);
 
         // Inspecting the visible non-adjacent NPC [2, 0] works during the pending menu without altering it.
         IReadOnlyList<PlayFact> duringMenu = runner.Execute("inspect 2 0", DeterministicRandom.Shared);
         Assert.DoesNotContain(duringMenu, f => f is RefusedFact);
         TextFact sageFact = Assert.Single(duringMenu.OfType<TextFact>());
         Assert.Contains("Distant Sage [distant_sage] (NPC)", sageFact.Text, StringComparison.Ordinal);
-        Assert.Equal(2, runner.MenuOptions().Count);
+        Assert.Equal(2, runner.Choices.Options().Count);
 
         // Inspecting unseen [3, 0] during the pending menu still obeys FoW.
         TextFact shroudedDuringMenu = Assert.Single(runner.Execute("inspect 3 0", DeterministicRandom.Shared).OfType<TextFact>());

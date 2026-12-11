@@ -1,51 +1,66 @@
+using RustyTales.Core.Campaigns;
 using System.Text.Json;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
 
-namespace RustyTales.Core.Campaigns;
+namespace RustyTales.Core.Domains;
 
-public sealed partial class CampaignRunner
+/// <summary>An event chain's choices: a menu's offered options, and choose answering a menu or a member-chosen check or payment.</summary>
+public sealed class Choices(CampaignRunner runner)
 {
-    private void Choose(int number, DiceRoller dice, List<PlayFact> facts)
+    private CampaignState State => runner.State;
+
+    private RuleSet Rules => runner.Rules;
+
+    /// <summary>Opens a menu event: its offered options, and the chain waits for choose.</summary>
+    internal void Open(Definition menu, List<PlayFact> facts)
     {
-        if (_state.PendingCheck is Definition pendingCheck)
+        List<(int Number, string Label, int Index)> offered = Offered(menu);
+        facts.Add(new MenuFact(menu.Json.GetProperty("text").GetString()!, offered.Select(option => (option.Number, option.Label)).ToList()));
+        State.PendingMenu = menu;
+    }
+
+    internal void Choose(int number, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (State.PendingCheck is Definition pendingCheck)
         {
-            if (number < 1 || number > _state.Party.Count)
+            if (number < 1 || number > State.Party.Count)
             {
-                facts.Add(new RefusedFact($"{number} is not an active party member: choose 1 to {_state.Party.Count}."));
+                facts.Add(new RefusedFact($"{number} is not an active party member: choose 1 to {State.Party.Count}."));
                 return;
             }
 
-            _state.PendingCheck = null;
-            facts.Add(new ChoseFact(number, _state.Party[number - 1].Name));
-            if (ResolveSceneCheck(pendingCheck, number, dice, facts) is Definition checkNext)
+            State.PendingCheck = null;
+            facts.Add(new ChoseFact(number, State.Party[number - 1].Name));
+            if (runner.ResolveSceneCheck(pendingCheck, number, dice, facts) is Definition checkNext)
             {
-                RunChain(checkNext, dice, facts);
+                runner.RunChain(checkNext, dice, facts);
             }
 
             return;
         }
 
-        if (_state.PendingPay is Definition pendingPay)
+        if (State.PendingPay is Definition pendingPay)
         {
-            if (number < 1 || number > _state.Party.Count)
+            if (number < 1 || number > State.Party.Count)
             {
-                facts.Add(new RefusedFact($"{number} is not an active party member: choose 1 to {_state.Party.Count}."));
+                facts.Add(new RefusedFact($"{number} is not an active party member: choose 1 to {State.Party.Count}."));
                 return;
             }
 
-            _state.PendingPay = null;
-            facts.Add(new ChoseFact(number, _state.Party[number - 1].Name));
-            if (ResolvePay(pendingPay, number, dice, facts) is Definition payNext)
+            State.PendingPay = null;
+            facts.Add(new ChoseFact(number, State.Party[number - 1].Name));
+            if (runner.Payments.ResolvePay(pendingPay, number, dice, facts) is Definition payNext)
             {
-                RunChain(payNext, dice, facts);
+                runner.RunChain(payNext, dice, facts);
             }
 
             return;
         }
 
-        if (_state.PendingMenu is not Definition menu)
+        if (State.PendingMenu is not Definition menu)
         {
             facts.Add(new RefusedFact("there is nothing to choose."));
             return;
@@ -59,40 +74,40 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        _state.PendingMenu = null;
+        State.PendingMenu = null;
         facts.Add(new ChoseFact(number, label));
         JsonElement option = menu.Json.GetProperty("options")[index];
         if (option.TryGetProperty("next", out _))
         {
-            RunChain(_rules.Reference(menu, $"$.options[{index}].next"), dice, facts);
+            runner.RunChain(Rules.Reference(menu, $"$.options[{index}].next"), dice, facts);
         }
     }
 
     /// <summary>The waiting menu's options, numbered as <c>choose</c> takes them; empty when no menu waits.</summary>
-    public IReadOnlyList<(int Number, string Label)> MenuOptions()
+    public IReadOnlyList<(int Number, string Label)> Options()
     {
-        if (_state.PendingCheck is Definition pendingCheck)
+        if (State.PendingCheck is Definition pendingCheck)
         {
-            return CheckMemberOptions(pendingCheck);
+            return runner.CheckMemberOptions(pendingCheck);
         }
 
-        if (_state.PendingPay is Definition pendingPay)
+        if (State.PendingPay is Definition pendingPay)
         {
-            return PayMemberOptions(pendingPay);
+            return runner.Payments.PayMemberOptions(pendingPay);
         }
 
-        return _state.PendingMenu is Definition menu
+        return State.PendingMenu is Definition menu
             ? Offered(menu).Select(option => (option.Number, option.Label)).ToList()
             : [];
     }
 
-    private List<(int Number, string Label, int Index)> Offered(Definition menu)
+    internal List<(int Number, string Label, int Index)> Offered(Definition menu)
     {
         List<(int, string, int)> offered = [];
         int index = 0;
         foreach (JsonElement option in menu.Json.GetProperty("options").EnumerateArray())
         {
-            if (!option.TryGetProperty("when", out _) || Evaluate(menu, $"$.options[{index}].when", null).Boolean)
+            if (!option.TryGetProperty("when", out _) || runner.Evaluate(menu, $"$.options[{index}].when", null).Boolean)
             {
                 offered.Add((offered.Count + 1, option.GetProperty("label").GetString()!, index));
             }

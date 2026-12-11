@@ -234,7 +234,7 @@ public sealed class SoloPlayPolishTests
         CampaignState state = CampaignRunner.NewState(rules, campaign, party, 1UL);
         CampaignRunner runner = new(rules, state);
         runner.Begin(DeterministicRandom.Shared);
-        while (runner.MenuOptions().Count > 0)
+        while (runner.Choices.Options().Count > 0)
         {
             runner.Execute("choose 1", DeterministicRandom.Shared);
         }

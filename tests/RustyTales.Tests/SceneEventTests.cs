@@ -45,7 +45,7 @@ public sealed class SceneEventTests
             SceneConditionFact condition = Assert.Single(facts.OfType<SceneConditionFact>());
             Assert.True(condition.Applied);
             Assert.Contains(set.Rules.Find(DefinitionTypes.Condition, "prone", out _)!, member.Conditions);
-            Assert.Collection(runner.MenuOptions(), _ => { }, _ => { }, _ => { }, _ => { });
+            Assert.Collection(runner.Choices.Options(), _ => { }, _ => { }, _ => { }, _ => { });
 
             string save = SaveFile.ToJson(runner.State, set);
             List<ModuleDiagnostic> problems = [];
@@ -140,7 +140,7 @@ public sealed class SceneEventTests
             Assert.Single(facts.OfType<SceneDamageFact>());
             Assert.Single(facts.OfType<SceneConditionFact>());
             Assert.Single(runner.State.Party);
-            Assert.Single(runner.MenuOptions());
+            Assert.Single(runner.Choices.Options());
 
             List<PlayFact> continued = runner.Execute("choose 1", new EngineRandom(engine.Random));
             Assert.Contains(continued, fact => fact is TextFact { Text: "The road is clear." });

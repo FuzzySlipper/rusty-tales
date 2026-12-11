@@ -66,23 +66,6 @@ public static class EventTypes
         ],
         """{ "type": "event", "id": "fall", "kind": "effect", "member": "selected", "operations": [{ "op": "damage", "track": "rules:hit_points", "amount": "1d6" }, { "op": "apply_condition", "condition": "rules:shaken" }], "next": "after_fall" }""");
 
-    public static DefinitionType Menu { get; } = new(
-        "menu",
-        "Asks the party to choose; play waits for a choose command.",
-        [
-            new("text", new TextKind(), true, "The question."),
-            new("options", new ListKind(new ObjectKind(
-            [
-                new("label", new TextKind(), true, "What the option says."),
-                new("when", Guard, false, "Offered only when this is true."),
-                new("next", new ReferenceKind("event"), false, "The event if chosen; without it, the chain ends."),
-            ])), true, "The options, in order; choose takes the number shown."),
-            Picture,
-            Sound,
-            Music,
-        ],
-        """{ "type": "event", "id": "gate_choice", "kind": "menu", "text": "Force the gate?", "options": [ { "label": "Force it", "next": "forced" }, { "label": "Leave it" } ] }""");
-
     public static DefinitionType Ask { get; } = new(
         "ask",
         "Opens a keyword/topic conversation; play waits for `ask <keyword>` or `bye` / `leave`.",
@@ -173,30 +156,13 @@ public static class EventTypes
         ],
         """{ "type": "event", "id": "loot", "kind": "treasure", "currency": "classic:gold", "amount": "2d6 * 10", "items": ["classic:dagger"], "loot_table": "crypt_chest" }""");
 
-    public static DefinitionType Pay { get; } = new(
-        "pay",
-        "Requests a currency payment and/or item hand-in from the party or a chosen active member (FRUA Who Pays). Follows on_success (or next) when paid, or on_failure when unaffordable.",
-        [
-            new("text", new TextKind(), false, "Optional narration shown before the payment."),
-            new("member", new MemberSelectorKind(AllowChoose: true, AllowSelected: true, AllowParty: true), false, "Who pays: \"party\" (default; pooled across the active party), a 1-based party slot, \"choose\" (prompts the player to pick one member with choose <n>), or \"selected\" (reuses the last chosen/checked member)."),
-            new("prompt", new TextKind(), false, "Prompt shown when member is \"choose\"."),
-            new("currency", new ReferenceKind("currency"), false, "Currency requested; required with amount."),
-            new("amount", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "Amount of currency requested; required with currency."),
-            new("item", new ReferenceKind("item"), false, "Optional item requested."),
-            new("count", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "How many copies of item are requested (defaults to 1 when item is given)."),
-            new("on_success", new ReferenceKind("event"), false, "Event run when the payment succeeds (falls back to next)."),
-            new("on_failure", new ReferenceKind("event"), false, "Event run when the chosen member or party cannot pay."),
-            Next, Picture, Sound, Music,
-        ],
-        """{ "type": "event", "id": "bridge_toll", "kind": "pay", "member": "choose", "prompt": "Who pays the 10 gold bridge toll?", "currency": "classic:gold", "amount": "10", "on_success": "cross_bridge", "on_failure": "turned_away" }""");
-
     public static DefinitionType End { get; } = new(
         "end",
         "Ends the adventure.",
         [new("text", new TextKind(), true, "The closing text.")],
         """{ "type": "event", "id": "victory", "kind": "end", "text": "The crypt is quiet at last." }""");
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Text, Perception, Check, Effect, Menu, Ask, Set, MoveActor, Branch, Teleport, Treasure, Pay, End];
+    public static IReadOnlyList<DefinitionType> All { get; } = [Text, Perception, Check, Effect, Ask, Set, MoveActor, Branch, Teleport, Treasure, End];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(kind => kind.Name == name);
 }

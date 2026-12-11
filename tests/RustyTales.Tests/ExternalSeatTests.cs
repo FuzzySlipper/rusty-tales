@@ -173,7 +173,7 @@ public sealed class ExternalSeatTests
             // Trigger an authored menu event and verify shared voting.
             Assert.True(debug.Event("altar").Succeeded);
 
-            Assert.NotEmpty(session.Runner!.MenuOptions());
+            Assert.NotEmpty(session.Runner!.Choices.Options());
             Assert.Equal("voters", session.Wake.Current?.Seat);
 
             // Companion's vote is recorded without resolving the menu until Host also votes or calls decide.
@@ -182,7 +182,7 @@ public sealed class ExternalSeatTests
                 Assert.True(voteReply.RootElement.GetProperty("accepted").GetBoolean());
             }
 
-            Assert.NotEmpty(session.Runner.MenuOptions());
+            Assert.NotEmpty(session.Runner.Choices.Options());
             Assert.Single(session.Table!.Votes);
 
             // Host voting settles the menu immediately.

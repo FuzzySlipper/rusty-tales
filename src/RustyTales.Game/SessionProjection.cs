@@ -228,7 +228,7 @@ internal static partial class SessionProjection
                     ["y"] = plate.Y,
                     ["pressed"] = plate.Pressed,
                 }).ToArray());
-            projection["menu"] = new JsonArray(runner.MenuOptions().Select(option => (JsonNode)new JsonObject
+            projection["menu"] = new JsonArray(runner.Choices.Options().Select(option => (JsonNode)new JsonObject
             {
                 ["number"] = option.Number,
                 ["label"] = option.Label,

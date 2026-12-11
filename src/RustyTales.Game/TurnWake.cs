@@ -351,7 +351,7 @@ internal sealed class TurnWake : IDisposable
 
                 string kind;
                 string summary;
-                IReadOnlyList<(int Number, string Label)> menu = runner.MenuOptions();
+                IReadOnlyList<(int Number, string Label)> menu = runner.Choices.Options();
                 if (menu.Count > 0)
                 {
                     kind = "menu";

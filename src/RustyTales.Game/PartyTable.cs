@@ -308,7 +308,7 @@ internal sealed class PartyTable
             return "There is no choice to vote on.";
         }
 
-        if (session.Runner!.MenuOptions().All(choice => choice.Number != option))
+        if (session.Runner!.Choices.Options().All(choice => choice.Number != option))
         {
             return $"{option} isn't one of the choices.";
         }

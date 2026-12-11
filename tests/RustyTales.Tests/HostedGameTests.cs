@@ -157,7 +157,7 @@ public sealed class HostedGameTests
             Settle(() => host.Table.Leader == PartyTable.HostMember && ann.Table!.Leader == PartyTable.HostMember);
 
             // The barred door: Ann and Bo split, Hana's decide is refused as a tie, and her vote breaks it.
-            List<int> options = host.Runner!.MenuOptions().Select(option => option.Number).ToList();
+            List<int> options = host.Runner!.Choices.Options().Select(option => option.Number).ToList();
             (int lift, int leave) = (options[0], options[1]);
             Do(1, new { action = "play", command = $"choose {lift}" });
             Do(2, new { action = "play", command = $"choose {leave}" });

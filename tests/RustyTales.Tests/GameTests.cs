@@ -596,7 +596,7 @@ public sealed class GameTests
                 Run(session, engine, JsonSerializer.Serialize(new { action = "play", command }));
             }
 
-            Assert.Equal([(1, "Lift the bar"), (2, "Leave it")], session.Runner!.MenuOptions());
+            Assert.Equal([(1, "Lift the bar"), (2, "Leave it")], session.Runner!.Choices.Options());
             Run(session, engine, """{ "action": "save", "slot": "game" }""");
             Assert.Equal("Saved to save slot 'game'.", Assert.Single(session.Notes));
             string saved = SaveFile.ToJson(session.Runner.State, session.Set!);
@@ -605,7 +605,7 @@ public sealed class GameTests
             Run(session, engine, """{ "action": "load", "slot": "game" }""");
             Assert.Equal(Screen.Play, session.Screen);
             Assert.Equal(saved, SaveFile.ToJson(session.Runner!.State, session.Set!));
-            Assert.Equal(2, session.Runner.MenuOptions().Count);
+            Assert.Equal(2, session.Runner.Choices.Options().Count);
         });
 
         // The CLI picks the Game's slot up from the same persistence root.

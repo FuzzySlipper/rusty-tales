@@ -441,10 +441,6 @@ public sealed partial class CampaignRunner
                     }
 
                     break;
-                case "choose" when words.Length == 2 && int.TryParse(words[1], out int number):
-                    Choose(number, dice, facts);
-                    EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                    break;
                 case "use" when words.Skip(1).Any(w => w.Equals("on", StringComparison.OrdinalIgnoreCase) || w.Equals("with", StringComparison.OrdinalIgnoreCase) || w.Equals("at", StringComparison.OrdinalIgnoreCase)):
                     if (!TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
                     {
@@ -1288,16 +1284,9 @@ public sealed partial class CampaignRunner
                 return RunSceneCheck(evt, dice, facts);
             case "effect":
                 return RunSceneEffect(evt, dice, facts);
-            case "menu":
-                List<(int Number, string Label, int Index)> offered = Offered(evt);
-                facts.Add(new MenuFact(json.GetProperty("text").GetString()!, offered.Select(option => (option.Number, option.Label)).ToList()));
-                _state.PendingMenu = evt;
-                return null;
             case "ask":
                 OpenAsk(evt, facts);
                 return null;
-            case "pay":
-                return RunPay(evt, dice, facts);
             case "set":
                 SetVariable(_rules.Reference(evt, "$.variable"), Evaluate(evt, "$.value", dice), facts);
                 return Next(evt, "$.next");

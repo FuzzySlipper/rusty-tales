@@ -1,3 +1,4 @@
+using RustyTales.Core.Campaigns;
 using System.Globalization;
 using System.Text.Json;
 using RustyTales.Core.Characters;
@@ -6,11 +7,16 @@ using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
 
-namespace RustyTales.Core.Campaigns;
+namespace RustyTales.Core.Domains;
 
-public sealed partial class CampaignRunner
+/// <summary>The pay event kind: a payment of currency or items from the party or a member the player picks.</summary>
+public sealed class Payments(CampaignRunner runner)
 {
-    private Definition? RunPay(Definition evt, DiceRoller dice, List<PlayFact> facts)
+    private CampaignState State => runner.State;
+
+    private RuleSet Rules => runner.Rules;
+
+    internal Definition? RunPay(Definition evt, DiceRoller dice, List<PlayFact> facts)
     {
         JsonElement json = evt.Json;
         if (json.TryGetProperty("text", out JsonElement textEl) && !string.IsNullOrWhiteSpace(textEl.GetString()))
@@ -29,13 +35,13 @@ public sealed partial class CampaignRunner
             string mode = memberEl.GetString()!;
             if (mode == "choose")
             {
-                if (_state.Party.Count == 0)
+                if (State.Party.Count == 0)
                 {
                     facts.Add(new RefusedFact("the active party is empty; nobody can pay."));
                     return null;
                 }
 
-                _state.PendingPay = evt;
+                State.PendingPay = evt;
                 string prompt = json.TryGetProperty("prompt", out JsonElement promptEl) && !string.IsNullOrWhiteSpace(promptEl.GetString())
                     ? promptEl.GetString()!
                     : "Who pays?";
@@ -44,22 +50,22 @@ public sealed partial class CampaignRunner
             }
 
             // "selected": reuse last chosen/checked member.
-            int selected = Math.Clamp(_state.SelectedMember ?? 1, 1, Math.Max(1, _state.Party.Count));
+            int selected = Math.Clamp(State.SelectedMember ?? 1, 1, Math.Max(1, State.Party.Count));
             return ResolvePay(evt, selected, dice, facts);
         }
 
         return ResolvePay(evt, memberEl.GetInt32(), dice, facts);
     }
 
-    private List<(int Number, string Label)> PayMemberOptions(Definition payEvt)
+    internal List<(int Number, string Label)> PayMemberOptions(Definition payEvt)
     {
         (Definition? currency, decimal amount, Definition? item, int count) = PreviewPayTerms(payEvt);
         List<(int Number, string Label)> options = [];
-        for (int index = 0; index < _state.Party.Count; index++)
+        for (int index = 0; index < State.Party.Count; index++)
         {
-            Character c = _state.Party[index];
+            Character c = State.Party[index];
             string cls = string.IsNullOrWhiteSpace(c.ClassText) ? $"Level {c.Level}" : c.ClassText;
-            bool coinOk = currency is null || amount <= 0 || CurrencyLedger.CanPay([c], currency.Id, amount, _rules.CurrencyExchange);
+            bool coinOk = currency is null || amount <= 0 || CurrencyLedger.CanPay([c], currency.Id, amount, Rules.CurrencyExchange);
             bool itemOk = item is null || count <= 0 || CountCarriedForMember(c, item) >= count;
             string status = coinOk && itemOk ? "can pay" : "cannot pay";
             options.Add((index + 1, $"{c.Name} ({cls}) ({status})"));
@@ -68,45 +74,45 @@ public sealed partial class CampaignRunner
         return options;
     }
 
-    private Definition? ResolvePay(Definition evt, int? memberIndex, DiceRoller dice, List<PlayFact> facts)
+    internal Definition? ResolvePay(Definition evt, int? memberIndex, DiceRoller dice, List<PlayFact> facts)
     {
         IReadOnlyList<Character> payers;
         string who;
         if (memberIndex is int member)
         {
-            if (member < 1 || member > _state.Party.Count)
+            if (member < 1 || member > State.Party.Count)
             {
-                facts.Add(new RefusedFact($"{member} is not an active party member; members are 1 to {_state.Party.Count}."));
+                facts.Add(new RefusedFact($"{member} is not an active party member; members are 1 to {State.Party.Count}."));
                 return null;
             }
 
-            _state.SelectedMember = member;
-            Character chosen = _state.Party[member - 1];
+            State.SelectedMember = member;
+            Character chosen = State.Party[member - 1];
             payers = [chosen];
             who = chosen.Name;
         }
         else
         {
-            payers = _state.Party;
+            payers = State.Party;
             who = "The party";
         }
 
         JsonElement json = evt.Json;
-        Definition? currency = json.TryGetProperty("currency", out _) ? _rules.Reference(evt, "$.currency") : null;
+        Definition? currency = json.TryGetProperty("currency", out _) ? Rules.Reference(evt, "$.currency") : null;
         decimal amount = currency is not null
-            ? Located(evt, "$.amount", () => Math.Max(0, Evaluate(evt, "$.amount", dice).Number))
+            ? CampaignRunner.Located(evt, "$.amount", () => Math.Max(0, runner.Evaluate(evt, "$.amount", dice).Number))
             : 0;
-        Definition? item = json.TryGetProperty("item", out _) ? _rules.Reference(evt, "$.item") : null;
+        Definition? item = json.TryGetProperty("item", out _) ? Rules.Reference(evt, "$.item") : null;
         int count = 0;
         if (item is not null)
         {
             count = json.TryGetProperty("count", out _)
-                ? (int)Math.Max(0, decimal.Floor(Located(evt, "$.count", () => Evaluate(evt, "$.count", dice).Number)))
+                ? (int)Math.Max(0, decimal.Floor(CampaignRunner.Located(evt, "$.count", () => runner.Evaluate(evt, "$.count", dice).Number)))
                 : 1;
         }
 
         string summary = FormatPaySummary(currency, amount, item, count);
-        bool coinOk = currency is null || amount <= 0 || CurrencyLedger.CanPay(payers, currency.Id, amount, _rules.CurrencyExchange);
+        bool coinOk = currency is null || amount <= 0 || CurrencyLedger.CanPay(payers, currency.Id, amount, Rules.CurrencyExchange);
         bool itemOk = item is null || count <= 0 || (memberIndex is not null
             ? CountCarriedForMember(payers[0], item) >= count
             : CountCarriedParty(item) >= count);
@@ -114,12 +120,12 @@ public sealed partial class CampaignRunner
         if (!coinOk || !itemOk)
         {
             facts.Add(new PayFact(who, Paid: false, summary));
-            return Next(evt, "$.on_failure");
+            return runner.Next(evt, "$.on_failure");
         }
 
         if (currency is not null && amount > 0)
         {
-            CurrencyLedger.Pay(payers, currency.Id, amount, _rules.CurrencyExchange);
+            CurrencyLedger.Pay(payers, currency.Id, amount, Rules.CurrencyExchange);
         }
 
         if (item is not null && count > 0)
@@ -136,48 +142,48 @@ public sealed partial class CampaignRunner
 
         facts.Add(new PayFact(who, Paid: true, summary));
         return evt.Json.TryGetProperty("on_success", out _)
-            ? Next(evt, "$.on_success")
-            : Next(evt, "$.next");
+            ? runner.Next(evt, "$.on_success")
+            : runner.Next(evt, "$.next");
     }
 
-    private (Definition? Currency, decimal Amount, Definition? Item, int Count) PreviewPayTerms(Definition evt)
+    internal (Definition? Currency, decimal Amount, Definition? Item, int Count) PreviewPayTerms(Definition evt)
     {
         JsonElement json = evt.Json;
-        Definition? currency = json.TryGetProperty("currency", out _) ? _rules.Reference(evt, "$.currency") : null;
+        Definition? currency = json.TryGetProperty("currency", out _) ? Rules.Reference(evt, "$.currency") : null;
         decimal amount = 0;
-        if (currency is not null && !RuleSetBuilder.ContainsDice(_rules.Expression(evt, "$.amount").Root))
+        if (currency is not null && !RuleSetBuilder.ContainsDice(Rules.Expression(evt, "$.amount").Root))
         {
-            amount = Math.Max(0, Evaluate(evt, "$.amount", null).Number);
+            amount = Math.Max(0, runner.Evaluate(evt, "$.amount", null).Number);
         }
 
-        Definition? item = json.TryGetProperty("item", out _) ? _rules.Reference(evt, "$.item") : null;
+        Definition? item = json.TryGetProperty("item", out _) ? Rules.Reference(evt, "$.item") : null;
         int count = 0;
         if (item is not null)
         {
-            count = json.TryGetProperty("count", out _) && !RuleSetBuilder.ContainsDice(_rules.Expression(evt, "$.count").Root)
-                ? (int)Math.Max(0, decimal.Floor(Evaluate(evt, "$.count", null).Number))
+            count = json.TryGetProperty("count", out _) && !RuleSetBuilder.ContainsDice(Rules.Expression(evt, "$.count").Root)
+                ? (int)Math.Max(0, decimal.Floor(runner.Evaluate(evt, "$.count", null).Number))
                 : 1;
         }
 
         return (currency, amount, item, count);
     }
 
-    private int CountCarriedForMember(Character member, Definition item)
+    internal int CountCarriedForMember(Character member, Definition item)
     {
         int total = member.Pack.Copies.Count(c => c.Item == item)
             + member.Equipment.Copies.Count(c => c.Item == item && !c.Cursed);
-        if (Packs.Shared)
+        if (runner.Packs.Shared)
         {
-            total += _state.Inventory.Copies.Count(c => c.Item == item);
+            total += State.Inventory.Copies.Count(c => c.Item == item);
         }
 
         return total;
     }
 
-    private int CountCarriedParty(Definition item)
+    internal int CountCarriedParty(Definition item)
     {
-        int total = _state.Inventory.Copies.Count(c => c.Item == item);
-        foreach (Character member in _state.Party)
+        int total = State.Inventory.Copies.Count(c => c.Item == item);
+        foreach (Character member in State.Party)
         {
             total += member.Pack.Copies.Count(c => c.Item == item)
                 + member.Equipment.Copies.Count(c => c.Item == item && !c.Cursed);
@@ -186,7 +192,7 @@ public sealed partial class CampaignRunner
         return total;
     }
 
-    private void RemoveCarriedForMember(Character member, Definition item, int count)
+    internal void RemoveCarriedForMember(Character member, Definition item, int count)
     {
         int left = count;
         for (int i = 0; i < member.Pack.CopyCells.Count && left > 0; i++)
@@ -207,32 +213,32 @@ public sealed partial class CampaignRunner
             }
         }
 
-        if (Packs.Shared && left > 0)
+        if (runner.Packs.Shared && left > 0)
         {
-            for (int i = 0; i < _state.Inventory.CopyCells.Count && left > 0; i++)
+            for (int i = 0; i < State.Inventory.CopyCells.Count && left > 0; i++)
             {
-                if (_state.Inventory.CopyCells[i]?.Item == item)
+                if (State.Inventory.CopyCells[i]?.Item == item)
                 {
-                    _state.Inventory.RemoveAt(i);
+                    State.Inventory.RemoveAt(i);
                     left--;
                 }
             }
         }
     }
 
-    private void RemoveCarriedParty(Definition item, int count)
+    internal void RemoveCarriedParty(Definition item, int count)
     {
         int left = count;
-        for (int i = 0; i < _state.Inventory.CopyCells.Count && left > 0; i++)
+        for (int i = 0; i < State.Inventory.CopyCells.Count && left > 0; i++)
         {
-            if (_state.Inventory.CopyCells[i]?.Item == item)
+            if (State.Inventory.CopyCells[i]?.Item == item)
             {
-                _state.Inventory.RemoveAt(i);
+                State.Inventory.RemoveAt(i);
                 left--;
             }
         }
 
-        foreach (Character member in _state.Party)
+        foreach (Character member in State.Party)
         {
             if (left <= 0)
             {
@@ -259,7 +265,7 @@ public sealed partial class CampaignRunner
         }
     }
 
-    private static string FormatPaySummary(Definition? currency, decimal amount, Definition? item, int count)
+    internal static string FormatPaySummary(Definition? currency, decimal amount, Definition? item, int count)
     {
         List<string> parts = [];
         if (currency is not null && amount > 0)

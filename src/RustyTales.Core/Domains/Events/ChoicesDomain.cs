@@ -2,6 +2,8 @@ using System.Text.Json;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Definitions;
+using RustyTales.Kernel.Expressions;
 using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains;
@@ -34,6 +36,42 @@ public sealed class ChoicesDomain : ITalesDomain
     /// <summary>The waiting choice, saved.</summary>
     public static ChoiceSection Section { get; } = new();
 
+    /// <summary>The menu event kind: options the player chooses between.</summary>
+    public static DefinitionType Menu { get; } = new(
+        "menu",
+        "Asks the party to choose; play waits for a choose command.",
+        [
+            new("text", new TextKind(), true, "The question."),
+            new("options", new ListKind(new ObjectKind(
+            [
+                new("label", new TextKind(), true, "What the option says."),
+                new("when", EventTypes.Guard, false, "Offered only when this is true."),
+                new("next", new ReferenceKind("event"), false, "The event if chosen; without it, the chain ends."),
+            ])), true, "The options, in order; choose takes the number shown."),
+            EventTypes.Picture,
+            EventTypes.Sound,
+            EventTypes.Music,
+        ],
+        """{ "type": "event", "id": "gate_choice", "kind": "menu", "text": "Force the gate?", "options": [ { "label": "Force it", "next": "forced" }, { "label": "Leave it" } ] }""");
+
+    /// <summary>The pay event kind: a payment from the party or a member.</summary>
+    public static DefinitionType Pay { get; } = new(
+        "pay",
+        "Requests a currency payment and/or item hand-in from the party or a chosen active member (FRUA Who Pays). Follows on_success (or next) when paid, or on_failure when unaffordable.",
+        [
+            new("text", new TextKind(), false, "Optional narration shown before the payment."),
+            new("member", new MemberSelectorKind(AllowChoose: true, AllowSelected: true, AllowParty: true), false, "Who pays: \"party\" (default; pooled across the active party), a 1-based party slot, \"choose\" (prompts the player to pick one member with choose <n>), or \"selected\" (reuses the last chosen/checked member)."),
+            new("prompt", new TextKind(), false, "Prompt shown when member is \"choose\"."),
+            new("currency", new ReferenceKind("currency"), false, "Currency requested; required with amount."),
+            new("amount", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "Amount of currency requested; required with currency."),
+            new("item", new ReferenceKind("item"), false, "Optional item requested."),
+            new("count", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "How many copies of item are requested (defaults to 1 when item is given)."),
+            new("on_success", new ReferenceKind("event"), false, "Event run when the payment succeeds (falls back to next)."),
+            new("on_failure", new ReferenceKind("event"), false, "Event run when the chosen member or party cannot pay."),
+            EventTypes.Next, EventTypes.Picture, EventTypes.Sound, EventTypes.Music,
+        ],
+        """{ "type": "event", "id": "bridge_toll", "kind": "pay", "member": "choose", "prompt": "Who pays the 10 gold bridge toll?", "currency": "classic:gold", "amount": "10", "on_success": "cross_bridge", "on_failure": "turned_away" }""");
+
     public string Id => "choices";
 
     public string Description => "An event chain's choices: menus, a check or payment whose member the player picks, and choose.";
@@ -50,6 +88,47 @@ public sealed class ChoicesDomain : ITalesDomain
     public void Register(DomainRegistration domain)
     {
         domain.StateSection(Section);
+        domain.Kind(new DefinitionKind("event", Menu, RunMenu));
+        domain.Kind(new DefinitionKind("event", Pay, RunPay));
+        domain.Command(new ChooseCommand());
+        domain.Fact("menu", "A menu's text and the options offered, numbered as choose takes them.");
+        domain.Fact("chose", "The option or member the player chose.");
+        domain.Fact("pay", "A payment made, or refused for want of the money or items.");
+    }
+
+    private static IDefinition? RunMenu(DomainContext context, IDefinition evt)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        campaign.Runner.Choices.Open((Definition)evt, campaign.FactSink);
+        return null;
+    }
+
+    private static IDefinition? RunPay(DomainContext context, IDefinition evt)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        return campaign.Runner.Payments.RunPay((Definition)evt, context.Dice, campaign.FactSink);
+    }
+
+    private sealed class ChooseCommand : Command<int>
+    {
+        public override string Verb => "choose";
+
+        public override IReadOnlyList<string> Syntax => ["choose <n>"];
+
+        public override string Description => "Answers the waiting menu with its option n, or a check or payment with the member who makes it.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out int payload)
+        {
+            payload = 0;
+            return words.Count == 2 && int.TryParse(words[1], out payload);
+        }
+
+        public override void Run(DomainContext context, int payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Choices.Choose(payload, context.Dice, campaign.FactSink);
+            campaign.Runner.EnsureEmptyPartyWipeFallback(campaign.Campaign.Area, context.Dice, campaign.FactSink);
+        }
     }
 }
 

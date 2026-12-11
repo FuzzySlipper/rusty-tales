@@ -607,7 +607,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
             }
             lines.AddRange(DiffSuffix(logBefore, _session.Log));
 
-            IReadOnlyList<(int Number, string Label)> menu = runner.MenuOptions();
+            IReadOnlyList<(int Number, string Label)> menu = runner.Choices.Options();
             if (menu.Count > 0)
             {
                 lines.Add($"Menu (choose <n>): {string.Join(" | ", menu.Select(opt => $"{opt.Number}. {opt.Label}"))}");

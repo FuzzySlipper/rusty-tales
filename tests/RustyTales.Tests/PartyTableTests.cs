@@ -165,7 +165,7 @@ public sealed class PartyTableTests
                 Run(session, engine, JsonSerializer.Serialize(new { action = "play", command }));
             }
 
-            List<int> options = session.Runner!.MenuOptions().Select(option => option.Number).ToList();
+            List<int> options = session.Runner!.Choices.Options().Select(option => option.Number).ToList();
             Assert.Equal(2, options.Count);
             check(session, engine, table, options[0], options[1]);
         });
