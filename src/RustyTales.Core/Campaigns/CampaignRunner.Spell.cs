@@ -226,6 +226,7 @@ public sealed partial class CampaignRunner
         }
 
         facts.Add(new SpellCastFact(member, caster.Name, spell, recordedTargetMember, recordedTargetName, spent));
+        RecordSpellSkillPractice(caster, spell, dice, facts);
 
         if (field.TryGetProperty("text", out JsonElement textValue) && textValue.GetString() is string text && !string.IsNullOrWhiteSpace(text))
         {

@@ -1163,6 +1163,7 @@ public sealed partial class CampaignRunner
             }
 
             SyncCharacterFromCombatant(caster, liveCasterCombatant);
+            RecordSpellSkillPractice(caster, spell, dice, facts);
 
             provoked.Add(target.Actor.Id);
             if (clock.IsPhased)

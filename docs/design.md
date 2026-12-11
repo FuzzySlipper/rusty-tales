@@ -355,13 +355,18 @@ taken, or a wrong number of boosts. When a level raises a track's maximum
 An **advancement** may select another procedure instead of experience levels.
 `kind: "milestone"` gives a campaign or `tales character milestone` hook for
 ruleset-owned skill raises, skill swaps and feature choices. `kind:
-"improvement"` declares one check and gain expression for each marked skill;
-combat checks with `skill` mark a party character once per adventure, and
+"improvement"` declares one check and gain expression (with an optional `max`
+stat ceiling) for each improvable skill. By default (`immediate: false`),
+successful skill checks mark a party character once per adventure and
 `tales character improve` or an `improve` campaign event rolls those checks.
-The persistent `stat_bonuses`, `skill_marks` and `milestone_features` fields in
-a character file preserve these choices between commands and saves. An
-experience advancement remains the default when the legacy `experience` field
-is present.
+Opt-in `improvement.immediate: true` evaluates and applies the improvement
+check immediately on every skill use (emitting `SkillImprovedFact` /
+`CombatSkillImprovedFact`), optional `improvement.on_failure: true` lets failed
+attempts practice the skill too (classic practice-by-doing), and optional
+`spell.skill` practices a skill whenever a spell is cast. The persistent
+`stat_bonuses`, `skill_marks` and `milestone_features` fields in a character file
+preserve these choices between commands and saves. An experience advancement
+remains the default when the legacy `experience` field is present.
 
 A **character-creation** definition makes attribute scores by one method:
 rolled (in order or arranged by the player's priority), a fixed array the
@@ -770,6 +775,19 @@ Combat is built so that no die convention is assumed:
   first to a reachable wall-opening trigger matching the combatant's side (recomputing
   its route immediately once the wall opens) and otherwise advances to the closest
   reachable cell toward the target.
+- **Interactive adventure objects (`area.objects`) and declarative verb-noun parsing.**
+  An `area` may declare interactive `objects` (`id`, `name`, `at`, `aliases`?,
+  `facing`?, `when`?, `description`?, `sprite`?, `verbs`: list of declarative
+  verb rules with `verb`, `aliases`?, `label`?, `when`?, `once`?, `requires_item`?,
+  `consume_item`?, `missing_item_text`?, `requires_spell`?, `check`?, `text`?,
+  `set`?, `open`?, `open_cells`?, `give`?, `give_count`?, `take`?, `event`?,
+  `on_success`?, `on_failure`?). Players interact through natural phrases in
+  `tales play`, `tales live play`, the `>_` console, and clickable UI Context
+  chips: `look at <obj>`, `climb <obj>`, `throw <item> at <obj>`, `use <item> on <obj>`,
+  `give <item> to <obj>`, `cast <spell> at <obj>`, `ask <npc> about <topic>`,
+  and any author-declared `<verb> <obj>`. Check-gated `once: true` rules stay
+  repeatable on failure so players can practice skills and retry; `look` and
+  `SessionProjection.objects` surface active reachable objects and verbs.
 - **Consumable field parity (`item.use`).** Out-of-combat consumables support
   `use <member> <item-id> [target]` with `target` (`"ally"` defaulting to the
   user when `[target]` is omitted, `"self"`, `"party"`, or `"none"`), optional

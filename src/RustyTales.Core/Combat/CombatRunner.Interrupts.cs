@@ -1478,9 +1478,9 @@ public sealed partial class CombatRunner
 
     private void MarkSuccessfulSkill(Definition check, Combatant by, CheckResult result)
     {
-        if (result.Success && by.Character is Character character && check.Json.TryGetProperty("skill", out _))
+        if (check.Json.TryGetProperty("skill", out JsonElement checkSkill))
         {
-            CharacterRules.MarkSkillUse(_rules, character, check.Json.GetProperty("skill").GetString()!, []);
+            RecordSkillPractice(by, checkSkill.GetString()!, result.Success);
         }
     }
 
@@ -1951,12 +1951,12 @@ public sealed partial class CombatRunner
                 RunOperations(action.Use.Action, always, "$.always", scope, action.Actor, action.Target);
             }
 
-            if (result is CheckResult successful && successful.Success && action.Actor.Character is Character character && action.Use.Action.Json.TryGetProperty("check", out _))
+            if (result is CheckResult checkResult && action.Use.Action.Json.TryGetProperty("check", out _))
             {
                 Definition check = _rules.Reference(action.Use.Action, "$.check");
-                if (check.Json.TryGetProperty("skill", out _))
+                if (check.Json.TryGetProperty("skill", out JsonElement checkSkill))
                 {
-                    CharacterRules.MarkSkillUse(_rules, character, check.Json.GetProperty("skill").GetString()!, []);
+                    RecordSkillPractice(action.Actor, checkSkill.GetString()!, checkResult.Success);
                 }
             }
 

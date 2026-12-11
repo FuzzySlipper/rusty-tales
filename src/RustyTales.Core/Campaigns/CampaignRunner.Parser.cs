@@ -1,0 +1,1213 @@
+using System.Globalization;
+using System.Text.Json;
+using RustyTales.Core.Characters;
+using RustyTales.Core.Combat;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Expressions;
+using RustyTales.Core.Rules;
+
+namespace RustyTales.Core.Campaigns;
+
+/// <summary>One currently available verb action on an <c>area.objects</c> entry.</summary>
+public sealed record ActiveObjectVerb(
+    string Verb,
+    string Label,
+    string Command,
+    bool Available,
+    string? Hint);
+
+/// <summary>One active interactive adventure object currently within reach of the party.</summary>
+public sealed record ActiveAreaObject(
+    int Index,
+    string Id,
+    string Name,
+    int X,
+    int Y,
+    Facing? Direction,
+    Definition? Sprite,
+    IReadOnlyList<ActiveObjectVerb> Verbs);
+
+public sealed partial class CampaignRunner
+{
+    private static readonly HashSet<string> ParserFillerWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "the", "a", "an", "to", "at", "on", "up", "down", "into", "onto", "in", "with", "past", "around", "over", "through", "from",
+    };
+
+    private sealed record ParsedVerbCommand(
+        string Verb,
+        string ObjectToken,
+        string? ItemToken,
+        string? SpellToken,
+        int? Member);
+
+    private sealed record AreaObjectEntry(
+        int Index,
+        string Id,
+        string Name,
+        int X,
+        int Y,
+        Facing? Direction,
+        JsonElement Json,
+        Definition? Sprite);
+
+    /// <summary>Returns whether <c>area.objects[objectIndex]</c> is currently visible according to its <c>when</c> guard.</summary>
+    public bool IsObjectPropVisible(Definition area, int objectIndex)
+    {
+        if (!area.Json.TryGetProperty("objects", out JsonElement objects)
+            || objectIndex < 0
+            || objectIndex >= objects.GetArrayLength())
+        {
+            return false;
+        }
+
+        JsonElement obj = objects[objectIndex];
+        return !obj.TryGetProperty("when", out _) || IsTrue(area, $"$.objects[{objectIndex}].when");
+    }
+
+    /// <summary>
+    /// Returns all active <c>area.objects</c> entries currently within reach of the party
+    /// (on the party's cell or on an adjacent cell across an open edge), together with
+    /// their active verb chips for <c>look</c> and the UI Context panel.
+    /// </summary>
+    public IReadOnlyList<ActiveAreaObject> ObjectsInReach()
+    {
+        if (IsDarkAtParty())
+        {
+            return [];
+        }
+
+        List<AreaObjectEntry> reachable = ActiveObjectsInArea(_state.Area, reachableOnly: true);
+        if (reachable.Count == 0)
+        {
+            return [];
+        }
+
+        List<ActiveAreaObject> result = new(reachable.Count);
+        foreach (AreaObjectEntry entry in reachable)
+        {
+            List<ActiveObjectVerb> verbs = ActiveVerbsOf(entry);
+            result.Add(new ActiveAreaObject(
+                entry.Index,
+                entry.Id,
+                entry.Name,
+                entry.X,
+                entry.Y,
+                entry.Direction,
+                entry.Sprite,
+                verbs));
+        }
+
+        return result;
+    }
+
+    private List<AreaObjectEntry> ActiveObjectsInArea(Definition area, bool reachableOnly)
+    {
+        if (!area.Json.TryGetProperty("objects", out JsonElement objects))
+        {
+            return [];
+        }
+
+        AreaMap map = Map(area);
+        List<AreaObjectEntry> result = [];
+        int index = 0;
+        foreach (JsonElement obj in objects.EnumerateArray())
+        {
+            string path = $"$.objects[{index}]";
+            if (obj.TryGetProperty("when", out _) && !IsTrue(area, $"{path}.when"))
+            {
+                index++;
+                continue;
+            }
+
+            JsonElement at = obj.GetProperty("at");
+            int ox = at[0].GetInt32();
+            int oy = at[1].GetInt32();
+            Facing? direction = null;
+            bool inReach = ox == _state.X && oy == _state.Y;
+            if (!inReach && Manhattan(ox, oy, _state.X, _state.Y) == 1)
+            {
+                Facing dir = DirectionFromTo(_state.X, _state.Y, ox, oy);
+                if (EdgeFor(map, _state.X, _state.Y, dir) == Edge.Open)
+                {
+                    inReach = true;
+                    direction = dir;
+                }
+            }
+
+            if (reachableOnly && !inReach)
+            {
+                index++;
+                continue;
+            }
+
+            string id = obj.GetProperty("id").GetString()!;
+            string name = obj.GetProperty("name").GetString()!;
+            Definition? sprite = obj.TryGetProperty("sprite", out _)
+                ? _rules.Reference(area, $"{path}.sprite")
+                : null;
+            result.Add(new AreaObjectEntry(index, id, name, ox, oy, direction, obj, sprite));
+            index++;
+        }
+
+        return result;
+    }
+
+    private static Facing DirectionFromTo(int fromX, int fromY, int toX, int toY)
+    {
+        int dx = toX - fromX;
+        int dy = toY - fromY;
+        if (dx == 1)
+        {
+            return Facing.East;
+        }
+
+        if (dx == -1)
+        {
+            return Facing.West;
+        }
+
+        return dy < 0 ? Facing.North : Facing.South;
+    }
+
+    private List<ActiveObjectVerb> ActiveVerbsOf(AreaObjectEntry entry)
+    {
+        List<ActiveObjectVerb> list = [];
+        bool hasLook = false;
+        if (entry.Json.TryGetProperty("verbs", out JsonElement verbs))
+        {
+            int verbIndex = 0;
+            foreach (JsonElement rule in verbs.EnumerateArray())
+            {
+                string rulePath = $"$.objects[{entry.Index}].verbs[{verbIndex}]";
+                if (!IsVerbRuleActive(_state.Area, entry, verbIndex, rule, rulePath))
+                {
+                    verbIndex++;
+                    continue;
+                }
+
+                string verb = rule.GetProperty("verb").GetString()!.Trim().ToLowerInvariant();
+                if (verb == "look")
+                {
+                    hasLook = true;
+                }
+
+                Definition? reqItem = rule.TryGetProperty("requires_item", out _)
+                    ? _rules.Reference(_state.Area, $"{rulePath}.requires_item")
+                    : null;
+                Definition? reqSpell = rule.TryGetProperty("requires_spell", out _)
+                    ? _rules.Reference(_state.Area, $"{rulePath}.requires_spell")
+                    : null;
+
+                (bool available, string? hint) = EvaluateVerbAvailability(reqItem, reqSpell);
+                string command = BuildVerbCommand(verb, entry.Id, reqItem, reqSpell);
+                string label = rule.TryGetProperty("label", out JsonElement labelEl)
+                    ? labelEl.GetString()!
+                    : BuildVerbLabel(verb, entry.Name, reqItem, reqSpell);
+                list.Add(new ActiveObjectVerb(verb, label, command, available, hint));
+                verbIndex++;
+            }
+        }
+
+        if (!hasLook && entry.Json.TryGetProperty("description", out JsonElement descEl) && !string.IsNullOrWhiteSpace(descEl.GetString()))
+        {
+            list.Insert(0, new ActiveObjectVerb("look", $"Look: {entry.Name}", $"look at {entry.Id}", Available: true, Hint: null));
+        }
+
+        return list;
+    }
+
+    private bool IsVerbRuleActive(Definition area, AreaObjectEntry entry, int verbIndex, JsonElement rule, string rulePath)
+    {
+        if (rule.TryGetProperty("when", out _) && !IsTrue(area, $"{rulePath}.when"))
+        {
+            return false;
+        }
+
+        if (rule.TryGetProperty("once", out JsonElement onceEl) && onceEl.GetBoolean())
+        {
+            string key = ObjectVerbFiredKey(area, entry.Id, verbIndex);
+            if (_state.Fired.Contains(key))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static string ObjectVerbFiredKey(Definition area, string objectId, int verbIndex) =>
+        $"obj:{area.QualifiedId}:{objectId}:{verbIndex}";
+
+    private (bool Available, string? Hint) EvaluateVerbAvailability(Definition? reqItem, Definition? reqSpell)
+    {
+        if (reqItem is not null && !_state.CarriedItems.Contains(reqItem))
+        {
+            return (false, $"Requires {reqItem.Name}");
+        }
+
+        if (reqSpell is not null)
+        {
+            Character? caster = _state.Party.FirstOrDefault(member => member.Spells.Contains(reqSpell));
+            if (caster is null)
+            {
+                return (false, $"Requires spell {reqSpell.Name}");
+            }
+
+            if (FieldSpellProblem(caster, reqSpell) is string problem)
+            {
+                return (false, problem);
+            }
+        }
+
+        return (true, null);
+    }
+
+    private static string BuildVerbCommand(string verb, string objectId, Definition? reqItem, Definition? reqSpell)
+    {
+        if (verb == "look")
+        {
+            return $"look at {objectId}";
+        }
+
+        if (verb == "cast" && reqSpell is not null)
+        {
+            return $"cast {reqSpell.Id} at {objectId}";
+        }
+
+        if (reqItem is not null)
+        {
+            return verb switch
+            {
+                "throw" => $"throw {reqItem.Id} at {objectId}",
+                "give" => $"give {reqItem.Id} to {objectId}",
+                "use" => $"use {reqItem.Id} on {objectId}",
+                _ => $"{verb} {objectId}",
+            };
+        }
+
+        return $"{verb} {objectId}";
+    }
+
+    private static string BuildVerbLabel(string verb, string objectName, Definition? reqItem, Definition? reqSpell)
+    {
+        string capVerb = Capitalize(verb);
+        if (verb == "cast" && reqSpell is not null)
+        {
+            return $"Cast {reqSpell.Name}: {objectName}";
+        }
+
+        if (reqItem is not null)
+        {
+            return verb switch
+            {
+                "throw" => $"Throw {reqItem.Name}: {objectName}",
+                "give" => $"Give {reqItem.Name}: {objectName}",
+                "use" => $"Use {reqItem.Name}: {objectName}",
+                _ => $"{capVerb}: {objectName}",
+            };
+        }
+
+        return $"{capVerb}: {objectName}";
+    }
+
+    private static string Capitalize(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return text;
+        }
+
+        return char.ToUpper(text[0], CultureInfo.InvariantCulture) + text[1..];
+    }
+
+    /// <summary>
+    /// Handles natural one-shot or in-conversation <c>ask &lt;npc&gt; about &lt;topic&gt;</c>
+    /// and <c>tell &lt;npc&gt; about &lt;topic&gt;</c> phrases.
+    /// </summary>
+    private bool TryAskNpcAbout(string rawRest, DiceRoller dice, List<PlayFact> facts)
+    {
+        int aboutIdx = rawRest.IndexOf(" about ", StringComparison.OrdinalIgnoreCase);
+        if (aboutIdx <= 0)
+        {
+            return false;
+        }
+
+        string npcToken = StripLeadingArticles(rawRest[..aboutIdx].Trim());
+        string topicToken = rawRest[(aboutIdx + " about ".Length)..].Trim();
+        if (npcToken.Length == 0 || topicToken.Length == 0)
+        {
+            return false;
+        }
+
+        bool wasInAsk = _state.PendingAsk is not null;
+        if (wasInAsk && _state.PendingAsk is Definition currentAsk)
+        {
+            string? speaker = currentAsk.Json.TryGetProperty("speaker", out JsonElement spk) ? spk.GetString() : null;
+            if (speaker is not null && MatchesActorName(npcToken, speaker, speaker))
+            {
+                AskTopic(topicToken, dice, facts);
+                return true;
+            }
+        }
+
+        IReadOnlyList<(ActiveActor Actor, Facing Direction)> adjacent = AdjacentActors();
+        (ActiveActor Actor, Facing Direction)? matched = FindMatchingAdjacentActor(adjacent, npcToken);
+        if (matched is null)
+        {
+            ActiveActor? distant = ActorsInArea().FirstOrDefault(actor => MatchesActorName(npcToken, actor.Id, actor.Name));
+            if (distant is not null)
+            {
+                facts.Add(new RefusedFact($"{distant.Name} is too far away; move adjacent to talk."));
+                return true;
+            }
+
+            if (wasInAsk)
+            {
+                return false;
+            }
+
+            facts.Add(new RefusedFact($"there is no one named '{npcToken}' nearby."));
+            return true;
+        }
+
+        ActiveActor target = matched.Value.Actor;
+        if (target.Event is null)
+        {
+            facts.Add(new RefusedFact($"{target.Name} is hostile and will not parley."));
+            return true;
+        }
+
+        _state.PendingAsk = null;
+        _state.DiscoveredAskKeywords.Clear();
+        _state.Facing = matched.Value.Direction;
+
+        // Open the NPC's conversation quietly (preserving any greeting text if not already asked),
+        // then immediately answer the requested topic.
+        List<PlayFact> openFacts = [];
+        RunChain(target.Event, dice, openFacts);
+
+        if (_state.PendingAsk is null)
+        {
+            facts.AddRange(openFacts);
+            return true;
+        }
+
+        Definition openedAsk = _state.PendingAsk;
+        AskTopic(topicToken, dice, facts);
+
+        // One-shot `ask <npc> about <topic>` from exploration should not trap the player in a modal ask prompt,
+        // unless the topic itself handed off to a menu, shop, combat, or a different ask prompt.
+        if (!wasInAsk && _state.PendingAsk == openedAsk)
+        {
+            _state.PendingAsk = null;
+            _state.DiscoveredAskKeywords.Clear();
+        }
+
+        return true;
+    }
+
+    private static (ActiveActor Actor, Facing Direction)? FindMatchingAdjacentActor(
+        IReadOnlyList<(ActiveActor Actor, Facing Direction)> adjacent,
+        string token)
+    {
+        foreach ((ActiveActor actor, Facing dir) in adjacent)
+        {
+            if (string.Equals(actor.Id, token, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(actor.Name, token, StringComparison.OrdinalIgnoreCase))
+            {
+                return (actor, dir);
+            }
+        }
+
+        foreach ((ActiveActor actor, Facing dir) in adjacent)
+        {
+            if (MatchesActorName(token, actor.Id, actor.Name))
+            {
+                return (actor, dir);
+            }
+        }
+
+        return null;
+    }
+
+    private static bool MatchesActorName(string token, string id, string name)
+    {
+        string normToken = NormalizeNoun(token);
+        if (normToken.Length == 0)
+        {
+            return false;
+        }
+
+        string normId = NormalizeNoun(id);
+        string normName = NormalizeNoun(name);
+        if (string.Equals(normId, normToken, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(normName, normToken, StringComparison.OrdinalIgnoreCase)
+            || normName.StartsWith(normToken, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        foreach (string word in normName.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (string.Equals(word, normToken, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Attempts to parse and execute a natural verb-noun command against active
+    /// <c>area.objects</c> entries in reach. Returns <see langword="true"/> when the
+    /// command was handled (executed or emitted an object-specific refusal).
+    /// </summary>
+    private bool TryExecuteVerbNoun(string rawCommand, DiceRoller dice, List<PlayFact> facts, bool reportNearMiss)
+    {
+        if (IsDarkAtParty())
+        {
+            return false;
+        }
+
+        if (ParseVerbCommand(rawCommand) is not ParsedVerbCommand parsed)
+        {
+            return false;
+        }
+
+        List<AreaObjectEntry> reachable = ActiveObjectsInArea(_state.Area, reachableOnly: true);
+        AreaObjectEntry? matched = FindMatchingObject(reachable, parsed.ObjectToken);
+        if (matched is null)
+        {
+            if (!reportNearMiss)
+            {
+                return false;
+            }
+
+            List<AreaObjectEntry> allActive = ActiveObjectsInArea(_state.Area, reachableOnly: false);
+            AreaObjectEntry? distant = FindMatchingObject(allActive, parsed.ObjectToken);
+            if (distant is not null)
+            {
+                facts.Add(new RefusedFact($"{distant.Name} is too far away; move closer first."));
+                return true;
+            }
+
+            return false;
+        }
+
+        if (matched.Direction is Facing objDir)
+        {
+            _state.Facing = objDir;
+        }
+
+        ExecuteObjectVerb(matched, parsed, dice, facts);
+        return true;
+    }
+
+    private ParsedVerbCommand? ParseVerbCommand(string rawCommand)
+    {
+        string trimmed = rawCommand.Trim();
+        if (trimmed.Length == 0)
+        {
+            return null;
+        }
+
+        string[] words = trimmed.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length < 2)
+        {
+            return null;
+        }
+
+        string rawVerb = words[0].ToLowerInvariant();
+
+        // 1. look at <obj> / examine <obj>
+        if (rawVerb is "look" or "examine" or "inspect")
+        {
+            int start = rawVerb == "look" && words.Length >= 3 && words[1].Equals("at", StringComparison.OrdinalIgnoreCase)
+                ? 2
+                : 1;
+            string objToken = StripLeadingArticles(string.Join(" ", words[start..]));
+            return objToken.Length > 0 ? new ParsedVerbCommand("look", objToken, null, null, null) : null;
+        }
+
+        // 2. cast [member] <spell> at|on <obj>
+        if (rawVerb == "cast")
+        {
+            int prepIdx = FindPrepositionIndex(words, 2, "at", "on");
+            if (prepIdx < 0 || prepIdx + 1 >= words.Length)
+            {
+                return null;
+            }
+
+            int spellStart = 1;
+            int? member = null;
+            if (prepIdx >= 3 && TryResolveMemberToken(_state.Party, words[1], out int parsedMember))
+            {
+                member = parsedMember;
+                spellStart = 2;
+            }
+
+            string spellToken = string.Join(" ", words[spellStart..prepIdx]).Trim();
+            string objToken = StripLeadingArticles(string.Join(" ", words[(prepIdx + 1)..]));
+            return spellToken.Length > 0 && objToken.Length > 0
+                ? new ParsedVerbCommand("cast", objToken, null, spellToken, member)
+                : null;
+        }
+
+        // 3. throw [member] <item> at|on <obj>
+        if (rawVerb == "throw")
+        {
+            int prepIdx = FindPrepositionIndex(words, 2, "at", "on");
+            if (prepIdx < 0 || prepIdx + 1 >= words.Length)
+            {
+                return null;
+            }
+
+            int itemStart = 1;
+            int? member = null;
+            if (prepIdx >= 3 && TryResolveMemberToken(_state.Party, words[1], out int parsedMember))
+            {
+                member = parsedMember;
+                itemStart = 2;
+            }
+
+            string itemToken = StripLeadingArticles(string.Join(" ", words[itemStart..prepIdx]));
+            string objToken = StripLeadingArticles(string.Join(" ", words[(prepIdx + 1)..]));
+            return itemToken.Length > 0 && objToken.Length > 0
+                ? new ParsedVerbCommand("throw", objToken, itemToken, null, member)
+                : null;
+        }
+
+        // 4. use [member] <item> on|with|at <obj>
+        if (rawVerb == "use")
+        {
+            int prepIdx = FindPrepositionIndex(words, 2, "on", "with", "at");
+            if (prepIdx < 0 || prepIdx + 1 >= words.Length)
+            {
+                return null;
+            }
+
+            int itemStart = 1;
+            int? member = null;
+            if (prepIdx >= 3 && TryResolveMemberToken(_state.Party, words[1], out int parsedMember))
+            {
+                member = parsedMember;
+                itemStart = 2;
+            }
+
+            string itemToken = StripLeadingArticles(string.Join(" ", words[itemStart..prepIdx]));
+            string objToken = StripLeadingArticles(string.Join(" ", words[(prepIdx + 1)..]));
+            return itemToken.Length > 0 && objToken.Length > 0
+                ? new ParsedVerbCommand("use", objToken, itemToken, null, member)
+                : null;
+        }
+
+        // 5. give [member] <item> to <obj>
+        if (rawVerb == "give")
+        {
+            int prepIdx = FindPrepositionIndex(words, 2, "to");
+            if (prepIdx < 0 || prepIdx + 1 >= words.Length)
+            {
+                return null;
+            }
+
+            int itemStart = 1;
+            int? member = null;
+            if (prepIdx >= 3 && TryResolveMemberToken(_state.Party, words[1], out int parsedMember))
+            {
+                member = parsedMember;
+                itemStart = 2;
+            }
+
+            string itemToken = StripLeadingArticles(string.Join(" ", words[itemStart..prepIdx]));
+            string objToken = StripLeadingArticles(string.Join(" ", words[(prepIdx + 1)..]));
+            return itemToken.Length > 0 && objToken.Length > 0
+                ? new ParsedVerbCommand("give", objToken, itemToken, null, member)
+                : null;
+        }
+
+        // 6. get / grab / take <obj>
+        string canonicalVerb = rawVerb is "get" or "grab" ? "take" : rawVerb;
+
+        // 7. General <verb> [filler...] <obj> (for example `climb oak`, `climb up the oak`, `sneak past sentry`)
+        int nounStart = 1;
+        while (nounStart < words.Length - 1 && ParserFillerWords.Contains(words[nounStart]))
+        {
+            nounStart++;
+        }
+
+        string generalObj = StripLeadingArticles(string.Join(" ", words[nounStart..]));
+        return generalObj.Length > 0 ? new ParsedVerbCommand(canonicalVerb, generalObj, null, null, null) : null;
+    }
+
+    private static int FindPrepositionIndex(string[] words, int startIndex, params string[] prepositions)
+    {
+        for (int i = startIndex; i < words.Length; i++)
+        {
+            foreach (string prep in prepositions)
+            {
+                if (words[i].Equals(prep, StringComparison.OrdinalIgnoreCase))
+                {
+                    return i;
+                }
+            }
+        }
+
+        return -1;
+    }
+
+    private static string StripLeadingArticles(string phrase)
+    {
+        string[] parts = phrase.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        int start = 0;
+        while (start < parts.Length - 1 && parts[start].ToLowerInvariant() is "the" or "a" or "an")
+        {
+            start++;
+        }
+
+        return string.Join(" ", parts[start..]);
+    }
+
+    private static string NormalizeNoun(string text)
+    {
+        System.Text.StringBuilder sb = new(text.Length);
+        bool prevSpace = true;
+        foreach (char c in text)
+        {
+            if (char.IsLetterOrDigit(c))
+            {
+                sb.Append(char.ToLowerInvariant(c));
+                prevSpace = false;
+            }
+            else if (c is '\'' or '’')
+            {
+                continue;
+            }
+            else if (!prevSpace)
+            {
+                sb.Append(' ');
+                prevSpace = true;
+            }
+        }
+
+        return sb.ToString().Trim();
+    }
+
+    private static AreaObjectEntry? FindMatchingObject(IReadOnlyList<AreaObjectEntry> objects, string rawToken)
+    {
+        string token = NormalizeNoun(rawToken);
+        if (token.Length == 0)
+        {
+            return null;
+        }
+
+        AreaObjectEntry? best = null;
+        int bestScore = 0;
+        foreach (AreaObjectEntry entry in objects)
+        {
+            int score = ScoreObjectMatch(entry, token);
+            if (score > bestScore)
+            {
+                bestScore = score;
+                best = entry;
+            }
+        }
+
+        return best;
+    }
+
+    private static int ScoreObjectMatch(AreaObjectEntry entry, string normalizedToken)
+    {
+        if (string.Equals(NormalizeNoun(entry.Id), normalizedToken, StringComparison.OrdinalIgnoreCase))
+        {
+            return 100;
+        }
+
+        string normName = NormalizeNoun(entry.Name);
+        if (string.Equals(normName, normalizedToken, StringComparison.OrdinalIgnoreCase))
+        {
+            return 95;
+        }
+
+        int best = 0;
+        if (entry.Json.TryGetProperty("aliases", out JsonElement aliases))
+        {
+            foreach (JsonElement aliasEl in aliases.EnumerateArray())
+            {
+                string normAlias = NormalizeNoun(aliasEl.GetString()!);
+                if (string.Equals(normAlias, normalizedToken, StringComparison.OrdinalIgnoreCase))
+                {
+                    return 90;
+                }
+
+                if (normAlias.Length > 0 && ContainsWholePhrase(normAlias, normalizedToken))
+                {
+                    best = Math.Max(best, 65);
+                }
+            }
+        }
+
+        if (ContainsWholePhrase(normName, normalizedToken))
+        {
+            best = Math.Max(best, 70);
+        }
+
+        return best;
+    }
+
+    private void ExecuteObjectVerb(AreaObjectEntry entry, ParsedVerbCommand parsed, DiceRoller dice, List<PlayFact> facts)
+    {
+        List<(int RuleIndex, JsonElement Rule, string Path)> verbMatches = [];
+        if (entry.Json.TryGetProperty("verbs", out JsonElement verbs))
+        {
+            int idx = 0;
+            foreach (JsonElement rule in verbs.EnumerateArray())
+            {
+                string rulePath = $"$.objects[{entry.Index}].verbs[{idx}]";
+                if (IsVerbRuleActive(_state.Area, entry, idx, rule, rulePath) && RuleMatchesVerb(rule, parsed.Verb))
+                {
+                    verbMatches.Add((idx, rule, rulePath));
+                }
+
+                idx++;
+            }
+        }
+
+        if (verbMatches.Count == 0)
+        {
+            if (parsed.Verb == "look")
+            {
+                if (entry.Json.TryGetProperty("description", out JsonElement descEl) && !string.IsNullOrWhiteSpace(descEl.GetString()))
+                {
+                    facts.Add(new TextFact(descEl.GetString()!));
+                    return;
+                }
+
+                List<ActiveObjectVerb> active = ActiveVerbsOf(entry);
+                string hint = active.Count > 0
+                    ? $" You can: {string.Join(", ", active.Select(v => v.Verb).Distinct())}."
+                    : "";
+                facts.Add(new TextFact($"{entry.Name}.{hint}"));
+                return;
+            }
+
+            List<ActiveObjectVerb> availableVerbs = ActiveVerbsOf(entry);
+            string choices = availableVerbs.Count > 0
+                ? $" Try: {string.Join(", ", availableVerbs.Select(v => v.Command).Distinct())}."
+                : "";
+            facts.Add(new RefusedFact($"you can't {parsed.Verb} {entry.Name}.{choices}"));
+            return;
+        }
+
+        // Disambiguate when multiple rules share the same verb (for example two `cast` or `use` rules).
+        (int RuleIndex, JsonElement Rule, string Path)? chosen = ChooseBestVerbRule(verbMatches, parsed, out string? mismatchReason);
+        if (chosen is not (int ruleIndex, JsonElement selectedRule, string selectedPath))
+        {
+            facts.Add(new RefusedFact(mismatchReason ?? $"that doesn't work on {entry.Name}."));
+            return;
+        }
+
+        // 1. Optional spell requirement & casting (checks known/prepared/anti-magic/cost, pays cost, practices spell.skill).
+        if (selectedRule.TryGetProperty("requires_spell", out _))
+        {
+            Definition spell = _rules.Reference(_state.Area, $"{selectedPath}.requires_spell");
+            if (!TryCastObjectSpell(spell, parsed.Member, entry.Name, dice, facts))
+            {
+                return;
+            }
+        }
+
+        // 2. Optional item requirement & optional consumption.
+        if (selectedRule.TryGetProperty("requires_item", out _))
+        {
+            Definition reqItem = _rules.Reference(_state.Area, $"{selectedPath}.requires_item");
+            if (!_state.CarriedItems.Contains(reqItem))
+            {
+                string missing = selectedRule.TryGetProperty("missing_item_text", out JsonElement missEl)
+                    ? missEl.GetString()!
+                    : $"you need {reqItem.Name} to do that.";
+                facts.Add(new RefusedFact(missing));
+                return;
+            }
+
+            if (selectedRule.TryGetProperty("consume_item", out JsonElement consumeEl) && consumeEl.GetBoolean())
+            {
+                Holdings().First(h => h.Item == reqItem).Take();
+                facts.Add(new ItemsFact(Given: false, reqItem, 1));
+            }
+        }
+
+        // 3. Emit optional top-level text.
+        if (selectedRule.TryGetProperty("text", out JsonElement textEl) && !string.IsNullOrWhiteSpace(textEl.GetString()))
+        {
+            facts.Add(new TextFact(textEl.GetString()!));
+        }
+
+        bool once = selectedRule.TryGetProperty("once", out JsonElement onceEl) && onceEl.GetBoolean();
+        string firedKey = ObjectVerbFiredKey(_state.Area, entry.Id, ruleIndex);
+
+        // 4. Optional skill/stat check (with practice-based skill progression).
+        if (selectedRule.TryGetProperty("check", out _))
+        {
+            Definition check = _rules.Reference(_state.Area, $"{selectedPath}.check");
+            (int memberNumber, Character actor) = SelectActorForObjectCheck(check, parsed.Member);
+            Evaluator evaluator = new(_rules, dice);
+            int before = dice.Rolls.Count;
+            CheckResult result = Located(check, "$", () => evaluator.Check(check, actor.ToCreature(), null));
+            facts.Add(new SceneCheckFact(memberNumber, actor.Name, check.Name, result)
+            {
+                Rolls = dice.Rolls.Skip(before).ToList(),
+            });
+            if (check.Json.TryGetProperty("skill", out JsonElement skillEl))
+            {
+                RecordSkillPractice(actor, skillEl.GetString()!, result.Success, dice, facts);
+            }
+
+            if (result.Success)
+            {
+                if (once)
+                {
+                    _state.Fired.Add(firedKey);
+                }
+
+                if (selectedRule.TryGetProperty("on_success", out JsonElement onSuccess))
+                {
+                    ApplyObjectOutcome(onSuccess, $"{selectedPath}.on_success", dice, facts);
+                }
+            }
+            else if (selectedRule.TryGetProperty("on_failure", out JsonElement onFailure))
+            {
+                ApplyObjectOutcome(onFailure, $"{selectedPath}.on_failure", dice, facts);
+            }
+
+            return;
+        }
+
+        // 5. Direct outcome (no check).
+        if (once)
+        {
+            _state.Fired.Add(firedKey);
+        }
+
+        ApplyObjectOutcome(selectedRule, selectedPath, dice, facts, skipText: true);
+    }
+
+    private static bool RuleMatchesVerb(JsonElement rule, string verb)
+    {
+        string ruleVerb = rule.GetProperty("verb").GetString()!.Trim().ToLowerInvariant();
+        if (string.Equals(ruleVerb, verb, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (rule.TryGetProperty("aliases", out JsonElement aliases))
+        {
+            foreach (JsonElement alias in aliases.EnumerateArray())
+            {
+                if (string.Equals(alias.GetString()!.Trim(), verb, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private (int RuleIndex, JsonElement Rule, string Path)? ChooseBestVerbRule(
+        List<(int RuleIndex, JsonElement Rule, string Path)> candidates,
+        ParsedVerbCommand parsed,
+        out string? mismatchReason)
+    {
+        mismatchReason = null;
+
+        if (parsed.SpellToken is not null)
+        {
+            foreach (var candidate in candidates)
+            {
+                if (candidate.Rule.TryGetProperty("requires_spell", out _))
+                {
+                    Definition spell = _rules.Reference(_state.Area, $"{candidate.Path}.requires_spell");
+                    if (MatchesDefinitionToken(parsed.SpellToken, spell))
+                    {
+                        return candidate;
+                    }
+                }
+            }
+
+            // Fall back to a cast rule without requires_spell, if one exists.
+            foreach (var candidate in candidates)
+            {
+                if (!candidate.Rule.TryGetProperty("requires_spell", out _))
+                {
+                    return candidate;
+                }
+            }
+
+            mismatchReason = $"casting '{parsed.SpellToken}' has no effect there.";
+            return null;
+        }
+
+        if (parsed.ItemToken is not null)
+        {
+            foreach (var candidate in candidates)
+            {
+                if (candidate.Rule.TryGetProperty("requires_item", out _))
+                {
+                    Definition item = _rules.Reference(_state.Area, $"{candidate.Path}.requires_item");
+                    if (MatchesDefinitionToken(parsed.ItemToken, item))
+                    {
+                        return candidate;
+                    }
+                }
+            }
+
+            foreach (var candidate in candidates)
+            {
+                if (!candidate.Rule.TryGetProperty("requires_item", out _))
+                {
+                    return candidate;
+                }
+            }
+
+            mismatchReason = $"using '{parsed.ItemToken}' has no effect there.";
+            return null;
+        }
+
+        // No item or spell token supplied: prefer a rule with no extra requirement, else first rule
+        // (which will cleanly emit its missing_item_text or spell check).
+        foreach (var candidate in candidates)
+        {
+            if (!candidate.Rule.TryGetProperty("requires_item", out _) && !candidate.Rule.TryGetProperty("requires_spell", out _))
+            {
+                return candidate;
+            }
+        }
+
+        return candidates[0];
+    }
+
+    private static bool MatchesDefinitionToken(string rawToken, Definition def)
+    {
+        string token = NormalizeNoun(rawToken);
+        if (token.Length == 0)
+        {
+            return false;
+        }
+
+        string normId = NormalizeNoun(def.Id);
+        string normName = NormalizeNoun(def.Name);
+        return string.Equals(normId, token, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(normName, token, StringComparison.OrdinalIgnoreCase)
+            || ContainsWholePhrase(normName, token);
+    }
+
+    private bool TryCastObjectSpell(Definition spell, int? requestedMember, string targetName, DiceRoller dice, List<PlayFact> facts)
+    {
+        if (IsAntiMagicAtParty())
+        {
+            facts.Add(new RefusedFact("magic fails here: this place is an anti-magic zone."));
+            return false;
+        }
+
+        Character? caster = null;
+        int memberNumber = 0;
+        if (requestedMember is int chosen)
+        {
+            if (!TryPartyMember(chosen, "cast", out Character explicitCaster, facts))
+            {
+                return false;
+            }
+
+            caster = explicitCaster;
+            memberNumber = chosen;
+        }
+        else
+        {
+            for (int i = 0; i < _state.Party.Count; i++)
+            {
+                if (_state.Party[i].Spells.Contains(spell))
+                {
+                    caster = _state.Party[i];
+                    memberNumber = i + 1;
+                    break;
+                }
+            }
+
+            if (caster is null)
+            {
+                facts.Add(new RefusedFact($"no one in the party knows {spell.Name}."));
+                return false;
+            }
+        }
+
+        if (!caster.Spells.Contains(spell))
+        {
+            facts.Add(new RefusedFact($"{caster.Name} does not know {spell.Name}."));
+            return false;
+        }
+
+        bool needsPreparing = CharacterRules.NeedsPreparing(_rules, caster, spell);
+        List<Definition> preparedLeft = needsPreparing ? CharacterRules.PreparedLeft(_rules, caster) : [];
+        if (needsPreparing && !preparedLeft.Contains(spell))
+        {
+            facts.Add(new RefusedFact($"{caster.Name} has no prepared copy of {spell.Name} left."));
+            return false;
+        }
+
+        Creature casterCreature = caster.ToCreature();
+        Evaluator evaluator = new(_rules, dice);
+        List<(Definition Track, decimal Amount)> prices = [];
+        if (spell.Json.TryGetProperty("cost", out JsonElement cost))
+        {
+            foreach (JsonProperty entry in cost.EnumerateObject())
+            {
+                Definition track = _rules.Reference(spell, $"$.cost.{entry.Name}");
+                decimal amount = Located(spell, $"$.cost.{entry.Name}", () => Math.Max(0, evaluator.Evaluate(
+                    _rules.Expression(spell, $"$.cost.{entry.Name}"), new Scope(casterCreature, null)).Number));
+                decimal left = evaluator.TrackCurrent(casterCreature, track);
+                if (left < amount)
+                {
+                    facts.Add(new RefusedFact($"{caster.Name} lacks enough {track.Name.ToLowerInvariant()} to cast {spell.Name} ({left} left, needs {amount})."));
+                    return false;
+                }
+
+                prices.Add((track, amount));
+            }
+        }
+
+        List<(Definition Track, decimal Amount, decimal Left)> spent = [];
+        foreach ((Definition track, decimal amount) in prices)
+        {
+            if (amount <= 0)
+            {
+                continue;
+            }
+
+            decimal current = evaluator.TrackCurrent(casterCreature, track);
+            decimal next = current - amount;
+            casterCreature.Track(track.Id).Current = next;
+            spent.Add((track, amount, next));
+        }
+
+        if (spent.Count > 0)
+        {
+            SyncCharacter(caster, casterCreature);
+        }
+
+        if (needsPreparing)
+        {
+            preparedLeft.Remove(spell);
+            caster.Prepared = preparedLeft;
+        }
+
+        facts.Add(new SpellCastFact(memberNumber, caster.Name, spell, null, targetName, spent));
+        RecordSpellSkillPractice(caster, spell, dice, facts);
+        return true;
+    }
+
+    private (int MemberNumber, Character Actor) SelectActorForObjectCheck(Definition check, int? requestedMember)
+    {
+        if (requestedMember is int chosen && chosen >= 1 && chosen <= _state.Party.Count)
+        {
+            return (chosen, _state.Party[chosen - 1]);
+        }
+
+        if (_state.Party.Count == 1)
+        {
+            return (1, _state.Party[0]);
+        }
+
+        // In a multi-member party, pick the member with the highest relevant skill (if the check names one).
+        if (check.Json.TryGetProperty("skill", out JsonElement skillEl))
+        {
+            string skill = skillEl.GetString()!;
+            Evaluator evaluator = new(_rules, null);
+            int bestIndex = 0;
+            decimal bestScore = decimal.MinValue;
+            for (int i = 0; i < _state.Party.Count; i++)
+            {
+                decimal score = evaluator.Stat(_state.Party[i].ToCreature(), skill).Number;
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    bestIndex = i;
+                }
+            }
+
+            return (bestIndex + 1, _state.Party[bestIndex]);
+        }
+
+        return (1, _state.Party[0]);
+    }
+
+    private void ApplyObjectOutcome(JsonElement container, string path, DiceRoller dice, List<PlayFact> facts, bool skipText = false)
+    {
+        if (!skipText && container.TryGetProperty("text", out JsonElement textEl) && !string.IsNullOrWhiteSpace(textEl.GetString()))
+        {
+            facts.Add(new TextFact(textEl.GetString()!));
+        }
+
+        if (container.TryGetProperty("set", out JsonElement setMap))
+        {
+            foreach (JsonProperty prop in setMap.EnumerateObject())
+            {
+                string valuePath = $"{path}.set.{prop.Name}";
+                Definition variable = _rules.Reference(_state.Area, valuePath);
+                Value value = Evaluate(_state.Area, valuePath, dice);
+                bool areaScoped = variable.Json.TryGetProperty("scope", out JsonElement scope) && scope.GetString() == "area";
+                if (areaScoped)
+                {
+                    _state.ValuesFor(_state.Area)[variable.Id] = value;
+                }
+                else
+                {
+                    _state.Variables[variable.Id] = value;
+                }
+
+                facts.Add(new VariableFact(variable.Id, value));
+            }
+        }
+
+        if (container.TryGetProperty("open", out JsonElement doorEl))
+        {
+            OpenByEvent(_state.Area, doorEl.GetString()!, facts);
+        }
+
+        if (container.TryGetProperty("open_cells", out JsonElement openCells))
+        {
+            foreach (JsonElement cell in openCells.EnumerateArray())
+            {
+                OpenCellOverride(_state.Area, cell[0].GetInt32(), cell[1].GetInt32());
+            }
+        }
+
+        if (container.TryGetProperty("give", out _))
+        {
+            Definition item = _rules.Reference(_state.Area, $"{path}.give");
+            int count = container.TryGetProperty("give_count", out JsonElement countEl) ? Math.Max(1, countEl.GetInt32()) : 1;
+            for (int i = 0; i < count; i++)
+            {
+                Packs.Stow(_state, ItemCopy.Default(item));
+            }
+
+            facts.Add(new ItemsFact(Given: true, item, count));
+        }
+
+        if (container.TryGetProperty("take", out _))
+        {
+            Definition item = _rules.Reference(_state.Area, $"{path}.take");
+            if (Holdings().FirstOrDefault(h => h.Item == item) is Held held)
+            {
+                held.Take();
+                facts.Add(new ItemsFact(Given: false, item, 1));
+            }
+        }
+
+        if (container.TryGetProperty("event", out _))
+        {
+            RunChain(_rules.Reference(_state.Area, $"{path}.event"), dice, facts);
+        }
+    }
+}

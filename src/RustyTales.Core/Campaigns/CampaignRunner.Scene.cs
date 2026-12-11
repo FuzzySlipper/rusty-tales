@@ -68,15 +68,15 @@ public sealed partial class CampaignRunner
                 SceneScope(creature))).Number
             : 0;
         CheckResult result = Located(evt, "$.check", () => evaluator.Check(check, creature, null, modifier));
-        if (result.Success && check.Json.TryGetProperty("skill", out JsonElement skill))
-        {
-            CharacterRules.MarkSkillUse(_rules, character, skill.GetString()!, []);
-        }
-
         facts.Add(new SceneCheckFact(member, character.Name, check.Name, result)
         {
             Rolls = dice.Rolls.Skip(before).ToList(),
         });
+        if (check.Json.TryGetProperty("skill", out JsonElement skill))
+        {
+            RecordSkillPractice(character, skill.GetString()!, result.Success, dice, facts);
+        }
+
         return Next(evt, result.Success ? "$.on_success" : "$.on_failure");
     }
 
@@ -149,6 +149,7 @@ public sealed partial class CampaignRunner
         }
 
         facts.Add(new SpellCastFact(member, caster.Name, spell, null, null, spent));
+        RecordSpellSkillPractice(caster, spell, dice, facts);
         return true;
     }
 

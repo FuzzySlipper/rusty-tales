@@ -905,6 +905,10 @@ public sealed partial class CombatRunner
         }
 
         actor.Cast(cast);
+        if (cast.Json.TryGetProperty("skill", out JsonElement spellSkill))
+        {
+            RecordSkillPractice(actor, spellSkill.GetString()!, succeeded: true);
+        }
     }
 
     private void ConsumeCombatItem(Combatant actor, string key)
@@ -1071,12 +1075,30 @@ public sealed partial class CombatRunner
         by.Creature.Rolled[check.Id] = by.Creature.Rolled.GetValueOrDefault(check.Id) + 1;
         Record(new CheckFact(by.DisplayName, check.Name, result), before, by, [against]);
         result = PostRoll(check, by, against, result, context);
-        if (result.Success && by.Character is Character character && check.Json.TryGetProperty("skill", out _))
+        if (check.Json.TryGetProperty("skill", out JsonElement checkSkill))
         {
-            CharacterRules.MarkSkillUse(_rules, character, check.Json.GetProperty("skill").GetString()!, []);
+            RecordSkillPractice(by, checkSkill.GetString()!, result.Success);
         }
 
         return result;
+    }
+
+    private void RecordSkillPractice(Combatant by, string skill, bool succeeded)
+    {
+        if (by.Character is not Character character)
+        {
+            return;
+        }
+
+        int before = _dice.Rolls.Count;
+        SkillImprovement? result = CharacterRules.PracticeSkill(_rules, character, skill, succeeded, _dice, []);
+        if (result is { Improved: true, Amount: > 0 })
+        {
+            by.Creature.AdvancementBonuses[skill] = character.StatBonuses.GetValueOrDefault(skill);
+            string skillName = _rules.Stats.TryGetValue(skill, out Stat? stat) ? stat.Definition.Name : skill;
+            decimal total = _evaluator.Stat(by.Creature, skill).Number;
+            Record(new CombatSkillImprovedFact(by.DisplayName, skillName, result.Amount, total), before, by);
+        }
     }
 
     /// <summary>

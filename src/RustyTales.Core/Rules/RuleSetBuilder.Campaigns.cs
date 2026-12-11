@@ -31,6 +31,7 @@ public sealed partial class RuleSetBuilder
             {
                 CheckAreaWandering(definition);
                 CheckAreaTriggers(definition);
+                CheckAreaObjects(definition);
                 CheckAreaPits(definition);
             }
             else if (definition.Type == DefinitionTypes.Encounter)
@@ -2475,6 +2476,144 @@ public sealed partial class RuleSetBuilder
         }
     }
 
+    private void CheckAreaObjects(Definition area)
+    {
+        if (!area.Json.TryGetProperty("objects", out JsonElement objects))
+        {
+            return;
+        }
+
+        AreaMap? map = TryAreaMap(area);
+        HashSet<string> doorIds = area.Json.TryGetProperty("doors", out JsonElement doors)
+            ? doors.EnumerateArray().Select(d => d.GetProperty("id").GetString()!).ToHashSet(StringComparer.Ordinal)
+            : [];
+        HashSet<string> objectIds = new(StringComparer.OrdinalIgnoreCase);
+
+        int index = 0;
+        foreach (JsonElement obj in objects.EnumerateArray())
+        {
+            string path = $"$.objects[{index}]";
+            string id = obj.GetProperty("id").GetString()!.Trim();
+            if (id.Length == 0)
+            {
+                Error(area, "area.object", $"{path}.id", "An area object id must not be blank.");
+            }
+            else if (!objectIds.Add(id))
+            {
+                Error(area, "area.object", $"{path}.id", $"Duplicate object id '{id}' in area '{area.Id}'.");
+            }
+
+            JsonElement at = obj.GetProperty("at");
+            int x = at[0].GetInt32();
+            int y = at[1].GetInt32();
+            if (map is not null && !map.Contains(x, y))
+            {
+                Error(area, "area.object", $"{path}.at", $"Object '{id}' at [{x}, {y}] is outside area '{area.Id}' ({map.Width}×{map.Height}).");
+            }
+
+            if (obj.TryGetProperty("verbs", out JsonElement verbs))
+            {
+                int verbIndex = 0;
+                foreach (JsonElement rule in verbs.EnumerateArray())
+                {
+                    string rulePath = $"{path}.verbs[{verbIndex}]";
+                    string verb = rule.GetProperty("verb").GetString()!.Trim();
+                    if (verb.Length == 0)
+                    {
+                        Error(area, "area.object", $"{rulePath}.verb", "An object verb rule must declare a non-empty verb.");
+                    }
+
+                    if (rule.TryGetProperty("consume_item", out JsonElement consumeEl)
+                        && consumeEl.GetBoolean()
+                        && !rule.TryGetProperty("requires_item", out _))
+                    {
+                        Error(area, "area.object", $"{rulePath}.consume_item", "consume_item requires requires_item on the same verb rule.");
+                    }
+
+                    bool hasCheck = rule.TryGetProperty("check", out _);
+                    if (!hasCheck && rule.TryGetProperty("on_success", out _))
+                    {
+                        Error(area, "area.object", $"{rulePath}.on_success", "on_success requires check on the same verb rule.");
+                    }
+
+                    if (!hasCheck && rule.TryGetProperty("on_failure", out _))
+                    {
+                        Error(area, "area.object", $"{rulePath}.on_failure", "on_failure requires check on the same verb rule.");
+                    }
+
+                    CheckAreaObjectOutcome(area, map, doorIds, rule, rulePath);
+                    if (rule.TryGetProperty("on_success", out JsonElement onSuccess))
+                    {
+                        CheckAreaObjectOutcome(area, map, doorIds, onSuccess, $"{rulePath}.on_success");
+                    }
+
+                    if (rule.TryGetProperty("on_failure", out JsonElement onFailure))
+                    {
+                        CheckAreaObjectOutcome(area, map, doorIds, onFailure, $"{rulePath}.on_failure");
+                    }
+
+                    verbIndex++;
+                }
+            }
+
+            index++;
+        }
+    }
+
+    private void CheckAreaObjectOutcome(Definition area, AreaMap? map, HashSet<string> doorIds, JsonElement container, string path)
+    {
+        if (container.TryGetProperty("open", out JsonElement doorEl))
+        {
+            string doorId = doorEl.GetString()!;
+            if (!doorIds.Contains(doorId))
+            {
+                Error(area, "area.object", $"{path}.open", $"Door '{doorId}' is not declared in area '{area.Id}'.");
+            }
+        }
+
+        if (container.TryGetProperty("set", out JsonElement setMap))
+        {
+            CheckTriggerSetTypes(area, setMap, $"{path}.set");
+        }
+
+        if (container.TryGetProperty("open_cells", out JsonElement openCells) && map is not null)
+        {
+            int cellIdx = 0;
+            foreach (JsonElement cell in openCells.EnumerateArray())
+            {
+                int cx = cell[0].GetInt32();
+                int cy = cell[1].GetInt32();
+                if (!map.Contains(cx, cy))
+                {
+                    Error(area, "area.object", $"{path}.open_cells[{cellIdx}]", $"Cell [{cx}, {cy}] is outside area '{area.Id}' ({map.Width}×{map.Height}).");
+                }
+
+                cellIdx++;
+            }
+        }
+
+        if (container.TryGetProperty("give_count", out JsonElement countEl) && countEl.GetInt32() < 1)
+        {
+            Error(area, "area.object", $"{path}.give_count", "give_count must be at least 1.");
+        }
+    }
+
+    private AreaMap? TryAreaMap(Definition area)
+    {
+        if (area.Json.TryGetProperty("map", out JsonElement mapEl))
+        {
+            return AreaMap.Parse(mapEl.EnumerateArray().Select(row => row.GetString()!).ToList(), []);
+        }
+
+        if (_rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap))
+        {
+            bool wrap = area.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.GetBoolean();
+            return tilemap.SynthesizeAreaMap(wrap, allowConditional: true);
+        }
+
+        return null;
+    }
+
     private void CheckAreaPits(Definition area)
     {
         if (!area.Json.TryGetProperty("cells", out JsonElement cells))
@@ -2654,6 +2793,15 @@ public sealed partial class RuleSetBuilder
 
     private void CheckSpell(Definition definition)
     {
+        if (definition.Json.TryGetProperty("skill", out JsonElement skillEl))
+        {
+            string skill = skillEl.GetString()!;
+            if (!_rules.Stats.ContainsKey(skill))
+            {
+                Error(definition, "spell.skill", "$.skill", $"'{skill}' is not a stat in this module set.");
+            }
+        }
+
         if (!definition.Json.TryGetProperty("field", out JsonElement field))
         {
             return;

@@ -173,6 +173,15 @@ public sealed record SceneStatAlteredFact(int Member, string Who, string Stat, d
         $"{Who}'s {Stat} changes by {(Delta >= 0 ? "+" : "")}{N(Delta)} (now {N(After)}).";
 }
 
+/// <summary>An immediate practice-based skill improvement earned during exploration.</summary>
+public sealed record SkillImprovedFact(int Member, string Who, string Skill, decimal Amount, decimal Total) : PlayFact
+{
+    public override string Kind => "skill_improved";
+
+    public override string Describe() =>
+        $"{Who}'s {Skill} improves by +{N(Amount)} (now {N(Total)})!";
+}
+
 /// <summary>A permanent level change (such as level drain) applied outside combat.</summary>
 public sealed record SceneLevelAlteredFact(int Member, string Who, int Delta, int NewLevel) : PlayFact
 {

@@ -334,6 +334,22 @@ internal static partial class SessionProjection
                 ["direction"] = i.Direction is Facing d ? Facings.Name(d) : null,
                 ["command"] = i.Command,
             }).ToArray());
+            projection["objects"] = new JsonArray(runner.ObjectsInReach().Select(obj => (JsonNode)new JsonObject
+            {
+                ["id"] = obj.Id,
+                ["name"] = obj.Name,
+                ["x"] = obj.X,
+                ["y"] = obj.Y,
+                ["direction"] = obj.Direction is Facing d ? Facings.Name(d) : null,
+                ["verbs"] = new JsonArray(obj.Verbs.Select(v => (JsonNode)new JsonObject
+                {
+                    ["verb"] = v.Verb,
+                    ["label"] = v.Label,
+                    ["command"] = v.Command,
+                    ["available"] = v.Available,
+                    ["hint"] = v.Hint,
+                }).ToArray()),
+            }).ToArray());
             IReadOnlyList<RecipeSummary> recipes = runner.AvailableRecipes();
             projection["recipes"] = recipes.Count > 0
                 ? new JsonArray(recipes.Select(recipe => (JsonNode)new JsonObject

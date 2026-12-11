@@ -1071,6 +1071,67 @@ public static partial class CharacterRules
     /// </summary>
     public static bool RequiresTraining(RuleSet rules) => rules.Advancement?.Json.TryGetProperty("training", out _) == true;
 
+    /// <summary>True when this ruleset uses immediate practice-by-doing improvement checks.</summary>
+    public static bool IsImmediateImprovement(RuleSet rules) =>
+        rules.AdvancementKind == "improvement"
+        && rules.Advancement is Definition advancement
+        && advancement.Json.TryGetProperty("improvement", out JsonElement improvement)
+        && improvement.TryGetProperty("immediate", out JsonElement immediate)
+        && immediate.GetBoolean();
+
+    /// <summary>True when failed skill uses also practice the skill under improvement advancement.</summary>
+    public static bool ImprovesOnFailure(RuleSet rules) =>
+        rules.AdvancementKind == "improvement"
+        && rules.Advancement is Definition advancement
+        && advancement.Json.TryGetProperty("improvement", out JsonElement improvement)
+        && improvement.TryGetProperty("on_failure", out JsonElement onFailure)
+        && onFailure.GetBoolean();
+
+    /// <summary>
+    /// Records one skill use under improvement advancement. When
+    /// <c>advancement.improvement.immediate</c> is true, evaluates and applies
+    /// the improvement check right away and returns the result; otherwise
+    /// records a deferred experience mark (<see cref="MarkSkillUse"/>) and
+    /// returns null.
+    /// </summary>
+    public static SkillImprovement? PracticeSkill(
+        RuleSet rules,
+        Character character,
+        string skill,
+        bool succeeded,
+        DiceRoller dice,
+        List<ModuleDiagnostic> problems)
+    {
+        if (rules.AdvancementKind != "improvement")
+        {
+            return null;
+        }
+
+        if (!succeeded && !ImprovesOnFailure(rules))
+        {
+            return null;
+        }
+
+        if (!rules.Stats.ContainsKey(skill) || ImprovementCheck(rules, skill) is null)
+        {
+            return null;
+        }
+
+        if (!IsImmediateImprovement(rules))
+        {
+            MarkSkillUse(rules, character, skill, problems);
+            return null;
+        }
+
+        if (rules.Advancement is not Definition advancement)
+        {
+            return null;
+        }
+
+        Evaluator evaluator = new(rules, dice);
+        return EvaluateSingleImprovement(rules, advancement, character, skill, marks: 1, evaluator, problems);
+    }
+
     /// <summary>
     /// Records one successful use of a skill for an improvement advancement.
     /// Combat checks call this through the character attached to their party
@@ -1134,38 +1195,75 @@ public static partial class CharacterRules
                 continue;
             }
 
-            if (ImprovementCheck(rules, skill) is not (JsonElement check, string path))
+            if (EvaluateSingleImprovement(rules, advancement, character, skill, marks, evaluator, problems) is SkillImprovement result)
             {
-                problems.Add(new ModuleDiagnostic("character.improvement", $"The advancement has no improvement check for marked skill '{skill}'.", advancement.Module, advancement.File, "$.improvement.checks"));
-                continue;
-            }
-
-            try
-            {
-                Creature creature = character.ToCreature();
-                bool improved = EvaluateValue(rules, evaluator, advancement, $"{path}.when", creature).Boolean;
-                decimal amount = improved ? EvaluateValue(rules, evaluator, advancement, $"{path}.amount", creature).Number : 0;
-                if (improved && amount <= 0)
-                {
-                    problems.Add(new ModuleDiagnostic("character.improvement", $"Improvement check for {skill} succeeded with an empty gain ({amount}); amount must be greater than 0.", advancement.Module, advancement.File, $"{path}.amount"));
-                    continue;
-                }
-
-                if (improved)
-                {
-                    character.StatBonuses[skill] = checked(character.StatBonuses.GetValueOrDefault(skill) + amount);
-                }
-
                 character.SkillMarks.Remove(skill);
-                results.Add(new SkillImprovement(skill, marks, amount, improved));
-            }
-            catch (RuleFailure failure)
-            {
-                problems.Add(failure.Diagnostic);
+                results.Add(result);
             }
         }
 
         return results;
+    }
+
+    private static SkillImprovement? EvaluateSingleImprovement(
+        RuleSet rules,
+        Definition advancement,
+        Character character,
+        string skill,
+        int marks,
+        Evaluator evaluator,
+        List<ModuleDiagnostic> problems)
+    {
+        if (ImprovementCheck(rules, skill) is not (JsonElement check, string path))
+        {
+            problems.Add(new ModuleDiagnostic("character.improvement", $"The advancement has no improvement check for marked skill '{skill}'.", advancement.Module, advancement.File, "$.improvement.checks"));
+            return null;
+        }
+
+        try
+        {
+            Creature creature = character.ToCreature();
+            decimal? headroom = null;
+            if (check.TryGetProperty("max", out _))
+            {
+                decimal ceiling = EvaluateValue(rules, evaluator, advancement, $"{path}.max", creature).Number;
+                decimal current = evaluator.Stat(creature, skill).Number;
+                headroom = ceiling - current;
+                if (headroom <= 0)
+                {
+                    return new SkillImprovement(skill, marks, 0, false);
+                }
+            }
+
+            bool improved = EvaluateValue(rules, evaluator, advancement, $"{path}.when", creature).Boolean;
+            decimal amount = improved ? EvaluateValue(rules, evaluator, advancement, $"{path}.amount", creature).Number : 0;
+            if (improved && amount <= 0)
+            {
+                problems.Add(new ModuleDiagnostic("character.improvement", $"Improvement check for {skill} succeeded with an empty gain ({amount}); amount must be greater than 0.", advancement.Module, advancement.File, $"{path}.amount"));
+                return null;
+            }
+
+            if (improved && headroom is decimal maxGain)
+            {
+                amount = Math.Min(amount, maxGain);
+                if (amount <= 0)
+                {
+                    improved = false;
+                }
+            }
+
+            if (improved)
+            {
+                character.StatBonuses[skill] = checked(character.StatBonuses.GetValueOrDefault(skill) + amount);
+            }
+
+            return new SkillImprovement(skill, marks, amount, improved);
+        }
+        catch (RuleFailure failure)
+        {
+            problems.Add(failure.Diagnostic);
+            return null;
+        }
     }
 
     /// <summary>Applies a ruleset milestone choice, atomically when every choice is valid.</summary>

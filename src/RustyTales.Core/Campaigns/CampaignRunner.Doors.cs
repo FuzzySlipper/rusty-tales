@@ -118,7 +118,7 @@ public sealed partial class CampaignRunner
         bool succeeded = false;
         foreach (Character character in _state.Party)
         {
-            if (CharacterCheck(check, character, evaluator))
+            if (CharacterCheck(check, character, evaluator, dice, facts))
             {
                 succeeded = true;
                 break;

@@ -98,6 +98,15 @@ public sealed record CheckFact(string Who, string Check, CheckResult Result) : C
     private static string Sign(decimal value) => value < 0 ? $"- {N(-value)}" : $"+ {N(value)}";
 }
 
+/// <summary>An immediate practice-based skill improvement earned during combat.</summary>
+public sealed record CombatSkillImprovedFact(string Who, string Skill, decimal Amount, decimal Total) : CombatFact
+{
+    public override string Kind => "skill_improved";
+
+    public override string Describe() =>
+        $"{Who}'s {Skill} improves by +{N(Amount)} (now {N(Total)})!";
+}
+
 /// <summary>A resource spent after a check's roll changed its result.</summary>
 public sealed record PostRollFact(
     string Who,

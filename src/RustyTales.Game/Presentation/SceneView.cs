@@ -1320,29 +1320,49 @@ internal sealed class SceneView : IDisposable
     /// <summary>Each cell's prop, standing at the cell's centre as a billboard turned to the camera.</summary>
     private void BuildProps(RuleSet rules, ModuleSet set, Definition area)
     {
-        if (!area.Json.TryGetProperty("cells", out JsonElement cells))
+        bool overhead = AutoTiler.ViewOf(area) == "overhead";
+        if (area.Json.TryGetProperty("cells", out JsonElement cells))
         {
-            return;
+            int index = 0;
+            foreach (JsonElement cell in cells.EnumerateArray())
+            {
+                int cellIndex = index;
+                string path = $"$.cells[{cellIndex}]";
+                index++;
+                if (!cell.TryGetProperty("prop", out JsonElement prop) || SpriteArtOf(rules, set, rules.Reference(area, $"{path}.prop.sprite")) is not SpriteArt art)
+                {
+                    continue;
+                }
+
+                JsonElement at = cell.GetProperty("at");
+                int cellX = at[0].GetInt32();
+                int cellY = at[1].GetInt32();
+                Appearance figure = overhead ? art.CreateFigure(BillboardMode.Spherical) : art.CreateFigure();
+                Transform placement = new(new Vector3(cellX + 0.5f, overhead ? 0.04f : 0f, cellY + 0.5f), Quaternion.Identity, art.Scale(art.FacesRight));
+                _props.Add(new Prop(figure, art.Play(figure, "idle"), placement, cellIndex, cellX, cellY));
+            }
         }
 
-        int index = 0;
-        foreach (JsonElement cell in cells.EnumerateArray())
+        if (area.Json.TryGetProperty("objects", out JsonElement objects))
         {
-            int cellIndex = index;
-            string path = $"$.cells[{cellIndex}]";
-            index++;
-            if (!cell.TryGetProperty("prop", out JsonElement prop) || SpriteArtOf(rules, set, rules.Reference(area, $"{path}.prop.sprite")) is not SpriteArt art)
+            int index = 0;
+            foreach (JsonElement obj in objects.EnumerateArray())
             {
-                continue;
-            }
+                int objectIndex = index;
+                string path = $"$.objects[{objectIndex}]";
+                index++;
+                if (!obj.TryGetProperty("sprite", out _) || SpriteArtOf(rules, set, rules.Reference(area, $"{path}.sprite")) is not SpriteArt art)
+                {
+                    continue;
+                }
 
-            JsonElement at = cell.GetProperty("at");
-            int cellX = at[0].GetInt32();
-            int cellY = at[1].GetInt32();
-            bool overhead = AutoTiler.ViewOf(area) == "overhead";
-            Appearance figure = overhead ? art.CreateFigure(BillboardMode.Spherical) : art.CreateFigure();
-            Transform placement = new(new Vector3(cellX + 0.5f, overhead ? 0.04f : 0f, cellY + 0.5f), Quaternion.Identity, art.Scale(art.FacesRight));
-            _props.Add(new Prop(figure, art.Play(figure, "idle"), placement, cellIndex, cellX, cellY));
+                JsonElement at = obj.GetProperty("at");
+                int objX = at[0].GetInt32();
+                int objY = at[1].GetInt32();
+                Appearance figure = overhead ? art.CreateFigure(BillboardMode.Spherical) : art.CreateFigure();
+                Transform placement = new(new Vector3(objX + 0.5f, overhead ? 0.05f : 0f, objY + 0.5f), Quaternion.Identity, art.Scale(art.FacesRight));
+                _props.Add(new Prop(figure, art.Play(figure, "idle"), placement, objectIndex, objX, objY, IsAreaObject: true));
+            }
         }
     }
 
@@ -1351,7 +1371,10 @@ internal sealed class SceneView : IDisposable
         ulong id = PropObjects;
         foreach (Prop prop in _props)
         {
-            bool there = !dark && runner.IsCellPropVisible(area, prop.CellIndex) && runner.IsCellVisible(prop.X, prop.Y, lighting);
+            bool visible = prop.IsAreaObject
+                ? runner.IsObjectPropVisible(area, prop.CellIndex)
+                : runner.IsCellPropVisible(area, prop.CellIndex);
+            bool there = !dark && visible && runner.IsCellVisible(prop.X, prop.Y, lighting);
             facts.Add(new AppearanceFact(id++, false, 0, prop.Placement, prop.Figure, there, RenderLayer.Scene));
         }
     }
@@ -2144,7 +2167,7 @@ internal sealed class SceneView : IDisposable
     }
 
     /// <summary>A cell's prop: its figure and animation, where it stands, and the condition that hides it.</summary>
-    private sealed record Prop(Appearance Figure, SpritePlayback? Playback, Transform Placement, int CellIndex, int X, int Y);
+    private sealed record Prop(Appearance Figure, SpritePlayback? Playback, Transform Placement, int CellIndex, int X, int Y, bool IsAreaObject = false);
 
     private sealed record ActorVisual(string Id, Definition Sprite, Appearance Figure, SpritePlayback? Playback, Vector3 Scale, bool Overhead);
 

@@ -218,12 +218,15 @@ public static partial class DefinitionTypes
                 ]), false, "New stunt or other feature choices."),
             ]), false, "Rules for a milestone grant. Choices are supplied by a campaign event or the character CLI."),
             new("improvement", new ObjectKind([
+                new("immediate", new BooleanKind(), false, "If true, practicing a skill immediately runs its improvement check instead of deferring to an `improve` command or event (Quest for Glory practice-by-doing). Defaults to false."),
+                new("on_failure", new BooleanKind(), false, "If true, failed skill checks also practice the skill and trigger improvement marks or immediate checks. Defaults to false."),
                 new("checks", new ListKind(new ObjectKind([
-                    new("skill", new StatKind(false), true, "The marked skill this check improves."),
-                    new("when", new ExpressionKind(ExprType.Boolean, Roots.Self), true, "The improvement check, evaluated after a successful use."),
+                    new("skill", new StatKind(false), true, "The practiced skill this check improves."),
+                    new("when", new ExpressionKind(ExprType.Boolean, Roots.Self), true, "The improvement check, evaluated after a skill use."),
                     new("amount", new ExpressionKind(ExprType.Number, Roots.Self), true, "The amount added when the check succeeds."),
-                ])), true, "The improvement check for each marked skill."),
-            ]), false, "Rules for improving skills marked by successful use."),
+                    new("max", new ExpressionKind(ExprType.Number, Roots.Self), false, "Optional maximum total stat value for this skill (for example \"100\"); gains are clamped to this ceiling."),
+                ])), true, "The improvement check for each improvable skill."),
+            ]), false, "Rules for improving skills through use."),
         ],
         """
         {
@@ -418,6 +421,7 @@ public static partial class DefinitionTypes
                 new("text", new TextKind(), false, "Optional narration printed when the spell is cast outside combat."),
             ]), false, "Out-of-combat casting via cast <member> <spell-id> [target]. Reuses the spell's cost, known list and preparation rules."),
             new("cost", new MapKind(new ReferenceKind("track"), Shared.SelfNumber), false, "What casting spends from the caster's tracks, for example { \"spells_1\": \"1\" } for a spell slot or { \"power_points\": \"3\" }. A spell is offered only while every track can pay; tracks are restored by rest events."),
+            new("skill", new StatKind(false), false, "Optional skill practiced when this spell is cast (for rulesets with improvement advancement)."),
             new("description", new TextKind(), true, "What the spell does."),
         ],
         """

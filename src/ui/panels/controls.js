@@ -467,6 +467,15 @@ export function createControls(send, ui) {
     const interactions = (!busy && !choosing && !view.ended)
       ? (view.interactions ?? [])
       : [];
+    const reachableObjects = (!busy && !choosing && !view.ended)
+      ? (view.objects ?? [])
+      : [];
+    const objectButtons = reachableObjects.flatMap((obj) => (obj.verbs ?? [])
+      .filter((verb) => verb.available !== false)
+      .map((verb) => button(verb.label, play(verb.command), {
+        class: 'gb-context-btn',
+        title: `${verb.label}${obj.direction ? ` (${obj.direction})` : ''} — ${verb.command}`,
+      })));
     const floorItemsHere = (!busy && !choosing && !view.ended)
       ? (view.floorItems ?? []).filter((item) => item.atParty)
       : [];
@@ -476,6 +485,7 @@ export function createControls(send, ui) {
         class: 'gb-context-btn',
         title: `${item.label}${item.direction ? ` (${item.direction})` : ''} — ${item.command}`,
       })),
+      ...objectButtons,
       ...floorItemsHere.map((item) => button(
         `Take: ${item.name}${item.count > 1 ? ` (×${item.count})` : ''}`,
         play(`take ${item.itemId}`),

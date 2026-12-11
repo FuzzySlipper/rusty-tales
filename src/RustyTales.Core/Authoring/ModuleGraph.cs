@@ -2187,6 +2187,43 @@ public static class ModuleGraphBuilder
             }
         }
 
+        if (areaDef.Json.TryGetProperty("objects", out JsonElement areaObjects))
+        {
+            int objIdx = 0;
+            foreach (JsonElement objEl in areaObjects.EnumerateArray())
+            {
+                JsonElement at = objEl.GetProperty("at");
+                int ox = at[0].GetInt32();
+                int oy = at[1].GetInt32();
+                string? objId = TryString(objEl, "id");
+                if (objEl.TryGetProperty("verbs", out JsonElement verbsEl))
+                {
+                    int vIdx = 0;
+                    foreach (JsonElement verbEl in verbsEl.EnumerateArray())
+                    {
+                        bool once = verbEl.TryGetProperty("once", out JsonElement onceEl) && onceEl.GetBoolean();
+                        string? when = TryString(verbEl, "when") ?? TryString(objEl, "when");
+                        string verbBase = $"$.objects[{objIdx}].verbs[{vIdx}]";
+                        foreach (string evtPath in new[] { $"{verbBase}.event", $"{verbBase}.on_success.event", $"{verbBase}.on_failure.event" })
+                        {
+                            if (TryRef(rules, areaDef, evtPath) is Definition objEvt)
+                            {
+                                actorEventIds.Add(objEvt.QualifiedId);
+                                if (triggersByEvent.TryGetValue(objEvt.QualifiedId, out List<GraphEventTrigger>? objTriggers))
+                                {
+                                    objTriggers.Add(new GraphEventTrigger("object", areaDef.QualifiedId, ox, oy, objId, when, once));
+                                }
+                            }
+                        }
+
+                        vIdx++;
+                    }
+                }
+
+                objIdx++;
+            }
+        }
+
         if (areaDef.Json.TryGetProperty("wandering", out JsonElement wanderingEl))
         {
             if (TryRef(rules, areaDef, "$.wandering.event") is Definition wanderEvt)

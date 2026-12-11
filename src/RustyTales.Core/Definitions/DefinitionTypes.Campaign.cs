@@ -209,6 +209,53 @@ public static partial class DefinitionTypes
         new("event", new ReferenceKind("event"), false, "Optional event (or lowered scene) to run when weight is removed."),
     ]);
 
+    internal static readonly ObjectKind AreaObjectOutcomeFieldKind = new(
+    [
+        new("text", new TextKind(), false, "Optional narration emitted when this outcome runs."),
+        new("set", new MapKind(new ReferenceKind("variable"), new ExpressionKind(null, Roots.Campaign | Roots.Area)), false, "Optional campaign or area variables to set."),
+        new("open", new TextKind(), false, "Optional area door ID to unlock and open."),
+        new("open_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional wall/barrier cells [x, y] in this area to open (make passable)."),
+        new("give", new ReferenceKind("item"), false, "Optional item to grant to the party."),
+        new("give_count", new IntegerKind(), false, "Number of copies of give to grant (>= 1, defaults to 1)."),
+        new("take", new ReferenceKind("item"), false, "Optional item to take from the party."),
+        new("event", new ReferenceKind("event"), false, "Optional event (or lowered scene) to run."),
+    ]);
+
+    internal static readonly ListKind AreaObjectsFieldKind = new(new ObjectKind(
+    [
+        new("id", new TextKind(), true, "Object identifier, unique within this area (for example \"healer_oak\" or \"guild_board\")."),
+        new("name", new TextKind(), true, "Player-facing object name (for example \"Healer's Oak\")."),
+        new("at", new ListKind(new IntegerKind(), 2), true, "Map cell [x, y] where this object sits."),
+        new("aliases", new ListKind(new TextKind()), false, "Additional noun phrases matched by the verb-noun parser (for example [\"oak\", \"tree\", \"nest\"])."),
+        new("facing", new EnumKind(["north", "east", "south", "west"]), false, "Optional facing hint."),
+        new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; this object is visible and interactable only while true."),
+        new("description", new TextKind(), false, "Default narration for `look at <object>` / `examine <object>` when no explicit `look` verb rule overrides it."),
+        new("sprite", new ReferenceKind("asset", "figure"), false, "Optional visual figure or image sprite rendered on this cell."),
+        new("verbs", new ListKind(new ObjectKind(
+        [
+            new("verb", new TextKind(), true, "Canonical lowercase verb (for example \"look\", \"climb\", \"throw\", \"use\", \"give\", \"cast\", \"pick\", \"force\", \"open\", \"take\", \"read\", \"sneak\")."),
+            new("aliases", new ListKind(new TextKind()), false, "Extra verb synonyms matched to this rule (for example [\"scale\", \"ascend\"] or [\"pry\", \"smash\"])."),
+            new("label", new TextKind(), false, "Optional short UI chip label (defaults to verb + object name)."),
+            new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; this verb rule applies only while true."),
+            new("once", new BooleanKind(), false, "If true, runs only once (for check-gated rules, consumed only on success so failed attempts can be retried after practicing)."),
+            new("requires_item", new ReferenceKind("item"), false, "Optional item required in party inventory (matched by <item> in `throw <item> at <obj>`, `use <item> on <obj>`, `give <item> to <obj>`)."),
+            new("consume_item", new BooleanKind(), false, "If true (requires requires_item), consumes one copy of requires_item when the verb executes."),
+            new("missing_item_text", new TextKind(), false, "Optional narration/hint shown when requires_item is not carried."),
+            new("requires_spell", new ReferenceKind("spell"), false, "Optional spell required for `cast <spell> at <obj>`; verifies known/prepared/cost, spends spell cost, and practices spell.skill."),
+            new("check", new ReferenceKind("check"), false, "Optional skill/stat check resolved on the active party (with practice-based skill progression)."),
+            new("text", new TextKind(), false, "Optional narration emitted when the verb runs (before check if check is present)."),
+            new("set", new MapKind(new ReferenceKind("variable"), new ExpressionKind(null, Roots.Campaign | Roots.Area)), false, "Optional campaign or area variables to set (when check is omitted)."),
+            new("open", new TextKind(), false, "Optional area door ID to unlock and open (when check is omitted)."),
+            new("open_cells", new ListKind(new ListKind(new IntegerKind(), 2)), false, "Optional wall/barrier cells [x, y] to open (when check is omitted)."),
+            new("give", new ReferenceKind("item"), false, "Optional item to grant to the party (when check is omitted)."),
+            new("give_count", new IntegerKind(), false, "Number of copies of give to grant (>= 1, defaults to 1)."),
+            new("take", new ReferenceKind("item"), false, "Optional item to take from the party (when check is omitted)."),
+            new("event", new ReferenceKind("event"), false, "Optional event (or lowered scene) to run (when check is omitted)."),
+            new("on_success", AreaObjectOutcomeFieldKind, false, "Outcome run when check succeeds."),
+            new("on_failure", AreaObjectOutcomeFieldKind, false, "Outcome run when check fails."),
+        ])), false, "Declarative verb rules for interacting with this object via natural phrases."),
+    ]));
+
     internal static readonly ListKind AreaTriggersFieldKind = new(new ObjectKind(
     [
         new("id", new TextKind(), false, "Optional trigger identifier."),
@@ -410,6 +457,7 @@ public static partial class DefinitionTypes
             ]), false, "Step-based wandering encounter policy checked after movement when no cell event interrupted."),
             new("step_events", StepEventsFieldKind, false, "Optional periodic exploration step events (for example area-specific upkeep, torch countdowns, or hazards) run every N steps while in this area."),
             new("triggers", AreaTriggersFieldKind, false, "Optional puzzle-room floor triggers (pressure plates, weighted plates, keyhole sockets, switches) that open doors/secret walls, set variables, or run events."),
+            new("objects", AreaObjectsFieldKind, false, "Optional interactive adventure objects at map cells, driven by declarative verb-noun rules (`look at <obj>`, `climb <obj>`, `throw <item> at <obj>`, `use <item> on <obj>`, `give <item> to <obj>`, `cast <spell> at <obj>`)."),
             new("floor_items", AreaFloorItemsFieldKind, false, "Optional initial item stacks resting on dungeon floor cells (can be picked up, dropped, or thrown onto weighted pressure plates)."),
             new("cells", new ListKind(new ObjectKind(
             [

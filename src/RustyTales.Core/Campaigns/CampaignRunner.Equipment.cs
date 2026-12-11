@@ -409,15 +409,14 @@ public sealed partial class CampaignRunner
         Evaluator evaluator = new(_rules, dice);
         int before = dice.Rolls.Count;
         CheckResult result = Located(check, "$", () => evaluator.Check(check, creature, null));
-        if (result.Success && check.Json.TryGetProperty("skill", out JsonElement skill))
-        {
-            CharacterRules.MarkSkillUse(_rules, character, skill.GetString()!, []);
-        }
-
         facts.Add(new SceneCheckFact(member, character.Name, check.Name, result)
         {
             Rolls = dice.Rolls.Skip(before).ToList(),
         });
+        if (check.Json.TryGetProperty("skill", out JsonElement skill))
+        {
+            RecordSkillPractice(character, skill.GetString()!, result.Success, dice, facts);
+        }
         if (result.Success)
         {
             replace(copy with { Identified = true });
