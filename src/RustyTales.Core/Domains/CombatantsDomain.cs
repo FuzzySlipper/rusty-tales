@@ -126,7 +126,7 @@ public sealed class CombatantsSection : StateSection<HostileCombatants>
             string areaPath = $"$.{areaEntry.Name}";
             if (rules.Find(DefinitionTypes.Area, areaEntry.Name, out string? problem) is not Definition area)
             {
-                context.Error(areaPath, problem!);
+                context.Dropped(areaPath, problem!);
                 continue;
             }
 
@@ -145,7 +145,7 @@ public sealed class CombatantsSection : StateSection<HostileCombatants>
                 string path = $"{areaPath}.{actorEntry.Name}";
                 if (!declared.Contains(actorEntry.Name))
                 {
-                    context.Error(path, $"'{actorEntry.Name}' is not an actor of area '{area.QualifiedId}'.");
+                    context.Dropped(path, $"'{actorEntry.Name}' is not an actor of area '{area.QualifiedId}'.");
                 }
                 else if (ReadActor(actorEntry.Value, path, rules, context) is ActorCombatantState actor)
                 {
@@ -204,7 +204,7 @@ public sealed class CombatantsSection : StateSection<HostileCombatants>
                 context.Error($"{memberPath}.cooldown", "cooldown must be a nonnegative whole number of ticks.");
             }
 
-            DurableCombatantState durable = DurableCombatantState.Read(entry, memberPath, rules, context.Error);
+            DurableCombatantState durable = DurableCombatantState.Read(entry, memberPath, rules, context.Error, context.Dropped);
             actor.Members.Add(new ActorCombatantMember { Name = name.GetString()!, Cooldown = cooldown, State = durable });
         }
 

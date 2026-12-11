@@ -43,7 +43,7 @@ public sealed class SceneArt : IDisposable
     public Art? ArtFor(ModuleSet set, Definition asset)
     {
         ModuleSource source = SourceOf(set, asset);
-        string key = $"{asset.QualifiedId}@{source.Identity}";
+        string key = $"{asset.QualifiedId}@{source.CacheKey}";
         if (_art.TryGetValue(key, out Art? cached))
         {
             return cached;
@@ -110,7 +110,7 @@ public sealed class SceneArt : IDisposable
         where T : class, IDisposable
     {
         ModuleSource source = SourceOf(set, asset);
-        string key = $"{typeof(T).Name}:{asset.QualifiedId}@{source.Identity}";
+        string key = $"{typeof(T).Name}:{asset.QualifiedId}@{source.CacheKey}";
         if (!_models.TryGetValue(key, out IDisposable? model))
         {
             model = load(source);

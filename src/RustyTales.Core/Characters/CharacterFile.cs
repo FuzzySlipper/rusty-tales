@@ -430,13 +430,18 @@ public static class CharacterFile
             return null;
         }
 
-        return new Reader(path, set, problems, "$").Read(document.RootElement);
+        return new Reader(path, set, problems, "$", null).Read(document.RootElement);
     }
 
     /// <summary>Reads a character from JSON inside another file, such as a save; problems are located at <paramref name="at"/>.</summary>
-    public static Character? Read(JsonElement root, string file, string at, ModuleSet set, List<ModuleDiagnostic> problems)
+    /// <param name="warnings">
+    /// Where a definition the modules no longer have is reported when it can be
+    /// left out (a spell, feature, condition or item copy), as a save reads its
+    /// characters; without it that refuses the character.
+    /// </param>
+    public static Character? Read(JsonElement root, string file, string at, ModuleSet set, List<ModuleDiagnostic> problems, List<ModuleDiagnostic>? warnings = null)
     {
-        return new Reader(file, set, problems, at).Read(root);
+        return new Reader(file, set, problems, at, warnings).Read(root);
     }
 
     /// <summary>
@@ -467,18 +472,20 @@ public static class CharacterFile
     }
 
     /// <summary>Reads an item entry: an item ID, or <c>{ "item": id, "state": { key: value } }</c> for a copy not in its start state.</summary>
+    /// <param name="gone">Where an item the modules no longer have is reported, when that drops the copy rather than refusing; <paramref name="error"/> when null.</param>
     internal static ItemCopy? ReadItemCopy(
         JsonElement entry,
         string at,
         RuleSet rules,
-        Action<string, string> error)
+        Action<string, string> error,
+        Action<string, string>? gone = null)
     {
         if (entry.ValueKind == JsonValueKind.String)
         {
             Definition? found = rules.Find(DefinitionTypes.Item, entry.GetString()!, out string? problem);
             if (found is null)
             {
-                error(at, problem!);
+                (gone ?? error)(at, problem!);
                 return null;
             }
 
@@ -508,7 +515,7 @@ public static class CharacterFile
         Definition? item = rules.Find(DefinitionTypes.Item, itemElement.GetString()!, out string? itemProblem);
         if (item is null)
         {
-            error($"{at}.item", itemProblem!);
+            (gone ?? error)($"{at}.item", itemProblem!);
             return null;
         }
 
@@ -569,7 +576,7 @@ public static class CharacterFile
         writer.WriteEndObject();
     }
 
-    private sealed class Reader(string path, ModuleSet set, List<ModuleDiagnostic> problems, string prefix)
+    private sealed class Reader(string path, ModuleSet set, List<ModuleDiagnostic> problems, string prefix, List<ModuleDiagnostic>? warnings)
     {
         private readonly RuleSet _rules = set.Rules!;
         private readonly int _before = problems.Count;
@@ -634,7 +641,7 @@ public static class CharacterFile
             ReadSkillAllocations(root, character);
             ReadSkillPointOptions(root, character);
             ReadSkillMarks(root, character);
-            ReadList(root, "milestone_features", DefinitionTypes.Feature, character.MilestoneFeatures);
+            ReadList(root, "milestone_features", DefinitionTypes.Feature, droppable: true, into: character.MilestoneFeatures);
             ReadTracks(root, character);
             if (character.Experience < 0)
             {
@@ -664,7 +671,7 @@ public static class CharacterFile
                 character.Npc = Reference(root, "npc", DefinitionTypes.Npc);
             }
 
-            ReadList(root, "spells", DefinitionTypes.Spell, character.Spells);
+            ReadList(root, "spells", DefinitionTypes.Spell, droppable: true, into: character.Spells);
             bool allowRetainedSpells = CharacterMutations.AllowsRetainedSpells(_rules);
             for (int index = 0; index < character.Spells.Count; index++)
             {
@@ -682,7 +689,7 @@ public static class CharacterFile
                 }
             }
 
-            ReadList(root, "memorised", DefinitionTypes.Spell, character.Memorised);
+            ReadList(root, "memorised", DefinitionTypes.Spell, droppable: true, into: character.Memorised);
             Dictionary<Definition, decimal> budgets = CharacterRules.Budgets(_rules, character);
             for (int index = 0; index < character.Memorised.Count; index++)
             {
@@ -695,7 +702,7 @@ public static class CharacterFile
             if (root.TryGetProperty("prepared", out _))
             {
                 List<Definition> prepared = [];
-                ReadList(root, "prepared", DefinitionTypes.Spell, prepared);
+                ReadList(root, "prepared", DefinitionTypes.Spell, prepared, droppable: true);
                 // Copies prepared before the list changed in play stay until the next rest, so they need only be known spells it prepares.
                 for (int index = 0; index < prepared.Count; index++)
                 {
@@ -808,7 +815,7 @@ public static class CharacterFile
                 bool classless = !_rules.OfType(DefinitionTypes.Class).Any();
                 Definition? characterClass = classless ? null : Reference(level, "class", DefinitionTypes.Class, at);
                 List<Definition> features = [];
-                ReadList(level, "features", DefinitionTypes.Feature, features, at);
+                ReadList(level, "features", DefinitionTypes.Feature, features, at, droppable: true);
                 if (Number(level, "gain", at) is not decimal gain || (characterClass is null && !classless))
                 {
                     continue;
@@ -1139,8 +1146,9 @@ public static class CharacterFile
                     differences.Add($"{stamp.Id} {stamp.Version} is not loaded");
                     missing.Add(stamp.Id);
                 }
-                else if (!compatible!.Contains(match.Version))
+                else if (warnings is null && !compatible!.Contains(match.Version))
                 {
+                    // Read on its own, a character refuses an incompatible version; inside a save, the save's module check warns about it.
                     differences.Add($"{stamp.Id} is {match.Version}, which is not compatible with {stamp.Version} (needs {compatible.Text})");
                 }
             }
@@ -1185,7 +1193,7 @@ public static class CharacterFile
         /// <summary>Reads the tracks, conditions and their timers through the combatant state codec.</summary>
         private void ReadTracks(JsonElement root, Character character)
         {
-            DurableCombatantState.Read(root, "$", _rules, Error).CopyInto(character.Durable);
+            DurableCombatantState.Read(root, "$", _rules, Error, warnings is null ? null : Gone).CopyInto(character.Durable);
             if (_rules.LevelTrack is Definition levelTrack && character.Tracks.TryGetValue(levelTrack.Id, out TrackValue? level) && level.Max is null)
             {
                 Error($"$.tracks.{levelTrack.Id}", $"{levelTrack.Id} is built from level gains, so it needs \"max\".");
@@ -1386,7 +1394,7 @@ public static class CharacterFile
             }
         }
 
-        private void ReadList(JsonElement root, string name, DefinitionType type, List<Definition> into, string at = "$")
+        private void ReadList(JsonElement root, string name, DefinitionType type, List<Definition> into, string at = "$", bool droppable = false)
         {
             if (!root.TryGetProperty(name, out JsonElement list))
             {
@@ -1402,7 +1410,12 @@ public static class CharacterFile
             int index = 0;
             foreach (JsonElement entry in list.EnumerateArray())
             {
-                if (Resolve(entry, $"{at}.{name}[{index}]", type) is Definition definition)
+                string entryAt = $"{at}.{name}[{index}]";
+                if (droppable && entry.ValueKind == JsonValueKind.String && _rules.Find(type, entry.GetString()!, out string? missing) is null)
+                {
+                    Gone(entryAt, missing!);
+                }
+                else if (Resolve(entry, entryAt, type) is Definition definition)
                 {
                     into.Add(definition);
                 }
@@ -1428,7 +1441,7 @@ public static class CharacterFile
             int cell = 0;
             foreach (JsonElement entry in list.EnumerateArray())
             {
-                if (entry.ValueKind != JsonValueKind.Null && ReadItemCopy(entry, $"$.{name}[{cell}]", _rules, Error) is ItemCopy copy)
+                if (entry.ValueKind != JsonValueKind.Null && ReadItemCopy(entry, $"$.{name}[{cell}]", _rules, Error, GoneOrError) is ItemCopy copy)
                 {
                     into.Put(cell, copy);
                 }
@@ -1453,7 +1466,7 @@ public static class CharacterFile
             int index = 0;
             foreach (JsonElement entry in list.EnumerateArray())
             {
-                if (ReadItemCopy(entry, $"$.{name}[{index}]", _rules, Error) is ItemCopy copy)
+                if (ReadItemCopy(entry, $"$.{name}[{index}]", _rules, Error, GoneOrError) is ItemCopy copy)
                 {
                     into.Add(copy);
                 }
@@ -1612,5 +1625,19 @@ public static class CharacterFile
         {
             problems.Add(new ModuleDiagnostic("character.file", message, File: path, JsonPath: prefix + jsonPath[1..]));
         }
+
+        /// <summary>A definition the modules no longer have, left out of the character with a warning; refused when this read takes no warnings.</summary>
+        private void Gone(string jsonPath, string message)
+        {
+            if (warnings is null)
+            {
+                Error(jsonPath, message);
+                return;
+            }
+
+            warnings.Add(new ModuleDiagnostic("save.dropped", $"{message} The character goes on without it.", File: path, JsonPath: prefix + jsonPath[1..]));
+        }
+
+        private void GoneOrError(string jsonPath, string message) => Gone(jsonPath, message);
     }
 }

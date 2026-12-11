@@ -1,6 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
-
 namespace RustyTales.Kernel.Modules;
 
 /// <summary>
@@ -13,13 +10,23 @@ public abstract class ModuleSource
     /// <summary>Where the module is, as a person would look for it: a directory or a bundle name.</summary>
     public abstract string Location { get; }
 
+    private static long s_nextKey;
+
+    private string? _key;
+
     /// <summary>
-    /// The module's content identity: SHA-256 over each file's relative path,
-    /// a zero byte and the file's SHA-256, in path order. It is the Engine's
-    /// bundle identity, so a directory and a bundle or container with the
-    /// same files have the same identity.
+    /// A packed module's content identity, read from its Engine bundle or
+    /// container: the same for the same container on any machine, so saves
+    /// pin it and hosted play matches it. Tales only compares it. Null for a
+    /// module read from a directory, which has no packed identity.
     /// </summary>
-    public abstract string Identity { get; }
+    public abstract string? Identity { get; }
+
+    /// <summary>
+    /// A key for caching what was read from this source: its identity, or for
+    /// a directory one unique to this source object (a reload makes a new one).
+    /// </summary>
+    public string CacheKey => _key ??= Identity ?? $"{Location}#{Interlocked.Increment(ref s_nextKey)}";
 
     /// <summary>
     /// Every file's relative path in ordinal order. Parts that can't be listed
@@ -45,18 +52,46 @@ public abstract class ModuleSource
 
     public string ManifestPath => PathOf(ManifestReader.FileName);
 
-    /// <summary>The identity formula over (path, file SHA-256) pairs; see <see cref="Identity"/>.</summary>
-    protected static string IdentityOf(IEnumerable<(string Path, byte[] Sha256)> files)
+    /// <summary>
+    /// Whether two sources hold the same module files: equal identities when
+    /// both have one, otherwise the same kept files with the same bytes. Only
+    /// two copies of one module version are ever compared, so reading them is
+    /// rare.
+    /// </summary>
+    public static bool SameContent(ModuleSource left, ModuleSource right)
     {
-        using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        foreach ((string path, byte[] sha256) in files.OrderBy(file => file.Path, StringComparer.Ordinal))
+        if (ReferenceEquals(left, right))
         {
-            hash.AppendData(Encoding.UTF8.GetBytes(path));
-            hash.AppendData([0]);
-            hash.AppendData(sha256);
+            return true;
         }
 
-        return Convert.ToHexStringLower(hash.GetHashAndReset());
+        if (left.Identity is string leftIdentity && right.Identity is string rightIdentity)
+        {
+            return leftIdentity == rightIdentity;
+        }
+
+        IReadOnlyList<string> files = left.ListFiles(null, []);
+        if (!files.SequenceEqual(right.ListFiles(null, []), StringComparer.Ordinal))
+        {
+            return false;
+        }
+
+        foreach (string file in files)
+        {
+            try
+            {
+                if (!left.Read(file).AsSpan().SequenceEqual(right.Read(file)))
+                {
+                    return false;
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }
 
@@ -64,7 +99,6 @@ public abstract class ModuleSource
 public sealed class DirectoryModuleSource : ModuleSource
 {
     private readonly BundleExclusions _exclusions;
-    private string? _identity;
 
     public DirectoryModuleSource(string directory)
     {
@@ -76,12 +110,8 @@ public sealed class DirectoryModuleSource : ModuleSource
 
     public override string Location => Directory;
 
-    /// <summary>Hashes every file the bundle keeps the first time it is asked for, as the Engine does.</summary>
-    public override string Identity => _identity ??= IdentityOf(
-        System.IO.Directory.EnumerateFiles(Directory, "*", SearchOption.AllDirectories)
-            .Select(Relative)
-            .Where(file => !_exclusions.Excludes(file))
-            .Select(file => (file, SHA256.HashData(File.ReadAllBytes(PathOf(file))))));
+    /// <summary>None: a directory isn't packed.</summary>
+    public override string? Identity => null;
 
     /// <summary>The files the bundle keeps: <c>.rusty-exclude</c> leaves the rest out.</summary>
     public override IReadOnlyList<string> ListFiles(string? module, List<ModuleDiagnostic> diagnostics)

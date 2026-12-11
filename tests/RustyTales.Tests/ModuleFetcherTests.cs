@@ -69,7 +69,7 @@ public sealed class ModuleFetcherTests
         FetchResult result = hub.Get(rules!, null, [], library);
 
         Assert.Empty(result.Installed);
-        Assert.Contains("doesn't match its index", Assert.Single(result.Problems), StringComparison.Ordinal);
+        Assert.Contains("isn't the file its index lists", Assert.Single(result.Problems), StringComparison.Ordinal);
         Assert.Empty(Directory.EnumerateFiles(library, "*.rpak", SearchOption.AllDirectories));
     }
 
@@ -93,7 +93,9 @@ public sealed class ModuleFetcherTests
             Assert.True(requirement.Releases is null || ReleaseSource.TryParse(requirement.Releases, out releases));
             return new ModuleRequirement(requirement.Id, range!, index, releases);
         }).ToList();
-        return new ReleasedModule(id, parsed, kind, id, "Test fixture.", requirements, InstalledModules.FileName(id, parsed), $"identity-of-{id}-{version}");
+        string identity = $"identity-of-{id}-{version}";
+        string sha256 = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
+        return new ReleasedModule(id, parsed, kind, id, "Test fixture.", requirements, InstalledModules.FileName(id, parsed), identity, sha256);
     }
 
     /// <summary>GitHub's release list and asset downloads, served from memory. A "container" holds its own identity as text.</summary>

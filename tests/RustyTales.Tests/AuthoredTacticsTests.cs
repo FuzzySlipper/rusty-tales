@@ -1004,7 +1004,7 @@ public sealed class AuthoredTacticsTests
         });
 
         string directoryPlay = host.Call(engine => PlayInitial(fromDirectories, engine));
-        Assert.Equal(directoryPlay, fromContainers);
+        Assert.Equal(directoryPlay, KeptContent.WithoutIdentities(fromContainers));
     }
 
     private static CombatBehaviorProfile Profile(RuleSet rules, string qualifiedId)

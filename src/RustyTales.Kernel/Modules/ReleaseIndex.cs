@@ -5,7 +5,8 @@ namespace RustyTales.Kernel.Modules;
 
 /// <summary>One module a release index offers.</summary>
 /// <param name="File">The container's file name, beside the index.</param>
-/// <param name="Identity">The container's Engine content identity, checked after download.</param>
+/// <param name="Identity">The container's Engine content identity: installed copies and hosted play match it.</param>
+/// <param name="Sha256">The SHA-256 of the container file's bytes, lowercase hex: a download is checked against it before it installs.</param>
 public sealed record ReleasedModule(
     string Id,
     ModuleVersion Version,
@@ -14,7 +15,8 @@ public sealed record ReleasedModule(
     string Provenance,
     IReadOnlyList<ModuleRequirement> Requires,
     string File,
-    string Identity);
+    string Identity,
+    string Sha256);
 
 /// <summary>
 /// <c>module-index.json</c>: what one release offers. It sits beside the
@@ -24,11 +26,20 @@ public static class ReleaseIndex
 {
     public const string FileName = "module-index.json";
 
-    /// <summary>The index entry for a module about to be published.</summary>
-    public static ReleasedModule Describe(ModuleManifest manifest, string identity)
+    /// <summary>The index entry for a packed module about to be published: its container's identity and file hash.</summary>
+    public static ReleasedModule Describe(ModuleManifest manifest, string identity, string sha256)
     {
         return new ReleasedModule(manifest.Id, manifest.Version, manifest.Kind, manifest.Title, manifest.Provenance, manifest.Requires,
-            InstalledModules.FileName(manifest.Id, manifest.Version), identity);
+            InstalledModules.FileName(manifest.Id, manifest.Version), identity, sha256);
+    }
+
+    /// <summary>The SHA-256 of a file's bytes, lowercase hex, as the index records it.</summary>
+    /// <exception cref="IOException">The file can't be read.</exception>
+    /// <exception cref="UnauthorizedAccessException">The file can't be read.</exception>
+    public static string FileSha256(string path)
+    {
+        using FileStream stream = System.IO.File.OpenRead(path);
+        return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(stream));
     }
 
     public static string Write(IEnumerable<ReleasedModule> modules)
@@ -45,6 +56,7 @@ public static class ReleaseIndex
                 ["requires"] = new JsonArray(module.Requires.Select(requirement => (JsonNode)Requirement(requirement)).ToArray()),
                 ["file"] = module.File,
                 ["identity"] = module.Identity,
+                ["sha256"] = module.Sha256,
             }).ToArray()),
         };
         return root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n";
@@ -88,7 +100,7 @@ public static class ReleaseIndex
                 }
                 else
                 {
-                    problems.Add($"{location} $.modules[{index}] isn't a complete module entry (id, version, kind, title, provenance, requires, file, identity).");
+                    problems.Add($"{location} $.modules[{index}] isn't a complete module entry (id, version, kind, title, provenance, requires, file, identity, sha256).");
                 }
 
                 index++;
@@ -119,6 +131,7 @@ public static class ReleaseIndex
             || Text(entry, "provenance") is not string provenance
             || Text(entry, "file") is not string file || file != InstalledModules.FileName(id, version)
             || Text(entry, "identity") is not string identity
+            || Text(entry, "sha256") is not string sha256 || sha256.Length != 64 || !sha256.All(char.IsAsciiHexDigitLower)
             || !entry.TryGetProperty("requires", out JsonElement requiresList) || requiresList.ValueKind != JsonValueKind.Array)
         {
             return null;
@@ -143,7 +156,7 @@ public static class ReleaseIndex
             requires.Add(new ModuleRequirement(requiredId, range!, requires.Count, releases));
         }
 
-        return new ReleasedModule(id, version, kind, title, provenance, requires, file, identity);
+        return new ReleasedModule(id, version, kind, title, provenance, requires, file, identity, sha256);
     }
 
     private static string? Text(JsonElement entry, string name)

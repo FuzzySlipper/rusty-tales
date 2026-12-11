@@ -150,7 +150,7 @@ public sealed class ReviewPinTests
             ]
             """);
 
-        string identityBefore = new DirectoryModuleSource(campDir).Identity;
+        string contentBefore = KeptContent.Of(campDir);
         string defaultReviewPath = ReviewStore.DefaultPathFor(campDir, "stale-camp");
         Assert.DoesNotContain(campDir + Path.DirectorySeparatorChar, defaultReviewPath, StringComparison.Ordinal);
 
@@ -162,8 +162,8 @@ public sealed class ReviewPinTests
             "--status", "approved", "--note", "Looks clean.", "--json");
         Assert.True(setCode == TalesCli.Ok, setOut);
 
-        // Module identity is 100% unchanged because the sidecar lives outside the module directory.
-        Assert.Equal(identityBefore, new DirectoryModuleSource(campDir).Identity);
+        // Module content is unchanged because the sidecar lives outside the module directory.
+        Assert.Equal(contentBefore, KeptContent.Of(campDir));
 
         // Initially not stale.
         (int beforeCode, string beforeJson) = CampaignTests.Run(scratch,

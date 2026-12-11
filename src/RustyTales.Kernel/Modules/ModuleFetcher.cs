@@ -268,6 +268,24 @@ public sealed class ModuleFetcher(Func<string, string?> identityOf)
             yield break;
         }
 
+        string? sha256;
+        try
+        {
+            sha256 = ReleaseIndex.FileSha256(temporary);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            problems.Add($"Can't read the downloaded {module.File}: {exception.Message}");
+            yield break;
+        }
+
+        if (sha256 != module.Sha256)
+        {
+            File.Delete(temporary);
+            problems.Add($"{module.File} from {from} isn't the file its index lists (SHA-256 {sha256}, index says {module.Sha256}): the download is damaged or was replaced, so it wasn't installed. Try again, or ask the publisher to re-release it.");
+            yield break;
+        }
+
         string? identity = identityOf(temporary);
         if (identity != module.Identity)
         {

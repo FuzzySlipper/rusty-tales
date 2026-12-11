@@ -99,7 +99,7 @@ internal static class PlayCommand
 
         RuleSet rules = set.Rules;
         CampaignState? state = loadedSave is { } saved
-            ? SaveFile.Read(saved.Json, saved.Location, set, problems)
+            ? SaveFile.Read(saved.Json, saved.Location, set, problems, output.LoadWarnings)
             : NewGame(rules, set, parsed.Single("--party"), seed, workingDirectory, problems);
         if (state is null)
         {

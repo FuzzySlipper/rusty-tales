@@ -19,23 +19,7 @@ public sealed class EngineContentTests
     private static readonly string[] SampleSet = ["classic", "placeholder-art", "sample-crypt"];
 
     [Fact]
-    public void DirectoryIdentityIsTheEngineBundleIdentity()
-    {
-        using TempModules scratch = new();
-        using EngineTestHost host = EngineTestHost.Create();
-        foreach (string directory in Directory.GetDirectories(Path.Combine(Rules.RepositoryRoot, "modules")))
-        {
-            string container = Pack(directory, scratch);
-            host.Call(engine =>
-            {
-                using ProductContentBundle bundle = ProductContentBundle.OpenContainer(engine.Content, container);
-                Assert.Equal(new DirectoryModuleSource(directory).Identity, new BundleModuleSource(bundle).Identity);
-            });
-        }
-    }
-
-    [Fact]
-    public void WhatAModulesRustyExcludeLeavesOutIsOutOfItsFilesContainerAndIdentity()
+    public void WhatAModulesRustyExcludeLeavesOutIsOutOfItsFilesAndContainer()
     {
         using TempModules scratch = new();
         string art = scratch.Module("art", "assets");
@@ -57,15 +41,16 @@ public sealed class EngineContentTests
         DirectoryModuleSource source = new(art);
         Assert.Equal(["drafts/keep/b.png", "module.json", "sprites/y.png"], source.ListFiles("art", []));
         Assert.False(source.Contains("source/x.png"));
-        Assert.Equal(new DirectoryModuleSource(bare).Identity, source.Identity);
+        Assert.Null(source.Identity);
+        Assert.Equal(KeptContent.Of(bare), KeptContent.Of(source));
 
-        // The Engine packs the same files, so the container has the directory's identity.
+        // The Engine packs the same files the directory keeps.
         string container = Pack(art, scratch);
         using EngineTestHost host = EngineTestHost.Create();
         host.Call(engine =>
         {
             using ProductContentBundle bundle = ProductContentBundle.OpenContainer(engine.Content, container);
-            Assert.Equal(source.Identity, new BundleModuleSource(bundle).Identity);
+            Assert.Equal(KeptContent.Of(source), KeptContent.Of(new BundleModuleSource(bundle)));
             Assert.DoesNotContain(bundle.Entries.ToArray(), entry => entry.Path.StartsWith("source/", StringComparison.Ordinal));
         });
 
@@ -105,8 +90,10 @@ public sealed class EngineContentTests
             }
         });
 
-        // Same moves, rolls and module identities: the saves are identical.
-        Assert.Equal(fromDirectories, fromContainers);
+        // Same moves and rolls: the saves are identical, except that only a packed module records its identity.
+        Assert.DoesNotContain("\"identity\"", fromDirectories, StringComparison.Ordinal);
+        Assert.Contains("\"identity\"", fromContainers, StringComparison.Ordinal);
+        Assert.Equal(fromDirectories, KeptContent.WithoutIdentities(fromContainers));
         Assert.Contains("\"ended\": true", fromContainers, StringComparison.Ordinal);
     }
 

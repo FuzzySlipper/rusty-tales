@@ -503,7 +503,7 @@ internal sealed class GameAudio(IEngineContext engine, ModuleLibrary library) : 
     private AudioClip? Clip(ModuleSet set, Definition asset)
     {
         ModuleSource source = set.LoadOrder.First(loaded => loaded.Manifest.Id == asset.Module).Manifest.Source;
-        string key = $"{asset.QualifiedId}@{source.Identity}";
+        string key = $"{asset.QualifiedId}@{source.CacheKey}";
         if (!_clips.TryGetValue(key, out AudioClip? clip))
         {
             string file = asset.Json.GetProperty("file").GetString()!;

@@ -173,12 +173,12 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | --- | --- |
 | `src/RustyTales.Kernel/Modules/ManifestReader.cs` | Reading and checking one `module.json`; the manifest field list |
 | `src/RustyTales.Kernel/Modules/ModuleManifest.cs`, `ModuleIds.cs`, `ModuleKind.cs`, `ModuleVersion.cs` and `VersionRange.cs` | A manifest's fields, module ID rules, the module kinds, versions and `requires` ranges |
-| `src/RustyTales.Kernel/Modules/ReleaseSource.cs`, `ReleaseIndex.cs`, `ModuleFetcher.cs` and `InstalledSources.cs` | Where a module is published, the `module-index.json` a release carries, fetching a module and its missing requirements into the library with identity checks, and the library's `sources.json` record. A fetch hands out read and download steps (`ModuleFetch`), which the CLI does at once with .NET and the Game does over Engine `Http` across updates |
+| `src/RustyTales.Kernel/Modules/ReleaseSource.cs`, `ReleaseIndex.cs`, `ModuleFetcher.cs` and `InstalledSources.cs` | Where a module is published, the `module-index.json` a release carries, fetching a module and its missing requirements into the library (the download's SHA-256 checked against the index before it moves in, then the container's identity), and the library's `sources.json` record. A fetch hands out read and download steps (`ModuleFetch`), which the CLI does at once with .NET and the Game does over Engine `Http` across updates |
 | `src/RustyTales.Core/Modules/ModuleSet.cs` and `src/RustyTales.Kernel/Modules/ModuleDiagnostic.cs` | A loaded module set with its rules, and a diagnostic naming module, file, JSON path and rule |
 | `src/RustyTales.Kernel/Modules/JsonFiles.cs` and `DirectoryListing.cs` | Reading JSON files with located parse errors, and listing a module's files in a stable order |
 | `src/RustyTales.Kernel/Modules/ModuleSearchPaths.cs` and `Workspace.cs` | Search directories from `--modules` and `tales.json`, and the `tales.json` workspace manifest (its `modules` list and optional `authoring` part) |
 | `src/RustyTales.Kernel/Modules/ModuleResolver.cs` and `LoadedModule.cs` | Version selection, load order, cycles and kind rules; each resolved module with what its requirements resolved to |
-| `src/RustyTales.Kernel/Modules/ModuleSource.cs` | Where a module's files come from (`DirectoryModuleSource` on disk), and its content identity |
+| `src/RustyTales.Kernel/Modules/ModuleSource.cs` | Where a module's files come from (`DirectoryModuleSource` on disk), the packed content identity a bundle source reads, and comparing two copies' content |
 | `src/RustyTales.Kernel/Modules/BundleExclusions.cs` | A module's `.rusty-exclude`, read with the Engine's matching rule, so a directory lists and hashes only what its bundle and container keep; `Standard` is what every module and genre kit writes |
 | `src/RustyTales.Kernel/Modules/ModuleContainers.cs` | The Kernel's `IModuleContainerOpener` / `OpenedModuleContainer` seam for reading packaged `.rpak` containers without depending on `Rusty.Engine` |
 | `src/RustyTales.Kernel/Modules/ModuleCatalog.cs` | The candidate modules a load picks requirements from: module directories and installed containers in the search directories |
@@ -249,7 +249,7 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Game/TurnWake.cs` | Experimental monotonic `PendingTurn` and table-chat wake tracker posting non-blocking loopback JSON wakes over Engine `IHttpService.Send` (`HttpSendMethod.Post`, #11365 / #11369) |
 | `src/RustyTales.Game/PlayerSettings.cs` | The player's volumes, picked skin, interface scale and layout, kept between runs in their own persistence scope and loaded through the session's checks |
 | `src/RustyTales.Game/GameCommands.cs` and `ConsoleCommands.cs` | The input boundary: key intents, checked `tales.command.v1` payloads, and unified in-game `>_` console command translation (exploration, combat, inventory, spells, save/load, hosted controls and `help`) to session commands (including optional Workbench debug bridge actions `workbench-url`, `debug-goto`, and `debug-event`) |
-| `src/RustyTales.Game/WorkspaceModules.cs` | Development play from source: builds the workspaces in `$TALES_WORKSPACES` on each title listing, repacks changed modules with the Engine packer into `.tales/game/`, and opens them in place of installed copies |
+| `src/RustyTales.Game/WorkspaceModules.cs` | Development play from source: on each title listing, compares a stamp of each workspace's authored modules (kept files' paths, sizes and modified times, the `.rusty-exclude`, the Tales build) with `.tales/game/workspace.stamp`; only when it changed does it build the workspace and repack the changed modules with the Engine packer into `.tales/game/`. Opens those containers in place of installed copies |
 | `src/RustyTales.Game/HostedGame.cs` | Playing together over Engine `Session` (application tag `rusty-tales/1`): host and join by invitation with the player's name as the Engine identity; the host seats members, sends each joiner a view (`SendView`), applies guest actions through `GameCommands.RunFor` with the Engine's `Seen`, answers refusals as notices and broadcasts a view whenever the game changed; a guest shows views, sends its outbox, installs a campaign it lacks from the view's `sources`, and returns to the title screen with the reason when the host leaves |
 | `src/RustyTales.Game/SeatSlots.cs` | Who sat where in a hosted game, beside its save slot (scope `tales-seats`): saving while hosting writes the table, loading keeps it as `GameSession.SavedSeats`, and hosting again (`NewTable`) restores the seats without members, covering absent players' characters with automatic control until they rejoin by key |
 | `src/RustyTales.Game/PartyTable.cs` | Who plays what at a hosted or local-companion table: seats by Engine member (or external-agent seat `agent:<name>`, member IDs `>= 1001`) and key (a rejoin keeps its seat), the passable leader that falls back to the host, which party members each seat owns, and the one check every player action passes (`GameCommands.RunFor`) before the ordinary commands run it, including refusing a menu or combat answer made against a superseded view. At an event menu a seat's `choose N` is its vote: the choice runs as one ordinary `choose N` once every voter who is here has voted or the leader calls it (`decide`), most votes winning and the leader's vote breaking a tie. `GameSession.SeatLeft` and `SeatJoined` put an absent player's or detached external agent's characters on Core's automatic control (mid-fight too) and hand them back on rejoin |
@@ -524,15 +524,19 @@ the module path may be one; the loader disposes what it opened once the set
 is read. A container that doesn't open is named in "not found" messages. The
 Game loads from its bundles and module library through the overload that
 takes a root source and the available ones. Two copies of one module version
-are ambiguous only when their content identities differ. Files are
+are ambiguous only when their content differs (`ModuleSource.SameContent`:
+equal identities when both have one, otherwise the same kept files with the
+same bytes, read only when a second copy exists). Files are
 read in path order either way, so both see definitions in the same order.
 
-A module's content identity is the Engine's bundle identity: SHA-256 over each
-file's relative path, a zero byte and that file's SHA-256, in path order,
-over the files its `.rusty-exclude` keeps. A directory computes it on first use; a bundle or container already carries it
-(`ProductContentBundle.Identity`). The same files give the same identity
-however they are stored, so a save made from source directories loads in the
-Game and the other way round. Every problem becomes a `ModuleDiagnostic` with a rule
+A module's content identity is the Engine's bundle identity
+(`ProductContentBundle.Identity`), which a bundle or container carries and
+Tales only reads and compares. A module read from a directory or through a
+reviewed overlay has none (`ModuleSource.Identity` is null); caches of what
+was read from a source key on `ModuleSource.CacheKey` instead. A save made
+from directories records no identity, so it loads in the Game against any
+copy of the same version, and a save made from containers loads from
+directories with only the identities left uncompared. Every problem becomes a `ModuleDiagnostic` with a rule
 ID, module, file, JSON path and a message that says how to fix it. Loading
 reports all problems it can find rather than stopping at the first.
 

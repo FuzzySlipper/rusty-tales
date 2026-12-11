@@ -68,7 +68,7 @@ public sealed class PackagedLiveCombatTests
             }
         });
 
-        Assert.Equal(sourceResult, packedResult);
+        Assert.Equal(sourceResult, KeptContent.WithoutIdentities(packedResult));
     }
 
     private static string PlaySavedBattle(ModuleSet set, TempModules scratch, IEngineContext engine)

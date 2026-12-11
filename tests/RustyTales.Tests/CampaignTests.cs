@@ -5,6 +5,7 @@ using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
+using RustyTales.Kernel.Modules;
 using static RustyTales.Tests.TempModules;
 
 using RustyTales.Game;
@@ -158,7 +159,7 @@ public sealed class CampaignTests
     }
 
     [Fact]
-    public void SavesRefuseADifferentModuleSet()
+    public void SavesWarnAboutAChangedModuleSetAndRefuseOnlyAMissingModule()
     {
         using TempModules scratch = new();
         foreach (string module in new[] { "classic", "placeholder-art", "sample-crypt" })
@@ -170,18 +171,103 @@ public sealed class CampaignTests
         string campaign = Path.Combine(scratch.Root, "modules", "sample-crypt");
         WriteParty(scratch, Path.Combine(scratch.Root, "modules", "classic"));
         Run(scratch, "play", "--campaign", campaign, "--party", "ada.json,brom.json", "--script", Script("crypt-early-stairs.script"), "--save", "game.json");
+        string saved = File.ReadAllText(Path.Combine(scratch.Root, "game.json"));
+        Assert.DoesNotContain("\"identity\"", saved, StringComparison.Ordinal);
 
-        string goblinFile = Path.Combine(scratch.Root, "modules", "classic", "monsters", "giant_rat.json");
-        File.WriteAllText(goblinFile, File.ReadAllText(goblinFile).Replace("\"xp\": 7", "\"xp\": 8", StringComparison.Ordinal));
+        // A new version (and, from a directory, content that can't be compared) warns, and the game goes on.
         string manifest = Path.Combine(scratch.Root, "modules", "placeholder-art", "module.json");
         File.WriteAllText(manifest, File.ReadAllText(manifest).Replace("\"0.1.0\"", "\"0.1.1\"", StringComparison.Ordinal));
-
         (int code, string output) = Run(scratch, "play", "--campaign", campaign, "--load", "game.json", "--script", Script("crypt-early-stairs.script"));
+        Assert.Equal(0, code);
+        Assert.Contains("warning[save.modules]", output, StringComparison.Ordinal);
+        Assert.Contains("placeholder-art is 0.1.1, but this save was made with 0.1.0", output, StringComparison.Ordinal);
 
-        Assert.Equal(1, code);
-        Assert.Contains("save.file", output, StringComparison.Ordinal);
-        Assert.Contains("classic 0.1.0 has different content from when the save was made", output, StringComparison.Ordinal);
-        Assert.Contains("placeholder-art is 0.1.1, but the save was made with 0.1.0", output, StringComparison.Ordinal);
+        (int jsonCode, string json) = Run(scratch, "play", "--campaign", campaign, "--load", "game.json", "--script", Script("crypt-early-stairs.script"), "--json");
+        Assert.Equal(0, jsonCode);
+        using (JsonDocument document = JsonDocument.Parse(json))
+        {
+            Assert.Equal("save.modules", Assert.Single(document.RootElement.GetProperty("warnings").EnumerateArray()).GetProperty("rule").GetString());
+        }
+
+        // A module the save names that isn't loaded refuses it.
+        File.WriteAllText(Path.Combine(scratch.Root, "game.json"), saved.Replace("\"modules\": [", "\"modules\": [ { \"id\": \"lost\", \"version\": \"0.2.0\" },", StringComparison.Ordinal));
+        (int missingCode, string missing) = Run(scratch, "play", "--campaign", campaign, "--load", "game.json", "--script", Script("crypt-early-stairs.script"));
+        Assert.Equal(1, missingCode);
+        Assert.Contains("error[save.file]", missing, StringComparison.Ordinal);
+        Assert.Contains("lost 0.2.0 was in the saved set but isn't loaded", missing, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SavesWarnWhenAPackedModulesContentChanged()
+    {
+        string root = Path.Combine(Rules.RepositoryRoot, "modules");
+        ModuleSet Load(string classicIdentity)
+        {
+            List<ModuleSource> sources =
+            [
+                new Packed(new DirectoryModuleSource(Path.Combine(root, "sample-crypt")), "crypt"),
+                new Packed(new DirectoryModuleSource(Path.Combine(root, "classic")), classicIdentity),
+                new Packed(new DirectoryModuleSource(Path.Combine(root, "placeholder-art")), "art"),
+            ];
+            ModuleSet set = ModuleLoader.Load(sources[0], sources, [root], "Pack it.");
+            Assert.Empty(set.Diagnostics);
+            return set;
+        }
+
+        using TempModules scratch = new();
+        WriteParty(scratch, Rules.ClassicPath);
+        ModuleSet before = Load("one");
+        List<ModuleDiagnostic> problems = [];
+        List<Character> party = new[] { "ada.json", "brom.json" }.Select(file => CharacterFile.Read(Path.Combine(scratch.Root, file), before, problems)!).ToList();
+        Assert.Empty(problems);
+        CampaignState state = CampaignRunner.NewState(before.Rules!, before.Rules!.OfType(DefinitionTypes.Campaign).Single(), party, 3);
+        string saved = SaveFile.ToJson(state, before);
+        Assert.Contains("\"identity\": \"one\"", saved, StringComparison.Ordinal);
+
+        List<ModuleDiagnostic> warnings = [];
+        Assert.NotNull(SaveFile.Read(System.Text.Encoding.UTF8.GetBytes(saved), "game.json", Load("two"), problems, warnings));
+        Assert.Empty(problems);
+        ModuleDiagnostic changed = Assert.Single(warnings);
+        Assert.Equal("save.modules", changed.Rule);
+        Assert.Contains("classic 0.1.0: content changed since this save", changed.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ASavedItemTheModulesNoLongerHaveIsDroppedWithAWarning()
+    {
+        using TempModules scratch = new();
+        WriteParty(scratch, Rules.ClassicPath);
+        ModuleSet set = ModuleLoader.Load(SampleCrypt, []);
+        List<ModuleDiagnostic> problems = [];
+        List<Character> party = new[] { "ada.json", "brom.json" }.Select(file => CharacterFile.Read(Path.Combine(scratch.Root, file), set, problems)!).ToList();
+        CampaignState state = CampaignRunner.NewState(set.Rules!, set.Rules!.OfType(DefinitionTypes.Campaign).Single(), party, 3);
+        System.Text.Json.Nodes.JsonObject saved = System.Text.Json.Nodes.JsonNode.Parse(SaveFile.ToJson(state, set))!.AsObject();
+        saved["party"]![0]!["pack"] = new System.Text.Json.Nodes.JsonArray("classic:lost_relic");
+
+        List<ModuleDiagnostic> warnings = [];
+        CampaignState? resumed = SaveFile.Read(System.Text.Encoding.UTF8.GetBytes(saved.ToJsonString()), "game.json", set, problems, warnings);
+
+        Assert.Empty(problems);
+        Assert.NotNull(resumed);
+        ModuleDiagnostic dropped = Assert.Single(warnings);
+        Assert.Equal(("save.dropped", "$.party[0].pack[0]"), (dropped.Rule, dropped.JsonPath));
+        Assert.Contains("lost_relic", dropped.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A directory standing in for a packed container with the given identity.</summary>
+    private sealed class Packed(ModuleSource inner, string identity) : ModuleSource
+    {
+        public override string Location => inner.Location;
+
+        public override string? Identity => identity;
+
+        public override IReadOnlyList<string> ListFiles(string? module, List<ModuleDiagnostic> diagnostics) => inner.ListFiles(module, diagnostics);
+
+        public override bool Contains(string relativePath) => inner.Contains(relativePath);
+
+        public override byte[] Read(string relativePath) => inner.Read(relativePath);
+
+        public override string PathOf(string relativePath) => inner.PathOf(relativePath);
     }
 
     [Fact]

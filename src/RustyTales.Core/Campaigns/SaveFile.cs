@@ -58,7 +58,10 @@ public static class SaveFile
                 writer.WriteStartObject();
                 writer.WriteString("id", loaded.Manifest.Id);
                 writer.WriteString("version", loaded.Manifest.Version.ToString());
-                writer.WriteString("identity", loaded.Manifest.Source.Identity);
+                if (loaded.Manifest.Source.Identity is string identity)
+                {
+                    writer.WriteString("identity", identity);
+                }
                 writer.WriteEndObject();
             }
 
@@ -657,12 +660,9 @@ public static class SaveFile
             {
                 foreach (JsonElement module in list.EnumerateArray())
                 {
-                    if (module.ValueKind == JsonValueKind.Object
-                        && module.TryGetProperty("id", out JsonElement id) && id.ValueKind == JsonValueKind.String
-                        && module.TryGetProperty("version", out JsonElement version) && version.ValueKind == JsonValueKind.String
-                        && module.TryGetProperty("identity", out JsonElement identity) && identity.ValueKind == JsonValueKind.String)
+                    if (ReadSavedModule(module) is SavedModule saved)
                     {
-                        modules.Add(new SavedModule(id.GetString()!, version.GetString()!, identity.GetString()!));
+                        modules.Add(saved);
                     }
                 }
             }
@@ -675,21 +675,51 @@ public static class SaveFile
         return modules;
     }
 
-    /// <summary>Reads a save file against the loaded module set; problems name the file and JSON path.</summary>
-    public static CampaignState? Read(string path, ModuleSet set, List<ModuleDiagnostic> problems)
+    /// <summary>One <c>modules</c> entry: <c>{ "id", "version", "identity"? }</c>, the identity only for a module loaded from a packed container.</summary>
+    private static SavedModule? ReadSavedModule(JsonElement module)
+    {
+        if (module.ValueKind != JsonValueKind.Object
+            || !module.TryGetProperty("id", out JsonElement id) || id.ValueKind != JsonValueKind.String
+            || !module.TryGetProperty("version", out JsonElement version) || version.ValueKind != JsonValueKind.String)
+        {
+            return null;
+        }
+
+        string? identity = null;
+        if (module.TryGetProperty("identity", out JsonElement identityJson))
+        {
+            if (identityJson.ValueKind != JsonValueKind.String)
+            {
+                return null;
+            }
+
+            identity = identityJson.GetString();
+        }
+
+        return new SavedModule(id.GetString()!, version.GetString()!, identity);
+    }
+
+    /// <summary>
+    /// Reads a save file against the loaded module set; problems name the file
+    /// and JSON path, and refuse the save. What the save no longer matches but
+    /// can go on without (a module whose version or content changed, a
+    /// definition an edit removed from a list, a pending event, an item copy)
+    /// goes to <paramref name="warnings"/> instead, and the load goes on.
+    /// </summary>
+    public static CampaignState? Read(string path, ModuleSet set, List<ModuleDiagnostic> problems, List<ModuleDiagnostic>? warnings = null)
     {
         using JsonDocument? document = JsonFiles.Parse(path, null, problems);
-        return document is null ? null : new Reader(path, set, problems).Read(document.RootElement);
+        return document is null ? null : new Reader(path, set, problems, warnings ?? []).Read(document.RootElement);
     }
 
-    /// <summary>Reads save JSON from elsewhere (an Engine save slot) named <paramref name="location"/> in problems.</summary>
-    public static CampaignState? Read(ReadOnlyMemory<byte> json, string location, ModuleSet set, List<ModuleDiagnostic> problems)
+    /// <summary>Reads save JSON from elsewhere (an Engine save slot) named <paramref name="location"/> in problems and warnings.</summary>
+    public static CampaignState? Read(ReadOnlyMemory<byte> json, string location, ModuleSet set, List<ModuleDiagnostic> problems, List<ModuleDiagnostic>? warnings = null)
     {
         using JsonDocument? document = JsonFiles.Parse(json, location, null, problems);
-        return document is null ? null : new Reader(location, set, problems).Read(document.RootElement);
+        return document is null ? null : new Reader(location, set, problems, warnings ?? []).Read(document.RootElement);
     }
 
-    private sealed class Reader(string path, ModuleSet set, List<ModuleDiagnostic> problems)
+    private sealed class Reader(string path, ModuleSet set, List<ModuleDiagnostic> problems, List<ModuleDiagnostic> warnings)
     {
         private RuleSet _rules = set.Rules!;
         private readonly int _before = problems.Count;
@@ -784,7 +814,7 @@ public static class SaveFile
                 return;
             }
 
-            if (StateSections.ReadAll(sections, "$.sections", _rules.Domains, _rules, path, problems) is not DomainState domains)
+            if (StateSections.ReadAll(sections, "$.sections", _rules.Domains, _rules, path, problems, warnings) is not DomainState domains)
             {
                 return;
             }
@@ -879,6 +909,13 @@ public static class SaveFile
             return generated;
         }
 
+        /// <summary>
+        /// Compares the save's module set with the loaded one. A module whose
+        /// version or content changed, or one loaded that the save didn't have,
+        /// is a warning and the load goes on; a module the save names that
+        /// isn't loaded refuses it. Content is compared only where both the
+        /// save and the loaded copy have an identity (a packed container).
+        /// </summary>
         private void CheckModules(JsonElement root)
         {
             if (!root.TryGetProperty("modules", out JsonElement modules) || modules.ValueKind != JsonValueKind.Array)
@@ -887,48 +924,44 @@ public static class SaveFile
                 return;
             }
 
-            Dictionary<string, (string Version, string Identity)> saved = [];
+            Dictionary<string, SavedModule> saved = [];
             foreach (JsonElement module in modules.EnumerateArray())
             {
-                if (module.ValueKind == JsonValueKind.Object
-                    && module.TryGetProperty("id", out JsonElement id) && id.ValueKind == JsonValueKind.String
-                    && module.TryGetProperty("version", out JsonElement version) && version.ValueKind == JsonValueKind.String
-                    && module.TryGetProperty("identity", out JsonElement identity) && identity.ValueKind == JsonValueKind.String)
+                if (ReadSavedModule(module) is SavedModule entry)
                 {
-                    saved[id.GetString()!] = (version.GetString()!, identity.GetString()!);
+                    saved[entry.Id] = entry;
                 }
                 else
                 {
-                    Error("$.modules", "Each modules entry must be { \"id\", \"version\", \"identity\" }.");
+                    Error("$.modules", "Each modules entry must be { \"id\", \"version\", \"identity\"? }.");
                     return;
                 }
             }
 
-            List<string> differences = [];
             foreach (LoadedModule loaded in set.LoadOrder)
             {
                 ModuleManifest manifest = loaded.Manifest;
-                if (!saved.Remove(manifest.Id, out (string Version, string Identity) entry))
+                if (!saved.Remove(manifest.Id, out SavedModule? entry))
                 {
-                    differences.Add($"{manifest.Id} {manifest.Version} is loaded but wasn't in the saved set");
+                    Warn("$.modules", $"{manifest.Id} {manifest.Version} is loaded but wasn't in the module set this save was made under.");
                 }
                 else if (entry.Version != manifest.Version.ToString())
                 {
-                    differences.Add($"{manifest.Id} is {manifest.Version}, but the save was made with {entry.Version}");
+                    Warn("$.modules", $"{manifest.Id} is {manifest.Version}, but this save was made with {entry.Version}.");
                 }
-                else if (entry.Identity != manifest.Source.Identity)
+                else if (entry.Identity is string was && manifest.Source.Identity is string now && was != now)
                 {
-                    differences.Add($"{manifest.Id} {manifest.Version} has different content from when the save was made");
+                    Warn("$.modules", $"{manifest.Id} {manifest.Version}: content changed since this save.");
                 }
             }
 
             List<string> extensions = Extensions(root);
-            differences.AddRange(saved.Select(entry => extensions.Contains(entry.Key)
-                ? $"{entry.Key} {entry.Value.Version} was added to the saved set as an extension but isn't loaded (add it with --extension {entry.Key})"
-                : $"{entry.Key} {entry.Value.Version} was in the saved set but isn't loaded"));
-            if (differences.Count > 0)
+            List<string> missing = saved.Values.Select(entry => extensions.Contains(entry.Id)
+                ? $"{entry.Id} {entry.Version} was added to the saved set as an extension but isn't loaded (add it with --extension {entry.Id})"
+                : $"{entry.Id} {entry.Version} was in the saved set but isn't loaded").ToList();
+            if (missing.Count > 0)
             {
-                Error("$.modules", $"The save was made under a different module set: {string.Join("; ", differences)}. Load the exact modules it was saved with.");
+                Error("$.modules", $"The save needs modules that aren't loaded: {string.Join("; ", missing)}.");
             }
         }
 
@@ -1053,7 +1086,7 @@ public static class SaveFile
             }
             else if (pending.ValueKind == JsonValueKind.String)
             {
-                state.PendingMenu = Find(root, "pending_menu", DefinitionTypes.Event);
+                state.PendingMenu = FindOrDrop(root, "pending_menu", DefinitionTypes.Event);
                 if (state.PendingMenu is not null && state.PendingMenu.Json.GetProperty("kind").GetString() != "menu")
                 {
                     Error("$.pending_menu", $"{state.PendingMenu.QualifiedId} is not a menu event.");
@@ -1068,7 +1101,7 @@ public static class SaveFile
                 }
                 else if (pendingCheck.ValueKind == JsonValueKind.String)
                 {
-                    state.PendingCheck = Find(root, "pending_check", DefinitionTypes.Event);
+                    state.PendingCheck = FindOrDrop(root, "pending_check", DefinitionTypes.Event);
                     if (state.PendingCheck is not null && state.PendingCheck.Json.GetProperty("kind").GetString() != "check")
                     {
                         Error("$.pending_check", $"{state.PendingCheck.QualifiedId} is not a check event.");
@@ -1089,7 +1122,7 @@ public static class SaveFile
                 }
                 else if (pendingPay.ValueKind == JsonValueKind.String)
                 {
-                    state.PendingPay = Find(root, "pending_pay", DefinitionTypes.Event);
+                    state.PendingPay = FindOrDrop(root, "pending_pay", DefinitionTypes.Event);
                     if (state.PendingPay is not null && state.PendingPay.Json.GetProperty("kind").GetString() != "pay")
                     {
                         Error("$.pending_pay", $"{state.PendingPay.QualifiedId} is not a pay event.");
@@ -1125,10 +1158,13 @@ public static class SaveFile
                     int lootIdx = 0;
                     foreach (JsonElement entry in pendingLoot.EnumerateArray())
                     {
-                        if (entry.ValueKind != JsonValueKind.String
-                            || _rules.Find(DefinitionTypes.LootTable, entry.GetString()!, out string? lootProblem) is not Definition table)
+                        if (entry.ValueKind != JsonValueKind.String)
                         {
-                            Error($"$.pending_loot[{lootIdx}]", "Each pending_loot entry must name a valid loot-table definition.");
+                            Error($"$.pending_loot[{lootIdx}]", "Each pending_loot entry must be a loot-table ID.");
+                        }
+                        else if (_rules.Find(DefinitionTypes.LootTable, entry.GetString()!, out string? lootProblem) is not Definition table)
+                        {
+                            Gone($"$.pending_loot[{lootIdx}]", lootProblem!);
                         }
                         else
                         {
@@ -1151,10 +1187,13 @@ public static class SaveFile
                     int eventIdx = 0;
                     foreach (JsonElement entry in pendingEvents.EnumerateArray())
                     {
-                        if (entry.ValueKind != JsonValueKind.String
-                            || _rules.Find(DefinitionTypes.Event, entry.GetString()!, out _) is not Definition queuedEvt)
+                        if (entry.ValueKind != JsonValueKind.String)
                         {
-                            Error($"$.pending_events[{eventIdx}]", "Each pending_events entry must name a valid event definition.");
+                            Error($"$.pending_events[{eventIdx}]", "Each pending_events entry must be an event ID.");
+                        }
+                        else if (_rules.Find(DefinitionTypes.Event, entry.GetString()!, out string? eventProblem) is not Definition queuedEvt)
+                        {
+                            Gone($"$.pending_events[{eventIdx}]", eventProblem!);
                         }
                         else
                         {
@@ -1172,7 +1211,7 @@ public static class SaveFile
             }
             else if (shop.ValueKind == JsonValueKind.String)
             {
-                state.PendingShop = Find(root, "pending_shop", DefinitionTypes.Event);
+                state.PendingShop = FindOrDrop(root, "pending_shop", DefinitionTypes.Event);
                 if (state.PendingShop is not null && state.PendingShop.Json.GetProperty("kind").GetString() != "shop")
                 {
                     Error("$.pending_shop", $"{state.PendingShop.QualifiedId} is not a shop event.");
@@ -1190,7 +1229,7 @@ public static class SaveFile
             }
             else if (temple.ValueKind == JsonValueKind.String)
             {
-                state.PendingTemple = Find(root, "pending_temple", DefinitionTypes.Event);
+                state.PendingTemple = FindOrDrop(root, "pending_temple", DefinitionTypes.Event);
                 if (state.PendingTemple is not null && state.PendingTemple.Json.GetProperty("kind").GetString() != "temple")
                 {
                     Error("$.pending_temple", "The pending event must have kind temple.");
@@ -1280,7 +1319,7 @@ public static class SaveFile
             }
             else if (training.ValueKind == JsonValueKind.String)
             {
-                state.PendingTraining = Find(root, "pending_training", DefinitionTypes.Event);
+                state.PendingTraining = FindOrDrop(root, "pending_training", DefinitionTypes.Event);
                 if (state.PendingTraining is not null && state.PendingTraining.Json.GetProperty("kind").GetString() != "training")
                 {
                     Error("$.pending_training", "The pending event must have kind training.");
@@ -1300,7 +1339,7 @@ public static class SaveFile
                 }
                 else if (tavern.ValueKind == JsonValueKind.String)
                 {
-                    state.PendingTavern = Find(root, "pending_tavern", DefinitionTypes.Event);
+                    state.PendingTavern = FindOrDrop(root, "pending_tavern", DefinitionTypes.Event);
                     if (state.PendingTavern is not null && state.PendingTavern.Json.GetProperty("kind").GetString() != "tavern")
                     {
                         Error("$.pending_tavern", "The pending event must have kind tavern.");
@@ -1321,7 +1360,7 @@ public static class SaveFile
                 }
                 else if (askEl.ValueKind == JsonValueKind.String)
                 {
-                    state.PendingAsk = Find(root, "pending_ask", DefinitionTypes.Event);
+                    state.PendingAsk = FindOrDrop(root, "pending_ask", DefinitionTypes.Event);
                     if (state.PendingAsk is not null && state.PendingAsk.Json.GetProperty("kind").GetString() != "ask")
                     {
                         Error("$.pending_ask", "The pending event must have kind ask.");
@@ -1371,7 +1410,7 @@ public static class SaveFile
                     {
                         if (_rules.Find(DefinitionTypes.Area, areaEntry.Name, out _) is not Definition targetArea)
                         {
-                            Error($"$.actor_positions.{areaEntry.Name}", $"'{areaEntry.Name}' is not an area in this module set.");
+                            Gone($"$.actor_positions.{areaEntry.Name}", $"'{areaEntry.Name}' is not an area in this module set.");
                             continue;
                         }
 
@@ -1390,7 +1429,7 @@ public static class SaveFile
                             string path = $"$.actor_positions.{areaEntry.Name}.{actorEntry.Name}";
                             if (!declaredIds.Contains(actorEntry.Name))
                             {
-                                Error(path, $"'{actorEntry.Name}' is not a declared actor in area '{targetArea.QualifiedId}'.");
+                                Gone(path, $"'{actorEntry.Name}' is not an actor of area '{targetArea.QualifiedId}'.");
                                 continue;
                             }
 
@@ -1422,7 +1461,7 @@ public static class SaveFile
                     {
                         if (_rules.Find(DefinitionTypes.Area, areaEntry.Name, out _) is not Definition targetArea)
                         {
-                            Error($"$.actor_waypoints.{areaEntry.Name}", $"Unknown area '{areaEntry.Name}' in actor_waypoints.");
+                            Gone($"$.actor_waypoints.{areaEntry.Name}", $"'{areaEntry.Name}' is not an area in this module set.");
                             continue;
                         }
 
@@ -1440,7 +1479,7 @@ public static class SaveFile
                             string path = $"$.actor_waypoints.{areaEntry.Name}.{actorEntry.Name}";
                             if (!declaredIds.Contains(actorEntry.Name))
                             {
-                                Error(path, $"'{actorEntry.Name}' is not a declared actor in area '{targetArea.QualifiedId}'.");
+                                Gone(path, $"'{actorEntry.Name}' is not an actor of area '{targetArea.QualifiedId}'.");
                                 continue;
                             }
 
@@ -1468,7 +1507,7 @@ public static class SaveFile
                     {
                         if (_rules.Find(DefinitionTypes.Area, areaEntry.Name, out _) is not Definition targetArea)
                         {
-                            Error($"$.actor_stations.{areaEntry.Name}", $"'{areaEntry.Name}' is not an area in this module set.");
+                            Gone($"$.actor_stations.{areaEntry.Name}", $"'{areaEntry.Name}' is not an area in this module set.");
                             continue;
                         }
 
@@ -1487,7 +1526,7 @@ public static class SaveFile
                             string path = $"$.actor_stations.{areaEntry.Name}.{actorEntry.Name}";
                             if (!declaredIds.Contains(actorEntry.Name))
                             {
-                                Error(path, $"'{actorEntry.Name}' is not a declared actor in area '{targetArea.QualifiedId}'.");
+                                Gone(path, $"'{actorEntry.Name}' is not an actor of area '{targetArea.QualifiedId}'.");
                                 continue;
                             }
 
@@ -1518,7 +1557,7 @@ public static class SaveFile
                 int index = 0;
                 foreach (JsonElement item in inventory.EnumerateArray())
                 {
-                    if (item.ValueKind != JsonValueKind.Null && CharacterFile.ReadItemCopy(item, $"$.inventory[{index}]", _rules, Error) is ItemCopy copy)
+                    if (item.ValueKind != JsonValueKind.Null && CharacterFile.ReadItemCopy(item, $"$.inventory[{index}]", _rules, Error, Gone) is ItemCopy copy)
                     {
                         state.Inventory.Put(index, copy);
                     }
@@ -1543,7 +1582,7 @@ public static class SaveFile
             int member = 0;
             foreach (JsonElement character in party.EnumerateArray())
             {
-                if (CharacterFile.Read(character, path, $"$.party[{member}]", set, problems) is Character read)
+                if (CharacterFile.Read(character, path, $"$.party[{member}]", set, problems, warnings) is Character read)
                 {
                     state.Party.Add(read);
                 }
@@ -1728,7 +1767,7 @@ public static class SaveFile
                 int index = 0;
                 foreach (JsonElement data in absent.EnumerateArray())
                 {
-                    if (CharacterFile.Read(data, path, $"$.absent_npcs[{index}]", set, problems) is Character character)
+                    if (CharacterFile.Read(data, path, $"$.absent_npcs[{index}]", set, problems, warnings) is Character character)
                     {
                         if (character.Npc is null)
                         {
@@ -1755,7 +1794,7 @@ public static class SaveFile
                     int index = 0;
                     foreach (JsonElement data in roster.EnumerateArray())
                     {
-                        if (CharacterFile.Read(data, path, $"$.roster[{index}]", set, problems) is Character character)
+                        if (CharacterFile.Read(data, path, $"$.roster[{index}]", set, problems, warnings) is Character character)
                         {
                             state.Roster.Add(character);
                         }
@@ -1804,7 +1843,7 @@ public static class SaveFile
                         }
                         else
                         {
-                            strandedChar = CharacterFile.Read(charEl, path, $"{at}.character", set, problems);
+                            strandedChar = CharacterFile.Read(charEl, path, $"{at}.character", set, problems, warnings);
                         }
 
                         if (strandedArea is not null && sx >= 0 && sy >= 0 && strandedChar is not null)
@@ -1864,7 +1903,7 @@ public static class SaveFile
                 return;
             }
 
-            Definition? eventDefinition = Find(root, "view_event", DefinitionTypes.Event);
+            Definition? eventDefinition = FindOrDrop(root, "view_event", DefinitionTypes.Event);
             if (eventDefinition is null)
             {
                 return;
@@ -3269,13 +3308,25 @@ public static class SaveFile
                             continue;
                         }
 
-                        Definition? fArea = entry.TryGetProperty("area", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.String
-                            ? _rules.Find(DefinitionTypes.Area, aEl.GetString()!, out _)
-                            : null;
+                        int warned = warnings.Count;
+                        Definition? fArea = null;
+                        if (entry.TryGetProperty("area", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.String)
+                        {
+                            fArea = _rules.Find(DefinitionTypes.Area, aEl.GetString()!, out string? areaProblem);
+                            if (fArea is null)
+                            {
+                                Gone($"{fPath}.area", areaProblem!);
+                            }
+                        }
+
                         ItemCopy? fCopy = entry.TryGetProperty("item", out JsonElement iEl)
-                            ? CharacterFile.ReadItemCopy(iEl, $"{fPath}.item", _rules, Error)
+                            ? CharacterFile.ReadItemCopy(iEl, $"{fPath}.item", _rules, Error, Gone)
                             : null;
-                        if (fArea is null
+                        if (warnings.Count > warned)
+                        {
+                            // Dropped: its area or item is gone.
+                        }
+                        else if (fArea is null
                             || fCopy is null
                             || !entry.TryGetProperty("x", out JsonElement xEl) || xEl.ValueKind != JsonValueKind.Number || !xEl.TryGetInt32(out int fx)
                             || !entry.TryGetProperty("y", out JsonElement yEl) || yEl.ValueKind != JsonValueKind.Number || !yEl.TryGetInt32(out int fy)
@@ -3471,6 +3522,12 @@ public static class SaveFile
                 return null;
             }
 
+            if (value.ValueKind == JsonValueKind.String && _rules.Find(DefinitionTypes.Asset, value.GetString()!, out string? missing) is null)
+            {
+                Gone($"$.{name}", missing!);
+                return null;
+            }
+
             if (Resolve(value, $"$.{name}", DefinitionTypes.Asset) is not Definition asset)
             {
                 return null;
@@ -3549,6 +3606,34 @@ public static class SaveFile
         private void Error(string jsonPath, string message)
         {
             problems.Add(new ModuleDiagnostic("save.file", message, File: path, JsonPath: jsonPath));
+        }
+
+        /// <summary>Reports something the save names that the loaded modules no longer have, and that the load leaves out.</summary>
+        private void Gone(string jsonPath, string message)
+        {
+            warnings.Add(new ModuleDiagnostic("save.dropped", $"{message} The save goes on without it.", File: path, JsonPath: jsonPath));
+        }
+
+        private void Warn(string jsonPath, string message)
+        {
+            warnings.Add(new ModuleDiagnostic("save.modules", message, File: path, JsonPath: jsonPath));
+        }
+
+        /// <summary>Like <see cref="Find"/>, but a definition the modules no longer have is dropped with a warning.</summary>
+        private Definition? FindOrDrop(JsonElement root, string name, DefinitionType type)
+        {
+            if (!root.TryGetProperty(name, out JsonElement value) || value.ValueKind != JsonValueKind.String)
+            {
+                return Find(root, name, type);
+            }
+
+            Definition? found = _rules.Find(type, value.GetString()!, out string? problem);
+            if (found is null)
+            {
+                Gone($"$.{name}", problem!);
+            }
+
+            return found;
         }
     }
 }

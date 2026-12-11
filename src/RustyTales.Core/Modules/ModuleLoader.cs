@@ -7,7 +7,8 @@ using RustyTales.Sdk;
 namespace RustyTales.Core.Modules;
 
 /// <summary>One module a save was made under: its ID, version and content identity.</summary>
-public sealed record SavedModule(string Id, string Version, string Identity);
+/// <summary>A module a save was made under; <paramref name="Identity"/> is the packed container's content identity, or null for a module read from a directory.</summary>
+public sealed record SavedModule(string Id, string Version, string? Identity);
 
 /// <summary>Loads a module and everything it requires, checking all of it.</summary>
 public static class ModuleLoader
@@ -86,7 +87,8 @@ public static class ModuleLoader
         }
 
         bool Exact((ModuleSource Source, ModuleManifest? Manifest) entry, SavedModule module) =>
-            entry.Manifest is ModuleManifest manifest && manifest.Id == module.Id && manifest.Version.ToString() == module.Version && entry.Source.Identity == module.Identity;
+            entry.Manifest is ModuleManifest manifest && manifest.Id == module.Id && manifest.Version.ToString() == module.Version
+            && (module.Identity is null || entry.Source.Identity == module.Identity);
         Dictionary<string, SavedModule> pinned = saved
             .Where(module => sources.Any(entry => Exact(entry, module)))
             .GroupBy(module => module.Id)

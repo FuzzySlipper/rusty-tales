@@ -154,13 +154,19 @@ internal static class DistributionCommand
         }
 
         Directory.CreateDirectory(directory);
-        ReleasedModule released = ReleaseIndex.Describe(root, root.Source.Identity);
-        string container = Path.Combine(directory, released.File);
+        string container = Path.Combine(directory, InstalledModules.FileName(root.Id, root.Version));
         string index = Path.Combine(directory, ReleaseIndex.FileName);
         if (ContentPacker.Pack(path, container) is string failure)
         {
             return output.Problems([new ModuleDiagnostic("release.pack", failure, root.Id, container)]);
         }
+
+        if (CliContainerOpener.IdentityOf(container) is not string identity)
+        {
+            return output.Problems([new ModuleDiagnostic("release.pack", $"The packed {container} doesn't open as a module container.", root.Id, container)]);
+        }
+
+        ReleasedModule released = ReleaseIndex.Describe(root, identity, ReleaseIndex.FileSha256(container));
 
         File.WriteAllText(index, ReleaseIndex.Write([released]));
         if (repository is null)

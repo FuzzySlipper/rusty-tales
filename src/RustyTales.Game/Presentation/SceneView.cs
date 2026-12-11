@@ -816,7 +816,7 @@ internal sealed class SceneView : IDisposable
         }
 
         _areaKey = AreaBuildKey.Of(area.Set, area.Runner, area.Area);
-        string figuresKey = $"{area.Area.QualifiedId}@{SceneArt.SourceOf(area.Set, area.Area).Identity}";
+        string figuresKey = $"{area.Area.QualifiedId}@{SceneArt.SourceOf(area.Set, area.Area).CacheKey}";
         if (figuresKey != _figuresKey)
         {
             RetireAreaFigures();

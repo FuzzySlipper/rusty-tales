@@ -252,7 +252,7 @@ public sealed class LiveGameCombatTests
             Run(session, engine, bridge.Payload);
 
             Assert.Empty(session.Notes);
-            Assert.Equal(File.ReadAllText(afterPath), SaveFile.ToJson(session.Runner!.State, session.Set!));
+            Assert.Equal(File.ReadAllText(afterPath), KeptContent.WithoutIdentities(SaveFile.ToJson(session.Runner!.State, session.Set!)));
             Assert.NotNull(session.Combat);
             using JsonDocument cli = JsonDocument.Parse(actionOutput);
             Assert.Contains(cli.RootElement.GetProperty("transcript").EnumerateArray(), step =>

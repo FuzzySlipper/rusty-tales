@@ -172,18 +172,18 @@ public sealed class WorkspaceBuildTests
         Assert.Equal(TalesCli.Ok, firstCode);
         Assert.Contains("rules-0.1.0.rpak", firstOutput, StringComparison.Ordinal);
         Assert.Contains("art-0.1.0.rpak", firstOutput, StringComparison.Ordinal);
-        string firstIdentity = new DirectoryModuleSource(Path.Combine(workspaceRoot, ".tales", "staged", "rules")).Identity;
+        string firstIdentity = KeptContent.Of(Path.Combine(workspaceRoot, ".tales", "staged", "rules"));
 
         File.WriteAllText(Path.Combine(workspaceRoot, "canon", "story.txt"), "a changed authoring note");
         (int secondCode, _) = Run(scratch, "workspace", "build", workspaceRoot, "--json");
         Assert.Equal(TalesCli.Ok, secondCode);
-        string secondIdentity = new DirectoryModuleSource(Path.Combine(workspaceRoot, ".tales", "staged", "rules")).Identity;
+        string secondIdentity = KeptContent.Of(Path.Combine(workspaceRoot, ".tales", "staged", "rules"));
         Assert.Equal(firstIdentity, secondIdentity);
 
         File.WriteAllText(Path.Combine(rules, "runtime.txt"), "runtime edit");
         (int thirdCode, _) = Run(scratch, "workspace", "build", workspaceRoot, "--json");
         Assert.Equal(TalesCli.Ok, thirdCode);
-        string thirdIdentity = new DirectoryModuleSource(Path.Combine(workspaceRoot, ".tales", "staged", "rules")).Identity;
+        string thirdIdentity = KeptContent.Of(Path.Combine(workspaceRoot, ".tales", "staged", "rules"));
         Assert.NotEqual(secondIdentity, thirdIdentity);
 
         SetAuthoringModules(workspaceRoot, "modules/rules");

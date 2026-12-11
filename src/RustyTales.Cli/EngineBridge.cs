@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Globalization;
 using Rusty.Engine;
 using Rusty.Engine.Persistence;
+using Rusty.Engine.Testing;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Persistence;
 
@@ -69,6 +70,24 @@ internal sealed class CliBundleModuleSource : ModuleSource
 
 internal sealed class CliContainerOpener(IContentService content) : IModuleContainerOpener
 {
+    /// <summary>The Engine content identity of a packed container, read in a tool host of its own; null when it doesn't open.</summary>
+    public static string? IdentityOf(string container)
+    {
+        using EngineTestHost host = EngineTestHost.Create();
+        return host.Call(engine =>
+        {
+            try
+            {
+                using ProductContentBundle bundle = ProductContentBundle.OpenContainer(engine.Content, container);
+                return new CliBundleModuleSource(bundle).Identity;
+            }
+            catch (EngineCallException)
+            {
+                return null;
+            }
+        });
+    }
+
     public OpenedModuleContainer Open(string path)
     {
         try

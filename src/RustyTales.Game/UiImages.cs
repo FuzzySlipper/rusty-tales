@@ -26,7 +26,7 @@ internal sealed class UiImages(IEngineContext engine, ModuleLibrary library) : I
         }
 
         ModuleSource source = set.LoadOrder.First(loaded => loaded.Manifest.Id == asset.Module).Manifest.Source;
-        string key = $"{asset.QualifiedId}@{source.Identity}";
+        string key = $"{asset.QualifiedId}@{source.CacheKey}";
         if (!_images.TryGetValue(key, out UiImage? image))
         {
             string file = asset.Json.GetProperty("file").GetString()!;

@@ -86,11 +86,14 @@ The optional `releases` says where a module is published:
 of a `module-index.json`. A `requires` entry may carry its own `releases` for
 a module published elsewhere. `tales module release` publishes a module as
 its container plus a `module-index.json` listing its ID, version, kind,
-requirements and content identity; `tales module get <source>` installs it
-and every requirement not already present, looking for a requirement without
-`releases` where its requirer came from, checking each container's identity
-against its index, and recording each fetched module's source and versions in
-the library's `sources.json`. `tales module updates` checks those sources
+requirements, the container's content identity and the SHA-256 of the
+container file; `tales module get <source>` installs it and every
+requirement not already present, looking for a requirement without
+`releases` where its requirer came from. It hashes each download once and
+refuses a file whose SHA-256 isn't the index's before moving it into the
+library, then checks the opened container's identity against the index and
+records each fetched module's source and versions in the library's
+`sources.json`. `tales module updates` checks those sources
 for newer versions and `--install` fetches them beside the installed ones;
 `tales module remove <id>@<version>` drops one. Versions live side by side:
 a new game resolves the newest version each range allows, while loading a
@@ -122,12 +125,20 @@ Every module directory has a `.rusty-exclude` that leaves `source/**` and
 `**/Thumbs.db` out of the module. It is the Engine's rule for a content
 bundle: excluded files are not staged, don't trigger a `rusty dev` reload,
 aren't packed into the module's container, and aren't part of its content
-identity. Core applies the same rule (`BundleExclusions`) when it lists and
-hashes a module directory and when `workspace build` stages it, so the CLI's
-directory identity, the Game's bundle identity and a release's container
-identity agree, and intermediates and tool output (puppet builds and bakes)
-can stay under `source/` while the Game runs. An asset may not point at an
-excluded file.
+identity. Core applies the same rule (`BundleExclusions`) when it lists a
+module directory and when `workspace build` stages it, so a directory and the
+container packed from it hold the same files, and intermediates and tool
+output (puppet builds and bakes) can stay under `source/` while the Game
+runs. An asset may not point at an excluded file.
+
+A module's **content identity** is its packed container's Engine identity,
+read from the bundle or container; Tales never computes it. It is the same
+for the same container on any machine, which is what a save pins and hosted
+play matches. A module read from a directory has none, and a save made with
+one records none. Where Tales must tell two copies of one module version
+apart without identities (a directory beside its installed container, or a
+reviewed overlay), it compares their kept files and bytes, which happens only
+when there are two copies.
 
 ### Kinds
 
@@ -149,7 +160,9 @@ the CLI; a checkbox per installed extension built on a campaign's ruleset in
 the Game). They resolve like requirements, and their ruleset must be the
 set's. Character files stamp every module of the set they were made under and
 saves record the added extensions, so loading either without them is refused
-with the IDs to add. A class can carry its own `starting` balance map, so an added
+with the IDs to add. A character file read on its own also refuses a module
+version outside the caret range of the one it names; inside a save, the
+save's own module check decides (see Saves). A class can carry its own `starting` balance map, so an added
 class needs no patch to the ruleset's character creation.
 
 ### Identity and references
@@ -1053,16 +1066,29 @@ with an explicit seed, so the CLI, desktop Game and any future web host produce
 identical seeded rolls and saves. A transcript records seeds, commands, rolls
 and outcomes.
 
-**Saves** record the resolved module set (ID, version and content identity for
-each, the identity being the Engine's bundle identity: a hash of the module's
-files that is the same for a directory, a bundle and a container) and the
+**Saves** record the resolved module set (ID and version for each, and the
+content identity of each module loaded from a packed container) and the
 campaign state. They are files for the CLI and named slots in Engine
 persistence for the Game; `tales play --store` reads and writes the same
 slots.
 Command *n* of a campaign rolls on its own random scope, so a game saved and
-resumed rolls exactly as one played straight through. Loading a save under a different module set is
-refused with a message that names the differences. Save migration is out of
-scope until a real module release needs it.
+resumed rolls exactly as one played straight through. Loading prefers the
+exact copies the save names (version and, where recorded, identity) and
+otherwise takes what is installed. The loaded content is trusted, so a save
+under a changed module set loads with warnings (`tales play` prints them as
+`warning[...]` and lists them as `warnings` in `--json`; the Game adds them to
+its log), and it is refused only where going on would leave the game without
+something it needs:
+
+| The save names | Load |
+| --- | --- |
+| a module at another version, or with other content (both identities known) | warns `save.modules` |
+| a module that isn't in the save but is loaded | warns `save.modules` |
+| a module, or an added extension, that isn't loaded | refuses (`save.file`), naming each, with `--extension` for an extension |
+| a definition no longer in the modules: a pending menu, check, payment, shop, temple, training, tavern or ask, a viewed event, pending loot or a pending event, a floor item or its area, an item carried, packed, equipped or in the vault, a spell known, memorised or prepared, a milestone or level feature, a condition or a track value, casts left for a spell, an asset, a vault currency or the open vault event, an actor's or combatant's area or actor | warns `save.dropped` and goes on without it (a track left out starts at its start value) |
+| the area the party stands in, the campaign, a party member's class or race, or a value in the wrong shape | refuses (`save.file`, or a section's `save.section`), naming the definition or field |
+
+Save migration is out of scope until a real module release needs it.
 
 A creature's durable combat state (its tracks, conditions with their bound
 values, timers in combat rounds, exploration steps, campaign days and clock

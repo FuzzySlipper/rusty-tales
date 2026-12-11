@@ -370,16 +370,19 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
         return set.IsValid ? TalesCli.Ok : TalesCli.Invalid;
     }
 
-    public int Packed(ModuleManifest module, string container)
+    public int Packed(ModuleManifest module, string container, string? identity)
     {
         if (json)
         {
-            WriteJson(new { ok = true, module = ModuleJson(module), container = Display(container), identity = module.Source.Identity });
+            WriteJson(new { ok = true, module = ModuleJson(module), container = Display(container), identity });
         }
         else
         {
             writer.WriteLine($"ok: packed {module.Id} {module.Version} ({ModuleKinds.Name(module.Kind)}) into {Display(container)}.");
-            writer.WriteLine($"  identity {module.Source.Identity}");
+            if (identity is not null)
+            {
+                writer.WriteLine($"  identity {identity}");
+            }
         }
 
         return TalesCli.Ok;
@@ -391,7 +394,7 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
     {
         if (json)
         {
-            WriteJson(new { ok = true, id = module.Id, version = module.Version.ToString(), identity = module.Identity, files = files.Select(Display), url });
+            WriteJson(new { ok = true, id = module.Id, version = module.Version.ToString(), identity = module.Identity, sha256 = module.Sha256, files = files.Select(Display), url });
         }
         else
         {
@@ -404,6 +407,7 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
             }
 
             writer.WriteLine($"  identity {module.Identity}");
+            writer.WriteLine($"  sha256 {module.Sha256}");
         }
 
         return TalesCli.Ok;
@@ -563,7 +567,10 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
         return set.IsValid ? TalesCli.Ok : TalesCli.Invalid;
     }
 
-    public void WriteDiagnostics(IReadOnlyList<ModuleDiagnostic> diagnostics)
+    /// <summary>Warnings from loading a save: printed before the transcript, or listed in its JSON as <c>warnings</c>.</summary>
+    public List<ModuleDiagnostic> LoadWarnings { get; } = [];
+
+    public void WriteDiagnostics(IReadOnlyList<ModuleDiagnostic> diagnostics, string level = "error")
     {
         foreach (ModuleDiagnostic diagnostic in diagnostics)
         {
@@ -583,12 +590,12 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
                 where.Add(diagnostic.JsonPath);
             }
 
-            writer.WriteLine($"error[{diagnostic.Rule}] {string.Join(" ", where)}");
+            writer.WriteLine($"{level}[{diagnostic.Rule}] {string.Join(" ", where)}");
             writer.WriteLine($"  {diagnostic.Message}");
         }
 
         int count = diagnostics.Count;
-        writer.WriteLine($"{count} error{(count == 1 ? "" : "s")}.");
+        writer.WriteLine($"{count} {level}{(count == 1 ? "" : "s")}.");
     }
 
     private object ModuleJson(ModuleManifest manifest)
@@ -1411,6 +1418,11 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
             return;
         }
 
+        if (LoadWarnings.Count > 0)
+        {
+            WriteDiagnostics(LoadWarnings, "warning");
+        }
+
         writer.WriteLine($"seed {state.Seed}");
         foreach (PlayStep step in transcript)
         {
@@ -1466,24 +1478,25 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
         IReadOnlyList<PlayStep> transcript,
         IReadOnlyList<ModuleDiagnostic>? diagnostics)
     {
-        return diagnostics is null
-            ? new
-            {
-                ok = true,
-                seed = state.Seed.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                transcript = transcript.Select(StepJson),
-                position = new { area = state.Area.QualifiedId, x = state.X, y = state.Y, facing = Facings.Name(state.Facing) },
-                ended = state.Ended,
-            }
-            : new
-            {
-                ok = false,
-                seed = state.Seed.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                transcript = transcript.Select(StepJson),
-                position = new { area = state.Area.QualifiedId, x = state.X, y = state.Y, facing = Facings.Name(state.Facing) },
-                ended = state.Ended,
-                diagnostics = diagnostics.Select(ToJson),
-            };
+        Dictionary<string, object?> result = new(StringComparer.Ordinal)
+        {
+            ["ok"] = diagnostics is null,
+            ["seed"] = state.Seed.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["transcript"] = transcript.Select(StepJson),
+            ["position"] = new { area = state.Area.QualifiedId, x = state.X, y = state.Y, facing = Facings.Name(state.Facing) },
+            ["ended"] = state.Ended,
+        };
+        if (diagnostics is not null)
+        {
+            result["diagnostics"] = diagnostics.Select(ToJson);
+        }
+
+        if (LoadWarnings.Count > 0)
+        {
+            result["warnings"] = LoadWarnings.Select(ToJson);
+        }
+
+        return result;
     }
 
     private object StepJson(PlayStep step)

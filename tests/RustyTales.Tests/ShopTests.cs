@@ -106,13 +106,23 @@ public sealed class ShopTests
         CampaignState state = CampaignRunner.NewState(set.Rules!, set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!, Party(modules, campaign, set), 1);
         state.PendingShop = set.Rules.Find(DefinitionTypes.Event, "store", out _);
         JsonObject saved = JsonNode.Parse(SaveFile.ToJson(state, set))!.AsObject();
-        foreach (string wrong in new[] { "tale:menu", "tale:farewell", "tale:missing" })
+        foreach (string wrong in new[] { "tale:menu", "tale:farewell" })
         {
             saved["pending_shop"] = wrong;
             List<ModuleDiagnostic> problems = [];
             Assert.Null(SaveFile.Read(Encoding.UTF8.GetBytes(saved.ToJsonString()), "bad.json", set, problems));
             Assert.Contains(problems, problem => problem.JsonPath == "$.pending_shop");
         }
+
+        // A shop the modules no longer have is dropped with a warning, and the game goes on.
+        saved["pending_shop"] = "tale:missing";
+        List<ModuleDiagnostic> none = [];
+        List<ModuleDiagnostic> warnings = [];
+        CampaignState? resumed = SaveFile.Read(Encoding.UTF8.GetBytes(saved.ToJsonString()), "gone.json", set, none, warnings);
+        Assert.Empty(none);
+        Assert.Null(resumed!.PendingShop);
+        ModuleDiagnostic dropped = Assert.Single(warnings);
+        Assert.Equal(("save.dropped", "$.pending_shop"), (dropped.Rule, dropped.JsonPath));
 
         saved["pending_shop"] = "tale:store";
         saved["pending_menu"] = "tale:menu";

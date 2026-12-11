@@ -130,7 +130,7 @@ public sealed record GraphModuleInfo(
     string Kind,
     string Title,
     string Location,
-    string Identity,
+    string? Identity,
     bool IsValid);
 
 public sealed record GraphDependencyInfo(

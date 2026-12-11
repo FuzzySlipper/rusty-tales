@@ -50,8 +50,13 @@ public abstract class StateSection<T> : IStateSection
     object IStateSection.Read(JsonElement json, StateReadContext context) => Read(json, context);
 }
 
-/// <summary>What a section reads against: the loaded definitions, and where to report problems.</summary>
-public sealed class StateReadContext(IDefinitionLookup definitions, string location, string sectionPath, List<ModuleDiagnostic> problems)
+/// <summary>
+/// What a section reads against: the loaded definitions, where to report
+/// problems (which refuse the save) and where to report what the section
+/// leaves out because the modules no longer have it (warnings; a problem
+/// when the reader takes none).
+/// </summary>
+public sealed class StateReadContext(IDefinitionLookup definitions, string location, string sectionPath, List<ModuleDiagnostic> problems, List<ModuleDiagnostic>? warnings = null)
 {
     private readonly int _before = problems.Count;
 
@@ -65,6 +70,19 @@ public sealed class StateReadContext(IDefinitionLookup definitions, string locat
     {
         string path = localPath == "$" ? sectionPath : sectionPath + localPath[1..];
         problems.Add(new ModuleDiagnostic("save.section", message, null, location, path));
+    }
+
+    /// <summary>Reports something the save names that the loaded definitions no longer have, which the section leaves out.</summary>
+    public void Dropped(string localPath, string message)
+    {
+        if (warnings is null)
+        {
+            Error(localPath, message);
+            return;
+        }
+
+        string path = localPath == "$" ? sectionPath : sectionPath + localPath[1..];
+        warnings.Add(new ModuleDiagnostic("save.dropped", $"{message} The save goes on without it.", null, location, path));
     }
 }
 
@@ -124,7 +142,7 @@ public static class StateSections
     }
 
     /// <summary>Reads a save's <c>sections</c> object: every registered section must be there at its version, and nothing else.</summary>
-    public static DomainState? ReadAll(JsonElement sections, string sectionsPath, DomainRegistry registry, IDefinitionLookup definitions, string location, List<ModuleDiagnostic> problems)
+    public static DomainState? ReadAll(JsonElement sections, string sectionsPath, DomainRegistry registry, IDefinitionLookup definitions, string location, List<ModuleDiagnostic> problems, List<ModuleDiagnostic>? warnings = null)
     {
         int before = problems.Count;
         if (sections.ValueKind != JsonValueKind.Object)
@@ -157,7 +175,7 @@ public static class StateSections
                 continue;
             }
 
-            if (ReadOne(entry, section, definitions, location, path, problems) is object state)
+            if (ReadOne(entry, section, definitions, location, path, problems, warnings) is object state)
             {
                 read[section.Id] = state;
             }
@@ -182,7 +200,7 @@ public static class StateSections
     public static object? Read(ReadOnlyMemory<byte> json, IStateSection section, IDefinitionLookup definitions, string location, List<ModuleDiagnostic> problems)
     {
         using JsonDocument document = JsonDocument.Parse(json);
-        return ReadOne(document.RootElement, section, definitions, location, "$", problems);
+        return ReadOne(document.RootElement, section, definitions, location, "$", problems, null);
     }
 
     private static void WriteOne(Utf8JsonWriter writer, IStateSection section, object state)
@@ -195,7 +213,7 @@ public static class StateSections
         writer.WriteEndObject();
     }
 
-    private static object? ReadOne(JsonElement entry, IStateSection section, IDefinitionLookup definitions, string location, string path, List<ModuleDiagnostic> problems)
+    private static object? ReadOne(JsonElement entry, IStateSection section, IDefinitionLookup definitions, string location, string path, List<ModuleDiagnostic> problems, List<ModuleDiagnostic>? warnings)
     {
         if (entry.ValueKind != JsonValueKind.Object
             || !entry.TryGetProperty("version", out JsonElement version)
@@ -218,7 +236,7 @@ public static class StateSections
             return null;
         }
 
-        StateReadContext context = new(definitions, location, $"{path}.state", problems);
+        StateReadContext context = new(definitions, location, $"{path}.state", problems, warnings);
         object read = section.Read(state, context);
         return context.Failed ? null : read;
     }

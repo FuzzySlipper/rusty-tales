@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-
 namespace RustyTales.Kernel.Modules;
 
 /// <summary>
@@ -9,15 +7,10 @@ namespace RustyTales.Kernel.Modules;
 /// </summary>
 public sealed class OverlayModuleSource(ModuleSource inner, IReadOnlyDictionary<string, byte[]> files) : ModuleSource
 {
-    private string? _identity;
-
     public override string Location => inner.Location;
 
-    public override string Identity => _identity ??= IdentityOf(
-        inner.ListFiles(null, [])
-            .Where(file => !files.ContainsKey(file))
-            .Select(file => (file, SHA256.HashData(inner.Read(file))))
-            .Concat(files.Select(file => (file.Key, SHA256.HashData(file.Value)))));
+    /// <summary>None: the overlay's content was never packed.</summary>
+    public override string? Identity => null;
 
     public override IReadOnlyList<string> ListFiles(string? module, List<ModuleDiagnostic> diagnostics) =>
         inner.ListFiles(module, diagnostics).Union(files.Keys).Order(StringComparer.Ordinal).ToList();

@@ -85,7 +85,7 @@ public sealed class ModuleResolver(ModuleCatalog catalog, List<ModuleDiagnostic>
         }
 
         List<ModuleManifest> copies = candidates.Where(candidate => candidate.Version == picked.Version).ToList();
-        if (copies.Select(copy => copy.Source.Identity).Distinct().Count() > 1)
+        if (copies.Skip(1).Any(copy => !ModuleSource.SameContent(copies[0].Source, copy.Source)))
         {
             Error(picked, "resolve.ambiguous", "$.id",
                 $"{picked.Id} {picked.Version} is in more than one place: {string.Join(", ", copies.Select(copy => copy.Source.Location))}. They have different content: remove one copy or give it a different version.");
@@ -146,7 +146,7 @@ public sealed class ModuleResolver(ModuleCatalog catalog, List<ModuleDiagnostic>
         // Copies with the same content (a source directory and its installed
         // container, say) are the same module; only differing copies are ambiguous.
         List<ModuleManifest> copies = matching.Where(candidate => candidate.Version == picked.Version).ToList();
-        if (copies.Select(copy => copy.Source.Identity).Distinct().Count() > 1)
+        if (copies.Skip(1).Any(copy => !ModuleSource.SameContent(copies[0].Source, copy.Source)))
         {
             Error(module, "resolve.ambiguous", $"{at}.id",
                 $"{picked.Id} {picked.Version} is in more than one place: {string.Join(", ", copies.Select(copy => copy.Source.Location))}. They have different content: remove one copy or give it a different version.");

@@ -20,7 +20,7 @@ public sealed class StyleProfileTests
 
         ModuleSet before = ModuleLoader.Load(art, []);
         Assert.Empty(before.Diagnostics);
-        string identityBefore = before.Root!.Source.Identity;
+        string contentBefore = KeptContent.Of(before.Root!.Source);
 
         StringWriter initOut = new();
         Assert.Equal(0, TalesCli.Run(["style", "init", art, "--sampling", "linear", "--json"], initOut, modules.Root));
@@ -33,7 +33,7 @@ public sealed class StyleProfileTests
         // source/style.json must never be loaded as a runtime definition or change module content identity.
         ModuleSet after = ModuleLoader.Load(art, []);
         Assert.Empty(after.Diagnostics);
-        Assert.Equal(identityBefore, after.Root!.Source.Identity);
+        Assert.Equal(contentBefore, KeptContent.Of(after.Root!.Source));
         Assert.Single(after.Rules!.OfType(Core.Definitions.DefinitionTypes.Asset));
     }
 

@@ -64,7 +64,7 @@ internal sealed class ModuleLibrary(Func<List<string>, List<ProductContentBundle
         List<CampaignChoice> campaigns = [];
         WithBundles(problems, sources =>
         {
-            List<(ModuleSource Source, ModuleManifest Manifest)> manifests = sources
+            List<(BundleModuleSource Source, ModuleManifest Manifest)> manifests = sources
                 .Select(source => (source, ManifestReader.Read(source, [])))
                 .Where(entry => entry.Item2 is not null)
                 .Select(entry => (entry.source, entry.Item2!))
@@ -73,7 +73,7 @@ internal sealed class ModuleLibrary(Func<List<string>, List<ProductContentBundle
                 .Where(entry => entry.Manifest.Kind == ModuleKind.Ruleset)
                 .GroupBy(entry => entry.Manifest.Id)
                 .ToDictionary(group => group.Key, group => group.First().Manifest.Title);
-            foreach ((ModuleSource source, ModuleManifest manifest) in manifests)
+            foreach ((BundleModuleSource source, ModuleManifest manifest) in manifests)
             {
                 // A campaign the product ships and also has installed, with the
                 // same content, is one campaign; list its first copy.
@@ -153,16 +153,31 @@ internal sealed class ModuleLibrary(Func<List<string>, List<ProductContentBundle
         return present;
     }
 
-    /// <summary>The bundle holding the module a save names: its ID, version and content identity.</summary>
-    public string? BundleOf(string id, string version, string identity)
+    /// <summary>The bundle holding the module a save names: its ID, version and content identity (any content when the save recorded none).</summary>
+    public string? BundleOf(string id, string version, string? identity)
     {
         string? found = null;
         WithBundles([], sources =>
         {
-            found = sources.FirstOrDefault(source => source.Identity == identity
+            found = sources.FirstOrDefault(source => (identity is null || source.Identity == identity)
                 && ManifestReader.Read(source, []) is { } manifest
                 && manifest.Id == id
                 && manifest.Version.ToString() == version)?.Location;
+        });
+        return found;
+    }
+
+    /// <summary>The bundle holding the newest version of a module, for a save whose exact copy is gone.</summary>
+    public string? NewestBundleOf(string id)
+    {
+        string? found = null;
+        WithBundles([], sources =>
+        {
+            found = sources
+                .Select(source => (Source: source, Manifest: ManifestReader.Read(source, [])))
+                .Where(entry => entry.Manifest?.Id == id)
+                .MaxBy(entry => entry.Manifest!.Version)
+                .Source?.Location;
         });
         return found;
     }
@@ -196,12 +211,12 @@ internal sealed class ModuleLibrary(Func<List<string>, List<ProductContentBundle
     }
 
     /// <summary>Opens every bundle for the length of <paramref name="work"/>; loaded modules keep what they read.</summary>
-    private void WithBundles(List<string> problems, Action<List<ModuleSource>> work)
+    private void WithBundles(List<string> problems, Action<List<BundleModuleSource>> work)
     {
         List<ProductContentBundle> bundles = open(problems);
         try
         {
-            work(bundles.Select(bundle => (ModuleSource)new BundleModuleSource(bundle)).ToList());
+            work(bundles.Select(bundle => new BundleModuleSource(bundle)).ToList());
         }
         finally
         {

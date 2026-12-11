@@ -180,17 +180,20 @@ public sealed class DurableCombatantState
     /// Reads the fields <see cref="WriteTracks"/> and <see cref="WriteConditions"/>
     /// wrote in <paramref name="json"/>, an object at <paramref name="at"/>; every
     /// track of the module set must be there. Problems go to
-    /// <paramref name="error"/>(JSON path, message).
+    /// <paramref name="error"/>(JSON path, message). Given <paramref name="gone"/>,
+    /// a track, condition or spell the modules no longer have is left out and
+    /// reported there, and a track they have gained starts at its start value;
+    /// otherwise both are errors.
     /// </summary>
-    public static DurableCombatantState Read(JsonElement json, string at, RuleSet rules, Action<string, string> error)
+    public static DurableCombatantState Read(JsonElement json, string at, RuleSet rules, Action<string, string> error, Action<string, string>? gone = null)
     {
         DurableCombatantState state = new();
-        state.ReadTracks(json, at, rules, error);
-        state.ReadConditions(json, at, rules, error);
+        state.ReadTracks(json, at, rules, error, gone);
+        state.ReadConditions(json, at, rules, error, gone ?? error);
         return state;
     }
 
-    private void ReadTracks(JsonElement json, string at, RuleSet rules, Action<string, string> error)
+    private void ReadTracks(JsonElement json, string at, RuleSet rules, Action<string, string> error, Action<string, string>? gone)
     {
         if (!json.TryGetProperty("tracks", out JsonElement tracks) || tracks.ValueKind != JsonValueKind.Object)
         {
@@ -203,7 +206,7 @@ public sealed class DurableCombatantState
             string path = $"{at}.tracks.{entry.Name}";
             if (!rules.Tracks.ContainsKey(entry.Name))
             {
-                error(path, $"'{entry.Name}' is not a track of this module set. Tracks: {string.Join(", ", rules.Tracks.Keys)}.");
+                (gone ?? error)(path, $"'{entry.Name}' is not a track of this module set. Tracks: {string.Join(", ", rules.Tracks.Keys)}.");
                 continue;
             }
 
@@ -239,11 +242,18 @@ public sealed class DurableCombatantState
 
         foreach (string missing in rules.Tracks.Keys.Where(id => !Tracks.ContainsKey(id)))
         {
-            error($"{at}.tracks", $"Missing track {missing}.");
+            if (gone is null)
+            {
+                error($"{at}.tracks", $"Missing track {missing}.");
+            }
+            else
+            {
+                gone($"{at}.tracks", $"The save has no value for track {missing}, which the modules have gained; it starts at its start value.");
+            }
         }
     }
 
-    private void ReadConditions(JsonElement json, string at, RuleSet rules, Action<string, string> error)
+    private void ReadConditions(JsonElement json, string at, RuleSet rules, Action<string, string> error, Action<string, string> missing)
     {
         if (!json.TryGetProperty("conditions", out JsonElement conditions))
         {
@@ -260,14 +270,14 @@ public sealed class DurableCombatantState
             {
                 string path = $"{at}.conditions[{index}]";
                 index++;
-                if (Find(rules, DefinitionTypes.Condition, entry, path, error) is Definition condition)
+                if (Find(rules, DefinitionTypes.Condition, entry, path, error, missing) is Definition condition)
                 {
                     Conditions.Add(condition);
                 }
             }
         }
 
-        ReadHeld(json, at, "condition_values", rules, error, (condition, value, path) =>
+        ReadHeld(json, at, "condition_values", rules, error, missing, (condition, value, path) =>
         {
             if (value.ValueKind != JsonValueKind.Object)
             {
@@ -289,7 +299,7 @@ public sealed class DurableCombatantState
 
             ConditionValues[condition] = values;
         });
-        ReadHeld(json, at, "condition_rounds", rules, error, (condition, value, path) =>
+        ReadHeld(json, at, "condition_rounds", rules, error, missing, (condition, value, path) =>
         {
             if (value.ValueKind != JsonValueKind.Number || value.GetDecimal() <= 0)
             {
@@ -299,7 +309,7 @@ public sealed class DurableCombatantState
 
             ConditionRounds[condition] = value.GetDecimal();
         });
-        ReadHeld(json, at, "condition_expiry_steps", rules, error, (condition, value, path) =>
+        ReadHeld(json, at, "condition_expiry_steps", rules, error, missing, (condition, value, path) =>
         {
             if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt64(out long steps) || steps < 0)
             {
@@ -309,7 +319,7 @@ public sealed class DurableCombatantState
 
             ConditionExpirySteps[condition] = steps;
         });
-        ReadHeld(json, at, "condition_expiry_days", rules, error, (condition, value, path) =>
+        ReadHeld(json, at, "condition_expiry_days", rules, error, missing, (condition, value, path) =>
         {
             if (value.ValueKind != JsonValueKind.Number || value.GetDecimal() < 0)
             {
@@ -319,7 +329,7 @@ public sealed class DurableCombatantState
 
             ConditionExpiryDays[condition] = value.GetDecimal();
         });
-        ReadHeld(json, at, "condition_expiry_ms", rules, error, (condition, value, path) =>
+        ReadHeld(json, at, "condition_expiry_ms", rules, error, missing, (condition, value, path) =>
         {
             if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt64(out long ms) || ms < 0)
             {
@@ -343,7 +353,7 @@ public sealed class DurableCombatantState
                     string path = $"{at}.casts_left.{entry.Name}";
                     if (rules.Find(DefinitionTypes.Spell, entry.Name, out string? problem) is not Definition spell)
                     {
-                        error(path, problem!);
+                        missing(path, problem!);
                     }
                     else if (entry.Value.ValueKind != JsonValueKind.Number || !entry.Value.TryGetInt32(out int left) || left < 0)
                     {
@@ -371,7 +381,7 @@ public sealed class DurableCombatantState
     }
 
     /// <summary>Reads a map keyed by held conditions.</summary>
-    private void ReadHeld(JsonElement json, string at, string name, RuleSet rules, Action<string, string> error, Action<Definition, JsonElement, string> read)
+    private void ReadHeld(JsonElement json, string at, string name, RuleSet rules, Action<string, string> error, Action<string, string> missing, Action<Definition, JsonElement, string> read)
     {
         if (!json.TryGetProperty(name, out JsonElement map))
         {
@@ -389,7 +399,7 @@ public sealed class DurableCombatantState
             string path = $"{at}.{name}.{entry.Name}";
             if (rules.Find(DefinitionTypes.Condition, entry.Name, out string? problem) is not Definition condition)
             {
-                error(path, problem!);
+                missing(path, problem!);
             }
             else if (!Conditions.Contains(condition))
             {
@@ -402,7 +412,7 @@ public sealed class DurableCombatantState
         }
     }
 
-    private static Definition? Find(RuleSet rules, Kernel.Definitions.DefinitionType type, JsonElement value, string path, Action<string, string> error)
+    private static Definition? Find(RuleSet rules, Kernel.Definitions.DefinitionType type, JsonElement value, string path, Action<string, string> error, Action<string, string> missing)
     {
         if (value.ValueKind != JsonValueKind.String)
         {
@@ -413,7 +423,7 @@ public sealed class DurableCombatantState
         Definition? found = rules.Find(type, value.GetString()!, out string? problem);
         if (found is null)
         {
-            error(path, problem!);
+            missing(path, problem!);
         }
 
         return found;

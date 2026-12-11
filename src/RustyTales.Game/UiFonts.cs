@@ -24,7 +24,7 @@ internal sealed class UiFonts(IEngineContext engine, ModuleLibrary library) : ID
         }
 
         ModuleSource source = set.LoadOrder.First(loaded => loaded.Manifest.Id == asset.Module).Manifest.Source;
-        string key = $"{asset.QualifiedId}@{source.Identity}";
+        string key = $"{asset.QualifiedId}@{source.CacheKey}";
         if (!_fonts.TryGetValue(key, out UiFont? font))
         {
             string file = asset.Json.GetProperty("file").GetString()!;

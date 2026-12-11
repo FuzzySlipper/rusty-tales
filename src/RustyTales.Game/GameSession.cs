@@ -1858,16 +1858,17 @@ internal sealed class GameSession(ModuleLibrary library)
             return;
         }
 
-        if (CampaignModule(json) is not (string module, string version, string identity, List<string> extensions))
+        if (CampaignModule(json) is not (string module, string version, var identity, List<string> extensions))
         {
             LastRefusal = $"{SaveSlots.Location(slot)} isn't a campaign save.";
             Notes.Add(LastRefusal);
             return;
         }
 
-        if (library.BundleOf(module, version, identity) is not string bundle)
+        // The exact copy the save was made with when it is here; otherwise the campaign as it is now, and reading the save warns what changed.
+        if ((library.BundleOf(module, version, identity) ?? library.NewestBundleOf(module)) is not string bundle)
         {
-            LastRefusal = $"{SaveSlots.Location(slot)} was made with {module} {version} as it was then; the product has no module with that content.";
+            LastRefusal = $"{SaveSlots.Location(slot)} was made with {module} {version}, which the product doesn't have.";
             Notes.Add(LastRefusal);
             return;
         }
@@ -1879,7 +1880,8 @@ internal sealed class GameSession(ModuleLibrary library)
         }
 
         List<ModuleDiagnostic> problems = [];
-        if (SaveFile.Read(json, SaveSlots.Location(slot), set, problems) is not CampaignState state)
+        List<ModuleDiagnostic> warnings = [];
+        if (SaveFile.Read(json, SaveSlots.Location(slot), set, problems, warnings) is not CampaignState state)
         {
             Notes.AddRange(problems.Select(Describe));
             LastRefusal = string.Join(" ", Notes);
@@ -1894,6 +1896,7 @@ internal sealed class GameSession(ModuleLibrary library)
         Runner.DefaultCombatControl = CombatControlMode.Manual;
         Log.Clear();
         Log.Add($"Loaded {SaveSlots.Location(slot)}.");
+        Log.AddRange(warnings.Select(warning => $"Warning: {Describe(warning)}"));
         SavedSeats = ReadSeats(engine, slot);
         if (Table is not null)
         {
@@ -2017,9 +2020,9 @@ internal sealed class GameSession(ModuleLibrary library)
     }
 
     /// <summary>The module set a view is played with, reusing the loaded one when it is the same campaign at the same content.</summary>
-    private ModuleSet? ViewSet((string Id, string Version, string Identity, List<string> Extensions)? campaign, IReadOnlyList<SavedModule>? saved)
+    private ModuleSet? ViewSet((string Id, string Version, string? Identity, List<string> Extensions)? campaign, IReadOnlyList<SavedModule>? saved)
     {
-        if (campaign is not (string id, string version, string identity, List<string> extensions))
+        if (campaign is not (string id, string version, var identity, List<string> extensions))
         {
             Notes.Add("The host's view doesn't name its campaign.");
             return null;
@@ -2133,7 +2136,7 @@ internal sealed class GameSession(ModuleLibrary library)
     }
 
     /// <summary>The campaign module (ID, version and identity) a save names and the extensions it added, without trusting the rest of it yet.</summary>
-    private static (string Id, string Version, string Identity, List<string> Extensions)? CampaignModule(byte[] json)
+    private static (string Id, string Version, string? Identity, List<string> Extensions)? CampaignModule(byte[] json)
     {
         try
         {
@@ -2153,13 +2156,15 @@ internal sealed class GameSession(ModuleLibrary library)
             {
                 if (entry.ValueKind == JsonValueKind.Object
                     && entry.TryGetProperty("id", out JsonElement id) && id.ValueKind == JsonValueKind.String && id.GetString() == module
-                    && entry.TryGetProperty("version", out JsonElement version) && version.ValueKind == JsonValueKind.String
-                    && entry.TryGetProperty("identity", out JsonElement identity) && identity.ValueKind == JsonValueKind.String)
+                    && entry.TryGetProperty("version", out JsonElement version) && version.ValueKind == JsonValueKind.String)
                 {
+                    string? identity = entry.TryGetProperty("identity", out JsonElement identityJson) && identityJson.ValueKind == JsonValueKind.String
+                        ? identityJson.GetString()
+                        : null;
                     List<string> extensions = root.TryGetProperty("extensions", out JsonElement added) && added.ValueKind == JsonValueKind.Array
                         ? added.EnumerateArray().Where(entry => entry.ValueKind == JsonValueKind.String).Select(entry => entry.GetString()!).ToList()
                         : [];
-                    return (module, version.GetString()!, identity.GetString()!, extensions);
+                    return (module, version.GetString()!, identity, extensions);
                 }
             }
 

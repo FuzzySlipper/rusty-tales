@@ -532,7 +532,7 @@ public sealed class VaultSection : StateSection<VaultState>
             }
             else if (context.Definitions.Find("event", open.GetString()!) is not Definition vault)
             {
-                context.Error("$.open", $"'{open.GetString()}' is not an event in the loaded modules.");
+                context.Dropped("$.open", $"'{open.GetString()}' is not an event in the loaded modules.");
             }
             else if (vault.Json.GetProperty("kind").GetString() != "vault")
             {
@@ -555,7 +555,7 @@ public sealed class VaultSection : StateSection<VaultState>
                 int index = 0;
                 foreach (JsonElement entry in items.EnumerateArray())
                 {
-                    if (entry.ValueKind != JsonValueKind.Null && CharacterFile.ReadItemCopy(entry, $"$.items[{index}]", rules, context.Error) is ItemCopy copy)
+                    if (entry.ValueKind != JsonValueKind.Null && CharacterFile.ReadItemCopy(entry, $"$.items[{index}]", rules, context.Error, context.Dropped) is ItemCopy copy)
                     {
                         state.Stored.Add(copy);
                     }
@@ -577,7 +577,7 @@ public sealed class VaultSection : StateSection<VaultState>
                 {
                     if (!rules.Currencies.ContainsKey(property.Name))
                     {
-                        context.Error($"$.balances.{property.Name}", $"'{property.Name}' is not a declared currency.");
+                        context.Dropped($"$.balances.{property.Name}", $"'{property.Name}' is not a declared currency.");
                     }
                     else if (property.Value.ValueKind != JsonValueKind.Number || !property.Value.TryGetDecimal(out decimal amount) || amount < 0)
                     {
