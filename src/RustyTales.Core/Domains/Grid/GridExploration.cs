@@ -33,7 +33,7 @@ public sealed class GridExploration(CampaignRunner runner)
     /// <summary>Whether the party's current cell is an anti-magic zone.</summary>
     public bool IsAntiMagicAtParty() => CellFlag(State.Area, State.X, State.Y, "antimagic");
 
-    internal static bool TryParseInspectDirection(string raw, Facing facing, out Facing? direction)
+    private static bool TryParseInspectDirection(string raw, Facing facing, out Facing? direction)
     {
         string token = raw.Trim().ToLowerInvariant();
         if (Facings.TryParse(token, out Facing cardinal))
@@ -609,6 +609,60 @@ public sealed class GridExploration(CampaignRunner runner)
         return !entry.TryGetProperty("when", out _) || runner.IsTrue(area, $"$.cells[{cellIndex}].sounds[{soundIndex}].when");
     }
 
+    /// <summary>
+    /// <c>forward</c> and <c>back</c> step along the party's facing; a compass word
+    /// faces that way and steps; <c>left</c>, <c>right</c> and <c>around</c> turn.
+    /// </summary>
+    internal void Go(string verb, DiceRoller dice, List<PlayFact> facts)
+    {
+        switch (verb)
+        {
+            case "forward" or "back":
+                Move(verb == "forward" ? State.Facing : Facings.Turn(State.Facing, 2), dice, facts);
+                break;
+            case "left" or "right" or "around":
+                State.Facing = Facings.Turn(State.Facing, verb == "left" ? -1 : verb == "right" ? 1 : 2);
+                runner.ClearPresentation();
+                facts.Add(new TurnedFact(State.Facing));
+                break;
+            default:
+                Facings.TryParse(verb, out Facing cardinal);
+                State.Facing = cardinal;
+                Move(cardinal, dice, facts);
+                break;
+        }
+    }
+
+    /// <summary><c>inspect</c> the cell ahead, in a direction, here, or at <c>x y</c>.</summary>
+    internal void Inspect(IReadOnlyList<string> words, List<PlayFact> facts)
+    {
+        if (words.Count == 1)
+        {
+            (int aheadX, int aheadY) = Map(State.Area).StepFrom(State.X, State.Y, State.Facing);
+            InspectCell(aheadX, aheadY, facts);
+        }
+        else if (words.Count == 2 && TryParseInspectDirection(words[1], State.Facing, out Facing? direction))
+        {
+            if (direction is Facing resolved)
+            {
+                (int x, int y) = Map(State.Area).StepFrom(State.X, State.Y, resolved);
+                InspectCell(x, y, facts);
+            }
+            else
+            {
+                InspectCell(State.X, State.Y, facts);
+            }
+        }
+        else if (words.Count == 3 && int.TryParse(words[1], out int cellX) && int.TryParse(words[2], out int cellY))
+        {
+            InspectCell(cellX, cellY, facts);
+        }
+        else
+        {
+            facts.Add(new RefusedFact("Usage: inspect [north|east|south|west|forward|back|left|right|here | <x> <y>]."));
+        }
+    }
+
     internal LookFact Look()
     {
         string? zone = CellOf(State.Area, State.X, State.Y) is (JsonElement cell, _) && cell.TryGetProperty("zone", out JsonElement found) ? found.GetString() : null;
@@ -685,7 +739,7 @@ public sealed class GridExploration(CampaignRunner runner)
         return new LookFact(State.Area.Name, State.X, State.Y, State.Facing, sides, zone);
     }
 
-    internal void InspectCell(int x, int y, List<PlayFact> facts)
+    private void InspectCell(int x, int y, List<PlayFact> facts)
     {
         AreaMap map = Map(State.Area);
         if (!map.Contains(x, y))

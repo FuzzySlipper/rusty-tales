@@ -18,7 +18,6 @@ public static class TalesDomains
     public static IReadOnlyList<ITalesDomain> BuiltIn { get; } =
     [
         new GenerationDomain(),
-        new GridWorldDomain(),
         new VaultDomain(),
         new CombatantsDomain(),
         new FeaturesDomain(),
@@ -41,6 +40,9 @@ public static class TalesDomains
         new VoxelDomain(),
         new TerrainDomain(),
         new Tactics.TacticsDomain(),
+
+        // After tactics, whose plain movement verbs take the words in a tactical area.
+        new GridWorldDomain(),
         new ScriptsDomain(),
         new PanelsDomain(),
         new RpgScriptsDomain(),

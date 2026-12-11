@@ -341,19 +341,6 @@ public sealed partial class CampaignRunner
         {
             switch (verb)
             {
-                case "forward" or "back" when words.Length == 1:
-                    Grid.Move(verb == "forward" ? _state.Facing : Facings.Turn(_state.Facing, 2), dice, facts);
-                    break;
-                case "north" or "east" or "south" or "west" when words.Length == 1:
-                    Facings.TryParse(verb, out Facing cardinal);
-                    _state.Facing = cardinal;
-                    Grid.Move(cardinal, dice, facts);
-                    break;
-                case "left" or "right" or "around" when words.Length == 1:
-                    _state.Facing = Facings.Turn(_state.Facing, verb == "left" ? -1 : verb == "right" ? 1 : 2);
-                    ClearPresentation();
-                    facts.Add(new TurnedFact(_state.Facing));
-                    break;
                 case "talk":
                     Talk(words.Length > 1 ? string.Join(" ", words[1..]) : null, dice, facts);
                     EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
@@ -420,38 +407,6 @@ public sealed partial class CampaignRunner
                     {
                         facts.Add(new RefusedFact("there is no shop open."));
                     }
-                    break;
-                case "look" when words.Length == 1:
-                    facts.Add(Grid.Look());
-                    break;
-                case "look":
-                    if (!AreaObjects.TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
-                    {
-                        facts.Add(new RefusedFact($"there is nothing matching '{string.Join(" ", words[1..])}' to look at here."));
-                    }
-
-                    break;
-                case "inspect" when words.Length == 1:
-                    (int aheadX, int aheadY) = Grid.Map(_state.Area).StepFrom(_state.X, _state.Y, _state.Facing);
-                    Grid.InspectCell(aheadX, aheadY, facts);
-                    break;
-                case "inspect" when words.Length == 2 && GridExploration.TryParseInspectDirection(words[1], _state.Facing, out Facing? inspectDir):
-                    if (inspectDir is Facing resolvedDir)
-                    {
-                        (int dirX, int dirY) = Grid.Map(_state.Area).StepFrom(_state.X, _state.Y, resolvedDir);
-                        Grid.InspectCell(dirX, dirY, facts);
-                    }
-                    else
-                    {
-                        Grid.InspectCell(_state.X, _state.Y, facts);
-                    }
-
-                    break;
-                case "inspect" when words.Length == 3 && int.TryParse(words[1], out int inspectX) && int.TryParse(words[2], out int inspectY):
-                    Grid.InspectCell(inspectX, inspectY, facts);
-                    break;
-                case "inspect":
-                    facts.Add(new RefusedFact("Usage: inspect [north|east|south|west|forward|back|left|right|here | <x> <y>]."));
                     break;
                 case "tick" when words.Length == 1:
                     TickSimulation(1, dice, facts);

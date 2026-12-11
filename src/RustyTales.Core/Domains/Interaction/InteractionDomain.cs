@@ -83,6 +83,7 @@ public sealed class InteractionDomain : ITalesDomain
         domain.Command(new AimedCommand("use", ["on", "with", "at"], "use <member> <item> on <target>", "Uses a member's item on an object or actor here.", "there is nothing matching that target to use an item on here."));
         domain.Command(new AimedCommand("cast", ["at", "on"], "cast <member> <spell> at <target>", "Casts a member's spell at an object or actor here.", "there is nothing matching that target to cast a spell at here."));
         domain.Command(new GiveCommand());
+        domain.Command(new LookAtCommand());
         domain.Fact("ask", "An open conversation: its speaker, prompt and the topics the player can ask about.");
     }
 
@@ -190,6 +191,31 @@ public sealed class InteractionDomain : ITalesDomain
             }
 
             campaign.FactSink.Add(new RefusedFact($"there is nothing matching '{string.Join(" ", words.Skip(1))}' to {verb} here."));
+        }
+    }
+
+    /// <summary><c>look at</c> an object or actor here.</summary>
+    private sealed class LookAtCommand : Command<string>
+    {
+        public override string Verb => "look";
+
+        public override IReadOnlyList<string> Syntax => ["look at <object>"];
+
+        public override string Description => "Looks at an object or actor here.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string payload)
+        {
+            payload = string.Join(" ", words);
+            return words.Count >= 2;
+        }
+
+        public override void Run(DomainContext context, string payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            if (!campaign.Runner.AreaObjects.TryExecuteVerbNoun(payload, context.Dice, campaign.FactSink, reportNearMiss: true))
+            {
+                campaign.FactSink.Add(new RefusedFact($"there is nothing matching '{payload[(payload.IndexOf(' ') + 1)..]}' to look at here."));
+            }
         }
     }
 

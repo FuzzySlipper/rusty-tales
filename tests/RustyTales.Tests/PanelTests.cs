@@ -183,14 +183,14 @@ public sealed class PanelTests
         File.AppendAllText(Path.Combine(tale, "scripts", "drill.ts"), """
 
             command("fire", () => { say("bang"); });
-            command("look", () => { say("around"); });
+            command("tick", () => { say("around"); });
             """);
 
         (int code, string output) = Tales(scratch, "module", "validate", tale);
 
         Assert.Equal(TalesCli.Invalid, code);
         Assert.Contains("The scripts register command \"fire\", which is a registered domain's command already", output, StringComparison.Ordinal);
-        Assert.Contains("The scripts register command \"look\", which is one of the game's own commands already", output, StringComparison.Ordinal);
+        Assert.Contains("The scripts register command \"tick\", which is one of the game's own commands already", output, StringComparison.Ordinal);
     }
 
     private static (int Code, string Output) Tales(TempModules scratch, params string[] args)

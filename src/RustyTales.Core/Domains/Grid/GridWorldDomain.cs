@@ -1,6 +1,7 @@
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 using RustyTales.Kernel.Definitions;
+using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Grids;
 using RustyTales.Sdk;
 
@@ -26,6 +27,92 @@ public sealed class GridWorldDomain : ITalesDomain
             WorldId,
             "Spaces are areas (\"module:id\"); points are whole cells, X east and Y south; yaw is 0, 90, 180 or 270; distance is steps.",
             context => new GridWorld(CampaignContext.Of(context).Runner)));
+        foreach (string verb in new[] { "forward", "back" })
+        {
+            domain.Command(new GoCommand(verb, $"Steps one cell {verb}, keeping the party's facing."));
+        }
+
+        foreach (string verb in new[] { "north", "east", "south", "west" })
+        {
+            domain.Command(new GoCommand(verb, $"Faces {verb} and steps one cell."));
+        }
+
+        foreach (string verb in new[] { "left", "right", "around" })
+        {
+            domain.Command(new GoCommand(verb, $"Turns the party {verb} on the spot."));
+        }
+
+        domain.Command(new LookCommand());
+        domain.Command(new InspectCommand());
+        domain.Fact("moved", "The party stepped to a cell: where it stands and which way it faces.");
+        domain.Fact("turned", "The party turned on the spot to a new facing.");
+        domain.Fact("look", "What the party sees where it stands: the area, its cell and facing, the four sides and the zone, or darkness.");
+    }
+
+    /// <summary>A one-word move or turn of the party.</summary>
+    private sealed class GoCommand(string verb, string description) : Command<string>
+    {
+        public override string Verb => verb;
+
+        public override IReadOnlyList<string> Syntax => [verb];
+
+        public override string Description => description;
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string payload)
+        {
+            payload = verb;
+            return words.Count == 1;
+        }
+
+        public override void Run(DomainContext context, string payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Grid.Go(payload, context.Dice, campaign.FactSink);
+        }
+    }
+
+    /// <summary><c>look</c>: the party's cell, facing and surroundings.</summary>
+    private sealed class LookCommand : Command<bool>
+    {
+        public override string Verb => "look";
+
+        public override IReadOnlyList<string> Syntax => ["look"];
+
+        public override string Description => "Describes where the party stands: the area, its cell and facing, and what lies on each side.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out bool payload)
+        {
+            payload = true;
+            return words.Count == 1;
+        }
+
+        public override void Run(DomainContext context, bool payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.FactSink.Add(campaign.Runner.Grid.Look());
+        }
+    }
+
+    /// <summary><c>inspect</c>: a cell's walls, features and contents.</summary>
+    private sealed class InspectCommand : Command<IReadOnlyList<string>>
+    {
+        public override string Verb => "inspect";
+
+        public override IReadOnlyList<string> Syntax => ["inspect", "inspect <direction>", "inspect here", "inspect <x> <y>"];
+
+        public override string Description => "Inspects the cell ahead, in a direction, the party's own cell or the cell at x y.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out IReadOnlyList<string> payload)
+        {
+            payload = words;
+            return true;
+        }
+
+        public override void Run(DomainContext context, IReadOnlyList<string> payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            campaign.Runner.Grid.Inspect(payload, campaign.FactSink);
+        }
     }
 }
 
