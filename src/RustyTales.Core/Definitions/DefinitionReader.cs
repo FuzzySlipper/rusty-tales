@@ -48,11 +48,19 @@ public static class DefinitionReader
 
     /// <summary>
     /// Every field a definition of <paramref name="type"/> takes before its kind's
-    /// own: its <c>kind</c> field, when it has kinds, lists the registered ones too.
+    /// own: its <c>kind</c> field, when it has kinds, lists the registered ones too,
+    /// and a patch's <c>target_type</c> lists the registered types.
     /// </summary>
     public static List<Field> FieldsOf(DefinitionType type, DomainRegistry domains)
     {
         List<Field> fields = [.. DefinitionType.FieldsFor(type)];
+        int targetField = fields.FindIndex(field => field.Name == "target_type" && field.Kind is EnumKind);
+        if (type == DefinitionTypes.Patch && targetField >= 0 && domains.DefinitionTypes.Count > 0)
+        {
+            EnumKind builtIn = (EnumKind)fields[targetField].Kind;
+            fields[targetField] = fields[targetField] with { Kind = new EnumKind([.. builtIn.Values, .. domains.DefinitionTypes.Select(registered => registered.Name)]) };
+        }
+
         IReadOnlyList<DefinitionType> kinds = KindsOf(type, domains);
         int kindField = fields.FindIndex(field => field.Name == "kind" && field.Kind is EnumKind);
         if (kinds.Count > 0 && kindField >= 0)

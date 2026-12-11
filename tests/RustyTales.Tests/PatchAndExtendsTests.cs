@@ -1,3 +1,4 @@
+using RustyTales.Core.Domains;
 using System.Text.Json;
 using RustyTales.Cli;
 using RustyTales.Core.Definitions;
@@ -266,6 +267,37 @@ public sealed class PatchAndExtendsTests
                 ("reference.not-found", "$[2].extends"),
             ],
             set.Diagnostics.Select(diagnostic => (diagnostic.Rule, diagnostic.JsonPath!)).Order());
+    }
+
+    [Fact]
+    public void PatchesTargetTypesADomainRegisters()
+    {
+        using TempModules modules = new();
+        Rules.WriteSmallRuleset(modules);
+        modules.Write("rules/natural.json", """{ "type": "resting", "id": "natural", "unit": "days", "restore": [{ "track": "hit_points", "amount": "1" }] }""");
+        modules.Write("rules/herb.json", """{ "type": "item", "id": "herb", "name": "Herb", "kind": "gear", "cost": 1, "currency": "gold", "weight": 1 }""");
+        modules.Write("rules/salve.json", """{ "type": "recipe", "id": "salve", "name": "Salve", "inputs": [{ "item": "herb", "count": 2 }], "outputs": [{ "item": "herb" }] }""");
+        modules.Module("house", "extension", requires: Require("rules", "*"));
+        modules.Write("house/patch.json", """
+            [
+              { "type": "patch", "id": "short_rest", "target_type": "resting", "target": "rules:natural", "set": { "unit": "hours" } },
+              { "type": "patch", "id": "strong_salve", "target_type": "recipe", "target": "rules:salve", "set": { "name": "Strong Salve" } }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "house"), [modules.Root]);
+
+        Assert.Empty(set.Diagnostics);
+        Assert.Equal(["house:short_rest", "house:strong_salve"], set.Patches.Select(patch => patch.PatchId));
+        Assert.Equal("hours", set.Rules!.Find(RestDomain.Policy, "rules:natural", out _)!.Json.GetProperty("unit").GetString());
+        Assert.Equal("Strong Salve", set.Rules.Find(CraftingDomain.Recipe, "rules:salve", out _)!.Name);
+
+        (int code, string schema) = Run(modules, "schema", "patch", "--json");
+        Assert.Equal(TalesCli.Ok, code);
+        using JsonDocument doc = JsonDocument.Parse(schema);
+        string targetTypes = doc.RootElement.GetProperty("fields").EnumerateArray().Single(field => field.GetProperty("name").GetString() == "target_type").GetProperty("kind").GetString()!;
+        Assert.Contains("\"resting\"", targetTypes, StringComparison.Ordinal);
+        Assert.Contains("\"recipe\"", targetTypes, StringComparison.Ordinal);
     }
 
     [Fact]
