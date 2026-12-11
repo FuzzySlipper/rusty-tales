@@ -56,6 +56,7 @@ public sealed partial class RuleSetBuilder
         builder.CheckActions();
         builder.CheckCombatBehaviors();
         builder.CheckCampaigns();
+        builder.CheckChoices();
         builder.CheckRenderers();
         builder.CheckGenerators();
         builder.RunDomainChecks();

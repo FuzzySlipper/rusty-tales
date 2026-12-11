@@ -11,6 +11,23 @@ namespace RustyTales.Core.Rules;
 
 public sealed partial class RuleSetBuilder
 {
+    /// <summary>A check event that waits for the player to choose its member needs the choices domain.</summary>
+    private void CheckChoices()
+    {
+        if (RustyTales.Core.Domains.ChoicesDomain.IsIn(_rules.Domains))
+        {
+            return;
+        }
+
+        foreach (Definition definition in _rules.OfType(DefinitionTypes.Event).Where(evt => evt.Json.GetProperty("kind").GetString() == "check"))
+        {
+            if (definition.Json.TryGetProperty("member", out JsonElement member) && member.ValueKind == JsonValueKind.String && member.GetString() == "choose")
+            {
+                Error(definition, "event.check", "$.member", "member \"choose\" waits for the player to choose, and this module set leaves out the choices domain; name a member, or \"selected\".");
+            }
+        }
+    }
+
     private void CheckCampaigns()
     {
         foreach (Definition variable in _rules.Variables.Values.Concat(_rules.AreaVariables.Values))

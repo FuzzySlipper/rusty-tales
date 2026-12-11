@@ -136,6 +136,51 @@ public sealed class CampaignTests
     }
 
     [Fact]
+    public void ACampaignRunsWithoutTheChoicesDomainAndAMemberChoiceNeedsIt()
+    {
+        using TempModules modules = new();
+        Rules.WriteSmallRuleset(modules);
+        modules.Module("art", "assets");
+        modules.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order", "starting": { "warrior": { "gold": "5" } } }""");
+        modules.Write("rules/folk.json", """{ "type": "race", "id": "folk", "name": "Folk", "classes": ["warrior"] }""");
+        modules.Write("rules/luck.json", """{ "type": "check", "id": "luck", "name": "Luck", "roll": "1d20", "target": "10", "succeeds": "at-least" }""");
+        string campaign = modules.Module("tale", "campaign", requires: $"{Require("rules", "*")}, {Require("art", "*")}");
+        modules.Write("tale/hall.json", """{ "type": "area", "id": "hall", "name": "Hall", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } }""");
+        modules.Write("tale/campaign.json", """{ "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 } }""");
+        DomainRegistry noChoices = DomainRegistry.Build(
+            [.. TalesDomains.BuiltIn.Where(domain => domain is not ChoicesDomain)],
+            TalesDomains.DefaultWorld);
+
+        // Without the domain there are no menu or pay kinds, no choose and no choice section, and the party explores.
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root], domains: noChoices);
+        Assert.Empty(set.Diagnostics);
+        Assert.DoesNotContain(noChoices.Kinds, kind => kind.Shape.Name is "menu" or "pay");
+        List<Character> party = ShopTests.Party(modules, campaign, set);
+        CampaignRunner runner = new(set.Rules!, CampaignRunner.NewState(set.Rules!, set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!, party, 1));
+        runner.Begin(DeterministicRandom.Shared);
+        Assert.Contains(runner.Execute("forward", DeterministicRandom.Shared), fact => fact is MovedFact);
+        Assert.Contains(runner.Execute("choose 1", DeterministicRandom.Shared), fact => fact is RefusedFact);
+        Assert.Empty(runner.Choices.Options());
+        string saved = SaveFile.ToJson(runner.State, set);
+        using (JsonDocument doc = JsonDocument.Parse(saved))
+        {
+            Assert.False(doc.RootElement.GetProperty("sections").TryGetProperty("choice", out _));
+        }
+
+        List<ModuleDiagnostic> problems = [];
+        CampaignState resumed = SaveFile.Read(System.Text.Encoding.UTF8.GetBytes(saved), "save.json", set, problems)!;
+        Assert.Empty(problems);
+        Assert.Equal(saved, SaveFile.ToJson(resumed, set));
+
+        // A check that waits for the player to choose its member needs the domain; one that names its member doesn't.
+        modules.Write("tale/trap.json", """{ "type": "event", "id": "trap", "kind": "check", "check": "rules:luck", "member": "choose" }""");
+        Assert.Contains(ModuleLoader.Load(campaign, [modules.Root], domains: noChoices).Diagnostics, problem => problem.Rule == "event.check" && problem.JsonPath == "$.member");
+        Assert.Empty(ModuleLoader.Load(campaign, [modules.Root]).Diagnostics);
+        modules.Write("tale/trap.json", """{ "type": "event", "id": "trap", "kind": "check", "check": "rules:luck", "member": 1 }""");
+        Assert.Empty(ModuleLoader.Load(campaign, [modules.Root], domains: noChoices).Diagnostics);
+    }
+
+    [Fact]
     public void SampleCryptPlaysFromStartToFinish()
     {
         using TempModules scratch = new();

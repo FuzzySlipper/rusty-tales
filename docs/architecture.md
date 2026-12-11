@@ -538,6 +538,17 @@ The fight itself, its rows and reach, is `Combat/`'s. Without the domain a
 set may not use wandering encounters or camp ambushes (`area.wandering`,
 `event.rest`), and `PendingCombat` is always null.
 
+An event chain's choices are `ChoicesDomain` in `Domains/Events/`. `Choices`
+opens the `menu` event kind and answers `choose <n>`: a menu's option, or the
+member who makes a check or pays when the event's member is "choose"
+(`Choices.Options()` numbers them for the hosts). `Payments` runs the `pay`
+event kind. The domain saves the `choice` section (version 1: at most one of
+`menu`, `check` and `pay`); an event that is gone or of another kind is
+dropped with a warning. The refusal while a choice waits stays in the
+runner's `Execute`, not a gate, because a gate lets `leave` through. Without
+the domain a set may not have a check whose member is "choose"
+(`event.check`).
+
 The party and its characters are `PartyDomain` in `Domains/Party/`.
 `PartyMembers` runs the `join` and `dismiss` event kinds and the `reorder` and
 `view <member>` commands; `Advancement` runs the `experience`, `milestone` and
