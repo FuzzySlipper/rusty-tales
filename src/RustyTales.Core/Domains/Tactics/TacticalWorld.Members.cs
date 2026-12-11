@@ -5,6 +5,7 @@ using RustyTales.Core.Definitions;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Random;
 using RustyTales.Core.Rules;
+using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains.Tactics;
 
@@ -74,16 +75,16 @@ internal sealed partial class TacticalWorld
     /// <paramref name="struck"/> is hit by <paramref name="source"/> (a timed action or a
     /// projectile event): its hit operations run on the member struck, then its on_hit
     /// event, with <see cref="TacticsTargeting.Struck"/> naming the body struck. The blow
-    /// comes from (<paramref name="fromX"/>, <paramref name="fromY"/>): the striking body's
-    /// cell, or the cell a projectile entered from. The member struck is the blow's cast
-    /// through the body's formation board (<see cref="StruckMember(TacticalBody, int, int)"/>);
-    /// without one, its first standing member, in the order the body lists them. A monster member the hit leaves down falls, and when the
-    /// last falls the body is defeated.
+    /// comes from the world point <paramref name="from"/> (<see cref="BlowFrom"/>). The member
+    /// struck is the blow's cast through the body's formation board
+    /// (<see cref="StruckMember(TacticalBody, BoardPoint)"/>); without one, its first standing
+    /// member, in the order the body lists them. A monster member the hit leaves down falls,
+    /// and when the last falls the body is defeated.
     /// </summary>
-    private void Hit(TacticalBody struck, Definition source, Actor? by, long? projectile, int fromX, int fromY)
+    private void Hit(TacticalBody struck, Definition source, Actor? by, long? projectile, BoardPoint from)
     {
         BodyPlacement placement = PlacementOf(struck);
-        Actor? hitActor = StruckMember(struck, fromX, fromY);
+        Actor? hitActor = StruckMember(struck, from);
         Character? member = hitActor?.Member;
         Actor? fighter = hitActor?.Fighter is not null ? hitActor : null;
         string? memberName = member?.Name ?? (fighter is not null && placement.Members.Count > 1 ? fighter.Name : null);

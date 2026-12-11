@@ -102,21 +102,21 @@ seed 1
   Hale's Spear: recovery (4550-4800 ms).
   Brigand 2's Cudgel: commit (4800-4800 ms).
   Brigand 2's Cudgel: effect (4800-4850 ms).
-  Brigand 2 strikes Hale of The spear line at [4, 1] at 4800 ms.
-  Hale loses 1 hit points (19 left).
+  Brigand 2 strikes Pike of The spear line at [4, 1] at 4800 ms.
+  Pike loses 1 hit points (19 left).
   Hale finishes Spear at 4800 ms.
   Brigand 2's Cudgel: recovery (4850-5450 ms).
   Brigand 3's Cudgel: commit (4900-4900 ms).
   Brigand 3's Cudgel: effect (4900-4950 ms).
   Brigand 3 strikes Hale of The spear line at [4, 1] at 4900 ms.
-  Hale loses 1 hit points (18 left).
+  Hale loses 1 hit points (19 left).
 > members
   Members at 4940 ms:
   Brigand 1 (brigands.1) of Brigands at 0,-1: hp 0/2; down
   Brigand 2 (brigands.2) of Brigands at -1,0: hp 2/2
   Brigand 3 (brigands.3) of Brigands at 1,0: hp 2/2
-  Hale (Hale) of The spear line: hp 18/20
-  Pike (Pike) of The spear line: hp 20/20
+  Hale (Hale) of The spear line: hp 19/20
+  Pike (Pike) of The spear line: hp 19/20
   Rook (Rook) of The spear line: hp 20/20
   defeated here: bandit
 > act spear pike
@@ -150,8 +150,8 @@ seed 1
   Rook finishes Spear at 6040 ms.
 > members
   Members at 6540 ms:
-  Hale (Hale) of The spear line: hp 18/20
-  Pike (Pike) of The spear line: hp 20/20
+  Hale (Hale) of The spear line: hp 19/20
+  Pike (Pike) of The spear line: hp 19/20
   Rook (Rook) of The spear line: hp 20/20
   defeated here: bandit, brigands
 > bodies

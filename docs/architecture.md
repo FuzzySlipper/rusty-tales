@@ -697,8 +697,9 @@ avatar, has no board and none of this.
   `change`, it commits at once.
 - Blows are lines through the board (`BoardCast.Cast`, the one function that
   chooses a blow's line; `PartyFormation.Struck`). A hit on a body comes from
-  a world point (the centre of the striking body's cell, or of the cell a
-  projectile entered from), which `StruckMember` converts into the body's
+  a world point (`TacticalWorld.BlowFrom`: the striking member's own point
+  on its body's board, or its body's cell centre without one, or the centre
+  of the cell a projectile entered from), which `StruckMember` converts into the body's
   local frame; the line runs from there through the group's centre and on
   out of the board, stepped by `GridSearch.LineCells`. The cast passes empty
   positions and holders who can't be struck (out of the fight, or

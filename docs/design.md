@@ -1154,9 +1154,9 @@ group's is the formation its placement names, its members taking positions
 in fill order, and the same casts, depth and hook serve both.
 
 One rule says where blows land: a blow is a line through the board. It runs
-from where the blow comes from (the centre of the striking body's cell, or
-of the cell a shot entered from; an attacking member's own point once
-groups' members stand on boards) to the struck group's centre and on until
+from where the blow comes from (the striking member's own point on its
+group's board, or its body's cell centre when it stands on none; for a shot,
+the centre of the cell it entered from) to the struck group's centre and on until
 it leaves the board, both in the struck group's local coordinates, stepped
 as the targeting line is (`GridSearch.LineCells`: where it runs exactly
 between two positions, both). It passes positions that are empty or whose

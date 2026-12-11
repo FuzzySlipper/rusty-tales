@@ -129,13 +129,36 @@ internal sealed partial class TacticalWorld
         return (shape, holders);
     }
 
-    /// <inheritdoc cref="StruckMember(TacticalBody, BoardPoint)"/>
-    internal Actor? StruckMember(TacticalBody body, int fromX, int fromY) => StruckMember(body, new BoardPoint(fromX, fromY));
+    /// <summary>
+    /// Where a blow comes from, as a world point: the cell <paramref name="cell"/> it came out
+    /// of (the striking body's, or the one a shot entered from), and when that is the striking
+    /// body's own cell, <paramref name="by"/>'s own point on its body's formation board. This
+    /// is the one place that chooses a blow's source; the line from it is
+    /// <see cref="BoardCast.Cast"/>.
+    /// </summary>
+    internal BoardPoint BlowFrom(Actor? by, (int X, int Y) cell)
+    {
+        if (by is null || (by.Body.X, by.Body.Y) != cell)
+        {
+            return new BoardPoint(cell.X, cell.Y);
+        }
+
+        if (PlacementOf(by.Body).Party && PartyFormation.Of(_context) is PartyFormation formation)
+        {
+            return formation.Shape.Frame(cell.X, cell.Y, by.Body.Facing).ToWorld(PositionOf(by));
+        }
+
+        if (GroupBoard(by.Body) is (FormationShape shape, _))
+        {
+            return shape.Frame(cell.X, cell.Y, by.Body.Facing).ToWorld(PositionOf(by));
+        }
+
+        return new BoardPoint(cell.X, cell.Y);
+    }
 
     /// <summary>
     /// The member a hit on <paramref name="body"/> coming from the world point
-    /// <paramref name="from"/> strikes (the centre of the striking body's cell, or of the cell a
-    /// shot entered from): the blow's cast through the body's formation board, standing in its
+    /// <paramref name="from"/> strikes (<see cref="BlowFrom"/>): the blow's cast through the body's formation board, standing in its
     /// cell and facing its way (asking tactics.screen); the party's board is the campaign's
     /// formation, a monster group's its placement's. Without a board, the first member
     /// standing, in the order the body lists them; none for a body that acts as itself.

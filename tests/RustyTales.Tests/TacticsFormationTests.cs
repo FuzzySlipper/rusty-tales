@@ -308,6 +308,21 @@ public sealed class TacticsFormationTests
     }
 
     [Fact]
+    public void AnApproachWhoseLineCrossesNoPositionIsExposedThoughSomeoneNearItIsStruck()
+    {
+        // The rows' positions stand either side of the centre line x 0: a blow from straight
+        // ahead crosses none of them, so that approach is exposed, while the holder nearest the
+        // line is still the one struck. A blow from the front-right diagonal enters at 1,0, held.
+        (_, CampaignRunner runner) = TacticsMovementTests.Start(Crawler);
+        FormationFact fact = Assert.Single(runner.Execute("formation", DeterministicRandom.Shared).OfType<FormationFact>());
+        FormationFact.Approach ahead = fact.Coverage.Single(approach => approach is { X: 0, Y: -1 });
+        Assert.True(ahead.Exposed);
+        Assert.Equal("Ada", ahead.Member);
+        FormationFact.Approach diagonal = fact.Coverage.Single(approach => approach is { X: 1, Y: -1 });
+        Assert.False(diagonal.Exposed);
+    }
+
+    [Fact]
     public void TheCastPassesAMemberWhoCantBeStruckAndReachesPastThem()
     {
         // Brom behind Ada at -1,1: a blow from straight ahead crosses nobody on the line x 0 and

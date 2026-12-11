@@ -258,7 +258,7 @@ internal sealed partial class TacticalWorld
         {
             if (Struck(x, y, self.Id, target.Id) is TacticalBody struck)
             {
-                Hit(struck, action.Definition, actor, null, self.X, self.Y);
+                Hit(struck, action.Definition, actor, null, BlowFrom(actor, (self.X, self.Y)));
                 return;
             }
         }

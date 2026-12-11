@@ -1,6 +1,8 @@
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 
+using RustyTales.Sdk;
+
 namespace RustyTales.Core.Domains.Tactics;
 
 /// <summary>
@@ -100,8 +102,8 @@ internal sealed partial class TacticalWorld
             Actor? by = shot.Body is string body && Body(body) is TacticalBody shooter
                 ? ActorsOf(shooter).FirstOrDefault(actor => actor.Id == shot.Actor)
                 : null;
-            (int fromX, int fromY) = shot.Next >= 2 ? shot.Path[shot.Next - 2] : (shot.FromX, shot.FromY);
-            Hit(struck, source, by, shot.Id, fromX, fromY);
+            (int X, int Y) entered = shot.Next >= 2 ? shot.Path[shot.Next - 2] : (shot.FromX, shot.FromY);
+            Hit(struck, source, by, shot.Id, BlowFrom(by, entered));
             return;
         }
 
