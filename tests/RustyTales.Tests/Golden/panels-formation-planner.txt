@@ -85,3 +85,69 @@ seed 1
   exposed from: 0,-1, 1,-1, 1,1, 0,1, -1,1, -1,-1
 [exit 0]
 
+$ tales play --campaign tactics-skirmish --modules . --modules modules --seed 1 --script tests/RustyTales.Tests/Fixtures/scripts/tactics-formation-roles.script
+seed 1
+  The party is in Hedge field at [0, 1], facing east.
+> formation
+  Formation Command line (x to the right, y toward the rear):
+  y 0: -1,0 left Hale | 0,0 commander Rook | 1,0 right Pike
+  y 1: 0,1 standard -
+  a blow from 0,-1 Rook, 1,-1 Pike, 1,0 Pike, 1,1 Pike, 0,1 Rook, -1,1 Hale, -1,0 Hale, -1,-1 Hale
+  exposed from: 0,1
+> formation place Hale 0,0
+  Formation Command line, draft (x to the right, y toward the rear):
+  y 0: -1,0 left Rook | 0,0 commander Hale | 1,0 right Pike
+  y 1: 0,1 standard -
+  a blow from 0,-1 Hale, 1,-1 Pike, 1,0 Pike, 1,1 Pike, 0,1 Hale, -1,1 Rook, -1,0 Rook, -1,-1 Rook
+  exposed from: 0,1
+  moves: Hale -1,0 -> 0,0, Rook 0,0 -> -1,0
+> formation cancel
+  Formation Command line (x to the right, y toward the rear):
+  y 0: -1,0 left Hale | 0,0 commander Rook | 1,0 right Pike
+  y 1: 0,1 standard -
+  a blow from 0,-1 Rook, 1,-1 Pike, 1,0 Pike, 1,1 Pike, 0,1 Rook, -1,1 Hale, -1,0 Hale, -1,-1 Hale
+  exposed from: 0,1
+> formation place Hale 0,0
+  Formation Command line, draft (x to the right, y toward the rear):
+  y 0: -1,0 left Rook | 0,0 commander Hale | 1,0 right Pike
+  y 1: 0,1 standard -
+  a blow from 0,-1 Hale, 1,-1 Pike, 1,0 Pike, 1,1 Pike, 0,1 Hale, -1,1 Rook, -1,0 Rook, -1,-1 Rook
+  exposed from: 0,1
+  moves: Hale -1,0 -> 0,0, Rook 0,0 -> -1,0
+> formation place Pike 0,1
+  Formation Command line, draft (x to the right, y toward the rear):
+  y 0: -1,0 left Rook | 0,0 commander Hale | 1,0 right -
+  y 1: 0,1 standard Pike
+  a blow from 0,-1 Hale, 1,-1 Hale, 1,0 Hale, 1,1 Pike, 0,1 Pike, -1,1 Rook, -1,0 Rook, -1,-1 Rook
+  exposed from: 1,-1, 1,0, 1,1
+  moves: Hale -1,0 -> 0,0, Pike 1,0 -> 0,1, Rook 0,0 -> -1,0
+> formation execute
+  The party starts to re-form (Command line) at 0 ms: Hale -1,0 -> 0,0, Pike 1,0 -> 0,1, Rook 0,0 -> -1,0.
+  Hale's Re-form: windup (0-600 ms).
+  Pike's Re-form: windup (0-600 ms).
+  Rook's Re-form: windup (0-600 ms).
+> wait 900ms
+  Raider steps from [4, 1] to [3, 1] (0-450 ms).
+  Raider reaches [3, 1] at 450 ms.
+  Raider steps from [3, 1] to [3, 0] (460-910 ms).
+  Hale's Re-form: commit (600-600 ms).
+  Hale's Re-form: effect (600-600 ms).
+  Hale's Re-form: recovery (600-800 ms).
+  Pike's Re-form: commit (600-600 ms).
+  Pike's Re-form: effect (600-600 ms).
+  Pike's Re-form: recovery (600-800 ms).
+  Rook's Re-form: commit (600-600 ms).
+  Rook's Re-form: effect (600-600 ms).
+  The party has re-formed (Command line) at 600 ms: Hale -1,0 -> 0,0, Pike 1,0 -> 0,1, Rook 0,0 -> -1,0.
+  Rook's Re-form: recovery (600-800 ms).
+  Hale finishes Re-form at 800 ms.
+  Pike finishes Re-form at 800 ms.
+  Rook finishes Re-form at 800 ms.
+> formation
+  Formation Command line (x to the right, y toward the rear):
+  y 0: -1,0 left Rook | 0,0 commander Hale | 1,0 right -
+  y 1: 0,1 standard Pike
+  a blow from 0,-1 Hale, 1,-1 Hale, 1,0 Hale, 1,1 Pike, 0,1 Pike, -1,1 Rook, -1,0 Rook, -1,-1 Rook
+  exposed from: 1,-1, 1,0, 1,1
+[exit 0]
+

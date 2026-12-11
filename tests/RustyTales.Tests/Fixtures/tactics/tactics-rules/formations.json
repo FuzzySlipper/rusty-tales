@@ -37,5 +37,19 @@
     "fill": [[0, -1], [1, -1], [0, 0], [-1, -1], [-1, 0], [1, 0], [0, 1], [-1, 1], [1, 1]],
     "change": "reform",
     "strikeable": "self.hp > 0"
+  },
+  {
+    "type": "formation",
+    "id": "command_line",
+    "name": "Command line",
+    "positions": [
+      { "at": [-1, 0], "label": "left" },
+      { "at": [0, 0], "label": "commander", "roles": ["commander"] },
+      { "at": [1, 0], "label": "right" },
+      { "at": [0, 1], "label": "standard", "roles": ["standard_bearer"] }
+    ],
+    "fill": [[-1, 0], [1, 0], [0, 0], [0, 1]],
+    "change": "reform",
+    "strikeable": "self.hp > 0"
   }
 ]

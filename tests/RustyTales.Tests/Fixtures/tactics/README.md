@@ -63,4 +63,7 @@ over the `formation` slice. Its board shows the positions by coordinate, a
 member picked and placed on a position sends `formation place <member>
 <x,y>`, a second board shows who a blow from each side strikes and which
 approaches are exposed, as the domain reports them, and its buttons send
-`formation preview`, `execute` and `cancel` (F opens it).
+`formation preview`, `execute` and `cancel` (F opens it). A role goes with
+its position: `command_line` (in `formations.json`) has a commander position
+that isn't fixed, and the planner's tests stand the skirmish's squad in it to
+give Hale the commander's role by placing him there.

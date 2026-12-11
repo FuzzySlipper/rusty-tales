@@ -1,4 +1,5 @@
 import { element, button, selectBox, fill, picture } from '../dom.js';
+import { child, display, holds, keyMatches, pressCell, read, scope, shown, template, walk } from './panelBinding.js';
 
 /**
  * Module panels: the `panel` definitions modules declare (`tales schema panel`),
@@ -145,104 +146,6 @@ export function createModulePanels(send, ui) {
 
 function panelBody(id) {
   return [...document.querySelectorAll('[data-panel]')].find((node) => node.getAttribute('data-panel') === id) ?? null;
-}
-
-/* ---------- binding ---------- */
-
-/** A place to read paths from: the row or cell being drawn, its parents, the panel's source and the held names. */
-function scope(root, names) {
-  return { item: undefined, parent: null, root, names };
-}
-
-function child(parent, item) {
-  return { item, parent, root: parent.root, names: parent.names };
-}
-
-function walk(value, segments) {
-  let at = value;
-  for (const segment of segments) {
-    if (at === undefined || at === null || typeof at !== 'object') {
-      return undefined;
-    }
-    at = at[segment];
-  }
-  return at;
-}
-
-/** The value at a path: $.x from the source; name.x from a held pick, choice or input; else the innermost row or cell that has it, then the source. */
-function read(path, from) {
-  const trimmed = path.trim();
-  if (trimmed === '$') {
-    return from.root;
-  }
-  if (trimmed.startsWith('$.')) {
-    return walk(from.root, trimmed.slice(2).split('.'));
-  }
-  const segments = trimmed.split('.');
-  if (Object.prototype.hasOwnProperty.call(from.names, segments[0])) {
-    return walk(from.names[segments[0]], segments.slice(1));
-  }
-  for (let at = from; at; at = at.parent) {
-    if (at.item !== undefined && at.item !== null && typeof at.item === 'object' && segments[0] in at.item) {
-      return walk(at.item, segments);
-    }
-  }
-  return walk(from.root, segments);
-}
-
-function present(value) {
-  return !(value === undefined || value === null || value === false || value === 0 || value === '' || (Array.isArray(value) && value.length === 0));
-}
-
-function holds(condition, from) {
-  const text = condition.trim();
-  return text.startsWith('!') ? !present(read(text.slice(1), from)) : present(read(text, from));
-}
-
-function shown(control, from) {
-  return !control.when || holds(control.when, from);
-}
-
-function display(value) {
-  if (value === undefined || value === null) {
-    return '';
-  }
-  if (typeof value === 'number') {
-    return Number.isInteger(value) ? String(value) : String(Math.round(value * 100) / 100);
-  }
-  if (typeof value === 'object') {
-    return Array.isArray(value) ? String(value.length) : '';
-  }
-  return String(value);
-}
-
-/** Text with its braces read; missing says a binding read nothing. */
-function template(text, from) {
-  let missing = false;
-  const result = (text ?? '').replace(/\{([^{}]*)\}/g, (_, path) => {
-    const shownValue = display(read(path, from));
-    if (shownValue === '') {
-      missing = true;
-    }
-    return shownValue;
-  });
-  return { text: result, missing };
-}
-
-function keyMatches(spec, event) {
-  if (!spec) {
-    return false;
-  }
-  const parts = spec.split('+');
-  const name = parts.pop();
-  const shift = parts.some((part) => part.toLowerCase() === 'shift');
-  if (shift !== event.shiftKey && name.length === 1) {
-    return false;
-  }
-  if (shift && !event.shiftKey) {
-    return false;
-  }
-  return name.length === 1 ? event.key.toLowerCase() === name.toLowerCase() : event.key === name;
 }
 
 /* ---------- controls ---------- */
@@ -438,40 +341,42 @@ function grid(control, from, draw, path) {
       const detail = data && control.detail ? template(control.detail, here).text : '';
       const isPicked = picked !== undefined && picked.row === r && picked.col === c;
       const filled = Boolean(data && label);
-      const placing = { ...here, names: { ...here.names, from: picked, to: cell } };
-      const place = control.place && picked && !isPicked && (!control.place.enabled || holds(control.place.enabled, placing))
-        ? template(control.place.command, placing)
-        : null;
-      const tip = place && !place.missing
-        ? `${template(control.place.label ?? 'Place', placing).text}: ${place.text}`
-        : control.tip && data ? template(control.tip, here).text : '';
+      const confirmKey = `${path}.c${r}.${c}`;
+      const press = pressCell(control, here, { picked, cell, filled, confirming: draw.state.confirming, key: confirmKey });
+      const placing = press.kind === 'send' || press.kind === 'ask';
+      const asking = press.kind === 'send' && press.asked;
+      const tip = asking
+        ? `${press.question} Press again to confirm.`
+        : placing ? `${press.label}: ${press.command}` : control.tip && data ? template(control.tip, here).text : '';
       const content = [
         element('span', {}, label || (data ? '' : template(control.empty ?? '·', here).text)),
+        asking ? element('small', { class: 'gb-mp-ask' }, `${press.question} Press again to confirm.`) : '',
         ...(data ? badges(control, here) : []),
         detail ? element('small', {}, detail) : '',
       ];
-      const classes = `gb-mp-cell${data ? '' : ' gb-mp-empty'}${isPicked ? ' gb-mp-picked' : ''}${place && !place.missing ? ' gb-mp-target' : ''}`;
+      const classes = `gb-mp-cell${data ? '' : ' gb-mp-empty'}${isPicked ? ' gb-mp-picked' : ''}${placing ? ' gb-mp-target' : ''}`;
       if (!control.pick) {
         board.append(element('div', { class: classes, role: 'gridcell', title: tip }, ...content));
         continue;
       }
       const node = button('', () => {
-        if (isPicked) {
+        delete draw.state.confirming;
+        if (press.kind === 'unpick') {
           delete draw.state.names[control.pick];
-          draw.refresh();
-        } else if (place && !place.missing) {
+        } else if (press.kind === 'ask') {
+          draw.state.confirming = confirmKey;
+        } else if (press.kind === 'send') {
           delete draw.state.names[control.pick];
-          draw.play(place.text);
-          draw.refresh();
-        } else if (filled) {
+          draw.play(press.command);
+        } else if (press.kind === 'pick') {
           draw.state.names[control.pick] = cell;
-          draw.refresh();
         }
+        draw.refresh();
       }, {
         class: classes,
         role: 'gridcell',
         'aria-selected': String(isPicked),
-        'data-focus-key': `${path}.c${r}.${c}`,
+        'data-focus-key': confirmKey,
         'data-cell': '',
         title: tip,
       });

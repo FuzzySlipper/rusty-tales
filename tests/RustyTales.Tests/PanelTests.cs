@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json.Nodes;
 using RustyTales.Cli;
 using RustyTales.Core.Campaigns;
@@ -45,9 +46,58 @@ public sealed class PanelTests
     {
         using TempModules scratch = new();
         string fixtures = TacticsMovementTests.Fixtures;
+        // The second run gives the commander's role by placing a member on its position, in a squad
+        // standing in the command line, whose commander position isn't fixed.
+        TacticsMovementTests.CopyFixtures(scratch);
+        string commandLine = CommandLineSkirmish(scratch);
         Golden.Verify("panels-formation-planner.txt", CliTranscript.Run(scratch.Root,
             ["module", "validate", Path.Combine(fixtures, "tactics-rules")],
-            ["play", "--campaign", Path.Combine(fixtures, "tactics-skirmish"), "--modules", fixtures, "--seed", "1", "--script", CampaignTests.Script("tactics-formation-planner.script")]));
+            ["play", "--campaign", Path.Combine(fixtures, "tactics-skirmish"), "--modules", fixtures, "--seed", "1", "--script", CampaignTests.Script("tactics-formation-planner.script")],
+            ["play", "--campaign", commandLine, "--modules", ".", "--modules", Path.Combine(Rules.RepositoryRoot, "modules"), "--seed", "1", "--script", CampaignTests.Script("tactics-formation-roles.script")]));
+    }
+
+    [Fact]
+    public void The_formation_planner_gives_a_role_by_placing_a_member_on_its_position()
+    {
+        using TempModules scratch = new();
+        TacticsMovementTests.CopyFixtures(scratch);
+        (_, CampaignRunner runner) = TacticsMovementTests.Start(CommandLineSkirmish(scratch), scratch.Root);
+        CampaignContext context = new(runner, null, []);
+        Assert.Equal("Rook", Holder(runner, context, "commander"));
+
+        // The lines the planner sends: Hale picked and placed on the commander position, then executed.
+        runner.Execute("formation place Hale 0,0", RustyTales.Kernel.Random.DeterministicRandom.Shared);
+        Assert.Equal("Hale", Holder(runner, context, "commander"));
+        Assert.True(runner.Rules.Domains.Slices.Single(slice => slice.Key == "formation").Project(context)!["draft"]!.GetValue<bool>());
+        runner.Execute("formation cancel", RustyTales.Kernel.Random.DeterministicRandom.Shared);
+        Assert.Equal("Rook", Holder(runner, context, "commander"));
+
+        runner.Execute("formation place Hale 0,0", RustyTales.Kernel.Random.DeterministicRandom.Shared);
+        runner.Execute("formation execute", RustyTales.Kernel.Random.DeterministicRandom.Shared);
+        runner.Execute("wait 900ms", RustyTales.Kernel.Random.DeterministicRandom.Shared);
+        JsonNode committed = runner.Rules.Domains.Slices.Single(slice => slice.Key == "formation").Project(context)!;
+        Assert.False(committed["draft"]!.GetValue<bool>());
+        Assert.Equal("Hale", Holder(runner, context, "commander"));
+    }
+
+    /// <summary>Who holds the position carrying <paramref name="role"/>, as the formation slice the planner reads reports it.</summary>
+    private static string? Holder(CampaignRunner runner, CampaignContext context, string role)
+    {
+        JsonNode formation = runner.Rules.Domains.Slices.Single(slice => slice.Key == "formation").Project(context)!;
+        JsonNode position = formation["positions"]!.AsArray().Single(position => position!["roles"]!.AsArray().Any(entry => entry!.GetValue<string>() == role))!;
+        return position["member"]?.GetValue<string>();
+    }
+
+    /// <summary>The skirmish copied into <paramref name="scratch"/>, its squad standing in the command line.</summary>
+    private static string CommandLineSkirmish(TempModules scratch)
+    {
+        string campaign = Path.Combine(scratch.Root, "tactics-skirmish");
+        string file = Path.Combine(campaign, "campaign.json");
+        JsonArray definitions = JsonNode.Parse(File.ReadAllText(file))!.AsArray();
+        JsonObject definition = definitions.OfType<JsonObject>().Single(entry => (string?)entry["type"] == "campaign");
+        definition["formation"] = "tactics-rules:command_line";
+        File.WriteAllText(file, definitions.ToJsonString());
+        return campaign;
     }
 
     [Fact]
@@ -68,6 +118,27 @@ public sealed class PanelTests
         Assert.Equal("Pike", corner["member"]!.GetValue<string>());
         Assert.Contains(formation["coverage"]!.AsArray(), approach => approach!["from"]!.ToJsonString() == "[1,-1]" && approach["exposed"]!.GetValue<bool>());
         Assert.Contains(formation["moves"]!.AsArray(), move => move!["member"]!.GetValue<string>() == "Pike" && move["to"]!.GetValue<string>() == "-1,-1");
+    }
+
+    [Fact]
+    public void A_board_cell_press_sends_its_place_only_once_asked_and_while_its_conditions_hold()
+    {
+        // The renderer's binding and cell presses are plain JavaScript (src/ui/panels/panelBinding.js),
+        // checked by Node, which the script tier's compiler needs anyway.
+        ProcessStartInfo start = new("node")
+        {
+            WorkingDirectory = Rules.RepositoryRoot,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        start.ArgumentList.Add("--test");
+        start.ArgumentList.Add("--test-reporter=tap");
+        start.ArgumentList.Add(Path.Combine("tests", "ui", "panelBinding.test.mjs"));
+        using Process node = Process.Start(start)!;
+        string output = node.StandardOutput.ReadToEnd() + node.StandardError.ReadToEnd();
+        node.WaitForExit();
+        Assert.True(node.ExitCode == 0, output);
+        Assert.Contains("# fail 0", output, StringComparison.Ordinal);
     }
 
     [Fact]

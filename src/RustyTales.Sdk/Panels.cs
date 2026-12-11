@@ -89,7 +89,7 @@ public static partial class Panels
             new("tip", new TextKind(), false, "A cell's tooltip."),
             Badges,
             new("pick", new TextKind(), false, "The name a picked cell's fields read as ({name.field}), as for a list; arrow keys move over the board and Enter picks and places. Only a cell whose label reads something can be picked."),
-            new("place", Action, false, "The button that places the picked cell on another: its command reads the picked cell as {from.field} and the other as {to.field}, empty or not, such as \"formation place {from.member} {to.at.0},{to.at.1}\", and so do its enabled and label. Pressing Enter (or clicking) on a second cell sends it."),
+            new("place", Action, false, "The button that places the picked cell on another: its command reads the picked cell as {from.field} and the other as {to.field}, empty or not, such as \"formation place {from.member} {to.at.0},{to.at.1}\", and so do its when, enabled, label and confirm. Pressing Enter (or clicking) on a second cell sends it, while its when and enabled hold; with confirm, the first press asks and the second sends."),
             new("rows_label", new TextKind(), false, "Text drawn at the left of each row, reading {row}, such as \"Rank {row}\"."),
             new("cols_label", new TextKind(), false, "Text drawn above each column, reading {col}."),
         ], """{ "kind": "grid", "cells": "positions", "row": "at.1", "col": "at.0", "label": "{member}", "detail": "{label}", "pick": "slot", "place": { "label": "Move here", "command": "formation place {from.member} {to.at.0},{to.at.1}", "enabled": "to.at" } }"""),

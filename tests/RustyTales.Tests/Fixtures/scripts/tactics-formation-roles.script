@@ -1,0 +1,13 @@
+# A role goes with its position: the formation planner gives Hale the
+# commander's role by placing him on the commander position (0,0), which
+# isn't fixed in the command line, and Rook, who held it, takes Hale's place.
+# The draft carries the change until it is executed; cancel leaves Rook in
+# command, and the second plan is executed on the clock.
+formation
+formation place Hale 0,0
+formation cancel
+formation place Hale 0,0
+formation place Pike 0,1
+formation execute
+wait 900ms
+formation
