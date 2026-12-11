@@ -112,6 +112,63 @@ public sealed class TacticsMovementTests
     }
 
     [Fact]
+    public void AnEventRightAfterLoadingHappensWhenItWouldHaveWithoutTheLoad()
+    {
+        // An interactable cell knocks the skeleton back: the first command after loading runs it.
+        using TempModules modules = new();
+        string crawler = CopyFixtures(modules);
+        string crypt = Path.Combine(crawler, "crypt.json");
+        File.WriteAllText(crypt, File.ReadAllText(crypt).Replace(
+            "{ \"at\": [2, 0], \"event\": \"gust\" },",
+            "{ \"at\": [2, 0], \"event\": \"gust\" },\n      { \"at\": [1, 0], \"interact\": true, \"event\": \"gust\" },",
+            StringComparison.Ordinal));
+        File.WriteAllLines(Path.Combine(modules.Root, "whole.script"), ["forward", "wait 400ms", "interact"]);
+        File.WriteAllLines(Path.Combine(modules.Root, "first.script"), ["forward", "wait 400ms"]);
+        File.WriteAllLines(Path.Combine(modules.Root, "second.script"), ["interact"]);
+
+        JsonElement whole = PlayIn(modules, "--campaign", crawler, "--seed", "1", "--script", "whole.script");
+        PlayIn(modules, "--campaign", crawler, "--seed", "1", "--script", "first.script", "--save", "half.json");
+        JsonElement resumed = PlayIn(modules, "--campaign", crawler, "--load", "half.json", "--script", "second.script");
+
+        string last = Steps(whole)[^1];
+        Assert.Contains("\"start_ms\":400", last.Replace(" ", "", StringComparison.Ordinal), StringComparison.Ordinal);
+        Assert.Equal(last, Steps(resumed)[^1]);
+    }
+
+    [Fact]
+    public void ABodyNeverSharesACellItDoesntFitAndThePartyDisplacesOne()
+    {
+        // The guard starts where the party enters, and the interactable cell next to it teleports the party back.
+        using TempModules modules = new();
+        string crawler = CopyFixtures(modules);
+        string crypt = Path.Combine(crawler, "crypt.json");
+        File.WriteAllText(crypt, File.ReadAllText(crypt)
+            .Replace("\"at\": [4, 0], \"facing\": \"south\", \"route\": [[4, 0], [4, 1], [5, 1], [5, 0]]", "\"at\": [0, 0], \"facing\": \"south\"", StringComparison.Ordinal)
+            .Replace("{ \"at\": [2, 0], \"event\": \"gust\" },", "{ \"at\": [2, 0], \"event\": \"gust\" },\n      { \"at\": [1, 0], \"interact\": true, \"event\": \"home\" },", StringComparison.Ordinal)
+            .Replace("\"type\": \"tactics\",", "\"type\": \"event\", \"id\": \"home\", \"kind\": \"teleport\", \"area\": \"crypt\", \"entry\": \"stairs\" },\n  {\n    \"type\": \"tactics\",", StringComparison.Ordinal));
+        (_, CampaignRunner runner) = Start(crawler, modules.Root);
+
+        // The party holds [0, 0], so the guard waits to be placed.
+        runner.Execute("wait 20ms", DeterministicRandom.Shared);
+        SortedDictionary<string, TacticalBody> bodies = TacticsDomain.StateOf(runner.State.Domains).Areas["tactics-crawler:crypt"];
+        Assert.False(bodies.ContainsKey("guard"));
+        Assert.Equal((0, 0), (bodies["party"].X, bodies["party"].Y));
+
+        // Once the party steps away, the guard takes its place.
+        runner.Execute("forward", DeterministicRandom.Shared);
+        runner.Execute("wait 420ms", DeterministicRandom.Shared);
+        Assert.Equal((0, 0), (bodies["guard"].X, bodies["guard"].Y));
+
+        // The party is teleported back onto the guard's cell: the guard is pushed aside, never overlapped.
+        List<PlayFact> facts = [.. runner.Execute("interact", DeterministicRandom.Shared), .. runner.Execute("wait 20ms", DeterministicRandom.Shared)];
+        BodyMotionFact pushed = Assert.Single(facts.OfType<BodyMotionFact>(), fact => fact.Motion == "displaced");
+        Assert.Equal(("guard", 1, 0), (pushed.Body, pushed.To.X, pushed.To.Y));
+        Assert.Equal((0, 0), (bodies["party"].X, bodies["party"].Y));
+        Assert.Equal(4, bodies["party"].Slots.Count);
+        Assert.Equal((1, 0), (bodies["guard"].X, bodies["guard"].Y));
+    }
+
+    [Fact]
     public void TacticsDefinitionsAreCheckedWhenTheyRead()
     {
         using TempModules modules = new();
@@ -238,6 +295,13 @@ public sealed class TacticsMovementTests
             .Where(step => step.GetProperty("command").ValueKind == JsonValueKind.String)
             .Select(step => step.GetRawText())
             .ToList();
+
+    private static JsonElement PlayIn(TempModules modules, params string[] args)
+    {
+        (int code, string output) = CampaignTests.Run(modules, ["play", "--json", .. args, "--modules", modules.Root, "--modules", Path.Combine(Rules.RepositoryRoot, "modules")]);
+        Assert.True(code == 0, output);
+        return JsonDocument.Parse(output).RootElement.Clone();
+    }
 
     internal static JsonElement Play(TempModules scratch, params string[] args)
     {

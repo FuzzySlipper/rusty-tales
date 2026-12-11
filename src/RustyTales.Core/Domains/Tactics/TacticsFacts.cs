@@ -14,7 +14,8 @@ public sealed record BodyPose(int X, int Y, string Facing, IReadOnlyList<string>
 /// A body starts a motion: a step, dodge or turn, which commits at
 /// <c>StartMs + DurationMs</c> (a <see cref="BodyArrivedFact"/>) unless it is
 /// cancelled first (a <see cref="BodyCancelledFact"/>); or a knockback, which has
-/// already moved it and takes <c>DurationMs</c> to show. Times are game-clock
+/// already moved it and takes <c>DurationMs</c> to show; or <c>displaced</c>: moved
+/// aside at once (in 0 ms) from a cell the party took. Times are game-clock
 /// milliseconds.
 /// </summary>
 public sealed record BodyMotionFact(string Area, string Body, string Name, string Motion, BodyPose From, BodyPose To, long StartMs, int DurationMs) : PlayFact
@@ -37,6 +38,7 @@ public sealed record BodyMotionFact(string Area, string Body, string Name, strin
     {
         "turn" => $"{Name} turns to face {To.Facing} ({StartMs}-{StartMs + DurationMs} ms).",
         "knockback" => $"{Name} is knocked back to {To.Cell} ({StartMs}-{StartMs + DurationMs} ms).",
+        "displaced" => $"{Name} is pushed aside to {To.Cell} at {StartMs} ms.",
         _ => $"{Name} {(Motion == "dodge" ? "dodges" : "steps")} from {From.Cell} to {To.Cell} ({StartMs}-{StartMs + DurationMs} ms).",
     };
 }
@@ -54,7 +56,7 @@ public sealed record BodyArrivedFact(string Area, string Body, string Name, stri
 }
 
 /// <summary>A body's motion stopped before it committed; the body stays at <c>At</c>, where it started.</summary>
-/// <param name="Reason"><c>blocked</c> (the way closed), <c>knockback</c> or <c>moved</c> (something else moved it).</param>
+/// <param name="Reason"><c>blocked</c> (the way closed), <c>knockback</c>, <c>moved</c> (something else moved it) or <c>displaced</c> (the party took the cell it stood in or was stepping into).</param>
 public sealed record BodyCancelledFact(string Area, string Body, string Name, string Motion, BodyPose At, BodyPose Intended, string Reason, long AtMs) : PlayFact
 {
     public override string Kind => "body_cancelled";

@@ -27,6 +27,7 @@ internal sealed partial class TacticalWorld
         _context = context;
         _state = TacticsDomain.StateOf(context.State);
         _state.NowMs = nowMs;
+        _state.NowStep = context.Campaign.Clock.Step;
         Setup = setup;
         _layout = SlotLayout.For(context.Definitions, setup.Area, context.Campaign.Campaign);
         string areaId = setup.Area.QualifiedId;
@@ -312,7 +313,12 @@ internal sealed partial class TacticalWorld
             ? (motion.X > body.X ? Facing.East : Facing.West)
             : (motion.Y > body.Y ? Facing.South : Facing.North);
 
-    /// <summary>Places the bodies the area's tactics declare that aren't placed yet, in their declared order; the party body only while the party is here.</summary>
+    /// <summary>
+    /// Places the bodies the area's tactics declare that aren't placed yet, in their declared
+    /// order. A body whose starting cell has no room for it (the party stands there, or a
+    /// body that got there first) isn't placed until there is. The party body is placed
+    /// only while the party is here, where the party stands (see <see cref="Claim"/>).
+    /// </summary>
     private void Place()
     {
         foreach (BodyPlacement placement in Setup.Placements)
@@ -322,16 +328,24 @@ internal sealed partial class TacticalWorld
                 continue;
             }
 
-            if (placement.Party && !PartyHere)
+            if (placement.Party)
             {
+                if (PartyHere)
+                {
+                    TacticalBody party = new(placement.Id) { X = Campaign.X, Y = Campaign.Y, Facing = Campaign.Facing };
+                    _bodies[placement.Id] = party;
+                    party.Slots = Claim(party);
+                }
+
                 continue;
             }
 
-            TacticalBody body = new(placement.Id);
-            (body.X, body.Y) = placement.Party ? (Campaign.X, Campaign.Y) : placement.At!.Value;
-            body.Facing = placement.Party ? Campaign.Facing : placement.Facing;
-            body.Slots = (Fit(body, body.X, body.Y).Slots ?? _layout.Choose(placement.Size, [], new HashSet<string>()) ?? [_layout.Slots[0].Id]).ToList();
-            _bodies[placement.Id] = body;
+            TacticalBody body = new(placement.Id) { X = placement.At!.Value.X, Y = placement.At.Value.Y, Facing = placement.Facing };
+            if (Fit(body, body.X, body.Y).Slots is IReadOnlyList<string> slots)
+            {
+                body.Slots = slots.ToList();
+                _bodies[placement.Id] = body;
+            }
         }
     }
 
@@ -363,13 +377,80 @@ internal sealed partial class TacticalWorld
         {
             Cancel(body, "moved");
             (body.X, body.Y) = (Campaign.X, Campaign.Y);
-            body.Slots = (Fit(body, body.X, body.Y).Slots ?? _layout.Choose(party.Size, [], new HashSet<string>()) ?? body.Slots).ToList();
+            body.Slots = Claim(body);
         }
 
         if (body.Motion is null || body.Motion.Kind != "turn")
         {
             body.Facing = Campaign.Facing;
         }
+    }
+
+    /// <summary>
+    /// The slots the party body takes in its cell. The campaign decides where the party
+    /// stands, so bodies that can't share the cell with it make way, in ID order, until it
+    /// fits: a body stepping in has its step cut short, a body standing there is displaced.
+    /// </summary>
+    private List<string> Claim(TacticalBody party)
+    {
+        foreach (TacticalBody other in _bodies.Values.Where(other => other.Id != party.Id).ToList())
+        {
+            if (Fit(party, party.X, party.Y).Slots is IReadOnlyList<string> fits)
+            {
+                return fits.ToList();
+            }
+
+            if ((other.X, other.Y) == (party.X, party.Y))
+            {
+                Displace(other, party);
+            }
+            else if (other.Motion is BodyMotion motion && motion.Kind != "turn" && (motion.X, motion.Y) == (party.X, party.Y))
+            {
+                Cancel(other, "displaced");
+            }
+        }
+
+        return Fit(party, party.X, party.Y).Slots!.ToList();
+    }
+
+    /// <summary>
+    /// Moves <paramref name="body"/> at once out of the cell <paramref name="party"/> took, to
+    /// the nearest cell it can walk to and fits in (nearer first, then north, east, south,
+    /// west). With nowhere to go it leaves the area until its starting cell has room again.
+    /// </summary>
+    private void Displace(TacticalBody body, TacticalBody party)
+    {
+        Cancel(body, "displaced");
+        BodyPlacement placement = PlacementOf(body);
+        BodyPose from = body.Pose;
+        AreaMap map = _context.Runner.Map(Area);
+        HashSet<(int X, int Y)> seen = [(body.X, body.Y)];
+        Queue<(int X, int Y)> frontier = new([(body.X, body.Y)]);
+        while (frontier.Count > 0)
+        {
+            (int x, int y) = frontier.Dequeue();
+            foreach (Facing direction in new[] { Facing.North, Facing.East, Facing.South, Facing.West })
+            {
+                (int nextX, int nextY) = map.StepFrom(x, y, direction);
+                if (!_context.Runner.TacticalEdgeOpen(Area, x, y, direction, party: false) || !seen.Add((nextX, nextY)))
+                {
+                    continue;
+                }
+
+                if ((nextX, nextY) != (party.X, party.Y) && Fit(body, nextX, nextY).Slots is IReadOnlyList<string> slots)
+                {
+                    (body.X, body.Y, body.Slots) = (nextX, nextY, slots.ToList());
+                    body.WaitOrder = null;
+                    _context.Emit(new BodyMotionFact(Area.QualifiedId, body.Id, placement.Name, "displaced", from, body.Pose, NowMs, 0));
+                    return;
+                }
+
+                frontier.Enqueue((nextX, nextY));
+            }
+        }
+
+        _bodies.Remove(body.Id);
+        _context.Emit(new TextFact($"{placement.Name} is crowded out of the area."));
     }
 
     /// <summary>The slots <paramref name="body"/> would take at (x, y) among the bodies standing or arriving there, or why none fit.</summary>

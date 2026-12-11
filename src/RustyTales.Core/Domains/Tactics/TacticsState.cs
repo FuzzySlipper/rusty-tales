@@ -84,6 +84,17 @@ public sealed class TacticsState
 
     /// <summary>The game time the domain is working at (a command's step boundary, a clock step's start or a commit). Not saved: set before every use.</summary>
     internal long NowMs { get; set; }
+
+    /// <summary>The clock step (<see cref="Kernel.Clock.KernelClock.Step"/>) <see cref="NowMs"/> was set in; not saved.</summary>
+    internal long NowStep { get; set; } = -1;
+
+    /// <summary>
+    /// The game time for something that happens outside the domain's own work (an event,
+    /// a command): the time the domain is working at when it was set in this clock step
+    /// (a commit's millisecond, mid-step), else the clock's elapsed time. Neither depends
+    /// on what ran before a save, so play after loading matches play straight through.
+    /// </summary>
+    internal long Now(Kernel.Clock.KernelClock clock) => NowStep == clock.Step ? NowMs : clock.ElapsedMs;
 }
 
 /// <summary>

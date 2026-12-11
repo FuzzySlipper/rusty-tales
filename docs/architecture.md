@@ -480,6 +480,14 @@ slot count.
   A step can't start across an edge another body is crossing the other way.
 - Bodies of different factions never share a cell. Within a faction, a body
   takes free slots by the layout, keeping the slots it had when they are free.
+  A body whose starting cell has no room for it isn't placed until there is.
+  The campaign decides where the party stands, so bodies that can't share the
+  party's cell make way: a body stepping in is cut short, and a body standing
+  there is displaced to the nearest cell it can walk to and fits in.
+- An event or command outside the domain's own work reads the time with
+  `TacticsState.Now`. That is the precise millisecond the domain set in this
+  clock step, else the clock's elapsed time, so it doesn't depend on what ran
+  before a save.
 - `tactics.held` (Input phase) starts the party body's held input
   (`hold forward`). `tactics.routes` (Ai phase) starts route steps; a body
   that can't start takes a waiting place and goes before non-waiting bodies

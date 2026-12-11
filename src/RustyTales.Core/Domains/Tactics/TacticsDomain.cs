@@ -54,9 +54,9 @@ public sealed class TacticsDomain : ITalesDomain
         domain.ClockStep(new ClockStep(ClockPhase.Ai, "tactics.routes", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.Step * tick.StepMs)?.WalkRoutes()));
         domain.ClockStep(new ClockStep(ClockPhase.Actions, "tactics.act", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.Step * tick.StepMs)?.Act(tick.EndMs)));
         domain.ClockStep(new ClockStep(ClockPhase.Movement, "tactics.move", (context, tick) => TacticalWorld.Open(CampaignContext.Of(context), tick.Step * tick.StepMs)?.Move(tick.EndMs)));
-        domain.Fact("body_motion", "A body starts a step, dodge, turn or knockback: from and to (cell, facing, slots), start_ms and duration_ms in game milliseconds.");
+        domain.Fact("body_motion", "A body starts a step, dodge, turn or knockback, or is displaced (moved aside at once from the cell the party takes): from and to (cell, facing, slots), start_ms and duration_ms in game milliseconds.");
         domain.Fact("body_arrived", "A body's step, dodge or turn committed at at_ms; it stands at its new cell, facing and slots.");
-        domain.Fact("body_cancelled", "A body's motion was cut short before it committed (blocked, knockback, moved); it stays where it started.");
+        domain.Fact("body_cancelled", "A body's motion was cut short before it committed (blocked, knockback, moved, displaced); it stays where it started.");
         domain.Fact("body_blocked", "A body walking a route waits for a cell another body holds.");
         domain.Fact("bodies", "Where every body of the area stands, and what each is doing (the bodies command).");
         domain.Fact("action_phase", "An actor's timed action enters a phase (windup, commit, effect, recovery): start_ms and duration_ms in game milliseconds, and whether it is a follow-up.");
@@ -170,7 +170,7 @@ public sealed class TacticsDomain : ITalesDomain
         Facings.TryParse(DefinitionJson.Text(evt, "direction")!, out Facing direction);
         int duration = evt.Json.TryGetProperty("duration_ms", out JsonElement durationEl) ? durationEl.GetInt32() : 200;
         TacticsState state = StateOf(context.State);
-        TacticalWorld.Open(campaign, state.NowMs)?.Knockback(DefinitionJson.Text(evt, "body")!, direction, duration);
+        TacticalWorld.Open(campaign, state.Now(campaign.Campaign.Clock))?.Knockback(DefinitionJson.Text(evt, "body")!, direction, duration);
         return campaign.Next((Definition)evt, "$.next");
     }
 
@@ -182,7 +182,7 @@ public sealed class TacticsDomain : ITalesDomain
             context.Emit(new TextFact(text));
         }
 
-        if (TacticalWorld.Open(campaign, StateOf(context.State).NowMs) is TacticalWorld world && world.Body(DefinitionJson.Text(evt, "body")!) is TacticalBody body)
+        if (TacticalWorld.Open(campaign, StateOf(context.State).Now(campaign.Campaign.Clock)) is TacticalWorld world && world.Body(DefinitionJson.Text(evt, "body")!) is TacticalBody body)
         {
             world.Interrupt(body, DefinitionJson.Text(evt, "actor"), "event", evt.QualifiedId);
         }
