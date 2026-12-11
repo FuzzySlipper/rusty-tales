@@ -268,7 +268,8 @@ public sealed class SoloPlayPolishTests
         Assert.Single(mixed2.OfType<CraftFact>(), f => f.Succeeded);
 
         // `auto all` / `manual all` in combat console translates to whole-side `combat-mode`,
-        // and numeric `save 1` / `load 2` normalize to `slot-1` / `slot-2`.
+        // numeric `save 1` / `load 2` normalize to `slot-1` / `slot-2`, and
+        // `load <module:id>` is a play command a domain may take.
         using TempModules gameScratch = new();
         List<string> containers = new[] { "classic", "placeholder-art", "sample-crypt" }
             .Select(id => EngineContentTests.Pack(Path.Combine(Rules.RepositoryRoot, "modules", id), gameScratch))
@@ -285,6 +286,9 @@ public sealed class SoloPlayPolishTests
             Assert.Equal("slot-1", (string?)savePayload!["slot"]);
             Assert.True(ConsoleCommands.TryTranslate(session, "load 2", out var loadPayload, out _));
             Assert.Equal("slot-2", (string?)loadPayload!["slot"]);
+            Assert.True(ConsoleCommands.TryTranslate(session, "load volley:musket", out var domainPayload, out _));
+            Assert.Equal("play", (string?)domainPayload!["action"]);
+            Assert.Equal("load volley:musket", (string?)domainPayload["command"]);
 
             Assert.True(debug.Event("guards").Succeeded);
             Assert.True(ConsoleCommands.TryTranslate(session, "auto all", out var payload, out _));

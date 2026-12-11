@@ -71,14 +71,14 @@ internal static class ConsoleCommands
         // Session / UI / hosted commands reachable on any active screen.
         switch (verb)
         {
-            case "save" when words.Length is 1 or 2:
+            case "save" when IsSlotCommand(words):
                 payload = new JsonObject
                 {
                     ["action"] = "save",
                     ["slot"] = NormalizeSaveSlot(words.Length == 2 ? words[1] : GameCommands.DefaultSlot),
                 };
                 return true;
-            case "load" when words.Length is 1 or 2:
+            case "load" when IsSlotCommand(words):
                 payload = new JsonObject
                 {
                     ["action"] = "load",
@@ -132,6 +132,13 @@ internal static class ConsoleCommands
             ["command"] = trimmed,
         };
         return true;
+    }
+
+    // A save slot name never holds ':' and a module-qualified id always does, so
+    // `load volley:musket` passes through to a domain's own `load` command.
+    private static bool IsSlotCommand(string[] words)
+    {
+        return words.Length == 1 || (words.Length == 2 && !words[1].Contains(':'));
     }
 
     private static string NormalizeSaveSlot(string raw)
