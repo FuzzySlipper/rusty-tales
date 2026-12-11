@@ -95,7 +95,8 @@ public sealed class Creature
     /// <summary>A character's chosen features, repeats included.</summary>
     public List<Definition> Features { get; } = [];
 
-    public List<Definition> Equipment { get; } = [];
+    /// <summary>Equipped item copies; equipped() reads each copy's state.</summary>
+    public Characters.ItemList Equipment { get; } = new();
 
     /// <summary>The monster, race, classes, features, conditions and equipment whose modifiers and tags apply to this creature.</summary>
     public IEnumerable<Definition> ModifierSources()
@@ -251,7 +252,9 @@ public sealed class Creature
                     ReadList(rules, DefinitionTypes.Feature, property.Value, at, creature.Features, errors);
                     break;
                 case "equipment":
-                    ReadList(rules, DefinitionTypes.Item, property.Value, at, creature.Equipment, errors);
+                    List<Definition> equipment = [];
+                    ReadList(rules, DefinitionTypes.Item, property.Value, at, equipment, errors);
+                    creature.Equipment.AddRange(equipment);
                     break;
                 default:
                     ReadStat(rules, property, at, creature, errors);

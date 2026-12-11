@@ -651,13 +651,20 @@ public static partial class CharacterRules
     /// </summary>
     public static string? EquipmentProblem(RuleSet rules, Character character, Definition item)
     {
+        return EquipmentProblem(rules, character, ItemCopy.Default(item));
+    }
+
+    /// <summary>Why the character may not equip this copy, or null when it may; the rules may read the copy's item.state.</summary>
+    public static string? EquipmentProblem(RuleSet rules, Character character, ItemCopy copy)
+    {
+        Definition item = copy.Item;
         Creature creature = character.ToCreature();
         Evaluator evaluator = new(rules, null);
         List<Definition> refusing = [];
         foreach (Definition characterClass in creature.ClassLevels.Keys)
         {
             if (rules.TryExpression(characterClass, "$.equipment", out CompiledExpression? rule)
-                && !evaluator.Evaluate(rule!, new Scope(creature, null, Item: item)).Boolean)
+                && !evaluator.Evaluate(rule!, new Scope(creature, null, Item: copy)).Boolean)
             {
                 refusing.Add(characterClass);
             }

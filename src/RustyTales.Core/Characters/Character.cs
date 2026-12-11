@@ -357,7 +357,7 @@ public sealed class Character
         }
 
         creature.Features.AddRange(Features);
-        creature.Equipment.AddRange(Equipment);
+        creature.Equipment.AddCopies(Equipment.Copies);
         creature.Conditions.AddRange(Conditions);
         foreach ((Definition cond, Dictionary<string, decimal> vals) in ConditionValues)
         {

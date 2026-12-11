@@ -1,5 +1,6 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using RustyTales.Kernel.Expressions;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
@@ -98,8 +99,8 @@ public static class CharacterFile
             new("max", new RustyTales.Kernel.Definitions.NumberKind(), false, "Own maximum for the level track; other maxima come from data."),
         ])), true, "All track values by their shared stat IDs."),
         new("balances", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.NumberKind()), true, "Money carried, by declared currency ID; an empty object is valid when the ruleset has no currencies."),
-        new("equipment", new RustyTales.Kernel.Definitions.ListKind(new Definitions.ItemEntryKind()), true, "Equipped items (item IDs or { item, identified?, cursed?, charges? } objects). With the ruleset's slots, each sits in the first slot that takes its kind and has room, in this order."),
-        new("pack", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.OrNullKind(new Definitions.ItemEntryKind())), false, "What the character carries in their own pack, by grid cell from the first; null marks an empty cell. Entries may be item IDs or { item, identified?, cursed?, charges? } objects. A campaign with a shared pack moves these into it."),
+        new("equipment", new RustyTales.Kernel.Definitions.ListKind(new Definitions.ItemEntryKind()), true, "Equipped items (item IDs, or { item, state } objects for a copy whose state differs from its start). With the ruleset's slots, each sits in the first slot that takes its kind and has room, in this order."),
+        new("pack", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.OrNullKind(new Definitions.ItemEntryKind())), false, "What the character carries in their own pack, by grid cell from the first; null marks an empty cell. Entries are item IDs, or { item, state } objects for a copy whose state differs from its start. A campaign with a shared pack moves these into it."),
         new("spells", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ReferenceKind("spell")), false, "Known spells."),
         new("memorised", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ReferenceKind("spell")), false, "Memorised copies."),
         new("prepared", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ReferenceKind("spell")), false, "Unspent prepared copies; omit for the full plan."),
@@ -509,40 +510,28 @@ public static class CharacterFile
     /// </summary>
     internal static void WriteItemCopy(Utf8JsonWriter writer, ItemCopy copy)
     {
-        if (ItemProperties.HasDefaultState(copy))
+        if (ItemStates.Changed(copy) is not Dictionary<string, JsonElement> changed)
         {
             writer.WriteStringValue(copy.Item.QualifiedId);
             return;
         }
 
-        ItemCopy defaults = ItemCopy.Default(copy.Item);
         writer.WriteStartObject();
         writer.WriteString("item", copy.Item.QualifiedId);
-        if (copy.Identified != defaults.Identified)
+        writer.WriteStartObject("state");
+        foreach ((string key, Value value) in copy.State)
         {
-            writer.WriteBoolean("identified", copy.Identified);
-        }
-
-        if (copy.Cursed != defaults.Cursed)
-        {
-            writer.WriteBoolean("cursed", copy.Cursed);
-        }
-
-        if (copy.Charges != defaults.Charges)
-        {
-            if (copy.Charges is int charges)
+            if (changed.ContainsKey(key))
             {
-                writer.WriteNumber("charges", charges);
-            }
-            else
-            {
-                writer.WriteNull("charges");
+                ItemStates.WriteValue(writer, key, value);
             }
         }
 
         writer.WriteEndObject();
+        writer.WriteEndObject();
     }
 
+    /// <summary>Reads an item entry: an item ID, or <c>{ "item": id, "state": { key: value } }</c> for a copy not in its start state.</summary>
     internal static ItemCopy? ReadItemCopy(
         JsonElement entry,
         string at,
@@ -563,15 +552,15 @@ public static class CharacterFile
 
         if (entry.ValueKind != JsonValueKind.Object)
         {
-            error(at, "Expected an item ID or { \"item\", \"identified\"?, \"cursed\"?, \"charges\"? } object.");
+            error(at, "Expected an item ID or { \"item\", \"state\"? } object.");
             return null;
         }
 
         foreach (JsonProperty property in entry.EnumerateObject())
         {
-            if (property.Name is not ("item" or "identified" or "cursed" or "charges"))
+            if (property.Name is not ("item" or "state"))
             {
-                error($"{at}.{property.Name}", $"'{property.Name}' is not an item entry field. Fields: item, identified, cursed, charges.");
+                error($"{at}.{property.Name}", $"'{property.Name}' is not an item entry field. Fields: item, state.");
             }
         }
 
@@ -588,51 +577,22 @@ public static class CharacterFile
             return null;
         }
 
-        ItemCopy defaults = ItemCopy.Default(item);
-        bool identified = defaults.Identified;
-        if (entry.TryGetProperty("identified", out JsonElement identifiedElement))
+        if (!entry.TryGetProperty("state", out JsonElement state))
         {
-            if (identifiedElement.ValueKind is JsonValueKind.True or JsonValueKind.False)
-            {
-                identified = identifiedElement.GetBoolean();
-            }
-            else
-            {
-                error($"{at}.identified", "\"identified\" must be true or false.");
-            }
+            return ItemCopy.Default(item);
         }
 
-        bool cursed = defaults.Cursed;
-        if (entry.TryGetProperty("cursed", out JsonElement cursedElement))
+        if (state.ValueKind != JsonValueKind.Object)
         {
-            if (cursedElement.ValueKind is JsonValueKind.True or JsonValueKind.False)
-            {
-                cursed = cursedElement.GetBoolean();
-            }
-            else
-            {
-                error($"{at}.cursed", "\"cursed\" must be true or false.");
-            }
+            error($"{at}.state", "\"state\" must be an object mapping the item's state keys to values.");
+            return ItemCopy.Default(item);
         }
 
-        int? charges = defaults.Charges;
-        if (entry.TryGetProperty("charges", out JsonElement chargesElement))
-        {
-            if (chargesElement.ValueKind == JsonValueKind.Null)
-            {
-                charges = null;
-            }
-            else if (chargesElement.ValueKind == JsonValueKind.Number && chargesElement.TryGetInt32(out int count) && count >= 0)
-            {
-                charges = count;
-            }
-            else
-            {
-                error($"{at}.charges", "\"charges\" must be a nonnegative whole number.");
-            }
-        }
-
-        return new ItemCopy(item, identified, cursed, charges);
+        return ItemStates.Read(
+            item,
+            state.EnumerateObject().Select(property => new KeyValuePair<string, JsonElement>(property.Name, property.Value)),
+            $"{at}.state",
+            error);
     }
 
     private static void WriteReferences(Utf8JsonWriter writer, string name, IEnumerable<Definition> definitions)

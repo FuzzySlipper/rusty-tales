@@ -139,6 +139,15 @@ public static class OperationTypes
         ],
         """{ "op": "uncurse" }""");
 
+    public static DefinitionType SetItemState { get; } = new(
+        "set_item_state",
+        "Sets one state value of the item copy the operations run for: the copy used, in an item's use operations, or the copy worn, in its each_step operations. A copy whose item doesn't carry the key is left as it is; a copy the use consumed has none to set.",
+        [
+            new("state", new TextKind(), true, "The key: identified, cursed, charges or a declared item_state (`tales schema item_state`)."),
+            new("value", new ExpressionKind(null, Roots.Item), true, "Its new value, of the key's type; may read item.state.<key> for the copy as it stands, for example \"item.state.fuel - 1\"."),
+        ],
+        """{ "op": "set_item_state", "state": "loaded", "value": "true" }""");
+
     public static DefinitionType Summon { get; } = new(
         "summon",
         "Spawns additional monsters into the acting creature's side during combat, with deterministic IDs and initiative.",
@@ -178,7 +187,7 @@ public static class OperationTypes
         ],
         """{ "op": "alter_level", "amount": "-1" }""");
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, ApplyCondition, RemoveCondition, Identify, Uncurse, Summon, IdentifyEnemies, AlterStat, AlterLevel, Check, If, Move, Flee, GrantBudget, ReduceDamage];
+    public static IReadOnlyList<DefinitionType> All { get; } = [Damage, Heal, ApplyCondition, RemoveCondition, Identify, Uncurse, SetItemState, Summon, IdentifyEnemies, AlterStat, AlterLevel, Check, If, Move, Flee, GrantBudget, ReduceDamage];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(operation => operation.Name == name);
 }

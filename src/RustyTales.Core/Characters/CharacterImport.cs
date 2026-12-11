@@ -882,39 +882,11 @@ public static class CharacterImport
                 continue;
             }
 
-            ItemCopy defaults = ItemCopy.Default(item);
-            bool identified = defaults.Identified;
-            bool cursed = defaults.Cursed;
-            int? charges = defaults.Charges;
-
-            if (entry.ValueKind == JsonValueKind.Object)
-            {
-                if (entry.TryGetProperty("identified", out JsonElement idEl)
-                    && idEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
-                {
-                    identified = idEl.GetBoolean();
-                }
-
-                if (entry.TryGetProperty("cursed", out JsonElement cursedEl)
-                    && cursedEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
-                {
-                    cursed = cursedEl.GetBoolean();
-                }
-
-                if (entry.TryGetProperty("charges", out JsonElement chargesEl))
-                {
-                    if (chargesEl.ValueKind == JsonValueKind.Null)
-                    {
-                        charges = null;
-                    }
-                    else if (chargesEl.ValueKind == JsonValueKind.Number && chargesEl.TryGetInt32(out int parsedCharges) && parsedCharges >= 0)
-                    {
-                        charges = parsedCharges;
-                    }
-                }
-            }
-
-            character.Equipment.Add(new ItemCopy(item, identified, cursed, charges));
+            // State keys this campaign's item doesn't carry, or of another type, are left at their start values.
+            ItemCopy copy = entry.ValueKind == JsonValueKind.Object && entry.TryGetProperty("state", out JsonElement state) && state.ValueKind == JsonValueKind.Object
+                ? ItemStates.Read(item, state.EnumerateObject().Select(property => new KeyValuePair<string, JsonElement>(property.Name, property.Value)), "$.state", (_, message) => log.Add($"Item '{item.Name}': {message}"))
+                : ItemCopy.Default(item);
+            character.Equipment.Add(copy);
         }
     }
 

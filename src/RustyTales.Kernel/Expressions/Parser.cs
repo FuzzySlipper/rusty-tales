@@ -224,9 +224,9 @@ public static class Parser
                 }
 
                 // A creature's conditions, check counts and tags (self.condition.<id>, self.rolled.<check>,
-                // self.tag.<tag>) and an item's tags (item.tag.<tag>) are read as PathExpr(root, name, key).
+                // self.tag.<tag>) and an item's tags and copy state (item.tag.<tag>, item.state.<key>) are read as PathExpr(root, name, key).
                 if (((token.Text is "self" or "target" && name.Text is "condition" or "rolled" or "tag")
-                        || (token.Text == "item" && name.Text == "tag")
+                        || (token.Text == "item" && name.Text is "tag" or "state")
                         || (token.Text == "gen" && name.Text is "param" or "count" or "cells")
                         || (token.Text == "cell" && name.Text is "is" or "near" or "value" or "distance"))
                     && Peek() is { Kind: TokenKind.Operator, Text: "." })
@@ -243,6 +243,7 @@ public static class Parser
                             "count" or "distance" => "a feature name",
                             "cells" or "is" or "near" => "a terrain name",
                             "value" => "a channel name",
+                            "state" => "an item state key",
                             _ => "a tag",
                         };
                         throw new ExpressionException($"Expected {expected} after '{token.Text}.{name.Text}.'.", key.Column);

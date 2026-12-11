@@ -45,8 +45,7 @@ public sealed partial class CampaignRunner
             Definition item = rules.Reference(area, $"$.floor_items[{index}].item");
             int count = stack.TryGetProperty("count", out JsonElement countEl) ? Math.Max(1, countEl.GetInt32()) : 1;
             bool identified = !stack.TryGetProperty("identified", out JsonElement idEl) || idEl.GetBoolean();
-            int? charges = ItemProperties.InitialCharges(item);
-            AddFloorItemToState(state, area, x, y, new ItemCopy(item, identified, Cursed: false, charges), count);
+            AddFloorItemToState(state, area, x, y, ItemCopy.Default(item, identified), count);
             index++;
         }
     }

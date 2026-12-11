@@ -71,6 +71,12 @@ public sealed class Definition(
 
     public string QualifiedId => $"{Module}:{Id}";
 
+    /// <summary>
+    /// For an item: the state keys its copies carry and their start values,
+    /// built-ins and declared, worked out when the rule set is built.
+    /// </summary>
+    internal IReadOnlyDictionary<string, Kernel.Expressions.Value>? ItemStateStart { get; set; }
+
     public string Name => Json.TryGetProperty("name", out JsonElement name) ? name.GetString()! : Id;
 
     public string ModuleOf(string topLevelField) =>

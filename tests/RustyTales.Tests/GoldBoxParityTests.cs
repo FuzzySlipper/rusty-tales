@@ -204,7 +204,7 @@ public sealed class GoldBoxParityTests
               "tracks": { "hit_points": { "current": 20, "max": 20 } },
               "balances": { "cp": 0, "sp": 0, "gp": 50, "pp": 0 },
               "equipment": [],
-              "pack": [{ "item": "rules:relic", "identified": false }, "rules:token"],
+              "pack": [{ "item": "rules:relic", "state": { "identified": false } }, "rules:token"],
               "conditions": []
             }
           }

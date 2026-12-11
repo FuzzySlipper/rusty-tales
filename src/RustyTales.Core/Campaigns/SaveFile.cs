@@ -168,22 +168,9 @@ public static class SaveFile
                     writer.WriteString("area", stack.Area.QualifiedId);
                     writer.WriteNumber("x", stack.X);
                     writer.WriteNumber("y", stack.Y);
-                    writer.WriteString("item", stack.Copy.Item.QualifiedId);
+                    writer.WritePropertyName("item");
+                    CharacterFile.WriteItemCopy(writer, stack.Copy);
                     writer.WriteNumber("count", stack.Count);
-                    if (!stack.Copy.Identified)
-                    {
-                        writer.WriteBoolean("identified", false);
-                    }
-
-                    if (stack.Copy.Cursed)
-                    {
-                        writer.WriteBoolean("cursed", true);
-                    }
-
-                    if (stack.Copy.Charges is int ch)
-                    {
-                        writer.WriteNumber("charges", ch);
-                    }
 
                     writer.WriteEndObject();
                 }
@@ -3536,11 +3523,11 @@ public static class SaveFile
                         Definition? fArea = entry.TryGetProperty("area", out JsonElement aEl) && aEl.ValueKind == JsonValueKind.String
                             ? _rules.Find(DefinitionTypes.Area, aEl.GetString()!, out _)
                             : null;
-                        Definition? fItem = entry.TryGetProperty("item", out JsonElement iEl) && iEl.ValueKind == JsonValueKind.String
-                            ? _rules.Find(DefinitionTypes.Item, iEl.GetString()!, out _)
+                        ItemCopy? fCopy = entry.TryGetProperty("item", out JsonElement iEl)
+                            ? CharacterFile.ReadItemCopy(iEl, $"{fPath}.item", _rules, Error)
                             : null;
                         if (fArea is null
-                            || fItem is null
+                            || fCopy is null
                             || !entry.TryGetProperty("x", out JsonElement xEl) || xEl.ValueKind != JsonValueKind.Number || !xEl.TryGetInt32(out int fx)
                             || !entry.TryGetProperty("y", out JsonElement yEl) || yEl.ValueKind != JsonValueKind.Number || !yEl.TryGetInt32(out int fy)
                             || !entry.TryGetProperty("count", out JsonElement cEl) || cEl.ValueKind != JsonValueKind.Number || !cEl.TryGetInt32(out int fCount) || fCount < 1)
@@ -3549,17 +3536,12 @@ public static class SaveFile
                         }
                         else
                         {
-                            bool identified = !entry.TryGetProperty("identified", out JsonElement idEl) || idEl.ValueKind != JsonValueKind.False;
-                            bool cursed = entry.TryGetProperty("cursed", out JsonElement curEl) && curEl.ValueKind == JsonValueKind.True;
-                            int? charges = entry.TryGetProperty("charges", out JsonElement chEl) && chEl.ValueKind == JsonValueKind.Number && chEl.TryGetInt32(out int chVal)
-                                ? chVal
-                                : null;
                             state.FloorItems.Add(new FloorItem
                             {
                                 Area = fArea,
                                 X = fx,
                                 Y = fy,
-                                Copy = new ItemCopy(fItem, identified, cursed, charges),
+                                Copy = fCopy,
                                 Count = fCount,
                             });
                         }

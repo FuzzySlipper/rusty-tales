@@ -55,6 +55,29 @@ internal sealed class ExpressionChecker(
         }
     }
 
+    /// <summary>The type of item.state.&lt;key&gt;: a built-in key, or an item_state the module can see.</summary>
+    private ExprType CheckItemState(string key, int column)
+    {
+        if (Characters.ItemStates.BuiltIn.TryGetValue(key, out ExprType builtIn))
+        {
+            return builtIn;
+        }
+
+        if (!rules.ItemStates.TryGetValue(key, out Definition? state))
+        {
+            List<string> known = [.. Characters.ItemStates.BuiltIn.Keys, .. rules.ItemStates.Keys.Order(StringComparer.Ordinal)];
+            throw new ExpressionException($"'{key}' is not item state. Item state: {string.Join(", ", known)}. Declare it with an item_state definition and list it in the items' \"state\".", column);
+        }
+
+        if (!rules.VisibleModules[module].Contains(state.Module))
+        {
+            throw new ExpressionException($"Item state '{key}' belongs to module '{state.Module}', which '{module}' does not require. Add it to requires.", column);
+        }
+
+        ExprTypes.TryParse(state.Json.GetProperty("value_type").GetString()!, out ExprType type);
+        return type;
+    }
+
     private ExprType CheckPath(PathExpr path)
     {
         Roots root = path.Root switch
@@ -77,7 +100,7 @@ internal sealed class ExpressionChecker(
         };
         if (root == Roots.None)
         {
-            throw new ExpressionException($"'{path.Root}' is not something an expression can read. Reads are self.<stat>, target.<stat>, self.condition.<id>, self.tag.<tag>, self.rolled.<check>, use.<parameter>, behavior.<parameter>, check.<result>, outer.<result>, campaign.var.<name>, class.level, condition.<value>, item.<field>, item.tag.<tag>, combat.<field>, and in generators gen.<field> and cell.<field>.", path.Column);
+            throw new ExpressionException($"'{path.Root}' is not something an expression can read. Reads are self.<stat>, target.<stat>, self.condition.<id>, self.tag.<tag>, self.rolled.<check>, use.<parameter>, behavior.<parameter>, check.<result>, outer.<result>, campaign.var.<name>, class.level, condition.<value>, item.<field>, item.tag.<tag>, item.state.<key>, combat.<field>, and in generators gen.<field> and cell.<field>.", path.Column);
         }
 
         if (!roots.HasFlag(root))
@@ -182,12 +205,18 @@ internal sealed class ExpressionChecker(
                 return ExprType.Boolean;
             }
 
+            if (path.Key is string stateKey && path.Name == "state")
+            {
+                return CheckItemState(stateKey, path.Column);
+            }
+
             return path.Name switch
             {
                 "id" or "kind" => ExprType.Text,
                 "weight" or "cost" => ExprType.Number,
                 "tag" => throw new ExpressionException("Read an item's tags as item.tag.<tag>.", path.Column),
-                _ => throw new ExpressionException($"'item.{path.Name}' is not something an item gives. Read item.id, item.kind, item.weight, item.cost or item.tag.<tag>.", path.Column),
+                "state" => throw new ExpressionException("Read a copy's state as item.state.<key>.", path.Column),
+                _ => throw new ExpressionException($"'item.{path.Name}' is not something an item gives. Read item.id, item.kind, item.weight, item.cost, item.tag.<tag> or item.state.<key>.", path.Column),
             };
         }
 

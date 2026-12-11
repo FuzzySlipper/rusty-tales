@@ -927,7 +927,7 @@ public sealed partial class CombatRunner
         (ItemCopy? remaining, Definition? decayedTo) = ItemProperties.ConsumeOneUse(_rules, copy.ToItemCopy(), _dice);
         if (remaining is null)
         {
-            copy.Charges = 0;
+            copy.Copy = copy.Copy.WithCharges(0);
             copy.Consumed = true;
             if (copy.IsEquipped)
             {
@@ -943,10 +943,7 @@ public sealed partial class CombatRunner
             return;
         }
 
-        copy.Item = remaining.Item;
-        copy.Identified = remaining.Identified;
-        copy.Cursed = remaining.Cursed;
-        copy.Charges = remaining.Charges;
+        copy.Copy = remaining;
         if (decayedTo is Definition replacement)
         {
             if (copy.IsEquipped)
@@ -954,7 +951,7 @@ public sealed partial class CombatRunner
                 int equipIndex = actor.Creature.Equipment.IndexOf(original);
                 if (equipIndex >= 0)
                 {
-                    actor.Creature.Equipment[equipIndex] = replacement;
+                    actor.Creature.Equipment.SetCopy(equipIndex, remaining);
                 }
             }
 

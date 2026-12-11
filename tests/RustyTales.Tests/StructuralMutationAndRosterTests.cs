@@ -714,7 +714,7 @@ public sealed class StructuralMutationAndRosterTests
 
         // Cursed forbidden item also blocks reclass cleanly.
         Definition cursedWand = rules.Find(DefinitionTypes.Item, "rules:cursed_wand", out _)!;
-        mira.Equipment.Add(new ItemCopy(cursedWand, Identified: true, Cursed: true));
+        mira.Equipment.Add(ItemCopy.Default(cursedWand).WithCursed(true));
         List<PlayFact> cursedRefused = runner.Execute("reclass 1 fighter", DeterministicRandom.Shared);
         Assert.Contains(cursedRefused, f => f is RefusedFact r && r.Reason.Contains("cursed", StringComparison.OrdinalIgnoreCase));
         mira.Equipment.RemoveAt(mira.Equipment.Count - 1);

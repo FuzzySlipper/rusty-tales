@@ -272,6 +272,16 @@ public sealed record ItemUncursedFact(string Who, Definition Item) : PlayFact
     public override string Describe() => $"{Who}'s {Item.Name} is uncursed.";
 }
 
+/// <summary>An item copy's state changed through set_item_state.</summary>
+public sealed record ItemStateFact(string Who, string Item, string State, Value Value) : PlayFact
+{
+    public override string Kind => "item_state";
+
+    public override string Describe() => $"{Who}'s {Item}: {State} is now {Value}.";
+
+    public override (string Key, object Value)? Details => ("itemState", new { who = Who, item = Item, state = State, value = Value.ToString() });
+}
+
 /// <summary>A charged or decaying item was spent or decayed into another item.</summary>
 public sealed record ItemDecayFact(string Who, Definition From, Definition? To) : PlayFact
 {

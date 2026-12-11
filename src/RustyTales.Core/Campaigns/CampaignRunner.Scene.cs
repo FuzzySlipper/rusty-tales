@@ -239,7 +239,8 @@ public sealed partial class CampaignRunner
         Character? casterCharacter = null,
         int? casterMember = null,
         long? durationSteps = null,
-        bool quietBasic = false)
+        bool quietBasic = false,
+        HeldItem? item = null)
     {
         Creature creature = character.ToCreature();
         bool hasCaster = casterCharacter is not null;
@@ -269,7 +270,8 @@ public sealed partial class CampaignRunner
             durationSteps,
             check: null,
             outer: null,
-            quietBasic: quietBasic);
+            quietBasic: quietBasic,
+            item: item);
         SyncCharacter(character, creature);
         if (hasCaster && !sameCharacter)
         {
@@ -295,9 +297,10 @@ public sealed partial class CampaignRunner
         long? durationSteps,
         CheckResult? check,
         CheckResult? outer,
-        bool quietBasic)
+        bool quietBasic,
+        HeldItem? item = null)
     {
-        Scope CurrentScope() => SceneScope(self, target) with { Check = check, Outer = outer };
+        Scope CurrentScope() => SceneScope(self, target) with { Check = check, Outer = outer, Item = item?.Copy };
 
         (Character AffectedCharacter, int AffectedMember, Creature AffectedCreature) ResolveRecipient(JsonElement operation)
         {
@@ -411,6 +414,27 @@ public sealed partial class CampaignRunner
                     UncurseCharacterItems(affectedCharacter, affectedCharacter.Name, facts);
                     break;
                 }
+                case "set_item_state":
+                {
+                    if (item?.Copy is not ItemCopy held)
+                    {
+                        break;
+                    }
+
+                    string key = operation.GetProperty("state").GetString()!;
+                    Kernel.Expressions.Value value = Located(owner, $"{path}.value", () => evaluator.Evaluate(
+                        _rules.Expression(owner, $"{path}.value"), CurrentScope()));
+                    if (held.Carries(key) && held.State[key] != value)
+                    {
+                        item.Set(held.With(key, value));
+                        facts.Add(new ItemStateFact(selfCharacter.Name, held.DisplayName, key, value)
+                        {
+                            Rolls = dice.Rolls.Skip(before).ToList(),
+                        });
+                    }
+
+                    break;
+                }
                 case "alter_stat":
                 {
                     (Character affectedCharacter, int affectedMember, Creature affectedCreature) = ResolveRecipient(operation);
@@ -479,7 +503,8 @@ public sealed partial class CampaignRunner
                             durationSteps,
                             check,
                             outer,
-                            quietBasic: false);
+                            quietBasic: false,
+                            item: item);
                     }
 
                     break;
@@ -529,7 +554,8 @@ public sealed partial class CampaignRunner
                                 durationSteps,
                                 check: result,
                                 outer: check,
-                                quietBasic: false);
+                                quietBasic: false,
+                                item: item);
                         }
                     }
 
@@ -546,7 +572,7 @@ public sealed partial class CampaignRunner
             ItemCopy copy = character.Equipment.CopyAt(index);
             if (!copy.Identified)
             {
-                character.Equipment.SetCopy(index, copy with { Identified = true });
+                character.Equipment.SetCopy(index, copy.WithIdentified(true));
                 facts.Add(new ItemIdentifiedFact(who, copy.Item, ItemProperties.UnknownName(copy.Item)));
             }
         }
@@ -564,7 +590,7 @@ public sealed partial class CampaignRunner
         {
             if (pack.CopyAt(cell) is ItemCopy { Identified: false } copy)
             {
-                pack.Put(cell, copy with { Identified = true });
+                pack.Put(cell, copy.WithIdentified(true));
                 facts.Add(new ItemIdentifiedFact(who, copy.Item, ItemProperties.UnknownName(copy.Item)));
             }
         }
@@ -577,7 +603,7 @@ public sealed partial class CampaignRunner
             ItemCopy copy = character.Equipment.CopyAt(index);
             if (copy.Cursed)
             {
-                character.Equipment.SetCopy(index, copy with { Cursed = false });
+                character.Equipment.SetCopy(index, copy.WithCursed(false));
                 facts.Add(new ItemUncursedFact(who, copy.Item));
             }
         }
@@ -595,7 +621,7 @@ public sealed partial class CampaignRunner
         {
             if (pack.CopyAt(cell) is ItemCopy { Cursed: true } copy)
             {
-                pack.Put(cell, copy with { Cursed = false });
+                pack.Put(cell, copy.WithCursed(false));
                 facts.Add(new ItemUncursedFact(who, copy.Item));
             }
         }
@@ -607,7 +633,7 @@ public sealed partial class CampaignRunner
             creature,
             target,
             Variables: _state.Variables,
-            PartyItems: _state.CarriedItems,
+            PartyItems: _state.CarriedCopies,
             AreaVariables: _state.ValuesFor(area ?? _state.Area),
             PartySize: _state.Party.Count,
             PartyFacing: Facings.Name(_state.Facing),
@@ -645,5 +671,13 @@ public sealed partial class CampaignRunner
         {
             character.ConditionValues.Remove(condition);
         }
+    }
+
+    /// <summary>The item copy an item's own operations run for, read and replaced where it lies.</summary>
+    private sealed class HeldItem(Func<ItemCopy?> read, Action<ItemCopy> replace)
+    {
+        public ItemCopy? Copy => read();
+
+        public void Set(ItemCopy copy) => replace(copy);
     }
 }

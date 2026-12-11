@@ -529,10 +529,10 @@ public sealed partial class CampaignRunner
             {
                 Definition item = _rules.Reference(recipe, $"{path}.item");
                 int count = entry.TryGetProperty("count", out JsonElement countEl) ? countEl.GetInt32() : 1;
-                ItemCopy baseCopy = ItemCopy.Default(item) with { Identified = true };
+                ItemCopy baseCopy = ItemCopy.Default(item);
                 if (entry.TryGetProperty("charges", out JsonElement chEl))
                 {
-                    baseCopy = baseCopy with { Charges = chEl.GetInt32() };
+                    baseCopy = baseCopy.WithCharges(chEl.GetInt32());
                 }
 
                 for (int c = 0; c < count; c++)

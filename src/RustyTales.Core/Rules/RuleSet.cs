@@ -89,6 +89,9 @@ public sealed class RuleSet : IDefinitionLookup
     /// <summary>Campaign variables by ID.</summary>
     public Dictionary<string, Definition> Variables { get; } = [];
 
+    /// <summary>Declared per-copy item state by ID (<c>item_state</c>); expressions read each as item.state.&lt;id&gt;.</summary>
+    public Dictionary<string, Definition> ItemStates { get; } = [];
+
     /// <summary>Area-scoped variables by ID. Their values are kept once per campaign area.</summary>
     public Dictionary<string, Definition> AreaVariables { get; } = [];
 

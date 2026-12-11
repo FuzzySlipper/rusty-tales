@@ -361,9 +361,7 @@ public sealed record CombatConditionState(
 public sealed record CombatItemState(
     string Key,
     string ItemId,
-    bool Identified,
-    bool Cursed,
-    int? Charges,
+    IReadOnlyDictionary<string, System.Text.Json.JsonElement>? State,
     bool Consumed,
     bool IsEquipped,
     int SlotIndex,

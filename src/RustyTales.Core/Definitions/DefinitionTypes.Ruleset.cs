@@ -124,7 +124,7 @@ public static partial class DefinitionTypes
             new("actions", new ListKind(Shared.Use), false, "Actions characters of the class can take in combat, in order of preference."),
             new("reactions", new ListKind(new ReferenceKind("reaction")), false, "Reactions it gives in combat."),
             new("starting", new MapKind(new ReferenceKind("currency"), Shared.SelfNumber), false, "Starting balances for a new character of this class, by currency. A class an extension adds brings its own this way when the creation does not name it."),
-            new("equipment", new ExpressionKind(ExprType.Boolean, Roots.Self | Roots.Item), false, "Which items members of the class may equip, reading item.id, item.kind, item.weight, item.cost and item.tag.<tag>, for example \"item.kind != 'armour' or item.id == 'leather_armour'\". Without it, any item."),
+            new("equipment", new ExpressionKind(ExprType.Boolean, Roots.Self | Roots.Item), false, "Which items members of the class may equip, reading item.id, item.kind, item.weight, item.cost, item.tag.<tag> and item.state.<key> (the copy being equipped), for example \"item.kind != 'armour' or item.id == 'leather_armour'\". Without it, any item."),
             new("identify", new ReferenceKind("check"), false, "Optional check members of this class may roll outside combat (via `identify <member> [place]`) to identify an unidentified item."),
             Shared.Tags,
             new("modifiers", new ListKind(Shared.ClassModifier), false, "Modifiers a creature with levels in the class has. They may read class.level, its level in this class, so per-class progressions add up across classes: { \"stat\": \"base_attack\", \"value\": \"floor(class.level * 3 / 4)\" }."),
@@ -332,6 +332,18 @@ public static partial class DefinitionTypes
         }
         """);
 
+    public static DefinitionType ItemState { get; } = new(
+        "item_state",
+        "A value each copy of an item keeps for itself, such as loaded, bayonet_fixed, durability or fuel: declared with a type and a value, carried by the items whose \"state\" lists it, read as item.state.<id> and changed with set_item_state. Every copy also may carry the built-in identified (with unknown_name), cursed (with cursed) and charges (with charges).",
+        [
+            new("value_type", new EnumKind(["number", "boolean", "text"]), true, "Its type."),
+            new("initial", new ExpressionKind(null, Roots.None), true, "Its value for an item that doesn't list it in its \"state\", of its type and without dice, for example \"false\" or \"0\"; item.state.<id> reads it for such an item."),
+            new("description", new TextKind(), false, "What it records."),
+        ],
+        """
+        { "type": "item_state", "id": "loaded", "value_type": "boolean", "initial": "false", "description": "Whether the weapon has a round in it." }
+        """);
+
     public static DefinitionType Item { get; } = new(
         "item",
         "An item type: weapons, armour and gear. Modifiers apply while equipped; an optional use describes an out-of-combat consumable and combat_use describes a combat-usable scroll, potion, wand or staff.",
@@ -345,17 +357,18 @@ public static partial class DefinitionTypes
             new("cursed", new BooleanKind(), false, "If true, copies start cursed: once equipped they cannot be unequipped, moved off a worn slot, sold or discarded until uncursed."),
             new("charges", new IntegerKind(), false, "Optional positive number of uses before the copy is consumed or decays into decay_to."),
             new("decay_chance", new NumberKind(), false, "Optional probability from 0 to 1 rolled on each use; when it triggers, the copy is consumed or replaced by decay_to."),
+            new("state", new MapKind(new ReferenceKind("item_state"), new ExpressionKind(null, Roots.None)), false, "The declared item_state each copy carries, with its value for a new copy (of the state's type, without dice), for example { \"loaded\": \"true\", \"fuel\": \"600\" }. A copy whose state all holds these values is written as its bare ID."),
             new("decay_to", new ReferenceKind("item"), false, "Optional item that replaces this copy when its charges reach 0 or decay_chance triggers, for example a Staff of Montino decaying into a Staff or Broken Item."),
             new("parameters", new MapKind(new TextKind(), Shared.CombatNumber), false, "Values the item gives actions used with it (uses with from_item), for example { \"damage\": \"1d8\" }. May read target, for example to deal more against large creatures or target.tag.<tag>."),
             Shared.Tags,
             new("modifiers", new ListKind(Shared.Modifier), false, "Modifiers while equipped, for example armour lowering \"ac\" or halving \"fire\" damage."),
-            new("each_step", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "identify", "uncurse"])), false, "Operations run on the wearer on each exploration step while this item is equipped (for example healing rings or cursed HP drain); damage and heal need an explicit track."),
+            new("each_step", new ListKind(new OperationKind(Roots.Self | Roots.Campaign | Roots.Area | Roots.Item, ["damage", "heal", "apply_condition", "remove_condition", "identify", "uncurse", "set_item_state"])), false, "Operations run on the wearer on each exploration step while this item is equipped (for example healing rings, cursed HP drain or a lamp burning fuel); damage and heal need an explicit track. They may read item (the worn copy) and set_item_state changes it."),
             new("use", new ObjectKind(
             [
                 new("target", new EnumKind(["self", "ally", "party", "none"]), false,
                     "Who the consumable affects: \"ally\" (default; a chosen party member or the user when omitted), \"self\" (only the user), \"party\" (every active party member), or \"none\" (utility items such as locate or return_to_start)."),
-                new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Target | Roots.Campaign | Roots.Area, ["damage", "heal", "apply_condition", "remove_condition", "identify", "uncurse", "alter_stat", "alter_level", "check", "if"])), false,
-                    "Non-combat track, condition, identify, uncurse, alter_stat, alter_level, check and if operations performed on each recipient (self is the user and target is the recipient; damage and heal need an explicit track)."),
+                new("operations", new ListKind(new OperationKind(Roots.Self | Roots.Target | Roots.Campaign | Roots.Area | Roots.Item, ["damage", "heal", "apply_condition", "remove_condition", "identify", "uncurse", "set_item_state", "alter_stat", "alter_level", "check", "if"])), false,
+                    "Non-combat track, condition, identify, uncurse, set_item_state, alter_stat, alter_level, check and if operations performed on each recipient (self is the user, target is the recipient and item is the used copy, after this use spent its charge; damage and heal need an explicit track)."),
                 new("duration_days", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false,
                     "Optional nonnegative fictional campaign-day expression for conditions applied by this item; evaluated once on use, with time advancing only through authored rest or training."),
                 new("duration_steps", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false,

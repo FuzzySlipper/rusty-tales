@@ -356,7 +356,7 @@ public static class CharacterMutations
         for (int index = 0; index < character.Equipment.Count; index++)
         {
             ItemCopy copy = character.Equipment.CopyAt(index);
-            if (CharacterRules.EquipmentProblem(rules, probe, copy.Item) is not null)
+            if (CharacterRules.EquipmentProblem(rules, probe, copy) is not null)
             {
                 if (copy.Cursed)
                 {

@@ -117,7 +117,7 @@ public sealed class ItemInstanceTests
         {
             JsonElement inv = doc.RootElement.GetProperty("inventory");
             Assert.Equal(JsonValueKind.Object, inv[0].ValueKind);
-            Assert.False(inv[0].GetProperty("identified").GetBoolean());
+            Assert.False(inv[0].GetProperty("state").GetProperty("identified").GetBoolean());
             Assert.Equal(JsonValueKind.String, inv[2].ValueKind);
             Assert.Equal("rules:plain_staff", inv[2].GetString());
         }
@@ -580,8 +580,8 @@ public sealed class ItemInstanceTests
 
         Definition chargedStaff = rules.Find(DefinitionTypes.Item, "tale:charged_staff", out _)!;
         Definition cursedBand = rules.Find(DefinitionTypes.Item, "rules:cursed_band", out _)!;
-        guard.Equipment.Add(new ItemCopy(chargedStaff, Identified: false, Cursed: false, Charges: 1));
-        guard.Equipment.Add(new ItemCopy(cursedBand, Identified: true, Cursed: false, Charges: null));
+        guard.Equipment.Add(ItemCopy.Default(chargedStaff, identified: false).WithCharges(1));
+        guard.Equipment.Add(ItemCopy.Default(cursedBand).WithCursed(false));
 
         string exported = CharacterFile.ToJson(guard);
         using JsonDocument doc = JsonDocument.Parse(exported);

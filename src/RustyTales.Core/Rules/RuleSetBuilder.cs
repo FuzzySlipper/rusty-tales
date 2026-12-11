@@ -120,6 +120,18 @@ public sealed partial class RuleSetBuilder
             }
         }
 
+        foreach (Definition state in _rules.OfType(DefinitionTypes.ItemState))
+        {
+            if (Characters.ItemStates.BuiltIn.ContainsKey(state.Id))
+            {
+                Error(state, "item-state.reserved", "$.id", $"'{state.Id}' is a built-in item state ({string.Join(", ", Characters.ItemStates.BuiltIn.Keys)}): items carry it from unknown_name, cursed and charges. Use another ID.");
+            }
+            else if (!_rules.ItemStates.TryAdd(state.Id, state))
+            {
+                Error(state, "item-state.duplicate", "$.id", $"Item state '{state.Id}' is already declared in {_rules.ItemStates[state.Id].QualifiedId}. Item state names are shared by the module set, as item.state.<id> reads them.");
+            }
+        }
+
         foreach (Definition currency in _rules.OfType(DefinitionTypes.Currency))
         {
             if (!_rules.Currencies.TryAdd(currency.Id, currency))
@@ -525,7 +537,7 @@ public sealed partial class RuleSetBuilder
         ExprTypes.TryParse(variable.Json.GetProperty("value_type").GetString()!, out ExprType expected);
         if (_rules.TryExpression(owner, path, out CompiledExpression? value) && value!.Type != expected)
         {
-            Error(owner, "expression.type", path, $"In '{value.Text}': variable '{variable.Id}' is {ExprTypes.Name(expected)}, but this gives a {ExprTypes.Name(value.Type)}.");
+            Error(owner, "expression.type", path, $"In '{value.Text}': {variable.Type.Name} '{variable.Id}' is {ExprTypes.Name(expected)}, but this gives a {ExprTypes.Name(value.Type)}.");
         }
     }
 
@@ -535,6 +547,31 @@ public sealed partial class RuleSetBuilder
         {
             string known = string.Join(", ", area.Json.GetProperty("entries").EnumerateObject().Select(property => property.Name));
             Error(owner, "area.entry", entryPath, $"Area {area.QualifiedId} has no entry '{entry}'. Its entries: {known}.");
+        }
+    }
+
+    /// <summary>A set_item_state names a key the module can see, and its value is of that key's type.</summary>
+    private void CheckSetItemState(Definition definition, string key, string path)
+    {
+        ExprType expected;
+        if (Characters.ItemStates.BuiltIn.TryGetValue(key, out ExprType builtIn))
+        {
+            expected = builtIn;
+        }
+        else if (_rules.ItemStates.TryGetValue(key, out Definition? declared) && _rules.VisibleModules[definition.Module].Contains(declared.Module))
+        {
+            ExprTypes.TryParse(declared.Json.GetProperty("value_type").GetString()!, out expected);
+        }
+        else
+        {
+            List<string> known = [.. Characters.ItemStates.BuiltIn.Keys, .. _rules.ItemStates.Values.Where(state => _rules.VisibleModules[definition.Module].Contains(state.Module)).Select(state => state.Id).Order(StringComparer.Ordinal)];
+            Error(definition, "operation.set-item-state", $"{path}.state", $"'{key}' is not item state this module can see. Item state: {string.Join(", ", known)}. Declare it with an item_state definition (in this module or one it requires).");
+            return;
+        }
+
+        if (_rules.TryExpression(definition, $"{path}.value", out CompiledExpression? value) && value!.Type != expected)
+        {
+            Error(definition, "expression.type", $"{path}.value", $"In '{value.Text}': item state '{key}' is {ExprTypes.Name(expected)}, but this gives a {ExprTypes.Name(value.Type)}.");
         }
     }
 
@@ -553,6 +590,12 @@ public sealed partial class RuleSetBuilder
                     string known = declared.Count == 0 ? $"{condition.QualifiedId} declares no values." : $"Its values: {string.Join(", ", declared)}.";
                     Error(definition, "condition.value", $"{path}.values.{value.Name}", $"'{value.Name}' is not a value of {condition.QualifiedId}. {known}");
                 }
+            }
+
+            if (element.TryGetProperty("op", out JsonElement setState) && setState.ValueKind == JsonValueKind.String && setState.GetString() == "set_item_state"
+                && element.TryGetProperty("state", out JsonElement stateKey) && stateKey.ValueKind == JsonValueKind.String)
+            {
+                CheckSetItemState(definition, stateKey.GetString()!, path);
             }
 
             if (element.TryGetProperty("op", out JsonElement op) && op.ValueKind == JsonValueKind.String && op.GetString() == "check"

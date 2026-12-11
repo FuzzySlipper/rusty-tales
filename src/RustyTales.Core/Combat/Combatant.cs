@@ -29,13 +29,16 @@ public sealed class CombatItemCopy
 {
     public required string Key { get; init; }
 
-    public required Definition Item { get; set; }
+    /// <summary>The copy as it stands in this fight, with its per-copy state.</summary>
+    public required ItemCopy Copy { get; set; }
 
-    public bool Identified { get; set; } = true;
+    public Definition Item => Copy.Item;
 
-    public bool Cursed { get; set; }
+    public bool Identified => Copy.Identified;
 
-    public int? Charges { get; set; }
+    public bool Cursed => Copy.Cursed;
+
+    public int? Charges => Copy.Charges;
 
     public bool Consumed { get; set; }
 
@@ -45,9 +48,9 @@ public sealed class CombatItemCopy
 
     public bool IsSharedPack { get; init; }
 
-    public string DisplayName => Identified ? Item.Name : ItemProperties.UnknownName(Item) ?? Item.Name;
+    public string DisplayName => Copy.DisplayName;
 
-    public ItemCopy ToItemCopy() => new(Item, Identified, Cursed, Charges);
+    public ItemCopy ToItemCopy() => Copy;
 }
 
 /// <summary>A creature in a fight: its side, state for this combat, and the actions it can take.</summary>
@@ -272,10 +275,7 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
                 items.Add(new CombatItemCopy
                 {
                     Key = $"shared:{cell}",
-                    Item = copy.Item,
-                    Identified = copy.Identified,
-                    Cursed = copy.Cursed,
-                    Charges = copy.Charges,
+                    Copy = copy,
                     IsEquipped = false,
                     SlotIndex = cell,
                     IsSharedPack = true,
@@ -302,10 +302,7 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
             items.Add(new CombatItemCopy
             {
                 Key = $"equip:{index}",
-                Item = copy.Item,
-                Identified = copy.Identified,
-                Cursed = copy.Cursed,
-                Charges = copy.Charges,
+                Copy = copy,
                 IsEquipped = true,
                 SlotIndex = index,
                 IsSharedPack = false,
@@ -319,10 +316,7 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
                 items.Add(new CombatItemCopy
                 {
                     Key = $"pack:{cell}",
-                    Item = copy.Item,
-                    Identified = copy.Identified,
-                    Cursed = copy.Cursed,
-                    Charges = copy.Charges,
+                    Copy = copy,
                     IsEquipped = false,
                     SlotIndex = cell,
                     IsSharedPack = false,

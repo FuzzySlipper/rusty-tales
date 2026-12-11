@@ -2,32 +2,234 @@ using System.Collections;
 using System.Text.Json;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Random;
 
 namespace RustyTales.Core.Characters;
 
 /// <summary>
-/// One carried or equipped copy of an item, with optional per-copy state
-/// (identified status, curse lock, and remaining charges). Plain string item IDs
-/// load as <see cref="Default(Definition, bool)"/> so existing character files,
-/// saves and module definitions stay backward-compatible.
+/// One carried or equipped copy of an item and its per-copy state: one value
+/// for each state key the item carries (<see cref="ItemStates"/>). The
+/// built-in keys <c>identified</c>, <c>cursed</c> and <c>charges</c> are kept
+/// here like any key a ruleset declares with an <c>item_state</c>.
 /// </summary>
-public sealed record ItemCopy(
-    Definition Item,
-    bool Identified = true,
-    bool Cursed = false,
-    int? Charges = null)
+public sealed record ItemCopy
 {
-    public static ItemCopy Default(Definition item, bool identified = true)
+    private readonly SortedDictionary<string, Value> _state;
+
+    /// <summary>A copy holding <paramref name="state"/>; keys the item doesn't carry are dropped, and carried keys missing from it take the item's start values.</summary>
+    public ItemCopy(Definition item, IReadOnlyDictionary<string, Value>? state = null)
     {
-        return new ItemCopy(
-            item,
-            Identified: identified || !ItemProperties.HasUnknownName(item),
-            Cursed: ItemProperties.IsCursed(item),
-            Charges: ItemProperties.InitialCharges(item));
+        Item = item;
+        _state = new SortedDictionary<string, Value>(StringComparer.Ordinal);
+        foreach ((string key, Value start) in ItemStates.StartOf(item))
+        {
+            _state[key] = state is not null && state.TryGetValue(key, out Value given) ? given : start;
+        }
     }
 
+    public Definition Item { get; }
+
+    /// <summary>Every state key this copy's item carries, with this copy's value.</summary>
+    public IReadOnlyDictionary<string, Value> State => _state;
+
+    /// <summary>Whether the item carries <paramref name="key"/>.</summary>
+    public bool Carries(string key) => _state.ContainsKey(key);
+
+    /// <summary>Whether the copy is identified; an item without an unknown_name always is.</summary>
+    public bool Identified => !_state.TryGetValue(ItemStates.Identified, out Value value) || value.Boolean;
+
+    /// <summary>Whether the copy is cursed; only an item authored cursed carries a curse.</summary>
+    public bool Cursed => _state.TryGetValue(ItemStates.Cursed, out Value value) && value.Boolean;
+
+    /// <summary>Charges left, or null when the item doesn't count charges.</summary>
+    public int? Charges => _state.TryGetValue(ItemStates.Charges, out Value value) ? (int)decimal.Truncate(value.Number) : null;
+
+    /// <summary>The copy with <paramref name="key"/> set to <paramref name="value"/>; unchanged when the item doesn't carry the key.</summary>
+    public ItemCopy With(string key, Value value)
+    {
+        if (!_state.ContainsKey(key))
+        {
+            return this;
+        }
+
+        Dictionary<string, Value> state = new(_state, StringComparer.Ordinal) { [key] = value };
+        return new ItemCopy(Item, state);
+    }
+
+    public ItemCopy WithIdentified(bool identified) => With(ItemStates.Identified, Value.Of(identified));
+
+    public ItemCopy WithCursed(bool cursed) => With(ItemStates.Cursed, Value.Of(cursed));
+
+    public ItemCopy WithCharges(int charges) => With(ItemStates.Charges, Value.Of(charges));
+
+    /// <summary>A copy in its item's start state, unidentified when <paramref name="identified"/> is false and the item has an unknown_name.</summary>
+    public static ItemCopy Default(Definition item, bool identified = true)
+    {
+        ItemCopy copy = new(item);
+        return identified ? copy : copy.WithIdentified(false);
+    }
+
+    /// <summary>Whether every key holds the item's start value, so the copy is written as its bare ID.</summary>
+    public bool IsDefault => ItemStates.StartOf(Item).All(entry => _state[entry.Key] == entry.Value);
+
     public string DisplayName => Identified ? Item.Name : ItemProperties.UnknownName(Item) ?? Item.Name;
+
+    public bool Equals(ItemCopy? other)
+    {
+        return other is not null
+            && other.Item == Item
+            && other._state.Count == _state.Count
+            && _state.All(entry => other._state.TryGetValue(entry.Key, out Value value) && value == entry.Value);
+    }
+
+    public override int GetHashCode()
+    {
+        HashCode hash = new();
+        hash.Add(Item);
+        foreach ((string key, Value value) in _state)
+        {
+            hash.Add(key);
+            hash.Add(value);
+        }
+
+        return hash.ToHashCode();
+    }
+}
+
+/// <summary>
+/// Per-copy item state: the built-in keys and the start values an item's
+/// copies carry. A ruleset declares more keys with <c>item_state</c>
+/// definitions; an item carries the ones its <c>state</c> lists.
+/// </summary>
+public static class ItemStates
+{
+    /// <summary>Boolean, carried by an item with an unknown_name; starts true.</summary>
+    public const string Identified = "identified";
+
+    /// <summary>Boolean, carried by an item authored cursed; starts true.</summary>
+    public const string Cursed = "cursed";
+
+    /// <summary>Number, carried by an item with charges; starts at them.</summary>
+    public const string Charges = "charges";
+
+    /// <summary>The built-in keys and their types.</summary>
+    public static IReadOnlyDictionary<string, ExprType> BuiltIn { get; } = new Dictionary<string, ExprType>(StringComparer.Ordinal)
+    {
+        [Identified] = ExprType.Boolean,
+        [Cursed] = ExprType.Boolean,
+        [Charges] = ExprType.Number,
+    };
+
+    /// <summary>The keys copies of <paramref name="item"/> carry and their start values: the built-ins it has, then its declared state.</summary>
+    public static IReadOnlyDictionary<string, Value> StartOf(Definition item)
+    {
+        return item.ItemStateStart ?? BuiltInStartOf(item);
+    }
+
+    /// <summary>The built-in keys <paramref name="item"/> carries, read from its fields.</summary>
+    internal static Dictionary<string, Value> BuiltInStartOf(Definition item)
+    {
+        Dictionary<string, Value> start = new(StringComparer.Ordinal);
+        if (ItemProperties.HasUnknownName(item))
+        {
+            start[Identified] = Value.Of(true);
+        }
+
+        if (ItemProperties.IsCursed(item))
+        {
+            start[Cursed] = Value.Of(true);
+        }
+
+        if (ItemProperties.InitialCharges(item) is int charges)
+        {
+            start[Charges] = Value.Of(charges);
+        }
+
+        return start;
+    }
+
+    /// <summary>The keys whose value differs from the item's start, as JSON scalars; null when the copy is in its start state.</summary>
+    public static Dictionary<string, JsonElement>? Changed(ItemCopy copy)
+    {
+        Dictionary<string, JsonElement>? changed = null;
+        foreach ((string key, Value start) in StartOf(copy.Item))
+        {
+            Value value = copy.State[key];
+            if (value != start)
+            {
+                changed ??= new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+                changed[key] = value.Type switch
+                {
+                    ExprType.Number => JsonSerializer.SerializeToElement(value.Number),
+                    ExprType.Boolean => JsonSerializer.SerializeToElement(value.Boolean),
+                    _ => JsonSerializer.SerializeToElement(value.Text),
+                };
+            }
+        }
+
+        return changed;
+    }
+
+    /// <summary>
+    /// A copy of <paramref name="item"/> with the given state values over its
+    /// start values. Each key must be one the item carries and each value a
+    /// JSON scalar of the key's type; problems go to <paramref name="error"/>(path, message).
+    /// </summary>
+    public static ItemCopy Read(Definition item, IEnumerable<KeyValuePair<string, JsonElement>> given, string at, Action<string, string> error)
+    {
+        IReadOnlyDictionary<string, Value> start = StartOf(item);
+        Dictionary<string, Value> state = new(StringComparer.Ordinal);
+        foreach ((string key, JsonElement element) in given)
+        {
+            if (!start.TryGetValue(key, out Value startValue))
+            {
+                string carried = start.Count == 0 ? $"{item.QualifiedId} carries no state." : $"{item.QualifiedId} carries: {string.Join(", ", start.Keys)}.";
+                error($"{at}.{key}", $"'{key}' is not state this item carries. {carried} An item carries identified with unknown_name, cursed with cursed, charges with charges, and the item_state its \"state\" lists.");
+                continue;
+            }
+
+            if (ReadValue(element, startValue.Type) is Value value)
+            {
+                state[key] = value;
+            }
+            else
+            {
+                error($"{at}.{key}", $"'{key}' is a {ExprTypes.Name(startValue.Type)}; give a JSON {ExprTypes.Name(startValue.Type)}.");
+            }
+        }
+
+        return new ItemCopy(item, state);
+    }
+
+    /// <summary>Writes a value as its JSON scalar.</summary>
+    public static void WriteValue(Utf8JsonWriter writer, string key, Value value)
+    {
+        switch (value.Type)
+        {
+            case ExprType.Number:
+                writer.WriteNumber(key, value.Number);
+                break;
+            case ExprType.Boolean:
+                writer.WriteBoolean(key, value.Boolean);
+                break;
+            default:
+                writer.WriteString(key, value.Text);
+                break;
+        }
+    }
+
+    /// <summary>Reads a JSON scalar of <paramref name="type"/>, or null when it is another kind of JSON value.</summary>
+    public static Value? ReadValue(JsonElement element, ExprType type)
+    {
+        return type switch
+        {
+            ExprType.Number when element.ValueKind == JsonValueKind.Number => Value.Of(element.GetDecimal()),
+            ExprType.Boolean when element.ValueKind is JsonValueKind.True or JsonValueKind.False => Value.Of(element.GetBoolean()),
+            ExprType.Text when element.ValueKind == JsonValueKind.String => Value.Of(element.GetString()!),
+            _ => null,
+        };
+    }
 }
 
 /// <summary>Reads authored item properties for identification, curses, charges, decay and in-combat use.</summary>
@@ -66,13 +268,7 @@ public static class ItemProperties
     /// Whether <paramref name="copy"/> matches the plain default state for its
     /// definition and can serialize as a bare item ID string.
     /// </summary>
-    public static bool HasDefaultState(ItemCopy copy)
-    {
-        ItemCopy defaults = ItemCopy.Default(copy.Item);
-        return copy.Identified == defaults.Identified
-            && copy.Cursed == defaults.Cursed
-            && copy.Charges == defaults.Charges;
-    }
+    public static bool HasDefaultState(ItemCopy copy) => copy.IsDefault;
 
     /// <summary>
     /// Applies one use to <paramref name="copy"/>: decrements charges if tracked,
@@ -108,7 +304,7 @@ public static class ItemProperties
 
         if (!depleted)
         {
-            return (copy with { Charges = charges }, null);
+            return (charges is int left ? copy.WithCharges(left) : copy, null);
         }
 
         if (DecayTo(rules, copy.Item) is Definition replacement)

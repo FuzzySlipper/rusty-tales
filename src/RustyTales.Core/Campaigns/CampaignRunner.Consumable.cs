@@ -172,9 +172,15 @@ public sealed partial class CampaignRunner
 
         if (use.TryGetProperty("operations", out JsonElement operations))
         {
+            // The used copy, while it is still in its cell as this item; a consumed or decayed copy has no state left to set.
+            Pack usedPack = pack;
+            int usedCell = inventoryIndex;
+            HeldItem used = new(
+                () => remaining is not null && remaining.Item == item && usedPack.CopyAt(usedCell) is ItemCopy current && current.Item == item ? current : null,
+                changed => usedPack.Put(usedCell, changed));
             foreach ((Character recipient, int recipientMember) in recipients)
             {
-                ApplySceneOperations(item, "$.use.operations", operations, recipient, recipientMember, dice, facts, durationDays, character, member, durationSteps);
+                ApplySceneOperations(item, "$.use.operations", operations, recipient, recipientMember, dice, facts, durationDays, character, member, durationSteps, item: used);
             }
         }
 
@@ -195,11 +201,17 @@ public sealed partial class CampaignRunner
                 }
             }
 
-            foreach (Definition equipped in character.Equipment.ToList())
+            List<Definition> worn = character.Equipment.ToList();
+            for (int slot = 0; slot < worn.Count; slot++)
             {
+                Definition equipped = worn[slot];
                 if (equipped.Json.TryGetProperty("each_step", out JsonElement stepOps))
                 {
-                    ApplySceneOperations(equipped, "$.each_step", stepOps, character, member, dice, facts, null);
+                    int wornSlot = slot;
+                    HeldItem held = new(
+                        () => wornSlot < character.Equipment.Count && character.Equipment[wornSlot] == equipped ? character.Equipment.CopyAt(wornSlot) : null,
+                        changed => character.Equipment.SetCopy(wornSlot, changed));
+                    ApplySceneOperations(equipped, "$.each_step", stepOps, character, member, dice, facts, null, item: held);
                 }
             }
 

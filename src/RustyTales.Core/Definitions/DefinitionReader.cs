@@ -103,9 +103,7 @@ public static class DefinitionReader
     private static readonly IReadOnlyList<Field> ItemEntryFields =
     [
         new("item", new ReferenceKind("item"), true, "The item reference."),
-        new("identified", new BooleanKind(), false, "Whether this copy is identified; defaults to true."),
-        new("cursed", new BooleanKind(), false, "Whether this copy is cursed; defaults to the item definition's cursed flag."),
-        new("charges", new IntegerKind(), false, "Remaining charges on this copy; defaults to the item definition's charges."),
+        new("state", new MapKind(new TextKind(), new TextKind()), false, "The copy's state where it differs from the item's start: keys the item carries (identified, cursed, charges, its declared item_state) and JSON values of their types."),
     ];
 
     private static string TypeList(DomainRegistry domains) => string.Join(", ", AllTypes(domains).Select(type => type.Name));
@@ -452,18 +450,29 @@ public static class DefinitionReader
                     }
                     else if (value.ValueKind == JsonValueKind.Object)
                     {
-                        ReadObject(value, ItemEntryFields, path, "an item entry");
-                        if (value.TryGetProperty("charges", out JsonElement charges)
-                            && charges.ValueKind == JsonValueKind.Number
-                            && charges.TryGetInt32(out int count)
-                            && count < 0)
+                        // The state's keys and value types depend on the item; reading the copy checks them.
+                        foreach (JsonProperty property in value.EnumerateObject().Where(property => property.Name is not ("item" or "state")))
                         {
-                            Error("definition.field-value", $"{path}.charges", "Item charges cannot be negative.");
+                            Error("definition.unknown-field", $"{path}.{property.Name}", $"'{property.Name}' is not an item entry field. Fields: item, state.");
+                        }
+
+                        if (!value.TryGetProperty("item", out JsonElement entryItem))
+                        {
+                            Error("definition.field-required", path, "An item entry needs \"item\": an item reference.");
+                        }
+                        else
+                        {
+                            ReadValue(entryItem, new ReferenceKind("item"), $"{path}.item");
+                        }
+
+                        if (value.TryGetProperty("state", out JsonElement entryState) && entryState.ValueKind != JsonValueKind.Object)
+                        {
+                            Error("definition.field-type", $"{path}.state", $"Expected an object mapping the item's state keys to values, but this is {Show(entryState)}.");
                         }
                     }
                     else
                     {
-                        Error("definition.field-type", path, $"Expected an item reference or {{ item, identified?, cursed?, charges? }} object, but this is {Show(value)}.");
+                        Error("definition.field-type", path, $"Expected an item reference or {{ item, state? }} object, but this is {Show(value)}.");
                     }
 
                     break;
@@ -550,6 +559,12 @@ public static class DefinitionReader
             if (kind.Allowed is not null && !kind.Allowed.Contains(operation.Name))
             {
                 Error("definition.operation", $"{path}.op", $"This service allows only {string.Join(", ", kind.Allowed)} operations.");
+                return;
+            }
+
+            if (operation == OperationTypes.SetItemState && !roots.HasFlag(Roots.Item))
+            {
+                Error("definition.operation", $"{path}.op", "set_item_state changes the item copy the operations run for, and there is none here. It goes in an item's use or each_step operations.");
                 return;
             }
 

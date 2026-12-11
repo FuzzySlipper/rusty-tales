@@ -395,9 +395,7 @@ public sealed partial class CombatRunner
             state.Items.Add(new CombatItemState(
                 copy.Key,
                 copy.Item.QualifiedId,
-                copy.Identified,
-                copy.Cursed,
-                copy.Charges,
+                ItemStates.Changed(copy.Copy),
                 copy.Consumed,
                 copy.IsEquipped,
                 copy.SlotIndex,
@@ -535,10 +533,11 @@ public sealed partial class CombatRunner
                     copy = new CombatItemCopy
                     {
                         Key = savedItem.Key,
-                        Item = Resolve(DefinitionTypes.Item, savedItem.ItemId),
-                        Identified = savedItem.Identified,
-                        Cursed = savedItem.Cursed,
-                        Charges = savedItem.Charges,
+                        Copy = ItemStates.Read(
+                            Resolve(DefinitionTypes.Item, savedItem.ItemId),
+                            savedItem.State ?? new Dictionary<string, System.Text.Json.JsonElement>(),
+                            $"$.continuation.items.{savedItem.Key}",
+                            (_, _) => { }),
                         Consumed = savedItem.Consumed,
                         IsEquipped = savedItem.IsEquipped,
                         SlotIndex = savedItem.SlotIndex,

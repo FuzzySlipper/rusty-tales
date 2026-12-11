@@ -322,7 +322,7 @@ public sealed partial class CampaignRunner
         }
 
         CurrencyLedger.Pay(_state.Party, currency.Id, price, _rules.CurrencyExchange);
-        held.Replace(held.Copy with { Identified = true });
+        held.Replace(held.Copy.WithIdentified(true));
         facts.Add(new ItemIdentifiedFact("The shop", held.Item, ItemProperties.UnknownName(held.Item)));
         facts.Add(Shop()!);
     }
@@ -363,7 +363,7 @@ public sealed partial class CampaignRunner
         }
 
         CurrencyLedger.Pay(_state.Party, currency.Id, price, _rules.CurrencyExchange);
-        held.Replace(held.Copy with { Cursed = false });
+        held.Replace(held.Copy.WithCursed(false));
         facts.Add(new ItemUncursedFact(held.Holder ?? "The party", held.Item));
         facts.Add(Shop()!);
     }

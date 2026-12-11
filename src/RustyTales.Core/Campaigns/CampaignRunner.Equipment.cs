@@ -124,7 +124,7 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        if ((CharacterRules.EquipmentProblem(_rules, character, copy.Item) ?? EquipmentSlots.SlotProblem(_rules, copy.Item)) is string restriction)
+        if ((CharacterRules.EquipmentProblem(_rules, character, copy) ?? EquipmentSlots.SlotProblem(_rules, copy.Item)) is string restriction)
         {
             facts.Add(new RefusedFact($"{restriction} {CarriedGuidance(character)}"));
             return;
@@ -421,7 +421,7 @@ public sealed partial class CampaignRunner
         }
         if (result.Success)
         {
-            replace(copy with { Identified = true });
+            replace(copy.WithIdentified(true));
             facts.Add(new ItemIdentifiedFact(character.Name, copy.Item, ItemProperties.UnknownName(copy.Item)));
         }
     }

@@ -454,11 +454,25 @@ An item definition may also declare per-copy **instance state**, **curses**,
   continuations and sync back to character equipment, personal packs and the
   shared party pack after combat.
 
-Per-copy state is saved compactly in `equipment`, `pack` and campaign
-`inventory`: copies whose state matches their definition's defaults serialize
-as plain item ID strings, and copies with non-default `identified`, `cursed`
-or `charges` serialize as `{ "item", "identified"?, "cursed"?, "charges"? }`
-objects.
+A ruleset declares further per-copy state with `item_state` definitions
+(an ID, a `value_type` of number, boolean or text, and an `initial` value), and
+an item carries the ones its `state` map lists, each with its value for a new
+copy: `"state": { "loaded": "false", "fuel": "600" }`. A copy's state is one
+set of keys: the built-in `identified` (carried with `unknown_name`), `cursed`
+(with `cursed`) and `charges` (with `charges`), and the declared ones it
+carries. Expressions read it as `item.state.<key>` wherever they may read
+`item` (equipment rules, `equipped()`, `carried()`, and an item's own `use`
+and `each_step` operations); the key is checked at load against the declared
+ones and typed by them, and an item that doesn't carry a key reads its
+`initial` value. The `set_item_state` operation (`state`, `value`) sets a key
+on the copy an item's `use` or `each_step` operations run for. Per-copy state
+that is not one scalar (a loaded magazine's contents, an enchantment with its
+own deadline) has no declared form yet.
+
+Per-copy state is saved compactly in `equipment`, `pack`, campaign
+`inventory`, floor items and stored vault items: a copy whose every key holds
+its item's start value is written as its item ID, and any other copy as
+`{ "item": id, "state": { key: value } }` with the keys that differ.
 
 A combat definition may put its fights on a **field**: a grid of cells with
 a distance metric (diagonal steps counting 1, or only straight steps). The

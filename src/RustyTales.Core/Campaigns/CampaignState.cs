@@ -148,7 +148,10 @@ public sealed class CampaignState
     public Pack Inventory { get; } = new();
 
     /// <summary>All items currently owned by the party: in packs and equipped.</summary>
-    public IEnumerable<Definition> CarriedItems => Inventory.Concat(Party.SelectMany(character => character.Pack.Concat(character.Equipment)));
+    public IEnumerable<Definition> CarriedItems => CarriedCopies.Select(copy => copy.Item);
+
+    /// <summary>Every item copy the party carries: the shared inventory, then each member's pack and equipment.</summary>
+    public IEnumerable<ItemCopy> CarriedCopies => Inventory.Copies.Concat(Party.SelectMany(character => character.Pack.Copies.Concat(character.Equipment.Copies)));
 
     public Dictionary<string, Value> Variables { get; } = [];
 

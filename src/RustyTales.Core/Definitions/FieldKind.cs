@@ -139,11 +139,11 @@ public sealed record StatKind(bool AttributesOnly) : FieldKind
 
 /// <summary>
 /// One item entry in equipment or a pack: either an item reference string
-/// (<c>"module:id"</c>) or an object <c>{ "item": ref, "identified"?: bool, "cursed"?: bool, "charges"?: int }</c>.
+/// (<c>"module:id"</c>) or an object <c>{ "item": ref, "state"?: { key: value } }</c> for a copy not in its start state.
 /// </summary>
 public sealed record ItemEntryKind : FieldKind
 {
-    public override string Describe() => "item reference (\"id\" or \"module:id\") or object { item, identified?, cursed?, charges? }";
+    public override string Describe() => "item reference (\"id\" or \"module:id\") or object { item, state? } where state maps the copy's state keys (identified, cursed, charges, declared item_state) to values that differ from the item's start";
 }
 
 /// <summary>

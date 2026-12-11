@@ -39,8 +39,8 @@ public sealed record Scope(
     CheckResult? Outer = null,
     IReadOnlyDictionary<string, decimal>? ConditionValues = null,
     Definition? Class = null,
-    Definition? Item = null,
-    IEnumerable<Definition>? PartyItems = null,
+    Characters.ItemCopy? Item = null,
+    IEnumerable<Characters.ItemCopy>? PartyItems = null,
     IReadOnlyDictionary<string, Value>? AreaVariables = null,
     IReadOnlyDictionary<string, Value>? BehaviorValues = null,
     int? PartySize = null,
@@ -589,10 +589,29 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
 
             if (path.Root == "item")
             {
-                Definition item = scope.Item ?? throw new ExpressionException($"item.{path.Name} has no value here: it is read in a class's equipment rule and inside equipped().", path.Column);
+                Characters.ItemCopy copy = scope.Item ?? throw new ExpressionException($"item.{path.Name} has no value here: it is read in a class's equipment rule, inside equipped() and carried(), and in an item's own operations.", path.Column);
+                Definition item = copy.Item;
                 if (path.Key is string itemTag && path.Name == "tag")
                 {
                     return Value.Of(evaluator.Rules.HasTag(item, itemTag));
+                }
+
+                if (path.Key is string stateKey && path.Name == "state")
+                {
+                    if (copy.State.TryGetValue(stateKey, out Value held))
+                    {
+                        return held;
+                    }
+
+                    // An item that doesn't carry the key reads the declared value (built-ins: identified, not cursed, no charges).
+                    return evaluator.Rules.ItemStates.TryGetValue(stateKey, out Definition? declared)
+                        ? evaluator.Evaluate(evaluator.Rules.Expression(declared, "$.initial"), null, null)
+                        : stateKey switch
+                        {
+                            Characters.ItemStates.Identified => Value.Of(true),
+                            Characters.ItemStates.Cursed => Value.Of(false),
+                            _ => Value.Of(0m),
+                        };
                 }
 
                 return path.Name switch
@@ -741,13 +760,13 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
             if (call.Function == "equipped")
             {
                 Creature self = scope.Self ?? throw new ExpressionException("equipped() needs a self creature, but none was given.", call.Column);
-                int count = self.Equipment.Count(item => new Run(evaluator, expression, scope with { Item = item }).Evaluate(call.Arguments[0]).Boolean);
+                int count = self.Equipment.Copies.Count(item => new Run(evaluator, expression, scope with { Item = item }).Evaluate(call.Arguments[0]).Boolean);
                 return Value.Of(count);
             }
 
             if (call.Function == "carried")
             {
-                IEnumerable<Definition> items = scope.PartyItems ?? throw new ExpressionException("carried() needs a running campaign's party items, but none were given.", call.Column);
+                IEnumerable<Characters.ItemCopy> items = scope.PartyItems ?? throw new ExpressionException("carried() needs a running campaign's party items, but none were given.", call.Column);
                 int count = items.Count(item => new Run(evaluator, expression, scope with { Item = item }).Evaluate(call.Arguments[0]).Boolean);
                 return Value.Of(count);
             }

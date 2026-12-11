@@ -18,6 +18,12 @@ public sealed partial class RuleSetBuilder
             CheckVariableStart(variable);
         }
 
+        foreach (Definition state in _rules.ItemStates.Values)
+        {
+            CheckValueType(state, "$.initial", state);
+            ConstantValue(state, "$.initial");
+        }
+
         foreach (Definition definition in _rules.Definitions)
         {
             if (definition.Type == DefinitionTypes.Item)
@@ -2028,8 +2034,63 @@ public sealed partial class RuleSetBuilder
         }
     }
 
+    /// <summary>Works out the state keys an item's copies carry and their start values, checking each declared value's type.</summary>
+    private void CheckItemStateStart(Definition item)
+    {
+        Dictionary<string, Value> start = Characters.ItemStates.BuiltInStartOf(item);
+        if (item.Json.TryGetProperty("state", out JsonElement declared))
+        {
+            foreach (JsonProperty entry in declared.EnumerateObject())
+            {
+                string path = $"$.state.{entry.Name}";
+                if (!_rules.References.TryGetValue((item, path), out Definition? state))
+                {
+                    continue;
+                }
+
+                CheckValueType(item, path, state);
+                if (ConstantValue(item, path) is Value value)
+                {
+                    start[state.Id] = value;
+                }
+            }
+        }
+
+        item.ItemStateStart = start;
+    }
+
+    /// <summary>The value of a constant expression (no reads, no dice), or null after reporting why it isn't one.</summary>
+    private Value? ConstantValue(Definition owner, string path)
+    {
+        if (!_rules.TryExpression(owner, path, out CompiledExpression? expression))
+        {
+            return null;
+        }
+
+        if (ContainsDice(expression!.Root))
+        {
+            Error(owner, "expression.dice", path, $"'{expression.Text}' rolls dice; give a fixed value, such as \"0\" or \"true\".");
+            return null;
+        }
+
+        try
+        {
+            return new Evaluator(_rules, null).Evaluate(expression, null, null);
+        }
+        catch (ExpressionException exception)
+        {
+            Error(owner, "expression.value", path, $"'{expression.Text}': {exception.Message}");
+            return null;
+        }
+    }
+
     private void CheckItem(Definition definition)
     {
+        CheckItemStateStart(definition);
+        if (definition.Json.TryGetProperty("each_step", out JsonElement eachStep))
+        {
+            WalkOperations(definition, eachStep, "$.each_step");
+        }
         bool hasUse = definition.Json.TryGetProperty("use", out JsonElement use);
         bool hasCombatUse = definition.Json.TryGetProperty("combat_use", out JsonElement combatUse);
 
