@@ -48,7 +48,32 @@ internal static class TacticsMembers
         domain.Fact("member_down", "A member of a tactical body falls at at_ms: the combat's defeated rule holds for it after a hit.");
         domain.Fact("body_defeated", "Every member of a tactical body is down at at_ms: it leaves the area for good, and its on_defeat event runs.");
         domain.Fact("members", "Each body's members: their tracks and whether they are down (the members command).");
+        domain.Fact("member_condition_ended", "A tactical body's member's condition ends at at_ms, when the game clock reaches its clock-millisecond timer.");
         domain.Command(new TacticsCommands.MembersCommand());
+        domain.ClockStep(new ClockStep(ClockPhase.Effects, "tactics.expire", (context, tick) => Expire(CampaignContext.Of(context), tick.EndMs)));
+    }
+
+    /// <summary>
+    /// Ends the conditions of every tactical body's members, in every area, whose clock-millisecond
+    /// timer is at or before <paramref name="nowMs"/>, as <c>combatants.expire</c> does the party's.
+    /// </summary>
+    private static void Expire(CampaignContext context, long nowMs)
+    {
+        foreach ((string areaId, SortedDictionary<string, TacticalBody> bodies) in TacticsDomain.StateOf(context.State).Areas)
+        {
+            TacticsArea? setup = TacticsArea.Find(context.Definitions, areaId);
+            foreach (TacticalBody body in bodies.Values)
+            {
+                string bodyName = setup?.Placement(body.Id)?.Name ?? body.Id;
+                foreach ((string memberId, Campaigns.ActorCombatantMember member) in body.Members)
+                {
+                    foreach (Definition condition in member.State.ExpireAt(nowMs))
+                    {
+                        context.Emit(new MemberConditionEndedFact(areaId, body.Id, bodyName, memberId, member.Name, condition.Name, nowMs));
+                    }
+                }
+            }
+        }
     }
 
     private static void CheckPlacements(IDefinition tactics, Action<string, string> report)

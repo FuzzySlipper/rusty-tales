@@ -12,6 +12,16 @@ public sealed record MemberDownFact(string Area, string Body, string BodyName, s
     public override string Describe() => Name == BodyName ? $"{Name} is down at {AtMs} ms." : $"{Name} of {BodyName} is down at {AtMs} ms.";
 }
 
+/// <summary>A member's condition ends at <c>AtMs</c>: the game clock reached its clock-millisecond timer.</summary>
+public sealed record MemberConditionEndedFact(string Area, string Body, string BodyName, string Member, string Name, string Condition, long AtMs) : PlayFact
+{
+    public override string Kind => "member_condition_ended";
+
+    public override (string Key, object Value)? Details => ("member_condition_ended", new { area = Area, body = Body, member = Member, condition = Condition, at_ms = AtMs });
+
+    public override string Describe() => Name == BodyName ? $"{Name} is no longer {Condition} at {AtMs} ms." : $"{Name} of {BodyName} is no longer {Condition} at {AtMs} ms.";
+}
+
 /// <summary>Every member of a body is down at <c>AtMs</c>: it leaves the area for good.</summary>
 public sealed record BodyDefeatedFact(string Area, string Body, string Name, int X, int Y, long AtMs) : PlayFact
 {

@@ -439,7 +439,9 @@ these states (`Combatant.FromCharacter(..., live: true)`,
 `Combatant.FromMonsterState(..., state)`), so an action changes the saved
 state directly; an encounter `CombatRunner` fight works on copies and hands
 them back when it ends. Its `combatants.expire` clock step (Effects phase)
-ends conditions whose clock-millisecond timer the game clock reaches.
+ends conditions whose clock-millisecond timer the game clock reaches; the
+tactics domain's `tactics.expire` does the same for its bodies' members
+(`member_condition_ended`).
 
 `FeaturesDomain` (`Domains/Features/FeaturesDomain.cs`) is the grid's world
 features: what the party found, opened, dropped and explored, in the
