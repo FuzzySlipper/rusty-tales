@@ -150,7 +150,7 @@ internal sealed partial class TacticalWorld
     /// </summary>
     public void Act(long endMs)
     {
-        while (NextTransition(endMs) is (Actor actor, ActorState state))
+        while (!Over && NextTransition(endMs) is (Actor actor, ActorState state))
         {
             _state.NowMs = state.Action!.PhaseEndMs;
             Advance(actor, state);

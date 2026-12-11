@@ -90,11 +90,11 @@ public sealed partial class CampaignRunner
     /// <paramref name="member"/>, with item the copy in its equipment slot
     /// <paramref name="itemSlot"/> (null: none). set_item_state changes that copy.
     /// </summary>
-    internal void TacticalOperations(Definition owner, string path, Character member, int? itemSlot, DiceRoller dice, List<PlayFact> facts)
+    internal bool TacticalOperations(Definition owner, string path, Character member, int? itemSlot, DiceRoller dice, List<PlayFact> facts)
     {
         if (!owner.Json.TryGetProperty(path[2..], out System.Text.Json.JsonElement operations))
         {
-            return;
+            return false;
         }
 
         int index = _state.Party.IndexOf(member) + 1;
@@ -109,6 +109,20 @@ public sealed partial class CampaignRunner
         }
 
         ApplySceneOperations(owner, path, operations, member, index, dice, facts, null, item: held);
+        return _state.Party.Contains(member) && SettleTacticalMember(member, dice);
+    }
+
+    /// <summary>
+    /// Whether party <paramref name="member"/> is down in a tactical area: the combat definition's
+    /// defeated rule holds for it (the ruleset's first combat), else its first track is 0 or less.
+    /// Settled after tactical operations run on it, so a tactical heal stands it up; returns whether it newly went down.
+    /// </summary>
+    internal bool SettleTacticalMember(Character member, DiceRoller dice)
+    {
+        bool was = member.Durable.Defeated;
+        bool down = IsCharacterDefeated(member, CombatDefinitionFor(null), new Evaluator(_rules, dice));
+        member.Durable.Defeated = down;
+        return down && !was;
     }
 
     /// <summary>

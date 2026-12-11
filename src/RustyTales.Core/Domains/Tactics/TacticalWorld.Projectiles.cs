@@ -66,7 +66,7 @@ internal sealed partial class TacticalWorld
     /// <summary>Moves this area's shots on to <paramref name="endMs"/>: each cell entry at its own millisecond, in time order, then by shot ID.</summary>
     public void Fly(long endMs)
     {
-        while (NextEntry(endMs) is Projectile shot)
+        while (!Over && NextEntry(endMs) is Projectile shot)
         {
             _state.NowMs = shot.EntryMs(shot.Next);
             Enter(shot);

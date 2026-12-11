@@ -793,11 +793,15 @@ Bodies have members (`TacticsMembers.cs`, `TacticalWorld.Members.cs`).
 - A hit lands on the party member the formation says, or on another body's
   first standing member. Its `hit` operations run on that member's creature
   (`CampaignRunner.ApplyCreatureOperations`, the scene operations with no
-  character), then the combat's defeated rule decides whether it is down.
+  character; a party member's through `CampaignRunner.TacticalOperations`),
+  then the combat's defeated rule decides whether it is down. A party member's
+  is its saved `defeated` (`CampaignRunner.SettleTacticalMember`).
 - A member that falls has its action cut short (`down`). When every member
   is down the body is defeated: it leaves the area, its ID goes into the
   section's `defeated` list so it is never placed again, and its placement's
-  `on_defeat` event runs.
+  `on_defeat` event runs. When the party's last member falls the campaign's
+  wipe policy runs (`CampaignRunner.HandleOnMapPartyDefeat`), else the game
+  ends, and the moment's actions and shots stop there (`TacticalWorld.Over`).
 - A behavior's act is started by the first standing, idle member, so a
   group's members take turns.
 - A placement may name a `formation` for its members: they take its

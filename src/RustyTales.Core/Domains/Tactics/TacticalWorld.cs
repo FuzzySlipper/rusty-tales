@@ -53,6 +53,9 @@ internal sealed partial class TacticalWorld
 
     private bool PartyHere => Campaign.Area == Area && Campaign.Party.Count > 0;
 
+    /// <summary>Whether this moment's world is done with: the game ended, or the party fell or left mid-step.</summary>
+    private bool Over => Campaign.Ended || !PartyHere;
+
     /// <summary>The bodies of the party's area at <paramref name="nowMs"/>, placed and with the party body where the party is; null when the area has no tactics.</summary>
     public static TacticalWorld? Open(CampaignContext context, long nowMs) =>
         TacticsArea.Find(context.Definitions, context.Campaign.Area.QualifiedId) is TacticsArea setup ? new TacticalWorld(context, setup, nowMs) : null;

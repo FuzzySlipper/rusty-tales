@@ -131,6 +131,7 @@ seed 1
   Brute's Cudgel: effect (6700-6750 ms).
   Brute strikes Ada of The party at [2, 2] at 6700 ms.
   Ada loses 5 hit points (0 left).
+  Ada of The party is down at 6700 ms.
   Brute's Cudgel: recovery (6750-6950 ms).
   Brute finishes Cudgel at 6950 ms.
 > formation

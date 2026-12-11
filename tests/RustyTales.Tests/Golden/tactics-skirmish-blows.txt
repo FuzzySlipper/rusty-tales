@@ -143,6 +143,7 @@ seed 1
   Brute's Cudgel: effect (6900-6950 ms).
   Brute strikes Hale of The squad at [2, 2] at 6900 ms.
   Hale loses 5 hit points (0 left).
+  Hale of The squad is down at 6900 ms.
   Brute's Cudgel: recovery (6950-7150 ms).
   Brute finishes Cudgel at 7150 ms.
 > formation

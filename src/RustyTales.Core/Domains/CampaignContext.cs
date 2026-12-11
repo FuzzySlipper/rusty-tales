@@ -44,8 +44,15 @@ public sealed class CampaignContext(CampaignRunner runner, DiceRoller? dice, Lis
     /// <summary>The party's own step toward <paramref name="direction"/> (doors, triggers, the map); whether it now stands on the next cell.</summary>
     public bool StepParty(Facing direction) => runner.StepParty(direction, Dice, FactList);
 
-    /// <summary>Runs the operations at <paramref name="path"/> of <paramref name="owner"/> on a party member, with item the copy in its equipment slot <paramref name="itemSlot"/>.</summary>
-    public void RunOperations(Definition owner, string path, Character member, int? itemSlot) => runner.TacticalOperations(owner, path, member, itemSlot, Dice, FactList);
+    /// <summary>
+    /// Runs the operations at <paramref name="path"/> of <paramref name="owner"/> on a party member,
+    /// with item the copy in its equipment slot <paramref name="itemSlot"/>; returns whether that
+    /// newly leaves it down, by the combat's defeated rule (marking it so).
+    /// </summary>
+    public bool RunOperations(Definition owner, string path, Character member, int? itemSlot) => runner.TacticalOperations(owner, path, member, itemSlot, Dice, FactList);
+
+    /// <summary>The whole party is down: the campaign's wipe policy strands it and sends it on, else the game ends.</summary>
+    public void DefeatParty() => runner.HandleOnMapPartyDefeat(Dice, FactList);
 
     /// <summary>
     /// Runs <paramref name="owner"/>'s operations at <paramref name="path"/> on a monster member

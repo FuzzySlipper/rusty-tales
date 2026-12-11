@@ -1151,9 +1151,12 @@ conditions and casts a hostile pack member has (the same
 lone monster is a body of one member; a group that moves and fights as one is
 a body of several, each its own actor with its own timeline, and a body with
 no members (a thicket, a cart) acts as itself and has nothing a hit can hurt.
-A member is down when the combat's defeated rule holds for it after a hit;
-when the last is down the body is defeated: it leaves the area for good and
-its `on_defeat` event runs. One behavior drives a group (one mind), and its
+A member is down when the combat's defeated rule holds for it after a hit
+(a party member too, and tactical operations that heal it stand it up); when
+the last is down the body is defeated: it leaves the area for good and its
+`on_defeat` event runs. When the last party member is down the party is
+defeated as in any fight: the campaign's `wipe` policy strands it and sends it
+on, else the game ends. One behavior drives a group (one mind), and its
 standing members act for it in the order the placement lists them. What still
 sets the party body apart: only it takes held input and the party's commands,
 its members belong to the roster and the save's party section, and its

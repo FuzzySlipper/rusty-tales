@@ -93,7 +93,10 @@ internal sealed partial class TacticalWorld
         {
             if (member is not null)
             {
-                _context.RunOperations(source, "$.hit", member, null);
+                if (_context.RunOperations(source, "$.hit", member, null))
+                {
+                    Fall(hitActor!);
+                }
             }
             else if (fighter is not null)
             {
@@ -121,8 +124,9 @@ internal sealed partial class TacticalWorld
     }
 
     /// <summary>
-    /// <paramref name="actor"/>, a monster member, is down: what it was doing is cut short, and
-    /// if it was the last of its body standing, the body is defeated.
+    /// <paramref name="actor"/>, a member, is down: what it was doing is cut short. If it was the
+    /// last of its body standing, a monster body is defeated, and the party is defeated (the
+    /// campaign's wipe policy, else the game ends).
     /// </summary>
     private void Fall(Actor actor)
     {
@@ -136,7 +140,14 @@ internal sealed partial class TacticalWorld
         _context.Emit(new MemberDownFact(Area.QualifiedId, body.Id, placement.Name, actor.Id, actor.Name, NowMs));
         if (ActorsOf(body).All(member => member.Down) && _bodies.ContainsKey(body.Id))
         {
-            Defeat(body);
+            if (placement.Party)
+            {
+                _context.DefeatParty();
+            }
+            else
+            {
+                Defeat(body);
+            }
         }
     }
 
