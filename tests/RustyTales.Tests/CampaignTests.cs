@@ -590,7 +590,7 @@ public sealed class CampaignTests
         System.Text.Json.Nodes.JsonNode edited = System.Text.Json.Nodes.JsonNode.Parse(save)!;
         edited["x"] = 50;
         edited["commands"] = -1;
-        edited["pending_menu"] = 5;
+        edited["sections"]!["choice"]!["state"]!["menu"] = 5;
         edited["fired"] = new System.Text.Json.Nodes.JsonArray(3);
         edited["sections"]!["party"]!["state"]!["members"] = new System.Text.Json.Nodes.JsonArray();
         File.WriteAllText(Path.Combine(scratch.Root, "bad.json"), edited.ToJsonString());
@@ -607,8 +607,16 @@ public sealed class CampaignTests
         File.WriteAllText(Path.Combine(scratch.Root, "bad.json"), edited.ToJsonString());
         (_, string again) = Run(scratch, "play", "--campaign", SampleCrypt, "--load", "bad.json", "--script", "empty.script", "--json");
         Assert.Equal(
-            ["$.fired", "$.pending_menu", "$.sections.party.state.members"],
+            ["$.fired", "$.sections.choice.state.menu"],
             JsonDocument.Parse(again).RootElement.GetProperty("diagnostics").EnumerateArray().Select(diagnostic => diagnostic.GetProperty("jsonPath").GetString()).Order());
+
+        // The party's size is checked once every section reads.
+        edited["sections"]!["choice"]!["state"]!.AsObject().Remove("menu");
+        File.WriteAllText(Path.Combine(scratch.Root, "bad.json"), edited.ToJsonString());
+        (_, string sized) = Run(scratch, "play", "--campaign", SampleCrypt, "--load", "bad.json", "--script", "empty.script", "--json");
+        Assert.Equal(
+            ["$.fired", "$.sections.party.state.members"],
+            JsonDocument.Parse(sized).RootElement.GetProperty("diagnostics").EnumerateArray().Select(diagnostic => diagnostic.GetProperty("jsonPath").GetString()).Order());
     }
 
     [Fact]

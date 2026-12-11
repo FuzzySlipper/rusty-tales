@@ -128,7 +128,7 @@ public sealed class ShopTests
         }
 
         saved["sections"]!["shop"]!["state"]!["open"] = "tale:store";
-        saved["pending_menu"] = "tale:menu";
+        saved["sections"]!["choice"]!["state"]!["menu"] = "tale:menu";
         List<ModuleDiagnostic> simultaneous = [];
         Assert.Null(SaveFile.Read(Encoding.UTF8.GetBytes(saved.ToJsonString()), "bad.json", set, simultaneous));
         Assert.Contains(simultaneous, problem => problem.JsonPath == "$.sections.shop" && problem.Message.Contains("only one interactive event", StringComparison.Ordinal));

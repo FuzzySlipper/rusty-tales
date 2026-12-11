@@ -200,8 +200,18 @@ public sealed class CampaignState
     /// <summary>Once-only triggers that have run, as "module:area@x,y".</summary>
     public HashSet<string> Fired { get; } = [];
 
+    /// <summary>Where the event chain waits for a choice (<see cref="RustyTales.Core.Domains.ChoicesDomain"/>); never waiting without that domain.</summary>
+    public RustyTales.Core.Domains.ChainChoice Choice => RustyTales.Core.Domains.ChoicesDomain.Find(Domains) ?? _noChoice;
+
+    // Without the choices domain no menu or pay runs, and a check never waits for a member.
+    private readonly RustyTales.Core.Domains.ChainChoice _noChoice = new();
+
     /// <summary>A menu waiting for a choice.</summary>
-    public Definition? PendingMenu { get; set; }
+    public Definition? PendingMenu
+    {
+        get => Choice.Menu;
+        set => Choice.Menu = value;
+    }
 
     /// <summary>A keyword/topic dialogue event waiting for <c>ask &lt;keyword&gt;</c> or <c>bye</c>.</summary>
     public Definition? PendingAsk { get; set; }
@@ -320,10 +330,18 @@ public sealed class CampaignState
     }
 
     /// <summary>A member-selected check event waiting for the player to choose an active party member.</summary>
-    public Definition? PendingCheck { get; set; }
+    public Definition? PendingCheck
+    {
+        get => Choice.Check;
+        set => Choice.Check = value;
+    }
 
     /// <summary>A member-selected pay event waiting for the player to choose an active party member.</summary>
-    public Definition? PendingPay { get; set; }
+    public Definition? PendingPay
+    {
+        get => Choice.Pay;
+        set => Choice.Pay = value;
+    }
 
     /// <summary>1-based active party member index last chosen or checked, read by downstream <c>"member": "selected"</c> effects/checks.</summary>
     public int? SelectedMember

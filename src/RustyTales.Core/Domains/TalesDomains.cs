@@ -22,6 +22,7 @@ public static class TalesDomains
         new VaultDomain(),
         new CombatantsDomain(),
         new FeaturesDomain(),
+        new ChoicesDomain(),
         new ShopDomain(),
         new TempleDomain(),
         new TrainingDomain(),

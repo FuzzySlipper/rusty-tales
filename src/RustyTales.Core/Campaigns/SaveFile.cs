@@ -36,7 +36,7 @@ public static class SaveFile
 
     private static readonly string[] Fields =
     [
-        "format", "modules", "extensions", "sections", "campaign", "seed", "generated", "commands", "area", "x", "y", "facing", "variables", "fired", "pending_menu", "pending_ask", "ask_keywords", "actor_positions", "actor_waypoints", "actor_stations", "pending_check", "pending_pay", "pending_events", "elapsed_days", "elapsed_steps", "clock", "picture", "music", "view_event", "ended",
+        "format", "modules", "extensions", "sections", "campaign", "seed", "generated", "commands", "area", "x", "y", "facing", "variables", "fired", "pending_ask", "ask_keywords", "actor_positions", "actor_waypoints", "actor_stations", "pending_events", "elapsed_days", "elapsed_steps", "clock", "picture", "music", "view_event", "ended",
     ];
 
     /// <summary>
@@ -146,25 +146,6 @@ public static class SaveFile
             }
 
             writer.WriteEndArray();
-            if (state.PendingMenu is null)
-            {
-                writer.WriteNull("pending_menu");
-            }
-            else
-            {
-                writer.WriteString("pending_menu", state.PendingMenu.QualifiedId);
-            }
-
-            if (state.PendingCheck is Definition pendingCheck)
-            {
-                writer.WriteString("pending_check", pendingCheck.QualifiedId);
-            }
-
-            if (state.PendingPay is Definition pendingPay)
-            {
-                writer.WriteString("pending_pay", pendingPay.QualifiedId);
-            }
-
             if (state.PendingEvents.Count > 0)
             {
                 writer.WriteStartArray("pending_events");
@@ -460,8 +441,14 @@ public static class SaveFile
                 return null;
             }
 
-            // The sections hold the waiting fight and the shared pack, so what
-            // reads them against the party runs once they have loaded.
+            // The sections hold the waiting fight and choice and the shared
+            // pack, so what reads them against the party and the other waits
+            // runs once they have loaded.
+            if (state.PendingAsk is not null && state.Choice.Waiting)
+            {
+                Error("$.pending_ask", "A save can wait at only one interactive event.");
+            }
+
             CheckWaitingFight(state);
             if (problems.Count > _before)
             {
@@ -783,61 +770,6 @@ public static class SaveFile
                 Error("$.fired", "Missing \"fired\": the once-only triggers that have run.");
             }
 
-            if (!root.TryGetProperty("pending_menu", out JsonElement pending) || pending.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
-            {
-                Error("$.pending_menu", "pending_menu must be a menu event ID, or null when no menu is waiting.");
-            }
-            else if (pending.ValueKind == JsonValueKind.String)
-            {
-                state.PendingMenu = FindOrDrop(root, "pending_menu", DefinitionTypes.Event);
-                if (state.PendingMenu is not null && state.PendingMenu.Json.GetProperty("kind").GetString() != "menu")
-                {
-                    Error("$.pending_menu", $"{state.PendingMenu.QualifiedId} is not a menu event.");
-                }
-            }
-
-            if (root.TryGetProperty("pending_check", out JsonElement pendingCheck))
-            {
-                if (pendingCheck.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
-                {
-                    Error("$.pending_check", "pending_check must be a check event ID, or null.");
-                }
-                else if (pendingCheck.ValueKind == JsonValueKind.String)
-                {
-                    state.PendingCheck = FindOrDrop(root, "pending_check", DefinitionTypes.Event);
-                    if (state.PendingCheck is not null && state.PendingCheck.Json.GetProperty("kind").GetString() != "check")
-                    {
-                        Error("$.pending_check", $"{state.PendingCheck.QualifiedId} is not a check event.");
-                    }
-
-                    if (state.PendingMenu is not null)
-                    {
-                        Error("$.pending_check", "A save cannot wait at a menu and a member-selected check at the same time.");
-                    }
-                }
-            }
-
-            if (root.TryGetProperty("pending_pay", out JsonElement pendingPay))
-            {
-                if (pendingPay.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
-                {
-                    Error("$.pending_pay", "pending_pay must be a pay event ID, or null.");
-                }
-                else if (pendingPay.ValueKind == JsonValueKind.String)
-                {
-                    state.PendingPay = FindOrDrop(root, "pending_pay", DefinitionTypes.Event);
-                    if (state.PendingPay is not null && state.PendingPay.Json.GetProperty("kind").GetString() != "pay")
-                    {
-                        Error("$.pending_pay", $"{state.PendingPay.QualifiedId} is not a pay event.");
-                    }
-
-                    if (state.PendingMenu is not null || state.PendingCheck is not null)
-                    {
-                        Error("$.pending_pay", "A save can wait at only one interactive event.");
-                    }
-                }
-            }
-
             if (root.TryGetProperty("pending_events", out JsonElement pendingEvents))
             {
                 if (pendingEvents.ValueKind != JsonValueKind.Array)
@@ -929,10 +861,6 @@ public static class SaveFile
                         Error("$.pending_ask", "The pending event must have kind ask.");
                     }
 
-                    if (state.PendingMenu is not null || state.PendingCheck is not null || state.PendingPay is not null)
-                    {
-                        Error("$.pending_ask", "A save can wait at only one interactive event.");
-                    }
                 }
             }
 

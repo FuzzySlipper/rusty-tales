@@ -383,7 +383,7 @@ public sealed class LiveCampaignCombatTests
             }
             else
             {
-                save["pending_menu"] = "tale:gate";
+                save["sections"]!["choice"]!["state"]!["menu"] = "tale:gate";
             }
 
             List<ModuleDiagnostic> problems = [];

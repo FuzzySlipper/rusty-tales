@@ -431,7 +431,7 @@ choose 1
 choose 2
 ```
 
-Create an empty script to stop at the intro menu. A save at this point contains `pending_menu: "tidehouse:arrival_choice"`; it is a live checkpoint, so the run is intentionally not ended.
+Create an empty script to stop at the intro menu. A save at this point holds the waiting menu in its choice section (`sections.choice.state.menu: "tidehouse:arrival_choice"`); it is a live checkpoint, so the run is intentionally not ended.
 
 ```sh
 : > "$WORKSPACE/scripts/pause-at-menu.script"
@@ -475,7 +475,7 @@ tales play --campaign "$WORKSPACE/modules/tidehouse" --modules "$WORKSPACE/modul
 
 Expected facts:
 
-- The pause transcript ends at the menu with `ended: false`, position `tidehouse:quay [0,0]` facing east, and `pending_menu: tidehouse:arrival_choice` in the save.
+- The pause transcript ends at the menu with `ended: false`, position `tidehouse:quay [0,0]` facing east, and the save's choice section waiting at `tidehouse:arrival_choice`.
 - The reopened and uninterrupted light saves have the same runtime result: `ended: true`, `campaign.var.lantern_lit: true`, and the text “The harbor answers with three small horns.”
 - The dark branch ends with `campaign.var.lantern_lit: false` and the text “You leave the wick cold; the tide carries the last light away.”
 - The play command scripts contain no combat, image, audio, private fixture, or extra runtime-tool dependency; this example exercises the workspace-export path only.
