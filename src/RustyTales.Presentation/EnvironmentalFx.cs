@@ -792,7 +792,7 @@ public sealed class EnvironmentalFx : IDisposable
         return EncodeRgbaPng(size, size, pixels);
     }
 
-    private static byte[] EncodeRgbaPng(int width, int height, byte[] rgba)
+    internal static byte[] EncodeRgbaPng(int width, int height, byte[] rgba)
     {
         using MemoryStream output = new();
         output.Write([0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A]);

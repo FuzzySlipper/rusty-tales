@@ -48,6 +48,7 @@ public sealed class SceneLights : IDisposable
     private string? _fillKey;
     private string? _sunKey;
     private string? _skyKey;
+    private readonly Dictionary<string, RenderResource> _plainSkies = [];
     private string? _carriedKey;
     private string? _campaignKey;
     private float _keyScale = 1f;
@@ -250,6 +251,13 @@ public sealed class SceneLights : IDisposable
         RenderResource? day = dayAsset is null ? null : _art.TextureFor(set!, dayAsset);
         RenderResource? night = nightAsset is null ? null : _art.TextureFor(set!, nightAsset);
 
+        // A panorama blends only with another image, so a panorama sky with a night colour blends with a plain
+        // image of that colour.
+        if (open && sun is not null && day is not null && night is null && sky!.NightColor is string nightColor)
+        {
+            night = PlainSky(nightColor);
+        }
+
         // Night comes on as a timed sun sinks to the horizon: a quarter of its height above it is full day.
         float nightAmount = 0f;
         if (open && sun is not null && (sky!.NightColor is not null || night is not null))
@@ -330,8 +338,39 @@ public sealed class SceneLights : IDisposable
 
     private static float SrgbToLinear(float c) => c <= 0.04045f ? c / 12.92f : MathF.Pow((c + 0.055f) / 1.055f, 2.4f);
 
+    // A small image of one sky colour, for blending with a panorama; the texture holds sRGB like the panoramas.
+    private RenderResource PlainSky(string color)
+    {
+        if (_plainSkies.TryGetValue(color, out RenderResource? texture))
+        {
+            return texture;
+        }
+
+        AreaMaterials.TryParseHexColor(color, out Vector3 srgb);
+        byte[] rgba = new byte[4 * 4 * 4];
+        for (int i = 0; i < rgba.Length; i += 4)
+        {
+            rgba[i] = (byte)Math.Round(Math.Clamp(srgb.X, 0f, 1f) * 255f);
+            rgba[i + 1] = (byte)Math.Round(Math.Clamp(srgb.Y, 0f, 1f) * 255f);
+            rgba[i + 2] = (byte)Math.Round(Math.Clamp(srgb.Z, 0f, 1f) * 255f);
+            rgba[i + 3] = 255;
+        }
+
+        using ContentReference content = _engine.Content.AdmitReference(new ContentAdmissionRequest(
+            $"sky-{color.TrimStart('#')}.png", EnvironmentalFx.EncodeRgbaPng(4, 4, rgba), Array.Empty<ContentSourceFile>()));
+        texture = _engine.Graphics.OpenResourceFromContent(new RenderResourceContentRequest(content, TextureFilter.Linear, TextureWrap.Clamp)).Handle;
+        _plainSkies[color] = texture;
+        return texture;
+    }
+
     public void Dispose()
     {
+        foreach (RenderResource texture in _plainSkies.Values)
+        {
+            texture.Dispose();
+        }
+
+        _plainSkies.Clear();
         _carried.Dispose();
         _sun.Dispose();
         _key.Dispose();
