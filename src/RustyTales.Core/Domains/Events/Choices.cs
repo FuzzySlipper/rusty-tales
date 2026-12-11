@@ -36,7 +36,7 @@ public sealed class Choices(CampaignRunner runner)
             facts.Add(new ChoseFact(number, State.Party[number - 1].Name));
             if (runner.SceneEvents.ResolveSceneCheck(pendingCheck, number, dice, facts) is Definition checkNext)
             {
-                runner.RunChain(checkNext, dice, facts);
+                runner.Chain.Run(checkNext, dice, facts);
             }
 
             return;
@@ -54,7 +54,7 @@ public sealed class Choices(CampaignRunner runner)
             facts.Add(new ChoseFact(number, State.Party[number - 1].Name));
             if (runner.Payments.ResolvePay(pendingPay, number, dice, facts) is Definition payNext)
             {
-                runner.RunChain(payNext, dice, facts);
+                runner.Chain.Run(payNext, dice, facts);
             }
 
             return;
@@ -79,7 +79,7 @@ public sealed class Choices(CampaignRunner runner)
         JsonElement option = menu.Json.GetProperty("options")[index];
         if (option.TryGetProperty("next", out _))
         {
-            runner.RunChain(Rules.Reference(menu, $"$.options[{index}].next"), dice, facts);
+            runner.Chain.Run(Rules.Reference(menu, $"$.options[{index}].next"), dice, facts);
         }
     }
 

@@ -746,7 +746,7 @@ public sealed class Puzzles(CampaignRunner runner)
 
         if (hasRelease && onRelease.TryGetProperty("event", out _))
         {
-            runner.RunChain(Rules.Reference(area, $"{path}.on_release.event"), dice, facts);
+            runner.Chain.Run(Rules.Reference(area, $"{path}.on_release.event"), dice, facts);
         }
     }
 

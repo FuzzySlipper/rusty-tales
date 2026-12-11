@@ -428,7 +428,7 @@ public sealed partial class CampaignRunner
             }
 
             Definition evt = _rules.Reference(_state.Campaign, $"{path}.event");
-            RunChain(evt, dice, facts);
+            Chain.Run(evt, dice, facts);
             EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
             return true;
         }
@@ -490,7 +490,7 @@ public sealed partial class CampaignRunner
         }
 
         _state.SetActorPosition(targetArea, actorId, x, y);
-        return Next(evt, "$.next");
+        return Chain.Next(evt, "$.next");
     }
 
     private Value EvaluateDeterministic(Definition owner, string path, Definition? scopeArea = null)

@@ -38,10 +38,10 @@ public sealed class CampaignContext(CampaignRunner runner, DiceRoller? dice, Lis
     public static RuleSet RulesOf(IDefinitionLookup definitions) => (RuleSet)definitions;
 
     /// <summary>Runs the event chain from <paramref name="start"/>.</summary>
-    public void RunChain(Definition start) => runner.RunChain(start, Dice, FactList);
+    public void RunChain(Definition start) => runner.Chain.Run(start, Dice, FactList);
 
     /// <summary>The event a reference field names, or null without it.</summary>
-    public Definition? Next(Definition owner, string path) => runner.Next(owner, path);
+    public Definition? Next(Definition owner, string path) => runner.Chain.Next(owner, path);
 
     /// <summary>The party's own step toward <paramref name="direction"/> (doors, triggers, the map); whether it now stands on the next cell.</summary>
     public bool StepParty(Facing direction) => runner.StepParty(direction, Dice, FactList);

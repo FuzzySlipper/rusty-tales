@@ -113,9 +113,9 @@ public sealed class Temple(CampaignRunner runner)
         Definition temple = Opened.Open!;
         Opened.Open = null;
         facts.Add(new TextFact("The party leaves the temple."));
-        if (runner.Next(temple, "$.next") is Definition next)
+        if (runner.Chain.Next(temple, "$.next") is Definition next)
         {
-            runner.RunChain(next, dice, facts);
+            runner.Chain.Run(next, dice, facts);
         }
     }
 }

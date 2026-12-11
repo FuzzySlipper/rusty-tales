@@ -116,7 +116,7 @@ public sealed class Advancement(CampaignRunner runner)
         decimal amount = CampaignRunner.Located(evt, "$.amount", () => runner.Evaluate(evt, "$.amount", dice).Number);
         bool each = evt.Json.TryGetProperty("each", out JsonElement everyone) && everyone.GetBoolean();
         Award(evt, "$.amount", amount, each, State.Party.Select(_ => true).ToList(), dice, facts);
-        return runner.Next(evt, "$.next");
+        return runner.Chain.Next(evt, "$.next");
     }
 
     internal Definition? Milestone(Definition evt, DiceRoller dice, List<PlayFact> facts)
@@ -173,7 +173,7 @@ public sealed class Advancement(CampaignRunner runner)
             facts.Add(new TextFact($"Milestone choices applied to {string.Join(", ", members.Select(member => State.Party[member].Name))}."));
         }
 
-        return runner.Next(evt, "$.next");
+        return runner.Chain.Next(evt, "$.next");
     }
 
     internal Definition? Improve(Definition evt, DiceRoller dice, List<PlayFact> facts)
@@ -207,7 +207,7 @@ public sealed class Advancement(CampaignRunner runner)
             facts.Add(new TextFact(improved.Count == 0 ? "No marked skill improved." : $"Improved: {string.Join(", ", improved)}."));
         }
 
-        return runner.Next(evt, "$.next");
+        return runner.Chain.Next(evt, "$.next");
     }
 
     /// <summary>

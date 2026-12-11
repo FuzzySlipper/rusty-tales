@@ -137,10 +137,10 @@ public sealed class Fights(CampaignRunner runner)
             {
                 if (CompleteCombat(dice, facts) is Definition next)
                 {
-                    runner.RunChain(next, dice, facts);
+                    runner.Chain.Run(next, dice, facts);
                 }
 
-                runner.DrainPendingEvents(dice, facts);
+                runner.Chain.RunQueued(dice, facts);
             }
         }
 
@@ -550,10 +550,10 @@ public sealed class Fights(CampaignRunner runner)
             {
                 next = outcome switch
                 {
-                    FightOutcome.Won => runner.Next(combatEvt, "$.on_win"),
-                    FightOutcome.Undecided => runner.Next(combatEvt, "$.on_draw"),
-                    FightOutcome.Fled => runner.Next(combatEvt, "$.on_flee"),
-                    _ => combatEvt.Json.TryGetProperty("on_lose", out _) ? runner.Next(combatEvt, "$.on_lose") : null,
+                    FightOutcome.Won => runner.Chain.Next(combatEvt, "$.on_win"),
+                    FightOutcome.Undecided => runner.Chain.Next(combatEvt, "$.on_draw"),
+                    FightOutcome.Fled => runner.Chain.Next(combatEvt, "$.on_flee"),
+                    _ => combatEvt.Json.TryGetProperty("on_lose", out _) ? runner.Chain.Next(combatEvt, "$.on_lose") : null,
                 };
             }
         }
@@ -581,7 +581,7 @@ public sealed class Fights(CampaignRunner runner)
             if (queued.Count > 0)
             {
                 State.PendingEvents.InsertRange(0, queued);
-                runner.DrainPendingEvents(dice, facts);
+                runner.Chain.RunQueued(dice, facts);
             }
         }
 
@@ -625,7 +625,7 @@ public sealed class Fights(CampaignRunner runner)
                     if (runner.CellOf(hubArea, State.X, State.Y) is (JsonElement cell, int cellIndex) && cell.TryGetProperty("event", out _))
                     {
                         Definition entryEvent = Rules.Reference(hubArea, $"$.cells[{cellIndex}].event");
-                        runner.RunChain(entryEvent, dice, facts);
+                        runner.Chain.Run(entryEvent, dice, facts);
                     }
 
                     if (runner.NeedsEmptyPartyWipeFallback())

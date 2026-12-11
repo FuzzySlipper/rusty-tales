@@ -30,7 +30,7 @@ public sealed class PartyMembers(CampaignRunner runner)
         if (refused is not null)
         {
             facts.Add(new RefusedFact(refused));
-            return runner.Next(evt, "$.on_refused");
+            return runner.Chain.Next(evt, "$.on_refused");
         }
 
         Character character;
@@ -70,7 +70,7 @@ public sealed class PartyMembers(CampaignRunner runner)
         }
 
         facts.Add(new PartyFact(joining, npc, character.Name, State.Party.Count));
-        return runner.Next(evt, "$.next");
+        return runner.Chain.Next(evt, "$.next");
     }
 
     internal void Reorder(string[] args, List<PlayFact> facts)

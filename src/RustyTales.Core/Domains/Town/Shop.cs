@@ -487,9 +487,9 @@ public sealed class Shop(CampaignRunner runner)
 
         Opened.Open = null;
         facts.Add(new TextFact("The party leaves the shop."));
-        if (runner.Next(shop, "$.next") is Definition next)
+        if (runner.Chain.Next(shop, "$.next") is Definition next)
         {
-            runner.RunChain(next, dice, facts);
+            runner.Chain.Run(next, dice, facts);
         }
     }
 }

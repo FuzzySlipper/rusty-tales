@@ -48,7 +48,7 @@ public sealed partial class CampaignRunner
             if (_state.ElapsedSteps % every == 0
                 && (!entry.TryGetProperty("when", out _) || IsTrue(owner, $"{path}.when")))
             {
-                RunChain(_rules.Reference(owner, $"{path}.event"), dice, facts);
+                Chain.Run(_rules.Reference(owner, $"{path}.event"), dice, facts);
                 ran = true;
             }
 
@@ -166,7 +166,7 @@ public sealed partial class CampaignRunner
 
         if (trigger.TryGetProperty("event", out _))
         {
-            RunChain(_rules.Reference(area, $"{path}.event"), dice, facts);
+            Chain.Run(_rules.Reference(area, $"{path}.event"), dice, facts);
             return true;
         }
 

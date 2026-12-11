@@ -133,7 +133,7 @@ public sealed partial class CampaignRunner
                     Definition evt = hasCellInteract
                         ? _rules.Reference(area, $"$.cells[{cellIndex}].event")
                         : prefab!.DefaultEvent!;
-                    RunChain(evt, dice, facts);
+                    Chain.Run(evt, dice, facts);
                 }
             }
         }

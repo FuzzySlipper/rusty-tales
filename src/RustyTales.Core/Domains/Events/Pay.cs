@@ -120,7 +120,7 @@ public sealed class Payments(CampaignRunner runner)
         if (!coinOk || !itemOk)
         {
             facts.Add(new PayFact(who, Paid: false, summary));
-            return runner.Next(evt, "$.on_failure");
+            return runner.Chain.Next(evt, "$.on_failure");
         }
 
         if (currency is not null && amount > 0)
@@ -142,8 +142,8 @@ public sealed class Payments(CampaignRunner runner)
 
         facts.Add(new PayFact(who, Paid: true, summary));
         return evt.Json.TryGetProperty("on_success", out _)
-            ? runner.Next(evt, "$.on_success")
-            : runner.Next(evt, "$.next");
+            ? runner.Chain.Next(evt, "$.on_success")
+            : runner.Chain.Next(evt, "$.next");
     }
 
     internal (Definition? Currency, decimal Amount, Definition? Item, int Count) PreviewPayTerms(Definition evt)

@@ -38,7 +38,7 @@ public sealed class Items(CampaignRunner runner)
             if (State.CarriedItems.Count(carried => carried == item) < count)
             {
                 facts.Add(new RefusedFact($"the party needs {count} × {item.Name}."));
-                return runner.Next(evt, "$.on_refused");
+                return runner.Chain.Next(evt, "$.on_refused");
             }
 
             for (int remaining = count; remaining > 0; remaining--)
@@ -48,7 +48,7 @@ public sealed class Items(CampaignRunner runner)
         }
 
         facts.Add(new ItemsFact(given, item, count, displayName));
-        return runner.Next(evt, "$.next");
+        return runner.Chain.Next(evt, "$.next");
     }
 
     /// <summary>One carried copy, where it is, and how to take or replace it.</summary>

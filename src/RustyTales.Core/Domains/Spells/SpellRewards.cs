@@ -65,7 +65,7 @@ public sealed class SpellRewards(CampaignRunner runner)
             });
         }
 
-        return runner.Next(evt, "$.next");
+        return runner.Chain.Next(evt, "$.next");
     }
 
     private int? SpellLevel(Definition spell, IReadOnlyDictionary<Definition, int> classes)

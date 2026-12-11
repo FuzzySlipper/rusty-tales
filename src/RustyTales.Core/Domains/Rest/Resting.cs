@@ -82,7 +82,7 @@ public sealed class Resting(CampaignRunner runner)
         }
 
         ClearRestConditions(facts);
-        return runner.Next(evt, "$.next");
+        return runner.Chain.Next(evt, "$.next");
     }
 
     private void ClearRestConditions(List<PlayFact> facts)

@@ -86,7 +86,7 @@ public sealed class Doors(CampaignRunner runner)
 
         if (door.Descriptor.TryGetProperty("event", out _))
         {
-            runner.RunChain(Rules.Reference(State.Area, $"$.doors[{door.Index}].event"), dice, facts);
+            runner.Chain.Run(Rules.Reference(State.Area, $"$.doors[{door.Index}].event"), dice, facts);
             if (State.OpenedDoors.Contains(key))
             {
                 return true;

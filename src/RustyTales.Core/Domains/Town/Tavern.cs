@@ -219,9 +219,9 @@ public sealed class Tavern(CampaignRunner runner)
 
         Opened.Open = null;
         facts.Add(new TextFact("The party leaves the tavern."));
-        if (runner.Next(tavern, "$.next") is Definition next)
+        if (runner.Chain.Next(tavern, "$.next") is Definition next)
         {
-            runner.RunChain(next, dice, facts);
+            runner.Chain.Run(next, dice, facts);
         }
     }
 

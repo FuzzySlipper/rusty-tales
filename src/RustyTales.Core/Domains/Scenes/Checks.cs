@@ -62,7 +62,7 @@ public sealed class SceneEvents(CampaignRunner runner)
             Definition spell = Rules.Reference(evt, "$.spell");
             if (!TrySpendCheckSpell(character, member, spell, dice, facts))
             {
-                return runner.Next(evt, "$.on_failure");
+                return runner.Chain.Next(evt, "$.on_failure");
             }
         }
 
@@ -85,7 +85,7 @@ public sealed class SceneEvents(CampaignRunner runner)
             runner.RecordSkillPractice(character, skill.GetString()!, result.Success, dice, facts);
         }
 
-        return runner.Next(evt, result.Success ? "$.on_success" : "$.on_failure");
+        return runner.Chain.Next(evt, result.Success ? "$.on_success" : "$.on_failure");
     }
 
     internal bool TrySpendCheckSpell(Character caster, int member, Definition spell, DiceRoller dice, List<PlayFact> facts)
@@ -231,6 +231,6 @@ public sealed class SceneEvents(CampaignRunner runner)
             runner.Operations.Apply(evt, "$.operations", operations, character, member, dice, facts, null);
         }
 
-        return runner.Next(evt, "$.next");
+        return runner.Chain.Next(evt, "$.next");
     }
 }

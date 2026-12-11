@@ -429,7 +429,7 @@ public sealed partial class CampaignRunner
         // Open the NPC's conversation quietly (preserving any greeting text if not already asked),
         // then immediately answer the requested topic.
         List<PlayFact> openFacts = [];
-        RunChain(target.Event, dice, openFacts);
+        Chain.Run(target.Event, dice, openFacts);
 
         if (_state.PendingAsk is null)
         {
@@ -1326,7 +1326,7 @@ public sealed partial class CampaignRunner
 
         if (container.TryGetProperty("event", out _))
         {
-            RunChain(_rules.Reference(_state.Area, $"{path}.event"), dice, facts);
+            Chain.Run(_rules.Reference(_state.Area, $"{path}.event"), dice, facts);
         }
     }
 }

@@ -220,7 +220,7 @@ public sealed partial class CampaignRunner
         return WithDice(random, dice =>
         {
             List<PlayFact> facts = [];
-            RunChain(evt, dice, facts);
+            Chain.Run(evt, dice, facts);
             Lighting.RecordExploredCells();
             return facts;
         });
@@ -247,7 +247,7 @@ public sealed partial class CampaignRunner
         List<PlayFact> facts = [new ArrivedFact(_state.Area.Name, _state.X, _state.Y, _state.Facing)];
         if (_state.Campaign.Json.TryGetProperty("intro", out _))
         {
-            RunChain(_rules.Reference(_state.Campaign, "$.intro"), dice, facts);
+            Chain.Run(_rules.Reference(_state.Campaign, "$.intro"), dice, facts);
         }
 
         Puzzles.SyncWeightedTriggers(_state.Area, dice, facts);
@@ -543,7 +543,7 @@ public sealed partial class CampaignRunner
 
         if (!_state.Ended && !IsAwaitingInput() && _state.PendingEvents.Count > 0)
         {
-            DrainPendingEvents(dice, facts);
+            Chain.RunQueued(dice, facts);
             EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
         }
 
@@ -717,7 +717,7 @@ public sealed partial class CampaignRunner
             ActiveActor? contactActor = blockingActors.FirstOrDefault(a => a.OnContact && a.Event is not null);
             if (contactActor is not null)
             {
-                RunChain(contactActor.Event!, dice, facts);
+                Chain.Run(contactActor.Event!, dice, facts);
                 EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                 return;
             }
@@ -977,7 +977,7 @@ public sealed partial class CampaignRunner
 
             if (onStep.TryGetProperty("event", out _))
             {
-                RunChain(_rules.Reference(tilesetDef, $"{onStepPath}.event"), dice, facts);
+                Chain.Run(_rules.Reference(tilesetDef, $"{onStepPath}.event"), dice, facts);
                 ranEvent = true;
                 continue;
             }
@@ -1089,7 +1089,7 @@ public sealed partial class CampaignRunner
             }
         }
 
-        RunChain(_rules.Reference(_state.Area, $"$.cells[{index}].event"), dice, facts);
+        Chain.Run(_rules.Reference(_state.Area, $"$.cells[{index}].event"), dice, facts);
         return true;
     }
 
@@ -1152,7 +1152,7 @@ public sealed partial class CampaignRunner
 
         if (TryPolicyField("event", out _, out string eventPath))
         {
-            RunChain(_rules.Reference(area, eventPath), dice, facts);
+            Chain.Run(_rules.Reference(area, eventPath), dice, facts);
             return;
         }
 
@@ -1201,7 +1201,7 @@ public sealed partial class CampaignRunner
             : _rules.OfType(DefinitionTypes.Combat).Single();
         if (Fights.StartFight(null, chosen, combat, dice, facts) is Definition next)
         {
-            RunChain(next, dice, facts);
+            Chain.Run(next, dice, facts);
         }
     }
 
@@ -1358,7 +1358,7 @@ public sealed partial class CampaignRunner
             Loot.RollLootTables(deferred, dice, facts);
         }
 
-        return Next(evt, "$.next");
+        return Chain.Next(evt, "$.next");
     }
 
     /// <summary>
@@ -1393,7 +1393,7 @@ public sealed partial class CampaignRunner
     {
         if (NeedsEmptyPartyWipeFallback() && FindWipeFallbackTavern(area) is Definition fallbackTavern)
         {
-            RunChain(fallbackTavern, dice, facts);
+            Chain.Run(fallbackTavern, dice, facts);
         }
     }
 
