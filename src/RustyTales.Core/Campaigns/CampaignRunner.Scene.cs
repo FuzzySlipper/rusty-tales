@@ -378,20 +378,22 @@ public sealed partial class CampaignRunner
                     }
 
                     DurableCombatantState timers = affectedCharacter?.Durable ?? affectedCreature.Durable;
-                    if (durationSteps is long steps)
+                    timers.ConditionExpiryDays.Remove(condition);
+                    timers.ConditionExpirySteps.Remove(condition);
+                    timers.ConditionExpiryMs.Remove(condition);
+                    if (operation.TryGetProperty("duration_ms", out _))
+                    {
+                        // The operation's own clock duration: it ends when the game clock reaches it.
+                        decimal ms = Located(owner, $"{path}.duration_ms", () => Math.Max(0, evaluator.Evaluate(_rules.Expression(owner, $"{path}.duration_ms"), CurrentScope()).Number));
+                        timers.ConditionExpiryMs[condition] = checked(_state.Clock.ElapsedMs + (long)Math.Ceiling(ms));
+                    }
+                    else if (durationSteps is long steps)
                     {
                         timers.ConditionExpirySteps[condition] = checked(_state.ElapsedSteps + steps);
-                        timers.ConditionExpiryDays.Remove(condition);
                     }
                     else if (durationDays is decimal duration)
                     {
                         timers.ConditionExpiryDays[condition] = checked(_state.ElapsedDays + duration);
-                        timers.ConditionExpirySteps.Remove(condition);
-                    }
-                    else
-                    {
-                        timers.ConditionExpiryDays.Remove(condition);
-                        timers.ConditionExpirySteps.Remove(condition);
                     }
 
                     facts.Add(new SceneConditionFact(affectedMember, affectedCharacter?.Name ?? affectedCreature.Label, condition.Name, true)
@@ -407,6 +409,7 @@ public sealed partial class CampaignRunner
                     DurableCombatantState timers = affectedCharacter?.Durable ?? affectedCreature.Durable;
                     timers.ConditionExpiryDays.Remove(condition);
                     timers.ConditionExpirySteps.Remove(condition);
+                    timers.ConditionExpiryMs.Remove(condition);
                     if (affectedCreature.Conditions.Remove(condition) && !quietBasic)
                     {
                         facts.Add(new SceneConditionFact(affectedMember, affectedCharacter?.Name ?? affectedCreature.Label, condition.Name, false)

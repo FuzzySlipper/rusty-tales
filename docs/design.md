@@ -1320,12 +1320,18 @@ Save migration is out of scope until a real module release needs it.
 
 A creature's durable combat state (its tracks, conditions with their bound
 values, timers in combat rounds, exploration steps, campaign days and clock
-milliseconds, casts left and defeat) has one saved form, written with each
+milliseconds, casts left and, for a monster, defeat) has one saved form, written with each
 party character and, for hostile on-map actors, in the `combatants` state
 section by area, actor and pack member. On-map combat acts on that state
 itself, so a game saved between any two on-map actions resumes the fight with
 nothing lost. Turn state that belongs to tactical play (action timelines,
-reservations, facing, readiness) is not part of it.
+reservations, facing, readiness) is not part of it. A clock-millisecond timer
+is authored on the operation that applies the condition: `apply_condition`'s
+`duration_ms`, for a timed action's hit, an event, an item or a spell, ends it
+when the campaign clock reaches it, in a real-time or stepped area, in place of
+the owner's `duration_days` or `duration_steps`. A turn-based action counts
+`rounds` instead, and the check refuses `duration_ms` there
+(`action.duration-ms`).
 
 What the party has found, opened, dropped and explored in the grid world
 (secret doors, illusory walls, opened doors, trigger-opened and -closed

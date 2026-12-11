@@ -579,6 +579,13 @@ public sealed partial class RuleSetBuilder
     {
         if (element.ValueKind == JsonValueKind.Object)
         {
+            if (definition.Type == DefinitionTypes.Action
+                && element.TryGetProperty("op", out JsonElement timedOp) && timedOp.ValueKind == JsonValueKind.String && timedOp.GetString() == "apply_condition"
+                && element.TryGetProperty("duration_ms", out _))
+            {
+                Error(definition, "action.duration-ms", $"{path}.duration_ms", "A turn-based action's conditions last a number of rounds, and the game clock doesn't run in a turn-based fight; use rounds. duration_ms is for operations where the clock runs: a timed action's hit, an event, an item or a spell.");
+            }
+
             if (element.TryGetProperty("op", out JsonElement applied) && applied.ValueKind == JsonValueKind.String && applied.GetString() == "apply_condition"
                 && element.TryGetProperty("values", out JsonElement given)
                 && _rules.References.TryGetValue((definition, $"{path}.condition"), out Definition? condition))

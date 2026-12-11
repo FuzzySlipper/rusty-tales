@@ -47,6 +47,7 @@ public static class OperationTypes
             new("condition", new ReferenceKind("condition"), true, "The condition."),
             new("values", new MapKind(new TextKind(), new ExpressionKind(ExprType.Number, ActionRoots)), false, "Values for the condition's declared values, worked out now, for example { \"amount\": \"1d6\" }; the rest keep their defaults."),
             new("rounds", new ExpressionKind(ExprType.Number, ActionRoots), false, "Rounds it lasts, counted at the end of each of the holder's turns, so 1 covers its next turn; without it, it lasts until removed or the combat ends."),
+            new("duration_ms", new ExpressionKind(ExprType.Number, ActionRoots), false, "Game-clock milliseconds it lasts, outside turn-based fights (a tactical hit, an event, an item, a spell): it ends when the campaign clock reaches it, in a real-time or stepped area, and takes the place of the owner's duration_days or duration_steps. A turn-based action counts rounds instead."),
             To,
         ],
         """{ "op": "apply_condition", "condition": "blessed", "rounds": "6" }""");
