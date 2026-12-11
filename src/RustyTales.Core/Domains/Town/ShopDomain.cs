@@ -1,3 +1,4 @@
+using RustyTales.Kernel.Modules;
 using System.Globalization;
 using System.Text.Json;
 using RustyTales.Core.Campaigns;
@@ -60,6 +61,7 @@ public sealed class ShopDomain : ITalesDomain
     {
         domain.Kind(new DefinitionKind("event", Kind, Open));
         domain.StateSection(Section);
+        domain.SetCheck("event.shop", Check);
         domain.Command(new BuyCommand());
         domain.Command(new SellCommand());
         domain.Command(new IdentifyCommand());
@@ -74,6 +76,85 @@ public sealed class ShopDomain : ITalesDomain
             Leave,
             context => Show(CampaignContext.Of(context))));
         domain.Fact("shop", "What an open shop sells, at what price and how many are left, and what it would pay for the party's items.");
+    }
+
+    private static void Check(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
+    {
+        RuleSet rules = CampaignContext.RulesOf(definitions);
+        void Error(Definition definition, string rule, string path, string message)
+        {
+            (string module, string file, string jsonPath) = definition.DiagnosticLocation(path);
+            report(new ModuleDiagnostic(rule, message, module, file, jsonPath));
+        }
+
+        foreach (Definition definition in rules.OfType(DefinitionTypes.Event).Where(evt => evt.Json.GetProperty("kind").GetString() == Kind.Name))
+        {
+            if (rules.Economy is null)
+            {
+                Error(definition, "event.shop", "$", "A shop needs an economy definition in its ruleset, for example { \"type\": \"economy\", \"id\": \"standard\", \"sell_fraction\": 0.5 }.");
+            }
+
+            if (definition.Json.TryGetProperty("buying", out JsonElement buying)
+                && buying.TryGetProperty("fraction", out JsonElement fractionValue)
+                && (!fractionValue.TryGetDecimal(out decimal fraction) || fraction is < 0 or > 1))
+            {
+                Error(definition, "event.shop.buying-fraction", "$.buying.fraction", "A shop buying fraction must be from 0 to 1, for example 0.9 for ninety percent of the item's cost.");
+            }
+
+            if (definition.Json.TryGetProperty("buying", out buying)
+                && buying.TryGetProperty("max_value", out JsonElement maximum)
+                && (!maximum.TryGetDecimal(out decimal maxValue) || maxValue < 0))
+            {
+                Error(definition, "event.shop.buying-max-value", "$.buying.max_value", "A shop maximum item value must be a nonnegative decimal number that fits the currency range.");
+            }
+
+            if (rules.References.TryGetValue((definition, "$.buying.balance"), out Definition? balance)
+                && balance.Json.GetProperty("value_type").GetString() != "number")
+            {
+                Error(definition, "event.shop.buying-balance", "$.buying.balance", "A shop buying balance must reference a numeric campaign or area variable.");
+            }
+
+            JsonElement items = definition.Json.GetProperty("items");
+            Evaluator initialEvaluator = new(rules, null);
+            for (int index = 0; index < items.GetArrayLength(); index++)
+            {
+                string stockPath = $"$.items[{index}].stock";
+                if (!rules.References.TryGetValue((definition, stockPath), out Definition? stock))
+                {
+                    continue;
+                }
+
+                if (stock.Json.GetProperty("value_type").GetString() != "number")
+                {
+                    Error(definition, "event.shop.stock-type", stockPath, "A shop stock reference must name a numeric campaign or area variable.");
+                    continue;
+                }
+
+                string initial = stock.Json.GetProperty("initial").GetString()!;
+                if (rules.TryExpression(stock, "$.initial", out CompiledExpression? initialExpression)
+                    && initialExpression!.Type == ExprType.Number)
+                {
+                    try
+                    {
+                        decimal initialValue = initialEvaluator.Evaluate(initialExpression, new Scope(null, null)).Number;
+                        if (initialValue < 0 || decimal.Truncate(initialValue) != initialValue)
+                        {
+                            Error(definition, "event.shop.stock-integral", stockPath, "A shop stock variable must start at a nonnegative whole number.");
+                        }
+                    }
+                    catch (ExpressionException exception)
+                    {
+                        Error(definition, "event.shop.stock-integral", stockPath,
+                            $"A shop stock variable must evaluate to a nonnegative whole number: {exception.Message}");
+                    }
+                }
+                else if (double.TryParse(initial, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double oversized)
+                    && (double.IsInfinity(oversized) || oversized > (double)decimal.MaxValue || oversized < (double)decimal.MinValue))
+                {
+                    Error(definition, "event.shop.stock-integral", stockPath, "A shop stock variable must fit the decimal range and start at a nonnegative whole number.");
+                }
+            }
+        }
     }
 
     private static IDefinition? Open(DomainContext context, IDefinition evt)

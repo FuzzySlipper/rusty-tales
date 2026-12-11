@@ -52,7 +52,6 @@ public sealed partial class RuleSetBuilder
         builder.CheckLifepaths();
         builder.CheckCurrencies();
         builder.CheckEconomy();
-        builder.CheckResting();
         builder.CheckGrants();
         builder.CheckActions();
         builder.CheckCombatBehaviors();

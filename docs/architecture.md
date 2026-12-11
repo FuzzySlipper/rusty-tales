@@ -296,7 +296,7 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Core/Domains/ScriptsDomain.cs` | Registers the `scripts` save section, the script facts and the Events-phase clock step that runs due timers |
 | `src/RustyTales.Sdk/RpgHooks.cs` and `src/RustyTales.Core/Domains/RpgScriptsDomain.cs` | The RPG's hook and event points, which `RpgScriptsDomain` declares: the `campaign.event` event point `CampaignRunner` raises as an authored event begins, and the read-only hook points `combat.guard` and `combat.rank` that `CombatBehaviorController` asks per behavior rule (answers on the trace's `Script`); and the `set_variable` operation |
 | `src/RustyTales.Cli/Scripts/ScriptCompiler.cs` | The tool-boundary compile: writes `scripts/out/` (declarations, library, tsconfig), runs the pinned `tsc` through `npx`, maps its errors to module diagnostics and caches on a hash of its inputs; `ModuleSets.LoadCompiled` runs it for `module validate` and `module pack`, `CompileWorkspaceScripts` for `workspace build`/`export`/`install` |
-| `src/RustyTales.Core/Domains/` | The built-in domains and their list (`TalesDomains`): `GenerationDomain` (the ten generator steps), `GridWorldDomain` (`GridWorld`, the default spatial world), `VaultDomain`, `CombatantsDomain` (hostile on-map combatants' saved state), `FeaturesDomain` (`Features/`: the grid's world features), `VoxelDomain` (voxel areas), `TerrainDomain` (terrain areas), `TacticsDomain` (`Tactics/`: real-time tactics on the grid), `ScriptsDomain` (the script tier) and `RpgScriptsDomain` (the RPG's hook and event points); `CampaignContext`, the context the campaign runner gives domains |
+| `src/RustyTales.Core/Domains/` | The built-in domains and their list (`TalesDomains`): `GenerationDomain` (the ten generator steps), `GridWorldDomain` (`GridWorld`, the default spatial world), `VaultDomain`, `CombatantsDomain` (hostile on-map combatants' saved state), `FeaturesDomain` (`Features/`: the grid's world features), `ShopDomain`, `TempleDomain`, `TrainingDomain` and `TavernDomain` (`Town/`: the town services), `CraftingDomain` (`Crafting/`: recipes), `RestDomain` (`Rest/`: rest events and resting policies), `VoxelDomain` (voxel areas), `TerrainDomain` (terrain areas), `TacticsDomain` (`Tactics/`: real-time tactics on the grid), `ScriptsDomain` (the script tier) and `RpgScriptsDomain` (the RPG's hook and event points); `CampaignContext`, the context the campaign runner gives domains |
 | `src/RustyTales.Kernel/Persistence/StateStore.cs` and `src/RustyTales.Core/Campaigns/SaveSlots.cs` | Host-agnostic `IStateStore` seam (with atomic `FileStateStore`) and named save slots shared by the Game (`EngineStateStore`), `tales play --store` (`CliEngineStateStore`), and standalone callers |
 | `src/RustyTales.Core/Authoring/` | Editable workspace authoring over the Kernel's `tales.json` manifest, scaffolding (`WorkspaceScaffold` with `--kit` genre starter kits in `GenreKits` and procedural 8-bit RGBA starter art in `StarterPng`), inspection, validated runtime staging, shared module style profiles (`StyleProfile.cs` reading/checking `source/style.json` with asset sampling drift advisories), editable FX source workspaces (`FxWorkspace.cs` managing `source/fx/<id>/` recipes, `generation.json` drafts, `review-flags.json` human-to-agent flags, and deterministic zero-GPU `tales-export.json` exports/rebuilds), diagnostic navigation/map/event/asset/skin/style graph analysis (`ModuleGraph.cs`), atomic workspace-sidecar review pins with provenance & stale-approval detection (`ReviewStore.cs`), layout-keeping generator edits by JSON path (`GeneratorEditor.cs`, for `tales gen set` and the Workbench Procgen tab), the Stage 1 Dungeon Craft (UAF) flat-text module importer (`Authoring/Uaf/`: `UafTextParser`, `UafImageConverter`, `UafDatabaseConverter`, `UafImporter`), and the Stage 2 binary FRUA (`.DSN`) module importer (`Authoring/Frua/`: `FruaGeoParser`, `FruaDatabaseParser`, `FruaEventParser`, `FruaBinaryContainers`, `FruaImporter`); shares its module search paths with module loading |
 | `src/RustyTales.Cli/ImportCommand.cs` | `tales import uaf|frua` CLI command arguments and text/`--json` reporting over Core's `UafImporter` and `FruaImporter` |
@@ -376,7 +376,9 @@ state section, gate, projection key, generator step, script root, function
 or operation, world), and flattens what they added. `TalesDomains`
 (`src/RustyTales.Core/Domains/TalesDomains.cs`) lists the built-in domains,
 `GenerationDomain`, `GridWorldDomain`, `VaultDomain`, `CombatantsDomain`,
-`FeaturesDomain`, `VoxelDomain` (the `voxels` area renderer kind, the
+`FeaturesDomain`, the four town services (`ShopDomain`, `TempleDomain`,
+`TrainingDomain`, `TavernDomain`), `CraftingDomain`, `RestDomain`,
+`VoxelDomain` (the `voxels` area renderer kind, the
 `surface_set` type and the checks on an area's `voxels` block),
 `TerrainDomain` (the `terrain` area renderer kind and the checks on an area's
 `terrain` block), `TacticsDomain` (real-time tactics on the grid, below), `ScriptsDomain` (the
@@ -456,6 +458,29 @@ reader still checks the shape of an area's `doors`, `triggers`, `pits` and
 the grid's own owner, not a shared one: a world whose features are real-time
 hazards or a 3D avatar's triggers registers its own domain with its own
 section, commands and clock steps.
+
+The town services are four domains in `Domains/Town/`: `ShopDomain`,
+`TempleDomain`, `TrainingDomain` and `TavernDomain`. Each registers its event
+kind (whose `Run` opens it), a gate with the verbs it allows while open
+(`buy`, `sell`, `identify`, `uncurse`; `serve`; `train`, `reclass`; `add`,
+`remove`, `swap`, `pool`, `divvy`), its commands, its fact, and a save section
+of the same name (`OpenEventSection`, version 1: `open`, the open event's
+ID, left out when closed). A gate's `Refusal` is a function of the context,
+so the shop's names the open shop's verbs and the trainer's reads the
+ruleset's advancement; its `Leave` runs the event's `next` and the empty-party
+fallback. The behaviour is `Shop`, `Temple`, `Trainer` and `Tavern` over the
+runner (`runner.Shop` and so on; the tavern also recovers stranded members).
+The shop's and trainer's checks are set checks; the temple's services are
+operations, which `RuleSetBuilder` walks with every other operation list.
+
+`CraftingDomain` (`Domains/Crafting/`) owns the `recipe` type, its read checks
+(`recipe.inputs`, `recipe.outputs`, `recipe.entry`) and the `craft`, `mix`
+and `recipes` commands, over `Crafting` (`runner.Crafting.Recipes` is what
+the Game's crafting panel lists). `RestDomain` (`Domains/Rest/`) owns the
+`rest` event kind, the ruleset's `resting` policy type and their set check
+(`event.rest`, `resting.duration`), over `Resting`. A rest's camp ambush is
+an encounter fight, so the fight's end still reads the rest's `ambush`
+outcome chains in the runner.
 
 ### Real-time tactics
 

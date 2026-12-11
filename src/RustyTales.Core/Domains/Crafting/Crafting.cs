@@ -1,3 +1,4 @@
+using RustyTales.Core.Campaigns;
 using System.Text.Json;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
@@ -6,7 +7,7 @@ using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
 
-namespace RustyTales.Core.Campaigns;
+namespace RustyTales.Core.Domains;
 
 /// <summary>Projected summary of one crafting/mixing recipe for the party.</summary>
 public sealed record RecipeSummary(
@@ -21,25 +22,30 @@ public sealed record RecipeSummary(
     IReadOnlyList<string> Outputs,
     IReadOnlyList<bool> CanCraftByMember);
 
-public sealed partial class CampaignRunner
+/// <summary>Recipes: which the party can make, and crafting or mixing one.</summary>
+public sealed class Crafting(CampaignRunner runner)
 {
+    private CampaignState State => runner.State;
+
+    private RuleSet Rules => runner.Rules;
+
     /// <summary>Returns all recipes declared in the module set with live availability and craftability for <paramref name="member"/>.</summary>
-    public IReadOnlyList<RecipeSummary> AvailableRecipes(int member = 1)
+    public IReadOnlyList<RecipeSummary> Recipes(int member = 1)
     {
-        List<Definition> recipes = _rules.OfType(DefinitionTypes.Recipe).ToList();
+        List<Definition> recipes = Rules.OfType(CraftingDomain.Recipe).ToList();
         if (recipes.Count == 0)
         {
             return [];
         }
 
-        int selectedIndex = member >= 1 && member <= _state.Party.Count ? member - 1 : 0;
+        int selectedIndex = member >= 1 && member <= State.Party.Count ? member - 1 : 0;
         List<RecipeSummary> result = [];
         foreach (Definition recipe in recipes)
         {
-            bool available = !recipe.Json.TryGetProperty("when", out _) || IsTrue(recipe, "$.when");
+            bool available = !recipe.Json.TryGetProperty("when", out _) || runner.IsTrue(recipe, "$.when");
             List<string> inputLabels = DescribeRecipeEntries(recipe, "inputs");
             List<string> outputLabels = DescribeRecipeEntries(recipe, "outputs");
-            List<bool> byMember = _state.Party
+            List<bool> byMember = State.Party
                 .Select(partyMember => available && CheckRecipeInputs(recipe, partyMember, dice: null, out _))
                 .ToList();
             bool canCraft = selectedIndex < byMember.Count && byMember[selectedIndex];
@@ -68,13 +74,13 @@ public sealed partial class CampaignRunner
             string path = $"$.{field}[{index}]";
             if (entry.TryGetProperty("item", out _))
             {
-                Definition item = _rules.Reference(recipe, $"{path}.item");
+                Definition item = Rules.Reference(recipe, $"{path}.item");
                 int count = entry.TryGetProperty("count", out JsonElement countEl) ? countEl.GetInt32() : 1;
                 labels.Add(count > 1 ? $"{count}x {item.Name}" : item.Name);
             }
             else if (entry.TryGetProperty("track", out _))
             {
-                Definition track = _rules.Reference(recipe, $"{path}.track");
+                Definition track = Rules.Reference(recipe, $"{path}.track");
                 string amount = entry.GetProperty("amount").ValueKind == JsonValueKind.String
                     ? entry.GetProperty("amount").GetString()!
                     : entry.GetProperty("amount").GetRawText();
@@ -94,7 +100,7 @@ public sealed partial class CampaignRunner
             return null;
         }
 
-        List<Definition> recipes = _rules.OfType(DefinitionTypes.Recipe).ToList();
+        List<Definition> recipes = Rules.OfType(CraftingDomain.Recipe).ToList();
         if (recipes.FirstOrDefault(r =>
             string.Equals(r.Id, query, StringComparison.OrdinalIgnoreCase)
             || string.Equals(r.QualifiedId, query, StringComparison.OrdinalIgnoreCase)
@@ -131,9 +137,9 @@ public sealed partial class CampaignRunner
         return prefixMatches.Count == 1 ? prefixMatches[0] : null;
     }
 
-    private void ListRecipes(List<PlayFact> facts)
+    internal void ListRecipes(List<PlayFact> facts)
     {
-        IReadOnlyList<RecipeSummary> recipes = AvailableRecipes();
+        IReadOnlyList<RecipeSummary> recipes = Recipes();
         List<RecipeSummary> visible = recipes.Where(r => r.Available).ToList();
         if (visible.Count == 0)
         {
@@ -146,7 +152,7 @@ public sealed partial class CampaignRunner
         facts.Add(new TextFact($"Recipes: {lines}."));
     }
 
-    private void Craft(string[] args, DiceRoller dice, List<PlayFact> facts)
+    internal void Craft(string[] args, DiceRoller dice, List<PlayFact> facts)
     {
         if (args.Length == 0)
         {
@@ -154,7 +160,7 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        if (_state.Party.Count == 0)
+        if (State.Party.Count == 0)
         {
             facts.Add(new RefusedFact("no party member is available to craft."));
             return;
@@ -163,11 +169,11 @@ public sealed partial class CampaignRunner
         int member = 1;
         string fullQuery = string.Join(" ", args).Trim();
         string query = fullQuery;
-        if (args.Length >= 2 && FindRecipe(fullQuery) is null && TryResolveMemberToken(_state.Party, args[0], out int parsedMember))
+        if (args.Length >= 2 && FindRecipe(fullQuery) is null && CampaignRunner.TryResolveMemberToken(State.Party, args[0], out int parsedMember))
         {
-            if (parsedMember < 1 || parsedMember > _state.Party.Count)
+            if (parsedMember < 1 || parsedMember > State.Party.Count)
             {
-                facts.Add(new RefusedFact($"{parsedMember} is not an active party member; members are 1 to {_state.Party.Count}."));
+                facts.Add(new RefusedFact($"{parsedMember} is not an active party member; members are 1 to {State.Party.Count}."));
                 return;
             }
 
@@ -176,7 +182,7 @@ public sealed partial class CampaignRunner
         }
         else if (args.Length >= 2 && int.TryParse(args[0], out int rawNumber))
         {
-            facts.Add(new RefusedFact($"{rawNumber} is not an active party member; members are 1 to {_state.Party.Count}."));
+            facts.Add(new RefusedFact($"{rawNumber} is not an active party member; members are 1 to {State.Party.Count}."));
             return;
         }
 
@@ -187,13 +193,13 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        if (recipe.Json.TryGetProperty("when", out _) && !IsTrue(recipe, "$.when"))
+        if (recipe.Json.TryGetProperty("when", out _) && !runner.IsTrue(recipe, "$.when"))
         {
             facts.Add(new RefusedFact($"cannot craft {recipe.Name} right now."));
             return;
         }
 
-        Character crafter = _state.Party[member - 1];
+        Character crafter = State.Party[member - 1];
         if (!CheckRecipeInputs(recipe, crafter, dice, out string? missingReason))
         {
             facts.Add(new RefusedFact(missingReason!));
@@ -203,10 +209,10 @@ public sealed partial class CampaignRunner
         bool refundOnFailure = recipe.Json.TryGetProperty("refund_on_failure", out JsonElement refundEl) && refundEl.GetBoolean();
         if (recipe.Json.TryGetProperty("check", out _))
         {
-            Definition check = _rules.Reference(recipe, "$.check");
+            Definition check = Rules.Reference(recipe, "$.check");
             Creature creature = crafter.ToCreature();
-            Evaluator evaluator = new(_rules, dice);
-            CheckResult result = Located(recipe, "$.check", () => evaluator.Check(check, creature, null));
+            Evaluator evaluator = new(Rules, dice);
+            CheckResult result = CampaignRunner.Located(recipe, "$.check", () => evaluator.Check(check, creature, null));
             facts.Add(new SceneCheckFact(member, crafter.Name, check.Name, result));
             if (!result.Success)
             {
@@ -240,7 +246,7 @@ public sealed partial class CampaignRunner
         Dictionary<Definition, int> neededItems = [];
         Dictionary<Definition, decimal> neededTracks = [];
         Creature creature = crafter.ToCreature();
-        Evaluator evaluator = new(_rules, dice);
+        Evaluator evaluator = new(Rules, dice);
 
         int index = 0;
         foreach (JsonElement entry in recipe.Json.GetProperty("inputs").EnumerateArray())
@@ -248,15 +254,15 @@ public sealed partial class CampaignRunner
             string path = $"$.inputs[{index}]";
             if (entry.TryGetProperty("item", out _))
             {
-                Definition item = _rules.Reference(recipe, $"{path}.item");
+                Definition item = Rules.Reference(recipe, $"{path}.item");
                 int count = entry.TryGetProperty("count", out JsonElement countEl) ? countEl.GetInt32() : 1;
                 neededItems[item] = neededItems.GetValueOrDefault(item) + count;
             }
             else if (entry.TryGetProperty("track", out _))
             {
-                Definition track = _rules.Reference(recipe, $"{path}.track");
-                decimal amount = Located(recipe, $"{path}.amount", () =>
-                    evaluator.Evaluate(_rules.Expression(recipe, $"{path}.amount"), SceneScope(creature)).Number);
+                Definition track = Rules.Reference(recipe, $"{path}.track");
+                decimal amount = CampaignRunner.Located(recipe, $"{path}.amount", () =>
+                    evaluator.Evaluate(Rules.Expression(recipe, $"{path}.amount"), runner.SceneScope(creature)).Number);
                 if (amount > 0)
                 {
                     neededTracks[track] = neededTracks.GetValueOrDefault(track) + amount;
@@ -281,7 +287,7 @@ public sealed partial class CampaignRunner
             decimal have = crafter.Tracks.TryGetValue(track.Id, out TrackValue? tv) ? (tv.Current ?? tv.Max ?? 0m) : 0m;
             if (have < needed)
             {
-                reason = $"{crafter.Name} needs {Fact(needed)} {track.Name.ToLowerInvariant()} (has {Fact(have)}).";
+                reason = $"{crafter.Name} needs {CampaignRunner.Fact(needed)} {track.Name.ToLowerInvariant()} (has {CampaignRunner.Fact(have)}).";
                 return false;
             }
         }
@@ -292,8 +298,8 @@ public sealed partial class CampaignRunner
 
     private int CountPackCopies(Definition item)
     {
-        int total = _state.Inventory.Copies.Count(copy => copy.Item == item);
-        foreach (Character character in _state.Party)
+        int total = State.Inventory.Copies.Count(copy => copy.Item == item);
+        foreach (Character character in State.Party)
         {
             total += character.Pack.Copies.Count(copy => copy.Item == item);
         }
@@ -304,17 +310,17 @@ public sealed partial class CampaignRunner
     private void ConsumeRecipeInputs(Definition recipe, Character crafter, DiceRoller dice)
     {
         Creature creature = crafter.ToCreature();
-        Evaluator evaluator = new(_rules, dice);
+        Evaluator evaluator = new(Rules, dice);
         int index = 0;
         foreach (JsonElement entry in recipe.Json.GetProperty("inputs").EnumerateArray())
         {
             string path = $"$.inputs[{index}]";
             if (entry.TryGetProperty("item", out _))
             {
-                Definition item = _rules.Reference(recipe, $"{path}.item");
+                Definition item = Rules.Reference(recipe, $"{path}.item");
                 int remaining = entry.TryGetProperty("count", out JsonElement countEl) ? countEl.GetInt32() : 1;
-                remaining = RemoveFromPack(_state.Inventory, item, remaining);
-                foreach (Character member in _state.Party)
+                remaining = RemoveFromPack(State.Inventory, item, remaining);
+                foreach (Character member in State.Party)
                 {
                     if (remaining <= 0)
                     {
@@ -326,9 +332,9 @@ public sealed partial class CampaignRunner
             }
             else if (entry.TryGetProperty("track", out _))
             {
-                Definition track = _rules.Reference(recipe, $"{path}.track");
-                decimal amount = Located(recipe, $"{path}.amount", () =>
-                    evaluator.Evaluate(_rules.Expression(recipe, $"{path}.amount"), SceneScope(creature)).Number);
+                Definition track = Rules.Reference(recipe, $"{path}.track");
+                decimal amount = CampaignRunner.Located(recipe, $"{path}.amount", () =>
+                    evaluator.Evaluate(Rules.Expression(recipe, $"{path}.amount"), runner.SceneScope(creature)).Number);
                 if (amount > 0 && crafter.Tracks.TryGetValue(track.Id, out TrackValue? tv))
                 {
                     decimal current = tv.Current ?? tv.Max ?? 0m;
@@ -354,9 +360,9 @@ public sealed partial class CampaignRunner
     {
         List<string> granted = [];
         Creature creature = crafter.ToCreature();
-        Evaluator evaluator = new(_rules, dice);
-        PackRules packRules = PackRules.Of(_state.Campaign);
-        Pack destination = packRules.Shared ? _state.Inventory : crafter.Pack;
+        Evaluator evaluator = new(Rules, dice);
+        PackRules packRules = PackRules.Of(State.Campaign);
+        Pack destination = packRules.Shared ? State.Inventory : crafter.Pack;
 
         int index = 0;
         foreach (JsonElement entry in recipe.Json.GetProperty("outputs").EnumerateArray())
@@ -364,7 +370,7 @@ public sealed partial class CampaignRunner
             string path = $"$.outputs[{index}]";
             if (entry.TryGetProperty("item", out _))
             {
-                Definition item = _rules.Reference(recipe, $"{path}.item");
+                Definition item = Rules.Reference(recipe, $"{path}.item");
                 int count = entry.TryGetProperty("count", out JsonElement countEl) ? countEl.GetInt32() : 1;
                 ItemCopy baseCopy = ItemCopy.Default(item);
                 if (entry.TryGetProperty("charges", out JsonElement chEl))
@@ -381,15 +387,15 @@ public sealed partial class CampaignRunner
             }
             else if (entry.TryGetProperty("track", out _))
             {
-                Definition track = _rules.Reference(recipe, $"{path}.track");
-                decimal amount = Located(recipe, $"{path}.amount", () =>
-                    evaluator.Evaluate(_rules.Expression(recipe, $"{path}.amount"), SceneScope(creature)).Number);
+                Definition track = Rules.Reference(recipe, $"{path}.track");
+                decimal amount = CampaignRunner.Located(recipe, $"{path}.amount", () =>
+                    evaluator.Evaluate(Rules.Expression(recipe, $"{path}.amount"), runner.SceneScope(creature)).Number);
                 if (amount > 0 && crafter.Tracks.TryGetValue(track.Id, out TrackValue? tv))
                 {
                     decimal current = tv.Current ?? tv.Max ?? 0m;
                     decimal updated = tv.Max is decimal max ? Math.Min(max, current + amount) : current + amount;
                     tv.Current = updated;
-                    granted.Add($"+{Fact(amount)} {track.Name.ToLowerInvariant()}");
+                    granted.Add($"+{CampaignRunner.Fact(amount)} {track.Name.ToLowerInvariant()}");
                 }
             }
 

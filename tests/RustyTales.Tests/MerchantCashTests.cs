@@ -193,6 +193,10 @@ public sealed class MerchantCashTests
         modules.Write("tale/store.json", """{ "type": "event", "id": "store", "kind": "shop", "text": "Bad balance.", "items": [], "buying": { "fraction": 0.9, "currency": "rules:missing", "balance": "licensed" } }""");
         ModuleSet badReferences = ModuleLoader.Load(campaign, [modules.Root]);
         Assert.Contains(badReferences.Diagnostics, problem => problem.Rule == "reference.not-found" && problem.JsonPath == "$.buying.currency");
-        Assert.Contains(badReferences.Diagnostics, problem => problem.Rule == "event.shop.buying-balance" && problem.JsonPath == "$.buying.balance");
+
+        // The shop domain checks the balance once every reference resolves.
+        modules.Write("tale/store.json", """{ "type": "event", "id": "store", "kind": "shop", "text": "Bad balance.", "items": [], "buying": { "fraction": 0.9, "currency": "rules:gold", "balance": "licensed" } }""");
+        ModuleSet badBalance = ModuleLoader.Load(campaign, [modules.Root]);
+        Assert.Contains(badBalance.Diagnostics, problem => problem.Rule == "event.shop.buying-balance" && problem.JsonPath == "$.buying.balance");
     }
 }

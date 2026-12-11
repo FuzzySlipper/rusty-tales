@@ -1,3 +1,4 @@
+using RustyTales.Core.Domains;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -342,7 +343,7 @@ internal static class UafDatabaseConverter
         Definition? spellHealDef = actions.FirstOrDefault(a => a.Id == "spell_heal");
 
         string combat = OfType(DefinitionTypes.Combat).First().QualifiedId;
-        string? resting = OfType(DefinitionTypes.Resting).FirstOrDefault()?.QualifiedId;
+        string? resting = OfType(RestDomain.Policy).FirstOrDefault()?.QualifiedId;
         IReadOnlyList<Definition> creations = OfType(DefinitionTypes.CharacterCreation);
         string creation = creations.FirstOrDefault(c => c.Json.TryGetProperty("default", out JsonElement d) && d.ValueKind == JsonValueKind.True)?.QualifiedId
             ?? creations.First().QualifiedId;

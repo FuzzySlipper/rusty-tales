@@ -295,11 +295,6 @@ public static class DefinitionReader
                 CheckStepEvents(campStepEvents, "campaign.step-event");
             }
 
-            if (type == DefinitionTypes.Recipe && diagnostics.Count == _errorsBefore)
-            {
-                CheckRecipe(root);
-            }
-
             if (type == DefinitionTypes.Encounter && diagnostics.Count == _errorsBefore && root.TryGetProperty("triggers", out JsonElement encTriggers))
             {
                 int ti = 0;
@@ -1412,80 +1407,6 @@ public static class DefinitionReader
                 if (entry.GetProperty("every").GetInt32() < 1)
                 {
                     Error(rule, $"$.step_events[{index}].every", "step_events \"every\" must be a positive whole number of steps.");
-                }
-
-                index++;
-            }
-        }
-
-        private void CheckRecipe(JsonElement root)
-        {
-            JsonElement inputs = root.GetProperty("inputs");
-            if (inputs.GetArrayLength() == 0)
-            {
-                Error("recipe.inputs", "$.inputs", "A recipe needs at least one input in \"inputs\".");
-            }
-            else
-            {
-                CheckRecipeEntries(inputs, "$.inputs", isOutput: false);
-            }
-
-            JsonElement outputs = root.GetProperty("outputs");
-            if (outputs.GetArrayLength() == 0)
-            {
-                Error("recipe.outputs", "$.outputs", "A recipe needs at least one output in \"outputs\".");
-            }
-            else
-            {
-                CheckRecipeEntries(outputs, "$.outputs", isOutput: true);
-            }
-        }
-
-        private void CheckRecipeEntries(JsonElement entries, string listPath, bool isOutput)
-        {
-            int index = 0;
-            foreach (JsonElement entry in entries.EnumerateArray())
-            {
-                string path = $"{listPath}[{index}]";
-                bool hasItem = entry.TryGetProperty("item", out _);
-                bool hasTrack = entry.TryGetProperty("track", out _);
-                if (hasItem == hasTrack)
-                {
-                    Error("recipe.entry", path, "Each recipe entry needs exactly one of \"item\" or \"track\".");
-                }
-                else if (hasItem)
-                {
-                    if (entry.TryGetProperty("amount", out _))
-                    {
-                        Error("recipe.entry", $"{path}.amount", "\"amount\" applies to a track entry; use \"count\" for an item entry.");
-                    }
-
-                    if (entry.TryGetProperty("count", out JsonElement countEl) && countEl.GetInt32() < 1)
-                    {
-                        Error("recipe.entry", $"{path}.count", "Item count must be at least 1.");
-                    }
-
-                    if (isOutput && entry.TryGetProperty("charges", out JsonElement chargesEl) && chargesEl.GetInt32() < 1)
-                    {
-                        Error("recipe.entry", $"{path}.charges", "Output item charges must be at least 1.");
-                    }
-                }
-                else
-                {
-                    if (!entry.TryGetProperty("amount", out _))
-                    {
-                        Error("recipe.entry", path, "A track recipe entry needs \"amount\".");
-                    }
-
-                    if (entry.TryGetProperty("count", out _))
-                    {
-                        Error("recipe.entry", $"{path}.count", "\"count\" applies to an item entry; use \"amount\" for a track entry.");
-                    }
-
-                    if (isOutput && entry.TryGetProperty("charges", out _))
-                    {
-                        Error("recipe.entry", $"{path}.charges", "\"charges\" applies only to an item output.");
-                    }
                 }
 
                 index++;

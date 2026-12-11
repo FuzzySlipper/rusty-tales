@@ -26,6 +26,8 @@ public static class TalesDomains
         new TempleDomain(),
         new TrainingDomain(),
         new TavernDomain(),
+        new CraftingDomain(),
+        new RestDomain(),
         new VoxelDomain(),
         new TerrainDomain(),
         new Tactics.TacticsDomain(),

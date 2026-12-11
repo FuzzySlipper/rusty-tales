@@ -152,20 +152,6 @@ public static partial class DefinitionTypes
         ],
         """{ "type": "npc", "id": "guide", "behavior": "protective", "control": "automatic", "character": { "name": "Guide", "race": "rules:folk", "creation": "rules:standard", "levels": [{ "class": "rules:scout", "gain": 4 }], "experience": 0, "attributes": { "agility": 10 }, "tracks": { "health": { "current": 4, "max": 4 } }, "balances": { "gold": 0 }, "equipment": [], "conditions": [] } }""");
 
-    public static DefinitionType Resting { get; } = new(
-        "resting",
-        "Rules for one period of rest: its duration and track recovery. Campaign rest events choose this policy and how many periods.",
-        [
-            new("unit", new EnumKind(["rounds", "hours", "days"]), true, "The duration of one period."),
-            new("combat", new ReferenceKind("combat"), false, "With rounds, the combat definition that owns round_seconds; required. Otherwise omit it."),
-            new("restore", new ListKind(new ObjectKind(
-            [
-                new("track", new ReferenceKind("track"), true, "The track to heal."),
-                new("amount", Shared.SelfNumber, true, "Recovery each uninterrupted period, up to the track's restore cap; self is the resting character."),
-            ])), true, "Recovery per period, in order. An empty list advances time without gradual recovery."),
-        ],
-        """{ "type": "resting", "id": "natural", "unit": "days", "restore": [{ "track": "hit_points", "amount": "1" }] }""");
-
     public static DefinitionType Advancement { get; } = new(
         "advancement",
         "How characters advance. The default kind is experience, which uses class or character levels; milestone and improvement kinds provide ruleset-owned advancement without experience levels. A module set has at most one.",

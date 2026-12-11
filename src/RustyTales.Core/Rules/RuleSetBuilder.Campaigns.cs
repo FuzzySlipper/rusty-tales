@@ -1644,23 +1644,6 @@ public sealed partial class RuleSetBuilder
         }
     }
 
-    private void CheckResting()
-    {
-        foreach (Definition resting in _rules.OfType(DefinitionTypes.Resting))
-        {
-            bool rounds = resting.Json.GetProperty("unit").GetString() == "rounds";
-            bool combat = resting.Json.TryGetProperty("combat", out _);
-            if (rounds && !combat)
-            {
-                Error(resting, "resting.duration", "$.combat", "A rounds policy needs a combat reference for the ruleset's round_seconds.");
-            }
-            else if (!rounds && combat)
-            {
-                Error(resting, "resting.duration", "$.combat", "combat only applies to a rounds policy; omit it for hours or days.");
-            }
-        }
-    }
-
     private void CheckEconomy()
     {
         List<Definition> economies = _rules.OfType(DefinitionTypes.Economy).ToList();
@@ -1744,114 +1727,11 @@ public sealed partial class RuleSetBuilder
             case "pay":
                 CheckPayEvent(definition);
                 break;
-            case "rest":
-                bool timed = definition.Json.TryGetProperty("resting", out _);
-                if (timed && (!definition.Json.TryGetProperty("periods", out JsonElement count) || count.GetInt32() <= 0))
-                {
-                    Error(definition, "event.rest", "$.periods", "Timed rest requires a positive whole number of periods.");
-                }
-                else if (!timed && (definition.Json.TryGetProperty("periods", out _) || definition.Json.TryGetProperty("wandering", out _)))
-                {
-                    Error(definition, "event.rest", "$", "periods and wandering require a resting policy; omit them for immediate rest.");
-                }
-
-                if (_rules.References.TryGetValue((definition, "$.wandering.event"), out Definition? roaming) && roaming.Json.GetProperty("kind").GetString() != "combat")
-                {
-                    Error(definition, "event.rest", "$.wandering.event", "The wandering event must have kind combat, with an encounter and its outcome chains.");
-                }
-
-                if (definition.Json.TryGetProperty("ambush", out JsonElement ambush))
-                {
-                    decimal chance = ambush.GetProperty("chance").GetDecimal();
-                    if (chance < 0 || chance > 1)
-                    {
-                        Error(definition, "event.rest", "$.ambush.chance", "Camp ambush chance must be between 0 and 1.");
-                    }
-
-                    if (!ambush.TryGetProperty("combat", out _) && _rules.OfType(DefinitionTypes.Combat).Count() != 1)
-                    {
-                        Error(definition, "event.rest", "$.ambush.combat", "Specify ambush.combat when the ruleset declares more than one combat definition.");
-                    }
-                }
-
-                break;
-            case "training" when !Characters.CharacterRules.RequiresTraining(_rules)
-                && !(_rules.Advancement?.Json.TryGetProperty("reclass", out _) == true):
-                Error(definition, "event.training", "$", "A training event needs advancement.training or advancement.reclass in its ruleset.");
-                break;
             case "temple":
                 CheckTempleEvent(definition);
                 break;
             case "spell_reward" when definition.Json.TryGetProperty("member", out JsonElement member) && member.GetInt32() < 1:
                 Error(definition, "event.spell-reward", "$.member", "A spell reward member number must be at least 1; omit it to reward every active party member.");
-                break;
-            case "shop":
-                if (_rules.Economy is null)
-                {
-                    Error(definition, "event.shop", "$", "A shop needs an economy definition in its ruleset, for example { \"type\": \"economy\", \"id\": \"standard\", \"sell_fraction\": 0.5 }.");
-                }
-
-                if (definition.Json.TryGetProperty("buying", out JsonElement buying)
-                    && buying.TryGetProperty("fraction", out JsonElement fractionValue)
-                    && (!fractionValue.TryGetDecimal(out decimal fraction) || fraction is < 0 or > 1))
-                {
-                    Error(definition, "event.shop.buying-fraction", "$.buying.fraction", "A shop buying fraction must be from 0 to 1, for example 0.9 for ninety percent of the item's cost.");
-                }
-
-                if (definition.Json.TryGetProperty("buying", out buying)
-                    && buying.TryGetProperty("max_value", out JsonElement maximum)
-                    && (!maximum.TryGetDecimal(out decimal maxValue) || maxValue < 0))
-                {
-                    Error(definition, "event.shop.buying-max-value", "$.buying.max_value", "A shop maximum item value must be a nonnegative decimal number that fits the currency range.");
-                }
-
-                if (_rules.References.TryGetValue((definition, "$.buying.balance"), out Definition? balance)
-                    && balance.Json.GetProperty("value_type").GetString() != "number")
-                {
-                    Error(definition, "event.shop.buying-balance", "$.buying.balance", "A shop buying balance must reference a numeric campaign or area variable.");
-                }
-
-                JsonElement items = definition.Json.GetProperty("items");
-                Evaluator initialEvaluator = new(_rules, null);
-                for (int index = 0; index < items.GetArrayLength(); index++)
-                {
-                    string stockPath = $"$.items[{index}].stock";
-                    if (!_rules.References.TryGetValue((definition, stockPath), out Definition? stock))
-                    {
-                        continue;
-                    }
-
-                    if (stock.Json.GetProperty("value_type").GetString() != "number")
-                    {
-                        Error(definition, "event.shop.stock-type", stockPath, "A shop stock reference must name a numeric campaign or area variable.");
-                        continue;
-                    }
-
-                    string initial = stock.Json.GetProperty("initial").GetString()!;
-                    if (_rules.TryExpression(stock, "$.initial", out CompiledExpression? initialExpression)
-                        && initialExpression!.Type == ExprType.Number)
-                    {
-                        try
-                        {
-                            decimal initialValue = initialEvaluator.Evaluate(initialExpression, new Scope(null, null)).Number;
-                            if (initialValue < 0 || decimal.Truncate(initialValue) != initialValue)
-                            {
-                                Error(definition, "event.shop.stock-integral", stockPath, "A shop stock variable must start at a nonnegative whole number.");
-                            }
-                        }
-                        catch (ExpressionException exception)
-                        {
-                            Error(definition, "event.shop.stock-integral", stockPath,
-                                $"A shop stock variable must evaluate to a nonnegative whole number: {exception.Message}");
-                        }
-                    }
-                    else if (double.TryParse(initial, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double oversized)
-                        && (double.IsInfinity(oversized) || oversized > (double)decimal.MaxValue || oversized < (double)decimal.MinValue))
-                    {
-                        Error(definition, "event.shop.stock-integral", stockPath, "A shop stock variable must fit the decimal range and start at a nonnegative whole number.");
-                    }
-                }
-
                 break;
             case "set":
                 if (_rules.References.TryGetValue((definition, "$.variable"), out Definition? variable))

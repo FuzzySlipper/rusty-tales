@@ -1,3 +1,4 @@
+using RustyTales.Core.Campaigns;
 using System.Text.Json;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
@@ -5,35 +6,40 @@ using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
 
-namespace RustyTales.Core.Campaigns;
+namespace RustyTales.Core.Domains;
 
-public sealed partial class CampaignRunner
+/// <summary>A rest event run over the party: timed periods under a resting policy, wandering and ambush interruptions, and recovery.</summary>
+public sealed class Resting(CampaignRunner runner)
 {
-    private Definition? Rest(Definition evt, DiceRoller dice, List<PlayFact> facts)
+    private CampaignState State => runner.State;
+
+    private RuleSet Rules => runner.Rules;
+
+    internal Definition? Rest(Definition evt, DiceRoller dice, List<PlayFact> facts)
     {
         JsonElement json = evt.Json;
         facts.Add(new TextFact(json.GetProperty("text").GetString()!));
         if (json.TryGetProperty("resting", out _))
         {
-            Definition policy = _rules.Reference(evt, "$.resting");
+            Definition policy = Rules.Reference(evt, "$.resting");
             decimal days = policy.Json.GetProperty("unit").GetString() switch
             {
                 "hours" => 1m / 24,
-                "rounds" => _rules.Reference(policy, "$.combat").Json.GetProperty("round_seconds").GetDecimal() / 86400,
+                "rounds" => Rules.Reference(policy, "$.combat").Json.GetProperty("round_seconds").GetDecimal() / 86400,
                 _ => 1,
             };
             int periods = json.GetProperty("periods").GetInt32();
             for (int period = 0; period < periods; period++)
             {
-                _state.ElapsedDays = Located(evt, "$.periods", () => checked(_state.ElapsedDays + days));
-                ExpireConditions(facts);
+                State.ElapsedDays = CampaignRunner.Located(evt, "$.periods", () => checked(State.ElapsedDays + days));
+                runner.ExpireConditions(facts);
                 int before = dice.Rolls.Count;
-                bool interrupted = json.TryGetProperty("wandering", out _) && Located(evt, "$.wandering.when", () => Evaluate(evt, "$.wandering.when", dice).Boolean);
-                facts.Add(new TextFact($"Rest period {period + 1}/{periods} ({policy.Json.GetProperty("unit").GetString()}); campaign time: {Fact(_state.ElapsedDays)} days{(interrupted ? "; interrupted by a wandering encounter" : "")}.") { Rolls = dice.Rolls.Skip(before).ToList() });
+                bool interrupted = json.TryGetProperty("wandering", out _) && CampaignRunner.Located(evt, "$.wandering.when", () => runner.Evaluate(evt, "$.wandering.when", dice).Boolean);
+                facts.Add(new TextFact($"Rest period {period + 1}/{periods} ({policy.Json.GetProperty("unit").GetString()}); campaign time: {CampaignRunner.Fact(State.ElapsedDays)} days{(interrupted ? "; interrupted by a wandering encounter" : "")}.") { Rolls = dice.Rolls.Skip(before).ToList() });
                 if (interrupted)
                 {
                     // Use the same campaign combat event and outcome chains; the rest's next is not taken.
-                    return _rules.Reference(evt, "$.wandering.event");
+                    return Rules.Reference(evt, "$.wandering.event");
                 }
 
                 if (TryRestAmbush(evt, dice, facts, out Definition? ambushNext))
@@ -49,14 +55,14 @@ public sealed partial class CampaignRunner
             return immediateAmbushNext;
         }
 
-        Evaluator evaluator = new(_rules, null);
+        Evaluator evaluator = new(Rules, null);
         for (int index = 0; index < json.GetProperty("tracks").GetArrayLength(); index++)
         {
-            Definition track = _rules.Reference(evt, $"$.tracks[{index}]");
-            foreach (Character character in _state.Party)
+            Definition track = Rules.Reference(evt, $"$.tracks[{index}]");
+            foreach (Character character in State.Party)
             {
                 Creature creature = character.ToCreature();
-                Located(track, "$", () =>
+                CampaignRunner.Located(track, "$", () =>
                 {
                     if (evaluator.KnownTrackMax(creature, track) is decimal max)
                     {
@@ -72,21 +78,21 @@ public sealed partial class CampaignRunner
 
         if (json.TryGetProperty("prepare", out JsonElement prepare) && prepare.GetBoolean())
         {
-            foreach (Character character in _state.Party)
+            foreach (Character character in State.Party)
             {
                 character.Prepared = null;
             }
         }
 
         ClearRestConditions(facts);
-        return Next(evt, "$.next");
+        return runner.Next(evt, "$.next");
     }
 
     private void ClearRestConditions(List<PlayFact> facts)
     {
-        for (int index = 0; index < _state.Party.Count; index++)
+        for (int index = 0; index < State.Party.Count; index++)
         {
-            Character character = _state.Party[index];
+            Character character = State.Party[index];
             List<Definition> cleared = character.Conditions
                 .Where(condition => condition.Json.TryGetProperty("clear_on_rest", out JsonElement flag) && flag.GetBoolean())
                 .ToList();
@@ -126,33 +132,33 @@ public sealed partial class CampaignRunner
             ? textEl.GetString()!
             : "Your camp is ambushed!";
         facts.Add(new TextFact(text));
-        Definition encounter = _rules.Reference(evt, "$.ambush.encounter");
+        Definition encounter = Rules.Reference(evt, "$.ambush.encounter");
         Definition combat = ambush.TryGetProperty("combat", out _)
-            ? _rules.Reference(evt, "$.ambush.combat")
-            : _rules.OfType(DefinitionTypes.Combat).Single();
-        next = StartFight(evt, encounter, combat, dice, facts);
+            ? Rules.Reference(evt, "$.ambush.combat")
+            : Rules.OfType(DefinitionTypes.Combat).Single();
+        next = runner.StartFight(evt, encounter, combat, dice, facts);
         return true;
     }
 
-    internal void Recover(Definition policy, DiceRoller dice, List<PlayFact> facts)
+    private void Recover(Definition policy, DiceRoller dice, List<PlayFact> facts)
     {
-        Evaluator evaluator = new(_rules, dice);
+        Evaluator evaluator = new(Rules, dice);
         JsonElement restore = policy.Json.GetProperty("restore");
         for (int index = 0; index < restore.GetArrayLength(); index++)
         {
             string path = $"$.restore[{index}]";
-            Definition track = _rules.Reference(policy, $"{path}.track");
-            foreach (Character character in _state.Party)
+            Definition track = Rules.Reference(policy, $"{path}.track");
+            foreach (Character character in State.Party)
             {
                 int before = dice.Rolls.Count;
                 Creature creature = character.ToCreature();
-                decimal healed = Located(policy, $"{path}.amount", () =>
+                decimal healed = CampaignRunner.Located(policy, $"{path}.amount", () =>
                 {
-                    decimal amount = evaluator.Evaluate(_rules.Expression(policy, $"{path}.amount"), creature, null).Number;
+                    decimal amount = evaluator.Evaluate(Rules.Expression(policy, $"{path}.amount"), creature, null).Number;
                     return TrackOperations.Heal(evaluator, creature, track, amount);
                 });
                 character.Tracks[track.Id] = creature.Track(track.Id);
-                facts.Add(new TextFact($"{character.Name} recovers {Fact(healed)} {track.Name.ToLowerInvariant()}.") { Rolls = dice.Rolls.Skip(before).ToList() });
+                facts.Add(new TextFact($"{character.Name} recovers {CampaignRunner.Fact(healed)} {track.Name.ToLowerInvariant()}.") { Rolls = dice.Rolls.Skip(before).ToList() });
             }
         }
     }

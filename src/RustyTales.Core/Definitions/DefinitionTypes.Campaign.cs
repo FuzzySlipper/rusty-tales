@@ -937,49 +937,6 @@ public static partial class DefinitionTypes
         }
         """);
 
-    public static DefinitionType Recipe { get; } = new(
-        "recipe",
-        "A declarative multi-ingredient crafting or reagent-mixing recipe: consumes items and/or character track pools and produces items and/or restores track pools, with optional guard and check. Used by `mix <recipe>` and `craft <recipe>`.",
-        [
-            new("name", new TextKind(), true, "Display name, for example \"Mix Fireball\" or \"Brew Healing Salve\"."),
-            new("description", new TextKind(), false, "Optional description shown in the crafting list."),
-            new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; recipe is available only while true."),
-            new("check", new ReferenceKind("check"), false, "Optional ruleset check rolled by the crafter."),
-            new("refund_on_failure", new BooleanKind(), false, "If true, a failed check does not consume inputs (default false)."),
-            new("inputs", new ListKind(new ObjectKind(
-            [
-                new("item", new ReferenceKind("item"), false, "Item to consume from party inventory (give item or track)."),
-                new("count", new IntegerKind(), false, "How many copies of item to consume; positive whole number (defaults to 1)."),
-                new("track", new ReferenceKind("track"), false, "Character track pool to spend from the crafter (give item or track)."),
-                new("amount", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false, "Amount of track to spend (required with track)."),
-            ])), true, "Required inputs consumed when crafting."),
-            new("outputs", new ListKind(new ObjectKind(
-            [
-                new("item", new ReferenceKind("item"), false, "Item produced into party inventory (give item or track)."),
-                new("count", new IntegerKind(), false, "How many copies of item to produce; positive whole number (defaults to 1)."),
-                new("charges", new IntegerKind(), false, "Optional explicit charge count on each produced item copy."),
-                new("track", new ReferenceKind("track"), false, "Character track pool to restore/add on the crafter (give item or track)."),
-                new("amount", new ExpressionKind(ExprType.Number, Roots.Self | Roots.Campaign | Roots.Area), false, "Amount to add to track (required with track; clamped to track max)."),
-            ])), true, "Outputs granted on success."),
-            new("text", new TextKind(), false, "Optional success narration."),
-            new("failure_text", new TextKind(), false, "Optional narration when the optional check fails."),
-        ],
-        """
-        {
-          "type": "recipe",
-          "id": "mix_fireball",
-          "name": "Mix Fireball",
-          "inputs": [
-            { "item": "reagent_ash", "count": 1 },
-            { "item": "reagent_pearl", "count": 1 }
-          ],
-          "outputs": [
-            { "item": "fireball_mixture", "count": 1 }
-          ],
-          "text": "The reagents flare briefly and settle into a glowing vial."
-        }
-        """);
-
     public static DefinitionType Scene { get; } = new(
         "scene",
         "A compact, self-contained multi-step scene or NPC dialogue graph. Lowers deterministically into validated campaign events under its own ID so areas, menus, and other scenes reference it like any event, while statically checking node reachability, unguarded menus, and exact scene JSON paths.",

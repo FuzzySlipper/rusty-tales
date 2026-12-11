@@ -308,35 +308,7 @@ public static class EventTypes
         [new("text", new TextKind(), true, "The closing text.")],
         """{ "type": "event", "id": "victory", "kind": "end", "text": "The crypt is quiet at last." }""");
 
-    public static DefinitionType Rest { get; } = new(
-        "rest",
-        "The party rests: immediate restoration, or timed periods under a resting policy. Named tracks and prepared spells restore only after all periods complete.",
-        [
-            new("text", new TextKind(), true, "What the party sees."),
-            new("tracks", new ListKind(new ReferenceKind("track")), true, "The tracks restored."),
-            new("resting", new ReferenceKind("resting"), false, "A ruleset policy for timed recovery. Without it, named tracks restore immediately as before."),
-            new("periods", new IntegerKind(), false, "With resting, how many whole periods to attempt; required and positive."),
-            new("wandering", new ObjectKind(
-            [
-                new("when", Guard, true, "Checked once per attempted period; may roll dice. If true, that period grants no recovery, rest stops and the event runs."),
-                new("event", new ReferenceKind("event"), true, "The combat event for the wandering encounter, including its outcome chains."),
-            ]), false, "A wandering encounter check during timed rest. The attempted period still advances time."),
-            new("ambush", new ObjectKind(
-            [
-                new("chance", new NumberKind(), true, "Probability (0 to 1) of a camp ambush interrupting rest (checked once on immediate rest, or once per period during timed rest)."),
-                new("encounter", new ReferenceKind("encounter"), true, "The ambushing encounter."),
-                new("combat", new ReferenceKind("combat"), false, "Combat ruleset to use; omit when the ruleset declares a single combat."),
-                new("text", new TextKind(), false, "Optional narration printed when the ambush interrupts rest."),
-                new("on_win", new ReferenceKind("event"), false, "Optional event chained after winning the ambush."),
-                new("on_lose", new ReferenceKind("event"), false, "Optional event chained after losing the ambush."),
-                new("on_flee", new ReferenceKind("event"), false, "Optional event chained after fleeing the ambush."),
-            ]), false, "Optional camp ambush encounter (works on both immediate and timed rest). When triggered, rest stops without recovery and combat begins."),
-            new("prepare", new BooleanKind(), false, "If true, characters also prepare their memorised spells again (for classes with prepares_spells). Without it, prepared spells already cast stay spent."),
-            Next,
-        ],
-        """{ "type": "event", "id": "camp", "kind": "rest", "text": "You rest and pray.", "tracks": ["classic:spells_1"], "resting": "classic:natural", "periods": 1 }""");
-
-    public static IReadOnlyList<DefinitionType> All { get; } = [Text, Perception, Check, Effect, Menu, Ask, Combat, Set, MoveActor, Branch, Teleport, Treasure, Rest, Experience, Give, Take, Pay, Milestone, Improve, SpellReward, Join, Dismiss, End];
+    public static IReadOnlyList<DefinitionType> All { get; } = [Text, Perception, Check, Effect, Menu, Ask, Combat, Set, MoveActor, Branch, Teleport, Treasure, Experience, Give, Take, Pay, Milestone, Improve, SpellReward, Join, Dismiss, End];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(kind => kind.Name == name);
 }

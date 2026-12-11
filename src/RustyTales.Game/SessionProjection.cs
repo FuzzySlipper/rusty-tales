@@ -376,7 +376,7 @@ internal static partial class SessionProjection
                         }).ToArray()),
                     };
                 }).ToArray());
-            IReadOnlyList<RecipeSummary> recipes = runner.AvailableRecipes();
+            IReadOnlyList<RecipeSummary> recipes = runner.Crafting.Recipes();
             projection["recipes"] = recipes.Count > 0
                 ? new JsonArray(recipes.Select(recipe => (JsonNode)new JsonObject
                 {

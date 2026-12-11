@@ -1,3 +1,4 @@
+using RustyTales.Kernel.Modules;
 using System.Globalization;
 using System.Text.Json;
 using RustyTales.Core.Campaigns;
@@ -39,6 +40,7 @@ public sealed class TrainingDomain : ITalesDomain
     {
         domain.Kind(new DefinitionKind("event", Kind, Open));
         domain.StateSection(Section);
+        domain.SetCheck("event.training", Check);
         domain.Command(new TrainCommand());
         domain.Command(new ReclassCommand());
         domain.Gate(new CommandGate(
@@ -50,6 +52,21 @@ public sealed class TrainingDomain : ITalesDomain
             state => StateOf(state).Open = null,
             Leave,
             context => Show(CampaignContext.Of(context))));
+    }
+
+    private static void Check(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
+    {
+        RuleSet rules = CampaignContext.RulesOf(definitions);
+        if (CharacterRules.RequiresTraining(rules) || rules.Advancement?.Json.TryGetProperty("reclass", out _) == true)
+        {
+            return;
+        }
+
+        foreach (Definition definition in rules.OfType(DefinitionTypes.Event).Where(evt => evt.Json.GetProperty("kind").GetString() == Kind.Name))
+        {
+            (string module, string file, string jsonPath) = definition.DiagnosticLocation("$");
+            report(new ModuleDiagnostic("event.training", "A training event needs advancement.training or advancement.reclass in its ruleset.", module, file, jsonPath));
+        }
     }
 
     private static IDefinition? Open(DomainContext context, IDefinition evt)

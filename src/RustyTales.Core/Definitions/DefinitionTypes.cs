@@ -13,9 +13,9 @@ public static partial class DefinitionTypes
         Generator = GeneratorType();
         IReadOnlyList<DefinitionType> targetTypes =
         [
-            Attribute, Track, Currency, Derived, Table, Race, Class, Resting, Advancement, Npc, CombatBehavior,
+            Attribute, Track, Currency, Derived, Table, Race, Class, Advancement, Npc, CombatBehavior,
             Feature, Reaction, Check, Condition, ItemState, Item, Slot, Economy, Spell, Monster, Action, Encounter, Combat,
-            CharacterCreation, Variable, Asset, SoundBank, SoundCue, Fx, FxCue, Attachment, Prefab, Vignette, Tileset, Area, Event, Scene, LootTable, Recipe, Campaign, Figure, Skin, Lifepath,
+            CharacterCreation, Variable, Asset, SoundBank, SoundCue, Fx, FxCue, Attachment, Prefab, Vignette, Tileset, Area, Event, Scene, LootTable, Campaign, Figure, Skin, Lifepath,
             Generator, Fragment,
         ];
         Patch = new DefinitionType(

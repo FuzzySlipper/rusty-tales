@@ -434,7 +434,7 @@ internal static class SchemaCommand
         }).ToList();
         var spells = rules.OfType(DefinitionTypes.Spell).Select(def => new { id = def.QualifiedId, name = def.Name }).ToList();
         var monsters = rules.OfType(DefinitionTypes.Monster).Select(def => new { id = def.QualifiedId, name = def.Name, xp = def.Json.GetProperty("xp").GetInt32() }).ToList();
-        var resting = rules.OfType(DefinitionTypes.Resting).Select(def => new { id = def.QualifiedId, unit = def.Json.GetProperty("unit").GetString()! }).ToList();
+        var resting = rules.OfType(RestDomain.Policy).Select(def => new { id = def.QualifiedId, unit = def.Json.GetProperty("unit").GetString()! }).ToList();
         var assets = rules.OfType(DefinitionTypes.Asset).Select(def => new
         {
             id = def.QualifiedId,

@@ -611,12 +611,6 @@ public sealed partial class CampaignRunner
                     QuickFightOnMap(words.Length == 2 ? words[1] : null, dice, facts);
                     EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                     break;
-                case "mix" or "craft":
-                    Craft(words[1..], dice, facts);
-                    break;
-                case "recipes" when words.Length == 1:
-                    ListRecipes(facts);
-                    break;
                 case "journal" when words.Length == 1:
                     ShowJournal(facts);
                     break;
@@ -1690,8 +1684,6 @@ public sealed partial class CampaignRunner
                 return Improve(evt, dice, facts);
             case "spell_reward":
                 return SpellReward(evt, dice, facts);
-            case "rest":
-                return Rest(evt, dice, facts);
             case "combat":
                 return Fight(evt, dice, facts);
             case string registered when _rules.Domains.FindKind("event", registered) is { Run: { } run }:
@@ -2070,7 +2062,7 @@ public sealed partial class CampaignRunner
         return StartFight(evt, encounter, combat, dice, facts);
     }
 
-    private Definition? StartFight(Definition? evt, Definition encounter, Definition combat, DiceRoller dice, List<PlayFact> facts)
+    internal Definition? StartFight(Definition? evt, Definition encounter, Definition combat, DiceRoller dice, List<PlayFact> facts)
     {
         if (_state.PendingCombat is not null)
         {

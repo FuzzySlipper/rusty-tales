@@ -614,7 +614,7 @@ public sealed class StepEventsRecipesAndTriggersTests
 
         // Unlock guarded recipe via variable mutation.
         runner.State.Variables["learned_secret"] = Value.Of(true);
-        Assert.Contains(runner.AvailableRecipes(), r => r.Id == "secret_tonic" && r.Available && !r.CanCraft);
+        Assert.Contains(runner.Crafting.Recipes(), r => r.Id == "secret_tonic" && r.Available && !r.CanCraft);
 
         // Verify GameSession + SessionProjection projects recipes accurately and updates live after crafting.
         string rulesPak = EngineContentTests.Pack(Path.Combine(scratch.Root, "alchemy-rules"), scratch);

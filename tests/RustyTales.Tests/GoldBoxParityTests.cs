@@ -724,7 +724,23 @@ public sealed class GoldBoxParityTests
             "kind": "pay",
             "currency": "rules:gp",
             "count": "2"
-          },
+          }
+        ]
+        """);
+
+        ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "bad-gb"), [modules.Root]);
+        Assert.False(set.IsValid);
+        Assert.Contains(set.Diagnostics, d => d.Rule == "economy.exchange");
+        Assert.Contains(set.Diagnostics, d => d.Rule == "event.pay" && d.Message.Contains("must request"));
+        Assert.Contains(set.Diagnostics, d => d.Rule == "event.pay" && d.Message.Contains("both"));
+        Assert.Contains(set.Diagnostics, d => d.Rule == "event.pay" && d.JsonPath?.EndsWith(".count") == true);
+
+        // The rest domain checks a set that is otherwise sound.
+        modules.Write("bad-gb/bad.json", """
+        [
+          { "type": "campaign", "id": "main", "name": "Camp", "start": { "area": "camp", "entry": "start" }, "party": { "min": 1, "max": 6 } },
+          { "type": "area", "id": "camp", "name": "Camp", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
+          { "type": "encounter", "id": "wolves", "name": "Wolves", "monsters": [{ "monster": "rules:wolf", "count": "1" }] },
           {
             "type": "event",
             "id": "bad_rest_ambush",
@@ -738,13 +754,8 @@ public sealed class GoldBoxParityTests
           }
         ]
         """);
-
-        ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "bad-gb"), [modules.Root]);
-        Assert.False(set.IsValid);
-        Assert.Contains(set.Diagnostics, d => d.Rule == "economy.exchange");
-        Assert.Contains(set.Diagnostics, d => d.Rule == "event.pay" && d.Message.Contains("must request"));
-        Assert.Contains(set.Diagnostics, d => d.Rule == "event.pay" && d.Message.Contains("both"));
-        Assert.Contains(set.Diagnostics, d => d.Rule == "event.pay" && d.JsonPath?.EndsWith(".count") == true);
-        Assert.Contains(set.Diagnostics, d => d.Rule == "event.rest" && d.JsonPath?.EndsWith(".ambush.chance") == true);
+        ModuleSet rest = ModuleLoader.Load(Path.Combine(modules.Root, "bad-gb"), [modules.Root]);
+        ModuleDiagnostic ambush = Assert.Single(rest.Diagnostics);
+        Assert.Equal(("event.rest", "$[3].ambush.chance"), (ambush.Rule, ambush.JsonPath));
     }
 }
