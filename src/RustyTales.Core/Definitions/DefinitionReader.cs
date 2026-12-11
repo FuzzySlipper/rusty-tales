@@ -414,6 +414,13 @@ public static class DefinitionReader
                 case NumberKind:
                     ExpectKind(value, JsonValueKind.Number, path, kind);
                     break;
+                case ScalarKind:
+                    if (value.ValueKind is not (JsonValueKind.Number or JsonValueKind.String or JsonValueKind.True or JsonValueKind.False))
+                    {
+                        Error("definition.field-type", path, $"Expected {kind.Describe()}, but this is {Show(value)}.");
+                    }
+
+                    break;
                 case EnumKind enumKind:
                     if (value.ValueKind != JsonValueKind.String || !enumKind.Values.Contains(value.GetString()!))
                     {

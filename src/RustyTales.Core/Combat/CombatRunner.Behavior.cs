@@ -1,5 +1,6 @@
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
+using RustyTales.Sdk;
 
 namespace RustyTales.Core.Combat;
 
@@ -21,6 +22,22 @@ public sealed partial class CombatRunner
     private int? _pendingBehaviorStepIndex;
     private bool _pendingBehaviorMovementOnly;
 
+    private DomainState? _domains;
+
+    /// <summary>The running game's domain state, which module scripts answering behavior hooks read; null outside a campaign.</summary>
+    public DomainState? Domains
+    {
+        get => _domains;
+        set
+        {
+            _domains = value;
+            if (_behaviorController is not null)
+            {
+                _behaviorController.Domains = value;
+            }
+        }
+    }
+
     /// <summary>The controller attached to this live combat.</summary>
     public CombatBehaviorController BehaviorController => EnsureBehaviorController();
 
@@ -37,7 +54,10 @@ public sealed partial class CombatRunner
     {
         if (_behaviorController is null)
         {
-            _behaviorController = new CombatBehaviorController(_rules, _combat, _field, LegalFrom);
+            _behaviorController = new CombatBehaviorController(_rules, _combat, _field, LegalFrom)
+            {
+                Domains = _domains,
+            };
             _behaviorController.Register(Everyone);
         }
 

@@ -13,7 +13,10 @@ seed 3
   Musket: ram the ball (3/3).
 > fire volley:musket
   The Musket fires. Shots so far: 1.
+  volley-tale: volleys is now 1.
+  volley-tale: smoke is now true.
   Powder smoke hangs over the rank after volley 1.
+  volley-tale: timer clear_smoke is due at 1500 ms.
 [exit 0]
 
 $ tales play --campaign modules/volley-tale --load smoke.json --script after.script --save resumed.json
@@ -26,8 +29,13 @@ seed 3
   Musket: ram the ball (3/3).
 > fire volley:musket
   The Musket flashes in the pan: a misfire.
+  volley-tale: volleys is now 2.
   The sergeant barks: clear the pan, and start the pistol's drill again too!
+  volley-tale: {"op":"volley_unload","firearm":"volley:pistol"}.
+  The Pistol's drill starts over (0 step(s) undone).
 > wait 2s
+  volley-tale: timer clear_smoke runs.
+  volley-tale: smoke is now false.
   The smoke clears.
 > load volley:musket
   Musket: bite the cartridge (1/3).
@@ -37,7 +45,10 @@ seed 3
   Musket: ram the ball (3/3).
 > fire volley:musket
   The Musket fires. Shots so far: 2.
+  volley-tale: volleys is now 3.
+  volley-tale: smoke is now true.
   Powder smoke hangs over the rank after volley 3.
+  volley-tale: timer clear_smoke is due at 3500 ms.
 [exit 0]
 
 $ tales schema scripts
@@ -51,7 +62,8 @@ Declare the files, and the state the scripts keep in saves, in module.json:
 
 A script registers handlers at its top level, and does everything else inside them:
   hook(name, (input, state) => answer)   answers a decision a domain lets scripts make; one module answers a hook,
-                                         and without one the domain keeps its own rule
+                                         and without one (or when it returns undefined) the domain keeps its own
+                                         rule. A query hook (an AI choosing, which may be asked again) may only read.
   on(name, (event, state) => { ... })    handles an event a domain raises; every module's handler runs, in load order
   timer(name, (state) => { ... })        handles a timer set with after()
 Inside a handler: state.<field> reads the module's state (read-only); set(field, value), after(ms, timer), say(text)
@@ -64,6 +76,8 @@ kernel clock (a real-time area's game time), and randomness from roll(). What a 
 saved in the save's scripts section with its pending timers, so a save taken at any step reloads to the same play.
 Numbers are decimals in the game and doubles in a script; a script's number comes back rounded to 6 places.
 A failing call (a throw, the budget, a wrong type) reports script_failed; a hook's domain falls back to its rule.
+Every effect is a fact: script_state, script_timer_set, script_timer, script_said, and script_operation followed by
+the operation's own facts.
 
 Checking and compiling happen at the tool boundary, never in the Game: `tales module validate`, `module pack` and
 `workspace build` write scripts/out/tales.d.ts (generated from the registered domains and loaded definitions) and
@@ -89,10 +103,14 @@ Example (scripts/drill.ts):
   });
 
 Hooks:
+  combat.guard(behavior: Ids["combat-behavior"], rule: number, actor: string, target: string, round: number, guard: boolean) => boolean (query): Whether an automatic combatant's behavior rule applies now; without an answer, the rule's own when guard decides (true without one). A query: it may only read.
+  combat.rank(behavior: Ids["combat-behavior"], rule: number, actor: string, target: string, round: number, rank: number) => number (query): The rank of an automatic combatant's applicable behavior rule (the highest-ranked acts); without an answer, the rule's priority, else its score, else 0. A query: it may only read.
   volley.misfires(firearm: Ids["firearm"], chance: number, shots: number) => boolean: Whether a loaded firearm misfires as it fires; without a script, its misfire chance is rolled.
 Events:
+  campaign.event { event: Ids["event"], kind: string }: An authored campaign event begins to run, before it does what its kind says (a combat event's handler runs before the fight starts).
   volley.fired { firearm: Ids["firearm"], misfired: boolean, shots: number }: A loaded firearm fired or misfired.
 Operations:
+  { "op": "set_variable", "variable": "crypt:gate_open", "value": true }: Sets a campaign variable, as a set event does, with a variable fact; the value has the variable's value_type.
   { "op": "volley_unload", "firearm": "volley:musket" }: Clears a firearm's loading drill: it must be loaded again from the first step.
 Roots:
   volley.shots, volley.steps.<firearm>: The drill: volley.shots, and volley.steps.<module:id> for each firearm's loading steps done.

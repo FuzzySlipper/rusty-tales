@@ -137,10 +137,16 @@ public sealed class ScriptSet
         Call(context, module, $"hook {hook}", handlers => handlers.Hooks[hook], (engine, handler, state) =>
         {
             JsValue result = engine.Invoke(handler, JsValue.Undefined, [Fields(engine, input), state]);
-            answer = ScriptValues.FromScript(result, declared.Returns, $"hook {hook}'s answer");
-        });
+            answer = result.IsUndefined() ? null : ScriptValues.FromScript(result, declared.Returns, $"hook {hook}'s answer");
+        }, readOnly: declared.Query ? $"hook {hook} is a query" : null);
         return answer;
     }
+
+    /// <summary>Whether a loaded module answers <paramref name="hook"/>: a domain may skip building the hook's input when none does.</summary>
+    public bool Answers(string hook) => _modules.Any(module => module.Hooks.Contains(hook));
+
+    /// <summary>Whether a loaded module handles <paramref name="scriptEvent"/>.</summary>
+    public bool Handles(string scriptEvent) => _modules.Any(module => module.Events.Contains(scriptEvent));
 
     /// <summary>Runs every module's handler of <paramref name="scriptEvent"/>, in load order.</summary>
     public void Raise(DomainContext context, string scriptEvent, IReadOnlyList<(string Name, Value Value)> fields)
@@ -169,6 +175,7 @@ public sealed class ScriptSet
                 state.Timers.Remove(timer);
                 if (module.Timers.Contains(timer.Name))
                 {
+                    context.Emit(new ScriptTimerFact(module.Id, timer.Name, timer.AtMs));
                     Call(context, module, $"timer {timer.Name}", handlers => handlers.Timers[timer.Name], (engine, handler, scriptState) =>
                         engine.Invoke(handler, JsValue.Undefined, [scriptState]));
                 }
@@ -184,7 +191,8 @@ public sealed class ScriptSet
         return state.Fields.TryGetValue(field, out Value value) && value.Type == start.Type ? value : start;
     }
 
-    private void Call(DomainContext context, ModuleScriptsLoaded module, string call, Func<Handlers, JsValue> handlerOf, Action<Engine, JsValue, JsValue> invoke)
+    /// <param name="readOnly">For a query hook, why the call may only read: the effect functions and roll() refuse.</param>
+    private void Call(DomainContext context, ModuleScriptsLoaded module, string call, Func<Handlers, JsValue> handlerOf, Action<Engine, JsValue, JsValue> invoke, string? readOnly = null)
     {
         List<Action> effects = [];
         try
@@ -192,6 +200,11 @@ public sealed class ScriptSet
             Engine engine = ScriptProgram.Open();
             Handlers handlers = Handlers.Install(engine);
             InstallCall(engine, context, module, effects);
+            if (readOnly is not null)
+            {
+                InstallRefusing(engine, ["set", "after", "say", "op", "roll"], name => $"{name}() can't run here: {readOnly}, which may only read its state and input");
+            }
+
             module.Program.Run(engine);
             invoke(engine, handlerOf(handlers), State(engine, context, module));
         }
@@ -220,7 +233,11 @@ public sealed class ScriptSet
             }
 
             Value value = ScriptValues.FromScript(Arg(args, 1), declared.Value.Start.Type, $"state field {field}");
-            effects.Add(() => state.Fields[field] = value);
+            effects.Add(() =>
+            {
+                state.Fields[field] = value;
+                context.Emit(new ScriptStateFact(module.Id, field, value));
+            });
             return JsValue.Undefined;
         });
         Function(engine, "after", 2, args =>
@@ -233,7 +250,11 @@ public sealed class ScriptSet
             }
 
             long at = context.NowMs + (long)ms;
-            effects.Add(() => state.Timers.Add(new ScriptTimer(at, name)));
+            effects.Add(() =>
+            {
+                state.Timers.Add(new ScriptTimer(at, name));
+                context.Emit(new ScriptTimerSetFact(module.Id, name, at));
+            });
             return JsValue.Undefined;
         });
         Function(engine, "say", 1, args =>
@@ -253,7 +274,18 @@ public sealed class ScriptSet
             ScriptOperation registered = _registry.ScriptOperations.FirstOrDefault(candidate => candidate.Shape.Name == name)
                 ?? throw new ScriptValueException($"op \"{name}\" isn't a registered operation; operations: {Names(_registry.ScriptOperations.Select(candidate => candidate.Shape.Name))}");
             JsonElement fields = document.RootElement.Clone();
-            effects.Add(() => registered.Apply(context, fields));
+            effects.Add(() =>
+            {
+                context.Emit(new ScriptOperationFact(module.Id, name, fields.GetRawText()));
+                try
+                {
+                    registered.Apply(context, fields);
+                }
+                catch (ScriptValueException refused)
+                {
+                    context.Emit(new ScriptFailedFact(module.Id, $"op {name}", refused.Message));
+                }
+            });
             return JsValue.Undefined;
         });
         Function(engine, "roll", 1, args =>
@@ -294,9 +326,14 @@ public sealed class ScriptSet
     /// <summary>At load, the top level may only register handlers: the effect functions refuse.</summary>
     private static void InstallRefusing(Engine engine)
     {
-        foreach (string name in new[] { "set", "after", "say", "op", "roll", "read" })
+        InstallRefusing(engine, ["set", "after", "say", "op", "roll", "read"], name => $"{name}() runs only inside a hook, event or timer handler, not at a script's top level");
+    }
+
+    private static void InstallRefusing(Engine engine, IEnumerable<string> names, Func<string, string> reason)
+    {
+        foreach (string name in names)
         {
-            Function(engine, name, 0, _ => throw new ScriptValueException($"{name}() runs only inside a hook, event or timer handler, not at a script's top level"));
+            Function(engine, name, 0, _ => throw new ScriptValueException(reason(name)));
         }
     }
 

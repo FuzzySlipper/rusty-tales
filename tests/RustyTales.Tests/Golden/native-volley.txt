@@ -72,7 +72,10 @@ seed 3
   Can't: the Musket is loaded already; fire it.
 > fire volley:musket
   The Musket fires. Shots so far: 1.
+  volley-tale: volleys is now 1.
+  volley-tale: smoke is now true.
   Powder smoke hangs over the rank after volley 1.
+  volley-tale: timer clear_smoke is due at 1500 ms.
 > load volley:musket
   Musket: bite the cartridge (1/3).
 > load volley:musket
@@ -81,7 +84,10 @@ seed 3
   Musket: ram the ball (3/3).
 > fire volley:musket
   The Musket flashes in the pan: a misfire.
+  volley-tale: volleys is now 2.
   The sergeant barks: clear the pan, and start the pistol's drill again too!
+  volley-tale: {"op":"volley_unload","firearm":"volley:pistol"}.
+  The Pistol's drill starts over (1 step(s) undone).
 > fire volley:pistol
   Can't: the Pistol isn't loaded: 2 drill step(s) to go.
 [exit 0]

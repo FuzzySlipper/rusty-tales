@@ -1025,7 +1025,7 @@ public sealed class AuthoredTacticsTests
         return SaveFile.ToJson(state, set);
     }
 
-    private static List<Character> BuildThreeActionParty(ModuleSet set, int count)
+    internal static List<Character> BuildThreeActionParty(ModuleSet set, int count)
     {
         RuleSet rules = set.Rules!;
         List<Character> party = [];

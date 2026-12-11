@@ -134,6 +134,16 @@ public sealed record DrillStepFact(string Firearm, string Name, string Step, int
     public override string Describe() => $"{Name}: {Step} ({Done}/{Of}).";
 }
 
+/// <summary>A firearm's loading drill was cleared, with the steps it had done.</summary>
+public sealed record VolleyUnloadedFact(string Firearm, string Name, int Steps) : PlayFact
+{
+    public override string Kind => "volley_unloaded";
+
+    public override (string Key, object Value)? Details => ("volley", new { firearm = Firearm, unloaded_steps = Steps });
+
+    public override string Describe() => $"The {Name}'s drill starts over ({Steps} step(s) undone).";
+}
+
 public sealed record VolleyFiredFact(string Firearm, string Name, bool Misfired, int Shots) : PlayFact
 {
     public override string Kind => "volley_fired";

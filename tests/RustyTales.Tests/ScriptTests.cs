@@ -1,5 +1,14 @@
+using System.Text;
 using RustyTales.Cli;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
+using RustyTales.Core.Combat;
+using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
+using RustyTales.Core.Modules;
+using RustyTales.Kernel.Facts;
+using RustyTales.Kernel.Random;
+using RustyTales.Sdk.Scripts;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Scripts;
@@ -162,7 +171,151 @@ public sealed class ScriptTests
         (code, output) = Tales(scratch, "play", "--campaign", tale, "--seed", "3", "--script", "none.script");
         Assert.NotEqual(0, code);
         Assert.Contains("error[script.unknown-hook]", output, StringComparison.Ordinal);
-        Assert.Contains("Hooks: volley.misfires", output, StringComparison.Ordinal);
+        Assert.Contains("Hooks: combat.guard, combat.rank, volley.misfires", output, StringComparison.Ordinal);
+    }
+
+    private const string EventTactics = """
+        // The gallery's sentries, scripted beside their authored behaviors.
+        on("campaign.event", (e, state) => {
+            if (e.event === "tactical-expedition:sentries") {
+                set("policy", "hold");
+            }
+
+            if (e.event === "tactical-expedition:sentries_down") {
+                set("cleared", state.cleared + 1);
+                op({ op: "set_variable", variable: "tactical-expedition:sentries_cleared", value: true });
+            }
+        });
+
+        """;
+
+    private const string GuardTactics = EventTactics + """
+        // While the policy holds, the skirmisher holds its fire: its volley rule is vetoed,
+        // so it waits until the party closes and then withdraws.
+        hook("combat.guard", (rule, state) =>
+            state.policy === "hold" && rule.behavior === "tactical-bestiaire:skirmisher" && rule.rule === 1 ? false : undefined);
+        """;
+
+    private const string RankTactics = EventTactics + """
+        // The skirmisher holds its fire for the first round only...
+        hook("combat.guard", (rule, state) =>
+            state.policy === "hold" && rule.behavior === "tactical-bestiaire:skirmisher" && rule.rule === 1 && rule.round === 1 ? false : undefined);
+
+        // ... and then ranks its volley above withdrawing, so it never withdraws.
+        hook("combat.rank", (rule) =>
+            rule.behavior === "tactical-bestiaire:skirmisher" && rule.rule === 1 ? 50 : undefined);
+        """;
+
+    [Fact]
+    public void A_script_guards_or_ranks_combat_behavior_rules_and_handles_campaign_events()
+    {
+        string modules = Path.Combine(Rules.RepositoryRoot, "modules");
+        (FightFact baseline, _) = Gallery(ModuleLoader.Load(Path.Combine(modules, "tactical-expedition"), [modules]));
+        Assert.Contains(baseline.Facts.OfType<ActionFact>(), fact => fact.Who == "Glasswing" && fact.Action == "Needle volley");
+        Assert.DoesNotContain(baseline.Facts.OfType<ActionFact>(), fact => fact.Who == "Glasswing" && fact.Action == "Withdraw");
+
+        using TempModules scratch = new();
+        StringBuilder transcript = new();
+        foreach ((string name, string script) in new[] { ("guard", GuardTactics), ("rank", RankTactics) })
+        {
+            string tale = ScriptedGallery(scratch, name, script);
+            (int code, string validated) = Tales(scratch, "module", "validate", tale, "--modules", modules);
+            Assert.True(code == 0, validated);
+
+            ModuleSet set = ModuleLoader.Load(tale, [modules]);
+            Assert.Empty(set.Diagnostics);
+            (FightFact fight, List<PlayFact> facts) = Gallery(set);
+            Assert.Equal(FightOutcome.Won, fight.Outcome);
+            Assert.Contains(facts, fact => fact is VariableFact { Variable: "sentries_cleared" });
+            Assert.Contains(facts, fact => fact is ScriptStateFact { Field: "cleared" });
+
+            transcript.AppendLine($"== {name}: {fight.Outcome}");
+            foreach (CombatBehaviorTrace trace in fight.Ending.BehaviorTraces.Where(trace => trace.BehaviorId == "tactical-bestiaire:skirmisher").Take(3))
+            {
+                transcript.AppendLine($"round {trace.Round}: {trace.ActionId} (rule {trace.RuleIndex}, rank {trace.Rank})");
+                foreach (CombatBehaviorAlternativeTrace alternative in trace.Alternatives)
+                {
+                    transcript.AppendLine($"  rule {alternative.RuleIndex}: {alternative.Status}{(alternative.Script is null ? "" : $" [{alternative.Script}]")}");
+                }
+            }
+
+            foreach (PlayFact fact in facts.Where(fact => fact is not FightFact))
+            {
+                transcript.AppendLine($"{fact.Kind}: {fact.Describe()}");
+            }
+
+            // The guard opens the withdraw rule; the rank puts the volley back above it.
+            // Guarded, the skirmisher never fires and withdraws once the party closes;
+            // ranked, it fires from round 2 and never withdraws.
+            IReadOnlyList<string> glasswing = fight.Facts.OfType<ActionFact>().Where(fact => fact.Who == "Glasswing").Select(fact => fact.Action).ToList();
+            Assert.Equal(name == "guard", glasswing.Contains("Withdraw"));
+            Assert.Equal(name == "rank", glasswing.Contains("Needle volley"));
+        }
+
+        Golden.Verify("script-gallery.txt", transcript.ToString());
+    }
+
+    [Fact]
+    public void A_query_hook_may_only_read_and_its_failure_leaves_the_rule_its_own_guard()
+    {
+        string modules = Path.Combine(Rules.RepositoryRoot, "modules");
+        using TempModules scratch = new();
+        string tale = ScriptedGallery(scratch, "query", "");
+        File.Delete(Path.Combine(tale, "scripts", "tactics.ts"));
+        scratch.Write(Path.Combine("query", "tactical-expedition", "scripts", "out", "tactics.js"), """
+            "use strict";
+            hook("combat.guard", function (rule) {
+                set("policy", "changed");
+                return false;
+            });
+            """);
+
+        ModuleSet set = ModuleLoader.Load(tale, [modules]);
+        Assert.Empty(set.Diagnostics);
+        (FightFact fight, List<PlayFact> facts) = Gallery(set);
+
+        CombatBehaviorAlternativeTrace refused = fight.Ending.BehaviorTraces.SelectMany(trace => trace.Alternatives).First(alternative => alternative.Script is not null);
+        Assert.Contains("combat.guard failed, so the rule's own guard stands", refused.Script, StringComparison.Ordinal);
+        Assert.Contains("set() can't run here: hook combat.guard is a query", refused.Script, StringComparison.Ordinal);
+        Assert.Contains(fight.Facts.OfType<ActionFact>(), fact => fact.Who == "Glasswing" && fact.Action == "Needle volley");
+        Assert.DoesNotContain(facts, fact => fact is ScriptStateFact);
+    }
+
+    /// <summary>A copy of the tactical gallery campaign named <paramref name="name"/> carrying <paramref name="script"/> and a variable for it to set.</summary>
+    private static string ScriptedGallery(TempModules scratch, string name, string script)
+    {
+        string from = Path.Combine(Rules.RepositoryRoot, "modules", "tactical-expedition");
+        string tale = Path.Combine(scratch.Root, name, "tactical-expedition");
+        foreach (string file in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
+        {
+            string target = Path.Combine(tale, Path.GetRelativePath(from, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(file, target);
+        }
+
+        string manifest = Path.Combine(tale, "module.json");
+        string text = File.ReadAllText(manifest).TrimEnd();
+        File.WriteAllText(manifest, text[..^1].TrimEnd() + """
+            ,
+              "scripts": { "files": ["scripts/tactics.ts"], "state": { "policy": "", "cleared": 0 } }
+            }
+            """);
+        scratch.Write(Path.Combine(name, "tactical-expedition", "variables", "sentries_cleared.json"), """{ "type": "variable", "id": "sentries_cleared", "value_type": "boolean", "initial": "false" }""");
+        scratch.Write(Path.Combine(name, "tactical-expedition", "scripts", "tactics.ts"), script);
+        return tale;
+    }
+
+    /// <summary>Plays the gallery's sentries fight with an automatic party; the fight and the facts of the step that ran it.</summary>
+    private static (FightFact Fight, List<PlayFact> Facts) Gallery(ModuleSet set)
+    {
+        List<Character> party = AuthoredTacticsTests.BuildThreeActionParty(set, 11);
+        Definition campaign = set.Rules!.Find(DefinitionTypes.Campaign, "tactical-expedition:tactical_expedition", out _)!;
+        CampaignState state = CampaignRunner.NewState(set.Rules!, campaign, party, 9345);
+        CampaignRunner runner = new(set.Rules!, state) { CollectCombatBehaviorTraces = true };
+        runner.Begin(DeterministicRandom.Shared);
+        runner.Execute("choose 1", DeterministicRandom.Shared);
+        List<PlayFact> facts = runner.Execute("forward", DeterministicRandom.Shared);
+        return (Assert.Single(facts.OfType<FightFact>()), facts);
     }
 
     [Fact]

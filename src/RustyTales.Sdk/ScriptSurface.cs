@@ -37,6 +37,12 @@ public sealed record ScriptEvent(string Name, string Description, IReadOnlyList<
 /// module's script answers (<c>hook("volley.misfires", input =&gt; ...)</c>). At
 /// most one module answers a hook. Hooks run when the domain asks (on a
 /// command, an event or its own decision cadence), never on every clock step
-/// by themselves.
+/// by themselves. A script that returns <c>undefined</c> gives no answer, and
+/// the domain keeps its own rule for that call.
 /// </summary>
-public sealed record ScriptHook(string Name, string Description, IReadOnlyList<ScriptField> Input, ExprType Returns);
+/// <param name="Query">
+/// A query hook is asked while the domain only looks, such as an AI choosing
+/// what to propose, which an observer may ask again: its handler reads its
+/// state and input but may not set, schedule, say, ask for operations or roll.
+/// </param>
+public sealed record ScriptHook(string Name, string Description, IReadOnlyList<ScriptField> Input, ExprType Returns, bool Query = false);

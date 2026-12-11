@@ -1,7 +1,11 @@
 using System.Text.Json;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Facts;
+using RustyTales.Sdk;
+using RustyTales.Sdk.Scripts;
 
 namespace RustyTales.Core.Combat;
 
@@ -46,7 +50,11 @@ public sealed record CombatBehaviorAlternativeTrace(
     string? ActionId,
     string? TargetId,
     string? DestinationKind,
-    decimal? DestinationDistance);
+    decimal? DestinationDistance)
+{
+    /// <summary>What a module's script answered for this rule (<c>combat.guard</c>, <c>combat.rank</c>), or why its call failed.</summary>
+    public string? Script { get; init; }
+}
 
 /// <summary>
 /// Primitive diagnostics for one behavior proposal. It is safe to expose to a
@@ -117,6 +125,7 @@ public sealed class CombatBehaviorController
     private readonly Dictionary<string, CombatBehaviorState> _states = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Combatant> _actors = new(StringComparer.Ordinal);
     private readonly Func<Combatant, UseOption, string, Cell, bool>? _legalFrom;
+    private int _round;
 
     /// <param name="legalFrom">
     /// The resolver's answer to whether a use could target a combatant from a
@@ -131,6 +140,13 @@ public sealed class CombatBehaviorController
         _legalFrom = legalFrom;
         _evaluator = new Evaluator(rules, null);
     }
+
+    /// <summary>
+    /// The running game's domain state, whose <c>scripts</c> section the
+    /// <c>combat.guard</c> and <c>combat.rank</c> hooks read; without it (a
+    /// fight outside a campaign) scripts see their declared starting state.
+    /// </summary>
+    public DomainState? Domains { get; set; }
 
     /// <summary>Current per-actor state, copied so observation cannot mutate it.</summary>
     public IReadOnlyDictionary<string, CombatBehaviorState> States => _states.ToDictionary(entry => entry.Key, entry => entry.Value.Clone(), StringComparer.Ordinal);
@@ -261,6 +277,7 @@ public sealed class CombatBehaviorController
         }
 
         List<CombatBehaviorAlternativeTrace> alternatives = [];
+        Dictionary<int, string> scripted = [];
         List<(CombatBehaviorRule Rule, int Index, int StepIndex, CombatCommand Command, bool MovementOnly, decimal Rank, int TraceIndex)> candidates = [];
         foreach ((CombatBehaviorRule rule, int ruleIndex) in CandidateRules(behavior, state))
         {
@@ -314,21 +331,25 @@ public sealed class CombatBehaviorController
             }
 
             Creature? targetCreature = FindCreature(target.Id);
-            if (rule.When is not null && !EvaluateBoolean(rule.When, actor, targetCreature, behavior))
+            bool ownGuard = rule.When is null || EvaluateBoolean(rule.When, actor, targetCreature, behavior);
+            bool guard = AskScript(RpgScriptsDomain.CombatGuard, behavior, ruleIndex, actor, targetCreature, ("guard", Value.Of(ownGuard)), scripted) is Value answeredGuard
+                ? answeredGuard.Boolean
+                : ownGuard;
+            if (!guard)
             {
                 alternatives.Add(new CombatBehaviorAlternativeTrace(
                     ruleIndex,
                     stepIndex,
                     $"$.rules[{ruleIndex}]",
                     step.Path,
-                    rule.When.Text,
+                    rule.When?.Text,
                     false,
                     rule.Priority?.Text,
                     null,
                     rule.Score?.Text,
                     null,
                     "guarded",
-                    "The rule guard evaluated false.",
+                    ownGuard ? "A script's combat.guard answered false." : "The rule guard evaluated false.",
                     choice?.Id ?? intendedUse?.Action.QualifiedId,
                     target.Id,
                     step.Destination?.Kind,
@@ -343,6 +364,10 @@ public sealed class CombatBehaviorController
                 ? EvaluateNumber(rule.Score, actor, targetCreature, behavior)
                 : null;
             decimal rank = priorityValue ?? scoreValue ?? 0;
+            if (AskScript(RpgScriptsDomain.CombatRank, behavior, ruleIndex, actor, targetCreature, ("rank", Value.Of(rank)), scripted) is Value answeredRank)
+            {
+                rank = answeredRank.Number;
+            }
 
             IReadOnlyList<Cell>? path = choice is not null
                 ? ChoosePath(actor, target, choice, step, behavior)
@@ -463,6 +488,14 @@ public sealed class CombatBehaviorController
                     false,
                     rank,
                     normalTraceIndex));
+            }
+        }
+
+        for (int index = 0; index < alternatives.Count; index++)
+        {
+            if (scripted.TryGetValue(alternatives[index].RuleIndex, out string? note))
+            {
+                alternatives[index] = alternatives[index] with { Script = note };
             }
         }
 
@@ -982,8 +1015,42 @@ public sealed class CombatBehaviorController
         return _field?.Distance(from, to) ?? Math.Abs(from.X - to.X) + Math.Abs(from.Y - to.Y);
     }
 
+    /// <summary>
+    /// Asks a module's script the query hook <paramref name="hook"/> about one
+    /// behavior rule, and notes its answer, or its failure, for the trace. A
+    /// query may only read, so asking while proposing changes nothing.
+    /// </summary>
+    private Value? AskScript(ScriptHook hook, CombatBehaviorProfile behavior, int ruleIndex, Combatant actor, Creature? target, (string Name, Value Value) own, Dictionary<int, string> notes)
+    {
+        if (_rules.Scripts?.Answers(hook.Name) != true)
+        {
+            return null;
+        }
+
+        List<PlayFact> facts = [];
+        DomainContext context = new(Domains ?? DomainState.New(_rules.Domains), _rules, null, facts, _rules.Scripts);
+        Value? answer = context.Decide(
+            hook.Name,
+            ("behavior", Value.Of(behavior.Definition.QualifiedId)),
+            ("rule", Value.Of((decimal)ruleIndex)),
+            ("actor", Value.Of(actor.Name)),
+            ("target", Value.Of(target is null ? "" : OwnerOf(target)?.Name ?? "")),
+            ("round", Value.Of((decimal)_round)),
+            own);
+        string? note = facts.OfType<ScriptFailedFact>().FirstOrDefault()?.Describe() is string failed
+            ? $"{hook.Name} failed, so the rule's own {own.Name} stands: {failed}"
+            : answer is Value given ? $"{hook.Name} answered {given}" : null;
+        if (note is not null)
+        {
+            notes[ruleIndex] = notes.TryGetValue(ruleIndex, out string? earlier) ? $"{earlier}; {note}" : note;
+        }
+
+        return answer;
+    }
+
     private void SetCombatMoment(CombatObservation observation)
     {
+        _round = observation.Round;
         _evaluator.Combat = new CombatMoment(
             observation.Round,
             observation.Combatants.Any(combatant => combatant.SurprisedRounds > 0),

@@ -793,7 +793,8 @@ internal static class SchemaCommand
             "",
             "A script registers handlers at its top level, and does everything else inside them:",
             "  hook(name, (input, state) => answer)   answers a decision a domain lets scripts make; one module answers a hook,",
-            "                                         and without one the domain keeps its own rule",
+            "                                         and without one (or when it returns undefined) the domain keeps its own",
+            "                                         rule. A query hook (an AI choosing, which may be asked again) may only read.",
             "  on(name, (event, state) => { ... })    handles an event a domain raises; every module's handler runs, in load order",
             "  timer(name, (state) => { ... })        handles a timer set with after()",
             "Inside a handler: state.<field> reads the module's state (read-only); set(field, value), after(ms, timer), say(text)",
@@ -806,6 +807,8 @@ internal static class SchemaCommand
             "saved in the save's scripts section with its pending timers, so a save taken at any step reloads to the same play.",
             "Numbers are decimals in the game and doubles in a script; a script's number comes back rounded to 6 places.",
             "A failing call (a throw, the budget, a wrong type) reports script_failed; a hook's domain falls back to its rule.",
+            "Every effect is a fact: script_state, script_timer_set, script_timer, script_said, and script_operation followed by",
+            "the operation's own facts.",
             "",
             "Checking and compiling happen at the tool boundary, never in the Game: `tales module validate`, `module pack` and",
             $"`workspace build` write scripts/out/tales.d.ts (generated from the registered domains and loaded definitions) and",
@@ -825,7 +828,7 @@ internal static class SchemaCommand
                     example = System.Text.Json.JsonDocument.Parse(ScriptsExample).RootElement,
                 },
                 typescript = ScriptDeclarations.TypeScriptPackage,
-                hooks = domains.ScriptHooks.Select(hook => new { name = hook.Name, description = hook.Description, input = hook.Input.Select(ScriptFieldJson), returns = ScriptValues.TypeName(hook.Returns) }),
+                hooks = domains.ScriptHooks.Select(hook => new { name = hook.Name, description = hook.Description, input = hook.Input.Select(ScriptFieldJson), returns = ScriptValues.TypeName(hook.Returns), query = hook.Query }),
                 events = domains.ScriptEvents.Select(scriptEvent => new { name = scriptEvent.Name, description = scriptEvent.Description, fields = scriptEvent.Fields.Select(ScriptFieldJson) }),
                 operations = domains.ScriptOperations.Select(operation => new { name = operation.Shape.Name, description = operation.Shape.Description, example = operation.Shape.Example }),
                 roots = domains.ScriptRoots.Select(root => new { name = root.Name, description = root.Description, members = root.Members }),
@@ -851,7 +854,7 @@ internal static class SchemaCommand
         output.Line(domains.ScriptHooks.Count == 0 ? "Hooks: none registered." : "Hooks:");
         foreach (ScriptHook hook in domains.ScriptHooks)
         {
-            output.Line($"  {hook.Name}({string.Join(", ", hook.Input.Select(ScriptFieldText))}) => {ScriptValues.TypeName(hook.Returns)}: {hook.Description}");
+            output.Line($"  {hook.Name}({string.Join(", ", hook.Input.Select(ScriptFieldText))}) => {ScriptValues.TypeName(hook.Returns)}{(hook.Query ? " (query)" : "")}: {hook.Description}");
         }
 
         output.Line(domains.ScriptEvents.Count == 0 ? "Events: none registered." : "Events:");

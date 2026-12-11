@@ -52,7 +52,7 @@ public static class ScriptDeclarations
         {
             text.Append("    /** ").Append(hook.Description).AppendLine(" */");
             text.Append("    ").Append(Quote(hook.Name)).Append(": (input: ").Append(Fields(hook.Input, types)).Append(", state: State) => ")
-                .Append(ScriptValues.TypeName(hook.Returns)).AppendLine(";");
+                .Append(ScriptValues.TypeName(hook.Returns)).AppendLine(" | undefined;");
         }
 
         text.AppendLine("}");
@@ -76,7 +76,7 @@ public static class ScriptDeclarations
             .ToList();
         text.Append("type ReadPath = ").Append(paths.Count == 0 ? "never" : string.Join(" | ", paths)).AppendLine(";");
         text.AppendLine();
-        text.AppendLine("/** Answers a hook: the domain uses the answer in place of its own rule. One module answers a hook. */");
+        text.AppendLine("/** Answers a hook: the domain uses the answer in place of its own rule, and keeps its rule when the handler returns undefined. One module answers a hook. A query hook (marked so) may only read: no set, after, say, op or roll. */");
         text.AppendLine("declare function hook<K extends keyof Hooks>(name: K, handler: Hooks[K]): void;");
         text.AppendLine("/** Handles an event, after the domain raised it. */");
         text.AppendLine("declare function on<K extends keyof Events>(name: K, handler: (event: Events[K], state: State) => void): void;");
@@ -130,7 +130,8 @@ public static class ScriptDeclarations
         return kind switch
         {
             TextKind => "string",
-            NumberKind => "number",
+            NumberKind or IntegerKind => "number",
+            ScalarKind => "number | boolean | string",
             BooleanKind => "boolean",
             ReferenceKind reference => types.Contains(reference.DefinitionType) ? $"Ids[{Quote(reference.DefinitionType)}]" : "never",
             EnumKind values => string.Join(" | ", values.Values.Select(Quote)),

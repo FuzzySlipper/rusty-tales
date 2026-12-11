@@ -354,6 +354,7 @@ public sealed partial class CampaignRunner
         ProjectedBattlefield? projected = ProjectedBattlefieldFor(pending);
         _combat = CombatRunner.Restore(_rules, pending.Combat, sides, _combatDice, pending.Continuation, pending.Encounter, Setup(pending.Event), projected);
         _combat.CollectBehaviorTraces = CollectCombatBehaviorTraces;
+        _combat.Domains = _state.Domains;
     }
 
     /// <summary>
@@ -1717,12 +1718,27 @@ public sealed partial class CampaignRunner
         facts.Add(new MediaFact(picture, sound, music));
     }
 
+    /// <summary>Sets <paramref name="variable"/> in its scope (the campaign, or the current area) and reports it.</summary>
+    internal void SetVariable(Definition variable, Value value, List<PlayFact> facts)
+    {
+        (variable.Json.TryGetProperty("scope", out JsonElement scope) && scope.GetString() == "area"
+            ? _state.ValuesFor(_state.Area)
+            : _state.Variables)[variable.Id] = value;
+        facts.Add(new VariableFact(variable.Id, value));
+    }
+
     /// <summary>Runs one event and returns the next, or null when the chain stops here.</summary>
     private Definition? Run(Definition evt, DiceRoller dice, List<PlayFact> facts)
     {
         JsonElement json = evt.Json;
         Present(evt, facts);
-        switch (json.GetProperty("kind").GetString())
+        string kind = json.GetProperty("kind").GetString()!;
+        if (_rules.Scripts?.Handles(RpgScriptsDomain.CampaignEvent.Name) == true)
+        {
+            new CampaignContext(this, dice, facts).Raise(RpgScriptsDomain.CampaignEvent.Name, ("event", Value.Of(evt.QualifiedId)), ("kind", Value.Of(kind)));
+        }
+
+        switch (kind)
         {
             case "text":
                 _state.ViewEvent = json.TryGetProperty("views", out JsonElement views)
@@ -1769,12 +1785,7 @@ public sealed partial class CampaignRunner
             case "join" or "dismiss":
                 return ChangeParty(evt, facts);
             case "set":
-                Definition variable = _rules.Reference(evt, "$.variable");
-                Value value = Evaluate(evt, "$.value", dice);
-                (variable.Json.TryGetProperty("scope", out JsonElement scope) && scope.GetString() == "area"
-                    ? _state.ValuesFor(_state.Area)
-                    : _state.Variables)[variable.Id] = value;
-                facts.Add(new VariableFact(variable.Id, value));
+                SetVariable(_rules.Reference(evt, "$.variable"), Evaluate(evt, "$.value", dice), facts);
                 return Next(evt, "$.next");
             case "move_actor":
                 return MoveActorByEvent(evt);
@@ -2253,6 +2264,7 @@ public sealed partial class CampaignRunner
         _combatDice = combatDice;
         _combat = CombatRunner.Create(_rules, combat, sides, combatDice, encounter, setup, projected);
         _combat.CollectBehaviorTraces = CollectCombatBehaviorTraces;
+        _combat.Domains = _state.Domains;
         ApplyDefaultControllers(_combat);
         PendingCombatState pending = new()
         {

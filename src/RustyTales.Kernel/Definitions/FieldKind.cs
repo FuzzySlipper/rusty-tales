@@ -26,6 +26,12 @@ public sealed record NumberKind : FieldKind
     public override string Describe() => "number";
 }
 
+/// <summary>A plain value: a number, true or false, or text (a script operation's value for a typed target, such as a variable).</summary>
+public sealed record ScalarKind : FieldKind
+{
+    public override string Describe() => "number, true or false, or text";
+}
+
 public sealed record EnumKind(IReadOnlyList<string> Values) : FieldKind
 {
     public override string Describe() => "one of " + string.Join(", ", Values.Select(value => $"\"{value}\""));

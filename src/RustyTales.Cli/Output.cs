@@ -1912,6 +1912,7 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
                 scoreValue = alternative.ScoreValue,
                 status = alternative.Status,
                 reason = alternative.Reason,
+                script = alternative.Script,
                 actionId = alternative.ActionId,
                 targetId = alternative.TargetId,
                 destinationKind = alternative.DestinationKind,

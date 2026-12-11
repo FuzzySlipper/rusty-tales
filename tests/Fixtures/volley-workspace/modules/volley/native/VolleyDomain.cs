@@ -83,6 +83,7 @@ public sealed class VolleyDomain : ITalesDomain
         domain.Command(new FireCommand());
         domain.Fact("drill_step", "A firearm went through one loading step.");
         domain.Fact("volley_fired", "A loaded firearm fired, or misfired.");
+        domain.Fact("volley_unloaded", "A firearm's loading drill was cleared (the volley_unload operation).");
         domain.ProjectionSlice(new ProjectionSlice("volley", context =>
         {
             DrillState state = context.State.Get(Drill);
@@ -99,7 +100,9 @@ public sealed class VolleyDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(Unload, (context, json) =>
         {
             string firearm = json.GetProperty("firearm").GetString()!;
+            int steps = context.State.Get(Drill).StepsOf(firearm);
             context.State.Get(Drill).Steps.Remove(firearm);
+            context.Emit(new VolleyUnloadedFact(firearm, context.Definitions.Find(Firearm.Name, firearm) is IDefinition known ? Firearms.Name(known) : firearm, steps));
         }));
         domain.ScriptRoot(new ScriptRoot(
             "volley",

@@ -1,0 +1,33 @@
+== guard: Won
+round 1:  (rule , rank )
+  rule 0: guarded
+  rule 1: guarded [combat.guard answered false]
+round 2: side-2-member-1/use/1/tactical-bestiaire:withdraw (rule 0, rank 20)
+  rule 0: selected
+  rule 1: guarded [combat.guard answered false]
+round 2:  (rule 0, rank )
+  rule 0: guarded
+moved: The party moves to [1, 1], facing east.
+script_state: tactical-expedition: policy is now hold.
+experience: Experience: Ada 120, Brom 120, Expeditioner 03 120, Expeditioner 04 120, Expeditioner 05 120, Expeditioner 06 120, Expeditioner 07 120, Expeditioner 08 120, Expeditioner 09 120, Expeditioner 10 120, Expeditioner 11 120, Ivy 120.
+script_state: tactical-expedition: cleared is now 1.
+script_operation: tactical-expedition: {"op":"set_variable","variable":"tactical-expedition:sentries_cleared","value":true}.
+variable: sentries_cleared is now true.
+text: The sentries' shared missile action exposed two policies: one kept its distance while the other picked a different mark.
+== rank: Won
+round 1:  (rule , rank )
+  rule 0: guarded
+  rule 1: guarded [combat.guard answered false]
+round 2: side-2-member-1/use/0/three-action:creature_ranged (rule 1, rank 50)
+  rule 0: eligible
+  rule 1: selected [combat.rank answered 50]
+round 2: side-2-member-1/use/0/three-action:creature_ranged (rule 1, rank 50)
+  rule 0: eligible
+  rule 1: selected [combat.rank answered 50]
+moved: The party moves to [1, 1], facing east.
+script_state: tactical-expedition: policy is now hold.
+experience: Experience: Ada 120, Brom 120, Expeditioner 03 120, Expeditioner 04 120, Expeditioner 05 120, Expeditioner 06 120, Expeditioner 07 120, Expeditioner 08 120, Expeditioner 09 120, Expeditioner 10 120, Expeditioner 11 120, Ivy 120.
+script_state: tactical-expedition: cleared is now 1.
+script_operation: tactical-expedition: {"op":"set_variable","variable":"tactical-expedition:sentries_cleared","value":true}.
+variable: sentries_cleared is now true.
+text: The sentries' shared missile action exposed two policies: one kept its distance while the other picked a different mark.

@@ -744,9 +744,11 @@ registers handlers at its top level and acts only inside them:
 
 - `hook(name, (input, state) => answer)` answers a decision a domain offers.
   The domain registers a `ScriptHook` (name, typed input, answer type) and
-  asks with `context.Decide(name, input...)`; with no module answering, or
-  when the call fails, `Decide` returns nothing and the domain keeps its own
-  C# rule. One module answers a hook.
+  asks with `context.Decide(name, input...)`; with no module answering, an
+  `undefined` answer, or a failed call, `Decide` returns nothing and the
+  domain keeps its own rule. One module answers a hook. A *query* hook is
+  asked while the domain only looks (an AI proposal an observer may repeat):
+  its handler may read but not set, schedule, say, ask for operations or roll.
 - `on(name, (event, state) => ...)` handles a `ScriptEvent` the domain raises
   with `context.Raise`; every module's handler runs, in load order.
 - `timer(name, (state) => ...)` handles a timer set with `after(ms, name)`,
@@ -756,7 +758,10 @@ Inside a handler a script reads its state (frozen), the domain's script roots
 (`read`) and the seeded dice (`roll`), and asks for effects: `set`, `after`,
 `say` and a domain's `ScriptOperation` (`op({ op, ... })`). Effects apply in
 order once the handler returns, and none apply if it fails; a failure is a
-`script_failed` fact. Every call runs in a fresh Jint engine over the prepared
+`script_failed` fact. Every effect is a fact in the same stream as the
+rest of play: `script_state`, `script_timer_set`, `script_timer` (a timer
+runs), `script_said`, and `script_operation` followed by the operation's own
+facts, so a transcript shows what a script changed without its narration. Every call runs in a fresh Jint engine over the prepared
 program, in strict mode, without `Date`, `Math.random` or string compilation,
 with a statement budget and a recursion limit, so a script keeps nothing a
 save doesn't: its declared fields and pending timers live in the `scripts`
@@ -770,6 +775,14 @@ errors to module diagnostics, and write the JavaScript to `scripts/out/`,
 skipping the compiler when a hash of its inputs is unchanged. The Game and
 `tales play` load only that JavaScript; neither runs Node or re-checks a
 script. A packed module carries its compiled scripts.
+
+The RPG registers its own surface (`RpgScriptsDomain`): the
+`campaign.event` event, raised as an authored event begins (before a combat
+event's fight starts); the `set_variable` operation, which sets a campaign
+variable with its variable fact; and the query hooks `combat.guard` and
+`combat.rank`, which the combat behavior controller asks for each rule of an
+automatic combatant's behavior, with the rule's own `when` guard or rank as
+input and fallback. The answers show on the behavior trace.
 
 A tactical domain fills its decision points the same way: an interrupt
 decision, a follow-up choice, a targeting tie-break or an AI guard is a
