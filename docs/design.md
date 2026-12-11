@@ -1222,15 +1222,20 @@ front line first, in the order it lists its members (each further monster
 group starts a line, and an encounter's, partner's or summon's `row` names
 the line). The party stands at its formation's positions when the campaign
 has one. A ruleset's combat definition serves every campaign built on it,
-formation or none. Reach is the line forward, as on the map: `self.depth` is
-how many of its side still in the fight stand straight ahead of a combatant
-(`BoardCast.Ahead`), so melee that must come from the front is
-`self.depth == 0` and a foe it can reach is `target.depth == 0`. `self.row`
-is the line it stands on, counted back from the leading one. Nobody moves
-up when those ahead fall: their depth drops, so "the back row comes forward"
-is a result of the board, not a rule. The two sides face each other, but
-since reach is each side's own line forward, nothing needs the distance
-between them.
+formation or none. The boards face each other in one space: each centred on
+its middle file, leading lines one empty line apart, the second side turned
+half a turn, so its left is the first side's right. An action that says
+`cast` is a blow along the true line from the striker's place to its
+target's, the same cast as on the map (`BoardCast.Cast`): it can't be aimed
+along a line that crosses a member of its own side still in the fight, and
+it lands on the first member of the target's side still in the fight that
+the line crosses, passing the fallen, so where the striker stands decides
+whom a blow aimed past the front reaches. Rules can also read depth, the
+line forward: `self.depth` is how many of its side still in the fight stand
+straight ahead of a combatant (`BoardCast.Ahead`), and `self.row` the line
+it stands on, counted back from the leading one. Nobody moves up when those
+ahead fall: lines open up, so "the back row comes forward" is a result of
+the board, not a rule.
 
 Core holds one mutable owner per domain: party and characters, the campaign
 position and variables, the active event, and the active combat. Commands in

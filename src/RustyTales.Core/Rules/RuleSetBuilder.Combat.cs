@@ -215,6 +215,11 @@ public sealed partial class RuleSetBuilder
                 Error(action, "action.outcomes", "$", "An action needs \"always\" operations, or a \"check\" with \"outcomes\"; otherwise it does nothing.");
             }
 
+            if (action.Json.TryGetProperty("cast", out JsonElement castEl) && castEl.GetBoolean() && action.Json.GetProperty("target").GetString() != "enemy")
+            {
+                Error(action, "action.cast", "$.cast", "A blow cast through the boards aims at one enemy; give it target \"enemy\", or drop cast.");
+            }
+
             CheckActionLegalityExpression(action, "available", "availability");
             CheckActionLegalityExpression(action, "valid_target", "target legality");
             CheckActionLegalityExpression(action, "range", "range");

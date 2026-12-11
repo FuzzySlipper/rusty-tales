@@ -185,6 +185,11 @@ public sealed partial class CombatRunner
                 lastGroup = member.Group;
             }
 
+            if (side.Members.Count == 0)
+            {
+                continue;
+            }
+
             int front = side.Members.Min(member => member.Board!.Value.Y);
             foreach (Combatant member in side.Members)
             {
@@ -794,6 +799,12 @@ public sealed partial class CombatRunner
                 PreviewBoolean(action, "$.valid_target", new Scope(actor.Creature, candidate.Creature, use.Parameters)) is true).ToList();
         }
 
+        // A blow cast through the boards can't pass a member of the actor's own side still in the fight.
+        if (Casts(action))
+        {
+            candidates = candidates.Where(candidate => !BlockedByOwnSide(actor, candidate)).ToList();
+        }
+
         if (preview || allCandidates)
         {
             return candidates;
@@ -915,6 +926,13 @@ public sealed partial class CombatRunner
         for (int targetIndex = 0; targetIndex < targets.Count; targetIndex++)
         {
             Combatant target = targets[targetIndex];
+            if (Casts(action) && LandsOn(actor, target) is Combatant struck && struck != target)
+            {
+                // Someone of the target's side stands on the blow's line before it: the blow lands on them.
+                Record(new BlowLandsFact(actor.DisplayName, use.Name, target.DisplayName, struck.DisplayName), subject: actor, targets: [struck]);
+                target = struck;
+            }
+
             if (target.Defeated && target != actor && action.Json.GetProperty("target").GetString() != "fallen_ally")
             {
                 continue;

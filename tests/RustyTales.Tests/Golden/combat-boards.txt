@@ -1,51 +1,81 @@
-$ tales play --campaign tests/RustyTales.Tests/Fixtures/boards/board-camp --modules tests/RustyTales.Tests/Fixtures/boards --party ada.json,brom.json,cleo.json --seed 1 --combat-control manual --script tests/RustyTales.Tests/Fixtures/scripts/combat-boards.script
+$ tales play --campaign tests/RustyTales.Tests/Fixtures/boards/board-camp --modules tests/RustyTales.Tests/Fixtures/boards --party ada.json,brom.json,cleo.json,dov.json --seed 1 --combat-control manual --script tests/RustyTales.Tests/Fixtures/scripts/combat-boards.script
 seed 1
   The party is in Lane at [0, 0], facing east.
 > east
   The party moves to [1, 0], facing east.
 > combat inspect
+  Round 1.
+  Party rolls 10 for initiative.
+  Raiders rolls 10 for initiative.
   combat AwaitingAction round 1 active side-1-member-1.
-    board side 0: Ada (side-1-member-1) at 0,0 row 1 depth 0; Brom (side-1-member-2) at 1,0 row 1 depth 0; Cleo (side-1-member-3) at 0,1 row 2 depth 1
-    board side 1: Raider 1 (side-2-member-1) at 0,0 row 1 depth 0; Raider 2 (side-2-member-2) at 1,0 row 1 depth 0; Slinger (side-2-member-3) at 0,1 row 2 depth 1
+    board side 0: Ada (side-1-member-1) at 0,0 row 1 depth 0; Brom (side-1-member-2) at 1,0 row 1 depth 0; Cleo (side-1-member-3) at 2,0 row 1 depth 0; Dov (side-1-member-4) at 0,1 row 2 depth 1
+    board side 1: Raider 1 (side-2-member-1) at 0,0 row 1 depth 0; Raider 2 (side-2-member-2) at 1,0 row 1 depth 0; Raider 3 (side-2-member-3) at 2,0 row 1 depth 0; Slinger (side-2-member-4) at 0,1 row 2 depth 1
   decision decision:side-1-member-1:1:3 (Action) for side-1-member-1
     actions: side-1-member-1/use/0/board-rules:strike [Strike], side-1-member-1/use/1/board-rules:brace [Brace]
-> combat action side-1-member-1 side-1-member-1/use/0/board-rules:strike side-2-member-3
-  combat AwaitingAction round 1 active side-1-member-1.
-  combat refused: Target 'side-2-member-3' is not legal for Strike.
-    board side 0: Ada (side-1-member-1) at 0,0 row 1 depth 0; Brom (side-1-member-2) at 1,0 row 1 depth 0; Cleo (side-1-member-3) at 0,1 row 2 depth 1
-    board side 1: Raider 1 (side-2-member-1) at 0,0 row 1 depth 0; Raider 2 (side-2-member-2) at 1,0 row 1 depth 0; Slinger (side-2-member-3) at 0,1 row 2 depth 1
-  decision decision:side-1-member-1:1:3 (Action) for side-1-member-1
+> combat action side-1-member-1 side-1-member-1/use/0/board-rules:strike side-2-member-4
+  Ada uses Strike on Slinger.
+  Ada's Strike, aimed at Slinger, lands on Raider 2, who stands in the way.
+  Raider 2 loses 4 hit points (0 left).
+  Raider 2 is out of the fight.
+  combat AwaitingAction round 1 active side-1-member-2.
+    board side 0: Ada (side-1-member-1) at 0,0 row 1 depth 0; Brom (side-1-member-2) at 1,0 row 1 depth 0; Cleo (side-1-member-3) at 2,0 row 1 depth 0; Dov (side-1-member-4) at 0,1 row 2 depth 1
+    board side 1: Raider 1 (side-2-member-1) at 0,0 row 1 depth 0; Raider 2 (side-2-member-2) at 1,0 row 1 depth 0 down; Raider 3 (side-2-member-3) at 2,0 row 1 depth 0; Slinger (side-2-member-4) at 0,1 row 2 depth 1
+  decision decision:side-1-member-2:1:7 (Action) for side-1-member-2
+    actions: side-1-member-2/use/0/board-rules:strike [Strike], side-1-member-2/use/1/board-rules:brace [Brace]
+> combat action side-1-member-2 side-1-member-2/use/1/board-rules:brace side-1-member-2
+  Brom uses Brace on Brom.
+  Brom regains 0 hit points (10).
+  combat AwaitingAction round 1 active side-1-member-3.
+    board side 0: Ada (side-1-member-1) at 0,0 row 1 depth 0; Brom (side-1-member-2) at 1,0 row 1 depth 0; Cleo (side-1-member-3) at 2,0 row 1 depth 0; Dov (side-1-member-4) at 0,1 row 2 depth 1
+    board side 1: Raider 1 (side-2-member-1) at 0,0 row 1 depth 0; Raider 2 (side-2-member-2) at 1,0 row 1 depth 0 down; Raider 3 (side-2-member-3) at 2,0 row 1 depth 0; Slinger (side-2-member-4) at 0,1 row 2 depth 1
+  decision decision:side-1-member-3:1:9 (Action) for side-1-member-3
+    actions: side-1-member-3/use/0/board-rules:strike [Strike], side-1-member-3/use/1/board-rules:brace [Brace]
+> combat action side-1-member-3 side-1-member-3/use/0/board-rules:strike side-2-member-4
+  Cleo uses Strike on Slinger.
+  Cleo's Strike, aimed at Slinger, lands on Raider 1, who stands in the way.
+  Raider 1 loses 4 hit points (0 left).
+  Raider 1 is out of the fight.
+  combat AwaitingAction round 1 active side-1-member-4.
+    board side 0: Ada (side-1-member-1) at 0,0 row 1 depth 0; Brom (side-1-member-2) at 1,0 row 1 depth 0; Cleo (side-1-member-3) at 2,0 row 1 depth 0; Dov (side-1-member-4) at 0,1 row 2 depth 1
+    board side 1: Raider 1 (side-2-member-1) at 0,0 row 1 depth 0 down; Raider 2 (side-2-member-2) at 1,0 row 1 depth 0 down; Raider 3 (side-2-member-3) at 2,0 row 1 depth 0; Slinger (side-2-member-4) at 0,1 row 2 depth 0
+  decision decision:side-1-member-4:1:13 (Action) for side-1-member-4
+    actions: side-1-member-4/use/1/board-rules:brace [Brace]
+> combat action side-1-member-4 side-1-member-4/use/0/board-rules:strike side-2-member-3
+  combat AwaitingAction round 1 active side-1-member-4.
+  combat refused: Action 'side-1-member-4/use/0/board-rules:strike' is not a legal action for Dov.
+    board side 0: Ada (side-1-member-1) at 0,0 row 1 depth 0; Brom (side-1-member-2) at 1,0 row 1 depth 0; Cleo (side-1-member-3) at 2,0 row 1 depth 0; Dov (side-1-member-4) at 0,1 row 2 depth 1
+    board side 1: Raider 1 (side-2-member-1) at 0,0 row 1 depth 0 down; Raider 2 (side-2-member-2) at 1,0 row 1 depth 0 down; Raider 3 (side-2-member-3) at 2,0 row 1 depth 0; Slinger (side-2-member-4) at 0,1 row 2 depth 0
+  decision decision:side-1-member-4:1:13 (Action) for side-1-member-4
+    actions: side-1-member-4/use/1/board-rules:brace [Brace]
+> combat action side-1-member-4 side-1-member-4/use/1/board-rules:brace side-1-member-4
+  Dov uses Brace on Dov.
+  Dov regains 0 hit points (6).
+  Raider 3 uses Brace on Raider 3.
+  Raider 3 regains 0 hit points (4).
+  Slinger uses Brace on Slinger.
+  Slinger regains 0 hit points (4).
+  Round 2.
+  Party rolls 10 for initiative.
+  Raiders rolls 10 for initiative.
+  combat AwaitingAction round 2 active side-1-member-1.
+    board side 0: Ada (side-1-member-1) at 0,0 row 1 depth 0; Brom (side-1-member-2) at 1,0 row 1 depth 0; Cleo (side-1-member-3) at 2,0 row 1 depth 0; Dov (side-1-member-4) at 0,1 row 2 depth 1
+    board side 1: Raider 1 (side-2-member-1) at 0,0 row 1 depth 0 down; Raider 2 (side-2-member-2) at 1,0 row 1 depth 0 down; Raider 3 (side-2-member-3) at 2,0 row 1 depth 0; Slinger (side-2-member-4) at 0,1 row 2 depth 0
+  decision decision:side-1-member-1:2:22 (Action) for side-1-member-1
     actions: side-1-member-1/use/0/board-rules:strike [Strike], side-1-member-1/use/1/board-rules:brace [Brace]
-> combat action side-1-member-1 side-1-member-1/use/0/board-rules:strike side-2-member-1
-  combat AwaitingAction round 1 active side-1-member-2.
-    board side 0: Ada (side-1-member-1) at 0,0 row 1 depth 0; Brom (side-1-member-2) at 1,0 row 1 depth 0; Cleo (side-1-member-3) at 0,1 row 2 depth 1
-    board side 1: Raider 1 (side-2-member-1) at 0,0 row 1 depth 0 down; Raider 2 (side-2-member-2) at 1,0 row 1 depth 0; Slinger (side-2-member-3) at 0,1 row 2 depth 0
-  decision decision:side-1-member-2:1:6 (Action) for side-1-member-2
+> combat action side-1-member-1 side-1-member-1/use/0/board-rules:strike side-2-member-4
+  Ada uses Strike on Slinger.
+  Slinger loses 4 hit points (0 left).
+  Slinger is out of the fight.
+  combat AwaitingAction round 2 active side-1-member-2.
+    board side 0: Ada (side-1-member-1) at 0,0 row 1 depth 0; Brom (side-1-member-2) at 1,0 row 1 depth 0; Cleo (side-1-member-3) at 2,0 row 1 depth 0; Dov (side-1-member-4) at 0,1 row 2 depth 1
+    board side 1: Raider 1 (side-2-member-1) at 0,0 row 1 depth 0 down; Raider 2 (side-2-member-2) at 1,0 row 1 depth 0 down; Raider 3 (side-2-member-3) at 2,0 row 1 depth 0; Slinger (side-2-member-4) at 0,1 row 2 depth 0 down
+  decision decision:side-1-member-2:2:25 (Action) for side-1-member-2
     actions: side-1-member-2/use/0/board-rules:strike [Strike], side-1-member-2/use/1/board-rules:brace [Brace]
 > combat inspect
-  combat AwaitingAction round 1 active side-1-member-2.
-    board side 0: Ada (side-1-member-1) at 0,0 row 1 depth 0; Brom (side-1-member-2) at 1,0 row 1 depth 0; Cleo (side-1-member-3) at 0,1 row 2 depth 1
-    board side 1: Raider 1 (side-2-member-1) at 0,0 row 1 depth 0 down; Raider 2 (side-2-member-2) at 1,0 row 1 depth 0; Slinger (side-2-member-3) at 0,1 row 2 depth 0
-  decision decision:side-1-member-2:1:6 (Action) for side-1-member-2
+  combat AwaitingAction round 2 active side-1-member-2.
+    board side 0: Ada (side-1-member-1) at 0,0 row 1 depth 0; Brom (side-1-member-2) at 1,0 row 1 depth 0; Cleo (side-1-member-3) at 2,0 row 1 depth 0; Dov (side-1-member-4) at 0,1 row 2 depth 1
+    board side 1: Raider 1 (side-2-member-1) at 0,0 row 1 depth 0 down; Raider 2 (side-2-member-2) at 1,0 row 1 depth 0 down; Raider 3 (side-2-member-3) at 2,0 row 1 depth 0; Slinger (side-2-member-4) at 0,1 row 2 depth 0 down
+  decision decision:side-1-member-2:2:25 (Action) for side-1-member-2
     actions: side-1-member-2/use/0/board-rules:strike [Strike], side-1-member-2/use/1/board-rules:brace [Brace]
-> combat action side-1-member-2 side-1-member-2/use/0/board-rules:strike side-2-member-3
-  combat AwaitingAction round 1 active side-1-member-3.
-    board side 0: Ada (side-1-member-1) at 0,0 row 1 depth 0; Brom (side-1-member-2) at 1,0 row 1 depth 0; Cleo (side-1-member-3) at 0,1 row 2 depth 1
-    board side 1: Raider 1 (side-2-member-1) at 0,0 row 1 depth 0 down; Raider 2 (side-2-member-2) at 1,0 row 1 depth 0; Slinger (side-2-member-3) at 0,1 row 2 depth 0 down
-  decision decision:side-1-member-3:1:9 (Action) for side-1-member-3
-    actions: side-1-member-3/use/1/board-rules:brace [Brace]
-> combat action side-1-member-3 side-1-member-3/use/0/board-rules:strike side-2-member-2
-  combat AwaitingAction round 1 active side-1-member-3.
-  combat refused: Action 'side-1-member-3/use/0/board-rules:strike' is not a legal action for Cleo.
-    board side 0: Ada (side-1-member-1) at 0,0 row 1 depth 0; Brom (side-1-member-2) at 1,0 row 1 depth 0; Cleo (side-1-member-3) at 0,1 row 2 depth 1
-    board side 1: Raider 1 (side-2-member-1) at 0,0 row 1 depth 0 down; Raider 2 (side-2-member-2) at 1,0 row 1 depth 0; Slinger (side-2-member-3) at 0,1 row 2 depth 0 down
-  decision decision:side-1-member-3:1:9 (Action) for side-1-member-3
-    actions: side-1-member-3/use/1/board-rules:brace [Brace]
-> combat inspect
-  combat AwaitingAction round 1 active side-1-member-3.
-    board side 0: Ada (side-1-member-1) at 0,0 row 1 depth 0; Brom (side-1-member-2) at 1,0 row 1 depth 0; Cleo (side-1-member-3) at 0,1 row 2 depth 1
-    board side 1: Raider 1 (side-2-member-1) at 0,0 row 1 depth 0 down; Raider 2 (side-2-member-2) at 1,0 row 1 depth 0; Slinger (side-2-member-3) at 0,1 row 2 depth 0 down
-  decision decision:side-1-member-3:1:9 (Action) for side-1-member-3
-    actions: side-1-member-3/use/1/board-rules:brace [Brace]
 [exit 0]
 

@@ -178,19 +178,20 @@ public sealed class CombatFormationTests
     }
 
     [Fact]
-    public void ATurnBasedFightOnBoardsStrikesBehindTheFallenWithNoAdvanceAndRefusesReachThroughTheLiving()
+    public void ATurnBasedFightOnBoardsCastsEachBlowFromWhereItsStrikerStands()
     {
-        // The original board fixture: each side two wide, the slinger behind Raider 1, Cleo behind Ada.
+        // The original board fixture: each side three wide and facing the other, the slinger behind
+        // Raider 1, Dov behind Ada. Blows aimed at the slinger land on whoever stands on their line.
         using TempModules scratch = new();
         string boards = Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures", "boards");
         string rules = Path.Combine(boards, "board-rules");
-        foreach ((string name, string klass, string seed) in new[] { ("Ada", "fighter", "1"), ("Brom", "fighter", "2"), ("Cleo", "scholar", "3") })
+        foreach ((string name, string klass, string seed) in new[] { ("Ada", "fighter", "1"), ("Brom", "fighter", "2"), ("Cleo", "fighter", "3"), ("Dov", "scholar", "4") })
         {
             CampaignTests.Run(scratch, "character", "new", "--module", rules, "--class", klass, "--name", name, "--attributes", "power=12", "--seed", seed, "--out", $"{name.ToLowerInvariant()}.json");
         }
 
         Golden.Verify("combat-boards.txt", CliTranscript.Run(scratch.Root,
-            ["play", "--campaign", Path.Combine(boards, "board-camp"), "--modules", boards, "--party", "ada.json,brom.json,cleo.json", "--seed", "1", "--combat-control", "manual", "--script", CampaignTests.Script("combat-boards.script")]));
+            ["play", "--campaign", Path.Combine(boards, "board-camp"), "--modules", boards, "--party", "ada.json,brom.json,cleo.json,dov.json", "--seed", "1", "--combat-control", "manual", "--script", CampaignTests.Script("combat-boards.script")]));
     }
 
     [Fact]
@@ -198,22 +199,39 @@ public sealed class CombatFormationTests
     {
         using TempModules scratch = new();
         string boards = Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures", "boards");
-        foreach ((string name, string klass, string seed) in new[] { ("Ada", "fighter", "1"), ("Brom", "fighter", "2"), ("Cleo", "scholar", "3") })
+        foreach ((string name, string klass, string seed) in new[] { ("Ada", "fighter", "1"), ("Brom", "fighter", "2"), ("Cleo", "fighter", "3"), ("Dov", "scholar", "4") })
         {
             CampaignTests.Run(scratch, "character", "new", "--module", Path.Combine(boards, "board-rules"), "--class", klass, "--name", name, "--attributes", "power=12", "--seed", seed, "--out", $"{name.ToLowerInvariant()}.json");
         }
 
-        File.WriteAllLines(Path.Combine(scratch.Root, "first.script"), ["east", "combat action side-1-member-1 side-1-member-1/use/0/board-rules:strike side-2-member-1", "combat inspect"]);
+        File.WriteAllLines(Path.Combine(scratch.Root, "first.script"), ["east", "combat action side-1-member-1 side-1-member-1/use/1/board-rules:brace side-1-member-1", "combat action side-1-member-2 side-1-member-2/use/1/board-rules:brace side-1-member-2", "combat action side-1-member-3 side-1-member-3/use/0/board-rules:strike side-2-member-1", "combat inspect"]);
         File.WriteAllLines(Path.Combine(scratch.Root, "then.script"), ["combat inspect"]);
         string[] play = ["play", "--campaign", Path.Combine(boards, "board-camp"), "--modules", boards, "--combat-control", "manual"];
-        (int code, string before) = CampaignTests.Run(scratch, [.. play, "--seed", "1", "--party", "ada.json,brom.json,cleo.json", "--script", "first.script", "--save", "fight.json"]);
+        (int code, string before) = CampaignTests.Run(scratch, [.. play, "--seed", "1", "--party", "ada.json,brom.json,cleo.json,dov.json", "--script", "first.script", "--save", "fight.json"]);
         Assert.True(code == 0, before);
         (code, string after) = CampaignTests.Run(scratch, [.. play, "--load", "fight.json", "--script", "then.script"]);
         Assert.True(code == 0, after);
 
         static string[] Boards(string transcript) => transcript.Split('\n').Where(line => line.Contains("board side", StringComparison.Ordinal)).TakeLast(2).ToArray();
-        Assert.Contains("Slinger (side-2-member-3) at 0,1 row 2 depth 0", Boards(before)[1], StringComparison.Ordinal);
+        Assert.Contains("Raider 1 (side-2-member-1) at 0,0 row 1 depth 0 down", Boards(before)[1], StringComparison.Ordinal);
+        Assert.Contains("Slinger (side-2-member-4) at 0,1 row 2 depth 0", Boards(before)[1], StringComparison.Ordinal);
         Assert.Equal(Boards(before), Boards(after));
+    }
+
+    [Fact]
+    public void AnEncounterThatSpawnsNobodyOnBoardsEndsAsAnEmptyFightDoes()
+    {
+        // Both groups come to zero: the raiders' side has no board to lay out.
+        using TempModules scratch = new();
+        CampaignTests.Copy(Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures", "boards"), scratch.Root);
+        string camp = Path.Combine(scratch.Root, "board-camp", "campaign.json");
+        File.WriteAllText(camp, File.ReadAllText(camp).Replace("\"count\": \"3\"", "\"count\": \"0\"", StringComparison.Ordinal).Replace("\"count\": \"1\"", "\"count\": \"0\"", StringComparison.Ordinal));
+        CampaignTests.Run(scratch, "character", "new", "--module", Path.Combine(scratch.Root, "board-rules"), "--class", "fighter", "--name", "Ada", "--attributes", "power=12", "--seed", "1", "--out", "ada.json");
+        File.WriteAllLines(Path.Combine(scratch.Root, "in.script"), ["east", "look"]);
+
+        (int code, string output) = CampaignTests.Run(scratch, "play", "--campaign", Path.Combine(scratch.Root, "board-camp"), "--modules", scratch.Root, "--party", "ada.json", "--seed", "1", "--combat-control", "manual", "--script", "in.script");
+        Assert.True(code == 0, output);
+        Assert.DoesNotContain("Exception", output, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -846,6 +864,24 @@ public sealed class CombatFormationTests
             """);
         ModuleSet badSummon = ModuleLoader.Load(Path.Combine(modules.Root, "bad-summon"), [modules.Root]);
         Assert.Contains(badSummon.Diagnostics, d => d.JsonPath?.EndsWith(".always[0].row", StringComparison.Ordinal) == true);
+
+        // A cast blow aims at one enemy: anything else is refused where it is written.
+        modules.Write("bad-cast/module.json", """
+            { "format": 1, "id": "bad-cast", "kind": "campaign", "version": "0.1.0", "title": "Bad Cast",
+              "requires": [{ "id": "rules", "version": "^0.1.0" }, { "id": "art", "version": "^0.1.0" }], "provenance": "Test" }
+            """);
+        modules.Write("bad-cast/campaign.json", """
+            [
+              { "type": "campaign", "id": "bad_cast_camp", "name": "Bad", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 1 } },
+              {
+                "type": "action", "id": "bad_cast", "name": "Bad Cast", "cost": { "action": 1 }, "target": "all_enemies", "cast": true,
+                "always": [{ "op": "damage", "amount": "1" }]
+              },
+              { "type": "area", "id": "hall", "name": "Hall", "map": ["+--+", "|  |", "+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } }
+            ]
+            """);
+        ModuleSet badCast = ModuleLoader.Load(Path.Combine(modules.Root, "bad-cast"), [modules.Root]);
+        Assert.Contains(badCast.Diagnostics, d => d.Rule == "action.cast" && d.JsonPath == "$[1].cast");
     }
 }
 

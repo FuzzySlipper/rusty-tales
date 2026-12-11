@@ -5,7 +5,7 @@
   { "type": "check", "id": "hit", "name": "Hit", "roll": "1d20", "bonus": "20", "target": "10", "succeeds": "at-least" },
   {
     "type": "combat", "id": "clash", "name": "Clash",
-    "board_width": 2,
+    "board_width": 3,
     "initiative": "10", "initiative_by": "side", "initiative_order": "highest-first", "initiative_each": "round",
     "round_seconds": 6, "budget": [{ "id": "action", "per_turn": 1 }],
     "track": "hp", "defeated": "self.hp <= 0"
@@ -13,7 +13,7 @@
   {
     "type": "action", "id": "strike", "name": "Strike",
     "cost": { "action": 1 }, "target": "enemy",
-    "available": "self.depth == 0", "valid_target": "target.depth == 0",
+    "cast": true,
     "parameters": ["damage"],
     "always": [{ "op": "damage", "amount": "use.damage" }]
   },

@@ -1,16 +1,20 @@
 # A turn-based fight on boards (tests/RustyTales.Tests/Fixtures/boards, Den 11581).
-# The clash puts each side on a board two wide: the party in its order (Ada and
-# Brom in front, Cleo behind Ada), the raiders in front and the slinger, its
-# row 2, behind Raider 1. Strike needs self.depth == 0 and target.depth == 0.
+# The clash stands each side on a board three wide, the two facing each other: the
+# party in its order (Ada, Brom and Cleo in front, Dov behind Ada) and the raiders
+# in front with the slinger, its row 2, behind Raider 1. Facing the party, the
+# raiders' left is its right: Raider 1 and the slinger stand opposite Cleo, Raider 3
+# opposite Ada. Strike is cast: a true line from the striker's place to its target's.
 east
 combat inspect
-# Raider 1 stands ahead of the slinger: Ada can't reach it.
-combat action side-1-member-1 side-1-member-1/use/0/board-rules:strike side-2-member-3
-# Ada fells Raider 1. Nobody moves up: the slinger stays on row 2, at depth 0.
-combat action side-1-member-1 side-1-member-1/use/0/board-rules:strike side-2-member-1
-combat inspect
-# Now Brom reaches the slinger behind the fallen raider.
-combat action side-1-member-2 side-1-member-2/use/0/board-rules:strike side-2-member-3
-# Cleo stands behind Ada, who is still up: she can't strike at all.
-combat action side-1-member-3 side-1-member-3/use/0/board-rules:strike side-2-member-2
+# Ada aims at the slinger from the far side: her line crosses Raider 2 first.
+combat action side-1-member-1 side-1-member-1/use/0/board-rules:strike side-2-member-4
+combat action side-1-member-2 side-1-member-2/use/1/board-rules:brace side-1-member-2
+# Cleo aims at the same slinger from straight opposite: Raider 1 stands in the way.
+combat action side-1-member-3 side-1-member-3/use/0/board-rules:strike side-2-member-4
+# Ada stands ahead of Dov on any line he could strike along: the blow is refused.
+combat action side-1-member-4 side-1-member-4/use/0/board-rules:strike side-2-member-3
+combat action side-1-member-4 side-1-member-4/use/1/board-rules:brace side-1-member-4
+# Next round Ada's line passes the fallen Raider 2 and reaches the slinger. Nobody
+# moved up: the slinger is still on row 2.
+combat action side-1-member-1 side-1-member-1/use/0/board-rules:strike side-2-member-4
 combat inspect

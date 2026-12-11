@@ -738,7 +738,16 @@ avatar, has no board and none of this.
   `UpdateDepths` works out `Depth` (`BoardCast.Ahead` over the side's
   members still in the fight) whenever someone falls, leaves, returns or is
   summoned. Rules read them as `self.row` and `self.depth`; nothing moves
-  anyone up. `combat inspect` prints each side's board.
+  anyone up. `combat inspect` prints each side's board, and each combat
+  step prints the fight's facts it added.
+- An action with `cast` is a blow through the boards
+  (`CombatRunner.Boards.cs`): the sides' boards stand in one shared space,
+  each centred on its middle file with its leading line one step from the
+  middle, turned by its facing (`BoardFrame.Turn`, the first side north, the
+  next south). `Targets` drops a target whose line (`BoardCast.Cast`)
+  crosses a member of the actor's side still in the fight, and `Act` lands
+  the blow on the first member of the target's side still in the fight on
+  that line (`BlowLandsFact` when it isn't the target).
 - Facts: `formation` (positions, who a blow from each neighbouring cell
   strikes, exposed approaches, a draft's moves) and `formation_change`
   (started, done, cancelled). The `formation` projection slice is the

@@ -3,7 +3,7 @@
   {
     "type": "encounter", "id": "raiders", "name": "Raiders",
     "monsters": [
-      { "monster": "board-rules:raider", "count": "2", "identified": true },
+      { "monster": "board-rules:raider", "count": "3", "identified": true },
       { "monster": "board-rules:slinger", "count": "1", "identified": true, "row": 2 }
     ]
   },

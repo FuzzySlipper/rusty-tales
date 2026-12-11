@@ -56,6 +56,14 @@ public sealed record InitiativeChoiceFact(string Who, string Next, decimal Score
     public override string Describe() => $"{Who} chooses {Next} next (score {N(Score)}).";
 }
 
+/// <summary>A blow cast through the boards landed on someone standing on its line before the target it was aimed at.</summary>
+public sealed record BlowLandsFact(string Who, string Action, string Aimed, string Struck) : CombatFact
+{
+    public override string Kind => "blow_lands";
+
+    public override string Describe() => $"{Who}'s {Action}, aimed at {Aimed}, lands on {Struck}, who stands in the way.";
+}
+
 public sealed record TurnSkippedFact(string Who, string Reason) : CombatFact
 {
     public override string Kind => "turn_skipped";

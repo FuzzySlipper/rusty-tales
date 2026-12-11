@@ -1791,9 +1791,26 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
 
     private static object? CellJson(Cell? cell) => cell is Cell point ? new { x = point.X, y = point.Y } : null;
 
+    /// <summary>How many of the current fight's facts a combat step has printed, so each step prints only what it added; the fight is known by its first fact.</summary>
+    private int _combatFactsShown;
+
+    private CombatFact? _combatFirstFact;
+
     private void WriteCombat(CampaignCombatCommandResult result, bool trace, CombatBehaviorTrace? behaviorTrace)
     {
         CombatObservation observation = result.Observation;
+        if (observation.Facts.Count < _combatFactsShown || (observation.Facts.Count > 0 && !ReferenceEquals(observation.Facts[0], _combatFirstFact)))
+        {
+            _combatFactsShown = 0;
+            _combatFirstFact = observation.Facts.Count > 0 ? observation.Facts[0] : null;
+        }
+
+        foreach (CombatFact added in observation.Facts.Skip(_combatFactsShown))
+        {
+            writer.WriteLine($"  {added.Describe()}");
+        }
+
+        _combatFactsShown = observation.Facts.Count;
         string state = $"combat {observation.Phase} round {observation.Round}";
         if (observation.ActiveActorId is string actor)
         {
