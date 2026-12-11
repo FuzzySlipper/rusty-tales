@@ -6,6 +6,7 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Modules;
+using RustyTales.Presentation.Scene;
 
 namespace RustyTales.Presentation;
 
@@ -17,15 +18,6 @@ namespace RustyTales.Presentation;
 /// </summary>
 public sealed class PrefabRenderer : IDisposable
 {
-    private const ulong PrefabObjectBase = 900_000;
-    private const ulong PrefabObjectSpan = 5_000;
-    private const ulong PrefabEmitterBase = 910_000;
-    private const ulong PrefabEmitterSpan = 5_000;
-    private const ulong PrefabLightBase = 1_400;
-    private const ulong PrefabLightSpan = 400;
-    private const ulong PrefabDecalBase = 780_000;
-    private const ulong PrefabDecalSpan = 400;
-
     private readonly IEngineContext _engine;
     private readonly IModuleReader _library;
     private readonly EnvironmentalFx _fxHost;
@@ -42,14 +34,25 @@ public sealed class PrefabRenderer : IDisposable
     private ulong _nextLightOffset;
     private ulong _nextDecalOffset;
 
+    private readonly IdBlock _objectIds;
+    private readonly IdBlock _emitterIds;
+    private readonly IdBlock _lightIds;
+    private readonly IdBlock _decalIds;
+
     public PrefabRenderer(
         IEngineContext engine,
+        SceneIds ids,
         IModuleReader library,
         EnvironmentalFx fxHost,
         Func<RuleSet, ModuleSet, Definition, SpriteArt?> spriteArtFor,
         Func<ModuleSet, Definition, RenderResource?> textureFor)
     {
         _engine = engine;
+        // Prefab visuals and their fx go round these rings as states change.
+        _objectIds = ids.Objects.Reserve(5_000);
+        _emitterIds = ids.Emitters.Reserve(5_000);
+        _lightIds = ids.Lights.Reserve(400);
+        _decalIds = ids.Decals.Reserve(400);
         _library = library;
         _fxHost = fxHost;
         _spriteArtFor = spriteArtFor;
@@ -458,13 +461,13 @@ public sealed class PrefabRenderer : IDisposable
         }
     }
 
-    private ulong AllocObjectId() => PrefabObjectBase + ((_nextObjectOffset++) % PrefabObjectSpan);
+    private ulong AllocObjectId() => _objectIds.Cycle(_nextObjectOffset++);
 
-    private ulong AllocEmitterId() => PrefabEmitterBase + ((_nextEmitterOffset++) % PrefabEmitterSpan);
+    private ulong AllocEmitterId() => _emitterIds.Cycle(_nextEmitterOffset++);
 
-    private ulong AllocLightId() => PrefabLightBase + ((_nextLightOffset++) % PrefabLightSpan);
+    private ulong AllocLightId() => _lightIds.Cycle(_nextLightOffset++);
 
-    private ulong AllocDecalId() => PrefabDecalBase + ((_nextDecalOffset++) % PrefabDecalSpan);
+    private ulong AllocDecalId() => _decalIds.Cycle(_nextDecalOffset++);
 
     private sealed class EmitterSlot(
         PresentationEmitter emitter,

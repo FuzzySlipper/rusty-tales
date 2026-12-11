@@ -1,5 +1,6 @@
 using System.Numerics;
 using Rusty.Engine;
+using RustyTales.Presentation.Scene;
 
 namespace RustyTales.Presentation;
 
@@ -16,12 +17,6 @@ public sealed class Paperdoll : IDisposable
     /// <summary>The UI anchor the paperdoll camera follows: the inventory panel's figure box.</summary>
     public const string Anchor = "paperdoll";
 
-    private const ulong FigureObject = 4;
-    private const ulong VdtmFigureObject = 14;
-    private const ulong HeadFigureObject = 15;
-    private const ulong AttachmentObjectBase = 800_000;
-    private const ulong AttachmentEmitterBase = 810_000;
-    private const ulong AttachmentLightBase = 800;
 
     // Below the world, out of every other camera's sight, and the world out of this one's.
     private static readonly Vector3 Stage = new(0, -500, 0);
@@ -37,10 +32,17 @@ public sealed class Paperdoll : IDisposable
     private IReadOnlyDictionary<string, int> _held = new Dictionary<string, int>();
     private ulong? _fitted;
 
-    public Paperdoll(IEngineContext engine, AttachmentHost attachmentHost)
+    private readonly ulong _figureObject;
+    private readonly ulong _vdtmFigureObject;
+    private readonly ulong _headFigureObject;
+
+    public Paperdoll(IEngineContext engine, SceneIds ids, AttachmentHost attachmentHost)
     {
         _engine = engine;
-        _attachments = new SocketAttachments(attachmentHost, AttachmentObjectBase, AttachmentEmitterBase, AttachmentLightBase);
+        _figureObject = ids.Objects.Take();
+        _vdtmFigureObject = ids.Objects.Take();
+        _headFigureObject = ids.Objects.Take();
+        _attachments = new SocketAttachments(attachmentHost, ids);
         Camera = engine.CameraView.CreateCamera(Descriptor(1, 1));
         engine.CameraView.SetViewportAnchor(new CameraViewportAnchorRequest(Camera, Anchor));
     }
@@ -59,7 +61,7 @@ public sealed class Paperdoll : IDisposable
             {
                 if (art.Vdtm is VdtmArt vdtm)
                 {
-                    _vdtmFigure = vdtm.CreateFigure(VdtmFigureObject, HeadFigureObject, _held);
+                    _vdtmFigure = vdtm.CreateFigure(_vdtmFigureObject, _headFigureObject, _held);
                     _vdtmFigure.Play(art.ClipOf("idle"), loop: true, fadeSeconds: 0f);
                 }
                 else
@@ -91,7 +93,7 @@ public sealed class Paperdoll : IDisposable
             else if (_figure is Appearance drawn)
             {
                 _lastPlacement = new Transform(Stage, Quaternion.Identity, shown.Scale(faceRight: true));
-                facts.Add(new AppearanceFact(FigureObject, false, 0, _lastPlacement, drawn, true, RenderLayer.Scene));
+                facts.Add(new AppearanceFact(_figureObject, false, 0, _lastPlacement, drawn, true, RenderLayer.Scene));
                 _attachments.EmitFacts(null, shown, new Transform(Stage, Quaternion.Identity, Vector3.One), faceRight: true, visible: true, facts, jointAttachments);
             }
         }

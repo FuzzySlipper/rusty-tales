@@ -7,6 +7,7 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Modules;
+using RustyTales.Presentation.Scene;
 
 namespace RustyTales.Presentation;
 
@@ -26,20 +27,21 @@ public sealed record AttachmentHost(
 public sealed class SocketAttachments : IDisposable
 {
     private readonly AttachmentHost _host;
-    private readonly ulong _objectIdBase;
-    private readonly ulong _emitterIdBase;
-    private readonly ulong _lightIdBase;
+    private readonly IdBlock _objectIds;
+    private readonly IdBlock _emitterIds;
+    private readonly IdBlock _lightIds;
     private readonly List<Mounted> _mounted = [];
     private readonly List<IDisposable> _retired = [];
     private string _signature = string.Empty;
     private double _elapsedSeconds;
 
-    public SocketAttachments(AttachmentHost host, ulong objectIdBase, ulong emitterIdBase, ulong lightIdBase)
+    public SocketAttachments(AttachmentHost host, SceneIds ids)
     {
         _host = host;
-        _objectIdBase = objectIdBase;
-        _emitterIdBase = emitterIdBase;
-        _lightIdBase = lightIdBase;
+        // One figure's mounted items and their enchantment fx, renumbered from the start whenever the figure's equipment changes.
+        _objectIds = ids.Objects.Reserve(16);
+        _emitterIds = ids.Emitters.Reserve(16);
+        _lightIds = ids.Lights.Reserve(8);
     }
 
     public int Count => _mounted.Count;
@@ -61,9 +63,9 @@ public sealed class SocketAttachments : IDisposable
             return;
         }
 
-        ulong objId = _objectIdBase;
-        ulong emitterId = _emitterIdBase;
-        ulong lightId = _lightIdBase;
+        ulong objId = _objectIds.First;
+        ulong emitterId = _emitterIds.First;
+        ulong lightId = _lightIds.First;
         foreach (EquippedAttachment item in list)
         {
             if (BuildMounted(rules, set, item, ref objId, ref emitterId, ref lightId) is Mounted built)
@@ -71,6 +73,10 @@ public sealed class SocketAttachments : IDisposable
                 _mounted.Add(built);
             }
         }
+
+        _objectIds.CheckUsedTo(objId);
+        _emitterIds.CheckUsedTo(emitterId);
+        _lightIds.CheckUsedTo(lightId);
     }
 
     /// <summary>

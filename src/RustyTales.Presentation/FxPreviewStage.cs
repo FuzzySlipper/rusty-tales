@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Rusty.Engine;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
+using RustyTales.Presentation.Scene;
 
 namespace RustyTales.Presentation;
 
@@ -16,20 +17,19 @@ namespace RustyTales.Presentation;
 /// </summary>
 public sealed class FxPreviewStage : IDisposable
 {
-    private const ulong StageFloorObject = 950_001;
-    private const ulong StageWallObject = 950_002;
-    private const ulong StageLeftWallObject = 950_003;
-    private const ulong StageRightWallObject = 950_004;
-    private const ulong StagePedestalObject = 950_005;
-    private const ulong StageCasterDummyObject = 950_006;
-    private const ulong StageTargetDummyObject = 950_007;
-    private const ulong StageGridBaseObject = 950_020;
-    private const ulong PreviewSpriteObjectBase = 951_000;
-    private const ulong PreviewEmitterIdBase = 955_000;
-    private const ulong PreviewLightIdBase = 950;
-    private const ulong StageHemisphereLightId = 948;
-    private const ulong StageRimLightId = 949;
-    private const ulong PreviewDecalIdBase = 958_000;
+    private readonly SceneIds _ids;
+    private readonly ulong _stageFloorObject;
+    private readonly ulong _stageWallObject;
+    private readonly ulong _stageLeftWallObject;
+    private readonly ulong _stageRightWallObject;
+    private readonly ulong _stagePedestalObject;
+    private readonly ulong _stageCasterDummyObject;
+    private readonly ulong _stageTargetDummyObject;
+    private readonly IdBlock _gridIds;
+    private readonly IdBlock _previewLightIds;
+    private readonly ulong _stageHemisphereLightId;
+    private readonly ulong _stageRimLightId;
+    private readonly IdBlock _previewDecalIds;
 
     private static readonly HashSet<string> ValidStages =
         ["dungeon_cell", "first_person", "side_view", "tactical"];
@@ -77,12 +77,24 @@ public sealed class FxPreviewStage : IDisposable
     private double _elapsedSeconds;
     private double _cycleElapsed;
     private int _triggerCount;
-    private ulong _emitterGeneration;
     private bool _decalAtlasSet;
 
-    public FxPreviewStage(IEngineContext engine, EnvironmentalFx fx)
+    public FxPreviewStage(IEngineContext engine, SceneIds ids, EnvironmentalFx fx)
     {
         _engine = engine;
+        _ids = ids;
+        _stageFloorObject = ids.Objects.Take();
+        _stageWallObject = ids.Objects.Take();
+        _stageLeftWallObject = ids.Objects.Take();
+        _stageRightWallObject = ids.Objects.Take();
+        _stagePedestalObject = ids.Objects.Take();
+        _stageCasterDummyObject = ids.Objects.Take();
+        _stageTargetDummyObject = ids.Objects.Take();
+        _gridIds = ids.Objects.Reserve(10);
+        _stageHemisphereLightId = ids.Lights.Take();
+        _stageRimLightId = ids.Lights.Take();
+        _previewLightIds = ids.Lights.Reserve(32);
+        _previewDecalIds = ids.Decals.Reserve(256);
         _fx = fx;
     }
 
@@ -246,7 +258,7 @@ public sealed class FxPreviewStage : IDisposable
 
         // Floor slab
         facts.Add(new AppearanceFact(
-            StageFloorObject,
+            _stageFloorObject,
             false,
             0,
             new Transform(new Vector3(0f, -0.05f, 0f), Quaternion.Identity, new Vector3(4.6f, 0.1f, 4.6f)),
@@ -255,7 +267,7 @@ public sealed class FxPreviewStage : IDisposable
             RenderLayer.Scene));
 
         // Subtle stone grid tile strips on the floor for spatial scale reference
-        ulong gridObj = StageGridBaseObject;
+        ulong gridObj = _gridIds.First;
         for (int i = -2; i <= 2; i++)
         {
             facts.Add(new AppearanceFact(
@@ -276,11 +288,13 @@ public sealed class FxPreviewStage : IDisposable
                 RenderLayer.Scene));
         }
 
+        _gridIds.CheckUsedTo(gridObj);
+
         // Back wall + subtle side alcove walls (dungeon cell backdrop)
         if (_stageMode != "tactical")
         {
             facts.Add(new AppearanceFact(
-                StageWallObject,
+                _stageWallObject,
                 false,
                 0,
                 new Transform(new Vector3(0f, 1.2f, -1.65f), Quaternion.Identity, new Vector3(4.6f, 2.4f, 0.12f)),
@@ -288,7 +302,7 @@ public sealed class FxPreviewStage : IDisposable
                 true,
                 RenderLayer.Scene));
             facts.Add(new AppearanceFact(
-                StageLeftWallObject,
+                _stageLeftWallObject,
                 false,
                 0,
                 new Transform(new Vector3(-2.3f, 1.2f, 0f), Quaternion.Identity, new Vector3(0.12f, 2.4f, 3.4f)),
@@ -296,7 +310,7 @@ public sealed class FxPreviewStage : IDisposable
                 true,
                 RenderLayer.Scene));
             facts.Add(new AppearanceFact(
-                StageRightWallObject,
+                _stageRightWallObject,
                 false,
                 0,
                 new Transform(new Vector3(2.3f, 1.2f, 0f), Quaternion.Identity, new Vector3(0.12f, 2.4f, 3.4f)),
@@ -309,7 +323,7 @@ public sealed class FxPreviewStage : IDisposable
         if (_stageMode == "dungeon_cell")
         {
             facts.Add(new AppearanceFact(
-                StagePedestalObject,
+                _stagePedestalObject,
                 false,
                 0,
                 new Transform(new Vector3(0f, 0.09f, 0f), Quaternion.Identity, new Vector3(0.56f, 0.18f, 0.56f)),
@@ -320,7 +334,7 @@ public sealed class FxPreviewStage : IDisposable
         else if (_stageMode == "first_person")
         {
             facts.Add(new AppearanceFact(
-                StageTargetDummyObject,
+                _stageTargetDummyObject,
                 false,
                 0,
                 new Transform(new Vector3(0f, 0.45f, -0.45f), Quaternion.Identity, new Vector3(0.42f, 0.90f, 0.30f)),
@@ -332,7 +346,7 @@ public sealed class FxPreviewStage : IDisposable
         {
             // side_view and tactical show both caster (left) and target (right) dummies for projectile/combat choreography.
             facts.Add(new AppearanceFact(
-                StageCasterDummyObject,
+                _stageCasterDummyObject,
                 false,
                 0,
                 new Transform(new Vector3(-1.05f, 0.44f, 0f), Quaternion.Identity, new Vector3(0.36f, 0.88f, 0.30f)),
@@ -340,7 +354,7 @@ public sealed class FxPreviewStage : IDisposable
                 true,
                 RenderLayer.Scene));
             facts.Add(new AppearanceFact(
-                StageTargetDummyObject,
+                _stageTargetDummyObject,
                 false,
                 0,
                 new Transform(new Vector3(1.05f, 0.44f, 0f), Quaternion.Identity, new Vector3(0.38f, 0.88f, 0.30f)),
@@ -506,7 +520,6 @@ public sealed class FxPreviewStage : IDisposable
         Func<ModuleSet, Definition, RenderResource?>? textureFor)
     {
         ClearPreviewObjects();
-        _emitterGeneration++;
         _hasBurstLayer = false;
         _isProjectileLike = _fxId is not null
             && (_fxId.Contains("trail", StringComparison.OrdinalIgnoreCase)
@@ -517,7 +530,6 @@ public sealed class FxPreviewStage : IDisposable
 
         if (root.TryGetProperty("particles", out JsonElement pList) && pList.ValueKind == JsonValueKind.Array)
         {
-            ulong nextId = PreviewEmitterIdBase + (_emitterGeneration * 32);
             foreach (JsonElement p in pList.EnumerateArray())
             {
                 PresentationParticleVisual visual = p.TryGetProperty("visual", out JsonElement v) && v.GetString() == "cube"
@@ -561,7 +573,8 @@ public sealed class FxPreviewStage : IDisposable
                 PresentationParticleScalarKey[] sizeCurve = EnvironmentalFx.ParseSizeCurve(p);
                 PresentationParticleColorKey[] colorCurve = EnvironmentalFx.ParseColorCurve(p);
 
-                ulong logicalId = nextId++;
+                // Each reload's emitters get new IDs, so the Engine never mistakes one for the emitter it replaces.
+                ulong logicalId = _ids.Emitters.Take();
                 string signalId = $"tales.fx.preview.{_fxId}.{logicalId}";
 
                 PreviewEmitter slot = new(
@@ -596,7 +609,7 @@ public sealed class FxPreviewStage : IDisposable
 
         if (root.TryGetProperty("lights", out JsonElement lList) && lList.ValueKind == JsonValueKind.Array)
         {
-            ulong nextLightId = PreviewLightIdBase;
+            ulong nextLightId = _previewLightIds.First;
             foreach (JsonElement l in lList.EnumerateArray())
             {
                 string colorHex = l.TryGetProperty("color", out JsonElement cEl) && cEl.ValueKind == JsonValueKind.String
@@ -610,16 +623,17 @@ public sealed class FxPreviewStage : IDisposable
                 float flickerAmount = EnvironmentalFx.OptionalFloat(l, "flicker_amount", 0f);
 
                 ulong lightId = nextLightId++;
+                _previewLightIds.CheckUsedTo(nextLightId);
                 Light handle = _engine.Graphics.CreateLight(
                     EnvironmentalFx.PointLightRequest(lightId, enabled: true, baseAnchor + localOffset, color, intensity, range));
-                _lights.Add(new PreviewLight(handle, lightId, color, intensity, range, localOffset, flickerSpeed, flickerAmount, (float)(lightId * 1.17)));
+                _lights.Add(new PreviewLight(handle, lightId, color, intensity, range, localOffset, flickerSpeed, flickerAmount, (float)((lightId - _previewLightIds.First + 1) * 1.17)));
             }
         }
 
         // Optional floor decals if an active ModuleSet can resolve the decal asset texture.
         if (activeSet?.Rules is { } rules && textureFor is not null && root.TryGetProperty("decals", out JsonElement dList) && dList.ValueKind == JsonValueKind.Array)
         {
-            ulong nextDecalId = PreviewDecalIdBase;
+            ulong nextDecalId = _previewDecalIds.First;
             RenderResource? decalAtlas = null;
             foreach (JsonElement d in dList.EnumerateArray())
             {
@@ -650,6 +664,7 @@ public sealed class FxPreviewStage : IDisposable
                     : Vector3.Zero;
                 float yawRad = EnvironmentalFx.OptionalFloat(d, "rotation", 0f) * MathF.PI / 180f;
                 ulong decalId = nextDecalId++;
+                _previewDecalIds.CheckUsedTo(nextDecalId);
                 _engine.CameraView.SetDecal(new DecalRequest(
                     decalId,
                     new Vector3(baseAnchor.X, 0.02f, baseAnchor.Z) + localOffset,
@@ -845,9 +860,9 @@ public sealed class FxPreviewStage : IDisposable
         _stageRimLight = g.CreateLight(StageRimLightRequest(enabled: false));
     }
 
-    private static LightRequest StageHemisphereRequest(bool enabled) =>
+    private LightRequest StageHemisphereRequest(bool enabled) =>
         new(
-            StageHemisphereLightId,
+            _stageHemisphereLightId,
             false,
             0,
             new LightDescriptor(
@@ -868,9 +883,9 @@ public sealed class FxPreviewStage : IDisposable
                 false,
                 new Vector3(0.18f, 0.16f, 0.20f)));
 
-    private static LightRequest StageRimLightRequest(bool enabled) =>
+    private LightRequest StageRimLightRequest(bool enabled) =>
         EnvironmentalFx.PointLightRequest(
-            StageRimLightId,
+            _stageRimLightId,
             enabled,
             new Vector3(0f, 1.95f, 1.45f),
             new Vector3(0.68f, 0.74f, 0.88f),

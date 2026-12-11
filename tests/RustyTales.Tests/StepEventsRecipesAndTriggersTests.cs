@@ -18,6 +18,7 @@ using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
 using RustyTales.Presentation;
+using RustyTales.Presentation.Scene;
 
 namespace RustyTales.Tests;
 
@@ -1182,35 +1183,35 @@ public sealed class StepEventsRecipesAndTriggersTests
                 System.Numerics.Vector3.Zero,
                 0,
                 false));
-            using CombatScene explicitScene = new(engine.Graphics, plain);
+            using CombatScene explicitScene = new(engine.Graphics, new SceneIds(), plain);
 
             // Explicit terrain: 3 terrain wall pieces before trigger -> 2 after trigger -> 2 after reload.
             List<AppearanceFact> factsBefore = [];
             explicitScene.Show(fightKey, "tactical", beforeObs, _ => null, _ => null, beforeField, null, null, null, factsBefore);
-            int wallsBefore = factsBefore.Count(f => f.ObjectId >= 100_000 && f.Visible);
+            int wallsBefore = factsBefore.Count(f => explicitScene.IsTerrainObject(f.ObjectId) && f.Visible);
             Assert.Equal(3, wallsBefore);
 
             List<AppearanceFact> factsAfter = [];
             explicitScene.Show(fightKey, "tactical", afterObs, _ => null, _ => null, afterField, null, null, null, factsAfter);
-            int wallsAfter = factsAfter.Count(f => f.ObjectId >= 100_000 && f.Visible);
+            int wallsAfter = factsAfter.Count(f => explicitScene.IsTerrainObject(f.ObjectId) && f.Visible);
             Assert.Equal(2, wallsAfter);
 
             explicitScene.Leave();
             List<AppearanceFact> factsReloaded = [];
             explicitScene.Show(fightKey, "tactical", reloadedObs, _ => null, _ => null, reloadedField, null, null, null, factsReloaded);
-            int wallsReloaded = factsReloaded.Count(f => f.ObjectId >= 100_000 && f.Visible);
+            int wallsReloaded = factsReloaded.Count(f => explicitScene.IsTerrainObject(f.ObjectId) && f.Visible);
             Assert.Equal(2, wallsReloaded);
 
             // Tilemap encounter: floor appearance rebuilds when openedCells changes and stays rebuilt after reload.
-            using CombatScene tiledScene = new(engine.Graphics, plain);
+            using CombatScene tiledScene = new(engine.Graphics, new SceneIds(), plain);
             var tiled = (tacticalTilemap, plain, tileset.Sheet, sheetSize);
             List<AppearanceFact> tiledBefore = [];
             tiledScene.Show(fightKey, "tactical", beforeObs, _ => null, _ => null, beforeField, null, null, null, tiledBefore, tiled);
-            Appearance floorBefore = tiledBefore.Single(f => f.ObjectId == 100).Appearance;
+            Appearance floorBefore = tiledBefore.Single(f => f.ObjectId == tiledScene.FloorObjectId).Appearance;
 
             List<AppearanceFact> tiledAfter = [];
             tiledScene.Show(fightKey, "tactical", afterObs, _ => null, _ => null, afterField, null, null, null, tiledAfter, tiled);
-            Appearance floorAfter = tiledAfter.Single(f => f.ObjectId == 100).Appearance;
+            Appearance floorAfter = tiledAfter.Single(f => f.ObjectId == tiledScene.FloorObjectId).Appearance;
             Assert.NotSame(floorBefore, floorAfter);
         });
     }

@@ -9,6 +9,7 @@ using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Modules;
 using RustyTales.Presentation;
+using RustyTales.Presentation.Scene;
 
 namespace RustyTales.Game.Presentation;
 
@@ -25,22 +26,7 @@ internal sealed class SceneView : IDisposable
 {
     private static readonly Transform Placed = new(Vector3.Zero, Quaternion.Identity, Vector3.One);
 
-    private const ulong AreaObject = 1;
-    private const ulong BackdropObject = 2;
-    private const ulong PartyLeaderObject = 3;
-    private const ulong FogObject = 4;
-    private const ulong WallOverlayObject = 5;
-    private const ulong HorizonObject = 6;
     private static readonly Color DefaultBackgroundColor = new(0.004f, 0.004f, 0.008f, 1);
-    private const ulong PartyLeaderVdtmObject = 16;
-    private const ulong PartyLeaderHeadObject = 17;
-    private const ulong PropObjects = 10_000;
-    private const ulong ActorObjects = 20_000;
-    private const ulong ProjectileObjects = 30_000;
-    private const ulong PlateObjects = 40_000;
-    private const ulong FloorItemObjects = 50_000;
-    private const ulong HemisphereLightId = 1;
-    private const ulong TorchLightId = 2;
     private const double EyeHeight = 0.5;
     private const double FieldOfView = 70;
     private const double OverheadPitch = 72;
@@ -52,6 +38,23 @@ internal sealed class SceneView : IDisposable
 
     private readonly IEngineContext _engine;
     private readonly ModuleLibrary _library;
+    private readonly SceneIds _ids = new();
+    private readonly ulong _areaObject;
+    private readonly ulong _backdropObject;
+    private readonly ulong _partyLeaderObject;
+    private readonly ulong _fogObject;
+    private readonly ulong _wallOverlayObject;
+    private readonly ulong _horizonObject;
+    private readonly ulong _partyLeaderVdtmObject;
+    private readonly ulong _partyLeaderHeadObject;
+    // What an area shows is numbered from the start of these blocks each step, so the same things keep their IDs.
+    private readonly IdBlock _propIds;
+    private readonly IdBlock _actorIds;
+    private readonly IdBlock _projectileIds;
+    private readonly IdBlock _plateIds;
+    private readonly IdBlock _floorItemIds;
+    private readonly ulong _hemisphereLightId;
+    private readonly ulong _torchLightId;
     private readonly Camera _camera;
     private readonly Material _plain;
     private readonly Material _pitMaterial;
@@ -142,6 +145,21 @@ internal sealed class SceneView : IDisposable
     {
         _engine = engine;
         _library = library;
+        _areaObject = _ids.Objects.Take();
+        _backdropObject = _ids.Objects.Take();
+        _partyLeaderObject = _ids.Objects.Take();
+        _fogObject = _ids.Objects.Take();
+        _wallOverlayObject = _ids.Objects.Take();
+        _horizonObject = _ids.Objects.Take();
+        _partyLeaderVdtmObject = _ids.Objects.Take();
+        _partyLeaderHeadObject = _ids.Objects.Take();
+        _propIds = _ids.Objects.Reserve(10_000);
+        _actorIds = _ids.Objects.Reserve(10_000);
+        _projectileIds = _ids.Objects.Reserve(10_000);
+        _plateIds = _ids.Objects.Reserve(10_000);
+        _floorItemIds = _ids.Objects.Reserve(10_000);
+        _hemisphereLightId = _ids.Lights.Take();
+        _torchLightId = _ids.Lights.Take();
         _camera = engine.CameraView.CreateCamera(Camera(new CameraPose(Vector3.Zero, 0, 0)));
         engine.CameraView.SetActiveCamera(_camera);
         // The camera draws over the panels' view element wherever the layout puts it; the whole window until a page anchors it.
@@ -167,7 +185,7 @@ internal sealed class SceneView : IDisposable
         _platePressedAppearance = engine.Graphics.CreateMeshAppearance(_platePressedMesh);
         // Hemisphere lighting illuminates both upward-facing floors and downward-facing dungeon ceilings.
         _hemisphereLight = engine.Graphics.CreateLight(new LightRequest(
-            HemisphereLightId,
+            _hemisphereLightId,
             false,
             0,
             new LightDescriptor(
@@ -187,21 +205,22 @@ internal sealed class SceneView : IDisposable
                 0,
                 false,
                 new Vector3(0.76f, 0.68f, 0.60f))));
-        _torchLight = engine.Graphics.CreateLight(TorchRequest(false, Vector3.Zero));
+        _torchLight = engine.Graphics.CreateLight(TorchRequest(_torchLightId, false, Vector3.Zero));
         _frames = new PlaybackFrames(engine.Graphics);
-        _fx = new EnvironmentalFx(engine);
-        _fxPreview = new FxPreviewStage(engine, _fx);
-        _vignette = new VignettePlayer(engine, _fx);
-        _prefabs = new PrefabRenderer(engine, library, _fx, SpriteArtOf, (set, asset) => ArtFor(set, asset)?.Texture);
+        _fx = new EnvironmentalFx(engine, _ids);
+        _fxPreview = new FxPreviewStage(engine, _ids, _fx);
+        _vignette = new VignettePlayer(engine, _ids, _fx);
+        _prefabs = new PrefabRenderer(engine, _ids, library, _fx, SpriteArtOf, (set, asset) => ArtFor(set, asset)?.Texture);
         _attachmentHost = new AttachmentHost(engine, library, _fx, (set, asset) => ArtFor(set, asset)?.Texture);
         _combatChoreography = new CombatChoreography(
             engine,
+            _ids,
             _fx,
             (set, asset) => ArtFor(set, asset)?.Texture,
             (set, sound) => _activeSession?.EnqueueSfx(set, sound));
-        _combat = new CombatScene(engine.Graphics, _plain, _attachmentHost, _combatChoreography);
-        _paperdoll = new Paperdoll(engine, _attachmentHost);
-        _partyLeaderAttachments = new SocketAttachments(_attachmentHost, 800_100, 810_100, 850);
+        _combat = new CombatScene(engine.Graphics, _ids, _plain, _attachmentHost, _combatChoreography);
+        _paperdoll = new Paperdoll(engine, _ids, _attachmentHost);
+        _partyLeaderAttachments = new SocketAttachments(_attachmentHost, _ids);
     }
 
     internal CombatChoreography CombatChoreography => _combatChoreography;
@@ -382,7 +401,7 @@ internal sealed class SceneView : IDisposable
                             _picturePlayback = picture.Play();
                         }
 
-                        facts.Add(new AppearanceFact(BackdropObject, false, 0, Placed, picture.Sprite, true, RenderLayer.Ui));
+                        facts.Add(new AppearanceFact(_backdropObject, false, 0, Placed, picture.Sprite, true, RenderLayer.Ui));
                     }
                     else
                     {
@@ -662,7 +681,8 @@ internal sealed class SceneView : IDisposable
             bool updated = false;
             for (int i = 0; i < _published.Length; i++)
             {
-                if (_published[i].ObjectId is PartyLeaderObject or PartyLeaderVdtmObject or PartyLeaderHeadObject)
+                ulong objectId = _published[i].ObjectId;
+                if (objectId == _partyLeaderObject || objectId == _partyLeaderVdtmObject || objectId == _partyLeaderHeadObject)
                 {
                     _published[i] = _published[i] with { Transform = placement };
                     updated = true;
@@ -736,7 +756,7 @@ internal sealed class SceneView : IDisposable
             _partyLeaderArt = art;
             if (art?.Vdtm is VdtmArt vdtm)
             {
-                _partyLeaderVdtm = vdtm.CreateFigure(PartyLeaderVdtmObject, PartyLeaderHeadObject, held);
+                _partyLeaderVdtm = vdtm.CreateFigure(_partyLeaderVdtmObject, _partyLeaderHeadObject, held);
                 _partyLeaderVdtm.Play(art.ClipOf("idle"), loop: true, fadeSeconds: 0f);
             }
             else if (art is not null)
@@ -767,7 +787,7 @@ internal sealed class SceneView : IDisposable
         }
         else if (_partyLeader is not null)
         {
-            facts.Add(new AppearanceFact(PartyLeaderObject, false, 0, placement, _partyLeader, true, RenderLayer.Scene));
+            facts.Add(new AppearanceFact(_partyLeaderObject, false, 0, placement, _partyLeader, true, RenderLayer.Scene));
             Transform hostTx = new(placement.Translation, Quaternion.Identity, Vector3.One);
             _partyLeaderAttachments.EmitFacts(null, _partyLeaderArt, hostTx, _partyLeaderFacingRight, true, facts, jointAttachments);
         }
@@ -867,7 +887,7 @@ internal sealed class SceneView : IDisposable
         _lightKey = key;
         _engine.CameraView.SetToneMapping(new ToneMappingRequest(ToneMappingOperator.None, exposure));
         _engine.Graphics.UpdateLight(new LightUpdateRequest(_hemisphereLight, new LightRequest(
-            HemisphereLightId,
+            _hemisphereLightId,
             false,
             0,
             new LightDescriptor(
@@ -951,7 +971,7 @@ internal sealed class SceneView : IDisposable
     {
         Vector3 position = new(spot.X, 1.9f, spot.Z);
         _engine.Graphics.UpdateLight(new LightUpdateRequest(_torchLight, new LightRequest(
-            TorchLightId,
+            _torchLightId,
             false,
             0,
             new LightDescriptor(
@@ -1042,7 +1062,7 @@ internal sealed class SceneView : IDisposable
 
             if (_horizon is not null)
             {
-                facts.Add(new AppearanceFact(HorizonObject, false, 0, Placed, _horizon, true, RenderLayer.Scene));
+                facts.Add(new AppearanceFact(_horizonObject, false, 0, Placed, _horizon, true, RenderLayer.Scene));
             }
         }
         else
@@ -1076,13 +1096,13 @@ internal sealed class SceneView : IDisposable
     {
         bool lit = enabled && !_isDark && !_firstPersonDaylight;
         Vector3 position = lit ? eye + new Vector3(0, 0.1f, 0) : Vector3.Zero;
-        _engine.Graphics.UpdateLight(new LightUpdateRequest(_torchLight, TorchRequest(lit, position)));
+        _engine.Graphics.UpdateLight(new LightUpdateRequest(_torchLight, TorchRequest(_torchLightId, lit, position)));
     }
 
-    private static LightRequest TorchRequest(bool enabled, Vector3 position)
+    private static LightRequest TorchRequest(ulong torchLightId, bool enabled, Vector3 position)
     {
         return new LightRequest(
-            TorchLightId,
+            torchLightId,
             false,
             0,
             new LightDescriptor(
@@ -1258,12 +1278,12 @@ internal sealed class SceneView : IDisposable
 
         if (_area is not null)
         {
-            facts.Add(new AppearanceFact(AreaObject, false, 0, Placed, _area, true, RenderLayer.Scene));
+            facts.Add(new AppearanceFact(_areaObject, false, 0, Placed, _area, true, RenderLayer.Scene));
         }
 
         if (_wallOverlay is not null)
         {
-            facts.Add(new AppearanceFact(WallOverlayObject, false, 0, Placed, _wallOverlay, true, RenderLayer.Scene));
+            facts.Add(new AppearanceFact(_wallOverlayObject, false, 0, Placed, _wallOverlay, true, RenderLayer.Scene));
         }
     }
 
@@ -1302,7 +1322,7 @@ internal sealed class SceneView : IDisposable
 
         if (_fog is not null)
         {
-            facts.Add(new AppearanceFact(FogObject, false, 0, Placed, _fog, true, RenderLayer.Scene));
+            facts.Add(new AppearanceFact(_fogObject, false, 0, Placed, _fog, true, RenderLayer.Scene));
         }
     }
 
@@ -1370,14 +1390,14 @@ internal sealed class SceneView : IDisposable
 
     private void ShowProps(CampaignRunner runner, Definition area, List<AppearanceFact> facts, bool dark, AreaLighting lighting)
     {
-        ulong id = PropObjects;
+        ulong id = 0;
         foreach (Prop prop in _props)
         {
             bool visible = prop.IsAreaObject
                 ? runner.IsObjectPropVisible(area, prop.CellIndex)
                 : runner.IsCellPropVisible(area, prop.CellIndex);
             bool there = !dark && visible && runner.IsCellVisible(prop.X, prop.Y, lighting);
-            facts.Add(new AppearanceFact(id++, false, 0, prop.Placement, prop.Figure, there, RenderLayer.Scene));
+            facts.Add(new AppearanceFact(_propIds[id++], false, 0, prop.Placement, prop.Figure, there, RenderLayer.Scene));
         }
     }
 
@@ -1474,7 +1494,7 @@ internal sealed class SceneView : IDisposable
         }
 
         Dictionary<(int X, int Y), int> cellSlots = [];
-        ulong id = ActorObjects;
+        ulong id = 0;
         for (int i = 0; i < _actors.Count; i++)
         {
             ActorVisual visual = _actors[i];
@@ -1503,11 +1523,11 @@ internal sealed class SceneView : IDisposable
                     new Vector3(actor.X + 0.5f + offsetX, visual.Overhead ? 0.04f : 0f, actor.Y + 0.5f + offsetZ),
                     Quaternion.Identity,
                     visual.Scale * scaleFactor);
-                facts.Add(new AppearanceFact(id++, false, 0, placement, visual.Figure, true, RenderLayer.Scene));
+                facts.Add(new AppearanceFact(_actorIds[id++], false, 0, placement, visual.Figure, true, RenderLayer.Scene));
             }
             else
             {
-                facts.Add(new AppearanceFact(id++, false, 0, Placed, visual.Figure, false, RenderLayer.Scene));
+                facts.Add(new AppearanceFact(_actorIds[id++], false, 0, Placed, visual.Figure, false, RenderLayer.Scene));
             }
         }
     }
@@ -1525,7 +1545,7 @@ internal sealed class SceneView : IDisposable
             return;
         }
 
-        ulong id = ProjectileObjects;
+        ulong id = 0;
         float height = isOverhead ? 0.18f : 0.48f;
         foreach (MapProjectile proj in projectiles)
         {
@@ -1542,7 +1562,7 @@ internal sealed class SceneView : IDisposable
                 Quaternion.Identity,
                 scale);
             Appearance appearance = proj.FromParty ? _partyProjectileAppearance : _hostileProjectileAppearance;
-            facts.Add(new AppearanceFact(id++, false, 0, placement, appearance, true, RenderLayer.Scene));
+            facts.Add(new AppearanceFact(_projectileIds[id++], false, 0, placement, appearance, true, RenderLayer.Scene));
         }
     }
 
@@ -1559,7 +1579,7 @@ internal sealed class SceneView : IDisposable
             return;
         }
 
-        ulong id = PlateObjects;
+        ulong id = 0;
         foreach (WeightedPlateInfo plate in plates)
         {
             if (!runner.IsCellVisible(plate.X, plate.Y, lighting))
@@ -1574,7 +1594,7 @@ internal sealed class SceneView : IDisposable
                 Quaternion.Identity,
                 new Vector3(0.56f, slabHeight, 0.56f));
             Appearance appearance = plate.Pressed ? _platePressedAppearance : _plateAppearance;
-            facts.Add(new AppearanceFact(id++, false, 0, placement, appearance, true, RenderLayer.Scene));
+            facts.Add(new AppearanceFact(_plateIds[id++], false, 0, placement, appearance, true, RenderLayer.Scene));
         }
     }
 
@@ -1591,7 +1611,7 @@ internal sealed class SceneView : IDisposable
             return;
         }
 
-        ulong id = FloorItemObjects;
+        ulong id = 0;
         Dictionary<(int X, int Y), int> cellSlots = [];
         float baseY = isOverhead ? 0.06f : 0.045f;
         foreach (FloorItem stack in items)
@@ -1616,7 +1636,7 @@ internal sealed class SceneView : IDisposable
                 new Vector3(stack.X + 0.5f + offsetX, baseY, stack.Y + 0.5f + offsetZ),
                 Quaternion.Identity,
                 new Vector3(0.14f, 0.06f, 0.14f));
-            facts.Add(new AppearanceFact(id++, false, 0, placement, _floorItemAppearance, true, RenderLayer.Scene));
+            facts.Add(new AppearanceFact(_floorItemIds[id++], false, 0, placement, _floorItemAppearance, true, RenderLayer.Scene));
         }
     }
 

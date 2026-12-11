@@ -6,6 +6,7 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Expressions;
+using RustyTales.Presentation.Scene;
 
 namespace RustyTales.Presentation;
 
@@ -18,8 +19,6 @@ namespace RustyTales.Presentation;
 /// </summary>
 public sealed class VignettePlayer : IDisposable
 {
-    private const ulong LayerObjectBase = 60_000;
-    private const ulong FxParticleObjectBase = 60_100;
     private const int MaxFxParticlesPerEmitter = 18;
 
     private static readonly Transform Placed = new(Vector3.Zero, Quaternion.Identity, Vector3.One);
@@ -37,9 +36,14 @@ public sealed class VignettePlayer : IDisposable
     private double _fadeIn = 0.45;
     private double _fadeOut;
 
-    public VignettePlayer(IEngineContext engine, EnvironmentalFx fxHost)
+    private readonly IdBlock _layerIds;
+    private readonly IdBlock _particleIds;
+
+    public VignettePlayer(IEngineContext engine, SceneIds ids, EnvironmentalFx fxHost)
     {
         _engine = engine;
+        _layerIds = ids.Objects.Reserve(100);
+        _particleIds = ids.Objects.Reserve(1_000);
         _fxHost = fxHost;
     }
 
@@ -78,12 +82,12 @@ public sealed class VignettePlayer : IDisposable
 
         for (int i = 0; i < _layers.Count; i++)
         {
-            facts.Add(new AppearanceFact(LayerObjectBase + (ulong)i, false, 0, Placed, _layers[i].Appearance, true, RenderLayer.Ui));
+            facts.Add(new AppearanceFact(_layerIds[(ulong)i], false, 0, Placed, _layers[i].Appearance, true, RenderLayer.Ui));
         }
 
         for (int i = 0; i < _particles.Count; i++)
         {
-            facts.Add(new AppearanceFact(FxParticleObjectBase + (ulong)i, false, 0, Placed, _particles[i].Appearance, true, RenderLayer.Ui));
+            facts.Add(new AppearanceFact(_particleIds[(ulong)i], false, 0, Placed, _particles[i].Appearance, true, RenderLayer.Ui));
         }
     }
 

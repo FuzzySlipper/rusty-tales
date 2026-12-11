@@ -5,6 +5,7 @@ using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Presentation.Scene;
 
 namespace RustyTales.Presentation;
 
@@ -15,14 +16,6 @@ namespace RustyTales.Presentation;
 /// </summary>
 public sealed class CombatChoreography : IDisposable
 {
-    private const ulong DynamicObjectBase = 860_000;
-    private const ulong DynamicObjectSpan = 2_000;
-    private const ulong DynamicEmitterBase = 870_000;
-    private const ulong DynamicEmitterSpan = 2_000;
-    private const ulong DynamicLightBase = 980;
-    private const ulong DynamicLightSpan = 400;
-    private const ulong DynamicDecalBase = 750_000;
-    private const ulong DynamicDecalSpan = 500;
 
     private readonly IEngineContext _engine;
     private readonly EnvironmentalFx _fxHost;
@@ -55,13 +48,24 @@ public sealed class CombatChoreography : IDisposable
     private ulong _nextLightOffset;
     private ulong _nextDecalOffset;
 
+    private readonly IdBlock _objectIds;
+    private readonly IdBlock _emitterIds;
+    private readonly IdBlock _lightIds;
+    private readonly IdBlock _decalIds;
+
     public CombatChoreography(
         IEngineContext engine,
+        SceneIds ids,
         EnvironmentalFx fxHost,
         Func<ModuleSet, Definition, RenderResource?> textureFor,
         Action<ModuleSet, Definition>? playSound = null)
     {
         _engine = engine;
+        // Short-lived beats (projectiles, bursts, flashes, decals) go round these rings; one is long gone before its ID comes round again.
+        _objectIds = ids.Objects.Reserve(2_000);
+        _emitterIds = ids.Emitters.Reserve(2_000);
+        _lightIds = ids.Lights.Reserve(400);
+        _decalIds = ids.Decals.Reserve(500);
         _fxHost = fxHost;
         _textureFor = textureFor;
         _playSound = playSound;
@@ -1217,13 +1221,13 @@ public sealed class CombatChoreography : IDisposable
         }
     }
 
-    private ulong AllocObjectId() => DynamicObjectBase + ((_nextObjectOffset++) % DynamicObjectSpan);
+    private ulong AllocObjectId() => _objectIds.Cycle(_nextObjectOffset++);
 
-    private ulong AllocEmitterId() => DynamicEmitterBase + ((_nextEmitterOffset++) % DynamicEmitterSpan);
+    private ulong AllocEmitterId() => _emitterIds.Cycle(_nextEmitterOffset++);
 
-    private ulong AllocLightId() => DynamicLightBase + ((_nextLightOffset++) % DynamicLightSpan);
+    private ulong AllocLightId() => _lightIds.Cycle(_nextLightOffset++);
 
-    private ulong AllocDecalId() => DynamicDecalBase + ((_nextDecalOffset++) % DynamicDecalSpan);
+    private ulong AllocDecalId() => _decalIds.Cycle(_nextDecalOffset++);
 
     private enum BeatPhase
     {

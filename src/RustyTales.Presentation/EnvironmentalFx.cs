@@ -8,6 +8,7 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Expressions;
+using RustyTales.Presentation.Scene;
 
 namespace RustyTales.Presentation;
 
@@ -19,12 +20,11 @@ namespace RustyTales.Presentation;
 /// </summary>
 public sealed class EnvironmentalFx : IDisposable
 {
-    private const ulong EmitterLogicalIdBase = 500_000;
-    private const ulong FxSpriteObjectBase = 600_000;
-    private const ulong FxLightIdBase = 100;
-    private const ulong FxDecalIdBase = 700_000;
-
     private readonly IEngineContext _engine;
+    private readonly IdBlock _emitterIds;
+    private readonly IdBlock _spriteIds;
+    private readonly IdBlock _lightIds;
+    private readonly IdBlock _decalIds;
     private readonly List<FxInstance> _instances = [];
     private readonly List<ulong> _activeDecals = [];
     private readonly List<IDisposable> _ownedResources = [];
@@ -37,9 +37,14 @@ public sealed class EnvironmentalFx : IDisposable
     private bool _decalAtlasSet;
     private double _elapsedSeconds;
 
-    public EnvironmentalFx(IEngineContext engine)
+    public EnvironmentalFx(IEngineContext engine, SceneIds ids)
     {
         _engine = engine;
+        // An area's fx number their emitters, sprites, lights and decals from the start of these blocks each time it is built.
+        _emitterIds = ids.Emitters.Reserve(10_000);
+        _spriteIds = ids.Objects.Reserve(10_000);
+        _lightIds = ids.Lights.Reserve(700);
+        _decalIds = ids.Decals.Reserve(10_000);
     }
 
     /// <summary>
@@ -67,7 +72,7 @@ public sealed class EnvironmentalFx : IDisposable
         }
 
         Vector3 partyAnchor = new(runner.State.X + 0.5f, 0f, runner.State.Y + 0.5f);
-        ulong spriteObjectId = FxSpriteObjectBase;
+        ulong spriteObjectId = _spriteIds.First;
 
         foreach (FxInstance instance in _instances)
         {
@@ -85,6 +90,8 @@ public sealed class EnvironmentalFx : IDisposable
 
             instance.UpdateState(_engine, anchor, visible, _elapsedSeconds, ref spriteObjectId, facts);
         }
+
+        _spriteIds.CheckUsedTo(spriteObjectId);
     }
 
     /// <summary>Advances flickering lights and animated FX sprite playbacks; returns true when a sprite frame changed.</summary>
@@ -238,9 +245,9 @@ public sealed class EnvironmentalFx : IDisposable
 
     private void BuildInstances(RuleSet rules, ModuleSet set, Definition area, Func<ModuleSet, Definition, RenderResource?> textureFor)
     {
-        ulong nextEmitterId = EmitterLogicalIdBase;
-        ulong nextLightId = FxLightIdBase;
-        ulong nextDecalId = FxDecalIdBase;
+        ulong nextEmitterId = _emitterIds.First;
+        ulong nextLightId = _lightIds.First;
+        ulong nextDecalId = _decalIds.First;
         RenderResource? decalAtlasTexture = null;
 
         if (area.Json.TryGetProperty("atmosphere", out JsonElement atmo)
@@ -336,6 +343,10 @@ public sealed class EnvironmentalFx : IDisposable
             _engine.CameraView.SetDecalAtlas(new DecalAtlasRequest(decalAtlasTexture, default, default));
             _decalAtlasSet = true;
         }
+
+        _emitterIds.CheckUsedTo(nextEmitterId);
+        _lightIds.CheckUsedTo(nextLightId);
+        _decalIds.CheckUsedTo(nextDecalId);
     }
 
     private FxInstance BuildInstance(

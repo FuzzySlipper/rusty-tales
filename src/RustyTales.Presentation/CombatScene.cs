@@ -6,6 +6,7 @@ using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Presentation.Scene;
 
 namespace RustyTales.Presentation;
 
@@ -29,13 +30,6 @@ public sealed class CombatScene : IDisposable
     private const int SideViewWidth = 5;
     private const int SideViewDepth = 3;
 
-    private const ulong FloorObject = 100;
-    private const ulong BackdropObject = 101;
-    private const ulong FigureObjects = 1000;
-    private const ulong TerrainObjects = 100_000;
-    private const ulong AttachmentObjectBase = 820_000;
-    private const ulong AttachmentEmitterBase = 830_000;
-    private const ulong AttachmentLightBase = 900;
 
     // Terrain without a figure: impassable ground as a grey block, rough ground as a low brown slab.
     private static readonly Color BlockingColour = new(0.42f, 0.42f, 0.45f, 1);
@@ -63,21 +57,35 @@ public sealed class CombatScene : IDisposable
     private int _acted;
     private int _width = Width;
     private int _depth = Depth;
-    private ulong _nextFigureObjectId = FigureObjects;
-    private ulong _nextAttachmentSlot;
+    private readonly SceneIds _ids;
+    private readonly ulong _floorObject;
+    private readonly ulong _backdropObject;
+    private readonly IdBlock _terrainIds;
     private bool _hadShake;
 
     public CombatScene(
         IGraphicsService graphics,
+        SceneIds ids,
         Material plain,
         AttachmentHost? attachmentHost = null,
         CombatChoreography? choreography = null)
     {
         _graphics = graphics;
+        _ids = ids;
+        _floorObject = ids.Objects.Take();
+        _backdropObject = ids.Objects.Take();
+        // A field's terrain pieces are numbered from the start of the block each step.
+        _terrainIds = ids.Objects.Reserve(10_000);
         _plain = plain;
         _attachmentHost = attachmentHost;
         _choreography = choreography;
     }
+
+    /// <summary>The ID the field's floor is published under.</summary>
+    internal ulong FloorObjectId => _floorObject;
+
+    /// <summary>Whether <paramref name="objectId"/> is one of the field's terrain pieces.</summary>
+    internal bool IsTerrainObject(ulong objectId) => _terrainIds.Contains(objectId);
 
     /// <summary>Current subtle combat impact camera shake offset (zero when idle).</summary>
     public Vector3 CameraShakeOffset => _choreography?.CameraShakeOffset ?? Vector3.Zero;
@@ -539,16 +547,16 @@ public sealed class CombatScene : IDisposable
 
     private void EmitSceneFacts(List<AppearanceFact> facts, List<MeshJointAttachment> jointAttachments, HashSet<string>? fallbackActing)
     {
-        facts.Add(new AppearanceFact(FloorObject, false, 0, _floorPlacement, _floor!, true, RenderLayer.Scene));
+        facts.Add(new AppearanceFact(_floorObject, false, 0, _floorPlacement, _floor!, true, RenderLayer.Scene));
         if (_backdrop is not null)
         {
-            facts.Add(new AppearanceFact(BackdropObject, false, 0, _backdropPlacement, _backdrop, true, RenderLayer.Scene));
+            facts.Add(new AppearanceFact(_backdropObject, false, 0, _backdropPlacement, _backdrop, true, RenderLayer.Scene));
         }
 
-        ulong ground = TerrainObjects;
+        ulong ground = 0;
         foreach (Figure piece in _terrain)
         {
-            facts.Add(new AppearanceFact(ground++, false, 0, piece.Placement, piece.Appearance!, true, RenderLayer.Scene));
+            facts.Add(new AppearanceFact(_terrainIds[ground++], false, 0, piece.Placement, piece.Appearance!, true, RenderLayer.Scene));
         }
 
         foreach ((string key, Figure figure) in _figures)
@@ -834,29 +842,15 @@ public sealed class CombatScene : IDisposable
 
     private void AddFigure(CombatantObservation member, Vector3 spot, bool faceRight, Func<string, CombatLook?> lookFor)
     {
-        ulong id = _nextFigureObjectId;
-        _nextFigureObjectId += 2;
-        if (_nextFigureObjectId >= TerrainObjects - 4)
-        {
-            _nextFigureObjectId = FigureObjects;
-        }
+        ulong id = _ids.Objects.Take();
+        ulong headId = _ids.Objects.Take();
 
         CombatLook? drawn = lookFor(member.Id);
         SpriteArt? art = drawn?.Art;
         SocketAttachments? attachments = null;
         if (_attachmentHost is not null && art is not null)
         {
-            ulong attSlot = _nextAttachmentSlot++;
-            if (_nextAttachmentSlot >= 64)
-            {
-                _nextAttachmentSlot = 0;
-            }
-
-            attachments = new SocketAttachments(
-                _attachmentHost,
-                AttachmentObjectBase + (attSlot * 16),
-                AttachmentEmitterBase + (attSlot * 16),
-                AttachmentLightBase + (attSlot * 8));
+            attachments = new SocketAttachments(_attachmentHost, _ids);
             attachments.Sync(drawn?.Rules, drawn?.Set, drawn?.Attachments);
         }
 
@@ -865,7 +859,7 @@ public sealed class CombatScene : IDisposable
             float yaw = VdtmYawFor(_presentation, spot, faceRight, _width);
             // Compensate slightly for 60° top-down foreshortening so 3D miniatures match billboard readability on the tactical grid.
             float standHeight = _presentation == "tactical" ? art.Height * 1.35f : art.Height;
-            VdtmFigure live = vdtm.CreateFigure(id, id + 1, drawn!.Params);
+            VdtmFigure live = vdtm.CreateFigure(id, headId, drawn!.Params);
             _figures[member.Id] = Figure.FromVdtm(art, live, vdtm.PlacementFor(spot, standHeight, yaw), faceRight, attachments);
             return;
         }
