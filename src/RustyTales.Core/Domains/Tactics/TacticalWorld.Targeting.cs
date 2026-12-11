@@ -235,38 +235,6 @@ internal sealed partial class TacticalWorld
         return here.FirstOrDefault(body => body.Id == aimed) ?? here.FirstOrDefault(body => Stops(body, "shots"));
     }
 
-    /// <summary>
-    /// <paramref name="struck"/> is hit by <paramref name="source"/> (a timed action or a
-    /// projectile event): its hit operations run on the party member struck, then its
-    /// on_hit event, with <see cref="TacticsTargeting.Struck"/> naming the body struck. The
-    /// blow comes from (<paramref name="fromX"/>, <paramref name="fromY"/>): the striking
-    /// body's cell, or the cell a projectile entered from.
-    /// </summary>
-    private void Hit(TacticalBody struck, Definition source, Actor? by, long? projectile, int fromX, int fromY)
-    {
-        BodyPlacement placement = PlacementOf(struck);
-        Character? member = placement.Party ? StruckMember(struck, fromX, fromY) : null;
-        _context.Emit(new BodyHitFact(Area.QualifiedId, struck.Id, placement.Name, member?.Name, by?.Body.Id, by?.Id, by?.Name, source.QualifiedId, projectile, struck.X, struck.Y, NowMs));
-        if (member is not null && source.Json.TryGetProperty("hit", out _))
-        {
-            _context.RunOperations(source, "$.hit", member, null);
-        }
-
-        if (source.Json.TryGetProperty("on_hit", out _))
-        {
-            string? before = _state.Struck;
-            _state.Struck = struck.Id;
-            try
-            {
-                _context.RunChain((Definition)_context.Definitions.Reference(source, "$.on_hit"));
-            }
-            finally
-            {
-                _state.Struck = before;
-            }
-        }
-    }
-
     /// <summary>The <c>targets</c> command: the bodies <paramref name="action"/> reaches from <paramref name="actor"/> and the one it would aim at.</summary>
     public TargetsFact Targets(Actor actor, TimedAction action)
     {
