@@ -1,4 +1,5 @@
 using System.Text.Json;
+using RustyTales.Sdk;
 using RustyTales.Sdk.Presentation;
 
 namespace RustyTales.Core.Definitions;
@@ -18,7 +19,7 @@ public static class RendererKinds
     public const string Vdtm = "vdtm";
     public const string RiggedGlb = "rigged_glb";
 
-    /// <summary>The kinds Tales draws itself. A native domain's kinds join these when it registers.</summary>
+    /// <summary>The kinds Tales draws itself. A domain declares more with <see cref="DomainRegistration.RendererKind"/>.</summary>
     public static IReadOnlyList<RendererKind> BuiltIn { get; } =
     [
         new(EdgeWalls, RendererSubject.Area,
@@ -33,9 +34,12 @@ public static class RendererKinds
             "A \"model\" asset's skinned glTF mesh (.glb) with its own materials, turned by yaw and sized to \"figure.height\", playing the glTF animations its \"figure.clips\" map names, with \"figure.sockets\" joints that equipment and props are held on."),
     ];
 
-    /// <summary>The built-in kind named <paramref name="name"/> for <paramref name="subject"/>, or null.</summary>
-    public static RendererKind? Find(RendererSubject subject, string name) =>
-        BuiltIn.FirstOrDefault(kind => kind.Subject == subject && kind.Name == name);
+    /// <summary>The built-in kinds, then those the registered domains declare.</summary>
+    public static IReadOnlyList<RendererKind> All(DomainRegistry domains) => [.. BuiltIn, .. domains.RendererKinds];
+
+    /// <summary>The kind named <paramref name="name"/> for <paramref name="subject"/>, built in or declared by a domain, or null.</summary>
+    public static RendererKind? Find(RendererSubject subject, string name, DomainRegistry domains) =>
+        All(domains).FirstOrDefault(kind => kind.Subject == subject && kind.Name == name);
 
     /// <summary>The kind that draws <paramref name="area"/>: its "renderer", else tilemap for a tilemap area, else edge walls.</summary>
     public static string AreaKindOf(Definition area)

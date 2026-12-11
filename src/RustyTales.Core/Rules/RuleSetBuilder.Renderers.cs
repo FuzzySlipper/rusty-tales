@@ -41,9 +41,9 @@ public sealed partial class RuleSetBuilder
         }
 
         string kind = renderer.GetString()!;
-        if (RendererKinds.Find(RendererSubject.Area, kind) is null)
+        if (RendererKinds.Find(RendererSubject.Area, kind, _rules.Domains) is null)
         {
-            string known = string.Join(", ", RendererKinds.BuiltIn.Where(k => k.Subject == RendererSubject.Area).Select(k => k.Name));
+            string known = string.Join(", ", RendererKinds.All(_rules.Domains).Where(k => k.Subject == RendererSubject.Area).Select(k => k.Name));
             Error(area, "area.renderer", "$.renderer", $"'{kind}' is not an area renderer kind. Known kinds: {known} (`tales schema renderers`).");
             return;
         }
@@ -85,9 +85,9 @@ public sealed partial class RuleSetBuilder
         }
 
         string kind = figure.GetProperty("kind").GetString()!;
-        if (RendererKinds.Find(RendererSubject.Figure, kind) is null || kind is RendererKinds.Billboard or RendererKinds.Vdtm)
+        if (RendererKinds.Find(RendererSubject.Figure, kind, _rules.Domains) is null || kind is RendererKinds.Billboard or RendererKinds.Vdtm)
         {
-            string known = string.Join(", ", RendererKinds.BuiltIn.Where(k => k.Subject == RendererSubject.Figure && k.Name is not (RendererKinds.Billboard or RendererKinds.Vdtm)).Select(k => k.Name));
+            string known = string.Join(", ", RendererKinds.All(_rules.Domains).Where(k => k.Subject == RendererSubject.Figure && k.Name is not (RendererKinds.Billboard or RendererKinds.Vdtm)).Select(k => k.Name));
             Error(asset, "asset.figure", "$.figure.kind", $"'{kind}' is not a figure kind that draws a model. Model kinds: {known} (`tales schema renderers`); billboard and vdtm draw sheets.");
         }
 

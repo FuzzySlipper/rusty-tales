@@ -130,7 +130,7 @@ internal static class SchemaCommand
 
         if (topic == "renderers")
         {
-            return RenderersTopic(output);
+            return RenderersTopic(output, domains);
         }
 
         if (topic == "style")
@@ -798,6 +798,7 @@ internal static class SchemaCommand
                 .Concat(registration.ScriptEvents.Select(scriptEvent => "on " + scriptEvent.Name))
                 .ToList(),
             steps = registration.GeneratorSteps.Select(step => step.Shape.Name).ToList(),
+            renderers = registration.RendererKinds.Select(kind => $"{kind.Subject.ToString().ToLowerInvariant()}/{kind.Name}").ToList(),
             world = registration.Worlds.Select(world => world.Id).FirstOrDefault(),
         }).ToList();
         if (output.Json)
@@ -822,6 +823,7 @@ internal static class SchemaCommand
             Listed("clock", domain.clock);
             Listed("script", domain.script);
             Listed("steps", domain.steps);
+            Listed("renderers", domain.renderers);
             if (domain.world is string world)
             {
                 output.Line($"  world        {world}{(domains.World?.Id == world ? " (in use)" : "")}");
@@ -853,13 +855,13 @@ internal static class SchemaCommand
 
     private const string PuppetFigureExample = """{ "type": "asset", "id": "bone_guard", "media": "sheet", "sampling": "linear", "file": "sprites/bone_guard.png", "puppet": "puppets/bone_guard.clm", "frame_size": [150, 160], "faces": "right", "anchor": [60, 159], "height": 1.1, "animations": { "idle": { "frames": [0, 1, 2, 3], "fps": 12 }, "attack": { "frames": [4, 5, 6], "fps": 12, "loop": false } } }""";
 
-    private static int RenderersTopic(Output output)
+    private static int RenderersTopic(Output output, DomainRegistry domains)
     {
         if (output.Json)
         {
             output.WriteJson(new
             {
-                kinds = RendererKinds.BuiltIn.Select(kind => new { name = kind.Name, subject = kind.Subject.ToString().ToLowerInvariant(), description = kind.Description }),
+                kinds = RendererKinds.All(domains).Select(kind => new { name = kind.Name, subject = kind.Subject.ToString().ToLowerInvariant(), description = kind.Description }),
                 areaDefault = "an area's \"renderer\", else tilemap when it has a tilemap, else edge_walls",
                 figureDefault = "a model's \"figure.kind\", else vdtm for a sheet with \"vdtm\", else billboard",
                 examples = new[] { ModelFigureExample }.Select(example => System.Text.Json.JsonDocument.Parse(example).RootElement),
@@ -871,14 +873,14 @@ internal static class SchemaCommand
         output.Line("a native domain baked into Tales may register more, and its kinds are then valid here too.");
         output.Line();
         output.Line("Area kinds (an area's \"renderer\"; without one, a tilemap area is drawn as a tilemap and any other from its map):");
-        foreach (Sdk.Presentation.RendererKind kind in RendererKinds.BuiltIn.Where(kind => kind.Subject == Sdk.Presentation.RendererSubject.Area))
+        foreach (Sdk.Presentation.RendererKind kind in RendererKinds.All(domains).Where(kind => kind.Subject == Sdk.Presentation.RendererSubject.Area))
         {
             output.Line($"  {kind.Name,-11} {kind.Description}");
         }
 
         output.Line();
         output.Line("Figure kinds (what a figure slot's asset is drawn as: a model's \"figure.kind\"; a sheet is a billboard, or vdtm when it names a \"vdtm\"):");
-        foreach (Sdk.Presentation.RendererKind kind in RendererKinds.BuiltIn.Where(kind => kind.Subject == Sdk.Presentation.RendererSubject.Figure))
+        foreach (Sdk.Presentation.RendererKind kind in RendererKinds.All(domains).Where(kind => kind.Subject == Sdk.Presentation.RendererSubject.Figure))
         {
             output.Line($"  {kind.Name,-11} {kind.Description}");
         }

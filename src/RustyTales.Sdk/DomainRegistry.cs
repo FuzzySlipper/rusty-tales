@@ -1,4 +1,5 @@
 using RustyTales.Kernel.Definitions;
+using RustyTales.Sdk.Presentation;
 
 namespace RustyTales.Sdk;
 
@@ -31,6 +32,7 @@ public sealed class DomainRegistry
         ScriptOperations = registrations.SelectMany(registration => registration.ScriptOperations).ToList();
         ScriptEvents = registrations.SelectMany(registration => registration.ScriptEvents).ToList();
         GeneratorSteps = registrations.SelectMany(registration => registration.GeneratorSteps).ToList();
+        RendererKinds = registrations.SelectMany(registration => registration.RendererKinds).ToList();
         World = world;
     }
 
@@ -67,6 +69,9 @@ public sealed class DomainRegistry
 
     public IReadOnlyList<IGeneratorStep> GeneratorSteps { get; }
 
+    /// <summary>The renderer kinds domains declare, besides the host's own.</summary>
+    public IReadOnlyList<RendererKind> RendererKinds { get; }
+
     /// <summary>The spatial world the game runs on, or null when no domain registers one.</summary>
     public SpatialWorld? World { get; }
 
@@ -98,6 +103,7 @@ public sealed class DomainRegistry
         Unique(registrations, registration => registration.ScriptOperations.Select(operation => operation.Shape.Name), "script operation");
         Unique(registrations, registration => registration.Gates.Select(gate => gate.Kind), "gate");
         Unique(registrations, registration => registration.Worlds.Select(world => world.Id), "spatial world");
+        Unique(registrations, registration => registration.RendererKinds.Select(kind => $"{kind.Subject.ToString().ToLowerInvariant()} renderer {kind.Name}"), "renderer kind");
 
         List<SpatialWorld> replacing = registrations.SelectMany(registration => registration.Worlds).Where(world => world.Id != defaultWorld).ToList();
         if (replacing.Count > 1)

@@ -105,12 +105,13 @@ What the view window draws is made by renderers chosen by kind, in
   picture and sheet frames, VDTM puppets, and models through `ModelFor`) and
   is shared by every renderer.
 
-A native domain baked into Tales registers a renderer by declaring its
-`Sdk.Presentation.RendererKind` (name, subject, description) and calling
-`RendererRegistry.AddArea` or `AddFigure` with a factory, before the scene
-opens. Module validation knows the kinds in `RendererKinds.BuiltIn`; a
-domain's declared kinds join that list once domain registration exists
-(11537). `rigged_glb` (`RiggedGlbFigures.cs`) draws a `model` asset: a skinned
+A native domain baked into Tales adds a renderer in two halves. In
+`Register` it declares the kind, `domain.RendererKind(new RendererKind(name,
+subject, description))`, so module validation and `tales schema renderers`
+know it without the Engine (`RendererKinds.All(domains)`: the built-in kinds,
+then the declared ones; declaring a built-in name is refused). The Game then
+calls `RendererRegistry.AddArea` or `AddFigure` with the factory that draws
+it, before the scene opens. `rigged_glb` (`RiggedGlbFigures.cs`) draws a `model` asset: a skinned
 glTF opened with the Engine `Animation` service, sized to `figure.height`,
 playing the glTF animations `figure.clips` maps, with `figure.sockets` riding
 joints through `MeshJointAttachment`. Core checks a model against its GLB
@@ -274,6 +275,7 @@ The contract families, in `src/RustyTales.Sdk/`:
 | Clock | `ClockPhase` (Input, Ai, Actions, Movement, Effects, Events), `ClockTick`, `ClockStep` | `DomainRegistry.ClockSteps` orders them by phase, then registration. No host runs them yet; the campaign clock is still the runner's own |
 | Script surface | `ScriptRoot`, `ScriptFunction`, `ScriptOperation`, `ScriptEvent` | Recorded and listed by `tales schema domains`; the expression checker and operations don't read them yet |
 | Generator steps | `IGeneratorStep` / `GeneratorStep`, `GenLayer` | `GeneratorRunner`, module loading (a layer's `step` and its fields), `tales schema gen-steps` |
+| Renderer kinds | `Presentation/RendererKind` (name, area or figure, description) | Module validation and `tales schema renderers`; the Engine renderer itself goes in the Game's `RendererRegistry` (see [Scene renderers](#scene-renderers)) |
 | Spatial world | `ISpatialWorld` (contains, distance, sight, propose a move, occupants), `WorldPoint`, `WorldPose`, `MoveResult`, `SpatialWorld` | `CampaignRunner.World`; one build runs one world, the default unless a domain replaces it |
 
 A domain's code runs with a `DomainContext`: the domain state, the loaded

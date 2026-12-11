@@ -1,4 +1,5 @@
 using RustyTales.Kernel.Definitions;
+using RustyTales.Sdk.Presentation;
 
 namespace RustyTales.Sdk;
 
@@ -44,6 +45,8 @@ public sealed class DomainRegistration
 
     public IReadOnlyList<SpatialWorld> Worlds => _worlds;
 
+    public IReadOnlyList<RendererKind> RendererKinds => _rendererKinds;
+
     private readonly List<DefinitionType> _types = [];
 
     private readonly List<DefinitionKind> _kinds = [];
@@ -75,6 +78,8 @@ public sealed class DomainRegistration
     private readonly List<IGeneratorStep> _generatorSteps = [];
 
     private readonly List<SpatialWorld> _worlds = [];
+
+    private readonly List<RendererKind> _rendererKinds = [];
 
     /// <summary>A top-level definition type modules may declare with <c>"type": name</c>.</summary>
     public void DefinitionType(DefinitionType type) => _types.Add(type);
@@ -119,4 +124,12 @@ public sealed class DomainRegistration
     /// in one build are an error.
     /// </summary>
     public void SpatialWorld(SpatialWorld world) => _worlds.Add(world);
+
+    /// <summary>
+    /// A renderer kind module data may name (an area's <c>renderer</c>, a
+    /// model's <c>figure.kind</c>), so <c>tales module validate</c> and
+    /// <c>tales schema renderers</c> know it without the Engine. The Game
+    /// registers the renderer that draws it in its renderer registry.
+    /// </summary>
+    public void RendererKind(RendererKind kind) => _rendererKinds.Add(kind);
 }

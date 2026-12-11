@@ -13,6 +13,7 @@ using RustyTales.Kernel.Generation;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
 using RustyTales.Sdk;
+using RustyTales.Sdk.Presentation;
 using RustyTales.Tests.Beacons;
 
 namespace RustyTales.Tests;
@@ -84,6 +85,10 @@ public sealed class DomainContractTests
         Assert.Contains("light <beacon>", domains, StringComparison.Ordinal);
         Assert.Contains("beacon_lit", domains, StringComparison.Ordinal);
         Assert.Contains("vault", domains, StringComparison.Ordinal);
+
+        (_, string renderers) = Tales(modules, "schema", "renderers");
+        Assert.Contains("beacon_flame", renderers, StringComparison.Ordinal);
+        Assert.Contains("rigged_glb", renderers, StringComparison.Ordinal);
 
         (_, string steps) = Tales(modules, "schema", "gen-steps");
         Assert.Contains("beacon_ring", steps, StringComparison.Ordinal);
@@ -241,6 +246,8 @@ public sealed class DomainContractTests
         Assert.Contains("'beacons' is registered twice", twice.Message, StringComparison.Ordinal);
 
         InvalidOperationException clash = Assert.Throws<InvalidOperationException>(() => TalesDomains.Build([new Imposter()]));
+        InvalidOperationException builtIn = Assert.Throws<InvalidOperationException>(() => TalesDomains.Build([new Imposter(sectionId: "imposter", renderer: "vdtm")]));
+        Assert.Contains("'vdtm' is built in", builtIn.Message, StringComparison.Ordinal);
         Assert.Contains("vault", clash.Message, StringComparison.Ordinal);
 
         DomainRegistry clocked = TalesDomains.Build([new Imposter(sectionId: "imposter"), new BeaconDomain()]);
@@ -283,8 +290,8 @@ public sealed class DomainContractTests
         return root.ToJsonString();
     }
 
-    /// <summary>A domain that registers the vault's section again, or clock steps around the beacons'.</summary>
-    private sealed class Imposter(string sectionId = "vault") : ITalesDomain
+    /// <summary>A domain that registers the vault's section again, a built-in renderer kind, or clock steps around the beacons'.</summary>
+    private sealed class Imposter(string sectionId = "vault", string? renderer = null) : ITalesDomain
     {
         public string Id => "imposter";
 
@@ -293,6 +300,11 @@ public sealed class DomainContractTests
         public void Register(DomainRegistration domain)
         {
             domain.StateSection(new EmptySection(sectionId));
+            if (renderer is not null)
+            {
+                domain.RendererKind(new RendererKind(renderer, RendererSubject.Figure, "Clashes."));
+            }
+
             domain.ClockStep(new ClockStep(ClockPhase.Events, "imposter.events", (context, tick) => { }));
             domain.ClockStep(new ClockStep(ClockPhase.Input, "imposter.input", (context, tick) => { }));
         }

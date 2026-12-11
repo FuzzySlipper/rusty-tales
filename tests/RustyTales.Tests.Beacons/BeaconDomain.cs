@@ -5,13 +5,14 @@ using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Generation;
 using RustyTales.Kernel.Modules;
 using RustyTales.Sdk;
+using RustyTales.Sdk.Presentation;
 
 namespace RustyTales.Tests.Beacons;
 
 /// <summary>
 /// Signal beacons: a definition type, a text command that lights one (and
 /// every beacon it links to), a fact, a versioned state section, a projection
-/// slice, a clock step and a generator step. It knows nothing of parties,
+/// slice, a clock step, a generator step and a figure renderer kind. It knows nothing of parties,
 /// grids, characters or events.
 /// </summary>
 public sealed class BeaconDomain : ITalesDomain
@@ -75,6 +76,7 @@ public sealed class BeaconDomain : ITalesDomain
         domain.ProjectionSlice(new ProjectionSlice("beacons", context =>
             new JsonArray(context.State.Get(Section).Lit.Order(StringComparer.Ordinal).Select(id => (JsonNode)id).ToArray())));
         domain.ClockStep(new ClockStep(ClockPhase.Effects, "beacons.smoulder", (context, tick) => { }));
+        domain.RendererKind(new RendererKind("beacon_flame", RendererSubject.Figure, "A beacon's flame, drawn as particles over a model."));
         domain.GeneratorStep(new GeneratorStep(Ring, layer =>
         {
             GenTerrain terrain = layer.Terrain("terrain");
