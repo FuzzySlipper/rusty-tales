@@ -403,7 +403,7 @@ public sealed class TimeWorldAndCellConditionTests
         runner.Begin(DeterministicRandom.Shared);
 
         // Step 0: phase = floor(0/4) % 3 == 0 -> moongate prop hidden, stepping on [1,0] does not trigger.
-        Assert.False(runner.IsCellPropVisible(plains, 0));
+        Assert.False(runner.Grid.IsCellPropVisible(plains, 0));
         List<PlayFact> step1 = runner.Execute("east", DeterministicRandom.Shared); // steps = 1, at [1,0]
         Assert.Equal(1, state.ElapsedSteps);
         Assert.Equal("plains", state.Area.Id);
@@ -418,19 +418,19 @@ public sealed class TimeWorldAndCellConditionTests
         // Step 3 onto [1,0] (still phase 0) -> no gate yet.
         runner.Execute("west", DeterministicRandom.Shared); // steps = 3, at [1,0]
         Assert.Equal("plains", state.Area.Id);
-        Assert.False(runner.IsCellPropVisible(plains, 0));
+        Assert.False(runner.Grid.IsCellPropVisible(plains, 0));
 
         // Step 4 west to [0,0]: now campaign.steps == 4 -> phase = floor(4/4) % 3 == 1!
         // Moongate prop becomes visible!
         runner.Execute("west", DeterministicRandom.Shared); // steps = 4, at [0,0]
         Assert.Equal(4, state.ElapsedSteps);
-        Assert.True(runner.IsCellPropVisible(plains, 0));
+        Assert.True(runner.Grid.IsCellPropVisible(plains, 0));
 
         // Combining prop.hidden with prop.when: setting suppress_gate hides it even while when is true.
         state.Variables["suppress_gate"] = Value.Of(true);
-        Assert.False(runner.IsCellPropVisible(plains, 0));
+        Assert.False(runner.Grid.IsCellPropVisible(plains, 0));
         state.Variables["suppress_gate"] = Value.Of(false);
-        Assert.True(runner.IsCellPropVisible(plains, 0));
+        Assert.True(runner.Grid.IsCellPropVisible(plains, 0));
 
         // Verify campaign.var.steps/days do NOT collide with campaign.steps/days!
         List<PlayFact> varCheck = runner.Execute("south", DeterministicRandom.Shared); // steps = 5, at [0,1]
@@ -445,7 +445,7 @@ public sealed class TimeWorldAndCellConditionTests
         Assert.Equal(5, reloaded.ElapsedSteps);
 
         CampaignRunner resumed = new(rules, reloaded);
-        Assert.True(resumed.IsCellPropVisible(plains, 0));
+        Assert.True(resumed.Grid.IsCellPropVisible(plains, 0));
         resumed.Execute("north", DeterministicRandom.Shared); // steps = 6, at [0,0]
         List<PlayFact> toSouth = resumed.Execute("east", DeterministicRandom.Shared); // steps = 7, at [1,0]
         Assert.Equal("south_isle", reloaded.Area.Id);
@@ -480,10 +480,10 @@ public sealed class TimeWorldAndCellConditionTests
         Assert.DoesNotContain(secondEntry.OfType<TextFact>(), f => f.Text.Contains("recognizes the Moon Key", StringComparison.Ordinal));
 
         // Verify campaign.days advances via rest at [3,0] and unlocks dawn prop/event at [4,0].
-        Assert.False(shrineRunner.IsCellPropVisible(plains, 3)); // cell index 3 is [4,0], days == 0
+        Assert.False(shrineRunner.Grid.IsCellPropVisible(plains, 3)); // cell index 3 is [4,0], days == 0
         shrineRunner.Execute("east", DeterministicRandom.Shared); // [3,0] -> camp_rest (+1 day)
         Assert.Equal(1m, shrineState.ElapsedDays);
-        Assert.True(shrineRunner.IsCellPropVisible(plains, 3));
+        Assert.True(shrineRunner.Grid.IsCellPropVisible(plains, 3));
 
         List<PlayFact> dawn = shrineRunner.Execute("east", DeterministicRandom.Shared); // [4,0] -> dawn_omen
         Assert.True(shrineState.Variables["dawn_seen"].Boolean);
@@ -615,11 +615,11 @@ public sealed class TimeWorldAndCellConditionTests
         runner.Begin(DeterministicRandom.Shared);
 
         // Steps = 0 (even): prop visible.
-        Assert.True(runner.IsCellPropVisible(hall, 0));
+        Assert.True(runner.Grid.IsCellPropVisible(hall, 0));
 
         // Step 1 (odd) onto [1,0]: prop hidden, chime does not fire.
         List<PlayFact> oddStep = runner.Execute("east", DeterministicRandom.Shared);
-        Assert.False(runner.IsCellPropVisible(hall, 0));
+        Assert.False(runner.Grid.IsCellPropVisible(hall, 0));
         Assert.DoesNotContain(oddStep.OfType<TextFact>(), f => f.Text.Contains("bell chimes", StringComparison.Ordinal));
 
         // Step 2 (even) back to [0,0], Step 3 (odd) to [1,0] (no chime), Step 4 (even) back, wait:
@@ -628,7 +628,7 @@ public sealed class TimeWorldAndCellConditionTests
         state.Y = 0;
         state.ElapsedSteps = 1;
         List<PlayFact> evenStep = runner.Execute("east", DeterministicRandom.Shared); // steps = 2
-        Assert.True(runner.IsCellPropVisible(hall, 0));
+        Assert.True(runner.Grid.IsCellPropVisible(hall, 0));
         Assert.Contains(evenStep.OfType<TextFact>(), f => f.Text.Contains("bell chimes", StringComparison.Ordinal));
 
         // Verify CLI schema output documents campaign.steps, campaign.days, %, and cell/prop when.

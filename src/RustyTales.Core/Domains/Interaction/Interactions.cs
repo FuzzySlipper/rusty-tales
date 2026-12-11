@@ -30,7 +30,7 @@ public sealed class Interactions(CampaignRunner runner)
         string facingName = Facings.Name(State.Facing);
         List<AvailableInteraction> list = [];
 
-        if (runner.CellOf(area, px, py) is (JsonElement cell, int cellIndex))
+        if (runner.Grid.CellOf(area, px, py) is (JsonElement cell, int cellIndex))
         {
             ResolvedCellPrefab? prefab = runner.Prefabs.ResolveCellPrefab(area, cellIndex);
             bool hasCellInteract = cell.TryGetProperty("interact", out JsonElement cellInteract) && cellInteract.GetBoolean()
@@ -120,7 +120,7 @@ public sealed class Interactions(CampaignRunner runner)
         string facingName = Facings.Name(targetFacing);
         bool activated = false;
 
-        if (runner.CellOf(area, px, py) is (JsonElement cell, int cellIndex))
+        if (runner.Grid.CellOf(area, px, py) is (JsonElement cell, int cellIndex))
         {
             ResolvedCellPrefab? prefab = runner.Prefabs.ResolveCellPrefab(area, cellIndex);
             bool hasCellInteract = cell.TryGetProperty("interact", out JsonElement cellInteract) && cellInteract.GetBoolean()
@@ -235,7 +235,7 @@ public sealed class Interactions(CampaignRunner runner)
         }
 
         Definition targetArea = Rules.Reference(area, $"{path}.area");
-        AreaMap targetMap = runner.Map(targetArea);
+        AreaMap targetMap = runner.Grid.Map(targetArea);
         int destX;
         int destY;
         Facing destFacing;
@@ -260,7 +260,7 @@ public sealed class Interactions(CampaignRunner runner)
         }
 
         if (Rules.AreaTilemaps.TryGetValue(targetArea, out ResolvedTilemap? targetTilemap)
-            && !runner.IsTilemapCellPassable(targetArea, targetTilemap, destX, destY, out TileGlyph? blocker))
+            && !runner.Grid.IsTilemapCellPassable(targetArea, targetTilemap, destX, destY, out TileGlyph? blocker))
         {
             facts.Add(new RefusedFact(blocker is not null
                 ? $"the {blocker.Name} blocks passage {sideName} into {targetArea.Name}."
@@ -286,13 +286,13 @@ public sealed class Interactions(CampaignRunner runner)
         runner.SnapScheduledActors(targetArea);
         runner.InitializeHostileActors(targetArea, dice);
 
-        if (runner.CellFlag(targetArea, destX, destY, "spinner"))
+        if (runner.Grid.CellFlag(targetArea, destX, destY, "spinner"))
         {
             State.Facing = (Facing)(dice.Roll(1, 4) - 1);
         }
 
         facts.Add(new ArrivedFact(targetArea.Name, destX, destY, State.Facing));
-        runner.CompleteMovementStep(dice, facts);
+        runner.Grid.CompleteMovementStep(dice, facts);
         return true;
     }
 }

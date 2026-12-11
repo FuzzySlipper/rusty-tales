@@ -41,7 +41,6 @@ public sealed partial class CampaignRunner
 
     private readonly CampaignState _state;
     private RuleSet _rules;
-    private readonly Dictionary<Definition, AreaMap> _maps = [];
     private ISpatialWorld? _world;
 
     /// <summary>
@@ -173,7 +172,7 @@ public sealed partial class CampaignRunner
         }
 
         JsonElement entry = area.Json.GetProperty("entries").GetProperty(campaign.Json.GetProperty("start").GetProperty("entry").GetString()!);
-        PlaceAt(state, area, entry);
+        GridExploration.PlaceAt(state, area, entry);
         Puzzles.SeedFloorItems(rules, state);
         return state;
     }
@@ -343,12 +342,12 @@ public sealed partial class CampaignRunner
             switch (verb)
             {
                 case "forward" or "back" when words.Length == 1:
-                    Move(verb == "forward" ? _state.Facing : Facings.Turn(_state.Facing, 2), dice, facts);
+                    Grid.Move(verb == "forward" ? _state.Facing : Facings.Turn(_state.Facing, 2), dice, facts);
                     break;
                 case "north" or "east" or "south" or "west" when words.Length == 1:
                     Facings.TryParse(verb, out Facing cardinal);
                     _state.Facing = cardinal;
-                    Move(cardinal, dice, facts);
+                    Grid.Move(cardinal, dice, facts);
                     break;
                 case "left" or "right" or "around" when words.Length == 1:
                     _state.Facing = Facings.Turn(_state.Facing, verb == "left" ? -1 : verb == "right" ? 1 : 2);
@@ -423,7 +422,7 @@ public sealed partial class CampaignRunner
                     }
                     break;
                 case "look" when words.Length == 1:
-                    facts.Add(Look());
+                    facts.Add(Grid.Look());
                     break;
                 case "look":
                     if (!AreaObjects.TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
@@ -433,23 +432,23 @@ public sealed partial class CampaignRunner
 
                     break;
                 case "inspect" when words.Length == 1:
-                    (int aheadX, int aheadY) = Map(_state.Area).StepFrom(_state.X, _state.Y, _state.Facing);
-                    InspectCell(aheadX, aheadY, facts);
+                    (int aheadX, int aheadY) = Grid.Map(_state.Area).StepFrom(_state.X, _state.Y, _state.Facing);
+                    Grid.InspectCell(aheadX, aheadY, facts);
                     break;
-                case "inspect" when words.Length == 2 && TryParseInspectDirection(words[1], _state.Facing, out Facing? inspectDir):
+                case "inspect" when words.Length == 2 && GridExploration.TryParseInspectDirection(words[1], _state.Facing, out Facing? inspectDir):
                     if (inspectDir is Facing resolvedDir)
                     {
-                        (int dirX, int dirY) = Map(_state.Area).StepFrom(_state.X, _state.Y, resolvedDir);
-                        InspectCell(dirX, dirY, facts);
+                        (int dirX, int dirY) = Grid.Map(_state.Area).StepFrom(_state.X, _state.Y, resolvedDir);
+                        Grid.InspectCell(dirX, dirY, facts);
                     }
                     else
                     {
-                        InspectCell(_state.X, _state.Y, facts);
+                        Grid.InspectCell(_state.X, _state.Y, facts);
                     }
 
                     break;
                 case "inspect" when words.Length == 3 && int.TryParse(words[1], out int inspectX) && int.TryParse(words[2], out int inspectY):
-                    InspectCell(inspectX, inspectY, facts);
+                    Grid.InspectCell(inspectX, inspectY, facts);
                     break;
                 case "inspect":
                     facts.Add(new RefusedFact("Usage: inspect [north|east|south|west|forward|back|left|right|here | <x> <y>]."));
@@ -544,7 +543,7 @@ public sealed partial class CampaignRunner
     }
 
     /// <summary>Checks the current area's (or cell zone's) step-based wandering encounter policy.</summary>
-    private void RollWandering(DiceRoller dice, List<PlayFact> facts)
+    internal void RollWandering(DiceRoller dice, List<PlayFact> facts)
     {
         Definition area = _state.Area;
         if (!area.Json.TryGetProperty("wandering", out JsonElement basePolicy))
@@ -552,7 +551,7 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        string? zone = CellOf(area, _state.X, _state.Y) is (JsonElement cell, _)
+        string? zone = Grid.CellOf(area, _state.X, _state.Y) is (JsonElement cell, _)
             && cell.TryGetProperty("zone", out JsonElement zoneEl)
             && zoneEl.ValueKind == JsonValueKind.String
             ? zoneEl.GetString()

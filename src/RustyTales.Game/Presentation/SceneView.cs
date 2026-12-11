@@ -311,7 +311,7 @@ internal sealed class SceneView : IDisposable
             else if (session.Screen == Screen.Play)
             {
                 _showingArea = true;
-                bool dark = runner.IsDarkAtParty();
+                bool dark = runner.Grid.IsDarkAtParty();
                 AreaLighting lighting = runner.Lighting.EvaluateLighting(state.Area);
                 AreaSky sky = runner.Lighting.EvaluateSky(state.Area);
                 bool isOverhead = AutoTiler.ViewOf(state.Area) == "overhead" && rules.AreaTilemaps.ContainsKey(state.Area);
@@ -726,7 +726,7 @@ internal sealed class SceneView : IDisposable
 
     private void ShowPartyLeader(RuleSet rules, ModuleSet set, CampaignRunner runner, CampaignState state, List<AppearanceFact> facts, List<MeshJointAttachment> jointAttachments)
     {
-        Definition? overrideSheet = runner.ActivePartySprite();
+        Definition? overrideSheet = runner.Grid.ActivePartySprite();
         FigureDress? dress = overrideSheet is null && state.Party.FirstOrDefault() is Character leader
             ? CharacterFigure.Dress(rules, leader)
             : null;
@@ -943,7 +943,7 @@ internal sealed class SceneView : IDisposable
 
     /// <summary>The ground's height in world units under world point (x, z) of the area showing, as its spatial world says; 0 with no area showing.</summary>
     private float GroundUnder(float x, float z) =>
-        _groundArea is { } shown ? (float)shown.Runner.GroundAt(shown.Area, x - 0.5, z - 0.5) * _layout.CellSize : 0f;
+        _groundArea is { } shown ? (float)shown.Runner.Grid.GroundAt(shown.Area, x - 0.5, z - 0.5) * _layout.CellSize : 0f;
 
     /// <summary>A figure for an area's prop or actor: turned to the camera, and lifted a hair off the tiles from above.</summary>
     private IFigure? AreaFigure(RuleSet rules, ModuleSet set, Definition asset, bool overhead)
@@ -1005,7 +1005,7 @@ internal sealed class SceneView : IDisposable
         {
             bool visible = prop.IsAreaObject
                 ? runner.AreaObjects.IsObjectPropVisible(area, prop.CellIndex)
-                : runner.IsCellPropVisible(area, prop.CellIndex);
+                : runner.Grid.IsCellPropVisible(area, prop.CellIndex);
             bool there = !dark && visible && runner.Lighting.IsCellVisible(prop.X, prop.Y, lighting);
             prop.Figure.Emit(there, facts);
         }

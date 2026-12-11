@@ -60,10 +60,10 @@ public sealed class TerrainAreaTests
         Assert.Equal(1UL << 2, terrain.Vegetation.Single(growth => growth.Id == "pines").Grounds);
 
         // A cell's centre stands on the terrain's height there, in cells; between cells the ground runs on smoothly.
-        double road = runner.GroundAt(downs, 1, 4);
+        double road = runner.Grid.GroundAt(downs, 1, 4);
         Assert.Equal(terrain.HeightAt(7.5, 22.5) / 5, road, 6);
-        Assert.Equal(terrain.HeightAt(10, 22.5) / 5, runner.GroundAt(downs, 1.5, 4), 6);
-        double mound = runner.GroundAt(downs, 10, 2);
+        Assert.Equal(terrain.HeightAt(10, 22.5) / 5, runner.Grid.GroundAt(downs, 1.5, 4), 6);
+        double mound = runner.Grid.GroundAt(downs, 10, 2);
         Assert.True(mound > road + 0.5, $"The barrow mound ({mound} cells) stands above the road ({road}).");
 
         // The walk is the map's: along the road and into the barrow, the ground changing nothing.
@@ -73,7 +73,7 @@ public sealed class TerrainAreaTests
         }
 
         Assert.Equal("ultima-vale:barrow", runner.State.Area.QualifiedId);
-        Assert.Equal(0, runner.GroundAt(runner.State.Area, 1, 0));
+        Assert.Equal(0, runner.Grid.GroundAt(runner.State.Area, 1, 0));
     }
 
     [Theory]

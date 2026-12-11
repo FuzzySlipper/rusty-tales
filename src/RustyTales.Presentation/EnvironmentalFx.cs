@@ -84,8 +84,8 @@ public sealed class EnvironmentalFx : IDisposable
             bool visible = instance.Kind switch
             {
                 InstanceKind.AreaAmbient => true,
-                InstanceKind.CellFx => !dark && runner.IsCellFxVisible(area, instance.CellIndex, instance.FxIndex) && runner.Lighting.IsCellVisible(instance.CellX, instance.CellY, lighting),
-                InstanceKind.PropFx => !dark && runner.IsCellPropVisible(area, instance.CellIndex) && runner.Lighting.IsCellVisible(instance.CellX, instance.CellY, lighting),
+                InstanceKind.CellFx => !dark && runner.Grid.IsCellFxVisible(area, instance.CellIndex, instance.FxIndex) && runner.Lighting.IsCellVisible(instance.CellX, instance.CellY, lighting),
+                InstanceKind.PropFx => !dark && runner.Grid.IsCellPropVisible(area, instance.CellIndex) && runner.Lighting.IsCellVisible(instance.CellX, instance.CellY, lighting),
                 _ => false,
             };
 

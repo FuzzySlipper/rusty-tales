@@ -84,7 +84,7 @@ public sealed class AreaObjects(CampaignRunner runner)
     /// </summary>
     public IReadOnlyList<ActiveAreaObject> ObjectsInReach()
     {
-        if (runner.IsDarkAtParty())
+        if (runner.Grid.IsDarkAtParty())
         {
             return [];
         }
@@ -121,7 +121,7 @@ public sealed class AreaObjects(CampaignRunner runner)
     /// </summary>
     public IReadOnlyList<ActiveAreaObject> VisibleObjects()
     {
-        if (runner.IsDarkAtParty())
+        if (runner.Grid.IsDarkAtParty())
         {
             return [];
         }
@@ -158,7 +158,7 @@ public sealed class AreaObjects(CampaignRunner runner)
             return [];
         }
 
-        AreaMap map = runner.Map(area);
+        AreaMap map = runner.Grid.Map(area);
         List<AreaObjectEntry> result = [];
         int index = 0;
         foreach (JsonElement obj in objects.EnumerateArray())
@@ -178,7 +178,7 @@ public sealed class AreaObjects(CampaignRunner runner)
             if (!inReach && CampaignRunner.Distance(ox, oy, State.X, State.Y) == 1)
             {
                 Facing dir = DirectionFromTo(State.X, State.Y, ox, oy);
-                if (runner.EdgeFor(map, State.X, State.Y, dir) == Edge.Open)
+                if (runner.Grid.EdgeFor(map, State.X, State.Y, dir) == Edge.Open)
                 {
                     inReach = true;
                     direction = dir;
@@ -516,7 +516,7 @@ public sealed class AreaObjects(CampaignRunner runner)
     /// </summary>
     internal bool TryExecuteVerbNoun(string rawCommand, DiceRoller dice, List<PlayFact> facts, bool reportNearMiss)
     {
-        if (runner.IsAwaitingInput() || State.Party.Count == 0 || runner.IsDarkAtParty())
+        if (runner.IsAwaitingInput() || State.Party.Count == 0 || runner.Grid.IsDarkAtParty())
         {
             return false;
         }
@@ -562,7 +562,7 @@ public sealed class AreaObjects(CampaignRunner runner)
     /// </summary>
     internal bool CanAutoCloseAskForGive(string rawCommand)
     {
-        if (State.Party.Count == 0 || runner.IsDarkAtParty())
+        if (State.Party.Count == 0 || runner.Grid.IsDarkAtParty())
         {
             return false;
         }
@@ -1130,7 +1130,7 @@ public sealed class AreaObjects(CampaignRunner runner)
 
     internal bool TryCastObjectSpell(Definition spell, int? requestedMember, string targetName, DiceRoller dice, List<PlayFact> facts)
     {
-        if (runner.IsAntiMagicAtParty())
+        if (runner.Grid.IsAntiMagicAtParty())
         {
             facts.Add(new RefusedFact("magic fails here: this place is an anti-magic zone."));
             return false;

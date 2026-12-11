@@ -330,7 +330,7 @@ public sealed class Puzzles(CampaignRunner runner)
 
         // Trace flight path before committing item removal / turn lifecycle.
         Definition landArea = State.Area;
-        AreaMap map = runner.Map(landArea);
+        AreaMap map = runner.Grid.Map(landArea);
         int cx = State.X;
         int cy = State.Y;
         bool hitWall = false;
@@ -341,7 +341,7 @@ public sealed class Puzzles(CampaignRunner runner)
         for (int step = 0; step < MaxThrowDistance; step++)
         {
             Edge rawEdge = map.EdgeOf(cx, cy, direction);
-            Edge effectiveEdge = AreaMap.EffectiveEdge(runner.EdgeFor(map, cx, cy, direction), direction);
+            Edge effectiveEdge = AreaMap.EffectiveEdge(runner.Grid.EdgeFor(map, cx, cy, direction), direction);
             if (rawEdge == Edge.Illusory && effectiveEdge == Edge.Illusory)
             {
                 crossedIllusions.Add(State.EdgeKey(landArea, new AreaEdge(cx, cy, direction)));
@@ -360,7 +360,7 @@ public sealed class Puzzles(CampaignRunner runner)
             }
 
             if (Rules.AreaTilemaps.TryGetValue(landArea, out ResolvedTilemap? tilemap)
-                && !runner.IsTilemapCellPassable(landArea, tilemap, nx, ny, out _))
+                && !runner.Grid.IsTilemapCellPassable(landArea, tilemap, nx, ny, out _))
             {
                 hitWall = true;
                 break;
@@ -761,7 +761,7 @@ public sealed class Puzzles(CampaignRunner runner)
     {
         string cellKey = State.CellKey(area, cx, cy);
         State.OpenedCells.Remove(cellKey);
-        if (runner.IsTilemapCellConditional(area, cx, cy) || runner.IsTilemapCellPassableWithoutOverrides(area, cx, cy))
+        if (runner.Grid.IsTilemapCellConditional(area, cx, cy) || runner.Grid.IsTilemapCellPassableWithoutOverrides(area, cx, cy))
         {
             State.ClosedCells.Add(cellKey);
         }
@@ -792,8 +792,8 @@ public sealed class Puzzles(CampaignRunner runner)
                 int cx = cell[0].GetInt32();
                 int cy = cell[1].GetInt32();
                 string cellKey = State.CellKey(area, cx, cy);
-                bool conditional = runner.IsTilemapCellConditional(area, cx, cy);
-                bool defaultPassable = runner.IsTilemapCellPassableWithoutOverrides(area, cx, cy);
+                bool conditional = runner.Grid.IsTilemapCellConditional(area, cx, cy);
+                bool defaultPassable = runner.Grid.IsTilemapCellPassableWithoutOverrides(area, cx, cy);
                 bool currentlyOpen = !State.ClosedCells.Contains(cellKey)
                     && (State.OpenedCells.Contains(cellKey) || defaultPassable);
                 if (currentlyOpen)
@@ -852,7 +852,7 @@ public sealed class Puzzles(CampaignRunner runner)
     /// <summary>Returns the currently open vertical pit at <c>(x, y)</c> in <paramref name="area"/>, or null if none or closed.</summary>
     public ActivePitInfo? ActivePitAt(Definition area, int x, int y)
     {
-        if (runner.CellOf(area, x, y) is not (JsonElement cell, int cellIndex)
+        if (runner.Grid.CellOf(area, x, y) is not (JsonElement cell, int cellIndex)
             || !cell.TryGetProperty("pit", out JsonElement pit))
         {
             return null;

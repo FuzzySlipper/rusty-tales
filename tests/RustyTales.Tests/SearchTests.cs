@@ -44,7 +44,7 @@ public sealed class SearchTests
         List<PlayFact> facts = host.Call(engine => runner.Execute("search", new EngineRandom(engine.Random)));
         SearchFact result = Assert.Single(facts.OfType<SearchFact>());
         Assert.True(result.Found);
-        AreaMap playerMap = runner.PlayerMap(hall);
+        AreaMap playerMap = runner.Grid.PlayerMap(hall);
         Assert.Equal(Edge.Door, playerMap.EdgeOf(0, 0, Facing.East));
 
         string json = SaveFile.ToJson(state, set);

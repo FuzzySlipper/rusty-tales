@@ -68,7 +68,7 @@ public sealed class OriginalRulesetExplorationTests
 
         facts = host.Call(engine => runner.Execute("search", new EngineRandom(engine.Random)));
         Assert.Contains(facts, fact => fact is SearchFact { Found: true });
-        Assert.Equal(Edge.Door, runner.PlayerMap(hall).EdgeOf(0, 0, Facing.East));
+        Assert.Equal(Edge.Door, runner.Grid.PlayerMap(hall).EdgeOf(0, 0, Facing.East));
 
         facts = host.Call(engine => runner.Execute("forward", new EngineRandom(engine.Random)));
         Assert.Contains(facts, fact => fact is VariableFact { Variable: "opened", Value.Boolean: true });
@@ -77,7 +77,7 @@ public sealed class OriginalRulesetExplorationTests
 
         facts = host.Call(engine => runner.Execute("pick", new EngineRandom(engine.Random)));
         Assert.Contains(facts, fact => fact is DoorFact { Method: "pick", Opened: true });
-        Assert.Equal(Edge.Open, runner.PlayerMap(hall).EdgeOf(1, 0, Facing.East));
+        Assert.Equal(Edge.Open, runner.Grid.PlayerMap(hall).EdgeOf(1, 0, Facing.East));
         Assert.Contains(host.Call(engine => runner.Execute("forward", new EngineRandom(engine.Random))), fact => fact is MovedFact { X: 2, Y: 0 });
 
         string json = SaveFile.ToJson(state, set);

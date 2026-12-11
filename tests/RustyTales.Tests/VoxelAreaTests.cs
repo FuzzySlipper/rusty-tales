@@ -40,7 +40,7 @@ public sealed class VoxelAreaTests
         Definition area = runner.State.Area;
         Assert.Equal("wizardry-delve:ossuary", area.QualifiedId);
 
-        AreaMap map = runner.PlayerMap(area);
+        AreaMap map = runner.Grid.PlayerMap(area);
         AreaVoxels voxels = AreaVoxels.Read(area, "wizardry-art:catacomb_surfaces", map.Width, map.Height);
         Assert.Equal(8, voxels.Resolution);
         Assert.Equal(0.5f, voxels.EyeHeightInCells);
@@ -49,7 +49,7 @@ public sealed class VoxelAreaTests
         Assert.Equal(1.5f / 8, voxels.GroundAt(2.5f, 1.5f), 4);
         Assert.True(voxels.GroundAt(2.9f, 1.5f) > voxels.GroundAt(2.1f, 1.5f), "The west ramp rises east.");
 
-        Dictionary<(int X, int Y, int Z), VoxelBlock> built = VoxelArchitecture.Build(voxels, map, runner.Map(area), sky: false);
+        Dictionary<(int X, int Y, int Z), VoxelBlock> built = VoxelArchitecture.Build(voxels, map, runner.Grid.Map(area), sky: false);
 
         // The bone gate on cell (5, 1)'s east edge stands as planks to door_height, stone above it.
         (int X, int Z) gate = ((6 * 8) - 1, (1 * 8) + 4);
@@ -72,7 +72,7 @@ public sealed class VoxelAreaTests
 
         // Opened, the gate is an arch: the planks go and the lintel stays.
         runner.State.OpenedDoors.Add(runner.State.EdgeKey(area, new AreaEdge(5, 1, Facing.East)));
-        Dictionary<(int X, int Y, int Z), VoxelBlock> opened = VoxelArchitecture.Build(voxels, runner.PlayerMap(area), runner.Map(area), sky: false);
+        Dictionary<(int X, int Y, int Z), VoxelBlock> opened = VoxelArchitecture.Build(voxels, runner.Grid.PlayerMap(area), runner.Grid.Map(area), sky: false);
         Assert.False(opened.ContainsKey((gate.X, 0, gate.Z)));
         Assert.Equal(new VoxelBlock("stone"), opened[(gate.X, 6, gate.Z)]);
     }

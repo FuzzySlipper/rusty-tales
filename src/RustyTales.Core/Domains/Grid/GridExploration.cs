@@ -2,7 +2,7 @@ using System.Text.Json;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
-using RustyTales.Core.Domains;
+using RustyTales.Core.Campaigns;
 using RustyTales.Core.Grids;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Clock;
@@ -12,17 +12,28 @@ using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
 using RustyTales.Sdk;
 
-namespace RustyTales.Core.Campaigns;
+namespace RustyTales.Core.Domains;
 
-public sealed partial class CampaignRunner
+/// <summary>
+/// Grid exploration over a running campaign (<see cref="GridWorldDomain"/>):
+/// moving a cell at a time, cell events and tile step effects, look and
+/// inspect, passability, cell flags and visibility, and the area maps.
+/// </summary>
+public sealed class GridExploration(CampaignRunner runner)
 {
+    private readonly Dictionary<Definition, AreaMap> _maps = [];
+
+    private CampaignState State => runner.State;
+
+    private RuleSet Rules => runner.Rules;
+
     /// <summary>Whether the party's current cell is pitch dark and no party member has a "light"-tagged condition or equipped item.</summary>
-    public bool IsDarkAtParty() => CellFlag(_state.Area, _state.X, _state.Y, "darkness") && !HasPartyTag("light");
+    public bool IsDarkAtParty() => CellFlag(State.Area, State.X, State.Y, "darkness") && !runner.HasPartyTag("light");
 
     /// <summary>Whether the party's current cell is an anti-magic zone.</summary>
-    public bool IsAntiMagicAtParty() => CellFlag(_state.Area, _state.X, _state.Y, "antimagic");
+    public bool IsAntiMagicAtParty() => CellFlag(State.Area, State.X, State.Y, "antimagic");
 
-    private static bool TryParseInspectDirection(string raw, Facing facing, out Facing? direction)
+    internal static bool TryParseInspectDirection(string raw, Facing facing, out Facing? direction)
     {
         string token = raw.Trim().ToLowerInvariant();
         if (Facings.TryParse(token, out Facing cardinal))
@@ -61,24 +72,24 @@ public sealed partial class CampaignRunner
             && value.ValueKind == JsonValueKind.True;
     }
 
-    private void Move(Facing direction, DiceRoller dice, List<PlayFact> facts)
+    internal void Move(Facing direction, DiceRoller dice, List<PlayFact> facts)
     {
-        Definition area = _state.Area;
-        int startX = _state.X;
-        int startY = _state.Y;
+        Definition area = State.Area;
+        int startX = State.X;
+        int startY = State.Y;
         AreaMap map = Map(area);
-        Edge raw = map.EdgeOf(_state.X, _state.Y, direction);
-        Edge edge = AreaMap.EffectiveEdge(EdgeFor(map, _state.X, _state.Y, direction), direction);
-        if (raw == Edge.Door && edge == Edge.Door && !Doors.Open(direction, "move", dice, facts))
+        Edge raw = map.EdgeOf(State.X, State.Y, direction);
+        Edge edge = AreaMap.EffectiveEdge(EdgeFor(map, State.X, State.Y, direction), direction);
+        if (raw == Edge.Door && edge == Edge.Door && !runner.Doors.Open(direction, "move", dice, facts))
         {
             return;
         }
 
-        if (_state.Area != area
-            || _state.X != startX
-            || _state.Y != startY
-            || _state.Ended
-            || IsAwaitingInput())
+        if (State.Area != area
+            || State.X != startX
+            || State.Y != startY
+            || State.Ended
+            || runner.IsAwaitingInput())
         {
             return;
         }
@@ -87,10 +98,10 @@ public sealed partial class CampaignRunner
         if (edge is Edge.Wall or Edge.Secret)
         {
             if (edge == Edge.Wall
-                && _rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? blockedTilemap)
+                && Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? blockedTilemap)
                 && blockedTilemap.Tileset.HasConditionalPassability)
             {
-                (int bx, int by) = map.StepFrom(_state.X, _state.Y, direction);
+                (int bx, int by) = map.StepFrom(State.X, State.Y, direction);
                 if (map.Contains(bx, by)
                     && !IsTilemapCellPassable(area, blockedTilemap, bx, by, out TileGlyph? blockingGlyph)
                     && blockingGlyph?.PassableWhenPath is not null)
@@ -104,27 +115,27 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        (int x, int y) = map.StepFrom(_state.X, _state.Y, direction);
+        (int x, int y) = map.StepFrom(State.X, State.Y, direction);
         if (!map.Wrap && !map.Contains(x, y))
         {
-            if (Interactions.TryCrossSectorExit(area, direction, dice, facts))
+            if (runner.Interactions.TryCrossSectorExit(area, direction, dice, facts))
             {
                 return;
             }
 
-            facts.Add(new RefusedFact($"the edge of {_state.Area.Name} is {Facings.Name(direction)}."));
+            facts.Add(new RefusedFact($"the edge of {State.Area.Name} is {Facings.Name(direction)}."));
             return;
         }
 
         if (passedIllusory)
         {
-            _state.FoundIllusions.Add(_state.EdgeKey(area, new AreaEdge(_state.X, _state.Y, direction)));
+            State.FoundIllusions.Add(State.EdgeKey(area, new AreaEdge(State.X, State.Y, direction)));
             facts.Add(new TextFact("You pass straight through an illusory wall!"));
         }
 
         if (area.Json.TryGetProperty("map", out _)
-            && _rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? hybridTilemap)
-            && (hybridTilemap.Tileset.HasConditionalPassability || _state.HasOpenedCellsIn(area) || _state.HasClosedCellsIn(area))
+            && Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? hybridTilemap)
+            && (hybridTilemap.Tileset.HasConditionalPassability || State.HasOpenedCellsIn(area) || State.HasClosedCellsIn(area))
             && !IsTilemapCellPassable(area, hybridTilemap, x, y, out TileGlyph? hybridBlocker))
         {
             facts.Add(new RefusedFact(hybridBlocker?.PassableWhenPath is not null
@@ -133,7 +144,7 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        IReadOnlyList<ActiveActor> blockingActors = ActorsAt(_state.Area, x, y);
+        IReadOnlyList<ActiveActor> blockingActors = runner.ActorsAt(State.Area, x, y);
         if (blockingActors.Count > 0)
         {
             List<ActiveActor> hostilesBlocking = blockingActors
@@ -142,15 +153,15 @@ public sealed partial class CampaignRunner
             if (hostilesBlocking.Count > 0)
             {
                 string verb = hostilesBlocking.Count == 1 ? "blocks" : "block";
-                facts.Add(new RefusedFact($"{FormatActorNames(hostilesBlocking)} {verb} the way {Facings.Name(direction)}; use `attack 1 {hostilesBlocking[0].Id}`, `shoot`, `cast`, or `quick` to fight."));
+                facts.Add(new RefusedFact($"{CampaignRunner.ActorNames(hostilesBlocking)} {verb} the way {Facings.Name(direction)}; use `attack 1 {hostilesBlocking[0].Id}`, `shoot`, `cast`, or `quick` to fight."));
                 return;
             }
 
             ActiveActor? contactActor = blockingActors.FirstOrDefault(a => a.OnContact && a.Event is not null);
             if (contactActor is not null)
             {
-                Chain.Run(contactActor.Event!, dice, facts);
-                EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                runner.Chain.Run(contactActor.Event!, dice, facts);
+                runner.EnsureEmptyPartyWipeFallback(State.Area, dice, facts);
                 return;
             }
 
@@ -160,89 +171,89 @@ public sealed partial class CampaignRunner
             }
             else
             {
-                facts.Add(new RefusedFact($"{FormatActorNames(blockingActors)} are standing {Facings.Name(direction)}; use `talk <name>` to speak with them."));
+                facts.Add(new RefusedFact($"{CampaignRunner.ActorNames(blockingActors)} are standing {Facings.Name(direction)}; use `talk <name>` to speak with them."));
             }
 
             return;
         }
 
-        (_state.X, _state.Y) = (x, y);
-        _state.ElapsedSteps++;
-        _state.PendingLootTables.Clear();
-        ClearPresentation();
-        if (CellFlag(_state.Area, x, y, "spinner"))
+        (State.X, State.Y) = (x, y);
+        State.ElapsedSteps++;
+        State.PendingLootTables.Clear();
+        runner.ClearPresentation();
+        if (CellFlag(State.Area, x, y, "spinner"))
         {
-            _state.Facing = (Facing)(dice.Roll(1, 4) - 1);
+            State.Facing = (Facing)(dice.Roll(1, 4) - 1);
         }
 
-        facts.Add(new MovedFact(x, y, _state.Facing));
+        facts.Add(new MovedFact(x, y, State.Facing));
         CompleteMovementStep(dice, facts);
     }
 
     internal void CompleteMovementStep(DiceRoller dice, List<PlayFact> facts)
     {
-        Lighting.RecordExploredCells();
-        IReadOnlyList<StrandedCharacter> strandedHere = Tavern.StrandedHere();
+        runner.Lighting.RecordExploredCells();
+        IReadOnlyList<StrandedCharacter> strandedHere = runner.Tavern.StrandedHere();
         if (strandedHere.Count > 0)
         {
-            facts.Add(new StrandedFact(_state.Area.Name, _state.X, _state.Y, strandedHere.Select(entry => entry.Character.Name).ToList()));
+            facts.Add(new StrandedFact(State.Area.Name, State.X, State.Y, strandedHere.Select(entry => entry.Character.Name).ToList()));
         }
 
-        if (CellFlag(_state.Area, _state.X, _state.Y, "antimagic"))
+        if (CellFlag(State.Area, State.X, State.Y, "antimagic"))
         {
-            DispelAntiMagicConditions(facts);
+            runner.DispelAntiMagicConditions(facts);
         }
 
 
-        AdvanceStep(dice, facts);
-        Definition beforeStepArea = _state.Area;
-        int beforeStepX = _state.X;
-        int beforeStepY = _state.Y;
-        Puzzles.SyncWeightedTriggers(beforeStepArea, dice, facts);
-        bool steppedAway = _state.Area != beforeStepArea || _state.X != beforeStepX || _state.Y != beforeStepY;
-        bool fellInPit = !steppedAway && !_state.Ended && !IsAwaitingInput() && Puzzles.TryTriggerCellPit(dice, facts);
-        steppedAway = steppedAway || fellInPit || _state.Area != beforeStepArea || _state.X != beforeStepX || _state.Y != beforeStepY;
+        runner.AdvanceStep(dice, facts);
+        Definition beforeStepArea = State.Area;
+        int beforeStepX = State.X;
+        int beforeStepY = State.Y;
+        runner.Puzzles.SyncWeightedTriggers(beforeStepArea, dice, facts);
+        bool steppedAway = State.Area != beforeStepArea || State.X != beforeStepX || State.Y != beforeStepY;
+        bool fellInPit = !steppedAway && !State.Ended && !runner.IsAwaitingInput() && runner.Puzzles.TryTriggerCellPit(dice, facts);
+        steppedAway = steppedAway || fellInPit || State.Area != beforeStepArea || State.X != beforeStepX || State.Y != beforeStepY;
         if (!steppedAway)
         {
-            RunPeriodicStepEvents(dice, facts);
+            runner.RunPeriodicStepEvents(dice, facts);
         }
 
-        steppedAway = steppedAway || _state.Area != beforeStepArea || _state.X != beforeStepX || _state.Y != beforeStepY;
+        steppedAway = steppedAway || State.Area != beforeStepArea || State.X != beforeStepX || State.Y != beforeStepY;
         bool stepEventRan = !steppedAway && TriggerTileStepEffects(dice, facts);
-        steppedAway = steppedAway || _state.Area != beforeStepArea || _state.X != beforeStepX || _state.Y != beforeStepY;
-        bool floorTriggerEventRan = !steppedAway && TriggerAreaFloorTriggers(dice, facts);
-        steppedAway = steppedAway || _state.Area != beforeStepArea || _state.X != beforeStepX || _state.Y != beforeStepY;
+        steppedAway = steppedAway || State.Area != beforeStepArea || State.X != beforeStepX || State.Y != beforeStepY;
+        bool floorTriggerEventRan = !steppedAway && runner.TriggerAreaFloorTriggers(dice, facts);
+        steppedAway = steppedAway || State.Area != beforeStepArea || State.X != beforeStepX || State.Y != beforeStepY;
         bool triggered = !steppedAway
-            && !_state.Ended
-            && !IsAwaitingInput()
+            && !State.Ended
+            && !runner.IsAwaitingInput()
             && Trigger(dice, facts);
-        steppedAway = _state.Area != beforeStepArea || _state.X != beforeStepX || _state.Y != beforeStepY;
+        steppedAway = State.Area != beforeStepArea || State.X != beforeStepX || State.Y != beforeStepY;
         bool contactEventRan = false;
         if (!steppedAway
-            && !_state.Ended
-            && !IsAwaitingInput()
-            && _state.Area == beforeStepArea
-            && !EvaluateClock(_state.Area).RunsClock)
+            && !State.Ended
+            && !runner.IsAwaitingInput()
+            && State.Area == beforeStepArea
+            && !runner.EvaluateClock(State.Area).RunsClock)
         {
-            contactEventRan = AdvanceActors(dice, facts);
+            contactEventRan = runner.StepActors(dice, facts);
         }
 
-        steppedAway = _state.Area != beforeStepArea || _state.X != beforeStepX || _state.Y != beforeStepY;
+        steppedAway = State.Area != beforeStepArea || State.X != beforeStepX || State.Y != beforeStepY;
         if (!stepEventRan
             && !floorTriggerEventRan
             && !contactEventRan
             && !steppedAway
             && !triggered
-            && !_state.Ended
-            && !IsAwaitingInput())
+            && !State.Ended
+            && !runner.IsAwaitingInput())
         {
-            RollWandering(dice, facts);
+            runner.RollWandering(dice, facts);
         }
     }
 
     internal bool IsTilemapCellConditional(Definition area, int x, int y)
     {
-        if (!_rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap)
+        if (!Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap)
             || !tilemap.Tileset.HasConditionalPassability
             || x < 0 || y < 0 || x >= tilemap.Width || y >= tilemap.Height)
         {
@@ -263,7 +274,7 @@ public sealed partial class CampaignRunner
 
     internal bool IsTilemapCellPassableWithoutOverrides(Definition area, int x, int y)
     {
-        if (!_rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap))
+        if (!Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap))
         {
             return true;
         }
@@ -283,7 +294,7 @@ public sealed partial class CampaignRunner
 
             TileGlyph glyph = tilemap.Tileset.Tiles[tile.Glyph];
             bool passable = glyph.PassableWhenPath is string path
-                ? IsTrue(tilemap.Tileset.Definition, path)
+                ? runner.IsTrue(tilemap.Tileset.Definition, path)
                 : glyph.Passable;
             if (!passable)
             {
@@ -302,8 +313,8 @@ public sealed partial class CampaignRunner
             return false;
         }
 
-        string cellKey = _state.CellKey(area, x, y);
-        if (_state.ClosedCells.Contains(cellKey))
+        string cellKey = State.CellKey(area, x, y);
+        if (State.ClosedCells.Contains(cellKey))
         {
             for (int i = tilemap.Layers.Count - 1; i >= 0; i--)
             {
@@ -318,7 +329,7 @@ public sealed partial class CampaignRunner
             return false;
         }
 
-        if (_state.OpenedCells.Contains(cellKey))
+        if (State.OpenedCells.Contains(cellKey))
         {
             return true;
         }
@@ -333,7 +344,7 @@ public sealed partial class CampaignRunner
 
             TileGlyph glyph = tilemap.Tileset.Tiles[tile.Glyph];
             bool passable = glyph.PassableWhenPath is string path
-                ? IsTrue(tilemap.Tileset.Definition, path)
+                ? runner.IsTrue(tilemap.Tileset.Definition, path)
                 : glyph.Passable;
             if (!passable)
             {
@@ -347,28 +358,28 @@ public sealed partial class CampaignRunner
 
     private bool TriggerTileStepEffects(DiceRoller dice, List<PlayFact> facts)
     {
-        if (_state.Ended
-            || IsAwaitingInput()
-            || !_rules.AreaTilemaps.TryGetValue(_state.Area, out ResolvedTilemap? tilemap)
+        if (State.Ended
+            || runner.IsAwaitingInput()
+            || !Rules.AreaTilemaps.TryGetValue(State.Area, out ResolvedTilemap? tilemap)
             || !tilemap.Tileset.HasStepEffects)
         {
             return false;
         }
 
-        Definition enteredArea = _state.Area;
-        int enteredX = _state.X;
-        int enteredY = _state.Y;
+        Definition enteredArea = State.Area;
+        int enteredX = State.X;
+        int enteredY = State.Y;
         Definition tilesetDef = tilemap.Tileset.Definition;
         JsonElement tilesJson = tilesetDef.Json.GetProperty("tiles");
         bool ranEvent = false;
 
         for (int layerIndex = 0; layerIndex < tilemap.Layers.Count; layerIndex++)
         {
-            if (_state.Ended
-                || IsAwaitingInput()
-                || _state.Area != enteredArea
-                || _state.X != enteredX
-                || _state.Y != enteredY)
+            if (State.Ended
+                || runner.IsAwaitingInput()
+                || State.Area != enteredArea
+                || State.X != enteredX
+                || State.Y != enteredY)
             {
                 break;
             }
@@ -386,7 +397,7 @@ public sealed partial class CampaignRunner
             }
 
             JsonElement onStep = tilesJson.GetProperty(glyph.Glyph.ToString()).GetProperty("on_step");
-            if (onStep.TryGetProperty("when", out _) && !IsTrue(tilesetDef, $"{onStepPath}.when"))
+            if (onStep.TryGetProperty("when", out _) && !runner.IsTrue(tilesetDef, $"{onStepPath}.when"))
             {
                 continue;
             }
@@ -398,12 +409,12 @@ public sealed partial class CampaignRunner
 
             if (onStep.TryGetProperty("event", out _))
             {
-                Chain.Run(_rules.Reference(tilesetDef, $"{onStepPath}.event"), dice, facts);
+                runner.Chain.Run(Rules.Reference(tilesetDef, $"{onStepPath}.event"), dice, facts);
                 ranEvent = true;
                 continue;
             }
 
-            if (!onStep.TryGetProperty("operations", out JsonElement operations) || _state.Party.Count == 0)
+            if (!onStep.TryGetProperty("operations", out JsonElement operations) || State.Party.Count == 0)
             {
                 continue;
             }
@@ -413,9 +424,9 @@ public sealed partial class CampaignRunner
                 : "party";
             List<(Character Character, int Member)> recipients = memberMode switch
             {
-                "leader" => [(_state.Party[0], 1)],
+                "leader" => [(State.Party[0], 1)],
                 "random" => PickRandomMember(dice),
-                _ => _state.Party.Select((character, index) => (character, index + 1)).ToList(),
+                _ => State.Party.Select((character, index) => (character, index + 1)).ToList(),
             };
 
             foreach ((Character character, int member) in recipients)
@@ -424,12 +435,12 @@ public sealed partial class CampaignRunner
                 if (onStep.TryGetProperty("duration_days", out _))
                 {
                     Creature creature = character.ToCreature();
-                    Evaluator evaluator = new(_rules, dice);
-                    durationDays = Located(tilesetDef, $"{onStepPath}.duration_days", () =>
+                    Evaluator evaluator = new(Rules, dice);
+                    durationDays = CampaignRunner.Located(tilesetDef, $"{onStepPath}.duration_days", () =>
                     {
                         decimal days = evaluator.Evaluate(
-                            _rules.Expression(tilesetDef, $"{onStepPath}.duration_days"),
-                            Operations.Scope(creature)).Number;
+                            Rules.Expression(tilesetDef, $"{onStepPath}.duration_days"),
+                            runner.Operations.Scope(creature)).Number;
                         if (days < 0)
                         {
                             throw new ExpressionException("A tile step condition duration must be nonnegative campaign days.", 0);
@@ -443,12 +454,12 @@ public sealed partial class CampaignRunner
                 if (onStep.TryGetProperty("duration_steps", out _))
                 {
                     Creature creature = character.ToCreature();
-                    Evaluator evaluator = new(_rules, dice);
-                    durationSteps = Located(tilesetDef, $"{onStepPath}.duration_steps", () =>
+                    Evaluator evaluator = new(Rules, dice);
+                    durationSteps = CampaignRunner.Located(tilesetDef, $"{onStepPath}.duration_steps", () =>
                     {
                         decimal steps = evaluator.Evaluate(
-                            _rules.Expression(tilesetDef, $"{onStepPath}.duration_steps"),
-                            Operations.Scope(creature)).Number;
+                            Rules.Expression(tilesetDef, $"{onStepPath}.duration_steps"),
+                            runner.Operations.Scope(creature)).Number;
                         if (steps < 0)
                         {
                             throw new ExpressionException("A tile step duration must be nonnegative.", 0);
@@ -458,7 +469,7 @@ public sealed partial class CampaignRunner
                     });
                 }
 
-                Operations.Apply(tilesetDef, $"{onStepPath}.operations", operations, character, member, dice, facts, durationDays, durationSteps: durationSteps);
+                runner.Operations.Apply(tilesetDef, $"{onStepPath}.operations", operations, character, member, dice, facts, durationDays, durationSteps: durationSteps);
             }
         }
 
@@ -467,14 +478,14 @@ public sealed partial class CampaignRunner
 
     private List<(Character Character, int Member)> PickRandomMember(DiceRoller dice)
     {
-        int member = (int)dice.Roll(1, _state.Party.Count);
-        return [(_state.Party[member - 1], member)];
+        int member = (int)dice.Roll(1, State.Party.Count);
+        return [(State.Party[member - 1], member)];
     }
 
     /// <summary>Runs the event of the cell the party just entered, if its facing, guard and once-only rules allow.</summary>
     private bool Trigger(DiceRoller dice, List<PlayFact> facts)
     {
-        if (CellOf(_state.Area, _state.X, _state.Y) is not (JsonElement cell, int index) || !cell.TryGetProperty("event", out _))
+        if (CellOf(State.Area, State.X, State.Y) is not (JsonElement cell, int index) || !cell.TryGetProperty("event", out _))
         {
             return false;
         }
@@ -484,26 +495,26 @@ public sealed partial class CampaignRunner
             return false;
         }
 
-        if (cell.TryGetProperty("facing", out JsonElement facing) && facing.GetString() != Facings.Name(_state.Facing))
+        if (cell.TryGetProperty("facing", out JsonElement facing) && facing.GetString() != Facings.Name(State.Facing))
         {
             return false;
         }
 
-        if (cell.TryGetProperty("when", out _) && !IsTrue(_state.Area, $"$.cells[{index}].when"))
+        if (cell.TryGetProperty("when", out _) && !runner.IsTrue(State.Area, $"$.cells[{index}].when"))
         {
             return false;
         }
 
         if (cell.TryGetProperty("once", out JsonElement once) && once.GetBoolean())
         {
-            string key = $"{_state.Area.QualifiedId}@{_state.X},{_state.Y}";
-            if (!_state.Fired.Add(key))
+            string key = $"{State.Area.QualifiedId}@{State.X},{State.Y}";
+            if (!State.Fired.Add(key))
             {
                 return false;
             }
         }
 
-        Chain.Run(_rules.Reference(_state.Area, $"$.cells[{index}].event"), dice, facts);
+        runner.Chain.Run(Rules.Reference(State.Area, $"$.cells[{index}].event"), dice, facts);
         return true;
     }
 
@@ -516,7 +527,7 @@ public sealed partial class CampaignRunner
     /// in <paramref name="area"/>, as the spatial world says: a whole point is
     /// a cell's centre. 0 where the area's ground is flat.
     /// </summary>
-    public double GroundAt(Definition area, double x, double y) => World.Ground(new WorldPoint(area.QualifiedId, x, y));
+    public double GroundAt(Definition area, double x, double y) => runner.World.Ground(new WorldPoint(area.QualifiedId, x, y));
 
     internal static Cell? Coordinate(Definition owner, string path)
     {
@@ -546,12 +557,12 @@ public sealed partial class CampaignRunner
         }
 
         string path = $"$.cells[{cellIndex}].prop";
-        if (prop.TryGetProperty("hidden", out _) && IsTrue(area, $"{path}.hidden"))
+        if (prop.TryGetProperty("hidden", out _) && runner.IsTrue(area, $"{path}.hidden"))
         {
             return false;
         }
 
-        if (prop.TryGetProperty("when", out _) && !IsTrue(area, $"{path}.when"))
+        if (prop.TryGetProperty("when", out _) && !runner.IsTrue(area, $"{path}.when"))
         {
             return false;
         }
@@ -577,7 +588,7 @@ public sealed partial class CampaignRunner
         }
 
         JsonElement entry = list[fxIndex];
-        return !entry.TryGetProperty("when", out _) || IsTrue(area, $"$.cells[{cellIndex}].fx[{fxIndex}].when");
+        return !entry.TryGetProperty("when", out _) || runner.IsTrue(area, $"$.cells[{cellIndex}].fx[{fxIndex}].when");
     }
 
     /// <summary>Whether the spatial audio emitter at <c>area.cells[cellIndex].sounds[soundIndex]</c> is currently active.</summary>
@@ -595,22 +606,22 @@ public sealed partial class CampaignRunner
         }
 
         JsonElement entry = list[soundIndex];
-        return !entry.TryGetProperty("when", out _) || IsTrue(area, $"$.cells[{cellIndex}].sounds[{soundIndex}].when");
+        return !entry.TryGetProperty("when", out _) || runner.IsTrue(area, $"$.cells[{cellIndex}].sounds[{soundIndex}].when");
     }
 
-    private LookFact Look()
+    internal LookFact Look()
     {
-        string? zone = CellOf(_state.Area, _state.X, _state.Y) is (JsonElement cell, _) && cell.TryGetProperty("zone", out JsonElement found) ? found.GetString() : null;
+        string? zone = CellOf(State.Area, State.X, State.Y) is (JsonElement cell, _) && cell.TryGetProperty("zone", out JsonElement found) ? found.GetString() : null;
         if (IsDarkAtParty())
         {
-            return new LookFact(_state.Area.Name, _state.X, _state.Y, _state.Facing, [], zone, Dark: true);
+            return new LookFact(State.Area.Name, State.X, State.Y, State.Facing, [], zone, Dark: true);
         }
 
-        AreaMap map = Map(_state.Area);
+        AreaMap map = Map(State.Area);
         List<string> sides = [];
-        foreach (Facing side in new[] { _state.Facing, Facings.Turn(_state.Facing, 1), Facings.Turn(_state.Facing, 2), Facings.Turn(_state.Facing, 3) })
+        foreach (Facing side in new[] { State.Facing, Facings.Turn(State.Facing, 1), Facings.Turn(State.Facing, 2), Facings.Turn(State.Facing, 3) })
         {
-            string what = AreaMap.EffectiveEdge(EdgeFor(map, _state.X, _state.Y, side), side) switch
+            string what = AreaMap.EffectiveEdge(EdgeFor(map, State.X, State.Y, side), side) switch
             {
                 Edge.Wall or Edge.Secret or Edge.Illusory => "wall",
                 Edge.Door => "door",
@@ -619,17 +630,17 @@ public sealed partial class CampaignRunner
             sides.Add($"{Facings.Name(side)}: {what}");
         }
 
-        IReadOnlyList<StrandedCharacter> stranded = Tavern.StrandedHere();
+        IReadOnlyList<StrandedCharacter> stranded = runner.Tavern.StrandedHere();
         if (stranded.Count > 0)
         {
             sides.Add($"Stranded here: {string.Join(", ", stranded.Select(entry => entry.Character.Name))} (use recover)");
         }
 
-        AreaLighting lighting = Lighting.EvaluateLighting();
-        AreaMapVisibility mapVisibility = Lighting.EvaluateMapVisibility(_state.Area, lighting);
-        List<(ActiveActor Actor, Facing Direction)> nearbyActors = AdjacentActors()
+        AreaLighting lighting = runner.Lighting.EvaluateLighting();
+        AreaMapVisibility mapVisibility = runner.Lighting.EvaluateMapVisibility(State.Area, lighting);
+        List<(ActiveActor Actor, Facing Direction)> nearbyActors = runner.AdjacentActors()
             .Where(entry => entry.Actor.Event is not null
-                && Lighting.IsCellVisible(entry.Actor.X, entry.Actor.Y, lighting)
+                && runner.Lighting.IsCellVisible(entry.Actor.X, entry.Actor.Y, lighting)
                 && mapVisibility.IsVisible(entry.Actor.X, entry.Actor.Y))
             .ToList();
         if (nearbyActors.Count > 0)
@@ -637,15 +648,15 @@ public sealed partial class CampaignRunner
             sides.Add($"Nearby: {string.Join(", ", nearbyActors.Select(entry => $"{entry.Actor.Name} ({Facings.Name(entry.Direction)})"))} (use talk)");
         }
 
-        IReadOnlyList<VisibleHostile> hostiles = VisibleHostiles(_state.Area, lighting, mapVisibility);
+        IReadOnlyList<VisibleHostile> hostiles = runner.VisibleHostiles(State.Area, lighting, mapVisibility);
         if (hostiles.Count > 0)
         {
             sides.Add($"Hostiles: {string.Join(", ", hostiles.Select(h => h.AliveCount > 1 ? $"{h.Actor.Name} [{h.Actor.Id}] x{h.AliveCount} ({Facings.Name(h.Direction)}, {h.Distance}, {h.TotalHp}/{h.TotalMaxHp} {h.TrackName})" : $"{h.Actor.Name} [{h.Actor.Id}] ({Facings.Name(h.Direction)}, {h.Distance}, {h.LeadHp}/{h.LeadMaxHp} {h.TrackName})"))} (use attack, shoot, cast, or quick)");
         }
 
-        CampaignContext domains = new(this, null, []);
-        bool Visible(int x, int y) => Lighting.IsCellVisible(x, y, lighting) && mapVisibility.IsVisible(x, y);
-        foreach (Sight sight in _rules.Domains.Sights)
+        CampaignContext domains = new(runner, null, []);
+        bool Visible(int x, int y) => runner.Lighting.IsCellVisible(x, y, lighting) && mapVisibility.IsVisible(x, y);
+        foreach (Sight sight in Rules.Domains.Sights)
         {
             if (sight.Look(domains, Visible) is string line)
             {
@@ -653,33 +664,33 @@ public sealed partial class CampaignRunner
             }
         }
 
-        IReadOnlyList<AvailableInteraction> interactions = Interactions.AvailableInteractions();
+        IReadOnlyList<AvailableInteraction> interactions = runner.Interactions.AvailableInteractions();
         if (interactions.Count > 0)
         {
             sides.Add($"Here: {string.Join(", ", interactions.Select(i => i.Direction is Facing d ? $"{i.Label} ({Facings.Name(d)})" : i.Label))} (use read, press, or interact)");
         }
 
-        IReadOnlyList<ActiveAreaObject> objectsHere = AreaObjects.ObjectsInReach();
+        IReadOnlyList<ActiveAreaObject> objectsHere = runner.AreaObjects.ObjectsInReach();
         if (objectsHere.Count > 0)
         {
             sides.Add($"Objects: {string.Join("; ", objectsHere.Select(o => o.Verbs.Count > 0 ? $"{o.Name} ({string.Join(", ", o.Verbs.Select(v => v.Verb).Distinct())})" : o.Name))}");
         }
 
-        IReadOnlyList<FloorItem> floorItemsHere = Puzzles.FloorItemsAt(_state.Area, _state.X, _state.Y);
+        IReadOnlyList<FloorItem> floorItemsHere = runner.Puzzles.FloorItemsAt(State.Area, State.X, State.Y);
         if (floorItemsHere.Count > 0)
         {
             sides.Add($"On the floor: {string.Join(", ", floorItemsHere.Select(s => s.Count > 1 ? $"{s.Copy.DisplayName} x{s.Count}" : s.Copy.DisplayName))} (use take)");
         }
 
-        return new LookFact(_state.Area.Name, _state.X, _state.Y, _state.Facing, sides, zone);
+        return new LookFact(State.Area.Name, State.X, State.Y, State.Facing, sides, zone);
     }
 
-    private void InspectCell(int x, int y, List<PlayFact> facts)
+    internal void InspectCell(int x, int y, List<PlayFact> facts)
     {
-        AreaMap map = Map(_state.Area);
+        AreaMap map = Map(State.Area);
         if (!map.Contains(x, y))
         {
-            facts.Add(new RefusedFact($"[{x}, {y}] is outside {_state.Area.Name} (0..{map.Width - 1}, 0..{map.Height - 1})."));
+            facts.Add(new RefusedFact($"[{x}, {y}] is outside {State.Area.Name} (0..{map.Width - 1}, 0..{map.Height - 1})."));
             return;
         }
 
@@ -689,33 +700,33 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        AreaLighting lighting = Lighting.EvaluateLighting();
-        AreaMapVisibility mapVisibility = Lighting.EvaluateMapVisibility(_state.Area, lighting);
+        AreaLighting lighting = runner.Lighting.EvaluateLighting();
+        AreaMapVisibility mapVisibility = runner.Lighting.EvaluateMapVisibility(State.Area, lighting);
         if (!mapVisibility.IsExplored(x, y))
         {
             facts.Add(new TextFact($"[{x}, {y}] is shrouded in fog of war (unseen)."));
             return;
         }
 
-        if (!mapVisibility.IsVisible(x, y) || !Lighting.IsCellVisible(x, y, lighting))
+        if (!mapVisibility.IsVisible(x, y) || !runner.Lighting.IsCellVisible(x, y, lighting))
         {
             facts.Add(new TextFact($"[{x}, {y}] is explored, but not currently in sight."));
             return;
         }
 
         List<string> extras = [];
-        IReadOnlyList<FloorItem> floorHere = Puzzles.FloorItemsAt(_state.Area, x, y);
+        IReadOnlyList<FloorItem> floorHere = runner.Puzzles.FloorItemsAt(State.Area, x, y);
         if (floorHere.Count > 0)
         {
             extras.Add($"floor items: {string.Join(", ", floorHere.Select(s => s.Count > 1 ? $"{s.Copy.DisplayName} x{s.Count}" : s.Copy.DisplayName))}");
         }
 
-        if (Puzzles.ActivePitAt(_state.Area, x, y) is ActivePitInfo pitHere)
+        if (runner.Puzzles.ActivePitAt(State.Area, x, y) is ActivePitInfo pitHere)
         {
             extras.Add($"open pit to {pitHere.TargetArea.Name}");
         }
 
-        WeightedPlateInfo? plateHere = Puzzles.ActiveWeightedPlates(_state.Area).FirstOrDefault(p => p.X == x && p.Y == y);
+        WeightedPlateInfo? plateHere = runner.Puzzles.ActiveWeightedPlates(State.Area).FirstOrDefault(p => p.X == x && p.Y == y);
         if (plateHere is not null)
         {
             extras.Add(plateHere.Pressed ? "pressure plate (depressed)" : "pressure plate");
@@ -723,24 +734,24 @@ public sealed partial class CampaignRunner
 
         string extraSuffix = extras.Count > 0 ? $" [{string.Join("; ", extras)}]" : "";
 
-        if (x == _state.X && y == _state.Y)
+        if (x == State.X && y == State.Y)
         {
-            facts.Add(new TextFact($"[{x}, {y}] (party, facing {Facings.Name(_state.Facing)}){extraSuffix}."));
+            facts.Add(new TextFact($"[{x}, {y}] (party, facing {Facings.Name(State.Facing)}){extraSuffix}."));
             return;
         }
 
-        int distance = Manhattan(_state.X, _state.Y, x, y);
-        string bearing = Facings.Name(PrimaryDirectionTo(x, y));
+        int distance = CampaignRunner.Distance(State.X, State.Y, x, y);
+        string bearing = Facings.Name(runner.PrimaryDirectionTo(x, y));
         string distLabel = distance == 1 ? $"1 tile {bearing}" : $"{distance} tiles {bearing}";
 
-        IReadOnlyList<ActiveActor> occupants = ActorsAt(_state.Area, x, y);
-        CampaignContext domains = new(this, null, []);
-        List<string> standing = _rules.Domains.Sights.SelectMany(sight => sight.Inspect(domains, x, y)).ToList();
+        IReadOnlyList<ActiveActor> occupants = runner.ActorsAt(State.Area, x, y);
+        CampaignContext domains = new(runner, null, []);
+        List<string> standing = Rules.Domains.Sights.SelectMany(sight => sight.Inspect(domains, x, y)).ToList();
         if (occupants.Count == 0 && standing.Count == 0)
         {
-            if (_rules.AreaTilemaps.TryGetValue(_state.Area, out ResolvedTilemap? inspectTilemap))
+            if (Rules.AreaTilemaps.TryGetValue(State.Area, out ResolvedTilemap? inspectTilemap))
             {
-                bool passable = IsTilemapCellPassable(_state.Area, inspectTilemap, x, y, out TileGlyph? blocker);
+                bool passable = IsTilemapCellPassable(State.Area, inspectTilemap, x, y, out TileGlyph? blocker);
                 TileGlyph? topGlyph = Lighting.TopTileGlyphAt(inspectTilemap, x, y);
                 if (!passable)
                 {
@@ -764,7 +775,7 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        Dictionary<string, VisibleHostile> hostilesById = VisibleHostiles(_state.Area, lighting, mapVisibility)
+        Dictionary<string, VisibleHostile> hostilesById = runner.VisibleHostiles(State.Area, lighting, mapVisibility)
             .ToDictionary(h => h.Actor.Id, StringComparer.Ordinal);
         List<string> entries = new(occupants.Count);
         foreach (ActiveActor actor in occupants)
@@ -797,18 +808,18 @@ public sealed partial class CampaignRunner
         AreaMap map = Map(area);
         return map.WithEdges((x, y, facing, edge) =>
         {
-            string key = _state.EdgeKey(area, new AreaEdge(x, y, facing));
-            if (edge == Edge.Secret && _state.FoundSecrets.Contains(key))
+            string key = State.EdgeKey(area, new AreaEdge(x, y, facing));
+            if (edge == Edge.Secret && State.FoundSecrets.Contains(key))
             {
                 return Edge.Door;
             }
 
-            if (edge == Edge.Illusory && _state.FoundIllusions.Contains(key))
+            if (edge == Edge.Illusory && State.FoundIllusions.Contains(key))
             {
                 return Edge.Open;
             }
 
-            if (edge == Edge.Door && _state.OpenedDoors.Contains(key))
+            if (edge == Edge.Door && State.OpenedDoors.Contains(key))
             {
                 return Edge.Open;
             }
@@ -820,12 +831,12 @@ public sealed partial class CampaignRunner
     internal Edge EdgeFor(AreaMap map, int x, int y, Facing facing)
     {
         Edge edge = map.EdgeOf(x, y, facing);
-        string key = _state.EdgeKey(_state.Area, new AreaEdge(x, y, facing));
+        string key = State.EdgeKey(State.Area, new AreaEdge(x, y, facing));
         return edge switch
         {
-            Edge.Secret when _state.FoundSecrets.Contains(key) => Edge.Door,
-            Edge.Illusory when _state.FoundIllusions.Contains(key) => Edge.Open,
-            Edge.Door when _state.OpenedDoors.Contains(key) => Edge.Open,
+            Edge.Secret when State.FoundSecrets.Contains(key) => Edge.Door,
+            Edge.Illusory when State.FoundIllusions.Contains(key) => Edge.Open,
+            Edge.Door when State.OpenedDoors.Contains(key) => Edge.Open,
             _ => edge,
         };
     }
@@ -859,7 +870,7 @@ public sealed partial class CampaignRunner
     /// </summary>
     public Definition? ActivePartySprite()
     {
-        return MatchPartySprite(_state.Area) ?? MatchPartySprite(_state.Campaign);
+        return MatchPartySprite(State.Area) ?? MatchPartySprite(State.Campaign);
     }
 
     private Definition? MatchPartySprite(Definition owner)
@@ -873,9 +884,9 @@ public sealed partial class CampaignRunner
         foreach (JsonElement entry in entries.EnumerateArray())
         {
             string path = $"$.party_sprites[{index}]";
-            if (!entry.TryGetProperty("when", out _) || IsTrue(owner, $"{path}.when"))
+            if (!entry.TryGetProperty("when", out _) || runner.IsTrue(owner, $"{path}.when"))
             {
-                return _rules.Reference(owner, $"{path}.sprite");
+                return Rules.Reference(owner, $"{path}.sprite");
             }
 
             index++;
@@ -888,15 +899,15 @@ public sealed partial class CampaignRunner
     public AreaMap Map(Definition area)
     {
         if (!area.Json.TryGetProperty("map", out _)
-            && _rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap)
-            && (tilemap.Tileset.HasConditionalPassability || _state.HasOpenedCellsIn(area) || _state.HasClosedCellsIn(area)))
+            && Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap)
+            && (tilemap.Tileset.HasConditionalPassability || State.HasOpenedCellsIn(area) || State.HasClosedCellsIn(area)))
         {
             bool wrap = area.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.ValueKind == JsonValueKind.True;
             (bool openN, bool openE, bool openS, bool openW) = AutoTiler.ExitBordersOf(area);
             return AreaMap.FromPassability(
                 tilemap.Width,
                 tilemap.Height,
-                (x, y) => (area == _state.Area && x == _state.X && y == _state.Y) || IsTilemapCellPassable(area, tilemap, x, y, out _),
+                (x, y) => (area == State.Area && x == State.X && y == State.Y) || IsTilemapCellPassable(area, tilemap, x, y, out _),
                 tilemap.HasDoorTile,
                 wrap,
                 openN,
@@ -907,7 +918,7 @@ public sealed partial class CampaignRunner
 
         if (!_maps.TryGetValue(area, out AreaMap? map))
         {
-            map = AutoTiler.MapOf(_rules, area);
+            map = AutoTiler.MapOf(Rules, area);
             _maps[area] = map;
         }
 

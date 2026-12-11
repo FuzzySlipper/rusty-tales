@@ -39,7 +39,7 @@ public sealed class GridWorld(CampaignRunner runner) : ISpatialWorld
     public static WorldPoint Point(Definition area, int x, int y) => new(area.QualifiedId, x, y);
 
     public bool Contains(WorldPoint point) =>
-        Area(point.Space) is Definition area && Cell(point) is GridCell cell && runner.PlayerMap(area).Contains(cell);
+        Area(point.Space) is Definition area && Cell(point) is GridCell cell && runner.Grid.PlayerMap(area).Contains(cell);
 
     public double Distance(WorldPoint from, WorldPoint to) =>
         GridSearch.Distance(Cell(from) ?? default, Cell(to) ?? default, diagonal: false);
@@ -152,7 +152,7 @@ public sealed class GridWorld(CampaignRunner runner) : ISpatialWorld
         string kind = RendererKinds.AreaKindOf(area);
         if (kind == VoxelDomain.Kind && area.Json.TryGetProperty("voxels", out _))
         {
-            AreaMap map = runner.PlayerMap(area);
+            AreaMap map = runner.Grid.PlayerMap(area);
             AreaVoxels voxels = AreaVoxels.Read(area, runner.Rules.Reference(area, "$.voxels.surfaces").QualifiedId, map.Width, map.Height);
             return (x, y) => voxels.GroundAt((float)x, (float)y);
         }

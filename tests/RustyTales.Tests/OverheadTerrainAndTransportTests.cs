@@ -546,7 +546,7 @@ public sealed class OverheadTerrainAndTransportTests
         runner.Begin(DeterministicRandom.Shared);
 
         // Start at [2, 0] (Grass, mode == 'foot'). No transport override yet.
-        Assert.Null(runner.ActivePartySprite());
+        Assert.Null(runner.Grid.ActivePartySprite());
 
         // South to [2, 1] is Ward Barrier ('B'): blocked without pass_token.
         List<PlayFact> blockedBarrier = runner.Execute("south", DeterministicRandom.Shared);
@@ -556,7 +556,7 @@ public sealed class OverheadTerrainAndTransportTests
         // West to [1, 0] (Dock): triggers board_boat -> mode becomes 'boat' and party sprite switches.
         List<PlayFact> boarded = runner.Execute("west", DeterministicRandom.Shared);
         Assert.Contains(boarded.OfType<TextFact>(), f => f.Text.Contains("board the skiff", StringComparison.Ordinal));
-        Assert.Equal("voyage-art:boat_sprite", runner.ActivePartySprite()?.QualifiedId);
+        Assert.Equal("voyage-art:boat_sprite", runner.Grid.ActivePartySprite()?.QualifiedId);
 
         // In boat mode, East back onto Grass [2, 0] is blocked!
         List<PlayFact> blockedGrass = runner.Execute("east", DeterministicRandom.Shared);
@@ -585,11 +585,11 @@ public sealed class OverheadTerrainAndTransportTests
         Assert.NotNull(reloadedAtSea);
         Assert.Empty(saveProblems);
         Assert.Equal((5, 1), (reloadedAtSea!.X, reloadedAtSea.Y));
-        Assert.Equal("voyage-art:boat_sprite", new CampaignRunner(rules, reloadedAtSea).ActivePartySprite()?.QualifiedId);
+        Assert.Equal("voyage-art:boat_sprite", new CampaignRunner(rules, reloadedAtSea).Grid.ActivePartySprite()?.QualifiedId);
 
         // Solid wall '#' at [3, 1] stays blocked even in air mode; peaks '^' at [1, 1] open only in air mode.
         state.Variables["mode"] = Value.Of("air");
-        Assert.Equal("voyage-art:air_sprite", runner.ActivePartySprite()?.QualifiedId);
+        Assert.Equal("voyage-art:air_sprite", runner.Grid.ActivePartySprite()?.QualifiedId);
 
         // Move back to [0, 1] (east wraps 5 -> 0), then east onto Peaks [1, 1] succeeds in air mode!
         runner.Execute("east", DeterministicRandom.Shared);
@@ -970,7 +970,7 @@ public sealed class OverheadTerrainAndTransportTests
 
         // Step East onto Dock [3, 0]: boards ship, sprite switches, ocean [4, 0] opens.
         runner.Execute("east", DeterministicRandom.Shared);
-        Assert.Equal("placeholder-art:fighter", runner.ActivePartySprite()?.QualifiedId);
+        Assert.Equal("placeholder-art:fighter", runner.Grid.ActivePartySprite()?.QualifiedId);
         runner.Execute("east", DeterministicRandom.Shared);
         Assert.Equal((4, 0), (state.X, state.Y));
 

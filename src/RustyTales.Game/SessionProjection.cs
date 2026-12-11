@@ -151,7 +151,7 @@ internal static partial class SessionProjection
             CampaignRunner runner = session.Runner!;
             CampaignState state = runner.State;
             RuleSet playRules = session.Rules!;
-            Definition? partySprite = runner.ActivePartySprite();
+            Definition? partySprite = runner.Grid.ActivePartySprite();
             projection["position"] = new JsonObject
             {
                 ["area"] = state.Area.QualifiedId,
@@ -160,8 +160,8 @@ internal static partial class SessionProjection
                 ["x"] = state.X,
                 ["y"] = state.Y,
                 ["facing"] = Facings.Name(state.Facing),
-                ["dark"] = runner.IsDarkAtParty(),
-                ["antimagic"] = runner.IsAntiMagicAtParty(),
+                ["dark"] = runner.Grid.IsDarkAtParty(),
+                ["antimagic"] = runner.Grid.IsAntiMagicAtParty(),
                 ["partySprite"] = partySprite is not null ? Picture(playRules, partySprite, imageUrl) : null,
                 ["partySpriteId"] = partySprite?.QualifiedId,
             };
@@ -201,7 +201,7 @@ internal static partial class SessionProjection
                 ["held"] = new JsonArray(runner.HeldInputs.Order(StringComparer.Ordinal).Select(input => (JsonNode)input).ToArray()),
             };
             projection["floorItems"] = new JsonArray(runner.Puzzles.FloorItemsInArea(state.Area)
-                .Where(stack => !runner.IsDarkAtParty()
+                .Where(stack => !runner.Grid.IsDarkAtParty()
                     && runner.Lighting.IsCellVisible(stack.X, stack.Y, lighting)
                     && mapVisibility.IsVisible(stack.X, stack.Y))
                 .Select(stack => (JsonNode)new JsonObject
@@ -214,7 +214,7 @@ internal static partial class SessionProjection
                     ["atParty"] = stack.X == state.X && stack.Y == state.Y,
                 }).ToArray());
             projection["pits"] = new JsonArray(runner.Puzzles.ActivePitsInArea(state.Area)
-                .Where(pit => !runner.IsDarkAtParty() && mapVisibility.IsExplored(pit.X, pit.Y))
+                .Where(pit => !runner.Grid.IsDarkAtParty() && mapVisibility.IsExplored(pit.X, pit.Y))
                 .Select(pit => (JsonNode)new JsonObject
                 {
                     ["x"] = pit.X,
@@ -222,7 +222,7 @@ internal static partial class SessionProjection
                     ["toArea"] = pit.TargetArea.Name,
                 }).ToArray());
             projection["plates"] = new JsonArray(runner.Puzzles.ActiveWeightedPlates(state.Area)
-                .Where(plate => !runner.IsDarkAtParty() && mapVisibility.IsExplored(plate.X, plate.Y))
+                .Where(plate => !runner.Grid.IsDarkAtParty() && mapVisibility.IsExplored(plate.X, plate.Y))
                 .Select(plate => (JsonNode)new JsonObject
                 {
                     ["x"] = plate.X,
@@ -250,7 +250,7 @@ internal static partial class SessionProjection
                 ["los"] = lighting.LineOfSight,
             };
             Dictionary<string, Facing> adjacentDirections = runner.AdjacentActors()
-                .Where(entry => !runner.IsDarkAtParty()
+                .Where(entry => !runner.Grid.IsDarkAtParty()
                     && runner.Lighting.IsCellVisible(entry.Actor.X, entry.Actor.Y, lighting)
                     && mapVisibility.IsVisible(entry.Actor.X, entry.Actor.Y))
                 .ToDictionary(entry => entry.Actor.Id, entry => entry.Direction, StringComparer.Ordinal);
@@ -258,7 +258,7 @@ internal static partial class SessionProjection
             Dictionary<string, VisibleHostile> hostilesById = visibleHostiles
                 .ToDictionary(h => h.Actor.Id, StringComparer.Ordinal);
             projection["actors"] = new JsonArray(runner.ActorsInArea()
-                .Where(actor => !runner.IsDarkAtParty()
+                .Where(actor => !runner.Grid.IsDarkAtParty()
                     && runner.Lighting.IsCellVisible(actor.X, actor.Y, lighting)
                     && mapVisibility.IsVisible(actor.X, actor.Y))
                 .Select(actor =>
@@ -330,7 +330,7 @@ internal static partial class SessionProjection
                 ["command"] = i.Command,
             }).ToArray());
             projection["objects"] = new JsonArray(runner.AreaObjects.VisibleObjects()
-                .Where(obj => !runner.IsDarkAtParty()
+                .Where(obj => !runner.Grid.IsDarkAtParty()
                     && runner.Lighting.IsCellVisible(obj.X, obj.Y, lighting)
                     && mapVisibility.IsVisible(obj.X, obj.Y))
                 .Select(obj =>
@@ -1887,7 +1887,7 @@ internal static partial class SessionProjection
     /// <summary>The area as the CLI's player view draws it, with the party as an arrow; hidden while in pitch darkness.</summary>
     private static JsonObject? MapFog(CampaignRunner runner, AreaMapVisibility visibility)
     {
-        if (runner.IsDarkAtParty())
+        if (runner.Grid.IsDarkAtParty())
         {
             return null;
         }

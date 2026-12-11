@@ -90,7 +90,7 @@ internal sealed partial class TacticalWorld
             return $"a wall blocks {placement.Name}'s way {Facings.Name(direction)}.";
         }
 
-        (int toX, int toY) = _context.Runner.Map(Area).StepFrom(body.X, body.Y, direction);
+        (int toX, int toY) = _context.Runner.Grid.Map(Area).StepFrom(body.X, body.Y, direction);
         if (Crossing(body, toX, toY) is TacticalBody oncoming)
         {
             return $"{PlacementOf(oncoming).Name} is coming through from [{toX}, {toY}].";
@@ -145,7 +145,7 @@ internal sealed partial class TacticalWorld
         BodyPlacement placement = PlacementOf(body);
         Interrupt(body, null, "knockback", null);
         Cancel(body, "knockback");
-        (int toX, int toY) = _context.Runner.Map(Area).StepFrom(body.X, body.Y, direction);
+        (int toX, int toY) = _context.Runner.Grid.Map(Area).StepFrom(body.X, body.Y, direction);
         (IReadOnlyList<string>? slots, _) = _context.Runner.TacticalEdgeOpen(Area, body.X, body.Y, direction, party: false) && Crossing(body, toX, toY) is null
             ? Fit(body, toX, toY)
             : (null, null);
@@ -429,7 +429,7 @@ internal sealed partial class TacticalWorld
         Cancel(body, "displaced");
         BodyPlacement placement = PlacementOf(body);
         BodyPose from = body.Pose;
-        AreaMap map = _context.Runner.Map(Area);
+        AreaMap map = _context.Runner.Grid.Map(Area);
         HashSet<(int X, int Y)> seen = [(body.X, body.Y)];
         Queue<(int X, int Y)> frontier = new([(body.X, body.Y)]);
         while (frontier.Count > 0)

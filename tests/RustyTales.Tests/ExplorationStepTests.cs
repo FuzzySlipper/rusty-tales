@@ -155,21 +155,21 @@ public sealed class ExplorationStepTests
 
         // Step east into [1, 0] darkness: pitch dark without light!
         runner.Execute("east", DeterministicRandom.Shared);
-        Assert.True(runner.IsDarkAtParty());
+        Assert.True(runner.Grid.IsDarkAtParty());
         LookFact darkLook = Assert.Single(runner.Execute("look", DeterministicRandom.Shared).OfType<LookFact>());
         Assert.True(darkLook.Dark);
         Assert.Contains("pitch dark", darkLook.Describe());
 
         // Cast lantern_light ("light" + "magic" tags): illuminates darkness immediately!
         runner.Execute("cast 1 rules:lantern_light", DeterministicRandom.Shared);
-        Assert.False(runner.IsDarkAtParty());
+        Assert.False(runner.Grid.IsDarkAtParty());
         LookFact litLook = Assert.Single(runner.Execute("look", DeterministicRandom.Shared).OfType<LookFact>());
         Assert.False(litLook.Dark);
         Assert.NotEmpty(litLook.Sides);
 
         // Step east into [2, 0] anti-magic: dispels lantern_light and blocks casting!
         List<PlayFact> enterAm = runner.Execute("east", DeterministicRandom.Shared);
-        Assert.True(runner.IsAntiMagicAtParty());
+        Assert.True(runner.Grid.IsAntiMagicAtParty());
         Assert.Contains(enterAm.OfType<SceneConditionFact>(), f => !f.Applied && f.Condition == "Lit");
         Assert.Empty(hero.Conditions);
         RefusedFact blockedCast = Assert.Single(runner.Execute("cast 1 rules:lantern_light", DeterministicRandom.Shared).OfType<RefusedFact>());

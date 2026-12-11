@@ -39,7 +39,7 @@ public sealed class Doors(CampaignRunner runner)
 
     internal bool Open(Facing direction, string method, DiceRoller dice, List<PlayFact> facts)
     {
-        AreaMap map = runner.Map(State.Area);
+        AreaMap map = runner.Grid.Map(State.Area);
         Edge raw = map.EdgeOf(State.X, State.Y, direction);
         if (raw != Edge.Door)
         {
@@ -167,7 +167,7 @@ public sealed class Doors(CampaignRunner runner)
 
     private DoorInfo? DoorAt(Facing direction)
     {
-        AreaMap map = runner.Map(State.Area);
+        AreaMap map = runner.Grid.Map(State.Area);
         if (map.EdgeOf(State.X, State.Y, direction) != Edge.Door)
         {
             return null;
@@ -228,7 +228,7 @@ public sealed class Doors(CampaignRunner runner)
             throw new RuleFailure(new ModuleDiagnostic("event.open", $"Area {area.QualifiedId} has no door '{id}'.", owner.Module, owner.File, "$.door"));
         }
 
-        AreaMap map = runner.Map(area);
+        AreaMap map = runner.Grid.Map(area);
         if (!map.ContainsEdge(door.Edge.X, door.Edge.Y, door.Edge.Facing) || map.EdgeOf(door.Edge.X, door.Edge.Y, door.Edge.Facing) != Edge.Door)
         {
             throw new RuleFailure(new ModuleDiagnostic("event.open", $"Door '{id}' in {area.QualifiedId} is not a DD map edge.", owner.Module, owner.File, "$.door"));
@@ -252,7 +252,7 @@ public sealed class Doors(CampaignRunner runner)
     /// <summary>Searches the walls around the party, or one side, for an undiscovered secret door, with the area's search check.</summary>
     internal void Search(string? direction, DiceRoller dice, List<PlayFact> facts)
     {
-        AreaMap map = runner.Map(State.Area);
+        AreaMap map = runner.Grid.Map(State.Area);
         List<Facing> sides;
         if (direction is null)
         {

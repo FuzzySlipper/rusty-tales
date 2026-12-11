@@ -41,7 +41,7 @@ public sealed class Spells(CampaignRunner runner)
 
     internal string? FieldSpellProblem(Character character, Definition spell)
     {
-        if (runner.IsAntiMagicAtParty())
+        if (runner.Grid.IsAntiMagicAtParty())
         {
             return "Magic fails here: this place is an anti-magic zone.";
         }
@@ -81,7 +81,7 @@ public sealed class Spells(CampaignRunner runner)
 
     internal void Cast(int member, string spellId, int? targetMember, DiceRoller dice, List<PlayFact> facts, string? targetToken = null)
     {
-        if (runner.IsAntiMagicAtParty())
+        if (runner.Grid.IsAntiMagicAtParty())
         {
             facts.Add(new RefusedFact("magic fails here: this place is an anti-magic zone."));
             return;

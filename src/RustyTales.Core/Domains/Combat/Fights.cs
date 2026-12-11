@@ -211,7 +211,7 @@ public sealed class Fights(CampaignRunner runner)
     /// <summary>Returns an area's structural map: discovered secrets become doorways while opened doors remain doorways.</summary>
     private AreaMap StructuralMap(Definition area)
     {
-        AreaMap map = runner.Map(area);
+        AreaMap map = runner.Grid.Map(area);
         return map.WithEdges((x, y, facing, edge) =>
         {
             if (edge == Edge.Secret && State.FoundSecrets.Contains(State.EdgeKey(area, new AreaEdge(x, y, facing))))
@@ -612,7 +612,7 @@ public sealed class Fights(CampaignRunner runner)
                 Definition hubArea = Rules.Reference(State.Campaign, "$.wipe.area");
                 string hubEntry = wipe.GetProperty("entry").GetString()!;
                 runner.ClearPresentation();
-                CampaignRunner.PlaceAt(State, hubArea, hubArea.Json.GetProperty("entries").GetProperty(hubEntry));
+                GridExploration.PlaceAt(State, hubArea, hubArea.Json.GetProperty("entries").GetProperty(hubEntry));
                 runner.SnapScheduledActors(State.Area);
                 runner.InitializeHostileActors(State.Area, dice);
                 facts.Add(new ArrivedFact(hubArea.Name, State.X, State.Y, State.Facing));
@@ -622,7 +622,7 @@ public sealed class Fights(CampaignRunner runner)
                 }
                 else
                 {
-                    if (runner.CellOf(hubArea, State.X, State.Y) is (JsonElement cell, int cellIndex) && cell.TryGetProperty("event", out _))
+                    if (runner.Grid.CellOf(hubArea, State.X, State.Y) is (JsonElement cell, int cellIndex) && cell.TryGetProperty("event", out _))
                     {
                         Definition entryEvent = Rules.Reference(hubArea, $"$.cells[{cellIndex}].event");
                         runner.Chain.Run(entryEvent, dice, facts);
@@ -725,7 +725,7 @@ public sealed class Fights(CampaignRunner runner)
 
     private CombatSetup Setup(Definition? evt)
     {
-        bool antiMagic = runner.IsAntiMagicAtParty();
+        bool antiMagic = runner.Grid.IsAntiMagicAtParty();
         Scope campaignScope = runner.Operations.Scope();
         if (evt is null)
         {
@@ -733,8 +733,8 @@ public sealed class Fights(CampaignRunner runner)
         }
 
         List<Cell?> starts = [];
-        Cell? party = CampaignRunner.Coordinate(evt, "$.party_start");
-        Cell? monsters = CampaignRunner.Coordinate(evt, "$.monsters_start");
+        Cell? party = GridExploration.Coordinate(evt, "$.party_start");
+        Cell? monsters = GridExploration.Coordinate(evt, "$.monsters_start");
         if (party is not null || monsters is not null)
         {
             starts.Add(party);

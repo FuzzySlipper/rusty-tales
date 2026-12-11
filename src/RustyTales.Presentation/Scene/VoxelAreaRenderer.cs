@@ -90,7 +90,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
     {
         Definition area = scene.Area;
         Definition surfaceSet = scene.Rules.Reference(area, "$.voxels.surfaces");
-        AreaMap map = scene.Runner.PlayerMap(area);
+        AreaMap map = scene.Runner.Grid.PlayerMap(area);
         _voxels = AreaVoxels.Read(area, surfaceSet.QualifiedId, map.Width, map.Height);
         double voxelMetres = _voxels.CellSize / _voxels.Resolution;
         _materials = VoxelSurfaceMaterials.Create(_engine, _art, scene.Rules, scene.Set, surfaceSet, voxelMetres);
@@ -106,7 +106,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
         }
 
         Dictionary<(int X, int Y, int Z), VoxelBlock> built = VoxelArchitecture.Build(
-            _voxels!, scene.Runner.PlayerMap(scene.Area), scene.Runner.Map(scene.Area), _sky);
+            _voxels!, scene.Runner.Grid.PlayerMap(scene.Area), scene.Runner.Grid.Map(scene.Area), _sky);
         List<VoxelEdit> edits = [];
         foreach (((int x, int y, int z), VoxelBlock block) in built)
         {

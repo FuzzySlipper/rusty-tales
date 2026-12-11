@@ -1,6 +1,7 @@
 using System.Text.Json;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
@@ -14,7 +15,7 @@ public sealed partial class CampaignRunner
     {
         if (field.TryGetProperty("locate", out JsonElement locate) && locate.GetBoolean())
         {
-            facts.Add(Look());
+            facts.Add(Grid.Look());
         }
 
         if (field.TryGetProperty("locate_stranded", out JsonElement locateStranded) && locateStranded.GetBoolean())
@@ -41,15 +42,15 @@ public sealed partial class CampaignRunner
             Definition startArea = _rules.Reference(_state.Campaign, "$.start.area");
             string startEntry = _state.Campaign.Json.GetProperty("start").GetProperty("entry").GetString()!;
             ClearPresentation();
-            PlaceAt(_state, startArea, startArea.Json.GetProperty("entries").GetProperty(startEntry));
+            GridExploration.PlaceAt(_state, startArea, startArea.Json.GetProperty("entries").GetProperty(startEntry));
             SnapScheduledActors(_state.Area);
-            if (CellFlag(_state.Area, _state.X, _state.Y, "spinner"))
+            if (Grid.CellFlag(_state.Area, _state.X, _state.Y, "spinner"))
             {
                 _state.Facing = (Facing)(dice.Roll(1, 4) - 1);
             }
 
             facts.Add(new ArrivedFact(startArea.Name, _state.X, _state.Y, _state.Facing));
-            if (CellFlag(_state.Area, _state.X, _state.Y, "antimagic"))
+            if (Grid.CellFlag(_state.Area, _state.X, _state.Y, "antimagic"))
             {
                 DispelAntiMagicConditions(facts);
             }

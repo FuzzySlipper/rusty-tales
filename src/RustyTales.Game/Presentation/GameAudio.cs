@@ -182,8 +182,8 @@ internal sealed class GameAudio(IEngineContext engine, ModuleLibrary library) : 
         {
             bool active = emitter.Kind switch
             {
-                SpatialKind.Cell => runner.IsCellSoundVisible(area, emitter.CellIndex, emitter.SoundIndex),
-                SpatialKind.Prop => runner.IsCellPropVisible(area, emitter.CellIndex),
+                SpatialKind.Cell => runner.Grid.IsCellSoundVisible(area, emitter.CellIndex, emitter.SoundIndex),
+                SpatialKind.Prop => runner.Grid.IsCellPropVisible(area, emitter.CellIndex),
                 _ => false,
             };
 

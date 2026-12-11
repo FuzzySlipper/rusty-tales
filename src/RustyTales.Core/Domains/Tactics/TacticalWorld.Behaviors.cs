@@ -304,7 +304,7 @@ internal sealed partial class TacticalWorld
             return;
         }
 
-        AreaMap map = _context.Runner.Map(Area);
+        AreaMap map = _context.Runner.Grid.Map(Area);
         Dictionary<(int X, int Y), Facing> first = new() { [(body.X, body.Y)] = Facing.North };
         Queue<(int X, int Y)> open = new([(body.X, body.Y)]);
         while (open.Count > 0)
@@ -340,7 +340,7 @@ internal sealed partial class TacticalWorld
     /// </summary>
     private void StepAway(TacticalBody body, (int X, int Y) threat)
     {
-        AreaMap map = _context.Runner.Map(Area);
+        AreaMap map = _context.Runner.Grid.Map(Area);
         Facing? best = null;
         int bestRank = Steps(body, threat) * 2 + 1;
         foreach (Facing way in Ways)
@@ -368,7 +368,7 @@ internal sealed partial class TacticalWorld
     /// <summary>A step to a neighbouring cell it has room in, picked at random from the body's keyed stream for this millisecond.</summary>
     private void Wander(TacticalBody body)
     {
-        AreaMap map = _context.Runner.Map(Area);
+        AreaMap map = _context.Runner.Grid.Map(Area);
         List<Facing> ways = Ways.Where(way => CanEnter(body, (body.X, body.Y), way, map.StepFrom(body.X, body.Y, way))).ToList();
         if (ways.Count == 0)
         {

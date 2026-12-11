@@ -1,5 +1,6 @@
 using System.Text.Json;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
 
@@ -52,16 +53,16 @@ public sealed partial class CampaignRunner
                 Definition previousArea = _state.Area;
                 Definition area = json.TryGetProperty("generator", out _) ? GeneratedArea(evt, dice) : _rules.Reference(evt, "$.area");
                 ClearPresentation();
-                PlaceAt(_state, area, area.Json.GetProperty("entries").GetProperty(json.GetProperty("entry").GetString()!));
+                GridExploration.PlaceAt(_state, area, area.Json.GetProperty("entries").GetProperty(json.GetProperty("entry").GetString()!));
                 SnapScheduledActors(_state.Area);
                 InitializeHostileActors(_state.Area, dice);
-                if (CellFlag(_state.Area, _state.X, _state.Y, "spinner"))
+                if (Grid.CellFlag(_state.Area, _state.X, _state.Y, "spinner"))
                 {
                     _state.Facing = (Facing)(dice.Roll(1, 4) - 1);
                 }
 
                 facts.Add(new ArrivedFact(area.Name, _state.X, _state.Y, _state.Facing));
-                if (CellFlag(_state.Area, _state.X, _state.Y, "antimagic"))
+                if (Grid.CellFlag(_state.Area, _state.X, _state.Y, "antimagic"))
                 {
                     DispelAntiMagicConditions(facts);
                 }

@@ -168,7 +168,7 @@ public sealed class AreaTerrain
             return Read(rules, area, 0, 0);
         }
 
-        AreaMap map = runner.PlayerMap(area);
+        AreaMap map = runner.Grid.PlayerMap(area);
         return Read(rules, area, map.Width, map.Height);
     }
 

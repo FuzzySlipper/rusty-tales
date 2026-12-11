@@ -463,20 +463,20 @@ public sealed class PuzzleDungeonTests
 
         // Initially plate is unpressed and grate is closed.
         Assert.False(runner.Puzzles.ActiveWeightedPlates().Single().Pressed);
-        Assert.Equal(Edge.Door, runner.PlayerMap(runner.State.Area).EdgeOf(2, 0, Facing.East));
+        Assert.Equal(Edge.Door, runner.Grid.PlayerMap(runner.State.Area).EdgeOf(2, 0, Facing.East));
 
         // Step east onto [1, 0] -> plate depresses and grate opens!
         IReadOnlyList<PlayFact> stepOn = runner.Execute("east", DeterministicRandom.Shared);
         Assert.Contains(stepOn.OfType<TextFact>(), t => t.Text.Contains("iron grate rumbles open", StringComparison.Ordinal));
         Assert.True(runner.Puzzles.ActiveWeightedPlates().Single().Pressed);
-        Assert.Equal(Edge.Open, runner.PlayerMap(runner.State.Area).EdgeOf(2, 0, Facing.East));
+        Assert.Equal(Edge.Open, runner.Grid.PlayerMap(runner.State.Area).EdgeOf(2, 0, Facing.East));
         Assert.True(runner.State.Variables["gate_open"].Boolean);
 
         // Step back west off [1, 0] with nothing dropped -> plate releases and grate closes!
         IReadOnlyList<PlayFact> stepOff = runner.Execute("west", DeterministicRandom.Shared);
         Assert.Contains(stepOff.OfType<TextFact>(), t => t.Text.Contains("grate slams shut", StringComparison.Ordinal));
         Assert.False(runner.Puzzles.ActiveWeightedPlates().Single().Pressed);
-        Assert.Equal(Edge.Door, runner.PlayerMap(runner.State.Area).EdgeOf(2, 0, Facing.East));
+        Assert.Equal(Edge.Door, runner.Grid.PlayerMap(runner.State.Area).EdgeOf(2, 0, Facing.East));
         Assert.False(runner.State.Variables["gate_open"].Boolean);
 
         // Step onto [1, 0], drop rock, step off -> rock holds plate down and grate stays open!
@@ -484,7 +484,7 @@ public sealed class PuzzleDungeonTests
         runner.Execute("drop 1 rock", DeterministicRandom.Shared);
         runner.Execute("east", DeterministicRandom.Shared); // Move to [2, 0]
         Assert.True(runner.Puzzles.ActiveWeightedPlates().Single().Pressed);
-        Assert.Equal(Edge.Open, runner.PlayerMap(runner.State.Area).EdgeOf(2, 0, Facing.East));
+        Assert.Equal(Edge.Open, runner.Grid.PlayerMap(runner.State.Area).EdgeOf(2, 0, Facing.East));
 
         // Party can now walk east through the open grate to [3, 0]!
         Assert.DoesNotContain(runner.Execute("east", DeterministicRandom.Shared), f => f is RefusedFact);
@@ -504,7 +504,7 @@ public sealed class PuzzleDungeonTests
         resumed.Execute("take rock", DeterministicRandom.Shared);
         resumed.Execute("west", DeterministicRandom.Shared);
         Assert.False(resumed.Puzzles.ActiveWeightedPlates().Single().Pressed);
-        Assert.Equal(Edge.Door, resumed.PlayerMap(resumed.State.Area).EdgeOf(2, 0, Facing.East));
+        Assert.Equal(Edge.Door, resumed.Grid.PlayerMap(resumed.State.Area).EdgeOf(2, 0, Facing.East));
 
         // Now throw the rock from [0, 0] facing east -> lands past plate at [2, 0] (stopped by closed grate!), wait: throw onto plate at [1, 0] from [1, 1] facing north!
         resumed.Execute("south", DeterministicRandom.Shared);
@@ -514,7 +514,7 @@ public sealed class PuzzleDungeonTests
         // [1, 1] -> [1, 0] -> north wall blocks further flight, so rock lands right on the plate at [1, 0]!
         Assert.Single(resumed.Puzzles.FloorItemsAt(resumed.State.Area, 1, 0), s => s.Copy.Item.Id == "rock");
         Assert.True(resumed.Puzzles.ActiveWeightedPlates().Single().Pressed);
-        Assert.Equal(Edge.Open, resumed.PlayerMap(resumed.State.Area).EdgeOf(2, 0, Facing.East));
+        Assert.Equal(Edge.Open, resumed.Grid.PlayerMap(resumed.State.Area).EdgeOf(2, 0, Facing.East));
     }
 
     [Fact]
@@ -554,14 +554,14 @@ public sealed class PuzzleDungeonTests
         runner.Execute("left", DeterministicRandom.Shared);
         RefusedFact refused = Assert.Single(runner.Execute("interact", DeterministicRandom.Shared).OfType<RefusedFact>());
         Assert.Contains("narrow silver keyhole sits empty", refused.Reason, StringComparison.Ordinal);
-        Assert.Equal(Edge.Door, runner.PlayerMap(runner.State.Area).EdgeOf(2, 0, Facing.East));
+        Assert.Equal(Edge.Door, runner.Grid.PlayerMap(runner.State.Area).EdgeOf(2, 0, Facing.East));
 
         // Pick up the key, interact -> key consumed, grate opens!
         runner.Execute("take silver_key", DeterministicRandom.Shared);
         IReadOnlyList<PlayFact> opened = runner.Execute("interact", DeterministicRandom.Shared);
         Assert.Contains(opened.OfType<TextFact>(), t => t.Text.Contains("resonant click", StringComparison.Ordinal));
         Assert.DoesNotContain(runner.State.CarriedItems, i => i.Id == "silver_key");
-        Assert.Equal(Edge.Open, runner.PlayerMap(runner.State.Area).EdgeOf(2, 0, Facing.East));
+        Assert.Equal(Edge.Open, runner.Grid.PlayerMap(runner.State.Area).EdgeOf(2, 0, Facing.East));
     }
 
     [Fact]
@@ -623,13 +623,13 @@ public sealed class PuzzleDungeonTests
         // Undiscovered illusory wall east of [1, 0] looks like a solid wall in look and PlayerMap.
         LookFact beforeIllusion = Assert.Single(runner.Execute("look", DeterministicRandom.Shared).OfType<LookFact>());
         Assert.Contains("east: wall", beforeIllusion.Sides);
-        Assert.Equal(Edge.Illusory, runner.PlayerMap(runner.State.Area).EdgeOf(1, 0, Facing.East));
+        Assert.Equal(Edge.Illusory, runner.Grid.PlayerMap(runner.State.Area).EdgeOf(1, 0, Facing.East));
 
         // Walking straight east passes right through the illusory wall and reveals it permanently!
         IReadOnlyList<PlayFact> walkThrough = runner.Execute("east", DeterministicRandom.Shared);
         Assert.Contains(walkThrough.OfType<TextFact>(), t => t.Text.Contains("illusory wall", StringComparison.Ordinal));
         Assert.Equal((2, 0), (runner.State.X, runner.State.Y));
-        Assert.Equal(Edge.Open, runner.PlayerMap(runner.State.Area).EdgeOf(1, 0, Facing.East));
+        Assert.Equal(Edge.Open, runner.Grid.PlayerMap(runner.State.Area).EdgeOf(1, 0, Facing.East));
 
         // Save/load preserves FoundIllusions!
         string savedJson = SaveFile.ToJson(runner.State, set);
@@ -637,7 +637,7 @@ public sealed class PuzzleDungeonTests
         CampaignState reloaded = SaveFile.Read(Encoding.UTF8.GetBytes(savedJson), "illusion-save.json", set, loadErrors)!;
         Assert.Empty(loadErrors);
         CampaignRunner resumed = new(set.Rules!, reloaded);
-        Assert.Equal(Edge.Open, resumed.PlayerMap(resumed.State.Area).EdgeOf(1, 0, Facing.East));
+        Assert.Equal(Edge.Open, resumed.Grid.PlayerMap(resumed.State.Area).EdgeOf(1, 0, Facing.East));
 
         // Re-open the pit and step west onto [1, 0] -> party drops to lower [1, 0] and takes 4 fall damage each!
         resumed.State.ValuesFor(resumed.State.Area)["pit_open"] = Value.Of(true);
@@ -688,7 +688,7 @@ public sealed class PuzzleDungeonTests
             }
 
             // AreaMesh.Build with pit cell emits recessed PitSlot geometry!
-            AreaMap map = session.Runner!.PlayerMap(session.Runner.State.Area);
+            AreaMap map = session.Runner!.Grid.PlayerMap(session.Runner.State.Area);
             UvRect whole = new(0, 0, 1, 1);
             AreaGeometry geo = AreaMesh.Build(
                 map,

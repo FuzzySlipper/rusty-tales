@@ -284,7 +284,7 @@ public sealed class Lighting(CampaignRunner runner)
     public AreaMapVisibility EvaluateMapVisibility(Definition? area = null, AreaLighting? lighting = null)
     {
         Definition targetArea = area ?? State.Area;
-        AreaMap map = runner.Map(targetArea);
+        AreaMap map = runner.Grid.Map(targetArea);
         string mode = FogOfWarMode(targetArea);
         if (string.Equals(mode, "none", StringComparison.Ordinal))
         {
@@ -292,7 +292,7 @@ public sealed class Lighting(CampaignRunner runner)
         }
 
         HashSet<(int X, int Y)> explored = State.ExploredCellsIn(targetArea);
-        if (targetArea != State.Area || runner.IsDarkAtParty())
+        if (targetArea != State.Area || runner.Grid.IsDarkAtParty())
         {
             return new AreaMapVisibility(true, map.Width, map.Height, EmptyCells, explored);
         }
@@ -323,13 +323,13 @@ public sealed class Lighting(CampaignRunner runner)
     /// <summary>Renders the active area's player-view ASCII map honoring Fog of War visibility.</summary>
     public string RenderPlayerMap(AreaMapVisibility? visibility = null)
     {
-        if (runner.IsDarkAtParty())
+        if (runner.Grid.IsDarkAtParty())
         {
             return "";
         }
 
         AreaMapVisibility resolved = visibility ?? EvaluateMapVisibility(State.Area);
-        AreaMap map = runner.PlayerMap(State.Area);
+        AreaMap map = runner.Grid.PlayerMap(State.Area);
         string arrow = State.Facing switch
         {
             Facing.North => "^^",
@@ -354,7 +354,7 @@ public sealed class Lighting(CampaignRunner runner)
     /// </summary>
     public PlayerTerrainMap? RenderPlayerTerrainMap(AreaMapVisibility? visibility = null)
     {
-        if (runner.IsDarkAtParty() || !Rules.AreaTilemaps.TryGetValue(State.Area, out ResolvedTilemap? tilemap))
+        if (runner.Grid.IsDarkAtParty() || !Rules.AreaTilemaps.TryGetValue(State.Area, out ResolvedTilemap? tilemap))
         {
             return null;
         }
@@ -529,7 +529,7 @@ public sealed class Lighting(CampaignRunner runner)
 
     private HashSet<(int X, int Y)> ComputeVisibleCells(Definition area, int radius, bool los)
     {
-        AreaMap map = runner.Map(area);
+        AreaMap map = runner.Grid.Map(area);
         Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap);
         bool hasExplicitEdges = area.Json.TryGetProperty("map", out _);
         VisibilityGrid grid = new(runner, area, map, tilemap, hasExplicitEdges);
@@ -654,7 +654,7 @@ public sealed class Lighting(CampaignRunner runner)
 
             int fx = map.Wrap ? WrapCoord(from.X, map.Width) : from.X;
             int fy = map.Wrap ? WrapCoord(from.Y, map.Height) : from.Y;
-            return AreaMap.EffectiveEdge(runner.EdgeFor(map, fx, fy, dir), dir) != Edge.Open;
+            return AreaMap.EffectiveEdge(runner.Grid.EdgeFor(map, fx, fy, dir), dir) != Edge.Open;
         }
     }
 }

@@ -11,7 +11,7 @@ namespace RustyTales.Core.Campaigns;
 public sealed partial class CampaignRunner
 {
     /// <summary>Runs periodic <c>step_events</c> declared on the current area and campaign.</summary>
-    private bool RunPeriodicStepEvents(DiceRoller dice, List<PlayFact> facts)
+    internal bool RunPeriodicStepEvents(DiceRoller dice, List<PlayFact> facts)
     {
         if (_state.ElapsedSteps <= 0 || _state.Ended || IsAwaitingInput())
         {
@@ -59,7 +59,7 @@ public sealed partial class CampaignRunner
     }
 
     /// <summary>Checks puzzle-room floor <c>triggers</c> declared on the current area at the party's coordinates.</summary>
-    private bool TriggerAreaFloorTriggers(DiceRoller dice, List<PlayFact> facts)
+    internal bool TriggerAreaFloorTriggers(DiceRoller dice, List<PlayFact> facts)
     {
         if (_state.Ended || IsAwaitingInput() || !_state.Area.Json.TryGetProperty("triggers", out JsonElement triggers))
         {

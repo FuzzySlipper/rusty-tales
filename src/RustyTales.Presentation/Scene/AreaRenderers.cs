@@ -42,7 +42,7 @@ public sealed class EdgeWallAreaRenderer : IAreaRenderer
 
     public AreaLayout Show(AreaScene scene, SceneFacts facts)
     {
-        AreaMap map = scene.Runner.PlayerMap(scene.Area);
+        AreaMap map = scene.Runner.Grid.PlayerMap(scene.Area);
         string key = AreaBuildKey.Of(scene.Set, scene.Runner, scene.Area);
         if (key != _key)
         {
@@ -275,7 +275,7 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
         bool hasMap = area.Json.TryGetProperty("map", out _);
         bool hasSky = area.Json.TryGetProperty("sky", out _);
         AreaGeometry wallGeo = hasMap
-            ? AreaMesh.Build(runner.PlayerMap(area), wallFrames ?? AreaMaterials.PlainFrames(), includeFloor: false, includeCeiling: !hasSky)
+            ? AreaMesh.Build(runner.Grid.PlayerMap(area), wallFrames ?? AreaMaterials.PlainFrames(), includeFloor: false, includeCeiling: !hasSky)
             : AreaMesh.TilemapWalls(tilemap, sheet, rules.ImageSizes[sheet], wallFrames, opened, closed, frameOverrides, passabilityOverrides);
         if (wallGeo.Indices.Length > 0)
         {

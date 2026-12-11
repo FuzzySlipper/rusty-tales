@@ -2229,7 +2229,7 @@ internal sealed class GameSession(ModuleLibrary library)
             return false;
         }
 
-        AreaMap map = Runner.PlayerMap(area);
+        AreaMap map = Runner.Grid.PlayerMap(area);
         if (!map.Contains(x, y))
         {
             Notes.Add($"[{x}, {y}] is outside {area.Name} ({map.Width}×{map.Height}).");

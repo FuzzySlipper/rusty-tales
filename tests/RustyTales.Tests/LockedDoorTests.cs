@@ -70,7 +70,7 @@ public sealed class LockedDoorTests
         using EngineTestHost host = EngineTestHost.Create();
         List<PlayFact> facts = host.Call(engine => runner.Execute("open", new EngineRandom(engine.Random)));
         Assert.Contains(facts, fact => fact is DoorFact { Method: "key", Opened: true });
-        Assert.Equal(Edge.Open, runner.PlayerMap(hall).EdgeOf(0, 0, Facing.East));
+        Assert.Equal(Edge.Open, runner.Grid.PlayerMap(hall).EdgeOf(0, 0, Facing.East));
         host.Call(engine => runner.Execute("forward", new EngineRandom(engine.Random)));
 
         facts = host.Call(engine => runner.Execute("pick east", new EngineRandom(engine.Random)));
@@ -86,7 +86,7 @@ public sealed class LockedDoorTests
         facts = host.Call(engine => runner.Execute("open", new EngineRandom(engine.Random)));
         Assert.Contains(facts, fact => fact is DoorFact { Method: "event", Opened: true });
         Assert.Equal(4, state.OpenedDoors.Count);
-        Assert.Equal(Edge.Open, runner.PlayerMap(hall).EdgeOf(3, 0, Facing.East));
+        Assert.Equal(Edge.Open, runner.Grid.PlayerMap(hall).EdgeOf(3, 0, Facing.East));
 
         string json = SaveFile.ToJson(state, set);
         List<ModuleDiagnostic> saveProblems = [];

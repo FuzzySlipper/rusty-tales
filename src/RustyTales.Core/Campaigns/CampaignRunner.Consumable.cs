@@ -13,7 +13,7 @@ namespace RustyTales.Core.Campaigns;
 
 public sealed partial class CampaignRunner
 {
-    private void AdvanceStep(DiceRoller dice, List<PlayFact> facts)
+    internal void AdvanceStep(DiceRoller dice, List<PlayFact> facts)
     {
         for (int index = 0; index < _state.Party.Count; index++)
         {
@@ -60,7 +60,7 @@ public sealed partial class CampaignRunner
         }
     }
 
-    private void DispelAntiMagicConditions(List<PlayFact> facts)
+    internal void DispelAntiMagicConditions(List<PlayFact> facts)
     {
         for (int index = 0; index < _state.Party.Count; index++)
         {

@@ -478,7 +478,7 @@ public sealed partial class CampaignRunner
                 "$.at"));
         }
 
-        AreaMap map = Map(targetArea);
+        AreaMap map = Grid.Map(targetArea);
         if (!map.Contains(x, y))
         {
             throw new RuleFailure(new ModuleDiagnostic(

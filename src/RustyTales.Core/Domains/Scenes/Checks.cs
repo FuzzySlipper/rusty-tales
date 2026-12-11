@@ -90,7 +90,7 @@ public sealed class SceneEvents(CampaignRunner runner)
 
     internal bool TrySpendCheckSpell(Character caster, int member, Definition spell, DiceRoller dice, List<PlayFact> facts)
     {
-        if (runner.IsAntiMagicAtParty())
+        if (runner.Grid.IsAntiMagicAtParty())
         {
             facts.Add(new TextFact($"{caster.Name} tries to cast {spell.Name}, but magic fails in this anti-magic zone."));
             return false;
