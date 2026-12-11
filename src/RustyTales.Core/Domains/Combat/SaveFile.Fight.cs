@@ -1,0 +1,1440 @@
+using System.Globalization;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using RustyTales.Core.Characters;
+using RustyTales.Core.Combat;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
+using RustyTales.Core.Grids;
+using RustyTales.Core.Modules;
+using RustyTales.Core.Rules;
+using RustyTales.Kernel.Clock;
+using RustyTales.Kernel.Definitions;
+using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
+
+namespace RustyTales.Core.Campaigns;
+
+/// <summary>The saved fight a campaign waits on: <c>pending_combat</c>.</summary>
+public static partial class SaveFile
+{
+    private static void WritePendingCombat(Utf8JsonWriter writer, PendingCombatState? pending)
+    {
+        if (pending is null)
+        {
+            writer.WriteNull("pending_combat");
+            return;
+        }
+
+        writer.WriteStartObject("pending_combat");
+        if (pending.Event is Definition pendingEvent)
+        {
+            writer.WriteString("event", pendingEvent.QualifiedId);
+        }
+        else
+        {
+            writer.WriteNull("event");
+        }
+        writer.WriteString("encounter", pending.Encounter.QualifiedId);
+        writer.WriteString("combat", pending.Combat.QualifiedId);
+        writer.WriteBoolean("finalized", pending.Finalized);
+        if (pending.AreaOrigin is CombatAreaOrigin origin)
+        {
+            writer.WriteStartObject("area_origin");
+            writer.WriteString("area", origin.AreaId);
+            writer.WriteNumber("x", origin.X);
+            writer.WriteNumber("y", origin.Y);
+            writer.WriteString("facing", Facings.Name(origin.Facing));
+            writer.WriteEndObject();
+        }
+        writer.WritePropertyName("continuation");
+        JsonSerializer.Serialize(writer, pending.Continuation);
+        writer.WriteStartArray("participants");
+        foreach (PendingCombatantSource participant in pending.Participants)
+        {
+            writer.WriteStartObject();
+            writer.WriteString("id", participant.Id);
+            writer.WriteNumber("side", participant.Side);
+            writer.WriteString("name", participant.Name);
+            writer.WriteString("monster", participant.MonsterId);
+            if (participant.PartyIndex is int partyIndex)
+            {
+                writer.WriteNumber("party_index", partyIndex);
+            }
+            else
+            {
+                writer.WriteNull("party_index");
+            }
+
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndArray();
+        writer.WriteStartArray("members");
+        foreach (PendingFightMember member in pending.Members)
+        {
+            writer.WriteStartObject();
+            writer.WriteString("name", member.Name);
+            writer.WriteNumber("side", member.Side);
+            writer.WriteString("monster", member.MonsterId);
+            writer.WriteString("class", member.ClassId);
+            writer.WriteNumber("start", member.Start);
+            if (member.Max is decimal maximum)
+            {
+                writer.WriteNumber("max", maximum);
+            }
+            else
+            {
+                writer.WriteNull("max");
+            }
+
+            if (member.Position is Cell position)
+            {
+                writer.WriteStartObject("position");
+                writer.WriteNumber("x", position.X);
+                writer.WriteNumber("y", position.Y);
+                writer.WriteEndObject();
+            }
+            else
+            {
+                writer.WriteNull("position");
+            }
+
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndArray();
+        writer.WriteEndObject();
+    }
+
+    private sealed partial class Reader
+    {
+        private void ReadPendingCombat(JsonElement root, CampaignState state)
+        {
+            if (!root.TryGetProperty("pending_combat", out JsonElement data) || data.ValueKind == JsonValueKind.Null)
+            {
+                return;
+            }
+
+            if (data.ValueKind != JsonValueKind.Object)
+            {
+                Error("$.pending_combat", "pending_combat must be an object or null.");
+                return;
+            }
+
+            if (state.PendingMenu is not null || state.PendingAsk is not null || state.PendingCheck is not null || state.PendingPay is not null)
+            {
+                Error("$.pending_combat", "A save can wait at only one interactive event or combat.");
+            }
+
+            Definition? evt = data.TryGetProperty("event", out JsonElement eventValue) && eventValue.ValueKind != JsonValueKind.Null
+                ? Resolve(eventValue, "$.pending_combat.event", DefinitionTypes.Event)
+                : null;
+            Definition? encounter = ResolveProperty(data, "encounter", "$.pending_combat.encounter", DefinitionTypes.Encounter);
+            Definition? combat = ResolveProperty(data, "combat", "$.pending_combat.combat", DefinitionTypes.Combat);
+            if (evt is not null)
+            {
+                string evtKind = evt.Json.GetProperty("kind").GetString()!;
+                bool validRestAmbush = evtKind == "rest" && evt.Json.TryGetProperty("ambush", out _);
+                if (evtKind != "combat" && !validRestAmbush)
+                {
+                    Error("$.pending_combat.event", "The pending event must have kind combat (or rest with ambush).");
+                }
+            }
+
+            if (!data.TryGetProperty("continuation", out JsonElement continuationData) || continuationData.ValueKind != JsonValueKind.Object)
+            {
+                Error("$.pending_combat.continuation", "continuation must be a combat continuation object.");
+                return;
+            }
+
+            CombatContinuationState? continuation = null;
+            try
+            {
+                continuation = JsonSerializer.Deserialize<CombatContinuationState>(continuationData.GetRawText());
+            }
+            catch (JsonException exception)
+            {
+                Error("$.pending_combat.continuation", $"continuation is not valid combat state: {exception.Message}");
+            }
+
+            if (continuation is null || encounter is null || combat is null)
+            {
+                return;
+            }
+
+            bool finalized = false;
+            if (data.TryGetProperty("finalized", out JsonElement finalizedValue))
+            {
+                if (finalizedValue.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                {
+                    finalized = finalizedValue.GetBoolean();
+                }
+                else
+                {
+                    Error("$.pending_combat.finalized", "finalized must be true or false.");
+                }
+            }
+
+            CombatAreaOrigin? areaOrigin = null;
+            if (data.TryGetProperty("area_origin", out JsonElement originData) && originData.ValueKind != JsonValueKind.Null)
+            {
+                if (originData.ValueKind != JsonValueKind.Object)
+                {
+                    Error("$.pending_combat.area_origin", "area_origin must be an object or null.");
+                }
+                else
+                {
+                    Definition? originArea = ResolveProperty(originData, "area", "$.pending_combat.area_origin.area", DefinitionTypes.Area);
+                    int ox = originData.TryGetProperty("x", out JsonElement oxEl) && oxEl.TryGetInt32(out int oxVal) ? oxVal : -1;
+                    int oy = originData.TryGetProperty("y", out JsonElement oyEl) && oyEl.TryGetInt32(out int oyVal) ? oyVal : -1;
+                    bool hasFacing = originData.TryGetProperty("facing", out JsonElement fEl)
+                        && fEl.ValueKind == JsonValueKind.String
+                        && Facings.TryParse(fEl.GetString()!, out Facing parsedFacing);
+                    if (originArea is not null && ox >= 0 && oy >= 0 && hasFacing)
+                    {
+                        Facings.TryParse(originData.GetProperty("facing").GetString()!, out Facing originFacing);
+                        areaOrigin = new CombatAreaOrigin(originArea.QualifiedId, ox, oy, originFacing);
+                    }
+                    else
+                    {
+                        Error("$.pending_combat.area_origin", "area_origin needs valid area, nonnegative x/y, and facing.");
+                    }
+                }
+            }
+
+            PendingCombatState pending = new()
+            {
+                Event = evt,
+                Encounter = encounter,
+                Combat = combat,
+                Continuation = continuation,
+                AreaOrigin = areaOrigin,
+                Finalized = finalized,
+            };
+
+            if (continuation.NextRandomKey < 0)
+            {
+                Error("$.pending_combat.continuation.NextRandomKey", "NextRandomKey cannot be negative.");
+            }
+
+            if (string.IsNullOrWhiteSpace(continuation.RandomScope))
+            {
+                Error("$.pending_combat.continuation.RandomScope", "A saved campaign combat needs its nonempty RandomScope.");
+            }
+
+            if (!data.TryGetProperty("participants", out JsonElement participants) || participants.ValueKind != JsonValueKind.Array)
+            {
+                Error("$.pending_combat.participants", "participants must be an array.");
+            }
+            else
+            {
+                int index = 0;
+                HashSet<string> ids = new(StringComparer.Ordinal);
+                foreach (JsonElement participant in participants.EnumerateArray())
+                {
+                    string at = $"$.pending_combat.participants[{index}]";
+                    if (participant.ValueKind != JsonValueKind.Object
+                        || !participant.TryGetProperty("id", out JsonElement id)
+                        || id.ValueKind != JsonValueKind.String
+                        || !participant.TryGetProperty("side", out JsonElement side)
+                        || side.ValueKind != JsonValueKind.Number || !side.TryGetInt32(out int sideNumber)
+                        || !participant.TryGetProperty("name", out JsonElement name)
+                        || name.ValueKind != JsonValueKind.String)
+                    {
+                        Error(at, "Each participant must contain string id/name and integer side.");
+                        index++;
+                        continue;
+                    }
+
+                    if (sideNumber is not (0 or 1))
+                    {
+                        Error($"{at}.side", "Campaign combat participants must belong to side 0 (party) or side 1 (encounter).");
+                    }
+
+                    string participantId = id.GetString()!;
+                    if (string.IsNullOrWhiteSpace(participantId))
+                    {
+                        Error($"{at}.id", "Participant IDs must not be empty.");
+                    }
+
+                    if (string.IsNullOrWhiteSpace(name.GetString()))
+                    {
+                        Error($"{at}.name", "Participant names must not be empty.");
+                    }
+
+                    if (!ids.Add(participantId))
+                    {
+                        Error($"{at}.id", "Participant IDs must be unique.");
+                    }
+
+                    string? monster = participant.TryGetProperty("monster", out JsonElement monsterValue) && monsterValue.ValueKind != JsonValueKind.Null
+                        ? ResolveText(monsterValue, $"{at}.monster")
+                        : null;
+                    if (monster is not null && _rules.Find(DefinitionTypes.Monster, monster, out string? monsterProblem) is null)
+                    {
+                        Error($"{at}.monster", monsterProblem!);
+                    }
+
+                    int? partyIndex = null;
+                    if (participant.TryGetProperty("party_index", out JsonElement partyValue) && partyValue.ValueKind != JsonValueKind.Null)
+                    {
+                        if (!partyValue.TryGetInt32(out int parsedPartyIndex) || parsedPartyIndex < 0)
+                        {
+                            Error($"{at}.party_index", "party_index must be a nonnegative integer or null.");
+                        }
+                        else
+                        {
+                            partyIndex = parsedPartyIndex;
+                        }
+                    }
+
+                    if (sideNumber == 0 && partyIndex is null)
+                    {
+                        Error($"{at}.party_index", "A party-side combatant must name its party_index.");
+                    }
+
+                    if (sideNumber == 1 && monster is null)
+                    {
+                        Error($"{at}.monster", "An encounter-side combatant must name its monster definition.");
+                    }
+
+                    if (partyIndex is not null && monster is not null)
+                    {
+                        Error(at, "A combatant source must be either a party member or a monster, not both.");
+                    }
+
+                    pending.Participants.Add(new PendingCombatantSource(participantId, sideNumber, name.GetString()!, monster, partyIndex));
+                    index++;
+                }
+            }
+
+            if (!data.TryGetProperty("members", out JsonElement members) || members.ValueKind != JsonValueKind.Array)
+            {
+                Error("$.pending_combat.members", "members must be an array.");
+            }
+            else
+            {
+                int index = 0;
+                foreach (JsonElement member in members.EnumerateArray())
+                {
+                    string at = $"$.pending_combat.members[{index}]";
+                    if (member.ValueKind != JsonValueKind.Object
+                        || !member.TryGetProperty("name", out JsonElement name) || name.ValueKind != JsonValueKind.String
+                        || !member.TryGetProperty("side", out JsonElement side) || !side.TryGetInt32(out int sideNumber)
+                        || !member.TryGetProperty("start", out JsonElement start) || !start.TryGetDecimal(out decimal startValue))
+                    {
+                        Error(at, "Each member must contain string name and numeric side/start.");
+                        index++;
+                        continue;
+                    }
+
+                    if (sideNumber is not (0 or 1))
+                    {
+                        Error($"{at}.side", "Campaign combat members must belong to side 0 (party) or side 1 (encounter).");
+                    }
+
+                    if (string.IsNullOrWhiteSpace(name.GetString()))
+                    {
+                        Error($"{at}.name", "Fight member names must not be empty.");
+                    }
+
+                    string? monster = ReadOptionalReference(member, "monster", $"{at}.monster", DefinitionTypes.Monster);
+                    string? characterClass = ReadOptionalReference(member, "class", $"{at}.class", DefinitionTypes.Class);
+                    decimal? maximum = ReadOptionalDecimal(member, "max", $"{at}.max");
+                    Cell? position = ReadPosition(member, $"{at}.position");
+                    pending.Members.Add(new PendingFightMember(name.GetString()!, sideNumber, monster, characterClass, startValue, maximum, position));
+                    index++;
+                }
+            }
+
+            if (continuation.Format != 1)
+            {
+                Error("$.pending_combat.continuation.Format", $"Combat continuation format {continuation.Format} is not supported; expected 1.");
+            }
+
+            if (continuation.MaxRounds < 1)
+            {
+                Error("$.pending_combat.continuation.MaxRounds", "Combat continuation MaxRounds must be positive.");
+            }
+
+            if (!string.IsNullOrEmpty(continuation.CombatId) && continuation.CombatId != combat.QualifiedId)
+            {
+                Error("$.pending_combat.continuation.CombatId", $"Combat continuation belongs to {continuation.CombatId}, not {combat.QualifiedId}.");
+            }
+
+            HashSet<string> continuationIds = new(StringComparer.Ordinal);
+            if (continuation.Combatants is null)
+            {
+                Error("$.pending_combat.continuation.Combatants", "Combatants must be an array.");
+            }
+            else
+            {
+                for (int index = 0; index < continuation.Combatants.Count; index++)
+                {
+                    CombatantState combatant = continuation.Combatants[index];
+                    string at = $"$.pending_combat.continuation.Combatants[{index}]";
+                    if (combatant is null)
+                    {
+                        Error(at, "Each combatant continuation must contain a nonempty ID.");
+                    }
+                    else if (string.IsNullOrWhiteSpace(combatant.Id))
+                    {
+                        Error($"{at}.Id", "Each combatant continuation must contain a nonempty ID.");
+                    }
+                    else if (!continuationIds.Add(combatant.Id))
+                    {
+                        Error($"{at}.Id", $"Combat continuation ID '{combatant.Id}' is duplicated.");
+                    }
+
+                    if (combatant is not null && combatant.Side is not (0 or 1))
+                    {
+                        Error($"{at}.Side", "Combatant continuation side must be 0 (party) or 1 (encounter).");
+                    }
+                }
+            }
+
+            HashSet<string> participantIds = pending.Participants.Select(participant => participant.Id).ToHashSet(StringComparer.Ordinal);
+            if (continuation.Combatants is not null && (pending.Participants.Count != continuation.Combatants.Count || !participantIds.SetEquals(continuationIds)))
+            {
+                Error("$.pending_combat", "participants and continuation.combatants must contain exactly the same combatant IDs.");
+            }
+
+            if (continuation.Combatants is not null)
+            {
+                Dictionary<string, PendingCombatantSource> sources = pending.Participants
+                    .GroupBy(participant => participant.Id, StringComparer.Ordinal)
+                    .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+                for (int index = 0; index < continuation.Combatants.Count; index++)
+                {
+                    CombatantState combatant = continuation.Combatants[index];
+                    if (combatant is not null
+                        && !string.IsNullOrWhiteSpace(combatant.Id)
+                        && sources.TryGetValue(combatant.Id, out PendingCombatantSource? source)
+                        && combatant.Side != source.Side)
+                    {
+                        Error(
+                            $"$.pending_combat.continuation.Combatants[{index}].Side",
+                            $"Combatant '{combatant.Id}' has continuation side {combatant.Side}, but its participant source is on side {source.Side}.");
+                    }
+                }
+            }
+
+            if (continuation.TurnOrder is null)
+            {
+                Error("$.pending_combat.continuation.TurnOrder", "TurnOrder must be an array of known combatant IDs.");
+            }
+            else
+            {
+                HashSet<string> turnOrderIds = new(StringComparer.Ordinal);
+                for (int index = 0; index < continuation.TurnOrder.Count; index++)
+                {
+                    string? id = continuation.TurnOrder[index];
+                    string at = $"$.pending_combat.continuation.TurnOrder[{index}]";
+                    if (string.IsNullOrWhiteSpace(id))
+                    {
+                        Error(at, "TurnOrder entries must be nonempty combatant IDs.");
+                    }
+                    else if (!turnOrderIds.Add(id))
+                    {
+                        Error(at, $"TurnOrder contains duplicate combatant ID '{id}'.");
+                    }
+                    else if (!participantIds.Contains(id))
+                    {
+                        Error(at, $"TurnOrder names unknown combatant '{id}'.");
+                    }
+                }
+
+                if (continuation.TurnIndex < 0 || continuation.TurnIndex > continuation.TurnOrder.Count)
+                {
+                    Error(
+                        "$.pending_combat.continuation.TurnIndex",
+                        $"TurnIndex must be between 0 and TurnOrder length ({continuation.TurnOrder.Count}), inclusive.");
+                }
+            }
+
+            if (continuation.TookTurns is null)
+            {
+                Error("$.pending_combat.continuation.TookTurns", "TookTurns must be an array of known combatant IDs.");
+            }
+            else
+            {
+                HashSet<string> tookTurnIds = new(StringComparer.Ordinal);
+                for (int index = 0; index < continuation.TookTurns.Count; index++)
+                {
+                    string? id = continuation.TookTurns[index];
+                    string at = $"$.pending_combat.continuation.TookTurns[{index}]";
+                    if (string.IsNullOrWhiteSpace(id))
+                    {
+                        Error(at, "TookTurns entries must be nonempty combatant IDs.");
+                    }
+                    else if (!tookTurnIds.Add(id))
+                    {
+                        Error(at, $"TookTurns contains duplicate combatant ID '{id}'.");
+                    }
+                    else if (!participantIds.Contains(id))
+                    {
+                        Error(at, $"TookTurns names unknown combatant '{id}'.");
+                    }
+                }
+            }
+
+            if (pending.Members.Count != pending.Participants.Count)
+            {
+                Error("$.pending_combat.members", "members and participants must contain the same number of combatants.");
+            }
+
+            ValidateContinuation(continuation, participantIds);
+            state.PendingCombat = pending;
+        }
+
+        private void ValidateContinuation(CombatContinuationState continuation, IReadOnlySet<string> participantIds)
+        {
+            const string root = "$.pending_combat.continuation";
+            KnownParticipant(continuation.ActiveActorId, $"{root}.ActiveActorId", participantIds);
+            KnownParticipant(continuation.LastActorId, $"{root}.LastActorId", participantIds);
+            if (continuation.FledSide is int fledSide && fledSide is not (0 or 1))
+            {
+                Error($"{root}.FledSide", "FledSide must be side 0, side 1 or null.");
+            }
+
+            if (continuation.Winner is int winner && winner is not (0 or 1))
+            {
+                Error($"{root}.Winner", "Winner must be side 0, side 1 or null.");
+            }
+
+            KnownParticipant(continuation.CommittedActorId, $"{root}.CommittedActorId", participantIds);
+            if (continuation.CommittedActionId is string committedActionId)
+            {
+                if (string.IsNullOrWhiteSpace(committedActionId))
+                {
+                    Error($"{root}.CommittedActionId", "CommittedActionId must be nonempty when present.");
+                }
+                else if (!committedActionId.Contains("/use/", StringComparison.Ordinal)
+                    && !committedActionId.Contains("/reaction/", StringComparison.Ordinal))
+                {
+                    ResolveReference(committedActionId, $"{root}.CommittedActionId", DefinitionTypes.Action);
+                }
+            }
+
+            if (continuation.CommittedUse is CombatUseState committedUse)
+            {
+                ResolveReference(committedUse.ActionId, $"{root}.CommittedUse.ActionId", DefinitionTypes.Action);
+                if (string.IsNullOrWhiteSpace(committedUse.Name))
+                {
+                    Error($"{root}.CommittedUse.Name", "CommittedUse.Name must be nonempty.");
+                }
+
+                if (committedUse.SpellId is string committedSpellId)
+                {
+                    ResolveReference(committedSpellId, $"{root}.CommittedUse.SpellId", DefinitionTypes.Spell);
+                }
+
+                if (committedUse.ItemId is string committedItemId)
+                {
+                    ResolveReference(committedItemId, $"{root}.CommittedUse.ItemId", DefinitionTypes.Item);
+                }
+            }
+
+            ValidateFactStates(continuation.Facts, $"{root}.Facts");
+
+            ValidateDiceRolls(continuation.PendingInterruptRolls, $"{root}.PendingInterruptRolls");
+            ValidateDiceRolls(continuation.PendingCheckRolls, $"{root}.PendingCheckRolls");
+            if (continuation.CommittedTargetRolls is not null)
+            {
+                ValidateDiceRolls(continuation.CommittedTargetRolls, $"{root}.CommittedTargetRolls");
+            }
+
+            if (continuation.Controllers is null)
+            {
+                Error($"{root}.Controllers", "Controllers must be an object keyed by known combatant IDs.");
+            }
+            else
+            {
+                foreach ((string actorId, CombatControlMode controller) in continuation.Controllers)
+                {
+                    KnownParticipant(actorId, $"{root}.Controllers.{actorId}", participantIds);
+                    if (!Enum.IsDefined(controller))
+                    {
+                        Error($"{root}.Controllers.{actorId}", $"Controller value {(int)controller} is not valid.");
+                    }
+                }
+            }
+
+            ValidateCombatants(continuation.Combatants, $"{root}.Combatants");
+            ValidateBehaviorContinuation(continuation, participantIds, root);
+            ValidateDecision(continuation.PendingDecision, participantIds, $"{root}.PendingDecision");
+            ValidateContinuationFrames(continuation, participantIds, root);
+        }
+
+        private void ValidateFactStates(IReadOnlyList<CombatFactState>? facts, string at)
+        {
+            if (facts is null)
+            {
+                Error(at, "Facts must be an array.");
+                return;
+            }
+
+            for (int index = 0; index < facts.Count; index++)
+            {
+                CombatFactState? fact = facts[index];
+                string factAt = $"{at}[{index}]";
+                if (fact is null)
+                {
+                    Error(factAt, "A combat fact continuation must be an object.");
+                    continue;
+                }
+
+                if (fact.Kind is null)
+                {
+                    Error($"{factAt}.Kind", "A combat fact continuation must have a Kind.");
+                }
+
+                if (fact.Description is null)
+                {
+                    Error($"{factAt}.Description", "A combat fact continuation must have a Description.");
+                }
+
+                ValidateDiceRolls(fact.Rolls, $"{factAt}.Rolls");
+
+                if (fact.SubjectIds is null)
+                {
+                    Error($"{factAt}.SubjectIds", "Fact subject IDs must be an array.");
+                }
+
+                if (fact.TargetIds is null)
+                {
+                    Error($"{factAt}.TargetIds", "Fact target IDs must be an array.");
+                }
+            }
+        }
+
+        private void ValidateDiceRolls(IReadOnlyList<DiceRoll>? rolls, string at)
+        {
+            if (rolls is null)
+            {
+                Error(at, "Rolls must be an array.");
+                return;
+            }
+
+            for (int index = 0; index < rolls.Count; index++)
+            {
+                DiceRoll? roll = rolls[index];
+                string rollAt = $"{at}[{index}]";
+                if (roll is null)
+                {
+                    Error(rollAt, "A roll must be an object.");
+                    continue;
+                }
+
+                if (roll.Faces is null)
+                {
+                    Error($"{rollAt}.Faces", "Roll faces must be an array.");
+                }
+            }
+        }
+
+        private void ValidateCombatants(IReadOnlyList<CombatantState>? combatants, string at)
+        {
+            if (combatants is null)
+            {
+                return;
+            }
+
+            for (int index = 0; index < combatants.Count; index++)
+            {
+                CombatantState? combatant = combatants[index];
+                string combatantAt = $"{at}[{index}]";
+                if (combatant is null)
+                {
+                    Error(combatantAt, "A combatant continuation must be an object.");
+                    continue;
+                }
+
+                if (string.IsNullOrWhiteSpace(combatant.Id))
+                {
+                    continue;
+                }
+
+                if (!Enum.IsDefined(combatant.Controller))
+                {
+                    Error($"{combatantAt}.Controller", $"Controller value {(int)combatant.Controller} is not valid.");
+                }
+
+                ValidateTrackMap(combatant.Tracks, $"{combatantAt}.Tracks");
+                ValidateTrackMap(combatant.TrackMaximums, $"{combatantAt}.TrackMaximums");
+                ValidateConditionList(combatant.Conditions, $"{combatantAt}.Conditions");
+                ValidateConditionReferences(combatant.AppliedThisTurn, $"{combatantAt}.AppliedThisTurn");
+                ValidateSpellReferences(combatant.Preparing, $"{combatantAt}.Preparing");
+                ValidateSpellReferences(combatant.Prepared, $"{combatantAt}.Prepared");
+                if (combatant.CastsLeft is null)
+                {
+                    Error($"{combatantAt}.CastsLeft", "CastsLeft must be an object keyed by spell IDs.");
+                }
+                else
+                {
+                    foreach (string spellId in combatant.CastsLeft.Keys)
+                    {
+                        ResolveReference(spellId, $"{combatantAt}.CastsLeft.{spellId}", DefinitionTypes.Spell);
+                    }
+                }
+            }
+        }
+
+        private void ValidateTrackMap<T>(IReadOnlyDictionary<string, T>? values, string at)
+        {
+            if (values is null)
+            {
+                Error(at, "Track values must be an object keyed by track IDs.");
+                return;
+            }
+
+            foreach (string trackId in values.Keys)
+            {
+                if (!_rules.TryTrack(trackId, out _, out _))
+                {
+                    Error($"{at}.{trackId}", $"There is no track '{trackId}'.");
+                }
+            }
+        }
+
+        private void ValidateConditionList(IReadOnlyList<CombatConditionState>? conditions, string at)
+        {
+            if (conditions is null)
+            {
+                Error(at, "Conditions must be an array of condition state objects.");
+                return;
+            }
+
+            for (int index = 0; index < conditions.Count; index++)
+            {
+                CombatConditionState? condition = conditions[index];
+                string conditionAt = $"{at}[{index}]";
+                if (condition is null)
+                {
+                    Error(conditionAt, "A condition continuation must be an object.");
+                    continue;
+                }
+
+                ResolveReference(condition.ConditionId, $"{conditionAt}.ConditionId", DefinitionTypes.Condition);
+                if (condition.Values is null)
+                {
+                    Error($"{conditionAt}.Values", "Condition values must be an object.");
+                }
+            }
+        }
+
+        private void ValidateConditionReferences(IReadOnlyList<string>? conditionIds, string at)
+        {
+            if (conditionIds is null)
+            {
+                Error(at, "Condition IDs must be an array.");
+                return;
+            }
+
+            for (int index = 0; index < conditionIds.Count; index++)
+            {
+                ResolveReference(conditionIds[index], $"{at}[{index}]", DefinitionTypes.Condition);
+            }
+        }
+
+        private void ValidateSpellReferences(IReadOnlyList<string>? spellIds, string at)
+        {
+            if (spellIds is null)
+            {
+                Error(at, "Spell IDs must be an array.");
+                return;
+            }
+
+            for (int index = 0; index < spellIds.Count; index++)
+            {
+                ResolveReference(spellIds[index], $"{at}[{index}]", DefinitionTypes.Spell);
+            }
+        }
+
+        private void ValidateBehaviorContinuation(
+            CombatContinuationState continuation,
+            IReadOnlySet<string> participantIds,
+            string root)
+        {
+            if (continuation.BehaviorAssignments is null)
+            {
+                Error($"{root}.BehaviorAssignments", "BehaviorAssignments must be an object keyed by combatant IDs.");
+            }
+            else
+            {
+                foreach ((string actorId, string? behaviorId) in continuation.BehaviorAssignments)
+                {
+                    string at = $"{root}.BehaviorAssignments.{actorId}";
+                    KnownParticipant(actorId, at, participantIds);
+                    if (behaviorId is not null)
+                    {
+                        ResolveBehavior(behaviorId, at);
+                    }
+                }
+            }
+
+            if (continuation.BehaviorStates is null)
+            {
+                Error($"{root}.BehaviorStates", "BehaviorStates must be an object keyed by combatant IDs.");
+            }
+            else
+            {
+                foreach ((string actorId, CombatBehaviorState? behaviorState) in continuation.BehaviorStates)
+                {
+                    string at = $"{root}.BehaviorStates.{actorId}";
+                    KnownParticipant(actorId, at, participantIds);
+                    if (behaviorState is null)
+                    {
+                        Error(at, "A behavior state must be an object.");
+                        continue;
+                    }
+
+                    CombatBehaviorProfile? profile = behaviorState.BehaviorId is string behaviorId
+                        ? ResolveBehavior(behaviorId, $"{at}.BehaviorId")
+                        : null;
+                    ValidateBehaviorPosition(profile, behaviorState, at, requireCommitted: true);
+                }
+            }
+
+            bool anyPending = continuation.BehaviorPendingActorId is not null
+                || continuation.BehaviorPendingId is not null
+                || continuation.BehaviorPendingRuleIndex is not null
+                || continuation.BehaviorPendingStepIndex is not null;
+            if (!anyPending)
+            {
+                if (continuation.BehaviorPendingMovementOnly)
+                {
+                    Error($"{root}.BehaviorPendingMovementOnly", "BehaviorPendingMovementOnly requires a pending behavior proposal.");
+                }
+
+                return;
+            }
+
+            string pendingAt = $"{root}.BehaviorPending";
+            if (continuation.BehaviorPendingActorId is not string pendingActorId)
+            {
+                Error($"{pendingAt}ActorId", "BehaviorPendingActorId is required when a behavior proposal is pending.");
+            }
+            else
+            {
+                KnownParticipant(pendingActorId, $"{root}.BehaviorPendingActorId", participantIds);
+            }
+
+            CombatBehaviorProfile? pendingProfile = continuation.BehaviorPendingId is string pendingId
+                ? ResolveBehavior(pendingId, $"{root}.BehaviorPendingId")
+                : null;
+            if (continuation.BehaviorPendingId is null)
+            {
+                Error($"{root}.BehaviorPendingId", "BehaviorPendingId is required when a behavior proposal is pending.");
+            }
+
+            if (continuation.BehaviorPendingRuleIndex is not int pendingRuleIndex)
+            {
+                Error($"{root}.BehaviorPendingRuleIndex", "BehaviorPendingRuleIndex is required when a behavior proposal is pending.");
+            }
+            else if (pendingProfile is not null)
+            {
+                ValidateBehaviorPosition(pendingProfile, new CombatBehaviorState
+                {
+                    BehaviorId = continuation.BehaviorPendingId,
+                    RuleIndex = pendingRuleIndex,
+                    StepIndex = continuation.BehaviorPendingStepIndex ?? -1,
+                    Committed = true,
+                }, root, requireCommitted: true, pending: true);
+            }
+
+            if (continuation.BehaviorPendingStepIndex is null)
+            {
+                Error($"{root}.BehaviorPendingStepIndex", "BehaviorPendingStepIndex is required when a behavior proposal is pending.");
+            }
+        }
+
+        private CombatBehaviorProfile? ResolveBehavior(string behaviorId, string at)
+        {
+            Definition? definition = ResolveReference(behaviorId, at, DefinitionTypes.CombatBehavior);
+            if (definition is null)
+            {
+                return null;
+            }
+
+            CombatBehaviorProfile? profile = _rules.CombatBehaviorOf(definition);
+            if (profile is null)
+            {
+                Error(at, $"Combat behavior '{behaviorId}' is not a checked behavior definition.");
+            }
+
+            return profile;
+        }
+
+        private void ValidateBehaviorPosition(
+            CombatBehaviorProfile? profile,
+            CombatBehaviorState state,
+            string at,
+            bool requireCommitted,
+            bool pending = false)
+        {
+            if (state.BehaviorId is null)
+            {
+                Error($"{at}.BehaviorId", "A behavior state must name its behavior definition.");
+                return;
+            }
+
+            if (requireCommitted && !state.Committed)
+            {
+                Error($"{at}.Committed", "A saved behavior state must be committed.");
+            }
+
+            if (state.RuleIndex < 0)
+            {
+                Error($"{at}.{(pending ? "BehaviorPendingRuleIndex" : "RuleIndex")}", "The behavior rule index cannot be negative.");
+                return;
+            }
+
+            if (profile is null || state.RuleIndex >= profile.Rules.Count)
+            {
+                if (profile is not null)
+                {
+                    Error($"{at}.{(pending ? "BehaviorPendingRuleIndex" : "RuleIndex")}", $"The behavior rule index {state.RuleIndex} is outside the {profile.Rules.Count}-rule behavior.");
+                }
+
+                return;
+            }
+
+            if (state.StepIndex < 0)
+            {
+                Error($"{at}.{(pending ? "BehaviorPendingStepIndex" : "StepIndex")}", "The behavior step index cannot be negative.");
+            }
+            else if (state.StepIndex >= profile.Rules[state.RuleIndex].Steps.Count)
+            {
+                Error($"{at}.{(pending ? "BehaviorPendingStepIndex" : "StepIndex")}", $"The behavior step index {state.StepIndex} is outside rule {state.RuleIndex}, which has {profile.Rules[state.RuleIndex].Steps.Count} steps.");
+            }
+        }
+
+        private void ValidateDecision(
+            CombatDecision? decision,
+            IReadOnlySet<string> participantIds,
+            string at)
+        {
+            if (decision is null)
+            {
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(decision.Id))
+            {
+                Error($"{at}.Id", "A pending decision must have a nonempty ID.");
+            }
+
+            RequiredParticipant(decision.ActorId, $"{at}.ActorId", participantIds);
+            if (!Enum.IsDefined(decision.Kind))
+            {
+                Error($"{at}.Kind", $"Decision kind {(int)decision.Kind} is not valid.");
+            }
+
+            if (decision.Actions is null)
+            {
+                Error($"{at}.Actions", "Actions must be an array.");
+            }
+            else
+            {
+                for (int index = 0; index < decision.Actions.Count; index++)
+                {
+                    CombatActionChoice? action = decision.Actions[index];
+                    string actionAt = $"{at}.Actions[{index}]";
+                    if (action is null)
+                    {
+                        Error(actionAt, "An action choice must be an object.");
+                        continue;
+                    }
+
+                    if (string.IsNullOrWhiteSpace(action.Id))
+                    {
+                        Error($"{actionAt}.Id", "Action choice IDs must be nonempty.");
+                    }
+
+                    ResolveReference(action.ActionId, $"{actionAt}.ActionId", DefinitionTypes.Action);
+                    Definition? spell = action.SpellId is string spellId
+                        ? ResolveReference(spellId, $"{actionAt}.SpellId", DefinitionTypes.Spell)
+                        : null;
+
+                    if (action.Cost is null)
+                    {
+                        Error($"{actionAt}.Cost", "Action cost must be an object.");
+                    }
+
+                    ValidateDecisionTargets(action.Targets, participantIds, $"{actionAt}.Targets");
+                    ValidateMoveChoices(action.Moves, $"{actionAt}.Moves");
+                    ValidateSpellCosts(action, spell, actionAt);
+                }
+            }
+
+            ValidateMoveChoices(decision.Moves, $"{at}.Moves");
+
+            if (decision.Options is not null)
+            {
+                for (int index = 0; index < decision.Options.Count; index++)
+                {
+                    CombatDecisionOption? option = decision.Options[index];
+                    string optionAt = $"{at}.Options[{index}]";
+                    if (option is null)
+                    {
+                        Error(optionAt, "A decision option must be an object.");
+                        continue;
+                    }
+
+                    if (string.IsNullOrWhiteSpace(option.Id))
+                    {
+                        Error($"{optionAt}.Id", "Decision option IDs must not be empty.");
+                    }
+
+                    if (option.TargetId is string targetId)
+                    {
+                        KnownParticipant(targetId, $"{optionAt}.TargetId", participantIds);
+                    }
+
+                    if (option.TrackId is string trackId)
+                    {
+                        ResolveReference(trackId, $"{optionAt}.TrackId", DefinitionTypes.Track);
+                    }
+
+                    if (option.Index is int optionIndex && optionIndex < 0)
+                    {
+                        Error($"{optionAt}.Index", "Decision option indices cannot be negative.");
+                    }
+
+                    if (decision.Kind == CombatDecisionKind.Interrupt && option.QualifiedId is string reactionId)
+                    {
+                        ResolveReference(reactionId, $"{optionAt}.QualifiedId", DefinitionTypes.Reaction);
+                    }
+                    else if (decision.Kind == CombatDecisionKind.PostRoll && option.QualifiedId is string checkId)
+                    {
+                        ResolveReference(checkId, $"{optionAt}.QualifiedId", DefinitionTypes.Check);
+                    }
+                    else if (decision.Kind == CombatDecisionKind.Initiative && option.QualifiedId is string initiativeTarget)
+                    {
+                        KnownParticipant(initiativeTarget, $"{optionAt}.QualifiedId", participantIds);
+                    }
+                }
+            }
+
+            if ((decision.Kind is CombatDecisionKind.Interrupt or CombatDecisionKind.Initiative)
+                && decision.Interrupt is null)
+            {
+                Error($"{at}.Interrupt", "An interrupt or initiative decision must carry its continuation frame.");
+            }
+            else
+            {
+                ValidateInterrupt(decision.Interrupt, participantIds, $"{at}.Interrupt");
+            }
+
+            if (decision.Kind == CombatDecisionKind.PostRoll && decision.Check is null)
+            {
+                Error($"{at}.Check", "A post-roll decision must carry its committed check.");
+            }
+            ValidateCheck(decision.Check, participantIds, $"{at}.Check");
+            if (decision.OperationOwner is string operationOwner)
+            {
+                ResolveAnyDefinition(operationOwner, $"{at}.OperationOwner");
+            }
+
+            if (decision.OperationPath is not null && string.IsNullOrWhiteSpace(decision.OperationPath))
+            {
+                Error($"{at}.OperationPath", "OperationPath must be nonempty when present.");
+            }
+        }
+
+        private void ValidateSpellCosts(
+            CombatActionChoice action,
+            Definition? spell,
+            string at)
+        {
+            if (action.SpellCosts is null)
+            {
+                return;
+            }
+
+            if (spell is null)
+            {
+                Error($"{at}.SpellCosts", "Only a spell action choice may carry a committed spell cost quote.");
+                return;
+            }
+
+            HashSet<string> required = [];
+            if (spell.Json.TryGetProperty("cost", out JsonElement costDefinition)
+                && costDefinition.ValueKind == JsonValueKind.Object)
+            {
+                foreach (JsonProperty entry in costDefinition.EnumerateObject())
+                {
+                    required.Add(entry.Name);
+                }
+            }
+
+            foreach (string key in required)
+            {
+                if (!action.SpellCosts.ContainsKey(key))
+                {
+                    Error($"{at}.SpellCosts.{key}", $"The committed spell cost quote is missing authored cost entry '{key}'.");
+                }
+            }
+
+            foreach (string key in action.SpellCosts.Keys)
+            {
+                if (!required.Contains(key))
+                {
+                    Error($"{at}.SpellCosts.{key}", $"The committed spell cost quote has no authored cost entry '{key}'.");
+                }
+            }
+        }
+
+        private void ValidateDecisionTargets(IReadOnlyList<CombatTargetChoice>? targets, IReadOnlySet<string> participantIds, string at)
+        {
+            if (targets is null)
+            {
+                Error(at, "Targets must be an array.");
+                return;
+            }
+
+            for (int index = 0; index < targets.Count; index++)
+            {
+                CombatTargetChoice? target = targets[index];
+                string targetAt = $"{at}[{index}]";
+                if (target is null)
+                {
+                    Error(targetAt, "A target choice must be an object.");
+                    continue;
+                }
+
+                RequiredParticipant(target.Id, $"{targetAt}.Id", participantIds);
+                if (target.Side is not (0 or 1))
+                {
+                    Error($"{targetAt}.Side", "Target choice side must be 0 or 1.");
+                }
+            }
+        }
+
+        private void ValidateMoveChoices(IReadOnlyList<CombatMoveChoice>? moves, string at)
+        {
+            if (moves is null)
+            {
+                Error(at, "Moves must be an array.");
+                return;
+            }
+
+            for (int index = 0; index < moves.Count; index++)
+            {
+                CombatMoveChoice? move = moves[index];
+                string moveAt = $"{at}[{index}]";
+                if (move is null)
+                {
+                    Error(moveAt, "A move choice must be an object.");
+                    continue;
+                }
+
+                if (move.Path is null)
+                {
+                    Error($"{moveAt}.Path", "A move choice path must be an array.");
+                }
+            }
+        }
+
+        private void ValidateContinuationFrames(CombatContinuationState continuation, IReadOnlySet<string> participantIds, string root)
+        {
+            if (continuation.PendingInterrupt is CombatInterruptState interrupt)
+            {
+                ValidateInterrupt(interrupt, participantIds, $"{root}.PendingInterrupt");
+            }
+
+            ValidateCheck(continuation.PendingCheck, participantIds, $"{root}.PendingCheck");
+            ValidateOperation(continuation.PendingOperation, participantIds, $"{root}.PendingOperation");
+            if (continuation.OperationStack is null)
+            {
+                Error($"{root}.OperationStack", "OperationStack must be an array of operation states.");
+            }
+            else
+            {
+                for (int index = 0; index < continuation.OperationStack.Count; index++)
+                {
+                    ValidateOperation(continuation.OperationStack[index], participantIds, $"{root}.OperationStack[{index}]");
+                }
+            }
+
+            if (continuation.PendingMovement is CombatMovementState movement)
+            {
+                ValidateKnownAction(movement.OwnerId, $"{root}.PendingMovement.OwnerId");
+                RequiredParticipant(movement.ActorId, $"{root}.PendingMovement.ActorId", participantIds);
+                RequiredParticipant(movement.TargetId, $"{root}.PendingMovement.TargetId", participantIds);
+                if (movement.Steps < 0 || movement.EnemyIndex < 0 || movement.SelectedIndex < 0)
+                {
+                    Error($"{root}.PendingMovement", "Movement continuation indices cannot be negative.");
+                }
+            }
+
+            if (continuation.ParentInterrupts is null)
+            {
+                Error($"{root}.ParentInterrupts", "ParentInterrupts must be an array of interrupt frames.");
+            }
+            else
+            {
+                for (int index = 0; index < continuation.ParentInterrupts.Count; index++)
+                {
+                    CombatInterruptFrameState? frame = continuation.ParentInterrupts[index];
+                    string at = $"{root}.ParentInterrupts[{index}]";
+                    if (frame is null)
+                    {
+                        Error(at, "A parent interrupt frame must be an object.");
+                        continue;
+                    }
+
+                    if (frame.Interrupt is null)
+                    {
+                        Error($"{at}.Interrupt", "A parent interrupt frame must carry its interrupt state.");
+                    }
+                    else
+                    {
+                        ValidateInterrupt(frame.Interrupt, participantIds, $"{at}.Interrupt");
+                    }
+
+                    if (frame.Operation is null)
+                    {
+                        Error($"{at}.Operation", "A parent interrupt frame must carry its operation state.");
+                    }
+                    else
+                    {
+                        ValidateOperation(frame.Operation, participantIds, $"{at}.Operation");
+                    }
+                    ValidateOperation(frame.Action, participantIds, $"{at}.Action");
+                    if (frame.Movement is CombatMovementState parentMovement)
+                    {
+                        ValidateKnownAction(parentMovement.OwnerId, $"{at}.Movement.OwnerId");
+                        RequiredParticipant(parentMovement.ActorId, $"{at}.Movement.ActorId", participantIds);
+                        RequiredParticipant(parentMovement.TargetId, $"{at}.Movement.TargetId", participantIds);
+                    }
+
+                    if (frame.Options is null)
+                    {
+                        Error($"{at}.Options", "Parent interrupt options must be an array.");
+                    }
+                    else
+                    {
+                        for (int optionIndex = 0; optionIndex < frame.Options.Count; optionIndex++)
+                        {
+                            CombatDecisionOption? option = frame.Options[optionIndex];
+                            string optionAt = $"{at}.Options[{optionIndex}]";
+                            if (option is null)
+                            {
+                                Error(optionAt, "A parent interrupt option must be an object.");
+                                continue;
+                            }
+
+                            if (string.IsNullOrWhiteSpace(option.Id))
+                            {
+                                Error($"{optionAt}.Id", "Decision option IDs must not be empty.");
+                            }
+
+                            if (option.QualifiedId is string reactionId)
+                            {
+                                ResolveReference(reactionId, $"{optionAt}.QualifiedId", DefinitionTypes.Reaction);
+                            }
+
+                            KnownParticipant(option.TargetId, $"{optionAt}.TargetId", participantIds);
+                            if (option.TrackId is string trackId)
+                            {
+                                ResolveReference(trackId, $"{optionAt}.TrackId", DefinitionTypes.Track);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        private void ValidateInterrupt(CombatInterruptState? interrupt, IReadOnlySet<string> participantIds, string at)
+        {
+            if (interrupt is null)
+            {
+                return;
+            }
+
+            RequiredParticipant(interrupt.ReactorId, $"{at}.ReactorId", participantIds);
+            RequiredParticipant(interrupt.SourceId, $"{at}.SourceId", participantIds);
+            KnownParticipant(interrupt.TargetId, $"{at}.TargetId", participantIds);
+            if (interrupt.ReactionId is string reactionId)
+            {
+                ResolveReference(reactionId, $"{at}.ReactionId", DefinitionTypes.Reaction);
+            }
+
+            if (interrupt.ActionId is string actionId)
+            {
+                ResolveReference(actionId, $"{at}.ActionId", DefinitionTypes.Action);
+            }
+
+            if (interrupt.TrackId is string trackId)
+            {
+                ResolveReference(trackId, $"{at}.TrackId", DefinitionTypes.Track);
+            }
+
+            if (interrupt.OperationOwner is string operationOwner)
+            {
+                ResolveAnyDefinition(operationOwner, $"{at}.OperationOwner");
+            }
+
+            if (interrupt.OperationPath is not null && string.IsNullOrWhiteSpace(interrupt.OperationPath))
+            {
+                Error($"{at}.OperationPath", "OperationPath must be nonempty when present.");
+            }
+        }
+
+        private void ValidateCheck(CombatCheckState? check, IReadOnlySet<string> participantIds, string at)
+        {
+            if (check is null)
+            {
+                return;
+            }
+
+            ResolveReference(check.CheckId, $"{at}.CheckId", DefinitionTypes.Check);
+            RequiredParticipant(check.ById, $"{at}.ById", participantIds);
+            KnownParticipant(check.AgainstId, $"{at}.AgainstId", participantIds);
+        }
+
+        private void ValidateOperation(CombatOperationState? operation, IReadOnlySet<string> participantIds, string at)
+        {
+            if (operation is null)
+            {
+                return;
+            }
+
+            ResolveAnyDefinition(operation.OwnerId, $"{at}.OwnerId");
+            RequiredParticipant(operation.ActorId, $"{at}.ActorId", participantIds);
+            KnownParticipant(operation.TargetId, $"{at}.TargetId", participantIds);
+            KnownParticipant(operation.SourceId, $"{at}.SourceId", participantIds);
+            if (operation.ActionId is string actionId)
+            {
+                ResolveReference(actionId, $"{at}.ActionId", DefinitionTypes.Action);
+            }
+
+            if (operation.UseId is string useId && string.IsNullOrWhiteSpace(useId))
+            {
+                Error($"{at}.UseId", "UseId must be nonempty when present.");
+            }
+
+            if (operation.TargetIds is not null)
+            {
+                for (int index = 0; index < operation.TargetIds.Count; index++)
+                {
+                    KnownParticipant(operation.TargetIds[index], $"{at}.TargetIds[{index}]", participantIds);
+                }
+            }
+
+            if (operation.Index < 0 || operation.TargetIndex < 0)
+            {
+                Error(at, "Operation indices cannot be negative.");
+            }
+        }
+
+        private void ValidateKnownAction(string id, string at)
+        {
+            ResolveReference(id, at, DefinitionTypes.Action);
+        }
+
+        private Definition? ResolveReference(string? id, string at, DefinitionType type)
+        {
+            if (string.IsNullOrWhiteSpace(id))
+            {
+                Error(at, $"Expected a nonempty {type.Name} ID.");
+                return null;
+            }
+
+            Definition? definition = _rules.Find(type, id, out string? problem);
+            if (definition is null)
+            {
+                Error(at, problem!);
+            }
+
+            return definition;
+        }
+
+        private void ResolveAnyDefinition(string id, string at)
+        {
+            if (string.IsNullOrWhiteSpace(id))
+            {
+                Error(at, "Expected a nonempty definition ID.");
+                return;
+            }
+
+            if (_rules.Definitions.All(definition => !string.Equals(definition.QualifiedId, id, StringComparison.Ordinal)))
+            {
+                Error(at, $"There is no definition '{id}' in the loaded module set.");
+            }
+        }
+
+        private void KnownParticipant(string? id, string at, IReadOnlySet<string> participantIds)
+        {
+            if (id is null)
+            {
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(id) || !participantIds.Contains(id))
+            {
+                Error(at, $"Combat continuation names unknown combatant '{id}'.");
+            }
+        }
+
+        private void RequiredParticipant(string? id, string at, IReadOnlySet<string> participantIds)
+        {
+            if (id is null)
+            {
+                Error(at, "A combat continuation must name a combatant.");
+                return;
+            }
+
+            KnownParticipant(id, at, participantIds);
+        }
+
+        private string? ReadOptionalReference(JsonElement parent, string name, string at, DefinitionType type)
+        {
+            if (!parent.TryGetProperty(name, out JsonElement value) || value.ValueKind == JsonValueKind.Null)
+            {
+                return null;
+            }
+
+            return Resolve(value, at, type)?.QualifiedId;
+        }
+
+        private string? ResolveText(JsonElement value, string at)
+        {
+            return value.ValueKind == JsonValueKind.String ? value.GetString() : Fail<string?>(at, "Expected text.");
+        }
+
+        private decimal? ReadOptionalDecimal(JsonElement parent, string name, string at)
+        {
+            if (!parent.TryGetProperty(name, out JsonElement value) || value.ValueKind == JsonValueKind.Null)
+            {
+                return null;
+            }
+
+            return value.TryGetDecimal(out decimal number) ? number : Fail<decimal?>(at, "Expected a decimal number or null.");
+        }
+
+        private Cell? ReadPosition(JsonElement parent, string at)
+        {
+            if (!parent.TryGetProperty("position", out JsonElement value) || value.ValueKind == JsonValueKind.Null)
+            {
+                return null;
+            }
+
+            if (value.ValueKind != JsonValueKind.Object
+                || !value.TryGetProperty("x", out JsonElement x)
+                || !x.TryGetInt32(out int xValue)
+                || !value.TryGetProperty("y", out JsonElement y)
+                || !y.TryGetInt32(out int yValue))
+            {
+                return Fail<Cell?>(at, "position must be an object with integer x and y coordinates, or null.");
+            }
+
+            return new Cell(xValue, yValue);
+        }
+    }
+}
