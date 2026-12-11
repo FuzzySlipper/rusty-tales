@@ -691,7 +691,7 @@ public sealed class RealTimeClockTests
         Assert.Contains(gameFacts, fact => fact.Contains("Skeleton Archer", StringComparison.Ordinal));
 
         using JsonDocument replayed = JsonDocument.Parse(File.ReadAllText(savePath));
-        Assert.Equal(gameStep * 20, replayed.RootElement.GetProperty("clock").GetProperty("elapsed_ms").GetInt64());
+        Assert.Equal(gameStep * 20, replayed.RootElement.GetProperty("sections").GetProperty("clock").GetProperty("state").GetProperty("elapsed_ms").GetInt64());
     }
 
     /// <summary>Feeds the session <paramref name="frames"/> Engine updates of one 60 Hz step each.</summary>

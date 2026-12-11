@@ -418,14 +418,31 @@ public sealed class CampaignState
         }
     }
 
+    /// <summary>The campaign's time (<see cref="RustyTales.Core.Domains.ClockDomain"/>); unsaved time without that domain.</summary>
+    public RustyTales.Core.Domains.CampaignTime Time => RustyTales.Core.Domains.ClockDomain.Find(Domains) ?? _noTime;
+
+    private readonly RustyTales.Core.Domains.CampaignTime _noTime = new();
+
     /// <summary>Fictional campaign time in days, advanced by authored training and rest.</summary>
-    public decimal ElapsedDays { get; set; }
+    public decimal ElapsedDays
+    {
+        get => Time.Days;
+        set => Time.Days = value;
+    }
 
     /// <summary>Total exploration steps taken across areas, used for step-duration conditions and wandering checks.</summary>
-    public long ElapsedSteps { get; set; }
+    public long ElapsedSteps
+    {
+        get => Time.Steps;
+        set => Time.Steps = value;
+    }
 
     /// <summary>The fixed-step game clock: steps run so far and the time toward the next.</summary>
-    public KernelClock Clock { get; set; } = new(KernelClock.DefaultStepMs);
+    public KernelClock Clock
+    {
+        get => Time.Clock;
+        set => Time.Clock = value;
+    }
 
     /// <summary>The picture the latest event showed, until the party moves or another replaces it.</summary>
     public Definition? Picture

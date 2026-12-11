@@ -36,7 +36,7 @@ public static class SaveFile
 
     private static readonly string[] Fields =
     [
-        "format", "modules", "extensions", "sections", "campaign", "seed", "commands", "actor_positions", "actor_waypoints", "actor_stations", "elapsed_days", "elapsed_steps", "clock", "ended",
+        "format", "modules", "extensions", "sections", "campaign", "seed", "commands", "actor_positions", "actor_waypoints", "actor_stations", "ended",
     ];
 
     /// <summary>
@@ -161,20 +161,6 @@ public static class SaveFile
                     writer.WriteEndObject();
                 }
 
-                writer.WriteEndObject();
-            }
-
-            writer.WriteNumber("elapsed_days", state.ElapsedDays);
-            if (state.ElapsedSteps > 0)
-            {
-                writer.WriteNumber("elapsed_steps", state.ElapsedSteps);
-            }
-
-            if (state.Clock.Step > 0 || state.Clock.RemainderMs > 0)
-            {
-                writer.WriteStartObject("clock");
-                writer.WriteNumber("elapsed_ms", state.Clock.ElapsedMs);
-                writer.WriteNumber("remainder_ms", state.Clock.RemainderMs);
                 writer.WriteEndObject();
             }
 
@@ -380,6 +366,7 @@ public static class SaveFile
             }
 
             state.Domains = domains;
+            ClockDomain.Restore(state.Time, CampaignRunner.StepMsOf(state.Campaign), (field, message) => Error($"$.sections.clock.state.{field}", message));
             if (PartyDomain.Find(domains) is CampaignParty party)
             {
                 (int min, int max) = PartyDomain.SizeOf(state.Campaign);
@@ -497,54 +484,6 @@ public static class SaveFile
 
         private void ReadRest(JsonElement root, CampaignState state)
         {
-            if (!root.TryGetProperty("elapsed_days", out JsonElement elapsed) || elapsed.ValueKind != JsonValueKind.Number || !elapsed.TryGetDecimal(out decimal days) || days < 0)
-            {
-                Error("$.elapsed_days", "elapsed_days must be a nonnegative number of fictional campaign days.");
-            }
-            else
-            {
-                state.ElapsedDays = days;
-            }
-
-            if (root.TryGetProperty("elapsed_steps", out JsonElement elapsedSteps))
-            {
-                if (elapsedSteps.ValueKind != JsonValueKind.Number || !elapsedSteps.TryGetInt64(out long steps) || steps < 0)
-                {
-                    Error("$.elapsed_steps", "elapsed_steps must be a nonnegative whole number of exploration steps.");
-                }
-                else
-                {
-                    state.ElapsedSteps = steps;
-                }
-            }
-
-            state.Clock = new KernelClock(CampaignRunner.StepMsOf(state.Campaign));
-            if (root.TryGetProperty("clock", out JsonElement clock))
-            {
-                int stepMs = state.Clock.StepMs;
-                if (clock.ValueKind != JsonValueKind.Object
-                    || !clock.TryGetProperty("elapsed_ms", out JsonElement elapsedMs)
-                    || elapsedMs.ValueKind != JsonValueKind.Number
-                    || !elapsedMs.TryGetInt64(out long clockMs)
-                    || clockMs < 0
-                    || clockMs % stepMs != 0)
-                {
-                    Error("$.clock.elapsed_ms", $"clock.elapsed_ms must be a nonnegative whole number of the campaign's {stepMs} ms clock steps.");
-                }
-                else if (!clock.TryGetProperty("remainder_ms", out JsonElement remainderMs)
-                    || remainderMs.ValueKind != JsonValueKind.Number
-                    || !remainderMs.TryGetInt32(out int remainder)
-                    || remainder < 0
-                    || remainder >= stepMs)
-                {
-                    Error("$.clock.remainder_ms", $"clock.remainder_ms must be a whole number of milliseconds from 0 to {stepMs - 1}, under one {stepMs} ms clock step.");
-                }
-                else
-                {
-                    state.Clock.Restore(clockMs / stepMs, remainder);
-                }
-            }
-
             if (root.TryGetProperty("actor_positions", out JsonElement actorPosEl))
             {
                 if (actorPosEl.ValueKind != JsonValueKind.Object)

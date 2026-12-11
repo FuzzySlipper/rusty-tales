@@ -22,6 +22,7 @@ public static class TalesDomains
         new CombatantsDomain(),
         new FeaturesDomain(),
         new EventsDomain(),
+        new ClockDomain(),
         new VariablesDomain(),
         new ChoicesDomain(),
         new InteractionDomain(),

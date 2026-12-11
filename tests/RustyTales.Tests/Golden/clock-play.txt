@@ -22,10 +22,8 @@ seed 1
 [exit 0]
 
 $ mid.save.json clock
-  "clock": {
-    "elapsed_ms": 3560,
-    "remainder_ms": 0
-  },
+        "elapsed_ms": 3560,
+        "remainder_ms": 0
 
 $ tales play --campaign tale --modules . --load mid.save.json --script after.script
 seed 1

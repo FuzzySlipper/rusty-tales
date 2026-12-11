@@ -186,7 +186,7 @@ public sealed class SessionRecorderTests
 
         using JsonDocument saveDoc = JsonDocument.Parse(File.ReadAllText(replaySavePath));
         JsonElement replayState = saveDoc.RootElement;
-        Assert.Equal(finalSteps, replayState.GetProperty("elapsed_steps").GetInt64());
+        Assert.Equal(finalSteps, replayState.GetProperty("sections").GetProperty("clock").GetProperty("state").GetProperty("steps").GetInt64());
 
         List<decimal> replayXp = replayState.GetProperty("sections").GetProperty("party").GetProperty("state").GetProperty("members")
             .EnumerateArray()

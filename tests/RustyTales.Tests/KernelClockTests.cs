@@ -144,7 +144,7 @@ public sealed class KernelClockTests
         List<ModuleDiagnostic> problems = [];
         SaveFile.Read(Encoding.UTF8.GetBytes(json.Replace("\"elapsed_ms\": 40", "\"elapsed_ms\": 45", StringComparison.Ordinal)), "bad.json", set, problems);
         ModuleDiagnostic problem = Assert.Single(problems);
-        Assert.Equal("$.clock.elapsed_ms", problem.JsonPath);
+        Assert.Equal("$.sections.clock.state.elapsed_ms", problem.JsonPath);
         Assert.Contains("20 ms clock steps", problem.Message, StringComparison.Ordinal);
     }
 
@@ -275,7 +275,7 @@ public sealed class KernelClockTests
         StringBuilder transcript = new();
         Tales(modules, transcript, "play", "--campaign", "tale", "--modules", ".", "--script", "burn.script", "--save", "mid.save.json");
         transcript.AppendLine("$ mid.save.json clock");
-        transcript.AppendLine(File.ReadAllLines(Path.Combine(modules.Root, "mid.save.json")).SkipWhile(line => !line.Contains("\"clock\"", StringComparison.Ordinal)).Take(4).Aggregate((a, b) => a + "\n" + b));
+        transcript.AppendLine(File.ReadAllLines(Path.Combine(modules.Root, "mid.save.json")).SkipWhile(line => !line.Contains("\"elapsed_ms\"", StringComparison.Ordinal)).Take(2).Aggregate((a, b) => a + "\n" + b));
         transcript.AppendLine();
         Tales(modules, transcript, "play", "--campaign", "tale", "--modules", ".", "--load", "mid.save.json", "--script", "after.script");
         Golden.Verify("clock-play.txt", transcript.ToString());
