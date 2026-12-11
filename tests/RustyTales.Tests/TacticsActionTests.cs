@@ -7,6 +7,7 @@ using RustyTales.Core.Domains;
 using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Modules;
 using RustyTales.Kernel.Definitions;
+using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
@@ -194,7 +195,7 @@ public sealed class TacticsActionTests
     [Fact]
     public void TheRegistryRefusesAHookForAPointNoDomainDeclares()
     {
-        HookPoint<string, string> nowhere = new("nowhere", "Nothing declares this.");
+        HookPoint<string, string> nowhere = new("nowhere", "Nothing declares this.", [], query => [], ExprType.Text, answer => answer!.Value.Text);
         InvalidOperationException problem = Assert.Throws<InvalidOperationException>(() => DomainRegistry.Build([new Stray(nowhere)]));
         Assert.Contains("which no registered domain declares", problem.Message, StringComparison.Ordinal);
         Assert.Contains("hook points", Schema("domains"), StringComparison.Ordinal);

@@ -61,10 +61,11 @@ Declare the files, and the state the scripts keep in saves, in module.json:
   state (optional): field names and starting values (number, boolean or string, which fixes the field's type).
 
 A script registers handlers at its top level, and does everything else inside them:
-  hook(name, (input, state) => answer)   answers a decision a domain lets scripts make; one module answers a hook,
-                                         and without one (or when it returns undefined) the domain keeps its own
-                                         rule. A query hook (an AI choosing, which may be asked again) may only read.
-  on(name, (event, state) => { ... })    handles an event a domain raises; every module's handler runs, in load order
+  hook(name, (query, state) => answer)   answers a hook point a domain declares, before any C# hook and the domain's
+                                         own rule; returning undefined passes the question on to them. One module
+                                         answers a hook. A query (an AI choosing, which may be asked again) may only read.
+  on(name, (event, state) => { ... })    handles an event point a domain raises, after its C# handlers; every module's
+                                         handler runs, in load order
   timer(name, (state) => { ... })        handles a timer set with after()
 Inside a handler: state.<field> reads the module's state (read-only); set(field, value), after(ms, timer), say(text)
 and op({ op: name, ... }) apply in order when the handler returns, and not at all if it fails; roll(sides) rolls
@@ -75,7 +76,7 @@ Math.random, no timers or I/O, at most 100000 statements and 64 nested calls. Ti
 kernel clock (a real-time area's game time), and randomness from roll(). What a script remembers is its state,
 saved in the save's scripts section with its pending timers, so a save taken at any step reloads to the same play.
 Numbers are decimals in the game and doubles in a script; a script's number (in set(), a hook answer or an op's fields) comes back rounded to 6 places, and one too large is a failure.
-A failing call (a throw, the budget, a wrong type) reports script_failed; a hook's domain falls back to its rule.
+A failing call (a throw, the budget, a wrong type) reports script_failed; a hook point then asks its next answer.
 Every effect is a fact: script_state, script_timer_set, script_timer, script_said, and script_operation followed by
 the operation's own facts.
 
@@ -102,12 +103,14 @@ Example (scripts/drill.ts):
       say("The smoke clears.");
   });
 
-Hooks:
-  combat.guard(behavior: Ids["combat-behavior"], rule: number, actor: string, target: string, round: number, guard: boolean) => boolean (query): Whether an automatic combatant's behavior rule applies now; without an answer, the rule's own when guard decides (true without one). A query: it may only read.
-  combat.rank(behavior: Ids["combat-behavior"], rule: number, actor: string, target: string, round: number, rank: number) => number (query): The rank of an automatic combatant's applicable behavior rule (the highest-ranked acts); without an answer, the rule's priority, else its score, else 0. A query: it may only read.
-  volley.misfires(firearm: Ids["firearm"], chance: number, shots: number) => boolean: Whether a loaded firearm misfires as it fires; without a script, its misfire chance is rolled.
-Events:
-  campaign.event { event: Ids["event"], kind: string }: An authored campaign event begins to run, before it does what its kind says (a combat event's handler runs before the fight starts).
+Hooks (a script answers first, then the C# hooks listed, in that order):
+  tactics.interrupt(area: Ids["area"], body: string, actor: string, action: Ids["timed_action"], phase: string, phase_start_ms: number, now_ms: number, cause: string, by: string, by_data: boolean) => boolean (query): Whether an actor's action in progress is cut short: by another action the actor starts, a knockback, an interrupt event or an order. The query carries the data rule's verdict. C# hooks: tactics.interrupt.data.
+  tactics.follow_up(area: Ids["area"], body: string, actor: string, action: Ids["timed_action"], now_ms: number, ready: Ids["timed_action"][]) => string | null: Which action an actor starts on its own when one ends (a reload after a shot, sheathing a blade): one of the follow-ups that are ready, or null for none. C# hooks: tactics.follow_up.data.
+  combat.guard(behavior: Ids["combat-behavior"], rule: number, actor: string, target: string, round: number, guard: boolean) => boolean (query): Whether an automatic combatant's behavior rule applies now; without an answer, the rule's own when guard decides (true without one).
+  combat.rank(behavior: Ids["combat-behavior"], rule: number, actor: string, target: string, round: number, rank: number) => number (query): The rank of an automatic combatant's applicable behavior rule (the highest-ranked acts); without an answer, the rule's priority, else its score, else 0.
+  volley.misfires(firearm: Ids["firearm"], chance: number, shots: number) => boolean: Whether a loaded firearm misfires as it fires; without another answer, its misfire chance is rolled. C# hooks: volley.misfires.dice.
+Events (C# handlers listed run first, then scripts):
+  campaign.event { event: Ids["event"], kind: string }: An authored campaign event begins to run, before it does what its kind says (a combat event's handlers run before the fight starts).
   volley.fired { firearm: Ids["firearm"], misfired: boolean, shots: number }: A loaded firearm fired or misfired.
 Operations:
   { "op": "set_variable", "variable": "crypt:gate_open", "value": true }: Sets a campaign variable, as a set event does, with a variable fact; the value has the variable's value_type.

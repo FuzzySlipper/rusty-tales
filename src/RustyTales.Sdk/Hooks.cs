@@ -1,24 +1,72 @@
+using RustyTales.Kernel.Expressions;
+
 namespace RustyTales.Sdk;
 
 /// <summary>
-/// A decision a domain leaves open for others to make: the domain that owns it
-/// registers the point and asks it with a query, and any domain (a built-in
-/// one, a baked native module domain, later a script) registers a
-/// <see cref="Hook"/> that answers. The owner registers its own data rule as a
-/// hook too, so it answers when nothing registered after it does.
+/// A decision a domain leaves open for others to make. The domain that owns
+/// it declares the point, and asks it with a typed query through
+/// <see cref="DomainRegistry.Ask{TQuery, TAnswer}"/>. Every tier answers the
+/// same point:
+/// a module's script (<c>hook(name, (query, state) =&gt; answer)</c>), then the C#
+/// <see cref="Hook"/>s domains registered, the last registered first, ending
+/// with the owner's own data rule when it registers one. The first answer
+/// decides; a script returning <c>undefined</c> and a C# hook returning null
+/// both pass the question on.
 /// </summary>
-public abstract class HookPoint(string name, string description)
+/// <remarks>
+/// The point also says how a script sees it: the query's fields, the answer's
+/// type, and whether it is read-only. A read-only point is asked while the
+/// domain only looks (an AI choosing what to propose, which may be asked
+/// again): a script answering it may read its state and the query, but not
+/// set, schedule, say, ask for operations or roll. The generated
+/// <c>tales.d.ts</c> and <c>tales schema scripts</c> are built from it.
+/// </remarks>
+public abstract class HookPoint(string name, string description, IReadOnlyList<ScriptField> query, ExprType answer, bool answerMayBeNull, bool readOnly)
 {
     public string Name { get; } = name;
 
     public string Description { get; } = description;
+
+    /// <summary>The query's fields, as a script sees them.</summary>
+    public IReadOnlyList<ScriptField> Query { get; } = query;
+
+    /// <summary>The answer's type, as a script gives it.</summary>
+    public ExprType Answer { get; } = answer;
+
+    /// <summary>Whether a script may answer null (a real answer: "none"), as well as a value.</summary>
+    public bool AnswerMayBeNull { get; } = answerMayBeNull;
+
+    /// <summary>Whether a script answering it may only read.</summary>
+    public bool ReadOnly { get; } = readOnly;
+
+    /// <summary>The script's answer (null when it answered null) as the point's typed answer.</summary>
+    internal abstract object AnswerFromScript(Value? answer);
+
+    /// <summary>A typed query as the fields a script sees.</summary>
+    internal abstract IReadOnlyList<(string Name, ScriptArg Value)> QueryForScript(object query);
 }
 
-/// <summary>A hook point asked with <typeparamref name="TQuery"/>, answered with <typeparamref name="TAnswer"/> (null: no answer, ask the next hook).</summary>
-public sealed class HookPoint<TQuery, TAnswer>(string name, string description) : HookPoint(name, description)
-    where TAnswer : class;
+/// <summary>A hook point asked with <typeparamref name="TQuery"/>, answered with <typeparamref name="TAnswer"/> (null: no answer, ask the next one).</summary>
+/// <param name="queryForScript">The query's fields for a script, in the order <paramref name="query"/> declares them.</param>
+/// <param name="answerFromScript">A script's answer (null when it answered null) as a <typeparamref name="TAnswer"/>.</param>
+public sealed class HookPoint<TQuery, TAnswer>(
+    string name,
+    string description,
+    IReadOnlyList<ScriptField> query,
+    Func<TQuery, IReadOnlyList<(string Name, ScriptArg Value)>> queryForScript,
+    ExprType answer,
+    Func<Value?, TAnswer> answerFromScript,
+    bool answerMayBeNull = false,
+    bool readOnly = false)
+    : HookPoint(name, description, query, answer, answerMayBeNull, readOnly)
+    where TAnswer : class
+{
+    internal override object AnswerFromScript(Value? answer) => answerFromScript(answer);
 
-/// <summary>One answer to a hook point, registered by a domain.</summary>
+    internal override IReadOnlyList<(string Name, ScriptArg Value)> QueryForScript(object query) => queryForScript((TQuery)query);
+}
+
+/// <summary>One C# answer to a hook point, registered by a domain.</summary>
 public sealed class Hook
 {
     private readonly Func<DomainContext, object, object?> _answer;
@@ -43,4 +91,55 @@ public sealed class Hook
         => new(point, id, description, (context, query) => answer(context, (TQuery)query));
 
     internal object? Answer(DomainContext context, object query) => _answer(context, query);
+}
+
+/// <summary>
+/// A moment a domain announces, which other domains and scripts handle. The
+/// domain declares it and raises it with a typed event through
+/// <see cref="DomainRegistry.Raise{TEvent}"/>: every C# <see cref="EventHandler"/>
+/// runs, in registration order, then every module's script handler
+/// (<c>on(name, (event, state) =&gt; ...)</c>), in load order.
+/// </summary>
+public abstract class EventPoint(string name, string description, IReadOnlyList<ScriptField> fields)
+{
+    public string Name { get; } = name;
+
+    public string Description { get; } = description;
+
+    /// <summary>The event's fields, as a script sees them.</summary>
+    public IReadOnlyList<ScriptField> Fields { get; } = fields;
+}
+
+/// <summary>An event point raised with a <typeparamref name="TEvent"/>.</summary>
+/// <param name="fieldsForScript">The event's fields for a script, in the order <paramref name="fields"/> declares them.</param>
+public sealed class EventPoint<TEvent>(string name, string description, IReadOnlyList<ScriptField> fields, Func<TEvent, IReadOnlyList<(string Name, ScriptArg Value)>> fieldsForScript)
+    : EventPoint(name, description, fields)
+{
+    internal IReadOnlyList<(string Name, ScriptArg Value)> FieldsForScript(TEvent raised) => fieldsForScript(raised);
+}
+
+/// <summary>One C# handler of an event point, registered by a domain.</summary>
+public sealed class EventHandler
+{
+    private readonly Action<DomainContext, object> _handle;
+
+    private EventHandler(EventPoint point, string id, string description, Action<DomainContext, object> handle)
+    {
+        Point = point;
+        Id = id;
+        Description = description;
+        _handle = handle;
+    }
+
+    public EventPoint Point { get; }
+
+    /// <summary>The handler's name, unique among every domain's handlers.</summary>
+    public string Id { get; }
+
+    public string Description { get; }
+
+    public static EventHandler For<TEvent>(EventPoint<TEvent> point, string id, string description, Action<DomainContext, TEvent> handle)
+        => new(point, id, description, (context, raised) => handle(context, (TEvent)raised));
+
+    internal void Handle(DomainContext context, object raised) => _handle(context, raised);
 }

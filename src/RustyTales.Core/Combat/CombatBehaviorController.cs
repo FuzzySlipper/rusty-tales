@@ -332,9 +332,8 @@ public sealed class CombatBehaviorController
 
             Creature? targetCreature = FindCreature(target.Id);
             bool ownGuard = rule.When is null || EvaluateBoolean(rule.When, actor, targetCreature, behavior);
-            bool guard = AskScript(RpgScriptsDomain.CombatGuard, behavior, ruleIndex, actor, targetCreature, ("guard", Value.Of(ownGuard)), scripted) is Value answeredGuard
-                ? answeredGuard.Boolean
-                : ownGuard;
+            CombatRuleQuery asked = new(behavior.Definition.QualifiedId, ruleIndex, actor.Name, targetCreature is null ? "" : OwnerOf(targetCreature)?.Name ?? "", _round);
+            bool guard = AskHook(RpgHooks.CombatGuard, new CombatGuardQuery(asked, ownGuard), ruleIndex, "guard", answer => Value.Of(answer.Applies), scripted)?.Applies ?? ownGuard;
             if (!guard)
             {
                 alternatives.Add(new CombatBehaviorAlternativeTrace(
@@ -349,7 +348,7 @@ public sealed class CombatBehaviorController
                     rule.Score?.Text,
                     null,
                     "guarded",
-                    ownGuard ? "A script's combat.guard answered false." : "The rule guard evaluated false.",
+                    ownGuard ? "The combat.guard hook answered false." : "The rule guard evaluated false.",
                     choice?.Id ?? intendedUse?.Action.QualifiedId,
                     target.Id,
                     step.Destination?.Kind,
@@ -364,10 +363,7 @@ public sealed class CombatBehaviorController
                 ? EvaluateNumber(rule.Score, actor, targetCreature, behavior)
                 : null;
             decimal rank = priorityValue ?? scoreValue ?? 0;
-            if (AskScript(RpgScriptsDomain.CombatRank, behavior, ruleIndex, actor, targetCreature, ("rank", Value.Of(rank)), scripted) is Value answeredRank)
-            {
-                rank = answeredRank.Number;
-            }
+            rank = AskHook(RpgHooks.CombatRank, new CombatRankQuery(asked, rank), ruleIndex, "rank", answer => Value.Of(answer.Rank), scripted)?.Rank ?? rank;
 
             IReadOnlyList<Cell>? path = choice is not null
                 ? ChoosePath(actor, target, choice, step, behavior)
@@ -1016,30 +1012,31 @@ public sealed class CombatBehaviorController
     }
 
     /// <summary>
-    /// Asks a module's script the query hook <paramref name="hook"/> about one
-    /// behavior rule, and notes its answer, or its failure, for the trace. A
-    /// query may only read, so asking while proposing changes nothing.
+    /// Asks the read-only hook point <paramref name="point"/> about one
+    /// behavior rule (a module's script, then C# hooks), and notes its answer,
+    /// or a script's failure, for the trace. A query may only read, so asking
+    /// while proposing changes nothing.
     /// </summary>
-    private Value? AskScript(ScriptHook hook, CombatBehaviorProfile behavior, int ruleIndex, Combatant actor, Creature? target, (string Name, Value Value) own, Dictionary<int, string> notes)
+    private TAnswer? AskHook<TQuery, TAnswer>(HookPoint<TQuery, TAnswer> point, TQuery query, int ruleIndex, string own, Func<TAnswer, Value> shown, Dictionary<int, string> notes)
+        where TQuery : notnull
+        where TAnswer : class
     {
-        if (_rules.Scripts?.Answers(hook.Name) != true)
+        if (!_rules.Domains.Answered(point, _rules.Scripts))
         {
             return null;
         }
 
         List<PlayFact> facts = [];
-        DomainContext context = new(Domains ?? DomainState.New(_rules.Domains), _rules, null, facts, _rules.Scripts);
-        Value? answer = context.Decide(
-            hook.Name,
-            ("behavior", Value.Of(behavior.Definition.QualifiedId)),
-            ("rule", Value.Of((decimal)ruleIndex)),
-            ("actor", Value.Of(actor.Name)),
-            ("target", Value.Of(target is null ? "" : OwnerOf(target)?.Name ?? "")),
-            ("round", Value.Of((decimal)_round)),
-            own);
-        string? note = facts.OfType<ScriptFailedFact>().FirstOrDefault()?.Describe() is string failed
-            ? $"{hook.Name} failed, so the rule's own {own.Name} stands: {failed}"
-            : answer is Value given ? $"{hook.Name} answered {given}" : null;
+        DomainContext context = new(Domains ?? DomainState.New(_rules.Domains), _rules, _rules.Domains, null, facts, _rules.Scripts);
+        TAnswer? answer = context.Ask(point, query);
+        string? failure = facts.OfType<ScriptFailedFact>().FirstOrDefault()?.Describe();
+        string? note = (failure, answer) switch
+        {
+            (not null, null) => $"{point.Name} failed, so the rule's own {own} stands: {failure}",
+            (not null, not null) => $"{point.Name}'s script failed ({failure}); a hook answered {shown(answer)}",
+            (null, not null) => $"{point.Name} answered {shown(answer)}",
+            _ => null,
+        };
         if (note is not null)
         {
             notes[ruleIndex] = notes.TryGetValue(ruleIndex, out string? earlier) ? $"{earlier}; {note}" : note;

@@ -1733,10 +1733,7 @@ public sealed partial class CampaignRunner
         JsonElement json = evt.Json;
         Present(evt, facts);
         string kind = json.GetProperty("kind").GetString()!;
-        if (_rules.Scripts?.Handles(RpgScriptsDomain.CampaignEvent.Name) == true)
-        {
-            new CampaignContext(this, dice, facts).Raise(RpgScriptsDomain.CampaignEvent.Name, ("event", Value.Of(evt.QualifiedId)), ("kind", Value.Of(kind)));
-        }
+        new CampaignContext(this, dice, facts).Raise(RpgHooks.CampaignEvent, new CampaignEventRaised(evt.QualifiedId, kind));
 
         switch (kind)
         {

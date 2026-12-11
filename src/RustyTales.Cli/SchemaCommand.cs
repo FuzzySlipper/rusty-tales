@@ -448,6 +448,21 @@ internal static class SchemaCommand
             scope = def.Json.TryGetProperty("scope", out JsonElement scope) ? scope.GetString()! : "campaign",
             type = def.Json.GetProperty("value_type").GetString()!,
         }).ToList();
+        IReadOnlyList<ModuleScriptsLoaded> scripted = rules.Scripts?.Modules ?? [];
+        var hooks = domains.HookPoints.Select(point => new
+        {
+            name = point.Name,
+            answeredBy = scripted.Where(module => module.Hooks.Contains(point.Name)).Select(module => $"script {module.Id}")
+                .Concat(domains.Hooks.Where(hook => hook.Point == point).Reverse().Select(hook => $"hook {hook.Id}"))
+                .ToList(),
+        }).ToList();
+        var events = domains.EventPoints.Select(point => new
+        {
+            name = point.Name,
+            handledBy = domains.EventHandlers.Where(handler => handler.Point == point).Select(handler => $"handler {handler.Id}")
+                .Concat(scripted.Where(module => module.Events.Contains(point.Name)).Select(module => $"script {module.Id}"))
+                .ToList(),
+        }).ToList();
 
         if (output.Json)
         {
@@ -481,6 +496,8 @@ internal static class SchemaCommand
                 assets,
                 skins,
                 variables,
+                hooks,
+                events,
                 authoringTips = new[]
                 {
                     "Group related definitions into JSON arrays in a single .json file (e.g. events.json, monsters.json).",
@@ -517,6 +534,8 @@ internal static class SchemaCommand
         WriteIdList(output, "assets", assets.Select(a => $"{a.id} [{a.media}: {string.Join("/", a.slots)}]"));
         WriteIdList(output, "skins", skins.Select(s => s.id));
         WriteIdList(output, "variables", variables.Select(v => $"{v.scope}.var.{v.id} ({v.type})"));
+        WriteIdList(output, "hooks", hooks.Select(h => h.answeredBy.Count == 0 ? $"{h.name} (unanswered)" : $"{h.name} ({string.Join(", then ", h.answeredBy)})"));
+        WriteIdList(output, "events", events.Where(e => e.handledBy.Count > 0).Select(e => $"{e.name} ({string.Join(", then ", e.handledBy)})"));
         output.Line();
         output.Line("Authoring tips: use multi-definition JSON arrays, \"extends\" for variants, and \"type\": \"patch\" for overrides.");
         return TalesCli.Ok;
@@ -792,10 +811,11 @@ internal static class SchemaCommand
             "  state (optional): field names and starting values (number, boolean or string, which fixes the field's type).",
             "",
             "A script registers handlers at its top level, and does everything else inside them:",
-            "  hook(name, (input, state) => answer)   answers a decision a domain lets scripts make; one module answers a hook,",
-            "                                         and without one (or when it returns undefined) the domain keeps its own",
-            "                                         rule. A query hook (an AI choosing, which may be asked again) may only read.",
-            "  on(name, (event, state) => { ... })    handles an event a domain raises; every module's handler runs, in load order",
+            "  hook(name, (query, state) => answer)   answers a hook point a domain declares, before any C# hook and the domain's",
+            "                                         own rule; returning undefined passes the question on to them. One module",
+            "                                         answers a hook. A query (an AI choosing, which may be asked again) may only read.",
+            "  on(name, (event, state) => { ... })    handles an event point a domain raises, after its C# handlers; every module's",
+            "                                         handler runs, in load order",
             "  timer(name, (state) => { ... })        handles a timer set with after()",
             "Inside a handler: state.<field> reads the module's state (read-only); set(field, value), after(ms, timer), say(text)",
             "and op({ op: name, ... }) apply in order when the handler returns, and not at all if it fails; roll(sides) rolls",
@@ -806,7 +826,7 @@ internal static class SchemaCommand
             "kernel clock (a real-time area's game time), and randomness from roll(). What a script remembers is its state,",
             "saved in the save's scripts section with its pending timers, so a save taken at any step reloads to the same play.",
             "Numbers are decimals in the game and doubles in a script; a script's number (in set(), a hook answer or an op's fields) comes back rounded to 6 places, and one too large is a failure.",
-            "A failing call (a throw, the budget, a wrong type) reports script_failed; a hook's domain falls back to its rule.",
+            "A failing call (a throw, the budget, a wrong type) reports script_failed; a hook point then asks its next answer.",
             "Every effect is a fact: script_state, script_timer_set, script_timer, script_said, and script_operation followed by",
             "the operation's own facts.",
             "",
@@ -828,8 +848,8 @@ internal static class SchemaCommand
                     example = System.Text.Json.JsonDocument.Parse(ScriptsExample).RootElement,
                 },
                 typescript = ScriptDeclarations.TypeScriptPackage,
-                hooks = domains.ScriptHooks.Select(hook => new { name = hook.Name, description = hook.Description, input = hook.Input.Select(ScriptFieldJson), returns = ScriptValues.TypeName(hook.Returns), query = hook.Query }),
-                events = domains.ScriptEvents.Select(scriptEvent => new { name = scriptEvent.Name, description = scriptEvent.Description, fields = scriptEvent.Fields.Select(ScriptFieldJson) }),
+                hooks = domains.HookPoints.Select(point => new { name = point.Name, description = point.Description, query = point.Query.Select(ScriptFieldJson), answer = AnswerType(point), readOnly = point.ReadOnly, csharpHooks = domains.Hooks.Where(hook => hook.Point == point).Reverse().Select(hook => hook.Id) }),
+                events = domains.EventPoints.Select(point => new { name = point.Name, description = point.Description, fields = point.Fields.Select(ScriptFieldJson), csharpHandlers = domains.EventHandlers.Where(handler => handler.Point == point).Select(handler => handler.Id) }),
                 operations = domains.ScriptOperations.Select(operation => new { name = operation.Shape.Name, description = operation.Shape.Description, example = operation.Shape.Example }),
                 roots = domains.ScriptRoots.Select(root => new { name = root.Name, description = root.Description, members = root.Members }),
                 functions = domains.ScriptFunctions.Select(function => new { name = function.Name, description = function.Description, parameters = function.Parameters.Select(ScriptValues.TypeName), returns = ScriptValues.TypeName(function.Returns) }),
@@ -851,16 +871,18 @@ internal static class SchemaCommand
         }
 
         output.Line();
-        output.Line(domains.ScriptHooks.Count == 0 ? "Hooks: none registered." : "Hooks:");
-        foreach (ScriptHook hook in domains.ScriptHooks)
+        output.Line(domains.HookPoints.Count == 0 ? "Hooks: none registered." : "Hooks (a script answers first, then the C# hooks listed, in that order):");
+        foreach (HookPoint point in domains.HookPoints)
         {
-            output.Line($"  {hook.Name}({string.Join(", ", hook.Input.Select(ScriptFieldText))}) => {ScriptValues.TypeName(hook.Returns)}{(hook.Query ? " (query)" : "")}: {hook.Description}");
+            List<string> csharp = domains.Hooks.Where(hook => hook.Point == point).Reverse().Select(hook => hook.Id).ToList();
+            output.Line($"  {point.Name}({string.Join(", ", point.Query.Select(ScriptFieldText))}) => {AnswerType(point)}{(point.ReadOnly ? " (query)" : "")}: {point.Description}{(csharp.Count == 0 ? "" : $" C# hooks: {string.Join(", ", csharp)}.")}");
         }
 
-        output.Line(domains.ScriptEvents.Count == 0 ? "Events: none registered." : "Events:");
-        foreach (ScriptEvent scriptEvent in domains.ScriptEvents)
+        output.Line(domains.EventPoints.Count == 0 ? "Events: none registered." : "Events (C# handlers listed run first, then scripts):");
+        foreach (EventPoint point in domains.EventPoints)
         {
-            output.Line($"  {scriptEvent.Name} {{ {string.Join(", ", scriptEvent.Fields.Select(ScriptFieldText))} }}: {scriptEvent.Description}");
+            List<string> csharp = domains.EventHandlers.Where(handler => handler.Point == point).Select(handler => handler.Id).ToList();
+            output.Line($"  {point.Name} {{ {string.Join(", ", point.Fields.Select(ScriptFieldText))} }}: {point.Description}{(csharp.Count == 0 ? "" : $" C# handlers: {string.Join(", ", csharp)}.")}");
         }
 
         output.Line(domains.ScriptOperations.Count == 0 ? "Operations: none registered." : "Operations:");
@@ -883,9 +905,15 @@ internal static class SchemaCommand
         return TalesCli.Ok;
     }
 
-    private static object ScriptFieldJson(ScriptField field) => new { name = field.Name, type = ScriptValues.TypeName(field.Type), of = field.Of, description = field.Description };
+    private static object ScriptFieldJson(ScriptField field) => new { name = field.Name, type = ScriptValues.TypeName(field.Type), of = field.Of, list = field.List, description = field.Description };
 
-    private static string ScriptFieldText(ScriptField field) => $"{field.Name}: {(field.Of is string of ? $"Ids[\"{of}\"]" : ScriptValues.TypeName(field.Type))}";
+    private static string ScriptFieldText(ScriptField field)
+    {
+        string type = field.Of is string of ? $"Ids[\"{of}\"]" : ScriptValues.TypeName(field.Type);
+        return $"{field.Name}: {type}{(field.List ? "[]" : "")}";
+    }
+
+    private static string AnswerType(HookPoint point) => ScriptValues.TypeName(point.Answer) + (point.AnswerMayBeNull ? " | null" : "");
 
     private const string ScriptsExample = """
         { "scripts": { "files": ["scripts/drill.ts"], "state": { "smoke": false, "volleys": 0 } } }
@@ -1031,12 +1059,13 @@ internal static class SchemaCommand
             script = registration.ScriptRoots.Select(root => root.Name + ".*")
                 .Concat(registration.ScriptFunctions.Select(function => function.Name + "()"))
                 .Concat(registration.ScriptOperations.Select(operation => "op " + operation.Shape.Name))
-                .Concat(registration.ScriptEvents.Select(scriptEvent => "on " + scriptEvent.Name))
                 .ToList(),
             steps = registration.GeneratorSteps.Select(step => step.Shape.Name).ToList(),
             renderers = registration.RendererKinds.Select(kind => $"{kind.Subject.ToString().ToLowerInvariant()}/{kind.Name}").ToList(),
             hook_points = registration.HookPoints.Select(point => point.Name).ToList(),
             hooks = registration.Hooks.Select(hook => $"{hook.Id} ({hook.Point.Name})").ToList(),
+            event_points = registration.EventPoints.Select(point => point.Name).ToList(),
+            event_handlers = registration.EventHandlers.Select(handler => $"{handler.Id} ({handler.Point.Name})").ToList(),
             world = registration.Worlds.Select(world => world.Id).FirstOrDefault(),
         }).ToList();
         if (output.Json)
@@ -1064,6 +1093,8 @@ internal static class SchemaCommand
             Listed("renderers", domain.renderers);
             Listed("hook points", domain.hook_points);
             Listed("hooks", domain.hooks);
+            Listed("event points", domain.event_points);
+            Listed("event handlers", domain.event_handlers);
             if (domain.world is string world)
             {
                 output.Line($"  world        {world}{(domains.World?.Id == world ? " (in use)" : "")}");

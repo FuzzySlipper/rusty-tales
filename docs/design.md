@@ -742,15 +742,22 @@ A module lists TypeScript files and the state they keep in `module.json`
 (`"scripts": { "files": [...], "state": { field: start } }`). A script
 registers handlers at its top level and acts only inside them:
 
-- `hook(name, (input, state) => answer)` answers a decision a domain offers.
-  The domain registers a `ScriptHook` (name, typed input, answer type) and
-  asks with `context.Decide(name, input...)`; with no module answering, an
-  `undefined` answer, or a failed call, `Decide` returns nothing and the
-  domain keeps its own rule. One module answers a hook. A *query* hook is
-  asked while the domain only looks (an AI proposal an observer may repeat):
-  its handler may read but not set, schedule, say, ask for operations or roll.
-- `on(name, (event, state) => ...)` handles a `ScriptEvent` the domain raises
-  with `context.Raise`; every module's handler runs, in load order.
+- `hook(name, (query, state) => answer)` answers a hook point. A domain
+  declares one `HookPoint<TQuery, TAnswer>` per decision it leaves open: its
+  typed query and answer, how a script sees them (the fields the `.d.ts` is
+  built from), and whether it is a read-only *query*. It asks with
+  `context.Ask(point, query)`, and every tier answers the same point in one
+  chain: the module whose script answers it, then the C# `Hook`s domains
+  registered, the last registered first, ending with the owner's own data
+  rule when it registers one. A script's `undefined`, a failed call and a C#
+  hook's null all pass the question on. One module answers a hook. A query
+  is asked while the domain only looks (an AI proposal an observer may
+  repeat, a readiness report): its handler may read but not set, schedule,
+  say, ask for operations or roll.
+- `on(name, (event, state) => ...)` handles an `EventPoint<TEvent>` a domain
+  raises with `context.Raise(point, event)`: every C# handler a domain
+  registered (`On`) runs first, in registration order, then every module's
+  script handler, in load order.
 - `timer(name, (state) => ...)` handles a timer set with `after(ms, name)`,
   due on the kernel clock (`ScriptsDomain`'s Events-phase clock step).
 
@@ -776,19 +783,20 @@ skipping the compiler when a hash of its inputs is unchanged. The Game and
 `tales play` load only that JavaScript; neither runs Node or re-checks a
 script. A packed module carries its compiled scripts.
 
-The RPG registers its own surface (`RpgScriptsDomain`): the
-`campaign.event` event, raised as an authored event begins (before a combat
-event's fight starts); the `set_variable` operation, which sets a campaign
-variable with its variable fact; and the query hooks `combat.guard` and
-`combat.rank`, which the combat behavior controller asks for each rule of an
-automatic combatant's behavior, with the rule's own `when` guard or rank as
-input and fallback. The answers show on the behavior trace.
+The RPG declares its own points (`RpgHooks`, registered by
+`RpgScriptsDomain`): the `campaign.event` event point, raised as an authored
+event begins (before a combat event's fight starts), and the query hook
+points `combat.guard` and `combat.rank`, which the combat behavior controller
+asks for each rule of an automatic combatant's behavior, with the rule's own
+`when` guard or rank in the query and as the fallback. The answers show on the
+behavior trace. It also offers the `set_variable` operation, which sets a
+campaign variable with its variable fact.
 
 A tactical domain fills its decision points the same way: an interrupt
-decision, a follow-up choice, a targeting tie-break or an AI guard is a
-`ScriptHook` the domain registers with typed input and answer, asked with
-`context.Decide` at the point the C# rule would decide, with that rule as the
-fallback. The contract doesn't change when a script starts answering.
+decision (`tactics.interrupt`), a follow-up choice (`tactics.follow_up`), a
+targeting tie-break or an AI guard is a hook point, asked at the point the
+C# rule would decide, with that rule registered as the last answer. The
+contract doesn't change when a script or a baked domain starts answering.
 
 ### Campaign content
 

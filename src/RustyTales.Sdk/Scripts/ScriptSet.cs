@@ -92,9 +92,9 @@ public sealed class ScriptSet
 
             foreach (string hook in handlers.Hooks.Keys)
             {
-                if (registry.ScriptHooks.All(registered => registered.Name != hook))
+                if (registry.HookPoints.All(registered => registered.Name != hook))
                 {
-                    problems.Add(new ModuleDiagnostic("script.unknown-hook", $"The scripts answer hook \"{hook}\", which no registered domain has. Hooks: {Names(registry.ScriptHooks.Select(h => h.Name))} (`tales schema scripts`).", manifest.Id, manifest.Source.Location));
+                    problems.Add(new ModuleDiagnostic("script.unknown-hook", $"The scripts answer hook \"{hook}\", which no registered domain has. Hooks: {Names(registry.HookPoints.Select(h => h.Name))} (`tales schema scripts`).", manifest.Id, manifest.Source.Location));
                 }
                 else if (hookOwners.TryGetValue(hook, out string? owner))
                 {
@@ -109,9 +109,9 @@ public sealed class ScriptSet
 
             foreach (string scriptEvent in handlers.Events.Keys)
             {
-                if (registry.ScriptEvents.All(registered => registered.Name != scriptEvent))
+                if (registry.EventPoints.All(registered => registered.Name != scriptEvent))
                 {
-                    problems.Add(new ModuleDiagnostic("script.unknown-event", $"The scripts handle event \"{scriptEvent}\", which no registered domain raises. Events: {Names(registry.ScriptEvents.Select(e => e.Name))} (`tales schema scripts`).", manifest.Id, manifest.Source.Location));
+                    problems.Add(new ModuleDiagnostic("script.unknown-event", $"The scripts handle event \"{scriptEvent}\", which no registered domain raises. Events: {Names(registry.EventPoints.Select(e => e.Name))} (`tales schema scripts`).", manifest.Id, manifest.Source.Location));
                 }
                 else
                 {
@@ -126,37 +126,43 @@ public sealed class ScriptSet
         return new ScriptSet(loaded, registry);
     }
 
-    /// <summary>The answer of the module that answers <paramref name="hook"/>, or null when none does or its script failed.</summary>
-    public Value? Decide(DomainContext context, string hook, IReadOnlyList<(string Name, Value Value)> input)
+    /// <summary>
+    /// The answer of the module whose script answers <paramref name="point"/>
+    /// (see <see cref="DomainRegistry.Ask{TQuery, TAnswer}"/>), or null when none
+    /// does, its handler returned <c>undefined</c>, or it failed (a fact says so).
+    /// </summary>
+    internal object? Answer(DomainContext context, HookPoint point, object query)
     {
-        ModuleScriptsLoaded? module = _modules.FirstOrDefault(candidate => candidate.Hooks.Contains(hook));
+        ModuleScriptsLoaded? module = _modules.FirstOrDefault(candidate => candidate.Hooks.Contains(point.Name));
         if (module is null)
         {
             return null;
         }
 
-        ScriptHook declared = _registry.ScriptHooks.First(registered => registered.Name == hook);
-        Value? answer = null;
-        Call(context, module, $"hook {hook}", handlers => handlers.Hooks[hook], (engine, handler, state) =>
+        object? answer = null;
+        Call(context, module, $"hook {point.Name}", handlers => handlers.Hooks[point.Name], (engine, handler, state) =>
         {
-            JsValue result = engine.Invoke(handler, JsValue.Undefined, [Fields(engine, input), state]);
-            answer = result.IsUndefined() ? null : ScriptValues.FromScript(result, declared.Returns, $"hook {hook}'s answer");
-        }, readOnly: declared.Query ? $"hook {hook} is a query" : null);
+            JsValue result = engine.Invoke(handler, JsValue.Undefined, [Fields(engine, point.QueryForScript(query)), state]);
+            if (result.IsUndefined())
+            {
+                return;
+            }
+
+            Value? value = result.IsNull() && point.AnswerMayBeNull ? null : ScriptValues.FromScript(result, point.Answer, $"hook {point.Name}'s answer");
+            answer = point.AnswerFromScript(value);
+        }, readOnly: point.ReadOnly ? $"hook {point.Name} is a query" : null);
         return answer;
     }
 
-    /// <summary>Whether a loaded module answers <paramref name="hook"/>: a domain may skip building the hook's input when none does.</summary>
-    public bool Answers(string hook) => _modules.Any(module => module.Hooks.Contains(hook));
+    /// <summary>Whether a loaded module's script answers <paramref name="point"/>.</summary>
+    public bool Answers(HookPoint point) => _modules.Any(module => module.Hooks.Contains(point.Name));
 
-    /// <summary>Whether a loaded module handles <paramref name="scriptEvent"/>.</summary>
-    public bool Handles(string scriptEvent) => _modules.Any(module => module.Events.Contains(scriptEvent));
-
-    /// <summary>Runs every module's handler of <paramref name="scriptEvent"/>, in load order.</summary>
-    public void Raise(DomainContext context, string scriptEvent, IReadOnlyList<(string Name, Value Value)> fields)
+    /// <summary>Runs every module's script handler of <paramref name="point"/>, in load order.</summary>
+    internal void Raise(DomainContext context, EventPoint point, IReadOnlyList<(string Name, ScriptArg Value)> fields)
     {
-        foreach (ModuleScriptsLoaded module in _modules.Where(candidate => candidate.Events.Contains(scriptEvent)))
+        foreach (ModuleScriptsLoaded module in _modules.Where(candidate => candidate.Events.Contains(point.Name)))
         {
-            Call(context, module, $"on {scriptEvent}", handlers => handlers.Events[scriptEvent], (engine, handler, state) =>
+            Call(context, module, $"on {point.Name}", handlers => handlers.Events[point.Name], (engine, handler, state) =>
                 engine.Invoke(handler, JsValue.Undefined, [Fields(engine, fields), state]));
         }
     }
@@ -421,12 +427,21 @@ public sealed class ScriptSet
         return state;
     }
 
-    private static JsValue Fields(Engine engine, IReadOnlyList<(string Name, Value Value)> fields)
+    private static JsValue Fields(Engine engine, IReadOnlyList<(string Name, ScriptArg Value)> fields)
     {
         JsObject result = new(engine);
-        foreach ((string name, Value value) in fields)
+        foreach ((string name, ScriptArg value) in fields)
         {
-            result.Set(name, ScriptValues.ToScript(value));
+            if (value.Many is IReadOnlyList<Value> many)
+            {
+                JsArray list = new(engine, many.Select(ScriptValues.ToScript).ToArray());
+                Freeze(engine, list);
+                result.Set(name, list);
+            }
+            else
+            {
+                result.Set(name, value.One is Value one ? ScriptValues.ToScript(one) : JsValue.Null);
+            }
         }
 
         Freeze(engine, result);

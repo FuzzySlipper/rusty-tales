@@ -46,23 +46,23 @@ public static class ScriptDeclarations
 
         text.AppendLine("}");
         text.AppendLine();
-        text.AppendLine("/** The decisions domains let a script make: hook(name, (input, state) => answer). */");
+        text.AppendLine("/** The decisions domains let a script make: hook(name, (query, state) => answer). */");
         text.AppendLine("interface Hooks {");
-        foreach (ScriptHook hook in registry.ScriptHooks)
+        foreach (HookPoint point in registry.HookPoints)
         {
-            text.Append("    /** ").Append(hook.Description).AppendLine(" */");
-            text.Append("    ").Append(Quote(hook.Name)).Append(": (input: ").Append(Fields(hook.Input, types)).Append(", state: State) => ")
-                .Append(ScriptValues.TypeName(hook.Returns)).AppendLine(" | undefined;");
+            text.Append("    /** ").Append(point.Description).Append(point.ReadOnly ? " A query: the handler may only read." : "").AppendLine(" */");
+            text.Append("    ").Append(Quote(point.Name)).Append(": (query: ").Append(Fields(point.Query, types)).Append(", state: State) => ")
+                .Append(ScriptValues.TypeName(point.Answer)).Append(point.AnswerMayBeNull ? " | null" : "").AppendLine(" | undefined;");
         }
 
         text.AppendLine("}");
         text.AppendLine();
         text.AppendLine("/** The events domains raise: on(name, (event, state) => { ... }). */");
         text.AppendLine("interface Events {");
-        foreach (ScriptEvent scriptEvent in registry.ScriptEvents)
+        foreach (EventPoint point in registry.EventPoints)
         {
-            text.Append("    /** ").Append(scriptEvent.Description).AppendLine(" */");
-            text.Append("    ").Append(Quote(scriptEvent.Name)).Append(": ").Append(Fields(scriptEvent.Fields, types)).AppendLine(";");
+            text.Append("    /** ").Append(point.Description).AppendLine(" */");
+            text.Append("    ").Append(Quote(point.Name)).Append(": ").Append(Fields(point.Fields, types)).AppendLine(";");
         }
 
         text.AppendLine("}");
@@ -76,7 +76,7 @@ public static class ScriptDeclarations
             .ToList();
         text.Append("type ReadPath = ").Append(paths.Count == 0 ? "never" : string.Join(" | ", paths)).AppendLine(";");
         text.AppendLine();
-        text.AppendLine("/** Answers a hook: the domain uses the answer in place of its own rule, and keeps its rule when the handler returns undefined. One module answers a hook. A query hook (marked so) may only read: no set, after, say, op or roll. */");
+        text.AppendLine("/** Answers a hook point, before any C# hook and the domain's own rule; returning undefined passes the question on to them. One module answers a hook. A query (marked so) may only read: no set, after, say, op or roll. */");
         text.AppendLine("declare function hook<K extends keyof Hooks>(name: K, handler: Hooks[K]): void;");
         text.AppendLine("/** Handles an event, after the domain raised it. */");
         text.AppendLine("declare function on<K extends keyof Events>(name: K, handler: (event: Events[K], state: State) => void): void;");
@@ -112,12 +112,10 @@ public static class ScriptDeclarations
 
     private static string FieldType(ScriptField field, HashSet<string> types)
     {
-        if (field.Of is string of && field.Type == ExprType.Text)
-        {
-            return types.Contains(of) ? $"Ids[{Quote(of)}]" : "never";
-        }
-
-        return ScriptValues.TypeName(field.Type);
+        string type = field.Of is string of && field.Type == ExprType.Text
+            ? types.Contains(of) ? $"Ids[{Quote(of)}]" : "never"
+            : ScriptValues.TypeName(field.Type);
+        return field.List ? $"readonly ({type})[]" : type;
     }
 
     private static string Operation(DefinitionType shape, HashSet<string> types)

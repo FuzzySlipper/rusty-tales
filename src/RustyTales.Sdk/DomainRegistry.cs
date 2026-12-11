@@ -1,5 +1,6 @@
 using RustyTales.Kernel.Definitions;
 using RustyTales.Sdk.Presentation;
+using RustyTales.Sdk.Scripts;
 
 namespace RustyTales.Sdk;
 
@@ -30,12 +31,12 @@ public sealed class DomainRegistry
         ScriptRoots = registrations.SelectMany(registration => registration.ScriptRoots).ToList();
         ScriptFunctions = registrations.SelectMany(registration => registration.ScriptFunctions).ToList();
         ScriptOperations = registrations.SelectMany(registration => registration.ScriptOperations).ToList();
-        ScriptEvents = registrations.SelectMany(registration => registration.ScriptEvents).ToList();
-        ScriptHooks = registrations.SelectMany(registration => registration.ScriptHooks).ToList();
         GeneratorSteps = registrations.SelectMany(registration => registration.GeneratorSteps).ToList();
         RendererKinds = registrations.SelectMany(registration => registration.RendererKinds).ToList();
         HookPoints = registrations.SelectMany(registration => registration.HookPoints).ToList();
         Hooks = registrations.SelectMany(registration => registration.Hooks).ToList();
+        EventPoints = registrations.SelectMany(registration => registration.EventPoints).ToList();
+        EventHandlers = registrations.SelectMany(registration => registration.EventHandlers).ToList();
         World = world;
     }
 
@@ -68,19 +69,20 @@ public sealed class DomainRegistry
 
     public IReadOnlyList<ScriptOperation> ScriptOperations { get; }
 
-    public IReadOnlyList<ScriptEvent> ScriptEvents { get; }
-
-    public IReadOnlyList<ScriptHook> ScriptHooks { get; }
-
     public IReadOnlyList<IGeneratorStep> GeneratorSteps { get; }
 
     /// <summary>The renderer kinds domains declare, besides the host's own.</summary>
     public IReadOnlyList<RendererKind> RendererKinds { get; }
 
-    /// <summary>The decisions domains leave to hooks, and the hooks that answer them, in registration order.</summary>
+    /// <summary>The decisions domains leave to others, and the C# hooks that answer them, in registration order.</summary>
     public IReadOnlyList<HookPoint> HookPoints { get; }
 
     public IReadOnlyList<Hook> Hooks { get; }
+
+    /// <summary>The moments domains announce, and the C# handlers of them, in registration order.</summary>
+    public IReadOnlyList<EventPoint> EventPoints { get; }
+
+    public IReadOnlyList<EventHandler> EventHandlers { get; }
 
     /// <summary>The spatial world the game runs on, or null when no domain registers one.</summary>
     public SpatialWorld? World { get; }
@@ -111,8 +113,6 @@ public sealed class DomainRegistry
         Unique(registrations, registration => registration.ScriptRoots.Select(root => root.Name), "script root");
         Unique(registrations, registration => registration.ScriptFunctions.Select(function => function.Name), "script function");
         Unique(registrations, registration => registration.ScriptOperations.Select(operation => operation.Shape.Name), "script operation");
-        Unique(registrations, registration => registration.ScriptEvents.Select(scriptEvent => scriptEvent.Name), "script event");
-        Unique(registrations, registration => registration.ScriptHooks.Select(hook => hook.Name), "script hook");
         Unique(registrations, registration => registration.Gates.Select(gate => gate.Kind), "gate");
         Unique(registrations, registration => registration.Worlds.Select(world => world.Id), "spatial world");
         Unique(registrations, registration => registration.HookPoints.Select(point => point.Name), "hook point");
@@ -122,6 +122,16 @@ public sealed class DomainRegistry
             if (!registrations.Any(registration => registration.HookPoints.Contains(hook.Point)))
             {
                 throw new InvalidOperationException($"Hook '{hook.Id}' answers '{hook.Point.Name}', which no registered domain declares.");
+            }
+        }
+
+        Unique(registrations, registration => registration.EventPoints.Select(point => point.Name), "event point");
+        Unique(registrations, registration => registration.EventHandlers.Select(handler => handler.Id), "event handler");
+        foreach (EventHandler handler in registrations.SelectMany(registration => registration.EventHandlers))
+        {
+            if (!registrations.Any(registration => registration.EventPoints.Contains(handler.Point)))
+            {
+                throw new InvalidOperationException($"Event handler '{handler.Id}' handles '{handler.Point.Name}', which no registered domain declares.");
             }
         }
 
@@ -139,14 +149,22 @@ public sealed class DomainRegistry
     }
 
     /// <summary>
-    /// Asks <paramref name="point"/>: the hooks registered for it, the last
-    /// registered first (a baked module's hook before the built-in data rule),
-    /// until one answers; null when none does.
+    /// Asks <paramref name="point"/>, in this order until one answers: the
+    /// loaded module whose script answers it (<paramref name="context"/>'s
+    /// scripts), then the C# hooks registered for it, the last registered
+    /// first (a baked module's hook before the owner's data rule). A script
+    /// returning <c>undefined</c> or failing, and a hook returning null, pass
+    /// the question on. Null when nothing answers.
     /// </summary>
     public TAnswer? Ask<TQuery, TAnswer>(HookPoint<TQuery, TAnswer> point, DomainContext context, TQuery query)
         where TAnswer : class
         where TQuery : notnull
     {
+        if (context.Scripts?.Answer(context, point, query) is TAnswer scripted)
+        {
+            return scripted;
+        }
+
         for (int index = Hooks.Count - 1; index >= 0; index--)
         {
             if (Hooks[index].Point == point && Hooks[index].Answer(context, query) is TAnswer answer)
@@ -156,6 +174,32 @@ public sealed class DomainRegistry
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Whether a loaded module's script or a C# hook answers <paramref name="point"/>:
+    /// a domain that keeps its own rule in code may skip building the query when nothing would read it.
+    /// </summary>
+    public bool Answered(HookPoint point, ScriptSet? scripts) => scripts?.Answers(point) == true || Hooks.Any(hook => hook.Point == point);
+
+    /// <summary>
+    /// Raises <paramref name="point"/>: every C# handler registered for it, in
+    /// registration order, then every loaded module's script handler, in load
+    /// order. A failing script reports <c>script_failed</c> and applies nothing;
+    /// the others still run.
+    /// </summary>
+    public void Raise<TEvent>(EventPoint<TEvent> point, DomainContext context, TEvent raised)
+        where TEvent : notnull
+    {
+        foreach (EventHandler handler in EventHandlers)
+        {
+            if (handler.Point == point)
+            {
+                handler.Handle(context, raised);
+            }
+        }
+
+        context.Scripts?.Raise(context, point, point.FieldsForScript(raised));
     }
 
     public DefinitionType? FindType(string name) => DefinitionTypes.FirstOrDefault(type => type.Name == name);

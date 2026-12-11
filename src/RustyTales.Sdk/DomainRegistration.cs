@@ -39,9 +39,6 @@ public sealed class DomainRegistration
 
     public IReadOnlyList<ScriptOperation> ScriptOperations => _scriptOperations;
 
-    public IReadOnlyList<ScriptEvent> ScriptEvents => _scriptEvents;
-
-    public IReadOnlyList<ScriptHook> ScriptHooks => _scriptHooks;
 
     public IReadOnlyList<IGeneratorStep> GeneratorSteps => _generatorSteps;
 
@@ -52,6 +49,14 @@ public sealed class DomainRegistration
     public IReadOnlyList<HookPoint> HookPoints => _hookPoints;
 
     public IReadOnlyList<Hook> Hooks => _hooks;
+
+    public IReadOnlyList<EventPoint> EventPoints => _eventPoints;
+
+    public IReadOnlyList<EventHandler> EventHandlers => _eventHandlers;
+
+    private readonly List<EventPoint> _eventPoints = [];
+
+    private readonly List<EventHandler> _eventHandlers = [];
 
     private readonly List<HookPoint> _hookPoints = [];
 
@@ -83,9 +88,6 @@ public sealed class DomainRegistration
 
     private readonly List<ScriptOperation> _scriptOperations = [];
 
-    private readonly List<ScriptEvent> _scriptEvents = [];
-
-    private readonly List<ScriptHook> _scriptHooks = [];
 
     private readonly List<IGeneratorStep> _generatorSteps = [];
 
@@ -126,11 +128,6 @@ public sealed class DomainRegistration
 
     public void ScriptOperation(ScriptOperation operation) => _scriptOperations.Add(operation);
 
-    public void ScriptEvent(ScriptEvent scriptEvent) => _scriptEvents.Add(scriptEvent);
-
-    /// <summary>A decision scripts may make in the domain's place; the domain keeps its own rule for when none does.</summary>
-    public void ScriptHook(ScriptHook hook) => _scriptHooks.Add(hook);
-
     public void GeneratorStep(IGeneratorStep step) => _generatorSteps.Add(step);
 
     /// <summary>
@@ -148,11 +145,18 @@ public sealed class DomainRegistration
     /// </summary>
     public void RendererKind(RendererKind kind) => _rendererKinds.Add(kind);
 
-    /// <summary>A decision this domain asks others to make (see <see cref="Sdk.HookPoint"/>).</summary>
+    /// <summary>A decision this domain asks others to make, a module's script or a C# hook (see <see cref="Sdk.HookPoint"/>).</summary>
     public void HookPoint(HookPoint point) => _hookPoints.Add(point);
 
-    /// <summary>An answer to a hook point any domain registered; the last registered hook that answers decides.</summary>
+    /// <summary>A C# answer to a hook point any domain declared: after a module's script, the last registered hook that answers decides.</summary>
     public void Hook<TQuery, TAnswer>(HookPoint<TQuery, TAnswer> point, string id, string description, Func<DomainContext, TQuery, TAnswer?> answer)
         where TAnswer : class
         => _hooks.Add(Sdk.Hook.For(point, id, description, answer));
+
+    /// <summary>A moment this domain announces, to C# handlers and modules' scripts (see <see cref="Sdk.EventPoint"/>).</summary>
+    public void EventPoint(EventPoint point) => _eventPoints.Add(point);
+
+    /// <summary>A C# handler of an event point any domain declared; handlers run in registration order, before scripts.</summary>
+    public void On<TEvent>(EventPoint<TEvent> point, string id, string description, Action<DomainContext, TEvent> handle)
+        => _eventHandlers.Add(Sdk.EventHandler.For(point, id, description, handle));
 }

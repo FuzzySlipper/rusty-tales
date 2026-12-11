@@ -154,6 +154,106 @@ public sealed class ScriptTests
     }
 
     [Fact]
+    public void A_hook_point_asks_a_script_then_csharp_hooks_then_its_owners_rule_and_an_event_runs_csharp_then_scripts()
+    {
+        // The pistol never misfires by its own rule (chance 0); the probe's blunderbuss always does (chance 1).
+        // The jammed lock (C#) misfires the pistol and declines the blunderbuss; the answering script
+        // fires the pistol and returns undefined for the blunderbuss.
+        const string Answering = """
+            "use strict";
+            hook("volley.misfires", function (shot) { return shot.firearm === "volley:pistol" ? false : undefined; });
+            on("volley.fired", function (shot) { say("The script saw the " + shot.firearm + " fire."); });
+            """;
+        const string Listening = """
+            "use strict";
+            on("volley.fired", function (shot) { say("The script saw the " + shot.firearm + " fire."); });
+            """;
+        const string Shots = """
+            load volley:pistol
+            load volley:pistol
+            fire volley:pistol
+            load volley-tale:blunderbuss
+            fire volley-tale:blunderbuss
+            """;
+        DomainRegistry jammed = TalesDomains.Build([new VolleyDomain(), new JammedLock()]);
+
+        string Play(DomainRegistry registry, string javascript)
+        {
+            using TempModules scratch = new();
+            string tale = Probe(scratch, javascript);
+            scratch.Write("shots.script", Shots);
+            scratch.Write(Path.Combine("modules", "volley-tale", "blunderbuss.json"), """
+                { "type": "firearm", "id": "blunderbuss", "name": "Blunderbuss", "drill": ["cram the barrel"], "misfire": 1 }
+                """);
+            using StringWriter output = new();
+            int code = TalesCli.Run(["play", "--campaign", tale, "--seed", "3", "--script", "shots.script"], output, scratch.Root, registry);
+            Assert.True(code == TalesCli.Ok, output.ToString());
+            Assert.DoesNotContain("Script error", output.ToString(), StringComparison.Ordinal);
+            return output.ToString();
+        }
+
+        string owner = Play(Baked, Listening);
+        string csharp = Play(jammed, Listening);
+        string script = Play(Baked, Answering);
+        string both = Play(jammed, Answering);
+        const string PistolFires = "The Pistol fires.";
+        const string PistolMisfires = "The Pistol flashes in the pan: a misfire.";
+        const string BlunderbussMisfires = "The Blunderbuss flashes in the pan: a misfire.";
+
+        Assert.Contains(PistolFires, owner, StringComparison.Ordinal);
+        Assert.Contains(BlunderbussMisfires, owner, StringComparison.Ordinal);
+
+        // A C# hook answers before the owner's rule; one that declines leaves the owner's rule.
+        Assert.Contains(PistolMisfires, csharp, StringComparison.Ordinal);
+        Assert.Contains(BlunderbussMisfires, csharp, StringComparison.Ordinal);
+
+        // A script's undefined leaves the owner's rule.
+        Assert.Contains(PistolFires, script, StringComparison.Ordinal);
+        Assert.Contains(BlunderbussMisfires, script, StringComparison.Ordinal);
+
+        // Both: the script answers before the C# hook; its undefined passes on through the declining hook to the owner's rule.
+        Assert.Contains(PistolFires, both, StringComparison.Ordinal);
+        Assert.Contains(BlunderbussMisfires, both, StringComparison.Ordinal);
+
+        // An event runs its C# handlers, then the scripts.
+        int handler = both.IndexOf("The jammed lock clicks after the volley:pistol.", StringComparison.Ordinal);
+        int scripted = both.IndexOf("The script saw the volley:pistol fire.", StringComparison.Ordinal);
+        Assert.True(handler >= 0 && scripted > handler, both);
+
+        Assert.Contains("volley.misfires (script volley-tale, then hook volley.misfires.jammed, then hook volley.misfires.dice)", SchemaOf(jammed, Answering), StringComparison.Ordinal);
+    }
+
+    private static string SchemaOf(DomainRegistry registry, string javascript)
+    {
+        using TempModules scratch = new();
+        string tale = Probe(scratch, javascript);
+        using StringWriter output = new();
+        Assert.Equal(TalesCli.Ok, TalesCli.Run(["schema", "--module", tale], output, scratch.Root, registry));
+        return output.ToString();
+    }
+
+    /// <summary>A native-style domain answering the volley hook and event in C#: the pistol's lock is jammed; other firearms it leaves to the next answer.</summary>
+    private sealed class JammedLock : ITalesDomain
+    {
+        public string Id => "jammed-lock";
+
+        public string Description => "Test: a jammed pistol lock.";
+
+        public void Register(DomainRegistration domain)
+        {
+            domain.Hook(VolleyDomain.Misfires, "volley.misfires.jammed", "The pistol's lock is jammed; other firearms are left to the next answer.", (_, query) => query.Firearm == "volley:pistol" ? new MisfireAnswer(true) : null);
+            domain.On(VolleyDomain.Fired, "volley.fired.jammed", "The lock clicks after every shot.", (context, fired) => context.Emit(new LockClickedFact(fired.Firearm)));
+        }
+    }
+
+    private sealed record LockClickedFact(string Firearm) : PlayFact
+    {
+        public override string Kind => "lock_clicked";
+
+        public override string Describe() => $"The jammed lock clicks after the {Firearm}.";
+    }
+
+    [Fact]
     public void A_script_that_acts_at_its_top_level_or_names_an_unknown_hook_doesnt_load()
     {
         using TempModules scratch = new();
@@ -171,7 +271,7 @@ public sealed class ScriptTests
         (code, output) = Tales(scratch, "play", "--campaign", tale, "--seed", "3", "--script", "none.script");
         Assert.NotEqual(0, code);
         Assert.Contains("error[script.unknown-hook]", output, StringComparison.Ordinal);
-        Assert.Contains("Hooks: combat.guard, combat.rank, volley.misfires", output, StringComparison.Ordinal);
+        Assert.Contains("Hooks: tactics.interrupt, tactics.follow_up, combat.guard, combat.rank, volley.misfires", output, StringComparison.Ordinal);
     }
 
     private const string EventTactics = """
@@ -253,6 +353,45 @@ public sealed class ScriptTests
         }
 
         Golden.Verify("script-gallery.txt", transcript.ToString());
+    }
+
+    [Fact]
+    public void A_csharp_domain_guards_combat_behavior_rules_and_handles_campaign_events_like_a_script()
+    {
+        string modules = Path.Combine(Rules.RepositoryRoot, "modules");
+        DomainRegistry holding = TalesDomains.Build([new HoldFire()]);
+        ModuleSet set = ModuleLoader.Load(Path.Combine(modules, "tactical-expedition"), [modules], domains: holding);
+        Assert.Empty(set.Diagnostics);
+
+        (FightFact fight, List<PlayFact> facts) = Gallery(set);
+
+        IReadOnlyList<string> glasswing = fight.Facts.OfType<ActionFact>().Where(fact => fact.Who == "Glasswing").Select(fact => fact.Action).ToList();
+        Assert.DoesNotContain("Needle volley", glasswing);
+        Assert.Contains("Withdraw", glasswing);
+        Assert.Contains(fight.Ending.BehaviorTraces.SelectMany(trace => trace.Alternatives), alternative => alternative.Script == "combat.guard answered false");
+        Assert.Contains(facts, fact => fact is EventSeenFact { Event: "tactical-expedition:sentries" });
+    }
+
+    /// <summary>A native-style domain: the skirmisher holds its volley (combat.guard), and every authored event is noted (campaign.event).</summary>
+    private sealed class HoldFire : ITalesDomain
+    {
+        public string Id => "hold-fire";
+
+        public string Description => "Test: the skirmisher holds its fire.";
+
+        public void Register(DomainRegistration domain)
+        {
+            domain.Hook(RpgHooks.CombatGuard, "combat.guard.hold-fire", "The skirmisher's volley rule never applies.", (_, query) =>
+                query.Rule.Behavior == "tactical-bestiaire:skirmisher" && query.Rule.Rule == 1 ? new CombatGuardAnswer(false) : null);
+            domain.On(RpgHooks.CampaignEvent, "campaign.event.seen", "Notes every authored event.", (context, raised) => context.Emit(new EventSeenFact(raised.Event)));
+        }
+    }
+
+    private sealed record EventSeenFact(string Event) : PlayFact
+    {
+        public override string Kind => "event_seen";
+
+        public override string Describe() => $"Event {Event} began.";
     }
 
     [Fact]

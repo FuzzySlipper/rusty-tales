@@ -294,9 +294,9 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Sdk/Scripts/` | The script tier over the registered surface: `ScriptSet` (loads each module's compiled `scripts/out/*.js`, runs a hook, event or timer call in a fresh engine and applies its effects after it returns), `ScriptsSection` (the `scripts` save section: each module's declared fields and pending timers), `ScriptFacts` (`script_said`, `script_failed`) and `ScriptDeclarations` (the generated `tales.d.ts` and standard library, and the pinned TypeScript version) |
 | `src/RustyTales.Kernel/Scripts/ScriptProgram.cs` | The Jint engine: preparing a module's JavaScript, the per-call engine without `Date`, `Math.random` or string compilation and with its statement and recursion budget, and values across the boundary (`ScriptValues`) |
 | `src/RustyTales.Core/Domains/ScriptsDomain.cs` | Registers the `scripts` save section, the script facts and the Events-phase clock step that runs due timers |
-| `src/RustyTales.Core/Domains/RpgScriptsDomain.cs` | The RPG's script surface: the `campaign.event` event `CampaignRunner` raises as an authored event begins, the `set_variable` operation, and the query hooks `combat.guard` and `combat.rank` that `CombatBehaviorController` asks per behavior rule (answers on the trace's `Script`) |
+| `src/RustyTales.Sdk/RpgHooks.cs` and `src/RustyTales.Core/Domains/RpgScriptsDomain.cs` | The RPG's hook and event points, which `RpgScriptsDomain` declares: the `campaign.event` event point `CampaignRunner` raises as an authored event begins, and the read-only hook points `combat.guard` and `combat.rank` that `CombatBehaviorController` asks per behavior rule (answers on the trace's `Script`); and the `set_variable` operation |
 | `src/RustyTales.Cli/Scripts/ScriptCompiler.cs` | The tool-boundary compile: writes `scripts/out/` (declarations, library, tsconfig), runs the pinned `tsc` through `npx`, maps its errors to module diagnostics and caches on a hash of its inputs; `ModuleSets.LoadCompiled` runs it for `module validate` and `module pack`, `CompileWorkspaceScripts` for `workspace build`/`export`/`install` |
-| `src/RustyTales.Core/Domains/` | The built-in domains and their list (`TalesDomains`): `GenerationDomain` (the ten generator steps), `GridWorldDomain` (`GridWorld`, the default spatial world), `VaultDomain`, `CombatantsDomain` (hostile on-map combatants' saved state), `FeaturesDomain` (`Features/`: the grid's world features), `VoxelDomain` (voxel areas), `TerrainDomain` (terrain areas), `TacticsDomain` (`Tactics/`: real-time tactics on the grid), `ScriptsDomain` (the script tier) and `RpgScriptsDomain` (the RPG's script surface); `CampaignContext`, the context the campaign runner gives domains |
+| `src/RustyTales.Core/Domains/` | The built-in domains and their list (`TalesDomains`): `GenerationDomain` (the ten generator steps), `GridWorldDomain` (`GridWorld`, the default spatial world), `VaultDomain`, `CombatantsDomain` (hostile on-map combatants' saved state), `FeaturesDomain` (`Features/`: the grid's world features), `VoxelDomain` (voxel areas), `TerrainDomain` (terrain areas), `TacticsDomain` (`Tactics/`: real-time tactics on the grid), `ScriptsDomain` (the script tier) and `RpgScriptsDomain` (the RPG's hook and event points); `CampaignContext`, the context the campaign runner gives domains |
 | `src/RustyTales.Kernel/Persistence/StateStore.cs` and `src/RustyTales.Core/Campaigns/SaveSlots.cs` | Host-agnostic `IStateStore` seam (with atomic `FileStateStore`) and named save slots shared by the Game (`EngineStateStore`), `tales play --store` (`CliEngineStateStore`), and standalone callers |
 | `src/RustyTales.Core/Authoring/` | Editable workspace authoring over the Kernel's `tales.json` manifest, scaffolding (`WorkspaceScaffold` with `--kit` genre starter kits in `GenreKits` and procedural 8-bit RGBA starter art in `StarterPng`), inspection, validated runtime staging, shared module style profiles (`StyleProfile.cs` reading/checking `source/style.json` with asset sampling drift advisories), editable FX source workspaces (`FxWorkspace.cs` managing `source/fx/<id>/` recipes, `generation.json` drafts, `review-flags.json` human-to-agent flags, and deterministic zero-GPU `tales-export.json` exports/rebuilds), diagnostic navigation/map/event/asset/skin/style graph analysis (`ModuleGraph.cs`), atomic workspace-sidecar review pins with provenance & stale-approval detection (`ReviewStore.cs`), layout-keeping generator edits by JSON path (`GeneratorEditor.cs`, for `tales gen set` and the Workbench Procgen tab), the Stage 1 Dungeon Craft (UAF) flat-text module importer (`Authoring/Uaf/`: `UafTextParser`, `UafImageConverter`, `UafDatabaseConverter`, `UafImporter`), and the Stage 2 binary FRUA (`.DSN`) module importer (`Authoring/Frua/`: `FruaGeoParser`, `FruaDatabaseParser`, `FruaEventParser`, `FruaBinaryContainers`, `FruaImporter`); shares its module search paths with module loading |
 | `src/RustyTales.Cli/ImportCommand.cs` | `tales import uaf|frua` CLI command arguments and text/`--json` reporting over Core's `UafImporter` and `FruaImporter` |
@@ -381,7 +381,7 @@ or operation, world), and flattens what they added. `TalesDomains`
 `TerrainDomain` (the `terrain` area renderer kind and the checks on an area's
 `terrain` block), `TacticsDomain` (real-time tactics on the grid, below), `ScriptsDomain` (the
 script tier's save section, facts and timer step) and `RpgScriptsDomain`
-(campaign events, variables and behavior hooks for scripts), and `Build(added)`
+(campaign events, variables and behavior hooks), and `Build(added)`
 appends baked domains after them: the CLI and the Game register
 `TalesDomains.Build(BakedDomains.All)`, the native module domains the build
 bakes in (see [Baked native domains](#baked-native-domains)).
@@ -399,15 +399,15 @@ The contract families, in `src/RustyTales.Sdk/`:
 | Commands and facts | `ICommand` / `Command<T>` (verb, syntax, parse with the context, refusal, run), `CommandGate` (a place that holds the player until `leave`), `Fact` registration, `PlayFact.Details` (the key and object the CLI's fact JSON adds) | `CampaignRunner.Execute` tries registered commands before its own; `tales play --json` |
 | Projections | `ProjectionSlice` (a key and a function of the context) | `SessionProjection` adds every slice under its key |
 | Clock | `ClockPhase` (Input, Ai, Actions, Movement, Effects, Events), `ClockTick` (the step's index, the step length and the held inputs), `ClockStep` | `DomainRegistry.ClockSteps` orders them by phase, then registration; `CampaignRunner.Advance` runs them all on every step of the game clock (see [The game clock](#the-game-clock)) |
-| Script surface | `ScriptHook` (a decision with typed input and answer), `ScriptEvent`, `ScriptOperation`, `ScriptRoot`, `ScriptFunction` | `ScriptSet` (scripts call them; `context.Decide` asks a hook, `context.Raise` raises an event), `ScriptDeclarations` (the generated `tales.d.ts`), `tales schema scripts` and `tales schema domains`; the expression checker doesn't read roots and functions yet |
+| Script surface | `ScriptOperation`, `ScriptRoot`, `ScriptFunction`, `ScriptField` (how a script sees a hook or event point's fields) | `ScriptSet` (scripts call them), `ScriptDeclarations` (the generated `tales.d.ts`), `tales schema scripts` and `tales schema domains`; the expression checker doesn't read roots and functions yet |
 | Generator steps | `IGeneratorStep` / `GeneratorStep`, `GenLayer` | `GeneratorRunner`, module loading (a layer's `step` and its fields), `tales schema gen-steps` |
 | Renderer kinds | `Presentation/RendererKind` (name, area or figure, description) | Module validation and `tales schema renderers`; the Engine renderer itself goes in the Game's `RendererRegistry` (see [Scene renderers](#scene-renderers)) |
-| Hooks | `HookPoint<TQuery, TAnswer>` (a decision a domain leaves open), `Hook` (an answer any domain registers); `TacticsHooks` declares the tactics domain's (`tactics.interrupt`, `tactics.follow_up`) | `DomainRegistry.Ask` tries the hooks for a point from the last registered back, until one answers, so a baked module's hook decides before the built-in data rule; `Build` refuses a hook for a point no domain declares; `tales schema domains` lists them. These are the C# side of a decision; a `ScriptHook` lets a module's TypeScript make one (the tactics points aren't offered to scripts yet) |
+| Hooks and events | `HookPoint<TQuery, TAnswer>` (a decision a domain leaves open: its typed query and answer, how a script sees them, and whether it is a read-only query), `Hook` (a C# answer any domain registers); `EventPoint<TEvent>` (a moment a domain announces) and `EventHandler` (a C# handler, `On`); `TacticsHooks` and `RpgHooks` declare the built-in ones | `DomainRegistry.Ask` (or `context.Ask`) asks the loaded module whose script answers the point, then the C# hooks from the last registered back, until one answers, so a script decides before a baked module's hook, and both before the owner's data rule (registered first); a script's `undefined` and a hook's null pass the question on. `DomainRegistry.Raise` (or `context.Raise`) runs the C# handlers in registration order, then the scripts in load order. `Build` refuses a hook or handler for a point no domain declares; `tales schema scripts` lists each point once with its C# answers, and `tales schema --module` names what answers it in that module set |
 | Spatial world | `ISpatialWorld` (contains, distance, sight, propose a move, occupants, the ground's height), `WorldPoint`, `WorldPose`, `MoveResult`, `SpatialWorld` | `CampaignRunner.World`; one build runs one world, the default unless a domain replaces it |
 
 A domain's code runs with a `DomainContext`: the domain state, the loaded
 definitions, the dice for the step (a projection has none), the facts it
-emits and the loaded scripts (`Decide`, `Raise`). The campaign runner passes `CampaignContext`, which adds the runner,
+emits, the registry and the loaded scripts (`Ask`, `Raise`). The campaign runner passes `CampaignContext`, which adds the runner,
 for domains written for the RPG; a domain with no RPG code uses only
 `DomainContext`. `tales schema domains` lists every registered domain and
 what it adds.
@@ -536,15 +536,16 @@ actor, with no self or item, so its actions use no item and run no operations
 - `tactics.act` (Actions phase) moves timelines on one transition at a time,
   in time order, then by body, then by actor. It drops cooldowns once they
   pass.
-- Interrupts are decided by the `tactics.interrupt` hook; the data hook
-  answers last. An action is cut short if it is in a phase its
+- Interrupts are decided by the read-only `tactics.interrupt` hook point; a
+  module's script answers first, and the data hook last. An action is cut short if it is in a phase its
   `interruptible` lists, and either another action names it in `interrupts`
   or it is hit by a knockback, an `interrupt` event or the `interrupt`
   command. An action cut short has no further effect and starts no cooldown.
   `ready` asks the same hook, so an action it reports ready isn't refused as
   busy.
-- When an action that took time ends, the `tactics.follow_up` hook picks a
-  follow-up among the ready `follow_ups` (the data hook takes the first).
+- When an action that took time ends, the `tactics.follow_up` hook point picks a
+  follow-up among the ready `follow_ups` (the data hook takes the first; a
+  script may answer `null` for none).
 - Commands: `act <action> [actor]`, `interrupt [actor]` and `ready [actor]`.
 - Facts: `action_phase` (with `start_ms` and `duration_ms`), `action_done`,
   `action_interrupted` and `readiness`. The `tactics` projection slice lists

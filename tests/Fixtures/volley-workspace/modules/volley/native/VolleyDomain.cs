@@ -28,26 +28,29 @@ public sealed class VolleyDomain : ITalesDomain
         ],
         """{ "type": "firearm", "id": "musket", "name": "Musket", "drill": ["bite the cartridge", "prime the pan", "ram the ball"], "misfire": 0.25 }""");
 
-    /// <summary>The misfire decision a module's script may make in the dice's place.</summary>
-    public static ScriptHook Misfires { get; } = new(
+    /// <summary>Whether a shot misfires: a module's script or another domain may decide in the dice's place.</summary>
+    public static HookPoint<MisfireQuery, MisfireAnswer> Misfires { get; } = new(
         "volley.misfires",
-        "Whether a loaded firearm misfires as it fires; without a script, its misfire chance is rolled.",
+        "Whether a loaded firearm misfires as it fires; without another answer, its misfire chance is rolled.",
         [
             new("firearm", ExprType.Text, "The firearm firing (module:id).", "firearm"),
             new("chance", ExprType.Number, "Its misfire chance, 0 to 1."),
             new("shots", ExprType.Number, "Shots fired so far, before this one."),
         ],
-        ExprType.Boolean);
+        query => [("firearm", ScriptArg.Of(query.Firearm)), ("chance", ScriptArg.Of(query.Chance)), ("shots", ScriptArg.Of(query.Shots))],
+        ExprType.Boolean,
+        answer => new MisfireAnswer(answer!.Value.Boolean));
 
     /// <summary>Raised after every shot, misfire or not.</summary>
-    public static ScriptEvent Fired { get; } = new(
+    public static EventPoint<VolleyFired> Fired { get; } = new(
         "volley.fired",
         "A loaded firearm fired or misfired.",
         [
             new("firearm", ExprType.Text, "The firearm (module:id).", "firearm"),
             new("misfired", ExprType.Boolean, "Whether it misfired."),
             new("shots", ExprType.Number, "Shots fired so far, this one included."),
-        ]);
+        ],
+        fired => [("firearm", ScriptArg.Of(fired.Firearm)), ("misfired", ScriptArg.Of(fired.Misfired)), ("shots", ScriptArg.Of(fired.Shots))]);
 
     /// <summary><c>{ "op": "volley_unload", "firearm": "volley:musket" }</c>: clears a firearm's drill, so it must be loaded again from the first step.</summary>
     public static DefinitionType Unload { get; } = new(
@@ -95,8 +98,9 @@ public sealed class VolleyDomain : ITalesDomain
 
             return new JsonObject { ["loaded"] = loaded, ["shots"] = state.Shots };
         }));
-        domain.ScriptHook(Misfires);
-        domain.ScriptEvent(Fired);
+        domain.HookPoint(Misfires);
+        domain.Hook(Misfires, "volley.misfires.dice", "The firearm's own rule: its misfire chance is rolled.", (context, query) => new MisfireAnswer(context.Dice.Chance(query.Chance)));
+        domain.EventPoint(Fired);
         domain.ScriptOperation(new ScriptOperation(Unload, (context, json) =>
         {
             string firearm = json.GetProperty("firearm").GetString()!;
@@ -128,3 +132,11 @@ public static class Ranks
 {
     public const string Kind = "volley_rank";
 }
+
+/// <summary><paramref name="Firearm"/> (module:id), with misfire <paramref name="Chance"/>, fires after <paramref name="Shots"/> shots.</summary>
+public sealed record MisfireQuery(string Firearm, decimal Chance, int Shots);
+
+public sealed record MisfireAnswer(bool Misfires);
+
+/// <summary><paramref name="Firearm"/> fired, or <paramref name="Misfired"/>; <paramref name="Shots"/> counts this one.</summary>
+public sealed record VolleyFired(string Firearm, bool Misfired, int Shots);

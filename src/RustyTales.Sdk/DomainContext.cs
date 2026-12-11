@@ -11,7 +11,7 @@ namespace RustyTales.Sdk;
 /// this step and the facts it reports. A host passes its own subclass (the RPG passes one that also
 /// carries the campaign), so domains written for that host can reach it.
 /// </summary>
-public class DomainContext(DomainState state, IDefinitionLookup definitions, DiceRoller? dice, List<PlayFact> facts, ScriptSet? scripts = null)
+public class DomainContext(DomainState state, IDefinitionLookup definitions, DomainRegistry domains, DiceRoller? dice, List<PlayFact> facts, ScriptSet? scripts = null)
 {
     private readonly List<PlayFact> _facts = facts;
 
@@ -39,14 +39,17 @@ public class DomainContext(DomainState state, IDefinitionLookup definitions, Dic
     /// <summary>The game time now, in milliseconds: when a script's <c>after(ms, ...)</c> counts from.</summary>
     public virtual long NowMs => 0;
 
-    /// <summary>
-    /// Asks the loaded scripts to make the decision <paramref name="hook"/>
-    /// names (a <see cref="ScriptHook"/> the domain registered) and returns
-    /// their answer, or null when no module answers it, or its script failed
-    /// (a fact says so): the domain then decides by its own rule.
-    /// </summary>
-    public Value? Decide(string hook, params (string Name, Value Value)[] input) => scripts?.Decide(this, hook, input);
+    /// <summary>The registered domains: ask a hook point or raise an event point through them.</summary>
+    public DomainRegistry Domains => domains;
 
-    /// <summary>Announces <paramref name="scriptEvent"/> (a <see cref="ScriptEvent"/> the domain registered) to every loaded script handling it.</summary>
-    public void Raise(string scriptEvent, params (string Name, Value Value)[] fields) => scripts?.Raise(this, scriptEvent, fields);
+    /// <summary>Asks <paramref name="point"/> (see <see cref="DomainRegistry.Ask{TQuery, TAnswer}"/>): a module's script, then C# hooks; null when nothing answers.</summary>
+    public TAnswer? Ask<TQuery, TAnswer>(HookPoint<TQuery, TAnswer> point, TQuery query)
+        where TAnswer : class
+        where TQuery : notnull
+        => domains.Ask(point, this, query);
+
+    /// <summary>Raises <paramref name="point"/> (see <see cref="DomainRegistry.Raise{TEvent}"/>): C# handlers, then modules' scripts.</summary>
+    public void Raise<TEvent>(EventPoint<TEvent> point, TEvent raised)
+        where TEvent : notnull
+        => domains.Raise(point, this, raised);
 }
