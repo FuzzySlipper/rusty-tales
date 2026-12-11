@@ -1,5 +1,6 @@
 using System.Text.Json;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
@@ -12,7 +13,8 @@ namespace RustyTales.Core.Domains;
 /// monster, its pack members' tracks, conditions with their values and timers,
 /// casts left and defeat. On-map combat acts on this state directly, so a save
 /// mid-fight keeps all of it. Party members carry the same
-/// <see cref="DurableCombatantState"/> on their characters.
+/// <see cref="DurableCombatantState"/> on their characters. Its clock step
+/// ends the conditions whose clock-millisecond timer the game clock reaches.
 /// </summary>
 public sealed class CombatantsDomain : ITalesDomain
 {
@@ -29,6 +31,26 @@ public sealed class CombatantsDomain : ITalesDomain
     public void Register(DomainRegistration domain)
     {
         domain.StateSection(Section);
+        domain.ClockStep(new ClockStep(ClockPhase.Effects, "combatants.expire", (context, tick) => Expire(CampaignContext.Of(context), tick.EndMs)));
+    }
+
+    /// <summary>Ends every party member's and hostile pack member's conditions timed to end by <paramref name="nowMs"/>.</summary>
+    private static void Expire(CampaignContext context, long nowMs)
+    {
+        CampaignState campaign = context.Campaign;
+        for (int index = 0; index < campaign.Party.Count; index++)
+        {
+            Character character = campaign.Party[index];
+            foreach (Definition condition in character.Durable.ExpireAt(nowMs))
+            {
+                context.Emit(new SceneConditionFact(index + 1, character.Name, condition.Name, false));
+            }
+        }
+
+        foreach (ActorCombatantMember member in campaign.ActorCombatants.Values.SelectMany(actors => actors.Values).SelectMany(actor => actor.Members))
+        {
+            member.State.ExpireAt(nowMs);
+        }
     }
 }
 

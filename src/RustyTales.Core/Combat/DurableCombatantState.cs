@@ -33,7 +33,7 @@ public sealed class DurableCombatantState
 
     /// <summary>
     /// The campaign clock time, in whole milliseconds, at which a condition ends.
-    /// Kept and saved here; the fixed-step clock is what will reach it.
+    /// The combatants domain's clock step ends it when the game clock reaches it.
     /// </summary>
     public Dictionary<Definition, long> ConditionExpiryMs { get; } = [];
 
@@ -74,6 +74,23 @@ public sealed class DurableCombatantState
         Replace(into.ConditionExpiryMs, ConditionExpiryMs);
         Replace(into.CastsLeft, CastsLeft);
         into.Defeated = Defeated;
+    }
+
+    /// <summary>Ends the conditions whose clock-millisecond timer is at or before <paramref name="nowMs"/>, and returns them.</summary>
+    public List<Definition> ExpireAt(long nowMs)
+    {
+        List<Definition> ended = ConditionExpiryMs.Where(entry => entry.Value <= nowMs).Select(entry => entry.Key).ToList();
+        foreach (Definition condition in ended)
+        {
+            Conditions.Remove(condition);
+        }
+
+        if (ended.Count > 0)
+        {
+            DropLostConditions();
+        }
+
+        return ended;
     }
 
     /// <summary>Forgets the values and timers of conditions no longer held.</summary>
