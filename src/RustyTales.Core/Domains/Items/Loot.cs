@@ -193,4 +193,67 @@ public sealed class Loot(CampaignRunner runner)
             }
         }
     }
+
+    /// <summary>The treasure event: currency shared among the characters, items stowed, a loot table rolled, a fight's owed loot claimed.</summary>
+    internal Definition? Treasure(Definition evt, DiceRoller dice, List<PlayFact> facts)
+    {
+        int before = dice.Rolls.Count;
+        Definition? currency = evt.Json.TryGetProperty("currency", out _)
+            ? Rules.Reference(evt, "$.currency")
+            : null;
+        decimal amount = evt.Json.TryGetProperty("amount", out _)
+            ? CampaignRunner.Located(evt, "$.amount", () =>
+            {
+                decimal value = runner.Evaluate(evt, "$.amount", dice).Number;
+                if (value < 0)
+                {
+                    throw new ExpressionException("Treasure amount must be nonnegative; change amount.", 0);
+                }
+
+                return value;
+            })
+            : 0;
+        List<Definition> items = [];
+        if (evt.Json.TryGetProperty("items", out JsonElement found))
+        {
+            for (int i = 0; i < found.GetArrayLength(); i++)
+            {
+                items.Add(Rules.Reference(evt, $"$.items[{i}]"));
+            }
+        }
+
+        // One owner for money: the characters. Shares split evenly; the remainder goes to the first.
+        if (currency is not null && amount != 0)
+        {
+            CurrencyLedger.CreditSplit(State.Party, currency.Id, amount);
+        }
+
+        bool unidentified = evt.Json.TryGetProperty("unidentified", out JsonElement unidentifiedFlag) && unidentifiedFlag.GetBoolean();
+        List<ItemCopy> copies = items.Select(item => ItemCopy.Default(item, identified: !unidentified)).ToList();
+        foreach (ItemCopy copy in copies)
+        {
+            runner.Packs.Stow(State, copy);
+        }
+
+        bool hasLootTable = evt.Json.TryGetProperty("loot_table", out _);
+        bool fromCombat = evt.Json.TryGetProperty("from_combat", out JsonElement fromCombatEl) && fromCombatEl.GetBoolean();
+        if (currency is not null || copies.Count > 0 || (!hasLootTable && !fromCombat))
+        {
+            facts.Add(new TreasureFact(currency, amount, copies.Select(copy => copy.DisplayName).ToList()) { Rolls = dice.Rolls.Skip(before).ToList() });
+        }
+
+        if (hasLootTable)
+        {
+            RollLootTables([Rules.Reference(evt, "$.loot_table")], dice, facts);
+        }
+
+        if (fromCombat && State.PendingLootTables.Count > 0)
+        {
+            List<Definition> deferred = [.. State.PendingLootTables];
+            State.PendingLootTables.Clear();
+            RollLootTables(deferred, dice, facts);
+        }
+
+        return runner.Chain.Next(evt, "$.next");
+    }
 }

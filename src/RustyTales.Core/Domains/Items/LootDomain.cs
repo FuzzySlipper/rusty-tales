@@ -63,6 +63,21 @@ public sealed class LootDomain : ITalesDomain
         }
         """);
 
+    /// <summary>The treasure event: currency and items found, a loot table rolled, or a fight's owed loot claimed.</summary>
+    public static DefinitionType Treasure { get; } = new(
+        "treasure",
+        "Gives the party currency and items, either explicitly named, rolled from a reusable loot_table, or claimed from deferred post-combat monster/encounter loot tables.",
+        [
+            new("currency", new ReferenceKind("currency"), false, "The currency found. Required with amount; omit both for item-only or loot_table treasure."),
+            new("amount", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "Currency found, for example \"3d6 * 10\"; shared evenly among the characters, the remainder to the first."),
+            new("items", new ListKind(new ReferenceKind("item")), false, "Items found."),
+            new("unidentified", new BooleanKind(), false, "If true, found items that declare unknown_name are stowed unidentified."),
+            new("loot_table", new ReferenceKind("loot-table"), false, "Optional reusable weighted loot table to roll currency and items from."),
+            new("from_combat", new BooleanKind(), false, "If true, rolls and clears any monster/encounter loot tables deferred by a preceding combat event with defer_loot: true."),
+            EventTypes.Next,
+        ],
+        """{ "type": "event", "id": "loot", "kind": "treasure", "currency": "classic:gold", "amount": "2d6 * 10", "items": ["classic:dagger"], "loot_table": "crypt_chest" }""");
+
     public string Id => "loot";
 
     public string Description => "Loot tables, their checks, and the loot a won fight still owes the party in saves.";
@@ -78,6 +93,25 @@ public sealed class LootDomain : ITalesDomain
         domain.DefinitionType(Type);
         domain.StateSection(Section);
         domain.SetCheck("loot-table", Check);
+        domain.Kind(new DefinitionKind("event", Treasure, RunTreasure));
+        domain.SetCheck("event.treasure", CheckTreasure);
+        domain.Fact("treasure", "Currency and items the party found or rolled, shared and stowed.");
+    }
+
+    private static IDefinition? RunTreasure(DomainContext context, IDefinition evt) =>
+        CampaignContext.Of(context).Runner.Loot.Treasure((Definition)evt, context.Dice, CampaignContext.Of(context).FactSink);
+
+    private static void CheckTreasure(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
+    {
+        RuleSet rules = CampaignContext.RulesOf(definitions);
+        foreach (Definition definition in rules.OfType(DefinitionTypes.Event).Where(evt => evt.Json.GetProperty("kind").GetString() == Treasure.Name))
+        {
+            if (definition.Json.TryGetProperty("currency", out _) != definition.Json.TryGetProperty("amount", out _))
+            {
+                (string module, string file, string jsonPath) = definition.DiagnosticLocation("$");
+                report(new ModuleDiagnostic("event.treasure", "A treasure event needs both \"currency\" and \"amount\", or neither for item-only treasure.", module, file, jsonPath));
+            }
+        }
     }
 
     private static void Check(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)

@@ -1742,15 +1742,6 @@ public sealed partial class RuleSetBuilder
             case var effect when effect == RustyTales.Core.Domains.ScenesDomain.Effect.Name && _rules.Domains.FindKind("event", effect) is not null:
                 CheckSceneEffect(definition);
                 break;
-            case "treasure":
-                bool hasCurrency = definition.Json.TryGetProperty("currency", out _);
-                bool hasAmount = definition.Json.TryGetProperty("amount", out _);
-                if (hasCurrency != hasAmount)
-                {
-                    Error(definition, "event.treasure", "$", "A treasure event needs both \"currency\" and \"amount\", or neither for item-only treasure.");
-                }
-
-                break;
             case "temple":
                 CheckTempleEvent(definition);
                 break;

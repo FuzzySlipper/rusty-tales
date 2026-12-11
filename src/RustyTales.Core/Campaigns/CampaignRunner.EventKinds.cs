@@ -74,8 +74,6 @@ public sealed partial class CampaignRunner
                 }
 
                 return Chain.Next(evt, "$.next");
-            case "treasure":
-                return Treasure(evt, dice, facts);
             default:
                 _state.Ended = true;
                 facts.Add(new EndedFact(json.GetProperty("text").GetString()!));

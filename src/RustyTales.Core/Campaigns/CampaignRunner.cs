@@ -558,68 +558,6 @@ public sealed partial class CampaignRunner
         return result;
     }
 
-    private Definition? Treasure(Definition evt, DiceRoller dice, List<PlayFact> facts)
-    {
-        int before = dice.Rolls.Count;
-        Definition? currency = evt.Json.TryGetProperty("currency", out _)
-            ? _rules.Reference(evt, "$.currency")
-            : null;
-        decimal amount = evt.Json.TryGetProperty("amount", out _)
-            ? Located(evt, "$.amount", () =>
-            {
-                decimal value = Evaluate(evt, "$.amount", dice).Number;
-                if (value < 0)
-                {
-                    throw new ExpressionException("Treasure amount must be nonnegative; change amount.", 0);
-                }
-
-                return value;
-            })
-            : 0;
-        List<Definition> items = [];
-        if (evt.Json.TryGetProperty("items", out JsonElement found))
-        {
-            for (int i = 0; i < found.GetArrayLength(); i++)
-            {
-                items.Add(_rules.Reference(evt, $"$.items[{i}]"));
-            }
-        }
-
-        // One owner for money: the characters. Shares split evenly; the remainder goes to the first.
-        if (currency is not null && amount != 0)
-        {
-            CurrencyLedger.CreditSplit(_state.Party, currency.Id, amount);
-        }
-
-        bool unidentified = evt.Json.TryGetProperty("unidentified", out JsonElement unidentifiedFlag) && unidentifiedFlag.GetBoolean();
-        List<ItemCopy> copies = items.Select(item => ItemCopy.Default(item, identified: !unidentified)).ToList();
-        foreach (ItemCopy copy in copies)
-        {
-            Packs.Stow(_state, copy);
-        }
-
-        bool hasLootTable = evt.Json.TryGetProperty("loot_table", out _);
-        bool fromCombat = evt.Json.TryGetProperty("from_combat", out JsonElement fromCombatEl) && fromCombatEl.GetBoolean();
-        if (currency is not null || copies.Count > 0 || (!hasLootTable && !fromCombat))
-        {
-            facts.Add(new TreasureFact(currency, amount, copies.Select(copy => copy.DisplayName).ToList()) { Rolls = dice.Rolls.Skip(before).ToList() });
-        }
-
-        if (hasLootTable)
-        {
-            Loot.RollLootTables([_rules.Reference(evt, "$.loot_table")], dice, facts);
-        }
-
-        if (fromCombat && _state.PendingLootTables.Count > 0)
-        {
-            List<Definition> deferred = [.. _state.PendingLootTables];
-            _state.PendingLootTables.Clear();
-            Loot.RollLootTables(deferred, dice, facts);
-        }
-
-        return Chain.Next(evt, "$.next");
-    }
-
     internal ISpatialWorld World => _world ??= (_rules.Domains.World ?? throw new InvalidOperationException("No spatial world is registered.")).Open(new CampaignContext(this, null, []));
 
     /// <summary>The registered domain gate (a vault) holding the party, if one is open.</summary>

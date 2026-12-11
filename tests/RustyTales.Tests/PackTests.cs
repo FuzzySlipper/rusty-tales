@@ -200,6 +200,8 @@ public sealed class PackTests
 
         // The interaction domain's use … on aims at an object here; the equipment domain's own use is gone.
         Assert.DoesNotContain(noItems.Commands, command => command.Verb is "equip" or "discard" || (command.Verb == "use" && !command.Syntax.Any(syntax => syntax.Contains(" on "))));
+        Assert.DoesNotContain(noItems.Kinds, kind => kind.Shape.Name == "treasure");
+        Assert.Contains(TalesDomains.Default.Kinds, kind => kind.Shape.Name == "treasure");
 
         // Its saves have neither section, and load back to the same game.
         string saved = SaveFile.ToJson(runner.State, set);

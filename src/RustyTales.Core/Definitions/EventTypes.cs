@@ -92,27 +92,13 @@ public static class EventTypes
         ],
         """{ "type": "event", "id": "stairs", "kind": "teleport", "area": "depths", "entry": "stairs_down" }""");
 
-    public static DefinitionType Treasure { get; } = new(
-        "treasure",
-        "Gives the party currency and items, either explicitly named, rolled from a reusable loot_table, or claimed from deferred post-combat monster/encounter loot tables.",
-        [
-            new("currency", new ReferenceKind("currency"), false, "The currency found. Required with amount; omit both for item-only or loot_table treasure."),
-            new("amount", new ExpressionKind(ExprType.Number, Roots.Campaign | Roots.Area), false, "Currency found, for example \"3d6 * 10\"; shared evenly among the characters, the remainder to the first."),
-            new("items", new ListKind(new ReferenceKind("item")), false, "Items found."),
-            new("unidentified", new BooleanKind(), false, "If true, found items that declare unknown_name are stowed unidentified."),
-            new("loot_table", new ReferenceKind("loot-table"), false, "Optional reusable weighted loot table to roll currency and items from."),
-            new("from_combat", new BooleanKind(), false, "If true, rolls and clears any monster/encounter loot tables deferred by a preceding combat event with defer_loot: true."),
-            Next,
-        ],
-        """{ "type": "event", "id": "loot", "kind": "treasure", "currency": "classic:gold", "amount": "2d6 * 10", "items": ["classic:dagger"], "loot_table": "crypt_chest" }""");
-
     public static DefinitionType End { get; } = new(
         "end",
         "Ends the adventure.",
         [new("text", new TextKind(), true, "The closing text.")],
         """{ "type": "event", "id": "victory", "kind": "end", "text": "The crypt is quiet at last." }""");
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Text, Perception, Set, MoveActor, Branch, Teleport, Treasure, End];
+    public static IReadOnlyList<DefinitionType> All { get; } = [Text, Perception, Set, MoveActor, Branch, Teleport, End];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(kind => kind.Name == name);
 }
