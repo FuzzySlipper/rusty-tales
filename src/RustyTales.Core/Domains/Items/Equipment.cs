@@ -370,7 +370,7 @@ public sealed class Equipment(CampaignRunner runner)
         });
         if (check.Json.TryGetProperty("skill", out JsonElement skill))
         {
-            runner.RecordSkillPractice(character, skill.GetString()!, result.Success, dice, facts);
+            runner.PartyStatus.RecordSkillPractice(character, skill.GetString()!, result.Success, dice, facts);
         }
         if (result.Success)
         {

@@ -235,7 +235,7 @@ public sealed class Spells(CampaignRunner runner)
         }
 
         facts.Add(new SpellCastFact(member, caster.Name, spell, recordedTargetMember, recordedTargetName, spent));
-        runner.RecordSpellSkillPractice(caster, spell, dice, facts);
+        runner.PartyStatus.RecordSpellSkillPractice(caster, spell, dice, facts);
 
         if (field.TryGetProperty("text", out JsonElement textValue) && textValue.GetString() is string text && !string.IsNullOrWhiteSpace(text))
         {

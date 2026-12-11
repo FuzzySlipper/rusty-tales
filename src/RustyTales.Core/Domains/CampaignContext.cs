@@ -154,5 +154,5 @@ public sealed class CampaignContext(CampaignRunner runner, DiceRoller? dice, Lis
         Campaign.Party.FirstOrDefault(member => member.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Sends a wiped party to the nearest tavern, as every command that can empty the party does.</summary>
-    public void EnsureEmptyPartyWipeFallback() => runner.EnsureEmptyPartyWipeFallback(runner.State.Area, Dice, FactList);
+    public void EnsureEmptyPartyWipeFallback() => runner.PartyStatus.EnsureEmptyPartyWipeFallback(runner.State.Area, Dice, FactList);
 }

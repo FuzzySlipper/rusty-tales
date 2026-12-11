@@ -1,3 +1,4 @@
+using RustyTales.Core.Campaigns;
 using CellPlace = RustyTales.Core.Domains.Equipment.CellPlace;
 using RustyTales.Core.Domains;
 using System.Text.Json;
@@ -9,21 +10,26 @@ using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
 
-namespace RustyTales.Core.Campaigns;
+namespace RustyTales.Core.Domains;
 
-public sealed partial class CampaignRunner
+/// <summary>A step's and a day's upkeep of the party's conditions and worn items (<see cref="EquipmentDomain"/>): each-step operations, expiry and anti-magic.</summary>
+public sealed class Upkeep(CampaignRunner runner)
 {
+    private CampaignState State => runner.State;
+
+    private RuleSet Rules => runner.Rules;
+
     internal void AdvanceStep(DiceRoller dice, List<PlayFact> facts)
     {
-        for (int index = 0; index < _state.Party.Count; index++)
+        for (int index = 0; index < State.Party.Count; index++)
         {
-            Character character = _state.Party[index];
+            Character character = State.Party[index];
             int member = index + 1;
             foreach (Definition condition in character.Conditions.ToList())
             {
                 if (condition.Json.TryGetProperty("each_step", out JsonElement stepOps))
                 {
-                    Operations.Apply(condition, "$.each_step", stepOps, character, member, dice, facts, null);
+                    runner.Operations.Apply(condition, "$.each_step", stepOps, character, member, dice, facts, null);
                 }
             }
 
@@ -38,7 +44,7 @@ public sealed partial class CampaignRunner
                         () => wornSlot < character.Equipment.Count && character.Equipment[wornSlot] == equipped ? character.Equipment.CopyAt(wornSlot) : null,
                         changed => character.Equipment.SetCopy(wornSlot, changed),
                         character.Equipment.CopyAt(wornSlot));
-                    Operations.Apply(equipped, "$.each_step", stepOps, character, member, dice, facts, null, item: held);
+                    runner.Operations.Apply(equipped, "$.each_step", stepOps, character, member, dice, facts, null, item: held);
                 }
             }
 
@@ -49,7 +55,7 @@ public sealed partial class CampaignRunner
     private void ExpireCharacterStepConditions(Character character, int? member, List<PlayFact> facts)
     {
         foreach ((Definition condition, long expiry) in character.ConditionExpirySteps
-            .Where(entry => entry.Value <= _state.ElapsedSteps)
+            .Where(entry => entry.Value <= State.ElapsedSteps)
             .ToList())
         {
             character.ConditionExpirySteps.Remove(condition);
@@ -62,14 +68,14 @@ public sealed partial class CampaignRunner
 
     internal void DispelAntiMagicConditions(List<PlayFact> facts)
     {
-        for (int index = 0; index < _state.Party.Count; index++)
+        for (int index = 0; index < State.Party.Count; index++)
         {
-            Character character = _state.Party[index];
+            Character character = State.Party[index];
             int member = index + 1;
             foreach (Definition condition in character.Conditions.ToList())
             {
                 bool stepTimed = character.ConditionExpirySteps.ContainsKey(condition);
-                bool magicTagged = HasDefinitionTag(condition, "magic");
+                bool magicTagged = PartyStatus.HasDefinitionTag(condition, "magic");
                 if (!stepTimed && !magicTagged)
                 {
                     continue;
@@ -87,12 +93,12 @@ public sealed partial class CampaignRunner
 
     internal void ExpireConditions(List<PlayFact> facts)
     {
-        for (int index = 0; index < _state.Party.Count; index++)
+        for (int index = 0; index < State.Party.Count; index++)
         {
-            ExpireCharacterConditions(_state.Party[index], index + 1, facts);
+            ExpireCharacterConditions(State.Party[index], index + 1, facts);
         }
 
-        foreach (Character character in _state.AbsentNpcs)
+        foreach (Character character in State.AbsentNpcs)
         {
             ExpireCharacterConditions(character, null, facts);
         }
@@ -101,7 +107,7 @@ public sealed partial class CampaignRunner
     private void ExpireCharacterConditions(Character character, int? member, List<PlayFact> facts)
     {
         foreach ((Definition condition, decimal expiry) in character.ConditionExpiryDays
-            .Where(entry => entry.Value <= _state.ElapsedDays)
+            .Where(entry => entry.Value <= State.ElapsedDays)
             .ToList())
         {
             character.ConditionExpiryDays.Remove(condition);

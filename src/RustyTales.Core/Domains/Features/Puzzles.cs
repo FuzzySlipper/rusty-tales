@@ -667,7 +667,7 @@ public sealed class Puzzles(CampaignRunner runner)
             if (shouldBePressed && !wasPressed)
             {
                 State.PressedTriggers.Add(key);
-                runner.ApplyFloorTrigger(area, trigger, path, dice, facts);
+                runner.StepEvents.ApplyFloorTrigger(area, trigger, path, dice, facts);
             }
             else if (!shouldBePressed && wasPressed)
             {

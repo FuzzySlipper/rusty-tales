@@ -429,7 +429,7 @@ public sealed partial class CampaignRunner
 
             Definition evt = _rules.Reference(_state.Campaign, $"{path}.event");
             Chain.Run(evt, dice, facts);
-            EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+            PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
             return true;
         }
 

@@ -1,3 +1,4 @@
+using RustyTales.Core.Campaigns;
 using System.Text.Json;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
@@ -12,20 +13,25 @@ using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
 using RustyTales.Sdk;
 
-namespace RustyTales.Core.Campaigns;
+namespace RustyTales.Core.Domains;
 
-public sealed partial class CampaignRunner
+/// <summary>Wandering encounters (<see cref="CombatDomain"/>): the area's policy rolled after a step, over a running campaign.</summary>
+public sealed class Wandering(CampaignRunner runner)
 {
+    private CampaignState State => runner.State;
+
+    private RuleSet Rules => runner.Rules;
+
     /// <summary>Checks the current area's (or cell zone's) step-based wandering encounter policy.</summary>
     internal void RollWandering(DiceRoller dice, List<PlayFact> facts)
     {
-        Definition area = _state.Area;
+        Definition area = State.Area;
         if (!area.Json.TryGetProperty("wandering", out JsonElement basePolicy))
         {
             return;
         }
 
-        string? zone = Grid.CellOf(area, _state.X, _state.Y) is (JsonElement cell, _)
+        string? zone = runner.Grid.CellOf(area, State.X, State.Y) is (JsonElement cell, _)
             && cell.TryGetProperty("zone", out JsonElement zoneEl)
             && zoneEl.ValueKind == JsonValueKind.String
             ? zoneEl.GetString()
@@ -57,12 +63,12 @@ public sealed partial class CampaignRunner
         }
 
         int every = TryPolicyField("every", out JsonElement everyEl, out _) ? everyEl.GetInt32() : 1;
-        if (every > 1 && _state.ElapsedSteps % every != 0)
+        if (every > 1 && State.ElapsedSteps % every != 0)
         {
             return;
         }
 
-        if (TryPolicyField("when", out _, out string whenPath) && !Evaluate(area, whenPath, dice).Boolean)
+        if (TryPolicyField("when", out _, out string whenPath) && !runner.Evaluate(area, whenPath, dice).Boolean)
         {
             return;
         }
@@ -75,7 +81,7 @@ public sealed partial class CampaignRunner
 
         if (TryPolicyField("event", out _, out string eventPath))
         {
-            Chain.Run(_rules.Reference(area, eventPath), dice, facts);
+            runner.Chain.Run(Rules.Reference(area, eventPath), dice, facts);
             return;
         }
 
@@ -90,12 +96,12 @@ public sealed partial class CampaignRunner
         {
             JsonElement entry = encountersEl[index];
             string entryPath = $"{encountersPath}[{index}]";
-            if (entry.TryGetProperty("when", out _) && !Evaluate(area, $"{entryPath}.when", dice).Boolean)
+            if (entry.TryGetProperty("when", out _) && !runner.Evaluate(area, $"{entryPath}.when", dice).Boolean)
             {
                 continue;
             }
 
-            Definition encounter = _rules.Reference(area, $"{entryPath}.encounter");
+            Definition encounter = Rules.Reference(area, $"{entryPath}.encounter");
             int weight = entry.TryGetProperty("weight", out JsonElement weightEl) ? weightEl.GetInt32() : 1;
             pool.Add((encounter, weight));
             totalWeight += weight;
@@ -120,11 +126,11 @@ public sealed partial class CampaignRunner
         }
 
         Definition combat = TryPolicyField("combat", out _, out string combatPath)
-            ? _rules.Reference(area, combatPath)
-            : _rules.OfType(DefinitionTypes.Combat).Single();
-        if (Fights.StartFight(null, chosen, combat, dice, facts) is Definition next)
+            ? Rules.Reference(area, combatPath)
+            : Rules.OfType(DefinitionTypes.Combat).Single();
+        if (runner.Fights.StartFight(null, chosen, combat, dice, facts) is Definition next)
         {
-            Chain.Run(next, dice, facts);
+            runner.Chain.Run(next, dice, facts);
         }
     }
 }

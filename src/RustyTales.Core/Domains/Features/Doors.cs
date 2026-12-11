@@ -126,7 +126,7 @@ public sealed class Doors(CampaignRunner runner)
         bool succeeded = false;
         foreach (Character character in State.Party)
         {
-            if (runner.CharacterCheck(check, character, evaluator, dice, facts))
+            if (runner.PartyStatus.CharacterCheck(check, character, evaluator, dice, facts))
             {
                 succeeded = true;
                 break;
@@ -295,7 +295,7 @@ public sealed class Doors(CampaignRunner runner)
         bool found = false;
         foreach (Character character in State.Party)
         {
-            if (runner.CharacterCheck(check, character, evaluator, dice, facts))
+            if (runner.PartyStatus.CharacterCheck(check, character, evaluator, dice, facts))
             {
                 found = true;
                 break;

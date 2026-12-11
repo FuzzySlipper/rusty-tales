@@ -9,6 +9,11 @@ namespace RustyTales.Core.Campaigns;
 /// <summary>The party's items (<see cref="PackDomain"/>, <see cref="EquipmentDomain"/>, <see cref="LootDomain"/>) over this runner.</summary>
 public sealed partial class CampaignRunner
 {
+    private Upkeep? _upkeep;
+
+    /// <summary>Each step's condition and worn-item upkeep, expiry and anti-magic.</summary>
+    internal Upkeep Upkeep => _upkeep ??= new(this);
+
     private Equipment? _equipment;
     private Items? _items;
     private Loot? _loot;

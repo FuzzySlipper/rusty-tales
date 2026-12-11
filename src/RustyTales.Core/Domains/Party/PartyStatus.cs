@@ -1,3 +1,4 @@
+using RustyTales.Core.Campaigns;
 using System.Text.Json;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
@@ -12,14 +13,19 @@ using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
 using RustyTales.Sdk;
 
-namespace RustyTales.Core.Campaigns;
+namespace RustyTales.Core.Domains;
 
-public sealed partial class CampaignRunner
+/// <summary>The party's tags, checks and skill practice, its status, and the fallback when it is wiped out (<see cref="PartyDomain"/>), over a running campaign.</summary>
+public sealed class PartyStatus(CampaignRunner runner)
 {
+    private CampaignState State => runner.State;
+
+    private RuleSet Rules => runner.Rules;
+
     /// <summary>Whether any active party member carries a condition or equipped item with <paramref name="tag"/>.</summary>
     public bool HasPartyTag(string tag)
     {
-        foreach (Character member in _state.Party)
+        foreach (Character member in State.Party)
         {
             if (member.Conditions.Any(condition => HasDefinitionTag(condition, tag))
                 || member.Equipment.Any(item => HasDefinitionTag(item, tag)))
@@ -50,19 +56,19 @@ public sealed partial class CampaignRunner
     }
 
     internal bool NeedsEmptyPartyWipeFallback() =>
-        PartyDomain.IsIn(_rules.Domains)
-        && _state.Party.Count == 0
-        && !_state.Ended
-        && _state.PendingMenu is null
-        && OpenGate() is null
-        && _state.PendingCheck is null
-        && _state.PendingCombat is null;
+        PartyDomain.IsIn(Rules.Domains)
+        && State.Party.Count == 0
+        && !State.Ended
+        && State.PendingMenu is null
+        && runner.OpenGate() is null
+        && State.PendingCheck is null
+        && State.PendingCombat is null;
 
     internal void EnsureEmptyPartyWipeFallback(Definition area, DiceRoller dice, List<PlayFact> facts)
     {
         if (NeedsEmptyPartyWipeFallback() && FindWipeFallbackTavern(area) is Definition fallbackTavern)
         {
-            Chain.Run(fallbackTavern, dice, facts);
+            runner.Chain.Run(fallbackTavern, dice, facts);
         }
     }
 
@@ -77,7 +83,7 @@ public sealed partial class CampaignRunner
                     continue;
                 }
 
-                Definition candidate = _rules.Reference(hubArea, $"$.cells[{index}].event");
+                Definition candidate = Rules.Reference(hubArea, $"$.cells[{index}].event");
                 if (candidate.Json.GetProperty("kind").GetString() == "tavern")
                 {
                     return candidate;
@@ -85,13 +91,13 @@ public sealed partial class CampaignRunner
             }
         }
 
-        return _rules.OfType(DefinitionTypes.Event)
+        return Rules.OfType(DefinitionTypes.Event)
             .FirstOrDefault(evt => evt.Json.GetProperty("kind").GetString() == "tavern");
     }
 
     internal bool CharacterCheck(Definition check, Character character, Evaluator evaluator, DiceRoller dice, List<PlayFact> facts)
     {
-        CheckResult result = Located(check, "$", () => evaluator.Check(check, character.ToCreature(), null));
+        CheckResult result = CampaignRunner.Located(check, "$", () => evaluator.Check(check, character.ToCreature(), null));
         if (check.Json.TryGetProperty("skill", out JsonElement skill))
         {
             RecordSkillPractice(character, skill.GetString()!, result.Success, dice, facts);
@@ -103,12 +109,12 @@ public sealed partial class CampaignRunner
     internal void RecordSkillPractice(Character character, string skill, bool succeeded, DiceRoller dice, List<PlayFact> facts)
     {
         int before = dice.Rolls.Count;
-        SkillImprovement? result = CharacterRules.PracticeSkill(_rules, character, skill, succeeded, dice, []);
+        SkillImprovement? result = CharacterRules.PracticeSkill(Rules, character, skill, succeeded, dice, []);
         if (result is { Improved: true, Amount: > 0 })
         {
-            int memberIndex = _state.Party.IndexOf(character) + 1;
-            string skillName = _rules.Stats.TryGetValue(skill, out Stat? stat) ? stat.Definition.Name : skill;
-            decimal total = new Evaluator(_rules, null).Stat(character.ToCreature(), skill).Number;
+            int memberIndex = State.Party.IndexOf(character) + 1;
+            string skillName = Rules.Stats.TryGetValue(skill, out Stat? stat) ? stat.Definition.Name : skill;
+            decimal total = new Evaluator(Rules, null).Stat(character.ToCreature(), skill).Number;
             facts.Add(new SkillImprovedFact(memberIndex, character.Name, skillName, result.Amount, total)
             {
                 Rolls = dice.Rolls.Skip(before).ToList(),
@@ -124,32 +130,32 @@ public sealed partial class CampaignRunner
         }
     }
 
-    private StatusFact Status()
+    internal StatusFact Status()
     {
-        Evaluator evaluator = new(_rules, null);
+        Evaluator evaluator = new(Rules, null);
         List<string> lines = [];
-        foreach (Character character in _state.Party)
+        foreach (Character character in State.Party)
         {
             Creature creature = character.ToCreature();
-            string tracks = string.Join(", ", _rules.Tracks.Values
+            string tracks = string.Join(", ", Rules.Tracks.Values
                 .Select(track => (Track: track, Max: evaluator.TrackMax(creature, track)))
                 .Where(entry => entry.Max != 0)
-                .Select(entry => $"{entry.Track.Name.ToLowerInvariant()} {Fact(creature.Track(entry.Track.Id).Current ?? 0)}/{Fact(entry.Max)}"));
-            string ready = (CharacterRules.ReadyToLevel(_rules, character) ? ", level ready" : "")
+                .Select(entry => $"{entry.Track.Name.ToLowerInvariant()} {CampaignRunner.Fact(creature.Track(entry.Track.Id).Current ?? 0)}/{CampaignRunner.Fact(entry.Max)}"));
+            string ready = (CharacterRules.ReadyToLevel(Rules, character) ? ", level ready" : "")
                 + (character.UsesFormerClasses ? ", calling on former classes" : character.ForfeitsExperience ? ", forfeiting experience" : "");
-            lines.Add($"{character.Name} ({tracks}, {Fact(character.Experience)} xp{ready})");
+            lines.Add($"{character.Name} ({tracks}, {CampaignRunner.Fact(character.Experience)} xp{ready})");
         }
 
-        foreach (Definition currency in _rules.Currencies.Values)
+        foreach (Definition currency in Rules.Currencies.Values)
         {
-            lines.Add($"{currency.Name.ToLowerInvariant()} {string.Join(" + ", _state.Party.Select(character => Fact(character.Balances.GetValueOrDefault(currency.Id))))}");
+            lines.Add($"{currency.Name.ToLowerInvariant()} {string.Join(" + ", State.Party.Select(character => CampaignRunner.Fact(character.Balances.GetValueOrDefault(currency.Id))))}");
         }
-        if (_state.Inventory.Count > 0)
+        if (State.Inventory.Count > 0)
         {
-            lines.Add($"carrying {string.Join(", ", _state.Inventory.Copies.Select(FormatCopy))}");
+            lines.Add($"carrying {string.Join(", ", State.Inventory.Copies.Select(FormatCopy))}");
         }
 
-        foreach (Character character in _state.Party.Where(character => character.Pack.Count > 0))
+        foreach (Character character in State.Party.Where(character => character.Pack.Count > 0))
         {
             lines.Add($"{character.Name} carrying {string.Join(", ", character.Pack.Copies.Select(FormatCopy))}");
         }

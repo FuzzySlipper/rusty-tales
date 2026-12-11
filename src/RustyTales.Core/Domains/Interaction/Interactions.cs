@@ -194,7 +194,7 @@ public sealed class Interactions(CampaignRunner runner)
                             }
 
                             activated = true;
-                            runner.ApplyFloorTrigger(area, trigger, path, dice, facts);
+                            runner.StepEvents.ApplyFloorTrigger(area, trigger, path, dice, facts);
                         }
                     }
                 }

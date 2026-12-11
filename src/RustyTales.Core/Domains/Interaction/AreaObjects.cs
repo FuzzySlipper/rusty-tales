@@ -986,7 +986,7 @@ public sealed class AreaObjects(CampaignRunner runner)
             });
             if (check.Json.TryGetProperty("skill", out JsonElement skillEl))
             {
-                runner.RecordSkillPractice(actor, skillEl.GetString()!, result.Success, dice, facts);
+                runner.PartyStatus.RecordSkillPractice(actor, skillEl.GetString()!, result.Success, dice, facts);
             }
 
             if (result.Success)
@@ -1228,7 +1228,7 @@ public sealed class AreaObjects(CampaignRunner runner)
         }
 
         facts.Add(new SpellCastFact(memberNumber, caster.Name, spell, null, targetName, spent));
-        runner.RecordSpellSkillPractice(caster, spell, dice, facts);
+        runner.PartyStatus.RecordSpellSkillPractice(caster, spell, dice, facts);
         return true;
     }
 

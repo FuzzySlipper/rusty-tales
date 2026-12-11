@@ -28,7 +28,7 @@ public sealed class GridExploration(CampaignRunner runner)
     private RuleSet Rules => runner.Rules;
 
     /// <summary>Whether the party's current cell is pitch dark and no party member has a "light"-tagged condition or equipped item.</summary>
-    public bool IsDarkAtParty() => CellFlag(State.Area, State.X, State.Y, "darkness") && !runner.HasPartyTag("light");
+    public bool IsDarkAtParty() => CellFlag(State.Area, State.X, State.Y, "darkness") && !runner.PartyStatus.HasPartyTag("light");
 
     /// <summary>Whether the party's current cell is an anti-magic zone.</summary>
     public bool IsAntiMagicAtParty() => CellFlag(State.Area, State.X, State.Y, "antimagic");
@@ -161,7 +161,7 @@ public sealed class GridExploration(CampaignRunner runner)
             if (contactActor is not null)
             {
                 runner.Chain.Run(contactActor.Event!, dice, facts);
-                runner.EnsureEmptyPartyWipeFallback(State.Area, dice, facts);
+                runner.PartyStatus.EnsureEmptyPartyWipeFallback(State.Area, dice, facts);
                 return;
             }
 
@@ -201,11 +201,11 @@ public sealed class GridExploration(CampaignRunner runner)
 
         if (CellFlag(State.Area, State.X, State.Y, "antimagic"))
         {
-            runner.DispelAntiMagicConditions(facts);
+            runner.Upkeep.DispelAntiMagicConditions(facts);
         }
 
 
-        runner.AdvanceStep(dice, facts);
+        runner.Upkeep.AdvanceStep(dice, facts);
         Definition beforeStepArea = State.Area;
         int beforeStepX = State.X;
         int beforeStepY = State.Y;
@@ -215,13 +215,13 @@ public sealed class GridExploration(CampaignRunner runner)
         steppedAway = steppedAway || fellInPit || State.Area != beforeStepArea || State.X != beforeStepX || State.Y != beforeStepY;
         if (!steppedAway)
         {
-            runner.RunPeriodicStepEvents(dice, facts);
+            runner.StepEvents.RunPeriodicStepEvents(dice, facts);
         }
 
         steppedAway = steppedAway || State.Area != beforeStepArea || State.X != beforeStepX || State.Y != beforeStepY;
         bool stepEventRan = !steppedAway && TriggerTileStepEffects(dice, facts);
         steppedAway = steppedAway || State.Area != beforeStepArea || State.X != beforeStepX || State.Y != beforeStepY;
-        bool floorTriggerEventRan = !steppedAway && runner.TriggerAreaFloorTriggers(dice, facts);
+        bool floorTriggerEventRan = !steppedAway && runner.StepEvents.TriggerAreaFloorTriggers(dice, facts);
         steppedAway = steppedAway || State.Area != beforeStepArea || State.X != beforeStepX || State.Y != beforeStepY;
         bool triggered = !steppedAway
             && !State.Ended
@@ -247,7 +247,7 @@ public sealed class GridExploration(CampaignRunner runner)
             && !State.Ended
             && !runner.IsAwaitingInput())
         {
-            runner.RollWandering(dice, facts);
+            runner.Wandering.RollWandering(dice, facts);
         }
     }
 

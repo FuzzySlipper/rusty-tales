@@ -167,7 +167,7 @@ public sealed class ChoicesDomain : ITalesDomain
         {
             CampaignContext campaign = CampaignContext.Of(context);
             campaign.Runner.Choices.Choose(payload, context.Dice, campaign.FactSink);
-            campaign.Runner.EnsureEmptyPartyWipeFallback(campaign.Campaign.Area, context.Dice, campaign.FactSink);
+            campaign.Runner.PartyStatus.EnsureEmptyPartyWipeFallback(campaign.Campaign.Area, context.Dice, campaign.FactSink);
         }
     }
 }

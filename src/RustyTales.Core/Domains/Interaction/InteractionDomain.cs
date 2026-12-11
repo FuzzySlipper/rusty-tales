@@ -103,7 +103,7 @@ public sealed class InteractionDomain : ITalesDomain
             return false;
         }
 
-        campaign.Runner.EnsureEmptyPartyWipeFallback(campaign.Campaign.Area, context.Dice, campaign.FactSink);
+        campaign.Runner.PartyStatus.EnsureEmptyPartyWipeFallback(campaign.Campaign.Area, context.Dice, campaign.FactSink);
         return true;
     }
 
@@ -130,7 +130,7 @@ public sealed class InteractionDomain : ITalesDomain
                 campaign.Runner.Asking.AskTopic(payload, context.Dice, campaign.FactSink);
             }
 
-            campaign.Runner.EnsureEmptyPartyWipeFallback(campaign.Campaign.Area, context.Dice, campaign.FactSink);
+            campaign.Runner.PartyStatus.EnsureEmptyPartyWipeFallback(campaign.Campaign.Area, context.Dice, campaign.FactSink);
         }
     }
 
@@ -153,7 +153,7 @@ public sealed class InteractionDomain : ITalesDomain
         {
             CampaignContext campaign = CampaignContext.Of(context);
             campaign.Runner.Asking.LeaveAsk(context.Dice, campaign.FactSink);
-            campaign.Runner.EnsureEmptyPartyWipeFallback(campaign.Campaign.Area, context.Dice, campaign.FactSink);
+            campaign.Runner.PartyStatus.EnsureEmptyPartyWipeFallback(campaign.Campaign.Area, context.Dice, campaign.FactSink);
         }
     }
 
@@ -186,7 +186,7 @@ public sealed class InteractionDomain : ITalesDomain
             if (words.Count is 1 or 2)
             {
                 campaign.Runner.Interactions.Interact(words.Count == 2 ? words[1] : null, context.Dice, campaign.FactSink);
-                campaign.Runner.EnsureEmptyPartyWipeFallback(campaign.Campaign.Area, context.Dice, campaign.FactSink);
+                campaign.Runner.PartyStatus.EnsureEmptyPartyWipeFallback(campaign.Campaign.Area, context.Dice, campaign.FactSink);
                 return;
             }
 
@@ -243,7 +243,7 @@ public sealed class InteractionDomain : ITalesDomain
 
             CampaignContext campaign = CampaignContext.Of(context);
             campaign.FactSink.Add(new RefusedFact(refusal));
-            campaign.Runner.EnsureEmptyPartyWipeFallback(campaign.Campaign.Area, context.Dice, campaign.FactSink);
+            campaign.Runner.PartyStatus.EnsureEmptyPartyWipeFallback(campaign.Campaign.Area, context.Dice, campaign.FactSink);
         }
     }
 
@@ -271,7 +271,7 @@ public sealed class InteractionDomain : ITalesDomain
 
             CampaignContext campaign = CampaignContext.Of(context);
             campaign.FactSink.Add(new RefusedFact("give what to whom? Use `give <item> to <target>`."));
-            campaign.Runner.EnsureEmptyPartyWipeFallback(campaign.Campaign.Area, context.Dice, campaign.FactSink);
+            campaign.Runner.PartyStatus.EnsureEmptyPartyWipeFallback(campaign.Campaign.Area, context.Dice, campaign.FactSink);
         }
     }
 }

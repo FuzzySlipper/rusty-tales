@@ -67,7 +67,7 @@ Domains already add to it through the registry; what stays, and why:
   starting definitions.
 - `Generation/GeneratorRunner.cs` runs over a `RuleSet` and gives steps a
   `GenLayer`; the ten built-in steps (`GenSteps.cs`, `GenSteps.Wfc.cs`) are
-  registered by `Domains/GenerationDomain.cs`, but their shapes stay in
+  registered by `Domains/Generation/GenerationDomain.cs`, but their shapes stay in
   `GenerationTypes` because their rules are expression fields over the `gen`
   and `cell` roots.
 - `Expressions/ExpressionFunctions.cs` and `ExpressionReference.cs`: the
@@ -274,14 +274,14 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Core/Combat/CombatFact.cs` | What happened in a fight, in order: the transcript |
 | `src/RustyTales.Core/Combat/Encounters.cs` | Rolling an encounter's monsters into combatants and keeping combatant names distinct across sides |
 | `src/RustyTales.Kernel/Generation/` and `src/RustyTales.Core/Generation/` | Procedural generation, with the canvas, random scopes, expression scope, noises and fixed-point arithmetic (`GenCanvas`, `GenRandom`, `GenScope`, `Noises`, `Fixed`) in the Kernel and the rest in Core: `GeneratorRunner` runs a `generator` definition's layers over a `GenCanvas` (terrain, regions, Q16.16 channels, edge marks, features; an `IGridTopology`) attempt by attempt until its `require` checks pass, drawing every value from `GenRandom` scopes `tales.gen.<generator>.<instance>.<attempt>.<layer id>` over `ITalesRandom`; `GenSteps` (one method per step; `GenSteps.Wfc.cs` holds wave function collapse, whose layer fails its attempt when every try contradicts itself) and `Noises` (one class per noise kind) implement the shapes in `Definitions/GenerationTypes.cs`, `Fixed` is the fixed-point arithmetic, `GenScope` answers the `gen` and `cell` expression roots (`GenNames` checks them at load), and `GenEmitter` turns a canvas into an ordinary first_person or overhead `area`; `GenOnto` reads a hand-made area into a canvas with its cells locked and writes the result back over it; `GeneratedAreas` makes a campaign's runtime instance (`<emit id>_<instance>`) from the campaign seed, and `LoadExpansion` turns areas with `generate` into definitions while a module set loads (a first build without them runs the generators; the full build checks the result) |
-| `src/RustyTales.Core/Campaigns/CampaignRunner.Generation.cs` | Generator teleports in play: the instance key and params evaluated once, the area made from the campaign seed or reused, added to `CampaignState.Generated`, and the runner's rules (`CampaignRunner.Rules`, the module set's plus generated areas via `RuleSet.With`) rebuilt; seeded `pick` starting values for campaign variables, keyed by the variable. `SaveFile` writes `generated` (generator, instance, params) and makes those areas again on load before reading the rest of the save |
+| `src/RustyTales.Core/Domains/Generation/AreaGeneration.cs` | Generator teleports in play (`runner.AreaGeneration`): the instance key and params evaluated once, the area made from the campaign seed or reused, added to `CampaignState.Generated`, and the runner's rules (`CampaignRunner.Rules`, the module set's plus generated areas via `RuleSet.With`) rebuilt. Seeded `pick` starting values for campaign variables, keyed by the variable, are `VariablesDomain.Picked`. The `generated` section keeps (generator, instance, params), and a save makes those areas again before any section reads |
 | `src/RustyTales.Core/Rules/RuleSetBuilder.Generation.cs` | Load-time checks for `generator` and `fragment` definitions: module kind, terrains and glyphs, layer IDs and step fields, noise parameters, fragment rows and legends against the stamping generator, and emit fields against the tileset |
 | `src/RustyTales.Kernel/Modules/OverlayModuleSource.cs` | A module source with files added in memory, so `ModuleLoader.LoadWith` checks generated content through the ordinary loader before anything is written |
 | `src/RustyTales.Cli/GenCommand.cs` | `tales gen run|bake|sample|set`: running a generator with its trace, baking its area into a module with a recipe in `source/gen/`, surveying a seed range with `--check`, `--onto` a hand-made area file, trying changes in memory with `--set`, and writing them with `set` (`Edit` loads the module with the changed file, `Written` writes it and lists the bakes to redo; the Workbench's Procgen save calls both) |
 | `src/RustyTales.Core/Campaigns/AreaMap.cs` and `Tilemap.cs` | Area grids with edge walls, doors, secret doors, directional one-way edges (`^^`/`vv`/`>`/`<`) and optional toroidal `wrap`, reusable `tileset` definitions, pure-.NET deterministic `AutoTiler` (`4bit`, `wall_top`, `blob47`, coordinate-seeded `variants`), multi-layer `ResolvedTilemap`, and tile-first `AreaMap.FromPassability` synthesis |
 | `src/RustyTales.Core/Campaigns/CampaignState.cs` | Campaign play state: position, `ElapsedDays` and `ElapsedSteps`, campaign and per-area variables, discovered secret edges, opened doors, fired triggers, pending menu, shop or combat, current text-view event and selected member, party and inventory; characters own declared currency balances, equipment, `ConditionExpiryDays`/`ConditionExpirySteps` and perception results |
 | `src/RustyTales.Core/Campaigns/CampaignRunner.cs` and its partials | The play command surface (movement, look and inspect are `GridWorldDomain`'s `GridExploration`): secret search, locked-door opening, triggers, event chains (the `area.objects` verb-noun parser is `InteractionDomain`'s `AreaObjects`), fights, combat start anchors and surprise overrides, flee routing, status and shops; resolves perception checks through the existing evaluator and selects authored member views without changing shared routes; trading changes the existing character balances, party inventory and equipment; equipment commands transfer existing copies through `CharacterRules` restrictions; optional shop buying cash lives in existing campaign/area variables; `CurrencyLedger` owns pooled payments and splits |
-| `src/RustyTales.Core/Campaigns/CampaignRunner.Consumable.cs` | The `use <member> <item-id>` command, applying an item's existing scene operations to one carried copy and expiring durable conditions when rest or training advances campaign time |
+| `src/RustyTales.Core/Domains/Items/Upkeep.cs` | Each step's upkeep (`runner.Upkeep`): conditions' and worn items' `each_step` operations, step- and day-timed condition expiry, and anti-magic dispelling conditions; `ItemUse` holds the `use <member> <item-id>` command |
 | `src/RustyTales.Core/Domains/Spells/Spells.cs` | `SpellsDomain`'s `cast <member> <spell-id> [target]` command and the `FieldSpellsOf` projection helper, spending existing spell tracks and prepared copies to run out-of-combat `spell.field` operations, `locate` readouts, and `return_to_start` recalls |
 | `src/RustyTales.Core/Domains/Spells/SpellRewards.cs` | `SpellsDomain`'s data-driven `spell_reward` event: filters known spells from ruleset castability, chooses the highest eligible active-class level, draws once among that level and adds the selected definition to the character's known spells |
 | `src/RustyTales.Core/Campaigns/CampaignRunner.Shop.cs` | Shop offers, scalar finite stock in existing campaign/area variables, optional buying fraction/cash/value policy and the buy/sell mutations |
@@ -569,6 +569,15 @@ open stays in the runner's `Execute`, since `give` may close it. Without the
 domain an area may not have `objects` (`area.objects`). NPC talk, wandering,
 patrols and schedules stay in `CampaignRunner.Actors.cs` (11560), which
 reaches the parser's actor-name matching through runner forwards.
+
+The other runner partials that belonged to a domain are classes over the
+runner in that domain's folder: `StepEvents` (`runner.StepEvents`, features:
+periodic step events and floor triggers), `Upkeep` (equipment: each step's
+condition and worn-item upkeep), `AreaGeneration` (generation), `Wandering`
+(combat: the wandering roll after a step) and `PartyStatus` (party: party
+tags, member checks and skill practice, `status`, and the fallback when the
+party is wiped out). The kernel-track partials reach the last through
+private runner forwards with the old names.
 
 A campaign's generated areas are the generation domain's `generated`
 section (version 1: `areas`, each a generator, instance and params, in the
@@ -1287,7 +1296,7 @@ nothing. `CampaignRunner` gives command *n* a dice stream
 scoped `tales.play.<n>` from the campaign's seed, which a save records with
 the command count; that is what makes a resumed save roll as an unbroken run.
 
-`CampaignRunner.Consumable.cs` checks the selected active member and carried
+`ItemUse` (`Domains/Items/ItemUse.cs`) checks the selected active member and carried
 item before evaluating an optional `$.use.duration_days` expression, consumes
 one occurrence, and sends its `damage`, `heal`, `apply_condition` or
 `remove_condition` operations through the existing scene operation path.

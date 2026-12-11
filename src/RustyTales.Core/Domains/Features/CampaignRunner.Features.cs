@@ -8,6 +8,11 @@ namespace RustyTales.Core.Campaigns;
 /// <summary>The grid's world features (<see cref="FeaturesDomain"/>), each over this runner.</summary>
 public sealed partial class CampaignRunner
 {
+    private StepEvents? _stepEvents;
+
+    /// <summary>Periodic step events and floor triggers.</summary>
+    internal StepEvents StepEvents => _stepEvents ??= new(this);
+
     private Doors? _doors;
     private Puzzles? _puzzles;
     private Prefabs? _prefabs;

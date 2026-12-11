@@ -32,7 +32,7 @@ public sealed class Resting(CampaignRunner runner)
             for (int period = 0; period < periods; period++)
             {
                 State.ElapsedDays = CampaignRunner.Located(evt, "$.periods", () => checked(State.ElapsedDays + days));
-                runner.ExpireConditions(facts);
+                runner.Upkeep.ExpireConditions(facts);
                 int before = dice.Rolls.Count;
                 bool interrupted = json.TryGetProperty("wandering", out _) && CampaignRunner.Located(evt, "$.wandering.when", () => runner.Evaluate(evt, "$.wandering.when", dice).Boolean);
                 facts.Add(new TextFact($"Rest period {period + 1}/{periods} ({policy.Json.GetProperty("unit").GetString()}); campaign time: {CampaignRunner.Fact(State.ElapsedDays)} days{(interrupted ? "; interrupted by a wandering encounter" : "")}.") { Rolls = dice.Rolls.Skip(before).ToList() });

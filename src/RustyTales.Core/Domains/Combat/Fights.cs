@@ -628,9 +628,9 @@ public sealed class Fights(CampaignRunner runner)
                         runner.Chain.Run(entryEvent, dice, facts);
                     }
 
-                    if (runner.NeedsEmptyPartyWipeFallback())
+                    if (runner.PartyStatus.NeedsEmptyPartyWipeFallback())
                     {
-                        next = runner.FindWipeFallbackTavern(hubArea);
+                        next = runner.PartyStatus.FindWipeFallbackTavern(hubArea);
                     }
                 }
             }

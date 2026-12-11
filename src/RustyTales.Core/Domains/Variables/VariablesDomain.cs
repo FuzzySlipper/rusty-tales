@@ -5,6 +5,7 @@ using RustyTales.Kernel.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Random;
 using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains;
@@ -41,6 +42,26 @@ public sealed class VariablesDomain : ITalesDomain
     public void Register(DomainRegistration domain)
     {
         domain.StateSection(Section);
+    }
+
+    /// <summary>
+    /// A campaign variable's starting value drawn from its pick list by weight,
+    /// keyed by the variable so it is the same for a seed whatever else draws.
+    /// </summary>
+    internal static Value Picked(RuleSet rules, Definition variable, ulong seed, Evaluator evaluator)
+    {
+        JsonElement options = variable.Json.GetProperty("pick");
+        List<int> weights = options.EnumerateArray().Select(option => option.TryGetProperty("weight", out JsonElement weight) ? weight.GetInt32() : 1).ToList();
+        uint draw = DeterministicRandom.Shared.DrawKeyed(seed, DefinitionTypes.VariablePickScope, variable.QualifiedId, (uint)weights.Sum());
+        int index = 0;
+        while (draw >= weights[index])
+        {
+            draw -= (uint)weights[index];
+            index++;
+        }
+
+        string path = $"$.pick[{index}].value";
+        return CampaignRunner.Located(variable, path, () => evaluator.Evaluate(rules.Expression(variable, path), null, null));
     }
 
     /// <summary>

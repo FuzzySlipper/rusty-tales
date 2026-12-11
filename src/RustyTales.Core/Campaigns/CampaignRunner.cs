@@ -158,7 +158,7 @@ public sealed partial class CampaignRunner
         foreach (Definition variable in rules.Variables.Values)
         {
             state.Variables[variable.Id] = variable.Json.TryGetProperty("pick", out _)
-                ? Picked(rules, variable, seed, evaluator)
+                ? VariablesDomain.Picked(rules, variable, seed, evaluator)
                 : Located(variable, "$.initial", () => evaluator.Evaluate(rules.Expression(variable, "$.initial"), null, null));
         }
 
@@ -343,7 +343,7 @@ public sealed partial class CampaignRunner
             {
                 case "talk":
                     Talk(words.Length > 1 ? string.Join(" ", words[1..]) : null, dice, facts);
-                    EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                    PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                     break;
                 case "attack" or "strike" when words.Length is >= 1 and <= 3:
                     if (words.Length >= 2 && TryResolveMemberToken(_state.Party, words[1], out int atkMember))
@@ -359,7 +359,7 @@ public sealed partial class CampaignRunner
                         facts.Add(new RefusedFact($"'{words[1]}' is not a party member. Use attack [member] [target]."));
                     }
 
-                    EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                    PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                     break;
                 case "shoot" when words.Length is >= 1 and <= 3:
                     if (words.Length >= 2 && TryResolveMemberToken(_state.Party, words[1], out int shootMember))
@@ -375,11 +375,11 @@ public sealed partial class CampaignRunner
                         facts.Add(new RefusedFact($"'{words[1]}' is not a party member. Use shoot [member] [target]."));
                     }
 
-                    EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                    PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                     break;
                 case "quick" or "fight" when words.Length is 1 or 2:
                     QuickFightOnMap(words.Length == 2 ? words[1] : null, dice, facts);
-                    EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                    PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                     break;
                 case "journal" when words.Length == 1:
                     ShowJournal(facts);
@@ -401,7 +401,7 @@ public sealed partial class CampaignRunner
                     else if (_state.PendingAsk is not null)
                     {
                         Asking.LeaveAsk(dice, facts);
-                        EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                        PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                     }
                     else
                     {
@@ -415,7 +415,7 @@ public sealed partial class CampaignRunner
                     TickSimulation(tickCount, dice, facts);
                     break;
                 case "status" when words.Length == 1:
-                    facts.Add(Status());
+                    facts.Add(PartyStatus.Status());
                     OpenGate()?.Show(Context(dice, facts));
 
                     break;
@@ -427,7 +427,7 @@ public sealed partial class CampaignRunner
 
                     if (words.Length >= 2 && InteractionDomain.IsIn(_rules.Domains) && AreaObjects.TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
                     {
-                        EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                        PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                         break;
                     }
 
@@ -439,7 +439,7 @@ public sealed partial class CampaignRunner
         if (!_state.Ended && !IsAwaitingInput() && _state.PendingEvents.Count > 0)
         {
             Chain.RunQueued(dice, facts);
-            EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+            PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
         }
 
         Lighting.RecordExploredCells();

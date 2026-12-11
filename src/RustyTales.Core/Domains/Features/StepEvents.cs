@@ -1,3 +1,4 @@
+using RustyTales.Core.Campaigns;
 using System.Text.Json;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
@@ -6,22 +7,27 @@ using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
 
-namespace RustyTales.Core.Campaigns;
+namespace RustyTales.Core.Domains;
 
-public sealed partial class CampaignRunner
+/// <summary>An area's periodic step events and floor triggers (<see cref="FeaturesDomain"/>), over a running campaign.</summary>
+public sealed class StepEvents(CampaignRunner runner)
 {
+    private CampaignState State => runner.State;
+
+    private RuleSet Rules => runner.Rules;
+
     /// <summary>Runs periodic <c>step_events</c> declared on the current area and campaign.</summary>
     internal bool RunPeriodicStepEvents(DiceRoller dice, List<PlayFact> facts)
     {
-        if (_state.ElapsedSteps <= 0 || _state.Ended || IsAwaitingInput())
+        if (State.ElapsedSteps <= 0 || State.Ended || runner.IsAwaitingInput())
         {
             return false;
         }
 
-        bool ran = RunPeriodicStepEventsOn(_state.Area, dice, facts);
-        if (!_state.Ended && !IsAwaitingInput())
+        bool ran = RunPeriodicStepEventsOn(State.Area, dice, facts);
+        if (!State.Ended && !runner.IsAwaitingInput())
         {
-            ran |= RunPeriodicStepEventsOn(_state.Campaign, dice, facts);
+            ran |= RunPeriodicStepEventsOn(State.Campaign, dice, facts);
         }
 
         return ran;
@@ -38,17 +44,17 @@ public sealed partial class CampaignRunner
         int index = 0;
         foreach (JsonElement entry in stepEvents.EnumerateArray())
         {
-            if (_state.Ended || IsAwaitingInput())
+            if (State.Ended || runner.IsAwaitingInput())
             {
                 break;
             }
 
             string path = $"$.step_events[{index}]";
             int every = entry.GetProperty("every").GetInt32();
-            if (_state.ElapsedSteps % every == 0
-                && (!entry.TryGetProperty("when", out _) || IsTrue(owner, $"{path}.when")))
+            if (State.ElapsedSteps % every == 0
+                && (!entry.TryGetProperty("when", out _) || runner.IsTrue(owner, $"{path}.when")))
             {
-                Chain.Run(_rules.Reference(owner, $"{path}.event"), dice, facts);
+                runner.Chain.Run(Rules.Reference(owner, $"{path}.event"), dice, facts);
                 ran = true;
             }
 
@@ -61,21 +67,21 @@ public sealed partial class CampaignRunner
     /// <summary>Checks puzzle-room floor <c>triggers</c> declared on the current area at the party's coordinates.</summary>
     internal bool TriggerAreaFloorTriggers(DiceRoller dice, List<PlayFact> facts)
     {
-        if (_state.Ended || IsAwaitingInput() || !_state.Area.Json.TryGetProperty("triggers", out JsonElement triggers))
+        if (State.Ended || runner.IsAwaitingInput() || !State.Area.Json.TryGetProperty("triggers", out JsonElement triggers))
         {
             return false;
         }
 
-        Definition area = _state.Area;
-        int px = _state.X;
-        int py = _state.Y;
-        string facingName = Facings.Name(_state.Facing);
+        Definition area = State.Area;
+        int px = State.X;
+        int py = State.Y;
+        string facingName = Facings.Name(State.Facing);
         bool ranEvent = false;
 
         int index = 0;
         foreach (JsonElement trigger in triggers.EnumerateArray())
         {
-            if (_state.Ended || IsAwaitingInput() || _state.Area != area || _state.X != px || _state.Y != py)
+            if (State.Ended || runner.IsAwaitingInput() || State.Area != area || State.X != px || State.Y != py)
             {
                 break;
             }
@@ -101,7 +107,7 @@ public sealed partial class CampaignRunner
                 continue;
             }
 
-            if (trigger.TryGetProperty("when", out _) && !IsTrue(area, $"{path}.when"))
+            if (trigger.TryGetProperty("when", out _) && !runner.IsTrue(area, $"{path}.when"))
             {
                 index++;
                 continue;
@@ -111,7 +117,7 @@ public sealed partial class CampaignRunner
             if (once)
             {
                 string key = $"{area.QualifiedId}@trigger:{index}";
-                if (!_state.Fired.Add(key))
+                if (!State.Fired.Add(key))
                 {
                     index++;
                     continue;
@@ -138,26 +144,26 @@ public sealed partial class CampaignRunner
 
         if (trigger.TryGetProperty("open", out JsonElement doorEl))
         {
-            Doors.OpenByEvent(area, doorEl.GetString()!, facts);
+            runner.Doors.OpenByEvent(area, doorEl.GetString()!, facts);
         }
 
-        Puzzles.ApplyTriggerCellChanges(area, trigger);
+        runner.Puzzles.ApplyTriggerCellChanges(area, trigger);
 
         if (trigger.TryGetProperty("set", out JsonElement setMap))
         {
             foreach (JsonProperty prop in setMap.EnumerateObject())
             {
                 string valuePath = $"{path}.set.{prop.Name}";
-                Definition variable = _rules.Reference(area, valuePath);
-                Value value = Evaluate(area, valuePath, dice);
+                Definition variable = Rules.Reference(area, valuePath);
+                Value value = runner.Evaluate(area, valuePath, dice);
                 bool areaScoped = variable.Json.TryGetProperty("scope", out JsonElement scope) && scope.GetString() == "area";
                 if (areaScoped)
                 {
-                    _state.ValuesFor(area)[variable.Id] = value;
+                    State.ValuesFor(area)[variable.Id] = value;
                 }
                 else
                 {
-                    _state.Variables[variable.Id] = value;
+                    State.Variables[variable.Id] = value;
                 }
 
                 facts.Add(new VariableFact(variable.Id, value));
@@ -166,7 +172,7 @@ public sealed partial class CampaignRunner
 
         if (trigger.TryGetProperty("event", out _))
         {
-            Chain.Run(_rules.Reference(area, $"{path}.event"), dice, facts);
+            runner.Chain.Run(Rules.Reference(area, $"{path}.event"), dice, facts);
             return true;
         }
 

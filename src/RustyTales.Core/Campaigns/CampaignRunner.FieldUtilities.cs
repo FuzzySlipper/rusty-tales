@@ -52,7 +52,7 @@ public sealed partial class CampaignRunner
             facts.Add(new ArrivedFact(startArea.Name, _state.X, _state.Y, _state.Facing));
             if (Grid.CellFlag(_state.Area, _state.X, _state.Y, "antimagic"))
             {
-                DispelAntiMagicConditions(facts);
+                Upkeep.DispelAntiMagicConditions(facts);
             }
         }
     }

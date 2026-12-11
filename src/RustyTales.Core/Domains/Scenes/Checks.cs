@@ -82,7 +82,7 @@ public sealed class SceneEvents(CampaignRunner runner)
         });
         if (check.Json.TryGetProperty("skill", out JsonElement skill))
         {
-            runner.RecordSkillPractice(character, skill.GetString()!, result.Success, dice, facts);
+            runner.PartyStatus.RecordSkillPractice(character, skill.GetString()!, result.Success, dice, facts);
         }
 
         return runner.Chain.Next(evt, result.Success ? "$.on_success" : "$.on_failure");
@@ -157,7 +157,7 @@ public sealed class SceneEvents(CampaignRunner runner)
         }
 
         facts.Add(new SpellCastFact(member, caster.Name, spell, null, null, spent));
-        runner.RecordSpellSkillPractice(caster, spell, dice, facts);
+        runner.PartyStatus.RecordSpellSkillPractice(caster, spell, dice, facts);
         return true;
     }
 

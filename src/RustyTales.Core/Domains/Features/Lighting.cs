@@ -152,7 +152,7 @@ public sealed class Lighting(CampaignRunner runner)
     public AreaLighting EvaluateLighting(Definition? area = null)
     {
         Definition targetArea = area ?? State.Area;
-        bool hasTorch = runner.HasPartyTag("light");
+        bool hasTorch = runner.PartyStatus.HasPartyTag("light");
         if (!targetArea.Json.TryGetProperty("lighting", out JsonElement lighting))
         {
             return new AreaLighting(

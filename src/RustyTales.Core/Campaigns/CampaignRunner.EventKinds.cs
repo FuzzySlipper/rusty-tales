@@ -51,7 +51,7 @@ public sealed partial class CampaignRunner
                 return Chain.Next(evt, "$.otherwise");
             case "teleport":
                 Definition previousArea = _state.Area;
-                Definition area = json.TryGetProperty("generator", out _) ? GeneratedArea(evt, dice) : _rules.Reference(evt, "$.area");
+                Definition area = json.TryGetProperty("generator", out _) ? AreaGeneration.GeneratedArea(evt, dice) : _rules.Reference(evt, "$.area");
                 ClearPresentation();
                 GridExploration.PlaceAt(_state, area, area.Json.GetProperty("entries").GetProperty(json.GetProperty("entry").GetString()!));
                 SnapScheduledActors(_state.Area);
@@ -64,7 +64,7 @@ public sealed partial class CampaignRunner
                 facts.Add(new ArrivedFact(area.Name, _state.X, _state.Y, _state.Facing));
                 if (Grid.CellFlag(_state.Area, _state.X, _state.Y, "antimagic"))
                 {
-                    DispelAntiMagicConditions(facts);
+                    Upkeep.DispelAntiMagicConditions(facts);
                 }
 
                 Puzzles.SyncWeightedTriggers(previousArea, dice, facts);
