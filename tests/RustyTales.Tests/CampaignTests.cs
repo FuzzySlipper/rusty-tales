@@ -181,6 +181,37 @@ public sealed class CampaignTests
     }
 
     [Fact]
+    public void ACampaignRunsWithoutTheScenesDomainAndItsEventKindsNeedIt()
+    {
+        using TempModules modules = new();
+        Rules.WriteSmallRuleset(modules);
+        modules.Module("art", "assets");
+        modules.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order", "starting": { "warrior": { "gold": "5" } } }""");
+        modules.Write("rules/folk.json", """{ "type": "race", "id": "folk", "name": "Folk", "classes": ["warrior"] }""");
+        modules.Write("rules/luck.json", """{ "type": "check", "id": "luck", "name": "Luck", "roll": "1d20", "target": "10", "succeeds": "at-least" }""");
+        string campaign = modules.Module("tale", "campaign", requires: $"{Require("rules", "*")}, {Require("art", "*")}");
+        modules.Write("tale/hall.json", """{ "type": "area", "id": "hall", "name": "Hall", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } }""");
+        modules.Write("tale/campaign.json", """{ "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 } }""");
+        DomainRegistry noScenes = DomainRegistry.Build(
+            [.. TalesDomains.BuiltIn.Where(domain => domain is not ScenesDomain)],
+            TalesDomains.DefaultWorld);
+
+        // Without the domain there are no check or effect kinds, and the party explores.
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root], domains: noScenes);
+        Assert.Empty(set.Diagnostics);
+        Assert.DoesNotContain(noScenes.Kinds, kind => kind.Shape.Name is "check" or "effect");
+        List<Character> party = ShopTests.Party(modules, campaign, set);
+        CampaignRunner runner = new(set.Rules!, CampaignRunner.NewState(set.Rules!, set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!, party, 1));
+        runner.Begin(DeterministicRandom.Shared);
+        Assert.Contains(runner.Execute("forward", DeterministicRandom.Shared), fact => fact is MovedFact);
+
+        // A check event is a kind of this domain's, so a set without it refuses one.
+        modules.Write("tale/trap.json", """{ "type": "event", "id": "trap", "kind": "check", "check": "rules:luck", "member": 1 }""");
+        Assert.NotEmpty(ModuleLoader.Load(campaign, [modules.Root], domains: noScenes).Diagnostics);
+        Assert.Empty(ModuleLoader.Load(campaign, [modules.Root]).Diagnostics);
+    }
+
+    [Fact]
     public void SampleCryptPlaysFromStartToFinish()
     {
         using TempModules scratch = new();

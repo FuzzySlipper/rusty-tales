@@ -441,7 +441,7 @@ these states (`Combatant.FromCharacter(..., live: true)`,
 state directly; an encounter `CombatRunner` fight works on copies and hands
 them back when it ends. Its `combatants.expire` clock step (Effects phase)
 ends conditions whose clock-millisecond timer (`apply_condition`'s
-`duration_ms`, set in `CampaignRunner.Scene.cs`) the game clock reaches; the
+`duration_ms`, set in `Campaigns/SceneOperations.cs`) the game clock reaches; the
 tactics domain's `tactics.expire` does the same for its bodies' members
 (`member_condition_ended`).
 
@@ -537,6 +537,16 @@ resume; `SaveFile` keeps the checks against the party and the other waits.
 The fight itself, its rows and reach, is `Combat/`'s. Without the domain a
 set may not use wandering encounters or camp ambushes (`area.wandering`,
 `event.rest`), and `PendingCombat` is always null.
+
+Scene steps on members are `ScenesDomain` in `Domains/Scenes/`: the `check`
+event kind (a member makes a ruleset check and the chain branches on it) and
+the `effect` kind (operations on one member or the whole party), run by
+`SceneEvents`. It has no state; a check whose member is "choose" waits in the
+choices domain. The operations every domain applies to a member or creature
+(effects, item uses, field spells, temple services, step damage) and the
+scope their expressions read are `SceneOperations` (`runner.Operations`) in
+`Campaigns/`, beside `HeldItem`, the item copy an item's own operations run
+for.
 
 An event chain's choices are `ChoicesDomain` in `Domains/Events/`. `Choices`
 opens the `menu` event kind and answers `choose <n>`: a menu's option, or the
@@ -1245,8 +1255,8 @@ so manual and automatic control roll the same dice for the same seed, and
 inspection, rejected choices and save/load do not restart the battle's random
 sequence.
 
-`CampaignRunner.Scene.cs` resolves authored scene checks with `Evaluator.Check`
-and applies the supported scene effects through `TrackOperations` and the
+`SceneEvents` (`ScenesDomain`) resolves authored scene checks with `Evaluator.Check`
+and `SceneOperations` applies the supported scene effects through `TrackOperations` and the
 existing character/creature conversion. It publishes check, damage, healing
 and condition facts; it owns no parallel hazard state. Scene conditions must
 be durable and have no application/turn hooks, per-application values or
