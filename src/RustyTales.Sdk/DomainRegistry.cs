@@ -25,6 +25,7 @@ public sealed class DomainRegistry
         Commands = registrations.SelectMany(registration => registration.Commands).ToList();
         Gates = registrations.SelectMany(registration => registration.Gates).ToList();
         Slices = registrations.SelectMany(registration => registration.Slices).ToList();
+        Sights = registrations.SelectMany(registration => registration.Sights).ToList();
         ClockSteps = Enum.GetValues<ClockPhase>()
             .SelectMany(phase => registrations.SelectMany(registration => registration.ClockSteps.Where(step => step.Phase == phase)))
             .ToList();
@@ -59,6 +60,9 @@ public sealed class DomainRegistry
     public IReadOnlyList<CommandGate> Gates { get; }
 
     public IReadOnlyList<ProjectionSlice> Slices { get; }
+
+    /// <summary>What domains add to <c>look</c> and <c>inspect</c>, in registration order.</summary>
+    public IReadOnlyList<Sight> Sights { get; }
 
     /// <summary>Every clock step, ordered by phase and then by registration.</summary>
     public IReadOnlyList<ClockStep> ClockSteps { get; }
@@ -109,6 +113,7 @@ public sealed class DomainRegistry
         Unique(registrations, registration => registration.Kinds.Select(kind => $"{kind.OfType}/{kind.Shape.Name}"), "definition kind");
         Unique(registrations, registration => registration.Sections.Select(section => section.Id), "state section");
         Unique(registrations, registration => registration.Slices.Select(slice => slice.Key), "projection slice");
+        Unique(registrations, registration => registration.Sights.Select(sight => sight.Id), "sight");
         Unique(registrations, registration => registration.GeneratorSteps.Select(step => step.Shape.Name), "generator step");
         Unique(registrations, registration => registration.ScriptRoots.Select(root => root.Name), "script root");
         Unique(registrations, registration => registration.ScriptFunctions.Select(function => function.Name), "script function");

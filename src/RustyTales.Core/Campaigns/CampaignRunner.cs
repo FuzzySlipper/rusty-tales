@@ -1998,6 +1998,16 @@ public sealed partial class CampaignRunner
             sides.Add($"Hostiles: {string.Join(", ", hostiles.Select(h => h.AliveCount > 1 ? $"{h.Actor.Name} [{h.Actor.Id}] x{h.AliveCount} ({Facings.Name(h.Direction)}, {h.Distance}, {h.TotalHp}/{h.TotalMaxHp} {h.TrackName})" : $"{h.Actor.Name} [{h.Actor.Id}] ({Facings.Name(h.Direction)}, {h.Distance}, {h.LeadHp}/{h.LeadMaxHp} {h.TrackName})"))} (use attack, shoot, cast, or quick)");
         }
 
+        CampaignContext domains = new(this, null, []);
+        bool Visible(int x, int y) => Lighting.IsCellVisible(x, y, lighting) && mapVisibility.IsVisible(x, y);
+        foreach (Sight sight in _rules.Domains.Sights)
+        {
+            if (sight.Look(domains, Visible) is string line)
+            {
+                sides.Add(line);
+            }
+        }
+
         IReadOnlyList<AvailableInteraction> interactions = AvailableInteractions();
         if (interactions.Count > 0)
         {
@@ -2079,7 +2089,9 @@ public sealed partial class CampaignRunner
         string distLabel = distance == 1 ? $"1 tile {bearing}" : $"{distance} tiles {bearing}";
 
         IReadOnlyList<ActiveActor> occupants = ActorsAt(_state.Area, x, y);
-        if (occupants.Count == 0)
+        CampaignContext domains = new(this, null, []);
+        List<string> standing = _rules.Domains.Sights.SelectMany(sight => sight.Inspect(domains, x, y)).ToList();
+        if (occupants.Count == 0 && standing.Count == 0)
         {
             if (_rules.AreaTilemaps.TryGetValue(_state.Area, out ResolvedTilemap? inspectTilemap))
             {
@@ -2129,7 +2141,8 @@ public sealed partial class CampaignRunner
             }
         }
 
-        string countLabel = occupants.Count == 1 ? "1 occupant" : $"{occupants.Count} occupants";
+        entries.AddRange(standing);
+        string countLabel = entries.Count == 1 ? "1 occupant" : $"{entries.Count} occupants";
         facts.Add(new TextFact($"[{x}, {y}] ({distLabel}, {countLabel}): {string.Join("; ", entries)}{extraSuffix}."));
     }
 

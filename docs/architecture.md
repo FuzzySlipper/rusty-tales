@@ -290,7 +290,7 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Kernel/Clock/KernelClock.cs` | The fixed-step game clock (`KernelClock`: step length, steps run, remainder; runs whole steps and drops time while blocked) and `HostSteps`, which turns a host's fixed steps into whole milliseconds carrying the rest as nanoseconds |
 | `src/RustyTales.Core/Campaigns/CampaignRunner.Clock.cs` | The campaign side of the clock: an area's clock mode (`AreaClock`), `Advance`, the clock's own commands (`wait`, `pause`, `resume`, `hold`, `release`; `tick` is refused in a real-time area), and each step's keyed dice and clock phases. A real-time area's creatures are its tactics bodies, which act in those phases |
 | `src/RustyTales.Core/Campaigns/CampaignRunner.Tactics.cs` | What the tactics domain asks of the campaign: whether an edge lets a body start a step, the party's own step when a party body's move commits, its turn, and a timed action's expressions and operations for the member who acts |
-| `src/RustyTales.Sdk/` | The domain contracts (`ITalesDomain`, `DomainRegistration`, definitions, state sections, commands and gates, projection slices, clock steps, script surface, generator steps, the spatial world) and `DomainRegistry`; see [Domains](#domains) |
+| `src/RustyTales.Sdk/` | The domain contracts (`ITalesDomain`, `DomainRegistration`, definitions, state sections, commands and gates, projection slices, sights (what `look` and `inspect` show), clock steps, script surface, generator steps, the spatial world) and `DomainRegistry`; see [Domains](#domains) |
 | `src/RustyTales.Sdk/Scripts/` | The script tier over the registered surface: `ScriptSet` (loads each module's compiled `scripts/out/*.js`, runs a hook, event or timer call in a fresh engine and applies its effects after it returns), `ScriptsSection` (the `scripts` save section: each module's declared fields and pending timers), `ScriptFacts` (`script_said`, `script_failed`) and `ScriptDeclarations` (the generated `tales.d.ts` and standard library, and the pinned TypeScript version) |
 | `src/RustyTales.Kernel/Scripts/ScriptProgram.cs` | The Jint engine: preparing a module's JavaScript, the per-call engine without `Date`, `Math.random` or string compilation and with its statement and recursion budget, and values across the boundary (`ScriptValues`) |
 | `src/RustyTales.Core/Domains/ScriptsDomain.cs` | Registers the `scripts` save section, the script facts, the Events-phase clock step that runs due timers and the `scripts` projection slice (each module's script state, for panels); script commands run from `DomainRegistry.TryRun` after domain commands (`ScriptSet.TryRunCommand`) |
@@ -583,7 +583,10 @@ slot count.
   body, `step`, `dodge` and `turn` naming any body the player may order, and
   `bodies`. Facts: `body_motion` (from, to, `start_ms`, `duration_ms`),
   `body_arrived`, `body_cancelled`, `body_blocked` and `bodies`; the
-  `tactics` projection slice lists the layout and the bodies.
+  `tactics` projection slice lists the layout and the bodies. The `tactics`
+  sight (`TacticsSights.cs`) adds the other bodies the party can see to
+  `look` and a cell's bodies, with each member's tracks, to `inspect`; a body
+  not placed yet shows where its placement starts it.
 
 Actors act on timelines (`TacticalWorld.Actions.cs`). A party body's actors
 are the party's members, each on its own timeline; any other body is one

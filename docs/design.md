@@ -710,8 +710,8 @@ script decides, native supplies mechanisms.**
   generation, tactical or world simulation, an Engine-backed spatial world.
   It implements `ITalesDomain` and registers what it has through the same
   `DomainRegistration` the built-in domains use: definition types and checks,
-  save sections, commands and gates, facts, projection slices, clock steps,
-  script surface, generator steps, renderer kinds, a spatial world, and
+  save sections, commands and gates, facts, projection slices, sights (lines
+  for `look` and `inspect`), clock steps, script surface, generator steps, renderer kinds, a spatial world, and
   hooks: answers to decisions another domain leaves open, such as the
   tactics domain's interrupt and follow-up choices.
   Nothing bypasses Kernel state, saves, commands or facts.

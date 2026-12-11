@@ -92,6 +92,7 @@ public sealed class TacticsDomain : ITalesDomain
         TacticsFormations.Register(domain);
         TacticsBehaviors.Register(domain);
         TacticsMembers.Register(domain);
+        TacticsSights.Register(domain);
     }
 
     private static JsonNode? Project(CampaignContext context)

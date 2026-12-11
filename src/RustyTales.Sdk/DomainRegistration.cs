@@ -31,6 +31,8 @@ public sealed class DomainRegistration
 
     public IReadOnlyList<ProjectionSlice> Slices => _slices;
 
+    public IReadOnlyList<Sight> Sights => _sights;
+
     public IReadOnlyList<ClockStep> ClockSteps => _clockSteps;
 
     public IReadOnlyList<ScriptRoot> ScriptRoots => _scriptRoots;
@@ -80,6 +82,8 @@ public sealed class DomainRegistration
 
     private readonly List<ProjectionSlice> _slices = [];
 
+    private readonly List<Sight> _sights = [];
+
     private readonly List<ClockStep> _clockSteps = [];
 
     private readonly List<ScriptRoot> _scriptRoots = [];
@@ -119,6 +123,9 @@ public sealed class DomainRegistration
     public void Fact(string kind, string description) => _facts.Add((kind, description));
 
     public void ProjectionSlice(ProjectionSlice slice) => _slices.Add(slice);
+
+    /// <summary>What the domain adds to <c>look</c> and <c>inspect</c>.</summary>
+    public void Sight(Sight sight) => _sights.Add(sight);
 
     public void ClockStep(ClockStep step) => _clockSteps.Add(step);
 

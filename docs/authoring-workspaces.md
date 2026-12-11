@@ -72,7 +72,7 @@ A module may carry its own C# domain in a `native/` folder, declared in its
   `RustyTales.Sdk.ITalesDomain` with a public no-argument constructor, and
   whatever it uses. It compiles against `RustyTales.Sdk` and the Kernel only.
   Its `Register` adds definition types, save sections, commands, facts,
-  projection slices, clock steps, generator steps and renderer kinds, the
+  projection slices, sights, clock steps, generator steps and renderer kinds, the
   same contracts the built-in domains fill (`tales schema domains`).
 - `native/game/` holds the Engine renderers for the renderer kinds the domain
   declares: a static class with `public static void Register(RendererRegistry renderers)`,

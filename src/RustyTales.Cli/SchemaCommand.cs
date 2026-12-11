@@ -749,8 +749,9 @@ internal static class SchemaCommand
             "",
             "  domain (required): the class in native/ implementing RustyTales.Sdk.ITalesDomain, with a public no-argument",
             "    constructor. Its Register(DomainRegistration) adds definition types and checks, save sections, commands and",
-            "    gates, facts, projection slices, clock steps, script surface, generator steps, renderer kinds and a spatial",
-            "    world, the same contracts the built-in domains fill (`tales schema domains` lists them).",
+            "    gates, facts, projection slices, sights (what look and inspect show), clock steps, script surface, generator",
+            "    steps, renderer kinds and a spatial world, the same contracts the built-in domains fill (`tales schema domains`",
+            "    lists them).",
             "  game (optional): a static class in native/game/ with `public static void Register(RendererRegistry renderers)`,",
             "    adding the Engine renderer for each renderer kind the domain declares. Only the Game compiles native/game/;",
             "    it may use Rusty.Engine and RustyTales.Presentation.Scene. The Game won't start if a declared kind has no renderer.",
@@ -1080,6 +1081,7 @@ internal static class SchemaCommand
             sections = registration.Sections.Select(section => new { id = section.Id, version = section.Version }).ToList(),
             facts = registration.Facts.Select(fact => fact.Kind).ToList(),
             projection = registration.Slices.Select(slice => slice.Key).ToList(),
+            sights = registration.Sights.Select(sight => sight.Id).ToList(),
             clock = registration.ClockSteps.Select(step => $"{step.Phase.ToString().ToLowerInvariant()}: {step.Name}").ToList(),
             script = registration.ScriptRoots.Select(root => root.Name + ".*")
                 .Concat(registration.ScriptFunctions.Select(function => function.Name + "()"))
@@ -1112,6 +1114,7 @@ internal static class SchemaCommand
             Listed("sections", domain.sections.Select(section => $"{section.id} v{section.version}").ToList());
             Listed("facts", domain.facts);
             Listed("projection", domain.projection);
+            Listed("sights", domain.sights);
             Listed("clock", domain.clock);
             Listed("script", domain.script);
             Listed("steps", domain.steps);
