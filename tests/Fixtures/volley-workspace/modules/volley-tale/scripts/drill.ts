@@ -29,3 +29,16 @@ timer("clear_smoke", () => {
     set("smoke", false);
     say("The smoke clears.");
 });
+
+// A command of the script's own, which the sergeant's panel sends and the
+// console and `tales play` take as it is: it musters the rank again once the
+// smoke is gone, and refuses while it hangs.
+command("muster", (words, state) => {
+    if (state.smoke) {
+        return "the rank can't muster in the smoke; wait for it to clear.";
+    }
+
+    set("volleys", 0);
+    say(`The sergeant musters the rank after ${state.volleys} volley(s).`);
+    return undefined;
+});

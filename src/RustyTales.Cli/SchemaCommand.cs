@@ -126,6 +126,15 @@ internal static class SchemaCommand
             ]);
         }
 
+        if (topic == "panel-controls")
+        {
+            return Shapes(output, "kinds", Panels.Controls, [Panels.Control.Common![0]], [
+                "A panel's body holds controls: { \"kind\": <name>, ...fields }. Text reads the projection in braces.",
+                Panels.BindingHelp,
+                "Every button sends its command line, the same line the console and `tales play` take. Every control has:",
+            ]);
+        }
+
         if (topic == "media")
         {
             return MediaTopic(output);
@@ -282,7 +291,7 @@ internal static class SchemaCommand
             output.WriteJson(new
             {
                 types = DefinitionReader.AllTypes(domains).Select(type => new { name = type.Name, description = type.Description }),
-                topics = new[] { "kits", "workspace", "module", "expressions", "operations", "events", "gen-steps", "noise", "media", "renderers", "puppets", "live-combat", "import", "domains", "native", "scripts" },
+                topics = new[] { "kits", "workspace", "module", "expressions", "operations", "events", "gen-steps", "noise", "panel-controls", "media", "renderers", "puppets", "live-combat", "import", "domains", "native", "scripts" },
                 scopedDiscovery = "tales schema --module <path> [--modules <dir>]... [--json]",
             });
             return TalesCli.Ok;

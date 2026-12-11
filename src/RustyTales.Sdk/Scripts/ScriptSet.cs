@@ -8,6 +8,7 @@ using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Interop;
 using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Scripts;
 
@@ -40,10 +41,12 @@ public sealed class ScriptSet
     /// each once to learn the hooks, events and timers it handles, and checks
     /// them against the registered surface. Problems name the module and file.
     /// </summary>
-    public static ScriptSet Load(IReadOnlyList<ModuleManifest> modules, DomainRegistry registry, List<ModuleDiagnostic> problems)
+    /// <param name="hostVerbs">The host's own command verbs, which a script command may not take.</param>
+    public static ScriptSet Load(IReadOnlyList<ModuleManifest> modules, DomainRegistry registry, List<ModuleDiagnostic> problems, IReadOnlySet<string>? hostVerbs = null)
     {
         List<ModuleScriptsLoaded> loaded = [];
         Dictionary<string, string> hookOwners = new(StringComparer.Ordinal);
+        Dictionary<string, string> commandOwners = new(StringComparer.Ordinal);
         foreach (ModuleManifest manifest in modules)
         {
             if (manifest.Scripts is not ModuleScripts declared)
@@ -120,6 +123,28 @@ public sealed class ScriptSet
             }
 
             module.Timers.UnionWith(handlers.Timers.Keys);
+            foreach (string verb in handlers.Commands.Keys)
+            {
+                string? taken = !IsVerb(verb) ? null
+                    : registry.Commands.Any(command => command.Verb == verb) ? "a registered domain's command"
+                    : hostVerbs?.Contains(verb) == true ? "one of the game's own commands"
+                    : commandOwners.TryGetValue(verb, out string? owner) ? $"{owner}'s script command"
+                    : null;
+                if (!IsVerb(verb))
+                {
+                    problems.Add(new ModuleDiagnostic("script.command-verb", $"command(\"{verb}\", ...) needs a verb of lowercase letters, digits and hyphens, starting with a letter, such as \"brew\".", manifest.Id, manifest.Source.Location));
+                }
+                else if (taken is not null)
+                {
+                    problems.Add(new ModuleDiagnostic("script.command-taken", $"The scripts register command \"{verb}\", which is {taken} already. Give it another verb.", manifest.Id, manifest.Source.Location));
+                }
+                else
+                {
+                    commandOwners[verb] = manifest.Id;
+                    module.Commands.Add(verb);
+                }
+            }
+
             loaded.Add(module);
         }
 
@@ -153,6 +178,42 @@ public sealed class ScriptSet
         }, readOnly: point.ReadOnly ? $"hook {point.Name} is a query" : null);
         return answer;
     }
+
+    /// <summary>
+    /// Runs the script command the words start with, if a loaded module's
+    /// script registered one: the handler gets the words and the state, and a
+    /// text it returns refuses the command with that reason. False when no
+    /// script command has the verb.
+    /// </summary>
+    public bool TryRunCommand(IReadOnlyList<string> words, DomainContext context)
+    {
+        string verb = words.Count == 0 ? "" : words[0].ToLowerInvariant();
+        ModuleScriptsLoaded? module = _modules.FirstOrDefault(candidate => candidate.Commands.Contains(verb));
+        if (module is null)
+        {
+            return false;
+        }
+
+        string? refusal = null;
+        Call(context, module, $"command {verb}", handlers => handlers.Commands[verb], (engine, handler, state) =>
+        {
+            JsArray said = new(engine, words.Select(word => (JsValue)new JsString(word)).ToArray());
+            Freeze(engine, said);
+            JsValue result = engine.Invoke(handler, JsValue.Undefined, [said, state]);
+            if (!result.IsUndefined() && !result.IsNull())
+            {
+                refusal = result.IsString() ? result.AsString() : throw new ScriptValueException($"command {verb}'s handler returns nothing, or a text refusing it, but gave {result}");
+            }
+        });
+        if (refusal is not null)
+        {
+            context.Emit(new RefusedFact(refusal));
+        }
+
+        return true;
+    }
+
+    private static bool IsVerb(string verb) => verb.Length > 0 && verb[0] is >= 'a' and <= 'z' && verb.All(c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '-');
 
     /// <summary>Whether a loaded module's script answers <paramref name="point"/>.</summary>
     public bool Answers(HookPoint point) => _modules.Any(module => module.Hooks.Contains(point.Name));
@@ -497,12 +558,15 @@ public sealed class ScriptSet
 
         public Dictionary<string, JsValue> Timers { get; } = new(StringComparer.Ordinal);
 
+        public Dictionary<string, JsValue> Commands { get; } = new(StringComparer.Ordinal);
+
         public static Handlers Install(Engine engine)
         {
             Handlers handlers = new();
             Register(engine, "hook", handlers.Hooks);
             Register(engine, "on", handlers.Events);
             Register(engine, "timer", handlers.Timers);
+            Register(engine, "command", handlers.Commands);
             return handlers;
         }
 
@@ -542,4 +606,7 @@ public sealed class ModuleScriptsLoaded(string id, ScriptProgram program, Module
     public HashSet<string> Events { get; } = new(StringComparer.Ordinal);
 
     public HashSet<string> Timers { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>The command verbs its scripts handle.</summary>
+    public HashSet<string> Commands { get; } = new(StringComparer.Ordinal);
 }

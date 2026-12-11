@@ -1,0 +1,230 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using RustyTales.Kernel.Definitions;
+
+namespace RustyTales.Sdk;
+
+/// <summary>
+/// The module UI panel contract: a <c>panel</c> definition declares what a panel
+/// shows from one part of the session projection and the text commands its
+/// controls send. The Game's DOM draws every panel from its declaration, so a
+/// data module, a script module and a baked native domain's module declare
+/// panels the same way, and a panel can do nothing a text command can't: every
+/// action is a command line, reachable from <c>tales play</c>, <c>tales live</c>
+/// and the in-game console.
+/// </summary>
+public static partial class Panels
+{
+    /// <summary>The <c>source</c> that reads the declaring module's own script state.</summary>
+    public const string ScriptsSource = "scripts";
+
+    public const string BindingHelp =
+        "Text in braces is read from the projection: {field} or {field.sub} from the row or cell being drawn, else from the panel's source; {$.field} from the source itself; {name.field} from what a list or grid's pick, a choice or an input named name holds. A value missing or empty draws as nothing, and an action whose command needs one is unavailable.";
+
+    private const string Braces = "Braces read the projection: {field} (`tales schema panel-controls`).";
+
+    private const string WhenHelp = "A path into the projection (as in braces, without them, such as open or draft.moves); the control shows while it is present and not false, 0 or empty. A leading ! shows it while it isn't.";
+
+    private static Field When { get; } = new("when", new TextKind(), false, WhenHelp);
+
+    /// <summary>A button: its label, the command line it sends and when it can.</summary>
+    public static ObjectKind Action { get; } = new(
+    [
+        new("label", new TextKind(), true, "What the button says. " + Braces),
+        new("command", new TextKind(), true, "The command line it sends, starting with a command's verb (`help` lists them; a module's script commands too), such as \"withdraw {number}\". The same line typed in the console or `tales play` does the same."),
+        new("enabled", new TextKind(), false, "A path that must hold for the button to be pressed (a disabled button still shows). " + WhenHelp),
+        new("key", new TextKind(), false, "A key that presses it while the panel is open: a letter or digit, or a name such as Enter or F2, optionally Shift+."),
+        new("confirm", new TextKind(), false, "A question asked before it sends, such as \"Discard the draft?\"."),
+        When,
+    ]);
+
+    private static Field Badges { get; } = new("badges", new ListKind(new ObjectKind(
+    [
+        new("text", new TextKind(), true, "The badge's text. " + Braces),
+        When,
+    ])), false, "Short tags drawn after the label, each while its when holds.");
+
+    private static Field Pick { get; } = new("pick", new TextKind(), false, "A name that makes its rows (cells) pickable: the picked one's fields read as {name.field} elsewhere in the panel, and arrow keys and Enter pick by keyboard.");
+
+    /// <summary>The kinds of control a panel's body holds, under <c>"kind"</c>.</summary>
+    public static TaggedKind Control { get; } = new("kind", "a panel control", () => Controls!, "panel-controls", [When]);
+
+    public static IReadOnlyList<DefinitionType> Controls { get; } =
+    [
+        new("text", "A line of text.", [
+            new("text", new TextKind(), true, "The text. " + Braces),
+            new("style", new EnumKind(["plain", "title", "note", "mono"]), false, "How it's set: plain (default), title, note (smaller, muted) or mono (fixed width, keeping line breaks, for a picture the game draws in characters)."),
+        ], """{ "kind": "text", "text": "Stored: {stored_count} item(s)" }"""),
+        new("meter", "A bar: a value against its maximum, or a fraction from 0 to 1.", [
+            new("label", new TextKind(), false, "What it measures. " + Braces),
+            new("value", new TextKind(), true, "The path of its value."),
+            new("max", new TextKind(), false, "The path of its maximum; without one the value is a fraction from 0 to 1."),
+            new("text", new TextKind(), false, "Text drawn over it (default value/max, or the percentage). " + Braces),
+        ], """{ "kind": "meter", "label": "Charge", "value": "charge", "max": "charge_max" }"""),
+        new("image", "A picture the projection carries (a portrait, an icon, an item's picture).", [
+            new("picture", new TextKind(), true, "The path of the picture in the projection."),
+            new("label", new TextKind(), false, "Its caption and accessible name. " + Braces),
+        ], """{ "kind": "image", "picture": "portrait", "label": "{name}" }"""),
+        new("list", "Rows drawn from a list in the projection, each with its own buttons.", [
+            new("items", new TextKind(), true, "The path of the list."),
+            new("label", new TextKind(), true, "Each row's text, read from the row. " + Braces),
+            new("detail", new TextKind(), false, "A second, muted line for each row."),
+            new("tip", new TextKind(), false, "Each row's tooltip."),
+            new("picture", new TextKind(), false, "The path of each row's picture, in the row."),
+            Badges,
+            Pick,
+            new("actions", new ListKind(Action), false, "Buttons on each row, reading the row's fields."),
+            new("empty", new TextKind(), false, "What shows when the list is empty."),
+        ], """{ "kind": "list", "items": "stored", "label": "{name}", "badges": [ { "text": "cursed", "when": "cursed" } ], "actions": [ { "label": "Withdraw", "command": "withdraw {number}" } ], "empty": "The vault is empty." }"""),
+        new("grid", "A board of rows and columns whose cells come from a list in the projection; a cell with no entry is empty. A cell is picked, then placed on another, which sends place.", [
+            new("rows", new TextKind(), true, "How many rows: a number, or a path such as {ranks}."),
+            new("cols", new TextKind(), true, "How many columns: a number, or a path such as {files}."),
+            new("cells", new TextKind(), true, "The path of the list of cells."),
+            new("row", new TextKind(), true, "The field of a cell that holds its row, from 0 (drawn at the top)."),
+            new("col", new TextKind(), true, "The field of a cell that holds its column, from 0 (drawn at the left)."),
+            new("label", new TextKind(), true, "A cell's text, read from the cell. Every cell, empty or not, also reads {row} and {col} as its place on the board."),
+            new("detail", new TextKind(), false, "A second, muted line for a cell."),
+            new("tip", new TextKind(), false, "A cell's tooltip."),
+            Badges,
+            new("pick", new TextKind(), true, "The name a picked cell's fields read as ({name.field}), as for a list; arrow keys move over the board and Enter picks and places."),
+            new("place", Action, false, "The button that places the picked cell on another: its command reads the picked cell as {from.field} and the other as {to.field}, empty or not, such as \"formation place {from.member} {to.id}\". Pressing Enter (or clicking) on a second cell sends it."),
+            new("rows_label", new TextKind(), false, "Text drawn at the left of each row, reading {row}, such as \"Rank {row}\"."),
+            new("cols_label", new TextKind(), false, "Text drawn above each column, reading {col}."),
+        ], """{ "kind": "grid", "rows": "{ranks}", "cols": "{files}", "cells": "positions", "row": "rank", "col": "file", "label": "{holder}", "pick": "slot", "place": { "label": "Move here", "command": "formation place {from.holder} {to.id}" } }"""),
+        new("actions", "A row of buttons.", [
+            new("actions", new ListKind(Action), true, "The buttons."),
+        ], """{ "kind": "actions", "actions": [ { "label": "Leave vault", "command": "leave", "key": "Escape" } ] }"""),
+        new("choice", "A drop-down the player picks from, held by the panel until it sends: its pick reads as {name.field}.", [
+            new("name", new TextKind(), true, "The name the picked option's fields read as."),
+            new("label", new TextKind(), false, "What it asks for."),
+            new("options", new TextKind(), true, "The path of the list of options."),
+            new("text", new TextKind(), true, "What each option says, read from the option."),
+        ], """{ "kind": "choice", "name": "target", "label": "Target", "options": "targets", "text": "{name}" }"""),
+        new("input", "A box the player types a word or a number into, held by the panel until it sends: it reads as {name}.", [
+            new("name", new TextKind(), true, "The name the typed value reads as."),
+            new("label", new TextKind(), false, "What it asks for."),
+            new("input", new EnumKind(["text", "number"]), false, "text (default, one word) or number."),
+            new("start", new TextKind(), false, "What it holds when the panel opens. " + Braces),
+        ], """{ "kind": "input", "name": "amount", "label": "Amount", "input": "number", "start": "10" }"""),
+        new("section", "Controls grouped under a heading.", [
+            new("title", new TextKind(), false, "The heading. " + Braces),
+            new("layout", new EnumKind(["column", "row"]), false, "column (default) stacks the controls; row sets them side by side."),
+            new("body", new ListKind(Control), true, "Its controls."),
+        ], """{ "kind": "section", "title": "Coins", "body": [ { "kind": "text", "text": "{coins}" } ] }"""),
+        new("tabs", "Pages the player switches between with the tab buttons or Shift+Left and Shift+Right; which page shows is the panel's own and sends nothing.", [
+            new("tabs", new ListKind(new ObjectKind(
+            [
+                new("title", new TextKind(), true, "The tab's title. " + Braces),
+                When,
+                new("body", new ListKind(Control), true, "The page's controls."),
+            ])), true, "The pages."),
+        ], """{ "kind": "tabs", "tabs": [ { "title": "Stored", "body": [] }, { "title": "Carried", "body": [] } ] }"""),
+    ];
+
+    public static DefinitionType Type { get; } = new(
+        "panel",
+        "A panel the Game draws over the view from one part of the session projection: text, bars, pictures, lists, a board of cells, buttons, choices and inputs, each button a command line. Panels hold no game state: what they show is the projection, and what they do is a command, so the console and `tales play` reach everything a panel does. A panel shows while its source has a value and its when holds; with a key, the player also opens and closes it. Run `tales schema panel-controls` for the controls.",
+        [
+            new("title", new TextKind(), true, "The panel's title. " + Braces),
+            new("source", new TextKind(), true, $"The projection key it reads: a domain's slice (`tales schema domains` lists them), or \"{ScriptsSource}\" for the declaring module's script state."),
+            When,
+            new("key", new TextKind(), false, "A key that opens and closes it (a letter, or a name such as F3, optionally Shift+). Without one it shows whenever its source and when hold, as a shop does."),
+            new("body", new ListKind(Control), true, "Its controls, top to bottom."),
+        ],
+        """{ "type": "panel", "id": "vault_panel", "title": "Vault", "source": "vault", "body": [ { "kind": "text", "text": "{text}" }, { "kind": "list", "items": "stored", "label": "{name}", "actions": [ { "label": "Withdraw", "command": "withdraw {number}" } ], "empty": "The vault is empty." }, { "kind": "actions", "actions": [ { "label": "Leave", "command": "leave", "key": "Escape" } ] } ] }""");
+
+    /// <summary>Every command line a panel's controls send, with its JSON path.</summary>
+    public static IEnumerable<(string Path, string Command)> Commands(JsonElement panel)
+    {
+        return Walk(panel, "$");
+    }
+
+    /// <summary>The verb a command line starts with, or null when it starts with a binding.</summary>
+    public static string? VerbOf(string command)
+    {
+        string first = command.TrimStart().Split(' ', 2)[0];
+        return first.Length == 0 || first.Contains('{') ? null : first.ToLowerInvariant();
+    }
+
+    /// <summary>The names a panel's picks, choices and inputs hold values under.</summary>
+    public static IEnumerable<string> HeldNames(JsonElement panel)
+    {
+        foreach (JsonElement control in AllControls(panel))
+        {
+            foreach (string field in (string[])["pick", "name"])
+            {
+                if (control.TryGetProperty(field, out JsonElement name) && name.ValueKind == JsonValueKind.String)
+                {
+                    yield return name.GetString()!;
+                }
+            }
+        }
+    }
+
+    [GeneratedRegex(@"\{([^{}]*)\}")]
+    public static partial Regex Binding();
+
+    private static IEnumerable<JsonElement> AllControls(JsonElement node)
+    {
+        if (node.ValueKind == JsonValueKind.Object)
+        {
+            if (node.TryGetProperty("kind", out _))
+            {
+                yield return node;
+            }
+
+            foreach (JsonProperty property in node.EnumerateObject())
+            {
+                foreach (JsonElement inner in AllControls(property.Value))
+                {
+                    yield return inner;
+                }
+            }
+        }
+        else if (node.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement item in node.EnumerateArray())
+            {
+                foreach (JsonElement inner in AllControls(item))
+                {
+                    yield return inner;
+                }
+            }
+        }
+    }
+
+    private static IEnumerable<(string Path, string Command)> Walk(JsonElement node, string path)
+    {
+        if (node.ValueKind == JsonValueKind.Object)
+        {
+            foreach (JsonProperty property in node.EnumerateObject())
+            {
+                string at = $"{path}.{property.Name}";
+                if (property.Name == "command" && property.Value.ValueKind == JsonValueKind.String)
+                {
+                    yield return (at, property.Value.GetString()!);
+                }
+                else
+                {
+                    foreach ((string, string) inner in Walk(property.Value, at))
+                    {
+                        yield return inner;
+                    }
+                }
+            }
+        }
+        else if (node.ValueKind == JsonValueKind.Array)
+        {
+            int index = 0;
+            foreach (JsonElement item in node.EnumerateArray())
+            {
+                foreach ((string, string) inner in Walk(item, $"{path}[{index}]"))
+                {
+                    yield return inner;
+                }
+
+                index++;
+            }
+        }
+    }
+}

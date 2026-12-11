@@ -1,0 +1,30 @@
+$ tales module validate modules/volley-tale
+ok: volley-tale 0.1.0 (campaign) with 2 required modules is valid.
+[exit 0]
+
+$ tales play --campaign modules/volley-tale --seed 3 --script panels.script
+seed 3
+  The party is in The trench field at [7, 3], facing south.
+> load volley:musket
+  Musket: bite the cartridge (1/3).
+> load volley:musket
+  Musket: prime the pan (2/3).
+> load volley:musket
+  Musket: ram the ball (3/3).
+> fire volley:musket
+  The Musket fires. Shots so far: 1.
+  volley-tale: volleys is now 1.
+  volley-tale: smoke is now true.
+  Powder smoke hangs over the rank after volley 1.
+  volley-tale: timer clear_smoke is due at 1500 ms.
+> muster
+  Can't: the rank can't muster in the smoke; wait for it to clear.
+> wait 2s
+  volley-tale: timer clear_smoke runs.
+  volley-tale: smoke is now false.
+  The smoke clears.
+> muster
+  volley-tale: volleys is now 0.
+  The sergeant musters the rank after 1 volley(s).
+[exit 0]
+

@@ -91,12 +91,14 @@ public sealed class VolleyDomain : ITalesDomain
         {
             DrillState state = context.State.Get(Drill);
             JsonObject loaded = [];
+            JsonArray drill = [];
             foreach ((string firearm, int steps) in state.Steps.OrderBy(entry => entry.Key, StringComparer.Ordinal))
             {
                 loaded[firearm] = steps;
+                drill.Add(new JsonObject { ["firearm"] = firearm, ["steps"] = steps });
             }
 
-            return new JsonObject { ["loaded"] = loaded, ["shots"] = state.Shots };
+            return new JsonObject { ["loaded"] = loaded, ["drill"] = drill, ["shots"] = state.Shots };
         }));
         domain.HookPoint(Misfires);
         domain.Hook(Misfires, "volley.misfires.dice", "The firearm's own rule: its misfire chance is rolled.", (context, query) => new MisfireAnswer(context.Dice.Chance(query.Chance)));

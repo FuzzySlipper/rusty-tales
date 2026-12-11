@@ -37,6 +37,7 @@ public static class TalesDomains
         new TerrainDomain(),
         new Tactics.TacticsDomain(),
         new ScriptsDomain(),
+        new PanelsDomain(),
         new RpgScriptsDomain(),
     ];
 

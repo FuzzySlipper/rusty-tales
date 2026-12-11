@@ -234,9 +234,9 @@ public sealed class DomainRegistry
     }
 
     /// <summary>
-    /// Runs the first registered command whose syntax the words match: true
-    /// when one did (it ran or refused), false when none did and the host's own
-    /// commands should take them.
+    /// Runs the first registered command whose syntax the words match, else the
+    /// loaded module script command with their verb: true when one did (it ran
+    /// or refused), false when none did and the host's own commands should take them.
     /// </summary>
     public bool TryRun(IReadOnlyList<string> words, DomainContext context)
     {
@@ -254,7 +254,7 @@ public sealed class DomainRegistry
             }
         }
 
-        return false;
+        return context.Scripts?.TryRunCommand(words, context) == true;
     }
 
     private static void Unique(List<DomainRegistration> registrations, Func<DomainRegistration, IEnumerable<string>> names, string what)

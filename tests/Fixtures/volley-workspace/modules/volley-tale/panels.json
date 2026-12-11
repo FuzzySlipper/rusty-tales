@@ -1,0 +1,15 @@
+[
+  { "type": "panel", "id": "drill", "title": "Volley drill: {shots} shot(s)", "source": "volley", "key": "D",
+    "body": [
+      { "kind": "list", "items": "drill", "label": "{firearm}", "detail": "{steps} loading step(s)", "pick": "firearm",
+        "actions": [ { "label": "Load", "command": "load {firearm}" }, { "label": "Fire", "command": "fire {firearm}", "enabled": "steps" } ],
+        "empty": "Nothing is loaded. Load a firearm with the button below or `load <firearm>`." },
+      { "kind": "actions", "actions": [ { "label": "Load the musket", "command": "load volley:musket", "key": "L" } ] }
+    ] },
+  { "type": "panel", "id": "sergeant", "title": "The sergeant", "source": "scripts",
+    "body": [
+      { "kind": "text", "text": "Volleys since muster: {volleys}" },
+      { "kind": "text", "text": "Powder smoke hangs over the rank.", "style": "note", "when": "smoke" },
+      { "kind": "actions", "actions": [ { "label": "Muster", "command": "muster", "enabled": "!smoke", "key": "M" } ] }
+    ] }
+]

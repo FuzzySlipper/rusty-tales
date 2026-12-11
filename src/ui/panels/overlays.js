@@ -1,6 +1,7 @@
 import { element, button, row, fill, selectBox, currencyName, formatBalances, trackText, picture } from '../dom.js';
 import { renderSpells, renderMemorised } from './members.js';
 import { invitation } from '../table.js';
+import { createModulePanels } from './modulePanels.js';
 
 /**
  * What covers the view for a while: the game menu or a member's sheet when the
@@ -11,6 +12,7 @@ export function createOverlay(send, ui) {
   const node = element('section', { class: 'gb-panel gb-overlay', role: 'dialog', 'aria-modal': 'false' });
   node.hidden = true;
   const play = (command) => () => send({ action: 'play', command });
+  const modules = createModulePanels(send, ui);
 
   // Menu inputs stay put across renders, so typing or dragging isn't interrupted; the projection sets them when idle.
   const slot = element('input', { value: 'slot-1', size: '10', 'aria-label': 'Save slot' });
@@ -489,6 +491,7 @@ export function createOverlay(send, ui) {
   };
 
   const render = (view, open) => {
+    const anyPlayerPanel = modules.playerPanel(view);
     syncSettings(view);
     if (open?.kind === 'menu') {
       // The menu is the same nodes every time; leave it in place so its controls keep their state.
@@ -508,17 +511,26 @@ export function createOverlay(send, ui) {
       return;
     }
 
+    const playerPanel = view.screen === 'play' && !open ? anyPlayerPanel : null;
+    const automaticPanel = view.screen === 'play' && !open ? modules.automaticPanel(view) : null;
     const showing = open?.kind === 'member' && view.screen === 'play'
       ? `member:${open.index}`
       : open?.kind === 'craft' && view.screen === 'play'
         ? 'craft'
         : open?.kind === 'codex' && view.screen === 'play'
           ? 'codex'
+          : playerPanel ? `panel:${playerPanel.id}`
           : view.screen === 'play' && view.shop ? 'shop'
             : view.screen === 'play' && view.temple ? 'temple'
               : view.screen === 'play' && view.training ? 'training'
                 : view.screen === 'play' && view.tavern ? 'tavern'
-                  : view.screen === 'play' && view.vault ? 'vault' : '';
+                  : view.screen === 'play' && view.vault ? 'vault'
+                    : automaticPanel ? `panel:${automaticPanel.id}` : '';
+    const modulePanel = playerPanel ?? (showing === `panel:${automaticPanel?.id}` ? automaticPanel : null);
+    // A module panel redraws only when what it reads or holds changed, so typing and focus survive other updates.
+    if (modulePanel && showing === node.dataset.showing && !node.hidden && !modules.changed(view, modulePanel)) {
+      return;
+    }
     const previousShowing = node.dataset.showing;
     const previousBody = node.querySelector('.gb-body');
     const previousFocus = document.activeElement;
@@ -538,8 +550,18 @@ export function createOverlay(send, ui) {
       content = codex(view, open);
     }
 
+    if (!content && playerPanel) {
+      modules.changed(view, playerPanel);
+      content = modules.content(view, playerPanel);
+    }
+
     if (!content && view.screen === 'play') {
       content = view.shop ? shop(view) : view.temple ? temple(view) : view.training ? training(view) : view.tavern ? tavern(view) : view.vault ? vault(view) : null;
+    }
+
+    if (!content && modulePanel) {
+      modules.changed(view, modulePanel);
+      content = modules.content(view, modulePanel);
     }
 
     node.hidden = !content;
@@ -557,7 +579,7 @@ export function createOverlay(send, ui) {
     }
   };
 
-  return { node, render, settings };
+  return { node, render, settings, dispose: modules.dispose };
 }
 
 /** A small table: each row's cells are text, { text, number } or { node }. */

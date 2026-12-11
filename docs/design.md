@@ -770,6 +770,13 @@ registers handlers at its top level and acts only inside them:
   could hear what a native domain can't.
 - `timer(name, (state) => ...)` handles a timer set with `after(ms, name)`,
   due on the kernel clock (`ScriptsDomain`'s Events-phase clock step).
+- `command(verb, (words, state) => ...)` adds a command line of the module's
+  own, which the player, a panel, the console and `tales play` all send: the
+  handler gets the words (the verb first) and acts like any other handler; a
+  text it returns refuses the command with that reason. Domain commands are
+  tried first, then script commands. A verb a registered domain or the game
+  already takes, or another module's script already registered, doesn't load
+  (`script.command-taken`).
 
 Inside a handler a script reads its state (frozen), the domain's script roots
 (`read`) and the seeded dice (`roll`), and asks for effects: `set`, `after`,
@@ -808,6 +815,27 @@ a blow cast through a formation board strikes (`tactics.screen`), a
 targeting tie-break or an AI guard is a hook point, asked at the point the
 C# rule would decide, with that rule registered as the last answer. The
 contract doesn't change when a script or a baked domain starts answering.
+
+#### Module panels
+
+A module declares UI panels as `panel` definitions (`tales schema panel`,
+`tales schema panel-controls`), whichever tier its mechanism lives in: a data
+module over a built-in domain's slice, a script module over its own script
+state (`"source": "scripts"`), and a baked native domain's module over that
+domain's slice. A panel names one projection key as its source and draws
+text, bars, pictures, lists, a board of cells, tabs, choices and inputs from
+it, reading values in braces (`{name}`, `{$.text}`, `{picked.id}`). Every
+button is a command line (`"command": "withdraw {number}"`), so a panel can
+do nothing the console and `tales play` can't, and module loading refuses a
+panel whose source no domain projects or whose command starts with a verb
+nobody takes (`panel.source`, `panel.command`). A panel holds no game state:
+what it keeps is presentation (the tab that shows, the picked row or cell, a
+choice or a typed value not yet sent). A draft a domain plans apart from its
+committed state, such as a formation's, lives in the domain and its slice,
+and the panel shows both. The Game's DOM draws every panel from its
+declaration (`src/ui/panels/modulePanels.js`); a panel with a `key` opens and
+closes with it, one without shows whenever its source and `when` hold, as a
+shop does.
 
 ### Campaign content
 

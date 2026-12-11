@@ -685,6 +685,8 @@ public sealed class ScriptTests
     {
         string tale = VolleyCopy.Into(scratch);
         File.Delete(Path.Combine(tale, "scripts", "drill.ts"));
+        // The sergeant's panel sends the drill script's muster command, which a probe doesn't have.
+        File.Delete(Path.Combine(tale, "panels.json"));
         string manifest = Path.Combine(tale, "module.json");
         File.WriteAllText(manifest, File.ReadAllText(manifest).Replace("scripts/drill.ts", "scripts/probe.ts", StringComparison.Ordinal));
         scratch.Write(Path.Combine("modules", "volley-tale", "scripts", "out", "probe.js"), javascript);

@@ -86,6 +86,8 @@ export function mountProductUi(root, context) {
       syncOverlayPause();
       rerender();
     },
+    // Draws again from the last projection, after a panel changed what it shows itself (a tab, a pick).
+    refresh: () => rerender(),
     workbench: () => workbench.toggle(),
     // Shows proportions while the player drags a layout slider; the projection's layout returns on the next update.
     preview: (layout) => showLayout(layout),
@@ -333,6 +335,7 @@ export function mountProductUi(root, context) {
       map.dispose();
       unsubSelection();
       combatOverlay.dispose();
+      overlay.dispose();
       inventory.dispose();
       workbench.dispose();
       svgPaint.dispose();
