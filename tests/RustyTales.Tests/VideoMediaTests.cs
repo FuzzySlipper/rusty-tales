@@ -16,41 +16,15 @@ public sealed class VideoMediaTests
     private static string VideoFixture(string name) => Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures", "videos", name);
 
     [Fact]
-    public void TheVideoCheckAgreesWithTheEngineVideoService()
+    public void TheVideoCheckAdmitsOnlyWebmContainers()
     {
-        byte[] validWebm = File.ReadAllBytes(VideoFixture("sample.webm"));
-        byte[] matroska = File.ReadAllBytes(VideoFixture("sample.mkv"));
-        byte[] png = File.ReadAllBytes(AssetTests.Image("rgba-32x96.png"));
-        byte[] ebmlOnly = [0x1A, 0x45, 0xDF, 0xA3, 0x00, 0x00, 0x00, 0x00];
-
-        (string Name, byte[] Bytes)[] cases =
-        [
-            ("sample.webm", validWebm),
-            ("matroska.webm", matroska),
-            ("png.webm", png),
-            ("ebml-only.webm", ebmlOnly),
-        ];
-
-        using EngineTestHost host = EngineTestHost.Create();
-        foreach ((string name, byte[] bytes) in cases)
-        {
-            bool admitted = host.Call(engine =>
-            {
-                using ContentReference reference = engine.Content.AdmitReference(new ContentAdmissionRequest(name, bytes, Array.Empty<ContentSourceFile>()));
-                try
-                {
-                    VideoPlaybackHandle handle = engine.Video.PlayFromContent(new PlayVideoFromContentRequest(reference));
-                    engine.Video.Stop(handle);
-                    return true;
-                }
-                catch (EngineCallException)
-                {
-                    return false;
-                }
-            });
-
-            Assert.Equal(admitted, WebmVideo.Read(bytes) is null);
-        }
+        // The Engine takes a product's videos as trusted content and only warns
+        // about one that doesn't sniff as video, so module validation is the one
+        // place a wrong video is caught.
+        Assert.Null(WebmVideo.Read(File.ReadAllBytes(VideoFixture("sample.webm"))));
+        Assert.NotNull(WebmVideo.Read(File.ReadAllBytes(VideoFixture("sample.mkv"))));
+        Assert.NotNull(WebmVideo.Read(File.ReadAllBytes(AssetTests.Image("rgba-32x96.png"))));
+        Assert.NotNull(WebmVideo.Read([0x1A, 0x45, 0xDF, 0xA3, 0x00, 0x00, 0x00, 0x00]));
     }
 
     [Fact]

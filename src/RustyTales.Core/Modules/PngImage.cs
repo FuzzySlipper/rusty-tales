@@ -4,8 +4,9 @@ namespace RustyTales.Core.Modules;
 
 /// <summary>
 /// Reads a PNG's header to check it is the kind of image the Engine renderer
-/// admits: an 8-bit RGBA PNG. The Engine still decodes the image when the
-/// Game draws it; this lets validation say what is wrong without a renderer.
+/// admits: an 8-bit RGBA PNG. The Engine takes a product's images as trusted
+/// content and doesn't refuse one when the Game draws it, so this check, run
+/// by module validation, is where a wrong image is caught.
 /// </summary>
 public static class PngImage
 {

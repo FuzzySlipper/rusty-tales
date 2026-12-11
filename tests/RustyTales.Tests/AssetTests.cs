@@ -11,27 +11,16 @@ public sealed class AssetTests
     internal static string Image(string name) => Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures", "images", name);
 
     [Fact]
-    public void TheImageCheckAgreesWithTheEngineRenderer()
+    public void TheImageCheckAdmitsOnlyEightBitRgbaPngs()
     {
-        using EngineTestHost host = EngineTestHost.Create();
-        foreach (string file in Directory.GetFiles(Path.GetDirectoryName(Image("rgb.png"))!, "*.png"))
+        // The Engine takes a product's images as trusted content and no longer
+        // refuses one when the Game opens it, so module validation is the one
+        // place a wrong image is caught.
+        Assert.Null(PngImage.Read(File.ReadAllBytes(Image("rgba-32x96.png")), out int width, out int height));
+        Assert.Equal((32, 96), (width, height));
+        foreach (string refused in new[] { "rgb.png", "grey.png", "grey-alpha.png", "palette.png" })
         {
-            byte[] bytes = File.ReadAllBytes(file);
-            bool admitted = host.Call(engine =>
-            {
-                using ContentReference reference = engine.Content.AdmitReference(new ContentAdmissionRequest(Path.GetFileName(file), bytes, Array.Empty<ContentSourceFile>()));
-                try
-                {
-                    using RenderResource texture = engine.Graphics.OpenResourceFromContent(new RenderResourceContentRequest(reference, TextureFilter.Nearest, TextureWrap.Clamp)).Handle;
-                    return true;
-                }
-                catch (EngineCallException)
-                {
-                    return false;
-                }
-            });
-
-            Assert.True(admitted == (PngImage.Read(bytes, out _, out _) is null), $"{Path.GetFileName(file)}: Engine admitted {admitted}");
+            Assert.NotNull(PngImage.Read(File.ReadAllBytes(Image(refused)), out _, out _));
         }
     }
 

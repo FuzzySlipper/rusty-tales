@@ -4,9 +4,10 @@ namespace RustyTales.Core.Modules;
 
 /// <summary>
 /// Reads a WebM file's EBML header to check it is the video container the
-/// Engine video service admits (WebM, DocType <c>webm</c>). The Engine still
-/// validates and decodes the stream when the Game plays it; this lets
-/// validation report bad files without a host.
+/// Engine video service plays (WebM, DocType <c>webm</c>). The Engine takes a
+/// product's videos as trusted content and only warns about one that doesn't
+/// sniff as video, so this check, run by module validation, is where a wrong
+/// file is caught.
 /// </summary>
 public static class WebmVideo
 {
