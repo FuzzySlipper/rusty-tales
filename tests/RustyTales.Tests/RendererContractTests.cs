@@ -5,6 +5,7 @@ using Rusty.Engine.Testing;
 using RustyTales.Cli;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Game;
@@ -12,6 +13,8 @@ using RustyTales.Game.Presentation;
 using RustyTales.Kernel.Modules;
 using RustyTales.Presentation;
 using RustyTales.Presentation.Scene;
+using RustyTales.Sdk;
+using RustyTales.Sdk.Presentation;
 
 namespace RustyTales.Tests;
 
@@ -231,5 +234,129 @@ public sealed class RendererContractTests
             session.Quit();
             view.Show(session);
         });
+    }
+
+    [Fact]
+    public void ANativeDomainsRendererKindsLoadFromModuleDataAndDrawTheScene()
+    {
+        // A campaign whose vault names a native area kind and whose shrine prop is a model drawn by a native figure kind.
+        using TempModules modules = new();
+        string tale = Path.Combine(modules.Root, "strata");
+        Directory.CreateDirectory(Path.Combine(tale, "models"));
+        File.Copy(Sentinel, Path.Combine(tale, "models", "totem.glb"));
+        File.Copy(Path.Combine(ModulesRoot, "wizardry-delve", "npcs.json"), Path.Combine(tale, "npcs.json"));
+        modules.Write("strata/module.json", """
+            { "format": 1, "id": "strata", "kind": "campaign", "version": "0.1.0", "title": "Strata",
+              "requires": [ { "id": "wizardry-rules", "version": "^0.1.0" }, { "id": "wizardry-art", "version": "^0.1.0" } ], "provenance": "Test fixture." }
+            """);
+        modules.Write("strata/campaign.json", """
+            [
+              { "type": "campaign", "id": "strata", "name": "Strata", "start": { "area": "vault", "entry": "in" }, "party": { "min": 1, "max": 4 }, "starting_party": ["roland"] },
+              { "type": "asset", "id": "totem", "media": "model", "file": "models/totem.glb", "figure": { "kind": "test_totem", "height": 1 } },
+              { "type": "area", "id": "vault", "name": "Vault", "renderer": "test_strata", "map": ["+--+--+", "|     |", "+--+--+"],
+                "cells": [ { "at": [1, 0], "prop": { "sprite": "totem" } } ],
+                "entries": { "in": { "at": [0, 0], "facing": "east" } } }
+            ]
+            """);
+        string[] search = [ModulesRoot];
+
+        // Without the domain, neither kind exists; with it, both load.
+        Assert.Equal(
+            [("area.renderer", "$[2].renderer"), ("asset.figure", "$[1].figure.kind")],
+            ModuleLoader.Load(tale, search).Diagnostics.Select(d => (d.Rule, d.JsonPath!)).Order());
+        DomainRegistry domains = TalesDomains.Build([new StrataDomain()]);
+        Assert.Empty(ModuleLoader.Load(tale, search, domains: domains).Diagnostics);
+
+        // The host registers a renderer for each declared kind, and the scene refuses renderers that don't match the domains.
+        List<string> drawn = [];
+        RendererRegistry renderers = RendererRegistry.BuiltIn();
+        renderers.AddArea("test_strata", services => new StrataAreaRenderer(services, drawn));
+        renderers.AddFigure("test_totem", services => new TotemFigureRenderer(services, drawn));
+        renderers.CheckAgainst(domains);
+        InvalidOperationException undrawn = Assert.Throws<InvalidOperationException>(() => RendererRegistry.BuiltIn().CheckAgainst(domains));
+        Assert.Contains("area renderer kind 'test_strata', but no renderer", undrawn.Message, StringComparison.Ordinal);
+        Assert.Contains("figure renderer kind 'test_totem', but no renderer", undrawn.Message, StringComparison.Ordinal);
+        InvalidOperationException undeclared = Assert.Throws<InvalidOperationException>(() => renderers.CheckAgainst(TalesDomains.Default));
+        Assert.Contains("'test_strata', which is neither built in nor declared", undeclared.Message, StringComparison.Ordinal);
+
+        List<string> containers = new[] { Path.Combine(ModulesRoot, "wizardry-rules"), Path.Combine(ModulesRoot, "wizardry-art"), tale }
+            .Select(directory =>
+            {
+                string rpak = Path.Combine(modules.Root, $"{Path.GetFileName(directory)}.rpak");
+                Assert.Null(ContentPacker.Pack(directory, rpak));
+                return rpak;
+            })
+            .ToList();
+        using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions
+        {
+            Content = new Dictionary<string, ReadOnlyMemory<byte>>
+            {
+                ["vdtm.wgsl"] = File.ReadAllBytes(Path.Combine(ModulesRoot, "vdtm.wgsl")),
+            },
+        });
+        host.Call(engine =>
+        {
+            ModuleLibrary library = new(_ => containers.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList(), domains: domains);
+            Assert.Throws<InvalidOperationException>(() => new SceneView(engine, library));
+
+            GameSession session = new(library);
+            session.Refresh();
+            CampaignChoice strata = Assert.Single(session.Campaigns, c => c.Id == "strata");
+            GameCommands.Run(session, engine, JsonDocument.Parse(JsonSerializer.Serialize(new { action = "open", campaign = strata.Bundle, seed = "1" })).RootElement);
+            GameCommands.Run(session, engine, JsonDocument.Parse("""{ "action": "begin" }""").RootElement);
+            Assert.Equal("strata:vault", session.Runner!.State.Area.QualifiedId);
+
+            using SceneView view = new(engine, library, renderers);
+            view.Show(session);
+            Assert.Equal(["area strata:vault", "figure strata:totem"], drawn.Order());
+        });
+    }
+
+    /// <summary>A native domain declaring one area kind and one figure kind, as a domain baked into Tales would.</summary>
+    private sealed class StrataDomain : ITalesDomain
+    {
+        public string Id => "strata";
+
+        public string Description => "Test renderer kinds.";
+
+        public void Register(DomainRegistration domain)
+        {
+            domain.RendererKind(new RendererKind("test_strata", RendererSubject.Area, "Edge walls, drawn by a test domain."));
+            domain.RendererKind(new RendererKind("test_totem", RendererSubject.Figure, "A box standing in for a model."));
+        }
+    }
+
+    /// <summary>The test domain's area renderer: edge walls, noting each area it shows.</summary>
+    private sealed class StrataAreaRenderer(SceneServices services, List<string> drawn) : IAreaRenderer
+    {
+        private readonly EdgeWallAreaRenderer _walls = new(services);
+
+        public string Kind => "test_strata";
+
+        public AreaLayout Show(AreaScene scene, SceneFacts facts)
+        {
+            drawn.Add($"area {scene.Area.QualifiedId}");
+            return _walls.Show(scene, facts);
+        }
+
+        public bool Tick(PlaybackFrames frames) => _walls.Tick(frames);
+
+        public void Leave() => _walls.Leave();
+
+        public void ReleaseRetired() => _walls.ReleaseRetired();
+
+        public void Dispose() => _walls.Dispose();
+    }
+
+    /// <summary>The test domain's figure renderer: a box, noting each asset it draws.</summary>
+    private sealed class TotemFigureRenderer(SceneServices services, List<string> drawn) : IFigureRenderer
+    {
+        public string Kind => "test_totem";
+
+        public IFigure? Create(FigureRequest request)
+        {
+            drawn.Add($"figure {request.Asset.QualifiedId}");
+            return new BoxFigure(services.Engine.Graphics, services.Ids.Objects.Take(), new Color(0.6f, 0.5f, 0.3f, 1), new Vector3(0.4f, 1f, 0.4f));
+        }
     }
 }

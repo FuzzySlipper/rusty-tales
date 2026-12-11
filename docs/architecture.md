@@ -110,8 +110,14 @@ A native domain baked into Tales adds a renderer in two halves. In
 subject, description))`, so module validation and `tales schema renderers`
 know it without the Engine (`RendererKinds.All(domains)`: the built-in kinds,
 then the declared ones; declaring a built-in name is refused). The Game then
-calls `RendererRegistry.AddArea` or `AddFigure` with the factory that draws
-it, before the scene opens. `rigged_glb` (`RiggedGlbFigures.cs`) draws a `model` asset: a skinned
+registers the factory that draws it with `RendererRegistry.AddArea` or
+`AddFigure`. Both halves meet in `src/RustyTales.Game/GameComposition.cs`:
+its `Domains` are what `ModuleLibrary` loads modules under, and its
+`Renderers()` are what `SceneView` draws with. `SceneView` checks them
+against each other when it opens (`RendererRegistry.CheckAgainst`): a
+declared kind with no renderer, or a renderer for a kind no domain declares,
+stops the Game at startup instead of failing on the first area or figure
+that names it. `rigged_glb` (`RiggedGlbFigures.cs`) draws a `model` asset: a skinned
 glTF opened with the Engine `Animation` service, sized to `figure.height`,
 playing the glTF animations `figure.clips` maps, with `figure.sockets` riding
 joints through `MeshJointAttachment`. Core checks a model against its GLB

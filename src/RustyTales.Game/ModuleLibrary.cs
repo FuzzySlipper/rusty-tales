@@ -1,8 +1,10 @@
 using Rusty.Engine;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
 using RustyTales.Kernel.Modules;
 using RustyTales.Presentation;
+using RustyTales.Sdk;
 
 namespace RustyTales.Game;
 
@@ -39,10 +41,17 @@ internal sealed record ExtensionChoice(string Id, string Title, ModuleVersion Ve
 /// Runs before each campaign listing (the title screen and its Refresh), for
 /// work too slow for every open, such as packing edited workspace modules.
 /// </param>
-internal sealed class ModuleLibrary(Func<List<string>, List<ProductContentBundle>> open, Action<List<string>>? prepare = null) : IModuleReader
+/// <param name="domains">
+/// The domains modules load under (their definition types, checks and
+/// renderer kinds); the built-in ones without it.
+/// </param>
+internal sealed class ModuleLibrary(Func<List<string>, List<ProductContentBundle>> open, Action<List<string>>? prepare = null, DomainRegistry? domains = null) : IModuleReader
 {
     private static readonly string HowToAdd =
         $"Install it with `tales module pack <dir> --install` or `tales workspace install <workspace>` (into {InstalledModules.DefaultDirectory()}), or put its directory under modules/ and rebuild.";
+
+    /// <summary>The domains this library loads modules under.</summary>
+    public DomainRegistry Domains { get; } = domains ?? TalesDomains.Default;
 
     /// <summary>
     /// Every bundle holding a valid campaign manifest. Containers that don't
@@ -105,7 +114,7 @@ internal sealed class ModuleLibrary(Func<List<string>, List<ProductContentBundle
                     continue;
                 }
 
-                ModuleSet set = ModuleLoader.Load(source, sources, sources.Select(each => each.Location).ToList(), HowToAdd);
+                ModuleSet set = ModuleLoader.Load(source, sources, sources.Select(each => each.Location).ToList(), HowToAdd, domains: Domains);
                 foreach (Definition skin in set.Rules?.OfType(DefinitionTypes.Skin).Where(skin => skin.Module == set.Root!.Id) ?? [])
                 {
                     if (skins.All(known => known.Id != skin.QualifiedId))
@@ -128,7 +137,7 @@ internal sealed class ModuleLibrary(Func<List<string>, List<ProductContentBundle
             List<ModuleSource> sources = ModuleLoader.AsSaved(all, saved);
             ModuleSource root = sources.FirstOrDefault(source => source.Location == bundle)
                 ?? throw new InvalidOperationException($"There is no content bundle '{bundle}'.");
-            set = ModuleLoader.Load(root, sources, sources.Select(source => source.Location).ToList(), HowToAdd, extensions);
+            set = ModuleLoader.Load(root, sources, sources.Select(source => source.Location).ToList(), HowToAdd, extensions, Domains);
         });
         return set!;
     }

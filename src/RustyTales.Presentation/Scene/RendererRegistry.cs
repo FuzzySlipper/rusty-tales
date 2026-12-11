@@ -1,5 +1,7 @@
 using Rusty.Engine;
 using RustyTales.Core.Definitions;
+using RustyTales.Sdk;
+using RustyTales.Sdk.Presentation;
 
 namespace RustyTales.Presentation.Scene;
 
@@ -48,6 +50,39 @@ public sealed class RendererRegistry
         if (!_figures.TryAdd(kind, create))
         {
             throw new InvalidOperationException($"A figure renderer for '{kind}' is already registered.");
+        }
+    }
+
+    /// <summary>
+    /// Checks this registry against the renderer kinds module data may name
+    /// under <paramref name="domains"/>: every kind a domain declares needs a
+    /// renderer here, and every renderer here needs a kind that is built in or
+    /// declared, or no module could name it.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">A declared kind has no renderer, or a renderer has no declared kind.</exception>
+    public void CheckAgainst(DomainRegistry domains)
+    {
+        List<string> problems = [];
+        foreach (RendererKind kind in domains.RendererKinds)
+        {
+            bool drawn = kind.Subject == RendererSubject.Area ? _areas.ContainsKey(kind.Name) : _figures.ContainsKey(kind.Name);
+            if (!drawn)
+            {
+                problems.Add($"a domain declares the {kind.Subject.ToString().ToLowerInvariant()} renderer kind '{kind.Name}', but no renderer for it is registered");
+            }
+        }
+
+        foreach ((RendererSubject subject, string name) in _areas.Keys.Select(name => (RendererSubject.Area, name)).Concat(_figures.Keys.Select(name => (RendererSubject.Figure, name))))
+        {
+            if (RendererKinds.Find(subject, name, domains) is null)
+            {
+                problems.Add($"a {subject.ToString().ToLowerInvariant()} renderer is registered for '{name}', which is neither built in nor declared by a domain");
+            }
+        }
+
+        if (problems.Count > 0)
+        {
+            throw new InvalidOperationException($"The scene's renderers don't match the registered domains: {string.Join("; ", problems)}.");
         }
     }
 

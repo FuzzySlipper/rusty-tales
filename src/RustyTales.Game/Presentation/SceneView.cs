@@ -121,12 +121,15 @@ internal sealed class SceneView : IDisposable
     private MeshJointAttachment[] _publishedAttachments = [];
     private HashSet<ulong> _publishedIds = [];
 
-    public SceneView(IEngineContext engine, ModuleLibrary library)
+    /// <param name="renderers">The renderers to draw with, by kind; the built-in ones without it. They must match the domains the library loads modules with.</param>
+    public SceneView(IEngineContext engine, ModuleLibrary library, RendererRegistry? renderers = null)
     {
+        renderers ??= RendererRegistry.BuiltIn();
+        renderers.CheckAgainst(library.Domains);
         _engine = engine;
         _library = library;
         _art = new SceneArt(engine, library);
-        _renderers = RendererRegistry.BuiltIn().Open(new SceneServices(engine, _ids, _art));
+        _renderers = renderers.Open(new SceneServices(engine, _ids, _art));
         _backdropObject = _ids.Objects.Take();
         _horizonObject = _ids.Objects.Take();
         _projectileIds = _ids.Objects.Reserve(10_000);
