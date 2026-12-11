@@ -52,11 +52,17 @@ public sealed class SearchTests
         Assert.Empty(saveProblems);
         Assert.Equal(state.FoundSecrets, restored.FoundSecrets);
 
-        JsonObject invalid = JsonNode.Parse(json)!.AsObject();
-        invalid["found_secrets"] = new JsonArray("tale:hall|0,0,west");
+        // A found secret the map no longer has there is dropped with a warning.
+        JsonObject changed = JsonNode.Parse(json)!.AsObject();
+        changed["sections"]!["features"]!["state"]!["found_secrets"] = new JsonArray("tale:hall|0,0,west");
         saveProblems = [];
-        Assert.Null(SaveFile.Read(Encoding.UTF8.GetBytes(invalid.ToJsonString()), "bad-save.json", set, saveProblems));
-        Assert.Contains(saveProblems, problem => problem.Message.Contains("not a secret door", StringComparison.Ordinal));
+        List<ModuleDiagnostic> warnings = [];
+        CampaignState? resumed = SaveFile.Read(Encoding.UTF8.GetBytes(changed.ToJsonString()), "changed-save.json", set, saveProblems, warnings);
+        Assert.Empty(saveProblems);
+        Assert.Empty(resumed!.FoundSecrets);
+        ModuleDiagnostic dropped = Assert.Single(warnings);
+        Assert.Equal(("save.dropped", "$.sections.features.state.found_secrets[0]"), (dropped.Rule, dropped.JsonPath));
+        Assert.Contains("no longer a secret door", dropped.Message, StringComparison.Ordinal);
     }
 
     [Fact]

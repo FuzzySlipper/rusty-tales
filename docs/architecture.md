@@ -258,7 +258,7 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Kernel/Clock/KernelClock.cs` | The fixed-step game clock (`KernelClock`: step length, steps run, remainder; runs whole steps and drops time while blocked) and `HostSteps`, which turns a host's fixed steps into whole milliseconds carrying the rest as nanoseconds |
 | `src/RustyTales.Core/Campaigns/CampaignRunner.Phased.cs` | The campaign side of the clock: `Advance`, the clock's own commands (`wait`, `tick`, `pause`, `resume`, `hold`, `release`), each step's keyed dice and clock phases, and the grid beat (cooldowns, corridor projectiles, hostile actors) that real-time areas run every `tick_ms`, until the real-time tactical domain replaces it |
 | `src/RustyTales.Sdk/` | The domain contracts (`ITalesDomain`, `DomainRegistration`, definitions, state sections, commands and gates, projection slices, clock steps, script surface, generator steps, the spatial world) and `DomainRegistry`; see [Domains](#domains) |
-| `src/RustyTales.Core/Domains/` | The built-in domains and their list (`TalesDomains`): `GenerationDomain` (the ten generator steps), `GridWorldDomain` (`GridWorld`, the default spatial world), `VaultDomain`, `CombatantsDomain` (hostile on-map combatants' saved state) and `VoxelDomain` (voxel areas); `CampaignContext`, the context the campaign runner gives domains |
+| `src/RustyTales.Core/Domains/` | The built-in domains and their list (`TalesDomains`): `GenerationDomain` (the ten generator steps), `GridWorldDomain` (`GridWorld`, the default spatial world), `VaultDomain`, `CombatantsDomain` (hostile on-map combatants' saved state), `FeaturesDomain` (`Features/`: the grid's world features) and `VoxelDomain` (voxel areas); `CampaignContext`, the context the campaign runner gives domains |
 | `src/RustyTales.Kernel/Persistence/StateStore.cs` and `src/RustyTales.Core/Campaigns/SaveSlots.cs` | Host-agnostic `IStateStore` seam (with atomic `FileStateStore`) and named save slots shared by the Game (`EngineStateStore`), `tales play --store` (`CliEngineStateStore`), and standalone callers |
 | `src/RustyTales.Core/Authoring/` | Editable workspace authoring over the Kernel's `tales.json` manifest, scaffolding (`WorkspaceScaffold` with `--kit` genre starter kits in `GenreKits` and procedural 8-bit RGBA starter art in `StarterPng`), inspection, validated runtime staging, shared module style profiles (`StyleProfile.cs` reading/checking `source/style.json` with asset sampling drift advisories), editable FX source workspaces (`FxWorkspace.cs` managing `source/fx/<id>/` recipes, `generation.json` drafts, `review-flags.json` human-to-agent flags, and deterministic zero-GPU `tales-export.json` exports/rebuilds), diagnostic navigation/map/event/asset/skin/style graph analysis (`ModuleGraph.cs`), atomic workspace-sidecar review pins with provenance & stale-approval detection (`ReviewStore.cs`), layout-keeping generator edits by JSON path (`GeneratorEditor.cs`, for `tales gen set` and the Workbench Procgen tab), the Stage 1 Dungeon Craft (UAF) flat-text module importer (`Authoring/Uaf/`: `UafTextParser`, `UafImageConverter`, `UafDatabaseConverter`, `UafImporter`), and the Stage 2 binary FRUA (`.DSN`) module importer (`Authoring/Frua/`: `FruaGeoParser`, `FruaDatabaseParser`, `FruaEventParser`, `FruaBinaryContainers`, `FruaImporter`); shares its module search paths with module loading |
 | `src/RustyTales.Cli/ImportCommand.cs` | `tales import uaf|frua` CLI command arguments and text/`--json` reporting over Core's `UafImporter` and `FruaImporter` |
@@ -337,8 +337,8 @@ domain registered twice and any name two domains both claim (type, kind,
 state section, gate, projection key, generator step, script root, function
 or operation, world), and flattens what they added. `TalesDomains`
 (`src/RustyTales.Core/Domains/TalesDomains.cs`) lists the built-in domains,
-`GenerationDomain`, `GridWorldDomain`, `VaultDomain`, `CombatantsDomain` and
-`VoxelDomain` (the `voxels` area renderer kind, the `surface_set` type and the
+`GenerationDomain`, `GridWorldDomain`, `VaultDomain`, `CombatantsDomain`,
+`FeaturesDomain` and `VoxelDomain` (the `voxels` area renderer kind, the `surface_set` type and the
 checks on an area's `voxels` block), and `Build(added)`
 appends baked domains after them: the CLI and the Game register
 `TalesDomains.Build(BakedDomains.All)`, the native module domains the build
@@ -390,6 +390,16 @@ these states (`Combatant.FromCharacter(..., live: true)`,
 state directly; an encounter `CombatRunner` fight works on copies and hands
 them back when it ends. Its `combatants.expire` clock step (Effects phase)
 ends conditions whose clock-millisecond timer the game clock reaches.
+
+`FeaturesDomain` (`Domains/Features/FeaturesDomain.cs`) is the grid's world
+features: what the party found, opened, dropped and explored, in the
+`features` save section (version 1: `found_secrets`, `found_illusions` and
+`opened_doors` as canonical edge keys, `pressed_triggers`, `opened_cells`,
+`closed_cells` and `explored_cells` as keys, and `floor_items` stacks, each
+left out when empty). `CampaignState` forwards its collections to the
+section. It is the grid's own owner, not a shared one: a world whose features
+are real-time hazards or a 3D avatar's triggers registers its own domain with
+its own section, commands and clock steps.
 
 ### The game clock
 

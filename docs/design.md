@@ -1105,6 +1105,13 @@ itself, so a game saved between any two on-map actions resumes the fight with
 nothing lost. Turn state that belongs to tactical play (action timelines,
 reservations, facing, readiness) is not part of it.
 
+What the party has found, opened, dropped and explored in the grid world
+(secret doors, illusory walls, opened doors, trigger-opened and -closed
+cells, held pressure plates, floor items, explored cells) is the `features`
+state section. A found secret, illusion or door whose map edge no longer
+holds one, and a floor item whose area or item is gone, are dropped with a
+warning.
+
 ## Procedural generation
 
 Procedural generation serves three uses with one mechanism: an agent's first

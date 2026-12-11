@@ -1,0 +1,273 @@
+using System.Text.Json;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Rules;
+using RustyTales.Sdk;
+
+namespace RustyTales.Core.Domains;
+
+/// <summary>
+/// The grid's world features: doors and secret doors, illusory walls, cells
+/// opened or closed by floor triggers, weighted pressure plates, pits, items
+/// resting on floors, the cells the party has explored, sight and lighting,
+/// and cell prefabs. It is the grid's own domain: a world with other
+/// features (real-time hazards, a 3D avatar's triggers) registers its own
+/// domain beside or instead of it.
+/// </summary>
+public sealed class FeaturesDomain : ITalesDomain
+{
+    /// <summary>The world features' saved state.</summary>
+    public static FeaturesSection Section { get; } = new();
+
+    public string Id => "features";
+
+    public string Description => "Grid world features: doors and secrets, illusory walls, trigger-opened and -closed cells, pressure plates, pits, floor items, explored cells, sight and prefabs.";
+
+    /// <summary>The world features of a running campaign.</summary>
+    public static FeatureState StateOf(DomainState state) => state.Get(Section);
+
+    public void Register(DomainRegistration domain)
+    {
+        domain.StateSection(Section);
+    }
+}
+
+/// <summary>What the party has changed or found in the grid world, across areas.</summary>
+public sealed class FeatureState
+{
+    /// <summary>Secret doors found by searching, as "module:area|x,y,facing" canonical edge keys.</summary>
+    public HashSet<string> FoundSecrets { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Illusory walls found by walking or throwing through them, as canonical edge keys.</summary>
+    public HashSet<string> FoundIllusions { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Doors opened by a key, a check or an event, as canonical edge keys.</summary>
+    public HashSet<string> OpenedDoors { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Weighted pressure-plate triggers held down, as "module:area@trigger:index".</summary>
+    public HashSet<string> PressedTriggers { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Item stacks resting on floor cells.</summary>
+    public List<FloorItem> FloorItems { get; } = [];
+
+    /// <summary>Wall or barrier cells opened by floor triggers, as "module:area@x,y".</summary>
+    public HashSet<string> OpenedCells { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Passable cells closed by reversible floor triggers, as "module:area@x,y".</summary>
+    public HashSet<string> ClosedCells { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Cells the party has seen, for fog of war, as "module:area@x,y".</summary>
+    public HashSet<string> ExploredCells { get; } = new(StringComparer.Ordinal);
+}
+
+/// <summary>
+/// <c>{ "found_secrets"?, "found_illusions"?, "opened_doors"?: ["module:area|x,y,facing"],
+/// "pressed_triggers"?: ["module:area@trigger:index"], "opened_cells"?, "closed_cells"?,
+/// "explored_cells"?: ["module:area@x,y"], "floor_items"?: [{ "area", "x", "y", "item", "count" }] }</c>,
+/// each left out when empty. An edge or item whose area, map edge or definition
+/// the modules no longer have is dropped with a warning.
+/// </summary>
+public sealed class FeaturesSection : StateSection<FeatureState>
+{
+    private static readonly string[] Fields =
+        ["found_secrets", "found_illusions", "opened_doors", "pressed_triggers", "opened_cells", "closed_cells", "explored_cells", "floor_items"];
+
+    public override string Id => "features";
+
+    public override int Version => 1;
+
+    public override FeatureState Create() => new();
+
+    public override void Write(Utf8JsonWriter writer, FeatureState state)
+    {
+        WriteKeys(writer, "found_secrets", state.FoundSecrets);
+        WriteKeys(writer, "found_illusions", state.FoundIllusions);
+        WriteKeys(writer, "opened_doors", state.OpenedDoors);
+        WriteKeys(writer, "pressed_triggers", state.PressedTriggers);
+        WriteKeys(writer, "opened_cells", state.OpenedCells);
+        WriteKeys(writer, "closed_cells", state.ClosedCells);
+        WriteKeys(writer, "explored_cells", state.ExploredCells);
+        if (state.FloorItems.Count > 0)
+        {
+            writer.WriteStartArray("floor_items");
+            foreach (FloorItem stack in state.FloorItems)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("area", stack.Area.QualifiedId);
+                writer.WriteNumber("x", stack.X);
+                writer.WriteNumber("y", stack.Y);
+                writer.WritePropertyName("item");
+                CharacterFile.WriteItemCopy(writer, stack.Copy);
+                writer.WriteNumber("count", stack.Count);
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+        }
+    }
+
+    public override FeatureState Read(JsonElement json, StateReadContext context)
+    {
+        FeatureState state = new();
+        if (json.ValueKind != JsonValueKind.Object)
+        {
+            context.Error("$", "The features state must be an object.");
+            return state;
+        }
+
+        foreach (JsonProperty property in json.EnumerateObject().Where(property => !Fields.Contains(property.Name)))
+        {
+            context.Error($"$.{property.Name}", $"'{property.Name}' is not a features field. Fields: {string.Join(", ", Fields)}.");
+        }
+
+        RuleSet rules = CampaignContext.RulesOf(context.Definitions);
+        ReadEdges(json, "found_secrets", Edge.Secret, state.FoundSecrets, rules, context);
+        ReadEdges(json, "found_illusions", Edge.Illusory, state.FoundIllusions, rules, context);
+        ReadEdges(json, "opened_doors", Edge.Door, state.OpenedDoors, rules, context);
+        ReadKeys(json, "pressed_triggers", state.PressedTriggers, context);
+        ReadKeys(json, "opened_cells", state.OpenedCells, context);
+        ReadKeys(json, "closed_cells", state.ClosedCells, context);
+        ReadKeys(json, "explored_cells", state.ExploredCells, context);
+        ReadFloorItems(json, state.FloorItems, rules, context);
+        return state;
+    }
+
+    private static void WriteKeys(Utf8JsonWriter writer, string name, HashSet<string> keys)
+    {
+        if (keys.Count == 0)
+        {
+            return;
+        }
+
+        writer.WriteStartArray(name);
+        foreach (string key in keys.Order(StringComparer.Ordinal))
+        {
+            writer.WriteStringValue(key);
+        }
+
+        writer.WriteEndArray();
+    }
+
+    private static void ReadKeys(JsonElement json, string field, HashSet<string> destination, StateReadContext context)
+    {
+        if (!json.TryGetProperty(field, out JsonElement entries))
+        {
+            return;
+        }
+
+        if (entries.ValueKind != JsonValueKind.Array)
+        {
+            context.Error($"$.{field}", $"{field} must be an array of keys.");
+            return;
+        }
+
+        int index = 0;
+        foreach (JsonElement entry in entries.EnumerateArray())
+        {
+            if (entry.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(entry.GetString()))
+            {
+                context.Error($"$.{field}[{index}]", $"Each {field} entry must be a non-empty string.");
+            }
+            else
+            {
+                destination.Add(entry.GetString()!);
+            }
+
+            index++;
+        }
+    }
+
+    private static void ReadEdges(JsonElement json, string field, Edge expected, HashSet<string> destination, RuleSet rules, StateReadContext context)
+    {
+        if (!json.TryGetProperty(field, out JsonElement entries))
+        {
+            return;
+        }
+
+        if (entries.ValueKind != JsonValueKind.Array)
+        {
+            context.Error($"$.{field}", $"{field} must be an array of area edge keys such as \"tale:hall|1,0,west\".");
+            return;
+        }
+
+        int index = 0;
+        foreach (JsonElement entry in entries.EnumerateArray())
+        {
+            string at = $"$.{field}[{index}]";
+            index++;
+            string? key = entry.ValueKind == JsonValueKind.String ? entry.GetString() : null;
+            int separator = key?.IndexOf('|') ?? -1;
+            if (key is null || separator <= 0 || separator == key.Length - 1 || key.IndexOf('|', separator + 1) >= 0
+                || !AreaEdge.TryParse(key[(separator + 1)..], out AreaEdge parsed))
+            {
+                context.Error(at, $"A {field} key must be '<area qualified ID>|<x>,<y>,<facing>'; facing is north, east, south or west.");
+                continue;
+            }
+
+            if (rules.Find(DefinitionTypes.Area, key[..separator], out string? problem) is not Definition area)
+            {
+                context.Dropped(at, problem!);
+                continue;
+            }
+
+            AreaMap map = AutoTiler.MapOf(rules, area);
+            AreaEdge edge = parsed.Canonical;
+            if (!map.ContainsEdge(edge.X, edge.Y, edge.Facing) || map.EdgeOf(edge.X, edge.Y, edge.Facing) != expected)
+            {
+                string kind = expected switch
+                {
+                    Edge.Secret => "a secret door",
+                    Edge.Illusory => "an illusory wall",
+                    _ => "a door",
+                };
+                context.Dropped(at, $"{edge.Key} is no longer {kind} in {area.QualifiedId}.");
+                continue;
+            }
+
+            destination.Add($"{area.QualifiedId}|{edge.Key}");
+        }
+    }
+
+    private static void ReadFloorItems(JsonElement json, List<FloorItem> destination, RuleSet rules, StateReadContext context)
+    {
+        if (!json.TryGetProperty("floor_items", out JsonElement entries))
+        {
+            return;
+        }
+
+        if (entries.ValueKind != JsonValueKind.Array)
+        {
+            context.Error("$.floor_items", "floor_items must be an array of floor item stacks.");
+            return;
+        }
+
+        int index = 0;
+        foreach (JsonElement entry in entries.EnumerateArray())
+        {
+            string at = $"$.floor_items[{index}]";
+            index++;
+            if (entry.ValueKind != JsonValueKind.Object
+                || !entry.TryGetProperty("area", out JsonElement areaJson) || areaJson.ValueKind != JsonValueKind.String
+                || !entry.TryGetProperty("item", out JsonElement itemJson)
+                || !entry.TryGetProperty("x", out JsonElement xJson) || xJson.ValueKind != JsonValueKind.Number || !xJson.TryGetInt32(out int x)
+                || !entry.TryGetProperty("y", out JsonElement yJson) || yJson.ValueKind != JsonValueKind.Number || !yJson.TryGetInt32(out int y)
+                || !entry.TryGetProperty("count", out JsonElement countJson) || countJson.ValueKind != JsonValueKind.Number || !countJson.TryGetInt32(out int count) || count < 1)
+            {
+                context.Error(at, "A floor item stack must be { \"area\", \"x\", \"y\", \"item\", \"count\" } with whole-number cells and a count of at least 1.");
+                continue;
+            }
+
+            if (rules.Find(DefinitionTypes.Area, areaJson.GetString()!, out string? problem) is not Definition area)
+            {
+                context.Dropped($"{at}.area", problem!);
+                continue;
+            }
+
+            if (CharacterFile.ReadItemCopy(itemJson, $"{at}.item", rules, context.Error, context.Dropped) is ItemCopy copy)
+            {
+                destination.Add(new FloorItem { Area = area, X = x, Y = y, Copy = copy, Count = count });
+            }
+        }
+    }
+}

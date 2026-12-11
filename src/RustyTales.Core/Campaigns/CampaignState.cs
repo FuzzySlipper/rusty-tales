@@ -154,29 +154,24 @@ public sealed class CampaignState
     /// <summary>Values of area-scoped variables, keyed by each area's qualified ID.</summary>
     public Dictionary<string, Dictionary<string, Value>> AreaVariables { get; } = [];
 
-    /// <summary>Secret doors discovered by search, keyed by area qualified ID and canonical map edge.</summary>
-    public HashSet<string> FoundSecrets { get; } = [];
+    /// <summary>The world features' state (<see cref="RustyTales.Core.Domains.FeaturesDomain"/>): what the party found, opened, dropped and explored.</summary>
+    public RustyTales.Core.Domains.FeatureState Features => RustyTales.Core.Domains.FeaturesDomain.StateOf(Domains);
 
-    /// <summary>Illusory walls discovered by walking or throwing through them, keyed by area qualified ID and canonical map edge.</summary>
-    public HashSet<string> FoundIllusions { get; } = [];
+    public HashSet<string> FoundSecrets => Features.FoundSecrets;
 
-    /// <summary>Doors opened by a key, check or event, keyed by area qualified ID and canonical map edge.</summary>
-    public HashSet<string> OpenedDoors { get; } = [];
+    public HashSet<string> FoundIllusions => Features.FoundIllusions;
 
-    /// <summary>Weighted pressure-plate triggers currently held down, as "module:area@trigger:index".</summary>
-    public HashSet<string> PressedTriggers { get; } = new(StringComparer.Ordinal);
+    public HashSet<string> OpenedDoors => Features.OpenedDoors;
 
-    /// <summary>Persistent item stacks resting on dungeon floor cells across areas.</summary>
-    public List<FloorItem> FloorItems { get; } = [];
+    public HashSet<string> PressedTriggers => Features.PressedTriggers;
 
-    /// <summary>Wall or barrier cells opened by puzzle-room floor triggers, as "module:area@x,y".</summary>
-    public HashSet<string> OpenedCells { get; } = new(StringComparer.Ordinal);
+    public List<FloorItem> FloorItems => Features.FloorItems;
 
-    /// <summary>Normally passable cells closed by reversible floor triggers, as "module:area@x,y".</summary>
-    public HashSet<string> ClosedCells { get; } = new(StringComparer.Ordinal);
+    public HashSet<string> OpenedCells => Features.OpenedCells;
 
-    /// <summary>Cells revealed by the party's Fog of War exploration history, as "module:area@x,y".</summary>
-    public HashSet<string> ExploredCells { get; } = new(StringComparer.Ordinal);
+    public HashSet<string> ClosedCells => Features.ClosedCells;
+
+    public HashSet<string> ExploredCells => Features.ExploredCells;
 
     public string CellKey(Definition area, int x, int y) => $"{area.QualifiedId}@{x},{y}";
 

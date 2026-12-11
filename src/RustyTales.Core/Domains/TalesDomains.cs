@@ -21,6 +21,7 @@ public static class TalesDomains
         new GridWorldDomain(),
         new VaultDomain(),
         new CombatantsDomain(),
+        new FeaturesDomain(),
         new VoxelDomain(),
     ];
 
