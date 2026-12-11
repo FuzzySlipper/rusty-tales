@@ -844,6 +844,11 @@ internal static class SchemaCommand
             "A failing call (a throw, the budget, a wrong type) reports script_failed; a hook point then asks its next answer.",
             "Every effect is a fact: script_state, script_timer_set, script_timer, script_said, and script_operation followed by",
             "the operation's own facts.",
+            "A script acts on the game through operations, like a native domain through its DomainContext: run_operations runs",
+            "an operations definition on a creature (damage, a timed condition), run_event runs an event chain (queued while",
+            "the game waits for the player), start_action starts a timed action as act would. An ID the loaded modules don't",
+            "have is a type error at validate; one the game refuses when it applies (an actor busy or down) reports",
+            "script_refused, and the rest of what the handler did stands.",
             "",
             "Checking and compiling happen at the tool boundary, never in the Game: `tales module validate`, `module pack` and",
             $"`workspace build` write scripts/out/tales.d.ts (generated from the registered domains and loaded definitions) and",
@@ -1103,6 +1108,16 @@ internal static class SchemaCommand
 
         output.Line("Domains register what they add to Tales, in this order. `tales schema <type>`, `tales schema events`");
         output.Line("and `tales schema gen-steps` show the shapes; saves record each state section's version.");
+        output.Line();
+        output.Line("A domain's command, clock step, hook or handler acts on the game through its DomainContext, as data does,");
+        output.Line("so saves, replay and facts see it. A creature is named as the player names it (a party member), or a body's");
+        output.Line("member by ID (rats.1); each call returns why it was refused, or null:");
+        output.Line("  Creatures()                               the creatures the player commands, in order");
+        output.Line("  RunOperations(operations, creature)       runs an operations definition's operations on the creature");
+        output.Line("  RunEvent(event)                           runs an event chain now, or queues it while the game waits");
+        output.Line("  Evaluate(expression, creature?)           a ruleset expression's value, with self the creature");
+        output.Line("  StartAction(actor, action, at?)           starts a timed action as `act` would");
+        output.Line("Scripts reach the same through op run_operations, run_event and start_action (`tales schema scripts`).");
         foreach (var domain in listed)
         {
             output.Line();

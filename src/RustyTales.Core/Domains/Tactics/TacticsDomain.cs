@@ -107,6 +107,7 @@ public sealed class TacticsDomain : ITalesDomain
         domain.Fact("bodies", "Where every body of the area stands, and what each is doing (the bodies command).");
         domain.Fact("action_phase", "An actor's timed action enters a phase (windup, commit, effect, recovery): start_ms and duration_ms in game milliseconds, and whether it is a follow-up.");
         domain.Fact("action_done", "An actor's timed action finished its recovery at at_ms.");
+        domain.Fact("act_skipped", "act <action> all passed over an actor that lists the action but couldn't start it, with the reason act would have refused it.");
         domain.Fact("action_interrupted", "An actor's timed action was cut short in a phase (cause: action, knockback, event, order, item, or down when its member fell); it has no further effect.");
         domain.Fact("readiness", "What each actor is doing, and which of its actions it may start now or why not (the ready command).");
         domain.HookPoint(TacticsHooks.Interrupt);

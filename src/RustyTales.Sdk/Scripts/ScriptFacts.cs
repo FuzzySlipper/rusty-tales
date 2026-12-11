@@ -62,3 +62,20 @@ public sealed record ScriptOperationFact(string Module, string Operation, string
 
     public override (string Key, object Value)? Details => ("script_operation", new { module = Module, operation = Operation, json = Json });
 }
+
+/// <summary>
+/// The game refused an operation a module's script asked for (an actor busy or down, an event
+/// that can't run): the script's other changes stand, and nothing of this one applies.
+/// </summary>
+public sealed record ScriptRefusedFact(string Module, string Call, string Reason) : PlayFact
+{
+    public override string Kind => "script_refused";
+
+    public override string Describe() => $"{Module}'s {Call} was refused: {Reason}";
+}
+
+/// <summary>
+/// Thrown by a script operation the game refuses (see <see cref="ScriptRefusedFact"/>), where
+/// a <c>ScriptValueException</c> is a script's mistake.
+/// </summary>
+public sealed class ScriptRefusedException(string reason) : Exception(reason);

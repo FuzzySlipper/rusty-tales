@@ -222,7 +222,7 @@ public sealed class TacticsActionTests
         Assert.Contains("windup", timed, StringComparison.Ordinal);
         Assert.Contains("follow_ups", timed, StringComparison.Ordinal);
         Assert.Contains("interrupt:", Schema("events"), StringComparison.Ordinal);
-        Assert.Contains("act <action> [actor]", Schema("domains"), StringComparison.Ordinal);
+        Assert.Contains("act <action> [actor|all]", Schema("domains"), StringComparison.Ordinal);
     }
 
     private static string Schema(string topic)

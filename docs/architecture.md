@@ -296,7 +296,7 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Kernel/Scripts/ScriptProgram.cs` | The Jint engine: preparing a module's JavaScript, the per-call engine without `Date`, `Math.random` or string compilation and with its statement and recursion budget, and values across the boundary (`ScriptValues`) |
 | `src/RustyTales.Core/Domains/ScriptsDomain.cs` | Registers the `scripts` save section, the script facts, the Events-phase clock step that runs due timers and the `scripts` projection slice (each module's script state, for panels); script commands run from `DomainRegistry.TryRun` after domain commands (`ScriptSet.TryRunCommand`) |
 | `src/RustyTales.Sdk/Panels.cs` and `src/RustyTales.Core/Domains/PanelsDomain.cs` | The module UI panel contract: the `panel` definition type and its controls (`tales schema panel-controls`), and `PanelsDomain`, which registers it, checks each panel's source and command verbs once a module set's scripts load (against domain commands, script commands and `CampaignRunner.HostVerbs`), and projects the loaded panels as the `panels` slice |
-| `src/RustyTales.Sdk/RpgHooks.cs` and `src/RustyTales.Core/Domains/RpgScriptsDomain.cs` | The RPG's hook and event points, which `RpgScriptsDomain` declares: the `campaign.event` event point `CampaignRunner` raises as an authored event begins, and the read-only hook points `combat.guard` and `combat.rank` that `CombatBehaviorController` asks per behavior rule (answers on the trace's `Script`); and the `set_variable` operation |
+| `src/RustyTales.Sdk/RpgHooks.cs` and `src/RustyTales.Core/Domains/RpgScriptsDomain.cs` | The RPG's hook and event points, which `RpgScriptsDomain` declares: the `campaign.event` event point `CampaignRunner` raises as an authored event begins, and the read-only hook points `combat.guard` and `combat.rank` that `CombatBehaviorController` asks per behavior rule (answers on the trace's `Script`); the `operations` definition type; and the script operations `set_variable`, `run_operations`, `run_event` and `start_action`, which call the `DomainContext` seam |
 | `src/RustyTales.Cli/Scripts/ScriptCompiler.cs` | The tool-boundary compile: writes `scripts/out/` (declarations, library, tsconfig), runs the pinned `tsc` through `npx`, maps its errors to module diagnostics and caches on a hash of its inputs; `ModuleSets.LoadCompiled` runs it for `module validate` and `module pack`, `CompileWorkspaceScripts` for `workspace build`/`export`/`install` |
 | `src/RustyTales.Core/Domains/` | The built-in domains and their list (`TalesDomains`): `GenerationDomain` (the ten generator steps), `GridWorldDomain` (`GridWorld`, the default spatial world), `VaultDomain`, `CombatantsDomain` (hostile on-map combatants' saved state), `FeaturesDomain` (`Features/`: the grid's world features), `ShopDomain`, `TempleDomain`, `TrainingDomain` and `TavernDomain` (`Town/`: the town services), `CraftingDomain` (`Crafting/`: recipes), `RestDomain` (`Rest/`: rest events and resting policies), `PackDomain`, `EquipmentDomain` and `LootDomain` (`Items/`: the shared pack, moving items, loot tables), `VoxelDomain` (voxel areas), `TerrainDomain` (terrain areas), `TacticsDomain` (`Tactics/`: real-time tactics on the grid), `ScriptsDomain` (the script tier), `PanelsDomain` (module UI panels) and `RpgScriptsDomain` (the RPG's hook and event points); `CampaignContext`, the context the campaign runner gives domains |
 | `src/RustyTales.Kernel/Persistence/StateStore.cs` and `src/RustyTales.Core/Campaigns/SaveSlots.cs` | Host-agnostic `IStateStore` seam (with atomic `FileStateStore`) and named save slots shared by the Game (`EngineStateStore`), `tales play --store` (`CliEngineStateStore`), and standalone callers |
@@ -415,8 +415,12 @@ The contract families, in `src/RustyTales.Sdk/`:
 
 A domain's code runs with a `DomainContext`: the domain state, the loaded
 definitions, the dice for the step (a projection has none), the facts it
-emits, the registry and the loaded scripts (`Ask`, `Raise`). The campaign runner passes `CampaignContext`, which adds the runner,
-for domains written for the RPG; a domain with no RPG code uses only
+emits, the registry and the loaded scripts (`Ask`, `Raise`), and the calls
+that act on the game by ID: `Creatures`, `RunOperations`, `RunEvent`,
+`Evaluate` and `StartAction`, each returning why it was refused. The campaign runner passes `CampaignContext`, which adds the runner,
+for domains written for the RPG and fills those calls (through
+`TacticalWorld.Start` and `Operate` in a tactical area, the runner's
+operations and chain runner otherwise); a domain with no RPG code uses only
 `DomainContext`. `tales schema domains` lists every registered domain and
 what it adds.
 

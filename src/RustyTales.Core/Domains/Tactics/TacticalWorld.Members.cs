@@ -71,6 +71,46 @@ internal sealed partial class TacticalWorld
         return Combatant.FromMonsterState(_context.Rules, (Definition)named.Monster, fighter.Name, fighter.State).Creature;
     }
 
+    /// <summary>The creature the actor <paramref name="creature"/> names reads as self, or null when none here has one.</summary>
+    internal Creature? SelfOf(string creature) => FindActor(creature, ordered: false).Actor is Actor actor ? SelfOf(actor) : null;
+
+    /// <summary>
+    /// Runs <paramref name="operations"/>' operations on the member <paramref name="creature"/>
+    /// names, for a native domain or a script (<see cref="DomainContext.RunOperations"/>): a party
+    /// member, or a monster member by ID. One they leave down falls, as a hit's would. Returns
+    /// why they can't run, or null when they ran.
+    /// </summary>
+    public string? Operate(string creature, Definition operations)
+    {
+        (Actor? actor, string? why) = FindActor(creature, ordered: false);
+        if (actor is null)
+        {
+            return why;
+        }
+
+        bool down;
+        if (actor.Member is Character member)
+        {
+            down = _context.RunOperations(operations, "$.operations", member, null);
+        }
+        else if (actor.Fighter is ActorCombatantMember fighter)
+        {
+            MemberPlacement named = PlacementOf(actor.Body).Members.First(entry => entry.Id == actor.Id);
+            down = _context.RunOperations(operations, "$.operations", (Definition)named.Monster, fighter);
+        }
+        else
+        {
+            return $"{actor.Name} acts as a body, with no member to run operations on.";
+        }
+
+        if (down)
+        {
+            Fall(actor, null);
+        }
+
+        return null;
+    }
+
     /// <summary>
     /// <paramref name="struck"/> is hit by <paramref name="source"/> (a timed action or a
     /// projectile event): its hit operations run on the member struck, then its on_hit

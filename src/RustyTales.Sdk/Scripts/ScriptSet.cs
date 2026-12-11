@@ -350,9 +350,13 @@ public sealed class ScriptSet
                 {
                     registered.Apply(context, fields);
                 }
-                catch (ScriptValueException refused)
+                catch (ScriptValueException mistaken)
                 {
-                    context.Emit(new ScriptFailedFact(module.Id, $"op {name}", refused.Message));
+                    context.Emit(new ScriptFailedFact(module.Id, $"op {name}", mistaken.Message));
+                }
+                catch (ScriptRefusedException refused)
+                {
+                    context.Emit(new ScriptRefusedFact(module.Id, $"op {name}", refused.Message));
                 }
             });
             return JsValue.Undefined;

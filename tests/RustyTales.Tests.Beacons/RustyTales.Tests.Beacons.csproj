@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- A test domain with no RPG code: it references only RustyTales.Sdk (and
-       the Kernel through it), as a baked native module domain will, so the
-       compiler proves the domain contracts need nothing from Core. -->
+  <!-- Test domains with no RPG code: they reference only RustyTales.Sdk (and
+       the Kernel through it), as a baked native module domain does, under the
+       same determinism lint, so the compiler proves the domain contracts need
+       nothing from Core. -->
   <PropertyGroup>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
@@ -9,4 +10,6 @@
   <ItemGroup>
     <ProjectReference Include="../../src/RustyTales.Sdk/RustyTales.Sdk.csproj" />
   </ItemGroup>
+
+  <Import Project="../../src/RustyTales.Baked/NativeLint.targets" />
 </Project>

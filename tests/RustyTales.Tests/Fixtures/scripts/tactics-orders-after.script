@@ -1,0 +1,18 @@
+# The chill ends on its own two seconds after it began.
+wait 2s
+members
+# Nothing is in reach now: loose is refused for each, and act all for both.
+loose
+act javelin all
+# The crew walks in; the rats notice it and swarm.
+forward
+wait 500ms
+forward
+wait 2s
+# Brom is busy with his spear when the order comes, so act all skips him and Ada thrusts.
+act spear 2
+act spear all
+wait 600ms
+act spear all
+wait 1s
+members

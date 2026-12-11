@@ -82,6 +82,11 @@ statement budget. A hook's answer is one value: a script picking a record answer
 A failing call (a throw, the budget, a wrong type) reports script_failed; a hook point then asks its next answer.
 Every effect is a fact: script_state, script_timer_set, script_timer, script_said, and script_operation followed by
 the operation's own facts.
+A script acts on the game through operations, like a native domain through its DomainContext: run_operations runs
+an operations definition on a creature (damage, a timed condition), run_event runs an event chain (queued while
+the game waits for the player), start_action starts a timed action as act would. An ID the loaded modules don't
+have is a type error at validate; one the game refuses when it applies (an actor busy or down) reports
+script_refused, and the rest of what the handler did stands.
 
 Checking and compiling happen at the tool boundary, never in the Game: `tales module validate`, `module pack` and
 `workspace build` write scripts/out/tales.d.ts (generated from the registered domains and loaded definitions) and
@@ -129,6 +134,9 @@ Records (fields above that are records, or lists of them):
   TacticalFoe { body: string, name: string, faction: string, x: number, y: number, distance: number }: A body of another faction that a body with a behavior sees: in its sight, in view and not hidden.
 Operations:
   { "op": "set_variable", "variable": "crypt:gate_open", "value": true }: Sets a campaign variable, as a set event does, with a variable fact; the value has the variable's value_type.
+  { "op": "run_operations", "operations": "crypt:scald", "creature": "Ada" }: Runs an operations definition on a creature: a party member by name, or a member of a body in the tactical area by ID (rats.1).
+  { "op": "run_event", "event": "crypt:collapse" }: Runs an event and the chain it starts; while the game waits for the player (a menu, a choice) it is queued and runs once nothing waits.
+  { "op": "start_action", "actor": "Ada", "action": "rules:slash", "at": "rats" }: Starts a timed action in the tactical area as the act command would: the same readiness, costs, interrupts and hooks.
   { "op": "volley_unload", "firearm": "volley:musket" }: Clears a firearm's loading drill: it must be loaded again from the first step.
 Roots:
   volley.shots, volley.steps.<firearm>: The drill: volley.shots, and volley.steps.<module:id> for each firearm's loading steps done.

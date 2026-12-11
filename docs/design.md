@@ -809,6 +809,26 @@ asks for each rule of an automatic combatant's behavior, with the rule's own
 behavior trace. It also offers the `set_variable` operation, which sets a
 campaign variable with its variable fact.
 
+A native domain and a script act on the game the same way data does, never
+around it. A domain's `DomainContext` names creatures, operations, events and
+actions by ID: `Creatures()` lists the creatures the player commands (the
+party's members), `RunOperations` runs an `operations` definition (a named
+list of track, condition, `alter_stat`, `check` and `if` operations) on a
+party member or a body's member, `RunEvent` runs an event chain inside the
+step (queued on the pending events while the game waits for the player),
+`Evaluate` reads a ruleset expression, and `StartAction` starts a timed action
+as `act` would, through the same readiness, costs, interrupts and hooks. Each
+returns why it was refused, or null. A script reaches the same through the
+`run_operations`, `run_event` and `start_action` operations; their IDs are
+typed in `tales.d.ts`, so a name no loaded module has fails validation, and a
+refusal when the operation applies is a `script_refused` fact. Everything
+goes through the same operations, chains and facts as data, so saves, replay
+and hosted views see it: a member that operations leave down falls as a blow
+would leave it, and a save taken mid-condition resumes exactly. The tactics
+fixtures prove it with `tactics-orders` (a script) and its C# twin
+`GraveOrders`, to one transcript. Running a command line from a domain isn't
+offered: a command re-entering the parser mid-step would be a second way in.
+
 A tactical domain fills its decision points the same way: an interrupt
 decision (`tactics.interrupt`), a follow-up choice (`tactics.follow_up`), who
 a blow cast through a formation board strikes (`tactics.screen`), a

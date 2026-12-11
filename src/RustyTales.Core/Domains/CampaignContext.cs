@@ -1,7 +1,9 @@
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
 using RustyTales.Sdk;
@@ -67,6 +69,82 @@ public sealed class CampaignContext(CampaignRunner runner, DiceRoller? dice, Lis
 
     /// <summary>Presses or releases <paramref name="area"/>'s weighted plates for what now stands on them.</summary>
     public void PressPlates(Definition area) => runner.Puzzles.SyncWeightedTriggers(area, Dice, FactList);
+
+    public override IReadOnlyList<string> Creatures() => runner.State.Party.Select(member => member.Name).ToList();
+
+    public override string? RunOperations(string operations, string creature)
+    {
+        if (Rules.Find(RpgScriptsDomain.Operations, operations, out string? problem) is not Definition owner)
+        {
+            return problem;
+        }
+
+        if (World() is TacticalWorld world)
+        {
+            return world.Operate(creature, owner);
+        }
+
+        if (Member(creature) is not Character member)
+        {
+            return $"there is no one here called '{creature}'.";
+        }
+
+        runner.TacticalOperations(owner, "$.operations", member, null, Dice, FactList);
+        return null;
+    }
+
+    public override string? RunEvent(string evt)
+    {
+        if (Rules.Find(DefinitionTypes.Event, evt, out string? problem) is not Definition start)
+        {
+            return problem;
+        }
+
+        if (runner.IsAwaitingInput())
+        {
+            Campaign.PendingEvents.Add(start);
+        }
+        else
+        {
+            RunChain(start);
+        }
+
+        return null;
+    }
+
+    public override Value Evaluate(string expression, string? creature = null)
+    {
+        Creature? self = null;
+        if (creature is not null)
+        {
+            self = World() is TacticalWorld world
+                ? world.SelfOf(creature)
+                : Member(creature)?.ToCreature();
+            if (self is null)
+            {
+                throw new ExpressionException($"there is no creature called '{creature}' here for self", 0);
+            }
+        }
+
+        CompiledExpression compiled = Rules.Compile(expression, Campaign.Campaign.Module, Roots.Campaign | Roots.Area | (self is null ? Roots.None : Roots.Self));
+        return new Evaluator(Rules, DiceIfAny).Evaluate(compiled, runner.Operations.Scope(self));
+    }
+
+    public override string? StartAction(string actor, string action, string? at = null)
+    {
+        if (World() is not TacticalWorld world)
+        {
+            return "there is no tactical area here to act in.";
+        }
+
+        return TacticsCommands.RealTimeRefusal(this) ?? world.Start(actor, action, at);
+    }
+
+    /// <summary>The tactical world of the area the party is in, at this moment of the step, or null outside one.</summary>
+    private TacticalWorld? World() => TacticalWorld.Open(this, TacticsDomain.StateOf(State).Now(Campaign.Clock));
+
+    private Character? Member(string name) =>
+        Campaign.Party.FirstOrDefault(member => member.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Sends a wiped party to the nearest tavern, as every command that can empty the party does.</summary>
     public void EnsureEmptyPartyWipeFallback() => runner.EnsureEmptyPartyWipeFallback(runner.State.Area, Dice, FactList);

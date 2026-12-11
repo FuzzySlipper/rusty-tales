@@ -2,6 +2,7 @@ using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
+using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Sdk;
 
@@ -62,6 +63,80 @@ internal sealed partial class TacticalWorld
 
         return state;
     }
+
+    /// <summary>
+    /// The actor <paramref name="word"/> names: a party member by number or name, or a body
+    /// by ID; with no word, the only actor the player may order. Returns why none when
+    /// there is no such actor (or, with <paramref name="ordered"/>, the player may not order it).
+    /// </summary>
+    internal (Actor? Actor, string? Why) FindActor(string? word, bool ordered)
+    {
+        List<Actor> actors = Bodies.SelectMany(ActorsOf).ToList();
+        List<Actor> orderable = actors.Where(actor => PlacementOf(actor.Body).Player).ToList();
+        if (word is null)
+        {
+            return orderable.Count == 1
+                ? (orderable[0], null)
+                : (null, "name who acts: " + string.Join(", ", orderable.Select(actor => actor.Member is null ? actor.Id : actor.Name)) + ".");
+        }
+
+        List<Actor> members = actors.Where(actor => actor.Member is not null).ToList();
+        Actor? found = int.TryParse(word, out int number)
+            ? (number >= 1 && number <= members.Count ? members[number - 1] : null)
+            : members.FirstOrDefault(actor => actor.Name.Equals(word, StringComparison.OrdinalIgnoreCase))
+                ?? actors.FirstOrDefault(actor => actor.Member is null && actor.Id.Equals(word, StringComparison.OrdinalIgnoreCase));
+        if (found is null)
+        {
+            return (null, $"there is no one here called '{word}'.");
+        }
+
+        if (ordered && !PlacementOf(found.Body).Player)
+        {
+            return (null, $"{found.Name} isn't yours to order.");
+        }
+
+        return (found, null);
+    }
+
+    /// <summary>The timed action <paramref name="word"/> names (its ID, with or without the module), if any body in the area lists it.</summary>
+    internal static TimedAction? FindAction(IDefinitionLookup definitions, IEnumerable<IDefinition> bodies, string word)
+    {
+        foreach (IDefinition body in bodies)
+        {
+            foreach (TimedAction action in TimedAction.Of(definitions, body))
+            {
+                if (action.Definition.Id.Equals(word, StringComparison.OrdinalIgnoreCase) || action.Id.Equals(word, StringComparison.OrdinalIgnoreCase))
+                {
+                    return action;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Starts the action <paramref name="action"/> (its ID, with or without the module) for the
+    /// actor <paramref name="actor"/> names, whoever may order it, as <c>act</c> does: for a
+    /// native domain or a script (<see cref="DomainContext.StartAction"/>). Returns why it
+    /// can't start, or null when it started.
+    /// </summary>
+    public string? Start(string actor, string action, string? at)
+    {
+        (Actor? found, string? why) = FindActor(actor, ordered: false);
+        if (found is null)
+        {
+            return why;
+        }
+
+        return FindAction(_context.Definitions, [PlacementOf(found.Body).Body], action) is TimedAction named
+            ? StartAction(found, named, at: at)
+            : NoAction(found, action);
+    }
+
+    /// <summary>Why <paramref name="actor"/> can't start <paramref name="action"/>: its body doesn't list it.</summary>
+    internal string NoAction(Actor actor, string action) =>
+        $"{actor.Name} has no action '{action}'; it has: {string.Join(", ", ActionsOf(actor.Body).Select(listed => listed.Definition.Id))}.";
 
     private TimedAction ActionNamed(string id) =>
         TimedAction.Read(_context.Definitions, _context.Definitions.Find(TacticsActionTypes.TimedAction.Name, id)!);

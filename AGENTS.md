@@ -87,7 +87,11 @@ desktop Game and any future web client produce identical seeded rolls and saves.
   domain: definition types and their
   checks, state sections in saves, commands, facts and projections, clock
   phases, script surface and generator steps, and the spatial world. Nothing
-  bypasses Kernel state, saves, commands or facts.
+  bypasses Kernel state, saves, commands or facts. A native domain acts on
+  the game only through its `DomainContext` (run an `operations` definition
+  on a creature, run an event, evaluate an expression, start a timed action;
+  never another domain's state section), and a script through the matching
+  operations (`run_operations`, `run_event`, `start_action`).
 - Which tiers exist: data and the expression language; bounded TypeScript
   scripts (`"scripts"` in `module.json`: hooks, events and timers a domain
   offers, run by Jint in the Kernel, typechecked and compiled to

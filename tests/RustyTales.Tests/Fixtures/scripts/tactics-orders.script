@@ -1,0 +1,15 @@
+# The crawler's catacomb with the tactics-orders script (or its twin, the GraveOrders C#
+# domain) acting on the game: whoever fells one of the dead is chilled by the grave (a point of
+# damage and two seconds of the chilled condition), a dirge rises when a body of the dead is
+# beaten, and loose starts a javelin for every crew member.
+interact
+interact
+interact
+members
+# Both throw: the two javelins strike the ghoul.
+loose
+wait 1s
+# The third brings it down: Ada is chilled, and the dirge rises as the ghoul's body falls.
+act javelin 1
+wait 1s
+members

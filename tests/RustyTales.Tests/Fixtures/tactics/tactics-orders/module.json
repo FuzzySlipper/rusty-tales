@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "id": "tactics-orders",
+  "kind": "extension",
+  "version": "0.1.0",
+  "title": "Tactics orders (test fixture)",
+  "requires": [
+    {
+      "id": "tactics-rules",
+      "version": "^0.1.0"
+    }
+  ],
+  "provenance": "Original test fixture: a script that acts on the game in the crawler's catacomb (operations on a creature, an event, timed actions started), the twin of the GraveOrders C# domain in tests/RustyTales.Tests.Beacons.",
+  "scripts": {
+    "files": [
+      "scripts/orders.ts"
+    ],
+    "state": {}
+  }
+}

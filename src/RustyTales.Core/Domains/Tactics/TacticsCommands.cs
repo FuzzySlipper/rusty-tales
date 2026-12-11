@@ -33,7 +33,7 @@ internal static partial class TacticsCommands
     private static bool HasTactics(DomainContext context) =>
         TacticsArea.Find(context.Definitions, CampaignContext.Of(context).Campaign.Area.QualifiedId) is not null;
 
-    private static string? RealTimeRefusal(DomainContext context) =>
+    internal static string? RealTimeRefusal(DomainContext context) =>
         CampaignContext.Of(context).Runner.EvaluateClock().RunsClock ? null : "tactical movement needs the area's clock in real time or stepped.";
 
     private static string? Refusal(DomainContext context, Order order)
@@ -204,72 +204,21 @@ internal static partial class TacticsCommands
         }
     }
 
-    /// <summary>
-    /// The actor <paramref name="word"/> names: a party member by number or name, or a body
-    /// by ID; with no word, the only actor the player may order. Returns why none when
-    /// there is no such actor (or, with <paramref name="ordered"/>, the player may not order it).
-    /// </summary>
-    private static (TacticalWorld.Actor? Actor, string? Why) FindActor(TacticalWorld world, string? word, bool ordered)
-    {
-        List<TacticalWorld.Actor> actors = world.Bodies.SelectMany(world.ActorsOf).ToList();
-        List<TacticalWorld.Actor> orderable = actors.Where(actor => world.PlacementOf(actor.Body).Player).ToList();
-        if (word is null)
-        {
-            return orderable.Count == 1
-                ? (orderable[0], null)
-                : (null, "name who acts: " + string.Join(", ", orderable.Select(actor => actor.Member is null ? actor.Id : actor.Name)) + ".");
-        }
-
-        List<TacticalWorld.Actor> members = actors.Where(actor => actor.Member is not null).ToList();
-        TacticalWorld.Actor? found = int.TryParse(word, out int number)
-            ? (number >= 1 && number <= members.Count ? members[number - 1] : null)
-            : members.FirstOrDefault(actor => actor.Name.Equals(word, StringComparison.OrdinalIgnoreCase))
-                ?? actors.FirstOrDefault(actor => actor.Member is null && actor.Id.Equals(word, StringComparison.OrdinalIgnoreCase));
-        if (found is null)
-        {
-            return (null, $"there is no one here called '{word}'.");
-        }
-
-        if (ordered && !world.PlacementOf(found.Body).Player)
-        {
-            return (null, $"{found.Name} isn't yours to order.");
-        }
-
-        return (found, null);
-    }
-
-    /// <summary>The timed action <paramref name="word"/> names (its ID, with or without the module), if any body in the area lists it.</summary>
-    private static TimedAction? FindAction(DomainContext context, IEnumerable<IDefinition> bodies, string word)
-    {
-        foreach (IDefinition body in bodies)
-        {
-            foreach (TimedAction action in TimedAction.Of(context.Definitions, body))
-            {
-                if (action.Definition.Id.Equals(word, StringComparison.OrdinalIgnoreCase) || action.Id.Equals(word, StringComparison.OrdinalIgnoreCase))
-                {
-                    return action;
-                }
-            }
-        }
-
-        return null;
-    }
-
     /// <summary><c>act &lt;action&gt; [actor]</c>: starts a timed action.</summary>
     private sealed class ActCommand : Command<(string Action, string? Actor, string? At)>
     {
         public override string Verb => "act";
 
-        public override IReadOnlyList<string> Syntax => ["act <action> [actor] [at <body>]"];
+        public override IReadOnlyList<string> Syntax => ["act <action> [actor|all] [at <body>]"];
 
-        public override string Description => "In a tactical area, starts a timed action of an actor: a party member by number or name, or a body by ID (needed when more than one may act). It runs windup, commit, effect and recovery on the game clock. An action with a target aims at the body at names (which it must reach and see), else at the one its select policy picks.";
+        public override string Description => "In a tactical area, starts a timed action of an actor: a party member by number or name, or a body by ID (needed when more than one may act). With all, every actor you order whose body lists the action starts it, and each that can't is reported with the reason (refused only when none starts). It runs windup, commit, effect and recovery on the game clock. An action with a target aims at the body at names (which it must reach and see), else at the one its select policy picks.";
 
         public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (string Action, string? Actor, string? At) payload)
         {
             payload = ("", null, null);
             if (words.Count is < 2 or > 5 || !words[0].Equals("act", StringComparison.OrdinalIgnoreCase)
                 || TacticsArea.Find(context.Definitions, CampaignContext.Of(context).Campaign.Area.QualifiedId) is not TacticsArea setup
-                || FindAction(context, setup.Placements.Select(placement => placement.Body), words[1]) is null)
+                || TacticalWorld.FindAction(context.Definitions, setup.Placements.Select(placement => placement.Body), words[1]) is null)
             {
                 return false;
             }
@@ -289,19 +238,65 @@ internal static partial class TacticsCommands
         public override void Run(DomainContext context, (string Action, string? Actor, string? At) payload)
         {
             TacticalWorld world = World(context)!;
-            (TacticalWorld.Actor? actor, string? why) = FindActor(world, payload.Actor, ordered: true);
+            if (payload.Actor is not null && payload.Actor.Equals("all", StringComparison.OrdinalIgnoreCase))
+            {
+                ActAll(context, world, payload.Action, payload.At);
+                return;
+            }
+
+            (TacticalWorld.Actor? actor, string? why) = world.FindActor(payload.Actor, ordered: true);
             if (actor is not null)
             {
-                TimedAction? action = FindAction(context, [world.PlacementOf(actor.Body).Body], payload.Action);
-                why = action is null
-                    ? $"{actor.Name} has no action '{payload.Action}'; it has: {string.Join(", ", world.ActionsOf(actor.Body).Select(listed => listed.Definition.Id))}."
-                    : world.StartAction(actor, action, at: payload.At);
+                TimedAction? action = TacticalWorld.FindAction(context.Definitions, [world.PlacementOf(actor.Body).Body], payload.Action);
+                why = action is null ? world.NoAction(actor, payload.Action) : world.StartAction(actor, action, at: payload.At);
             }
 
             if (why is not null)
             {
                 context.Emit(new RefusedFact(why));
             }
+        }
+    }
+
+    /// <summary>
+    /// <c>act &lt;action&gt; all</c>: every actor the player orders whose body lists the action
+    /// starts it, in the order <c>ready</c> lists them; each that can't is reported with why.
+    /// Refused when none lists it or none could start it.
+    /// </summary>
+    private static void ActAll(DomainContext context, TacticalWorld world, string word, string? at)
+    {
+        List<ActSkippedFact> skipped = [];
+        int listed = 0;
+        int started = 0;
+        foreach (TacticalWorld.Actor actor in world.Bodies.Where(body => world.PlacementOf(body).Player).SelectMany(world.ActorsOf))
+        {
+            if (TacticalWorld.FindAction(context.Definitions, [world.PlacementOf(actor.Body).Body], word) is not TimedAction action)
+            {
+                continue;
+            }
+
+            listed++;
+            if (world.StartAction(actor, action, at: at) is string why)
+            {
+                skipped.Add(new ActSkippedFact(world.Setup.Area.QualifiedId, actor.Body.Id, actor.Id, actor.Name, action.Id, why, world.NowMs));
+            }
+            else
+            {
+                started++;
+            }
+        }
+
+        if (listed == 0)
+        {
+            context.Emit(new RefusedFact($"no one you order has an action '{word}'."));
+        }
+        else if (started == 0)
+        {
+            context.Emit(new RefusedFact(string.Join(" ", skipped.Select(fact => fact.Reason))));
+        }
+        else
+        {
+            skipped.ForEach(context.Emit);
         }
     }
 
@@ -325,7 +320,7 @@ internal static partial class TacticsCommands
         public override void Run(DomainContext context, string? payload)
         {
             TacticalWorld world = World(context)!;
-            (TacticalWorld.Actor? actor, string? why) = FindActor(world, payload, ordered: true);
+            (TacticalWorld.Actor? actor, string? why) = world.FindActor(payload, ordered: true);
             if (actor is not null)
             {
                 RunningAction? running = actor.Body.Actors.GetValueOrDefault(actor.Id)?.Action;
@@ -364,7 +359,7 @@ internal static partial class TacticsCommands
             TacticalWorld.Actor? actor = null;
             if (payload is not null)
             {
-                (actor, string? why) = FindActor(world, payload, ordered: false);
+                (actor, string? why) = world.FindActor(payload, ordered: false);
                 if (actor is null)
                 {
                     context.Emit(new RefusedFact(why!));

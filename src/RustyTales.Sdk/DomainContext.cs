@@ -24,6 +24,9 @@ public class DomainContext(DomainState state, IDefinitionLookup definitions, Dom
     /// <exception cref="InvalidOperationException">The context is a projection, which never rolls.</exception>
     public DiceRoller Dice => dice ?? throw new InvalidOperationException("A projection reads state; it never rolls dice.");
 
+    /// <summary>The dice for this step, or null in a projection, for a host's code that rolls only when it can.</summary>
+    protected DiceRoller? DiceIfAny => dice;
+
     /// <summary>The facts reported so far in this step.</summary>
     public IReadOnlyList<PlayFact> Facts => _facts;
 
@@ -47,6 +50,50 @@ public class DomainContext(DomainState state, IDefinitionLookup definitions, Dom
         where TAnswer : class
         where TQuery : notnull
         => domains.Ask(point, this, query);
+
+    /// <summary>
+    /// The creatures the player commands, by the names the calls below take (in the RPG, the
+    /// party's members in order); empty where the host has none.
+    /// </summary>
+    public virtual IReadOnlyList<string> Creatures() => [];
+
+    /// <summary>
+    /// Runs the ruleset operations of the <c>operations</c> definition <paramref name="operations"/>
+    /// (module:id) on <paramref name="creature"/>: a creature the player commands, or a member of a
+    /// body in the area by its ID (in the RPG's tactical areas, such as <c>rats.1</c>). They run as
+    /// data runs them, and a creature they leave down falls as a blow would leave it. Returns why
+    /// they can't run, or null when they ran.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The host gives domains no game to act on (a projection).</exception>
+    public virtual string? RunOperations(string operations, string creature) => throw NoGame();
+
+    /// <summary>
+    /// Runs the event <paramref name="evt"/> (module:id) and the chain it starts, inside this
+    /// step; while the game waits for the player (a menu, a choice), it is queued and runs once
+    /// nothing waits. Returns why it can't run, or null when it ran or was queued.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The host gives domains no game to act on.</exception>
+    public virtual string? RunEvent(string evt) => throw NoGame();
+
+    /// <summary>
+    /// Evaluates a ruleset expression as the campaign's own data would, reading the campaign
+    /// and the area, and <c>self</c> as <paramref name="creature"/> when one is named.
+    /// </summary>
+    /// <exception cref="ExpressionException">The text doesn't parse or check, or names no creature here.</exception>
+    /// <exception cref="InvalidOperationException">The host gives domains no game to act on.</exception>
+    public virtual Value Evaluate(string expression, string? creature = null) => throw NoGame();
+
+    /// <summary>
+    /// Starts the timed action <paramref name="action"/> for <paramref name="actor"/> (a creature
+    /// the player commands, or a body's member by ID) as the <c>act</c> command would, aimed at
+    /// the body <paramref name="at"/> when given: the same readiness, costs, interrupts and hooks.
+    /// Returns why it can't start, or null when it started.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The host gives domains no game to act on.</exception>
+    public virtual string? StartAction(string actor, string action, string? at = null) => throw NoGame();
+
+    private static InvalidOperationException NoGame() =>
+        new("This host gives domains no game to act on; only a running game's commands, clock steps, hooks and handlers can.");
 
     /// <summary>Raises <paramref name="point"/> (see <see cref="DomainRegistry.Raise{TEvent}"/>): C# handlers, then modules' scripts.</summary>
     public void Raise<TEvent>(EventPoint<TEvent> point, TEvent raised)

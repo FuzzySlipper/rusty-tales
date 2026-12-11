@@ -30,16 +30,16 @@ internal static partial class TacticsCommands
         public override void Run(DomainContext context, (string Action, string? Actor) payload)
         {
             TacticalWorld world = World(context)!;
-            (TacticalWorld.Actor? actor, string? why) = FindActor(world, payload.Actor, ordered: false);
+            (TacticalWorld.Actor? actor, string? why) = world.FindActor(payload.Actor, ordered: false);
             if (actor is null)
             {
                 context.Emit(new RefusedFact(why!));
                 return;
             }
 
-            if (FindAction(context, [world.PlacementOf(actor.Body).Body], payload.Action) is not TimedAction action)
+            if (TacticalWorld.FindAction(context.Definitions, [world.PlacementOf(actor.Body).Body], payload.Action) is not TimedAction action)
             {
-                context.Emit(new RefusedFact($"{actor.Name} has no action '{payload.Action}'; it has: {string.Join(", ", world.ActionsOf(actor.Body).Select(listed => listed.Definition.Id))}."));
+                context.Emit(new RefusedFact(world.NoAction(actor, payload.Action)));
                 return;
             }
 

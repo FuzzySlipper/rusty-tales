@@ -1,0 +1,23 @@
+[
+  {
+    "type": "condition",
+    "id": "chilled",
+    "name": "Chilled",
+    "description": "The grave's cold is in the bones for a while.",
+    "modifiers": [ { "stat": "might", "value": "-2" } ]
+  },
+  {
+    "type": "operations",
+    "id": "grave_chill",
+    "operations": [
+      { "op": "damage", "track": "hp", "amount": "1" },
+      { "op": "apply_condition", "condition": "chilled", "duration_ms": "2000" }
+    ]
+  },
+  {
+    "type": "event",
+    "id": "dirge",
+    "kind": "text",
+    "text": "A dirge rises from the dark as the dead lie still again."
+  }
+]

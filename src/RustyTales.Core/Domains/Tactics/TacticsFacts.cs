@@ -216,3 +216,16 @@ public sealed record ReadinessFact(string Area, long NowMs, IReadOnlyList<Readin
         return options.Prepend($"  {actor.Name} ({actor.Body}): {doing}{(actor.ReadyMs is long ready ? $"; acts again from {ready} ms" : "")}");
     }).Prepend($"Readiness at {NowMs} ms:"));
 }
+
+/// <summary>
+/// <c>act &lt;action&gt; all</c> passed over an actor that lists the action but couldn't start
+/// it: <c>Reason</c> says why, as <c>act</c> would have refused it.
+/// </summary>
+public sealed record ActSkippedFact(string Area, string Body, string Actor, string Name, string Action, string Reason, long AtMs) : PlayFact
+{
+    public override string Kind => "act_skipped";
+
+    public override (string Key, object Value)? Details => ("skipped", new { area = Area, body = Body, actor = Actor, name = Name, action = Action, reason = Reason, at_ms = AtMs });
+
+    public override string Describe() => $"Skipped: {Reason}";
+}

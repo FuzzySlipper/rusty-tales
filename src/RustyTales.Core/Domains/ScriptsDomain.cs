@@ -21,6 +21,7 @@ public sealed class ScriptsDomain : ITalesDomain
         domain.StateSection(ScriptsSection.Instance);
         domain.Fact("script_said", "A line a module's script said with say(text).");
         domain.Fact("script_failed", "A module's script call failed (threw, ran past its statement budget, or gave the wrong type); nothing it did applied.");
+        domain.Fact("script_refused", "The game refused an operation a module's script asked for (an actor busy or down, an unknown event); the rest of what it did stands.");
         domain.ProjectionSlice(new ProjectionSlice("scripts", Project));
         domain.ClockStep(new ClockStep(ClockPhase.Events, "scripts.timers", (context, tick) => context.Scripts?.RunTimers(context, tick.EndMs)));
     }

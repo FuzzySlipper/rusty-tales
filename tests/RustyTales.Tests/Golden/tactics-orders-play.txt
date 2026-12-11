@@ -1,0 +1,203 @@
+$ tales module validate tactics-orders --modules . --modules modules
+ok: tactics-orders 0.1.0 (extension) with 1 required module is valid.
+[exit 0]
+
+$ tales play --campaign tactics-crawler --modules . --modules modules --extension tactics-orders --seed 1 --script tests/RustyTales.Tests/Fixtures/scripts/tactics-orders.script --save chilled.json
+seed 1
+  The party is in Crypt at [0, 0], facing east.
+> interact
+  The party is in Bone corridor at [0, 0], facing east.
+> interact
+  The party is in Ossuary at [0, 1], facing east.
+> interact
+  The party is in Catacomb at [0, 0], facing east.
+> members
+  Members at 0 ms:
+  Ada (Ada) of The lantern crew: hp 20/20
+  Brom (Brom) of The lantern crew: hp 20/20
+  Ghoul (ghoul) of Ghoul: hp 6/6
+  Tomb rat 1 (rats.1) of Rat pack: hp 2/2
+  Tomb rat 2 (rats.2) of Rat pack: hp 2/2
+  Tomb rat 3 (rats.3) of Rat pack: hp 2/2
+> loose
+  tactics-orders: {"op":"start_action","actor":"Ada","action":"tactics-rules:javelin"}.
+  Ada's Javelin: windup (0-300 ms).
+  Ada's Javelin aims at Ghoul.
+  tactics-orders: {"op":"start_action","actor":"Brom","action":"tactics-rules:javelin"}.
+  Brom's Javelin: windup (0-300 ms).
+  Brom's Javelin aims at Ghoul.
+> wait 1s
+  Ada's Javelin: commit (300-300 ms).
+  Ada's Javelin: effect (300-350 ms).
+  Shot 1 flies from [0, 0] toward [5, 0] (300-800 ms).
+  Brom's Javelin: commit (300-300 ms).
+  Brom's Javelin: effect (300-350 ms).
+  Shot 2 flies from [0, 0] toward [5, 0] (300-800 ms).
+  Ada's Javelin: recovery (350-650 ms).
+  Brom's Javelin: recovery (350-650 ms).
+  Ada finishes Javelin at 650 ms.
+  Brom finishes Javelin at 650 ms.
+  Shot 1 (Ada) strikes Ghoul at [4, 0] at 700 ms.
+  Ghoul loses 2 hit points (4 left).
+  Shot 2 (Brom) strikes Ghoul at [4, 0] at 700 ms.
+  Ghoul loses 2 hit points (2 left).
+> act javelin 1
+  Ada's Javelin: windup (1000-1300 ms).
+  Ada's Javelin aims at Ghoul.
+> wait 1s
+  Ada's Javelin: commit (1300-1300 ms).
+  Ada's Javelin: effect (1300-1350 ms).
+  Shot 3 flies from [0, 0] toward [5, 0] (1300-1800 ms).
+  Ada's Javelin: recovery (1350-1650 ms).
+  Ada finishes Javelin at 1650 ms.
+  Shot 3 (Ada) strikes Ghoul at [4, 0] at 1700 ms.
+  Ghoul loses 2 hit points (0 left).
+  Ghoul is down at 1700 ms.
+  tactics-orders: {"op":"run_operations","operations":"tactics-rules:grave_chill","creature":"Ada"}.
+  Ada loses 1 hit points (19 left).
+  Ada is Chilled.
+  Ghoul is defeated at [4, 0] at 1700 ms.
+  Experience: Ada 7, Brom 7.
+  The ghoul crumbles into the grave dirt.
+  tactics-orders: {"op":"run_event","event":"tactics-rules:dirge"}.
+  A dirge rises from the dark as the dead lie still again.
+> members
+  Members at 2000 ms:
+  Ada (Ada) of The lantern crew: hp 19/20; Chilled
+  Brom (Brom) of The lantern crew: hp 20/20
+  Tomb rat 1 (rats.1) of Rat pack: hp 2/2
+  Tomb rat 2 (rats.2) of Rat pack: hp 2/2
+  Tomb rat 3 (rats.3) of Rat pack: hp 2/2
+  defeated here: ghoul
+[exit 0]
+
+$ tales play --campaign tactics-crawler --modules . --modules modules --extension tactics-orders --load chilled.json --script tests/RustyTales.Tests/Fixtures/scripts/tactics-orders-after.script --save resumed.json
+seed 1
+> wait 2s
+  Ada is no longer Chilled.
+> members
+  Members at 4000 ms:
+  Ada (Ada) of The lantern crew: hp 19/20
+  Brom (Brom) of The lantern crew: hp 20/20
+  Tomb rat 1 (rats.1) of Rat pack: hp 2/2
+  Tomb rat 2 (rats.2) of Rat pack: hp 2/2
+  Tomb rat 3 (rats.3) of Rat pack: hp 2/2
+  defeated here: ghoul
+> loose
+  tactics-orders: {"op":"start_action","actor":"Ada","action":"tactics-rules:javelin"}.
+  tactics-orders's op start_action was refused: Ada can't Javelin: nothing in reach.
+  tactics-orders: {"op":"start_action","actor":"Brom","action":"tactics-rules:javelin"}.
+  tactics-orders's op start_action was refused: Brom can't Javelin: nothing in reach.
+> act javelin all
+  Can't: Ada can't Javelin: nothing in reach. Brom can't Javelin: nothing in reach.
+> forward
+  The lantern crew steps from [0, 0] to [1, 0] (4000-4400 ms).
+> wait 500ms
+  The party moves to [1, 0], facing east.
+  The lantern crew reaches [1, 0] at 4400 ms.
+> forward
+  The lantern crew steps from [1, 0] to [2, 0] (4500-4900 ms).
+> wait 2s
+  The party moves to [2, 0], facing east.
+  The lantern crew reaches [2, 0] at 4900 ms.
+  Rat pack goes from wait to bite at 4900 ms, after The lantern crew.
+  Rat pack steps from [6, 1] to [6, 0] (4900-5200 ms).
+  Rat pack reaches [6, 0] at 5200 ms.
+  Rat pack steps from [6, 0] to [5, 0] (5200-5500 ms).
+  Rat pack reaches [5, 0] at 5500 ms.
+  Rat pack steps from [5, 0] to [4, 0] (5500-5800 ms).
+  Rat pack reaches [4, 0] at 5800 ms.
+  Rat pack steps from [4, 0] to [3, 0] (5800-6100 ms).
+  Rat pack reaches [3, 0] at 6100 ms.
+  Tomb rat 1's Gnaw: windup (6100-6300 ms).
+  Tomb rat 1's Gnaw aims at The lantern crew.
+  Tomb rat 2's Gnaw: windup (6200-6400 ms).
+  Tomb rat 2's Gnaw aims at The lantern crew.
+  Tomb rat 1's Gnaw: commit (6300-6300 ms).
+  Tomb rat 1's Gnaw: effect (6300-6350 ms).
+  Tomb rat 1 strikes Ada of The lantern crew at [2, 0] at 6300 ms.
+  Ada loses 1 hit points (18 left).
+  Tomb rat 3's Gnaw: windup (6300-6500 ms).
+  Tomb rat 3's Gnaw aims at The lantern crew.
+  Tomb rat 1's Gnaw: recovery (6350-6750 ms).
+  Tomb rat 2's Gnaw: commit (6400-6400 ms).
+  Tomb rat 2's Gnaw: effect (6400-6450 ms).
+  Tomb rat 2 strikes Ada of The lantern crew at [2, 0] at 6400 ms.
+  Ada loses 1 hit points (17 left).
+  Tomb rat 2's Gnaw: recovery (6450-6850 ms).
+  Tomb rat 3's Gnaw: commit (6500-6500 ms).
+  Tomb rat 3's Gnaw: effect (6500-6550 ms).
+  Tomb rat 3 strikes Ada of The lantern crew at [2, 0] at 6500 ms.
+  Ada loses 1 hit points (16 left).
+> act spear 2
+  Brom's Spear: windup (6500-6700 ms).
+  Brom's Spear aims at Rat pack.
+> act spear all
+  Ada's Spear: windup (6500-6700 ms).
+  Ada's Spear aims at Rat pack.
+  Skipped: Brom is busy: Spear windup until 6700 ms.
+> wait 600ms
+  Tomb rat 3's Gnaw: recovery (6550-6950 ms).
+  Ada's Spear: commit (6700-6700 ms).
+  Ada's Spear: effect (6700-6750 ms).
+  Ada strikes Tomb rat 1 of Rat pack at [3, 0] at 6700 ms.
+  Tomb rat 1 loses 2 hit points (0 left).
+  Tomb rat 1's Gnaw is cut short in its recovery at 6700 ms (down).
+  Tomb rat 1 of Rat pack is down at 6700 ms.
+  tactics-orders: {"op":"run_operations","operations":"tactics-rules:grave_chill","creature":"Ada"}.
+  Ada loses 1 hit points (15 left).
+  Ada is Chilled.
+  Brom's Spear: commit (6700-6700 ms).
+  Brom's Spear: effect (6700-6750 ms).
+  Brom strikes Tomb rat 2 of Rat pack at [3, 0] at 6700 ms.
+  Tomb rat 2 loses 2 hit points (0 left).
+  Tomb rat 2's Gnaw is cut short in its recovery at 6700 ms (down).
+  Tomb rat 2 of Rat pack is down at 6700 ms.
+  tactics-orders: {"op":"run_operations","operations":"tactics-rules:grave_chill","creature":"Brom"}.
+  Brom loses 1 hit points (19 left).
+  Brom is Chilled.
+  Ada's Spear: recovery (6750-7000 ms).
+  Brom's Spear: recovery (6750-7000 ms).
+  Tomb rat 3 finishes Gnaw at 6950 ms.
+  Ada finishes Spear at 7000 ms.
+  Brom finishes Spear at 7000 ms.
+  Tomb rat 3's Gnaw: windup (7000-7200 ms).
+  Tomb rat 3's Gnaw aims at The lantern crew.
+> act spear all
+  Ada's Spear: windup (7100-7300 ms).
+  Ada's Spear aims at Rat pack.
+  Brom's Spear: windup (7100-7300 ms).
+  Brom's Spear aims at Rat pack.
+> wait 1s
+  Tomb rat 3's Gnaw: commit (7200-7200 ms).
+  Tomb rat 3's Gnaw: effect (7200-7250 ms).
+  Tomb rat 3 strikes Ada of The lantern crew at [2, 0] at 7200 ms.
+  Ada loses 1 hit points (14 left).
+  Tomb rat 3's Gnaw: recovery (7250-7650 ms).
+  Ada's Spear: commit (7300-7300 ms).
+  Ada's Spear: effect (7300-7350 ms).
+  Ada strikes Tomb rat 3 of Rat pack at [3, 0] at 7300 ms.
+  Tomb rat 3 loses 2 hit points (0 left).
+  Tomb rat 3's Gnaw is cut short in its recovery at 7300 ms (down).
+  Tomb rat 3 of Rat pack is down at 7300 ms.
+  tactics-orders: {"op":"run_operations","operations":"tactics-rules:grave_chill","creature":"Ada"}.
+  Ada loses 1 hit points (13 left).
+  Ada is Chilled.
+  Rat pack is defeated at [3, 0] at 7300 ms.
+  Experience: Ada 3, Brom 3.
+  tactics-orders: {"op":"run_event","event":"tactics-rules:dirge"}.
+  A dirge rises from the dark as the dead lie still again.
+  Brom's Spear: commit (7300-7300 ms).
+  Brom's Spear: effect (7300-7350 ms).
+  Brom's Spear has nothing in reach.
+  Ada's Spear: recovery (7350-7600 ms).
+  Brom's Spear: recovery (7350-7600 ms).
+  Ada finishes Spear at 7600 ms.
+  Brom finishes Spear at 7600 ms.
+> members
+  Members at 8100 ms:
+  Ada (Ada) of The lantern crew: hp 13/20; Chilled
+  Brom (Brom) of The lantern crew: hp 19/20; Chilled
+  defeated here: ghoul, rats
+[exit 0]
+

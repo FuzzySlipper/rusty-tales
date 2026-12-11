@@ -63,6 +63,15 @@ copy no published rules, text or tables.
   a body thinks), never once per clock step. Validating compiles the
   scripts beside their sources, so tests copy the fixtures first.
 
+- Acting on the game (11590): `tactics-orders/` is a script that acts on the
+  catacomb through operations, and `GraveOrders`
+  (`tests/RustyTales.Tests.Beacons/GraveOrders.cs`) its C# twin through
+  `DomainContext`: whoever of the crew fells one of the dead runs
+  `tactics-rules:grave_chill` (a point of damage and two seconds of
+  `chilled`, `tactics-rules/orders.json`), a body of the dead beaten runs the
+  `dirge` event, and `loose` starts a javelin for each crew member. The
+  scripts also order `act <action> all`.
+
 Scripts: `tactics-crawler.script` (movement), `tactics-crawler-actions.script`
 and `tactics-skirmish.script` (actions); `tactics-corridor.script` and
 `tactics-ridge.script` (targeting); `tactics-crawler-formation.script` and
@@ -71,8 +80,9 @@ and `tactics-skirmish.script` (actions); `tactics-corridor.script` and
 `tactics-skirmish-blows.script` (blows from every side, cast through the
 board); `tactics-bandit-yard.script` and `tactics-catacomb.script` (members);
 `tactics-drill.script`, `tactics-drill-after.script` and
-`tactics-drill-aim.script` (the drill) and `tactics-crossing.script` (the
-lurker).
+`tactics-drill-aim.script` (the drill), `tactics-crossing.script` (the
+lurker) and `tactics-orders.script` with `tactics-orders-after.script` (the
+orders).
 
 Each later slice extends these modules and their golden transcripts
 (`tests/RustyTales.Tests/Golden/tactics-*.txt`) and scripts
