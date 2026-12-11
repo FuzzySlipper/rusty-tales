@@ -1,0 +1,122 @@
+$ tales play --campaign tests/RustyTales.Tests/Fixtures/tactics/tactics-crawler --modules tests/RustyTales.Tests/Fixtures/tactics --seed 1 --script tests/RustyTales.Tests/Fixtures/scripts/tactics-crawler-formation.script
+seed 1
+  The party is in Crypt at [0, 0], facing east.
+> formation
+  Formation Two rows (2x2):
+  rank 0: front-left Ada | front-right Brom
+  rank 1: back-left - | back-right -
+  screens: front/left Ada, front/center Ada, front/right Brom, right/front Brom, left/front Ada
+  exposed: right/center, right/rear, rear/left, rear/center, rear/right, left/center, left/rear
+> formation preview
+  Can't: no formation draft is open: formation place <member> <position> starts one.
+> formation place brom back-left
+  Formation Two rows (2x2), draft:
+  rank 0: front-left Ada | front-right -
+  rank 1: back-left Brom | back-right -
+  screens: front/left Ada, front/center Ada, rear/left Brom, left/front Ada, left/rear Brom
+  exposed: front/right, right/front, right/center, right/rear, rear/center, rear/right, left/center
+  moves: Brom front-right -> back-left
+> formation place ada back-right
+  Formation Two rows (2x2), draft:
+  rank 0: front-left - | front-right -
+  rank 1: back-left Brom | back-right Ada
+  screens: right/rear Ada, rear/left Brom, rear/right Ada, left/rear Brom
+  exposed: front/left, front/center, front/right, right/front, right/center, rear/center, left/front, left/center
+  moves: Ada front-left -> back-right, Brom front-right -> back-left
+> formation place ada front-left
+  Formation Two rows (2x2), draft:
+  rank 0: front-left Ada | front-right -
+  rank 1: back-left Brom | back-right -
+  screens: front/left Ada, front/center Ada, rear/left Brom, left/front Ada, left/rear Brom
+  exposed: front/right, right/front, right/center, right/rear, rear/center, rear/right, left/center
+  moves: Brom front-right -> back-left
+> formation preview
+  Formation Two rows (2x2), draft:
+  rank 0: front-left Ada | front-right -
+  rank 1: back-left Brom | back-right -
+  screens: front/left Ada, front/center Ada, rear/left Brom, left/front Ada, left/rear Brom
+  exposed: front/right, right/front, right/center, right/rear, rear/center, rear/right, left/center
+  moves: Brom front-right -> back-left
+> formation execute
+  The party starts to re-form (Two rows) at 0 ms: Brom front-right -> back-left.
+  Brom's Re-form: windup (0-600 ms).
+> act bash brom
+  Can't: Brom is busy: Re-form windup until 600 ms.
+> wait 300ms
+  Bone guard steps from [4, 0] to [4, 1] (0-600 ms).
+  Rat steps from [1, 1] to [2, 1] (0-300 ms).
+  Skeleton waits for [2, 1] at 0 ms: Rat is taking [2, 1].
+  Rat reaches [2, 1] at 300 ms.
+> formation
+  Formation Two rows (2x2):
+  rank 0: front-left Ada | front-right Brom
+  rank 1: back-left - | back-right -
+  screens: front/left Ada, front/center Ada, front/right Brom, right/front Brom, left/front Ada
+  exposed: right/center, right/rear, rear/left, rear/center, rear/right, left/center, left/rear
+  re-forming since 0 ms (0/1 in place): Brom front-right -> back-left
+> wait 400ms
+  Rat steps from [2, 1] to [1, 1] (300-600 ms).
+  Brom's Re-form: commit (600-600 ms).
+  Brom's Re-form: effect (600-600 ms).
+  The party has re-formed (Two rows) at 600 ms: Brom front-right -> back-left.
+  Brom's Re-form: recovery (600-800 ms).
+  Bone guard reaches [4, 1] at 600 ms.
+  Rat reaches [1, 1] at 600 ms.
+  Skeleton steps from [3, 1] to [2, 1] (600-1200 ms).
+  Bone guard steps from [4, 1] to [5, 1] (600-1200 ms).
+  Rat waits for [2, 1] at 600 ms: Skeleton is taking [2, 1].
+> formation
+  Formation Two rows (2x2):
+  rank 0: front-left Ada | front-right -
+  rank 1: back-left Brom | back-right -
+  screens: front/left Ada, front/center Ada, rear/left Brom, left/front Ada, left/rear Brom
+  exposed: front/right, right/front, right/center, right/rear, rear/center, rear/right, left/center
+> formation place brom front-right
+  Formation Two rows (2x2), draft:
+  rank 0: front-left Ada | front-right Brom
+  rank 1: back-left - | back-right -
+  screens: front/left Ada, front/center Ada, front/right Brom, right/front Brom, left/front Ada
+  exposed: right/center, right/rear, rear/left, rear/center, rear/right, left/center, left/rear
+  moves: Brom back-left -> front-right
+> formation execute
+  Can't: Brom is busy: Re-form recovery until 800 ms.
+> wait 100ms
+  Brom finishes Re-form at 800 ms.
+> formation execute
+  The party starts to re-form (Two rows) at 800 ms: Brom back-left -> front-right.
+  Brom's Re-form: windup (800-1400 ms).
+> strafe right
+  The party steps from [0, 0] to [0, 1] (800-1200 ms).
+> wait 400ms
+  Bone guard reaches [5, 1] at 1200 ms.
+  The party moves to [0, 1], facing east.
+  A loose flagstone tips underfoot!
+  Brom's Re-form is cut short in its windup at 1200 ms (event: tactics-crawler:loose_stone).
+  The party's re-forming is cut short at 1200 ms; it keeps its formation.
+  The party reaches [0, 1] at 1200 ms.
+  Skeleton reaches [2, 1] at 1200 ms.
+> formation
+  Formation Two rows (2x2):
+  rank 0: front-left Ada | front-right -
+  rank 1: back-left Brom | back-right -
+  screens: front/left Ada, front/center Ada, rear/left Brom, left/front Ada, left/rear Brom
+  exposed: front/right, right/front, right/center, right/rear, rear/center, rear/right, left/center
+> formation place brom 9
+  Can't: formation Two rows has no position '9'; it has front-left, front-right, back-left, back-right.
+> formation place brom front-right
+  Formation Two rows (2x2), draft:
+  rank 0: front-left Ada | front-right Brom
+  rank 1: back-left - | back-right -
+  screens: front/left Ada, front/center Ada, front/right Brom, right/front Brom, left/front Ada
+  exposed: right/center, right/rear, rear/left, rear/center, rear/right, left/center, left/rear
+  moves: Brom back-left -> front-right
+> formation cancel
+  Formation Two rows (2x2):
+  rank 0: front-left Ada | front-right -
+  rank 1: back-left Brom | back-right -
+  screens: front/left Ada, front/center Ada, rear/left Brom, left/front Ada, left/rear Brom
+  exposed: front/right, right/front, right/center, right/rear, rear/center, rear/right, left/center
+> formation preview
+  Can't: no formation draft is open: formation place <member> <position> starts one.
+[exit 0]
+

@@ -199,11 +199,6 @@ public static class DefinitionReader
                     Error("campaign.sight_radius", "$.sight_radius", "Campaign sight_radius must be at least 1.");
                 }
 
-                if (root.TryGetProperty("front_row_size", out JsonElement campFrontRow) && campFrontRow.GetInt32() < 1)
-                {
-                    Error("campaign.front_row_size", "$.front_row_size", "Campaign front_row_size must be at least 1.");
-                }
-
                 if (root.TryGetProperty("clock", out JsonElement campClock))
                 {
                     CheckClock(campClock, "campaign.clock");

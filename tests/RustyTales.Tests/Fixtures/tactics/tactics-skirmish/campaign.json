@@ -107,6 +107,7 @@
       "step_ms": 20
     },
     "cell_slots": "tactics-rules:quad",
+    "formation": "tactics-rules:square",
     "start": {
       "area": "field",
       "entry": "hedge"
@@ -119,7 +120,6 @@
       "hale",
       "pike",
       "rook"
-    ],
-    "front_row_size": 2
+    ]
   }
 ]

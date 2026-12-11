@@ -1,0 +1,20 @@
+# The square: Hale and Pike hold the front, Rook the fixed commander's place.
+# A draft shows the screens and exposed approaches; the squad re-forms while
+# Rook fires, and on the ridge Pike, now in the rear rank, can't hurl.
+formation
+formation place rook front-left
+formation place hale commander
+formation place hale front-left
+formation place pike rear-center
+formation preview
+formation execute
+act fire hale
+act fire rook
+wait 300ms
+formation
+wait 600ms
+formation
+interact
+targets hurl 2
+act hurl 2
+act hurl 1

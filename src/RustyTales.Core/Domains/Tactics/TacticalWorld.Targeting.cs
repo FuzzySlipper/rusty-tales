@@ -18,32 +18,12 @@ internal sealed partial class TacticalWorld
     internal sealed record Reach(TacticalBody Body, TargetCandidate Candidate, bool Seen, string? BlockedBy);
 
     /// <summary>
-    /// Which rank of its body an actor stands in: 0 is the front. A party member stands in
-    /// the front rank when it is among the campaign's first front_row_size members (all of
-    /// them without it); any other body is its own front rank. This is the seam party
-    /// formations (11558) replace.
+    /// Which rank of its body an actor stands in: 0 is the front. A party member holds the
+    /// rank of its position in the campaign's formation (the front without one); any other
+    /// body is its own front rank.
     /// </summary>
-    internal int RankOf(Actor actor)
-    {
-        if (actor.Member is not Character member)
-        {
-            return 0;
-        }
-
-        int front = Campaign.Campaign.Json.TryGetProperty("front_row_size", out System.Text.Json.JsonElement size) ? size.GetInt32() : Campaign.Party.Count;
-        return Campaign.Party.IndexOf(member) < front ? 0 : 1;
-    }
-
-    /// <summary>
-    /// The party member a hit on the party body strikes: the first standing member of the
-    /// front rank, else the first standing member. This is the seam formation screening
-    /// (11558) replaces.
-    /// </summary>
-    internal Character? StruckMember(TacticalBody party)
-    {
-        List<Actor> actors = ActorsOf(party).Where(actor => actor.Member is { Durable.Defeated: false }).ToList();
-        return (actors.FirstOrDefault(actor => RankOf(actor) == 0) ?? actors.FirstOrDefault())?.Member;
-    }
+    internal int RankOf(Actor actor) =>
+        actor.Member is Character member ? PartyFormation.RankOf(_context.Runner, member) ?? 0 : 0;
 
     /// <summary>Whether <paramref name="body"/> stops <paramref name="what"/> (sight or shots) crossing its cell.</summary>
     private bool Stops(TacticalBody body, string what) =>
@@ -240,7 +220,7 @@ internal sealed partial class TacticalWorld
         {
             if (Struck(x, y, self.Id, target.Id) is TacticalBody struck)
             {
-                Hit(struck, action.Definition, actor, null);
+                Hit(struck, action.Definition, actor, null, self.X, self.Y);
                 return;
             }
         }
@@ -258,12 +238,14 @@ internal sealed partial class TacticalWorld
     /// <summary>
     /// <paramref name="struck"/> is hit by <paramref name="source"/> (a timed action or a
     /// projectile event): its hit operations run on the party member struck, then its
-    /// on_hit event, with <see cref="TacticsTargeting.Struck"/> naming the body struck.
+    /// on_hit event, with <see cref="TacticsTargeting.Struck"/> naming the body struck. The
+    /// blow comes from (<paramref name="fromX"/>, <paramref name="fromY"/>): the striking
+    /// body's cell, or the cell a projectile entered from.
     /// </summary>
-    private void Hit(TacticalBody struck, Definition source, Actor? by, long? projectile)
+    private void Hit(TacticalBody struck, Definition source, Actor? by, long? projectile, int fromX, int fromY)
     {
         BodyPlacement placement = PlacementOf(struck);
-        Character? member = placement.Party ? StruckMember(struck) : null;
+        Character? member = placement.Party ? StruckMember(struck, fromX, fromY) : null;
         _context.Emit(new BodyHitFact(Area.QualifiedId, struck.Id, placement.Name, member?.Name, by?.Body.Id, by?.Id, by?.Name, source.QualifiedId, projectile, struck.X, struck.Y, NowMs));
         if (member is not null && source.Json.TryGetProperty("hit", out _))
         {

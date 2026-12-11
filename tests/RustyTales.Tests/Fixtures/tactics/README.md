@@ -7,7 +7,10 @@ copy no published rules, text or tables.
 - `tactics-rules/` — a small ruleset both campaigns build on: attributes,
   hit points, a fighter, slot layouts, the bodies they share, weapons with
   per-copy state (`loaded`, `bayonet_fixed`) and the timed actions (slash,
-  bash, parry; fire, reload, fix and unfix bayonet, thrust; howl).
+  bash, parry; fire, reload, fix and unfix bayonet, thrust; howl). Its
+  `formations.json` holds the party formations (`rows`, two by two, and
+  `square`, three by three around a fixed commander) and the `reform`
+  action they re-form with.
 - `tactics-crawler/` — a Grimrock-style real-time crawler: the party moves as
   one body with timed steps, turns and dodges through a crypt where skeletons
   and rats walk routes, contest cells and are knocked back. Ada and Brom
@@ -26,7 +29,8 @@ copy no published rules, text or tables.
 
 Scripts: `tactics-crawler.script` (movement), `tactics-crawler-actions.script`
 and `tactics-skirmish.script` (actions); `tactics-corridor.script` and
-`tactics-ridge.script` (targeting).
+`tactics-ridge.script` (targeting); `tactics-crawler-formation.script` and
+`tactics-skirmish-formation.script` (formations).
 
 Each later slice extends these modules and their golden transcripts
 (`tests/RustyTales.Tests/Golden/tactics-*.txt`) and scripts

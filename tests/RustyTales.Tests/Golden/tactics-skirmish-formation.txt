@@ -1,0 +1,137 @@
+$ tales schema formation
+formation: A party formation: a grid of ranks (0 is the front) and files (0 is the left, facing the way the party faces) with named positions, each held by one party member. A position may screen approaches (a sector and a lane): a blow from that approach falls on the living member of the nearest position screening it (the tactics.screen hook point may decide otherwise); an approach nobody screens is exposed. A campaign names its formation with formation; members fill positions in the order fill lists them (default: as listed), and the formation commands plan a draft and re-form the party, as the change action when there is one.
+
+Fields:
+  type (required): text
+      The definition type, for example "class".
+  id (required): text
+      Local ID: lowercase letters, digits and underscores, starting with a letter, for example "fighter" or "save_spell". Other modules refer to it as "module:id".
+  extends (optional): text
+      Optional ID ("id" or "module:id") of another definition of the same type to inherit top-level fields from. Fields set here replace the parent's; set an optional field to null to remove it.
+  name (required): text
+      What the formation is called.
+  ranks (required): whole number
+      How many ranks deep it is, at least 1; rank 0 is the front.
+  files (required): whole number
+      How many files wide it is, at least 1; file 0 is the left.
+  positions (required): array of object { id, name?, rank, file, roles?, fixed?, screens? }
+      Its positions, at most one per cell of the grid.
+      id (required): text
+          The position's name, unique in the formation; the formation commands name it.
+      name (optional): text
+          What it is called in facts (default its ID).
+      rank (required): whole number
+          Its rank, from 0 (the front).
+      file (required): whole number
+          Its file, from 0 (the left).
+      roles (optional): array of text
+          Named roles it carries (such as commander), for hooks and modules; the domain only reports them.
+      fixed (optional): true or false
+          Whoever holds it stays: a draft can't move them out or anyone in.
+      screens (optional): array of object { sector, lane }
+          The approaches it screens.
+          sector (required): one of "front", "right", "rear", "left"
+              The side: front, right, rear or left of the party's facing.
+          lane (required): one of "left", "center", "right", "front", "rear"
+              The lane of that side: left, center or right for front and rear; front, center or rear for the flanks.
+  fill (optional): array of text
+      The position IDs members take, in party order, when they have none yet (default: as positions lists them).
+  change (optional): reference to a timed_action ("id" or "module:id")
+      The timed action each moving member runs to re-form, in a tactical area: the new positions hold once every mover reaches its effect phase. Without it, or outside a tactical area, the party re-forms at once.
+
+Example:
+{ "type": "formation", "id": "rows", "name": "Two rows", "ranks": 2, "files": 2, "positions": [ { "id": "front-left", "rank": 0, "file": 0, "screens": [ { "sector": "front", "lane": "left" } ] }, { "id": "front-right", "rank": 0, "file": 1, "screens": [ { "sector": "front", "lane": "right" } ] }, { "id": "back-left", "rank": 1, "file": 0 }, { "id": "back-right", "rank": 1, "file": 1 } ], "change": "rules:reform" }
+[exit 0]
+
+$ tales play --campaign tests/RustyTales.Tests/Fixtures/tactics/tactics-skirmish --modules tests/RustyTales.Tests/Fixtures/tactics --seed 1 --script tests/RustyTales.Tests/Fixtures/scripts/tactics-skirmish-formation.script
+seed 1
+  The party is in Hedge field at [0, 1], facing east.
+> formation
+  Formation Square (3x3):
+  rank 0: front-left - | front-center Hale | front-right Pike
+  rank 1: left-guard - | commander* Rook | right-guard -
+  rank 2: rear-left - | rear-center - | rear-right -
+  screens: front/center Hale, front/right Pike, right/front Pike
+  exposed: front/left, right/center, right/rear, rear/left, rear/center, rear/right, left/front, left/center, left/rear
+> formation place rook front-left
+  Can't: Rook holds Commander, which is fixed.
+> formation place hale commander
+  Can't: Commander is fixed: nobody moves in.
+> formation place hale front-left
+  Formation Square (3x3), draft:
+  rank 0: front-left Hale | front-center - | front-right Pike
+  rank 1: left-guard - | commander* Rook | right-guard -
+  rank 2: rear-left - | rear-center - | rear-right -
+  screens: front/left Hale, front/right Pike, right/front Pike, left/front Hale
+  exposed: front/center, right/center, right/rear, rear/left, rear/center, rear/right, left/center, left/rear
+  moves: Hale front-center -> front-left
+> formation place pike rear-center
+  Formation Square (3x3), draft:
+  rank 0: front-left Hale | front-center - | front-right -
+  rank 1: left-guard - | commander* Rook | right-guard -
+  rank 2: rear-left - | rear-center Pike | rear-right -
+  screens: front/left Hale, rear/center Pike, left/front Hale
+  exposed: front/center, front/right, right/front, right/center, right/rear, rear/left, rear/right, left/center, left/rear
+  moves: Hale front-center -> front-left, Pike front-right -> rear-center
+> formation preview
+  Formation Square (3x3), draft:
+  rank 0: front-left Hale | front-center - | front-right -
+  rank 1: left-guard - | commander* Rook | right-guard -
+  rank 2: rear-left - | rear-center Pike | rear-right -
+  screens: front/left Hale, rear/center Pike, left/front Hale
+  exposed: front/center, front/right, right/front, right/center, right/rear, rear/left, rear/right, left/center, left/rear
+  moves: Hale front-center -> front-left, Pike front-right -> rear-center
+> formation execute
+  The party starts to re-form (Square) at 0 ms: Hale front-center -> front-left, Pike front-right -> rear-center.
+  Hale's Re-form: windup (0-600 ms).
+  Pike's Re-form: windup (0-600 ms).
+> act fire hale
+  Can't: Hale is busy: Re-form windup until 600 ms.
+> act fire rook
+  Rook's Fire: windup (0-200 ms).
+> wait 300ms
+  Raider steps from [4, 1] to [3, 1] (0-450 ms).
+  Rook's Fire: commit (200-200 ms).
+  Rook's Musket: loaded is now false.
+  Rook's Fire: effect (200-300 ms).
+  Rook's Fire: recovery (300-600 ms).
+> formation
+  Formation Square (3x3):
+  rank 0: front-left - | front-center Hale | front-right Pike
+  rank 1: left-guard - | commander* Rook | right-guard -
+  rank 2: rear-left - | rear-center - | rear-right -
+  screens: front/center Hale, front/right Pike, right/front Pike
+  exposed: front/left, right/center, right/rear, rear/left, rear/center, rear/right, left/front, left/center, left/rear
+  re-forming since 0 ms (0/2 in place): Hale front-center -> front-left, Pike front-right -> rear-center
+> wait 600ms
+  Raider reaches [3, 1] at 450 ms.
+  Raider steps from [3, 1] to [3, 0] (460-910 ms).
+  Hale's Re-form: commit (600-600 ms).
+  Hale's Re-form: effect (600-600 ms).
+  Hale's Re-form: recovery (600-800 ms).
+  Pike's Re-form: commit (600-600 ms).
+  Pike's Re-form: effect (600-600 ms).
+  The party has re-formed (Square) at 600 ms: Hale front-center -> front-left, Pike front-right -> rear-center.
+  Pike's Re-form: recovery (600-800 ms).
+  Rook finishes Fire at 600 ms.
+  Rook goes on to Reload: windup (600-2600 ms).
+  Hale finishes Re-form at 800 ms.
+  Pike finishes Re-form at 800 ms.
+> formation
+  Formation Square (3x3):
+  rank 0: front-left Hale | front-center - | front-right -
+  rank 1: left-guard - | commander* Rook | right-guard -
+  rank 2: rear-left - | rear-center Pike | rear-right -
+  screens: front/left Hale, rear/center Pike, left/front Hale
+  exposed: front/center, front/right, right/front, right/center, right/rear, rear/left, rear/right, left/center, left/rear
+> interact
+  The party is in Cart ridge at [0, 1], facing east.
+> targets hurl 2
+  Pike can't aim Hurl: it reaches only from the front rank.
+> act hurl 2
+  Can't: Pike can't Hurl: it reaches only from the front rank.
+> act hurl 1
+  Hale's Hurl: windup (900-1200 ms).
+  Hale's Hurl aims at Raider scout.
+[exit 0]
+

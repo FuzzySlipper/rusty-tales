@@ -271,7 +271,7 @@ public sealed class ScriptTests
         (code, output) = Tales(scratch, "play", "--campaign", tale, "--seed", "3", "--script", "none.script");
         Assert.NotEqual(0, code);
         Assert.Contains("error[script.unknown-hook]", output, StringComparison.Ordinal);
-        Assert.Contains("Hooks: tactics.interrupt, tactics.follow_up, tactics.select_target, combat.guard, combat.rank, volley.misfires", output, StringComparison.Ordinal);
+        Assert.Contains("Hooks: tactics.interrupt, tactics.follow_up, tactics.select_target, tactics.screen, combat.guard, combat.rank, volley.misfires", output, StringComparison.Ordinal);
     }
 
     private const string EventTactics = """

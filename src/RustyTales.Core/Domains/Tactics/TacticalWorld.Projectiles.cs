@@ -100,7 +100,8 @@ internal sealed partial class TacticalWorld
             Actor? by = shot.Body is string body && Body(body) is TacticalBody shooter
                 ? ActorsOf(shooter).FirstOrDefault(actor => actor.Id == shot.Actor)
                 : null;
-            Hit(struck, source, by, shot.Id);
+            (int fromX, int fromY) = shot.Next >= 2 ? shot.Path[shot.Next - 2] : (shot.FromX, shot.FromY);
+            Hit(struck, source, by, shot.Id, fromX, fromY);
             return;
         }
 

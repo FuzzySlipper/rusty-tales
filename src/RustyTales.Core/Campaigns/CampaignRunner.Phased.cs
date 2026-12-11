@@ -260,21 +260,13 @@ public sealed partial class CampaignRunner
         return null;
     }
 
-    /// <summary>Returns <c>campaign.front_row_size</c> when declared, else <see langword="null"/> (all party slots may melee).</summary>
-    public int? FrontRowSize()
-    {
-        if (_state.Campaign.Json.TryGetProperty("front_row_size", out JsonElement frontEl))
-        {
-            return Math.Max(1, frontEl.GetInt32());
-        }
+    /// <summary>The formation rank (0 is the front) <paramref name="member"/> holds, or null when the campaign names no formation.</summary>
+    public int? FormationRank(Character member) => Domains.Tactics.PartyFormation.RankOf(this, member);
 
-        return null;
-    }
-
-    /// <summary>Returns whether the 1-based party slot <paramref name="memberIndex"/> is permitted to make on-map melee attacks.</summary>
+    /// <summary>Returns whether the 1-based party slot <paramref name="memberIndex"/> is permitted to make on-map melee attacks: a member in the formation's front rank, or anyone without a formation.</summary>
     public bool CanMemberMeleeOnMap(int memberIndex)
     {
-        return FrontRowSize() is not int front || memberIndex <= front;
+        return FormationRank(_state.Party[memberIndex - 1]) is not int rank || rank == 0;
     }
 
     /// <summary>Returns active on-map projectiles currently flying in <paramref name="area"/> (or the current area).</summary>

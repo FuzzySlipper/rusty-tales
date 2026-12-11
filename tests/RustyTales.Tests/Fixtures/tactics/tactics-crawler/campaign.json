@@ -39,6 +39,7 @@
     "name": "The Crawl",
     "clock": { "mode": "real_time", "step_ms": 20 },
     "cell_slots": "tactics-rules:quad",
+    "formation": "tactics-rules:rows",
     "start": { "area": "crypt", "entry": "stairs" },
     "party": { "min": 1, "max": 4 },
     "starting_party": ["ada", "brom"]

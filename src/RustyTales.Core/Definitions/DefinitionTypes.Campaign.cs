@@ -737,7 +737,7 @@ public static partial class DefinitionTypes
             new("sight_radius", new IntegerKind(), false, "Default positive sight radius in tiles (>= 1) for map Fog of War in areas without an explicit sight_radius or active lighting radius."),
             RustyTales.Core.Domains.Tactics.TacticsTypes.CellSlots("campaign"),
             new("clock", CampaignClockFieldKind, false, "The game clock: its fixed step, and the default mode, grid beat and cooldowns for areas without their own clock (\"turn\" or \"real_time\")."),
-            new("front_row_size", new IntegerKind(), false, "Optional count of front-row party positions (>= 1, e.g. 2 for a 2x2 EoB formation). When set, only members in positions 1..front_row_size may make on-map melee attacks; back-row members use ranged weapons or spells (use `reorder` to swap ranks)."),
+            RustyTales.Core.Domains.Tactics.TacticsFormations.CampaignField,
             new("import", new ObjectKind(
             [
                 new("allow_higher_level", new BooleanKind(), false, "If true, characters imported from the stable or external files may keep levels above 1 (up to max_level when set). Without it or when false, imported characters are scaled down to level 1."),

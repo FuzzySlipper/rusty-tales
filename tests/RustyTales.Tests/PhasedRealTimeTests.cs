@@ -105,6 +105,8 @@ public sealed class PhasedRealTimeTests
               { "type": "slot_layout", "id": "slots3", "name": "3 to a cell", "slots": [ { "id": "s1", "x": 0, "y": 0 }, { "id": "s2", "x": 0, "y": 0 }, { "id": "s3", "x": 0, "y": 0 } ] },
               { "type": "slot_layout", "id": "slots4", "name": "4 to a cell", "slots": [ { "id": "s1", "x": 0, "y": 0 }, { "id": "s2", "x": 0, "y": 0 }, { "id": "s3", "x": 0, "y": 0 }, { "id": "s4", "x": 0, "y": 0 } ] },
               { "type": "slot_layout", "id": "slots6", "name": "6 to a cell", "slots": [ { "id": "s1", "x": 0, "y": 0 }, { "id": "s2", "x": 0, "y": 0 }, { "id": "s3", "x": 0, "y": 0 }, { "id": "s4", "x": 0, "y": 0 }, { "id": "s5", "x": 0, "y": 0 }, { "id": "s6", "x": 0, "y": 0 } ] },
+              { "type": "formation", "id": "rows2", "name": "Two by two", "ranks": 2, "files": 2, "positions": [ { "id": "front-left", "rank": 0, "file": 0 }, { "id": "front-right", "rank": 0, "file": 1 }, { "id": "back-left", "rank": 1, "file": 0 }, { "id": "back-right", "rank": 1, "file": 1 } ] },
+              { "type": "formation", "id": "pair", "name": "A pair", "ranks": 1, "files": 2, "positions": [ { "id": "left", "rank": 0, "file": 0 }, { "id": "right", "rank": 0, "file": 1 } ] },
               { "type": "currency", "id": "gold", "name": "Gold" },
               { "type": "economy", "id": "standard", "sell_fraction": 0.5 },
               { "type": "derived", "id": "defense", "name": "Defense", "value": "10" },
@@ -385,7 +387,7 @@ public sealed class PhasedRealTimeTests
         Assert.Equal(TalesCli.Ok, TalesCli.Run(["schema", "campaign"], campOut, Rules.RepositoryRoot));
         string campText = campOut.ToString();
         Assert.Contains("clock", campText, StringComparison.Ordinal);
-        Assert.Contains("front_row_size", campText, StringComparison.Ordinal);
+        Assert.Contains("formation", campText, StringComparison.Ordinal);
 
         using TempModules badTick = new();
         WriteFixture(badTick.Root, campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 50 } """);
@@ -399,14 +401,14 @@ public sealed class PhasedRealTimeTests
         Assert.Contains(badAreaTickSet.Diagnostics, d => d.Rule == "area.clock" && d.Message.Contains("multiple of 20", StringComparison.Ordinal));
 
         using TempModules badFront = new();
-        WriteFixture(badFront.Root, campaignExtra: """ "front_row_size": 0 """);
+        WriteFixture(badFront.Root, campaignExtra: """ "formation": "phased-rules:pair" """);
         ModuleSet badFrontSet = ModuleLoader.Load(Path.Combine(badFront.Root, "phased-camp"), [badFront.Root]);
-        Assert.Contains(badFrontSet.Diagnostics, d => d.Rule == "campaign.front_row_size");
+        Assert.Contains(badFrontSet.Diagnostics, d => d.Rule == "formation.party" && d.Message.Contains("places for 2", StringComparison.Ordinal));
 
         using TempModules overridden = new();
         WriteFixture(
             overridden.Root,
-            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 700, "party_cooldown_ticks": 3 }, "front_row_size": 2 """,
+            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 700, "party_cooldown_ticks": 3 }, "formation": "phased-rules:rows2" """,
             areaExtra: """ "clock": { "mode": "real_time", "tick_ms": 440, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 4 } """);
         ModuleSet set = ModuleLoader.Load(Path.Combine(overridden.Root, "phased-camp"), [overridden.Root]);
         Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.ToString())));
@@ -416,7 +418,7 @@ public sealed class PhasedRealTimeTests
         Assert.Equal(440, clock.TickMs);
         Assert.Equal(2, clock.PartyCooldownTicks);
         Assert.Equal(4, clock.HostileCooldownTicks);
-        Assert.Equal(2, runner.FrontRowSize());
+        Assert.Equal([0, 0, 1, 1], runner.State.Party.Select(member => runner.FormationRank(member)!.Value).ToArray());
     }
 
     [Fact]
@@ -425,7 +427,7 @@ public sealed class PhasedRealTimeTests
         using TempModules scratch = new();
         WriteFixture(
             scratch.Root,
-            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 3 }, "front_row_size": 2 """,
+            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 3 }, "formation": "phased-rules:rows2" """,
             actorsJson: """
             [
               { "id": "goblin_1", "name": "Sewer Goblin", "at": [1, 0], "sprite": "phased-art:mob_sprite", "movement": "still", "monster": "phased-rules:goblin", "aggro_range": 4 }
@@ -454,7 +456,7 @@ public sealed class PhasedRealTimeTests
 
         // Back-row member 3 (Cora, melee-only) cannot melee from row 3.
         RefusedFact backRow = Assert.Single(runner.Execute("attack 3 goblin_1", DeterministicRandom.Shared).OfType<RefusedFact>());
-        Assert.Contains("back row", backRow.Reason, StringComparison.Ordinal);
+        Assert.Contains("rank 1 of the formation, not the front", backRow.Reason, StringComparison.Ordinal);
 
         // Back-row member 4 (Dax, bow) CAN attack adjacent target with ranged weapon!
         Assert.DoesNotContain(runner.Execute("attack 4 goblin_1", DeterministicRandom.Shared), f => f is RefusedFact);
@@ -474,7 +476,7 @@ public sealed class PhasedRealTimeTests
         using TempModules scratch = new();
         WriteFixture(
             scratch.Root,
-            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 4 }, "front_row_size": 2 """,
+            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 4 }, "formation": "phased-rules:rows2" """,
             actorsJson: """
             [
               { "id": "skel_archer", "name": "Skeleton Archer", "at": [3, 0], "sprite": "phased-art:mob_sprite", "movement": "still", "monster": "phased-rules:archer", "aggro_range": 5 }
@@ -534,7 +536,7 @@ public sealed class PhasedRealTimeTests
         using TempModules scratch = new();
         WriteFixture(
             scratch.Root,
-            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 4 }, "front_row_size": 2 """,
+            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 4 }, "formation": "phased-rules:rows2" """,
             actorsJson: """
             [
               { "id": "skel_archer", "name": "Skeleton Archer", "at": [3, 0], "sprite": "phased-art:mob_sprite", "movement": "still", "monster": "phased-rules:archer", "aggro_range": 5 }
@@ -600,7 +602,6 @@ public sealed class PhasedRealTimeTests
             Assert.Equal(500, clock["tickMs"]!.GetValue<int>());
             Assert.False(clock["paused"]!.GetValue<bool>());
             Assert.Equal(1, clock["elapsedTicks"]!.GetValue<long>());
-            Assert.Equal(2, clock["frontRowSize"]!.GetValue<int>());
 
             JsonArray party = Assert.IsType<JsonArray>(projection["party"]);
             Assert.Equal("front", party[0]!["row"]!.GetValue<string>());
@@ -667,7 +668,7 @@ public sealed class PhasedRealTimeTests
         using TempModules scratch = new();
         WriteFixture(
             scratch.Root,
-            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 4 }, "front_row_size": 2 """,
+            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 4 }, "formation": "phased-rules:rows2" """,
             actorsJson: """
             [
               { "id": "skel_archer", "name": "Skeleton Archer", "at": [3, 0], "sprite": "phased-art:mob_sprite", "movement": "still", "monster": "phased-rules:archer", "aggro_range": 5 }
@@ -797,7 +798,7 @@ public sealed class PhasedRealTimeTests
         using TempModules scratch = new();
         WriteFixture(
             scratch.Root,
-            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 4 }, "front_row_size": 2 """,
+            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 4 }, "formation": "phased-rules:rows2" """,
             actorsJson: """
             [
               { "id": "wild_archer", "name": "Wild Archer", "at": [3, 0], "sprite": "phased-art:mob_sprite", "movement": "still", "monster": "phased-rules:wild_archer", "aggro_range": 5 }
@@ -905,7 +906,7 @@ public sealed class PhasedRealTimeTests
         using TempModules scratch = new();
         WriteFixture(
             scratch.Root,
-            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 500, "party_cooldown_ticks": 1, "hostile_cooldown_ticks": 2 }, "front_row_size": 2 """,
+            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 500, "party_cooldown_ticks": 1, "hostile_cooldown_ticks": 2 }, "formation": "phased-rules:rows2" """,
             actorsJson: """
             [
               { "id": "goblin_1", "name": "Sewer Goblin", "at": [1, 0], "sprite": "phased-art:mob_sprite", "movement": "still", "monster": "phased-rules:goblin", "aggro_range": 4 }
@@ -988,7 +989,7 @@ public sealed class PhasedRealTimeTests
         using TempModules scratch = new();
         WriteFixture(
             scratch.Root,
-            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 6 }, "front_row_size": 2 """,
+            campaignExtra: """ "clock": { "mode": "real_time", "tick_ms": 500, "party_cooldown_ticks": 2, "hostile_cooldown_ticks": 6 }, "formation": "phased-rules:rows2" """,
             actorsJson: """
             [
               { "id": "skel_archer", "name": "Skeleton Archer", "at": [3, 0], "sprite": "phased-art:mob_sprite", "movement": "still", "monster": "phased-rules:archer", "aggro_range": 5 }

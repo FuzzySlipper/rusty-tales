@@ -301,6 +301,7 @@ internal sealed partial class TacticalWorld
         RunningAction running = state.Action!;
         state.Action = null;
         _context.Emit(new ActionInterruptedFact(Setup.Area.QualifiedId, actor.Body.Id, actor.Id, actor.Name, action.Id, action.Name, running.PhaseName, cause, by, NowMs));
+        FormationCutShort(actor, action);
     }
 
     private (Actor, ActorState)? NextTransition(long endMs)
@@ -382,6 +383,8 @@ internal sealed partial class TacticalWorld
             {
                 Strike(actor, action, running);
             }
+
+            FormationEffect(actor, action);
         }
     }
 

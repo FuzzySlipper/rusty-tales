@@ -585,10 +585,11 @@ and `TacticalWorld.Projectiles.cs`).
   (widening a cell each side per cell ahead), out to `range`. It reaches
   foes by default (`hits: "any"` for every body). With `sight`, a body
   behind a wall or a body that `blocks` sight is out of reach.
-- `ranks` is how many ranks of the party may take it; `RankOf` puts the
-  first `front_row_size` members in rank 0 and the rest in rank 1, and a hit
-  on the party strikes its first standing front-rank member (`StruckMember`).
-  Formations will replace both.
+- `ranks` is how many ranks of the party may take it (`RankOf`: the rank
+  the member holds in the campaign's formation, the front without one). A
+  hit on the party strikes the member who screens the approach it comes
+  from (`StruckMember`, below), the first standing member without a
+  formation.
 - `select` is the data policy (`nearest`, `farthest`, `centre`); the
   `tactics.select_target` hook may pick another candidate, and an answer
   that isn't a candidate falls back to the policy. `act ... at <body>` names
@@ -617,8 +618,43 @@ and `TacticalWorld.Projectiles.cs`).
   step and pushes it in the same clock step, so a renderer gets
   `body_cancelled` and the knockback's `body_motion` together.
 
+The party formation (`TacticsFormations.cs`, `TacticalWorld.Formation.cs`)
+is optional: a campaign names a `formation` (ranks × files of named
+positions, each with the approaches it `screens`, `roles`, `fixed`, a `fill`
+order and a `change` timed action), and a campaign without one, such as a
+single avatar, has no ranks and none of this.
+
+- `FormationState` and `FormationSection` (the `formation` save section) hold
+  the committed positions by member, an open draft and a re-forming in
+  progress (its action, moves and who is in place). Members without a saved
+  position take free ones in `fill` order.
+- The `formation` command shows the committed formation; `formation place
+  <member> <position>` plans in a draft (trading places, never moving a
+  `fixed` position's holder), `preview` and `cancel` show and drop it, and
+  `execute` re-forms: in a tactical area each mover runs the `change` action,
+  and the moves commit together when the last mover reaches its effect; one
+  cut short cancels them all. Elsewhere, or without `change`, it commits at
+  once.
+- Coverage asks the read-only `tactics.screen` hook point (`FormationHooks`)
+  for each of the twelve approaches (four sectors, three lanes each) with
+  the living candidates nearest that side first; the data hook takes the
+  first, and a module's script or C# hook may pick another or answer null
+  (exposed), as Rifles' commander and exposure tie-breaks do.
+- A hit on the party body comes from an approach: the sector its source
+  (the striking body, or the cell a projectile entered from) lies in,
+  relative to the party's facing, and the lane beside it. The member who
+  screens that approach is struck; an exposed approach lets the blow through
+  to the standing member nearest that side.
+- A targeted action's `ranks` and on-map melee in a real-time campaign
+  (`CampaignRunner.CanMemberMeleeOnMap`, which needs the front rank) read
+  the formation's ranks; without a formation every member is in front.
+- Facts: `formation` (positions, coverage, exposed approaches, a draft's
+  moves) and `formation_change` (started, done, cancelled). The `formation`
+  projection slice is the formation fact for the current draft or formation.
+
 The fixture modules are in `tests/RustyTales.Tests/Fixtures/tactics/`.
-`TacticsMovementTests`, `TacticsActionTests` and `TacticsTargetingTests`
+`TacticsMovementTests`, `TacticsActionTests`, `TacticsTargetingTests` and
+`TacticsFormationTests`
 cover them.
 
 ### The game clock

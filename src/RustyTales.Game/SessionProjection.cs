@@ -167,7 +167,6 @@ internal static partial class SessionProjection
             AreaLighting lighting = runner.Lighting.EvaluateLighting();
             AreaMapVisibility mapVisibility = runner.Lighting.EvaluateMapVisibility(state.Area, lighting);
             AreaClock clock = runner.EvaluateClock(state.Area);
-            int? frontRowSize = runner.FrontRowSize();
             projection["map"] = runner.Lighting.RenderPlayerMap(mapVisibility);
             projection["mapFog"] = MapFog(runner, mapVisibility);
             if (runner.Lighting.RenderPlayerTerrainMap(mapVisibility) is PlayerTerrainMap terrainMap)
@@ -203,7 +202,6 @@ internal static partial class SessionProjection
                 ["paused"] = session.ClockPaused,
                 ["held"] = new JsonArray(runner.HeldInputs.Order(StringComparer.Ordinal).Select(input => (JsonNode)input).ToArray()),
                 ["elapsedTicks"] = state.ElapsedTicks,
-                ["frontRowSize"] = frontRowSize,
             };
             projection["projectiles"] = new JsonArray(runner.ProjectilesInArea(state.Area)
                 .Where(proj => !runner.IsDarkAtParty()
@@ -462,9 +460,10 @@ internal static partial class SessionProjection
                 JsonObject m = Member(session.Rules!, character, imageUrl, runner);
                 m["cooldown"] = state.CooldownOf(character);
                 m["maxCooldown"] = clock.IsRealTime ? clock.PartyCooldownTicks : 0;
-                if (frontRowSize is int front)
+                if (runner.FormationRank(character) is int rank)
                 {
-                    m["row"] = index < front ? "front" : "back";
+                    m["row"] = rank == 0 ? "front" : "back";
+                    m["rank"] = rank;
                 }
 
                 return (JsonNode)m;

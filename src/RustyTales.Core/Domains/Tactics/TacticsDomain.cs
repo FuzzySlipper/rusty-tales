@@ -27,7 +27,7 @@ public sealed class TacticsDomain : ITalesDomain
 
     public string Id => "tactics";
 
-    public string Description => "Real-time tactics on the grid: bodies with timed steps, turns and dodges, reserved destination cells, facing, slot layouts for shared cells and knockback; actors' timed actions with windup, commit, effect and recovery, cooldowns, interrupts and follow-ups.";
+    public string Description => "Real-time tactics on the grid: bodies with timed steps, turns and dodges, reserved destination cells, facing, slot layouts for shared cells and knockback; actors' timed actions with windup, commit, effect and recovery, cooldowns, interrupts and follow-ups; the party's formation, with its screens, drafts and timed re-forming.";
 
     /// <summary>
     /// Binds each running action a save read to the item copy in the equipment slot it
@@ -88,6 +88,7 @@ public sealed class TacticsDomain : ITalesDomain
         domain.Hook(TacticsHooks.FollowUp, "tactics.follow_up.data", "The action's data: the first ready follow-up, in the order follow_ups lists them.", (_, query) => new FollowUpAnswer(query.Ready.Count > 0 ? query.Ready[0] : null));
         domain.ProjectionSlice(new ProjectionSlice("tactics", context => Project(CampaignContext.Of(context))));
         TacticsTargeting.Register(domain);
+        TacticsFormations.Register(domain);
     }
 
     private static JsonNode? Project(CampaignContext context)

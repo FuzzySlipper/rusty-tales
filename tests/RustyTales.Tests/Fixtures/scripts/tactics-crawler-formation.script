@@ -1,0 +1,27 @@
+# The two-row formation: Ada and Brom start in front; a draft moves Brom back,
+# the preview shows what that leaves exposed, and re-forming runs as a timed
+# action Brom is busy with; a loose stone cuts a second re-forming short, and
+# the party keeps its formation.
+formation
+formation preview
+formation place brom back-left
+formation place ada back-right
+formation place ada front-left
+formation preview
+formation execute
+act bash brom
+wait 300ms
+formation
+wait 400ms
+formation
+formation place brom front-right
+formation execute
+wait 100ms
+formation execute
+strafe right
+wait 400ms
+formation
+formation place brom 9
+formation place brom front-right
+formation cancel
+formation preview

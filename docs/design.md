@@ -793,7 +793,8 @@ behavior trace. It also offers the `set_variable` operation, which sets a
 campaign variable with its variable fact.
 
 A tactical domain fills its decision points the same way: an interrupt
-decision (`tactics.interrupt`), a follow-up choice (`tactics.follow_up`), a
+decision (`tactics.interrupt`), a follow-up choice (`tactics.follow_up`), who
+screens an approach to the party formation (`tactics.screen`), a
 targeting tie-break or an AI guard is a hook point, asked at the point the
 C# rule would decide, with that rule registered as the last answer. The
 contract doesn't change when a script or a baked domain starts answering.
@@ -1098,6 +1099,16 @@ host chunks it. The Game feeds the clock the Engine's admitted steps; `tales
 play` feeds it `wait <duration>` (`tick [n]` runs to the next grid beat), and
 `pause`, `resume`, `hold <input>` and `release` work the same in both. A
 command applies at the step boundary the clock has reached.
+
+Outside turn-based combat, a campaign may name a party `formation`: a grid of
+ranks and files whose positions screen approaches to the party. Members hold
+positions, a draft is planned apart from the committed formation (`formation
+place`, `preview`, `cancel`) and `formation execute` re-forms the party, in a
+tactical area as a timed action each mover runs. Ranks gate what a member may
+do (a timed action's `ranks`; on-map melee needs the front rank), and who
+screens an approach is a hook point. A campaign without one (a single
+avatar, a party that never ranks up) has no ranks; the combat definition's
+own `front_row_size` is a different, turn-based rule.
 
 Core holds one mutable owner per domain: party and characters, the campaign
 position and variables, the active event, and the active combat. Commands in
