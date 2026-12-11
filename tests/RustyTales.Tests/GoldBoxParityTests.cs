@@ -731,9 +731,23 @@ public sealed class GoldBoxParityTests
         ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "bad-gb"), [modules.Root]);
         Assert.False(set.IsValid);
         Assert.Contains(set.Diagnostics, d => d.Rule == "economy.exchange");
-        Assert.Contains(set.Diagnostics, d => d.Rule == "event.pay" && d.Message.Contains("must request"));
-        Assert.Contains(set.Diagnostics, d => d.Rule == "event.pay" && d.Message.Contains("both"));
-        Assert.Contains(set.Diagnostics, d => d.Rule == "event.pay" && d.JsonPath?.EndsWith(".count") == true);
+
+        // The choices domain checks pay events in a set that is otherwise sound.
+        modules.Write("bad-gb/bad.json", """
+        [
+          { "type": "campaign", "id": "main", "name": "Camp", "start": { "area": "camp", "entry": "start" }, "party": { "min": 1, "max": 6 } },
+          { "type": "area", "id": "camp", "name": "Camp", "map": ["+--+", "|  |", "+--+"], "entries": { "start": { "at": [0, 0], "facing": "north" } } },
+          { "type": "event", "id": "empty_pay", "kind": "pay", "member": "party" },
+          { "type": "event", "id": "bad_pay_pair", "kind": "pay", "currency": "rules:gp", "count": "2" },
+          { "type": "event", "id": "bad_pay_member", "kind": "pay", "member": 0, "item": "rules:token" }
+        ]
+        """);
+        ModuleSet pay = ModuleLoader.Load(Path.Combine(modules.Root, "bad-gb"), [modules.Root]);
+        Assert.All(pay.Diagnostics, d => Assert.Equal("event.pay", d.Rule));
+        Assert.Contains(pay.Diagnostics, d => d.JsonPath == "$[2]" && d.Message.Contains("must request"));
+        Assert.Contains(pay.Diagnostics, d => d.JsonPath == "$[3]" && d.Message.Contains("both"));
+        Assert.Contains(pay.Diagnostics, d => d.JsonPath == "$[3].count");
+        Assert.Contains(pay.Diagnostics, d => d.JsonPath == "$[4].member");
 
         // The rest domain checks a set that is otherwise sound.
         modules.Write("bad-gb/bad.json", """

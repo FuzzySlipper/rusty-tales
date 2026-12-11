@@ -4,6 +4,7 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Modules;
 using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains;
@@ -94,6 +95,45 @@ public sealed class ChoicesDomain : ITalesDomain
         domain.Fact("menu", "A menu's text and the options offered, numbered as choose takes them.");
         domain.Fact("chose", "The option or member the player chose.");
         domain.Fact("pay", "A payment made, or refused for want of the money or items.");
+        domain.SetCheck("event.pay", CheckPayments);
+    }
+
+    private static void CheckPayments(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
+    {
+        RuleSet rules = CampaignContext.RulesOf(definitions);
+        foreach (Definition definition in rules.OfType(DefinitionTypes.Event).Where(evt => evt.Json.GetProperty("kind").GetString() == Pay.Name))
+        {
+            void Error(string path, string message)
+            {
+                (string module, string file, string jsonPath) = definition.DiagnosticLocation(path);
+                report(new ModuleDiagnostic("event.pay", message, module, file, jsonPath));
+            }
+
+            JsonElement json = definition.Json;
+            if (json.TryGetProperty("member", out JsonElement member) && member.ValueKind == JsonValueKind.Number && member.GetInt32() < 1)
+            {
+                Error("$.member", "A pay event member number must be a positive whole number.");
+            }
+
+            bool hasCurrency = json.TryGetProperty("currency", out _);
+            bool hasAmount = json.TryGetProperty("amount", out _);
+            bool hasItem = json.TryGetProperty("item", out _);
+            bool hasCount = json.TryGetProperty("count", out _);
+            if (hasCurrency != hasAmount)
+            {
+                Error("$", "A pay event needs both \"currency\" and \"amount\", or neither.");
+            }
+
+            if (hasCount && !hasItem)
+            {
+                Error("$.count", "count requires item on a pay event.");
+            }
+
+            if (!hasCurrency && !hasItem)
+            {
+                Error("$", "A pay event must request a currency+amount, an item, or both.");
+            }
+        }
     }
 
     private static IDefinition? RunMenu(DomainContext context, IDefinition evt)

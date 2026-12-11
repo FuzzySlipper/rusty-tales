@@ -1714,9 +1714,6 @@ public sealed partial class RuleSetBuilder
                 }
 
                 break;
-            case "pay":
-                CheckPayEvent(definition);
-                break;
             case "temple":
                 CheckTempleEvent(definition);
                 break;
@@ -2568,34 +2565,6 @@ public sealed partial class RuleSetBuilder
             {
                 Error(definition, "event.perception", $"$.{field}", $"{field} must be nonempty text.");
             }
-        }
-    }
-
-    private void CheckPayEvent(Definition definition)
-    {
-        JsonElement json = definition.Json;
-        if (json.TryGetProperty("member", out JsonElement memberEl) && memberEl.ValueKind == JsonValueKind.Number && memberEl.GetInt32() < 1)
-        {
-            Error(definition, "event.pay", "$.member", "A pay event member number must be a positive whole number.");
-        }
-
-        bool hasCurrency = json.TryGetProperty("currency", out _);
-        bool hasAmount = json.TryGetProperty("amount", out _);
-        bool hasItem = json.TryGetProperty("item", out _);
-        bool hasCount = json.TryGetProperty("count", out _);
-        if (hasCurrency != hasAmount)
-        {
-            Error(definition, "event.pay", "$", "A pay event needs both \"currency\" and \"amount\", or neither.");
-        }
-
-        if (hasCount && !hasItem)
-        {
-            Error(definition, "event.pay", "$.count", "count requires item on a pay event.");
-        }
-
-        if (!hasCurrency && !hasItem)
-        {
-            Error(definition, "event.pay", "$", "A pay event must request a currency+amount, an item, or both.");
         }
     }
 
