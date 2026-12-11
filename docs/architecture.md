@@ -807,8 +807,9 @@ Bodies have members (`TacticsMembers.cs`, `TacticalWorld.Members.cs`).
   is its saved `defeated` (`CampaignRunner.SettleTacticalMember`).
 - A member that falls has its action cut short (`down`). When every member
   is down the body is defeated: it leaves the area, its ID goes into the
-  section's `defeated` list so it is never placed again, and its placement's
-  `on_defeat` event runs. When the party's last member falls the campaign's
+  section's `defeated` list so it is never placed again, the party is paid
+  its members' monsters' `xp` and `loot_table` (`CampaignRunner.PayTacticalSpoils`),
+  and its placement's `on_defeat` event runs. When the party's last member falls the campaign's
   wipe policy runs (`CampaignRunner.HandleOnMapPartyDefeat`), else the game
   ends, and the moment's actions and shots stop there (`TacticalWorld.Over`).
 - A behavior's act is started by the first standing, idle member, so a

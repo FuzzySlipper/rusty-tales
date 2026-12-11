@@ -113,6 +113,29 @@ public sealed partial class CampaignRunner
     }
 
     /// <summary>
+    /// The spoils of a defeated tactical body, one monster per member it had: each monster's
+    /// <c>xp</c>, shared among the party members still standing as a won fight's is, then each
+    /// one's <c>loot_table</c>, rolled once per member.
+    /// </summary>
+    internal void PayTacticalSpoils(IReadOnlyList<Definition> monsters, DiceRoller dice, List<PlayFact> facts)
+    {
+        List<bool> standing = _state.Party.Select(member => !member.Durable.Defeated).ToList();
+        foreach (IGrouping<Definition, Definition> kind in monsters.GroupBy(monster => monster))
+        {
+            if (kind.Key.Json.TryGetProperty("xp", out System.Text.Json.JsonElement xp) && xp.GetDecimal() * kind.Count() is decimal total && total > 0)
+            {
+                Award(kind.Key, "$.xp", total, false, standing, dice, facts);
+            }
+        }
+
+        List<Definition> tables = monsters
+            .Where(monster => monster.Json.TryGetProperty("loot_table", out _))
+            .Select(monster => _rules.Reference(monster, "$.loot_table"))
+            .ToList();
+        RollLootTables(tables, dice, facts);
+    }
+
+    /// <summary>
     /// Whether party <paramref name="member"/> is down in a tactical area: the combat definition's
     /// defeated rule holds for it (the ruleset's first combat), else its first track is 0 or less.
     /// Settled after tactical operations run on it, so a tactical heal stands it up; returns whether it newly went down.

@@ -45,6 +45,7 @@ seed 1
   Brigand 2 loses 2 hit points (0 left).
   Brigand 2 of Brigands is down at 1500 ms.
   Brigands is defeated at [2, 1] at 1500 ms.
+  Experience: Hale 5, Pike 5, Rook 5.
   Hale's Spear: recovery (1550-1800 ms).
   Hale finishes Spear at 1800 ms.
 > members

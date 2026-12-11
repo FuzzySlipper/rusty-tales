@@ -153,8 +153,8 @@ internal sealed partial class TacticalWorld
 
     /// <summary>
     /// Every member of <paramref name="body"/> is down: it leaves the area for good (its
-    /// motion, actions and what it remembered go with it, and it is never placed again), then
-    /// its placement's on_defeat event runs.
+    /// motion, actions and what it remembered go with it, and it is never placed again), the
+    /// party is paid its members' monsters' xp and loot, then its placement's on_defeat event runs.
     /// </summary>
     private void Defeat(TacticalBody body)
     {
@@ -168,6 +168,7 @@ internal sealed partial class TacticalWorld
 
         defeated.Add(body.Id);
         _context.Emit(new BodyDefeatedFact(Area.QualifiedId, body.Id, placement.Name, body.X, body.Y, NowMs));
+        _context.PaySpoils(placement.Members.Select(member => (Definition)member.Monster).ToList());
         if (placement.OnDefeat is IDefinition onDefeat)
         {
             _context.RunChain((Definition)onDefeat);

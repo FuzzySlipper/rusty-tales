@@ -123,7 +123,7 @@ public static partial class DefinitionTypes
                 new("chance", new NumberKind(), true, "Probability from 0 to 1 that the partner group appears."),
                 new("row", new IntegerKind(), false, "The line (1 the leading line, at least 1) the partner group stands on in a fight on boards (see the combat's board_width)."),
             ]), false, "Optional probabilistic follow-on monster group rolled when this monster spawns in an encounter (chained up to 3 partner groups per entry)."),
-            new("loot_table", new ReferenceKind("loot-table"), false, "Optional reusable weighted loot table rolled when this monster is defeated in combat (or deferred to a post-combat chest when the combat event sets defer_loot: true)."),
+            new("loot_table", new ReferenceKind("loot-table"), false, "Optional reusable weighted loot table rolled when this monster is defeated in combat or as a tactical body's member (or deferred to a post-combat chest when the combat event sets defer_loot: true)."),
             new("xp", new IntegerKind(), true, "Experience for defeating it."),
         ],
         """

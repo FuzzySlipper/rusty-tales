@@ -53,6 +53,7 @@ seed 1
   Ghoul loses 2 hit points (0 left).
   Ghoul is down at 1700 ms.
   Ghoul is defeated at [4, 0] at 1700 ms.
+  Experience: Ada 7, Brom 7.
   The ghoul crumbles into the grave dirt.
 > members
   Members at 2000 ms:
@@ -171,6 +172,7 @@ seed 1
   Tomb rat 3's Gnaw is cut short in its windup at 5740 ms (down).
   Tomb rat 3 of Rat pack is down at 5740 ms.
   Rat pack is defeated at [3, 0] at 5740 ms.
+  Experience: Ada 3, Brom 3.
   Brom's Spear: recovery (5790-6040 ms).
   Brom finishes Spear at 6040 ms.
 > members

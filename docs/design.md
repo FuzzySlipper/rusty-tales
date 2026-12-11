@@ -1153,7 +1153,9 @@ a body of several, each its own actor with its own timeline, and a body with
 no members (a thicket, a cart) acts as itself and has nothing a hit can hurt.
 A member is down when the combat's defeated rule holds for it after a hit
 (a party member too, and tactical operations that heal it stand it up); when
-the last is down the body is defeated: it leaves the area for good and its
+the last is down the body is defeated: it leaves the area for good, the party
+is paid each member's monster's `xp` (shared among the members standing, as a
+won fight's is) and its `loot_table` (rolled once per member), and its
 `on_defeat` event runs. When the last party member is down the party is
 defeated as in any fight: the campaign's `wipe` policy strands it and sends it
 on, else the game ends. One behavior drives a group (one mind), and its

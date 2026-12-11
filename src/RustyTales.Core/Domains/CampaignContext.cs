@@ -51,6 +51,9 @@ public sealed class CampaignContext(CampaignRunner runner, DiceRoller? dice, Lis
     /// </summary>
     public bool RunOperations(Definition owner, string path, Character member, int? itemSlot) => runner.TacticalOperations(owner, path, member, itemSlot, Dice, FactList);
 
+    /// <summary>Pays a defeated body's spoils for its members' <paramref name="monsters"/>: their xp to the party members standing, then their loot tables.</summary>
+    public void PaySpoils(IReadOnlyList<Definition> monsters) => runner.PayTacticalSpoils(monsters, Dice, FactList);
+
     /// <summary>The whole party is down: the campaign's wipe policy strands it and sends it on, else the game ends.</summary>
     public void DefeatParty() => runner.HandleOnMapPartyDefeat(Dice, FactList);
 

@@ -86,6 +86,7 @@ public sealed class RealTimeClockTests
         string? campaignExtra = null,
         string? areaExtra = null,
         bool archer = false,
+        string? archerMembers = null,
         string? extraRulesJson = null,
         string? h4Class = null,
         string? h4Equipment = null,
@@ -289,7 +290,9 @@ public sealed class RealTimeClockTests
         string campProps = string.IsNullOrWhiteSpace(campaignExtra) ? "" : $"\n    {campaignExtra.Trim().TrimEnd(',')},";
         string areaProps = string.IsNullOrWhiteSpace(areaExtra) ? "" : $"\n    {areaExtra.Trim().TrimEnd(',')},";
         string archerBody = archer
-            ? """, { "id": "skel_archer", "body": "phased-rules:archer", "at": [3, 0], "facing": "west", "members": [ { "monster": "phased-rules:archer" } ], "behavior": "phased-rules:sniper" }"""
+            ? """, { "id": "skel_archer", "body": "phased-rules:archer", "at": [3, 0], "facing": "west", "members": """
+                + (archerMembers ?? """[ { "monster": "phased-rules:archer" } ]""")
+                + """, "behavior": "phased-rules:sniper" }"""
             : "";
         string h4ClassRef = h4Class ?? "phased-rules:fighter";
         string h4Equip = h4Equipment ?? """["phased-rules:bow"]""";

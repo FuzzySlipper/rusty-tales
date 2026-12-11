@@ -37,6 +37,7 @@ seed 1
   Bandit loses 2 hit points (0 left).
   Bandit is down at 600 ms.
   Bandit is defeated at [3, 1] at 600 ms.
+  Experience: Hale 3, Pike 3, Rook 3.
   The bandit's purse spills a handful of coins.
   Hale finishes Javelin at 650 ms.
   Pike finishes Javelin at 650 ms.
@@ -146,6 +147,7 @@ seed 1
   Brigand 3's Cudgel is cut short in its windup at 5740 ms (down).
   Brigand 3 of Brigands is down at 5740 ms.
   Brigands is defeated at [5, 1] at 5740 ms.
+  Experience: Hale 5, Pike 5, Rook 5.
   Rook's Spear: recovery (5790-6040 ms).
   Rook finishes Spear at 6040 ms.
 > members
