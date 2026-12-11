@@ -43,6 +43,9 @@ public sealed class TacticalFigures : IDisposable
     private readonly Dictionary<string, Drawn> _bodies = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Body, string Actor), List<CombatChoreography.PlayedFx>> _actorFx = [];
     private readonly List<Pending> _pending = [];
+
+    /// <summary>The lunge tweens an action started, by (body, actor), so cutting it short ends them.</summary>
+    private readonly Dictionary<(string Body, string Actor), List<TweenHandle>> _lunges = [];
     private readonly List<(ulong ObjectId, Vector3 Offset, float Seconds, float Elapsed)> _pendingShots = [];
     private readonly List<IDisposable> _retired = [];
     private readonly List<TweenReadout> _started = [];
@@ -71,6 +74,9 @@ public sealed class TacticalFigures : IDisposable
 
     /// <summary>The tweens the last <see cref="StartTweens"/> started, as the Engine read them back.</summary>
     public IReadOnlyList<TweenReadout> Started => _started;
+
+    /// <summary>How many action FX are playing and how many of their decals show, for checks.</summary>
+    public (int Playing, int Decals) FxShowing => (_fx.TransientCount, _fx.ActiveDecalCount);
 
     /// <summary>The figure drawing the body <paramref name="id"/>, if it shows.</summary>
     public IFigure? FigureOf(string id) => _bodies.TryGetValue(id, out Drawn? drawn) ? drawn.Figure : null;
@@ -311,7 +317,18 @@ public sealed class TacticalFigures : IDisposable
                 segments.Add(TweenSegment.Move(lunge, Vector3.Zero, pending.Seconds - reach, TweenEasingKind.QuadInOut).At(reach));
                 foreach (ulong objectId in figure.Objects)
                 {
-                    _started.Add(_engine.Tween.Start(new TweenStartRequest(objectId, segments.ToArray(), ReadOnlyMemory<TweenMarker>.Empty, 1, false, false, TweenClock.World, TweenStart.Layer, pending.Elapsed)));
+                    TweenReadout started = _engine.Tween.Start(new TweenStartRequest(objectId, segments.ToArray(), ReadOnlyMemory<TweenMarker>.Empty, 1, false, false, TweenClock.World, TweenStart.Layer, pending.Elapsed));
+                    _started.Add(started);
+                    if (pending.Owner is (string, string) owner)
+                    {
+                        if (!_lunges.TryGetValue(owner, out List<TweenHandle>? handles))
+                        {
+                            handles = [];
+                            _lunges[owner] = handles;
+                        }
+
+                        handles.Add(started.Tween);
+                    }
                 }
 
                 continue;
@@ -362,13 +379,11 @@ public sealed class TacticalFigures : IDisposable
             drawn.Figure.Retire(_retired);
         }
 
-        foreach (List<CombatChoreography.PlayedFx> played in _actorFx.Values)
-        {
-            played.ForEach(_fx.Stop);
-        }
-
+        // Everything the area's actions played goes with it: phase FX, hits and their decals.
+        _fx.Reset();
         _bodies.Clear();
         _actorFx.Clear();
+        _lunges.Clear();
         _pending.Clear();
         _shots.Clear();
         _pendingShots.Clear();
@@ -503,7 +518,7 @@ public sealed class TacticalFigures : IDisposable
 
         if (drawn is not null && beat.TryGetProperty("lunge", out JsonElement lungeEl) && lungeEl.GetDouble() > 0)
         {
-            _pending.Add(new Pending(drawn, default, default, MathF.Max(seconds, 0.2f), elapsed, TweenEasing.Linear, facing * (float)lungeEl.GetDouble()));
+            _pending.Add(new Pending(drawn, default, default, MathF.Max(seconds, 0.2f), elapsed, TweenEasing.Linear, facing * (float)lungeEl.GetDouble(), (phase.Body, phase.Actor)));
         }
     }
 
@@ -543,6 +558,19 @@ public sealed class TacticalFigures : IDisposable
             played.ForEach(_fx.Stop);
         }
 
+        // Its lunge ends with it: one not started yet is dropped, one under way is cancelled.
+        _pending.RemoveAll(pending => pending.Owner == (body, actor));
+        if (_lunges.Remove((body, actor), out List<TweenHandle>? lunges))
+        {
+            foreach (TweenHandle lunge in lunges)
+            {
+                if (_engine.Tween.Read(lunge).State is TweenState.Playing or TweenState.Paused)
+                {
+                    _engine.Tween.Control(new TweenControlRequest(lunge, TweenControl.Cancel));
+                }
+            }
+        }
+
         if (_bodies.TryGetValue(body, out Drawn? drawn))
         {
             drawn.Stand("idle");
@@ -572,6 +600,6 @@ public sealed class TacticalFigures : IDisposable
         public Vector3 Facing { get; set; } = Vector3.UnitZ;
     }
 
-    /// <summary>A tween to start after the publish: a move from <paramref name="From"/> to <paramref name="To"/>, or a lunge layered over it.</summary>
-    private sealed record Pending(Drawn Body, Pose From, Pose To, float Seconds, float Elapsed, TweenEasing Easing, Vector3? Lunge);
+    /// <summary>A tween to start after the publish: a move from <paramref name="From"/> to <paramref name="To"/>, or a lunge layered over it by the action <paramref name="Owner"/>.</summary>
+    private sealed record Pending(Drawn Body, Pose From, Pose To, float Seconds, float Elapsed, TweenEasing Easing, Vector3? Lunge, (string Body, string Actor)? Owner = null);
 }

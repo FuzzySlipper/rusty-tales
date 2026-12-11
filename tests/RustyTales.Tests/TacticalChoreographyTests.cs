@@ -119,8 +119,20 @@ public sealed class TacticalChoreographyTests
     public void AStepInTheGalleryStartsAWorldTweenOverItsLength()
     {
         using TempModules scratch = new();
-        List<string> containers = new[] { "wizardry-rules", "wizardry-art", "wizardry-delve" }
-            .Select(id => EngineContentTests.Pack(Path.Combine(ModulesRoot, id), scratch))
+        // A copy of the delve whose smash leans in as it winds up, and whose bolt leaves a
+        // decal that stays while the area shows, so cutting short and leaving can be checked.
+        string delve = Path.Combine(scratch.Root, "wizardry-delve");
+        CopyDirectory(Path.Combine(ModulesRoot, "wizardry-delve"), delve);
+        string gallery = File.ReadAllText(Path.Combine(delve, "gallery.json"));
+        gallery = gallery
+            .Replace("\"windup\": { \"fx\": \"wizardry-art:smite_cast\", \"socket\": \"hand_r\" },\n    \"commit\": { \"lunge\": 0.3 }",
+                "\"windup\": { \"fx\": \"wizardry-art:smite_cast\", \"socket\": \"hand_r\", \"lunge\": 0.2 },\n    \"commit\": { \"lunge\": 0.3 }", StringComparison.Ordinal)
+            .Replace("\"hit\": { \"fx\": \"wizardry-art:melee_hit_sparks\" }", "\"hit\": { \"fx\": \"wizardry-art:smite_impact\", \"decal_duration\": 0 }", StringComparison.Ordinal);
+        Assert.Contains("\"lunge\": 0.2", gallery);
+        Assert.Contains("smite_impact", gallery);
+        File.WriteAllText(Path.Combine(delve, "gallery.json"), gallery);
+        List<string> containers = new[] { Path.Combine(ModulesRoot, "wizardry-rules"), Path.Combine(ModulesRoot, "wizardry-art"), delve }
+            .Select(path => EngineContentTests.Pack(path, scratch))
             .ToList();
         using EngineTestHost host = EngineTestHost.Create(new EngineTestHostOptions
         {
@@ -164,9 +176,19 @@ public sealed class TacticalChoreographyTests
             Assert.InRange(tween.TotalSeconds, 0.69, 0.71);
             Assert.Equal(TweenState.Playing, engine.Tween.Read(tween.Tween).State);
 
-            // A smash's phases are reported for the scene, and cutting it short ends its windup FX.
+            // The smash leans in over its windup, layered over the step; cutting it short ends the lean.
             session.Execute(engine, "act smash warden");
             Update(1);
+            TweenReadout lunge = Assert.Single(view.Tactical.Started, started => warden.Objects.Contains(started.ObjectId));
+            Assert.InRange(lunge.TotalSeconds, 0.69, 0.71);
+            Assert.Equal(TweenState.Playing, engine.Tween.Read(lunge.Tween).State);
+            session.Execute(engine, "interrupt warden");
+            Update(1);
+            Assert.Empty(view.Tactical.Started);
+            Assert.Equal(TweenState.Ended, engine.Tween.Read(lunge.Tween).State);
+
+            // A smash started and cut short within one update never leans at all.
+            session.Execute(engine, "act smash warden");
             session.Execute(engine, "interrupt warden");
             Update(1);
             Assert.Empty(view.Tactical.Started);
@@ -180,7 +202,29 @@ public sealed class TacticalChoreographyTests
             Assert.Equal(TweenState.Playing, engine.Tween.Read(shot.Tween).State);
             double cells = shot.TotalSeconds / 0.18;
             Assert.InRange(cells - Math.Round(cells), -0.01, 0.01);
+
+            // It strikes the party: the hit plays, and leaves its decal for as long as the area shows.
+            Update(16);
+            Assert.Contains(session.Log, line => line.Contains("strikes Roland", StringComparison.Ordinal));
+            Assert.True(view.Tactical.FxShowing.Playing > 0);
+            Assert.True(view.Tactical.FxShowing.Decals > 0);
+
+            // Climbing back to the ossuary takes all of it away. (Only Show: the ossuary's
+            // prefab sprites advance only inside a product update, which this host doesn't run.)
+            session.Execute(engine, "interact");
+            view.Show(session);
+            Assert.Equal((0, 0), view.Tactical.FxShowing);
         });
+    }
+
+    private static void CopyDirectory(string from, string to)
+    {
+        foreach (string file in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
+        {
+            string target = Path.Combine(to, Path.GetRelativePath(from, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(file, target);
+        }
     }
 
     private static void WriteCampaign(TempModules temp, string definitions)
