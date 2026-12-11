@@ -623,7 +623,7 @@ internal static partial class SessionProjection
         {
             ["encounter"] = pending.Encounter.Name,
             ["presentation"] = presentation,
-            ["frontRowSize"] = CombatRunner.FrontRowSize(pending.Combat),
+            ["boardWidth"] = CombatRunner.BoardWidth(pending.Combat),
             ["field"] = new JsonObject
             {
                 ["width"] = fieldWidth,
@@ -926,6 +926,7 @@ internal static partial class SessionProjection
             ["side"] = member.Side,
             ["group"] = member.Group,
             ["row"] = member.Row,
+            ["depth"] = member.Depth,
             ["identified"] = member.Identified,
             ["summoned"] = member.Summoned,
             ["partyIndex"] = partyIndex,
@@ -1019,7 +1020,7 @@ internal static partial class SessionProjection
             ["targets"] = new JsonArray(choice.Targets.Select(target => new JsonObject
             {
                 ["id"] = target.Id, ["name"] = target.Name, ["side"] = target.Side,
-                ["group"] = target.Group, ["row"] = target.Row, ["identified"] = target.Identified,
+                ["group"] = target.Group, ["row"] = target.Row, ["depth"] = target.Depth, ["identified"] = target.Identified,
                 ["defeated"] = target.Defeated, ["escaped"] = target.Escaped,
                 ["track"] = target.Track is decimal current ? (double)current : null,
                 ["max"] = target.MaximumTrack is decimal maximum ? (double)maximum : null,

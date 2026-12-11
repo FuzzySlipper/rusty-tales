@@ -177,15 +177,16 @@ public sealed class TacticsFormationTests
     [Theory]
     [InlineData(false, "Hale")]
     [InlineData(true, "Rook")]
-    public void ACSharpHookOverTheCastExposesTheCommanderThroughAGap(bool rifles, string struck)
+    public void ACSharpHookOverTheCastExposesTheCommanderThroughAGap(bool hooked, string struck)
     {
         // The brute a knight's move off (one west, two north) cudgels the square: its line comes in
         // between the empty front left and Hale's front center, the empty one first. The cast passes
-        // the gap and strikes Hale; Rifles' rule, from its own domain, exposes the commander.
+        // the gap and strikes Hale; a product's own rule over the cast, from its own domain, can
+        // expose the commander instead.
         string yard = InTheKnightsYard(out TempModules modules);
         using (modules)
         {
-            (_, CampaignRunner runner) = TacticsMovementTests.Start(yard, modules.Root, domains: rifles ? TalesDomains.Build([new GapExposesTheCommander()]) : null);
+            (_, CampaignRunner runner) = TacticsMovementTests.Start(yard, modules.Root, domains: hooked ? TalesDomains.Build([new GapExposesTheCommander()]) : null);
             Assert.Equal(struck, Cudgel(runner));
 
             // With the commander down, the hook has nobody to expose and the cast's own answer stands.
@@ -427,7 +428,7 @@ public sealed class TacticsFormationTests
     }
 
     /// <summary>
-    /// Rifles' screening rule as a native-style domain answering tactics.screen over the cast: when the
+    /// A product's own screening rule as a native-style domain answering tactics.screen over the cast: when the
     /// position a blow comes in at holds nobody who can be struck, the commander is exposed and struck.
     /// </summary>
     private sealed class GapExposesTheCommander : ITalesDomain

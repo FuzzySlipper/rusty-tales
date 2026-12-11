@@ -1737,6 +1737,7 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
                     side = target.Side,
                     group = target.Group,
                     row = target.Row,
+                    depth = target.Depth,
                     identified = target.Identified,
                     defeated = target.Defeated,
                     escaped = target.Escaped,
@@ -1774,6 +1775,8 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
             side = combatant.Side,
             group = combatant.Group,
             row = combatant.Row,
+            depth = combatant.Depth,
+            board = combatant.Board is (int boardX, int boardY) ? new[] { boardX, boardY } : null,
             identified = combatant.Identified,
             summoned = combatant.Summoned,
             controller = combatant.Controller.ToString(),
@@ -1801,6 +1804,17 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
         if (result.Reason is string reason)
         {
             writer.WriteLine($"  combat {(result.Accepted ? "accepted" : "refused")}: {reason}");
+        }
+
+        // A fight on boards: where each side stands (local x to its right, y toward its rear),
+        // its row (line counted back from the leading one) and depth (standing straight ahead).
+        foreach (IGrouping<int, CombatantObservation> side in observation.Combatants.Where(member => member.Board is not null).GroupBy(member => member.Side))
+        {
+            IEnumerable<string> places = side
+                .OrderBy(member => member.Board!.Value.Y)
+                .ThenBy(member => member.Board!.Value.X)
+                .Select(member => $"{member.Name} ({member.Id}) at {member.Board!.Value.X},{member.Board!.Value.Y} row {member.Row} depth {member.Depth}{(member.Defeated ? " down" : "")}");
+            writer.WriteLine($"    board side {side.Key}: {string.Join("; ", places)}");
         }
 
         if (observation.PendingDecision is CombatDecision decision)

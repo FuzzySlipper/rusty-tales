@@ -377,7 +377,7 @@ public sealed class PhasedRealTimeTests
     }
 
     [Fact]
-    public void SchemaDescribesAndValidatesClockAndFrontRowSize()
+    public void SchemaDescribesAndValidatesClockAndFormation()
     {
         using StringWriter areaOut = new();
         Assert.Equal(TalesCli.Ok, TalesCli.Run(["schema", "area"], areaOut, Rules.RepositoryRoot));

@@ -19,9 +19,9 @@ public sealed partial class RuleSetBuilder
                     Error(monster, "monster.partner", "$.partner.chance", "Partner chance must be between 0 and 1.");
                 }
 
-                if (partner.TryGetProperty("row", out JsonElement rowEl) && rowEl.GetInt32() is not (1 or 2))
+                if (partner.TryGetProperty("row", out JsonElement rowEl) && rowEl.GetInt32() < 1)
                 {
-                    Error(monster, "monster.partner", "$.partner.row", "Partner row must be 1 (front) or 2 (back).");
+                    Error(monster, "monster.partner", "$.partner.row", "A partner's row is a line on its side's board, 1 the leading line; it must be at least 1.");
                 }
             }
 

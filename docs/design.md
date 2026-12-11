@@ -1199,21 +1199,28 @@ strikeable members stand straight ahead of it on the board, so a member
 behind a fallen one reaches as if nobody stood there (a timed action's
 `target.depth`, and on-map melee, which needs depth 0). The draft preview
 casts a blow from each neighbouring cell, so the planner shows what play
-will do. A ruleset's own screening rules sit over the cast in the
+will do. A product's own screening rules sit over the cast in the
 `tactics.screen` hook point, which is handed where the blow came from and
-the cast's path as records of local and world coordinates: Rifles' "a gap
-where a blow comes in exposes the commander", or its lanes over several
-files, are answered from its own domain, not written into Core.
+the cast's path as records of local and world coordinates: a rule such as
+"a gap where a blow comes in exposes the commander" is answered from that
+product's own domain, not written into Core.
 
-A turn-based fight's rows are the combat definition's: `front_row_size`
-turns rows on for fights of that kind and lays out every side by its count
-(monster groups, summons, an encounter's explicit `row`), and a ruleset's
-combat definition serves every campaign built on it, formation or none. So
-the field stays, and only the party side defers: in a fight with rows, a
-campaign with a formation gives each member the row of its line on the
-board, counted back from the leading edge (the lowest y is row 1), instead
-of the count over party order. One
-thing decides where the party stands, the formation when there is one.
+A turn-based fight stands its sides on boards of the same kind. A combat
+definition's `board_width` is the one thing it says: fights of this kind are
+on boards, and a side with no authored board stands in lines of that many,
+front line first, in the order it lists its members (each further monster
+group starts a line, and an encounter's, partner's or summon's `row` names
+the line). The party stands at its formation's positions when the campaign
+has one. A ruleset's combat definition serves every campaign built on it,
+formation or none. Reach is the line forward, as on the map: `self.depth` is
+how many of its side still in the fight stand straight ahead of a combatant
+(`BoardCast.Ahead`), so melee that must come from the front is
+`self.depth == 0` and a foe it can reach is `target.depth == 0`. `self.row`
+is the line it stands on, counted back from the leading one. Nobody moves
+up when those ahead fall: their depth drops, so "the back row comes forward"
+is a result of the board, not a rule. The two sides face each other, but
+since reach is each side's own line forward, nothing needs the distance
+between them.
 
 Core holds one mutable owner per domain: party and characters, the campaign
 position and variables, the active event, and the active combat. Commands in
@@ -1234,10 +1241,10 @@ combat or another pending menu, shop, temple or training interaction owns
 commands. `use` also refuses an ended adventure or an item without a `use`
 definition. `reorder <from> <to>` swaps two 1-based party positions (or
 `reorder <1> <2> ...` sets a complete permutation), persisted in saves and,
-in a campaign without a party formation, driving formation ranks when a
-`combat` sets `front_row_size` (`self.row` /
-`target.row` = 1 front, 2 back; back rows advance automatically if the front
-row collapses). Encounters preserve per-group identity (`self.group` /
+in a campaign without a party formation, deciding where members stand on
+the party's board when a `combat` sets `board_width` (`self.row` /
+`target.row`, the line counted back from the front; `self.depth` /
+`target.depth`, how many still in the fight stand straight ahead). Encounters preserve per-group identity (`self.group` /
 `target.group`), support optional `chance`, `group`, `row`, `identified`, and
 chained `monster.partner` spawns, and pair with `enemy_group` / `ally_group`
 targeting, mid-combat `summon` reinforcements, and `unknown_name` /

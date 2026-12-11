@@ -4,6 +4,7 @@ using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
+using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Grids;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Clock;
@@ -307,13 +308,16 @@ public sealed class Fights(CampaignRunner runner)
         DiceRoller combatDice = dice.Keyed(State.Seed, CombatScope(evt ?? encounter, combatSequence));
         List<CombatItemCopy>? sharedItems = runner.Packs.Shared ? Combatant.SharedPackItems(State.Inventory) : null;
         List<Combatant> party = State.Party.Select(character => Combatant.FromCharacter(Rules, character, sharedItems)).ToList();
-        if (CombatRunner.FrontRowSize(combat) is not null)
+        if (CombatRunner.BoardWidth(combat) is not null)
         {
-            // A fight with rows takes the party's from its formation: the board's leading line is row 1.
+            // A fight on boards stands the party on its formation's board, where it has one: each
+            // member at its position, on the row of its line (the leading line is row 1). Without
+            // a formation the party is laid out from its order, as every other side is.
             for (int index = 0; index < party.Count; index++)
             {
-                if (runner.FormationRow(State.Party[index]) is int row)
+                if (PartyFormation.PositionOf(runner, State.Party[index]) is FormationPosition position && runner.FormationRow(State.Party[index]) is int row)
                 {
+                    party[index].Board = (position.X, position.Y);
                     party[index].ExplicitRow = row + 1;
                 }
             }

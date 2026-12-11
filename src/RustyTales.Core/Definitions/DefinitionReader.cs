@@ -611,9 +611,9 @@ public static class DefinitionReader
                 && value.TryGetProperty("row", out JsonElement summonRow)
                 && summonRow.ValueKind == JsonValueKind.Number
                 && summonRow.TryGetInt32(out int summonRowValue)
-                && summonRowValue is not (1 or 2))
+                && summonRowValue < 1)
             {
-                Error("definition.field-value", $"{path}.row", "summon row must be 1 (front) or 2 (back).");
+                Error("definition.field-value", $"{path}.row", "A summon's row is a line on its side's board, 1 the leading line; it must be at least 1.");
             }
 
             if (operation == OperationTypes.Damage

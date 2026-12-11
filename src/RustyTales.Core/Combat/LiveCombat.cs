@@ -45,7 +45,8 @@ public sealed record CombatTargetChoice(
     decimal? MaximumTrack,
     int Group = 0,
     int Row = 1,
-    bool Identified = true);
+    bool Identified = true,
+    int Depth = 0);
 
 /// <summary>
 /// A destination and path that can be reached by an explicit move choice.
@@ -317,7 +318,9 @@ public sealed record CombatantObservation(
     bool Identified = true,
     string? MonsterId = null,
     bool Summoned = false,
-    IReadOnlyList<string>? Conditions = null);
+    IReadOnlyList<string>? Conditions = null,
+    int Depth = 0,
+    (int X, int Y)? Board = null);
 
 /// <summary>A command submitted to the one live combat owner.</summary>
 public abstract record CombatCommand
@@ -532,6 +535,9 @@ public sealed class CombatantState
     public int Row { get; set; } = 1;
 
     public int? ExplicitRow { get; set; }
+
+    /// <summary>Its place on its side's board (local x, y), in a fight on boards.</summary>
+    public int[]? Board { get; set; }
 
     public bool Identified { get; set; } = true;
 

@@ -88,14 +88,27 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
         set => Creature.Group = value;
     }
 
-    /// <summary>Formation row in combat (1 = front, 2 = back), synced to <see cref="Creature.Row"/>.</summary>
+    /// <summary>The line it stands on in its side's board, counted back from the leading line (1); synced to <see cref="Creature.Row"/>.</summary>
     public int Row
     {
         get => Creature.Row;
         set => Creature.Row = value;
     }
 
-    /// <summary>Optional authored initial row override (1 or 2) from an encounter or partner entry.</summary>
+    /// <summary>How many of its side still in the fight stand straight ahead of it on the board; synced to <see cref="Creature.Depth"/>.</summary>
+    public int Depth
+    {
+        get => Creature.Depth;
+        set => Creature.Depth = value;
+    }
+
+    /// <summary>
+    /// Where it stands on its side's board, in local coordinates (x to the side's right, y
+    /// toward its rear), in a fight whose combat sets a board width; null otherwise.
+    /// </summary>
+    public (int X, int Y)? Board { get; set; }
+
+    /// <summary>The line an encounter, partner or summon names for it (1 the leading line), or for a party member the line of its formation position.</summary>
     public int? ExplicitRow { get; set; }
 
     /// <summary>Whether this combatant's true identity is known to the party.</summary>
@@ -230,6 +243,7 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
 
         renamed.Equipment.AddCopies(Creature.Equipment.Copies);
         renamed.Row = Creature.Row;
+        renamed.Depth = Creature.Depth;
         renamed.Group = Creature.Group;
         renamed.Age = Creature.Age;
         Combatant copy = new(newName, renamed, Uses, Id)
@@ -237,6 +251,7 @@ public sealed class Combatant(string name, Creature creature, IReadOnlyList<UseO
             Character = Character,
             Controller = Controller,
             ExplicitRow = ExplicitRow,
+            Board = Board,
             Identified = Identified,
             UnknownName = UnknownName,
             Summoned = Summoned,

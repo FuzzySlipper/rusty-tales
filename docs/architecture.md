@@ -711,7 +711,7 @@ avatar, has no board and none of this.
   records (local and world points, label, member, strikeable, on the line,
   roles); its data hook takes the first strikeable holder, and a module's
   script or C# hook may pick another holder on the path or answer null
-  (nobody), as Rifles' commander exposure does.
+  (nobody), as the test's "a gap exposes the commander" domain does.
 - A monster group's board is its placement's `formation`
   (`TacticalWorld.GroupBoard`): the same casts strike its members
   (`StruckMember` returns the struck `Actor`, a party member or a monster
@@ -725,10 +725,16 @@ avatar, has no board and none of this.
   real-time campaign (`CampaignRunner.CanMemberMeleeOnMap`, which needs
   depth 0) read a member's depth (`PartyFormation.DepthOf` over
   `BoardCast.Ahead`, how many strikeable members stand straight ahead of
-  it); without a formation every member is at depth 0. A turn-based fight
-  whose combat sets `front_row_size` gives the party the rows of their lines
-  on the board (`Fights.StartFight`, `FormationRow`: the leading
-  line is row 1); the count still lays out the other sides.
+  it); without a formation every member is at depth 0.
+- A turn-based fight whose combat sets `board_width` stands each side on a
+  board (`CombatRunner.LayOutBoards`): the party at its formation's
+  positions (`Fights.StartFight`), every other side in lines of that width
+  from its count, groups and rows. `Combatant.Board` holds the place, saved
+  with the fight; `Row` is the line counted back from the front, and
+  `UpdateDepths` works out `Depth` (`BoardCast.Ahead` over the side's
+  members still in the fight) whenever someone falls, leaves, returns or is
+  summoned. Rules read them as `self.row` and `self.depth`; nothing moves
+  anyone up. `combat inspect` prints each side's board.
 - Facts: `formation` (positions, who a blow from each neighbouring cell
   strikes, exposed approaches, a draft's moves) and `formation_change`
   (started, done, cancelled). The `formation` projection slice is the

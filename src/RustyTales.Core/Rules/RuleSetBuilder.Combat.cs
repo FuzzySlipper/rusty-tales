@@ -55,9 +55,9 @@ public sealed partial class RuleSetBuilder
                         }
                     }
 
-                    if (entry.TryGetProperty("row", out JsonElement rowEl) && rowEl.GetInt32() is not (1 or 2))
+                    if (entry.TryGetProperty("row", out JsonElement rowEl) && rowEl.GetInt32() < 1)
                     {
-                        Error(encounter, "encounter.row", $"$.monsters[{i}].row", "Encounter monster row must be 1 (front) or 2 (back).");
+                        Error(encounter, "encounter.row", $"$.monsters[{i}].row", "An encounter group's row is a line on its side's board, 1 the leading line; it must be at least 1.");
                     }
                 }
             }
@@ -108,9 +108,9 @@ public sealed partial class RuleSetBuilder
                 Error(combat, "combat.round-limit", "$.round_limit", "round_limit must be at least 1.");
             }
 
-            if (combat.Json.TryGetProperty("front_row_size", out JsonElement frontRow) && frontRow.GetInt32() < 1)
+            if (combat.Json.TryGetProperty("board_width", out JsonElement boardWidth) && boardWidth.GetInt32() < 1)
             {
-                Error(combat, "combat.front-row", "$.front_row_size", "front_row_size must be at least 1.");
+                Error(combat, "combat.board-width", "$.board_width", "board_width is how many stand to a line on a side's board; it must be at least 1.");
             }
 
             bool elective = combat.Json.TryGetProperty("initiative_mode", out JsonElement mode) && mode.GetString() == "elective";

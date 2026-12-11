@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Globalization;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Grids;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Expressions;
@@ -124,64 +125,106 @@ public sealed partial class CombatRunner
             }
         }
 
-        InitializeFormationRows();
-    }
-
-    /// <summary>The combat's configured front-row slot size, or null when formation rows are unused.</summary>
-    public static int? FrontRowSize(Definition combat) =>
-        combat.Json.TryGetProperty("front_row_size", out JsonElement frontRow) ? frontRow.GetInt32() : null;
-
-    private void InitializeFormationRows()
-    {
-        int? frontRowSize = FrontRowSize(_combat);
-        for (int side = 0; side < _sides.Count; side++)
-        {
-            IReadOnlyList<Combatant> members = _sides[side].Members;
-            bool multiGroup = members.Select(member => member.Group).Distinct().Count() > 1;
-            int minGroup = members.Count > 0 ? members.Min(member => member.Group) : 0;
-            for (int index = 0; index < members.Count; index++)
-            {
-                Combatant member = members[index];
-                if (member.ExplicitRow is int explicitRow)
-                {
-                    member.Row = explicitRow;
-                }
-                else if (frontRowSize is int frontSize)
-                {
-                    member.Row = multiGroup
-                        ? (member.Group == minGroup ? 1 : 2)
-                        : (index < frontSize ? 1 : 2);
-                }
-                else
-                {
-                    member.Row = 1;
-                }
-            }
-        }
-
-        AdvanceCollapsedFrontRows();
+        LayOutBoards();
     }
 
     /// <summary>
-    /// Advances back-row combatants to row 1 on any side whose entire front row
-    /// is defeated or escaped so melee-only fights never deadlock.
+    /// How many stand to a line on a side's board laid out from a count, when the combat puts
+    /// its sides on boards (board_width); null for a fight without boards.
     /// </summary>
-    private void AdvanceCollapsedFrontRows()
+    public static int? BoardWidth(Definition combat) =>
+        combat.Json.TryGetProperty("board_width", out JsonElement width) ? width.GetInt32() : null;
+
+    /// <summary>
+    /// Puts each side on its board, in a fight whose combat sets a board width. A member that
+    /// already has a place (a party member, from the campaign's formation) keeps it; the rest
+    /// stand in lines of the board width, front line first, in the order the side lists them:
+    /// a member an encounter, partner or summon names a row for goes on that line, and each
+    /// further group of monsters starts a line of its own. Without boards everyone is on row 1.
+    /// </summary>
+    private void LayOutBoards()
     {
+        int? width = BoardWidth(_combat);
         foreach (CombatSide side in _sides)
         {
-            bool hasLivingFront = side.Members.Any(member => !member.Defeated && member.Row == 1);
-            if (hasLivingFront)
+            if (width is not int lineWidth)
             {
+                foreach (Combatant member in side.Members)
+                {
+                    member.Row = member.ExplicitRow ?? 1;
+                }
+
                 continue;
             }
 
+            int line = 0;
+            int filled = 0;
+            int? lastGroup = null;
+            foreach (Combatant member in side.Members.Where(member => member.Board is null))
+            {
+                if (member.ExplicitRow is int row)
+                {
+                    member.Board = (NextFree(side, row - 1), row - 1);
+                    continue;
+                }
+
+                if (lastGroup is int group && group != member.Group && filled > 0)
+                {
+                    line++;
+                    filled = 0;
+                }
+
+                if (filled == lineWidth)
+                {
+                    line++;
+                    filled = 0;
+                }
+
+                member.Board = (NextFree(side, line), line);
+                filled++;
+                lastGroup = member.Group;
+            }
+
+            int front = side.Members.Min(member => member.Board!.Value.Y);
             foreach (Combatant member in side.Members)
             {
-                if (!member.Defeated && member.Row > 1)
+                member.Row = member.ExplicitRow ?? member.Board!.Value.Y - front + 1;
+            }
+        }
+
+        UpdateDepths();
+    }
+
+    /// <summary>The next free x on line <paramref name="y"/> of <paramref name="side"/>'s board: one past the last taken, or 0.</summary>
+    private static int NextFree(CombatSide side, int y)
+    {
+        List<int> taken = side.Members.Where(member => member.Board is (_, int at) && at == y).Select(member => member.Board!.Value.X).ToList();
+        return taken.Count == 0 ? 0 : taken.Max() + 1;
+    }
+
+    /// <summary>
+    /// Works out every combatant's depth: how many of its side still in the fight stand straight
+    /// ahead of it on its side's board (<see cref="BoardCast.Ahead"/>, the same line cast forward
+    /// as a tactical formation's). Run whenever someone falls, leaves, returns or is summoned,
+    /// so a member behind a fallen one reaches as if nobody stood there: no rule moves anybody up.
+    /// </summary>
+    private void UpdateDepths()
+    {
+        foreach (CombatSide side in _sides)
+        {
+            foreach (Combatant member in side.Members)
+            {
+                if (member.Board is not (int x, int y))
                 {
-                    member.Row = 1;
+                    member.Depth = 0;
+                    continue;
                 }
+
+                List<(int X, int Y)> standing = side.Members
+                    .Where(other => other != member && !other.Defeated && other.Board is not null)
+                    .Select(other => other.Board!.Value)
+                    .ToList();
+                member.Depth = BoardCast.Ahead(standing, (x, y)).Count;
             }
         }
     }
@@ -1561,9 +1604,16 @@ public sealed partial class CombatRunner
         int targetGroup = groupMode == "new"
             ? (side.Members.Count > 0 ? side.Members.Max(member => member.Group) + 1 : 0)
             : actor.Group;
-        int defaultRow = explicitRow ?? (groupMode == "same"
-            ? actor.Row
-            : (FrontRowSize(_combat) is not null && targetGroup > 0 ? 2 : 1));
+        // On a board, a summon stands on the row it names, else its summoner's line for "same",
+        // else a new line behind the side's deepest.
+        (int X, int Y)[] spots = side.Members.Where(member => member.Board is not null).Select(member => member.Board!.Value).ToArray();
+        int? boardLine = BoardWidth(_combat) is null
+            ? null
+            : explicitRow is int named
+                ? (spots.Length == 0 ? 0 : spots.Min(spot => spot.Y)) + named - 1
+                : groupMode == "same" && actor.Board is (_, int summonerLine)
+                    ? summonerLine
+                    : spots.Length == 0 ? 0 : spots.Max(spot => spot.Y) + 1;
 
         HashSet<string> usedNames = Everyone.Select(member => member.Name).ToHashSet(StringComparer.Ordinal);
         HashSet<string> usedUnknown = Everyone
@@ -1598,7 +1648,16 @@ public sealed partial class CombatRunner
             newbie.Side = actor.Side;
             newbie.Group = targetGroup;
             newbie.ExplicitRow = explicitRow;
-            newbie.Row = defaultRow;
+            if (boardLine is int summonLine)
+            {
+                newbie.Board = (NextFree(new CombatSide(side.Name, updatedMembers), summonLine), summonLine);
+                int front = updatedMembers.Where(member => member.Board is not null).Select(member => member.Board!.Value.Y).Append(summonLine).Min();
+                newbie.Row = summonLine - front + 1;
+            }
+            else
+            {
+                newbie.Row = explicitRow ?? actor.Row;
+            }
             newbie.Identified = identified;
             newbie.Summoned = true;
             if (unknownBase is not null)
@@ -1629,7 +1688,7 @@ public sealed partial class CombatRunner
         if (spawned.Count > 0)
         {
             _sides[actor.Side] = new CombatSide(side.Name, updatedMembers);
-            AdvanceCollapsedFrontRows();
+            UpdateDepths();
         }
 
         Record(new SummonFact(actor.DisplayName, visibleMonsterName, spawned.Count, spawned.Select(member => member.DisplayName).ToList()), before, actor, spawned);
@@ -1904,7 +1963,7 @@ public sealed partial class CombatRunner
     {
         creature.Escaped = true;
         creature.Defeated = true;
-        AdvanceCollapsedFrontRows();
+        UpdateDepths();
         Record(new EscapedFact(creature.DisplayName), subject: creature);
         if (!_sides[creature.Side].Members.Any(member => !member.Defeated))
         {
@@ -2147,7 +2206,7 @@ public sealed partial class CombatRunner
         }
 
         combatant.Defeated = defeated;
-        AdvanceCollapsedFrontRows();
+        UpdateDepths();
         Record(defeated ? new DefeatedFact(combatant.DisplayName) : new ReturnedFact(combatant.DisplayName), subject: combatant);
         return defeated;
     }

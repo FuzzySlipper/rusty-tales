@@ -1,0 +1,1 @@
+{ "format": 1, "id": "board-rules", "kind": "ruleset", "version": "0.1.0", "title": "Board Rules", "requires": [], "provenance": "Original test fixture: a turn-based fight on boards (Den 11581). No published text or tables." }

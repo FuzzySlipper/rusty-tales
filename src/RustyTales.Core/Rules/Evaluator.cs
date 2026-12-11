@@ -440,6 +440,8 @@ public sealed class Evaluator(RuleSet rules, DiceRoller? dice)
                 return Value.Of(creature.FormerLevel);
             case "row":
                 return Value.Of(creature.Row);
+            case "depth":
+                return Value.Of(creature.Depth);
             case "group":
                 return Value.Of(creature.Group);
             case "age":

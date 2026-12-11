@@ -156,7 +156,7 @@ public static class OperationTypes
             new("count", new ExpressionKind(ExprType.Number, ActionRoots), false, "How many to summon (whole number >= 0); without it, 1."),
             new("chance", new ExpressionKind(ExprType.Number, ActionRoots), false, "Optional probability from 0 to 1 that reinforcements answer the call; without it, 1."),
             new("group", new EnumKind(["same", "new"]), false, "Whether summoned monsters join the summoner's group (\"same\", the default) or form a new group on the same side (\"new\")."),
-            new("row", new IntegerKind(), false, "Optional formation row (1 front, 2 back) for summoned monsters; without it, inherits the summoner's row for \"same\" or the side's formation rules."),
+            new("row", new IntegerKind(), false, "The line (1 the leading line, at least 1) summoned monsters stand on in a fight on boards (see the combat's board_width); without it, the summoner's line for group \"same\", else a new line behind the side's deepest."),
         ],
         """{ "op": "summon", "monster": "orc", "count": "1d2", "chance": "0.5", "group": "same" }""");
 

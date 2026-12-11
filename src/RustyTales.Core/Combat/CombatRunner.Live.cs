@@ -183,7 +183,9 @@ public sealed partial class CombatRunner
                 member.Summoned,
                 member.Creature.Conditions.Count == 0
                     ? null
-                    : member.Creature.Conditions.Select(condition => condition.QualifiedId).ToList())).ToList(),
+                    : member.Creature.Conditions.Select(condition => condition.QualifiedId).ToList(),
+                member.Depth,
+                member.Board)).ToList(),
             _lastBehaviorTrace is null || !CollectBehaviorTraces ? null : _lastBehaviorTrace) with
         {
             BehaviorTraces = CollectBehaviorTraces ? _behaviorTraces.ToArray() : [],
@@ -1065,7 +1067,8 @@ public sealed partial class CombatRunner
             maximum,
             target.Group,
             target.Row,
-            target.Identified);
+            target.Identified,
+            target.Depth);
     }
 
     private static string ActionUseId(Combatant actor, int index, UseOption use) =>
@@ -1524,6 +1527,7 @@ public sealed partial class CombatRunner
             Level = source.Level,
             Position = source.Position,
             Row = source.Row,
+            Depth = source.Depth,
             Group = source.Group,
             Age = source.Age,
             AdvancingClasses = source.AdvancingClasses,

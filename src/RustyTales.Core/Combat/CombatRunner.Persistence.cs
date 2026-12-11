@@ -174,6 +174,8 @@ public sealed partial class CombatRunner
             Restore(member, saved, sharedItems);
         }
 
+        UpdateDepths();
+
         if (state.Combatants.Count != members.Count)
         {
             throw new ArgumentException("Combat continuation does not contain every combatant.", nameof(state));
@@ -347,6 +349,7 @@ public sealed partial class CombatRunner
             Group = member.Group,
             Row = member.Row,
             ExplicitRow = member.ExplicitRow,
+            Board = member.Board is (int x, int y) ? [x, y] : null,
             Identified = member.Identified,
             UnknownName = member.UnknownName,
             Summoned = member.Summoned,
@@ -416,6 +419,7 @@ public sealed partial class CombatRunner
         member.Group = state.Group;
         member.Row = state.Row > 0 ? state.Row : 1;
         member.ExplicitRow = state.ExplicitRow;
+        member.Board = state.Board is [int x, int y] ? (x, y) : null;
         member.Identified = state.Identified;
         member.UnknownName = state.UnknownName;
         member.Summoned = state.Summoned;

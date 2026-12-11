@@ -92,6 +92,7 @@ public sealed class RuleSet : IDefinitionLookup
         ["classes"] = ExprType.Number,
         ["former_level"] = ExprType.Number,
         ["row"] = ExprType.Number,
+        ["depth"] = ExprType.Number,
         ["group"] = ExprType.Number,
         ["age"] = ExprType.Number,
     };

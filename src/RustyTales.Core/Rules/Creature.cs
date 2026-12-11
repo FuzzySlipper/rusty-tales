@@ -50,8 +50,17 @@ public sealed class Creature
     /// <summary>Where the creature stands on the combat field, in a fight that has one.</summary>
     public Combat.Cell? Position { get; set; }
 
-    /// <summary>Formation row in combat (1 = front row, 2 = back row); read as self.row / target.row.</summary>
+    /// <summary>
+    /// The line a combatant stands on in its side's board in a turn-based fight with boards,
+    /// counted back from the leading line (1); read as self.row / target.row. 1 without boards.
+    /// </summary>
     public int Row { get; set; } = 1;
+
+    /// <summary>
+    /// How many members of its side still in the fight stand straight ahead of it on its
+    /// side's board (the line cast forward); read as self.depth / target.depth. 0 without boards.
+    /// </summary>
+    public int Depth { get; set; }
 
     /// <summary>Encounter group index on its side (0, 1, ...); read as self.group / target.group.</summary>
     public int Group { get; set; }

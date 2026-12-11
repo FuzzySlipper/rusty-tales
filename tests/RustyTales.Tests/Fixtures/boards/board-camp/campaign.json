@@ -1,0 +1,17 @@
+[
+  { "type": "campaign", "id": "board_camp", "name": "Board Camp", "start": { "area": "lane", "entry": "in" }, "party": { "min": 1, "max": 4 } },
+  {
+    "type": "encounter", "id": "raiders", "name": "Raiders",
+    "monsters": [
+      { "monster": "board-rules:raider", "count": "2", "identified": true },
+      { "monster": "board-rules:slinger", "count": "1", "identified": true, "row": 2 }
+    ]
+  },
+  { "type": "event", "id": "ambush", "kind": "combat", "encounter": "raiders", "combat": "board-rules:clash" },
+  {
+    "type": "area", "id": "lane", "name": "Lane",
+    "map": ["+--+--+", "|     |", "+--+--+"],
+    "cells": [{ "at": [1, 0], "event": "ambush", "once": true }],
+    "entries": { "in": { "at": [0, 0], "facing": "east" } }
+  }
+]

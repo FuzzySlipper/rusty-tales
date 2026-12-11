@@ -33,7 +33,7 @@ public sealed class CombatFormationTests
               { "type": "check", "id": "hit", "name": "Hit", "roll": "1d20", "bonus": "20", "target": "10", "succeeds": "at-least" },
               {
                 "type": "combat", "id": "battle", "name": "Formation Battle",
-                "presentation": "first_person", "front_row_size": 2,
+                "presentation": "first_person", "board_width": 2,
                 "initiative": "10", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "round",
                 "round_seconds": 6, "budget": [{ "id": "action", "per_turn": 1 }],
                 "track": "hp", "defeated": "self.hp <= 0"
@@ -41,7 +41,7 @@ public sealed class CombatFormationTests
               {
                 "type": "action", "id": "melee", "name": "Melee",
                 "cost": { "action": 1 }, "target": "enemy",
-                "available": "self.row == 1", "valid_target": "target.row == 1",
+                "available": "self.depth == 0", "valid_target": "target.depth == 0",
                 "parameters": ["damage"],
                 "always": [{ "op": "damage", "amount": "use.damage" }]
               },
@@ -168,13 +168,52 @@ public sealed class CombatFormationTests
         runner.Execute("formation place mage2 point", DeterministicRandom.Shared);
         Assert.Contains(runner.Execute("formation execute", DeterministicRandom.Shared).OfType<FormationChangeFact>(), change => change.Status == "done");
 
-        // The fight has rows (front_row_size 2), but the party's come from its lines on the board, not its order; the imps keep the count's.
+        // The fight is on boards (board_width 2): the party stands on its formation's, rows from its lines, not its order; the imps are laid out from their count.
         runner.Execute("east", DeterministicRandom.Shared);
         CombatObservation obs = runner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
         Assert.Equal(1, obs.Combatants.Single(c => c.Name == "Mage2").Row);
         Assert.Equal(2, obs.Combatants.Single(c => c.Name == "Mage1").Row);
         Assert.Equal(3, obs.Combatants.Single(c => c.Name == "Front1").Row);
         Assert.All(obs.Combatants.Where(c => c.Side == 1), imp => Assert.Equal(1, imp.Row));
+    }
+
+    [Fact]
+    public void ATurnBasedFightOnBoardsStrikesBehindTheFallenWithNoAdvanceAndRefusesReachThroughTheLiving()
+    {
+        // The original board fixture: each side two wide, the slinger behind Raider 1, Cleo behind Ada.
+        using TempModules scratch = new();
+        string boards = Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures", "boards");
+        string rules = Path.Combine(boards, "board-rules");
+        foreach ((string name, string klass, string seed) in new[] { ("Ada", "fighter", "1"), ("Brom", "fighter", "2"), ("Cleo", "scholar", "3") })
+        {
+            CampaignTests.Run(scratch, "character", "new", "--module", rules, "--class", klass, "--name", name, "--attributes", "power=12", "--seed", seed, "--out", $"{name.ToLowerInvariant()}.json");
+        }
+
+        Golden.Verify("combat-boards.txt", CliTranscript.Run(scratch.Root,
+            ["play", "--campaign", Path.Combine(boards, "board-camp"), "--modules", boards, "--party", "ada.json,brom.json,cleo.json", "--seed", "1", "--combat-control", "manual", "--script", CampaignTests.Script("combat-boards.script")]));
+    }
+
+    [Fact]
+    public void AFightSavedOnBoardsResumesWithItsPlacesAndDepths()
+    {
+        using TempModules scratch = new();
+        string boards = Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures", "boards");
+        foreach ((string name, string klass, string seed) in new[] { ("Ada", "fighter", "1"), ("Brom", "fighter", "2"), ("Cleo", "scholar", "3") })
+        {
+            CampaignTests.Run(scratch, "character", "new", "--module", Path.Combine(boards, "board-rules"), "--class", klass, "--name", name, "--attributes", "power=12", "--seed", seed, "--out", $"{name.ToLowerInvariant()}.json");
+        }
+
+        File.WriteAllLines(Path.Combine(scratch.Root, "first.script"), ["east", "combat action side-1-member-1 side-1-member-1/use/0/board-rules:strike side-2-member-1", "combat inspect"]);
+        File.WriteAllLines(Path.Combine(scratch.Root, "then.script"), ["combat inspect"]);
+        string[] play = ["play", "--campaign", Path.Combine(boards, "board-camp"), "--modules", boards, "--combat-control", "manual"];
+        (int code, string before) = CampaignTests.Run(scratch, [.. play, "--seed", "1", "--party", "ada.json,brom.json,cleo.json", "--script", "first.script", "--save", "fight.json"]);
+        Assert.True(code == 0, before);
+        (code, string after) = CampaignTests.Run(scratch, [.. play, "--load", "fight.json", "--script", "then.script"]);
+        Assert.True(code == 0, after);
+
+        static string[] Boards(string transcript) => transcript.Split('\n').Where(line => line.Contains("board side", StringComparison.Ordinal)).TakeLast(2).ToArray();
+        Assert.Contains("Slinger (side-2-member-3) at 0,1 row 2 depth 0", Boards(before)[1], StringComparison.Ordinal);
+        Assert.Equal(Boards(before), Boards(after));
     }
 
     [Fact]
@@ -237,7 +276,7 @@ public sealed class CombatFormationTests
         Assert.Empty(saveProblems);
         Assert.Equal(["Front1", "Front2", "Mage1", "Mage2"], loaded.Party.Select(c => c.Name).ToList());
 
-        // Enter combat: Front1 & Front2 are row 1, Mage1 & Mage2 are row 2.
+        // Enter combat: without a formation the party stands in lines of two in its order: Front1 & Front2 on row 1, Mage1 & Mage2 on row 2, each behind a fighter.
         CampaignRunner combatRunner = new(rules, loaded) { DefaultCombatControl = CombatControlMode.Manual };
         combatRunner.Execute("east", DeterministicRandom.Shared);
         CombatObservation obs = combatRunner.Fights.ObserveCombat(DeterministicRandom.Shared)!;
@@ -246,7 +285,7 @@ public sealed class CombatFormationTests
         Assert.Equal(2, obs.Combatants.Single(c => c.Name == "Mage1").Row);
         Assert.Equal(2, obs.Combatants.Single(c => c.Name == "Mage2").Row);
 
-        // Front1 and Front2 wait; Mage1 (row 2) cannot offer Melee (available: self.row == 1)!
+        // Front1 and Front2 wait; Mage1 (depth 1: Front1 stands ahead) cannot offer Melee (available: self.depth == 0).
         CombatDecision d1 = obs.PendingDecision!;
         CombatActionChoice wait1 = d1.Actions.Single(a => a.Name == "Wait");
         obs = combatRunner.Fights.SubmitCombat(new CombatCommand.UseAction(d1.ActorId, wait1.Id, [d1.ActorId]), DeterministicRandom.Shared).Observation;
@@ -259,8 +298,8 @@ public sealed class CombatFormationTests
         Assert.DoesNotContain(d3.Actions, a => a.Name == "Melee");
         Assert.Contains(d3.UnavailableActions!, u => u.Name == "Melee");
 
-        // Let everyone wait until the Imp (12 dmg melee) fells BOTH Front1 and Front2:
-        // once both row-1 party members fall, Mage1 & Mage2 automatically advance to row 1!
+        // Let everyone wait until the Imp (12 dmg melee) fells BOTH Front1 and Front2: nobody
+        // moves up, but with nobody standing ahead of them the mages' depth drops to 0.
         for (int i = 0; i < 12 && obs.Phase == CombatPhase.AwaitingAction; i++)
         {
             CombatDecision d = obs.PendingDecision!;
@@ -275,8 +314,10 @@ public sealed class CombatFormationTests
 
         Assert.True(obs.Combatants.Single(c => c.Name == "Front1").Defeated);
         Assert.True(obs.Combatants.Single(c => c.Name == "Front2").Defeated);
-        Assert.Equal(1, obs.Combatants.Single(c => c.Name == "Mage1").Row);
-        Assert.Equal(1, obs.Combatants.Single(c => c.Name == "Mage2").Row);
+        Assert.Equal(2, obs.Combatants.Single(c => c.Name == "Mage1").Row);
+        Assert.Equal(2, obs.Combatants.Single(c => c.Name == "Mage2").Row);
+        Assert.Equal(0, obs.Combatants.Single(c => c.Name == "Mage1").Depth);
+        Assert.Equal(0, obs.Combatants.Single(c => c.Name == "Mage2").Depth);
     }
 
     [Fact]
@@ -700,7 +741,7 @@ public sealed class CombatFormationTests
     public void JrpgSideViewFormationRowsAndValidationRejectBadDefinitions()
     {
         using TempModules modules = new();
-        // Second ruleset shape: jrpg-rules side_view with front_row_size: 2!
+        // Second ruleset shape: jrpg-rules side_view on boards of width 2.
         modules.Write("jrpg-ext/module.json", """
             { "format": 1, "id": "jrpg-ext", "kind": "campaign", "version": "0.1.0", "title": "JRPG Rows",
               "requires": [{ "id": "jrpg-rules", "version": "^0.1.0" }, { "id": "placeholder-art", "version": "^0.1.0" }], "provenance": "Test" }
@@ -708,7 +749,7 @@ public sealed class CombatFormationTests
         modules.Write("jrpg-ext/campaign.json", """
             [
               { "type": "campaign", "id": "jrpg_ext", "name": "JRPG Rows", "start": { "area": "road", "entry": "in" }, "party": { "min": 1, "max": 4 } },
-              { "type": "combat", "id": "row_battle", "extends": "jrpg-rules:side_battle", "name": "Row Side Battle", "front_row_size": 2 },
+              { "type": "combat", "id": "row_battle", "extends": "jrpg-rules:side_battle", "name": "Row Side Battle", "board_width": 2 },
               {
                 "type": "encounter", "id": "slimes", "name": "Slimes",
                 "monsters": [{ "monster": "jrpg-rules:crystal_slime", "count": "2" }]
@@ -751,7 +792,7 @@ public sealed class CombatFormationTests
         Dictionary<string, Vector3> spots = CombatScene.WorldSpotsFor("side_view", obs, null);
         Assert.True(spots[backHero.Id].X > spots[frontHero.Id].X);
 
-        // Validation diagnostics for invalid front_row_size, partner chance, encounter row/group, summon row.
+        // Validation diagnostics for invalid board_width, partner chance, encounter row/group, summon row.
         WriteFormationRuleset(modules);
         modules.Write("art/module.json", """
             { "format": 1, "id": "art", "kind": "assets", "version": "0.1.0", "title": "Empty Art", "requires": [], "provenance": "Test" }
@@ -764,25 +805,25 @@ public sealed class CombatFormationTests
             [
               { "type": "campaign", "id": "bad", "name": "Bad", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 1 } },
               {
-                "type": "combat", "id": "bad_combat", "name": "Bad", "front_row_size": 0,
+                "type": "combat", "id": "bad_combat", "name": "Bad", "board_width": 0,
                 "initiative": "1", "initiative_by": "side", "initiative_order": "highest-first", "initiative_each": "round",
                 "round_seconds": 6, "budget": [{ "id": "action", "per_turn": 1 }], "track": "rules:hp", "defeated": "self.hp <= 0"
               },
               {
                 "type": "monster", "id": "bad_partner", "name": "Bad Partner",
                 "tracks": { "rules:hp": "4" }, "actions": [{ "action": "rules:wait" }],
-                "partner": { "monster": "rules:imp", "count": "1", "chance": 1.5, "row": 3 }, "xp": 1
+                "partner": { "monster": "rules:imp", "count": "1", "chance": 1.5, "row": 0 }, "xp": 1
               },
               {
                 "type": "encounter", "id": "bad_enc", "name": "Bad Enc",
-                "monsters": [{ "monster": "rules:imp", "count": "1", "group": -1, "chance": 1.5, "row": 3 }]
+                "monsters": [{ "monster": "rules:imp", "count": "1", "group": -1, "chance": 1.5, "row": 0 }]
               },
               { "type": "area", "id": "hall", "name": "Hall", "map": ["+--+", "|  |", "+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } }
             ]
             """);
 
         ModuleSet badSet = ModuleLoader.Load(Path.Combine(modules.Root, "bad"), [modules.Root]);
-        Assert.Contains(badSet.Diagnostics, d => d.JsonPath?.EndsWith(".front_row_size", StringComparison.Ordinal) == true);
+        Assert.Contains(badSet.Diagnostics, d => d.JsonPath?.EndsWith(".board_width", StringComparison.Ordinal) == true);
         Assert.Contains(badSet.Diagnostics, d => d.JsonPath?.EndsWith(".partner.chance", StringComparison.Ordinal) == true);
         Assert.Contains(badSet.Diagnostics, d => d.JsonPath?.EndsWith(".partner.row", StringComparison.Ordinal) == true);
         Assert.Contains(badSet.Diagnostics, d => d.JsonPath?.EndsWith(".monsters[0].group", StringComparison.Ordinal) == true);
@@ -798,7 +839,7 @@ public sealed class CombatFormationTests
               { "type": "campaign", "id": "bad_summon_camp", "name": "Bad", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 1 } },
               {
                 "type": "action", "id": "bad_summon", "name": "Bad Summon", "cost": { "action": 1 }, "target": "self",
-                "always": [{ "op": "summon", "monster": "rules:imp", "row": 3 }]
+                "always": [{ "op": "summon", "monster": "rules:imp", "row": 0 }]
               },
               { "type": "area", "id": "hall", "name": "Hall", "map": ["+--+", "|  |", "+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } }
             ]

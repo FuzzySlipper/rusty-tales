@@ -1,0 +1,1 @@
+{ "format": 1, "id": "board-camp", "kind": "campaign", "version": "0.1.0", "title": "Board Camp", "requires": [{ "id": "board-rules", "version": "^0.1.0" }, { "id": "board-art", "version": "^0.1.0" }], "provenance": "Original test fixture: a turn-based fight on boards (Den 11581)." }
