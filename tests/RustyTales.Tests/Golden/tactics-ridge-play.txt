@@ -36,7 +36,7 @@ seed 1
 > act aimed_shot 3 at flank
   Can't: Rook can't Aimed shot at flank: Raider flank can't be seen past Hedge.
 > act hurl 3
-  Can't: Rook can't Hurl: it reaches only from the front rank.
+  Can't: Rook can't Hurl: it reaches only with nobody standing ahead in the formation (1 stands ahead).
 > act sling lead at squad
   Raider lead's Sling: windup (0-300 ms).
   Raider lead's Sling aims at The firing line.
@@ -90,7 +90,7 @@ seed 1
     Reload: ready
   Rook (squad): idle
     Aimed shot: ready
-    Hurl: it reaches only from the front rank
+    Hurl: it reaches only with nobody standing ahead in the formation (1 stands ahead)
     Reload: the musket is loaded
 [exit 0]
 

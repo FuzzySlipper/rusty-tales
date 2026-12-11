@@ -707,7 +707,7 @@ public sealed partial class CampaignRunner
         {
             if (!rangedOnly && target.Distance == 1 && !CanMemberMeleeOnMap(memberIndex))
             {
-                facts.Add(new RefusedFact($"{attacker.Name} is in rank {FormationRank(attacker)} of the formation, not the front; use shoot, cast, or formation place to bring them forward."));
+                facts.Add(new RefusedFact($"{attacker.Name} can't reach past the {(FormationDepth(attacker) == 1 ? "member" : $"{FormationDepth(attacker)} members")} standing ahead in the formation; use shoot, cast, or formation place to bring them forward."));
             }
             else if (rangedOnly && maxRange <= 1)
             {

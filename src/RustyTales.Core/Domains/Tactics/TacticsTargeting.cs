@@ -42,7 +42,7 @@ public static class TacticsTargeting
             new("shape", new EnumKind(Shapes), true, "Which cells it reaches, along the actor's facing: line (straight ahead), lane (ahead, within lanes cells to either side) or cone (ahead, as far to the side as it is ahead)."),
             new("range", new IntegerKind(), true, "How many cells ahead it reaches (at least 1; 1 is the next cell)."),
             new("lanes", new IntegerKind(), false, "For lane: how many cells to either side of straight ahead (default 1)."),
-            new("ranks", new IntegerKind(), false, "How many ranks from the front an actor may stand in and still use it (default: any). 1 is the front rank only, as for a short blade; 2 reaches past it, as a pike does."),
+            new("ranks", new IntegerKind(), false, "How deep in the party's formation an actor may stand and still use it, counted by the reach cast: 1 + how many members who can be struck stand ahead of it in its file (default: any). 1 needs nobody standing ahead, as for a short blade; 2 reaches past one, as a pike does. A member behind a fallen one reaches as if at the front."),
             new("hits", new EnumKind(["foes", "any"]), false, "Which bodies it aims at: foes (another faction; default) or any body but the actor's own."),
             new("sight", new BooleanKind(), false, "Whether the actor must see the body it aims at (default true): no wall and no body that blocks sight between them."),
             new("select", new EnumKind(Policies), false, "Which reachable body it aims at when no actor is named: nearest (fewest steps, then nearest straight ahead; default), farthest, or centre (nearest straight ahead, then fewest steps). Ties go to the body ID. The tactics.select_target hook may pick another."),

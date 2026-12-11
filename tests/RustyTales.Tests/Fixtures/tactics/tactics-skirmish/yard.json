@@ -1,0 +1,30 @@
+[
+  {
+    "type": "area",
+    "id": "yard",
+    "name": "Yard",
+    "map": [
+      "+--+--+--+--+--+",
+      "|              |",
+      "+  +  +  +  +  +",
+      "|              |",
+      "+  +  +  +  +  +",
+      "|              |",
+      "+  +  +  +  +  +",
+      "|              |",
+      "+  +  +  +  +  +",
+      "|              |",
+      "+--+--+--+--+--+"
+    ],
+    "entries": { "gate": { "at": [2, 2], "facing": "north" } }
+  },
+  {
+    "type": "tactics",
+    "id": "yard",
+    "area": "yard",
+    "bodies": [
+      { "id": "party", "body": "tactics-rules:squad", "party": true },
+      { "id": "brute", "body": "tactics-rules:brute", "at": [2, 0], "facing": "south", "control": "player" }
+    ]
+  }
+]

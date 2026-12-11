@@ -1,0 +1,50 @@
+# Blows cast through the two rows (Den 11581), in the yard (the test starts the
+# campaign there). Ada holds the front left, Brom the front right; a brute the
+# script steers cudgels the party from the front (file 0: Ada), an exact diagonal
+# (front, file 1: Brom), the right flank (rank 0, from the right: Brom) and the
+# rear (file 0 from behind: the back left is empty, so Ada).
+formation
+act cudgel brute
+wait 500ms
+step brute east
+wait 350ms
+step brute south
+wait 350ms
+act cudgel brute
+wait 500ms
+step brute east
+wait 350ms
+step brute south
+wait 350ms
+turn brute right
+wait 150ms
+act cudgel brute
+wait 500ms
+step brute south
+wait 350ms
+step brute south
+wait 350ms
+step brute west
+wait 350ms
+step brute west
+wait 350ms
+turn brute right
+wait 150ms
+act cudgel brute
+wait 500ms
+# A draft moves Brom behind Ada; its preview gives the answers the blows then
+# land on. The party turns to face the brute and re-forms.
+formation place brom back-left
+formation preview
+formation execute
+around
+wait 900ms
+act cudgel brute
+wait 500ms
+act cudgel brute
+wait 500ms
+# Ada is down (strikeable: self.hp > 0), so a blow from the front passes her
+# and strikes Brom behind her.
+formation
+act cudgel brute
+wait 500ms

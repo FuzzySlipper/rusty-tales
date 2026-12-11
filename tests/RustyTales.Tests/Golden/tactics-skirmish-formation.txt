@@ -1,5 +1,5 @@
 $ tales schema formation
-formation: A party formation: a grid of ranks (0 is the front) and files (0 is the left, facing the way the party faces) with named positions, each held by one party member. A position may screen approaches (a sector and a lane): a blow from that approach falls on the living member of the nearest position screening it (the tactics.screen hook point may decide otherwise); an approach nobody screens is exposed. A campaign names its formation with formation; members fill positions in the order fill lists them (default: as listed), and the formation commands plan a draft and re-form the party, as the change action when there is one.
+formation: A party formation: a board of ranks (0 is the front) and files (0 is the left, facing the way the party faces) with named positions, each held by one party member. A blow at the party is cast through the board: it comes in from the side it comes from (front, right, rear or left of the party's facing, by whichever is farther: ahead or aside; an exact diagonal counts as front or rear) along one line, a file for a blow from the front or rear and a rank for one from a flank, chosen by how far aside the blow comes (see edge_ratio). It passes positions that are empty or whose holder can't be struck (see strikeable) and strikes the first holder who can be; when nobody on its line can be, it goes on along the nearest other lines. The tactics.screen hook point may decide otherwise. An approach is exposed when the first position on its line holds nobody who can be struck. Reach is the same cast outward: a party member's depth is how many members who can be struck stand ahead of it in its file (a timed action's target.ranks limits it). A campaign names its formation with formation; members fill positions in the order fill lists them (default: as listed), and the formation commands plan a draft and re-form the party, as the change action when there is one.
 
 Fields:
   type (required): text
@@ -14,8 +14,8 @@ Fields:
       How many ranks deep it is, at least 1; rank 0 is the front.
   files (required): whole number
       How many files wide it is, at least 1; file 0 is the left.
-  positions (required): array of object { id, name?, rank, file, roles?, fixed?, screens? }
-      Its positions, at most one per cell of the grid.
+  positions (required): array of object { id, name?, rank, file, roles?, fixed? }
+      Its positions, at most one per cell of the board. A cell with no position is a gap a blow passes through.
       id (required): text
           The position's name, unique in the formation; the formation commands name it.
       name (optional): text
@@ -28,19 +28,17 @@ Fields:
           Named roles it carries (such as commander), for hooks and modules; the domain only reports them.
       fixed (optional): true or false
           Whoever holds it stays: a draft can't move them out or anyone in.
-      screens (optional): array of object { sector, lane }
-          The approaches it screens.
-          sector (required): one of "front", "right", "rear", "left"
-              The side: front, right, rear or left of the party's facing.
-          lane (required): one of "left", "center", "right", "front", "rear"
-              The lane of that side: left, center or right for front and rear; front, center or rear for the flanks.
   fill (optional): array of text
       The position IDs members take, in party order, when they have none yet (default: as positions lists them).
   change (optional): reference to a timed_action ("id" or "module:id")
       The timed action each moving member runs to re-form, in a tactical area: the new positions hold once every mover reaches its effect phase. Without it, or outside a tactical area, the party re-forms at once.
+  strikeable (optional): expression (boolean; may read self)
+      Whether a member standing in the formation can be struck, and so stops a blow and blocks reach past it, read with self as that member, for example "self.hp > 0". A member out of the fight never can be. Default: every member still in the fight. It is read, never rolled.
+  edge_ratio (optional): number
+      How far aside a blow comes, as a fraction of how far ahead (or, from a flank, how far aside), when it comes in along the board's outermost line; the lines between share the range evenly, and a blow exactly between two lines takes the one nearer the middle. Default 1: a blow from an exact diagonal comes in along the edge. Larger pulls blows toward the middle lines, as a distant crowd's would.
 
 Example:
-{ "type": "formation", "id": "rows", "name": "Two rows", "ranks": 2, "files": 2, "positions": [ { "id": "front-left", "rank": 0, "file": 0, "screens": [ { "sector": "front", "lane": "left" } ] }, { "id": "front-right", "rank": 0, "file": 1, "screens": [ { "sector": "front", "lane": "right" } ] }, { "id": "back-left", "rank": 1, "file": 0 }, { "id": "back-right", "rank": 1, "file": 1 } ], "change": "rules:reform" }
+{ "type": "formation", "id": "rows", "name": "Two rows", "ranks": 2, "files": 2, "positions": [ { "id": "front-left", "rank": 0, "file": 0 }, { "id": "front-right", "rank": 0, "file": 1 }, { "id": "back-left", "rank": 1, "file": 0 }, { "id": "back-right", "rank": 1, "file": 1 } ], "change": "rules:reform", "strikeable": "self.hp > 0" }
 [exit 0]
 
 $ tales play --campaign tests/RustyTales.Tests/Fixtures/tactics/tactics-skirmish --modules tests/RustyTales.Tests/Fixtures/tactics --seed 1 --script tests/RustyTales.Tests/Fixtures/scripts/tactics-skirmish-formation.script
@@ -51,8 +49,11 @@ seed 1
   rank 0: front-left - | front-center Hale | front-right Pike
   rank 1: left-guard - | commander* Rook | right-guard -
   rank 2: rear-left - | rear-center - | rear-right -
-  screens: front/center Hale, front/right Pike, right/front Pike
-  exposed: front/left, right/center, right/rear, rear/left, rear/center, rear/right, left/front, left/center, left/rear
+  from the front, by file: 0 Hale, 1 Hale, 2 Pike
+  from the right, by rank: 0 Pike, 1 Rook, 2 Rook
+  from the rear, by file: 0 Rook, 1 Rook, 2 Pike
+  from the left, by rank: 0 Hale, 1 Rook, 2 Rook
+  exposed: front/0, right/1, right/2, rear/0, rear/1, rear/2, left/0, left/1, left/2
 > formation place rook front-left
   Can't: Rook holds Commander, which is fixed.
 > formation place hale commander
@@ -62,24 +63,33 @@ seed 1
   rank 0: front-left Hale | front-center - | front-right Pike
   rank 1: left-guard - | commander* Rook | right-guard -
   rank 2: rear-left - | rear-center - | rear-right -
-  screens: front/left Hale, front/right Pike, right/front Pike, left/front Hale
-  exposed: front/center, right/center, right/rear, rear/left, rear/center, rear/right, left/center, left/rear
+  from the front, by file: 0 Hale, 1 Rook, 2 Pike
+  from the right, by rank: 0 Pike, 1 Rook, 2 Rook
+  from the rear, by file: 0 Hale, 1 Rook, 2 Pike
+  from the left, by rank: 0 Hale, 1 Rook, 2 Rook
+  exposed: front/1, right/1, right/2, rear/0, rear/1, rear/2, left/1, left/2
   moves: Hale front-center -> front-left
 > formation place pike rear-center
   Formation Square (3x3), draft:
   rank 0: front-left Hale | front-center - | front-right -
   rank 1: left-guard - | commander* Rook | right-guard -
   rank 2: rear-left - | rear-center Pike | rear-right -
-  screens: front/left Hale, rear/center Pike, left/front Hale
-  exposed: front/center, front/right, right/front, right/center, right/rear, rear/left, rear/right, left/center, left/rear
+  from the front, by file: 0 Hale, 1 Rook, 2 Rook
+  from the right, by rank: 0 Hale, 1 Rook, 2 Pike
+  from the rear, by file: 0 Hale, 1 Pike, 2 Pike
+  from the left, by rank: 0 Hale, 1 Rook, 2 Pike
+  exposed: front/1, front/2, right/0, right/1, right/2, rear/0, rear/2, left/1, left/2
   moves: Hale front-center -> front-left, Pike front-right -> rear-center
 > formation preview
   Formation Square (3x3), draft:
   rank 0: front-left Hale | front-center - | front-right -
   rank 1: left-guard - | commander* Rook | right-guard -
   rank 2: rear-left - | rear-center Pike | rear-right -
-  screens: front/left Hale, rear/center Pike, left/front Hale
-  exposed: front/center, front/right, right/front, right/center, right/rear, rear/left, rear/right, left/center, left/rear
+  from the front, by file: 0 Hale, 1 Rook, 2 Rook
+  from the right, by rank: 0 Hale, 1 Rook, 2 Pike
+  from the rear, by file: 0 Hale, 1 Pike, 2 Pike
+  from the left, by rank: 0 Hale, 1 Rook, 2 Pike
+  exposed: front/1, front/2, right/0, right/1, right/2, rear/0, rear/2, left/1, left/2
   moves: Hale front-center -> front-left, Pike front-right -> rear-center
 > formation execute
   The party starts to re-form (Square) at 0 ms: Hale front-center -> front-left, Pike front-right -> rear-center.
@@ -100,8 +110,11 @@ seed 1
   rank 0: front-left - | front-center Hale | front-right Pike
   rank 1: left-guard - | commander* Rook | right-guard -
   rank 2: rear-left - | rear-center - | rear-right -
-  screens: front/center Hale, front/right Pike, right/front Pike
-  exposed: front/left, right/center, right/rear, rear/left, rear/center, rear/right, left/front, left/center, left/rear
+  from the front, by file: 0 Hale, 1 Hale, 2 Pike
+  from the right, by rank: 0 Pike, 1 Rook, 2 Rook
+  from the rear, by file: 0 Rook, 1 Rook, 2 Pike
+  from the left, by rank: 0 Hale, 1 Rook, 2 Rook
+  exposed: front/0, right/1, right/2, rear/0, rear/1, rear/2, left/0, left/1, left/2
   re-forming since 0 ms (0/2 in place): Hale front-center -> front-left, Pike front-right -> rear-center
 > wait 600ms
   Raider reaches [3, 1] at 450 ms.
@@ -122,14 +135,17 @@ seed 1
   rank 0: front-left Hale | front-center - | front-right -
   rank 1: left-guard - | commander* Rook | right-guard -
   rank 2: rear-left - | rear-center Pike | rear-right -
-  screens: front/left Hale, rear/center Pike, left/front Hale
-  exposed: front/center, front/right, right/front, right/center, right/rear, rear/left, rear/right, left/center, left/rear
+  from the front, by file: 0 Hale, 1 Rook, 2 Rook
+  from the right, by rank: 0 Hale, 1 Rook, 2 Pike
+  from the rear, by file: 0 Hale, 1 Pike, 2 Pike
+  from the left, by rank: 0 Hale, 1 Rook, 2 Pike
+  exposed: front/1, front/2, right/0, right/1, right/2, rear/0, rear/2, left/1, left/2
 > interact
   The party is in Cart ridge at [0, 1], facing east.
 > targets hurl 2
-  Pike can't aim Hurl: it reaches only from the front rank.
+  Pike can't aim Hurl: it reaches only with nobody standing ahead in the formation (1 stands ahead).
 > act hurl 2
-  Can't: Pike can't Hurl: it reaches only from the front rank.
+  Can't: Pike can't Hurl: it reaches only with nobody standing ahead in the formation (1 stands ahead).
 > act hurl 1
   Hale's Hurl: windup (900-1200 ms).
   Hale's Hurl aims at Raider scout.

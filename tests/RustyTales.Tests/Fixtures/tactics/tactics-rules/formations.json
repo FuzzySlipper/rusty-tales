@@ -13,12 +13,13 @@
     "ranks": 2,
     "files": 2,
     "positions": [
-      { "id": "front-left", "name": "Front left", "rank": 0, "file": 0, "screens": [ { "sector": "front", "lane": "left" }, { "sector": "front", "lane": "center" }, { "sector": "left", "lane": "front" } ] },
-      { "id": "front-right", "name": "Front right", "rank": 0, "file": 1, "screens": [ { "sector": "front", "lane": "right" }, { "sector": "front", "lane": "center" }, { "sector": "right", "lane": "front" } ] },
-      { "id": "back-left", "name": "Back left", "rank": 1, "file": 0, "screens": [ { "sector": "rear", "lane": "left" }, { "sector": "left", "lane": "rear" } ] },
-      { "id": "back-right", "name": "Back right", "rank": 1, "file": 1, "screens": [ { "sector": "rear", "lane": "right" }, { "sector": "right", "lane": "rear" } ] }
+      { "id": "front-left", "name": "Front left", "rank": 0, "file": 0 },
+      { "id": "front-right", "name": "Front right", "rank": 0, "file": 1 },
+      { "id": "back-left", "name": "Back left", "rank": 1, "file": 0 },
+      { "id": "back-right", "name": "Back right", "rank": 1, "file": 1 }
     ],
-    "change": "reform"
+    "change": "reform",
+    "strikeable": "self.hp > 0"
   },
   {
     "type": "formation",
@@ -27,17 +28,18 @@
     "ranks": 3,
     "files": 3,
     "positions": [
-      { "id": "front-left", "name": "Front left", "rank": 0, "file": 0, "screens": [ { "sector": "front", "lane": "left" }, { "sector": "left", "lane": "front" } ] },
-      { "id": "front-center", "name": "Front center", "rank": 0, "file": 1, "screens": [ { "sector": "front", "lane": "center" } ] },
-      { "id": "front-right", "name": "Front right", "rank": 0, "file": 2, "screens": [ { "sector": "front", "lane": "right" }, { "sector": "right", "lane": "front" } ] },
-      { "id": "left-guard", "name": "Left guard", "rank": 1, "file": 0, "screens": [ { "sector": "left", "lane": "center" } ] },
+      { "id": "front-left", "name": "Front left", "rank": 0, "file": 0 },
+      { "id": "front-center", "name": "Front center", "rank": 0, "file": 1 },
+      { "id": "front-right", "name": "Front right", "rank": 0, "file": 2 },
+      { "id": "left-guard", "name": "Left guard", "rank": 1, "file": 0 },
       { "id": "commander", "name": "Commander", "rank": 1, "file": 1, "roles": ["commander"], "fixed": true },
-      { "id": "right-guard", "name": "Right guard", "rank": 1, "file": 2, "screens": [ { "sector": "right", "lane": "center" } ] },
-      { "id": "rear-left", "name": "Rear left", "rank": 2, "file": 0, "screens": [ { "sector": "rear", "lane": "left" }, { "sector": "left", "lane": "rear" } ] },
-      { "id": "rear-center", "name": "Rear center", "rank": 2, "file": 1, "screens": [ { "sector": "rear", "lane": "center" } ] },
-      { "id": "rear-right", "name": "Rear right", "rank": 2, "file": 2, "screens": [ { "sector": "rear", "lane": "right" }, { "sector": "right", "lane": "rear" } ] }
+      { "id": "right-guard", "name": "Right guard", "rank": 1, "file": 2 },
+      { "id": "rear-left", "name": "Rear left", "rank": 2, "file": 0 },
+      { "id": "rear-center", "name": "Rear center", "rank": 2, "file": 1 },
+      { "id": "rear-right", "name": "Rear right", "rank": 2, "file": 2 }
     ],
     "fill": ["front-center", "front-right", "commander", "front-left", "left-guard", "right-guard", "rear-center", "rear-left", "rear-right"],
-    "change": "reform"
+    "change": "reform",
+    "strikeable": "self.hp > 0"
   }
 ]

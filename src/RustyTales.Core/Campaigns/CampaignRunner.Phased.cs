@@ -264,10 +264,13 @@ public sealed partial class CampaignRunner
     /// <summary>The formation rank (0 is the front) <paramref name="member"/> holds, or null when the campaign names no formation.</summary>
     public int? FormationRank(Character member) => Domains.Tactics.PartyFormation.RankOf(this, member);
 
-    /// <summary>Returns whether the 1-based party slot <paramref name="memberIndex"/> is permitted to make on-map melee attacks: a member in the formation's front rank, or anyone without a formation.</summary>
+    /// <summary>How many party members who can be struck stand ahead of <paramref name="member"/> in its file of the formation (the reach cast), or null when the campaign names no formation.</summary>
+    public int? FormationDepth(Character member) => Domains.Tactics.PartyFormation.DepthOf(this, member);
+
+    /// <summary>Returns whether the 1-based party slot <paramref name="memberIndex"/> is permitted to make on-map melee attacks: nobody who can be struck stands ahead of it in the formation (the reach cast), or there is no formation.</summary>
     public bool CanMemberMeleeOnMap(int memberIndex)
     {
-        return FormationRank(_state.Party[memberIndex - 1]) is not int rank || rank == 0;
+        return FormationDepth(_state.Party[memberIndex - 1]) is not int depth || depth == 0;
     }
 
     /// <summary>Returns active on-map projectiles currently flying in <paramref name="area"/> (or the current area).</summary>

@@ -100,9 +100,9 @@ internal sealed partial class TacticalWorld
 
     /// <summary>
     /// The party member a hit on <paramref name="party"/> coming from (<paramref name="fromX"/>,
-    /// <paramref name="fromY"/>) strikes: whoever screens that approach in the campaign's
-    /// formation (asking tactics.screen), else, the approach exposed, the standing member
-    /// nearest that side. Without a formation, the first standing member.
+    /// <paramref name="fromY"/>) strikes: the blow's cast through the campaign's formation from
+    /// that side, along the line it comes in by (asking tactics.screen). Without a formation, the
+    /// first standing member.
     /// </summary>
     internal Character? StruckMember(TacticalBody party, int fromX, int fromY)
     {
@@ -116,9 +116,7 @@ internal sealed partial class TacticalWorld
         (int dx, int dy) = (fromX - party.X, fromY - party.Y);
         int ahead = dx * aheadX + dy * aheadY;
         int side = dx * rightX + dy * rightY;
-        (string sector, string lane) = Math.Abs(ahead) >= Math.Abs(side)
-            ? (ahead >= 0 ? "front" : "rear", side < 0 ? "left" : side > 0 ? "right" : "center")
-            : (side > 0 ? "right" : "left", ahead > 0 ? "front" : ahead < 0 ? "rear" : "center");
-        return formation.Struck(_context, sector, lane);
+        (string sector, int line) = formation.Shape.Approach(ahead, side);
+        return formation.Struck(_context, sector, line);
     }
 }

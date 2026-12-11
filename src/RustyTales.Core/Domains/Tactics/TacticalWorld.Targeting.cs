@@ -25,6 +25,26 @@ internal sealed partial class TacticalWorld
     internal int RankOf(Actor actor) =>
         actor.Member is Character member ? PartyFormation.RankOf(_context.Runner, member) ?? 0 : 0;
 
+    /// <summary>
+    /// How many party members who can be struck stand ahead of <paramref name="actor"/> in its
+    /// file of the campaign's formation: the reach cast forward. 0 for any other body, or without one.
+    /// </summary>
+    internal int DepthOf(Actor actor) =>
+        actor.Member is Character member ? PartyFormation.DepthOf(_context.Runner, member) ?? 0 : 0;
+
+    /// <summary>Why <paramref name="actor"/> can't reach past the members ahead of it for <paramref name="shape"/>'s ranks, or null.</summary>
+    private string? OutOfReach(Actor actor, TargetShape shape)
+    {
+        int depth = DepthOf(actor);
+        if (shape.Ranks is not int ranks || depth < ranks)
+        {
+            return null;
+        }
+
+        string ahead = depth == 1 ? "1 stands ahead" : $"{depth} stand ahead";
+        return ranks == 1 ? $"it reaches only with nobody standing ahead in the formation ({ahead})" : $"it reaches past at most {ranks - 1} standing ahead in the formation ({ahead})";
+    }
+
     /// <summary>Whether <paramref name="body"/> stops <paramref name="what"/> (sight or shots) crossing its cell.</summary>
     private bool Stops(TacticalBody body, string what) =>
         !PlacementOf(body).Body.Json.TryGetProperty("blocks", out System.Text.Json.JsonElement blocks)
@@ -143,9 +163,9 @@ internal sealed partial class TacticalWorld
             return null;
         }
 
-        if (shape.Ranks is int ranks && RankOf(actor) >= ranks)
+        if (OutOfReach(actor, shape) is string why)
         {
-            return ranks == 1 ? "it reaches only from the front rank" : $"it reaches only from the first {ranks} ranks";
+            return why;
         }
 
         return Aimable(actor, shape).Count == 0 ? "nothing in reach" : null;
@@ -240,10 +260,7 @@ internal sealed partial class TacticalWorld
     {
         string? why = action.Target is null ? "it aims at nothing" : null;
         List<Reach> reaches = action.Target is TargetShape shape ? Reaches(actor, shape) : [];
-        if (why is null && action.Target!.Ranks is int ranks && RankOf(actor) >= ranks)
-        {
-            why = ranks == 1 ? "it reaches only from the front rank" : $"it reaches only from the first {ranks} ranks";
-        }
+        why ??= OutOfReach(actor, action.Target!);
 
         string? chosen = why is null ? Select(actor, action, reaches.Where(reach => reach.Seen || !action.Target!.Sight).ToList()) : null;
         List<TargetsFact.Candidate> candidates = reaches

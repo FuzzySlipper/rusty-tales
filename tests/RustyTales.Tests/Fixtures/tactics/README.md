@@ -9,8 +9,8 @@ copy no published rules, text or tables.
   per-copy state (`loaded`, `bayonet_fixed`) and the timed actions (slash,
   bash, parry; fire, reload, fix and unfix bayonet, thrust; howl). Its
   `formations.json` holds the party formations (`rows`, two by two, and
-  `square`, three by three around a fixed commander) and the `reform`
-  action they re-form with.
+  `square`, three by three around a fixed commander, both with
+  `strikeable: self.hp > 0`) and the `reform` action they re-form with.
 - `tactics-crawler/` — a Grimrock-style real-time crawler: the party moves as
   one body with timed steps, turns and dodges through a crypt where skeletons
   and rats walk routes, contest cells and are knocked back. Ada and Brom
@@ -26,7 +26,11 @@ copy no published rules, text or tables.
   plate that looses darts) and `tactics-skirmish/ridge.json` (a cart ridge
   through the interactable hedge cell, with lane and cone targeting, a hedge
   that blocks sight and an overturned cart that blocks shots).
-
+- Blows through the formation board (11581), in their own files:
+  `tactics-rules/blows.json` (a brute and its cudgel, a cone that strikes at
+  once) and a `yard.json` in each campaign (an open yard with the party at
+  its centre and a brute the script steers; the blow tests start the
+  campaign there).
 - Behaviors (11559), in their own files: `tactics-rules/behaviors.json` (a
   warden, a thicket, a carrion rat, a club, and the sentry, sniper and
   skittish behaviors), `tactics-skirmish/orchard.json` (a walled orchard
@@ -38,7 +42,9 @@ Scripts: `tactics-crawler.script` (movement), `tactics-crawler-actions.script`
 and `tactics-skirmish.script` (actions); `tactics-corridor.script` and
 `tactics-ridge.script` (targeting); `tactics-crawler-formation.script` and
 `tactics-skirmish-formation.script` (formations); `tactics-orchard.script` and
-`tactics-ossuary.script` (behaviors).
+`tactics-ossuary.script` (behaviors); `tactics-crawler-blows.script` and
+`tactics-skirmish-blows.script` (blows from every side, cast through the
+board).
 
 Each later slice extends these modules and their golden transcripts
 (`tests/RustyTales.Tests/Golden/tactics-*.txt`) and scripts

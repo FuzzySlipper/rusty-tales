@@ -613,11 +613,11 @@ and `TacticalWorld.Projectiles.cs`).
   (widening a cell each side per cell ahead), out to `range`. It reaches
   foes by default (`hits: "any"` for every body). With `sight`, a body
   behind a wall or a body that `blocks` sight is out of reach.
-- `ranks` is how many ranks of the party may take it (`RankOf`: the rank
-  the member holds in the campaign's formation, the front without one). A
-  hit on the party strikes the member who screens the approach it comes
-  from (`StruckMember`, below), the first standing member without a
-  formation.
+- `ranks` limits how deep in the party a member may stand and take it,
+  counted by the reach cast (`DepthOf`: how many strikeable members stand
+  ahead of it in its file; 0 without a formation). A hit on the party
+  strikes the member the blow's cast reaches (`StruckMember`, below), the
+  first standing member without a formation.
 - `select` is the data policy (`nearest`, `farthest`, `centre`); the
   `tactics.select_target` hook may pick another candidate (a module's
   script sees each as a `TargetCandidate` record: its body, name, faction,
@@ -649,10 +649,10 @@ and `TacticalWorld.Projectiles.cs`).
   `body_cancelled` and the knockback's `body_motion` together.
 
 The party formation (`TacticsFormations.cs`, `TacticalWorld.Formation.cs`)
-is optional: a campaign names a `formation` (ranks × files of named
-positions, each with the approaches it `screens`, `roles`, `fixed`, a `fill`
-order and a `change` timed action), and a campaign without one, such as a
-single avatar, has no ranks and none of this.
+is optional: a campaign names a `formation` (a board of ranks × files with
+named positions, each with `roles` and `fixed`, a `fill` order, a `change`
+timed action, a `strikeable` expression and an `edge_ratio`), and a campaign
+without one, such as a single avatar, has no ranks and none of this.
 
 - `FormationState` and `FormationSection` (the `formation` save section) hold
   the committed positions by member, an open draft and a re-forming in
@@ -665,23 +665,30 @@ single avatar, has no ranks and none of this.
   and the moves commit together when the last mover reaches its effect; one
   cut short cancels them all. Elsewhere, or without `change`, it commits at
   once.
-- Coverage asks the read-only `tactics.screen` hook point (`FormationHooks`)
-  for each of the twelve approaches (four sectors, three lanes each) with
-  the living candidates nearest that side first; the data hook takes the
-  first, and a module's script or C# hook may pick another or answer null
-  (exposed), as Rifles' commander and exposure tie-breaks do.
-- A hit on the party body comes from an approach: the sector its source
-  (the striking body, or the cell a projectile entered from) lies in,
-  relative to the party's facing, and the lane beside it. The member who
-  screens that approach is struck; an exposed approach lets the blow through
-  to the standing member nearest that side.
-- A targeted action's `ranks` and on-map melee in a real-time campaign
-  (`CampaignRunner.CanMemberMeleeOnMap`, which needs the front rank) read
-  the formation's ranks; without a formation every member is in front. A
+- Blows are casts through the board (`FormationShape.Approach` and `Cast`,
+  `PartyFormation.Struck`). A hit on the party body comes from its source
+  (the striking body, or the cell a projectile entered from): the side is
+  whichever is farther, ahead of or beside the party's facing, and the line
+  (a file from the front or rear, a rank from a flank) is how far aside
+  against how far, spread by `edge_ratio`. The cast passes empty positions
+  and holders who can't be struck (out of the fight, or `strikeable`
+  false), then the nearest other lines. The read-only `tactics.screen` hook
+  point (`FormationHooks`) gets the cast's path as `FormationStep` records;
+  its data hook takes the first strikeable holder, and a module's script or
+  C# hook may pick another holder on the path or answer null (nobody), as
+  Rifles' commander exposure does.
+- Coverage is the same cast for every approach (each side, each line), for
+  the committed formation or a draft; an approach is exposed when the first
+  position on its line holds nobody who can be struck.
+- Reach is the cast outward: a targeted action's `ranks` and on-map melee in
+  a real-time campaign (`CampaignRunner.CanMemberMeleeOnMap`, which needs
+  depth 0) read a member's depth (`PartyFormation.DepthOf`, how many
+  strikeable members stand ahead in its file); without a formation every
+  member is at depth 0. A
   turn-based fight whose combat sets `front_row_size` gives the party the
   rows of their ranks (`CampaignRunner.StartFight`: rank 0 is row 1); the
   count still lays out the other sides.
-- Facts: `formation` (positions, coverage, exposed approaches, a draft's
+- Facts: `formation` (positions, who each approach strikes, exposed approaches, a draft's
   moves) and `formation_change` (started, done, cancelled). The `formation`
   projection slice is the formation fact for the current draft or formation.
 

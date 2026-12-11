@@ -1,0 +1,13 @@
+[
+  { "type": "body", "id": "brute", "name": "Brute", "size": 2, "faction": "raiders", "step_ms": 300, "turn_ms": 100, "actions": ["cudgel"] },
+  {
+    "type": "timed_action",
+    "id": "cudgel",
+    "name": "Cudgel",
+    "windup_ms": "200",
+    "effect_ms": "50",
+    "recovery_ms": "200",
+    "target": { "shape": "cone", "range": 3 },
+    "hit": [ { "op": "damage", "amount": "5", "track": "hp" } ]
+  }
+]

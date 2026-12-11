@@ -69,16 +69,16 @@ seed 1
   Orchard warden's Club aims at The firing line.
   Orchard warden's Club: commit (5900-5900 ms).
   Orchard warden's Club: effect (5900-5950 ms).
-  Orchard warden strikes Pike of The firing line at [1, 1] at 5900 ms.
-  Pike loses 2 hit points (18 left).
+  Orchard warden strikes Rook of The firing line at [1, 1] at 5900 ms.
+  Rook loses 2 hit points (18 left).
   Orchard warden's Club: recovery (5950-6350 ms).
   Orchard warden finishes Club at 6350 ms.
   Orchard warden's Club: windup (7000-7300 ms).
   Orchard warden's Club aims at The firing line.
   Orchard warden's Club: commit (7300-7300 ms).
   Orchard warden's Club: effect (7300-7350 ms).
-  Orchard warden strikes Pike of The firing line at [1, 1] at 7300 ms.
-  Pike loses 2 hit points (16 left).
+  Orchard warden strikes Rook of The firing line at [1, 1] at 7300 ms.
+  Rook loses 2 hit points (16 left).
 > behaviors
   Behaviors at 7300 ms:
   Orchard warden (warden): chase since 5400 ms, after The firing line, last saw a foe at [1, 1] at 7200 ms

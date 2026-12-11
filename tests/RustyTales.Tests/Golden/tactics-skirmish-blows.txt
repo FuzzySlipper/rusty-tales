@@ -1,0 +1,181 @@
+$ tales play --campaign tactics-skirmish --modules . --modules modules --seed 1 --script tests/RustyTales.Tests/Fixtures/scripts/tactics-skirmish-blows.script
+seed 1
+  The party is in Yard at [2, 2], facing north.
+> formation
+  Formation Square (3x3):
+  rank 0: front-left - | front-center Hale | front-right Pike
+  rank 1: left-guard - | commander* Rook | right-guard -
+  rank 2: rear-left - | rear-center - | rear-right -
+  from the front, by file: 0 Hale, 1 Hale, 2 Pike
+  from the right, by rank: 0 Pike, 1 Rook, 2 Rook
+  from the rear, by file: 0 Rook, 1 Rook, 2 Pike
+  from the left, by rank: 0 Hale, 1 Rook, 2 Rook
+  exposed: front/0, right/1, right/2, rear/0, rear/1, rear/2, left/0, left/1, left/2
+> act cudgel brute
+  Brute's Cudgel: windup (0-200 ms).
+  Brute's Cudgel aims at The squad.
+> wait 500ms
+  Brute's Cudgel: commit (200-200 ms).
+  Brute's Cudgel: effect (200-250 ms).
+  Brute strikes Hale of The squad at [2, 2] at 200 ms.
+  Hale loses 5 hit points (15 left).
+  Brute's Cudgel: recovery (250-450 ms).
+  Brute finishes Cudgel at 450 ms.
+> step brute east
+  Brute steps from [2, 0] to [3, 0] (500-800 ms).
+> wait 350ms
+  Brute reaches [3, 0] at 800 ms.
+> step brute south
+  Brute steps from [3, 0] to [3, 1] (840-1140 ms).
+> wait 350ms
+  Brute reaches [3, 1] at 1140 ms.
+> act cudgel brute
+  Brute's Cudgel: windup (1200-1400 ms).
+  Brute's Cudgel aims at The squad.
+> wait 500ms
+  Brute's Cudgel: commit (1400-1400 ms).
+  Brute's Cudgel: effect (1400-1450 ms).
+  Brute strikes Pike of The squad at [2, 2] at 1400 ms.
+  Pike loses 5 hit points (15 left).
+  Brute's Cudgel: recovery (1450-1650 ms).
+  Brute finishes Cudgel at 1650 ms.
+> step brute east
+  Brute steps from [3, 1] to [4, 1] (1700-2000 ms).
+> wait 350ms
+  Brute reaches [4, 1] at 2000 ms.
+> step brute south
+  Brute steps from [4, 1] to [4, 2] (2040-2340 ms).
+> wait 350ms
+  Brute reaches [4, 2] at 2340 ms.
+> turn brute right
+  Brute turns to face west (2400-2500 ms).
+> wait 150ms
+  Brute faces west at 2500 ms.
+> act cudgel brute
+  Brute's Cudgel: windup (2540-2740 ms).
+  Brute's Cudgel aims at The squad.
+> wait 500ms
+  Brute's Cudgel: commit (2740-2740 ms).
+  Brute's Cudgel: effect (2740-2790 ms).
+  Brute strikes Rook of The squad at [2, 2] at 2740 ms.
+  Rook loses 5 hit points (15 left).
+  Brute's Cudgel: recovery (2790-2990 ms).
+  Brute finishes Cudgel at 2990 ms.
+> step brute south
+  Brute steps from [4, 2] to [4, 3] (3040-3340 ms).
+> wait 350ms
+  Brute reaches [4, 3] at 3340 ms.
+> step brute south
+  Brute steps from [4, 3] to [4, 4] (3400-3700 ms).
+> wait 350ms
+  Brute reaches [4, 4] at 3700 ms.
+> step brute west
+  Brute steps from [4, 4] to [3, 4] (3740-4040 ms).
+> wait 350ms
+  Brute reaches [3, 4] at 4040 ms.
+> step brute west
+  Brute steps from [3, 4] to [2, 4] (4100-4400 ms).
+> wait 350ms
+  Brute reaches [2, 4] at 4400 ms.
+> turn brute right
+  Brute turns to face north (4440-4540 ms).
+> wait 150ms
+  Brute faces north at 4540 ms.
+> act cudgel brute
+  Brute's Cudgel: windup (4600-4800 ms).
+  Brute's Cudgel aims at The squad.
+> wait 500ms
+  Brute's Cudgel: commit (4800-4800 ms).
+  Brute's Cudgel: effect (4800-4850 ms).
+  Brute strikes Rook of The squad at [2, 2] at 4800 ms.
+  Rook loses 5 hit points (10 left).
+  Brute's Cudgel: recovery (4850-5050 ms).
+  Brute finishes Cudgel at 5050 ms.
+> around
+  The squad turns to face south (5100-5600 ms).
+> wait 600ms
+  The squad faces south at 5600 ms.
+> formation place pike rear-center
+  Formation Square (3x3), draft:
+  rank 0: front-left - | front-center Hale | front-right -
+  rank 1: left-guard - | commander* Rook | right-guard -
+  rank 2: rear-left - | rear-center Pike | rear-right -
+  from the front, by file: 0 Hale, 1 Hale, 2 Hale
+  from the right, by rank: 0 Hale, 1 Rook, 2 Pike
+  from the rear, by file: 0 Pike, 1 Pike, 2 Pike
+  from the left, by rank: 0 Hale, 1 Rook, 2 Pike
+  exposed: front/0, front/2, right/0, right/1, right/2, rear/0, rear/2, left/0, left/1, left/2
+  moves: Pike front-right -> rear-center
+> formation preview
+  Formation Square (3x3), draft:
+  rank 0: front-left - | front-center Hale | front-right -
+  rank 1: left-guard - | commander* Rook | right-guard -
+  rank 2: rear-left - | rear-center Pike | rear-right -
+  from the front, by file: 0 Hale, 1 Hale, 2 Hale
+  from the right, by rank: 0 Hale, 1 Rook, 2 Pike
+  from the rear, by file: 0 Pike, 1 Pike, 2 Pike
+  from the left, by rank: 0 Hale, 1 Rook, 2 Pike
+  exposed: front/0, front/2, right/0, right/1, right/2, rear/0, rear/2, left/0, left/1, left/2
+  moves: Pike front-right -> rear-center
+> formation cancel
+  Formation Square (3x3):
+  rank 0: front-left - | front-center Hale | front-right Pike
+  rank 1: left-guard - | commander* Rook | right-guard -
+  rank 2: rear-left - | rear-center - | rear-right -
+  from the front, by file: 0 Hale, 1 Hale, 2 Pike
+  from the right, by rank: 0 Pike, 1 Rook, 2 Rook
+  from the rear, by file: 0 Rook, 1 Rook, 2 Pike
+  from the left, by rank: 0 Hale, 1 Rook, 2 Rook
+  exposed: front/0, right/1, right/2, rear/0, rear/1, rear/2, left/0, left/1, left/2
+> act cudgel brute
+  Brute's Cudgel: windup (5700-5900 ms).
+  Brute's Cudgel aims at The squad.
+> wait 500ms
+  Brute's Cudgel: commit (5900-5900 ms).
+  Brute's Cudgel: effect (5900-5950 ms).
+  Brute strikes Hale of The squad at [2, 2] at 5900 ms.
+  Hale loses 5 hit points (10 left).
+  Brute's Cudgel: recovery (5950-6150 ms).
+  Brute finishes Cudgel at 6150 ms.
+> act cudgel brute
+  Brute's Cudgel: windup (6200-6400 ms).
+  Brute's Cudgel aims at The squad.
+> wait 500ms
+  Brute's Cudgel: commit (6400-6400 ms).
+  Brute's Cudgel: effect (6400-6450 ms).
+  Brute strikes Hale of The squad at [2, 2] at 6400 ms.
+  Hale loses 5 hit points (5 left).
+  Brute's Cudgel: recovery (6450-6650 ms).
+  Brute finishes Cudgel at 6650 ms.
+> act cudgel brute
+  Brute's Cudgel: windup (6700-6900 ms).
+  Brute's Cudgel aims at The squad.
+> wait 500ms
+  Brute's Cudgel: commit (6900-6900 ms).
+  Brute's Cudgel: effect (6900-6950 ms).
+  Brute strikes Hale of The squad at [2, 2] at 6900 ms.
+  Hale loses 5 hit points (0 left).
+  Brute's Cudgel: recovery (6950-7150 ms).
+  Brute finishes Cudgel at 7150 ms.
+> formation
+  Formation Square (3x3):
+  rank 0: front-left - | front-center Hale | front-right Pike
+  rank 1: left-guard - | commander* Rook | right-guard -
+  rank 2: rear-left - | rear-center - | rear-right -
+  from the front, by file: 0 Rook, 1 Rook, 2 Pike
+  from the right, by rank: 0 Pike, 1 Rook, 2 Rook
+  from the rear, by file: 0 Rook, 1 Rook, 2 Pike
+  from the left, by rank: 0 Pike, 1 Rook, 2 Rook
+  exposed: front/0, front/1, right/1, right/2, rear/0, rear/1, rear/2, left/0, left/1, left/2
+> act cudgel brute
+  Brute's Cudgel: windup (7200-7400 ms).
+  Brute's Cudgel aims at The squad.
+> wait 500ms
+  Brute's Cudgel: commit (7400-7400 ms).
+  Brute's Cudgel: effect (7400-7450 ms).
+  Brute strikes Rook of The squad at [2, 2] at 7400 ms.
+  Rook loses 5 hit points (5 left).
+  Brute's Cudgel: recovery (7450-7650 ms).
+  Brute finishes Cudgel at 7650 ms.
+[exit 0]
+

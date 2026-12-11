@@ -456,7 +456,7 @@ public sealed class PhasedRealTimeTests
 
         // Back-row member 3 (Cora, melee-only) cannot melee from row 3.
         RefusedFact backRow = Assert.Single(runner.Execute("attack 3 goblin_1", DeterministicRandom.Shared).OfType<RefusedFact>());
-        Assert.Contains("rank 1 of the formation, not the front", backRow.Reason, StringComparison.Ordinal);
+        Assert.Contains("can't reach past the member standing ahead in the formation", backRow.Reason, StringComparison.Ordinal);
 
         // Back-row member 4 (Dax, bow) CAN attack adjacent target with ranged weapon!
         Assert.DoesNotContain(runner.Execute("attack 4 goblin_1", DeterministicRandom.Shared), f => f is RefusedFact);

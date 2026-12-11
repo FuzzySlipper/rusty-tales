@@ -1,0 +1,165 @@
+$ tales play --campaign tactics-crawler --modules . --modules modules --seed 1 --script tests/RustyTales.Tests/Fixtures/scripts/tactics-crawler-blows.script
+seed 1
+  The party is in Yard at [2, 2], facing north.
+> formation
+  Formation Two rows (2x2):
+  rank 0: front-left Ada | front-right Brom
+  rank 1: back-left - | back-right -
+  from the front, by file: 0 Ada, 1 Brom
+  from the right, by rank: 0 Brom, 1 Brom
+  from the rear, by file: 0 Ada, 1 Brom
+  from the left, by rank: 0 Ada, 1 Ada
+  exposed: right/1, rear/0, rear/1, left/1
+> act cudgel brute
+  Brute's Cudgel: windup (0-200 ms).
+  Brute's Cudgel aims at The party.
+> wait 500ms
+  Brute's Cudgel: commit (200-200 ms).
+  Brute's Cudgel: effect (200-250 ms).
+  Brute strikes Ada of The party at [2, 2] at 200 ms.
+  Ada loses 5 hit points (15 left).
+  Brute's Cudgel: recovery (250-450 ms).
+  Brute finishes Cudgel at 450 ms.
+> step brute east
+  Brute steps from [2, 0] to [3, 0] (500-800 ms).
+> wait 350ms
+  Brute reaches [3, 0] at 800 ms.
+> step brute south
+  Brute steps from [3, 0] to [3, 1] (840-1140 ms).
+> wait 350ms
+  Brute reaches [3, 1] at 1140 ms.
+> act cudgel brute
+  Brute's Cudgel: windup (1200-1400 ms).
+  Brute's Cudgel aims at The party.
+> wait 500ms
+  Brute's Cudgel: commit (1400-1400 ms).
+  Brute's Cudgel: effect (1400-1450 ms).
+  Brute strikes Brom of The party at [2, 2] at 1400 ms.
+  Brom loses 5 hit points (15 left).
+  Brute's Cudgel: recovery (1450-1650 ms).
+  Brute finishes Cudgel at 1650 ms.
+> step brute east
+  Brute steps from [3, 1] to [4, 1] (1700-2000 ms).
+> wait 350ms
+  Brute reaches [4, 1] at 2000 ms.
+> step brute south
+  Brute steps from [4, 1] to [4, 2] (2040-2340 ms).
+> wait 350ms
+  Brute reaches [4, 2] at 2340 ms.
+> turn brute right
+  Brute turns to face west (2400-2500 ms).
+> wait 150ms
+  Brute faces west at 2500 ms.
+> act cudgel brute
+  Brute's Cudgel: windup (2540-2740 ms).
+  Brute's Cudgel aims at The party.
+> wait 500ms
+  Brute's Cudgel: commit (2740-2740 ms).
+  Brute's Cudgel: effect (2740-2790 ms).
+  Brute strikes Brom of The party at [2, 2] at 2740 ms.
+  Brom loses 5 hit points (10 left).
+  Brute's Cudgel: recovery (2790-2990 ms).
+  Brute finishes Cudgel at 2990 ms.
+> step brute south
+  Brute steps from [4, 2] to [4, 3] (3040-3340 ms).
+> wait 350ms
+  Brute reaches [4, 3] at 3340 ms.
+> step brute south
+  Brute steps from [4, 3] to [4, 4] (3400-3700 ms).
+> wait 350ms
+  Brute reaches [4, 4] at 3700 ms.
+> step brute west
+  Brute steps from [4, 4] to [3, 4] (3740-4040 ms).
+> wait 350ms
+  Brute reaches [3, 4] at 4040 ms.
+> step brute west
+  Brute steps from [3, 4] to [2, 4] (4100-4400 ms).
+> wait 350ms
+  Brute reaches [2, 4] at 4400 ms.
+> turn brute right
+  Brute turns to face north (4440-4540 ms).
+> wait 150ms
+  Brute faces north at 4540 ms.
+> act cudgel brute
+  Brute's Cudgel: windup (4600-4800 ms).
+  Brute's Cudgel aims at The party.
+> wait 500ms
+  Brute's Cudgel: commit (4800-4800 ms).
+  Brute's Cudgel: effect (4800-4850 ms).
+  Brute strikes Ada of The party at [2, 2] at 4800 ms.
+  Ada loses 5 hit points (10 left).
+  Brute's Cudgel: recovery (4850-5050 ms).
+  Brute finishes Cudgel at 5050 ms.
+> formation place brom back-left
+  Formation Two rows (2x2), draft:
+  rank 0: front-left Ada | front-right -
+  rank 1: back-left Brom | back-right -
+  from the front, by file: 0 Ada, 1 Ada
+  from the right, by rank: 0 Ada, 1 Brom
+  from the rear, by file: 0 Brom, 1 Brom
+  from the left, by rank: 0 Ada, 1 Brom
+  exposed: front/1, right/0, right/1, rear/1
+  moves: Brom front-right -> back-left
+> formation preview
+  Formation Two rows (2x2), draft:
+  rank 0: front-left Ada | front-right -
+  rank 1: back-left Brom | back-right -
+  from the front, by file: 0 Ada, 1 Ada
+  from the right, by rank: 0 Ada, 1 Brom
+  from the rear, by file: 0 Brom, 1 Brom
+  from the left, by rank: 0 Ada, 1 Brom
+  exposed: front/1, right/0, right/1, rear/1
+  moves: Brom front-right -> back-left
+> formation execute
+  The party starts to re-form (Two rows) at 5100 ms: Brom front-right -> back-left.
+  Brom's Re-form: windup (5100-5700 ms).
+> around
+  The party turns to face south (5100-5500 ms).
+> wait 900ms
+  The party faces south at 5500 ms.
+  Brom's Re-form: commit (5700-5700 ms).
+  Brom's Re-form: effect (5700-5700 ms).
+  The party has re-formed (Two rows) at 5700 ms: Brom front-right -> back-left.
+  Brom's Re-form: recovery (5700-5900 ms).
+  Brom finishes Re-form at 5900 ms.
+> act cudgel brute
+  Brute's Cudgel: windup (6000-6200 ms).
+  Brute's Cudgel aims at The party.
+> wait 500ms
+  Brute's Cudgel: commit (6200-6200 ms).
+  Brute's Cudgel: effect (6200-6250 ms).
+  Brute strikes Ada of The party at [2, 2] at 6200 ms.
+  Ada loses 5 hit points (5 left).
+  Brute's Cudgel: recovery (6250-6450 ms).
+  Brute finishes Cudgel at 6450 ms.
+> act cudgel brute
+  Brute's Cudgel: windup (6500-6700 ms).
+  Brute's Cudgel aims at The party.
+> wait 500ms
+  Brute's Cudgel: commit (6700-6700 ms).
+  Brute's Cudgel: effect (6700-6750 ms).
+  Brute strikes Ada of The party at [2, 2] at 6700 ms.
+  Ada loses 5 hit points (0 left).
+  Brute's Cudgel: recovery (6750-6950 ms).
+  Brute finishes Cudgel at 6950 ms.
+> formation
+  Formation Two rows (2x2):
+  rank 0: front-left Ada | front-right -
+  rank 1: back-left Brom | back-right -
+  from the front, by file: 0 Brom, 1 Brom
+  from the right, by rank: 0 Brom, 1 Brom
+  from the rear, by file: 0 Brom, 1 Brom
+  from the left, by rank: 0 Brom, 1 Brom
+  exposed: front/0, front/1, right/0, right/1, rear/1, left/0
+> act cudgel brute
+  Brute's Cudgel: windup (7000-7200 ms).
+  Brute's Cudgel aims at The party.
+> wait 500ms
+  Brute's Cudgel: commit (7200-7200 ms).
+  Brute's Cudgel: effect (7200-7250 ms).
+  Brute strikes Brom of The party at [2, 2] at 7200 ms.
+  Brom loses 5 hit points (5 left).
+  Brute's Cudgel: recovery (7250-7450 ms).
+  Brute finishes Cudgel at 7450 ms.
+[exit 0]
+

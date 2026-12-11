@@ -804,7 +804,7 @@ campaign variable with its variable fact.
 
 A tactical domain fills its decision points the same way: an interrupt
 decision (`tactics.interrupt`), a follow-up choice (`tactics.follow_up`), who
-screens an approach to the party formation (`tactics.screen`), a
+a blow cast through the party formation strikes (`tactics.screen`), a
 targeting tie-break or an AI guard is a hook point, asked at the point the
 C# rule would decide, with that rule registered as the last answer. The
 contract doesn't change when a script or a baked domain starts answering.
@@ -1110,14 +1110,34 @@ play` feeds it `wait <duration>` (`tick [n]` runs to the next grid beat), and
 `pause`, `resume`, `hold <input>` and `release` work the same in both. A
 command applies at the step boundary the clock has reached.
 
-Outside turn-based combat, a campaign may name a party `formation`: a grid of
-ranks and files whose positions screen approaches to the party. Members hold
-positions, a draft is planned apart from the committed formation (`formation
-place`, `preview`, `cancel`) and `formation execute` re-forms the party, in a
-tactical area as a timed action each mover runs. Ranks gate what a member may
-do (a timed action's `ranks`; on-map melee needs the front rank), and who
-screens an approach is a hook point. A campaign without one (a single
-avatar, a party that never ranks up) has no ranks.
+Outside turn-based combat, a campaign may name a party `formation`: a board
+of ranks and files with named positions the members hold. A draft is planned
+apart from the committed formation (`formation place`, `preview`, `cancel`)
+and `formation execute` re-forms the party, in a tactical area as a timed
+action each mover runs. A campaign without one (a single avatar, a party that
+never ranks up) has no board, and every member may do everything.
+
+The formation is held as positions, not as tables of who covers what, and
+one rule says where blows land: a blow is cast through the board. It comes
+in from the side it comes from, relative to the party's facing (whichever is
+farther, ahead or aside; an exact diagonal counts as front or rear), along
+one line of the board: a file from the front or rear, a rank from a flank,
+picked by how far aside the blow comes against how far it comes, spread so
+that the formation's `edge_ratio` (default 1, a diagonal) reaches the
+outermost line. It passes positions that are empty or whose holder can't be
+struck, and strikes the first holder who can be; when its whole line is
+empty it goes on along the nearest other lines. Who can be struck is the
+formation's `strikeable` expression over the member (a member out of the
+fight never can be), so dead and incapacitated members are passed over by
+the ruleset's own definition. Reach is the same cast outward: a member's
+depth is how many strikeable members stand ahead of it in its file, so a
+member behind a fallen one reaches as if at the front (a timed action's
+`target.ranks`, and on-map melee, which needs depth 0). The draft preview
+uses the same casts, so the planner shows what play will do. A ruleset's
+own screening rules sit over the cast in the `tactics.screen` hook point,
+which is handed the cast's path as records: Rifles' "a gap where a blow
+comes in exposes the commander" is answered from its own domain, not
+written into Core.
 
 A turn-based fight's rows are the combat definition's: `front_row_size`
 turns rows on for fights of that kind and lays out every side by its count

@@ -5,6 +5,7 @@ using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
+using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Sdk;
@@ -12,11 +13,12 @@ using RustyTales.Sdk;
 namespace RustyTales.Core.Domains.Tactics;
 
 /// <summary>
-/// The party formation: an N×M grid of named positions a campaign names with
-/// <c>formation</c>, which party member stands where, and what each position
-/// screens. A draft is planned apart from the committed formation and
-/// re-forms the party as a timed action. A campaign without a formation (a
-/// single avatar, a party that never ranks up) has none of this.
+/// The party formation: an N×M board of named positions a campaign names with
+/// <c>formation</c>, and which party member stands where. Who a blow strikes,
+/// and who can reach past whom, are casts through that board. A draft is
+/// planned apart from the committed formation and re-forms the party as a
+/// timed action. A campaign without a formation (a single avatar, a party that
+/// never ranks up) has none of this.
 /// </summary>
 public static class TacticsFormations
 {
@@ -25,15 +27,9 @@ public static class TacticsFormations
 
     public static FormationSection Section { get; } = new();
 
-    private static readonly ObjectKind ScreenKind = new(
-    [
-        new("sector", new EnumKind(Sectors), true, "The side: front, right, rear or left of the party's facing."),
-        new("lane", new EnumKind(["left", "center", "right", "front", "rear"]), true, "The lane of that side: left, center or right for front and rear; front, center or rear for the flanks."),
-    ]);
-
     public static DefinitionType Formation { get; } = new(
         "formation",
-        "A party formation: a grid of ranks (0 is the front) and files (0 is the left, facing the way the party faces) with named positions, each held by one party member. A position may screen approaches (a sector and a lane): a blow from that approach falls on the living member of the nearest position screening it (the tactics.screen hook point may decide otherwise); an approach nobody screens is exposed. A campaign names its formation with formation; members fill positions in the order fill lists them (default: as listed), and the formation commands plan a draft and re-form the party, as the change action when there is one.",
+        "A party formation: a board of ranks (0 is the front) and files (0 is the left, facing the way the party faces) with named positions, each held by one party member. A blow at the party is cast through the board: it comes in from the side it comes from (front, right, rear or left of the party's facing, by whichever is farther: ahead or aside; an exact diagonal counts as front or rear) along one line, a file for a blow from the front or rear and a rank for one from a flank, chosen by how far aside the blow comes (see edge_ratio). It passes positions that are empty or whose holder can't be struck (see strikeable) and strikes the first holder who can be; when nobody on its line can be, it goes on along the nearest other lines. The tactics.screen hook point may decide otherwise. An approach is exposed when the first position on its line holds nobody who can be struck. Reach is the same cast outward: a party member's depth is how many members who can be struck stand ahead of it in its file (a timed action's target.ranks limits it). A campaign names its formation with formation; members fill positions in the order fill lists them (default: as listed), and the formation commands plan a draft and re-form the party, as the change action when there is one.",
         [
             new("name", new TextKind(), true, "What the formation is called."),
             new("ranks", new IntegerKind(), true, "How many ranks deep it is, at least 1; rank 0 is the front."),
@@ -46,22 +42,20 @@ public static class TacticsFormations
                 new("file", new IntegerKind(), true, "Its file, from 0 (the left)."),
                 new("roles", new ListKind(new TextKind()), false, "Named roles it carries (such as commander), for hooks and modules; the domain only reports them."),
                 new("fixed", new BooleanKind(), false, "Whoever holds it stays: a draft can't move them out or anyone in."),
-                new("screens", new ListKind(ScreenKind), false, "The approaches it screens."),
-            ])), true, "Its positions, at most one per cell of the grid."),
+            ])), true, "Its positions, at most one per cell of the board. A cell with no position is a gap a blow passes through."),
             new("fill", new ListKind(new TextKind()), false, "The position IDs members take, in party order, when they have none yet (default: as positions lists them)."),
             new("change", new ReferenceKind("timed_action"), false, "The timed action each moving member runs to re-form, in a tactical area: the new positions hold once every mover reaches its effect phase. Without it, or outside a tactical area, the party re-forms at once."),
+            new("strikeable", new ExpressionKind(ExprType.Boolean, Roots.Self), false, "Whether a member standing in the formation can be struck, and so stops a blow and blocks reach past it, read with self as that member, for example \"self.hp > 0\". A member out of the fight never can be. Default: every member still in the fight. It is read, never rolled."),
+            new("edge_ratio", new NumberKind(), false, "How far aside a blow comes, as a fraction of how far ahead (or, from a flank, how far aside), when it comes in along the board's outermost line; the lines between share the range evenly, and a blow exactly between two lines takes the one nearer the middle. Default 1: a blow from an exact diagonal comes in along the edge. Larger pulls blows toward the middle lines, as a distant crowd's would."),
         ],
-        """{ "type": "formation", "id": "rows", "name": "Two rows", "ranks": 2, "files": 2, "positions": [ { "id": "front-left", "rank": 0, "file": 0, "screens": [ { "sector": "front", "lane": "left" } ] }, { "id": "front-right", "rank": 0, "file": 1, "screens": [ { "sector": "front", "lane": "right" } ] }, { "id": "back-left", "rank": 1, "file": 0 }, { "id": "back-right", "rank": 1, "file": 1 } ], "change": "rules:reform" }""");
+        """{ "type": "formation", "id": "rows", "name": "Two rows", "ranks": 2, "files": 2, "positions": [ { "id": "front-left", "rank": 0, "file": 0 }, { "id": "front-right", "rank": 0, "file": 1 }, { "id": "back-left", "rank": 1, "file": 0 }, { "id": "back-right", "rank": 1, "file": 1 } ], "change": "rules:reform", "strikeable": "self.hp > 0" }""");
 
     /// <summary>The <c>formation</c> field campaigns take.</summary>
     public static Field CampaignField { get; } = new(
         "formation",
         new ReferenceKind("formation"),
         false,
-        "The party's formation (see `tales schema formation`): which member stands in which rank and file, and what each screens. Without one the party has no ranks, and every member may take every action.");
-
-    /// <summary>The lanes of <paramref name="sector"/>.</summary>
-    public static IReadOnlyList<string> LanesOf(string sector) => sector is "front" or "rear" ? ["left", "center", "right"] : ["front", "center", "rear"];
+        "The party's formation (see `tales schema formation`): which member stands in which rank and file of its board, which decides who a blow strikes and who can reach past whom. Without one the party has no ranks, and every member may take every action.");
 
     internal static void Register(DomainRegistration domain)
     {
@@ -70,10 +64,10 @@ public static class TacticsFormations
         domain.SetCheck("formation.party", CheckCampaigns);
         domain.StateSection(Section);
         domain.Command(new FormationCommand());
-        domain.Fact("formation", "The party's formation (the formation command): who holds each position, what each screens, which approaches are exposed, and for a draft the moves it plans.");
+        domain.Fact("formation", "The party's formation (the formation command): who holds each position, who a blow from each approach (a side and the line it comes in along) strikes, which approaches are exposed, and for a draft the moves it plans.");
         domain.Fact("formation_change", "The party starts to re-form (started), has re-formed (done), or its re-forming was cut short (cancelled), with the moves and at_ms.");
         domain.HookPoint(FormationHooks.Screen);
-        domain.Hook(FormationHooks.Screen, "tactics.screen.data", "The formation's data: the first candidate, the living member nearest that side.", (_, query) => new ScreenAnswer(query.Candidates.Count > 0 ? query.Candidates[0] : null));
+        domain.Hook(FormationHooks.Screen, "tactics.screen.data", "The cast: the first holder on the path who can be struck.", (_, query) => new ScreenAnswer(query.First));
         domain.ProjectionSlice(new ProjectionSlice("formation", context =>
         {
             CampaignContext campaign = CampaignContext.Of(context);
@@ -114,33 +108,17 @@ public static class TacticsFormations
                 report(path, $"Another position already stands at rank {rank}, file {file}.");
             }
 
-            if (position.TryGetProperty("screens", out JsonElement screens))
-            {
-                HashSet<(string, string)> seen = [];
-                int screenIndex = 0;
-                foreach (JsonElement screen in screens.EnumerateArray())
-                {
-                    string sector = screen.GetProperty("sector").GetString()!;
-                    string lane = screen.GetProperty("lane").GetString()!;
-                    if (!LanesOf(sector).Contains(lane))
-                    {
-                        report($"{path}.screens[{screenIndex}].lane", $"The {sector} has lanes {string.Join(", ", LanesOf(sector))}.");
-                    }
-                    else if (!seen.Add((sector, lane)))
-                    {
-                        report($"{path}.screens[{screenIndex}]", "This position already screens that approach.");
-                    }
-
-                    screenIndex++;
-                }
-            }
-
             index++;
         }
 
         if (ids.Count == 0)
         {
             report("$.positions", "A formation has at least one position.");
+        }
+
+        if (json.TryGetProperty("edge_ratio", out JsonElement edge) && edge.GetDecimal() <= 0)
+        {
+            report("$.edge_ratio", "edge_ratio is a positive number: how far aside, per step ahead, a blow comes in along the edge.");
         }
 
         if (json.TryGetProperty("fill", out JsonElement fill))
@@ -190,14 +168,77 @@ public static class TacticsFormations
 }
 
 /// <summary>One position of a formation.</summary>
-public sealed record FormationPosition(string Id, string Name, int Rank, int File, IReadOnlyList<string> Roles, bool Fixed, IReadOnlyList<(string Sector, string Lane)> Screens);
+public sealed record FormationPosition(string Id, string Name, int Rank, int File, IReadOnlyList<string> Roles, bool Fixed);
 
-/// <summary>A formation definition, read.</summary>
-public sealed record FormationShape(IDefinition Definition, string Name, int Ranks, int Files, IReadOnlyList<FormationPosition> Positions, IReadOnlyList<string> Fill, IDefinition? Change)
+/// <summary>A formation definition, read: its board and positions, and how a blow comes in.</summary>
+public sealed record FormationShape(IDefinition Definition, string Name, int Ranks, int Files, IReadOnlyList<FormationPosition> Positions, IReadOnlyList<string> Fill, IDefinition? Change, decimal EdgeRatio, bool HasStrikeable)
 {
     public string Id => Definition.QualifiedId;
 
     public FormationPosition? Position(string id) => Positions.FirstOrDefault(position => position.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>How many lines a blow from <paramref name="sector"/> may come in along: files for the front and rear, ranks for the flanks.</summary>
+    public int Lines(string sector) => sector is "front" or "rear" ? Files : Ranks;
+
+    /// <summary>
+    /// The side a blow comes from and the line it comes in along, for a source
+    /// <paramref name="ahead"/> cells ahead of the party and <paramref name="side"/> to its right
+    /// (negative: behind, to the left). The side is whichever is farther, ahead or aside (an exact
+    /// diagonal counts as front or rear); the line is how far aside the blow comes against how far
+    /// it comes, spread over the lines so that <see cref="EdgeRatio"/> reaches the outermost, a blow
+    /// exactly between two lines taking the one nearer the middle (the lower when both are).
+    /// </summary>
+    public (string Sector, int Line) Approach(int ahead, int side)
+    {
+        bool lengthwise = Math.Abs(ahead) >= Math.Abs(side);
+        string sector = lengthwise ? (ahead >= 0 ? "front" : "rear") : (side > 0 ? "right" : "left");
+        int lines = Lines(sector);
+        int depth = lengthwise ? Math.Abs(ahead) : Math.Abs(side);
+        if (depth == 0)
+        {
+            return (sector, (lines - 1) / 2);
+        }
+
+        // Across the side, toward higher lines: files rise to the right, ranks to the rear.
+        decimal across = lengthwise ? side : -ahead;
+        decimal at = lines / 2m + across / depth * lines / (2m * EdgeRatio);
+        int line;
+        if (at == decimal.Truncate(at))
+        {
+            int boundary = (int)at;
+            line = boundary * 2 <= lines - 1 ? boundary : boundary - 1;
+        }
+        else
+        {
+            line = (int)decimal.Floor(at);
+        }
+
+        return (sector, Math.Clamp(line, 0, lines - 1));
+    }
+
+    /// <summary>
+    /// The positions a blow from <paramref name="sector"/> along <paramref name="line"/> reaches,
+    /// in order, each with how many lines over from its own line it is: its own line from the
+    /// side it comes in, then the other lines, nearest first (the lower first between two).
+    /// </summary>
+    public IReadOnlyList<(FormationPosition Position, int Offset)> Cast(string sector, int line)
+    {
+        List<(FormationPosition, int)> path = [];
+        int lines = Lines(sector);
+        foreach (int other in Enumerable.Range(0, lines).OrderBy(other => Math.Abs(other - line)).ThenBy(other => other))
+        {
+            IEnumerable<FormationPosition> along = sector switch
+            {
+                "front" => Positions.Where(position => position.File == other).OrderBy(position => position.Rank),
+                "rear" => Positions.Where(position => position.File == other).OrderByDescending(position => position.Rank),
+                "left" => Positions.Where(position => position.Rank == other).OrderBy(position => position.File),
+                _ => Positions.Where(position => position.Rank == other).OrderByDescending(position => position.File),
+            };
+            path.AddRange(along.Select(position => (position, Math.Abs(other - line))));
+        }
+
+        return path;
+    }
 
     public static FormationShape Read(IDefinitionLookup definitions, IDefinition definition)
     {
@@ -207,24 +248,21 @@ public sealed record FormationShape(IDefinition Definition, string Name, int Ran
         {
             string id = entry.GetProperty("id").GetString()!;
             List<string> roles = entry.TryGetProperty("roles", out JsonElement rolesEl) ? rolesEl.EnumerateArray().Select(role => role.GetString()!).ToList() : [];
-            List<(string, string)> screens = entry.TryGetProperty("screens", out JsonElement screensEl)
-                ? screensEl.EnumerateArray().Select(screen => (screen.GetProperty("sector").GetString()!, screen.GetProperty("lane").GetString()!)).ToList()
-                : [];
             positions.Add(new FormationPosition(
                 id,
                 entry.TryGetProperty("name", out JsonElement name) ? name.GetString()! : id,
                 entry.GetProperty("rank").GetInt32(),
                 entry.GetProperty("file").GetInt32(),
                 roles,
-                entry.TryGetProperty("fixed", out JsonElement fixedEl) && fixedEl.GetBoolean(),
-                screens));
+                entry.TryGetProperty("fixed", out JsonElement fixedEl) && fixedEl.GetBoolean()));
         }
 
         List<string> fill = json.TryGetProperty("fill", out JsonElement fillEl)
             ? fillEl.EnumerateArray().Select(entry => entry.GetString()!).ToList()
             : positions.Select(position => position.Id).ToList();
         IDefinition? change = json.TryGetProperty("change", out _) ? definitions.Reference(definition, "$.change") : null;
-        return new FormationShape(definition, DefinitionJson.Text(definition, "name")!, json.GetProperty("ranks").GetInt32(), json.GetProperty("files").GetInt32(), positions, fill, change);
+        decimal edge = json.TryGetProperty("edge_ratio", out JsonElement edgeEl) ? edgeEl.GetDecimal() : 1m;
+        return new FormationShape(definition, DefinitionJson.Text(definition, "name")!, json.GetProperty("ranks").GetInt32(), json.GetProperty("files").GetInt32(), positions, fill, change, edge, json.TryGetProperty("strikeable", out _));
     }
 }
 
@@ -393,8 +431,11 @@ public sealed class FormationSection : StateSection<FormationState>
 /// <summary>The campaign's formation with the party in it: who stands where, committed or drafted, and what that covers.</summary>
 internal sealed class PartyFormation
 {
-    private PartyFormation(FormationShape shape, FormationState state, IReadOnlyList<Character> party)
+    private readonly RuleSet _rules;
+
+    private PartyFormation(RuleSet rules, FormationShape shape, FormationState state, IReadOnlyList<Character> party)
     {
+        _rules = rules;
         Shape = shape;
         State = state;
         Party = party;
@@ -419,7 +460,7 @@ internal sealed class PartyFormation
         }
 
         FormationShape shape = FormationShape.Read(rules, rules.Reference(state.Campaign, "$.formation"));
-        return new PartyFormation(shape, state.Domains.Get(TacticsFormations.Section), state.Party);
+        return new PartyFormation(rules, shape, state.Domains.Get(TacticsFormations.Section), state.Party);
     }
 
     /// <summary>
@@ -448,6 +489,24 @@ internal sealed class PartyFormation
         Of(runner) is PartyFormation formation && formation.Committed().TryGetValue(member.Name, out string? position)
             ? formation.Shape.Position(position)!.Rank
             : null;
+
+    /// <summary>
+    /// How many party members who can be struck stand ahead of <paramref name="member"/> in its
+    /// file of the campaign's formation (the reach cast forward), or null when it has none.
+    /// </summary>
+    public static int? DepthOf(CampaignRunner runner, Character member)
+    {
+        if (Of(runner) is not PartyFormation formation || !formation.Committed().TryGetValue(member.Name, out string? id))
+        {
+            return null;
+        }
+
+        FormationPosition from = formation.Shape.Position(id)!;
+        Dictionary<string, Character> holders = formation.Holders(formation.Committed());
+        return formation.Shape.Positions
+            .Where(position => position.File == from.File && position.Rank < from.Rank)
+            .Count(position => holders.TryGetValue(position.Id, out Character? holder) && formation.Strikeable(holder));
+    }
 
     /// <summary>The committed positions of the party's members: the saved ones (a member who joined mid-command takes a free position until <see cref="Settle"/> stores it).</summary>
     public IReadOnlyDictionary<string, string> Committed() => Assign(State.Committed, null);
@@ -566,64 +625,80 @@ internal sealed class PartyFormation
         State.Committed = new SortedDictionary<string, string>(committed, StringComparer.Ordinal);
     }
 
-    /// <summary>Who screens each approach in <paramref name="positions"/>, asking the tactics.screen hooks; null for an exposed approach.</summary>
-    public IReadOnlyList<(string Sector, string Lane, string? Member)> Coverage(DomainContext context, IReadOnlyDictionary<string, string> positions)
+    /// <summary>Whether <paramref name="member"/> can be struck: still in the fight, and the formation's strikeable holds.</summary>
+    public bool Strikeable(Character member)
     {
-        List<(string, string, string?)> coverage = [];
+        if (member.Durable.Defeated)
+        {
+            return false;
+        }
+
+        if (!Shape.HasStrikeable)
+        {
+            return true;
+        }
+
+        return new Evaluator(_rules, null).Evaluate(_rules.Expression((Definition)Shape.Definition, "$.strikeable"), new Scope(member.ToCreature(), null)).Boolean;
+    }
+
+    /// <summary>The party members holding positions in <paramref name="positions"/>, by position ID.</summary>
+    private Dictionary<string, Character> Holders(IReadOnlyDictionary<string, string> positions) =>
+        Party.Where(member => positions.ContainsKey(member.Name)).ToDictionary(member => positions[member.Name], member => member, StringComparer.Ordinal);
+
+    /// <summary>Who a blow from each approach (every side, every line) strikes in <paramref name="positions"/>, and whether it is exposed.</summary>
+    public IReadOnlyList<FormationFact.Approach> Coverage(DomainContext context, IReadOnlyDictionary<string, string> positions)
+    {
+        List<FormationFact.Approach> coverage = [];
         foreach (string sector in TacticsFormations.Sectors)
         {
-            foreach (string lane in TacticsFormations.LanesOf(sector))
+            for (int line = 0; line < Shape.Lines(sector); line++)
             {
-                coverage.Add((sector, lane, Screen(context, positions, sector, lane)));
+                ScreenQuery query = Query(positions, sector, line);
+                string? struck = Struck(context, query);
+                ScreenStep? entry = query.Path.FirstOrDefault();
+                coverage.Add(new FormationFact.Approach(sector, line, struck, entry is null || !entry.Strikeable));
             }
         }
 
         return coverage;
     }
 
-    /// <summary>
-    /// The member a blow from <paramref name="sector"/>/<paramref name="lane"/> strikes: whoever
-    /// screens that approach, else (exposed) the standing member nearest that side.
-    /// </summary>
-    public Character? Struck(DomainContext context, string sector, string lane)
+    /// <summary>The member a blow from <paramref name="sector"/> along <paramref name="line"/> strikes in the committed formation, asking the tactics.screen hooks; null for nobody.</summary>
+    public Character? Struck(DomainContext context, string sector, int line)
     {
-        IReadOnlyDictionary<string, string> positions = Committed();
-        if (Screen(context, positions, sector, lane) is string screen)
+        string? struck = Struck(context, Query(Committed(), sector, line));
+        return struck is null ? null : Party.First(member => member.Name == struck);
+    }
+
+    /// <summary>The cast of a blow from <paramref name="sector"/> along <paramref name="line"/> through <paramref name="positions"/>.</summary>
+    private ScreenQuery Query(IReadOnlyDictionary<string, string> positions, string sector, int line)
+    {
+        Dictionary<string, Character> holders = Holders(positions);
+        List<ScreenStep> path = Shape.Cast(sector, line)
+            .Select(step =>
+            {
+                Character? holder = holders.GetValueOrDefault(step.Position.Id);
+                return new ScreenStep(step.Position.Id, step.Position.Rank, step.Position.File, step.Offset, holder?.Name, holder is not null && Strikeable(holder), step.Position.Roles);
+            })
+            .ToList();
+        return new ScreenQuery(Shape.Id, sector, line, path);
+    }
+
+    /// <summary>The tactics.screen hooks' answer to <paramref name="query"/>: a strikeable holder on its path, else the cast's own.</summary>
+    private static string? Struck(DomainContext context, ScreenQuery query)
+    {
+        ScreenAnswer? answer = context.Ask(FormationHooks.Screen, query);
+        if (answer is null)
         {
-            return Party.First(member => member.Name == screen);
+            return query.First;
         }
 
-        return Nearest(positions, sector, Party.Where(member => !member.Durable.Defeated && positions.ContainsKey(member.Name))).FirstOrDefault().Member;
-    }
+        if (answer.Member is null)
+        {
+            return null;
+        }
 
-    /// <summary><paramref name="members"/> with their positions, nearest <paramref name="sector"/> first, then in the formation's order.</summary>
-    private IEnumerable<(Character Member, FormationPosition Position)> Nearest(IReadOnlyDictionary<string, string> positions, string sector, IEnumerable<Character> members)
-    {
-        List<FormationPosition> order = Shape.Positions.ToList();
-        return members
-            .Select(member => (Member: member, Position: Shape.Position(positions[member.Name])!))
-            .OrderBy(entry => sector switch
-            {
-                "front" => entry.Position.Rank,
-                "rear" => -entry.Position.Rank,
-                "left" => entry.Position.File,
-                _ => -entry.Position.File,
-            })
-            .ThenBy(entry => order.IndexOf(entry.Position));
-    }
-
-    /// <summary>Who screens <paramref name="sector"/>/<paramref name="lane"/> in <paramref name="positions"/>, asking the tactics.screen hooks; null when it is exposed.</summary>
-    private string? Screen(DomainContext context, IReadOnlyDictionary<string, string> positions, string sector, string lane)
-    {
-        List<(Character Member, FormationPosition Position)> candidates = Nearest(
-                positions,
-                sector,
-                Party.Where(member => !member.Durable.Defeated && positions.ContainsKey(member.Name)))
-            .Where(entry => entry.Position.Screens.Contains((sector, lane)))
-            .ToList();
-        ScreenQuery query = new(Shape.Id, sector, lane, candidates.Select(entry => entry.Member.Name).ToList(), candidates.Select(entry => entry.Position.Id).ToList());
-        string? screen = context.Ask(FormationHooks.Screen, query)?.Member;
-        return screen is not null && query.Candidates.Contains(screen) ? screen : null;
+        return query.Path.Any(step => step.Strikeable && step.Member == answer.Member) ? answer.Member : query.First;
     }
 
     /// <summary>The formation fact: the draft (with its moves) when <paramref name="draft"/>, else the committed formation.</summary>
@@ -641,13 +716,13 @@ internal sealed class PartyFormation
             Shape.Files,
             draft,
             places,
-            Coverage(context, positions).Select(entry => new FormationFact.Screen(entry.Sector, entry.Lane, entry.Member)).ToList(),
+            Coverage(context, positions),
             draft ? Moves() : [],
             State.Change is FormationChange change ? new FormationFact.Changing(change.Action, change.StartMs, change.Moves, change.Arrived.ToList()) : null);
     }
 }
 
-/// <summary>The party's formation, committed or drafted: who holds each position, who screens each approach, and a draft's moves.</summary>
+/// <summary>The party's formation, committed or drafted: who holds each position, who a blow from each approach strikes, and a draft's moves.</summary>
 public sealed record FormationFact(
     string Formation,
     string Name,
@@ -655,7 +730,7 @@ public sealed record FormationFact(
     int Files,
     bool Draft,
     IReadOnlyList<FormationFact.Place> Places,
-    IReadOnlyList<FormationFact.Screen> Coverage,
+    IReadOnlyList<FormationFact.Approach> Coverage,
     IReadOnlyList<FormationMove> Moves,
     FormationFact.Changing? Change) : PlayFact
 {
@@ -664,7 +739,11 @@ public sealed record FormationFact(
 
     public sealed record Place(string Id, string Name, int Rank, int File, IReadOnlyList<string> Roles, bool Fixed, string? Member);
 
-    public sealed record Screen(string Sector, string Lane, string? Member);
+    /// <summary>A blow from <paramref name="Sector"/> along <paramref name="Line"/>: who it strikes (null: nobody), and whether the first position on its line holds nobody who can be struck.</summary>
+    public sealed record Approach(string Sector, int Line, string? Member, bool Exposed)
+    {
+        public string Name => $"{Sector}/{Line}";
+    }
 
     public override string Kind => "formation";
 
@@ -676,8 +755,8 @@ public sealed record FormationFact(
         files = Files,
         draft = Draft,
         positions = Places.Select(place => new { id = place.Id, name = place.Name, rank = place.Rank, file = place.File, roles = place.Roles, @fixed = place.Fixed, member = place.Member }).ToList(),
-        coverage = Coverage.Select(screen => new { sector = screen.Sector, lane = screen.Lane, member = screen.Member }).ToList(),
-        exposed = Coverage.Where(screen => screen.Member is null).Select(screen => $"{screen.Sector}/{screen.Lane}").ToList(),
+        coverage = Coverage.Select(approach => new { sector = approach.Sector, line = approach.Line, member = approach.Member, exposed = approach.Exposed }).ToList(),
+        exposed = Coverage.Where(approach => approach.Exposed).Select(approach => approach.Name).ToList(),
         moves = Moves.Select(move => new { member = move.Member, from = move.From, to = move.To }).ToList(),
         change = Change is null ? null : new { action = Change.Action, start_ms = Change.StartMs, moves = Change.Moves.Select(move => new { member = move.Member, from = move.From, to = move.To }).ToList(), arrived = Change.Arrived.ToList() },
     });
@@ -705,7 +784,7 @@ public sealed record FormationFact(
                 ["fixed"] = place.Fixed,
                 ["member"] = place.Member,
             }).ToArray()),
-            ["coverage"] = new JsonArray(Coverage.Select(screen => (JsonNode)new JsonObject { ["sector"] = screen.Sector, ["lane"] = screen.Lane, ["member"] = screen.Member }).ToArray()),
+            ["coverage"] = new JsonArray(Coverage.Select(approach => (JsonNode)new JsonObject { ["sector"] = approach.Sector, ["line"] = approach.Line, ["member"] = approach.Member, ["exposed"] = approach.Exposed }).ToArray()),
             ["moves"] = Moved(Moves),
         };
         if (Change is Changing change)
@@ -730,9 +809,12 @@ public sealed record FormationFact(
             lines.Add($"  rank {rank.Key}: " + string.Join(" | ", rank.OrderBy(place => place.File).Select(place => $"{place.Id}{(place.Fixed ? "*" : "")} {place.Member ?? "-"}")));
         }
 
-        List<string> screened = Coverage.Where(screen => screen.Member is not null).Select(screen => $"{screen.Sector}/{screen.Lane} {screen.Member}").ToList();
-        List<string> exposed = Coverage.Where(screen => screen.Member is null).Select(screen => $"{screen.Sector}/{screen.Lane}").ToList();
-        lines.Add("  screens: " + (screened.Count == 0 ? "none" : string.Join(", ", screened)));
+        List<string> exposed = Coverage.Where(approach => approach.Exposed).Select(approach => approach.Name).ToList();
+        foreach (string sector in TacticsFormations.Sectors)
+        {
+            lines.Add($"  from the {sector}, by {(sector is "front" or "rear" ? "file" : "rank")}: " + string.Join(", ", Coverage.Where(approach => approach.Sector == sector).Select(approach => $"{approach.Line} {approach.Member ?? "nobody"}")));
+        }
+
         lines.Add("  exposed: " + (exposed.Count == 0 ? "none" : string.Join(", ", exposed)));
         if (Draft)
         {
@@ -783,7 +865,7 @@ internal sealed class FormationCommand : Command<string[]>
 
     public override IReadOnlyList<string> Syntax => ["formation", "formation place <member> <position>", "formation preview", "formation cancel", "formation execute"];
 
-    public override string Description => "Shows the party's formation (who holds each position, what each screens, which approaches are exposed); place plans a move in a draft (trading places with whoever is there), preview shows the draft with its moves, cancel drops it, and execute re-forms the party: in a tactical area as the formation's change action, else at once.";
+    public override string Description => "Shows the party's formation (who holds each position, who a blow from each side and line strikes, which approaches are exposed); place plans a move in a draft (trading places with whoever is there), preview shows the draft with its moves, cancel drops it, and execute re-forms the party: in a tactical area as the formation's change action, else at once.";
 
     public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out string[] payload)
     {

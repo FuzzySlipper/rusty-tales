@@ -1,6 +1,7 @@
 # The square: Hale and Pike hold the front, Rook the fixed commander's place.
-# A draft shows the screens and exposed approaches; the squad re-forms while
-# Rook fires, and on the ridge Pike, now in the rear rank, can't hurl.
+# A draft shows who a blow from each side would strike and which approaches
+# are exposed; the squad re-forms while Rook fires, and on the ridge Pike, now
+# behind the commander, can't reach past him to hurl.
 formation
 formation place rook front-left
 formation place hale commander
