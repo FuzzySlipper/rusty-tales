@@ -1,3 +1,4 @@
+using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 
 namespace RustyTales.Core.Definitions;
@@ -10,10 +11,10 @@ namespace RustyTales.Core.Definitions;
 public static class EventTypes
 {
     private static readonly ExpressionKind Guard = new(ExprType.Boolean, Roots.Campaign | Roots.Area);
-    private static readonly Field Next = new("next", new ReferenceKind("event"), false, "The event that follows; without it, the chain ends and the party can move again.");
-    private static readonly Field Picture = new("picture", new ReferenceKind("asset", "picture"), false, "A picture shown with the event, any visual media; it stays until the party moves or another event shows one.");
-    private static readonly Field Sound = new("sound", new ReferenceKind("asset", "sound"), false, "Audio played once as the event begins.");
-    private static readonly Field Music = new("music", new ReferenceKind("asset", "music"), false, "Audio that loops from this event on, until another event's music replaces it.");
+    internal static readonly Field Next = new("next", new ReferenceKind("event"), false, "The event that follows; without it, the chain ends and the party can move again.");
+    internal static readonly Field Picture = new("picture", new ReferenceKind("asset", "picture"), false, "A picture shown with the event, any visual media; it stays until the party moves or another event shows one.");
+    internal static readonly Field Sound = new("sound", new ReferenceKind("asset", "sound"), false, "Audio played once as the event begins.");
+    internal static readonly Field Music = new("music", new ReferenceKind("asset", "music"), false, "Audio that loops from this event on, until another event's music replaces it.");
     private static readonly Field Views = new("views", new ListKind(new ObjectKind(
     [
         new("mode", new TextKind(), true, "The opaque mode selected by a member's persisted perception result."),
@@ -343,16 +344,6 @@ public static class EventTypes
         ],
         """{ "type": "event", "id": "gilgamesh", "kind": "tavern", "text": "Welcome to the tavern. Form your party.", "currency": "classic:gold" }""");
 
-    public static DefinitionType Vault { get; } = new(
-        "vault",
-        "Town storage vault or bank where the party can deposit and withdraw carried items and currency. Waits for deposit, withdraw, deposit-coin, withdraw-coin or leave.",
-        [
-            new("text", new TextKind(), true, "The vault keeper's greeting."),
-            new("currencies", new ListKind(new ReferenceKind("currency")), false, "Optional currencies accepted by this vault; omit to accept all declared currencies."),
-            Next, Picture, Sound, Music,
-        ],
-        """{ "type": "event", "id": "town_vault", "kind": "vault", "text": "Your strongbox awaits." }""");
-
     public static DefinitionType Pay { get; } = new(
         "pay",
         "Requests a currency payment and/or item hand-in from the party or a chosen active member (FRUA Who Pays). Follows on_success (or next) when paid, or on_failure when unaffordable.",
@@ -416,7 +407,7 @@ public static class EventTypes
         ],
         """{ "type": "event", "id": "camp", "kind": "rest", "text": "You rest and pray.", "tracks": ["classic:spells_1"], "resting": "classic:natural", "periods": 1 }""");
 
-    public static IReadOnlyList<DefinitionType> All { get; } = [Text, Perception, Check, Effect, Menu, Ask, Combat, Set, Open, MoveActor, Branch, Teleport, Treasure, Rest, Experience, Give, Take, Pay, Milestone, Improve, SpellReward, Shop, Temple, Training, Tavern, Vault, Join, Dismiss, End];
+    public static IReadOnlyList<DefinitionType> All { get; } = [Text, Perception, Check, Effect, Menu, Ask, Combat, Set, Open, MoveActor, Branch, Teleport, Treasure, Rest, Experience, Give, Take, Pay, Milestone, Improve, SpellReward, Shop, Temple, Training, Tavern, Join, Dismiss, End];
 
     public static DefinitionType? Find(string name) => All.FirstOrDefault(kind => kind.Name == name);
 }

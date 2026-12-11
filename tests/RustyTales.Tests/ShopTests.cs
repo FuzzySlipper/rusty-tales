@@ -10,6 +10,7 @@ using RustyTales.Core.Rules;
 
 using RustyTales.Game;
 using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Tests;

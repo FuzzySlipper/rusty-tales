@@ -1,4 +1,6 @@
 
+using RustyTales.Kernel.Definitions;
+
 namespace RustyTales.Core.Definitions;
 
 public static partial class DefinitionTypes

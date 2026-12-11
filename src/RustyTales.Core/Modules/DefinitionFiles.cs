@@ -1,6 +1,8 @@
 using System.Text.Json;
 using RustyTales.Core.Definitions;
+using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Modules;
+using RustyTales.Sdk;
 
 namespace RustyTales.Core.Modules;
 
@@ -16,7 +18,7 @@ internal sealed record RawDefinition(DefinitionType Type, string Module, string 
 /// </summary>
 internal static class DefinitionFiles
 {
-    public static List<RawDefinition> ReadRaw(ModuleManifest module, List<ModuleDiagnostic> diagnostics)
+    public static List<RawDefinition> ReadRaw(ModuleManifest module, List<ModuleDiagnostic> diagnostics, DomainRegistry domains)
     {
         List<RawDefinition> definitions = [];
         IReadOnlyList<string> files = module.Source.ListFiles(module.Id, diagnostics);
@@ -40,7 +42,7 @@ internal static class DefinitionFiles
                 foreach (JsonElement element in document.RootElement.EnumerateArray())
                 {
                     string rootPath = $"$[{index}]";
-                    DefinitionType? entryType = DefinitionReader.ReadType(element, module.Id, path, rootPath, diagnostics);
+                    DefinitionType? entryType = DefinitionReader.ReadType(element, module.Id, path, rootPath, diagnostics, domains);
                     if (entryType is not null)
                     {
                         definitions.Add(new RawDefinition(entryType, module.Id, path, rootPath, element.Clone()));
@@ -52,7 +54,7 @@ internal static class DefinitionFiles
                 continue;
             }
 
-            DefinitionType? type = DefinitionReader.ReadType(document.RootElement, module.Id, path, "$", diagnostics);
+            DefinitionType? type = DefinitionReader.ReadType(document.RootElement, module.Id, path, "$", diagnostics, domains);
             if (type is not null)
             {
                 definitions.Add(new RawDefinition(type, module.Id, path, "$", document.RootElement.Clone()));

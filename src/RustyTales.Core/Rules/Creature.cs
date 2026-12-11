@@ -1,5 +1,6 @@
 using System.Text.Json;
 using RustyTales.Core.Definitions;
+using RustyTales.Kernel.Definitions;
 
 namespace RustyTales.Core.Rules;
 

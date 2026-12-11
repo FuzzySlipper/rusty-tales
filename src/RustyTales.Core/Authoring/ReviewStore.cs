@@ -6,6 +6,7 @@ using System.Text.Json.Serialization;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Core.Authoring;
@@ -673,7 +674,7 @@ public static class ReviewResolver
         string? typeName = null;
         string lookup = target;
         string[] parts = target.Split(':');
-        if (parts.Length == 3 && DefinitionTypes.Find(parts[0]) is DefinitionType dt)
+        if (parts.Length == 3 && DefinitionReader.FindType(parts[0], rules.Domains) is DefinitionType dt)
         {
             typeName = dt.Name;
             lookup = $"{parts[1]}:{parts[2]}";

@@ -1,6 +1,7 @@
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Definitions;
 
 namespace RustyTales.Cli;
 
@@ -45,7 +46,7 @@ internal static class InspectCommand
         }
 
         string selector = parsed.Positionals[1];
-        DefinitionType? type = DefinitionTypes.Find(selector);
+        DefinitionType? type = DefinitionReader.FindType(selector, rules.Domains);
         if (type is not null)
         {
             List<Definition> definitions = rules.OfType(type).ToList();

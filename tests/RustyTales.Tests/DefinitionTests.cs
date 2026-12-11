@@ -1,6 +1,8 @@
 using System.Text.Json;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
+using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Modules;
 using static RustyTales.Tests.TempModules;
 
@@ -18,7 +20,7 @@ public sealed class DefinitionTests
         using JsonDocument example = JsonDocument.Parse(type.Example);
         List<ModuleDiagnostic> diagnostics = [];
 
-        Definition? definition = DefinitionReader.Read(example.RootElement, "example", "example.json", diagnostics);
+        Definition? definition = DefinitionReader.Read(example.RootElement, "example", "example.json", diagnostics, TalesDomains.Default);
 
         Assert.Empty(diagnostics);
         Assert.Equal(typeName, definition!.Type.Name);

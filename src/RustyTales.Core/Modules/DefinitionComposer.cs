@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using RustyTales.Core.Definitions;
 using RustyTales.Kernel.Modules;
+using RustyTales.Sdk;
 
 namespace RustyTales.Core.Modules;
 
@@ -37,7 +38,8 @@ internal static class DefinitionComposer
     public static (List<Definition> Definitions, List<AppliedPatch> Patches, List<PendingArea> Generated) Compose(
         IReadOnlyList<LoadedModule> modules,
         IReadOnlyList<RawDefinition> rawEntries,
-        List<ModuleDiagnostic> diagnostics)
+        List<ModuleDiagnostic> diagnostics,
+        DomainRegistry domains)
     {
         Dictionary<string, ModuleManifest> manifests = [];
         Dictionary<string, HashSet<string>> visibleModules = [];
@@ -75,7 +77,7 @@ internal static class DefinitionComposer
         Dictionary<(string Module, string Id), RawDefinition> seenPatches = [];
         foreach (RawDefinition rawPatch in rawPatches)
         {
-            ApplyPatch(rawPatch, manifests, visibleModules, byKey, seenPatches, appliedPatches, diagnostics);
+            ApplyPatch(rawPatch, manifests, visibleModules, byKey, seenPatches, appliedPatches, diagnostics, domains);
         }
 
         foreach (Draft draft in drafts)
@@ -102,7 +104,7 @@ internal static class DefinitionComposer
             Definition? definition;
             if (draft.Json is null)
             {
-                definition = DefinitionReader.Read(draft.Raw.Json, draft.Raw.Module, draft.Raw.File, diagnostics, draft.Raw.RootPath);
+                definition = DefinitionReader.Read(draft.Raw.Json, draft.Raw.Module, draft.Raw.File, diagnostics, domains, draft.Raw.RootPath);
             }
             else
             {
@@ -112,6 +114,7 @@ internal static class DefinitionComposer
                     draft.Raw.Module,
                     draft.Raw.File,
                     diagnostics,
+                    domains,
                     draft.Raw.RootPath,
                     draft.Origins,
                     draft.Removed);
@@ -121,7 +124,7 @@ internal static class DefinitionComposer
             {
                 if (definition.Type == DefinitionTypes.Scene)
                 {
-                    definitions.AddRange(SceneLowerer.Lower(definition, diagnostics));
+                    definitions.AddRange(SceneLowerer.Lower(definition, diagnostics, domains));
                 }
                 else
                 {
@@ -140,9 +143,10 @@ internal static class DefinitionComposer
         Dictionary<(string Type, string Module, string Id), Draft> byKey,
         Dictionary<(string Module, string Id), RawDefinition> seenPatches,
         List<AppliedPatch> appliedPatches,
-        List<ModuleDiagnostic> diagnostics)
+        List<ModuleDiagnostic> diagnostics,
+        DomainRegistry domains)
     {
-        Definition? patch = DefinitionReader.Read(rawPatch.Json, rawPatch.Module, rawPatch.File, diagnostics, rawPatch.RootPath);
+        Definition? patch = DefinitionReader.Read(rawPatch.Json, rawPatch.Module, rawPatch.File, diagnostics, domains, rawPatch.RootPath);
         if (patch is null)
         {
             return;

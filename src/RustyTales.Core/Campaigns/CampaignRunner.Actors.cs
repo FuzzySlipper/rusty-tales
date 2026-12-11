@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Grids;
 using RustyTales.Kernel.Random;
@@ -615,7 +616,7 @@ public sealed partial class CampaignRunner
         int dist = Manhattan(actor.X, actor.Y, _state.X, _state.Y);
         bool inRange = actor.ChaseRange is null || dist <= actor.ChaseRange.Value;
         bool hasSight = !actor.ChaseSight
-            || GridSearch.CanSee(grid, new GridCell(actor.X, actor.Y), new GridCell(_state.X, _state.Y));
+            || World.InSight(GridWorld.Point(_state.Area, actor.X, actor.Y), GridWorld.Point(_state.Area, _state.X, _state.Y));
         if (inRange && hasSight)
         {
             List<(int X, int Y)> adjacentToParty = [];
@@ -751,6 +752,13 @@ public sealed partial class CampaignRunner
         }
 
         return false;
+    }
+
+    /// <summary>The grid actors and sight move over in <paramref name="area"/>: its edges, open doors and sight-blocking cells, as they are now.</summary>
+    internal IGridTopology SightGrid(Definition area)
+    {
+        _rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap);
+        return new ActorGrid(this, area, Map(area), tilemap);
     }
 
     private sealed class ActorGrid(CampaignRunner runner, Definition area, AreaMap map, ResolvedTilemap? tilemap) : IGridTopology

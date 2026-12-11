@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Definitions;
 
 namespace RustyTales.Core.Authoring.Uaf;
 

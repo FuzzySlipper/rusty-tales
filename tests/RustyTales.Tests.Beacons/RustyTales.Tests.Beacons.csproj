@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A test domain with no RPG code: it references only RustyTales.Sdk (and
+       the Kernel through it), as a baked native module domain will, so the
+       compiler proves the domain contracts need nothing from Core. -->
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/RustyTales.Sdk/RustyTales.Sdk.csproj" />
+  </ItemGroup>
+</Project>

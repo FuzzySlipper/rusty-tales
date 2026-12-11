@@ -1,7 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using RustyTales.Core.Definitions;
+using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Modules;
+using RustyTales.Sdk;
 
 namespace RustyTales.Core.Modules;
 
@@ -17,7 +19,7 @@ internal static class SceneLowerer
     private static readonly string[] EffectFields = ["set", "give", "take", "open", "xp", "treasure"];
     private static readonly string[] ActionFields = ["branch", "say", "set", "give", "take", "open", "xp", "treasure", "choices", "ask", "check", "combat", "teleport", "goto", "event", "end"];
 
-    public static List<Definition> Lower(Definition scene, List<ModuleDiagnostic> diagnostics)
+    public static List<Definition> Lower(Definition scene, List<ModuleDiagnostic> diagnostics, DomainRegistry domains)
     {
         int errorsBefore = diagnostics.Count;
         string start = scene.Json.GetProperty("start").GetString()!;
@@ -129,7 +131,7 @@ internal static class SceneLowerer
         List<Definition> lowered = [];
         foreach ((string nodeId, JsonElement node) in nodes)
         {
-            LowerNode(scene, start, nodeId, node, defaultSpeaker, nodeId == start ? scenePicture : null, lowered, diagnostics);
+            LowerNode(scene, start, nodeId, node, defaultSpeaker, nodeId == start ? scenePicture : null, lowered, diagnostics, domains);
         }
 
         return lowered;
@@ -355,7 +357,8 @@ internal static class SceneLowerer
         string? defaultSpeaker,
         string? defaultPicture,
         List<Definition> lowered,
-        List<ModuleDiagnostic> diagnostics)
+        List<ModuleDiagnostic> diagnostics,
+        DomainRegistry domains)
     {
         string nodePath = $"$.nodes.{nodeId}";
         string entryId = EntryId(scene.Id, startNode, nodeId);
@@ -1022,6 +1025,7 @@ internal static class SceneLowerer
                 scene.Module,
                 scene.File,
                 diagnostics,
+                domains,
                 scene.RootPath,
                 step.Origins);
             if (built is not null)

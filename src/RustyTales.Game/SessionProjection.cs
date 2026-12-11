@@ -6,10 +6,12 @@ using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Modules;
+using RustyTales.Sdk;
 
 namespace RustyTales.Game;
 
@@ -413,28 +415,11 @@ internal static partial class SessionProjection
                 ["roster"] = Strings(tavern.Roster),
                 ["stranded"] = Strings(tavern.Stranded),
             } : null;
-            projection["vault"] = runner.Vault() is VaultFact vault ? new JsonObject
+            CampaignContext slices = new(runner, null, []);
+            foreach (ProjectionSlice slice in runner.Rules.Domains.Slices)
             {
-                ["text"] = vault.Text,
-                ["stored"] = new JsonArray(vault.StoredItems.Select(item => (JsonNode)new JsonObject
-                {
-                    ["number"] = item.Number,
-                    ["name"] = item.Name,
-                    ["identified"] = item.Identified,
-                    ["cursed"] = item.Cursed,
-                }).ToArray()),
-                ["carried"] = new JsonArray(vault.CarriedItems.Select(item => (JsonNode)new JsonObject
-                {
-                    ["member"] = item.Member,
-                    ["who"] = item.Who,
-                    ["place"] = item.Place,
-                    ["name"] = item.Name,
-                    ["identified"] = item.Identified,
-                    ["cursed"] = item.Cursed,
-                }).ToArray()),
-                ["vaultBalances"] = Balances(vault.VaultBalances),
-                ["partyBalances"] = Balances(vault.PartyBalances),
-            } : null;
+                projection[slice.Key] = slice.Project(slices);
+            }
             projection["strandedHere"] = new JsonArray(runner.StrandedHere().Select((entry, idx) => (JsonNode)new JsonObject
             {
                 ["number"] = idx + 1,
@@ -1954,7 +1939,7 @@ internal static partial class SessionProjection
             ?? state?.PendingTemple?.QualifiedId
             ?? state?.PendingTraining?.QualifiedId
             ?? state?.PendingTavern?.QualifiedId
-            ?? state?.PendingVault?.QualifiedId
+            ?? (state is null ? null : session.Runner!.Rules.Domains.OpenGate(state.Domains)?.Opened.QualifiedId)
             ?? state?.ViewEvent?.QualifiedId;
 
         return new JsonObject

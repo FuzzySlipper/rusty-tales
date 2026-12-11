@@ -1,0 +1,115 @@
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Definitions;
+using RustyTales.Kernel.Definitions;
+using RustyTales.Kernel.Grids;
+using RustyTales.Sdk;
+
+namespace RustyTales.Core.Domains;
+
+/// <summary>
+/// The built-in spatial world: the logical grid of an area's cells and edges,
+/// registered through the spatial seam like any other world. Doors, secrets,
+/// illusions, tile passability and triggers stay the campaign runner's rules;
+/// the world answers the spatial questions over them.
+/// </summary>
+public sealed class GridWorldDomain : ITalesDomain
+{
+    public const string WorldId = "grid";
+
+    public string Id => "grid";
+
+    public string Description => "The logical grid: areas of cells with edges, four facings, one cell per step, line of sight across cells.";
+
+    public void Register(DomainRegistration domain)
+    {
+        domain.SpatialWorld(new SpatialWorld(
+            WorldId,
+            "Spaces are areas (\"module:id\"); points are whole cells, X east and Y south; yaw is 0, 90, 180 or 270; distance is steps.",
+            context => new GridWorld(CampaignContext.Of(context).Runner)));
+    }
+}
+
+/// <summary>The grid world over a running campaign: which edges and cells block, live, as doors open and actors move.</summary>
+public sealed class GridWorld(CampaignRunner runner) : ISpatialWorld
+{
+    /// <summary>The party's occupant ID. A grid campaign moves one party; the world itself assumes none.</summary>
+    public const string Party = "party";
+
+    /// <summary>The world point of cell (x, y) in <paramref name="area"/>.</summary>
+    public static WorldPoint Point(Definition area, int x, int y) => new(area.QualifiedId, x, y);
+
+    public bool Contains(WorldPoint point) =>
+        Area(point.Space) is Definition area && Cell(point) is GridCell cell && runner.PlayerMap(area).Contains(cell);
+
+    public double Distance(WorldPoint from, WorldPoint to) =>
+        GridSearch.Distance(Cell(from) ?? default, Cell(to) ?? default, diagonal: false);
+
+    public bool InSight(WorldPoint from, WorldPoint to)
+    {
+        if (from.Space != to.Space || Area(from.Space) is not Definition area || Cell(from) is not GridCell start || Cell(to) is not GridCell end)
+        {
+            return false;
+        }
+
+        return GridSearch.CanSee(runner.SightGrid(area), start, end);
+    }
+
+    public MoveResult Propose(string mover, WorldPose from, WorldPose to)
+    {
+        if (from.Point.Space != to.Point.Space || Area(from.Point.Space) is not Definition area)
+        {
+            return new MoveResult(from, true, "another space");
+        }
+
+        if (Cell(from.Point) is not GridCell start || Cell(to.Point) is not GridCell end || GridSearch.Distance(start, end, diagonal: false) != 1)
+        {
+            return new MoveResult(from, true, "not one step");
+        }
+
+        if (!runner.SightGrid(area).CanStep(start, end))
+        {
+            return new MoveResult(from, true, "wall");
+        }
+
+        if (runner.ActorsAt(area, end.X, end.Y).FirstOrDefault(actor => actor.Id != mover) is ActiveActor blocker)
+        {
+            return new MoveResult(from, true, blocker.Id);
+        }
+
+        return new MoveResult(to, false);
+    }
+
+    public IReadOnlyList<WorldOccupant> Occupants(string space)
+    {
+        List<WorldOccupant> occupants = [];
+        if (Area(space) is not Definition area)
+        {
+            return occupants;
+        }
+
+        CampaignState state = runner.State;
+        if (state.Area == area && state.Party.Count > 0)
+        {
+            occupants.Add(new WorldOccupant(Party, new WorldPose(Point(area, state.X, state.Y), (int)state.Facing * 90)));
+        }
+
+        foreach (ActiveActor actor in runner.ActorsInArea(area))
+        {
+            occupants.Add(new WorldOccupant(actor.Id, new WorldPose(Point(area, actor.X, actor.Y), 0)));
+        }
+
+        return occupants;
+    }
+
+    private Definition? Area(string space) => ((IDefinitionLookup)runner.Rules).Find(DefinitionTypes.Area.Name, space) as Definition;
+
+    private static GridCell? Cell(WorldPoint point)
+    {
+        if (point.X != Math.Floor(point.X) || point.Y != Math.Floor(point.Y) || point.X > int.MaxValue || point.Y > int.MaxValue || point.X < int.MinValue || point.Y < int.MinValue)
+        {
+            return null;
+        }
+
+        return new GridCell((int)point.X, (int)point.Y);
+    }
+}

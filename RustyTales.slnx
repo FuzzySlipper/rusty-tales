@@ -9,5 +9,6 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/RustyTales.Tests/RustyTales.Tests.csproj" />
+    <Project Path="tests/RustyTales.Tests.Beacons/RustyTales.Tests.Beacons.csproj" />
   </Folder>
 </Solution>

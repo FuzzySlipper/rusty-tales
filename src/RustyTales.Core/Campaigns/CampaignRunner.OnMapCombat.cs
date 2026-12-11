@@ -2,6 +2,7 @@ using System.Text.Json;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Grids;
@@ -120,10 +121,7 @@ public sealed partial class CampaignRunner
             return true;
         }
 
-        AreaMap map = Map(area);
-        _rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap);
-        ActorGrid grid = new(this, area, map, tilemap);
-        return GridSearch.CanSee(grid, new GridCell(_state.X, _state.Y), new GridCell(x, y));
+        return World.InSight(GridWorld.Point(area, _state.X, _state.Y), GridWorld.Point(area, x, y));
     }
 
     /// <summary>Returns the primary cardinal facing from the party's current position toward <c>(x, y)</c>.</summary>

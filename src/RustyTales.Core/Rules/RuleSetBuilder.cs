@@ -1,7 +1,9 @@
 using System.Text.Json;
 using RustyTales.Core.Definitions;
+using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Modules;
+using RustyTales.Sdk;
 
 namespace RustyTales.Core.Rules;
 
@@ -35,9 +37,10 @@ public sealed partial class RuleSetBuilder
     /// shaders, meshes): for rebuilding rules whose files were checked when the
     /// module set loaded, such as a campaign adding the areas it generated.
     /// </param>
-    public static RuleSet Build(IReadOnlyList<LoadedModule> modules, IReadOnlyList<Definition> definitions, List<ModuleDiagnostic> diagnostics, bool readFiles = true)
+    public static RuleSet Build(IReadOnlyList<LoadedModule> modules, IReadOnlyList<Definition> definitions, List<ModuleDiagnostic> diagnostics, DomainRegistry domains, bool readFiles = true)
     {
         RuleSetBuilder builder = new(modules, diagnostics) { _readFiles = readFiles };
+        builder._rules.Domains = domains;
         builder.Index(definitions);
         builder.ResolveReferences();
         builder.CompileTables();
@@ -56,8 +59,23 @@ public sealed partial class RuleSetBuilder
         builder.CheckCampaigns();
         builder.CheckRenderers();
         builder.CheckGenerators();
+        builder.RunDomainChecks();
         builder._rules.Modules = modules;
         return builder._rules;
+    }
+
+    /// <summary>Registered domains' checks across the whole set, once everything else holds.</summary>
+    private void RunDomainChecks()
+    {
+        if (_diagnostics.Count > 0)
+        {
+            return;
+        }
+
+        foreach ((string _, DefinitionSetCheck check) in _rules.Domains.SetChecks)
+        {
+            check(_rules, _diagnostics.Add);
+        }
     }
 
     private void Index(IReadOnlyList<Definition> definitions)
@@ -312,7 +330,7 @@ public sealed partial class RuleSetBuilder
             return null;
         }
 
-        return Resolve(from, sourceModule, DefinitionTypes.Find(reference.DefinitionType)!, text, path);
+        return Resolve(from, sourceModule, DefinitionReader.FindType(reference.DefinitionType, _rules.Domains)!, text, path);
     }
 
     private Definition? Resolve(Definition from, string sourceModule, DefinitionType type, string text, string path)

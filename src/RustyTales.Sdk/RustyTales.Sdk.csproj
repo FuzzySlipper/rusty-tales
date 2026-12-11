@@ -1,7 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Public contracts shared by the Kernel, built-in domains and baked native
-       module domains. Pure .NET with no project or package references. -->
+  <!-- The domain contracts: what a built-in domain, a baked native module
+       domain or (later) a script registers, over the Kernel's mechanisms.
+       References only the Kernel. -->
   <PropertyGroup>
     <RootNamespace>RustyTales.Sdk</RootNamespace>
   </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../RustyTales.Kernel/RustyTales.Kernel.csproj" />
+  </ItemGroup>
 </Project>

@@ -1,5 +1,7 @@
 using RustyTales.Core.Definitions;
+using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
+using RustyTales.Sdk;
 
 namespace RustyTales.Core.Rules;
 
@@ -7,12 +9,25 @@ namespace RustyTales.Core.Rules;
 /// Every definition of a loaded module set, with references resolved and
 /// expressions checked. Built by <see cref="RuleSetBuilder"/>.
 /// </summary>
-public sealed class RuleSet
+public sealed class RuleSet : IDefinitionLookup
 {
     internal RuleSet()
     {
         ModuleRules = this;
     }
+
+    /// <summary>The domains registered when these rules were built: their definition types, state sections, commands and the rest.</summary>
+    public DomainRegistry Domains { get; internal set; } = null!;
+
+    IDefinition? IDefinitionLookup.Find(string type, string qualifiedId)
+    {
+        int colon = qualifiedId.IndexOf(':', StringComparison.Ordinal);
+        return colon > 0 && ByKey.TryGetValue((type, qualifiedId[..colon], qualifiedId[(colon + 1)..]), out Definition? found) ? found : null;
+    }
+
+    IReadOnlyList<IDefinition> IDefinitionLookup.OfType(string type) => Definitions.Where(definition => definition.Type.Name == type).ToList();
+
+    IDefinition IDefinitionLookup.Reference(IDefinition from, string localPath) => Reference((Definition)from, localPath);
 
     /// <summary>The modules these rules were built from.</summary>
     internal IReadOnlyList<Kernel.Modules.LoadedModule> Modules { get; set; } = [];
@@ -37,7 +52,7 @@ public sealed class RuleSet
         }
 
         List<Kernel.Modules.ModuleDiagnostic> diagnostics = [];
-        RuleSet rules = RuleSetBuilder.Build(ModuleRules.Modules, [.. ModuleRules.Definitions, .. added], diagnostics, readFiles: false);
+        RuleSet rules = RuleSetBuilder.Build(ModuleRules.Modules, [.. ModuleRules.Definitions, .. added], diagnostics, Domains, readFiles: false);
         if (diagnostics.Count > 0)
         {
             throw new RuleFailure(diagnostics[0]);

@@ -1,3 +1,4 @@
+using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Generation;
 
@@ -29,7 +30,12 @@ public static class GenerationTypes
     ];
 
     /// <summary>A generator layer: <c>{ "id", "step", ...the step's fields }</c>.</summary>
-    public static TaggedKind LayerKind { get; } = new("step", "a generator layer", () => Steps!, "gen-steps", LayerFields);
+    /// <summary>
+    /// A layer: its <c>step</c> is one of the domain registry's generator
+    /// steps, which module reading looks up (the built-in ten are
+    /// <see cref="BuiltInSteps"/>); the kind itself lists none.
+    /// </summary>
+    public static TaggedKind LayerKind { get; } = new("step", "a generator layer", () => [], "gen-steps", LayerFields);
 
     /// <summary>A noise: <c>{ "kind", ...the kind's fields }</c>, possibly wrapping other noises.</summary>
     public static TaggedKind NoiseKind { get; } = new("kind", "a noise", () => Noises!, "noise");
@@ -165,7 +171,8 @@ public static class GenerationTypes
         ],
         """{ "id": "shore", "step": "wfc", "example": ["~~ff gg", "~ffggTT", "ffgggTT"], "weights": { "water": "if cell.value.wet > 0.6 then 6 else 0" } }""");
 
-    public static IReadOnlyList<DefinitionType> Steps { get; } = [Fill, Noise, Cellular, Regions, Rooms, Connect, Stamp, Scatter, Place, Wfc];
+    /// <summary>The built-in steps' shapes, in the order the generation domain registers them.</summary>
+    public static IReadOnlyList<DefinitionType> BuiltInSteps { get; } = [Fill, Noise, Cellular, Regions, Rooms, Connect, Stamp, Scatter, Place, Wfc];
 
     public static DefinitionType ValueNoise { get; } = new(
         "value",

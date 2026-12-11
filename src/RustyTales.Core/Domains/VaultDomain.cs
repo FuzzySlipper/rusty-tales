@@ -1,0 +1,680 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using RustyTales.Core.Campaigns;
+using RustyTales.Core.Characters;
+using RustyTales.Core.Definitions;
+using RustyTales.Core.Rules;
+using RustyTales.Kernel.Definitions;
+using RustyTales.Kernel.Facts;
+using RustyTales.Sdk;
+
+namespace RustyTales.Core.Domains;
+
+/// <summary>
+/// The town vault: an event kind that opens it, deposit and withdraw
+/// commands while it is open, its saved contents, its facts and its slice of
+/// the session projection. It registers through the domain contracts like any
+/// baked domain, and is the first part of the campaign runner moved onto them.
+/// </summary>
+public sealed class VaultDomain : ITalesDomain
+{
+    /// <summary>The vault's saved state.</summary>
+    public static VaultSection Section { get; } = new();
+
+    /// <summary>The vault event kind.</summary>
+    public static DefinitionType Kind { get; } = new(
+        "vault",
+        "Town storage vault or bank where the party can deposit and withdraw carried items and currency. Waits for deposit, withdraw, deposit-coin, withdraw-coin or leave.",
+        [
+            new("text", new TextKind(), true, "The vault keeper's greeting."),
+            new("currencies", new ListKind(new ReferenceKind("currency")), false, "Optional currencies accepted by this vault; omit to accept all declared currencies."),
+            EventTypes.Next, EventTypes.Picture, EventTypes.Sound, EventTypes.Music,
+        ],
+        """{ "type": "event", "id": "town_vault", "kind": "vault", "text": "Your strongbox awaits." }""");
+
+    public string Id => "vault";
+
+    public string Description => "Town vault: the vault event kind, deposit/withdraw commands while it is open, its saved contents and its projection.";
+
+    /// <summary>The vault state of a running campaign.</summary>
+    public static VaultState StateOf(DomainState state) => state.Get(Section);
+
+    public void Register(DomainRegistration domain)
+    {
+        domain.Kind(new DefinitionKind("event", Kind, Open));
+        domain.StateSection(Section);
+        domain.Command(new DepositCommand());
+        domain.Command(new WithdrawCommand());
+        domain.Command(new DepositCoinCommand());
+        domain.Command(new WithdrawCoinCommand());
+        domain.Gate(new CommandGate(
+            "vault",
+            "Vault",
+            ["deposit", "withdraw", "deposit-coin", "withdraw-coin"],
+            "leave the vault first, or use deposit, withdraw, deposit-coin, withdraw-coin.",
+            state => StateOf(state).Open,
+            state => StateOf(state).Open = null,
+            Leave,
+            context => context.Emit(Snapshot(CampaignContext.Of(context))!)));
+        domain.Fact("vault", "What an open vault holds: stored items, carried items and balances.");
+        domain.Fact("vault_transfer", "An item or amount moved into or out of the vault.");
+        domain.ProjectionSlice(new ProjectionSlice("vault", context => Snapshot(CampaignContext.Of(context))?.Project()));
+    }
+
+    /// <summary>What the open vault shows, or null when no vault is open.</summary>
+    public static VaultFact? Snapshot(CampaignContext context)
+    {
+        VaultState vaultState = StateOf(context.State);
+        if (vaultState.Open is not Definition vault)
+        {
+            return null;
+        }
+
+        CampaignState state = context.Campaign;
+        List<(int Number, string Name, bool Identified, bool Cursed)> stored = [];
+        int slot = 1;
+        foreach (ItemCopy copy in vaultState.Stored.Copies)
+        {
+            stored.Add((slot++, copy.DisplayName, copy.Identified, copy.Cursed));
+        }
+
+        List<(int Member, string Who, int Place, string Name, bool Identified, bool Cursed)> carried = [];
+        if (context.Runner.Packs.Shared)
+        {
+            for (int cell = 0; cell < state.Inventory.CopyCells.Count; cell++)
+            {
+                if (state.Inventory.CopyCells[cell] is ItemCopy copy)
+                {
+                    carried.Add((0, "Party", cell + 1, copy.DisplayName, copy.Identified, copy.Cursed));
+                }
+            }
+        }
+        else
+        {
+            for (int memberIndex = 0; memberIndex < state.Party.Count; memberIndex++)
+            {
+                Character character = state.Party[memberIndex];
+                for (int cell = 0; cell < character.Pack.CopyCells.Count; cell++)
+                {
+                    if (character.Pack.CopyCells[cell] is ItemCopy copy)
+                    {
+                        carried.Add((memberIndex + 1, character.Name, cell + 1, copy.DisplayName, copy.Identified, copy.Cursed));
+                    }
+                }
+            }
+        }
+
+        List<Definition> currencies = Currencies(context.Rules, vault);
+        Dictionary<Definition, decimal> vaultBalances = currencies.ToDictionary(
+            currency => currency,
+            currency => vaultState.Balances.GetValueOrDefault(currency.Id));
+        Dictionary<Definition, decimal> partyBalances = currencies.ToDictionary(
+            currency => currency,
+            currency => CurrencyLedger.Total(state.Party, currency.Id));
+
+        return new VaultFact(vault.Json.GetProperty("text").GetString()!, stored, carried, vaultBalances, partyBalances);
+    }
+
+    private static IDefinition? Open(DomainContext context, IDefinition evt)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        StateOf(context.State).Open = (Definition)evt;
+        context.Emit(Snapshot(campaign)!);
+        return null;
+    }
+
+    private static void Leave(DomainContext context)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        VaultState state = StateOf(context.State);
+        Definition vault = state.Open!;
+        state.Open = null;
+        context.Emit(new TextFact("The party leaves the vault."));
+        if (campaign.Next(vault, "$.next") is Definition next)
+        {
+            campaign.RunChain(next);
+        }
+    }
+
+    private static List<Definition> Currencies(RuleSet rules, Definition vault)
+    {
+        if (vault.Json.TryGetProperty("currencies", out JsonElement list) && list.GetArrayLength() > 0)
+        {
+            List<Definition> selected = [];
+            for (int i = 0; i < list.GetArrayLength(); i++)
+            {
+                selected.Add(rules.Reference(vault, $"$.currencies[{i}]"));
+            }
+
+            return selected;
+        }
+
+        return rules.Currencies.Values.ToList();
+    }
+
+    private static Definition? ResolveCurrency(CampaignContext context, Definition vault, string? currencyArg)
+    {
+        List<Definition> accepted = Currencies(context.Rules, vault);
+        if (accepted.Count == 0)
+        {
+            context.Emit(new RefusedFact("this ruleset declares no currencies."));
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(currencyArg))
+        {
+            if (accepted.Count == 1)
+            {
+                return accepted[0];
+            }
+
+            string names = string.Join(", ", accepted.Select(c => c.Id));
+            context.Emit(new RefusedFact($"specify which currency ({names})."));
+            return null;
+        }
+
+        Definition? match = accepted.FirstOrDefault(c =>
+            string.Equals(c.Id, currencyArg, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(c.QualifiedId, currencyArg, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(c.Name, currencyArg, StringComparison.OrdinalIgnoreCase));
+        if (match is null)
+        {
+            string names = string.Join(", ", accepted.Select(c => c.Id));
+            context.Emit(new RefusedFact($"'{currencyArg}' is not an accepted vault currency ({names})."));
+        }
+
+        return match;
+    }
+
+    private static string Amount(decimal value) => value.ToString("0.############", CultureInfo.InvariantCulture);
+
+    private static bool TryMember(DomainContext context, string token, out int member) =>
+        CampaignRunner.TryResolveMemberToken(CampaignContext.Of(context).Campaign.Party, token, out member);
+
+    /// <summary><c>deposit [member] &lt;place&gt;</c>: an item from a pack into the vault.</summary>
+    private sealed class DepositCommand : Command<(int? Member, int Place)>
+    {
+        public override string Verb => "deposit";
+
+        public override IReadOnlyList<string> Syntax => ["deposit <place>", "deposit <member> <place>"];
+
+        public override string Description => "Moves a carried item into the open vault: from the shared pack, or from a member's pack.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int? Member, int Place) payload)
+        {
+            payload = default;
+            if (words.Count == 2 && int.TryParse(words[1], out int shared))
+            {
+                payload = (null, shared);
+                return true;
+            }
+
+            if (words.Count == 3 && TryMember(context, words[1], out int member) && int.TryParse(words[2], out int place))
+            {
+                payload = (member, place);
+                return true;
+            }
+
+            return false;
+        }
+
+        public override string? Refusal(DomainContext context, (int? Member, int Place) payload) =>
+            StateOf(context.State).Open is null ? "deposit can only be used while inside a vault." : null;
+
+        public override void Run(DomainContext context, (int? Member, int Place) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            CampaignState state = campaign.Campaign;
+            ItemCopy? copy;
+            string? who;
+            if (campaign.Runner.Packs.Shared)
+            {
+                int cell = payload.Place - 1;
+                copy = cell >= 0 && cell < state.Inventory.CopyCells.Count ? state.Inventory.CopyAt(cell) : null;
+                if (copy is null)
+                {
+                    context.Emit(new RefusedFact($"there is no item at inventory slot {payload.Place}."));
+                    return;
+                }
+
+                state.Inventory.RemoveAt(cell);
+                who = null;
+            }
+            else
+            {
+                int member = payload.Member ?? 1;
+                if (member < 1 || member > state.Party.Count)
+                {
+                    context.Emit(new RefusedFact($"choose an active party member from 1 to {state.Party.Count}: deposit <member> <place>."));
+                    return;
+                }
+
+                Character character = state.Party[member - 1];
+                int cell = payload.Place - 1;
+                copy = cell >= 0 && cell < character.Pack.CopyCells.Count ? character.Pack.CopyAt(cell) : null;
+                if (copy is null)
+                {
+                    context.Emit(new RefusedFact($"{character.Name} has no carried item at pack slot {payload.Place}."));
+                    return;
+                }
+
+                character.Pack.RemoveAt(cell);
+                who = character.Name;
+            }
+
+            StateOf(context.State).Stored.Add(copy);
+            context.Emit(new VaultTransferFact("deposit", copy.DisplayName, who));
+            context.Emit(Snapshot(campaign)!);
+        }
+    }
+
+    /// <summary><c>withdraw &lt;slot&gt; [member]</c>: a stored item back into a pack.</summary>
+    private sealed class WithdrawCommand : Command<(int Slot, int? Member)>
+    {
+        public override string Verb => "withdraw";
+
+        public override IReadOnlyList<string> Syntax => ["withdraw <slot>", "withdraw <slot> <member>"];
+
+        public override string Description => "Takes a stored item out of the open vault, into the shared pack or a member's pack.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (int Slot, int? Member) payload)
+        {
+            payload = default;
+            if (words.Count == 2 && int.TryParse(words[1], out int slot))
+            {
+                payload = (slot, null);
+                return true;
+            }
+
+            if (words.Count == 3 && int.TryParse(words[1], out int memberSlot) && TryMember(context, words[2], out int member))
+            {
+                payload = (memberSlot, member);
+                return true;
+            }
+
+            return false;
+        }
+
+        public override string? Refusal(DomainContext context, (int Slot, int? Member) payload) =>
+            StateOf(context.State).Open is null ? "withdraw can only be used while inside a vault." : null;
+
+        public override void Run(DomainContext context, (int Slot, int? Member) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            CampaignState state = campaign.Campaign;
+            Pack stored = StateOf(context.State).Stored;
+            List<(int Cell, ItemCopy Copy)> entries = [];
+            for (int cell = 0; cell < stored.CopyCells.Count; cell++)
+            {
+                if (stored.CopyCells[cell] is ItemCopy itemCopy)
+                {
+                    entries.Add((cell, itemCopy));
+                }
+            }
+
+            if (payload.Slot < 1 || payload.Slot > entries.Count)
+            {
+                context.Emit(new RefusedFact(entries.Count == 0
+                    ? "the vault has no stored items."
+                    : $"choose a stored item from 1 to {entries.Count}: withdraw <slot> [member]."));
+                return;
+            }
+
+            (int targetCell, ItemCopy copy) = entries[payload.Slot - 1];
+            string? who = null;
+            if (campaign.Runner.Packs.Shared)
+            {
+                stored.RemoveAt(targetCell);
+                campaign.Runner.Packs.Stow(state, copy);
+            }
+            else
+            {
+                int member = payload.Member ?? 1;
+                if (member < 1 || member > state.Party.Count)
+                {
+                    context.Emit(new RefusedFact($"choose an active party member from 1 to {state.Party.Count}: withdraw <slot> [member]."));
+                    return;
+                }
+
+                Character recipient = state.Party[member - 1];
+                int free = recipient.Pack.FreeCell(campaign.Runner.Packs.Spaces);
+                if (free < 0)
+                {
+                    context.Emit(new RefusedFact($"{recipient.Name}'s pack is full; choose another member or make room first."));
+                    return;
+                }
+
+                stored.RemoveAt(targetCell);
+                recipient.Pack.Put(free, copy);
+                who = recipient.Name;
+            }
+
+            context.Emit(new VaultTransferFact("withdraw", copy.DisplayName, who));
+            context.Emit(Snapshot(campaign)!);
+        }
+    }
+
+    /// <summary><c>deposit-coin &lt;amount&gt; [currency]</c>.</summary>
+    private sealed class DepositCoinCommand : Command<(decimal Amount, string? Currency)>
+    {
+        public override string Verb => "deposit-coin";
+
+        public override IReadOnlyList<string> Syntax => ["deposit-coin <amount> [currency]"];
+
+        public override string Description => "Pays an amount of the party's currency into the open vault.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (decimal Amount, string? Currency) payload) =>
+            TryParseCoin(words, out payload);
+
+        public override string? Refusal(DomainContext context, (decimal Amount, string? Currency) payload)
+        {
+            if (StateOf(context.State).Open is null)
+            {
+                return "deposit-coin can only be used while inside a vault.";
+            }
+
+            return payload.Amount <= 0 ? "deposit amount must be positive." : null;
+        }
+
+        public override void Run(DomainContext context, (decimal Amount, string? Currency) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            VaultState vault = StateOf(context.State);
+            if (ResolveCurrency(campaign, vault.Open!, payload.Currency) is not Definition currency)
+            {
+                return;
+            }
+
+            CampaignState state = campaign.Campaign;
+            RuleSet rules = campaign.Rules;
+            if (!CurrencyLedger.CanPay(state.Party, currency.Id, payload.Amount, rules.CurrencyExchange))
+            {
+                decimal available = CurrencyLedger.EquivalentTotal(state.Party, currency.Id, rules.CurrencyExchange);
+                context.Emit(new RefusedFact($"the party only has {Amount(available)} {currency.Name.ToLowerInvariant()} available to deposit."));
+                return;
+            }
+
+            CurrencyLedger.Pay(state.Party, currency.Id, payload.Amount, rules.CurrencyExchange);
+            vault.Balances[currency.Id] = checked(vault.Balances.GetValueOrDefault(currency.Id) + payload.Amount);
+            context.Emit(new VaultTransferFact("deposit", $"{Amount(payload.Amount)} {currency.Name.ToLowerInvariant()}"));
+            context.Emit(Snapshot(campaign)!);
+        }
+    }
+
+    /// <summary><c>withdraw-coin &lt;amount&gt; [currency]</c>.</summary>
+    private sealed class WithdrawCoinCommand : Command<(decimal Amount, string? Currency)>
+    {
+        public override string Verb => "withdraw-coin";
+
+        public override IReadOnlyList<string> Syntax => ["withdraw-coin <amount> [currency]"];
+
+        public override string Description => "Takes an amount of a stored currency out of the open vault, split across the party.";
+
+        public override bool TryParse(IReadOnlyList<string> words, DomainContext context, out (decimal Amount, string? Currency) payload) =>
+            TryParseCoin(words, out payload);
+
+        public override string? Refusal(DomainContext context, (decimal Amount, string? Currency) payload)
+        {
+            if (StateOf(context.State).Open is null)
+            {
+                return "withdraw-coin can only be used while inside a vault.";
+            }
+
+            return payload.Amount <= 0 ? "withdrawal amount must be positive." : null;
+        }
+
+        public override void Run(DomainContext context, (decimal Amount, string? Currency) payload)
+        {
+            CampaignContext campaign = CampaignContext.Of(context);
+            VaultState vault = StateOf(context.State);
+            if (ResolveCurrency(campaign, vault.Open!, payload.Currency) is not Definition currency)
+            {
+                return;
+            }
+
+            decimal stored = vault.Balances.GetValueOrDefault(currency.Id);
+            if (stored < payload.Amount)
+            {
+                context.Emit(new RefusedFact($"the vault only holds {Amount(stored)} {currency.Name.ToLowerInvariant()}."));
+                return;
+            }
+
+            vault.Balances[currency.Id] = checked(stored - payload.Amount);
+            CurrencyLedger.CreditSplit(campaign.Campaign.Party, currency.Id, payload.Amount);
+            context.Emit(new VaultTransferFact("withdraw", $"{Amount(payload.Amount)} {currency.Name.ToLowerInvariant()}"));
+            context.Emit(Snapshot(campaign)!);
+        }
+    }
+
+    private static bool TryParseCoin(IReadOnlyList<string> words, out (decimal Amount, string? Currency) payload)
+    {
+        payload = default;
+        if (words.Count is 2 or 3 && decimal.TryParse(words[1], CultureInfo.InvariantCulture, out decimal amount))
+        {
+            payload = (amount, words.Count == 3 ? words[2] : null);
+            return true;
+        }
+
+        return false;
+    }
+}
+
+/// <summary>A campaign's vault: the vault event that is open, if any, and what is stored.</summary>
+public sealed class VaultState
+{
+    /// <summary>The vault event waiting for deposit, withdraw or leave.</summary>
+    public Definition? Open { get; set; }
+
+    /// <summary>Stored items, keeping each copy's state (identification, charges, curses).</summary>
+    public Pack Stored { get; } = new();
+
+    /// <summary>Stored currency, keyed by local currency ID.</summary>
+    public Dictionary<string, decimal> Balances { get; } = new(StringComparer.Ordinal);
+}
+
+/// <summary>The vault's save section: <c>{ "open"?: event, "items"?: [...], "balances"?: { currency: amount } }</c>.</summary>
+public sealed class VaultSection : StateSection<VaultState>
+{
+    public override string Id => "vault";
+
+    public override int Version => 1;
+
+    public override VaultState Create() => new();
+
+    public override void Write(Utf8JsonWriter writer, VaultState state)
+    {
+        if (state.Open is Definition open)
+        {
+            writer.WriteString("open", open.QualifiedId);
+        }
+
+        if (state.Stored.Count > 0)
+        {
+            writer.WriteStartArray("items");
+            foreach (ItemCopy copy in state.Stored.Copies)
+            {
+                CharacterFile.WriteItemCopy(writer, copy);
+            }
+
+            writer.WriteEndArray();
+        }
+
+        if (state.Balances.Any(entry => entry.Value > 0))
+        {
+            writer.WriteStartObject("balances");
+            foreach ((string coinId, decimal amount) in state.Balances.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+            {
+                if (amount > 0)
+                {
+                    writer.WriteNumber(coinId, amount);
+                }
+            }
+
+            writer.WriteEndObject();
+        }
+    }
+
+    public override VaultState Read(JsonElement json, StateReadContext context)
+    {
+        RuleSet rules = CampaignContext.RulesOf(context.Definitions);
+        VaultState state = new();
+        foreach (JsonProperty property in json.EnumerateObject().Where(property => property.Name is not ("open" or "items" or "balances")))
+        {
+            context.Error($"$.{property.Name}", $"'{property.Name}' is not a vault field. Fields: open, items, balances.");
+        }
+
+        if (json.TryGetProperty("open", out JsonElement open))
+        {
+            if (open.ValueKind != JsonValueKind.String)
+            {
+                context.Error("$.open", "open must be a vault event ID.");
+            }
+            else if (context.Definitions.Find("event", open.GetString()!) is not Definition vault)
+            {
+                context.Error("$.open", $"'{open.GetString()}' is not an event in the loaded modules.");
+            }
+            else if (vault.Json.GetProperty("kind").GetString() != "vault")
+            {
+                context.Error("$.open", "The open event must have kind vault.");
+            }
+            else
+            {
+                state.Open = vault;
+            }
+        }
+
+        if (json.TryGetProperty("items", out JsonElement items))
+        {
+            if (items.ValueKind != JsonValueKind.Array)
+            {
+                context.Error("$.items", "items must be an array of item copies.");
+            }
+            else
+            {
+                int index = 0;
+                foreach (JsonElement entry in items.EnumerateArray())
+                {
+                    if (entry.ValueKind != JsonValueKind.Null && CharacterFile.ReadItemCopy(entry, $"$.items[{index}]", rules, context.Error) is ItemCopy copy)
+                    {
+                        state.Stored.Add(copy);
+                    }
+
+                    index++;
+                }
+            }
+        }
+
+        if (json.TryGetProperty("balances", out JsonElement balances))
+        {
+            if (balances.ValueKind != JsonValueKind.Object)
+            {
+                context.Error("$.balances", "balances must be an object mapping currency IDs to nonnegative numbers.");
+            }
+            else
+            {
+                foreach (JsonProperty property in balances.EnumerateObject())
+                {
+                    if (!rules.Currencies.ContainsKey(property.Name))
+                    {
+                        context.Error($"$.balances.{property.Name}", $"'{property.Name}' is not a declared currency.");
+                    }
+                    else if (property.Value.ValueKind != JsonValueKind.Number || !property.Value.TryGetDecimal(out decimal amount) || amount < 0)
+                    {
+                        context.Error($"$.balances.{property.Name}", "Vault currency balance must be a nonnegative number.");
+                    }
+                    else
+                    {
+                        state.Balances[property.Name] = amount;
+                    }
+                }
+            }
+        }
+
+        return state;
+    }
+}
+
+/// <summary>Current view of an open town vault: stored items, carried items, and balances.</summary>
+public sealed record VaultFact(
+    string Text,
+    IReadOnlyList<(int Number, string Name, bool Identified, bool Cursed)> StoredItems,
+    IReadOnlyList<(int Member, string Who, int Place, string Name, bool Identified, bool Cursed)> CarriedItems,
+    IReadOnlyDictionary<Definition, decimal> VaultBalances,
+    IReadOnlyDictionary<Definition, decimal> PartyBalances) : PlayFact
+{
+    public override string Kind => "vault";
+
+    public override (string Key, object Value)? Details => ("vault", new
+    {
+        text = Text,
+        stored = StoredItems.Select(item => new { number = item.Number, name = item.Name, identified = item.Identified, cursed = item.Cursed }),
+        carried = CarriedItems.Select(item => new { member = item.Member, who = item.Who, place = item.Place, name = item.Name, identified = item.Identified, cursed = item.Cursed }),
+        vaultBalances = VaultBalances.ToDictionary(entry => entry.Key.Id, entry => entry.Value),
+        partyBalances = PartyBalances.ToDictionary(entry => entry.Key.Id, entry => entry.Value),
+    });
+
+    public override string Describe()
+    {
+        string vaultCoins = VaultBalances.Count == 0
+            ? ""
+            : $" Vault balances: {string.Join(", ", VaultBalances.Select(b => $"{N(b.Value)} {b.Key.Name.ToLowerInvariant()}"))}.";
+        string partyCoins = PartyBalances.Count == 0
+            ? ""
+            : $" Party balances: {string.Join(", ", PartyBalances.Select(b => $"{N(b.Value)} {b.Key.Name.ToLowerInvariant()}"))}.";
+        string stored = StoredItems.Count == 0
+            ? " Stored: (empty)."
+            : $" Stored: {string.Join("  ", StoredItems.Select(item => $"[{item.Number}] {item.Name}"))}.";
+        return $"{Text}{vaultCoins}{partyCoins}{stored} Commands: deposit <member> <place>, withdraw <slot> [member], deposit-coin <amount> [currency], withdraw-coin <amount> [currency], leave.";
+    }
+
+    /// <summary>The vault's slice of the session projection.</summary>
+    public JsonObject Project() => new()
+    {
+        ["text"] = Text,
+        ["stored"] = new JsonArray(StoredItems.Select(item => (JsonNode)new JsonObject
+        {
+            ["number"] = item.Number,
+            ["name"] = item.Name,
+            ["identified"] = item.Identified,
+            ["cursed"] = item.Cursed,
+        }).ToArray()),
+        ["carried"] = new JsonArray(CarriedItems.Select(item => (JsonNode)new JsonObject
+        {
+            ["member"] = item.Member,
+            ["who"] = item.Who,
+            ["place"] = item.Place,
+            ["name"] = item.Name,
+            ["identified"] = item.Identified,
+            ["cursed"] = item.Cursed,
+        }).ToArray()),
+        ["vaultBalances"] = Balances(VaultBalances),
+        ["partyBalances"] = Balances(PartyBalances),
+    };
+
+    private static JsonObject Balances(IReadOnlyDictionary<Definition, decimal> balances)
+    {
+        JsonObject result = [];
+        foreach ((Definition currency, decimal amount) in balances)
+        {
+            result[currency.QualifiedId] = amount;
+        }
+
+        return result;
+    }
+}
+
+/// <summary>An item or currency amount moved into or out of the town vault.</summary>
+public sealed record VaultTransferFact(string Action, string What, string? Who = null) : PlayFact
+{
+    public override string Kind => "vault_transfer";
+
+    public override (string Key, object Value)? Details => ("vaultTransfer", new { action = Action, what = What, who = Who });
+
+    public override string Describe() => Action switch
+    {
+        "deposit" => Who is null ? $"Deposited {What} into the vault." : $"{Who} deposits {What} into the vault.",
+        "withdraw" => Who is null ? $"Withdrew {What} from the vault." : $"{Who} withdraws {What} from the vault.",
+        _ => $"{Action} {What}.",
+    };
+}

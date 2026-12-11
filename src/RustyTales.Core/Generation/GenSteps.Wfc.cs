@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using RustyTales.Kernel.Generation;
+using RustyTales.Sdk;
 
 namespace RustyTales.Core.Generation;
 
@@ -20,7 +21,7 @@ public static partial class GenSteps
     /// none is a contradiction, and the layer starts again from the same start
     /// with the next try's draws. The canvas changes only when a try succeeds.
     /// </summary>
-    private static void Wfc(LayerRun run)
+    internal static void Wfc(GenLayer run)
     {
         GenCanvas canvas = run.Canvas;
         WfcRules rules = WfcRules.Read(run);
@@ -89,7 +90,7 @@ public static partial class GenSteps
         /// <summary>Whether tile <paramref name="b"/> may sit one step in <paramref name="direction"/> from tile <paramref name="a"/>.</summary>
         public bool Allows(int direction, int a, int b) => _allowed[(((direction * Tiles.Count) + a) * Tiles.Count) + b];
 
-        public static WfcRules Read(LayerRun run)
+        public static WfcRules Read(GenLayer run)
         {
             IReadOnlyList<GenTerrain> terrains = run.Canvas.Terrains;
             List<(int A, int B, int Direction)> pairs = [];
@@ -183,7 +184,7 @@ public static partial class GenSteps
 
         private int TileCount => _rules.Tiles.Count;
 
-        public static WfcGrid Start(LayerRun run, WfcRules rules, List<(int X, int Y)> cells)
+        public static WfcGrid Start(GenLayer run, WfcRules rules, List<(int X, int Y)> cells)
         {
             GenCanvas canvas = run.Canvas;
             int size = canvas.Width * canvas.Height;

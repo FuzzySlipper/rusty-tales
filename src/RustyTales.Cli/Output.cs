@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
@@ -1476,9 +1477,10 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
         return result;
     }
 
+    /// <summary>A fact as JSON: its kind, text and rolls, the RPG's own fields, and a registered domain fact's details under its key.</summary>
     private static object FactJson(PlayFact fact)
     {
-        return new
+        object json = new
         {
             kind = fact.Kind,
             text = fact.Describe(),
@@ -1567,15 +1569,6 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
             } : null,
             temple = fact is TempleFact temple ? new { text = temple.Text, services = temple.Services.Select(service => new { number = service.Number, label = service.Label, currency = service.Currency.QualifiedId, prices = service.Prices }) } : null,
             tavern = fact is TavernFact tavern ? new { text = tavern.Text, party = tavern.Party, roster = tavern.Roster, stranded = tavern.Stranded } : null,
-            vault = fact is VaultFact vault ? new
-            {
-                text = vault.Text,
-                stored = vault.StoredItems.Select(item => new { number = item.Number, name = item.Name, identified = item.Identified, cursed = item.Cursed }),
-                carried = vault.CarriedItems.Select(item => new { member = item.Member, who = item.Who, place = item.Place, name = item.Name, identified = item.Identified, cursed = item.Cursed }),
-                vaultBalances = vault.VaultBalances.ToDictionary(entry => entry.Key.Id, entry => entry.Value),
-                partyBalances = vault.PartyBalances.ToDictionary(entry => entry.Key.Id, entry => entry.Value),
-            } : null,
-            vaultTransfer = fact is VaultTransferFact vaultTransfer ? new { action = vaultTransfer.Action, what = vaultTransfer.What, who = vaultTransfer.Who } : null,
             pay = fact is PayFact pay ? new { who = pay.Who, paid = pay.Paid, summary = pay.Summary } : null,
             roster = fact is RosterFact rosterChange ? new { action = rosterChange.Action, who = rosterChange.Who } : null,
             currencyTransfer = fact is CurrencyTransferFact transferCurrency ? new { action = transferCurrency.Action, currency = transferCurrency.Currency, total = transferCurrency.Total, recipient = transferCurrency.Recipient } : null,
@@ -1608,6 +1601,14 @@ internal sealed class Output(TextWriter writer, string workingDirectory, bool js
                 }),
             } : null,
         };
+        if (fact.Details is not (string key, object details))
+        {
+            return json;
+        }
+
+        JsonObject withDetails = JsonSerializer.SerializeToNode(json, JsonOptions)!.AsObject();
+        withDetails[key] = JsonSerializer.SerializeToNode(details, JsonOptions);
+        return withDetails;
     }
 
     private static object CombatJson(CampaignCombatCommandResult result)

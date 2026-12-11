@@ -2,10 +2,12 @@ using System.Globalization;
 using System.Text.Json;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Generation;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
 
 namespace RustyTales.Core.Generation;
 
@@ -81,7 +83,9 @@ public static class GeneratorRunner
                 bool skipped = run.Has("when") && !run.Value("when").Boolean;
                 if (!skipped)
                 {
-                    GenSteps.Run(step, run);
+                    IGeneratorStep registered = rules.Domains.FindStep(step)
+                        ?? throw new ArgumentException($"'{step}' is not a generator step.");
+                    registered.Run(run);
                 }
 
                 if (run.Failure is string failure)
@@ -250,58 +254,33 @@ public static class GeneratorRunner
 /// evaluated against the canvas (dice draw from the layer's own keyed scope,
 /// and per cell from that cell's).
 /// </summary>
-public sealed class LayerRun(RuleSet rules, Definition generator, string path, JsonElement json, GenCanvas canvas, GenRandom random, GenScope scope)
+public sealed class LayerRun(RuleSet rules, Definition generator, string path, JsonElement json, GenCanvas canvas, GenRandom random, GenScope scope) : GenLayer
 {
     private readonly Evaluator _layerEvaluator = new(rules, random.Dice());
     private readonly Dictionary<string, bool> _usesDice = new(StringComparer.Ordinal);
 
     public RuleSet Rules => rules;
 
-    public Definition Generator => generator;
+    public override IDefinition Generator => generator;
 
-    public string Path => path;
+    public override string Path => path;
 
-    public JsonElement Json => json;
+    public override JsonElement Json => json;
 
-    public GenCanvas Canvas => canvas;
+    public override GenCanvas Canvas => canvas;
 
-    public GenRandom Random => random;
+    public override GenRandom Random => random;
 
-    /// <summary>Why the layer couldn't finish, when it couldn't; the attempt then fails.</summary>
-    public string? Failure { get; private set; }
+    public override IDefinition Reference(string fieldPath) => rules.Reference(generator, fieldPath);
 
-    /// <summary>Ends the layer unfinished: the runner stops this attempt and starts the next.</summary>
-    public void Fail(string message) => Failure = message;
-
-    public bool Has(string field) => json.TryGetProperty(field, out _);
-
-    public string Text(string field) => json.GetProperty(field).GetString()!;
-
-    public string? OptionalText(string field) => json.TryGetProperty(field, out JsonElement value) ? value.GetString() : null;
-
-    public int Integer(string field, int fallback) => json.TryGetProperty(field, out JsonElement value) ? value.GetInt32() : fallback;
-
-    public bool Flag(string field, bool fallback) => json.TryGetProperty(field, out JsonElement value) ? value.GetBoolean() : fallback;
-
-    public GenTerrain Terrain(string field) => TerrainNamed(Text(field));
-
-    public GenTerrain TerrainNamed(string name) => canvas.Terrains.First(terrain => terrain.Name == name);
-
-    /// <summary>A whole-canvas rule's value.</summary>
-    public Value Value(string field) => Value(field, $"{path}.{field}");
-
-    public Value Value(string field, string fieldPath)
+    public override Value Value(string field, string fieldPath)
     {
         CompiledExpression expression = rules.Expression(generator, fieldPath);
         scope.Cell = null;
         return Located(generator, fieldPath, () => _layerEvaluator.Evaluate(expression, new Scope(null, null, Gen: scope)));
     }
 
-    /// <summary>A whole-canvas number rule, or <paramref name="fallback"/> without the field.</summary>
-    public decimal Number(string field, decimal fallback) => Has(field) ? Value(field).Number : fallback;
-
-    /// <summary>A per-cell rule's value at (x, y).</summary>
-    public Value ValueAt(string field, int x, int y)
+    public override Value ValueAt(string field, int x, int y)
     {
         string fieldPath = $"{path}.{field}";
         CompiledExpression expression = rules.Expression(generator, fieldPath);
@@ -317,10 +296,6 @@ public sealed class LayerRun(RuleSet rules, Definition generator, string path, J
             : _layerEvaluator;
         return Located(generator, fieldPath, () => evaluator.Evaluate(expression, new Scope(null, null, Gen: scope)));
     }
-
-    /// <summary>Whether "where" holds at (x, y); <paramref name="fallback"/> decides without it.</summary>
-    public bool Where(int x, int y, Func<int, int, bool>? fallback = null) =>
-        Has("where") ? ValueAt("where", x, y).Boolean : fallback?.Invoke(x, y) ?? true;
 
     internal static T Located<T>(Definition owner, string path, Func<T> work)
     {

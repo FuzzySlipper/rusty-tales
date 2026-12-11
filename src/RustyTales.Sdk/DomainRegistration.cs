@@ -1,0 +1,122 @@
+using RustyTales.Kernel.Definitions;
+
+namespace RustyTales.Sdk;
+
+/// <summary>What one domain registers; <see cref="ITalesDomain.Register"/> fills it.</summary>
+public sealed class DomainRegistration
+{
+    internal DomainRegistration(ITalesDomain domain)
+    {
+        Domain = domain;
+    }
+
+    public ITalesDomain Domain { get; }
+
+    public IReadOnlyList<DefinitionType> Types => _types;
+
+    public IReadOnlyList<DefinitionKind> Kinds => _kinds;
+
+    public IReadOnlyList<DefinitionReadHook> ReadHooks => _readHooks;
+
+    public IReadOnlyList<(string Rule, DefinitionSetCheck Check)> SetChecks => _setChecks;
+
+    public IReadOnlyList<IStateSection> Sections => _sections;
+
+    public IReadOnlyList<ICommand> Commands => _commands;
+
+    public IReadOnlyList<CommandGate> Gates => _gates;
+
+    public IReadOnlyList<(string Kind, string Description)> Facts => _facts;
+
+    public IReadOnlyList<ProjectionSlice> Slices => _slices;
+
+    public IReadOnlyList<ClockStep> ClockSteps => _clockSteps;
+
+    public IReadOnlyList<ScriptRoot> ScriptRoots => _scriptRoots;
+
+    public IReadOnlyList<ScriptFunction> ScriptFunctions => _scriptFunctions;
+
+    public IReadOnlyList<ScriptOperation> ScriptOperations => _scriptOperations;
+
+    public IReadOnlyList<ScriptEvent> ScriptEvents => _scriptEvents;
+
+    public IReadOnlyList<IGeneratorStep> GeneratorSteps => _generatorSteps;
+
+    public IReadOnlyList<SpatialWorld> Worlds => _worlds;
+
+    private readonly List<DefinitionType> _types = [];
+
+    private readonly List<DefinitionKind> _kinds = [];
+
+    private readonly List<DefinitionReadHook> _readHooks = [];
+
+    private readonly List<(string Rule, DefinitionSetCheck Check)> _setChecks = [];
+
+    private readonly List<IStateSection> _sections = [];
+
+    private readonly List<ICommand> _commands = [];
+
+    private readonly List<CommandGate> _gates = [];
+
+    private readonly List<(string Kind, string Description)> _facts = [];
+
+    private readonly List<ProjectionSlice> _slices = [];
+
+    private readonly List<ClockStep> _clockSteps = [];
+
+    private readonly List<ScriptRoot> _scriptRoots = [];
+
+    private readonly List<ScriptFunction> _scriptFunctions = [];
+
+    private readonly List<ScriptOperation> _scriptOperations = [];
+
+    private readonly List<ScriptEvent> _scriptEvents = [];
+
+    private readonly List<IGeneratorStep> _generatorSteps = [];
+
+    private readonly List<SpatialWorld> _worlds = [];
+
+    /// <summary>A top-level definition type modules may declare with <c>"type": name</c>.</summary>
+    public void DefinitionType(DefinitionType type) => _types.Add(type);
+
+    /// <summary>A kind of a kinded definition type, such as an <c>event</c> kind.</summary>
+    public void Kind(DefinitionKind kind) => _kinds.Add(kind);
+
+    /// <summary>A reader hook: a check on each definition of <paramref name="type"/> (and <paramref name="kind"/>, when given) once its fields read cleanly.</summary>
+    public void ReadCheck(string type, string? kind, string rule, DefinitionReadCheck check) => _readHooks.Add(new DefinitionReadHook(type, kind, rule, check));
+
+    /// <summary>A check across the loaded module set, run after references resolve.</summary>
+    public void SetCheck(string rule, DefinitionSetCheck check) => _setChecks.Add((rule, check));
+
+    /// <summary>A versioned part of the saved game.</summary>
+    public void StateSection(IStateSection section) => _sections.Add(section);
+
+    public void Command(ICommand command) => _commands.Add(command);
+
+    /// <summary>A place the domain holds the player in until they leave.</summary>
+    public void Gate(CommandGate gate) => _gates.Add(gate);
+
+    /// <summary>A fact kind the domain emits, for <c>tales schema domains</c>.</summary>
+    public void Fact(string kind, string description) => _facts.Add((kind, description));
+
+    public void ProjectionSlice(ProjectionSlice slice) => _slices.Add(slice);
+
+    public void ClockStep(ClockStep step) => _clockSteps.Add(step);
+
+    public void ScriptRoot(ScriptRoot root) => _scriptRoots.Add(root);
+
+    public void ScriptFunction(ScriptFunction function) => _scriptFunctions.Add(function);
+
+    public void ScriptOperation(ScriptOperation operation) => _scriptOperations.Add(operation);
+
+    public void ScriptEvent(ScriptEvent scriptEvent) => _scriptEvents.Add(scriptEvent);
+
+    public void GeneratorStep(IGeneratorStep step) => _generatorSteps.Add(step);
+
+    /// <summary>
+    /// The domain's spatial world. The built-in logical grid is the default; a
+    /// baked domain that registers another replaces it, and two such domains
+    /// in one build are an error.
+    /// </summary>
+    public void SpatialWorld(SpatialWorld world) => _worlds.Add(world);
+}

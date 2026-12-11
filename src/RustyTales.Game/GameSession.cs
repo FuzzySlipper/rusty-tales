@@ -10,6 +10,7 @@ using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
 
 namespace RustyTales.Game;
 
@@ -2169,7 +2170,10 @@ internal sealed class GameSession(ModuleLibrary library)
         state.PendingTemple = null;
         state.PendingTraining = null;
         state.PendingTavern = null;
-        state.PendingVault = null;
+        foreach (CommandGate gate in Runner.Rules.Domains.Gates)
+        {
+            gate.Close(state.Domains);
+        }
         return true;
     }
 

@@ -5,6 +5,7 @@ using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
 
 namespace RustyTales.Core.Generation;
 
@@ -18,12 +19,12 @@ internal static class LoadExpansion
 {
     private static readonly string[] GenerateFields = ["generator", "seed", "instance", "params"];
 
-    public static List<Definition> Expand(IReadOnlyList<LoadedModule> modules, IReadOnlyList<Definition> definitions, IReadOnlyList<PendingArea> pending, List<ModuleDiagnostic> diagnostics)
+    public static List<Definition> Expand(IReadOnlyList<LoadedModule> modules, IReadOnlyList<Definition> definitions, IReadOnlyList<PendingArea> pending, List<ModuleDiagnostic> diagnostics, DomainRegistry domains)
     {
         // The rules without the generated areas, to run generators with. Their
         // problems (such as references to an area not made yet) are dropped:
         // the full build afterwards reports whatever is really wrong.
-        RuleSet rules = RuleSetBuilder.Build(modules, definitions, [], readFiles: false);
+        RuleSet rules = RuleSetBuilder.Build(modules, definitions, [], domains, readFiles: false);
         List<Definition> expanded = [];
         foreach (PendingArea area in pending)
         {
@@ -138,7 +139,7 @@ internal static class LoadExpansion
         Merge(emitted, area.Json, ["generate"]);
         int read = diagnostics.Count;
         using JsonDocument document = JsonDocument.Parse(emitted.ToJsonString());
-        Definition? definition = DefinitionReader.Read(document.RootElement, area.Module, area.File, diagnostics, area.RootPath, area.Origins, area.Removed);
+        Definition? definition = DefinitionReader.Read(document.RootElement, area.Module, area.File, diagnostics, rules.Domains, area.RootPath, area.Origins, area.Removed);
         for (int index = read; index < diagnostics.Count; index++)
         {
             ModuleDiagnostic problem = diagnostics[index];

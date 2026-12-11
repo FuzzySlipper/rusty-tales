@@ -7,20 +7,24 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Grids;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
 
 namespace RustyTales.Core.Campaigns;
 
 /// <summary>
 /// A saved campaign: the resolved module set (ID, version and content
-/// identity for each), the campaign state and the party. Loading it under a
-/// different module set is refused, naming every difference.
+/// identity for each), each registered domain's state section at its version,
+/// the campaign state and the party. Loading it under a different module set,
+/// or with a section missing, unknown or at another version, is refused,
+/// naming every difference.
 /// </summary>
 public static class SaveFile
 {
-    public const int CurrentFormat = 1;
+    public const int CurrentFormat = 2;
 
     private static readonly JsonWriterOptions WriterOptions = new()
     {
@@ -30,7 +34,7 @@ public static class SaveFile
 
     private static readonly string[] Fields =
     [
-        "format", "modules", "extensions", "campaign", "seed", "generated", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "found_secrets", "found_illusions", "opened_doors", "opened_cells", "closed_cells", "explored_cells", "pressed_triggers", "floor_items", "fired", "pending_menu", "pending_ask", "ask_keywords", "actor_positions", "actor_waypoints", "actor_stations", "actor_combatants", "pending_check", "pending_pay", "selected_member", "pending_loot", "pending_events", "pending_shop", "pending_temple", "pending_training", "pending_tavern", "pending_vault", "vault_items", "vault_balances", "pending_combat", "elapsed_days", "elapsed_steps", "elapsed_ticks", "projectile_sequence", "member_cooldowns", "projectiles", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs", "roster", "stranded",
+        "format", "modules", "extensions", "sections", "campaign", "seed", "generated", "commands", "combat_sequence", "area", "x", "y", "facing", "variables", "found_secrets", "found_illusions", "opened_doors", "opened_cells", "closed_cells", "explored_cells", "pressed_triggers", "floor_items", "fired", "pending_menu", "pending_ask", "ask_keywords", "actor_positions", "actor_waypoints", "actor_stations", "actor_combatants", "pending_check", "pending_pay", "selected_member", "pending_loot", "pending_events", "pending_shop", "pending_temple", "pending_training", "pending_tavern", "pending_combat", "elapsed_days", "elapsed_steps", "elapsed_ticks", "projectile_sequence", "member_cooldowns", "projectiles", "picture", "music", "view_event", "inventory", "ended", "party", "absent_npcs", "roster", "stranded",
     ];
 
     public static string ToJson(CampaignState state, ModuleSet set) => ToJson(state, set, state.PendingCombat);
@@ -65,6 +69,9 @@ public static class SaveFile
             }
 
             writer.WriteEndArray();
+            writer.WriteStartObject("sections");
+            StateSections.WriteAll(writer, set.Rules!.Domains, state.Domains);
+            writer.WriteEndObject();
             writer.WriteString("campaign", state.Campaign.QualifiedId);
             writer.WriteString("seed", state.Seed.ToString(CultureInfo.InvariantCulture));
             if (state.Generated.Count > 0)
@@ -274,11 +281,6 @@ public static class SaveFile
                 writer.WriteString("pending_tavern", pendingTavern.QualifiedId);
             }
 
-            if (state.PendingVault is Definition pendingVault)
-            {
-                writer.WriteString("pending_vault", pendingVault.QualifiedId);
-            }
-
             if (state.PendingAsk is Definition pendingAsk)
             {
                 writer.WriteString("pending_ask", pendingAsk.QualifiedId);
@@ -460,30 +462,6 @@ public static class SaveFile
                 writer.WriteEndObject();
             }
 
-            if (state.VaultPack.Count > 0)
-            {
-                writer.WriteStartArray("vault_items");
-                foreach (ItemCopy copy in state.VaultPack.Copies)
-                {
-                    CharacterFile.WriteItemCopy(writer, copy);
-                }
-
-                writer.WriteEndArray();
-            }
-
-            if (state.VaultBalances.Any(entry => entry.Value > 0))
-            {
-                writer.WriteStartObject("vault_balances");
-                foreach ((string coinId, decimal amount) in state.VaultBalances.OrderBy(entry => entry.Key, StringComparer.Ordinal))
-                {
-                    if (amount > 0)
-                    {
-                        writer.WriteNumber(coinId, amount);
-                    }
-                }
-
-                writer.WriteEndObject();
-            }
             WritePendingCombat(writer, pendingCombat);
             writer.WriteNumber("elapsed_days", state.ElapsedDays);
             if (state.ElapsedSteps > 0)
@@ -883,13 +861,36 @@ public static class SaveFile
                 return null;
             }
 
-            CampaignState state = new() { Campaign = campaign, Seed = seed, Area = area, X = x.Value, Y = y.Value, Facing = facing, Commands = commands.Value, CombatSequence = combatSequence.Value };
+            CampaignState state = new() { Campaign = campaign, Seed = seed, Area = area, X = x.Value, Y = y.Value, Facing = facing, Commands = commands.Value, CombatSequence = combatSequence.Value, Domains = DomainState.New(_rules.Domains) };
             state.Generated.AddRange(generated);
             ReadVariables(root, state);
             ReadFoundSecrets(root, state);
             ReadOpenedDoors(root, state);
             ReadRest(root, state);
+            ReadSections(root, state);
             return problems.Count > _before ? null : state;
+        }
+
+        /// <summary>Reads every registered domain's state section, and checks the save waits at no more than one place.</summary>
+        private void ReadSections(JsonElement root, CampaignState state)
+        {
+            if (!root.TryGetProperty("sections", out JsonElement sections))
+            {
+                Error("$.sections", "A save needs \"sections\": each registered domain's state at its version, as `tales play --save` writes it.");
+                return;
+            }
+
+            if (StateSections.ReadAll(sections, "$.sections", _rules.Domains, _rules, path, problems) is not DomainState domains)
+            {
+                return;
+            }
+
+            state.Domains = domains;
+            if (_rules.Domains.OpenGate(domains) is ({ } gate, _)
+                && (state.PendingMenu is not null || state.PendingAsk is not null || state.PendingCheck is not null || state.PendingPay is not null || state.PendingShop is not null || state.PendingTemple is not null || state.PendingTraining is not null || state.PendingTavern is not null || state.PendingCombat is not null))
+            {
+                Error($"$.sections.{gate.Kind}", "A save can wait at only one interactive event or combat.");
+            }
         }
 
         /// <summary>Makes the save's generated areas again, in order, and adds them to the rules the rest of the save reads against.</summary>
@@ -1381,27 +1382,6 @@ public static class SaveFile
                 }
             }
 
-            if (root.TryGetProperty("pending_vault", out JsonElement vaultEl))
-            {
-                if (vaultEl.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
-                {
-                    Error("$.pending_vault", "pending_vault must be a vault event ID, or null.");
-                }
-                else if (vaultEl.ValueKind == JsonValueKind.String)
-                {
-                    state.PendingVault = Find(root, "pending_vault", DefinitionTypes.Event);
-                    if (state.PendingVault is not null && state.PendingVault.Json.GetProperty("kind").GetString() != "vault")
-                    {
-                        Error("$.pending_vault", "The pending event must have kind vault.");
-                    }
-
-                    if (state.PendingMenu is not null || state.PendingCheck is not null || state.PendingPay is not null || state.PendingShop is not null || state.PendingTemple is not null || state.PendingTraining is not null || state.PendingTavern is not null)
-                    {
-                        Error("$.pending_vault", "A save can wait at only one interactive event.");
-                    }
-                }
-            }
-
             if (root.TryGetProperty("pending_ask", out JsonElement askEl))
             {
                 if (askEl.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
@@ -1416,7 +1396,7 @@ public static class SaveFile
                         Error("$.pending_ask", "The pending event must have kind ask.");
                     }
 
-                    if (state.PendingMenu is not null || state.PendingCheck is not null || state.PendingPay is not null || state.PendingShop is not null || state.PendingTemple is not null || state.PendingTraining is not null || state.PendingTavern is not null || state.PendingVault is not null)
+                    if (state.PendingMenu is not null || state.PendingCheck is not null || state.PendingPay is not null || state.PendingShop is not null || state.PendingTemple is not null || state.PendingTraining is not null || state.PendingTavern is not null)
                     {
                         Error("$.pending_ask", "A save can wait at only one interactive event.");
                     }
@@ -1791,53 +1771,6 @@ public static class SaveFile
                 }
             }
 
-            if (root.TryGetProperty("vault_items", out JsonElement vaultItems))
-            {
-                if (vaultItems.ValueKind != JsonValueKind.Array)
-                {
-                    Error("$.vault_items", "vault_items must be an array of item copies.");
-                }
-                else
-                {
-                    int vIdx = 0;
-                    foreach (JsonElement entry in vaultItems.EnumerateArray())
-                    {
-                        if (entry.ValueKind != JsonValueKind.Null && CharacterFile.ReadItemCopy(entry, $"$.vault_items[{vIdx}]", _rules, Error) is ItemCopy copy)
-                        {
-                            state.VaultPack.Add(copy);
-                        }
-
-                        vIdx++;
-                    }
-                }
-            }
-
-            if (root.TryGetProperty("vault_balances", out JsonElement vaultBalances))
-            {
-                if (vaultBalances.ValueKind != JsonValueKind.Object)
-                {
-                    Error("$.vault_balances", "vault_balances must be an object mapping currency IDs to nonnegative numbers.");
-                }
-                else
-                {
-                    foreach (JsonProperty prop in vaultBalances.EnumerateObject())
-                    {
-                        if (!_rules.Currencies.ContainsKey(prop.Name))
-                        {
-                            Error($"$.vault_balances.{prop.Name}", $"'{prop.Name}' is not a declared currency.");
-                        }
-                        else if (prop.Value.ValueKind != JsonValueKind.Number || !prop.Value.TryGetDecimal(out decimal amt) || amt < 0)
-                        {
-                            Error($"$.vault_balances.{prop.Name}", "Vault currency balance must be a nonnegative number.");
-                        }
-                        else
-                        {
-                            state.VaultBalances[prop.Name] = amt;
-                        }
-                    }
-                }
-            }
-
             ReadPendingCombat(root, state);
 
             state.Picture = Media(root, "picture");
@@ -1976,7 +1909,7 @@ public static class SaveFile
                                         || !entry.Value.TryGetProperty("type", out JsonElement tEl) || tEl.ValueKind != JsonValueKind.String
                                         || !entry.Value.TryGetProperty("owner", out JsonElement oEl) || oEl.ValueKind != JsonValueKind.String
                                         || !entry.Value.TryGetProperty("path", out JsonElement epEl) || epEl.ValueKind != JsonValueKind.String
-                                        || DefinitionTypes.Find(tEl.GetString()!) is not DefinitionType ownerType
+                                        || DefinitionReader.FindType(tEl.GetString()!, _rules.Domains) is not DefinitionType ownerType
                                         || _rules.Find(ownerType, oEl.GetString()!, out _) is not Definition ownerDef
                                         || !_rules.TryExpression(ownerDef, epEl.GetString()!, out CompiledExpression? expr)
                                         || expr is null)
@@ -2226,7 +2159,7 @@ public static class SaveFile
                 return;
             }
 
-            if (state.PendingMenu is not null || state.PendingAsk is not null || state.PendingCheck is not null || state.PendingPay is not null || state.PendingShop is not null || state.PendingTemple is not null || state.PendingTraining is not null || state.PendingTavern is not null || state.PendingVault is not null)
+            if (state.PendingMenu is not null || state.PendingAsk is not null || state.PendingCheck is not null || state.PendingPay is not null || state.PendingShop is not null || state.PendingTemple is not null || state.PendingTraining is not null || state.PendingTavern is not null)
             {
                 Error("$.pending_combat", "A save can wait at only one interactive event or combat.");
             }

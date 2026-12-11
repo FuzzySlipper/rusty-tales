@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Text.Json;
+using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Modules;
+using RustyTales.Sdk;
 
 namespace RustyTales.Core.Definitions;
 
@@ -16,29 +18,63 @@ public static class DefinitionReader
         string module,
         string file,
         List<ModuleDiagnostic> diagnostics,
+        DomainRegistry domains,
         string rootPath = "$",
         IReadOnlyDictionary<string, FieldOrigin>? fieldOrigins = null,
         IReadOnlyDictionary<string, FieldOrigin>? removedOrigins = null)
     {
-        DefinitionType? type = ReadType(root, module, file, rootPath, diagnostics);
+        DefinitionType? type = ReadType(root, module, file, rootPath, diagnostics, domains);
         if (type is null)
         {
             return null;
         }
 
-        Reader reader = new(type, module, file, rootPath, fieldOrigins, removedOrigins, diagnostics);
+        Reader reader = new(type, domains, module, file, rootPath, fieldOrigins, removedOrigins, diagnostics);
         return reader.Read(root);
     }
 
-    internal static DefinitionType? ReadType(JsonElement root, string module, string file, string rootPath, List<ModuleDiagnostic> diagnostics)
+    /// <summary>Every definition type: the RPG's own, then the ones registered domains add.</summary>
+    public static IEnumerable<DefinitionType> AllTypes(DomainRegistry domains) => [.. DefinitionTypes.All, .. domains.DefinitionTypes];
+
+    /// <summary>The definition type named <paramref name="name"/>, built in or registered.</summary>
+    public static DefinitionType? FindType(string name, DomainRegistry domains) => DefinitionTypes.Find(name) ?? domains.FindType(name);
+
+    /// <summary>The kinds of <paramref name="type"/> its <c>kind</c> field chooses among: built in, then registered.</summary>
+    public static IReadOnlyList<DefinitionType> KindsOf(DefinitionType type, DomainRegistry domains)
+    {
+        IEnumerable<DefinitionType> builtIn = type == DefinitionTypes.Event ? EventTypes.All : [];
+        return [.. builtIn, .. domains.KindsOf(type.Name).Select(kind => kind.Shape)];
+    }
+
+    /// <summary>
+    /// Every field a definition of <paramref name="type"/> takes before its kind's
+    /// own: its <c>kind</c> field, when it has kinds, lists the registered ones too.
+    /// </summary>
+    public static List<Field> FieldsOf(DefinitionType type, DomainRegistry domains)
+    {
+        List<Field> fields = [.. DefinitionType.FieldsFor(type)];
+        IReadOnlyList<DefinitionType> kinds = KindsOf(type, domains);
+        int kindField = fields.FindIndex(field => field.Name == "kind" && field.Kind is EnumKind);
+        if (kinds.Count > 0 && kindField >= 0)
+        {
+            fields[kindField] = fields[kindField] with { Kind = new EnumKind(kinds.Select(kind => kind.Name).ToList()) };
+        }
+
+        return fields;
+    }
+
+    /// <summary>The generator steps a layer's <c>step</c> chooses among: every registered step.</summary>
+    public static IReadOnlyList<DefinitionType> GeneratorSteps(DomainRegistry domains) => domains.GeneratorSteps.Select(step => step.Shape).ToList();
+
+    internal static DefinitionType? ReadType(JsonElement root, string module, string file, string rootPath, List<ModuleDiagnostic> diagnostics, DomainRegistry domains)
     {
         if (root.ValueKind != JsonValueKind.Object
             || !root.TryGetProperty("type", out JsonElement typeElement)
             || typeElement.ValueKind != JsonValueKind.String)
         {
             string message = rootPath == "$"
-                ? $"A definition file must be a JSON object (or an array of definition objects) with a string \"type\" field. Types: {TypeList()}."
-                : $"Each entry in a definition file array must be a JSON object with a string \"type\" field. Types: {TypeList()}.";
+                ? $"A definition file must be a JSON object (or an array of definition objects) with a string \"type\" field. Types: {TypeList(domains)}."
+                : $"Each entry in a definition file array must be a JSON object with a string \"type\" field. Types: {TypeList(domains)}.";
             diagnostics.Add(new ModuleDiagnostic(
                 "definition.type-missing",
                 message,
@@ -49,12 +85,12 @@ public static class DefinitionReader
         }
 
         string typeName = typeElement.GetString()!;
-        DefinitionType? type = DefinitionTypes.Find(typeName);
+        DefinitionType? type = FindType(typeName, domains);
         if (type is null)
         {
             diagnostics.Add(new ModuleDiagnostic(
                 "definition.type-unknown",
-                $"'{typeName}' is not a definition type. Types: {TypeList()}. Run `tales schema <type>` for a type's fields.",
+                $"'{typeName}' is not a definition type. Types: {TypeList(domains)}. Run `tales schema <type>` for a type's fields.",
                 module,
                 file,
                 Definition.CombinePath(rootPath, "$.type")));
@@ -72,10 +108,11 @@ public static class DefinitionReader
         new("charges", new IntegerKind(), false, "Remaining charges on this copy; defaults to the item definition's charges."),
     ];
 
-    private static string TypeList() => string.Join(", ", DefinitionTypes.All.Select(type => type.Name));
+    private static string TypeList(DomainRegistry domains) => string.Join(", ", AllTypes(domains).Select(type => type.Name));
 
     private sealed class Reader(
         DefinitionType type,
+        DomainRegistry domains,
         string module,
         string file,
         string rootPath,
@@ -89,15 +126,20 @@ public static class DefinitionReader
 
         public Definition? Read(JsonElement root)
         {
-            List<Field> fields = [.. DefinitionType.FieldsFor(type)];
+            List<Field> fields = FieldsOf(type, domains);
             string what = $"a {type.Name}";
-            if (type == DefinitionTypes.Event
-                && root.TryGetProperty("kind", out JsonElement kindElement)
-                && kindElement.ValueKind == JsonValueKind.String
-                && EventTypes.Find(kindElement.GetString()!) is DefinitionType kind)
+            string? kindName = null;
+            IReadOnlyList<DefinitionType> kinds = KindsOf(type, domains);
+            if (kinds.Count > 0)
             {
-                fields.AddRange(kind.Fields);
-                what = $"a {kind.Name} event";
+                if (root.TryGetProperty("kind", out JsonElement kindElement)
+                    && kindElement.ValueKind == JsonValueKind.String
+                    && kinds.FirstOrDefault(kind => kind.Name == kindElement.GetString()) is DefinitionType kind)
+                {
+                    fields.AddRange(kind.Fields);
+                    what = $"a {kind.Name} {type.Name}";
+                    kindName = kind.Name;
+                }
             }
 
             ReadObject(root, fields, "$", what);
@@ -308,7 +350,13 @@ public static class DefinitionReader
                 return null;
             }
 
-            return new Definition(type, id!, module, file, root.Clone(), _expressions, _references, rootPath, fieldOrigins);
+            Definition definition = new(type, id!, module, file, root.Clone(), _expressions, _references, rootPath, fieldOrigins);
+            foreach (DefinitionReadHook hook in domains.ReadHooks.Where(hook => hook.Type == type.Name && (hook.Kind is null || hook.Kind == kindName)))
+            {
+                hook.Check(definition, (path, message) => Error(hook.Rule, path, message));
+            }
+
+            return diagnostics.Count > _errorsBefore ? null : definition;
         }
 
         private void ReadObject(JsonElement element, IReadOnlyList<Field> fields, string path, string what)
@@ -576,14 +624,15 @@ public static class DefinitionReader
                 return;
             }
 
-            string names = string.Join(", ", kind.Shapes().Select(shape => shape.Name));
+            IReadOnlyList<DefinitionType> shapes = kind == GenerationTypes.LayerKind ? GeneratorSteps(domains) : kind.Shapes();
+            string names = string.Join(", ", shapes.Select(shape => shape.Name));
             if (!value.TryGetProperty(kind.Tag, out JsonElement name) || name.ValueKind != JsonValueKind.String)
             {
                 Error("definition.field-required", path, $"{char.ToUpperInvariant(kind.What[0])}{kind.What[1..]} needs \"{kind.Tag}\" naming what it is: {names}.");
                 return;
             }
 
-            DefinitionType? shape = kind.Find(name.GetString()!);
+            DefinitionType? shape = shapes.FirstOrDefault(candidate => candidate.Name == name.GetString());
             if (shape is null)
             {
                 Error("definition.field-value", $"{path}.{kind.Tag}", $"'{name.GetString()}' is not a {kind.Tag} of {kind.What}. Choose one of: {names}. Run `tales schema {kind.Topic}` for their fields.");

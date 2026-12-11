@@ -4,6 +4,7 @@ using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Modules;
 
 namespace RustyTales.Core.Characters;
@@ -24,103 +25,103 @@ public static class CharacterFile
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    private static readonly IReadOnlyList<Definitions.Field> LifepathRollFields =
+    private static readonly IReadOnlyList<Kernel.Definitions.Field> LifepathRollFields =
     [
-        new("kind", new Definitions.TextKind(), true, "Qualification, survival, commission, advancement or ageing."),
-        new("roll", new Definitions.NumberKind(), true, "Raw dice result."),
-        new("modifier", new Definitions.NumberKind(), true, "Stat and fixed modifiers included in the total."),
-        new("total", new Definitions.NumberKind(), true, "Final result."),
-        new("target", new Definitions.NumberKind(), true, "Target for a success check, or 0 for ageing."),
-        new("success", new Definitions.BooleanKind(), true, "Whether the check succeeded."),
+        new("kind", new RustyTales.Kernel.Definitions.TextKind(), true, "Qualification, survival, commission, advancement or ageing."),
+        new("roll", new RustyTales.Kernel.Definitions.NumberKind(), true, "Raw dice result."),
+        new("modifier", new RustyTales.Kernel.Definitions.NumberKind(), true, "Stat and fixed modifiers included in the total."),
+        new("total", new RustyTales.Kernel.Definitions.NumberKind(), true, "Final result."),
+        new("target", new RustyTales.Kernel.Definitions.NumberKind(), true, "Target for a success check, or 0 for ageing."),
+        new("success", new RustyTales.Kernel.Definitions.BooleanKind(), true, "Whether the check succeeded."),
     ];
 
-    public static IReadOnlyList<Definitions.Field> DataFields { get; } =
+    public static IReadOnlyList<Kernel.Definitions.Field> DataFields { get; } =
     [
-        new("name", new Definitions.TextKind(), true, "Character name."),
-        new("race", new Definitions.ReferenceKind("race"), false, "Race; omit in a ruleset without races."),
-        new("creation", new Definitions.ReferenceKind("character-creation"), true, "The creation rules that granted its first level choices."),
-        new("lifepath", new Definitions.ReferenceKind("lifepath"), false, "The term-by-term career rules used during creation."),
-        new("age", new Definitions.IntegerKind(), false, "Age after the recorded career terms."),
-        new("career_terms", new Definitions.ListKind(new Definitions.ObjectKind(
+        new("name", new RustyTales.Kernel.Definitions.TextKind(), true, "Character name."),
+        new("race", new RustyTales.Kernel.Definitions.ReferenceKind("race"), false, "Race; omit in a ruleset without races."),
+        new("creation", new RustyTales.Kernel.Definitions.ReferenceKind("character-creation"), true, "The creation rules that granted its first level choices."),
+        new("lifepath", new RustyTales.Kernel.Definitions.ReferenceKind("lifepath"), false, "The term-by-term career rules used during creation."),
+        new("age", new RustyTales.Kernel.Definitions.IntegerKind(), false, "Age after the recorded career terms."),
+        new("career_terms", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ObjectKind(
         [
-            new("career", new Definitions.TextKind(), true, "Career ID within the lifepath."),
-            new("number", new Definitions.IntegerKind(), true, "Term number, starting at 1."),
-            new("age_before", new Definitions.IntegerKind(), true, "Age before this term."),
-            new("age_after", new Definitions.IntegerKind(), true, "Age after this term."),
-            new("rank_before", new Definitions.IntegerKind(), true, "Career rank before the term."),
-            new("rank_after", new Definitions.IntegerKind(), true, "Career rank after the term."),
-            new("qualification", new Definitions.ObjectKind(LifepathRollFields), false, "Qualification roll result."),
-            new("survival", new Definitions.ObjectKind(LifepathRollFields), false, "Survival roll result."),
-            new("commission", new Definitions.ObjectKind(LifepathRollFields), false, "Commission roll result."),
-            new("advancement", new Definitions.ObjectKind(LifepathRollFields), false, "Advancement roll result."),
-            new("aging", new Definitions.ObjectKind(LifepathRollFields), false, "Ageing roll result."),
-            new("ended", new Definitions.BooleanKind(), true, "Whether this term ended prior history."),
-            new("benefits_lost", new Definitions.BooleanKind(), true, "Whether this term contributes no benefits."),
-            new("choices", new Definitions.ListKind(new Definitions.TextKind()), true, "Table choices supplied while resolving the term."),
-            new("results", new Definitions.ListKind(new Definitions.TextKind()), true, "Human-readable gains and outcomes from the term."),
+            new("career", new RustyTales.Kernel.Definitions.TextKind(), true, "Career ID within the lifepath."),
+            new("number", new RustyTales.Kernel.Definitions.IntegerKind(), true, "Term number, starting at 1."),
+            new("age_before", new RustyTales.Kernel.Definitions.IntegerKind(), true, "Age before this term."),
+            new("age_after", new RustyTales.Kernel.Definitions.IntegerKind(), true, "Age after this term."),
+            new("rank_before", new RustyTales.Kernel.Definitions.IntegerKind(), true, "Career rank before the term."),
+            new("rank_after", new RustyTales.Kernel.Definitions.IntegerKind(), true, "Career rank after the term."),
+            new("qualification", new RustyTales.Kernel.Definitions.ObjectKind(LifepathRollFields), false, "Qualification roll result."),
+            new("survival", new RustyTales.Kernel.Definitions.ObjectKind(LifepathRollFields), false, "Survival roll result."),
+            new("commission", new RustyTales.Kernel.Definitions.ObjectKind(LifepathRollFields), false, "Commission roll result."),
+            new("advancement", new RustyTales.Kernel.Definitions.ObjectKind(LifepathRollFields), false, "Advancement roll result."),
+            new("aging", new RustyTales.Kernel.Definitions.ObjectKind(LifepathRollFields), false, "Ageing roll result."),
+            new("ended", new RustyTales.Kernel.Definitions.BooleanKind(), true, "Whether this term ended prior history."),
+            new("benefits_lost", new RustyTales.Kernel.Definitions.BooleanKind(), true, "Whether this term contributes no benefits."),
+            new("choices", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.TextKind()), true, "Table choices supplied while resolving the term."),
+            new("results", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.TextKind()), true, "Human-readable gains and outcomes from the term."),
         ])), false, "Persisted term ledger; it explains the actual rolls and choices that produced the character."),
-        new("levels", new Definitions.ListKind(new Definitions.ObjectKind(
+        new("levels", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ObjectKind(
         [
-            new("class", new Definitions.ReferenceKind("class"), false, "Class taken; omit in a classless ruleset."),
-            new("gain", new Definitions.NumberKind(), true, "Recorded level track gain, before hp_bonus."),
-            new("features", new Definitions.ListKind(new Definitions.ReferenceKind("feature")), false, "Choices granted at this level."),
-            new("boosts", new Definitions.ListKind(new Definitions.StatKind(true)), false, "Attributes boosted at this level."),
+            new("class", new RustyTales.Kernel.Definitions.ReferenceKind("class"), false, "Class taken; omit in a classless ruleset."),
+            new("gain", new RustyTales.Kernel.Definitions.NumberKind(), true, "Recorded level track gain, before hp_bonus."),
+            new("features", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ReferenceKind("feature")), false, "Choices granted at this level."),
+            new("boosts", new RustyTales.Kernel.Definitions.ListKind(new Definitions.StatKind(true)), false, "Attributes boosted at this level."),
         ])), true, "Levels in order, as exported from a character."),
-        new("class_experience", new Definitions.MapKind(new Definitions.ReferenceKind("class"), new Definitions.NumberKind()), false, "Experience per class for split advancement."),
-        new("left_classes", new Definitions.ListKind(new Definitions.ReferenceKind("class")), false, "Classes left by a class change."),
-        new("experience", new Definitions.NumberKind(), true, "Total experience."),
-        new("attributes", new Definitions.MapKind(new Definitions.StatKind(true), new Definitions.NumberKind()), true, "Final attribute scores, including racial adjustments and boosts."),
-        new("stat_bonuses", new Definitions.MapKind(new Definitions.StatKind(false), new Definitions.NumberKind()), false, "Persistent bonuses from staged creation, milestones or improvement checks."),
-        new("skill_allocations", new Definitions.MapKind(new Definitions.StatKind(false), new Definitions.ObjectKind(
+        new("class_experience", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.ReferenceKind("class"), new RustyTales.Kernel.Definitions.NumberKind()), false, "Experience per class for split advancement."),
+        new("left_classes", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ReferenceKind("class")), false, "Classes left by a class change."),
+        new("experience", new RustyTales.Kernel.Definitions.NumberKind(), true, "Total experience."),
+        new("attributes", new RustyTales.Kernel.Definitions.MapKind(new Definitions.StatKind(true), new RustyTales.Kernel.Definitions.NumberKind()), true, "Final attribute scores, including racial adjustments and boosts."),
+        new("stat_bonuses", new RustyTales.Kernel.Definitions.MapKind(new Definitions.StatKind(false), new RustyTales.Kernel.Definitions.NumberKind()), false, "Persistent bonuses from staged creation, milestones or improvement checks."),
+        new("skill_allocations", new RustyTales.Kernel.Definitions.MapKind(new Definitions.StatKind(false), new RustyTales.Kernel.Definitions.ObjectKind(
         [
-            new("profession", new Definitions.NumberKind(), true, "Profession points spent on the skill."),
-            new("personal", new Definitions.NumberKind(), true, "Personal points spent on the skill."),
+            new("profession", new RustyTales.Kernel.Definitions.NumberKind(), true, "Profession points spent on the skill."),
+            new("personal", new RustyTales.Kernel.Definitions.NumberKind(), true, "Personal points spent on the skill."),
         ])), false, "Profession and personal points already committed by staged creation."),
-        new("skill_point_options", new Definitions.ObjectKind(
+        new("skill_point_options", new RustyTales.Kernel.Definitions.ObjectKind(
         [
-            new("profession", new Definitions.NumberKind(), true, "The evaluated profession budget from the first creation stage."),
-            new("personal", new Definitions.NumberKind(), true, "The evaluated personal budget from the first creation stage."),
-            new("skills", new Definitions.ListKind(new Definitions.ObjectKind(
+            new("profession", new RustyTales.Kernel.Definitions.NumberKind(), true, "The evaluated profession budget from the first creation stage."),
+            new("personal", new RustyTales.Kernel.Definitions.NumberKind(), true, "The evaluated personal budget from the first creation stage."),
+            new("skills", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ObjectKind(
             [
-                new("id", new Definitions.TextKind(), true, "Derived skill ID."),
-                new("base", new Definitions.NumberKind(), true, "The evaluated skill base from the first creation stage."),
-                new("current", new Definitions.NumberKind(), true, "The evaluated current skill value from the first creation stage."),
-                new("profession", new Definitions.BooleanKind(), true, "Whether the selected profession allows points on this skill."),
+                new("id", new RustyTales.Kernel.Definitions.TextKind(), true, "Derived skill ID."),
+                new("base", new RustyTales.Kernel.Definitions.NumberKind(), true, "The evaluated skill base from the first creation stage."),
+                new("current", new RustyTales.Kernel.Definitions.NumberKind(), true, "The evaluated current skill value from the first creation stage."),
+                new("profession", new RustyTales.Kernel.Definitions.BooleanKind(), true, "Whether the selected profession allows points on this skill."),
             ])), true, "The evaluated skill choices."),
         ]), false, "Evaluated staged skill budgets, bases and profession eligibility."),
-        new("skill_points_committed", new Definitions.BooleanKind(), false, "Whether the staged skill choices have been committed."),
-        new("skill_marks", new Definitions.MapKind(new Definitions.StatKind(false), new Definitions.IntegerKind()), false, "Successful skill uses waiting for an improvement check."),
-        new("milestone_features", new Definitions.ListKind(new Definitions.ReferenceKind("feature")), false, "Features granted by milestones outside class levels."),
-        new("tracks", new Definitions.MapKind(new Definitions.TextKind(), new Definitions.ObjectKind(
+        new("skill_points_committed", new RustyTales.Kernel.Definitions.BooleanKind(), false, "Whether the staged skill choices have been committed."),
+        new("skill_marks", new RustyTales.Kernel.Definitions.MapKind(new Definitions.StatKind(false), new RustyTales.Kernel.Definitions.IntegerKind()), false, "Successful skill uses waiting for an improvement check."),
+        new("milestone_features", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ReferenceKind("feature")), false, "Features granted by milestones outside class levels."),
+        new("tracks", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.ObjectKind(
         [
-            new("current", new Definitions.NumberKind(), true, "Current track value."),
-            new("max", new Definitions.NumberKind(), false, "Own maximum for the level track; other maxima come from data."),
+            new("current", new RustyTales.Kernel.Definitions.NumberKind(), true, "Current track value."),
+            new("max", new RustyTales.Kernel.Definitions.NumberKind(), false, "Own maximum for the level track; other maxima come from data."),
         ])), true, "All track values by their shared stat IDs."),
-        new("balances", new Definitions.MapKind(new Definitions.TextKind(), new Definitions.NumberKind()), true, "Money carried, by declared currency ID; an empty object is valid when the ruleset has no currencies."),
-        new("equipment", new Definitions.ListKind(new Definitions.ItemEntryKind()), true, "Equipped items (item IDs or { item, identified?, cursed?, charges? } objects). With the ruleset's slots, each sits in the first slot that takes its kind and has room, in this order."),
-        new("pack", new Definitions.ListKind(new Definitions.OrNullKind(new Definitions.ItemEntryKind())), false, "What the character carries in their own pack, by grid cell from the first; null marks an empty cell. Entries may be item IDs or { item, identified?, cursed?, charges? } objects. A campaign with a shared pack moves these into it."),
-        new("spells", new Definitions.ListKind(new Definitions.ReferenceKind("spell")), false, "Known spells."),
-        new("memorised", new Definitions.ListKind(new Definitions.ReferenceKind("spell")), false, "Memorised copies."),
-        new("prepared", new Definitions.ListKind(new Definitions.ReferenceKind("spell")), false, "Unspent prepared copies; omit for the full plan."),
-        new("conditions", new Definitions.ListKind(new Definitions.ReferenceKind("condition")), true, "Held conditions."),
-        new("condition_expiry", new Definitions.MapKind(new Definitions.ReferenceKind("condition"), new Definitions.NumberKind()), false, "Absolute fictional campaign days when held durable conditions end; every key must also be in conditions."),
-        new("condition_expiry_steps", new Definitions.MapKind(new Definitions.ReferenceKind("condition"), new Definitions.IntegerKind()), false, "Absolute exploration step count when held step-timed durable conditions end; every key must also be in conditions."),
-        new("condition_rounds", new Definitions.MapKind(new Definitions.ReferenceKind("condition"), new Definitions.NumberKind()), false, "Remaining combat rounds for held round-timed conditions; every key must also be in conditions."),
-        new("condition_values", new Definitions.MapKind(new Definitions.ReferenceKind("condition"), new Definitions.MapKind(new Definitions.TextKind(), new Definitions.NumberKind())), false, "Explicit numeric values bound to held conditions; every key must also be in conditions."),
-        new("portrait", new Definitions.ReferenceKind("asset", "picture"), false, "Portrait art (a picture slot; use the portrait tag to mark chooser art)."),
-        new("look", new Definitions.ObjectKind(
+        new("balances", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.NumberKind()), true, "Money carried, by declared currency ID; an empty object is valid when the ruleset has no currencies."),
+        new("equipment", new RustyTales.Kernel.Definitions.ListKind(new Definitions.ItemEntryKind()), true, "Equipped items (item IDs or { item, identified?, cursed?, charges? } objects). With the ruleset's slots, each sits in the first slot that takes its kind and has room, in this order."),
+        new("pack", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.OrNullKind(new Definitions.ItemEntryKind())), false, "What the character carries in their own pack, by grid cell from the first; null marks an empty cell. Entries may be item IDs or { item, identified?, cursed?, charges? } objects. A campaign with a shared pack moves these into it."),
+        new("spells", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ReferenceKind("spell")), false, "Known spells."),
+        new("memorised", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ReferenceKind("spell")), false, "Memorised copies."),
+        new("prepared", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ReferenceKind("spell")), false, "Unspent prepared copies; omit for the full plan."),
+        new("conditions", new RustyTales.Kernel.Definitions.ListKind(new RustyTales.Kernel.Definitions.ReferenceKind("condition")), true, "Held conditions."),
+        new("condition_expiry", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.ReferenceKind("condition"), new RustyTales.Kernel.Definitions.NumberKind()), false, "Absolute fictional campaign days when held durable conditions end; every key must also be in conditions."),
+        new("condition_expiry_steps", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.ReferenceKind("condition"), new RustyTales.Kernel.Definitions.IntegerKind()), false, "Absolute exploration step count when held step-timed durable conditions end; every key must also be in conditions."),
+        new("condition_rounds", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.ReferenceKind("condition"), new RustyTales.Kernel.Definitions.NumberKind()), false, "Remaining combat rounds for held round-timed conditions; every key must also be in conditions."),
+        new("condition_values", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.ReferenceKind("condition"), new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.NumberKind())), false, "Explicit numeric values bound to held conditions; every key must also be in conditions."),
+        new("portrait", new RustyTales.Kernel.Definitions.ReferenceKind("asset", "picture"), false, "Portrait art (a picture slot; use the portrait tag to mark chooser art)."),
+        new("look", new RustyTales.Kernel.Definitions.ObjectKind(
         [
-            new("sprite", new Definitions.ReferenceKind("asset", "figure"), false, "The sheet the character's figure is drawn with instead of its class figure's, such as a body type (a figure slot)."),
-            new("choices", new Definitions.MapKind(new Definitions.TextKind(), new Definitions.TextKind()), false, "Wardrobe choices the figure wears by param, for example { \"head\": \"braided\" }, from that sheet's \"wardrobe\". Equipped items' figure wears take their place."),
+            new("sprite", new RustyTales.Kernel.Definitions.ReferenceKind("asset", "figure"), false, "The sheet the character's figure is drawn with instead of its class figure's, such as a body type (a figure slot)."),
+            new("choices", new RustyTales.Kernel.Definitions.MapKind(new RustyTales.Kernel.Definitions.TextKind(), new RustyTales.Kernel.Definitions.TextKind()), false, "Wardrobe choices the figure wears by param, for example { \"head\": \"braided\" }, from that sheet's \"wardrobe\". Equipped items' figure wears take their place."),
         ]), false, "How the character's figure looks; see `tales schema figure` for item wears."),
-        new("perception", new Definitions.ObjectKind(
+        new("perception", new RustyTales.Kernel.Definitions.ObjectKind(
         [
-            new("scope", new Definitions.TextKind(), true, "The module-authored expedition scope."),
-            new("mode", new Definitions.TextKind(), true, "The module-authored result mode."),
+            new("scope", new RustyTales.Kernel.Definitions.TextKind(), true, "The module-authored expedition scope."),
+            new("mode", new RustyTales.Kernel.Definitions.TextKind(), true, "The module-authored result mode."),
         ]), false, "The member's persisted perception result for the current expedition."),
-        new("uses_former_classes", new Definitions.BooleanKind(), false, "Calling on dormant classes."),
-        new("forfeits_experience", new Definitions.BooleanKind(), false, "Experience forfeited this adventure."),
-        new("combat_control", new Definitions.EnumKind(["automatic", "manual"]), false, "Preferred controller for the next combat; omit to use the campaign or host default."),
+        new("uses_former_classes", new RustyTales.Kernel.Definitions.BooleanKind(), false, "Calling on dormant classes."),
+        new("forfeits_experience", new RustyTales.Kernel.Definitions.BooleanKind(), false, "Experience forfeited this adventure."),
+        new("combat_control", new RustyTales.Kernel.Definitions.EnumKind(["automatic", "manual"]), false, "Preferred controller for the next combat; omit to use the campaign or host default."),
     ];
 
     private static readonly string[] Fields = ["format", "modules", "npc", .. DataFields.Select(field => field.Name)];

@@ -5,6 +5,7 @@ using RustyTales.Cli;
 using RustyTales.Core.Authoring.Frua;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Facts;
@@ -720,9 +721,9 @@ public sealed class FruaImporterTests
         Assert.DoesNotContain(yesFacts, f => f is RefusedFact);
         Assert.Equal(startGold + 50m, state1.Party[0].Balances["gold"]);
         Assert.Contains(state1.Inventory.Copies, c => c.Item.Name == "Long Sword +2");
-        Assert.NotNull(state1.PendingVault);
+        Assert.NotNull(VaultDomain.StateOf(state1.Domains).Open);
         Assert.DoesNotContain(runner1.Execute("deposit-coin 25 gold", DeterministicRandom.Shared), f => f is RefusedFact);
-        Assert.Equal(25m, state1.VaultBalances["gold"]);
+        Assert.Equal(25m, VaultDomain.StateOf(state1.Domains).Balances["gold"]);
         Assert.DoesNotContain(runner1.Execute("leave", DeterministicRandom.Shared), f => f is RefusedFact);
 
         // Step east into (2,0): triggers embedded Event 6 (Combat against Crypt Skeleton from 398-byte MONST001.DAT).

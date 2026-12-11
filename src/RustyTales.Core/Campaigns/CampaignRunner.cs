@@ -2,12 +2,14 @@ using System.Text.Json;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Grids;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
 
 namespace RustyTales.Core.Campaigns;
 
@@ -32,6 +34,7 @@ public sealed partial class CampaignRunner
     private RuleSet _rules;
     private readonly Dictionary<Definition, AreaMap> _maps = [];
     private CombatRunner? _combat;
+    private ISpatialWorld? _world;
     private DiceRoller? _combatDice;
 
     /// <summary>
@@ -202,7 +205,7 @@ public sealed partial class CampaignRunner
     public static CampaignState NewState(RuleSet rules, Definition campaign, IEnumerable<Character> party, ulong seed)
     {
         Definition area = rules.Reference(campaign, "$.start.area");
-        CampaignState state = new() { Campaign = campaign, Seed = seed, Area = area };
+        CampaignState state = new() { Campaign = campaign, Seed = seed, Area = area, Domains = DomainState.New(rules.Domains) };
         state.Party.AddRange(party);
         foreach (Character character in state.Party)
         {
@@ -525,9 +528,9 @@ public sealed partial class CampaignRunner
             return facts;
         }
 
-        if (_state.PendingVault is not null && !plainLook && verb is not ("deposit" or "withdraw" or "deposit-coin" or "withdraw-coin" or "leave" or "view" or "status" or "journal" or "codex" or "inspect"))
+        if (OpenGate() is CommandGate gate && !plainLook && !gate.Verbs.Contains(verb) && verb is not ("leave" or "view" or "status" or "journal" or "codex" or "inspect"))
         {
-            facts.Add(new RefusedFact("leave the vault first, or use deposit, withdraw, deposit-coin, withdraw-coin."));
+            facts.Add(new RefusedFact(gate.Refusal));
             return facts;
         }
 
@@ -549,7 +552,7 @@ public sealed partial class CampaignRunner
             && (_state.PendingShop is not null
                 || _state.PendingTemple is not null
                 || _state.PendingTraining is not null
-                || _state.PendingVault is not null
+                || OpenGate() is not null
                 || _state.PendingAsk is not null);
         if (_state.Party.Count == 0 && _state.PendingTavern is null && !leavingPendingService && !plainLook && verb is not ("status" or "choose" or "journal" or "codex" or "inspect"))
         {
@@ -564,482 +567,464 @@ public sealed partial class CampaignRunner
             verb = words[0].ToLowerInvariant();
         }
 
-        switch (verb)
+        if (!_rules.Domains.TryRun(words, Context(dice, facts)))
         {
-            case "forward" or "back" when words.Length == 1:
-                Move(verb == "forward" ? _state.Facing : Facings.Turn(_state.Facing, 2), dice, facts);
-                break;
-            case "north" or "east" or "south" or "west" when words.Length == 1:
-                Facings.TryParse(verb, out Facing cardinal);
-                _state.Facing = cardinal;
-                Move(cardinal, dice, facts);
-                break;
-            case "left" or "right" or "around" when words.Length == 1:
-                _state.Facing = Facings.Turn(_state.Facing, verb == "left" ? -1 : verb == "right" ? 1 : 2);
-                ClearPresentation();
-                facts.Add(new TurnedFact(_state.Facing));
-                break;
-            case "talk":
-                Talk(words.Length > 1 ? string.Join(" ", words[1..]) : null, dice, facts);
-                EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                break;
-            case "ask" or "tell":
+            switch (verb)
             {
-                string rest = words.Length >= 2 ? string.Join(" ", words[1..]) : "";
-                if (!TryAskNpcAbout(rest, dice, facts))
-                {
-                    AskTopic(rest, dice, facts);
-                }
-
-                EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                break;
-            }
-            case "bye" when words.Length == 1:
-                LeaveAsk(dice, facts);
-                EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                break;
-            case "attack" or "strike" when words.Length is >= 1 and <= 3:
-                if (words.Length >= 2 && TryResolveMemberToken(_state.Party, words[1], out int atkMember))
-                {
-                    AttackOnMap(atkMember, rangedOnly: false, words.Length == 3 ? words[2] : null, dice, facts);
-                }
-                else if (words.Length <= 2)
-                {
-                    AttackOnMap(1, rangedOnly: false, words.Length == 2 ? words[1] : null, dice, facts);
-                }
-                else
-                {
-                    facts.Add(new RefusedFact($"'{words[1]}' is not a party member. Use attack [member] [target]."));
-                }
-
-                EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                break;
-            case "shoot" when words.Length is >= 1 and <= 3:
-                if (words.Length >= 2 && TryResolveMemberToken(_state.Party, words[1], out int shootMember))
-                {
-                    AttackOnMap(shootMember, rangedOnly: true, words.Length == 3 ? words[2] : null, dice, facts);
-                }
-                else if (words.Length <= 2)
-                {
-                    AttackOnMap(1, rangedOnly: true, words.Length == 2 ? words[1] : null, dice, facts);
-                }
-                else
-                {
-                    facts.Add(new RefusedFact($"'{words[1]}' is not a party member. Use shoot [member] [target]."));
-                }
-
-                EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                break;
-            case "quick" or "fight" when words.Length is 1 or 2:
-                QuickFightOnMap(words.Length == 2 ? words[1] : null, dice, facts);
-                EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                break;
-            case "mix" or "craft":
-                Craft(words[1..], dice, facts);
-                break;
-            case "recipes" when words.Length == 1:
-                ListRecipes(facts);
-                break;
-            case "journal" when words.Length == 1:
-                ShowJournal(facts);
-                break;
-            case "journal":
-                ShowCodex(string.Join(" ", words[1..]), facts);
-                break;
-            case "codex":
-                ShowCodex(words.Length > 1 ? string.Join(" ", words[1..]) : null, facts);
-                break;
-            case "search" when words.Length is 1 or 2:
-                Search(words.Length == 2 ? words[1] : null, dice, facts);
-                EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                break;
-            case "interact" or "read" or "press" or "pull" or "examine":
-                if (words.Length >= 2
-                    && !Facings.TryParse(words[1], out _)
-                    && TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
-                {
+                case "forward" or "back" when words.Length == 1:
+                    Move(verb == "forward" ? _state.Facing : Facings.Turn(_state.Facing, 2), dice, facts);
+                    break;
+                case "north" or "east" or "south" or "west" when words.Length == 1:
+                    Facings.TryParse(verb, out Facing cardinal);
+                    _state.Facing = cardinal;
+                    Move(cardinal, dice, facts);
+                    break;
+                case "left" or "right" or "around" when words.Length == 1:
+                    _state.Facing = Facings.Turn(_state.Facing, verb == "left" ? -1 : verb == "right" ? 1 : 2);
+                    ClearPresentation();
+                    facts.Add(new TurnedFact(_state.Facing));
+                    break;
+                case "talk":
+                    Talk(words.Length > 1 ? string.Join(" ", words[1..]) : null, dice, facts);
                     EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                     break;
-                }
-
-                if (words.Length is 1 or 2)
+                case "ask" or "tell":
                 {
-                    Interact(words.Length == 2 ? words[1] : null, dice, facts);
-                    EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                }
-                else
-                {
-                    facts.Add(new RefusedFact($"there is nothing matching '{string.Join(" ", words[1..])}' to {verb} here."));
-                }
-
-                break;
-            case "open" or "pick" or "force":
-                if (words.Length >= 2
-                    && !Facings.TryParse(words[1], out _)
-                    && TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
-                {
-                    EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                    break;
-                }
-
-                if (words.Length is 1 or 2)
-                {
-                    Open(words[0], words.Length == 2 ? words[1] : null, dice, facts);
-                }
-                else
-                {
-                    facts.Add(new RefusedFact($"there is nothing matching '{string.Join(" ", words[1..])}' to {verb} here."));
-                }
-
-                break;
-            case "choose" when words.Length == 2 && int.TryParse(words[1], out int number):
-                Choose(number, dice, facts);
-                EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                break;
-            case "buy" when words.Length == 2 && int.TryParse(words[1], out int stock):
-                Buy(stock, facts);
-                break;
-            case "buy" when words.Length == 3 && int.TryParse(words[1], out int stockBatch) && int.TryParse(words[2], out int buyQty) && buyQty >= 1:
-                Buy(stockBatch, facts, buyQty);
-                break;
-            case "sell" when words.Length == 2 && int.TryParse(words[1], out int carried):
-                Sell(carried, facts);
-                break;
-            case "equip" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int equipMember):
-                Equip(equipMember, words[2], facts);
-                break;
-            case "unequip" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int unequipMember):
-                Unequip(unequipMember, words[2], facts);
-                break;
-            case "move" when words.Length >= 2 && (words[1].Contains(',') || int.TryParse(words[1], out _)):
-                facts.Add(new RefusedFact("Use north, south, east, or west (or forward/back/left/right) to walk on the map; 'move <from> <to>' rearranges inventory items."));
-                break;
-            case "move" when words.Length == 3:
-                MoveItem(words[1], words[2], facts);
-                break;
-            case "discard" when words.Length == 2:
-                Discard(words[1], facts);
-                break;
-            case "drop" when words.Length >= 2:
-                if (words.Length >= 3 && TryResolveMemberToken(_state.Party, words[1], out int dropMember))
-                {
-                    DropItem(dropMember, string.Join(" ", words[2..]), dice, facts);
-                }
-                else
-                {
-                    DropItem(null, string.Join(" ", words[1..]), dice, facts);
-                }
-
-                break;
-            case "take" or "pickup" or "get" or "grab":
-                if (words.Length >= 2 && TryExecuteVerbNoun(command, dice, facts, reportNearMiss: false))
-                {
-                    EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                    break;
-                }
-
-                if (words.Length == 1)
-                {
-                    TakeItem(null, null, dice, facts);
-                }
-                else if (words.Length == 2 && TryResolveMemberToken(_state.Party, words[1], out int takeOnlyMember))
-                {
-                    TakeItem(takeOnlyMember, null, dice, facts);
-                }
-                else if (words.Length >= 3 && TryResolveMemberToken(_state.Party, words[1], out int takeMember))
-                {
-                    TakeItem(takeMember, string.Join(" ", words[2..]), dice, facts);
-                }
-                else
-                {
-                    TakeItem(null, string.Join(" ", words[1..]), dice, facts);
-                }
-
-                break;
-            case "throw" when words.Length >= 2:
-                if (words.Skip(1).Any(w => w.Equals("at", StringComparison.OrdinalIgnoreCase) || w.Equals("on", StringComparison.OrdinalIgnoreCase))
-                    && TryExecuteVerbNoun(command, dice, facts, reportNearMiss: false))
-                {
-                    EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                    break;
-                }
-
-                if (words.Length >= 3 && TryResolveMemberToken(_state.Party, words[1], out int throwMember))
-                {
-                    if (words.Length >= 4 && Facings.TryParse(words[^1].ToLowerInvariant(), out _))
+                    string rest = words.Length >= 2 ? string.Join(" ", words[1..]) : "";
+                    if (!TryAskNpcAbout(rest, dice, facts))
                     {
-                        ThrowItem(throwMember, string.Join(" ", words[2..^1]), words[^1].ToLowerInvariant(), dice, facts);
+                        AskTopic(rest, dice, facts);
+                    }
+
+                    EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                    break;
+                }
+                case "bye" when words.Length == 1:
+                    LeaveAsk(dice, facts);
+                    EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                    break;
+                case "attack" or "strike" when words.Length is >= 1 and <= 3:
+                    if (words.Length >= 2 && TryResolveMemberToken(_state.Party, words[1], out int atkMember))
+                    {
+                        AttackOnMap(atkMember, rangedOnly: false, words.Length == 3 ? words[2] : null, dice, facts);
+                    }
+                    else if (words.Length <= 2)
+                    {
+                        AttackOnMap(1, rangedOnly: false, words.Length == 2 ? words[1] : null, dice, facts);
                     }
                     else
                     {
-                        ThrowItem(throwMember, string.Join(" ", words[2..]), null, dice, facts);
+                        facts.Add(new RefusedFact($"'{words[1]}' is not a party member. Use attack [member] [target]."));
                     }
-                }
-                else if (words.Length >= 3 && Facings.TryParse(words[^1].ToLowerInvariant(), out _))
-                {
-                    ThrowItem(null, string.Join(" ", words[1..^1]), words[^1].ToLowerInvariant(), dice, facts);
-                }
-                else
-                {
-                    ThrowItem(null, string.Join(" ", words[1..]), null, dice, facts);
-                }
 
-                EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                break;
-            case "use" when words.Skip(1).Any(w => w.Equals("on", StringComparison.OrdinalIgnoreCase) || w.Equals("with", StringComparison.OrdinalIgnoreCase) || w.Equals("at", StringComparison.OrdinalIgnoreCase)):
-                if (!TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
-                {
-                    facts.Add(new RefusedFact($"there is nothing matching that target to use an item on here."));
-                }
-
-                EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                break;
-            case "use" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int useMember):
-                Use(useMember, words[2], null, dice, facts);
-                break;
-            case "use" when words.Length == 4 && TryResolveMemberToken(_state.Party, words[1], out int useMemberWithTarget) && TryResolveMemberToken(_state.Party, words[3], out int useTarget):
-                Use(useMemberWithTarget, words[2], useTarget, dice, facts);
-                break;
-            case "give" when words.Length >= 3:
-                if (!TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
-                {
-                    facts.Add(new RefusedFact("give what to whom? Use `give <item> to <target>`."));
-                }
-
-                EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                break;
-            case "act" when words.Length == 2:
-                Act(words[1], dice, facts);
-                break;
-            case "identify" when _state.PendingShop is not null && words.Length == 2 && int.TryParse(words[1], out int identifyNumber):
-                ShopIdentify(identifyNumber, facts);
-                break;
-            case "identify" when _state.PendingShop is null && words.Length is 2 or 3 && TryResolveMemberToken(_state.Party, words[1], out int identifyMember):
-                Identify(identifyMember, words.Length == 3 ? words[2] : null, dice, facts);
-                break;
-            case "uncurse" when words.Length == 2 && int.TryParse(words[1], out int uncurseNumber):
-                ShopUncurse(uncurseNumber, facts);
-                break;
-            case "cast" when words.Skip(1).Any(w => w.Equals("at", StringComparison.OrdinalIgnoreCase) || w.Equals("on", StringComparison.OrdinalIgnoreCase)):
-                if (!TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
-                {
-                    facts.Add(new RefusedFact("there is nothing matching that target to cast a spell at here."));
-                }
-
-                EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                break;
-            case "cast" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int castMember):
-                Cast(castMember, words[2], null, dice, facts, null);
-                break;
-            case "cast" when words.Length == 4 && TryResolveMemberToken(_state.Party, words[1], out int castMemberWithTarget):
-                if (TryResolveMemberToken(_state.Party, words[3], out int castTarget))
-                {
-                    Cast(castMemberWithTarget, words[2], castTarget, dice, facts, words[3]);
-                }
-                else
-                {
-                    Cast(castMemberWithTarget, words[2], null, dice, facts, words[3]);
-                }
-
-                break;
-            case "reorder" when words.Length >= 3:
-                Reorder(words[1..], facts);
-                break;
-            case "leave" when words.Length == 1:
-                if (_state.PendingTemple is not null)
-                {
-                    LeaveTemple(dice, facts);
                     EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                }
-                else if (_state.PendingTavern is not null)
-                {
-                    LeaveTavern(dice, facts);
-                }
-                else if (_state.PendingVault is not null)
-                {
-                    LeaveVault(dice, facts);
-                    EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                }
-                else if (_state.PendingAsk is not null)
-                {
-                    LeaveAsk(dice, facts);
-                    EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                }
-                else if (_state.PendingTraining is Definition trainer)
-                {
-                    _state.PendingTraining = null;
-                    facts.Add(new TextFact("The party leaves the trainer."));
-                    if (Next(trainer, "$.next") is Definition next)
+                    break;
+                case "shoot" when words.Length is >= 1 and <= 3:
+                    if (words.Length >= 2 && TryResolveMemberToken(_state.Party, words[1], out int shootMember))
                     {
-                        RunChain(next, dice, facts);
+                        AttackOnMap(shootMember, rangedOnly: true, words.Length == 3 ? words[2] : null, dice, facts);
+                    }
+                    else if (words.Length <= 2)
+                    {
+                        AttackOnMap(1, rangedOnly: true, words.Length == 2 ? words[1] : null, dice, facts);
+                    }
+                    else
+                    {
+                        facts.Add(new RefusedFact($"'{words[1]}' is not a party member. Use shoot [member] [target]."));
                     }
 
                     EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                }
-                else
-                {
-                    LeaveShop(dice, facts);
-                    EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                }
-                break;
-            case "add" when words.Length == 2 && int.TryParse(words[1], out int rosterAdd):
-                TavernAdd(rosterAdd, facts);
-                break;
-            case "remove" when words.Length == 2 && TryResolveMemberToken(_state.Party, words[1], out int partyRemove):
-                TavernRemove(partyRemove, facts);
-                break;
-            case "swap" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int swapMember) && int.TryParse(words[2], out int swapRoster):
-                TavernSwap(swapMember, swapRoster, facts);
-                break;
-            case "pool" when words.Length == 1:
-                TavernPool(null, facts);
-                break;
-            case "pool" when words.Length == 2 && TryResolveMemberToken(_state.Party, words[1], out int poolRecipient):
-                TavernPool(poolRecipient, facts);
-                break;
-            case "divvy" when words.Length == 1:
-                TavernDivvy(facts);
-                break;
-            case "deposit" when words.Length == 2 && int.TryParse(words[1], out int sharedDepositPlace):
-                VaultDeposit(null, sharedDepositPlace, facts);
-                break;
-            case "deposit" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int depositMember) && int.TryParse(words[2], out int depositPlace):
-                VaultDeposit(depositMember, depositPlace, facts);
-                break;
-            case "withdraw" when words.Length == 2 && int.TryParse(words[1], out int withdrawSlot):
-                VaultWithdraw(withdrawSlot, null, facts);
-                break;
-            case "withdraw" when words.Length == 3 && int.TryParse(words[1], out int withdrawSlotMember) && TryResolveMemberToken(_state.Party, words[2], out int withdrawMember):
-                VaultWithdraw(withdrawSlotMember, withdrawMember, facts);
-                break;
-            case "deposit-coin" when words.Length is 2 or 3 && decimal.TryParse(words[1], System.Globalization.CultureInfo.InvariantCulture, out decimal depositAmount):
-                VaultDepositCoin(depositAmount, words.Length == 3 ? words[2] : null, facts);
-                break;
-            case "withdraw-coin" when words.Length is 2 or 3 && decimal.TryParse(words[1], System.Globalization.CultureInfo.InvariantCulture, out decimal withdrawAmount):
-                VaultWithdrawCoin(withdrawAmount, words.Length == 3 ? words[2] : null, facts);
-                break;
-            case "recover" when words.Length == 1:
-                Recover(null, facts);
-                break;
-            case "recover" when words.Length == 2 && int.TryParse(words[1], out int recoverIndex):
-                Recover(recoverIndex, facts);
-                break;
-            case "serve" when words.Length == 3 && int.TryParse(words[1], out int service) && TryResolveMemberToken(_state.Party, words[2], out int patient):
-                Serve(service, patient, dice, facts);
-                break;
-            case "look" when words.Length == 1:
-                facts.Add(Look());
-                break;
-            case "look":
-                if (!TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
-                {
-                    facts.Add(new RefusedFact($"there is nothing matching '{string.Join(" ", words[1..])}' to look at here."));
-                }
-
-                break;
-            case "map" when words.Length == 1:
-                if (RenderPlayerTerrainMap() is PlayerTerrainMap terrainMap)
-                {
-                    facts.Add(new TextFact(terrainMap.FormatText()));
-                }
-                else
-                {
-                    string renderedMap = RenderPlayerMap();
-                    facts.Add(new TextFact(string.IsNullOrEmpty(renderedMap) ? "It is too dark to read the map." : renderedMap.TrimEnd('\n')));
-                }
-
-                break;
-            case "inspect" when words.Length == 1:
-                (int aheadX, int aheadY) = Map(_state.Area).StepFrom(_state.X, _state.Y, _state.Facing);
-                InspectCell(aheadX, aheadY, facts);
-                break;
-            case "inspect" when words.Length == 2 && TryParseInspectDirection(words[1], _state.Facing, out Facing? inspectDir):
-                if (inspectDir is Facing resolvedDir)
-                {
-                    (int dirX, int dirY) = Map(_state.Area).StepFrom(_state.X, _state.Y, resolvedDir);
-                    InspectCell(dirX, dirY, facts);
-                }
-                else
-                {
-                    InspectCell(_state.X, _state.Y, facts);
-                }
-
-                break;
-            case "inspect" when words.Length == 3 && int.TryParse(words[1], out int inspectX) && int.TryParse(words[2], out int inspectY):
-                InspectCell(inspectX, inspectY, facts);
-                break;
-            case "inspect":
-                facts.Add(new RefusedFact("Usage: inspect [north|east|south|west|forward|back|left|right|here | <x> <y>]."));
-                break;
-            case "tick" when words.Length == 1:
-                TickSimulation(1, dice, facts);
-                break;
-            case "tick" when words.Length == 2 && int.TryParse(words[1], out int tickCount) && tickCount >= 1:
-                TickSimulation(tickCount, dice, facts);
-                break;
-            case "view" when words.Length == 2 && TryResolveMemberToken(_state.Party, words[1], out int viewedMember):
-                View(viewedMember, facts);
-                break;
-            case "status" when words.Length == 1:
-                facts.Add(Status());
-                if (Shop() is ShopFact shop)
-                {
-                    facts.Add(shop);
-                }
-
-                if (Temple() is TempleFact temple)
-                {
-                    facts.Add(temple);
-                }
-
-                if (Training() is TextFact training)
-                {
-                    facts.Add(training);
-                }
-
-                if (Tavern() is TavernFact tavern)
-                {
-                    facts.Add(tavern);
-                }
-
-                if (Vault() is VaultFact vault)
-                {
-                    facts.Add(vault);
-                }
-
-                break;
-            case "train" when words.Length >= 2 && TryResolveMemberToken(_state.Party, words[1], out int trainee):
-                Train(trainee, words[2..], dice, facts);
-                break;
-            case "reclass" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int reclassMember):
-                Reclass(reclassMember, words[2], dice, facts);
-                break;
-            case "level" when words.Length >= 2 && TryResolveMemberToken(_state.Party, words[1], out int member):
-                Level(member, words[2..], dice, facts);
-                break;
-            case "milestone" when words.Length >= 2 && TryResolveMemberToken(_state.Party, words[1], out int milestoneMember):
-                MilestoneCommand(milestoneMember, words[2..], dice, facts);
-                break;
-            case "improve" when words.Length >= 2 && TryResolveMemberToken(_state.Party, words[1], out int improveMember):
-                ImproveCommand(improveMember, dice, facts);
-                break;
-            case "former" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int caller) && words[2] is "on" or "off":
-                Former(caller, words[2] == "on", facts);
-                break;
-            default:
-                if (words.Length == 1 && TryRunCampaignAction(words[0], dice, facts))
-                {
                     break;
-                }
-
-                if (words.Length >= 2 && TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
-                {
+                case "quick" or "fight" when words.Length is 1 or 2:
+                    QuickFightOnMap(words.Length == 2 ? words[1] : null, dice, facts);
                     EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                     break;
-                }
+                case "mix" or "craft":
+                    Craft(words[1..], dice, facts);
+                    break;
+                case "recipes" when words.Length == 1:
+                    ListRecipes(facts);
+                    break;
+                case "journal" when words.Length == 1:
+                    ShowJournal(facts);
+                    break;
+                case "journal":
+                    ShowCodex(string.Join(" ", words[1..]), facts);
+                    break;
+                case "codex":
+                    ShowCodex(words.Length > 1 ? string.Join(" ", words[1..]) : null, facts);
+                    break;
+                case "search" when words.Length is 1 or 2:
+                    Search(words.Length == 2 ? words[1] : null, dice, facts);
+                    EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                    break;
+                case "interact" or "read" or "press" or "pull" or "examine":
+                    if (words.Length >= 2
+                        && !Facings.TryParse(words[1], out _)
+                        && TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
+                    {
+                        EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                        break;
+                    }
 
-                facts.Add(new RefusedFact($"'{command}' is not a command. Commands: {CommandList}."));
-                break;
+                    if (words.Length is 1 or 2)
+                    {
+                        Interact(words.Length == 2 ? words[1] : null, dice, facts);
+                        EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                    }
+                    else
+                    {
+                        facts.Add(new RefusedFact($"there is nothing matching '{string.Join(" ", words[1..])}' to {verb} here."));
+                    }
+
+                    break;
+                case "open" or "pick" or "force":
+                    if (words.Length >= 2
+                        && !Facings.TryParse(words[1], out _)
+                        && TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
+                    {
+                        EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                        break;
+                    }
+
+                    if (words.Length is 1 or 2)
+                    {
+                        Open(words[0], words.Length == 2 ? words[1] : null, dice, facts);
+                    }
+                    else
+                    {
+                        facts.Add(new RefusedFact($"there is nothing matching '{string.Join(" ", words[1..])}' to {verb} here."));
+                    }
+
+                    break;
+                case "choose" when words.Length == 2 && int.TryParse(words[1], out int number):
+                    Choose(number, dice, facts);
+                    EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                    break;
+                case "buy" when words.Length == 2 && int.TryParse(words[1], out int stock):
+                    Buy(stock, facts);
+                    break;
+                case "buy" when words.Length == 3 && int.TryParse(words[1], out int stockBatch) && int.TryParse(words[2], out int buyQty) && buyQty >= 1:
+                    Buy(stockBatch, facts, buyQty);
+                    break;
+                case "sell" when words.Length == 2 && int.TryParse(words[1], out int carried):
+                    Sell(carried, facts);
+                    break;
+                case "equip" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int equipMember):
+                    Equip(equipMember, words[2], facts);
+                    break;
+                case "unequip" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int unequipMember):
+                    Unequip(unequipMember, words[2], facts);
+                    break;
+                case "move" when words.Length >= 2 && (words[1].Contains(',') || int.TryParse(words[1], out _)):
+                    facts.Add(new RefusedFact("Use north, south, east, or west (or forward/back/left/right) to walk on the map; 'move <from> <to>' rearranges inventory items."));
+                    break;
+                case "move" when words.Length == 3:
+                    MoveItem(words[1], words[2], facts);
+                    break;
+                case "discard" when words.Length == 2:
+                    Discard(words[1], facts);
+                    break;
+                case "drop" when words.Length >= 2:
+                    if (words.Length >= 3 && TryResolveMemberToken(_state.Party, words[1], out int dropMember))
+                    {
+                        DropItem(dropMember, string.Join(" ", words[2..]), dice, facts);
+                    }
+                    else
+                    {
+                        DropItem(null, string.Join(" ", words[1..]), dice, facts);
+                    }
+
+                    break;
+                case "take" or "pickup" or "get" or "grab":
+                    if (words.Length >= 2 && TryExecuteVerbNoun(command, dice, facts, reportNearMiss: false))
+                    {
+                        EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                        break;
+                    }
+
+                    if (words.Length == 1)
+                    {
+                        TakeItem(null, null, dice, facts);
+                    }
+                    else if (words.Length == 2 && TryResolveMemberToken(_state.Party, words[1], out int takeOnlyMember))
+                    {
+                        TakeItem(takeOnlyMember, null, dice, facts);
+                    }
+                    else if (words.Length >= 3 && TryResolveMemberToken(_state.Party, words[1], out int takeMember))
+                    {
+                        TakeItem(takeMember, string.Join(" ", words[2..]), dice, facts);
+                    }
+                    else
+                    {
+                        TakeItem(null, string.Join(" ", words[1..]), dice, facts);
+                    }
+
+                    break;
+                case "throw" when words.Length >= 2:
+                    if (words.Skip(1).Any(w => w.Equals("at", StringComparison.OrdinalIgnoreCase) || w.Equals("on", StringComparison.OrdinalIgnoreCase))
+                        && TryExecuteVerbNoun(command, dice, facts, reportNearMiss: false))
+                    {
+                        EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                        break;
+                    }
+
+                    if (words.Length >= 3 && TryResolveMemberToken(_state.Party, words[1], out int throwMember))
+                    {
+                        if (words.Length >= 4 && Facings.TryParse(words[^1].ToLowerInvariant(), out _))
+                        {
+                            ThrowItem(throwMember, string.Join(" ", words[2..^1]), words[^1].ToLowerInvariant(), dice, facts);
+                        }
+                        else
+                        {
+                            ThrowItem(throwMember, string.Join(" ", words[2..]), null, dice, facts);
+                        }
+                    }
+                    else if (words.Length >= 3 && Facings.TryParse(words[^1].ToLowerInvariant(), out _))
+                    {
+                        ThrowItem(null, string.Join(" ", words[1..^1]), words[^1].ToLowerInvariant(), dice, facts);
+                    }
+                    else
+                    {
+                        ThrowItem(null, string.Join(" ", words[1..]), null, dice, facts);
+                    }
+
+                    EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                    break;
+                case "use" when words.Skip(1).Any(w => w.Equals("on", StringComparison.OrdinalIgnoreCase) || w.Equals("with", StringComparison.OrdinalIgnoreCase) || w.Equals("at", StringComparison.OrdinalIgnoreCase)):
+                    if (!TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
+                    {
+                        facts.Add(new RefusedFact($"there is nothing matching that target to use an item on here."));
+                    }
+
+                    EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                    break;
+                case "use" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int useMember):
+                    Use(useMember, words[2], null, dice, facts);
+                    break;
+                case "use" when words.Length == 4 && TryResolveMemberToken(_state.Party, words[1], out int useMemberWithTarget) && TryResolveMemberToken(_state.Party, words[3], out int useTarget):
+                    Use(useMemberWithTarget, words[2], useTarget, dice, facts);
+                    break;
+                case "give" when words.Length >= 3:
+                    if (!TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
+                    {
+                        facts.Add(new RefusedFact("give what to whom? Use `give <item> to <target>`."));
+                    }
+
+                    EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                    break;
+                case "act" when words.Length == 2:
+                    Act(words[1], dice, facts);
+                    break;
+                case "identify" when _state.PendingShop is not null && words.Length == 2 && int.TryParse(words[1], out int identifyNumber):
+                    ShopIdentify(identifyNumber, facts);
+                    break;
+                case "identify" when _state.PendingShop is null && words.Length is 2 or 3 && TryResolveMemberToken(_state.Party, words[1], out int identifyMember):
+                    Identify(identifyMember, words.Length == 3 ? words[2] : null, dice, facts);
+                    break;
+                case "uncurse" when words.Length == 2 && int.TryParse(words[1], out int uncurseNumber):
+                    ShopUncurse(uncurseNumber, facts);
+                    break;
+                case "cast" when words.Skip(1).Any(w => w.Equals("at", StringComparison.OrdinalIgnoreCase) || w.Equals("on", StringComparison.OrdinalIgnoreCase)):
+                    if (!TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
+                    {
+                        facts.Add(new RefusedFact("there is nothing matching that target to cast a spell at here."));
+                    }
+
+                    EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                    break;
+                case "cast" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int castMember):
+                    Cast(castMember, words[2], null, dice, facts, null);
+                    break;
+                case "cast" when words.Length == 4 && TryResolveMemberToken(_state.Party, words[1], out int castMemberWithTarget):
+                    if (TryResolveMemberToken(_state.Party, words[3], out int castTarget))
+                    {
+                        Cast(castMemberWithTarget, words[2], castTarget, dice, facts, words[3]);
+                    }
+                    else
+                    {
+                        Cast(castMemberWithTarget, words[2], null, dice, facts, words[3]);
+                    }
+
+                    break;
+                case "reorder" when words.Length >= 3:
+                    Reorder(words[1..], facts);
+                    break;
+                case "leave" when words.Length == 1:
+                    if (_state.PendingTemple is not null)
+                    {
+                        LeaveTemple(dice, facts);
+                        EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                    }
+                    else if (_state.PendingTavern is not null)
+                    {
+                        LeaveTavern(dice, facts);
+                    }
+                    else if (OpenGate() is CommandGate openGate)
+                    {
+                        openGate.Leave(Context(dice, facts));
+                        EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                    }
+                    else if (_state.PendingAsk is not null)
+                    {
+                        LeaveAsk(dice, facts);
+                        EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                    }
+                    else if (_state.PendingTraining is Definition trainer)
+                    {
+                        _state.PendingTraining = null;
+                        facts.Add(new TextFact("The party leaves the trainer."));
+                        if (Next(trainer, "$.next") is Definition next)
+                        {
+                            RunChain(next, dice, facts);
+                        }
+
+                        EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                    }
+                    else
+                    {
+                        LeaveShop(dice, facts);
+                        EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                    }
+                    break;
+                case "add" when words.Length == 2 && int.TryParse(words[1], out int rosterAdd):
+                    TavernAdd(rosterAdd, facts);
+                    break;
+                case "remove" when words.Length == 2 && TryResolveMemberToken(_state.Party, words[1], out int partyRemove):
+                    TavernRemove(partyRemove, facts);
+                    break;
+                case "swap" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int swapMember) && int.TryParse(words[2], out int swapRoster):
+                    TavernSwap(swapMember, swapRoster, facts);
+                    break;
+                case "pool" when words.Length == 1:
+                    TavernPool(null, facts);
+                    break;
+                case "pool" when words.Length == 2 && TryResolveMemberToken(_state.Party, words[1], out int poolRecipient):
+                    TavernPool(poolRecipient, facts);
+                    break;
+                case "divvy" when words.Length == 1:
+                    TavernDivvy(facts);
+                    break;
+                case "recover" when words.Length == 1:
+                    Recover(null, facts);
+                    break;
+                case "recover" when words.Length == 2 && int.TryParse(words[1], out int recoverIndex):
+                    Recover(recoverIndex, facts);
+                    break;
+                case "serve" when words.Length == 3 && int.TryParse(words[1], out int service) && TryResolveMemberToken(_state.Party, words[2], out int patient):
+                    Serve(service, patient, dice, facts);
+                    break;
+                case "look" when words.Length == 1:
+                    facts.Add(Look());
+                    break;
+                case "look":
+                    if (!TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
+                    {
+                        facts.Add(new RefusedFact($"there is nothing matching '{string.Join(" ", words[1..])}' to look at here."));
+                    }
+
+                    break;
+                case "map" when words.Length == 1:
+                    if (RenderPlayerTerrainMap() is PlayerTerrainMap terrainMap)
+                    {
+                        facts.Add(new TextFact(terrainMap.FormatText()));
+                    }
+                    else
+                    {
+                        string renderedMap = RenderPlayerMap();
+                        facts.Add(new TextFact(string.IsNullOrEmpty(renderedMap) ? "It is too dark to read the map." : renderedMap.TrimEnd('\n')));
+                    }
+
+                    break;
+                case "inspect" when words.Length == 1:
+                    (int aheadX, int aheadY) = Map(_state.Area).StepFrom(_state.X, _state.Y, _state.Facing);
+                    InspectCell(aheadX, aheadY, facts);
+                    break;
+                case "inspect" when words.Length == 2 && TryParseInspectDirection(words[1], _state.Facing, out Facing? inspectDir):
+                    if (inspectDir is Facing resolvedDir)
+                    {
+                        (int dirX, int dirY) = Map(_state.Area).StepFrom(_state.X, _state.Y, resolvedDir);
+                        InspectCell(dirX, dirY, facts);
+                    }
+                    else
+                    {
+                        InspectCell(_state.X, _state.Y, facts);
+                    }
+
+                    break;
+                case "inspect" when words.Length == 3 && int.TryParse(words[1], out int inspectX) && int.TryParse(words[2], out int inspectY):
+                    InspectCell(inspectX, inspectY, facts);
+                    break;
+                case "inspect":
+                    facts.Add(new RefusedFact("Usage: inspect [north|east|south|west|forward|back|left|right|here | <x> <y>]."));
+                    break;
+                case "tick" when words.Length == 1:
+                    TickSimulation(1, dice, facts);
+                    break;
+                case "tick" when words.Length == 2 && int.TryParse(words[1], out int tickCount) && tickCount >= 1:
+                    TickSimulation(tickCount, dice, facts);
+                    break;
+                case "view" when words.Length == 2 && TryResolveMemberToken(_state.Party, words[1], out int viewedMember):
+                    View(viewedMember, facts);
+                    break;
+                case "status" when words.Length == 1:
+                    facts.Add(Status());
+                    if (Shop() is ShopFact shop)
+                    {
+                        facts.Add(shop);
+                    }
+
+                    if (Temple() is TempleFact temple)
+                    {
+                        facts.Add(temple);
+                    }
+
+                    if (Training() is TextFact training)
+                    {
+                        facts.Add(training);
+                    }
+
+                    if (Tavern() is TavernFact tavern)
+                    {
+                        facts.Add(tavern);
+                    }
+
+                    OpenGate()?.Show(Context(dice, facts));
+
+                    break;
+                case "train" when words.Length >= 2 && TryResolveMemberToken(_state.Party, words[1], out int trainee):
+                    Train(trainee, words[2..], dice, facts);
+                    break;
+                case "reclass" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int reclassMember):
+                    Reclass(reclassMember, words[2], dice, facts);
+                    break;
+                case "level" when words.Length >= 2 && TryResolveMemberToken(_state.Party, words[1], out int member):
+                    Level(member, words[2..], dice, facts);
+                    break;
+                case "milestone" when words.Length >= 2 && TryResolveMemberToken(_state.Party, words[1], out int milestoneMember):
+                    MilestoneCommand(milestoneMember, words[2..], dice, facts);
+                    break;
+                case "improve" when words.Length >= 2 && TryResolveMemberToken(_state.Party, words[1], out int improveMember):
+                    ImproveCommand(improveMember, dice, facts);
+                    break;
+                case "former" when words.Length == 3 && TryResolveMemberToken(_state.Party, words[1], out int caller) && words[2] is "on" or "off":
+                    Former(caller, words[2] == "on", facts);
+                    break;
+                default:
+                    if (words.Length == 1 && TryRunCampaignAction(words[0], dice, facts))
+                    {
+                        break;
+                    }
+
+                    if (words.Length >= 2 && TryExecuteVerbNoun(command, dice, facts, reportNearMiss: true))
+                    {
+                        EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
+                        break;
+                    }
+
+                    facts.Add(new RefusedFact($"'{command}' is not a command. Commands: {CommandList}."));
+                    break;
+            }
         }
 
         if (!_state.Ended && !IsAwaitingInput() && _state.PendingEvents.Count > 0)
@@ -1336,7 +1321,7 @@ public sealed partial class CampaignRunner
             || _state.PendingTemple is not null
             || _state.PendingTraining is not null
             || _state.PendingTavern is not null
-            || _state.PendingVault is not null;
+            || OpenGate() is not null;
     }
 
     private bool IsTilemapCellConditional(Definition area, int x, int y)
@@ -1787,7 +1772,7 @@ public sealed partial class CampaignRunner
     }
 
     /// <summary>Runs events from <paramref name="start"/> until one waits for a choice, the chain ends, or the adventure does.</summary>
-    private void RunChain(Definition start, DiceRoller dice, List<PlayFact> facts)
+    internal void RunChain(Definition start, DiceRoller dice, List<PlayFact> facts)
     {
         Definition? current = start;
         int steps = 0;
@@ -1864,10 +1849,6 @@ public sealed partial class CampaignRunner
             case "tavern":
                 _state.PendingTavern = evt;
                 facts.Add(Tavern()!);
-                return null;
-            case "vault":
-                _state.PendingVault = evt;
-                facts.Add(Vault()!);
                 return null;
             case "pay":
                 return RunPay(evt, dice, facts);
@@ -1948,6 +1929,8 @@ public sealed partial class CampaignRunner
                 return Rest(evt, dice, facts);
             case "combat":
                 return Fight(evt, dice, facts);
+            case string registered when _rules.Domains.FindKind("event", registered) is { Run: { } run }:
+                return (Definition?)run(Context(dice, facts), evt);
             default:
                 _state.Ended = true;
                 facts.Add(new EndedFact(json.GetProperty("text").GetString()!));
@@ -2655,6 +2638,18 @@ public sealed partial class CampaignRunner
         return next;
     }
 
+    /// <summary>
+    /// The spatial world the campaign runs on: the registered one, normally the
+    /// built-in grid. Sight checks between cells go through it.
+    /// </summary>
+    internal ISpatialWorld World => _world ??= (_rules.Domains.World ?? throw new InvalidOperationException("No spatial world is registered.")).Open(new CampaignContext(this, null, []));
+
+    /// <summary>The registered domain gate (a vault) holding the party, if one is open.</summary>
+    private CommandGate? OpenGate() => _rules.Domains.OpenGate(_state.Domains)?.Gate;
+
+    /// <summary>The context registered domains run in for this command.</summary>
+    private CampaignContext Context(DiceRoller dice, List<PlayFact> facts) => new(this, dice, facts);
+
     private bool NeedsEmptyPartyWipeFallback() =>
         _state.Party.Count == 0
         && !_state.Ended
@@ -2663,11 +2658,11 @@ public sealed partial class CampaignRunner
         && _state.PendingShop is null
         && _state.PendingTemple is null
         && _state.PendingTraining is null
-        && _state.PendingVault is null
+        && OpenGate() is null
         && _state.PendingCheck is null
         && _state.PendingCombat is null;
 
-    private void EnsureEmptyPartyWipeFallback(Definition area, DiceRoller dice, List<PlayFact> facts)
+    internal void EnsureEmptyPartyWipeFallback(Definition area, DiceRoller dice, List<PlayFact> facts)
     {
         if (NeedsEmptyPartyWipeFallback() && FindWipeFallbackTavern(area) is Definition fallbackTavern)
         {
@@ -3300,7 +3295,7 @@ public sealed partial class CampaignRunner
         return Located(owner, path, () => evaluator.Evaluate(_rules.Expression(owner, path), SceneScope(area: area)));
     }
 
-    private Definition? Next(Definition owner, string path)
+    internal Definition? Next(Definition owner, string path)
     {
         return owner.Json.TryGetProperty(path[2..], out _) ? _rules.Reference(owner, path) : null;
     }

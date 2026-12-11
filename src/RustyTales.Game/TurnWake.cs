@@ -384,10 +384,10 @@ internal sealed class TurnWake : IDisposable
                     kind = "tavern";
                     summary = $"Tavern at {state.Area.Name}";
                 }
-                else if (state.PendingVault is not null)
+                else if (runner.Rules.Domains.OpenGate(state.Domains) is ({ } gate, _))
                 {
-                    kind = "vault";
-                    summary = $"Vault at {state.Area.Name}";
+                    kind = gate.Kind;
+                    summary = $"{gate.Title} at {state.Area.Name}";
                 }
                 else
                 {

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using RustyTales.Kernel.Definitions;
 
 namespace RustyTales.Core.Definitions;
 
@@ -45,7 +46,7 @@ public sealed class Definition(
     IReadOnlyList<ExpressionSite> expressions,
     IReadOnlyList<ReferenceSite> references,
     string rootPath = "$",
-    IReadOnlyDictionary<string, FieldOrigin>? fieldOrigins = null)
+    IReadOnlyDictionary<string, FieldOrigin>? fieldOrigins = null) : IDefinition
 {
     public DefinitionType Type { get; } = type;
 

@@ -6,6 +6,7 @@ using RustyTales.Cli;
 using RustyTales.Core.Authoring.Uaf;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
@@ -185,12 +186,12 @@ public sealed class UafImporterTests
 
         // Walk east into cell (2,0): Vault -> deposit 5 gp, then leave.
         runner.Execute("forward", DeterministicRandom.Shared);
-        Assert.NotNull(state.PendingVault);
+        Assert.NotNull(VaultDomain.StateOf(state.Domains).Open);
         IReadOnlyList<PlayFact> depFacts = runner.Execute("deposit-coin 5 gp", DeterministicRandom.Shared);
         Assert.DoesNotContain(depFacts, f => f is RefusedFact);
-        Assert.Equal(5m, state.VaultBalances["gp"]);
+        Assert.Equal(5m, VaultDomain.StateOf(state.Domains).Balances["gp"]);
         IReadOnlyList<PlayFact> leaveFacts = runner.Execute("leave", DeterministicRandom.Shared);
-        Assert.Null(state.PendingVault);
+        Assert.Null(VaultDomain.StateOf(state.Domains).Open);
         Assert.DoesNotContain(leaveFacts, f => f is RefusedFact);
 
         // Turn south and step into cell (2,1): Combat against Cinder Hound!

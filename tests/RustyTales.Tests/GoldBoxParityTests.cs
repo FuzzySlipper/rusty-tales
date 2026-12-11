@@ -2,6 +2,7 @@ using System.Text;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
@@ -268,7 +269,7 @@ public sealed class GoldBoxParityTests
         CampaignRunner runner = new(set.Rules, state);
 
         IReadOnlyList<PlayFact> openFacts = runner.RunEvent(set.Rules.Find(DefinitionTypes.Event, "camp:town_vault", out _)!, DeterministicRandom.Shared);
-        Assert.NotNull(state.PendingVault);
+        Assert.NotNull(VaultDomain.StateOf(state.Domains).Open);
         Assert.Single(openFacts.OfType<VaultFact>());
 
         // Movement is blocked while inside the vault.
@@ -277,35 +278,35 @@ public sealed class GoldBoxParityTests
         // Deposit Bryn's unidentified ?Amulet (member 2, slot 1) and 40 gp.
         IReadOnlyList<PlayFact> depItem = runner.Execute("deposit 2 1", DeterministicRandom.Shared);
         Assert.Contains(depItem.OfType<VaultTransferFact>(), f => f.Action == "deposit" && f.What == "?Amulet");
-        Assert.Equal(1, state.VaultPack.Count);
+        Assert.Equal(1, VaultDomain.StateOf(state.Domains).Stored.Count);
 
         IReadOnlyList<PlayFact> depCoin = runner.Execute("deposit-coin 40 gp", DeterministicRandom.Shared);
         Assert.Contains(depCoin.OfType<VaultTransferFact>(), f => f.Action == "deposit" && f.What.Contains("40"));
-        Assert.Equal(40m, state.VaultBalances["gp"]);
+        Assert.Equal(40m, VaultDomain.StateOf(state.Domains).Balances["gp"]);
         Assert.Equal(10m, state.Party[1].Balances["gp"]);
 
-        // Save mid-vault, reload, and verify PendingVault, VaultPack item copy state, and VaultBalances persisted!
+        // Save mid-vault, reload, and verify the vault section kept the open vault, the stored item copy state and the balances.
         CampaignState reloaded = ReadSave(SaveFile.ToJson(state, set), set);
-        Assert.Equal("camp:town_vault", reloaded.PendingVault?.QualifiedId);
-        Assert.Equal(40m, reloaded.VaultBalances["gp"]);
-        ItemCopy storedCopy = Assert.Single(reloaded.VaultPack.Copies);
+        Assert.Equal("camp:town_vault", VaultDomain.StateOf(reloaded.Domains).Open?.QualifiedId);
+        Assert.Equal(40m, VaultDomain.StateOf(reloaded.Domains).Balances["gp"]);
+        ItemCopy storedCopy = Assert.Single(VaultDomain.StateOf(reloaded.Domains).Stored.Copies);
         Assert.Equal("relic", storedCopy.Item.Id);
         Assert.False(storedCopy.Identified);
 
         // Withdraw item to Alden (member 1), withdraw 15 gp, and leave vault.
         CampaignRunner resumed = new(set.Rules, reloaded);
         resumed.Execute("withdraw 1 1", DeterministicRandom.Shared);
-        Assert.Equal(0, reloaded.VaultPack.Count);
+        Assert.Equal(0, VaultDomain.StateOf(reloaded.Domains).Stored.Count);
         ItemCopy aldenCopy = Assert.Single(reloaded.Party[0].Pack.Copies);
         Assert.Equal("relic", aldenCopy.Item.Id);
         Assert.False(aldenCopy.Identified);
 
         resumed.Execute("withdraw-coin 15 gp", DeterministicRandom.Shared);
-        Assert.Equal(25m, reloaded.VaultBalances["gp"]);
+        Assert.Equal(25m, VaultDomain.StateOf(reloaded.Domains).Balances["gp"]);
         Assert.Equal(25m, reloaded.Party.Sum(c => c.Balances["gp"]));
 
         IReadOnlyList<PlayFact> leftFacts = resumed.Execute("leave", DeterministicRandom.Shared);
-        Assert.Null(reloaded.PendingVault);
+        Assert.Null(VaultDomain.StateOf(reloaded.Domains).Open);
         Assert.Contains(leftFacts.OfType<TextFact>(), t => t.Text == "The strongbox clicks shut.");
     }
 
@@ -669,12 +670,12 @@ public sealed class GoldBoxParityTests
         runner.RunEvent(set.Rules.Find(DefinitionTypes.Event, "classic-gb:gate_fee", out _)!, DeterministicRandom.Shared);
         runner.Execute("choose 1", DeterministicRandom.Shared);
         Assert.Equal(45m, state.Party[0].Balances["gold"]);
-        Assert.NotNull(state.PendingVault);
+        Assert.NotNull(VaultDomain.StateOf(state.Domains).Open);
 
         runner.Execute("deposit 1", DeterministicRandom.Shared);
         runner.Execute("deposit-coin 20", DeterministicRandom.Shared);
-        Assert.Equal(1, state.VaultPack.Count);
-        Assert.Equal(20m, state.VaultBalances["gold"]);
+        Assert.Equal(1, VaultDomain.StateOf(state.Domains).Stored.Count);
+        Assert.Equal(20m, VaultDomain.StateOf(state.Domains).Balances["gold"]);
         Assert.Equal(25m, state.Party[0].Balances["gold"]);
     }
 

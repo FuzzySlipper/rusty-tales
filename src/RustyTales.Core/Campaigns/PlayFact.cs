@@ -28,13 +28,6 @@ public sealed record TurnedFact(Facing Facing) : PlayFact
     public override string Describe() => $"The party faces {Facings.Name(Facing)}.";
 }
 
-public sealed record RefusedFact(string Reason) : PlayFact
-{
-    public override string Kind => "refused";
-
-    public override string Describe() => $"Can't: {Reason}";
-}
-
 public sealed record LookFact(string Area, int X, int Y, Facing Facing, IReadOnlyList<string> Sides, string? Zone, bool Dark = false) : PlayFact
 {
     public override string Kind => "look";
@@ -77,13 +70,6 @@ public sealed record MediaFact(Definition? Picture, Definition? Sound, Definitio
         Sound is null ? null : $"[sound {Sound.QualifiedId}]",
         Music is null ? null : $"[music {Music.QualifiedId}]",
     }.Where(part => part is not null));
-}
-
-public sealed record TextFact(string Text) : PlayFact
-{
-    public override string Kind => "text";
-
-    public override string Describe() => Text;
 }
 
 /// <summary>One ruleset-selected unknown spell awarded to an active party member.</summary>
@@ -540,44 +526,6 @@ public sealed record RecoveredFact(string Who, string Area, int X, int Y) : Play
 
     public override string Describe() =>
         $"The rescue party recovers {Who} in {Area} at [{X}, {Y}].";
-}
-
-/// <summary>Current view of an open town vault: stored items, carried items, and balances.</summary>
-public sealed record VaultFact(
-    string Text,
-    IReadOnlyList<(int Number, string Name, bool Identified, bool Cursed)> StoredItems,
-    IReadOnlyList<(int Member, string Who, int Place, string Name, bool Identified, bool Cursed)> CarriedItems,
-    IReadOnlyDictionary<Definition, decimal> VaultBalances,
-    IReadOnlyDictionary<Definition, decimal> PartyBalances) : PlayFact
-{
-    public override string Kind => "vault";
-
-    public override string Describe()
-    {
-        string vaultCoins = VaultBalances.Count == 0
-            ? ""
-            : $" Vault balances: {string.Join(", ", VaultBalances.Select(b => $"{N(b.Value)} {b.Key.Name.ToLowerInvariant()}"))}.";
-        string partyCoins = PartyBalances.Count == 0
-            ? ""
-            : $" Party balances: {string.Join(", ", PartyBalances.Select(b => $"{N(b.Value)} {b.Key.Name.ToLowerInvariant()}"))}.";
-        string stored = StoredItems.Count == 0
-            ? " Stored: (empty)."
-            : $" Stored: {string.Join("  ", StoredItems.Select(item => $"[{item.Number}] {item.Name}"))}.";
-        return $"{Text}{vaultCoins}{partyCoins}{stored} Commands: deposit <member> <place>, withdraw <slot> [member], deposit-coin <amount> [currency], withdraw-coin <amount> [currency], leave.";
-    }
-}
-
-/// <summary>An item or currency amount moved into or out of the town vault.</summary>
-public sealed record VaultTransferFact(string Action, string What, string? Who = null) : PlayFact
-{
-    public override string Kind => "vault_transfer";
-
-    public override string Describe() => Action switch
-    {
-        "deposit" => Who is null ? $"Deposited {What} into the vault." : $"{Who} deposits {What} into the vault.",
-        "withdraw" => Who is null ? $"Withdrew {What} from the vault." : $"{Who} withdraws {What} from the vault.",
-        _ => $"{Action} {What}.",
-    };
 }
 
 /// <summary>A pay (Who Pays) event succeeded or failed for a chosen member or the party.</summary>

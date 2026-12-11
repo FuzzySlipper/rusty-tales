@@ -3,6 +3,7 @@ using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Expressions;
+using RustyTales.Sdk;
 
 namespace RustyTales.Core.Campaigns;
 
@@ -111,6 +112,9 @@ public sealed class MapProjectile
 public sealed class CampaignState
 {
     public required Definition Campaign { get; init; }
+
+    /// <summary>The registered domains' state (the vault's, a baked domain's), saved section by section.</summary>
+    public required DomainState Domains { get; set; }
 
     /// <summary>The seed every command's dice derive from.</summary>
     public required ulong Seed { get; init; }
@@ -379,12 +383,6 @@ public sealed class CampaignState
     /// <summary>Queued follow-up events (such as remaining encounter-trigger events and post-combat outcome continuations) waiting for the current interactive pause to finish.</summary>
     public List<Definition> PendingEvents { get; } = [];
 
-    /// <summary>Items deposited in the campaign's town vault, preserving item copy state (identification, charges, curses).</summary>
-    public Pack VaultPack { get; } = new();
-
-    /// <summary>Currency deposited in the campaign's town vault, keyed by local currency ID.</summary>
-    public Dictionary<string, decimal> VaultBalances { get; } = new(StringComparer.Ordinal);
-
     /// <summary>A shop waiting for buy, sell or leave.</summary>
     public Definition? PendingShop { get; set; }
 
@@ -393,8 +391,6 @@ public sealed class CampaignState
     public Definition? PendingTraining { get; set; }
 
     public Definition? PendingTavern { get; set; }
-
-    public Definition? PendingVault { get; set; }
 
     /// <summary>The event currently suspended by a live combat, if any.</summary>
     public PendingCombatState? PendingCombat { get; set; }

@@ -14,5 +14,6 @@
     <ProjectReference Include="../../src/RustyTales.Core/RustyTales.Core.csproj" />
     <ProjectReference Include="../../src/RustyTales.Cli/RustyTales.Cli.csproj" />
     <ProjectReference Include="../../src/RustyTales.Game/RustyTales.Game.csproj" />
+    <ProjectReference Include="../RustyTales.Tests.Beacons/RustyTales.Tests.Beacons.csproj" />
   </ItemGroup>
 </Project>

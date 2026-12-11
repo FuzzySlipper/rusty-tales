@@ -1,6 +1,8 @@
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Modules;
+using RustyTales.Sdk;
 
 namespace RustyTales.Core.Modules;
 
@@ -17,9 +19,10 @@ public static class ModuleLoader
     /// </param>
     /// <param name="extensions">IDs of extension modules to add to the set, found where requirements are.</param>
     /// <param name="saved">The modules a save was made under; each is loaded at exactly that version and content, even beside newer ones.</param>
-    public static ModuleSet Load(string modulePath, IReadOnlyList<string> searchDirectories, IModuleContainerOpener? containers = null, IReadOnlyList<string>? extensions = null, IReadOnlyList<SavedModule>? saved = null)
+    /// <param name="domains">The registered domains whose definition types and checks apply; <see cref="TalesDomains.Default"/> without it.</param>
+    public static ModuleSet Load(string modulePath, IReadOnlyList<string> searchDirectories, IModuleContainerOpener? containers = null, IReadOnlyList<string>? extensions = null, IReadOnlyList<SavedModule>? saved = null, DomainRegistry? domains = null)
     {
-        return Load(modulePath, searchDirectories, containers, extensions, saved, null);
+        return Load(modulePath, searchDirectories, containers, extensions, saved, null, domains ?? TalesDomains.Default);
     }
 
     /// <summary>
@@ -28,10 +31,10 @@ public static class ModuleLoader
     /// </summary>
     public static ModuleSet LoadWith(string modulePath, IReadOnlyList<string> searchDirectories, IReadOnlyDictionary<string, byte[]> files, IModuleContainerOpener? containers = null)
     {
-        return Load(modulePath, searchDirectories, containers, null, null, files);
+        return Load(modulePath, searchDirectories, containers, null, null, files, TalesDomains.Default);
     }
 
-    private static ModuleSet Load(string modulePath, IReadOnlyList<string> searchDirectories, IModuleContainerOpener? containers, IReadOnlyList<string>? extensions, IReadOnlyList<SavedModule>? saved, IReadOnlyDictionary<string, byte[]>? overlay)
+    private static ModuleSet Load(string modulePath, IReadOnlyList<string> searchDirectories, IModuleContainerOpener? containers, IReadOnlyList<string>? extensions, IReadOnlyList<SavedModule>? saved, IReadOnlyDictionary<string, byte[]>? overlay, DomainRegistry domains)
     {
         // "house/" and "house" are the same module; the parent lookup for
         // sibling search needs the form without the trailing separator.
@@ -55,7 +58,7 @@ public static class ModuleLoader
             List<ModuleSource> available = AsSaved(ModuleCatalog.Sources(directories, modulePath, containers, opened, unreadable, diagnostics), saved);
             string howToAdd = "Add the directory that holds it (a module directory or an installed .rpak) with --modules <dir> or to the \"modules\" list in tales.json.";
             ModuleCatalog catalog = ModuleCatalog.Read(available, root, directories, howToAdd, unreadable);
-            return Load(root, catalog, directories, extensions ?? [], diagnostics);
+            return Load(root, catalog, directories, extensions ?? [], diagnostics, domains);
         }
         finally
         {
@@ -122,7 +125,7 @@ public static class ModuleLoader
     /// <param name="searched">Where the sources came from, named in messages about missing modules.</param>
     /// <param name="howToAdd">How to make a missing module available, for the same messages.</param>
     /// <param name="extensions">IDs of extension modules to add to the set from <paramref name="available"/>.</param>
-    public static ModuleSet Load(ModuleSource root, IReadOnlyList<ModuleSource> available, IReadOnlyList<string> searched, string howToAdd, IReadOnlyList<string>? extensions = null)
+    public static ModuleSet Load(ModuleSource root, IReadOnlyList<ModuleSource> available, IReadOnlyList<string> searched, string howToAdd, IReadOnlyList<string>? extensions = null, DomainRegistry? domains = null)
     {
         List<ModuleDiagnostic> diagnostics = [];
         ModuleManifest? manifest = ManifestReader.Read(root, diagnostics);
@@ -131,23 +134,23 @@ public static class ModuleLoader
             return new ModuleSet(null, searched, [], null, diagnostics);
         }
 
-        return Load(manifest, ModuleCatalog.Read(available, manifest, searched, howToAdd, []), searched, extensions ?? [], diagnostics);
+        return Load(manifest, ModuleCatalog.Read(available, manifest, searched, howToAdd, []), searched, extensions ?? [], diagnostics, domains ?? TalesDomains.Default);
     }
 
-    private static ModuleSet Load(ModuleManifest root, ModuleCatalog catalog, IReadOnlyList<string> searched, IReadOnlyList<string> extensions, List<ModuleDiagnostic> diagnostics)
+    private static ModuleSet Load(ModuleManifest root, ModuleCatalog catalog, IReadOnlyList<string> searched, IReadOnlyList<string> extensions, List<ModuleDiagnostic> diagnostics, DomainRegistry domains)
     {
         ModuleResolver resolver = new(catalog, diagnostics);
         List<LoadedModule> order = resolver.Resolve(root, extensions);
         List<RawDefinition> rawDefinitions = [];
         foreach (LoadedModule loaded in order)
         {
-            rawDefinitions.AddRange(DefinitionFiles.ReadRaw(loaded.Manifest, diagnostics));
+            rawDefinitions.AddRange(DefinitionFiles.ReadRaw(loaded.Manifest, diagnostics, domains));
         }
 
-        (List<Definition> definitions, List<AppliedPatch> patches, List<PendingArea> generated) = DefinitionComposer.Compose(order, rawDefinitions, diagnostics);
+        (List<Definition> definitions, List<AppliedPatch> patches, List<PendingArea> generated) = DefinitionComposer.Compose(order, rawDefinitions, diagnostics, domains);
         if (generated.Count > 0 && diagnostics.Count == 0)
         {
-            definitions.AddRange(Generation.LoadExpansion.Expand(order, definitions, generated, diagnostics));
+            definitions.AddRange(Generation.LoadExpansion.Expand(order, definitions, generated, diagnostics, domains));
         }
 
         // Cross-definition checks run once every file reads cleanly; otherwise
@@ -155,7 +158,7 @@ public static class ModuleLoader
         RuleSet? rules = null;
         if (diagnostics.Count == 0)
         {
-            rules = RuleSetBuilder.Build(order, definitions, diagnostics);
+            rules = RuleSetBuilder.Build(order, definitions, diagnostics, domains);
         }
 
         ModuleSet set = new(root, searched, order, rules, diagnostics)

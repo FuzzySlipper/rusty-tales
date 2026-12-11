@@ -10,6 +10,7 @@ using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
 using RustyTales.Game.Presentation;
+using RustyTales.Sdk;
 
 namespace RustyTales.Game;
 
@@ -116,7 +117,11 @@ public sealed class TalesDebugModule : IDebugCommandModule
             readout["pendingTemple"] = state.PendingTemple?.QualifiedId;
             readout["pendingTraining"] = state.PendingTraining?.QualifiedId;
             readout["pendingTavern"] = state.PendingTavern?.QualifiedId;
-            readout["pendingVault"] = state.PendingVault?.QualifiedId;
+            foreach (CommandGate gate in rules.Domains.Gates)
+            {
+                readout[$"pending{gate.Title}"] = gate.Open(state.Domains)?.QualifiedId;
+            }
+
             readout["pendingCombat"] = state.PendingCombat?.Event?.QualifiedId ?? state.PendingCombat?.Encounter.QualifiedId;
             readout["areas"] = new JsonArray(rules.OfType(DefinitionTypes.Area).Select(area => (JsonNode)area.Id).ToArray());
             readout["events"] = new JsonArray(rules.OfType(DefinitionTypes.Event).Select(evt => (JsonNode)evt.Id).ToArray());

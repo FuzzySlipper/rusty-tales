@@ -1,59 +1,23 @@
 using System.Text.Json;
 using RustyTales.Core.Definitions;
+using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Generation;
 using RustyTales.Kernel.Random;
+using RustyTales.Sdk;
 
 namespace RustyTales.Core.Generation;
 
 /// <summary>
-/// The steps a generator layer can run (<c>tales schema gen-steps</c>). Each
-/// reads its fields from the <see cref="LayerRun"/>, draws only from the
-/// layer's scope and changes only the canvas. Adding a step is its shape in
+/// The built-in steps a generator layer can run (<c>tales schema gen-steps</c>),
+/// which <see cref="Domains.GenerationDomain"/> registers. Each reads its fields
+/// from the <see cref="GenLayer"/>, draws only from the layer's scope and
+/// changes only the canvas. Adding a built-in step is its shape in
 /// <see cref="GenerationTypes"/>, a method here (or in its own part, such as
-/// <c>GenSteps.Wfc.cs</c>) and a case in <see cref="Run"/>.
+/// <c>GenSteps.Wfc.cs</c>) and a line in the generation domain.
 /// </summary>
 public static partial class GenSteps
 {
-    public static void Run(string step, LayerRun run)
-    {
-        switch (step)
-        {
-            case "fill":
-                Fill(run);
-                break;
-            case "noise":
-                Noise(run);
-                break;
-            case "cellular":
-                Cellular(run);
-                break;
-            case "regions":
-                Regions(run);
-                break;
-            case "rooms":
-                Rooms(run);
-                break;
-            case "connect":
-                Connect(run);
-                break;
-            case "stamp":
-                Stamp(run);
-                break;
-            case "scatter":
-                Scatter(run);
-                break;
-            case "place":
-                Place(run);
-                break;
-            case "wfc":
-                Wfc(run);
-                break;
-            default:
-                throw new ArgumentException($"'{step}' is not a generator step.");
-        }
-    }
-
-    private static void Fill(LayerRun run)
+    internal static void Fill(GenLayer run)
     {
         GenCanvas canvas = run.Canvas;
         GenTerrain terrain = run.Terrain("terrain");
@@ -64,7 +28,7 @@ public static partial class GenSteps
         }
     }
 
-    private static void Noise(LayerRun run)
+    internal static void Noise(GenLayer run)
     {
         GenCanvas canvas = run.Canvas;
         string channel = run.Text("channel");
@@ -75,7 +39,7 @@ public static partial class GenSteps
         }
     }
 
-    private static void Cellular(LayerRun run)
+    internal static void Cellular(GenLayer run)
     {
         GenCanvas canvas = run.Canvas;
         GenTerrain solid = run.Terrain("solid");
@@ -136,7 +100,7 @@ public static partial class GenSteps
         }
     }
 
-    private static void Regions(LayerRun run)
+    internal static void Regions(GenLayer run)
     {
         GenCanvas canvas = run.Canvas;
         HashSet<int> grouped = run.Json.TryGetProperty("terrain", out JsonElement names)
@@ -216,7 +180,7 @@ public static partial class GenSteps
         }
     }
 
-    private static void Rooms(LayerRun run)
+    internal static void Rooms(GenLayer run)
     {
         GenCanvas canvas = run.Canvas;
         int count = (int)decimal.Floor(run.Value("count").Number);
@@ -269,7 +233,7 @@ public static partial class GenSteps
         }
     }
 
-    private static bool RoomFits(LayerRun run, int left, int top, int w, int h, int spacing)
+    private static bool RoomFits(GenLayer run, int left, int top, int w, int h, int spacing)
     {
         GenCanvas canvas = run.Canvas;
         for (int y = top - spacing; y < top + h + spacing; y++)
@@ -297,7 +261,7 @@ public static partial class GenSteps
         return true;
     }
 
-    private static void Connect(LayerRun run)
+    internal static void Connect(GenLayer run)
     {
         GenCanvas canvas = run.Canvas;
         GenTerrain corridor = run.Terrain("terrain");
@@ -472,14 +436,14 @@ public static partial class GenSteps
         return path;
     }
 
-    private static void Stamp(LayerRun run)
+    internal static void Stamp(GenLayer run)
     {
         GenCanvas canvas = run.Canvas;
         JsonElement entries = run.Json.GetProperty("fragments");
-        List<(Definition Fragment, long Weight)> choices = [];
+        List<(IDefinition Fragment, long Weight)> choices = [];
         for (int i = 0; i < entries.GetArrayLength(); i++)
         {
-            Definition fragment = run.Rules.Reference(run.Generator, $"{run.Path}.fragments[{i}].fragment");
+            IDefinition fragment = run.Reference($"{run.Path}.fragments[{i}].fragment");
             long weight = entries[i].TryGetProperty("weight", out _)
                 ? Fixed.From(run.Value("weight", $"{run.Path}.fragments[{i}].weight").Number)
                 : Fixed.One;
@@ -496,7 +460,7 @@ public static partial class GenSteps
         {
             long total = choices.Sum(choice => choice.Weight);
             long draw = (long)run.Random.DrawWide($"pick.{placement}", (ulong)total);
-            Definition chosen = choices.First(choice => (draw -= choice.Weight) < 0).Fragment;
+            IDefinition chosen = choices.First(choice => (draw -= choice.Weight) < 0).Fragment;
             List<string> rows = chosen.Json.GetProperty("rows").EnumerateArray().Select(row => row.GetString()!).ToList();
             if (rotate)
             {
@@ -539,7 +503,7 @@ public static partial class GenSteps
         }
     }
 
-    private static bool FragmentFits(LayerRun run, List<string> rows, int left, int top)
+    private static bool FragmentFits(GenLayer run, List<string> rows, int left, int top)
     {
         for (int y = 0; y < rows.Count; y++)
         {
@@ -555,7 +519,7 @@ public static partial class GenSteps
         return true;
     }
 
-    private static void Apply(LayerRun run, Definition fragment, List<string> rows, int left, int top, bool region)
+    private static void Apply(GenLayer run, IDefinition fragment, List<string> rows, int left, int top, bool region)
     {
         GenCanvas canvas = run.Canvas;
         Dictionary<char, string> legend = fragment.Json.GetProperty("legend").EnumerateObject().ToDictionary(entry => entry.Name[0], entry => entry.Value.GetString()!);
@@ -609,7 +573,7 @@ public static partial class GenSteps
         return turned;
     }
 
-    private static void Scatter(LayerRun run)
+    internal static void Scatter(GenLayer run)
     {
         GenCanvas canvas = run.Canvas;
         GenTerrain? terrain = run.Has("terrain") ? run.Terrain("terrain") : null;
@@ -634,7 +598,7 @@ public static partial class GenSteps
         }
     }
 
-    private static void Place(LayerRun run)
+    internal static void Place(GenLayer run)
     {
         GenCanvas canvas = run.Canvas;
         string feature = run.Text("feature");
@@ -693,7 +657,7 @@ public static partial class GenSteps
     }
 
     /// <summary>The cells "where" holds for, in row order; without it, the fallback's cells (every cell without one).</summary>
-    private static List<(int X, int Y)> Cells(LayerRun run, Func<int, int, bool>? fallback)
+    private static List<(int X, int Y)> Cells(GenLayer run, Func<int, int, bool>? fallback)
     {
         List<(int X, int Y)> cells = [];
         for (int y = 0; y < run.Canvas.Height; y++)

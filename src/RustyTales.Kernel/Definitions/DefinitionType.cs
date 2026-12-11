@@ -1,4 +1,4 @@
-namespace RustyTales.Core.Definitions;
+namespace RustyTales.Kernel.Definitions;
 
 /// <summary>
 /// A kind of definition a module file can declare with its <c>type</c> field:
@@ -10,6 +10,9 @@ public sealed record DefinitionType(
     IReadOnlyList<Field> Fields,
     string Example)
 {
+    /// <summary>The name of the type that changes another module's definition; it takes no <c>extends</c>.</summary>
+    public const string PatchName = "patch";
+
     /// <summary>Fields every definition has, before the type's own fields.</summary>
     public static IReadOnlyList<Field> CommonFields { get; } =
     [
@@ -27,7 +30,7 @@ public sealed record DefinitionType(
     /// <summary>All fields accepted on a definition of <paramref name="type"/>.</summary>
     public static IReadOnlyList<Field> FieldsFor(DefinitionType type)
     {
-        return type == DefinitionTypes.Patch
+        return type.Name == DefinitionType.PatchName
             ? [.. CommonFields, .. type.Fields]
             : [.. CommonFields, ExtendsField, .. type.Fields];
     }

@@ -2,6 +2,7 @@ using Rusty.Engine.Testing;
 using RustyTales.Core.Authoring;
 using RustyTales.Core.Modules;
 using RustyTales.Kernel.Modules;
+using RustyTales.Sdk;
 
 namespace RustyTales.Cli;
 
@@ -10,10 +11,10 @@ internal static class ModuleSets
 {
     /// <param name="path">A module directory or an installed <c>.rpak</c>.</param>
     /// <param name="extensions">Extension module IDs to add to the set (<c>--extension</c>).</param>
-    public static ModuleSet Load(string path, IReadOnlyList<string> searchDirectories, IReadOnlyList<string>? extensions = null, IReadOnlyList<SavedModule>? saved = null)
+    public static ModuleSet Load(string path, IReadOnlyList<string> searchDirectories, IReadOnlyList<string>? extensions = null, IReadOnlyList<SavedModule>? saved = null, DomainRegistry? domains = null)
     {
         using EngineTestHost host = EngineTestHost.Create();
-        return host.Call(engine => ModuleLoader.Load(path, searchDirectories, new CliContainerOpener(engine.Content), extensions, saved));
+        return host.Call(engine => ModuleLoader.Load(path, searchDirectories, new CliContainerOpener(engine.Content), extensions, saved, domains));
     }
 
     /// <summary>Builds an authoring workspace with the same Engine content service the CLI uses for module loads.</summary>

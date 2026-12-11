@@ -5,8 +5,10 @@ using RustyTales.Core.Definitions;
 using RustyTales.Core.Expressions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Modules;
+using RustyTales.Sdk;
 
 namespace RustyTales.Cli;
 
@@ -37,7 +39,7 @@ internal static class SchemaCommand
         }
         """;
 
-    public static int Run(IEnumerable<string> args, Output output, string workingDirectory = ".")
+    public static int Run(IEnumerable<string> args, Output output, string workingDirectory, DomainRegistry domains)
     {
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--module", "--modules", "--extension"], []);
         if (error is null && parsed.Positionals.Count > 1)
@@ -69,7 +71,7 @@ internal static class SchemaCommand
         string? topic = parsed.Positionals.Count == 0 ? null : parsed.Positionals[0];
         if (topic is null)
         {
-            return Overview(output);
+            return Overview(output, domains);
         }
 
         if (topic == "kits")
@@ -99,12 +101,12 @@ internal static class SchemaCommand
 
         if (topic == "events")
         {
-            return Events(output);
+            return Events(output, domains);
         }
 
         if (topic == "gen-steps")
         {
-            return Shapes(output, "steps", GenerationTypes.Steps, GenerationTypes.LayerFields, [
+            return Shapes(output, "steps", DefinitionReader.GeneratorSteps(domains), GenerationTypes.LayerFields, [
                 "A generator's \"layers\" run in order on its canvas. Each is { \"id\", \"step\": <name>, ...fields }.",
                 "Whole-canvas fields read gen (gen.width, gen.height, gen.param.<p>, gen.count.<feature>, gen.cells.<terrain>);",
                 "per-cell fields (where, chance, weight) also read cell (cell.x, cell.is.<terrain>, cell.value.<channel>, ...).",
@@ -151,14 +153,19 @@ internal static class SchemaCommand
             return ImportTopic(output);
         }
 
-        DefinitionType? type = DefinitionTypes.Find(topic);
-        if (type is null)
+        if (topic == "domains")
         {
-            string types = string.Join(", ", DefinitionTypes.All.Select(definition => definition.Name));
-            return output.UsageError($"'{topic}' is not a schema topic. Topics: {types}, kits, workspace, module, expressions, operations, events, gen-steps, noise, media, renderers, puppets, live-combat, import.");
+            return Domains(output, domains);
         }
 
-        return Type(output, type);
+        DefinitionType? type = DefinitionReader.FindType(topic, domains);
+        if (type is null)
+        {
+            string types = string.Join(", ", DefinitionReader.AllTypes(domains).Select(definition => definition.Name));
+            return output.UsageError($"'{topic}' is not a schema topic. Topics: {types}, kits, workspace, module, expressions, operations, events, gen-steps, noise, media, renderers, puppets, live-combat, import, domains.");
+        }
+
+        return Type(output, type, domains);
     }
 
     private static int PuppetsTopic(Output output)
@@ -255,14 +262,14 @@ internal static class SchemaCommand
         return TalesCli.Ok;
     }
 
-    private static int Overview(Output output)
+    private static int Overview(Output output, DomainRegistry domains)
     {
         if (output.Json)
         {
             output.WriteJson(new
             {
-                types = DefinitionTypes.All.Select(type => new { name = type.Name, description = type.Description }),
-                topics = new[] { "kits", "workspace", "module", "expressions", "operations", "events", "gen-steps", "noise", "media", "renderers", "puppets", "live-combat", "import" },
+                types = DefinitionReader.AllTypes(domains).Select(type => new { name = type.Name, description = type.Description }),
+                topics = new[] { "kits", "workspace", "module", "expressions", "operations", "events", "gen-steps", "noise", "media", "renderers", "puppets", "live-combat", "import", "domains" },
                 scopedDiscovery = "tales schema --module <path> [--modules <dir>]... [--json]",
             });
             return TalesCli.Ok;
@@ -276,7 +283,7 @@ internal static class SchemaCommand
         output.Line("Run `tales schema <topic>` for details, or `tales schema --module <path>` for a scoped summary of one ruleset or campaign.");
         output.Line();
         output.Line("Definition types:");
-        foreach (DefinitionType type in DefinitionTypes.All)
+        foreach (DefinitionType type in DefinitionReader.AllTypes(domains))
         {
             output.Line($"  {type.Name,-19} {type.Description}");
         }
@@ -295,6 +302,7 @@ internal static class SchemaCommand
         output.Line("  renderers           The area and figure renderer kinds that draw areas and figure assets.");
         output.Line("  live-combat         Script commands and JSON observations for a suspended fight.");
         output.Line("  import              Dungeon Craft (UAF) and binary FRUA (.DSN) module importers.");
+        output.Line("  domains             The registered domains and what each adds: types, kinds, commands, save sections, steps.");
         return TalesCli.Ok;
     }
 
@@ -511,9 +519,9 @@ internal static class SchemaCommand
         output.Line($"  {label,-12} {string.Join(", ", list)}");
     }
 
-    private static int Type(Output output, DefinitionType type)
+    private static int Type(Output output, DefinitionType type, DomainRegistry domains)
     {
-        List<Field> fields = [.. DefinitionType.FieldsFor(type)];
+        List<Field> fields = DefinitionReader.FieldsOf(type, domains);
         if (output.Json)
         {
             output.WriteJson(new
@@ -739,13 +747,14 @@ internal static class SchemaCommand
         return TalesCli.Ok;
     }
 
-    private static int Events(Output output)
+    private static int Events(Output output, DomainRegistry domains)
     {
+        IReadOnlyList<DefinitionType> kinds = DefinitionReader.KindsOf(DefinitionTypes.Event, domains);
         if (output.Json)
         {
             output.WriteJson(new
             {
-                kinds = EventTypes.All.Select(kind => new
+                kinds = kinds.Select(kind => new
                 {
                     name = kind.Name,
                     description = kind.Description,
@@ -758,7 +767,7 @@ internal static class SchemaCommand
 
         output.Line("An event definition is { \"type\": \"event\", \"id\", \"kind\", ...the kind's fields }. Events chain by");
         output.Line("naming the next event; cells and menus start chains. Expressions in events may read campaign.var.<name> or area.var.<name>.");
-        foreach (DefinitionType kind in EventTypes.All)
+        foreach (DefinitionType kind in kinds)
         {
             output.Line();
             output.Line($"{kind.Name}: {kind.Description}");
@@ -767,6 +776,67 @@ internal static class SchemaCommand
         }
 
         return TalesCli.Ok;
+    }
+
+    private static int Domains(Output output, DomainRegistry domains)
+    {
+        var listed = domains.Registrations.Select(registration => new
+        {
+            id = registration.Domain.Id,
+            description = registration.Domain.Description,
+            types = registration.Types.Select(type => type.Name).ToList(),
+            kinds = registration.Kinds.Select(kind => $"{kind.OfType}/{kind.Shape.Name}").ToList(),
+            commands = registration.Commands.SelectMany(command => command.Syntax).ToList(),
+            gates = registration.Gates.Select(gate => gate.Kind).ToList(),
+            sections = registration.Sections.Select(section => new { id = section.Id, version = section.Version }).ToList(),
+            facts = registration.Facts.Select(fact => fact.Kind).ToList(),
+            projection = registration.Slices.Select(slice => slice.Key).ToList(),
+            clock = registration.ClockSteps.Select(step => $"{step.Phase.ToString().ToLowerInvariant()}: {step.Name}").ToList(),
+            script = registration.ScriptRoots.Select(root => root.Name + ".*")
+                .Concat(registration.ScriptFunctions.Select(function => function.Name + "()"))
+                .Concat(registration.ScriptOperations.Select(operation => "op " + operation.Shape.Name))
+                .Concat(registration.ScriptEvents.Select(scriptEvent => "on " + scriptEvent.Name))
+                .ToList(),
+            steps = registration.GeneratorSteps.Select(step => step.Shape.Name).ToList(),
+            world = registration.Worlds.Select(world => world.Id).FirstOrDefault(),
+        }).ToList();
+        if (output.Json)
+        {
+            output.WriteJson(new { domains = listed, world = domains.World?.Id });
+            return TalesCli.Ok;
+        }
+
+        output.Line("Domains register what they add to Tales, in this order. `tales schema <type>`, `tales schema events`");
+        output.Line("and `tales schema gen-steps` show the shapes; saves record each state section's version.");
+        foreach (var domain in listed)
+        {
+            output.Line();
+            output.Line($"{domain.id}: {domain.description}");
+            Listed("types", domain.types);
+            Listed("kinds", domain.kinds);
+            Listed("commands", domain.commands);
+            Listed("gates", domain.gates);
+            Listed("sections", domain.sections.Select(section => $"{section.id} v{section.version}").ToList());
+            Listed("facts", domain.facts);
+            Listed("projection", domain.projection);
+            Listed("clock", domain.clock);
+            Listed("script", domain.script);
+            Listed("steps", domain.steps);
+            if (domain.world is string world)
+            {
+                output.Line($"  world        {world}{(domains.World?.Id == world ? " (in use)" : "")}");
+            }
+        }
+
+        return TalesCli.Ok;
+
+        void Listed(string label, IReadOnlyList<string> values)
+        {
+            if (values.Count > 0)
+            {
+                output.Line($"  {label,-12} {string.Join(", ", values)}");
+            }
+        }
     }
 
     private const string ImageExample = """{ "type": "asset", "id": "tavern", "media": "image", "file": "pictures/tavern.png" }""";

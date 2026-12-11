@@ -1,5 +1,7 @@
+using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
 using RustyTales.Kernel.Modules;
+using RustyTales.Sdk;
 
 namespace RustyTales.Cli;
 
@@ -247,8 +249,10 @@ internal static class TalesCli
         Exit codes: 0 ok, 1 the module has errors or evaluation failed, 2 bad arguments.
         """;
 
-    public static int Run(IReadOnlyList<string> args, TextWriter output, string workingDirectory)
+    /// <param name="domains">The registered domains; the built-in ones (<see cref="TalesDomains.Default"/>) without it. `schema` and `module validate` read them.</param>
+    public static int Run(IReadOnlyList<string> args, TextWriter output, string workingDirectory, DomainRegistry? domains = null)
     {
+        domains ??= TalesDomains.Default;
         Output printer = new(output, workingDirectory, args.Contains("--json"));
         if (args.Count == 0 || args[0] is "help" or "--help" or "-h")
         {
@@ -259,7 +263,7 @@ internal static class TalesCli
         switch (args[0])
         {
             case "schema":
-                return SchemaCommand.Run(args.Skip(1), printer, workingDirectory);
+                return SchemaCommand.Run(args.Skip(1), printer, workingDirectory, domains);
             case "workspace":
                 return WorkspaceCommand.Run(args.Skip(1), printer, workingDirectory);
             case "import":
@@ -316,7 +320,7 @@ internal static class TalesCli
         return args[1] switch
         {
             "new" => ModuleNew(rest, printer, workingDirectory),
-            "validate" => ModuleValidate(rest, printer, workingDirectory),
+            "validate" => ModuleValidate(rest, printer, workingDirectory, domains),
             "deps" => ModuleDeps(rest, printer, workingDirectory),
             "inspect" => InspectCommand.Run(rest, printer, workingDirectory),
             "graph" => GraphCommand.Run(rest, printer, workingDirectory),
@@ -390,9 +394,9 @@ internal static class TalesCli
         return printer.Created(directory, id, kind, diagnostics);
     }
 
-    private static int ModuleValidate(IEnumerable<string> args, Output printer, string workingDirectory)
+    private static int ModuleValidate(IEnumerable<string> args, Output printer, string workingDirectory, DomainRegistry domains)
     {
-        ModuleSet? set = LoadModule(args, "validate", printer, workingDirectory, out int exitCode);
+        ModuleSet? set = LoadModule(args, "validate", printer, workingDirectory, out int exitCode, domains);
         return set is null ? exitCode : printer.Validated(set);
     }
 
@@ -402,7 +406,7 @@ internal static class TalesCli
         return set is null ? exitCode : printer.Dependencies(set);
     }
 
-    private static ModuleSet? LoadModule(IEnumerable<string> args, string command, Output printer, string workingDirectory, out int exitCode)
+    private static ModuleSet? LoadModule(IEnumerable<string> args, string command, Output printer, string workingDirectory, out int exitCode, DomainRegistry? domains = null)
     {
         exitCode = Ok;
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--modules", "--extension"], []);
@@ -419,7 +423,7 @@ internal static class TalesCli
 
         string path = Path.GetFullPath(parsed.Positionals[0], workingDirectory);
         List<string> searchDirectories = parsed.All("--modules").Select(directory => Path.GetFullPath(directory, workingDirectory)).ToList();
-        return ModuleSets.Load(path, searchDirectories, ModuleSets.Extensions(parsed));
+        return ModuleSets.Load(path, searchDirectories, ModuleSets.Extensions(parsed), domains: domains);
     }
 
     private static int Print(TextWriter output, string text)

@@ -181,7 +181,7 @@ internal static class CharacterCommand
     private static int Npc(IEnumerable<string> args, Output output, string workingDirectory)
     {
         (Arguments parsed, string? error) = Arguments.Parse(args, ["--module", "--modules", "--extension", "--id", "--out"], []);
-        if (error is null && (parsed.Positionals.Count != 1 || parsed.Single("--module") is null || parsed.Single("--out") is null || !RustyTales.Core.Definitions.DefinitionIds.IsValid(parsed.Single("--id") ?? "")))
+        if (error is null && (parsed.Positionals.Count != 1 || parsed.Single("--module") is null || parsed.Single("--out") is null || !RustyTales.Kernel.Definitions.DefinitionIds.IsValid(parsed.Single("--id") ?? "")))
         {
             error = Usage;
         }

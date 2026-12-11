@@ -1,4 +1,5 @@
 using RustyTales.Core.Campaigns;
+using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 
 namespace RustyTales.Core.Definitions;
@@ -646,7 +647,7 @@ public static partial class DefinitionTypes
 
     public static DefinitionType Event { get; } = new(
         "event",
-        "A step in an event chain. Its kind (" + string.Join(", ", EventTypes.All.Select(kind => kind.Name)) + ") decides its other fields; see `tales schema events`.",
+        "A step in an event chain. Its kind decides its other fields; `tales schema events` lists the kinds, including those registered domains add.",
         [new("kind", new EnumKind(EventTypes.All.Select(kind => kind.Name).ToList()), true, "What the event does.")],
         EventTypes.Text.Example);
 
