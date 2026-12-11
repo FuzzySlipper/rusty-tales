@@ -41,9 +41,9 @@ public sealed class AreaVariableTests
 
         string json = SaveFile.ToJson(state, set);
         using JsonDocument document = JsonDocument.Parse(json);
-        Assert.Equal(JsonValueKind.Object, document.RootElement.GetProperty("variables").GetProperty("campaign").ValueKind);
-        Assert.True(document.RootElement.GetProperty("variables").GetProperty("areas").GetProperty("tale:hall").GetProperty("opened").GetBoolean());
-        Assert.False(document.RootElement.GetProperty("variables").GetProperty("areas").GetProperty("tale:yard").GetProperty("opened").GetBoolean());
+        Assert.Equal(JsonValueKind.Object, document.RootElement.GetProperty("sections").GetProperty("variables").GetProperty("state").GetProperty("campaign").ValueKind);
+        Assert.True(document.RootElement.GetProperty("sections").GetProperty("variables").GetProperty("state").GetProperty("areas").GetProperty("tale:hall").GetProperty("opened").GetBoolean());
+        Assert.False(document.RootElement.GetProperty("sections").GetProperty("variables").GetProperty("state").GetProperty("areas").GetProperty("tale:yard").GetProperty("opened").GetBoolean());
 
         List<ModuleDiagnostic> problems = [];
         CampaignState restored = SaveFile.Read(Encoding.UTF8.GetBytes(json), "save.json", set, problems)!;

@@ -12,6 +12,19 @@ namespace RustyTales.Core.Rules;
 public sealed partial class RuleSetBuilder
 {
     /// <summary>A check event that waits for the player to choose its member needs the choices domain.</summary>
+    private void CheckVariables()
+    {
+        if (RustyTales.Core.Domains.VariablesDomain.IsIn(_rules.Domains))
+        {
+            return;
+        }
+
+        foreach (Definition variable in _rules.Variables.Values.Concat(_rules.AreaVariables.Values))
+        {
+            Error(variable, "variable.domain", "$", "Variables keep their values in the variables domain, and this module set leaves it out; remove the variable or add the domain.");
+        }
+    }
+
     private void CheckInteraction()
     {
         if (RustyTales.Core.Domains.InteractionDomain.IsIn(_rules.Domains))

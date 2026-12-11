@@ -130,10 +130,15 @@ public sealed class CampaignState
     /// <summary>Every item copy the party carries: the shared inventory, then each member's pack and equipment.</summary>
     public IEnumerable<ItemCopy> CarriedCopies => Inventory.Copies.Concat(Party.SelectMany(character => character.Pack.Copies.Concat(character.Equipment.Copies)));
 
-    public Dictionary<string, Value> Variables { get; } = [];
+    /// <summary>The variables' values (<see cref="RustyTales.Core.Domains.VariablesDomain"/>); unsaved values without that domain.</summary>
+    public RustyTales.Core.Domains.VariableValues Values => RustyTales.Core.Domains.VariablesDomain.Find(Domains) ?? _noValues;
+
+    private readonly RustyTales.Core.Domains.VariableValues _noValues = new();
+
+    public Dictionary<string, Value> Variables => Values.Campaign;
 
     /// <summary>Values of area-scoped variables, keyed by each area's qualified ID.</summary>
-    public Dictionary<string, Dictionary<string, Value>> AreaVariables { get; } = [];
+    public Dictionary<string, Dictionary<string, Value>> AreaVariables => Values.Areas;
 
     /// <summary>The world features' state (<see cref="RustyTales.Core.Domains.FeaturesDomain"/>): what the party found, opened, dropped and explored.</summary>
     public RustyTales.Core.Domains.FeatureState Features => RustyTales.Core.Domains.FeaturesDomain.StateOf(Domains);

@@ -171,7 +171,7 @@ public sealed class PerceptionTests
         Assert.Equal(1, position.GetProperty("x").GetInt32());
         Assert.Equal(0, position.GetProperty("y").GetInt32());
         Assert.Equal("east", position.GetProperty("facing").GetString());
-        Assert.False(save.RootElement.GetProperty("variables").GetProperty("campaign").GetProperty("shared").GetBoolean());
+        Assert.False(save.RootElement.GetProperty("sections").GetProperty("variables").GetProperty("state").GetProperty("campaign").GetProperty("shared").GetBoolean());
         Assert.Equal(2, transcript.Split("Hall [1, 0]", StringSplitOptions.None).Length - 1);
         Assert.Contains("Ada's ", transcript, StringComparison.Ordinal);
     }

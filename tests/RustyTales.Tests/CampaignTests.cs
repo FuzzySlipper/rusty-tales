@@ -142,6 +142,45 @@ public sealed class CampaignTests
     }
 
     [Fact]
+    public void ACampaignRunsWithoutTheVariablesDomainAndAVariableNeedsIt()
+    {
+        using TempModules modules = new();
+        Rules.WriteSmallRuleset(modules);
+        modules.Module("art", "assets");
+        modules.Write("rules/creation.json", """{ "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order", "starting": { "warrior": { "gold": "5" } } }""");
+        modules.Write("rules/folk.json", """{ "type": "race", "id": "folk", "name": "Folk", "classes": ["warrior"] }""");
+        string campaign = modules.Module("tale", "campaign", requires: $"{Require("rules", "*")}, {Require("art", "*")}");
+        modules.Write("tale/hall.json", """{ "type": "area", "id": "hall", "name": "Hall", "map": ["+--+--+", "|     |", "+--+--+"], "entries": { "in": { "at": [0, 0], "facing": "east" } } }""");
+        modules.Write("tale/campaign.json", """{ "type": "campaign", "id": "tale", "name": "Tale", "start": { "area": "hall", "entry": "in" }, "party": { "min": 1, "max": 4 } }""");
+        DomainRegistry noVariables = DomainRegistry.Build(
+            [.. TalesDomains.BuiltIn.Where(domain => domain is not VariablesDomain)],
+            TalesDomains.DefaultWorld);
+
+        // Without the domain there is no variables section, and the party explores and saves.
+        ModuleSet set = ModuleLoader.Load(campaign, [modules.Root], domains: noVariables);
+        Assert.Empty(set.Diagnostics);
+        List<Character> party = ShopTests.Party(modules, campaign, set);
+        CampaignRunner runner = new(set.Rules!, CampaignRunner.NewState(set.Rules!, set.Rules!.Find(DefinitionTypes.Campaign, "tale", out _)!, party, 1));
+        runner.Begin(DeterministicRandom.Shared);
+        Assert.Contains(runner.Execute("forward", DeterministicRandom.Shared), fact => fact is MovedFact);
+        string saved = SaveFile.ToJson(runner.State, set);
+        using (JsonDocument doc = JsonDocument.Parse(saved))
+        {
+            Assert.False(doc.RootElement.GetProperty("sections").TryGetProperty("variables", out _));
+        }
+
+        List<ModuleDiagnostic> problems = [];
+        CampaignState resumed = SaveFile.Read(System.Text.Encoding.UTF8.GetBytes(saved), "save.json", set, problems)!;
+        Assert.Empty(problems);
+        Assert.Equal(saved, SaveFile.ToJson(resumed, set));
+
+        // A variable keeps its value in the domain, so a set without it refuses one.
+        modules.Write("tale/opened.json", """{ "type": "variable", "id": "opened", "value_type": "boolean", "initial": "false" }""");
+        Assert.Contains(ModuleLoader.Load(campaign, [modules.Root], domains: noVariables).Diagnostics, problem => problem.Rule == "variable.domain" && problem.JsonPath == "$");
+        Assert.Empty(ModuleLoader.Load(campaign, [modules.Root]).Diagnostics);
+    }
+
+    [Fact]
     public void ACampaignRunsWithoutTheInteractionDomainAndAreaObjectsNeedIt()
     {
         using TempModules modules = new();

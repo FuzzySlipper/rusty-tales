@@ -83,7 +83,7 @@ public sealed class OriginalRulesetExplorationTests
         string json = SaveFile.ToJson(state, set);
         using JsonDocument save = JsonDocument.Parse(json);
         Assert.Equal(SaveFile.CurrentFormat, save.RootElement.GetProperty("format").GetInt32());
-        Assert.True(save.RootElement.GetProperty("variables").GetProperty("areas").GetProperty("tale:hall").GetProperty("opened").GetBoolean());
+        Assert.True(save.RootElement.GetProperty("sections").GetProperty("variables").GetProperty("state").GetProperty("areas").GetProperty("tale:hall").GetProperty("opened").GetBoolean());
         List<ModuleDiagnostic> saveProblems = [];
         CampaignState restored = SaveFile.Read(Encoding.UTF8.GetBytes(json), "save.json", set, saveProblems)!;
         Assert.Empty(saveProblems);

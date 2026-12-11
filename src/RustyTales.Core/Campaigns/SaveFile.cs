@@ -36,7 +36,7 @@ public static class SaveFile
 
     private static readonly string[] Fields =
     [
-        "format", "modules", "extensions", "sections", "campaign", "seed", "commands", "variables", "actor_positions", "actor_waypoints", "actor_stations", "elapsed_days", "elapsed_steps", "clock", "ended",
+        "format", "modules", "extensions", "sections", "campaign", "seed", "commands", "actor_positions", "actor_waypoints", "actor_stations", "elapsed_days", "elapsed_steps", "clock", "ended",
     ];
 
     /// <summary>
@@ -92,28 +92,6 @@ public static class SaveFile
             writer.WriteString("campaign", state.Campaign.QualifiedId);
             writer.WriteString("seed", state.Seed.ToString(CultureInfo.InvariantCulture));
             writer.WriteNumber("commands", state.Commands);
-            writer.WriteStartObject("variables");
-            writer.WriteStartObject("campaign");
-            foreach ((string id, Value value) in state.Variables.OrderBy(entry => entry.Key, StringComparer.Ordinal))
-            {
-                WriteValue(writer, id, value);
-            }
-
-            writer.WriteEndObject();
-            writer.WriteStartObject("areas");
-            foreach ((string area, Dictionary<string, Value> values) in state.AreaVariables.OrderBy(entry => entry.Key, StringComparer.Ordinal))
-            {
-                writer.WriteStartObject(area);
-                foreach ((string id, Value value) in values.OrderBy(entry => entry.Key, StringComparer.Ordinal))
-                {
-                    WriteValue(writer, id, value);
-                }
-
-                writer.WriteEndObject();
-            }
-
-            writer.WriteEndObject();
-            writer.WriteEndObject();
             if (state.ActorPositions.Count > 0)
             {
                 writer.WriteStartObject("actor_positions");
@@ -205,22 +183,6 @@ public static class SaveFile
         }
 
         return System.Text.Encoding.UTF8.GetString(stream.ToArray()) + "\n";
-    }
-
-    private static void WriteValue(Utf8JsonWriter writer, string id, Value value)
-    {
-        switch (value.Type)
-        {
-            case ExprType.Number:
-                writer.WriteNumber(id, value.Number);
-                break;
-            case ExprType.Boolean:
-                writer.WriteBoolean(id, value.Boolean);
-                break;
-            default:
-                writer.WriteString(id, value.Text);
-                break;
-        }
     }
 
     /// <summary>
@@ -354,7 +316,6 @@ public static class SaveFile
             }
 
             CampaignState state = new() { Campaign = campaign, Seed = seed, Commands = commands.Value, Domains = DomainState.New(_rules.Domains) };
-            ReadVariables(root, state);
             ReadRest(root, state);
             ReadSections(root, state);
             if (problems.Count > _before)
@@ -532,81 +493,6 @@ public static class SaveFile
 
             extensions.AddRange(added.EnumerateArray().Select(entry => entry.GetString()!));
             return extensions;
-        }
-
-        private void ReadVariables(JsonElement root, CampaignState state)
-        {
-            if (!root.TryGetProperty("variables", out JsonElement variables) || variables.ValueKind != JsonValueKind.Object)
-            {
-                Error("$.variables", "Missing \"variables\": the campaign and area variables and their values.");
-                return;
-            }
-
-            if (!variables.TryGetProperty("campaign", out JsonElement campaign) || campaign.ValueKind != JsonValueKind.Object)
-            {
-                Error("$.variables.campaign", "campaign must be an object containing the campaign-scoped variable values.");
-            }
-            else
-            {
-                ReadVariableObject(campaign, "$.variables.campaign", _rules.Variables, state.Variables, "campaign");
-            }
-
-            if (!variables.TryGetProperty("areas", out JsonElement areas) || areas.ValueKind != JsonValueKind.Object)
-            {
-                Error("$.variables.areas", "areas must be an object mapping each area ID to its area-scoped variable values.");
-                return;
-            }
-
-            foreach (Definition area in _rules.OfType(DefinitionTypes.Area))
-            {
-                if (!areas.TryGetProperty(area.QualifiedId, out JsonElement values) || values.ValueKind != JsonValueKind.Object)
-                {
-                    Error($"$.variables.areas.{area.QualifiedId}", $"Missing values for area {area.QualifiedId}.");
-                    continue;
-                }
-
-                ReadVariableObject(values, $"$.variables.areas.{area.QualifiedId}", _rules.AreaVariables, state.ValuesFor(area), "area");
-            }
-
-            foreach (JsonProperty extra in areas.EnumerateObject().Where(property => _rules.OfType(DefinitionTypes.Area).All(area => area.QualifiedId != property.Name)))
-            {
-                Error($"$.variables.areas.{extra.Name}", $"'{extra.Name}' is not an area of this module set.");
-            }
-        }
-
-        private void ReadVariableObject(JsonElement values, string at, Dictionary<string, Definition> definitions, Dictionary<string, Value> destination, string scope)
-        {
-            foreach (Definition variable in definitions.Values)
-            {
-                string variableAt = $"{at}.{variable.Id}";
-                if (!values.TryGetProperty(variable.Id, out JsonElement value))
-                {
-                    Error(at, $"Missing {scope} variable {variable.Id}.");
-                    continue;
-                }
-
-                string type = variable.Json.GetProperty("value_type").GetString()!;
-                Value? read = (type, value.ValueKind) switch
-                {
-                    ("number", JsonValueKind.Number) when value.TryGetDecimal(out decimal number) => Value.Of(number),
-                    ("boolean", JsonValueKind.True or JsonValueKind.False) => Value.Of(value.GetBoolean()),
-                    ("text", JsonValueKind.String) => Value.Of(value.GetString()!),
-                    _ => null,
-                };
-                if (read is null)
-                {
-                    Error(variableAt, $"{variable.Id} is a {type} variable, but the saved value is {JsonFiles.Describe(value.ValueKind)}.");
-                }
-                else
-                {
-                    destination[variable.Id] = read.Value;
-                }
-            }
-
-            foreach (JsonProperty extra in values.EnumerateObject().Where(property => !definitions.ContainsKey(property.Name)))
-            {
-                Error($"{at}.{extra.Name}", $"'{extra.Name}' is not a {scope} variable of this module set.");
-            }
         }
 
         private void ReadRest(JsonElement root, CampaignState state)
