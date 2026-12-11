@@ -273,7 +273,7 @@ internal sealed partial class TacticalWorld
         {
             try
             {
-                if (!_context.Runner.TacticalValue(action.Definition, "$.requires", actor.Member, item, _context.Dice).Boolean)
+                if (!_context.Runner.TacticalValue(action.Definition, "$.requires", SelfOf(actor), item, _context.Dice).Boolean)
                 {
                     return DefinitionJson.Text(action.Definition, "unready") ?? "not ready";
                 }
@@ -294,7 +294,7 @@ internal sealed partial class TacticalWorld
             return 0;
         }
 
-        decimal value = _context.Runner.TacticalValue(action.Definition, path, actor.Member, item, _context.Dice).Number;
+        decimal value = _context.Runner.TacticalValue(action.Definition, path, SelfOf(actor), item, _context.Dice).Number;
         return Math.Max(0, (long)decimal.Round(value, MidpointRounding.AwayFromZero));
     }
 
@@ -419,7 +419,7 @@ internal sealed partial class TacticalWorld
         List<TimedAction> ready = [];
         foreach (TimedAction.FollowUp offer in action.FollowUps)
         {
-            if (offer.HasWhen && !_context.Runner.TacticalValue(action.Definition, $"$.follow_ups[{offer.Index}].when", actor.Member, item, _context.Dice).Boolean)
+            if (offer.HasWhen && !_context.Runner.TacticalValue(action.Definition, $"$.follow_ups[{offer.Index}].when", SelfOf(actor), item, _context.Dice).Boolean)
             {
                 continue;
             }

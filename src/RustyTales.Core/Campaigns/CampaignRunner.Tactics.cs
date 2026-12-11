@@ -65,12 +65,12 @@ public sealed partial class CampaignRunner
 
     /// <summary>
     /// The expression at <paramref name="path"/> of <paramref name="owner"/>, read with
-    /// <paramref name="self"/> (a party member, or null for a body acting as itself) and
-    /// <paramref name="item"/> (the copy it acts with).
+    /// <paramref name="self"/> (the acting member's creature, or null for a body acting as
+    /// itself) and <paramref name="item"/> (the copy it acts with).
     /// </summary>
-    internal Value TacticalValue(Definition owner, string path, Character? self, ItemCopy? item, DiceRoller dice)
+    internal Value TacticalValue(Definition owner, string path, Creature? self, ItemCopy? item, DiceRoller dice)
     {
-        Scope scope = SceneScope(self?.ToCreature()) with { Item = item };
+        Scope scope = SceneScope(self) with { Item = item };
         return new Evaluator(_rules, dice).Evaluate(_rules.Expression(owner, path), scope);
     }
 

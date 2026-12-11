@@ -37,6 +37,26 @@ internal sealed partial class TacticalWorld
     }
 
     /// <summary>
+    /// The creature <paramref name="actor"/>'s expressions read as self: a party member's, a
+    /// monster member's own (over its saved state), or none for a body acting as itself.
+    /// </summary>
+    internal Creature? SelfOf(Actor actor)
+    {
+        if (actor.Member is not null)
+        {
+            return actor.Member.ToCreature();
+        }
+
+        if (actor.Fighter is not ActorCombatantMember fighter)
+        {
+            return null;
+        }
+
+        MemberPlacement named = PlacementOf(actor.Body).Members.First(entry => entry.Id == actor.Id);
+        return Combatant.FromMonsterState(_context.Rules, (Definition)named.Monster, fighter.Name, fighter.State).Creature;
+    }
+
+    /// <summary>
     /// <paramref name="struck"/> is hit by <paramref name="source"/> (a timed action or a
     /// projectile event): its hit operations run on the member struck, then its on_hit
     /// event, with <see cref="TacticsTargeting.Struck"/> naming the body struck. The blow
