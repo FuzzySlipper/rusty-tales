@@ -1,8 +1,10 @@
+using RustyTales.Core.Rules;
+using RustyTales.Core.Campaigns;
 using System.Text.Json;
 using RustyTales.Core.Definitions;
 using RustyTales.Kernel.Expressions;
 
-namespace RustyTales.Core.Campaigns;
+namespace RustyTales.Core.Domains;
 
 /// <summary>Resolved dynamic light attached to a prefab's active state.</summary>
 public sealed record ResolvedPrefabLight(
@@ -53,8 +55,13 @@ public sealed record ResolvedCellPrefab(
     bool DefaultInteract,
     string? Label);
 
-public sealed partial class CampaignRunner
+/// <summary>Cell prefabs: which prefab, state, lights and sounds an area's cell shows.</summary>
+public sealed class Prefabs(CampaignRunner runner)
 {
+    private CampaignState State => runner.State;
+
+    private RuleSet Rules => runner.Rules;
+
     /// <summary>
     /// Evaluates the active state, visual, FX, light, spatial audio, and interaction hint
     /// of a cell's <c>prefab</c> placement against live campaign and area variables.
@@ -74,7 +81,7 @@ public sealed partial class CampaignRunner
         }
 
         string cellPath = $"$.cells[{cellIndex}].prefab";
-        if (!_rules.References.TryGetValue((area, $"{cellPath}.prefab"), out Definition? prefab))
+        if (!Rules.References.TryGetValue((area, $"{cellPath}.prefab"), out Definition? prefab))
         {
             return null;
         }
@@ -84,12 +91,12 @@ public sealed partial class CampaignRunner
         int y = at[1].GetInt32();
 
         bool visible = true;
-        if (placement.TryGetProperty("hidden", out _) && IsTrue(area, $"{cellPath}.hidden"))
+        if (placement.TryGetProperty("hidden", out _) && runner.IsTrue(area, $"{cellPath}.hidden"))
         {
             visible = false;
         }
 
-        if (visible && placement.TryGetProperty("when", out _) && !IsTrue(area, $"{cellPath}.when"))
+        if (visible && placement.TryGetProperty("when", out _) && !runner.IsTrue(area, $"{cellPath}.when"))
         {
             visible = false;
         }
@@ -125,7 +132,7 @@ public sealed partial class CampaignRunner
         {
             if (st.TryGetProperty("sprite", out _))
             {
-                sprite = _rules.TryReference(prefab, $"{statePath}.sprite");
+                sprite = Rules.TryReference(prefab, $"{statePath}.sprite");
             }
             else if (st.TryGetProperty("mesh", out JsonElement mEl))
             {
@@ -136,7 +143,7 @@ public sealed partial class CampaignRunner
         {
             if (pJson.TryGetProperty("sprite", out _))
             {
-                sprite = _rules.TryReference(prefab, "$.sprite");
+                sprite = Rules.TryReference(prefab, "$.sprite");
             }
             else if (pJson.TryGetProperty("mesh", out JsonElement mEl))
             {
@@ -158,7 +165,7 @@ public sealed partial class CampaignRunner
         {
             for (int i = 0; i < stFxEl.GetArrayLength(); i++)
             {
-                if (_rules.TryReference(prefab, $"{statePath}.fx[{i}]") is Definition fxDef)
+                if (Rules.TryReference(prefab, $"{statePath}.fx[{i}]") is Definition fxDef)
                 {
                     fxList.Add(fxDef);
                 }
@@ -168,7 +175,7 @@ public sealed partial class CampaignRunner
         {
             for (int i = 0; i < baseFxEl.GetArrayLength(); i++)
             {
-                if (_rules.TryReference(prefab, $"$.fx[{i}]") is Definition fxDef)
+                if (Rules.TryReference(prefab, $"$.fx[{i}]") is Definition fxDef)
                 {
                     fxList.Add(fxDef);
                 }
@@ -189,17 +196,17 @@ public sealed partial class CampaignRunner
         // Spatial ambient sound: state replaces base when present.
         ResolvedPrefabSound? sound = null;
         if (activeState is JsonElement stSound && stSound.TryGetProperty("sound", out JsonElement stSoundEl)
-            && _rules.TryReference(prefab, $"{statePath}.sound.sound") is Definition stSoundDef)
+            && Rules.TryReference(prefab, $"{statePath}.sound.sound") is Definition stSoundDef)
         {
             sound = ReadPrefabSound(stSoundEl, stSoundDef);
         }
         else if (pJson.TryGetProperty("sound", out JsonElement baseSoundEl)
-            && _rules.TryReference(prefab, "$.sound.sound") is Definition baseSoundDef)
+            && Rules.TryReference(prefab, "$.sound.sound") is Definition baseSoundDef)
         {
             sound = ReadPrefabSound(baseSoundEl, baseSoundDef);
         }
 
-        Definition? defaultEvent = _rules.TryReference(prefab, "$.event");
+        Definition? defaultEvent = Rules.TryReference(prefab, "$.event");
         bool defaultInteract = pJson.TryGetProperty("interact", out JsonElement intEl) && intEl.GetBoolean();
         string? label = activeState is JsonElement stLbl && stLbl.TryGetProperty("label", out JsonElement lEl)
             ? lEl.GetString()
@@ -297,7 +304,7 @@ public sealed partial class CampaignRunner
         // 3. Guarded state expressions evaluated in declaration order (first match wins).
         for (int i = 0; i < count; i++)
         {
-            if (statesEl[i].TryGetProperty("when", out _) && IsTrue(prefab, $"$.states[{i}].when"))
+            if (statesEl[i].TryGetProperty("when", out _) && runner.IsTrue(prefab, $"$.states[{i}].when"))
             {
                 return i;
             }
@@ -329,23 +336,23 @@ public sealed partial class CampaignRunner
 
     private Value ReadBoundVariable(string varId)
     {
-        if (_state.AreaVariables.TryGetValue(_state.Area.QualifiedId, out Dictionary<string, Value>? areaVars)
+        if (State.AreaVariables.TryGetValue(State.Area.QualifiedId, out Dictionary<string, Value>? areaVars)
             && areaVars.TryGetValue(varId, out Value av))
         {
             return av;
         }
 
-        if (_state.Variables.TryGetValue(varId, out Value cv))
+        if (State.Variables.TryGetValue(varId, out Value cv))
         {
             return cv;
         }
 
-        if (_rules.AreaVariables.TryGetValue(varId, out Definition? areaDef))
+        if (Rules.AreaVariables.TryGetValue(varId, out Definition? areaDef))
         {
             return VariableInitialValue(areaDef);
         }
 
-        if (_rules.Variables.TryGetValue(varId, out Definition? campDef))
+        if (Rules.Variables.TryGetValue(varId, out Definition? campDef))
         {
             return VariableInitialValue(campDef);
         }

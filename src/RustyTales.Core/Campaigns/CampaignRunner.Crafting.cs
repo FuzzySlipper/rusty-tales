@@ -142,7 +142,7 @@ public sealed partial class CampaignRunner
         return ranEvent;
     }
 
-    private bool ApplyFloorTrigger(Definition area, JsonElement trigger, string path, DiceRoller dice, List<PlayFact> facts)
+    internal bool ApplyFloorTrigger(Definition area, JsonElement trigger, string path, DiceRoller dice, List<PlayFact> facts)
     {
         if (trigger.TryGetProperty("text", out JsonElement textEl))
         {
@@ -151,10 +151,10 @@ public sealed partial class CampaignRunner
 
         if (trigger.TryGetProperty("open", out JsonElement doorEl))
         {
-            OpenByEvent(area, doorEl.GetString()!, facts);
+            Doors.OpenByEvent(area, doorEl.GetString()!, facts);
         }
 
-        ApplyTriggerCellChanges(area, trigger);
+        Puzzles.ApplyTriggerCellChanges(area, trigger);
 
         if (trigger.TryGetProperty("set", out JsonElement setMap))
         {

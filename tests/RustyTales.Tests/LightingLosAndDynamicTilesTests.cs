@@ -1,3 +1,4 @@
+using RustyTales.Core.Domains;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
@@ -265,39 +266,39 @@ public sealed class LightingLosAndDynamicTilesTests
         // 1. Daytime: ambient 1.0, no tint, full radius (0), LOS active.
         //    Party at [2,1]; wall at [3,1] (blocks_sight: true) itself is visible,
         //    but Hidden Guard at [4,1] directly behind [3,1] is OCCLUDED!
-        AreaLighting day = runner.EvaluateLighting();
+        AreaLighting day = runner.Lighting.EvaluateLighting();
         Assert.True(day.HasLighting);
         Assert.Equal(1.0f, day.Ambient, 3);
         Assert.Null(day.Tint);
         Assert.Equal(0, day.EffectiveRadius);
         Assert.True(day.LineOfSight);
         Assert.NotNull(day.VisibleCells);
-        Assert.True(runner.IsCellVisible(3, 1, day));  // wall face itself is visible
-        Assert.False(runner.IsCellVisible(4, 1, day)); // cell directly behind wall is occluded!
+        Assert.True(runner.Lighting.IsCellVisible(3, 1, day));  // wall face itself is visible
+        Assert.False(runner.Lighting.IsCellVisible(4, 1, day)); // cell directly behind wall is occluded!
 
         // Move south to [2,2]: moat at [3,2] has passable: false, blocks_sight: false ->
         // Moat Sentry at [4,2] AND Far Scout at [7,2] ARE visible across the moat!
         runner.Execute("south", DeterministicRandom.Shared);
-        AreaLighting dayMoat = runner.EvaluateLighting();
-        Assert.True(runner.IsCellVisible(4, 2, dayMoat));
-        Assert.True(runner.IsCellVisible(7, 2, dayMoat));
+        AreaLighting dayMoat = runner.Lighting.EvaluateLighting();
+        Assert.True(runner.Lighting.IsCellVisible(4, 2, dayMoat));
+        Assert.True(runner.Lighting.IsCellVisible(7, 2, dayMoat));
 
         // 2. Dusk: amber tint #ffaa55, ambient 0.55.
         runner.State.Variables["time_of_day"] = Value.Of("dusk");
-        AreaLighting dusk = runner.EvaluateLighting();
+        AreaLighting dusk = runner.Lighting.EvaluateLighting();
         Assert.Equal(0.55f, dusk.Ambient, 3);
         Assert.Equal("#ffaa55", dusk.Tint);
 
         // 3. Night without torch: moonlight #4466aa, ambient 0.2, radius 2.
         //    Party at [2,2]: Moat Sentry at [4,2] (dist 2) is visible, Far Scout at [7,2] (dist 5) is OUT OF RADIUS!
         runner.State.Variables["time_of_day"] = Value.Of("night");
-        AreaLighting nightDark = runner.EvaluateLighting();
+        AreaLighting nightDark = runner.Lighting.EvaluateLighting();
         Assert.Equal(0.2f, nightDark.Ambient, 3);
         Assert.Equal("#4466aa", nightDark.Tint);
         Assert.Equal(2, nightDark.EffectiveRadius);
         Assert.False(nightDark.HasTorch);
-        Assert.True(runner.IsCellVisible(4, 2, nightDark));
-        Assert.False(runner.IsCellVisible(7, 2, nightDark));
+        Assert.True(runner.Lighting.IsCellVisible(4, 2, nightDark));
+        Assert.False(runner.Lighting.IsCellVisible(7, 2, nightDark));
 
         // Verify ShadowMask geometry covers occluded/out-of-radius cells and skips visible ones.
         AreaGeometry mask = AreaMesh.ShadowMask(9, 5, 0.03f, nightDark.VisibleCells!);
@@ -306,10 +307,10 @@ public sealed class LightingLosAndDynamicTilesTests
         // 4. Equip "light"-tagged Pitch Torch -> radius jumps to torch_radius (5)!
         //    Now Far Scout at [7,2] (dx=5, dy=0 -> 25 <= 25) becomes VISIBLE!
         runner.Execute("equip 1 pitch_torch", DeterministicRandom.Shared);
-        AreaLighting nightTorch = runner.EvaluateLighting();
+        AreaLighting nightTorch = runner.Lighting.EvaluateLighting();
         Assert.True(nightTorch.HasTorch);
         Assert.Equal(5, nightTorch.EffectiveRadius);
-        Assert.True(runner.IsCellVisible(7, 2, nightTorch));
+        Assert.True(runner.Lighting.IsCellVisible(7, 2, nightTorch));
 
         // 5. Verify SessionProjection projects lighting and filters out occluded actors!
         string rulesPak = EngineContentTests.Pack(Path.Combine(scratch.Root, "lantern-rules"), scratch);
@@ -444,11 +445,11 @@ public sealed class LightingLosAndDynamicTilesTests
         ResolvedTilemap tilemap = rules.AreaTilemaps[area];
 
         // 1. tile_when: initially bridge_down == false -> no override (frame 2).
-        Assert.Null(runner.ResolveDynamicTileFrames(area));
+        Assert.Null(runner.Lighting.ResolveDynamicTileFrames(area));
         AreaGeometry beforeGeo = AreaMesh.Tilemap(tilemap, tilemap.Tileset.Sheet, rules.ImageSizes[tilemap.Tileset.Sheet]);
 
         runner.State.Variables["bridge_down"] = Value.Of(true);
-        IReadOnlyDictionary<char, int>? overrides = runner.ResolveDynamicTileFrames(area);
+        IReadOnlyDictionary<char, int>? overrides = runner.Lighting.ResolveDynamicTileFrames(area);
         Assert.NotNull(overrides);
         Assert.Equal(3, overrides!['B']);
         AreaGeometry afterGeo = AreaMesh.Tilemap(tilemap, tilemap.Tileset.Sheet, rules.ImageSizes[tilemap.Tileset.Sheet], frameOverrides: overrides);
@@ -456,10 +457,10 @@ public sealed class LightingLosAndDynamicTilesTests
 
         // 2. toggle_cells on statically-impassable portcullis [3,1]:
         //    Initially [3,1] blocks sight to [5,1] and blocks movement.
-        Assert.False(runner.IsCellVisible(5, 1));
+        Assert.False(runner.Lighting.IsCellVisible(5, 1));
         IReadOnlyList<PlayFact> step1 = runner.Execute("east", DeterministicRandom.Shared); // onto trigger [2,1] -> opens [3,1]
         Assert.Contains(step1.OfType<TextFact>(), t => t.Text.Contains("portcullis grinds"));
-        Assert.True(runner.IsCellVisible(5, 1)); // opening [3,1] clears LOS to [5,1]!
+        Assert.True(runner.Lighting.IsCellVisible(5, 1)); // opening [3,1] clears LOS to [5,1]!
 
         // Step east through open portcullis [3,1] -> succeeds!
         IReadOnlyList<PlayFact> through = runner.Execute("east", DeterministicRandom.Shared);
@@ -468,7 +469,7 @@ public sealed class LightingLosAndDynamicTilesTests
 
         // Step west back onto [2,1] -> toggles [3,1] CLOSED again!
         runner.Execute("west", DeterministicRandom.Shared);
-        Assert.False(runner.IsCellVisible(5, 1)); // re-closed portcullis blocks LOS again!
+        Assert.False(runner.Lighting.IsCellVisible(5, 1)); // re-closed portcullis blocks LOS again!
         IReadOnlyList<PlayFact> blocked = runner.Execute("east", DeterministicRandom.Shared);
         Assert.Contains(blocked, f => f is RefusedFact);
 
@@ -739,13 +740,13 @@ public sealed class LightingLosAndDynamicTilesTests
 
         ModuleSet set = LoadValid(campDir, scratch.Root, Path.Combine(Rules.RepositoryRoot, "modules"));
         CampaignRunner runner = Start(set);
-        AreaLighting lighting = runner.EvaluateLighting();
+        AreaLighting lighting = runner.Lighting.EvaluateLighting();
         Assert.Equal(0.3f, lighting.Ambient, 3);
         Assert.Equal("#5577bb", lighting.Tint);
         Assert.Equal(1, lighting.EffectiveRadius);
         // Party at [0,1] on 6-wide wrapping map sees [5,1] across the western seam!
-        Assert.True(runner.IsCellVisible(5, 1, lighting));
-        Assert.False(runner.IsCellVisible(3, 1, lighting));
+        Assert.True(runner.Lighting.IsCellVisible(5, 1, lighting));
+        Assert.False(runner.Lighting.IsCellVisible(3, 1, lighting));
     }
 
     [Fact]

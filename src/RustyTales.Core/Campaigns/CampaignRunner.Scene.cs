@@ -627,7 +627,7 @@ public sealed partial class CampaignRunner
         }
     }
 
-    private Scope SceneScope(Creature? creature = null, Creature? target = null, Definition? area = null)
+    internal Scope SceneScope(Creature? creature = null, Creature? target = null, Definition? area = null)
     {
         return new Scope(
             creature,

@@ -1,3 +1,4 @@
+using RustyTales.Core.Domains;
 using System.Numerics;
 using System.Text.Json;
 using Rusty.Engine;
@@ -257,8 +258,8 @@ internal sealed class SceneView : IDisposable
             {
                 _showingArea = true;
                 bool dark = runner.IsDarkAtParty();
-                AreaLighting lighting = runner.EvaluateLighting(state.Area);
-                AreaSky sky = runner.EvaluateSky(state.Area);
+                AreaLighting lighting = runner.Lighting.EvaluateLighting(state.Area);
+                AreaSky sky = runner.Lighting.EvaluateSky(state.Area);
                 bool isOverhead = AutoTiler.ViewOf(state.Area) == "overhead" && rules.AreaTilemaps.ContainsKey(state.Area);
                 _showingOverhead = isOverhead;
                 _lights.ShowArea(rules, session.Set, state.Area, dark, isOverhead, lighting, sky);
@@ -900,7 +901,7 @@ internal sealed class SceneView : IDisposable
             bool visible = prop.IsAreaObject
                 ? runner.IsObjectPropVisible(area, prop.CellIndex)
                 : runner.IsCellPropVisible(area, prop.CellIndex);
-            bool there = !dark && visible && runner.IsCellVisible(prop.X, prop.Y, lighting);
+            bool there = !dark && visible && runner.Lighting.IsCellVisible(prop.X, prop.Y, lighting);
             prop.Figure.Emit(there, facts);
         }
     }
@@ -988,7 +989,7 @@ internal sealed class SceneView : IDisposable
         {
             for (int i = 0; i < _actors.Count; i++)
             {
-                if (active.TryGetValue(_actors[i].Id, out ActiveActor? actor) && runner.IsCellVisible(actor.X, actor.Y, lighting))
+                if (active.TryGetValue(_actors[i].Id, out ActiveActor? actor) && runner.Lighting.IsCellVisible(actor.X, actor.Y, lighting))
                 {
                     (int X, int Y) key = (actor.X, actor.Y);
                     cellTotals[key] = cellTotals.GetValueOrDefault(key) + 1;
@@ -1000,7 +1001,7 @@ internal sealed class SceneView : IDisposable
         for (int i = 0; i < _actors.Count; i++)
         {
             ActorVisual visual = _actors[i];
-            if (!dark && active.TryGetValue(visual.Id, out ActiveActor? actor) && runner.IsCellVisible(actor.X, actor.Y, lighting))
+            if (!dark && active.TryGetValue(visual.Id, out ActiveActor? actor) && runner.Lighting.IsCellVisible(actor.X, actor.Y, lighting))
             {
                 if (actor.Sprite != visual.Sprite && AreaFigure(rules, set, actor.Sprite, visual.Overhead) is IFigure next)
                 {
@@ -1046,7 +1047,7 @@ internal sealed class SceneView : IDisposable
         float height = isOverhead ? 0.18f : 0.48f;
         foreach (MapProjectile proj in projectiles)
         {
-            if (!runner.IsCellVisible(proj.X, proj.Y, lighting))
+            if (!runner.Lighting.IsCellVisible(proj.X, proj.Y, lighting))
             {
                 continue;
             }
@@ -1070,7 +1071,7 @@ internal sealed class SceneView : IDisposable
             return;
         }
 
-        IReadOnlyList<WeightedPlateInfo> plates = runner.ActiveWeightedPlates(area);
+        IReadOnlyList<WeightedPlateInfo> plates = runner.Puzzles.ActiveWeightedPlates(area);
         if (plates.Count == 0)
         {
             return;
@@ -1079,7 +1080,7 @@ internal sealed class SceneView : IDisposable
         ulong id = 0;
         foreach (WeightedPlateInfo plate in plates)
         {
-            if (!runner.IsCellVisible(plate.X, plate.Y, lighting))
+            if (!runner.Lighting.IsCellVisible(plate.X, plate.Y, lighting))
             {
                 continue;
             }
@@ -1102,7 +1103,7 @@ internal sealed class SceneView : IDisposable
             return;
         }
 
-        IReadOnlyList<FloorItem> items = runner.FloorItemsInArea(area);
+        IReadOnlyList<FloorItem> items = runner.Puzzles.FloorItemsInArea(area);
         if (items.Count == 0)
         {
             return;
@@ -1113,7 +1114,7 @@ internal sealed class SceneView : IDisposable
         float baseY = isOverhead ? 0.06f : 0.045f;
         foreach (FloorItem stack in items)
         {
-            if (!runner.IsCellVisible(stack.X, stack.Y, lighting))
+            if (!runner.Lighting.IsCellVisible(stack.X, stack.Y, lighting))
             {
                 continue;
             }

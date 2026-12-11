@@ -1,3 +1,4 @@
+using RustyTales.Core.Domains;
 using System.Numerics;
 using System.Text.Json;
 using Rusty.Engine;
@@ -99,14 +100,14 @@ public sealed class PrefabRenderer : IDisposable
         int count = cells.GetArrayLength();
         for (int cellIndex = 0; cellIndex < count; cellIndex++)
         {
-            ResolvedCellPrefab? resolved = runner.ResolveCellPrefab(area, cellIndex);
+            ResolvedCellPrefab? resolved = runner.Prefabs.ResolveCellPrefab(area, cellIndex);
             if (resolved is null)
             {
                 continue;
             }
 
             present.Add(cellIndex);
-            bool visible = !dark && resolved.Visible && runner.IsCellVisible(resolved.X, resolved.Y, lighting);
+            bool visible = !dark && resolved.Visible && runner.Lighting.IsCellVisible(resolved.X, resolved.Y, lighting);
             string sig = $"{resolved.Prefab.QualifiedId}|{resolved.StateId}|{resolved.Sprite?.QualifiedId}|{resolved.MeshFile}|{resolved.Animation}|{resolved.TintHex}|{resolved.Scale:F3}|{resolved.OffsetX:F3},{resolved.OffsetY:F3},{resolved.OffsetZ:F3}|{resolved.Facing}|{overhead}";
 
             if (!_live.TryGetValue(cellIndex, out LivePrefab? current) || current.Signature != sig)

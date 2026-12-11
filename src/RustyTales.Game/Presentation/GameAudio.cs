@@ -1,3 +1,4 @@
+using RustyTales.Core.Domains;
 using System.Numerics;
 using System.Text.Json;
 using Rusty.Engine;
@@ -219,7 +220,7 @@ internal sealed class GameAudio(IEngineContext engine, ModuleLibrary library) : 
             int count = cells.GetArrayLength();
             for (int cellIndex = 0; cellIndex < count; cellIndex++)
             {
-                ResolvedCellPrefab? resolved = runner.ResolveCellPrefab(area, cellIndex);
+                ResolvedCellPrefab? resolved = runner.Prefabs.ResolveCellPrefab(area, cellIndex);
                 if (resolved is not { Visible: true, Sound: ResolvedPrefabSound ps })
                 {
                     continue;

@@ -33,7 +33,7 @@ public sealed partial class CampaignRunner
     private const int DefaultHostileAggroRange = 4;
 
     /// <summary>Initializes live combatant state for every uninitialized hostile actor in <paramref name="area"/>.</summary>
-    private void InitializeHostileActors(Definition area, DiceRoller dice)
+    internal void InitializeHostileActors(Definition area, DiceRoller dice)
     {
         foreach (ActiveActor actor in ActorsInArea(area))
         {
@@ -44,7 +44,7 @@ public sealed partial class CampaignRunner
         }
     }
 
-    private ActorCombatantState EnsureHostileState(Definition area, ActiveActor actor, DiceRoller? dice)
+    internal ActorCombatantState EnsureHostileState(Definition area, ActiveActor actor, DiceRoller? dice)
     {
         if (_state.ActorCombatantOf(area, actor.Id) is ActorCombatantState existing)
         {
@@ -66,7 +66,7 @@ public sealed partial class CampaignRunner
         return created;
     }
 
-    private Definition? CombatDefinitionFor(ActiveActor? actor)
+    internal Definition? CombatDefinitionFor(ActiveActor? actor)
     {
         if (actor?.Combat is Definition explicitCombat)
         {
@@ -323,7 +323,7 @@ public sealed partial class CampaignRunner
     }
 
     /// <summary>A party member as a combatant acting on the character's own durable state.</summary>
-    private Combatant BuildPartyCombatant(Character character, Definition? combatDef, Evaluator evaluator)
+    internal Combatant BuildPartyCombatant(Character character, Definition? combatDef, Evaluator evaluator)
     {
         Combatant combatant = Combatant.FromCharacter(_rules, character, live: true);
         combatant.Defeated = IsCreatureDefeated(combatant.Creature, combatDef, evaluator);
@@ -331,13 +331,13 @@ public sealed partial class CampaignRunner
     }
 
     /// <summary>Settles a party member after an on-map action: timers of conditions it lost go.</summary>
-    private static void SyncCharacterFromCombatant(Character character, Combatant combatant)
+    internal static void SyncCharacterFromCombatant(Character character, Combatant combatant)
     {
         SyncCharacter(character, combatant.Creature);
     }
 
     /// <summary>A hostile pack member as a combatant acting on the member's own durable state.</summary>
-    private Combatant RebuildMonsterCombatant(Definition monster, ActorCombatantMember member)
+    internal Combatant RebuildMonsterCombatant(Definition monster, ActorCombatantMember member)
     {
         Combatant combatant = Combatant.FromMonsterState(_rules, monster, member.Name, member.State);
         combatant.Defeated = member.Defeated;
@@ -345,7 +345,7 @@ public sealed partial class CampaignRunner
     }
 
     /// <summary>Settles a hostile pack member after an on-map action: lost conditions' timers go and its defeat is decided.</summary>
-    private void SyncMemberFromCombatant(ActorCombatantMember member, Combatant combatant, Definition? combatDef, Evaluator evaluator)
+    internal void SyncMemberFromCombatant(ActorCombatantMember member, Combatant combatant, Definition? combatDef, Evaluator evaluator)
     {
         member.State.DropLostConditions();
         member.Defeated = combatant.Defeated || IsCreatureDefeated(combatant.Creature, combatDef, evaluator);
@@ -362,7 +362,7 @@ public sealed partial class CampaignRunner
         return evaluator.TrackCurrent(creature, track) <= 0;
     }
 
-    private bool IsCharacterDefeated(Character character, Definition? combatDef, Evaluator evaluator)
+    internal bool IsCharacterDefeated(Character character, Definition? combatDef, Evaluator evaluator)
     {
         Creature creature = character.ToCreature(character.Name);
         return IsCreatureDefeated(creature, combatDef, evaluator);
@@ -553,7 +553,7 @@ public sealed partial class CampaignRunner
         return bestReach;
     }
 
-    private static Definition? IncapacitatingConditionPersistingPastTurnStart(Character character)
+    internal static Definition? IncapacitatingConditionPersistingPastTurnStart(Character character)
     {
         foreach (Definition condition in character.Conditions)
         {
@@ -575,7 +575,7 @@ public sealed partial class CampaignRunner
         return null;
     }
 
-    private (bool CanAct, bool Defeated, HashSet<Definition> AppliedThisTurn) BeginPartyMemberTurn(
+    internal (bool CanAct, bool Defeated, HashSet<Definition> AppliedThisTurn) BeginPartyMemberTurn(
         int memberIndex,
         Definition combatDef,
         DiceRoller dice,
@@ -612,7 +612,7 @@ public sealed partial class CampaignRunner
         return (canAct && !defeated, defeated, appliedThisTurn);
     }
 
-    private void FinishPartyMemberTurn(
+    internal void FinishPartyMemberTurn(
         int memberIndex,
         Definition combatDef,
         IReadOnlySet<Definition>? appliedThisTurn,
@@ -1194,7 +1194,7 @@ public sealed partial class CampaignRunner
         }
     }
 
-    private void TickPartyRoundConditions(Definition combatDef, DiceRoller dice, List<PlayFact> facts, int? skipMemberIndex = null)
+    internal void TickPartyRoundConditions(Definition combatDef, DiceRoller dice, List<PlayFact> facts, int? skipMemberIndex = null)
     {
         if (_state.Party.Count == 0)
         {
@@ -1258,7 +1258,7 @@ public sealed partial class CampaignRunner
         }
     }
 
-    private void HandleHostilePackDefeated(
+    internal void HandleHostilePackDefeated(
         ActiveActor hostileActor,
         ActorCombatantState cState,
         Definition? combatDef,
@@ -1294,7 +1294,7 @@ public sealed partial class CampaignRunner
         SyncWeightedTriggers(_state.Area, dice, facts);
     }
 
-    private void ResolveHostileActorTurns(HashSet<string> provokedActorIds, DiceRoller dice, List<PlayFact> facts)
+    internal void ResolveHostileActorTurns(HashSet<string> provokedActorIds, DiceRoller dice, List<PlayFact> facts)
     {
         AreaMap map = Map(_state.Area);
         _rules.AreaTilemaps.TryGetValue(_state.Area, out ResolvedTilemap? tilemap);
@@ -1580,7 +1580,7 @@ public sealed partial class CampaignRunner
         return null;
     }
 
-    private List<int> LivingPartyMemberIndices(Definition? combatDef, Evaluator evaluator)
+    internal List<int> LivingPartyMemberIndices(Definition? combatDef, Evaluator evaluator)
     {
         List<int> alive = [];
         for (int i = 0; i < _state.Party.Count; i++)
@@ -1594,7 +1594,7 @@ public sealed partial class CampaignRunner
         return alive;
     }
 
-    private void HandleOnMapPartyDefeat(DiceRoller dice, List<PlayFact> facts)
+    internal void HandleOnMapPartyDefeat(DiceRoller dice, List<PlayFact> facts)
     {
         _state.PendingLootTables.Clear();
         _state.PendingEvents.Clear();

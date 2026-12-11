@@ -1,3 +1,4 @@
+using RustyTales.Core.Campaigns;
 using System.Text.Json;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
@@ -7,7 +8,7 @@ using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
 
-namespace RustyTales.Core.Campaigns;
+namespace RustyTales.Core.Domains;
 
 /// <summary>Projected state of one weighted pressure plate in an area.</summary>
 public sealed record WeightedPlateInfo(int TriggerIndex, int X, int Y, bool Pressed, string? Id);
@@ -15,8 +16,13 @@ public sealed record WeightedPlateInfo(int TriggerIndex, int X, int Y, bool Pres
 /// <summary>Projected state of one currently open vertical pit cell in an area.</summary>
 public sealed record ActivePitInfo(int CellIndex, int X, int Y, Definition TargetArea, int DestX, int DestY);
 
-public sealed partial class CampaignRunner
+/// <summary>Floor puzzles: items resting on floors (drop, take, throw), weighted pressure plates, trigger-opened and -closed cells, and pits.</summary>
+public sealed class Puzzles(CampaignRunner runner)
 {
+    private CampaignState State => runner.State;
+
+    private RuleSet Rules => runner.Rules;
+
     private const int MaxThrowDistance = 3;
 
     /// <summary>Seeds initial <c>area.floor_items</c> stacks across all areas into a fresh <see cref="CampaignState"/>.</summary>
@@ -84,14 +90,14 @@ public sealed partial class CampaignRunner
     /// <summary>Returns all persistent floor item stacks resting at <c>(x, y)</c> in <paramref name="area"/>.</summary>
     public IReadOnlyList<FloorItem> FloorItemsAt(Definition area, int x, int y)
     {
-        return _state.FloorItems.Where(s => s.Area == area && s.X == x && s.Y == y && s.Count > 0).ToList();
+        return State.FloorItems.Where(s => s.Area == area && s.X == x && s.Y == y && s.Count > 0).ToList();
     }
 
     /// <summary>Returns all persistent floor item stacks resting in <paramref name="area"/> (or the current area).</summary>
     public IReadOnlyList<FloorItem> FloorItemsInArea(Definition? area = null)
     {
-        Definition targetArea = area ?? _state.Area;
-        return _state.FloorItems.Where(s => s.Area == targetArea && s.Count > 0).ToList();
+        Definition targetArea = area ?? State.Area;
+        return State.FloorItems.Where(s => s.Area == targetArea && s.Count > 0).ToList();
     }
 
     private void RemoveFloorItem(FloorItem stack, int count = 1)
@@ -99,7 +105,7 @@ public sealed partial class CampaignRunner
         stack.Count -= count;
         if (stack.Count <= 0)
         {
-            _state.FloorItems.Remove(stack);
+            State.FloorItems.Remove(stack);
         }
     }
 
@@ -112,7 +118,7 @@ public sealed partial class CampaignRunner
 
         if (member is int memberIdx)
         {
-            if (!TryPartyMember(memberIdx, verb, out Character chosen, facts))
+            if (!runner.TryPartyMember(memberIdx, verb, out Character chosen, facts))
             {
                 return false;
             }
@@ -121,19 +127,19 @@ public sealed partial class CampaignRunner
             return TryLocateItemInPack(chosen, itemOrPlace, verb, facts, out sourcePack, out cellIndex, out copy);
         }
 
-        if (_state.Party.Count == 0)
+        if (State.Party.Count == 0)
         {
             facts.Add(new RefusedFact("There is no party member here."));
             return false;
         }
 
-        if (Packs.Shared)
+        if (runner.Packs.Shared)
         {
-            actor = _state.Party[0];
+            actor = State.Party[0];
             return TryLocateItemInPack(actor, itemOrPlace, verb, facts, out sourcePack, out cellIndex, out copy);
         }
 
-        foreach (Character candidate in _state.Party)
+        foreach (Character candidate in State.Party)
         {
             List<PlayFact> probeFacts = [];
             if (TryLocateItemInPack(candidate, itemOrPlace, verb, probeFacts, out sourcePack, out cellIndex, out copy))
@@ -149,16 +155,16 @@ public sealed partial class CampaignRunner
 
     private bool TryLocateItemInPack(Character character, string itemOrPlace, string verb, List<PlayFact> facts, out Pack pack, out int cellIndex, out ItemCopy copy)
     {
-        pack = Packs.PackOf(_state, character);
+        pack = runner.Packs.PackOf(State, character);
         cellIndex = -1;
         copy = null!;
 
-        if (_rules.Find(DefinitionTypes.Item, itemOrPlace, out _) is Definition item)
+        if (Rules.Find(DefinitionTypes.Item, itemOrPlace, out _) is Definition item)
         {
             cellIndex = pack.IndexOf(item);
             if (cellIndex < 0)
             {
-                facts.Add(new RefusedFact($"{item.Name} is not in {PackLabel(character)}. {CarriedGuidance(character)}"));
+                facts.Add(new RefusedFact($"{item.Name} is not in {runner.PackLabel(character)}. {runner.CarriedGuidance(character)}"));
                 return false;
             }
 
@@ -179,7 +185,7 @@ public sealed partial class CampaignRunner
             }
         }
 
-        if (TryResolvePackSource(character, itemOrPlace, verb, facts, out CellPlace? resolvedSource, out ItemCopy? resolvedCopy)
+        if (runner.TryResolvePackSource(character, itemOrPlace, verb, facts, out CampaignRunner.CellPlace? resolvedSource, out ItemCopy? resolvedCopy)
             && resolvedSource?.Cell is int resolvedCell
             && resolvedCopy is not null)
         {
@@ -191,13 +197,13 @@ public sealed partial class CampaignRunner
 
         if (facts.Count == 0)
         {
-            facts.Add(new RefusedFact($"'{itemOrPlace}' is not in {PackLabel(character)}. {CarriedGuidance(character)}"));
+            facts.Add(new RefusedFact($"'{itemOrPlace}' is not in {runner.PackLabel(character)}. {runner.CarriedGuidance(character)}"));
         }
 
         return false;
     }
 
-    private void DropItem(int? member, string itemOrPlace, DiceRoller dice, List<PlayFact> facts)
+    internal void DropItem(int? member, string itemOrPlace, DiceRoller dice, List<PlayFact> facts)
     {
         if (!TryTakePackCopy(member, itemOrPlace, "drop", facts, out Character actor, out Pack pack, out int cellIndex, out ItemCopy copy))
         {
@@ -205,14 +211,14 @@ public sealed partial class CampaignRunner
         }
 
         pack.RemoveAt(cellIndex);
-        AddFloorItemToState(_state, _state.Area, _state.X, _state.Y, copy);
+        AddFloorItemToState(State, State.Area, State.X, State.Y, copy);
         facts.Add(new TextFact($"{actor.Name} drops {copy.DisplayName} onto the floor."));
-        SyncWeightedTriggers(_state.Area, dice, facts);
+        SyncWeightedTriggers(State.Area, dice, facts);
     }
 
-    private void TakeItem(int? member, string? itemToken, DiceRoller dice, List<PlayFact> facts)
+    internal void TakeItem(int? member, string? itemToken, DiceRoller dice, List<PlayFact> facts)
     {
-        IReadOnlyList<FloorItem> here = FloorItemsAt(_state.Area, _state.X, _state.Y);
+        IReadOnlyList<FloorItem> here = FloorItemsAt(State.Area, State.X, State.Y);
         if (here.Count == 0)
         {
             facts.Add(new RefusedFact("there is nothing on the floor here."));
@@ -226,7 +232,7 @@ public sealed partial class CampaignRunner
         }
         else
         {
-            Definition? byDef = _rules.Find(DefinitionTypes.Item, itemToken, out _);
+            Definition? byDef = Rules.Find(DefinitionTypes.Item, itemToken, out _);
             chosen = here.FirstOrDefault(s =>
                 (byDef is not null && s.Copy.Item == byDef)
                 || string.Equals(s.Copy.Item.Id, itemToken, StringComparison.OrdinalIgnoreCase)
@@ -242,25 +248,25 @@ public sealed partial class CampaignRunner
 
         Character? recipient = null;
         Pack targetPack;
-        if (Packs.Shared)
+        if (runner.Packs.Shared)
         {
-            if (_state.Inventory.FreeCell(Packs.Spaces) < 0)
+            if (State.Inventory.FreeCell(runner.Packs.Spaces) < 0)
             {
                 facts.Add(new RefusedFact("the party pack is full."));
                 return;
             }
 
-            targetPack = _state.Inventory;
-            recipient = member is int m && m >= 1 && m <= _state.Party.Count ? _state.Party[m - 1] : (_state.Party.Count > 0 ? _state.Party[0] : null);
+            targetPack = State.Inventory;
+            recipient = member is int m && m >= 1 && m <= State.Party.Count ? State.Party[m - 1] : (State.Party.Count > 0 ? State.Party[0] : null);
         }
         else if (member is int explicitMember)
         {
-            if (!TryPartyMember(explicitMember, "take", out Character chosenMember, facts))
+            if (!runner.TryPartyMember(explicitMember, "take", out Character chosenMember, facts))
             {
                 return;
             }
 
-            if (chosenMember.Pack.FreeCell(Packs.Spaces) < 0)
+            if (chosenMember.Pack.FreeCell(runner.Packs.Spaces) < 0)
             {
                 facts.Add(new RefusedFact($"{chosenMember.Name}'s pack is full."));
                 return;
@@ -271,7 +277,7 @@ public sealed partial class CampaignRunner
         }
         else
         {
-            recipient = _state.Party.FirstOrDefault(c => c.Pack.FreeCell(Packs.Spaces) >= 0);
+            recipient = State.Party.FirstOrDefault(c => c.Pack.FreeCell(runner.Packs.Spaces) >= 0);
             if (recipient is null)
             {
                 facts.Add(new RefusedFact("every party member's pack is full."));
@@ -284,14 +290,14 @@ public sealed partial class CampaignRunner
         ItemCopy pickedCopy = chosen.Copy;
         RemoveFloorItem(chosen, 1);
         targetPack.Add(pickedCopy);
-        string who = Packs.Shared ? (recipient?.Name ?? "The party") : recipient!.Name;
+        string who = runner.Packs.Shared ? (recipient?.Name ?? "The party") : recipient!.Name;
         facts.Add(new TextFact($"{who} picks up {pickedCopy.DisplayName}."));
-        SyncWeightedTriggers(_state.Area, dice, facts);
+        SyncWeightedTriggers(State.Area, dice, facts);
     }
 
-    private void ThrowItem(int? member, string itemOrPlace, string? directionToken, DiceRoller dice, List<PlayFact> facts)
+    internal void ThrowItem(int? member, string itemOrPlace, string? directionToken, DiceRoller dice, List<PlayFact> facts)
     {
-        Facing direction = _state.Facing;
+        Facing direction = State.Facing;
         if (!string.IsNullOrWhiteSpace(directionToken) && !Facings.TryParse(directionToken, out direction))
         {
             facts.Add(new RefusedFact($"'{directionToken}' is not a direction: {string.Join(", ", Facings.Names)}."));
@@ -303,36 +309,36 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        Definition? defaultCombat = CombatDefinitionFor(null);
-        Evaluator readinessEval = new(_rules, dice);
+        Definition? defaultCombat = runner.CombatDefinitionFor(null);
+        Evaluator readinessEval = new(Rules, dice);
         if (defaultCombat is not null)
         {
-            Combatant actorCombatant = BuildPartyCombatant(actor, defaultCombat, readinessEval);
+            Combatant actorCombatant = runner.BuildPartyCombatant(actor, defaultCombat, readinessEval);
             if (actorCombatant.Defeated)
             {
                 facts.Add(new RefusedFact($"{actor.Name} is unable to act."));
                 return;
             }
 
-            if (IncapacitatingConditionPersistingPastTurnStart(actor) is Definition preventing)
+            if (CampaignRunner.IncapacitatingConditionPersistingPastTurnStart(actor) is Definition preventing)
             {
                 facts.Add(new RefusedFact($"{actor.Name} cannot act while {preventing.Name.ToLowerInvariant()}."));
                 return;
             }
         }
 
-        AreaClock clock = EvaluateClock(_state.Area);
-        if (clock.IsRealTime && _state.CooldownOf(actor) is int cooldown && cooldown > 0)
+        AreaClock clock = runner.EvaluateClock(State.Area);
+        if (clock.IsRealTime && State.CooldownOf(actor) is int cooldown && cooldown > 0)
         {
             facts.Add(new RefusedFact($"{actor.Name} is recovering ({cooldown} {(cooldown == 1 ? "tick" : "ticks")} left)."));
             return;
         }
 
         // Trace flight path before committing item removal / turn lifecycle.
-        Definition landArea = _state.Area;
-        AreaMap map = Map(landArea);
-        int cx = _state.X;
-        int cy = _state.Y;
+        Definition landArea = State.Area;
+        AreaMap map = runner.Map(landArea);
+        int cx = State.X;
+        int cy = State.Y;
         bool hitWall = false;
         ActiveActor? hitHostile = null;
         bool fellInPit = false;
@@ -341,10 +347,10 @@ public sealed partial class CampaignRunner
         for (int step = 0; step < MaxThrowDistance; step++)
         {
             Edge rawEdge = map.EdgeOf(cx, cy, direction);
-            Edge effectiveEdge = AreaMap.EffectiveEdge(EdgeFor(map, cx, cy, direction), direction);
+            Edge effectiveEdge = AreaMap.EffectiveEdge(runner.EdgeFor(map, cx, cy, direction), direction);
             if (rawEdge == Edge.Illusory && effectiveEdge == Edge.Illusory)
             {
-                crossedIllusions.Add(_state.EdgeKey(landArea, new AreaEdge(cx, cy, direction)));
+                crossedIllusions.Add(State.EdgeKey(landArea, new AreaEdge(cx, cy, direction)));
             }
             else if (effectiveEdge != Edge.Open)
             {
@@ -359,8 +365,8 @@ public sealed partial class CampaignRunner
                 break;
             }
 
-            if (_rules.AreaTilemaps.TryGetValue(landArea, out ResolvedTilemap? tilemap)
-                && !IsTilemapCellPassable(landArea, tilemap, nx, ny, out _))
+            if (Rules.AreaTilemaps.TryGetValue(landArea, out ResolvedTilemap? tilemap)
+                && !runner.IsTilemapCellPassable(landArea, tilemap, nx, ny, out _))
             {
                 hitWall = true;
                 break;
@@ -369,7 +375,7 @@ public sealed partial class CampaignRunner
             cx = nx;
             cy = ny;
 
-            IReadOnlyList<ActiveActor> occupants = ActorsAt(landArea, cx, cy);
+            IReadOnlyList<ActiveActor> occupants = runner.ActorsAt(landArea, cx, cy);
             ActiveActor? hostile = occupants.FirstOrDefault(a => a.Monster is not null);
             if (hostile is not null)
             {
@@ -387,16 +393,16 @@ public sealed partial class CampaignRunner
             }
         }
 
-        if (hitHostile is not null && (CombatDefinitionFor(hitHostile) ?? defaultCombat) is Definition hostileCombat)
+        if (hitHostile is not null && (runner.CombatDefinitionFor(hitHostile) ?? defaultCombat) is Definition hostileCombat)
         {
-            (bool canAct, bool defeated, HashSet<Definition> appliedThisTurn) = BeginPartyMemberTurn(memberIndex, hostileCombat, dice, facts);
+            (bool canAct, bool defeated, HashSet<Definition> appliedThisTurn) = runner.BeginPartyMemberTurn(memberIndex, hostileCombat, dice, facts);
             HashSet<string> provoked = [];
-            if (canAct && !defeated && !_state.Ended && !IsAwaitingInput())
+            if (canAct && !defeated && !State.Ended && !runner.IsAwaitingInput())
             {
                 pack.RemoveAt(cellIndex);
                 foreach (string illusionKey in crossedIllusions)
                 {
-                    if (_state.FoundIllusions.Add(illusionKey))
+                    if (State.FoundIllusions.Add(illusionKey))
                     {
                         facts.Add(new TextFact($"The thrown {copy.DisplayName} passes straight through an illusory wall!"));
                     }
@@ -404,28 +410,28 @@ public sealed partial class CampaignRunner
 
                 if (clock.IsRealTime)
                 {
-                    _state.SetCooldown(actor, clock.PartyCooldownTicks);
+                    State.SetCooldown(actor, clock.PartyCooldownTicks);
                 }
 
                 provoked.Add(hitHostile.Id);
                 ApplyThrownItemToHostile(actor, copy, hitHostile, hostileCombat, dice, facts);
-                AddFloorItemToState(_state, landArea, cx, cy, copy);
+                AddFloorItemToState(State, landArea, cx, cy, copy);
                 SyncWeightedTriggers(landArea, dice, facts);
             }
 
-            if (!defeated && !_state.Ended && !IsAwaitingInput())
+            if (!defeated && !State.Ended && !runner.IsAwaitingInput())
             {
-                FinishPartyMemberTurn(memberIndex, hostileCombat, appliedThisTurn, dice, facts);
+                runner.FinishPartyMemberTurn(memberIndex, hostileCombat, appliedThisTurn, dice, facts);
             }
 
-            if (!clock.IsRealTime && !_state.Ended && !IsAwaitingInput())
+            if (!clock.IsRealTime && !State.Ended && !runner.IsAwaitingInput())
             {
-                TickPartyRoundConditions(hostileCombat, dice, facts, skipMemberIndex: memberIndex);
+                runner.TickPartyRoundConditions(hostileCombat, dice, facts, skipMemberIndex: memberIndex);
             }
 
-            if (!clock.IsRealTime && !_state.Ended && !IsAwaitingInput())
+            if (!clock.IsRealTime && !State.Ended && !runner.IsAwaitingInput())
             {
-                ResolveHostileActorTurns(provoked, dice, facts);
+                runner.ResolveHostileActorTurns(provoked, dice, facts);
             }
 
             return;
@@ -434,7 +440,7 @@ public sealed partial class CampaignRunner
         pack.RemoveAt(cellIndex);
         foreach (string illusionKey in crossedIllusions)
         {
-            if (_state.FoundIllusions.Add(illusionKey))
+            if (State.FoundIllusions.Add(illusionKey))
             {
                 facts.Add(new TextFact($"The thrown {copy.DisplayName} passes straight through an illusory wall!"));
             }
@@ -442,10 +448,10 @@ public sealed partial class CampaignRunner
 
         if (clock.IsRealTime)
         {
-            _state.SetCooldown(actor, clock.PartyCooldownTicks);
+            State.SetCooldown(actor, clock.PartyCooldownTicks);
         }
 
-        AddFloorItemToState(_state, landArea, cx, cy, copy);
+        AddFloorItemToState(State, landArea, cx, cy, copy);
         if (fellInPit)
         {
             facts.Add(new TextFact($"{actor.Name} throws {copy.DisplayName} {Facings.Name(direction)}; it plunges down an open pit into {landArea.Name}!"));
@@ -464,9 +470,9 @@ public sealed partial class CampaignRunner
         }
 
         SyncWeightedTriggers(landArea, dice, facts);
-        if (landArea != _state.Area)
+        if (landArea != State.Area)
         {
-            SyncWeightedTriggers(_state.Area, dice, facts);
+            SyncWeightedTriggers(State.Area, dice, facts);
         }
     }
 
@@ -498,30 +504,30 @@ public sealed partial class CampaignRunner
             return true;
         }
 
-        if (_state.Party.Count == 0)
+        if (State.Party.Count == 0)
         {
             facts.Add(new RefusedFact("There is no party member here."));
             return false;
         }
 
-        Definition? combatDef = CombatDefinitionFor(null);
-        Evaluator evaluator = new(_rules, dice);
-        AreaClock clock = EvaluateClock(_state.Area);
+        Definition? combatDef = runner.CombatDefinitionFor(null);
+        Evaluator evaluator = new(Rules, dice);
+        AreaClock clock = runner.EvaluateClock(State.Area);
 
         bool IsReady(Character c) =>
-            (combatDef is null || (!IsCharacterDefeated(c, combatDef, evaluator) && IncapacitatingConditionPersistingPastTurnStart(c) is null))
-            && (!clock.IsRealTime || _state.CooldownOf(c) <= 0);
+            (combatDef is null || (!runner.IsCharacterDefeated(c, combatDef, evaluator) && CampaignRunner.IncapacitatingConditionPersistingPastTurnStart(c) is null))
+            && (!clock.IsRealTime || State.CooldownOf(c) <= 0);
 
-        if (Packs.Shared)
+        if (runner.Packs.Shared)
         {
-            Character? ready = _state.Party.FirstOrDefault(IsReady) ?? _state.Party[0];
+            Character? ready = State.Party.FirstOrDefault(IsReady) ?? State.Party[0];
             if (!TryLocateItemInPack(ready, itemOrPlace, "throw", facts, out sourcePack, out cellIndex, out copy))
             {
                 return false;
             }
 
             actor = ready;
-            memberIndex = _state.Party.IndexOf(ready) + 1;
+            memberIndex = State.Party.IndexOf(ready) + 1;
             return true;
         }
 
@@ -530,9 +536,9 @@ public sealed partial class CampaignRunner
         Pack? fallbackPack = null;
         int fallbackCell = -1;
         ItemCopy? fallbackCopy = null;
-        for (int i = 0; i < _state.Party.Count; i++)
+        for (int i = 0; i < State.Party.Count; i++)
         {
-            Character candidate = _state.Party[i];
+            Character candidate = State.Party[i];
             List<PlayFact> probe = [];
             if (!TryLocateItemInPack(candidate, itemOrPlace, "throw", probe, out Pack candPack, out int candCell, out ItemCopy candCopy))
             {
@@ -561,7 +567,7 @@ public sealed partial class CampaignRunner
         if (fallback is not null)
         {
             actor = fallback;
-            memberIndex = _state.Party.IndexOf(fallback) + 1;
+            memberIndex = State.Party.IndexOf(fallback) + 1;
             sourcePack = fallbackPack!;
             cellIndex = fallbackCell;
             copy = fallbackCopy!;
@@ -574,29 +580,29 @@ public sealed partial class CampaignRunner
 
     private void ApplyThrownItemToHostile(Character thrower, ItemCopy copy, ActiveActor hostile, Definition combatDef, DiceRoller dice, List<PlayFact> facts)
     {
-        ActorCombatantState cState = EnsureHostileState(_state.Area, hostile, dice);
+        ActorCombatantState cState = runner.EnsureHostileState(State.Area, hostile, dice);
         if (cState.Members.All(m => m.Defeated))
         {
             cState.Defeated = true;
             return;
         }
 
-        Evaluator evaluator = new(_rules, dice);
-        Combatant throwerCombatant = BuildPartyCombatant(thrower, combatDef, evaluator);
+        Evaluator evaluator = new(Rules, dice);
+        Combatant throwerCombatant = runner.BuildPartyCombatant(thrower, combatDef, evaluator);
         decimal damage = 1;
-        if (_rules.TryExpression(copy.Item, "$.parameters.damage", out CompiledExpression? dmgExpr) && dmgExpr is not null)
+        if (Rules.TryExpression(copy.Item, "$.parameters.damage", out CompiledExpression? dmgExpr) && dmgExpr is not null)
         {
             damage = Math.Max(1, evaluator.Evaluate(dmgExpr, throwerCombatant.Creature, null).Number);
         }
 
-        List<Combatant> enemySide = cState.Members.Select(m => RebuildMonsterCombatant(hostile.Monster!, m)).ToList();
+        List<Combatant> enemySide = cState.Members.Select(m => runner.RebuildMonsterCombatant(hostile.Monster!, m)).ToList();
         Combatant? target = enemySide.FirstOrDefault(e => !e.Defeated);
         if (target is null)
         {
             return;
         }
 
-        Definition primaryTrack = _rules.Reference(combatDef, "$.track");
+        Definition primaryTrack = Rules.Reference(combatDef, "$.track");
         decimal adjusted = evaluator.AdjustDamage(target.Creature, throwerCombatant.Creature, "physical", damage);
         TrackOperations.Damage(evaluator, target.Creature, primaryTrack, adjusted);
         decimal afterHp = evaluator.TrackCurrent(target.Creature, primaryTrack);
@@ -604,20 +610,20 @@ public sealed partial class CampaignRunner
 
         for (int i = 0; i < cState.Members.Count; i++)
         {
-            SyncMemberFromCombatant(cState.Members[i], enemySide[i], combatDef, evaluator);
+            runner.SyncMemberFromCombatant(cState.Members[i], enemySide[i], combatDef, evaluator);
         }
 
         if (cState.Members.All(m => m.Defeated))
         {
             cState.Defeated = true;
-            HandleHostilePackDefeated(hostile, cState, combatDef, dice, facts);
+            runner.HandleHostilePackDefeated(hostile, cState, combatDef, dice, facts);
         }
     }
 
     /// <summary>Returns all weighted pressure plates declared in <paramref name="area"/> (or the current area) with live depressed state.</summary>
     public IReadOnlyList<WeightedPlateInfo> ActiveWeightedPlates(Definition? area = null)
     {
-        Definition targetArea = area ?? _state.Area;
+        Definition targetArea = area ?? State.Area;
         if (!targetArea.Json.TryGetProperty("triggers", out JsonElement triggers))
         {
             return [];
@@ -632,7 +638,7 @@ public sealed partial class CampaignRunner
                 JsonElement at = trigger.GetProperty("at");
                 string key = $"{targetArea.QualifiedId}@trigger:{index}";
                 string? id = trigger.TryGetProperty("id", out JsonElement idEl) ? idEl.GetString() : null;
-                plates.Add(new WeightedPlateInfo(index, at[0].GetInt32(), at[1].GetInt32(), _state.PressedTriggers.Contains(key), id));
+                plates.Add(new WeightedPlateInfo(index, at[0].GetInt32(), at[1].GetInt32(), State.PressedTriggers.Contains(key), id));
             }
 
             index++;
@@ -644,7 +650,7 @@ public sealed partial class CampaignRunner
     /// <summary>Re-evaluates every <c>weight_triggered: true</c> pressure plate in <paramref name="area"/>.</summary>
     internal void SyncWeightedTriggers(Definition area, DiceRoller dice, List<PlayFact> facts)
     {
-        if (_state.Ended || IsAwaitingInput() || !area.Json.TryGetProperty("triggers", out JsonElement triggers))
+        if (State.Ended || runner.IsAwaitingInput() || !area.Json.TryGetProperty("triggers", out JsonElement triggers))
         {
             return;
         }
@@ -652,7 +658,7 @@ public sealed partial class CampaignRunner
         int index = 0;
         foreach (JsonElement trigger in triggers.EnumerateArray())
         {
-            if (_state.Ended || IsAwaitingInput())
+            if (State.Ended || runner.IsAwaitingInput())
             {
                 break;
             }
@@ -667,22 +673,22 @@ public sealed partial class CampaignRunner
             JsonElement at = trigger.GetProperty("at");
             int tx = at[0].GetInt32();
             int ty = at[1].GetInt32();
-            bool hasWeight = (_state.Area == area && _state.X == tx && _state.Y == ty)
+            bool hasWeight = (State.Area == area && State.X == tx && State.Y == ty)
                 || FloorItemsAt(area, tx, ty).Count > 0
-                || ActorsAt(area, tx, ty).Count > 0;
-            bool guardOk = !trigger.TryGetProperty("when", out _) || IsTrue(area, $"{path}.when");
+                || runner.ActorsAt(area, tx, ty).Count > 0;
+            bool guardOk = !trigger.TryGetProperty("when", out _) || runner.IsTrue(area, $"{path}.when");
             bool shouldBePressed = hasWeight && guardOk;
 
             string key = $"{area.QualifiedId}@trigger:{index}";
-            bool wasPressed = _state.PressedTriggers.Contains(key);
+            bool wasPressed = State.PressedTriggers.Contains(key);
             if (shouldBePressed && !wasPressed)
             {
-                _state.PressedTriggers.Add(key);
-                ApplyFloorTrigger(area, trigger, path, dice, facts);
+                State.PressedTriggers.Add(key);
+                runner.ApplyFloorTrigger(area, trigger, path, dice, facts);
             }
             else if (!shouldBePressed && wasPressed)
             {
-                _state.PressedTriggers.Remove(key);
+                State.PressedTriggers.Remove(key);
                 ReleaseWeightedTrigger(area, trigger, path, dice, facts);
             }
 
@@ -703,11 +709,11 @@ public sealed partial class CampaignRunner
 
         if (releaseHandledDoor)
         {
-            CloseDoorById(area, onRelease.GetProperty("close").GetString()!);
+            runner.Doors.CloseDoorById(area, onRelease.GetProperty("close").GetString()!);
         }
         else if (trigger.TryGetProperty("open", out JsonElement openedDoorEl))
         {
-            CloseDoorById(area, openedDoorEl.GetString()!);
+            runner.Doors.CloseDoorById(area, openedDoorEl.GetString()!);
         }
 
         if (releaseHandledCells)
@@ -739,16 +745,16 @@ public sealed partial class CampaignRunner
             foreach (JsonProperty prop in releaseSet.EnumerateObject())
             {
                 string valuePath = $"{path}.on_release.set.{prop.Name}";
-                Definition variable = _rules.Reference(area, valuePath);
-                Value value = Evaluate(area, valuePath, dice);
+                Definition variable = Rules.Reference(area, valuePath);
+                Value value = runner.Evaluate(area, valuePath, dice);
                 bool areaScoped = variable.Json.TryGetProperty("scope", out JsonElement scope) && scope.GetString() == "area";
                 if (areaScoped)
                 {
-                    _state.ValuesFor(area)[variable.Id] = value;
+                    State.ValuesFor(area)[variable.Id] = value;
                 }
                 else
                 {
-                    _state.Variables[variable.Id] = value;
+                    State.Variables[variable.Id] = value;
                 }
 
                 facts.Add(new VariableFact(variable.Id, value));
@@ -757,28 +763,28 @@ public sealed partial class CampaignRunner
 
         if (hasRelease && onRelease.TryGetProperty("event", out _))
         {
-            RunChain(_rules.Reference(area, $"{path}.on_release.event"), dice, facts);
+            runner.RunChain(Rules.Reference(area, $"{path}.on_release.event"), dice, facts);
         }
     }
 
-    private void OpenCellOverride(Definition area, int cx, int cy)
+    internal void OpenCellOverride(Definition area, int cx, int cy)
     {
-        string cellKey = _state.CellKey(area, cx, cy);
-        _state.ClosedCells.Remove(cellKey);
-        _state.OpenedCells.Add(cellKey);
+        string cellKey = State.CellKey(area, cx, cy);
+        State.ClosedCells.Remove(cellKey);
+        State.OpenedCells.Add(cellKey);
     }
 
     private void CloseCellOverride(Definition area, int cx, int cy)
     {
-        string cellKey = _state.CellKey(area, cx, cy);
-        _state.OpenedCells.Remove(cellKey);
-        if (IsTilemapCellConditional(area, cx, cy) || IsTilemapCellPassableWithoutOverrides(area, cx, cy))
+        string cellKey = State.CellKey(area, cx, cy);
+        State.OpenedCells.Remove(cellKey);
+        if (runner.IsTilemapCellConditional(area, cx, cy) || runner.IsTilemapCellPassableWithoutOverrides(area, cx, cy))
         {
-            _state.ClosedCells.Add(cellKey);
+            State.ClosedCells.Add(cellKey);
         }
     }
 
-    private void ApplyTriggerCellChanges(Definition area, JsonElement container)
+    internal void ApplyTriggerCellChanges(Definition area, JsonElement container)
     {
         if (container.TryGetProperty("open_cells", out JsonElement openCells))
         {
@@ -802,25 +808,25 @@ public sealed partial class CampaignRunner
             {
                 int cx = cell[0].GetInt32();
                 int cy = cell[1].GetInt32();
-                string cellKey = _state.CellKey(area, cx, cy);
-                bool conditional = IsTilemapCellConditional(area, cx, cy);
-                bool defaultPassable = IsTilemapCellPassableWithoutOverrides(area, cx, cy);
-                bool currentlyOpen = !_state.ClosedCells.Contains(cellKey)
-                    && (_state.OpenedCells.Contains(cellKey) || defaultPassable);
+                string cellKey = State.CellKey(area, cx, cy);
+                bool conditional = runner.IsTilemapCellConditional(area, cx, cy);
+                bool defaultPassable = runner.IsTilemapCellPassableWithoutOverrides(area, cx, cy);
+                bool currentlyOpen = !State.ClosedCells.Contains(cellKey)
+                    && (State.OpenedCells.Contains(cellKey) || defaultPassable);
                 if (currentlyOpen)
                 {
-                    _state.OpenedCells.Remove(cellKey);
+                    State.OpenedCells.Remove(cellKey);
                     if (conditional || defaultPassable)
                     {
-                        _state.ClosedCells.Add(cellKey);
+                        State.ClosedCells.Add(cellKey);
                     }
                 }
                 else
                 {
-                    _state.ClosedCells.Remove(cellKey);
+                    State.ClosedCells.Remove(cellKey);
                     if (conditional || !defaultPassable)
                     {
-                        _state.OpenedCells.Add(cellKey);
+                        State.OpenedCells.Add(cellKey);
                     }
                 }
             }
@@ -830,14 +836,14 @@ public sealed partial class CampaignRunner
     /// <summary>Consumes one copy of <paramref name="requiredItem"/> from party packs or equipment.</summary>
     internal bool TryConsumeCarriedItem(Definition requiredItem)
     {
-        int sharedIdx = _state.Inventory.IndexOf(requiredItem);
+        int sharedIdx = State.Inventory.IndexOf(requiredItem);
         if (sharedIdx >= 0)
         {
-            _state.Inventory.RemoveAt(sharedIdx);
+            State.Inventory.RemoveAt(sharedIdx);
             return true;
         }
 
-        foreach (Character member in _state.Party)
+        foreach (Character member in State.Party)
         {
             int packIdx = member.Pack.IndexOf(requiredItem);
             if (packIdx >= 0)
@@ -847,7 +853,7 @@ public sealed partial class CampaignRunner
             }
         }
 
-        foreach (Character member in _state.Party)
+        foreach (Character member in State.Party)
         {
             int eqIdx = member.Equipment.IndexOf(requiredItem);
             if (eqIdx >= 0)
@@ -863,20 +869,20 @@ public sealed partial class CampaignRunner
     /// <summary>Returns the currently open vertical pit at <c>(x, y)</c> in <paramref name="area"/>, or null if none or closed.</summary>
     public ActivePitInfo? ActivePitAt(Definition area, int x, int y)
     {
-        if (CellOf(area, x, y) is not (JsonElement cell, int cellIndex)
+        if (runner.CellOf(area, x, y) is not (JsonElement cell, int cellIndex)
             || !cell.TryGetProperty("pit", out JsonElement pit))
         {
             return null;
         }
 
         string path = $"$.cells[{cellIndex}].pit";
-        if (pit.TryGetProperty("when", out _) && !IsTrue(area, $"{path}.when"))
+        if (pit.TryGetProperty("when", out _) && !runner.IsTrue(area, $"{path}.when"))
         {
             return null;
         }
 
         Definition targetArea = pit.TryGetProperty("to_area", out _)
-            ? _rules.Reference(area, $"{path}.to_area")
+            ? Rules.Reference(area, $"{path}.to_area")
             : area;
         int destX = x;
         int destY = y;
@@ -899,7 +905,7 @@ public sealed partial class CampaignRunner
     /// <summary>Returns all currently active open pit cells in <paramref name="area"/> (or the current area).</summary>
     public IReadOnlyList<ActivePitInfo> ActivePitsInArea(Definition? area = null)
     {
-        Definition targetArea = area ?? _state.Area;
+        Definition targetArea = area ?? State.Area;
         if (!targetArea.Json.TryGetProperty("cells", out JsonElement cells))
         {
             return [];
@@ -923,10 +929,10 @@ public sealed partial class CampaignRunner
         return result;
     }
 
-    private bool TryTriggerCellPit(DiceRoller dice, List<PlayFact> facts)
+    internal bool TryTriggerCellPit(DiceRoller dice, List<PlayFact> facts)
     {
-        Definition sourceArea = _state.Area;
-        if (ActivePitAt(sourceArea, _state.X, _state.Y) is not ActivePitInfo pit)
+        Definition sourceArea = State.Area;
+        if (ActivePitAt(sourceArea, State.X, State.Y) is not ActivePitInfo pit)
         {
             return false;
         }
@@ -943,32 +949,32 @@ public sealed partial class CampaignRunner
             ApplyPitFallDamage(sourceArea, pitJson, path, dice, facts);
         }
 
-        if (_state.Ended)
+        if (State.Ended)
         {
             return true;
         }
 
-        _state.Area = pit.TargetArea;
-        _state.X = pit.DestX;
-        _state.Y = pit.DestY;
+        State.Area = pit.TargetArea;
+        State.X = pit.DestX;
+        State.Y = pit.DestY;
         if (pitJson.TryGetProperty("to_entry", out JsonElement entryEl)
             && pit.TargetArea.Json.TryGetProperty("entries", out JsonElement entries)
             && entries.TryGetProperty(entryEl.GetString()!, out JsonElement entryObj)
             && entryObj.TryGetProperty("facing", out JsonElement facingEl)
             && Facings.TryParse(facingEl.GetString()!, out Facing parsedFacing))
         {
-            _state.Facing = parsedFacing;
+            State.Facing = parsedFacing;
         }
 
         if (pit.TargetArea != sourceArea)
         {
-            SnapScheduledActors(_state.Area);
-            InitializeHostileActors(_state.Area, dice);
+            runner.SnapScheduledActors(State.Area);
+            runner.InitializeHostileActors(State.Area, dice);
         }
 
-        ClearPresentation();
-        RecordExploredCells();
-        facts.Add(new MovedFact(_state.X, _state.Y, _state.Facing));
+        runner.ClearPresentation();
+        runner.Lighting.RecordExploredCells();
+        facts.Add(new MovedFact(State.X, State.Y, State.Facing));
         SyncWeightedTriggers(sourceArea, dice, facts);
         if (pit.TargetArea != sourceArea)
         {
@@ -980,31 +986,31 @@ public sealed partial class CampaignRunner
 
     private void ApplyPitFallDamage(Definition area, JsonElement pitJson, string path, DiceRoller dice, List<PlayFact> facts)
     {
-        Definition? combatDef = CombatDefinitionFor(null);
+        Definition? combatDef = runner.CombatDefinitionFor(null);
         Definition? track = pitJson.TryGetProperty("track", out _)
-            ? _rules.Reference(area, $"{path}.track")
+            ? Rules.Reference(area, $"{path}.track")
             : combatDef is not null
-                ? _rules.Reference(combatDef, "$.track")
-                : _rules.Tracks.Values.FirstOrDefault();
+                ? Rules.Reference(combatDef, "$.track")
+                : Rules.Tracks.Values.FirstOrDefault();
         if (track is null)
         {
             return;
         }
 
         string damageType = pitJson.TryGetProperty("damage_type", out JsonElement dtEl) ? dtEl.GetString()! : "physical";
-        Evaluator evaluator = new(_rules, dice);
-        CompiledExpression expr = _rules.Expression(area, $"{path}.damage");
-        foreach (Character member in _state.Party)
+        Evaluator evaluator = new(Rules, dice);
+        CompiledExpression expr = Rules.Expression(area, $"{path}.damage");
+        foreach (Character member in State.Party)
         {
-            if (combatDef is not null && IsCharacterDefeated(member, combatDef, evaluator))
+            if (combatDef is not null && runner.IsCharacterDefeated(member, combatDef, evaluator))
             {
                 continue;
             }
 
             Combatant combatant = combatDef is not null
-                ? BuildPartyCombatant(member, combatDef, evaluator)
-                : Combatant.FromCharacter(_rules, member);
-            Scope scope = SceneScope(combatant.Creature, null, area: area);
+                ? runner.BuildPartyCombatant(member, combatDef, evaluator)
+                : Combatant.FromCharacter(Rules, member);
+            Scope scope = runner.SceneScope(combatant.Creature, null, area: area);
             decimal raw = Math.Max(0, evaluator.Evaluate(expr, scope).Number);
             decimal adjusted = evaluator.AdjustDamage(combatant.Creature, null, damageType, raw);
             if (adjusted <= 0)
@@ -1013,13 +1019,13 @@ public sealed partial class CampaignRunner
             }
 
             decimal applied = TrackOperations.Damage(evaluator, combatant.Creature, track, adjusted);
-            SyncCharacterFromCombatant(member, combatant);
+            CampaignRunner.SyncCharacterFromCombatant(member, combatant);
             facts.Add(new TextFact($"{member.Name} takes {applied} {damageType} fall damage ({member.Tracks[track.Id].Current} {track.Name} left)."));
         }
 
-        if (combatDef is not null && LivingPartyMemberIndices(combatDef, evaluator).Count == 0)
+        if (combatDef is not null && runner.LivingPartyMemberIndices(combatDef, evaluator).Count == 0)
         {
-            HandleOnMapPartyDefeat(dice, facts);
+            runner.HandleOnMapPartyDefeat(dice, facts);
         }
     }
 }

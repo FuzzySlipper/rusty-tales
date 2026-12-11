@@ -1,4 +1,5 @@
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
 using Xunit;
 
@@ -38,7 +39,7 @@ public sealed class AuthoredLightingTests
         Assert.True(set.IsValid, Problems(set));
         CampaignRunner runner = OutdoorSectorsAndRestBuffsTests.Start(set);
 
-        AreaLighting noon = runner.EvaluateLighting(runner.State.Area);
+        AreaLighting noon = runner.Lighting.EvaluateLighting(runner.State.Area);
         AreaSun sun = Assert.IsType<AreaSun>(noon.Sun);
         Assert.True(sun.Up);
         Assert.InRange(sun.Elevation, 0.99f, 1.0f);
@@ -51,7 +52,7 @@ public sealed class AuthoredLightingTests
         Assert.Equal(6f, carried.Range);
         Assert.True(carried.Shadows);
 
-        AreaSky sky = runner.EvaluateSky(runner.State.Area);
+        AreaSky sky = runner.Lighting.EvaluateSky(runner.State.Area);
         Assert.Equal("#0a1030", sky.NightColor);
         Assert.Equal(0.5f, sky.Light);
 
@@ -60,14 +61,14 @@ public sealed class AuthoredLightingTests
             .Replace("campaign.steps + 12", "campaign.steps + 21", StringComparison.Ordinal)
             .Replace("\"initial\": \"'day'\"", "\"initial\": \"'night'\"", StringComparison.Ordinal));
         CampaignRunner night = OutdoorSectorsAndRestBuffsTests.Start(Load(scratch.Root));
-        AreaLighting late = night.EvaluateLighting(night.State.Area);
+        AreaLighting late = night.Lighting.EvaluateLighting(night.State.Area);
         Assert.False(late.Sun!.Up);
         Assert.Equal(true, late.Carried!.Lit);
 
         // Morning: up in the east, so its light travels west (-x).
         Edit(scratch.Root, text => text.Replace("campaign.steps + 21", "campaign.steps + 8", StringComparison.Ordinal));
         CampaignRunner morning = OutdoorSectorsAndRestBuffsTests.Start(Load(scratch.Root));
-        AreaSun early = morning.EvaluateLighting(morning.State.Area).Sun!;
+        AreaSun early = morning.Lighting.EvaluateLighting(morning.State.Area).Sun!;
         Assert.True(early.Up);
         Assert.True(early.DirectionX < 0);
         Assert.InRange(early.Elevation, 0.4f, 0.6f);

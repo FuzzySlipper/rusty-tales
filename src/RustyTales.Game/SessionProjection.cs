@@ -164,13 +164,13 @@ internal static partial class SessionProjection
                 ["partySprite"] = partySprite is not null ? Picture(playRules, partySprite, imageUrl) : null,
                 ["partySpriteId"] = partySprite?.QualifiedId,
             };
-            AreaLighting lighting = runner.EvaluateLighting();
-            AreaMapVisibility mapVisibility = runner.EvaluateMapVisibility(state.Area, lighting);
+            AreaLighting lighting = runner.Lighting.EvaluateLighting();
+            AreaMapVisibility mapVisibility = runner.Lighting.EvaluateMapVisibility(state.Area, lighting);
             AreaClock clock = runner.EvaluateClock(state.Area);
             int? frontRowSize = runner.FrontRowSize();
-            projection["map"] = runner.RenderPlayerMap(mapVisibility);
+            projection["map"] = runner.Lighting.RenderPlayerMap(mapVisibility);
             projection["mapFog"] = MapFog(runner, mapVisibility);
-            if (runner.RenderPlayerTerrainMap(mapVisibility) is PlayerTerrainMap terrainMap)
+            if (runner.Lighting.RenderPlayerTerrainMap(mapVisibility) is PlayerTerrainMap terrainMap)
             {
                 projection["terrainMap"] = new JsonObject
                 {
@@ -207,7 +207,7 @@ internal static partial class SessionProjection
             };
             projection["projectiles"] = new JsonArray(runner.ProjectilesInArea(state.Area)
                 .Where(proj => !runner.IsDarkAtParty()
-                    && runner.IsCellVisible(proj.X, proj.Y, lighting)
+                    && runner.Lighting.IsCellVisible(proj.X, proj.Y, lighting)
                     && mapVisibility.IsVisible(proj.X, proj.Y))
                 .Select(proj => (JsonNode)new JsonObject
                 {
@@ -219,9 +219,9 @@ internal static partial class SessionProjection
                     ["source"] = proj.SourceName,
                     ["useName"] = proj.UseName,
                 }).ToArray());
-            projection["floorItems"] = new JsonArray(runner.FloorItemsInArea(state.Area)
+            projection["floorItems"] = new JsonArray(runner.Puzzles.FloorItemsInArea(state.Area)
                 .Where(stack => !runner.IsDarkAtParty()
-                    && runner.IsCellVisible(stack.X, stack.Y, lighting)
+                    && runner.Lighting.IsCellVisible(stack.X, stack.Y, lighting)
                     && mapVisibility.IsVisible(stack.X, stack.Y))
                 .Select(stack => (JsonNode)new JsonObject
                 {
@@ -232,7 +232,7 @@ internal static partial class SessionProjection
                     ["count"] = stack.Count,
                     ["atParty"] = stack.X == state.X && stack.Y == state.Y,
                 }).ToArray());
-            projection["pits"] = new JsonArray(runner.ActivePitsInArea(state.Area)
+            projection["pits"] = new JsonArray(runner.Puzzles.ActivePitsInArea(state.Area)
                 .Where(pit => !runner.IsDarkAtParty() && mapVisibility.IsExplored(pit.X, pit.Y))
                 .Select(pit => (JsonNode)new JsonObject
                 {
@@ -240,7 +240,7 @@ internal static partial class SessionProjection
                     ["y"] = pit.Y,
                     ["toArea"] = pit.TargetArea.Name,
                 }).ToArray());
-            projection["plates"] = new JsonArray(runner.ActiveWeightedPlates(state.Area)
+            projection["plates"] = new JsonArray(runner.Puzzles.ActiveWeightedPlates(state.Area)
                 .Where(plate => !runner.IsDarkAtParty() && mapVisibility.IsExplored(plate.X, plate.Y))
                 .Select(plate => (JsonNode)new JsonObject
                 {
@@ -270,7 +270,7 @@ internal static partial class SessionProjection
             };
             Dictionary<string, Facing> adjacentDirections = runner.AdjacentActors()
                 .Where(entry => !runner.IsDarkAtParty()
-                    && runner.IsCellVisible(entry.Actor.X, entry.Actor.Y, lighting)
+                    && runner.Lighting.IsCellVisible(entry.Actor.X, entry.Actor.Y, lighting)
                     && mapVisibility.IsVisible(entry.Actor.X, entry.Actor.Y))
                 .ToDictionary(entry => entry.Actor.Id, entry => entry.Direction, StringComparer.Ordinal);
             IReadOnlyList<VisibleHostile> visibleHostiles = runner.VisibleHostiles(lighting: lighting, mapVisibility: mapVisibility);
@@ -278,7 +278,7 @@ internal static partial class SessionProjection
                 .ToDictionary(h => h.Actor.Id, StringComparer.Ordinal);
             projection["actors"] = new JsonArray(runner.ActorsInArea()
                 .Where(actor => !runner.IsDarkAtParty()
-                    && runner.IsCellVisible(actor.X, actor.Y, lighting)
+                    && runner.Lighting.IsCellVisible(actor.X, actor.Y, lighting)
                     && mapVisibility.IsVisible(actor.X, actor.Y))
                 .Select(actor =>
                 {
@@ -334,7 +334,7 @@ internal static partial class SessionProjection
                 ["actionVerb"] = h.BestVerb,
                 ["iconPicture"] = Picture(playRules, h.Actor.Sprite, imageUrl),
             }).ToArray());
-            AreaSky sky = runner.EvaluateSky(state.Area);
+            AreaSky sky = runner.Lighting.EvaluateSky(state.Area);
             projection["sky"] = sky.HasSky
                 ? new JsonObject
                 {
@@ -350,7 +350,7 @@ internal static partial class SessionProjection
             }).ToArray());
             projection["objects"] = new JsonArray(runner.VisibleObjects()
                 .Where(obj => !runner.IsDarkAtParty()
-                    && runner.IsCellVisible(obj.X, obj.Y, lighting)
+                    && runner.Lighting.IsCellVisible(obj.X, obj.Y, lighting)
                     && mapVisibility.IsVisible(obj.X, obj.Y))
                 .Select(obj =>
                 {

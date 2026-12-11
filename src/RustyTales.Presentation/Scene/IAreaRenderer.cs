@@ -1,5 +1,6 @@
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 
@@ -90,15 +91,15 @@ public static class AreaBuildKey
     /// </summary>
     public static string Of(ModuleSet set, CampaignRunner runner, Definition area)
     {
-        IReadOnlyDictionary<char, int>? frameOverrides = runner.ResolveDynamicTileFrames(area);
-        IReadOnlyDictionary<char, bool>? passabilityOverrides = runner.ResolveDynamicTilePassability(area);
+        IReadOnlyDictionary<char, int>? frameOverrides = runner.Lighting.ResolveDynamicTileFrames(area);
+        IReadOnlyDictionary<char, bool>? passabilityOverrides = runner.Lighting.ResolveDynamicTilePassability(area);
         string overridesKey = frameOverrides is { Count: > 0 }
             ? string.Join(',', frameOverrides.OrderBy(entry => entry.Key).Select(entry => $"{entry.Key}:{entry.Value}"))
             : "";
         string passabilityKey = passabilityOverrides is { Count: > 0 }
             ? string.Join(',', passabilityOverrides.OrderBy(entry => entry.Key).Select(entry => $"{entry.Key}:{(entry.Value ? '1' : '0')}"))
             : "";
-        string pitsKey = string.Join(',', runner.ActivePitsInArea(area).OrderBy(p => p.Y).ThenBy(p => p.X).Select(p => $"{p.X}:{p.Y}"));
+        string pitsKey = string.Join(',', runner.Puzzles.ActivePitsInArea(area).OrderBy(p => p.Y).ThenBy(p => p.X).Select(p => $"{p.X}:{p.Y}"));
         CampaignState state = runner.State;
         return $"{area.QualifiedId}@{SceneArt.SourceOf(set, area).CacheKey}@{string.Join(',', state.FoundSecrets.Order(StringComparer.Ordinal))}@{string.Join(',', state.FoundIllusions.Order(StringComparer.Ordinal))}@{string.Join(',', state.OpenedDoors.Order(StringComparer.Ordinal))}@{string.Join(',', state.OpenedCells.Order(StringComparer.Ordinal))}@{string.Join(',', state.ClosedCells.Order(StringComparer.Ordinal))}@{pitsKey}@{overridesKey}@{passabilityKey}";
     }

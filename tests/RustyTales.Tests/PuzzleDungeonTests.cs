@@ -407,24 +407,24 @@ public sealed class PuzzleDungeonTests
 
         // Pick up Silver Key from the floor.
         Assert.DoesNotContain(runner.Execute("take silver_key", DeterministicRandom.Shared), f => f is RefusedFact);
-        Assert.Empty(runner.FloorItemsAt(runner.State.Area, 0, 0));
+        Assert.Empty(runner.Puzzles.FloorItemsAt(runner.State.Area, 0, 0));
         Assert.Contains(runner.State.CarriedItems, i => i.Id == "silver_key");
 
         // Drop Heavy Rock onto [0, 0], verify it persists across save/load.
         Assert.DoesNotContain(runner.Execute("drop 1 rock", DeterministicRandom.Shared), f => f is RefusedFact);
-        Assert.Single(runner.FloorItemsAt(runner.State.Area, 0, 0), s => s.Copy.Item.Id == "rock");
+        Assert.Single(runner.Puzzles.FloorItemsAt(runner.State.Area, 0, 0), s => s.Copy.Item.Id == "rock");
 
         string savedJson = SaveFile.ToJson(runner.State, set);
         List<ModuleDiagnostic> loadErrors = [];
         CampaignState reloaded = SaveFile.Read(Encoding.UTF8.GetBytes(savedJson), "floor-save.json", set, loadErrors)!;
         Assert.Empty(loadErrors);
         CampaignRunner resumed = new(set.Rules!, reloaded);
-        Assert.Single(resumed.FloorItemsAt(resumed.State.Area, 0, 0), s => s.Copy.Item.Id == "rock");
+        Assert.Single(resumed.Puzzles.FloorItemsAt(resumed.State.Area, 0, 0), s => s.Copy.Item.Id == "rock");
 
         // Throw Throwing Dagger east at Sewer Slime at [2, 0] -> deals 4 dmg (10 -> 6 HP) and lands on [2, 0]!
         Assert.DoesNotContain(resumed.Execute("throw 1 dagger", DeterministicRandom.Shared), f => f is RefusedFact);
         Assert.Equal(6, resumed.VisibleHostiles().Single().LeadHp);
-        Assert.Single(resumed.FloorItemsAt(resumed.State.Area, 2, 0), s => s.Copy.Item.Id == "dagger");
+        Assert.Single(resumed.Puzzles.FloorItemsAt(resumed.State.Area, 2, 0), s => s.Copy.Item.Id == "dagger");
 
         // Inspect [2, 0] mentions both the slime and the dagger on the floor.
         TextFact inspect = Assert.Single(resumed.Execute("inspect 2 0", DeterministicRandom.Shared).OfType<TextFact>());
@@ -462,20 +462,20 @@ public sealed class PuzzleDungeonTests
         CampaignRunner runner = Start(set);
 
         // Initially plate is unpressed and grate is closed.
-        Assert.False(runner.ActiveWeightedPlates().Single().Pressed);
+        Assert.False(runner.Puzzles.ActiveWeightedPlates().Single().Pressed);
         Assert.Equal(Edge.Door, runner.PlayerMap(runner.State.Area).EdgeOf(2, 0, Facing.East));
 
         // Step east onto [1, 0] -> plate depresses and grate opens!
         IReadOnlyList<PlayFact> stepOn = runner.Execute("east", DeterministicRandom.Shared);
         Assert.Contains(stepOn.OfType<TextFact>(), t => t.Text.Contains("iron grate rumbles open", StringComparison.Ordinal));
-        Assert.True(runner.ActiveWeightedPlates().Single().Pressed);
+        Assert.True(runner.Puzzles.ActiveWeightedPlates().Single().Pressed);
         Assert.Equal(Edge.Open, runner.PlayerMap(runner.State.Area).EdgeOf(2, 0, Facing.East));
         Assert.True(runner.State.Variables["gate_open"].Boolean);
 
         // Step back west off [1, 0] with nothing dropped -> plate releases and grate closes!
         IReadOnlyList<PlayFact> stepOff = runner.Execute("west", DeterministicRandom.Shared);
         Assert.Contains(stepOff.OfType<TextFact>(), t => t.Text.Contains("grate slams shut", StringComparison.Ordinal));
-        Assert.False(runner.ActiveWeightedPlates().Single().Pressed);
+        Assert.False(runner.Puzzles.ActiveWeightedPlates().Single().Pressed);
         Assert.Equal(Edge.Door, runner.PlayerMap(runner.State.Area).EdgeOf(2, 0, Facing.East));
         Assert.False(runner.State.Variables["gate_open"].Boolean);
 
@@ -483,7 +483,7 @@ public sealed class PuzzleDungeonTests
         runner.Execute("east", DeterministicRandom.Shared);
         runner.Execute("drop 1 rock", DeterministicRandom.Shared);
         runner.Execute("east", DeterministicRandom.Shared); // Move to [2, 0]
-        Assert.True(runner.ActiveWeightedPlates().Single().Pressed);
+        Assert.True(runner.Puzzles.ActiveWeightedPlates().Single().Pressed);
         Assert.Equal(Edge.Open, runner.PlayerMap(runner.State.Area).EdgeOf(2, 0, Facing.East));
 
         // Party can now walk east through the open grate to [3, 0]!
@@ -496,14 +496,14 @@ public sealed class PuzzleDungeonTests
         CampaignState reloaded = SaveFile.Read(Encoding.UTF8.GetBytes(savedJson), "plate-save.json", set, loadErrors)!;
         Assert.Empty(loadErrors);
         CampaignRunner resumed = new(set.Rules!, reloaded);
-        Assert.True(resumed.ActiveWeightedPlates().Single().Pressed);
+        Assert.True(resumed.Puzzles.ActiveWeightedPlates().Single().Pressed);
 
         // Return to [1, 0], take the rock back, step west -> plate releases and grate closes!
         resumed.Execute("west", DeterministicRandom.Shared);
         resumed.Execute("west", DeterministicRandom.Shared);
         resumed.Execute("take rock", DeterministicRandom.Shared);
         resumed.Execute("west", DeterministicRandom.Shared);
-        Assert.False(resumed.ActiveWeightedPlates().Single().Pressed);
+        Assert.False(resumed.Puzzles.ActiveWeightedPlates().Single().Pressed);
         Assert.Equal(Edge.Door, resumed.PlayerMap(resumed.State.Area).EdgeOf(2, 0, Facing.East));
 
         // Now throw the rock from [0, 0] facing east -> lands past plate at [2, 0] (stopped by closed grate!), wait: throw onto plate at [1, 0] from [1, 1] facing north!
@@ -512,8 +512,8 @@ public sealed class PuzzleDungeonTests
         Assert.Equal((1, 1), (resumed.State.X, resumed.State.Y));
         resumed.Execute("throw 1 rock north", DeterministicRandom.Shared);
         // [1, 1] -> [1, 0] -> north wall blocks further flight, so rock lands right on the plate at [1, 0]!
-        Assert.Single(resumed.FloorItemsAt(resumed.State.Area, 1, 0), s => s.Copy.Item.Id == "rock");
-        Assert.True(resumed.ActiveWeightedPlates().Single().Pressed);
+        Assert.Single(resumed.Puzzles.FloorItemsAt(resumed.State.Area, 1, 0), s => s.Copy.Item.Id == "rock");
+        Assert.True(resumed.Puzzles.ActiveWeightedPlates().Single().Pressed);
         Assert.Equal(Edge.Open, resumed.PlayerMap(resumed.State.Area).EdgeOf(2, 0, Facing.East));
     }
 
@@ -612,7 +612,7 @@ public sealed class PuzzleDungeonTests
         Assert.Contains(throwFacts.OfType<TextFact>(), t => t.Text.Contains("plunges down an open pit", StringComparison.Ordinal));
         Assert.True(runner.State.Variables["lower_plate_pressed"].Boolean);
         Definition lowerArea = set.Rules!.Find(DefinitionTypes.Area, "puz-camp:lower", out _)!;
-        Assert.Single(runner.FloorItemsAt(lowerArea, 1, 0), s => s.Copy.Item.Id == "rock");
+        Assert.Single(runner.Puzzles.FloorItemsAt(lowerArea, 1, 0), s => s.Copy.Item.Id == "rock");
 
         // Close pit via area var, walk across [1, 0] safely, and test illusory wall between [1, 0] and [2, 0]!
         runner.State.ValuesFor(runner.State.Area)["pit_open"] = Value.Of(false);
@@ -907,7 +907,7 @@ public sealed class PuzzleDungeonTests
         // Throwing rock down the pit onto lower[1, 0] must evaluate lower's `area.var.enabled` (true) and `area.var.plate_hits` (1 -> 2)!
         IReadOnlyList<PlayFact> throwFacts = runner.Execute("throw 1 rock east", DeterministicRandom.Shared);
         Assert.Contains(throwFacts.OfType<TextFact>(), t => t.Text.Contains("Lower guarded plate sinks", StringComparison.Ordinal));
-        Assert.True(runner.ActiveWeightedPlates(lower).Single().Pressed);
+        Assert.True(runner.Puzzles.ActiveWeightedPlates(lower).Single().Pressed);
         Assert.Equal(2, runner.State.ValuesFor(lower)["plate_hits"].Number);
         Assert.Equal(10, runner.State.ValuesFor(upper)["plate_hits"].Number);
 
@@ -916,7 +916,7 @@ public sealed class PuzzleDungeonTests
         IReadOnlyList<PlayFact> dropFacts = runner.Execute("east", DeterministicRandom.Shared);
         Assert.Contains(dropFacts.OfType<TextFact>(), t => t.Text.Contains("Upper plate releases", StringComparison.Ordinal));
         Assert.Equal("lower", runner.State.Area.Id);
-        Assert.False(runner.ActiveWeightedPlates(upper).Single().Pressed);
+        Assert.False(runner.Puzzles.ActiveWeightedPlates(upper).Single().Pressed);
         Assert.Equal(15, runner.State.ValuesFor(upper)["plate_hits"].Number);
         Assert.Equal(2, runner.State.ValuesFor(lower)["plate_hits"].Number);
     }

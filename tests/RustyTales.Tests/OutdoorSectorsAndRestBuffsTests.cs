@@ -1,3 +1,4 @@
+using RustyTales.Core.Domains;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
@@ -428,18 +429,18 @@ public sealed class OutdoorSectorsAndRestBuffsTests
         CampaignRunner runner = Start(set);
 
         // 1. EvaluateSky returns day, dusk, and night zenith + horizon colors dynamically.
-        AreaSky daySky = runner.EvaluateSky();
+        AreaSky daySky = runner.Lighting.EvaluateSky();
         Assert.True(daySky.HasSky);
         Assert.Equal("#5ca4e8", daySky.Color);
         Assert.Equal("#c8e4ff", daySky.Horizon);
 
         runner.State.Variables["time_of_day"] = Value.Of("dusk");
-        AreaSky duskSky = runner.EvaluateSky();
+        AreaSky duskSky = runner.Lighting.EvaluateSky();
         Assert.Equal("#503060", duskSky.Color);
         Assert.Equal("#e08848", duskSky.Horizon);
 
         runner.State.Variables["time_of_day"] = Value.Of("night");
-        AreaSky nightSky = runner.EvaluateSky();
+        AreaSky nightSky = runner.Lighting.EvaluateSky();
         Assert.Equal("#0c1430", nightSky.Color);
         Assert.Equal("#1d2c58", nightSky.Horizon);
 
@@ -773,7 +774,7 @@ public sealed class OutdoorSectorsAndRestBuffsTests
         (int Width, int Height) sheetSize = rules.ImageSizes[sheet];
 
         // Before either guard flips: both G (1,0) and W (2,1) are impassable opaque blocks -> 2 extruded 1x1 pillars (10 quads = 60 indices).
-        IReadOnlyDictionary<char, bool>? passBefore = runner.ResolveDynamicTilePassability(area);
+        IReadOnlyDictionary<char, bool>? passBefore = runner.Lighting.ResolveDynamicTilePassability(area);
         Assert.NotNull(passBefore);
         Assert.False(passBefore!['G']);
         Assert.False(passBefore['W']);
@@ -786,7 +787,7 @@ public sealed class OutdoorSectorsAndRestBuffsTests
 
         // Flip gate_open only (no open_cells override): G stops extruding, W still extrudes (5 quads = 30 indices), cache key invalidates.
         runner.State.Variables["gate_open"] = Value.Of(true);
-        IReadOnlyDictionary<char, bool>? passMid = runner.ResolveDynamicTilePassability(area);
+        IReadOnlyDictionary<char, bool>? passMid = runner.Lighting.ResolveDynamicTilePassability(area);
         Assert.NotNull(passMid);
         Assert.True(passMid!['G']);
         Assert.False(passMid['W']);
@@ -797,7 +798,7 @@ public sealed class OutdoorSectorsAndRestBuffsTests
 
         // Flip ward_dispelled as well: both G and W are now passable -> zero walls extruded, cache key invalidates again.
         runner.State.Variables["ward_dispelled"] = Value.Of(true);
-        IReadOnlyDictionary<char, bool>? passAfter = runner.ResolveDynamicTilePassability(area);
+        IReadOnlyDictionary<char, bool>? passAfter = runner.Lighting.ResolveDynamicTilePassability(area);
         Assert.NotNull(passAfter);
         Assert.True(passAfter!['G']);
         Assert.True(passAfter['W']);

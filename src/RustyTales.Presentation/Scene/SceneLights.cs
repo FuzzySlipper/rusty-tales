@@ -1,3 +1,4 @@
+using RustyTales.Core.Domains;
 using System.Numerics;
 using System.Text.Json;
 using Rusty.Engine;

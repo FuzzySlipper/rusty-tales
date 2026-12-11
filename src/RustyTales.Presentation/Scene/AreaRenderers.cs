@@ -1,3 +1,4 @@
+using RustyTales.Core.Domains;
 using System.Numerics;
 using System.Text.Json;
 using Rusty.Engine;
@@ -232,8 +233,8 @@ public sealed class TilemapAreaRenderer : IAreaRenderer
         ModuleSet set = scene.Set;
         CampaignRunner runner = scene.Runner;
         Definition area = scene.Area;
-        IReadOnlyDictionary<char, int>? frameOverrides = runner.ResolveDynamicTileFrames(area);
-        IReadOnlyDictionary<char, bool>? passabilityOverrides = runner.ResolveDynamicTilePassability(area);
+        IReadOnlyDictionary<char, int>? frameOverrides = runner.Lighting.ResolveDynamicTileFrames(area);
+        IReadOnlyDictionary<char, bool>? passabilityOverrides = runner.Lighting.ResolveDynamicTilePassability(area);
         HashSet<(int X, int Y)>? opened = AreaMaterials.CellsIn(runner.State.OpenedCells, area);
         HashSet<(int X, int Y)>? closed = AreaMaterials.CellsIn(runner.State.ClosedCells, area);
         HashSet<(int X, int Y)>? pits = AreaMaterials.PitCells(runner, area);
@@ -375,7 +376,7 @@ internal static class AreaMaterials
 
     public static HashSet<(int X, int Y)>? PitCells(CampaignRunner runner, Definition area)
     {
-        IReadOnlyList<ActivePitInfo> pits = runner.ActivePitsInArea(area);
+        IReadOnlyList<ActivePitInfo> pits = runner.Puzzles.ActivePitsInArea(area);
         return pits.Count > 0 ? pits.Select(p => (p.X, p.Y)).ToHashSet() : null;
     }
 

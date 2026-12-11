@@ -271,7 +271,7 @@ public sealed partial class CampaignRunner
 
         JsonElement entry = area.Json.GetProperty("entries").GetProperty(campaign.Json.GetProperty("start").GetProperty("entry").GetString()!);
         PlaceAt(state, area, entry);
-        SeedFloorItems(rules, state);
+        Puzzles.SeedFloorItems(rules, state);
         return state;
     }
 
@@ -312,7 +312,7 @@ public sealed partial class CampaignRunner
         {
             List<PlayFact> facts = [];
             RunChain(evt, dice, facts);
-            RecordExploredCells();
+            Lighting.RecordExploredCells();
             return facts;
         });
     }
@@ -443,15 +443,15 @@ public sealed partial class CampaignRunner
     {
         SnapScheduledActors(_state.Area);
         InitializeHostileActors(_state.Area, dice);
-        RecordExploredCells();
+        Lighting.RecordExploredCells();
         List<PlayFact> facts = [new ArrivedFact(_state.Area.Name, _state.X, _state.Y, _state.Facing)];
         if (_state.Campaign.Json.TryGetProperty("intro", out _))
         {
             RunChain(_rules.Reference(_state.Campaign, "$.intro"), dice, facts);
         }
 
-        SyncWeightedTriggers(_state.Area, dice, facts);
-        RecordExploredCells();
+        Puzzles.SyncWeightedTriggers(_state.Area, dice, facts);
+        Lighting.RecordExploredCells();
         return facts;
     }
 
@@ -704,7 +704,7 @@ public sealed partial class CampaignRunner
 
                     if (words.Length is 1 or 2)
                     {
-                        Open(words[0], words.Length == 2 ? words[1] : null, dice, facts);
+                        Doors.Open(words[0], words.Length == 2 ? words[1] : null, dice, facts);
                     }
                     else
                     {
@@ -743,11 +743,11 @@ public sealed partial class CampaignRunner
                 case "drop" when words.Length >= 2:
                     if (words.Length >= 3 && TryResolveMemberToken(_state.Party, words[1], out int dropMember))
                     {
-                        DropItem(dropMember, string.Join(" ", words[2..]), dice, facts);
+                        Puzzles.DropItem(dropMember, string.Join(" ", words[2..]), dice, facts);
                     }
                     else
                     {
-                        DropItem(null, string.Join(" ", words[1..]), dice, facts);
+                        Puzzles.DropItem(null, string.Join(" ", words[1..]), dice, facts);
                     }
 
                     break;
@@ -760,19 +760,19 @@ public sealed partial class CampaignRunner
 
                     if (words.Length == 1)
                     {
-                        TakeItem(null, null, dice, facts);
+                        Puzzles.TakeItem(null, null, dice, facts);
                     }
                     else if (words.Length == 2 && TryResolveMemberToken(_state.Party, words[1], out int takeOnlyMember))
                     {
-                        TakeItem(takeOnlyMember, null, dice, facts);
+                        Puzzles.TakeItem(takeOnlyMember, null, dice, facts);
                     }
                     else if (words.Length >= 3 && TryResolveMemberToken(_state.Party, words[1], out int takeMember))
                     {
-                        TakeItem(takeMember, string.Join(" ", words[2..]), dice, facts);
+                        Puzzles.TakeItem(takeMember, string.Join(" ", words[2..]), dice, facts);
                     }
                     else
                     {
-                        TakeItem(null, string.Join(" ", words[1..]), dice, facts);
+                        Puzzles.TakeItem(null, string.Join(" ", words[1..]), dice, facts);
                     }
 
                     break;
@@ -788,20 +788,20 @@ public sealed partial class CampaignRunner
                     {
                         if (words.Length >= 4 && Facings.TryParse(words[^1].ToLowerInvariant(), out _))
                         {
-                            ThrowItem(throwMember, string.Join(" ", words[2..^1]), words[^1].ToLowerInvariant(), dice, facts);
+                            Puzzles.ThrowItem(throwMember, string.Join(" ", words[2..^1]), words[^1].ToLowerInvariant(), dice, facts);
                         }
                         else
                         {
-                            ThrowItem(throwMember, string.Join(" ", words[2..]), null, dice, facts);
+                            Puzzles.ThrowItem(throwMember, string.Join(" ", words[2..]), null, dice, facts);
                         }
                     }
                     else if (words.Length >= 3 && Facings.TryParse(words[^1].ToLowerInvariant(), out _))
                     {
-                        ThrowItem(null, string.Join(" ", words[1..^1]), words[^1].ToLowerInvariant(), dice, facts);
+                        Puzzles.ThrowItem(null, string.Join(" ", words[1..^1]), words[^1].ToLowerInvariant(), dice, facts);
                     }
                     else
                     {
-                        ThrowItem(null, string.Join(" ", words[1..]), null, dice, facts);
+                        Puzzles.ThrowItem(null, string.Join(" ", words[1..]), null, dice, facts);
                     }
 
                     EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
@@ -940,13 +940,13 @@ public sealed partial class CampaignRunner
 
                     break;
                 case "map" when words.Length == 1:
-                    if (RenderPlayerTerrainMap() is PlayerTerrainMap terrainMap)
+                    if (Lighting.RenderPlayerTerrainMap() is PlayerTerrainMap terrainMap)
                     {
                         facts.Add(new TextFact(terrainMap.FormatText()));
                     }
                     else
                     {
-                        string renderedMap = RenderPlayerMap();
+                        string renderedMap = Lighting.RenderPlayerMap();
                         facts.Add(new TextFact(string.IsNullOrEmpty(renderedMap) ? "It is too dark to read the map." : renderedMap.TrimEnd('\n')));
                     }
 
@@ -1048,7 +1048,7 @@ public sealed partial class CampaignRunner
             EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
         }
 
-        RecordExploredCells();
+        Lighting.RecordExploredCells();
         return facts;
     }
 
@@ -1148,7 +1148,7 @@ public sealed partial class CampaignRunner
         AreaMap map = Map(area);
         Edge raw = map.EdgeOf(_state.X, _state.Y, direction);
         Edge edge = AreaMap.EffectiveEdge(EdgeFor(map, _state.X, _state.Y, direction), direction);
-        if (raw == Edge.Door && edge == Edge.Door && !Open(direction, "move", dice, facts))
+        if (raw == Edge.Door && edge == Edge.Door && !Doors.Open(direction, "move", dice, facts))
         {
             return;
         }
@@ -1260,7 +1260,7 @@ public sealed partial class CampaignRunner
 
     private void CompleteMovementStep(DiceRoller dice, List<PlayFact> facts)
     {
-        RecordExploredCells();
+        Lighting.RecordExploredCells();
         IReadOnlyList<StrandedCharacter> strandedHere = StrandedHere();
         if (strandedHere.Count > 0)
         {
@@ -1282,9 +1282,9 @@ public sealed partial class CampaignRunner
         Definition beforeStepArea = _state.Area;
         int beforeStepX = _state.X;
         int beforeStepY = _state.Y;
-        SyncWeightedTriggers(beforeStepArea, dice, facts);
+        Puzzles.SyncWeightedTriggers(beforeStepArea, dice, facts);
         bool steppedAway = _state.Area != beforeStepArea || _state.X != beforeStepX || _state.Y != beforeStepY;
-        bool fellInPit = !steppedAway && !_state.Ended && !IsAwaitingInput() && TryTriggerCellPit(dice, facts);
+        bool fellInPit = !steppedAway && !_state.Ended && !IsAwaitingInput() && Puzzles.TryTriggerCellPit(dice, facts);
         steppedAway = steppedAway || fellInPit || _state.Area != beforeStepArea || _state.X != beforeStepX || _state.Y != beforeStepY;
         if (!steppedAway)
         {
@@ -1339,7 +1339,7 @@ public sealed partial class CampaignRunner
             || OpenGate() is not null;
     }
 
-    private bool IsTilemapCellConditional(Definition area, int x, int y)
+    internal bool IsTilemapCellConditional(Definition area, int x, int y)
     {
         if (!_rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap)
             || !tilemap.Tileset.HasConditionalPassability
@@ -1360,7 +1360,7 @@ public sealed partial class CampaignRunner
         return false;
     }
 
-    private bool IsTilemapCellPassableWithoutOverrides(Definition area, int x, int y)
+    internal bool IsTilemapCellPassableWithoutOverrides(Definition area, int x, int y)
     {
         if (!_rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap))
         {
@@ -1393,7 +1393,7 @@ public sealed partial class CampaignRunner
         return true;
     }
 
-    private bool IsTilemapCellPassable(Definition area, ResolvedTilemap tilemap, int x, int y, out TileGlyph? blockingGlyph)
+    internal bool IsTilemapCellPassable(Definition area, ResolvedTilemap tilemap, int x, int y, out TileGlyph? blockingGlyph)
     {
         blockingGlyph = null;
         if (x < 0 || y < 0 || x >= tilemap.Width || y >= tilemap.Height)
@@ -1570,7 +1570,7 @@ public sealed partial class CampaignRunner
         return [(_state.Party[member - 1], member)];
     }
 
-    private void ClearPresentation()
+    internal void ClearPresentation()
     {
         _state.Picture = null;
         _state.ViewEvent = null;
@@ -1878,7 +1878,7 @@ public sealed partial class CampaignRunner
                 facts.Add(new VariableFact(variable.Id, value));
                 return Next(evt, "$.next");
             case "open":
-                OpenByEvent(evt, json.GetProperty("door").GetString()!, facts);
+                Doors.OpenByEvent(evt, json.GetProperty("door").GetString()!, facts);
                 return Next(evt, "$.next");
             case "move_actor":
                 return MoveActorByEvent(evt);
@@ -1913,10 +1913,10 @@ public sealed partial class CampaignRunner
                     DispelAntiMagicConditions(facts);
                 }
 
-                SyncWeightedTriggers(previousArea, dice, facts);
+                Puzzles.SyncWeightedTriggers(previousArea, dice, facts);
                 if (_state.Area != previousArea)
                 {
-                    SyncWeightedTriggers(_state.Area, dice, facts);
+                    Puzzles.SyncWeightedTriggers(_state.Area, dice, facts);
                 }
 
                 return Next(evt, "$.next");
@@ -2968,11 +2968,11 @@ public sealed partial class CampaignRunner
             sides.Add($"Stranded here: {string.Join(", ", stranded.Select(entry => entry.Character.Name))} (use recover)");
         }
 
-        AreaLighting lighting = EvaluateLighting();
-        AreaMapVisibility mapVisibility = EvaluateMapVisibility(_state.Area, lighting);
+        AreaLighting lighting = Lighting.EvaluateLighting();
+        AreaMapVisibility mapVisibility = Lighting.EvaluateMapVisibility(_state.Area, lighting);
         List<(ActiveActor Actor, Facing Direction)> nearbyActors = AdjacentActors()
             .Where(entry => entry.Actor.Event is not null
-                && IsCellVisible(entry.Actor.X, entry.Actor.Y, lighting)
+                && Lighting.IsCellVisible(entry.Actor.X, entry.Actor.Y, lighting)
                 && mapVisibility.IsVisible(entry.Actor.X, entry.Actor.Y))
             .ToList();
         if (nearbyActors.Count > 0)
@@ -2998,7 +2998,7 @@ public sealed partial class CampaignRunner
             sides.Add($"Objects: {string.Join("; ", objectsHere.Select(o => o.Verbs.Count > 0 ? $"{o.Name} ({string.Join(", ", o.Verbs.Select(v => v.Verb).Distinct())})" : o.Name))}");
         }
 
-        IReadOnlyList<FloorItem> floorItemsHere = FloorItemsAt(_state.Area, _state.X, _state.Y);
+        IReadOnlyList<FloorItem> floorItemsHere = Puzzles.FloorItemsAt(_state.Area, _state.X, _state.Y);
         if (floorItemsHere.Count > 0)
         {
             sides.Add($"On the floor: {string.Join(", ", floorItemsHere.Select(s => s.Count > 1 ? $"{s.Copy.DisplayName} x{s.Count}" : s.Copy.DisplayName))} (use take)");
@@ -3022,33 +3022,33 @@ public sealed partial class CampaignRunner
             return;
         }
 
-        AreaLighting lighting = EvaluateLighting();
-        AreaMapVisibility mapVisibility = EvaluateMapVisibility(_state.Area, lighting);
+        AreaLighting lighting = Lighting.EvaluateLighting();
+        AreaMapVisibility mapVisibility = Lighting.EvaluateMapVisibility(_state.Area, lighting);
         if (!mapVisibility.IsExplored(x, y))
         {
             facts.Add(new TextFact($"[{x}, {y}] is shrouded in fog of war (unseen)."));
             return;
         }
 
-        if (!mapVisibility.IsVisible(x, y) || !IsCellVisible(x, y, lighting))
+        if (!mapVisibility.IsVisible(x, y) || !Lighting.IsCellVisible(x, y, lighting))
         {
             facts.Add(new TextFact($"[{x}, {y}] is explored, but not currently in sight."));
             return;
         }
 
         List<string> extras = [];
-        IReadOnlyList<FloorItem> floorHere = FloorItemsAt(_state.Area, x, y);
+        IReadOnlyList<FloorItem> floorHere = Puzzles.FloorItemsAt(_state.Area, x, y);
         if (floorHere.Count > 0)
         {
             extras.Add($"floor items: {string.Join(", ", floorHere.Select(s => s.Count > 1 ? $"{s.Copy.DisplayName} x{s.Count}" : s.Copy.DisplayName))}");
         }
 
-        if (ActivePitAt(_state.Area, x, y) is ActivePitInfo pitHere)
+        if (Puzzles.ActivePitAt(_state.Area, x, y) is ActivePitInfo pitHere)
         {
             extras.Add($"open pit to {pitHere.TargetArea.Name}");
         }
 
-        WeightedPlateInfo? plateHere = ActiveWeightedPlates(_state.Area).FirstOrDefault(p => p.X == x && p.Y == y);
+        WeightedPlateInfo? plateHere = Puzzles.ActiveWeightedPlates(_state.Area).FirstOrDefault(p => p.X == x && p.Y == y);
         if (plateHere is not null)
         {
             extras.Add(plateHere.Pressed ? "pressure plate (depressed)" : "pressure plate");
@@ -3072,7 +3072,7 @@ public sealed partial class CampaignRunner
             if (_rules.AreaTilemaps.TryGetValue(_state.Area, out ResolvedTilemap? inspectTilemap))
             {
                 bool passable = IsTilemapCellPassable(_state.Area, inspectTilemap, x, y, out TileGlyph? blocker);
-                TileGlyph? topGlyph = TopTileGlyphAt(inspectTilemap, x, y);
+                TileGlyph? topGlyph = Lighting.TopTileGlyphAt(inspectTilemap, x, y);
                 if (!passable)
                 {
                     string blockedName = blocker?.Name ?? topGlyph?.Name ?? "blocked";
@@ -3147,7 +3147,7 @@ public sealed partial class CampaignRunner
         });
     }
 
-    private Edge EdgeFor(AreaMap map, int x, int y, Facing facing)
+    internal Edge EdgeFor(AreaMap map, int x, int y, Facing facing)
     {
         Edge edge = map.EdgeOf(x, y, facing);
         string key = _state.EdgeKey(_state.Area, new AreaEdge(x, y, facing));
@@ -3221,7 +3221,7 @@ public sealed partial class CampaignRunner
         facts.Add(result);
     }
 
-    private bool CharacterCheck(Definition check, Character character, Evaluator evaluator, DiceRoller dice, List<PlayFact> facts)
+    internal bool CharacterCheck(Definition check, Character character, Evaluator evaluator, DiceRoller dice, List<PlayFact> facts)
     {
         CheckResult result = Located(check, "$", () => evaluator.Check(check, character.ToCreature(), null));
         if (check.Json.TryGetProperty("skill", out JsonElement skill))
@@ -3303,7 +3303,7 @@ public sealed partial class CampaignRunner
 
     private static string Fact(decimal value) => value.ToString("0.############", System.Globalization.CultureInfo.InvariantCulture);
 
-    private Value Evaluate(Definition owner, string path, DiceRoller? dice, Definition? scopeArea = null)
+    internal Value Evaluate(Definition owner, string path, DiceRoller? dice, Definition? scopeArea = null)
     {
         Evaluator evaluator = new(_rules, dice);
         Definition area = scopeArea ?? (owner.Type == DefinitionTypes.Area ? owner : _state.Area);
@@ -3315,7 +3315,7 @@ public sealed partial class CampaignRunner
         return owner.Json.TryGetProperty(path[2..], out _) ? _rules.Reference(owner, path) : null;
     }
 
-    private (JsonElement Cell, int Index)? CellOf(Definition area, int x, int y)
+    internal (JsonElement Cell, int Index)? CellOf(Definition area, int x, int y)
     {
         if (!area.Json.TryGetProperty("cells", out JsonElement cells))
         {

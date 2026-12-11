@@ -301,7 +301,7 @@ public sealed partial class CampaignRunner
     /// currently active slot's anchor cell upon area entry, avoiding any off-screen simulation.
     /// Non-scheduled actors (such as parked vehicles placed by <c>move_actor</c>) are left untouched.
     /// </summary>
-    private void SnapScheduledActors(Definition area)
+    internal void SnapScheduledActors(Definition area)
     {
         IReadOnlyList<ActiveActor> actors = ActorsInArea(area);
         if (actors.Count == 0)

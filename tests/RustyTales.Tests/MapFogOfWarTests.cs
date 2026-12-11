@@ -1,3 +1,4 @@
+using RustyTales.Core.Domains;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
@@ -294,7 +295,7 @@ public sealed class MapFogOfWarTests
         CampaignRunner runner = Start(set);
 
         // 1. At start (0,0) with light_radius=1: (0,0) and (1,0) are visible & explored; (2,0) and cells behind closed door are unseen.
-        AreaMapVisibility initial = runner.EvaluateMapVisibility();
+        AreaMapVisibility initial = runner.Lighting.EvaluateMapVisibility();
         Assert.True(initial.Enabled);
         Assert.True(initial.IsVisible(0, 0));
         Assert.True(initial.IsVisible(1, 0));
@@ -302,24 +303,24 @@ public sealed class MapFogOfWarTests
         Assert.False(initial.IsExplored(2, 0));
         Assert.False(initial.IsExplored(3, 0));
         // Unseen door/rooms are NOT leaked in the FoW-filtered player map.
-        string initialMap = runner.RenderPlayerMap(initial);
+        string initialMap = runner.Lighting.RenderPlayerMap(initial);
         Assert.DoesNotContain("D", initialMap, StringComparison.Ordinal);
 
         // 2. Casting Light expands torch_radius to 4: (2,0) becomes visible, while (3,0) beyond closed door remains unseen!
         runner.Execute("cast 1 light", DeterministicRandom.Shared);
-        AreaMapVisibility lit = runner.EvaluateMapVisibility();
+        AreaMapVisibility lit = runner.Lighting.EvaluateMapVisibility();
         Assert.True(lit.IsVisible(2, 0));
         Assert.True(lit.IsExplored(2, 0));
         Assert.False(lit.IsVisible(3, 0));
         Assert.False(lit.IsExplored(3, 0));
-        Assert.Contains("D", runner.RenderPlayerMap(lit), StringComparison.Ordinal);
+        Assert.Contains("D", runner.Lighting.RenderPlayerMap(lit), StringComparison.Ordinal);
 
         // 3. Walk to (2,0) and unlock/open the east door: immediately reveals (3,0), (4,0), (5,0) beyond the doorway!
         runner.Execute("east", DeterministicRandom.Shared);
         runner.Execute("east", DeterministicRandom.Shared);
-        Assert.False(runner.EvaluateMapVisibility().IsExplored(4, 0));
+        Assert.False(runner.Lighting.EvaluateMapVisibility().IsExplored(4, 0));
         runner.Execute("open east", DeterministicRandom.Shared);
-        AreaMapVisibility opened = runner.EvaluateMapVisibility();
+        AreaMapVisibility opened = runner.Lighting.EvaluateMapVisibility();
         Assert.True(opened.IsVisible(3, 0));
         Assert.True(opened.IsVisible(5, 0));
         Assert.True(opened.IsExplored(5, 0));
@@ -328,7 +329,7 @@ public sealed class MapFogOfWarTests
         runner.Execute("east", DeterministicRandom.Shared);
         runner.Execute("east", DeterministicRandom.Shared);
         runner.Execute("east", DeterministicRandom.Shared);
-        AreaMapVisibility farEast = runner.EvaluateMapVisibility();
+        AreaMapVisibility farEast = runner.Lighting.EvaluateMapVisibility();
         Assert.True(farEast.IsVisible(5, 0));
         Assert.False(farEast.IsVisible(0, 0));
         Assert.True(farEast.IsExplored(0, 0));
@@ -339,7 +340,7 @@ public sealed class MapFogOfWarTests
 
         // 5. Save & load round-trip preserves ExploredCells verbatim (including across areas).
         runner.Execute("act visit_plains", DeterministicRandom.Shared);
-        AreaMapVisibility plainsVis = runner.EvaluateMapVisibility();
+        AreaMapVisibility plainsVis = runner.Lighting.EvaluateMapVisibility();
         Assert.True(plainsVis.IsVisible(0, 1));
         Assert.True(plainsVis.IsVisible(2, 1)); // facing cliff face is visible
         Assert.False(plainsVis.IsVisible(3, 1)); // behind cliff is blocked by blocks_sight!
@@ -355,12 +356,12 @@ public sealed class MapFogOfWarTests
         Definition cryptArea = set.Rules!.Find(DefinitionTypes.Area, "fow-camp:torch_crypt", out _)!;
         Assert.Contains((0, 0), resumed.State.ExploredCellsIn(cryptArea));
         Assert.Contains((5, 0), resumed.State.ExploredCellsIn(cryptArea));
-        Assert.True(resumed.EvaluateMapVisibility().IsExplored(0, 1));
-        Assert.False(resumed.EvaluateMapVisibility().IsExplored(3, 1));
+        Assert.True(resumed.Lighting.EvaluateMapVisibility().IsExplored(0, 1));
+        Assert.False(resumed.Lighting.EvaluateMapVisibility().IsExplored(3, 1));
 
         // 6. Area with fog_of_war: "none" disables FoW and reveals the entire map immediately.
         resumed.Execute("act visit_town", DeterministicRandom.Shared);
-        AreaMapVisibility townVis = resumed.EvaluateMapVisibility();
+        AreaMapVisibility townVis = resumed.Lighting.EvaluateMapVisibility();
         Assert.False(townVis.Enabled);
         Assert.True(townVis.IsVisible(2, 1));
         Assert.True(townVis.IsExplored(2, 1));
@@ -614,7 +615,7 @@ public sealed class MapFogOfWarTests
         CampaignRunner runner = Start(set);
 
         // 1. At [0, 0] with sight_radius: 1, [2, 0] is unseen -> neither `look` nor `cast 1 peer` (locate:true) discloses Hall Goblin!
-        Assert.False(runner.EvaluateMapVisibility().IsVisible(2, 0));
+        Assert.False(runner.Lighting.EvaluateMapVisibility().IsVisible(2, 0));
         Assert.Empty(runner.VisibleHostiles());
 
         LookFact hiddenLook = Assert.Single(runner.Execute("look", DeterministicRandom.Shared).OfType<LookFact>());
@@ -625,7 +626,7 @@ public sealed class MapFogOfWarTests
 
         // 2. Step east to [1, 0]: [2, 0] is now within sight_radius 1 -> both `look` and `cast 1 peer` disclose Hall Goblin!
         runner.Execute("east", DeterministicRandom.Shared);
-        Assert.True(runner.EvaluateMapVisibility().IsVisible(2, 0));
+        Assert.True(runner.Lighting.EvaluateMapVisibility().IsVisible(2, 0));
         Assert.Single(runner.VisibleHostiles());
 
         LookFact visibleLook = Assert.Single(runner.Execute("look", DeterministicRandom.Shared).OfType<LookFact>());
@@ -636,7 +637,7 @@ public sealed class MapFogOfWarTests
 
         // 3. Step back west to [0, 0]: [2, 0] is now explored ('e') but NOT currently visible ('v') -> hostile omitted again!
         runner.Execute("west", DeterministicRandom.Shared);
-        AreaMapVisibility backVis = runner.EvaluateMapVisibility();
+        AreaMapVisibility backVis = runner.Lighting.EvaluateMapVisibility();
         Assert.True(backVis.IsExplored(2, 0));
         Assert.False(backVis.IsVisible(2, 0));
         Assert.Empty(runner.VisibleHostiles());

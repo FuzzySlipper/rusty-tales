@@ -1,3 +1,4 @@
+using RustyTales.Core.Domains;
 using System.Text.Json;
 using Rusty.Engine;
 using Rusty.Engine.Testing;
@@ -40,7 +41,7 @@ public sealed class SoloPlayPolishTests
             CampaignState state = runner.State;
             RuleSet rules = session.Set!.Rules!;
 
-            PlayerTerrainMap? terrain = runner.RenderPlayerTerrainMap();
+            PlayerTerrainMap? terrain = runner.Lighting.RenderPlayerTerrainMap();
             Assert.NotNull(terrain);
             Assert.Equal('@', terrain!.Rows[state.Y][state.X]);
             Assert.Contains("@", terrain.Legend.Keys);
@@ -62,7 +63,7 @@ public sealed class SoloPlayPolishTests
 
             // Find one visible impassable tile and one visible passable tile to verify `inspect` wording.
             ResolvedTilemap tilemap = rules.AreaTilemaps[state.Area];
-            AreaMapVisibility vis = runner.EvaluateMapVisibility(state.Area);
+            AreaMapVisibility vis = runner.Lighting.EvaluateMapVisibility(state.Area);
             (int X, int Y)? blockedCell = null;
             (int X, int Y)? openCell = null;
             for (int y = 0; y < tilemap.Height; y++)

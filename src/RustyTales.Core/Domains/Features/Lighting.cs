@@ -1,8 +1,10 @@
+using RustyTales.Core.Rules;
+using RustyTales.Core.Campaigns;
 using System.Text.Json;
 using RustyTales.Core.Definitions;
 using RustyTales.Kernel.Grids;
 
-namespace RustyTales.Core.Campaigns;
+namespace RustyTales.Core.Domains;
 
 /// <summary>Evaluated lighting and overhead visibility state for an area.</summary>
 public sealed record AreaLighting(
@@ -92,15 +94,20 @@ public sealed record PlayerTerrainMap(
     }
 }
 
-public sealed partial class CampaignRunner
+/// <summary>Sight and light in an area: sky, lighting, line of sight, fog of war, the player's map and dynamic tiles.</summary>
+public sealed class Lighting(CampaignRunner runner)
 {
+    private CampaignState State => runner.State;
+
+    private RuleSet Rules => runner.Rules;
+
     private const int DefaultFirstPersonSightRadius = 5;
     private const int DefaultOverheadSightRadius = 6;
     private static readonly IReadOnlySet<(int X, int Y)> EmptyCells = new HashSet<(int X, int Y)>();
     /// <summary>Evaluates <c>area.sky</c> (default zenith/horizon colors plus conditional <c>when</c> overrides).</summary>
     public AreaSky EvaluateSky(Definition? area = null)
     {
-        Definition targetArea = area ?? _state.Area;
+        Definition targetArea = area ?? State.Area;
         if (!targetArea.Json.TryGetProperty("sky", out JsonElement sky))
         {
             return new AreaSky(false, null, null);
@@ -113,7 +120,7 @@ public sealed partial class CampaignRunner
             int index = 0;
             foreach (JsonElement entry in overrides.EnumerateArray())
             {
-                if (IsTrue(targetArea, $"$.sky.when[{index}].when"))
+                if (runner.IsTrue(targetArea, $"$.sky.when[{index}].when"))
                 {
                     color = entry.GetProperty("color").GetString()!;
                     horizon = entry.TryGetProperty("horizon", out JsonElement overrideHorizon)
@@ -144,8 +151,8 @@ public sealed partial class CampaignRunner
     /// </summary>
     public AreaLighting EvaluateLighting(Definition? area = null)
     {
-        Definition targetArea = area ?? _state.Area;
-        bool hasTorch = HasPartyTag("light");
+        Definition targetArea = area ?? State.Area;
+        bool hasTorch = runner.HasPartyTag("light");
         if (!targetArea.Json.TryGetProperty("lighting", out JsonElement lighting))
         {
             return new AreaLighting(
@@ -161,7 +168,7 @@ public sealed partial class CampaignRunner
         float ambient = 1f;
         if (lighting.TryGetProperty("ambient", out _))
         {
-            decimal rawAmbient = Evaluate(targetArea, "$.lighting.ambient", null).Number;
+            decimal rawAmbient = runner.Evaluate(targetArea, "$.lighting.ambient", null).Number;
             ambient = Math.Clamp((float)rawAmbient, 0f, 1f);
         }
 
@@ -172,7 +179,7 @@ public sealed partial class CampaignRunner
             foreach (JsonElement entry in tints.EnumerateArray())
             {
                 string path = $"$.lighting.tint[{index}]";
-                if (!entry.TryGetProperty("when", out _) || IsTrue(targetArea, $"{path}.when"))
+                if (!entry.TryGetProperty("when", out _) || runner.IsTrue(targetArea, $"{path}.when"))
                 {
                     tint = entry.GetProperty("color").GetString();
                     break;
@@ -185,18 +192,18 @@ public sealed partial class CampaignRunner
         int effectiveRadius = 0;
         if (hasTorch && lighting.TryGetProperty("torch_radius", out _))
         {
-            decimal rawTorch = Evaluate(targetArea, "$.lighting.torch_radius", null).Number;
+            decimal rawTorch = runner.Evaluate(targetArea, "$.lighting.torch_radius", null).Number;
             effectiveRadius = Math.Max(0, (int)Math.Round(rawTorch, MidpointRounding.AwayFromZero));
         }
         else if (lighting.TryGetProperty("light_radius", out _))
         {
-            decimal rawLight = Evaluate(targetArea, "$.lighting.light_radius", null).Number;
+            decimal rawLight = runner.Evaluate(targetArea, "$.lighting.light_radius", null).Number;
             effectiveRadius = Math.Max(0, (int)Math.Round(rawLight, MidpointRounding.AwayFromZero));
         }
 
         bool los = lighting.TryGetProperty("los", out JsonElement losEl) && losEl.GetBoolean();
         IReadOnlySet<(int X, int Y)>? visibleCells = null;
-        if (targetArea == _state.Area && (los || effectiveRadius > 0))
+        if (targetArea == State.Area && (los || effectiveRadius > 0))
         {
             visibleCells = ComputeVisibleCells(targetArea, effectiveRadius, los);
         }
@@ -222,7 +229,7 @@ public sealed partial class CampaignRunner
 
         string color = sun.TryGetProperty("color", out JsonElement colorEl) ? colorEl.GetString()! : "#fff2dc";
         float intensity = sun.TryGetProperty("intensity", out _)
-            ? Math.Max(0f, (float)Evaluate(area, "$.lighting.sun.intensity", null).Number)
+            ? Math.Max(0f, (float)runner.Evaluate(area, "$.lighting.sun.intensity", null).Number)
             : 2.2f;
         bool shadows = sun.TryGetProperty("shadows", out JsonElement shadowsEl) && shadowsEl.GetBoolean();
         if (sun.TryGetProperty("direction", out JsonElement direction))
@@ -235,7 +242,7 @@ public sealed partial class CampaignRunner
         }
 
         // By the hour: up at 6 in the east, highest at 12, down at 18 in the west, leaning a little to the south.
-        double hour = (double)Evaluate(area, "$.lighting.sun.time", null).Number;
+        double hour = (double)runner.Evaluate(area, "$.lighting.sun.time", null).Number;
         hour = ((hour % 24) + 24) % 24;
         double arc = (hour - 6) / 12;
         float elevation = arc is > 0 and < 1 ? (float)Math.Sin(arc * Math.PI) : 0f;
@@ -259,7 +266,7 @@ public sealed partial class CampaignRunner
 
         string color = carried.TryGetProperty("color", out JsonElement colorEl) ? colorEl.GetString()! : "#ffcc8a";
         bool shadows = carried.TryGetProperty("shadows", out JsonElement shadowsEl) && shadowsEl.GetBoolean();
-        bool? lit = carried.TryGetProperty("when", out _) ? IsTrue(area, "$.lighting.carried.when") : null;
+        bool? lit = carried.TryGetProperty("when", out _) ? runner.IsTrue(area, "$.lighting.carried.when") : null;
         return new AreaCarriedLight(color, Number(carried, "intensity", 1.9f), Number(carried, "range", 7f), Number(carried, "decay", 1.4f), shadows, lit);
     }
 
@@ -276,16 +283,16 @@ public sealed partial class CampaignRunner
     /// </summary>
     public AreaMapVisibility EvaluateMapVisibility(Definition? area = null, AreaLighting? lighting = null)
     {
-        Definition targetArea = area ?? _state.Area;
-        AreaMap map = Map(targetArea);
+        Definition targetArea = area ?? State.Area;
+        AreaMap map = runner.Map(targetArea);
         string mode = FogOfWarMode(targetArea);
         if (string.Equals(mode, "none", StringComparison.Ordinal))
         {
             return new AreaMapVisibility(false, map.Width, map.Height, EmptyCells, EmptyCells);
         }
 
-        HashSet<(int X, int Y)> explored = _state.ExploredCellsIn(targetArea);
-        if (targetArea != _state.Area || IsDarkAtParty())
+        HashSet<(int X, int Y)> explored = State.ExploredCellsIn(targetArea);
+        if (targetArea != State.Area || runner.IsDarkAtParty())
         {
             return new AreaMapVisibility(true, map.Width, map.Height, EmptyCells, explored);
         }
@@ -301,7 +308,7 @@ public sealed partial class CampaignRunner
     /// <summary>Records currently visible cells in the active area into persistent <see cref="CampaignState.ExploredCells"/>.</summary>
     public void RecordExploredCells(AreaLighting? lighting = null)
     {
-        AreaMapVisibility visibility = EvaluateMapVisibility(_state.Area, lighting);
+        AreaMapVisibility visibility = EvaluateMapVisibility(State.Area, lighting);
         if (!visibility.Enabled || visibility.VisibleCells.Count == 0)
         {
             return;
@@ -309,28 +316,28 @@ public sealed partial class CampaignRunner
 
         foreach ((int x, int y) in visibility.VisibleCells)
         {
-            _state.ExploredCells.Add(_state.CellKey(_state.Area, x, y));
+            State.ExploredCells.Add(State.CellKey(State.Area, x, y));
         }
     }
 
     /// <summary>Renders the active area's player-view ASCII map honoring Fog of War visibility.</summary>
     public string RenderPlayerMap(AreaMapVisibility? visibility = null)
     {
-        if (IsDarkAtParty())
+        if (runner.IsDarkAtParty())
         {
             return "";
         }
 
-        AreaMapVisibility resolved = visibility ?? EvaluateMapVisibility(_state.Area);
-        AreaMap map = PlayerMap(_state.Area);
-        string arrow = _state.Facing switch
+        AreaMapVisibility resolved = visibility ?? EvaluateMapVisibility(State.Area);
+        AreaMap map = runner.PlayerMap(State.Area);
+        string arrow = State.Facing switch
         {
             Facing.North => "^^",
             Facing.East => ">>",
             Facing.South => "vv",
             _ => "<<",
         };
-        Dictionary<(int X, int Y), string> markers = new() { [(_state.X, _state.Y)] = arrow };
+        Dictionary<(int X, int Y), string> markers = new() { [(State.X, State.Y)] = arrow };
         if (!resolved.Enabled)
         {
             return map.Render(markers, playerView: true);
@@ -347,13 +354,13 @@ public sealed partial class CampaignRunner
     /// </summary>
     public PlayerTerrainMap? RenderPlayerTerrainMap(AreaMapVisibility? visibility = null)
     {
-        if (IsDarkAtParty() || !_rules.AreaTilemaps.TryGetValue(_state.Area, out ResolvedTilemap? tilemap))
+        if (runner.IsDarkAtParty() || !Rules.AreaTilemaps.TryGetValue(State.Area, out ResolvedTilemap? tilemap))
         {
             return null;
         }
 
-        AreaMapVisibility resolved = visibility ?? EvaluateMapVisibility(_state.Area);
-        bool wrap = _state.Area.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.GetBoolean();
+        AreaMapVisibility resolved = visibility ?? EvaluateMapVisibility(State.Area);
+        bool wrap = State.Area.Json.TryGetProperty("wrap", out JsonElement wrapEl) && wrapEl.GetBoolean();
         List<string> rows = new(tilemap.Height);
         Dictionary<char, TileGlyph> seen = [];
 
@@ -375,7 +382,7 @@ public sealed partial class CampaignRunner
                     seen.TryAdd(top.Glyph, top);
                 }
 
-                row[x] = x == _state.X && y == _state.Y
+                row[x] = x == State.X && y == State.Y
                     ? '@'
                     : top?.Glyph ?? '.';
             }
@@ -385,20 +392,20 @@ public sealed partial class CampaignRunner
 
         Dictionary<string, string> legend = new(StringComparer.Ordinal)
         {
-            ["@"] = $"Party at [{_state.X}, {_state.Y}] facing {Facings.Name(_state.Facing)}",
+            ["@"] = $"Party at [{State.X}, {State.Y}] facing {Facings.Name(State.Facing)}",
         };
         foreach (TileGlyph glyph in seen.Values.OrderBy(g => g.Glyph))
         {
             bool passable = glyph.PassableWhenPath is string path
-                ? IsTrue(tilemap.Tileset.Definition, path)
+                ? runner.IsTrue(tilemap.Tileset.Definition, path)
                 : glyph.Passable;
             legend[glyph.Glyph.ToString()] = passable ? glyph.Name : $"{glyph.Name} (blocked)";
         }
 
-        return new PlayerTerrainMap(tilemap.Width, tilemap.Height, wrap, _state.X, _state.Y, _state.Facing, rows, legend);
+        return new PlayerTerrainMap(tilemap.Width, tilemap.Height, wrap, State.X, State.Y, State.Facing, rows, legend);
     }
 
-    private static TileGlyph? TopTileGlyphAt(ResolvedTilemap tilemap, int x, int y)
+    internal static TileGlyph? TopTileGlyphAt(ResolvedTilemap tilemap, int x, int y)
     {
         for (int i = tilemap.Layers.Count - 1; i >= 0; i--)
         {
@@ -419,7 +426,7 @@ public sealed partial class CampaignRunner
             return areaFow.GetString()!;
         }
 
-        if (_state.Campaign.Json.TryGetProperty("fog_of_war", out JsonElement campFow) && campFow.ValueKind == JsonValueKind.String)
+        if (State.Campaign.Json.TryGetProperty("fog_of_war", out JsonElement campFow) && campFow.ValueKind == JsonValueKind.String)
         {
             return campFow.GetString()!;
         }
@@ -434,7 +441,7 @@ public sealed partial class CampaignRunner
             return areaRadius.GetInt32();
         }
 
-        if (_state.Campaign.Json.TryGetProperty("sight_radius", out JsonElement campRadius))
+        if (State.Campaign.Json.TryGetProperty("sight_radius", out JsonElement campRadius))
         {
             return campRadius.GetInt32();
         }
@@ -450,8 +457,8 @@ public sealed partial class CampaignRunner
     /// </summary>
     public IReadOnlyDictionary<char, int>? ResolveDynamicTileFrames(Definition? area = null)
     {
-        Definition targetArea = area ?? _state.Area;
-        if (!_rules.AreaTilemaps.TryGetValue(targetArea, out ResolvedTilemap? tilemap)
+        Definition targetArea = area ?? State.Area;
+        if (!Rules.AreaTilemaps.TryGetValue(targetArea, out ResolvedTilemap? tilemap)
             || !tilemap.Tileset.HasDynamicTiles)
         {
             return null;
@@ -467,7 +474,7 @@ public sealed partial class CampaignRunner
 
             foreach (TileFrameOverride entry in rules)
             {
-                if (IsTrue(tilemap.Tileset.Definition, entry.WhenPath))
+                if (runner.IsTrue(tilemap.Tileset.Definition, entry.WhenPath))
                 {
                     overrides ??= [];
                     overrides[glyph.Glyph] = entry.Frame;
@@ -485,8 +492,8 @@ public sealed partial class CampaignRunner
     /// </summary>
     public IReadOnlyDictionary<char, bool>? ResolveDynamicTilePassability(Definition? area = null)
     {
-        Definition targetArea = area ?? _state.Area;
-        if (!_rules.AreaTilemaps.TryGetValue(targetArea, out ResolvedTilemap? tilemap)
+        Definition targetArea = area ?? State.Area;
+        if (!Rules.AreaTilemaps.TryGetValue(targetArea, out ResolvedTilemap? tilemap)
             || !tilemap.Tileset.HasConditionalPassability)
         {
             return null;
@@ -497,7 +504,7 @@ public sealed partial class CampaignRunner
         {
             if (glyph.PassableWhenPath is string path)
             {
-                passability[glyph.Glyph] = IsTrue(tilemap.Tileset.Definition, path);
+                passability[glyph.Glyph] = runner.IsTrue(tilemap.Tileset.Definition, path);
             }
         }
 
@@ -506,13 +513,13 @@ public sealed partial class CampaignRunner
 
     internal bool DoesCellBlockSight(Definition area, ResolvedTilemap? tilemap, int x, int y)
     {
-        string cellKey = _state.CellKey(area, x, y);
-        if (_state.OpenedCells.Contains(cellKey))
+        string cellKey = State.CellKey(area, x, y);
+        if (State.OpenedCells.Contains(cellKey))
         {
             return false;
         }
 
-        if (_state.ClosedCells.Contains(cellKey))
+        if (State.ClosedCells.Contains(cellKey))
         {
             return true;
         }
@@ -522,15 +529,15 @@ public sealed partial class CampaignRunner
 
     private HashSet<(int X, int Y)> ComputeVisibleCells(Definition area, int radius, bool los)
     {
-        AreaMap map = Map(area);
-        _rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap);
+        AreaMap map = runner.Map(area);
+        Rules.AreaTilemaps.TryGetValue(area, out ResolvedTilemap? tilemap);
         bool hasExplicitEdges = area.Json.TryGetProperty("map", out _);
-        VisibilityGrid grid = new(this, area, map, tilemap, hasExplicitEdges);
+        VisibilityGrid grid = new(runner, area, map, tilemap, hasExplicitEdges);
 
         int width = map.Width;
         int height = map.Height;
-        int px = _state.X;
-        int py = _state.Y;
+        int px = State.X;
+        int py = State.Y;
         int radiusSq = radius * radius;
         GridCell origin = new(px, py);
         HashSet<(int X, int Y)> visible = [(px, py)];
@@ -612,7 +619,7 @@ public sealed partial class CampaignRunner
 
             int x = map.Wrap ? WrapCoord(cell.X, map.Width) : cell.X;
             int y = map.Wrap ? WrapCoord(cell.Y, map.Height) : cell.Y;
-            bool blocksSight = runner.DoesCellBlockSight(area, tilemap, x, y);
+            bool blocksSight = runner.Lighting.DoesCellBlockSight(area, tilemap, x, y);
             return new CellTraits(Passable: true, MoveCost: 1, BlocksSight: blocksSight, IsDoor: false);
         }
 

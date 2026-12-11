@@ -1,5 +1,6 @@
 using System.Text.Json;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
 
@@ -24,7 +25,7 @@ public sealed partial class CampaignRunner
 
         if (CellOf(area, px, py) is (JsonElement cell, int cellIndex))
         {
-            ResolvedCellPrefab? prefab = ResolveCellPrefab(area, cellIndex);
+            ResolvedCellPrefab? prefab = Prefabs.ResolveCellPrefab(area, cellIndex);
             bool hasCellInteract = cell.TryGetProperty("interact", out JsonElement cellInteract) && cellInteract.GetBoolean()
                 && cell.TryGetProperty("event", out _);
             bool hasPrefabInteract = !hasCellInteract && !cell.TryGetProperty("event", out _)
@@ -114,7 +115,7 @@ public sealed partial class CampaignRunner
 
         if (CellOf(area, px, py) is (JsonElement cell, int cellIndex))
         {
-            ResolvedCellPrefab? prefab = ResolveCellPrefab(area, cellIndex);
+            ResolvedCellPrefab? prefab = Prefabs.ResolveCellPrefab(area, cellIndex);
             bool hasCellInteract = cell.TryGetProperty("interact", out JsonElement cellInteract) && cellInteract.GetBoolean()
                 && cell.TryGetProperty("event", out _);
             bool hasPrefabInteract = !hasCellInteract && !cell.TryGetProperty("event", out _)
@@ -176,7 +177,7 @@ public sealed partial class CampaignRunner
 
                                 if (trigger.TryGetProperty("consume_item", out JsonElement consumeEl) && consumeEl.GetBoolean())
                                 {
-                                    TryConsumeCarriedItem(requiredItem);
+                                    Puzzles.TryConsumeCarriedItem(requiredItem);
                                 }
                             }
 

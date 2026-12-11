@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Generation;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Expressions;
@@ -100,6 +101,6 @@ public sealed partial class CampaignRunner
             values[variable.Id] = Located(variable, "$.initial", () => evaluator.Evaluate(rules.Expression(variable, "$.initial"), null, null));
         }
 
-        SeedFloorItems(rules, state, area);
+        Puzzles.SeedFloorItems(rules, state, area);
     }
 }

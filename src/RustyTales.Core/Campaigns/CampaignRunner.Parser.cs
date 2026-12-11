@@ -1289,14 +1289,14 @@ public sealed partial class CampaignRunner
 
         if (container.TryGetProperty("open", out JsonElement doorEl))
         {
-            OpenByEvent(_state.Area, doorEl.GetString()!, facts);
+            Doors.OpenByEvent(_state.Area, doorEl.GetString()!, facts);
         }
 
         if (container.TryGetProperty("open_cells", out JsonElement openCells))
         {
             foreach (JsonElement cell in openCells.EnumerateArray())
             {
-                OpenCellOverride(_state.Area, cell[0].GetInt32(), cell[1].GetInt32());
+                Puzzles.OpenCellOverride(_state.Area, cell[0].GetInt32(), cell[1].GetInt32());
             }
         }
 

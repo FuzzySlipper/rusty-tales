@@ -1,3 +1,4 @@
+using RustyTales.Core.Campaigns;
 using System.Text.Json;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
@@ -6,21 +7,26 @@ using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Random;
 
-namespace RustyTales.Core.Campaigns;
+namespace RustyTales.Core.Domains;
 
-public sealed partial class CampaignRunner
+/// <summary>An area's doors: opening by key, check or event, and the doors events open and close.</summary>
+public sealed class Doors(CampaignRunner runner)
 {
+    private CampaignState State => runner.State;
+
+    private RuleSet Rules => runner.Rules;
+
     private sealed record DoorInfo(Facing Direction, int Index, AreaEdge Edge, JsonElement Descriptor)
     {
         public bool HasDescriptor => Descriptor.ValueKind != JsonValueKind.Undefined;
     }
 
-    private void Open(string method, string? direction, DiceRoller dice, List<PlayFact> facts)
+    internal void Open(string method, string? direction, DiceRoller dice, List<PlayFact> facts)
     {
         Facing facing;
         if (direction is null)
         {
-            facing = _state.Facing;
+            facing = State.Facing;
         }
         else if (!Facings.TryParse(direction, out facing))
         {
@@ -31,13 +37,13 @@ public sealed partial class CampaignRunner
         Open(facing, method, dice, facts);
     }
 
-    private bool Open(Facing direction, string method, DiceRoller dice, List<PlayFact> facts)
+    internal bool Open(Facing direction, string method, DiceRoller dice, List<PlayFact> facts)
     {
-        AreaMap map = Map(_state.Area);
-        Edge raw = map.EdgeOf(_state.X, _state.Y, direction);
+        AreaMap map = runner.Map(State.Area);
+        Edge raw = map.EdgeOf(State.X, State.Y, direction);
         if (raw != Edge.Door)
         {
-            if (raw == Edge.Secret && _state.FoundSecrets.Contains(_state.EdgeKey(_state.Area, new AreaEdge(_state.X, _state.Y, direction))))
+            if (raw == Edge.Secret && State.FoundSecrets.Contains(State.EdgeKey(State.Area, new AreaEdge(State.X, State.Y, direction))))
             {
                 return true;
             }
@@ -49,8 +55,8 @@ public sealed partial class CampaignRunner
         }
 
         DoorInfo door = DoorAt(direction)!;
-        string key = _state.EdgeKey(_state.Area, door.Edge);
-        if (_state.OpenedDoors.Contains(key))
+        string key = State.EdgeKey(State.Area, door.Edge);
+        if (State.OpenedDoors.Contains(key))
         {
             facts.Add(new TextFact($"The door {Facings.Name(direction)} is already open."));
             return true;
@@ -80,8 +86,8 @@ public sealed partial class CampaignRunner
 
         if (door.Descriptor.TryGetProperty("event", out _))
         {
-            RunChain(_rules.Reference(_state.Area, $"$.doors[{door.Index}].event"), dice, facts);
-            if (_state.OpenedDoors.Contains(key))
+            runner.RunChain(Rules.Reference(State.Area, $"$.doors[{door.Index}].event"), dice, facts);
+            if (State.OpenedDoors.Contains(key))
             {
                 return true;
             }
@@ -114,13 +120,13 @@ public sealed partial class CampaignRunner
             return false;
         }
 
-        Definition check = _rules.Reference(_state.Area, $"$.doors[{door.Index}].{method}");
-        Evaluator evaluator = new(_rules, dice);
+        Definition check = Rules.Reference(State.Area, $"$.doors[{door.Index}].{method}");
+        Evaluator evaluator = new(Rules, dice);
         int before = dice.Rolls.Count;
         bool succeeded = false;
-        foreach (Character character in _state.Party)
+        foreach (Character character in State.Party)
         {
-            if (CharacterCheck(check, character, evaluator, dice, facts))
+            if (runner.CharacterCheck(check, character, evaluator, dice, facts))
             {
                 succeeded = true;
                 break;
@@ -130,7 +136,7 @@ public sealed partial class CampaignRunner
         DoorFact fact = new(door.Direction, method, succeeded) { Rolls = dice.Rolls.Skip(before).ToList() };
         if (succeeded)
         {
-            _state.OpenedDoors.Add(_state.EdgeKey(_state.Area, door.Edge));
+            State.OpenedDoors.Add(State.EdgeKey(State.Area, door.Edge));
         }
 
         facts.Add(fact);
@@ -144,8 +150,8 @@ public sealed partial class CampaignRunner
             return false;
         }
 
-        Definition key = _rules.Reference(_state.Area, $"$.doors[{door.Index}].key");
-        return _state.CarriedItems.Contains(key);
+        Definition key = Rules.Reference(State.Area, $"$.doors[{door.Index}].key");
+        return State.CarriedItems.Contains(key);
     }
 
     private bool Locked(DoorInfo door)
@@ -155,20 +161,20 @@ public sealed partial class CampaignRunner
 
     private void MarkOpen(DoorInfo door, string method, List<PlayFact> facts)
     {
-        _state.OpenedDoors.Add(_state.EdgeKey(_state.Area, door.Edge));
+        State.OpenedDoors.Add(State.EdgeKey(State.Area, door.Edge));
         facts.Add(new DoorFact(door.Direction, method, true));
     }
 
     private DoorInfo? DoorAt(Facing direction)
     {
-        AreaMap map = Map(_state.Area);
-        if (map.EdgeOf(_state.X, _state.Y, direction) != Edge.Door)
+        AreaMap map = runner.Map(State.Area);
+        if (map.EdgeOf(State.X, State.Y, direction) != Edge.Door)
         {
             return null;
         }
 
-        AreaEdge edge = new AreaEdge(_state.X, _state.Y, direction).Canonical;
-        if (_state.Area.Json.TryGetProperty("doors", out JsonElement doors))
+        AreaEdge edge = new AreaEdge(State.X, State.Y, direction).Canonical;
+        if (State.Area.Json.TryGetProperty("doors", out JsonElement doors))
         {
             int index = 0;
             foreach (JsonElement descriptor in doors.EnumerateArray())
@@ -187,7 +193,7 @@ public sealed partial class CampaignRunner
         return new DoorInfo(direction, -1, edge, default);
     }
 
-    private DoorInfo? DoorById(string id) => DoorById(_state.Area, id);
+    private DoorInfo? DoorById(string id) => DoorById(State.Area, id);
 
     private static DoorInfo? DoorById(Definition area, string id)
     {
@@ -213,33 +219,33 @@ public sealed partial class CampaignRunner
         return null;
     }
 
-    private void OpenByEvent(Definition owner, string id, List<PlayFact> facts)
+    internal void OpenByEvent(Definition owner, string id, List<PlayFact> facts)
     {
-        Definition area = owner.Type == DefinitionTypes.Area ? owner : _state.Area;
+        Definition area = owner.Type == DefinitionTypes.Area ? owner : State.Area;
         DoorInfo? door = DoorById(area, id);
         if (door is null)
         {
             throw new RuleFailure(new ModuleDiagnostic("event.open", $"Area {area.QualifiedId} has no door '{id}'.", owner.Module, owner.File, "$.door"));
         }
 
-        AreaMap map = Map(area);
+        AreaMap map = runner.Map(area);
         if (!map.ContainsEdge(door.Edge.X, door.Edge.Y, door.Edge.Facing) || map.EdgeOf(door.Edge.X, door.Edge.Y, door.Edge.Facing) != Edge.Door)
         {
             throw new RuleFailure(new ModuleDiagnostic("event.open", $"Door '{id}' in {area.QualifiedId} is not a DD map edge.", owner.Module, owner.File, "$.door"));
         }
 
-        string key = _state.EdgeKey(area, door.Edge);
-        if (_state.OpenedDoors.Add(key))
+        string key = State.EdgeKey(area, door.Edge);
+        if (State.OpenedDoors.Add(key))
         {
             facts.Add(new DoorFact(door.Direction, "event", true));
         }
     }
 
-    private void CloseDoorById(Definition area, string id)
+    internal void CloseDoorById(Definition area, string id)
     {
         if (DoorById(area, id) is DoorInfo door)
         {
-            _state.OpenedDoors.Remove(_state.EdgeKey(area, door.Edge));
+            State.OpenedDoors.Remove(State.EdgeKey(area, door.Edge));
         }
     }
 }

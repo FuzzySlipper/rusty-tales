@@ -74,9 +74,9 @@ public sealed partial class CampaignRunner
     }
 
     /// <summary>A place an item can be: a cell of a pack (null for the first free one) or a member's equipment.</summary>
-    private abstract record ItemPlace(string Label);
+    internal abstract record ItemPlace(string Label);
 
-    private sealed record CellPlace(Pack Pack, int? Cell, string Label) : ItemPlace(Label);
+    internal sealed record CellPlace(Pack Pack, int? Cell, string Label) : ItemPlace(Label);
 
     /// <summary>
     /// A member's slot and its place in it, or, with no slot, their equipment
@@ -181,7 +181,7 @@ public sealed partial class CampaignRunner
         Move(from, new CellPlace(Packs.PackOf(_state, character), null, PackLabel(character)), copy, facts);
     }
 
-    private bool TryResolvePackSource(Character character, string target, string verb, List<PlayFact> facts, out CellPlace? source, out ItemCopy? copy)
+    internal bool TryResolvePackSource(Character character, string target, string verb, List<PlayFact> facts, out CellPlace? source, out ItemCopy? copy)
     {
         source = null;
         copy = null;
@@ -839,7 +839,7 @@ public sealed partial class CampaignRunner
         return null;
     }
 
-    private string PackLabel(Character character) => Packs.Shared ? "party inventory" : $"{character.Name}'s pack";
+    internal string PackLabel(Character character) => Packs.Shared ? "party inventory" : $"{character.Name}'s pack";
 
     private static string Capital(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
 
@@ -858,7 +858,7 @@ public sealed partial class CampaignRunner
             : $"every member's pack is full ({Packs.Spaces} spaces each). Sell, move or discard something first.";
     }
 
-    private bool TryPartyMember(int member, string command, out Character character, List<PlayFact> facts)
+    internal bool TryPartyMember(int member, string command, out Character character, List<PlayFact> facts)
     {
         if (member < 1 || member > _state.Party.Count)
         {
@@ -871,7 +871,7 @@ public sealed partial class CampaignRunner
         return true;
     }
 
-    private string CarriedGuidance(Character character) => $"Use equip <member> <item-id> with a carried item. Carried: {ItemChoices(Packs.PackOf(_state, character))}";
+    internal string CarriedGuidance(Character character) => $"Use equip <member> <item-id> with a carried item. Carried: {ItemChoices(Packs.PackOf(_state, character))}";
 
     private string EquippedGuidance(Character character) => $"Use unequip <member> <item-id> with one of {character.Name}'s equipped items: {ItemChoices(character.Equipment)}";
 
