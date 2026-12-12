@@ -28,6 +28,20 @@ Fields:
       The timed action each moving member runs to re-form, in a tactical area: the new positions hold once every mover reaches its effect phase. Without it, or outside a tactical area, the party re-forms at once.
   strikeable (optional): expression (boolean; may read self)
       Whether a member standing in the formation can be struck, and so stops a blow and blocks reach past it, read with self as that member, for example "self.hp > 0". A member out of the fight never can be. Default: every member still in the fight. It is read, never rolled.
+  first_person (optional): object { view_from?, positions?, distance?, spread?, scale?, vertical_offset? }
+      Optional first-person party formation presentation: draws living party members standing in positions ahead of the camera, anchored to the party's interpolated camera pose.
+      view_from (optional): array of exactly 2 of whole number
+          The local board coordinate [x, y] the first-person camera stands on (default [0, 0]).
+      positions (optional): array of array of exactly 2 of whole number
+          Explicit board coordinates [x, y] to render in first-person view; when omitted, every position ahead of view_from (y < view_from.y) is rendered.
+      distance (optional): number
+          Forward distance in cells per rank ahead of view_from (default 0.36).
+      spread (optional): number
+          Lateral spacing in cells per board x step from view_from (default 0.22).
+      scale (optional): number
+          Height scale applied to front-rank party figures (default 0.55).
+      vertical_offset (optional): number
+          Vertical offset in cells from the floor (default 0).
 
 Example:
 { "type": "formation", "id": "rows", "name": "Two rows", "positions": [ { "at": [-1, 0], "label": "front-left" }, { "at": [1, 0], "label": "front-right" }, { "at": [-1, 1], "label": "back-left" }, { "at": [1, 1], "label": "back-right" } ], "change": "rules:reform", "strikeable": "self.hp > 0" }

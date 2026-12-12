@@ -328,6 +328,7 @@ public static partial class DefinitionTypes
     private static readonly Field[] ClockModeFields =
     [
         new("mode", new EnumKind(["turn", "real_time", "stepped"]), false, "\"turn\" (the default: time passes only with commands; turn-based exploration, area actors move with the party's steps and `tick [n]`), \"real_time\" (game time runs on the campaign's fixed-step clock: the Game advances it every frame, `tales play` with `wait 500ms`; the area's creatures are its tactics bodies, which move and act on that clock) or \"stepped\" (the same clock and tactics bodies, but time runs only after each of the party's commands, until the party's actors are free again; `wait 500ms` passes more, and the Game never runs it on its own)."),
+        new("start_paused", new BooleanKind(), false, "In a real_time area: whether entering the area starts the clock paused so the player can inspect formation and orders before time runs (default false; resume with `resume` or Space)."),
     ];
 
     internal static readonly ObjectKind AreaClockFieldKind = new(ClockModeFields);

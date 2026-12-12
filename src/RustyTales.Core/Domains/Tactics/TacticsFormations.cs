@@ -45,6 +45,15 @@ public static class TacticsFormations
             new("fill", new ListKind(CellKind), false, "The positions ([x, y]) members take, in party order, when they have none yet (default: as positions lists them)."),
             new("change", new ReferenceKind("timed_action"), false, "The timed action each moving member runs to re-form, in a tactical area: the new positions hold once every mover reaches its effect phase. Without it, or outside a tactical area, the party re-forms at once."),
             new("strikeable", new ExpressionKind(ExprType.Boolean, Roots.Self), false, "Whether a member standing in the formation can be struck, and so stops a blow and blocks reach past it, read with self as that member, for example \"self.hp > 0\". A member out of the fight never can be. Default: every member still in the fight. It is read, never rolled."),
+            new("first_person", new ObjectKind(
+            [
+                new("view_from", CellKind, false, "The local board coordinate [x, y] the first-person camera stands on (default [0, 0])."),
+                new("positions", new ListKind(CellKind), false, "Explicit board coordinates [x, y] to render in first-person view; when omitted, every position ahead of view_from (y < view_from.y) is rendered."),
+                new("distance", new NumberKind(), false, "Forward distance in cells per rank ahead of view_from (default 0.36)."),
+                new("spread", new NumberKind(), false, "Lateral spacing in cells per board x step from view_from (default 0.22)."),
+                new("scale", new NumberKind(), false, "Height scale applied to front-rank party figures (default 0.55)."),
+                new("vertical_offset", new NumberKind(), false, "Vertical offset in cells from the floor (default 0)."),
+            ]), false, "Optional first-person party formation presentation: draws living party members standing in positions ahead of the camera, anchored to the party's interpolated camera pose."),
         ],
         """{ "type": "formation", "id": "rows", "name": "Two rows", "positions": [ { "at": [-1, 0], "label": "front-left" }, { "at": [1, 0], "label": "front-right" }, { "at": [-1, 1], "label": "back-left" }, { "at": [1, 1], "label": "back-right" } ], "change": "rules:reform", "strikeable": "self.hp > 0" }""");
 
@@ -133,6 +142,34 @@ public static class TacticsFormations
                 fillIndex++;
             }
         }
+
+        if (json.TryGetProperty("first_person", out JsonElement firstPerson))
+        {
+            if (firstPerson.TryGetProperty("distance", out JsonElement distEl) && distEl.GetDouble() <= 0)
+            {
+                report("$.first_person.distance", "distance must be greater than 0.");
+            }
+
+            if (firstPerson.TryGetProperty("scale", out JsonElement scaleEl) && scaleEl.GetDouble() <= 0)
+            {
+                report("$.first_person.scale", "scale must be greater than 0.");
+            }
+
+            if (firstPerson.TryGetProperty("positions", out JsonElement fpPositions))
+            {
+                int fpIndex = 0;
+                foreach (JsonElement entry in fpPositions.EnumerateArray())
+                {
+                    (int x, int y) = (entry[0].GetInt32(), entry[1].GetInt32());
+                    if (!cells.Contains((x, y)))
+                    {
+                        report($"$.first_person.positions[{fpIndex}]", $"The formation has no position at {x},{y}; it has {string.Join(", ", cells.Select(cell => $"{cell.Item1},{cell.Item2}"))}.");
+                    }
+
+                    fpIndex++;
+                }
+            }
+        }
     }
 
     private static void CheckCampaigns(IDefinitionLookup definitions, Action<ModuleDiagnostic> report)
@@ -172,8 +209,44 @@ public sealed record FormationPosition(int X, int Y, string? Label, IReadOnlyLis
     public BoardPoint Point => new(X, Y);
 }
 
+/// <summary>First-person presentation config for a formation: which positions ahead of the camera draw their occupying living party members and how they are framed.</summary>
+public sealed record FormationFirstPerson(
+    BoardPoint ViewFrom,
+    IReadOnlyList<BoardPoint>? Positions,
+    float Distance,
+    float Spread,
+    float Scale,
+    float VerticalOffset)
+{
+    public const float DefaultDistance = 0.36f;
+
+    public const float DefaultSpread = 0.22f;
+
+    public const float DefaultScale = 0.55f;
+
+    public bool Includes(FormationPosition position) =>
+        Positions is not null
+            ? Positions.Any(point => point.X == position.X && point.Y == position.Y)
+            : position.Y < ViewFrom.Y;
+
+    public static FormationFirstPerson Read(JsonElement json)
+    {
+        BoardPoint viewFrom = json.TryGetProperty("view_from", out JsonElement vf)
+            ? new BoardPoint(vf[0].GetInt32(), vf[1].GetInt32())
+            : new BoardPoint(0, 0);
+        List<BoardPoint>? positions = json.TryGetProperty("positions", out JsonElement list)
+            ? list.EnumerateArray().Select(entry => new BoardPoint(entry[0].GetInt32(), entry[1].GetInt32())).ToList()
+            : null;
+        float distance = json.TryGetProperty("distance", out JsonElement distEl) ? (float)distEl.GetDouble() : DefaultDistance;
+        float spread = json.TryGetProperty("spread", out JsonElement spreadEl) ? (float)spreadEl.GetDouble() : DefaultSpread;
+        float scale = json.TryGetProperty("scale", out JsonElement scaleEl) ? (float)scaleEl.GetDouble() : DefaultScale;
+        float verticalOffset = json.TryGetProperty("vertical_offset", out JsonElement vEl) ? (float)vEl.GetDouble() : 0f;
+        return new FormationFirstPerson(viewFrom, positions, distance, spread, scale, verticalOffset);
+    }
+}
+
 /// <summary>A formation definition, read: its board's positions, and how members fill them.</summary>
-public sealed record FormationShape(IDefinition Definition, string Name, IReadOnlyList<FormationPosition> Positions, IReadOnlyList<string> Fill, IDefinition? Change, bool HasStrikeable)
+public sealed record FormationShape(IDefinition Definition, string Name, IReadOnlyList<FormationPosition> Positions, IReadOnlyList<string> Fill, IDefinition? Change, bool HasStrikeable, FormationFirstPerson? FirstPerson = null)
 {
     public string Id => Definition.QualifiedId;
 
@@ -229,7 +302,8 @@ public sealed record FormationShape(IDefinition Definition, string Name, IReadOn
             ? fillEl.EnumerateArray().Select(entry => $"{entry[0].GetInt32().ToString(CultureInfo.InvariantCulture)},{entry[1].GetInt32().ToString(CultureInfo.InvariantCulture)}").ToList()
             : positions.Select(position => position.Key).ToList();
         IDefinition? change = json.TryGetProperty("change", out _) ? definitions.Reference(definition, "$.change") : null;
-        return new FormationShape(definition, DefinitionJson.Text(definition, "name")!, positions, fill, change, json.TryGetProperty("strikeable", out _));
+        FormationFirstPerson? firstPerson = json.TryGetProperty("first_person", out JsonElement fpEl) ? FormationFirstPerson.Read(fpEl) : null;
+        return new FormationShape(definition, DefinitionJson.Text(definition, "name")!, positions, fill, change, json.TryGetProperty("strikeable", out _), firstPerson);
     }
 }
 
@@ -444,7 +518,7 @@ internal static class FormationCast
 }
 
 /// <summary>The campaign's formation with the party in it: who stands where, committed or drafted, and what that covers.</summary>
-internal sealed class PartyFormation
+public sealed class PartyFormation
 {
     private readonly RuleSet _rules;
     private readonly CampaignState _campaign;

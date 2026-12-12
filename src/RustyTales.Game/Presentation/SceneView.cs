@@ -112,6 +112,7 @@ internal sealed class SceneView : IDisposable
     /// <summary>The overhead party leader's glide a tween still has to start, after the publish that places it.</summary>
     private bool _leaderTweenPending;
     private readonly TacticalFigures _tactical;
+    private readonly FormationViewFigures _formationView;
 
     /// <summary>How many appearances and joint attachments the scene published before the tactics bodies', so they can be emitted again alone.</summary>
     private (int Appearances, int Attachments) _tacticalFrom;
@@ -191,6 +192,7 @@ internal sealed class SceneView : IDisposable
             (set, sound) => _activeSession?.EnqueueSfx(set, sound),
             _partyProjectileAppearance,
             _hostileProjectileAppearance);
+        _formationView = new FormationViewFigures(engine, _ids, _renderers, _attachmentHost);
         _paperdoll = new Paperdoll(engine, _renderers, _attachmentHost);
         _partyLeaderAttachments = new SocketAttachments(_attachmentHost, _ids);
     }
@@ -198,6 +200,8 @@ internal sealed class SceneView : IDisposable
     internal CombatChoreography CombatChoreography => _combatChoreography;
 
     internal TacticalFigures Tactical => _tactical;
+
+    internal FormationViewFigures FormationView => _formationView;
 
     internal PrefabRenderer Prefabs => _prefabs;
 
@@ -357,6 +361,13 @@ internal sealed class SceneView : IDisposable
                     RetirePartyLeader();
                     _eyeOverGround = layout.SmoothGround ? layout.EyeHeight : null;
                     SetFirstPersonCamera(state.Area.QualifiedId, new Vector3(partyX + 0.5f, Floor(partyX, partyY) + layout.EyeHeight, partyY + 0.5f), (int)partyFacing * 90, party);
+                    (Vector3 fpEye, double fpYaw) = CameraAt(_worldSeconds);
+                    _formationView.Sync(new AreaScene(rules, session.Set, runner, state.Area, AreaViewMode.FirstPerson, dark, lighting), news, layout.EyeHeight, fpEye, fpYaw, Gliding);
+                }
+
+                if (isOverhead)
+                {
+                    _formationView.Clear();
                 }
 
                 // The inventory covers the view with the member's paperdoll; the picture would draw over it.
@@ -406,11 +417,12 @@ internal sealed class SceneView : IDisposable
                     }
                 }
 
-                // Last, so an FX ending between publishes can emit them again alone.
+                // Last, so an FX ending or first-person formation glide between publishes can emit them again alone.
                 _tacticalFrom = (facts.Count, jointAttachments.Count);
                 if (!paperdoll)
                 {
                     _tactical.Emit(scene);
+                    _formationView.Emit(scene);
                 }
             }
         }
@@ -418,6 +430,7 @@ internal sealed class SceneView : IDisposable
         if (!_showingArea)
         {
             _tactical.Clear();
+            _formationView.Clear();
             _fx.Clear();
             _prefabs.Clear();
             RetireAreaFigures();
@@ -467,6 +480,7 @@ internal sealed class SceneView : IDisposable
         _paperdoll.ReleaseRetired();
         _partyLeaderAttachments.ReleaseRetired();
         _tactical.ReleaseRetired();
+        _formationView.ReleaseRetired();
         ReleaseRetired();
     }
 
@@ -510,6 +524,7 @@ internal sealed class SceneView : IDisposable
         }
 
         bool emitTactical = false;
+        bool emitFormation = false;
         if (_showingArea)
         {
             PublishAreaCamera();
@@ -527,6 +542,11 @@ internal sealed class SceneView : IDisposable
             if (!_showingPaperdoll)
             {
                 changed |= _tactical.Tick((float)_admittedSeconds, _frames, out emitTactical);
+                if (!_showingOverhead)
+                {
+                    (Vector3 fpEye, double fpYaw) = CameraAt(_worldSeconds);
+                    changed |= _formationView.Tick(fpEye, fpYaw, Gliding, _frames, _admittedSeconds, out emitFormation);
+                }
             }
 
             if (_picturePlayback is SpritePlayback picture)
@@ -570,15 +590,18 @@ internal sealed class SceneView : IDisposable
             _frames.Published();
             _combat.ReleaseRetired();
         }
-        else if (emitTactical)
+        else if (emitTactical || emitFormation)
         {
-            // A phase FX ended: the tactics bodies and their FX are emitted again over what else shows.
+            // A phase FX ended or front-rank formation figures moved with the camera: emit them again over what else shows.
             List<AppearanceFact> facts = [.. _published.AsSpan(0, Math.Min(_tacticalFrom.Appearances, _published.Length))];
             List<MeshJointAttachment> jointAttachments = [.. _publishedAttachments.AsSpan(0, Math.Min(_tacticalFrom.Attachments, _publishedAttachments.Length))];
-            _tactical.Emit(new SceneFacts(facts, jointAttachments));
+            SceneFacts tail = new(facts, jointAttachments);
+            _tactical.Emit(tail);
+            _formationView.Emit(tail);
             PublishScene(facts, jointAttachments);
             _frames.Published();
             _tactical.ReleaseRetired();
+            _formationView.ReleaseRetired();
         }
         else if (changed)
         {
@@ -873,6 +896,7 @@ internal sealed class SceneView : IDisposable
         _combat.Dispose();
         _combatChoreography.Dispose();
         _tactical.Dispose();
+        _formationView.Dispose();
         _paperdoll.Dispose();
         _partyLeaderAttachments.Dispose();
         _prefabs.Dispose();

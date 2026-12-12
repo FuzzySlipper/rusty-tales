@@ -120,6 +120,7 @@ public sealed partial class CampaignRunner
     {
         _rules = rules.ModuleRules.With(Generation.GeneratedAreas.DefinitionsOf(state.Generated));
         _state = state;
+        _clockArea = state.Area;
         Packs = PackRules.Of(state.Campaign, state.Domains);
         int stepMs = StepMsOf(state.Campaign);
         if (state.Clock.StepMs != stepMs)
@@ -302,6 +303,7 @@ public sealed partial class CampaignRunner
 
     private List<PlayFact> Begin(DiceRoller dice)
     {
+        _clockArea = null;
         Actors.SnapScheduled(_state.Area);
         Lighting.RecordExploredCells();
         List<PlayFact> facts = [new ArrivedFact(_state.Area.Name, _state.X, _state.Y, _state.Facing)];

@@ -17,7 +17,7 @@ namespace RustyTales.Core.Campaigns;
 /// on its own, the host advancing the clock) or <c>stepped</c> (the clock runs after each party
 /// command until the party's actors are free again). In the last two the tactics domain acts on the clock.
 /// </summary>
-public sealed record AreaClock(string Mode)
+public sealed record AreaClock(string Mode, bool StartPaused = false)
 {
     public const string RealTime = "real_time";
 
@@ -36,6 +36,7 @@ public sealed record AreaClock(string Mode)
 public sealed partial class CampaignRunner
 {
     private readonly HashSet<string> _held = new(StringComparer.Ordinal);
+    private Definition? _clockArea;
 
     /// <summary>
     /// Whether the player has paused the clock. Pausing holds time: nothing
@@ -63,21 +64,50 @@ public sealed partial class CampaignRunner
     public AreaClock EvaluateClock(Definition? area = null)
     {
         Definition targetArea = area ?? _state.Area;
-        if (targetArea.Json.TryGetProperty("clock", out JsonElement areaClock))
+        bool hasArea = targetArea.Json.TryGetProperty("clock", out JsonElement areaClock);
+        bool hasCampaign = _state.Campaign.Json.TryGetProperty("clock", out JsonElement campClock);
+        string mode = "turn";
+        bool startPaused = false;
+        if (hasCampaign)
         {
-            return ReadClock(areaClock);
+            if (campClock.TryGetProperty("mode", out JsonElement campMode))
+            {
+                mode = campMode.GetString()!;
+            }
+
+            if (campClock.TryGetProperty("start_paused", out JsonElement campPaused))
+            {
+                startPaused = campPaused.GetBoolean();
+            }
         }
 
-        if (_state.Campaign.Json.TryGetProperty("clock", out JsonElement campClock))
+        if (hasArea)
         {
-            return ReadClock(campClock);
+            if (areaClock.TryGetProperty("mode", out JsonElement areaMode))
+            {
+                mode = areaMode.GetString()!;
+            }
+
+            if (areaClock.TryGetProperty("start_paused", out JsonElement areaPaused))
+            {
+                startPaused = areaPaused.GetBoolean();
+            }
         }
 
-        return new AreaClock("turn");
+        return new AreaClock(mode, startPaused);
     }
 
-    private static AreaClock ReadClock(JsonElement clock) =>
-        new(clock.TryGetProperty("mode", out JsonElement modeEl) ? modeEl.GetString()! : "turn");
+    internal void ApplyAreaClockOnEnter()
+    {
+        if (_clockArea == _state.Area)
+        {
+            return;
+        }
+
+        _clockArea = _state.Area;
+        AreaClock clock = EvaluateClock(_state.Area);
+        Paused = clock.IsRealTime && clock.StartPaused;
+    }
 
     /// <summary>
     /// Advances game time by <paramref name="deltaMs"/>: runs every whole clock
