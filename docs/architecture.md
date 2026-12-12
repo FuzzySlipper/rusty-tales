@@ -97,7 +97,7 @@ What the view window draws is made by renderers chosen by kind, in
   eye height and whether the ground rolls smoothly (`SmoothGround`, so the
   first-person eye follows it between cells). The ground's height is not the
   renderer's: the first-person eye, props, actors, prefabs and cell FX stand
-  on `CampaignRunner.GroundAt`, which asks the spatial world
+  on `runner.Grid.GroundAt`, which asks the spatial world
   (`ISpatialWorld.Ground`, see [The spatial seam](#the-spatial-seam)).
   The kind is the area's `renderer`, else `tilemap` for an area with a
   tilemap, else `edge_walls` (`RendererKinds.AreaKindOf`). `SceneView` keeps
@@ -257,7 +257,7 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Core/Characters/CharacterFile.cs` | The character JSON file, including staged skill-choice progress, lifepath age, choices, rolls and results, saved condition timers (through `DurableCombatantState`) and refusing one made under a different module set |
 | `src/RustyTales.Core/Characters/CharacterImport.cs`, `CharacterRoster.cs` and `CharacterStableStore.cs` | Best-effort fail-open ruleset-bound character importer (honouring campaign `import` level policy and logging every item, spell, stat, feature and portrait adjustment), portable JSON codec for the player's persistent character stable, and `IStateStore`-backed stable persistence |
 | `src/RustyTales.Core/Characters/ItemCopy.cs`, `Pack.cs` and `EquipmentSlots.cs` | Per-copy item state (`ItemCopy`, `ItemStates`, `ItemProperties`, `ItemList`): one value per state key the item carries, the built-in `identified`, `cursed` and `charges` and the `item_state` keys its `state` lists, with start values worked out when the rule set is built (`Definition.ItemStateStart`); `decay_chance`/`decay_to` and `combat_use`, grid packs holding `ItemCopy` cells, and a character's equipment laid on the ruleset's `slot` definitions (each item in the first slot that takes its kind with room, in equipment order) |
-| `src/RustyTales.Core/Campaigns/PackRules.cs` and `CampaignRunner.Equipment.cs` | The campaign's `inventory` rules (one shared pack or one each, spaces, columns, plus `A1`/`C5` column-row grid coordinate parsing/formatting; where found items go; settling packs when a party forms, a member joins or a save loads) and the `equip`, `unequip`, `move <from> <to>`, `discard <place>` and `identify <member> [place]` commands over pack cells, grid coordinates, slots and member aliases (`1`, `party1`, `p1`, character name), enforcing curse locks, swaps and space checks |
+| `src/RustyTales.Core/Campaigns/PackRules.cs` and `src/RustyTales.Core/Domains/Items/Equipment.cs` | The campaign's `inventory` rules (one shared pack or one each, spaces, columns, plus `A1`/`C5` column-row grid coordinate parsing/formatting; where found items go; settling packs when a party forms, a member joins or a save loads) and the `equip`, `unequip`, `move <from> <to>`, `discard <place>` and `identify <member> [place]` commands over pack cells, grid coordinates, slots and member aliases (`1`, `party1`, `p1`, character name), enforcing curse locks, swaps and space checks |
 | `src/RustyTales.Core/Characters/CharacterFigure.cs` | Dressing character figures: the sheet a character is drawn with (its `look`, else its class figure), the wardrobe choices its look and equipped items' figure `wears` put on, and the puppet param values those choices set through the sheet's `wardrobe` |
 | `src/RustyTales.Core/Characters/CharacterSheet.cs` | A character's computed stats |
 | `src/RustyTales.Core/Definitions/OperationTypes.cs` | The operation vocabulary and its fields (the `schema operations` source) |
@@ -279,15 +279,15 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Kernel/Modules/OverlayModuleSource.cs` | A module source with files added in memory, so `ModuleLoader.LoadWith` checks generated content through the ordinary loader before anything is written |
 | `src/RustyTales.Cli/GenCommand.cs` | `tales gen run|bake|sample|set`: running a generator with its trace, baking its area into a module with a recipe in `source/gen/`, surveying a seed range with `--check`, `--onto` a hand-made area file, trying changes in memory with `--set`, and writing them with `set` (`Edit` loads the module with the changed file, `Written` writes it and lists the bakes to redo; the Workbench's Procgen save calls both) |
 | `src/RustyTales.Core/Campaigns/AreaMap.cs` and `Tilemap.cs` | Area grids with edge walls, doors, secret doors, directional one-way edges (`^^`/`vv`/`>`/`<`) and optional toroidal `wrap`, reusable `tileset` definitions, pure-.NET deterministic `AutoTiler` (`4bit`, `wall_top`, `blob47`, coordinate-seeded `variants`), multi-layer `ResolvedTilemap`, and tile-first `AreaMap.FromPassability` synthesis |
-| `src/RustyTales.Core/Campaigns/CampaignState.cs` | Campaign play state: position, `ElapsedDays` and `ElapsedSteps`, campaign and per-area variables, discovered secret edges, opened doors, fired triggers, pending menu, shop or combat, current text-view event and selected member, party and inventory; characters own declared currency balances, equipment, `ConditionExpiryDays`/`ConditionExpirySteps` and perception results |
-| `src/RustyTales.Core/Campaigns/CampaignRunner.cs` and its partials | The play command surface (movement, look and inspect are `GridWorldDomain`'s `GridExploration`): secret search, locked-door opening, triggers, event chains (the `area.objects` verb-noun parser is `InteractionDomain`'s `AreaObjects`), fights, combat start anchors and surprise overrides, flee routing, status and shops; resolves perception checks through the existing evaluator and selects authored member views without changing shared routes; trading changes the existing character balances, party inventory and equipment; equipment commands transfer existing copies through `CharacterRules` restrictions; optional shop buying cash lives in existing campaign/area variables; `CurrencyLedger` owns pooled payments and splits |
+| `src/RustyTales.Core/Campaigns/CampaignState.cs` | The campaign, its seed, the registered domains' state (`DomainState`), the viewed character, the command count and whether it ended; position, time, variables, features, the event chain, choices, ask, party, pack and loot forward to their domains' sections; characters own declared currency balances, equipment, `ConditionExpiryDays`/`ConditionExpirySteps` and perception results |
+| `src/RustyTales.Core/Campaigns/CampaignRunner.cs` and its partials | The play command surface: `Execute` tries the registered domains' commands, then its own few verbs (`talk`, `journal`, `codex`, `act`, `leave`, `tick`, `status`); the partials hold the event chain's entry, the built-in event kinds, the clock, the HUD, field utilities, operations and what the tactics domain asks. Everything else is a domain's class over the runner (movement, look and inspect are `GridWorldDomain`'s `GridExploration`, the verb-noun parser `InteractionDomain`'s `AreaObjects`, fights `CombatDomain`'s `Fights`, shops `ShopDomain`'s `Shop`; see [Domains](#domains)); `CurrencyLedger` owns pooled payments and splits |
 | `src/RustyTales.Core/Domains/Items/Upkeep.cs` | Each step's upkeep (`runner.Upkeep`): conditions' and worn items' `each_step` operations, step- and day-timed condition expiry, and anti-magic dispelling conditions; `ItemUse` holds the `use <member> <item-id>` command |
 | `src/RustyTales.Core/Domains/Spells/Spells.cs` | `SpellsDomain`'s `cast <member> <spell-id> [target]` command and the `FieldSpellsOf` projection helper, spending existing spell tracks and prepared copies to run out-of-combat `spell.field` operations, `locate` readouts, and `return_to_start` recalls |
 | `src/RustyTales.Core/Domains/Spells/SpellRewards.cs` | `SpellsDomain`'s data-driven `spell_reward` event: filters known spells from ruleset castability, chooses the highest eligible active-class level, draws once among that level and adds the selected definition to the character's known spells |
-| `src/RustyTales.Core/Campaigns/CampaignRunner.Shop.cs` | Shop offers, scalar finite stock in existing campaign/area variables, optional buying fraction/cash/value policy and the buy/sell mutations |
-| `src/RustyTales.Core/Campaigns/CampaignRunner.Inventory.cs` | Give/take events and the existing party item stores used by removal and shop offers; `carried()` reads those items without owning another inventory |
+| `src/RustyTales.Core/Domains/Town/Shop.cs` | Shop offers, scalar finite stock in existing campaign/area variables, optional buying fraction/cash/value policy and the buy/sell mutations |
+| `src/RustyTales.Core/Domains/Items/Items.cs` | What the party carries: give and take events (`PackDomain`'s kinds) and every carried copy with how to take or replace it, which shops, `take` and `carried()` read |
 | `src/RustyTales.Core/Campaigns/PendingCombatState.cs` | The suspended combat event, participant definition/party references, initial presentation metadata and the combat owner's primitive continuation |
-| `src/RustyTales.Core/Campaigns/SaveFile.cs` | Saves (format 2), with every registered domain's state section under `sections` and the game clock under `clock` (`elapsed_ms`, a whole number of steps, and `remainder_ms`), and refusing one made under a different module set or with a section missing, unknown or at another version |
+| `src/RustyTales.Core/Campaigns/SaveFile.cs` | Saves (format 2): the module set, seed, command count and `ended`, with every registered domain's state section under `sections` (the clock's among them); a changed module set gets a warning (`save.modules`), and a missing module, or a section missing, unknown or at another version, is refused |
 | `src/RustyTales.Kernel/Clock/KernelClock.cs` | The fixed-step game clock (`KernelClock`: step length, steps run, remainder; runs whole steps and drops time while blocked) and `HostSteps`, which turns a host's fixed steps into whole milliseconds carrying the rest as nanoseconds |
 | `src/RustyTales.Core/Campaigns/CampaignRunner.Clock.cs` | The campaign side of the clock: an area's clock mode (`AreaClock`: turn, real time or stepped), `Advance`, the clock's own commands (`wait`, `pause`, `resume`, `hold`, `release`; `tick` is refused where the clock runs), each step's keyed dice and clock phases, and a stepped area's run after each party command until the party's actors are free (`RunUntilPartyFree`, over `TacticsDomain.PartyBusyUntil`). A real-time or stepped area's creatures are its tactics bodies, which act in those phases |
 | `src/RustyTales.Core/Campaigns/CampaignRunner.Tactics.cs` | What the tactics domain asks of the campaign: whether an edge lets a body start a step, the party's own step when a party body's move commits, its turn, and a timed action's expressions and operations for the member who acts |
@@ -296,9 +296,9 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Kernel/Scripts/ScriptProgram.cs` | The Jint engine: preparing a module's JavaScript, the per-call engine without `Date`, `Math.random` or string compilation and with its statement and recursion budget, and values across the boundary (`ScriptValues`) |
 | `src/RustyTales.Core/Domains/ScriptsDomain.cs` | Registers the `scripts` save section, the script facts, the Events-phase clock step that runs due timers and the `scripts` projection slice (each module's script state, for panels); script commands run from `DomainRegistry.TryRun` after domain commands (`ScriptSet.TryRunCommand`) |
 | `src/RustyTales.Sdk/Panels.cs` and `src/RustyTales.Core/Domains/PanelsDomain.cs` | The module UI panel contract: the `panel` definition type and its controls (`tales schema panel-controls`), and `PanelsDomain`, which registers it, checks each panel's source and command verbs once a module set's scripts load (against domain commands, script commands and `CampaignRunner.HostVerbs`), and projects the loaded panels as the `panels` slice |
-| `src/RustyTales.Sdk/RpgHooks.cs` and `src/RustyTales.Core/Domains/RpgScriptsDomain.cs` | The RPG's hook and event points, which `RpgScriptsDomain` declares: the `campaign.event` event point `CampaignRunner` raises as an authored event begins, and the read-only hook points `combat.guard` and `combat.rank` that `CombatBehaviorController` asks per behavior rule (answers on the trace's `Script`); the `operations` definition type; and the script operations `set_variable`, `run_operations`, `run_event` and `start_action`, which call the `DomainContext` seam |
+| `src/RustyTales.Sdk/RpgHooks.cs` and `src/RustyTales.Core/Domains/RpgScriptsDomain.cs` | The RPG's hook and event points, which `RpgScriptsDomain` declares: the `campaign.event` event point `CampaignRunner` raises as an authored event begins, the `party.defeated` event point `PartyStatus.Defeat` and the tactics domain raise, and the read-only hook points `combat.guard` and `combat.rank` that `CombatBehaviorController` asks per behavior rule (answers on the trace's `Script`); the `operations` definition type; and the script operations `set_variable`, `run_operations`, `run_event` and `start_action`, which call the `DomainContext` seam |
 | `src/RustyTales.Cli/Scripts/ScriptCompiler.cs` | The tool-boundary compile: writes `scripts/out/` (declarations, library, tsconfig), runs the pinned `tsc` through `npx`, maps its errors to module diagnostics and caches on a hash of its inputs; `ModuleSets.LoadCompiled` runs it for `module validate` and `module pack`, `CompileWorkspaceScripts` for `workspace build`/`export`/`install` |
-| `src/RustyTales.Core/Domains/` | The built-in domains and their list (`TalesDomains`): `GenerationDomain` (the ten generator steps and the `generated` section), `GridWorldDomain` (`GridWorld`, the default spatial world, grid exploration and the `position` section), `VariablesDomain` (the `variables` section), `ClockDomain` (the `clock` section), `VaultDomain`, `ActorsDomain` (`Actors/`: area actors, the NPCs, and the `actors` section), `FeaturesDomain` (`Features/`: the grid's world features), `ShopDomain`, `TempleDomain`, `TrainingDomain` and `TavernDomain` (`Town/`: the town services), `CraftingDomain` (`Crafting/`: recipes), `RestDomain` (`Rest/`: rest events and resting policies), `PackDomain`, `EquipmentDomain` and `LootDomain` (`Items/`: the shared pack, moving items, loot tables), `VoxelDomain` (voxel areas), `TerrainDomain` (terrain areas), `TacticsDomain` (`Tactics/`: tactics on the grid, real-time or stepped), `ScriptsDomain` (the script tier), `PanelsDomain` (module UI panels) and `RpgScriptsDomain` (the RPG's hook and event points); `CampaignContext`, the context the campaign runner gives domains |
+| `src/RustyTales.Core/Domains/` | The built-in domains and their list (`TalesDomains`): `GenerationDomain` (the ten generator steps and the `generated` section), `GridWorldDomain` (`GridWorld`, the default spatial world, grid exploration and the `position` section), `VariablesDomain` (the `variables` section), `ClockDomain` (the `clock` section), `EventsDomain` and `ChoicesDomain` (`Events/`: the chain's `events` section, menus, pay and choose), `InteractionDomain` (`Interaction/`: area objects, the parser and ask), `ScenesDomain` (`Scenes/`: check and effect), `PartyDomain` (`Party/`: the `party` section), `SpellsDomain` (`Spells/`), `CombatDomain` (`Combat/`: turn fights), `VaultDomain`, `ActorsDomain` (`Actors/`: area actors, the NPCs, and the `actors` section), `FeaturesDomain` (`Features/`: the grid's world features), `ShopDomain`, `TempleDomain`, `TrainingDomain` and `TavernDomain` (`Town/`: the town services), `CraftingDomain` (`Crafting/`: recipes), `RestDomain` (`Rest/`: rest events and resting policies), `PackDomain`, `EquipmentDomain` and `LootDomain` (`Items/`: the shared pack, moving items, loot tables), `VoxelDomain` (voxel areas), `TerrainDomain` (terrain areas), `TacticsDomain` (`Tactics/`: tactics on the grid, real-time or stepped), `ScriptsDomain` (the script tier), `PanelsDomain` (module UI panels) and `RpgScriptsDomain` (the RPG's hook and event points); `CampaignContext`, the context the campaign runner gives domains |
 | `src/RustyTales.Kernel/Persistence/StateStore.cs` and `src/RustyTales.Core/Campaigns/SaveSlots.cs` | Host-agnostic `IStateStore` seam (with atomic `FileStateStore`) and named save slots shared by the Game (`EngineStateStore`), `tales play --store` (`CliEngineStateStore`), and standalone callers |
 | `src/RustyTales.Core/Authoring/` | Editable workspace authoring over the Kernel's `tales.json` manifest, scaffolding (`WorkspaceScaffold` with `--kit` genre starter kits in `GenreKits` and procedural 8-bit RGBA starter art in `StarterPng`), inspection, validated runtime staging, shared module style profiles (`StyleProfile.cs` reading/checking `source/style.json` with asset sampling drift advisories), editable FX source workspaces (`FxWorkspace.cs` managing `source/fx/<id>/` recipes, `generation.json` drafts, `review-flags.json` human-to-agent flags, and deterministic zero-GPU `tales-export.json` exports/rebuilds), diagnostic navigation/map/event/asset/skin/style graph analysis (`ModuleGraph.cs`), atomic workspace-sidecar review pins with provenance & stale-approval detection (`ReviewStore.cs`), layout-keeping generator edits by JSON path (`GeneratorEditor.cs`, for `tales gen set` and the Workbench Procgen tab), the Stage 1 Dungeon Craft (UAF) flat-text module importer (`Authoring/Uaf/`: `UafTextParser`, `UafImageConverter`, `UafDatabaseConverter`, `UafImporter`), and the Stage 2 binary FRUA (`.DSN`) module importer (`Authoring/Frua/`: `FruaGeoParser`, `FruaDatabaseParser`, `FruaEventParser`, `FruaBinaryContainers`, `FruaImporter`); shares its module search paths with module loading |
 | `src/RustyTales.Cli/ImportCommand.cs` | `tales import uaf|frua` CLI command arguments and text/`--json` reporting over Core's `UafImporter` and `FruaImporter` |
@@ -328,7 +328,7 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Game/SessionProjection.cs` | The `rusty.tales.session` debug projection, including live Character Forge rolled `draftScores`, usable/count-grouped inventory, finite shop `remaining` and buying limits, member `derived` values filtered by `show_on_sheet`, dynamic `PortraitResolver`-resolved `portraitPicture` and `portraitState` (health, condition, speaking, and wardrobe-synced portrait variants), active `vignette` metadata, tactical combat field/camera/world-position metadata, free movement paths, unavailable action reasons, chronological combat feedback `events`, and live `workbench` bridge metadata (configured URL, current area/cell/facing, active event and combat actor), plus copying JSON into an Engine `UiValue` |
 | `src/RustyTales.Presentation/AreaMesh.cs` and `BoxMesh.cs` | First-person geometry from an area map: thickened wall and door slabs with corner posts and end-caps per cell edge, floors and ceilings, UVs from the wall set's frames; the unit box mesh floor items, pressure plates and the FX preview stage draw |
 | `src/RustyTales.Game/Presentation/SceneView.cs`, `src/RustyTales.Presentation/EnvironmentalFx.cs`, `FxPreviewStage.cs`, `PrefabRenderer.cs`, `SocketAttachments.cs` and `IModuleReader.cs` | The Engine scene in the view window: the first-person/overhead area (mesh, wall-set/tilemap texture, camera at the party, backdrop sprite), environmental FX (`area.atmosphere` fog/bloom/wind/precipitation, looping particle emitters, emissive/wind-swaying FX sprites, flickering point lights, projected decals), the Engine-backed `FxPreviewStage` (isolated 3D studio stage with configurable `dungeon_cell`/`first_person`/`side_view`/`tactical` framing, real Engine particle emitters/lights/bloom, slow-mo/pause/step/burst replay for Workbench FX Studio), composite stateful world prop prefabs (`PrefabRenderer` realizing multi-state `prefab` sprites/GLBs, per-state FX, flickering lights, and live variable-driven state swaps alongside `GameAudio` prefab spatial audio), decoupled equipment socket attachments (`attachment` sprites, static `.glb`/`.vdtm` meshes, native VDTM `MeshJointAttachment`s, 2D sprite socket anchors, and enchantment `fx` overlays in `Paperdoll`, `CombatScene`, and overhead party tokens), or the combat scene, and admitting module art once per asset content; renderers read module files after loading through `IModuleReader`, which `ModuleLibrary` implements |
-| `src/RustyTales.Presentation/Scene/TacticalFigures.cs` | A real-time area's tactics bodies as figures: timed moves and shots in flight as World-clock Engine tweens from the drawn pose, the party body's move for the camera, action-phase clips and `fx_cue` phase and hit beats, stopped when an action is cut short (see [real-time tactics](#real-time-tactics)) |
+| `src/RustyTales.Presentation/Scene/TacticalFigures.cs` | A tactical area's bodies as figures, real-time or stepped: timed moves and shots in flight as World-clock Engine tweens from the drawn pose, the party body's move for the camera, action-phase clips and `fx_cue` phase and hit beats, stopped when an action is cut short (see [real-time tactics](#real-time-tactics)) |
 | `src/RustyTales.Presentation/CombatScene.cs` and `CombatChoreography.cs` | The combat screen's scene supporting three authored framing modes over `CombatObservation`: `tactical` (orthographic 60°-down floor grid with terrain and cell positions), `first_person` (Wizardry/DQ eye-level enemy lineup over a stage backdrop) and `side_view` (JRPG formation stage with foes on the left and party on the right over a backdrop), plus `CombatChoreography` (presentation-only `fx_cue` beat queue stepping `CombatFact`s through `cast` → `travel` projectile/arc/beam → `impact` burst/slash/decal/shake/hit-stop, plus persistent condition auras) and shared `FieldSizeFor` / `WorldSpotsFor` helpers projected into the DOM overlay |
 | `src/RustyTales.Game/Presentation/GameAudio.cs` | Session audio through Engine audio: four independent buses (`Music`, `Sfx`, `Ambient`, `Ui`), one-shot event/combat/exploration/UI cues (audio assets and randomized `sound_bank`s with bounded pitch/gain variation isolated from Core RNG), looping Music voice, area ambient beds (`area.atmosphere.ambient`), and looping spatial 3D emitters (`area.cells[].sounds[]`, `area.cells[].prop.sound`) via `AudioEmitterKind.World3d` |
 | `src/RustyTales.Game/Presentation/GameVideo.cs` | Cutscene video playback through Engine `IVideoService.PlayFromContent` (`.webm`): plays event videos, handles skip (`Esc`/`Space`/`Enter`, `skip-video` action, `skip` console verb), drains completion/skip/failure realization facts, and falls back to the asset's optional `fallback` still where video cannot play or once playback ends |
@@ -382,15 +382,18 @@ state section, gate, projection key, generator step, script root, function
 or operation, world), and flattens what they added. `TalesDomains`
 (`src/RustyTales.Core/Domains/TalesDomains.cs`) lists the built-in domains,
 `GenerationDomain`, `VaultDomain`, `ActorsDomain`,
-`FeaturesDomain`, the four town services (`ShopDomain`, `TempleDomain`,
-`TrainingDomain`, `TavernDomain`), `CraftingDomain`, `RestDomain`,
-`PackDomain`, `EquipmentDomain`, `LootDomain`, `VoxelDomain` (the `voxels` area renderer kind, the
+`FeaturesDomain`, `EventsDomain`, `ClockDomain`, `VariablesDomain`,
+`ChoicesDomain`, `InteractionDomain`, `ScenesDomain`, the four town services
+(`ShopDomain`, `TempleDomain`, `TrainingDomain`, `TavernDomain`),
+`CraftingDomain`, `RestDomain`, `PartyDomain`, `PackDomain`,
+`EquipmentDomain`, `LootDomain`, `SpellsDomain`, `CombatDomain`, `VoxelDomain` (the `voxels` area renderer kind, the
 `surface_set` type and the checks on an area's `voxels` block),
 `TerrainDomain` (the `terrain` area renderer kind and the checks on an area's
 `terrain` block), `TacticsDomain` (tactics on the grid, real-time or stepped, below),
 `GridWorldDomain` (after tactics, whose plain movement verbs take the words
 in a tactical area), `ScriptsDomain` (the
-script tier's save section, facts and timer step) and `RpgScriptsDomain`
+script tier's save section, facts and timer step), `PanelsDomain` (module UI
+panels) and `RpgScriptsDomain`
 (campaign events, variables and behavior hooks), and `Build(added)`
 appends baked domains after them: the CLI and the Game register
 `TalesDomains.Build(BakedDomains.All)`, the native module domains the build
@@ -530,8 +533,8 @@ pack and `PackRules.Of(campaign, domains)` has each member carry their own,
 and without `LootDomain` no fight owes loot and no event finds treasure.
 
 Spells outside a fight are `SpellsDomain` in `Domains/Spells/`: `cast
-<member> <spell> [target]` over `Spells` (`cast <spell> at <target>` stays
-the runner's verb-noun interaction, and a tactical area's cast is the tactics
+<member> <spell> [target]` over `Spells` (`cast <spell> at <target>` is
+the interaction domain's verb-noun interaction, and a tactical area's cast is the tactics
 domain's `act`), `memorise <member> [spell ...]` (the Game's memorise intent
 in play runs it; making the party it edits the character directly), the
 preparation a rest with `prepare` asks for, and the `spell_reward` event
@@ -543,8 +546,8 @@ may not `prepare` (`event.rest`).
 
 The campaign side of turn fights is `CombatDomain` in `Domains/Combat/`.
 `Fights` starts a fight from a combat event, a wandering encounter or a camp
-ambush (`StartFight` builds the sides, giving the party the rows of its
-formation), holds the waiting `CombatRunner` behind the typed API the hosts
+ambush (`StartFight` builds the sides, standing the party at its
+formation's positions when the combat sets `board_width`), holds the waiting `CombatRunner` behind the typed API the hosts
 call (`runner.Fights`: `ObserveCombat`, `SubmitCombat`,
 `SetCombatController`, `StepCombatAutomatically`, `ProjectedBattlefieldFor`),
 restores a saved one and finishes it (`CompleteCombat`: outcomes, loot,
@@ -554,7 +557,7 @@ and its `event.combat` check, and saves the `combat` section (version 1:
 own random scope, and `pending`, the waiting fight with its continuation).
 `FightSave` reads that section and refuses a save whose fight would not
 resume; `SaveFile` keeps the checks against the party and the other waits.
-The fight itself, its rows and reach, is `Combat/`'s. Without the domain a
+The fight itself, its boards, rows and depth, is `Combat/`'s. Without the domain a
 set may not use wandering encounters or camp ambushes (`area.wandering`,
 `event.rest`), and `PendingCombat` is always null.
 
@@ -620,8 +623,8 @@ event by event until one waits for the player, the chain ends, or the
 adventure does, with a cap that reports a loop as `event.loop`. Each step
 shows the event's media, raises the campaign-event hook, and runs the kind a
 domain registers, or else one of the runner's built-in kinds
-(`RunBuiltInEvent` in `CampaignRunner.EventKinds.cs`: text, perception, ask,
-set, move_actor, branch, teleport, treasure and the end). Events queued while
+(`RunBuiltInEvent` in `CampaignRunner.EventKinds.cs`: text, perception, set,
+branch, teleport and the end). Events queued while
 something waits run once nothing does (`RunQueued`). Domains, scripts and
 native domains run a chain through `CampaignContext.RunChain`. What the chain
 keeps between commands is `EventsDomain`'s `events` save section (version 1:
@@ -649,7 +652,7 @@ The party and its characters are `PartyDomain` in `Domains/Party/`.
 `roster`, `stranded` and `selected`), whose characters `CharacterFile` reads
 and writes; `SaveFile` checks the party's size and the waiting fight against
 it once the sections load. The formation keeps its own state in its own
-section, and party rows come from it. Without the domain a campaign starts with
+section, and the party's places on a turn fight's board come from it. Without the domain a campaign starts with
 no party and nothing refuses a command for an empty one; a set may not then
 use turn fights, wandering encounters, camp ambushes, taverns, a campaign
 `party` size or a `starting_party`/`starting_roster` (`event.combat`,
@@ -660,14 +663,14 @@ campaign must give its `party` size; everything that reads it goes through
 
 ### Real-time tactics
 
-`TacticsDomain` (`Domains/Tactics/`) is the real-time tactical domain on the
-logical grid (Den task 11542, built in slices). It assumes no party. Its
+`TacticsDomain` (`Domains/Tactics/`) is the tactical domain on the logical
+grid, on the game clock in a real-time or stepped area (Den task 11542, built in slices). It assumes no party. Its
 definitions are `slot_layout` (named sub-cell slots and the groups a bigger
 body takes), `body` (size in slots, faction, `step_ms`, `turn_ms`, `dodge_ms`)
 and `tactics` (an area's bodies: where each starts, whether it is the party
 body, whether the player may order it, and a route loop). Areas and campaigns
 name their layout with `cell_slots`, which replaced `max_actors_per_cell`; the
-legacy actor stacking (`CampaignRunner.MaxActorsPerCell`) reads the layout's
+area actors' stacking (`runner.Actors.MaxPerCell`) reads the layout's
 slot count.
 
 - `TacticalWorld` is the current area's bodies at one game time. It places
@@ -713,9 +716,10 @@ slot count.
   not placed yet shows where its placement starts it.
 
 Actors act on timelines (`TacticalWorld.Actions.cs`). A party body's actors
-are the party's members, each on its own timeline; any other body is one
-actor, with no self or item, so its actions use no item and run no operations
-(the `tactics.actions` set check).
+are the party's members, each on its own timeline; any other body's actors are its
+members, each on its own timeline, or the body itself when it has none. A body
+that isn't the party uses no item and runs no commit or effect operations (the
+`tactics.actions` set check).
 
 - A `timed_action` runs four phases back to back: windup, commit, effect and
   recovery. Each phase's length is a number expression in game ms, worked out
@@ -787,7 +791,8 @@ and `TacticalWorld.Projectiles.cs`).
   (a dart trap). Projectiles are in the tactics save section, and
   `tactics.fly` (Movement phase, after `tactics.move`) moves them, so a save
   with a shot in flight continues exactly.
-- A hit runs the action's `hit` operations on the struck party member, then
+- A hit runs the action's `hit` operations on the struck member (a party
+  member, or another body's monster member), then
   its `on_hit` event, where the body ID `target` names the body struck (so
   no body may be called `target`).
 - A body other than the party weighs down a weighted plate it stands on
@@ -926,8 +931,8 @@ Bodies have members (`TacticsMembers.cs`, `TacticalWorld.Members.cs`).
   `DurableCombatantState`), mustered from its monster with dice keyed by
   area, body and member, and saved with the body under `members`. Each is its
   own actor (`TacticalWorld.Actor.Fighter`).
-- A hit lands on the party member the formation says, or on another body's
-  first standing member. Its `hit` operations run on that member's creature
+- A hit lands on the member the body's board says (the party's formation, or
+  a group's placement formation), else on the body's first standing member. Its `hit` operations run on that member's creature
   (`CampaignRunner.ApplyCreatureOperations`, the scene operations with no
   character; a party member's through `CampaignRunner.TacticalOperations`),
   then the combat's defeated rule decides whether it is down. A party member
@@ -997,7 +1002,8 @@ covers the data and the tweens a step starts.
 
 A campaign's `clock` declares a fixed step (`step_ms`, 20 by default) and,
 for the campaign or an area, whether time runs on its own (`mode:
-"real_time"`) or only with commands (`"turn"`, the default). In a real-time
+"real_time"`), runs after each party command until the party's actors are
+free (`"stepped"`), or passes only with commands (`"turn"`, the default). In a real-time
 area time arrives through `CampaignRunner.Advance(deltaMs)`, separate from
 `Execute`: the Kernel's `KernelClock` adds it to its remainder and runs each
 whole step, and each step runs every registered clock step in phase order with
@@ -1156,7 +1162,7 @@ The two Engine products the seam has to fit, read from their source:
   where the mover actually reached is for. Creatures are Engine actors that
   chase through `EvaluateNavigationStep`; line of sight is a segment cast
   (`CastSegment`). Its automap grid is presentation, not the world.
-- **Underworld** (`AbyssRpg.Kit`): one avatar in continuous Y-up world
+- **Underworld** (`AbyssRpg.Kit`): a party of one, its avatar in continuous Y-up world
   points over Engine voxel collision; actors with poses move by navigation
   steps, projectiles by ray casts, perception through
   `IPerceptionService.QueryVisibility`. Its ruleset keeps integer tiles and
@@ -1205,7 +1211,7 @@ as a whole and produces the `RuleSet`; a file-level error stops that stage so
 it doesn't reappear as every reference to the broken definition. Expressions
 are compiled once there; `Evaluator` only evaluates them.
 
-Dice use Core's pure deterministic `ITalesRandom` (`DeterministicRandom.Shared`),
+Dice use the Kernel's pure deterministic `ITalesRandom` (`DeterministicRandom.Shared`),
 so `eval`, `character new`, `character level`, `sim combat`, `play` and the desktop
 `RustyTales.Game` client all produce identical seeded rolls without needing an
 Engine host callback.
@@ -1269,7 +1275,7 @@ Controller preferences do not restrict a human's legal choices. A committed
 spell price, random target limit and optional reaction or post-roll choice
 retain their actual rolls and suspended operation data. `Capture` and `Restore` carry that
 continuation without repeating deployment, surprise or completed actions.
-`CampaignRunner` keeps one live `CombatRunner` between commands, moving its
+The combat domain's `Fights` keeps one live `CombatRunner` between commands, moving its
 keyed dice to each callback's Engine random service; it restores from the
 continuation only after a save load or a step that failed partway. `Run` is
 the automatic driver of this owner.
@@ -1305,7 +1311,7 @@ until a menu or live combat waits for a choice, the chain ends, or the
 adventure does. A combat event creates a `CombatRunner` and suspends the
 chain. The pending event retains the combat continuation and participant
 references; Game and CLI observe it or submit commands through
-`CampaignRunner`. Initial figure positions come from that initialized combat
+`runner.Fights`. Initial figure positions come from that initialized combat
 owner. Only its terminal result synchronizes the party, grants rewards and
 selects the event's outcome chain. A combat event can select its combat definition,
 anchor both sides, force the surprised side, and route a flee outcome through
@@ -1324,10 +1330,10 @@ one occurrence, and sends its `damage`, `heal`, `apply_condition` or
 `remove_condition` operations through the existing scene operation path.
 Pending combat, menu, shop, temple and training states, an ended campaign,
 missing `use` data and equipped-only copies are refusals. A timed durable
-condition stores its absolute expiry on `Character`; `CampaignRunner.Rest.cs`
-and `CampaignRunner.Training.cs` advance the existing `ElapsedDays` and call
+condition stores its absolute expiry on `Character`; `Resting`
+and `Trainer` advance the existing `ElapsedDays` and call
 the same expiry cleanup. `CharacterFile` writes the map as
-`condition_expiry_days`, and `SaveFile` embeds it with each party character.
+`condition_expiry_days`, and the `party` save section holds each party character's file.
 
 `SpellRewards` handles `SpellsDomain`'s `spell_reward` event kind. For each named member, or every active member when omitted, it
 uses ruleset castability, filters the existing known list, keeps the highest
@@ -1336,7 +1342,7 @@ among that level. It adds the chosen definition to the ordinary `Spells` list;
 an empty pool publishes a `SpellRewardFact` with no roll. Once-only behavior
 comes from the authored trigger or variable path that reaches the event.
 
-`CampaignRunner.Shop.cs` reads a shop's offers and existing variable values.
+`Shop` (`Domains/Town/Shop.cs`) reads a shop's offers and existing variable values.
 An optional `$.items[i].stock` variable is a nonnegative whole scalar count and
 decrements after a successful buy. An optional `buying` object uses the
 ruleset's `economy.sell_fraction` unless it supplies `fraction`, requires a
@@ -1424,7 +1430,7 @@ proportions) and ui-scale), plus digital intents mapped from keys: arrows and
 WASD move and turn, X turns around, L looks, digits choose menu options.
 Payloads come from the page, so `GameCommands` checks every field once and
 turns a bad one into a note; a key intent acts on a key press or on a UI claim
-with a positive value. Every rule decision is Core's. `GameSession` holds the screen (title, party, play), the loaded
+with a positive value. Every rule decision is Core's. `GameSession` holds the screen (title, party, play, combat), the loaded
 module set, the party being rolled and the `CampaignRunner`. Opening a
 campaign takes a `seed` from the payload or, without one, picks one from the
 clock: roll *n* of character creation uses
@@ -1492,7 +1498,7 @@ atlases and optional 3D fallback volume from the module's bundle once per asset
 content, shading them through `modules/vdtm.wgsl` (`MaterialShader.Skinned = true`).
 Figures without a `"vdtm"` descriptor draw from their baked sprite sheet frames.
 Textures are admitted from the module's bundle or container once per asset
-content. The Engine's default lights light the scene.
+content. `SceneLights` lights the scene (see [Lights, sky and renderer settings](#lights-sky-and-renderer-settings)).
 
 When a campaign suspends at a fight, or a fight finishes inside one command
 (every party member on automatic control), the session switches to the combat
@@ -1566,7 +1572,7 @@ Temples offer numbered services through `serve <service> <member>` and `leave`.
 Service expressions read the chosen character as `self` and campaign variables;
 `heal` names its track and `remove_condition` names a condition. The campaign
 runner uses existing character tracks, conditions and pooled balances in the service's declared currency;
-`CampaignRunner.Temple.cs` owns these commands and `TrackOperations` shares
+`Temple` (`Domains/Town/Temple.cs`, the temple domain's) owns these commands and `TrackOperations` shares
 healing with combat. Saves retain an open temple and Game projections expose
 prices for each member.
 
@@ -1574,7 +1580,7 @@ An advancement may declare `training: { "cost": "self.level * 20", "currency": "
 Experience still accumulates, but levels wait for `train <member>` at a training
 event, with the same class, feature and boost choices as `level`. One payment
 buys one level; a failure to choose or pay leaves the named balance and time unchanged.
-`CampaignRunner.Training.cs` uses `CharacterRules` for advancement and the
+`Trainer` (`Domains/Town/Trainer.cs`, the training domain's) uses `CharacterRules` for advancement and the
 existing character balances for fees. Campaign state stores fictional `ElapsedDays`
 and the open trainer in saves; this is game time, independent of Engine clocks.
 Rulesets without training retain their existing immediate advancement.
@@ -1582,7 +1588,7 @@ Rulesets without training retain their existing immediate advancement.
 A `resting` ruleset definition gives the period (`rounds`, `hours` or `days`)
 and per-period `restore` track/amount pairs. Rounds reference the ruleset's
 `combat` definition for its existing `round_seconds`. A rest event selects it with `resting` and a positive `periods`.
-`CampaignRunner.Rest.cs` advances fictional campaign days and applies shared
+`Resting` (`Domains/Rest/Resting.cs`, the rest domain's) advances fictional campaign days and applies shared
 track healing for every uninterrupted period. Optional `wandering.when` rolls
 once per attempted period: a hit advances that period's time, grants no recovery,
 ends rest and runs `wandering.event` (a combat event and its usual outcome chains).

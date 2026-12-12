@@ -40,8 +40,11 @@ In priority order:
 
 | Path | Owns |
 | --- | --- |
-| `src/RustyTales.Core/` | Module format and loading, the expression language, ruleset interpretation, characters, combat, the campaign/event runtime and save data. No host and no UI. |
+| `src/RustyTales.Kernel/` | Platform infrastructure: manifests, kinds, versions and resolution, the expression language, deterministic dice, grids, state stores and the script engine. No RPG type. |
+| `src/RustyTales.Sdk/` | The domain contracts every domain registers against, and the `DomainRegistry`. |
+| `src/RustyTales.Core/` | The RPG over the Kernel: definitions and their checks, module set loading, ruleset interpretation, characters, combat, the campaign/event runtime, saves and the built-in domains. No host and no UI. |
 | `src/RustyTales.Game/` | The Engine `IEngineProduct`: opens module bundles, runs Core under Engine update and input, persists saves and publishes projections. |
+| `src/RustyTales.Presentation/` | The Engine renderers the Game composes: area meshes, sprites, figures, FX and the combat scene. |
 | `src/RustyTales.Cli/` | The `tales` authoring and testing CLI over Core. |
 | `src/RustyTales.Baked/`, `src/RustyTales.Baked.Game/` | The native module domains a build bakes in from the workspaces it names, and their Game renderers; empty in a normal build. |
 | `src/ui/` | DOM companion: the panels around the Engine view, laid out for the window's shape. |
@@ -517,7 +520,9 @@ the fight, out but not felled. In the Game, terrain stands on the field as
 the sprite a `figure` gives its key (rulesets carry no art), or as a plain
 block or slab. Creatures have no facing: Gold Box fights didn't
 turn on it, and a rule about flanking or rear attacks can read positions.
-Without a field everyone is in reach.
+Without a field everyone is in reach, unless the combat sets `board_width`:
+then the sides stand on boards facing each other, and an action with `cast`
+reaches only along a line its own side doesn't block (see Runtime).
 
 A field with `mode: "zones"` keeps the same cell and distance model but lets
 several creatures share one cell: that is a zone, and creatures in one zone
@@ -765,8 +770,8 @@ registers handlers at its top level and acts only inside them:
   registered (`On`) runs first, in registration order, then every module's
   script handler, in load order. `On` is the only way a baked domain hears
   another domain's moment: domains don't observe the fact stream (a
-  context collects its own facts), and a clock step runs only in real time
-  and sees the state after the moment has passed, so without it a script
+  context collects its own facts), and a clock step runs only while the game clock
+  runs (a real-time or stepped area) and sees the state after the moment has passed, so without it a script
   could hear what a native domain can't.
 - `timer(name, (state) => ...)` handles a timer set with `after(ms, name)`,
   due on the kernel clock (`ScriptsDomain`'s Events-phase clock step).
@@ -802,8 +807,9 @@ script. A packed module carries its compiled scripts.
 
 The RPG declares its own points (`RpgHooks`, registered by
 `RpgScriptsDomain`): the `campaign.event` event point, raised as an authored
-event begins (before a combat event's fight starts), and the query hook
-points `combat.guard` and `combat.rank`, which the combat behavior controller
+event begins (before a combat event's fight starts), the `party.defeated`
+event point, raised when the party is stranded or the game ends in any fight,
+and the query hook points `combat.guard` and `combat.rank`, which the combat behavior controller
 asks for each rule of an automatic combatant's behavior, with the rule's own
 `when` guard or rank in the query and as the fallback. The answers show on the
 behavior trace. It also offers the `set_variable` operation, which sets a
@@ -982,7 +988,7 @@ shop does.
   wall coords on `area` and `side`:
   `"party"|"monsters"|"any"` + `open` terrain coords on `encounter`). Stepping
   onto a trigger in an area opens, closes or toggles doors and tilemap/wall cells
-  (persisted in `SaveFile` under `opened_cells` and `closed_cells`, and updating
+  (persisted in the `features` save section as `opened_cells` and `closed_cells`, and updating
   overhead LOS sight-blocking immediately), mutates variables, or runs an event;
   stepping onto a trigger during tactical combat clears obstacle cells on the
   live `CombatField` immediately (and survives live-combat save/restore),
@@ -1017,7 +1023,7 @@ shop does.
   `scene` nodes with `ask: { prompt?, suggested?, keywords, _default?, bye? }`,
   supporting `ask <keyword>`, `bye`/`leave`, guarded/aliased topics, automatic
   clickable chip discovery from `[bracketed]` highlights and mentioned topic
-  keywords, and mid-conversation `SaveFile` persistence), combat, treasure, experience, give/take item,
+  keywords, and mid-conversation persistence in the `ask` save section), combat, treasure, experience, give/take item,
   `spell_reward`, shop, temple, training, rest, NPC join/leave, set/test variable, teleport, a
   conditional branch, door open, chain-to, and end adventure. Each event names its
   successors through outcome branches (`onYes`, `onWin`, `onFlee` …). Any
@@ -1051,7 +1057,7 @@ shop does.
   `next`) when paid and `on_failure` when unaffordable.
   A `vault` event opens a persistent town storage vault (`deposit`, `withdraw`,
   `deposit-coin`, `withdraw-coin`, `leave`) preserving item copy state and stored
-  coin balances in `SaveFile`. A `rest` event may declare an optional `ambush`
+  coin balances in the `vault` save section. A `rest` event may declare an optional `ambush`
   (`chance`, `encounter`, optional `combat`, `text`, `on_win`/`on_lose`/`on_flee`)
   for camp interruptions on either immediate or timed rest.
   Character tracks and conditions remain their only mutable owners.
@@ -1068,8 +1074,8 @@ shop does.
   (`monster.loot_table`), encounters (`encounter.loot_table`) and `treasure`
   events (`treasure.loot_table`) may reference a `loot-table`. On combat
   victory, encounter and defeated-monster loot tables roll automatically unless
-  the `combat` event sets `defer_loot: true`, which queues those tables on the
-  loot domain's `loot` save section until a downstream `treasure` event
+  the `combat` event sets `defer_loot: true`, which queues those tables in the
+  loot domain's `loot` save section (`pending`) until a downstream `treasure` event
   with `from_combat: true` (for example after inspecting or disarming a trapped
   chest) claims and rolls them.
 - **Spell rewards** are data events with `kind: "spell_reward"`, optional
@@ -1313,7 +1319,7 @@ targeting, mid-combat `summon` reinforcements, and `unknown_name` /
 `unknown_sprite` / `unknown_icon` enemy presentation revealed via
 `identify_enemies`.
 
-Every random draw goes through Core's `ITalesRandom` (`DeterministicRandom.Shared`)
+Every random draw goes through the Kernel's `ITalesRandom` (`DeterministicRandom.Shared`)
 with an explicit seed, so the CLI, desktop Game and any future web host produce
 identical seeded rolls and saves. A transcript records seeds, commands, rolls
 and outcomes.
@@ -1744,10 +1750,11 @@ regression checks for module and rules behavior.
   Replace an installed container by renaming a new file into place (`rusty
   pack-content` does), never by rewriting it while open. Don't write a local
   container format or archive reader.
-- **Pure Core and the CLI.** `RustyTales.Core` has no `Rusty.Engine` package
-  reference and provides Core's own pure-C# deterministic RNG
-  (`DeterministicRandom.Shared`), `IModuleContainerOpener`, and `IStateStore`
-  (`FileStateStore`, `SaveSlots`, `CharacterStableStore`). Both the CLI and the
+- **Pure Kernel and Core, and the CLI.** Neither `RustyTales.Kernel` nor
+  `RustyTales.Core` references `Rusty.Engine`. The Kernel provides the pure-C#
+  deterministic RNG (`DeterministicRandom.Shared`), `IModuleContainerOpener` and
+  `IStateStore` (`FileStateStore`), and Core puts `SaveSlots` and
+  `CharacterStableStore` over it. Both the CLI and the
   desktop Game use `DeterministicRandom.Shared`, so a seed and script reproduce
   identical rolls, saves and combat continuations across CLI, desktop Game and
   any future web client. The CLI keeps `RustyEngineToolHost` strictly in
@@ -1772,7 +1779,7 @@ Temples offer numbered services through `serve <service> <member>` and `leave`.
 Service expressions read the chosen character as `self` and campaign variables;
 `heal` names its track and `remove_condition` names a condition. The campaign
 runner uses existing character tracks, conditions and pooled balances in the service's declared currency;
-`CampaignRunner.Temple.cs` owns these commands and `TrackOperations` shares
+`Temple` (`Domains/Town/Temple.cs`, the temple domain's) owns these commands and `TrackOperations` shares
 healing with combat. Saves retain an open temple and Game projections expose
 prices for each member.
 
@@ -1780,7 +1787,7 @@ An advancement may declare `training: { "cost": "self.level * 20", "currency": "
 Experience still accumulates, but levels wait for `train <member>` at a training
 event, with the same class, feature and boost choices as `level`. One payment
 buys one level; a failure to choose or pay leaves the named balance and time unchanged.
-`CampaignRunner.Training.cs` uses `CharacterRules` for advancement and the
+`Trainer` (`Domains/Town/Trainer.cs`, the training domain's) uses `CharacterRules` for advancement and the
 existing character balances for fees. Campaign state stores fictional `ElapsedDays`
 and the open trainer in saves; this is game time, independent of Engine clocks.
 Rulesets without training retain their existing immediate advancement.
@@ -1788,7 +1795,7 @@ Rulesets without training retain their existing immediate advancement.
 A `resting` ruleset definition gives the period (`rounds`, `hours` or `days`)
 and per-period `restore` track/amount pairs. Rounds reference the ruleset's
 `combat` definition for its existing `round_seconds`. A rest event selects it with `resting` and a positive `periods`.
-`CampaignRunner.Rest.cs` advances fictional campaign days and applies shared
+`Resting` (`Domains/Rest/Resting.cs`, the rest domain's) advances fictional campaign days and applies shared
 track healing for every uninterrupted period. Optional `wandering.when` rolls
 once per attempted period: a hit advances that period's time, grants no recovery,
 ends rest and runs `wandering.event` (a combat event and its usual outcome chains).
