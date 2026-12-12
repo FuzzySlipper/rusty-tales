@@ -52,6 +52,11 @@ export const BASE_LOOK = `
   grid-template-rows: auto var(--gb-main-rows);
   grid-template-areas: "portraits view status" "portraits view map" "portraits log controls";
 }
+/* The desktop window's Servo has no container units: there the frame fills the window, so size the side columns by it. */
+@supports not (width: 1cqw) {
+  .gb-frame[data-arrangement="standard"] { grid-template-columns: minmax(0, 1fr) calc(var(--gb-side-width) * 1vw); }
+  .gb-frame[data-arrangement="ultrawide"] { grid-template-columns: calc(var(--gb-side-width) * .55vw) minmax(0, 1fr) calc(var(--gb-side-width) * .75vw); }
+}
 /* Tall: one column; the map rides on the view, portraits become a strip. */
 .gb-frame[data-arrangement="tall"] {
   grid-template-columns: minmax(0, 1fr);
