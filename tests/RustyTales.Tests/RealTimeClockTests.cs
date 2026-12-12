@@ -713,6 +713,64 @@ public sealed class RealTimeClockTests
         Assert.Equal(gameStep * 20, replayed.RootElement.GetProperty("sections").GetProperty("clock").GetProperty("state").GetProperty("elapsed_ms").GetInt64());
     }
 
+    [Fact]
+    public void AGameSessionInASteppedAreaReplaysToTheSameSave()
+    {
+        using TempModules scratch = new();
+        WriteFixture(
+            scratch.Root,
+            campaignExtra: """ "clock": { "mode": "stepped" }, "formation": "phased-rules:rows2" """,
+            archer: true);
+        string packsDir = Path.Combine(scratch.Root, "packs");
+        Directory.CreateDirectory(packsDir);
+        List<string> packs = new[] { "phased-rules", "phased-art", "phased-camp" }
+            .Select(id => EngineContentTests.Pack(Path.Combine(scratch.Root, id), scratch, Path.Combine(packsDir, id + ".rpak")))
+            .ToList();
+        string? logPath = null;
+        string gameSave = "";
+
+        using (EngineTestHost host = EngineTestHost.Create())
+        {
+            host.Call(engine =>
+            {
+                GameSession session = new(new ModuleLibrary(_ => packs.Select(path => ProductContentBundle.OpenContainer(engine.Content, path)).ToList()));
+                session.Recorder.LogDirectory = Path.Combine(scratch.Root, "sessions");
+                session.Refresh();
+                string bundle = Assert.Single(session.Campaigns).Bundle;
+                Input(session, engine, JsonSerializer.Serialize(new { action = "open", campaign = bundle, seed = "42" }));
+                logPath = session.Recorder.LogPath;
+
+                // Frames pass no time here; each command runs the clock until the party is free,
+                // and a typed wait passes its own time.
+                Assert.False(Frames(session, engine, 30));
+                Input(session, engine, """{"action":"play","command":"act loose Dax"}""");
+                Assert.True(session.Runner!.Step > 0);
+                Input(session, engine, """{"action":"play","command":"east"}""");
+                Input(session, engine, """{"action":"play","command":"wait 700ms"}""");
+                Frames(session, engine, 30);
+                Input(session, engine, """{"action":"play","command":"act loose Dax"}""");
+                Input(session, engine, """{"action":"play","command":"west"}""");
+                session.Recorder.Flush(session);
+                gameSave = SaveFile.ToJson(session.Runner.State, session.Set!);
+            });
+        }
+
+        string scriptPath = Path.Combine(scratch.Root, "replay.script");
+        using StringWriter exportOut = new();
+        Assert.Equal(TalesCli.Ok, TalesCli.Run(["replay", "export", logPath!, "--out", scriptPath, "--json"], exportOut, scratch.Root));
+        string script = File.ReadAllText(scriptPath);
+        // Only the typed wait passes time of its own; the commands' runs are theirs.
+        Assert.Equal(
+            ["act loose Dax", "east", "wait 700ms", "act loose Dax", "west"],
+            script.ReplaceLineEndings("\n").Split('\n').Where(line => line.Length > 0 && !line.StartsWith('#')).ToArray());
+
+        string savePath = Path.Combine(scratch.Root, "replayed.json");
+        using StringWriter playOut = new();
+        int code = TalesCli.Run(["play", "--campaign", packs[2], "--modules", packsDir, "--seed", "42", "--script", scriptPath, "--save", savePath, "--fail-on-refusal"], playOut, scratch.Root);
+        Assert.True(code == TalesCli.Ok, playOut.ToString());
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(gameSave), JsonNode.Parse(File.ReadAllText(savePath))), $"game:\n{gameSave}\nreplayed:\n{File.ReadAllText(savePath)}");
+    }
+
     /// <summary>Feeds the session <paramref name="frames"/> Engine updates of one 60 Hz step each.</summary>
     private static bool Frames(GameSession session, IEngineContext engine, int frames)
     {

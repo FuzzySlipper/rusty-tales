@@ -1555,7 +1555,15 @@ internal sealed class GameSession(ModuleLibrary library)
             long before = runner.Step;
             int remainderBefore = runner.State.Clock.RemainderMs;
             Record(command, runner.Execute(command, DeterministicRandom.Shared));
-            Recorder.AddClockSteps((int)(runner.Step - before), runner.State.Clock.StepMs, runner.Step);
+
+            // A wait's steps are recorded in place of its words. Any other command that
+            // moved the clock did so in a stepped area, running it until the party was
+            // free, and its words replay those steps themselves.
+            if (passesTime)
+            {
+                Recorder.AddClockSteps((int)(runner.Step - before), runner.State.Clock.StepMs, runner.Step);
+            }
+
             _passedTime = passesTime && (runner.Step != before || runner.State.Clock.RemainderMs != remainderBefore);
             SyncCombat(engine);
         }
