@@ -15,6 +15,30 @@ export function createModulePanels(send, ui) {
   const held = new Map(); // panel id -> { names: picks, choices and inputs by name; tabs: the page each tab strip shows }
   let lastView = null;
   let lastKey = null;
+  let sessionKey = null;
+
+  const reset = () => {
+    opened.clear();
+    held.clear();
+    lastKey = null;
+    sessionKey = null;
+  };
+
+  const syncSession = (view) => {
+    if (view?.screen !== 'play' && view?.screen !== 'combat') {
+      if (opened.size > 0 || held.size > 0 || lastKey !== null || sessionKey !== null) {
+        reset();
+      }
+      return;
+    }
+    if (view.screen === 'play') {
+      const nextKey = `${view.seed ?? ''}|${view.campaignName ?? ''}`;
+      if (sessionKey !== null && sessionKey !== nextKey) {
+        reset();
+      }
+      sessionKey = nextKey;
+    }
+  };
 
   const heldOf = (panel) => {
     if (!held.has(panel.id)) {
@@ -38,6 +62,7 @@ export function createModulePanels(send, ui) {
 
   /** The panel the player opened with its key, if it can show; the overlay asks on every projection, so the keys read the latest. */
   const playerPanel = (view) => {
+    syncSession(view);
     lastView = view;
     return openedPanel(view);
   };
@@ -63,7 +88,7 @@ export function createModulePanels(send, ui) {
         refresh();
       }, { class: 'gb-close', 'aria-label': 'Close', 'data-focus-key': 'overlay:close' })
       : '';
-    const draw = { panel, state, play, refresh };
+    const draw = { panel, state, play, refresh, onInput: [] };
     return [
       element('h2', {}, element('span', {}, template(panel.title, root).text), element('small', {}, panel.key ? `${panel.key} ` : '', close)),
       element('div', { class: 'gb-body gb-mp', 'data-panel': panel.id }, ...controls(panel.body, root, draw, 'b')),
@@ -86,10 +111,15 @@ export function createModulePanels(send, ui) {
       return;
     }
     const view = lastView;
-    if (view?.screen !== 'play') {
+    const inventoryOpen = view?.packs?.open !== null && view?.packs?.open !== undefined;
+    if (view?.screen !== 'play' || view?.video?.active || view?.fxPreview?.active || inventoryOpen || ui.isOpen?.()) {
       return;
     }
     const showing = openedPanel(view) ?? automaticPanel(view);
+    const builtinModal = Boolean(view.shop || view.temple || view.training || view.tavern || view.vault);
+    if (!openedPanel(view) && builtinModal) {
+      return;
+    }
     if (showing) {
       const body = panelBody(showing.id);
       const pressed = [...(body?.querySelectorAll('[data-key]') ?? [])]
@@ -118,7 +148,7 @@ export function createModulePanels(send, ui) {
         }
       }
     }
-    const toggled = (view.panels ?? []).find((panel) => panel.key && keyMatches(panel.key, event));
+    const toggled = (view.panels ?? []).find((panel) => panel.key && keyMatches(panel.key, event) && (opened.has(panel.id) || shows(view, panel)));
     if (toggled) {
       event.preventDefault();
       if (opened.has(toggled.id)) {
@@ -140,6 +170,7 @@ export function createModulePanels(send, ui) {
     automaticPanel,
     content,
     changed,
+    reset,
     dispose: () => window.removeEventListener('keydown', onKeyDown),
   };
 }
@@ -211,28 +242,42 @@ function badges(control, from) {
 
 function actionButton(action, from, draw, focusKey) {
   const label = template(action.label, from).text;
-  const command = template(action.command, from);
-  const enabled = !command.missing && (!action.enabled || holds(action.enabled, from));
-  const attributes = { 'data-focus-key': focusKey, title: command.missing ? `${action.command} (needs a value)` : command.text };
+  const evaluate = () => {
+    const command = template(action.command, from);
+    const enabled = !command.missing && (!action.enabled || holds(action.enabled, from));
+    return { command, enabled };
+  };
+  let current = evaluate();
+  const attributes = { 'data-focus-key': focusKey, title: current.command.missing ? `${action.command} (needs a value)` : current.command.text };
   if (action.key) {
     attributes['data-key'] = action.key;
     attributes['aria-keyshortcuts'] = action.key;
   }
-  if (!enabled) {
+  if (!current.enabled) {
     attributes.disabled = '';
   }
   // A button that asks first shows its question on the first press and sends on the second.
   const asking = action.confirm && draw.state.confirming === focusKey;
   const text = asking ? `${template(action.confirm, from).text} Press again to confirm.` : action.key ? `${label} (${action.key})` : label;
-  return button(text, () => {
+  const node = button(text, () => {
+    current = evaluate();
+    if (!current.enabled) {
+      return;
+    }
     if (action.confirm && !asking) {
       draw.state.confirming = focusKey;
       draw.refresh();
       return;
     }
     delete draw.state.confirming;
-    draw.play(command.text);
+    draw.play(current.command.text);
   }, attributes);
+  draw.onInput?.push(() => {
+    current = evaluate();
+    node.disabled = !current.enabled;
+    node.title = current.command.missing ? `${action.command} (needs a value)` : current.command.text;
+  });
+  return node;
 }
 
 /** Arrow keys move focus between a container's items: up/down in a list, all four on a board. */
@@ -430,6 +475,9 @@ function input(control, from, draw, path) {
   box.addEventListener('input', () => {
     // One word: a command line splits on spaces.
     draw.state.names[control.name] = box.value.trim().split(/\s+/)[0] ?? '';
+    for (const sync of draw.onInput ?? []) {
+      sync();
+    }
   });
   box.addEventListener('change', () => draw.refresh());
   return element('label', { class: 'gb-mp-field' }, control.label ? template(control.label, from).text : '', box);

@@ -27,6 +27,8 @@ public sealed class VdtmFigureView : IFigure
     private readonly SpriteArt _art;
     private readonly VdtmArt _vdtm;
     private readonly VdtmFigure _live;
+    private Vector3 _ground;
+    private float _height;
     private bool _faceRight = true;
 
     internal VdtmFigureView(SpriteArt art, VdtmArt vdtm, VdtmFigure live)
@@ -34,6 +36,7 @@ public sealed class VdtmFigureView : IFigure
         _art = art;
         _vdtm = vdtm;
         _live = live;
+        _height = art.Height;
         Placement = vdtm.PlacementFor(Vector3.Zero, art.Height, 0f);
     }
 
@@ -67,7 +70,9 @@ public sealed class VdtmFigureView : IFigure
     public Transform Place(FigurePose pose)
     {
         _faceRight = pose.FaceRight;
-        Placement = _vdtm.PlacementFor(pose.Ground, _art.Height * pose.Scale, pose.Yaw);
+        _ground = pose.Ground;
+        _height = _art.Height * pose.Scale;
+        Placement = _vdtm.PlacementFor(pose.Ground, _height, pose.Yaw);
         return Placement;
     }
 
@@ -100,7 +105,7 @@ public sealed class VdtmFigureView : IFigure
             return Placement.Translation + Vector3.Transform(restPos * Placement.Scale, Placement.Rotation);
         }
 
-        return BillboardFigure.BodyAnchor(Placement, _art.Height, _faceRight, socket);
+        return BillboardFigure.BodyAnchor(_ground, _height, _faceRight, socket);
     }
 
     public void Retire(List<IDisposable> retired) => retired.AddRange(_live.RetireAndReleaseInstances());

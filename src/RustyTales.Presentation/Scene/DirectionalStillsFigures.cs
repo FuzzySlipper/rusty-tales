@@ -109,7 +109,7 @@ public sealed class DirectionalStillsFigure : IFigure
 
     public FigureSocket? Socket(string name) => null;
 
-    public Vector3 Anchor(string? socket) => BillboardFigure.BodyAnchor(Placement, _art.Height * Placement.Scale.Y, true, socket);
+    public Vector3 Anchor(string? socket) => BillboardFigure.BodyAnchor(Placement.Translation, _art.Height * Placement.Scale.Y, true, socket);
 
     public void Retire(List<IDisposable> retired)
     {

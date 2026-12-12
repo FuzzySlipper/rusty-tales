@@ -43,7 +43,7 @@ public sealed class VoxelAreaRenderer : IAreaRenderer
     {
         Definition area = scene.Area;
         bool sky = area.Json.TryGetProperty("sky", out _);
-        string areaKey = $"{area.QualifiedId}@{SceneArt.SourceOf(scene.Set, area).CacheKey}@{sky}";
+        string areaKey = $"{AreaBuildKey.AreaIdentity(scene.Set, scene.Runner, area)}@{sky}";
         if (areaKey != _areaKey)
         {
             Leave();

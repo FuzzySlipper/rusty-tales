@@ -134,6 +134,7 @@ public sealed class PanelTests
         start.ArgumentList.Add("--test");
         start.ArgumentList.Add("--test-reporter=tap");
         start.ArgumentList.Add(Path.Combine("tests", "ui", "panelBinding.test.mjs"));
+        start.ArgumentList.Add(Path.Combine("tests", "ui", "modulePanels.test.mjs"));
         using Process node = Process.Start(start)!;
         string output = node.StandardOutput.ReadToEnd() + node.StandardError.ReadToEnd();
         node.WaitForExit();

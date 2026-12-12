@@ -50,7 +50,7 @@ public sealed class TerrainAreaRenderer : IAreaRenderer
     public AreaLayout Show(AreaScene scene, SceneFacts facts)
     {
         Definition area = scene.Area;
-        string areaKey = $"{area.QualifiedId}@{SceneArt.SourceOf(scene.Set, area).CacheKey}";
+        string areaKey = AreaBuildKey.AreaIdentity(scene.Set, scene.Runner, area);
         if (areaKey != _areaKey)
         {
             Leave();

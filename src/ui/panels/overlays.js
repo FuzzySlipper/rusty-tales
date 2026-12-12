@@ -103,13 +103,31 @@ export function createOverlay(send, ui) {
 
   // The Engine's video options: a player's choice wins over what the campaign asks for, and
   // "Game default" returns to the campaign's value. It talks to the product host itself.
+  let disposed = false;
+  let disposeVideoOptions = null;
+  let modulePanelShowing = false;
   const video = element('div', { class: 'gb-video-options' });
   import('@rusty-engine/video-options')
-    .then(({ mountVideoOptions }) => mountVideoOptions(video, {
-      title: '',
-      hide: ['clusteredLighting', 'gpuCulling', 'occlusionCulling'],
-    }))
-    .catch(() => video.replaceChildren(element('small', {}, 'Video options are unavailable on this host.')));
+    .then(({ mountVideoOptions }) => {
+      if (disposed) {
+        return;
+      }
+      const mounted = mountVideoOptions(video, {
+        title: '',
+        hide: ['clusteredLighting', 'gpuCulling', 'occlusionCulling'],
+      });
+      const teardown = typeof mounted === 'function' ? mounted : mounted?.dispose?.bind(mounted);
+      if (disposed) {
+        teardown?.();
+      } else {
+        disposeVideoOptions = teardown ?? null;
+      }
+    })
+    .catch(() => {
+      if (!disposed) {
+        video.replaceChildren(element('small', {}, 'Video options are unavailable on this host.'));
+      }
+    });
 
   // Built once: moving a control between containers would drop a drag or a focus in progress.
   const settings = element('div', { class: 'gb-settings' },
@@ -494,6 +512,7 @@ export function createOverlay(send, ui) {
     const anyPlayerPanel = modules.playerPanel(view);
     syncSettings(view);
     if (open?.kind === 'menu') {
+      modulePanelShowing = false;
       // The menu is the same nodes every time; leave it in place so its controls keep their state.
       // A pending live combat is a save boundary too. Keep the menu usable
       // over the fight so saving never requires resolving a player's choice.
@@ -527,6 +546,7 @@ export function createOverlay(send, ui) {
                   : view.screen === 'play' && view.vault ? 'vault'
                     : automaticPanel ? `panel:${automaticPanel.id}` : '';
     const modulePanel = playerPanel ?? (showing === `panel:${automaticPanel?.id}` ? automaticPanel : null);
+    modulePanelShowing = Boolean(modulePanel);
     // A module panel redraws only when what it reads or holds changed, so typing and focus survive other updates.
     if (modulePanel && showing === node.dataset.showing && !node.hidden && !modules.changed(view, modulePanel)) {
       return;
@@ -579,7 +599,18 @@ export function createOverlay(send, ui) {
     }
   };
 
-  return { node, render, settings, dispose: modules.dispose };
+  return {
+    node,
+    render,
+    settings,
+    hasModulePanel: () => modulePanelShowing,
+    dispose: () => {
+      disposed = true;
+      disposeVideoOptions?.();
+      disposeVideoOptions = null;
+      modules.dispose();
+    },
+  };
 }
 
 /** A small table: each row's cells are text, { text, number } or { node }. */

@@ -92,8 +92,9 @@ internal static partial class SessionProjection
 
         if (session.Screen != Screen.Title)
         {
-            // The UI sets the cursor mode the campaign asks for; a campaign without one keeps it unlocked.
-            projection["cursorMode"] = session.Campaign is { } campaign
+            // Only active gameplay (play/combat) locks or confines the cursor; Title and Party creation keep it free.
+            projection["cursorMode"] = session.Screen is Screen.Play or Screen.Combat
+                && session.Campaign is { } campaign
                 && campaign.Json.TryGetProperty("rendering", out JsonElement rendering)
                 && rendering.TryGetProperty("cursor", out JsonElement cursor)
                 ? cursor.GetString()

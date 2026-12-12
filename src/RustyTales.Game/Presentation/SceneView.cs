@@ -245,6 +245,11 @@ internal sealed class SceneView : IDisposable
             _fx.Clear();
             _prefabs.Clear();
             _combat.Leave();
+            RetireAreaFigures();
+            _areaRenderer?.Leave();
+            _areaRenderer = null;
+            _layout = AreaLayout.Grid(1, 1);
+            _groundArea = null;
             if (_showingPaperdoll)
             {
                 _showingPaperdoll = false;
@@ -317,6 +322,12 @@ internal sealed class SceneView : IDisposable
                 bool isOverhead = AutoTiler.ViewOf(state.Area) == "overhead" && rules.AreaTilemaps.ContainsKey(state.Area);
                 _showingOverhead = isOverhead;
                 _lights.ShowArea(rules, session.Set, state.Area, dark, isOverhead, lighting, sky);
+                // Seed the shared eye position before opening a new area so retained terrain streamers focus on the party cell on frame 0.
+                if (_cameraAreaId != state.Area.QualifiedId)
+                {
+                    _sceneEye.Position = new Vector3(state.X + 0.5f, (float)runner.Grid.GroundAt(state.Area, state.X, state.Y), state.Y + 0.5f);
+                }
+
                 SceneFacts scene = new(facts, jointAttachments);
                 AreaLayout layout = ShowArea(new AreaScene(rules, session.Set, runner, state.Area, isOverhead ? AreaViewMode.Overhead : AreaViewMode.FirstPerson, dark, lighting), scene);
                 _overheadLayout = isOverhead ? layout : null;
@@ -409,6 +420,7 @@ internal sealed class SceneView : IDisposable
             _tactical.Clear();
             _fx.Clear();
             _prefabs.Clear();
+            RetireAreaFigures();
 
             // A renderer may keep its own retained presentation (a voxel scene), which shows until it leaves.
             _areaRenderer?.Leave();
@@ -909,7 +921,7 @@ internal sealed class SceneView : IDisposable
         _areaKey = AreaBuildKey.Of(area.Set, area.Runner, area.Area);
         _layout = renderer.Show(area, facts);
         _groundArea = (area.Runner, area.Area);
-        string figuresKey = $"{area.Area.QualifiedId}@{SceneArt.SourceOf(area.Set, area.Area).CacheKey}";
+        string figuresKey = $"{AreaBuildKey.AreaIdentity(area.Set, area.Runner, area.Area)}@{area.View}";
         if (figuresKey != _figuresKey)
         {
             RetireAreaFigures();

@@ -127,6 +127,7 @@ public sealed class TacticalFigures : IDisposable
             {
                 drawn.Figure.Retire(_retired);
                 _bodies.Remove(id);
+                CancelBodyLunges(id);
             }
         }
 
@@ -142,6 +143,22 @@ public sealed class TacticalFigures : IDisposable
         {
             Facings.TryParse(pose.Facing, out Facing facing);
             return Place(layout, pose.X, pose.Y, pose.Slots, facing, groundAt);
+        }
+
+        // Place figures and update facing before processing phase/hit facts so newly spawned
+        // and moved/turned bodies emit FX and lunges from their current pose, not origin or last frame.
+        foreach (TacticalBody body in bodies.Values)
+        {
+            if (!_bodies.TryGetValue(body.Id, out Drawn? drawn))
+            {
+                continue;
+            }
+
+            Pose shown = body.Motion is BodyMotion motion
+                ? Place(layout, motion.X, motion.Y, motion.Slots, motion.Facing, groundAt)
+                : PoseOf(body.Pose);
+            drawn.Facing = new Vector3(MathF.Sin(shown.Yaw), 0f, MathF.Cos(shown.Yaw));
+            drawn.Figure.Place(new FigurePose(shown.Ground, shown.Yaw, FaceRight(drawn.Figure, shown.Yaw)));
         }
 
         foreach (PlayFact fact in news)
@@ -173,10 +190,10 @@ public sealed class TacticalFigures : IDisposable
                     StartPhase(scene, phase, nowMs, eye, look);
                     break;
                 case ActionInterruptedFact interrupted when interrupted.Area == areaId:
-                    EndAction(interrupted.Body, interrupted.Actor);
+                    CancelAction(interrupted.Body, interrupted.Actor);
                     break;
                 case ActionDoneFact done when done.Area == areaId:
-                    EndAction(done.Body, done.Actor);
+                    FinishAction(done.Body, done.Actor);
                     break;
                 case BodyHitFact hit when hit.Area == areaId:
                     PlayHit(scene, hit, new Vector3(hit.X + 0.5f, groundAt(hit.X + 0.5f, hit.Y + 0.5f), hit.Y + 0.5f), hit.Struck == partyBody ? eye + (look * 0.45f) : null);
@@ -198,10 +215,9 @@ public sealed class TacticalFigures : IDisposable
 
             // A step, dodge or turn under way: published where it ends, and tweened there from where it began.
             Pose standing = PoseOf(body.Pose);
-            Pose shown = standing;
             if (body.Motion is BodyMotion motion)
             {
-                shown = Place(layout, motion.X, motion.Y, motion.Slots, motion.Facing, groundAt);
+                Pose shown = Place(layout, motion.X, motion.Y, motion.Slots, motion.Facing, groundAt);
                 string key = $"{motion.Kind}:{motion.StartMs}";
                 if (drawn.MotionKey != key)
                 {
@@ -220,9 +236,6 @@ public sealed class TacticalFigures : IDisposable
                 bool walking = body.Motion is { Kind: not "turn" } && drawn.Figure.HasAnimation("walk");
                 drawn.Stand(walking ? "walk" : "idle");
             }
-
-            drawn.Facing = new Vector3(MathF.Sin(shown.Yaw), 0f, MathF.Cos(shown.Yaw));
-            drawn.Figure.Place(new FigurePose(shown.Ground, shown.Yaw, FaceRight(drawn.Figure, shown.Yaw)));
         }
 
         ShowShots(state, areaId, partyBody, nowMs, groundAt);
@@ -246,12 +259,14 @@ public sealed class TacticalFigures : IDisposable
 
             // A shot strikes as it enters a cell, so it flies edge to edge: from the shooter's
             // cell's far side to the near side of its last cell, half a cell short of a body
-            // standing there (and of the camera, when that body is the party).
+            // standing there (or a quarter cell each side on a 1-cell shot so it still flies across the edge).
             (int toX, int toY) = shot.Path[^1];
-            Vector3 half = new Vector3(toX - shot.FromX, 0f, toY - shot.FromY) / (2f * shot.Path.Count);
-            Vector3 from = new Vector3(shot.FromX + 0.5f, groundAt(shot.FromX + 0.5f, shot.FromY + 0.5f) + ShotHeight, shot.FromY + 0.5f) + half;
-            Vector3 to = new Vector3(toX + 0.5f, groundAt(toX + 0.5f, toY + 0.5f) + ShotHeight, toY + 0.5f) - half;
-            Quaternion along = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.Atan2(to.X - from.X, to.Z - from.Z));
+            Vector3 span = new(toX - shot.FromX, 0f, toY - shot.FromY);
+            float inset = shot.Path.Count <= 1 ? 0.25f : 0.5f;
+            Vector3 edgeOffset = span * (inset / shot.Path.Count);
+            Vector3 from = new Vector3(shot.FromX + 0.5f, groundAt(shot.FromX + 0.5f, shot.FromY + 0.5f) + ShotHeight, shot.FromY + 0.5f) + edgeOffset;
+            Vector3 to = new Vector3(toX + 0.5f, groundAt(toX + 0.5f, toY + 0.5f) + ShotHeight, toY + 0.5f) - edgeOffset;
+            Quaternion along = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.Atan2(span.X, span.Z));
             ulong objectId = _shotIds.Cycle((ulong)shot.Id);
             Appearance look = shot.Body is not null && shot.Body == partyBody ? _partyShot : _hostileShot;
             _shots[shot.Id] = new AppearanceFact(objectId, false, 0, new Transform(to, along, new Vector3(0.14f, 0.14f, 0.32f)), look, true, RenderLayer.Scene);
@@ -379,7 +394,12 @@ public sealed class TacticalFigures : IDisposable
             drawn.Figure.Retire(_retired);
         }
 
-        // Everything the area's actions played goes with it: phase FX, hits and their decals.
+        // Everything the area's actions played goes with it: phase FX, hits, decals, and lunge tweens.
+        foreach (List<TweenHandle> lunges in _lunges.Values)
+        {
+            CancelLunges(lunges);
+        }
+
         _fx.Reset();
         _bodies.Clear();
         _actorFx.Clear();
@@ -550,8 +570,8 @@ public sealed class TacticalFigures : IDisposable
         }
     }
 
-    /// <summary>An action ended or was cut short: its FX stop and the figure goes back to standing.</summary>
-    private void EndAction(string body, string actor)
+    /// <summary>An action was cut short: its FX and lunge tweens stop immediately and the figure goes back to standing.</summary>
+    private void CancelAction(string body, string actor)
     {
         if (_actorFx.Remove((body, actor), out List<CombatChoreography.PlayedFx>? played))
         {
@@ -562,18 +582,45 @@ public sealed class TacticalFigures : IDisposable
         _pending.RemoveAll(pending => pending.Owner == (body, actor));
         if (_lunges.Remove((body, actor), out List<TweenHandle>? lunges))
         {
-            foreach (TweenHandle lunge in lunges)
-            {
-                if (_engine.Tween.Read(lunge).State is TweenState.Playing or TweenState.Paused)
-                {
-                    _engine.Tween.Control(new TweenControlRequest(lunge, TweenControl.Cancel));
-                }
-            }
+            CancelLunges(lunges);
         }
 
         if (_bodies.TryGetValue(body, out Drawn? drawn))
         {
             drawn.Stand("idle");
+        }
+    }
+
+    /// <summary>An action finished normally: detach tracking and return the figure to standing while letting playing FX and lunges finish naturally.</summary>
+    private void FinishAction(string body, string actor)
+    {
+        _actorFx.Remove((body, actor));
+        _lunges.Remove((body, actor));
+        if (_bodies.TryGetValue(body, out Drawn? drawn))
+        {
+            drawn.Stand("idle");
+        }
+    }
+
+    private void CancelBodyLunges(string body)
+    {
+        foreach ((string Body, string Actor) key in _lunges.Keys.Where(k => k.Body == body).ToList())
+        {
+            if (_lunges.Remove(key, out List<TweenHandle>? lunges))
+            {
+                CancelLunges(lunges);
+            }
+        }
+    }
+
+    private void CancelLunges(List<TweenHandle> lunges)
+    {
+        foreach (TweenHandle lunge in lunges)
+        {
+            if (_engine.Tween.Read(lunge).State is TweenState.Playing or TweenState.Paused)
+            {
+                _engine.Tween.Control(new TweenControlRequest(lunge, TweenControl.Cancel));
+            }
         }
     }
 

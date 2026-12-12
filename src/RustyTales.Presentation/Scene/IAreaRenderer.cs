@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
@@ -84,9 +85,22 @@ public readonly record struct AreaLayout(float CellSize, float EyeHeight, int Wi
 public static class AreaBuildKey
 {
     /// <summary>
-    /// Everything an area's built mesh depends on: the area and its module's
-    /// content, found secrets and illusions, opened doors and cells, active
-    /// pits, and dynamic tile frames and passability.
+    /// Identifies an area's immutable source content for caching: its ID, the
+    /// campaign seed (so generated areas with the same ID don't alias across
+    /// seeds), the <see cref="Definition"/> instance identity, and every loaded
+    /// module's source cache key (so hot-reloading an asset module invalidates
+    /// renderers built from it).
+    /// </summary>
+    public static string AreaIdentity(ModuleSet set, CampaignRunner runner, Definition area)
+    {
+        string modules = string.Join('|', set.LoadOrder.Select(loaded => $"{loaded.Manifest.Id}={loaded.Manifest.Source.CacheKey}"));
+        return $"{area.QualifiedId}@{runner.State.Seed}@{RuntimeHelpers.GetHashCode(area)}@{modules}";
+    }
+
+    /// <summary>
+    /// Everything an area's built mesh depends on: the area identity, found
+    /// secrets and illusions, opened doors and cells, active pits, and dynamic
+    /// tile frames and passability.
     /// </summary>
     public static string Of(ModuleSet set, CampaignRunner runner, Definition area)
     {
@@ -100,6 +114,6 @@ public static class AreaBuildKey
             : "";
         string pitsKey = string.Join(',', runner.Puzzles.ActivePitsInArea(area).OrderBy(p => p.Y).ThenBy(p => p.X).Select(p => $"{p.X}:{p.Y}"));
         CampaignState state = runner.State;
-        return $"{area.QualifiedId}@{SceneArt.SourceOf(set, area).CacheKey}@{string.Join(',', state.FoundSecrets.Order(StringComparer.Ordinal))}@{string.Join(',', state.FoundIllusions.Order(StringComparer.Ordinal))}@{string.Join(',', state.OpenedDoors.Order(StringComparer.Ordinal))}@{string.Join(',', state.OpenedCells.Order(StringComparer.Ordinal))}@{string.Join(',', state.ClosedCells.Order(StringComparer.Ordinal))}@{pitsKey}@{overridesKey}@{passabilityKey}";
+        return $"{AreaIdentity(set, runner, area)}@{string.Join(',', state.FoundSecrets.Order(StringComparer.Ordinal))}@{string.Join(',', state.FoundIllusions.Order(StringComparer.Ordinal))}@{string.Join(',', state.OpenedDoors.Order(StringComparer.Ordinal))}@{string.Join(',', state.OpenedCells.Order(StringComparer.Ordinal))}@{string.Join(',', state.ClosedCells.Order(StringComparer.Ordinal))}@{pitsKey}@{overridesKey}@{passabilityKey}";
     }
 }

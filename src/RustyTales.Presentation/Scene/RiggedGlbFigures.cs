@@ -170,6 +170,7 @@ public sealed class RiggedGlbFigure : IFigure
     private AnimationInstance? _instance;
     private string? _clip;
     private bool _loop;
+    private Vector3 _ground;
     private bool _faceRight = true;
 
     internal RiggedGlbFigure(IAnimationService animation, RiggedGlbArt art, ulong objectId, Appearance appearance, AnimationInstance instance)
@@ -259,6 +260,7 @@ public sealed class RiggedGlbFigure : IFigure
     public Transform Place(FigurePose pose)
     {
         _faceRight = pose.FaceRight;
+        _ground = pose.Ground;
         float scale = _art.Height * pose.Scale / _art.ModelHeight;
 
         // Stand the model's lowest point on the ground, turned so its front faces the pose's yaw.
@@ -310,7 +312,7 @@ public sealed class RiggedGlbFigure : IFigure
             return joint.Translation + Vector3.Transform(held.Grip.Translation * joint.Scale, joint.Rotation);
         }
 
-        return BillboardFigure.BodyAnchor(Placement, Placement.Scale.Y * _art.ModelHeight, _faceRight, socket);
+        return BillboardFigure.BodyAnchor(_ground, Placement.Scale.Y * _art.ModelHeight, _faceRight, socket);
     }
 
     public void Retire(List<IDisposable> retired)

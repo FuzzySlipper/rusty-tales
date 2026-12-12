@@ -48,8 +48,9 @@ export function mountProductUi(root, context) {
   let open = null;
   let reportedOverlayOpen = false;
   let lastView = null;
+  let overlay = null;
   const syncOverlayPause = () => {
-    const isOpen = open !== null;
+    const isOpen = open !== null || Boolean(overlay?.hasModulePanel?.());
     if (isOpen !== reportedOverlayOpen) {
       reportedOverlayOpen = isOpen;
       send({ action: 'overlay', open: isOpen });
@@ -86,6 +87,7 @@ export function mountProductUi(root, context) {
       syncOverlayPause();
       rerender();
     },
+    isOpen: () => open !== null,
     // Draws again from the last projection, after a panel changed what it shows itself (a tab, a pick).
     refresh: () => rerender(),
     workbench: () => workbench.toggle(),
@@ -114,7 +116,7 @@ export function mountProductUi(root, context) {
   const portraits = createPortraits(send, ui);
   const controls = createControls(send, ui);
   const map = createMap((targetId) => controls.pickTarget(targetId));
-  const overlay = createOverlay(send, ui);
+  overlay = createOverlay(send, ui);
   const inventory = createInventory(send, context?.viewport);
   // The view panel is left clear: the Engine draws the world inside it.
   // In combat, combatOverlay projects an interactive tactical grid, unit hitboxes, and floating text over it.
@@ -259,6 +261,7 @@ export function mountProductUi(root, context) {
       controls.render(projection);
       combatOverlay.render(projection);
       overlay.render(projection, open);
+      syncOverlayPause();
       inventory.render(projection);
       return;
     }
@@ -277,6 +280,7 @@ export function mountProductUi(root, context) {
       sheetNotes.hidden = notes.length === 0;
     }
     overlay.render(projection, null);
+    syncOverlayPause();
     const body = screen === 'title' ? renderTitle(projection) : screen === 'party' ? renderParty(projection) : '';
     if (body !== null) {
       sheetBody.replaceChildren(body);
@@ -303,7 +307,7 @@ export function mountProductUi(root, context) {
     if (ev.code !== 'Space') {
       return;
     }
-    if (open !== null || lastView?.screen !== 'play' || lastView?.clock?.mode !== 'real_time') {
+    if (open !== null || overlay.hasModulePanel() || lastView?.screen !== 'play' || lastView?.clock?.mode !== 'real_time') {
       return;
     }
     const tag = ev.target?.tagName;
@@ -339,6 +343,10 @@ export function mountProductUi(root, context) {
       inventory.dispose();
       workbench.dispose();
       svgPaint.dispose();
+      if (cursorMode !== 'unlocked') {
+        cursorMode = 'unlocked';
+        context?.ui?.setCursorMode?.('unlocked');
+      }
       panel.remove();
       skinStyle.remove();
     },
