@@ -56,6 +56,35 @@ public static class TacticsHooks
             ("now_ms", ScriptArg.Of(raised.NowMs)),
         ]);
 
+    /// <summary>Whether a body may start a step, dodge or turn now (movement lock while re-forming, charging or immobilized).</summary>
+    /// <remarks>Read-only: asked whenever a body tries to start a step, dodge or turn.</remarks>
+    public static HookPoint<MayMoveQuery, MayMoveAnswer> MayMove { get; } = new(
+        "tactics.may_move",
+        "Whether a body may start a step, dodge or turn now: return null (or undefined) to allow, or a reason text to block the move (for example while re-forming or charging).",
+        [
+            new("area", ExprType.Text, "The area (module:id).", "area"),
+            new("body", ExprType.Text, "The body's ID in the area's tactics."),
+            new("party", ExprType.Boolean, "Whether this is the party body."),
+            new("kind", ExprType.Text, "The move kind: step, dodge or turn."),
+            new("direction", ExprType.Text, "The direction or target facing: north, east, south or west."),
+            new("reforming", ExprType.Boolean, "Whether the party currently has a formation change in progress."),
+            new("now_ms", ExprType.Number, "The game time now, in milliseconds."),
+        ],
+        query =>
+        [
+            ("area", ScriptArg.Of(query.Area)),
+            ("body", ScriptArg.Of(query.Body)),
+            ("party", ScriptArg.Of(query.Party)),
+            ("kind", ScriptArg.Of(query.Kind)),
+            ("direction", ScriptArg.Of(query.Direction)),
+            ("reforming", ScriptArg.Of(query.Reforming)),
+            ("now_ms", ScriptArg.Of(query.NowMs)),
+        ],
+        ExprType.Text,
+        answer => new MayMoveAnswer(answer?.Text),
+        answerMayBeNull: true,
+        readOnly: true);
+
     /// <summary>Whether an actor's action in progress is cut short.</summary>
     /// <remarks>Read-only: starting an action and reporting readiness both ask it, and they must agree.</remarks>
     public static HookPoint<InterruptQuery, InterruptAnswer> Interrupt { get; } = new(
@@ -268,6 +297,12 @@ public sealed record SelectTargetQuery(string Area, string Body, string Actor, B
 
 /// <summary>The body to aim at (one of the candidates), or null for none.</summary>
 public sealed record SelectTargetAnswer(string? Body);
+
+/// <summary>Whether <paramref name="Body"/> in <paramref name="Area"/> may start a <paramref name="Kind"/> toward <paramref name="Direction"/> at <paramref name="NowMs"/>.</summary>
+public sealed record MayMoveQuery(string Area, string Body, bool Party, string Kind, string Direction, bool Reforming, long NowMs);
+
+/// <summary>Null to allow the move, or a refusal reason text to lock movement.</summary>
+public sealed record MayMoveAnswer(string? Reason);
 
 /// <summary>
 /// Whether <paramref name="Actor"/>'s <paramref name="Action"/>, in <paramref name="Phase"/>

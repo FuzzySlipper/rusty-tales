@@ -1,3 +1,4 @@
+using System.Text.Json;
 using RustyTales.Kernel.Grids;
 
 namespace RustyTales.Kernel.Generation;
@@ -5,8 +6,8 @@ namespace RustyTales.Kernel.Generation;
 /// <summary>One of a generator's terrains: a name, its glyph, and whether it is solid.</summary>
 public sealed record GenTerrain(string Name, char Glyph, bool Solid, int Index);
 
-/// <summary>A named point a layer placed on the canvas, such as an entry or a room's centre.</summary>
-public sealed record GenFeature(string Kind, int X, int Y);
+/// <summary>A named point a layer placed on the canvas, such as an entry or a room's centre, with optional emitted cell fields.</summary>
+public sealed record GenFeature(string Kind, int X, int Y, JsonElement? Fields = null);
 
 /// <summary>What a layer left on the edge between two cells.</summary>
 public enum GenEdge
@@ -30,6 +31,7 @@ public sealed class GenCanvas : IGridTopology
     private readonly int[] _region;
     private readonly Dictionary<string, long[]> _channels;
     private readonly Dictionary<(int Cell, bool East), GenEdge> _edges;
+    private readonly Dictionary<(int Cell, bool East), JsonElement> _edgeFields;
     private readonly List<GenFeature> _features;
     private readonly bool[] _locked;
     private readonly Dictionary<string, int[]> _distances = new(StringComparer.Ordinal);
@@ -44,6 +46,7 @@ public sealed class GenCanvas : IGridTopology
         _region = new int[width * height];
         _channels = new Dictionary<string, long[]>(StringComparer.Ordinal);
         _edges = [];
+        _edgeFields = [];
         _features = [];
         _locked = new bool[width * height];
     }
@@ -57,6 +60,7 @@ public sealed class GenCanvas : IGridTopology
         _region = (int[])other._region.Clone();
         _channels = other._channels.ToDictionary(entry => entry.Key, entry => (long[])entry.Value.Clone(), StringComparer.Ordinal);
         _edges = new Dictionary<(int Cell, bool East), GenEdge>(other._edges);
+        _edgeFields = new Dictionary<(int Cell, bool East), JsonElement>(other._edgeFields);
         _features = [.. other._features];
         _locked = (bool[])other._locked.Clone();
         NextRegion = other.NextRegion;
@@ -138,11 +142,23 @@ public sealed class GenCanvas : IGridTopology
 
     public GenEdge? EdgeBetween(int ax, int ay, int bx, int by) => _edges.TryGetValue(EdgeKey(ax, ay, bx, by), out GenEdge edge) ? edge : null;
 
-    public void MarkEdge(int ax, int ay, int bx, int by, GenEdge edge)
+    /// <summary>Optional emitted fields attached to the marked edge between two neighbouring cells.</summary>
+    public JsonElement? EdgeFieldsBetween(int ax, int ay, int bx, int by) => _edgeFields.TryGetValue(EdgeKey(ax, ay, bx, by), out JsonElement fields) ? fields : null;
+
+    public void MarkEdge(int ax, int ay, int bx, int by, GenEdge edge, JsonElement? fields = null)
     {
         if (!IsLocked(ax, ay) || !IsLocked(bx, by))
         {
-            _edges[EdgeKey(ax, ay, bx, by)] = edge;
+            (int Cell, bool East) key = EdgeKey(ax, ay, bx, by);
+            _edges[key] = edge;
+            if (fields is JsonElement given)
+            {
+                _edgeFields[key] = given.Clone();
+            }
+            else
+            {
+                _edgeFields.Remove(key);
+            }
         }
     }
 
@@ -168,9 +184,9 @@ public sealed class GenCanvas : IGridTopology
         }
     }
 
-    public void AddFeature(string kind, int x, int y)
+    public void AddFeature(string kind, int x, int y, JsonElement? fields = null)
     {
-        _features.Add(new GenFeature(kind, x, y));
+        _features.Add(new GenFeature(kind, x, y, fields?.Clone()));
         Changed();
     }
 

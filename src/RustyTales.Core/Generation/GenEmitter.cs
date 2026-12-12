@@ -64,14 +64,154 @@ public static class GenEmitter
             area["cells"] = cells;
         }
 
+        if (view == "first_person")
+        {
+            JsonArray doors = Doors(emit, canvas);
+            if (doors.Count > 0)
+            {
+                area["doors"] = doors;
+            }
+        }
+
         area["entries"] = Entries(generator, emit, canvas, view);
         return area;
     }
 
-    /// <summary>An emitted area as file text: indented, with coordinate pairs kept on one line.</summary>
-    public static string FileText(JsonObject area)
+    /// <summary>
+    /// Builds the companion <c>tactics</c> definition when <c>emit.tactics</c> is declared,
+    /// placing the party body and any feature-placed bodies on the generated canvas; returns
+    /// null when the generator declares no <c>emit.tactics</c>.
+    /// </summary>
+    public static JsonObject? Tactics(Definition generator, GenCanvas canvas, string? areaId = null, string? targetModule = null)
     {
-        string text = area.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        JsonElement emit = generator.Json.GetProperty("emit");
+        if (!emit.TryGetProperty("tactics", out JsonElement tactics))
+        {
+            return null;
+        }
+
+        string id = areaId ?? (emit.TryGetProperty("id", out JsonElement givenId) ? givenId.GetString()! : generator.Id);
+        string view = emit.GetProperty("view").GetString()!;
+        bool qualify = targetModule is not null && !string.Equals(targetModule, generator.Module, StringComparison.Ordinal);
+        JsonArray bodies = [];
+        HashSet<string> usedIds = new(StringComparer.Ordinal);
+
+        if (tactics.TryGetProperty("party", out JsonElement party))
+        {
+            JsonObject entry = new();
+            string partyId = party.TryGetProperty("id", out JsonElement pid) ? pid.GetString()! : "party";
+            usedIds.Add(partyId);
+            entry["id"] = partyId;
+            foreach (JsonProperty prop in party.EnumerateObject())
+            {
+                if (prop.Name == "id")
+                {
+                    continue;
+                }
+
+                entry[prop.Name] = prop.Name == "body" && qualify
+                    ? Qualify(prop.Value.GetString()!, generator.Module)
+                    : JsonNode.Parse(prop.Value.GetRawText());
+            }
+
+            entry["party"] = true;
+            bodies.Add(entry);
+        }
+
+        if (tactics.TryGetProperty("bodies", out JsonElement byFeature))
+        {
+            Dictionary<string, JsonElement> templates = byFeature.EnumerateObject()
+                .ToDictionary(entry => entry.Name, entry => entry.Value, StringComparer.Ordinal);
+            Dictionary<string, int> totals = canvas.Features
+                .GroupBy(feature => feature.Kind, StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
+            Dictionary<string, int> counts = new(StringComparer.Ordinal);
+
+            foreach (GenFeature feature in canvas.Features)
+            {
+                if (!templates.TryGetValue(feature.Kind, out JsonElement template))
+                {
+                    continue;
+                }
+
+                int ordinal = counts.TryGetValue(feature.Kind, out int seen) ? seen + 1 : 1;
+                counts[feature.Kind] = ordinal;
+                string baseId = template.TryGetProperty("id", out JsonElement customId) ? customId.GetString()! : feature.Kind;
+                string bodyId = totals[feature.Kind] == 1 && template.TryGetProperty("id", out _)
+                    ? baseId
+                    : $"{baseId}_{ordinal}";
+                while (!usedIds.Add(bodyId))
+                {
+                    ordinal++;
+                    bodyId = $"{baseId}_{ordinal}";
+                }
+
+                JsonObject entry = new() { ["id"] = bodyId };
+                foreach (JsonProperty prop in template.EnumerateObject())
+                {
+                    if (prop.Name is "id" or "patrol")
+                    {
+                        continue;
+                    }
+
+                    if (qualify && prop.Name is "body" or "behavior" or "on_defeat" or "formation")
+                    {
+                        entry[prop.Name] = Qualify(prop.Value.GetString()!, generator.Module);
+                    }
+                    else if (qualify && prop.Name == "members")
+                    {
+                        JsonArray members = new();
+                        foreach (JsonElement member in prop.Value.EnumerateArray())
+                        {
+                            JsonObject copy = JsonNode.Parse(member.GetRawText())!.AsObject();
+                            if (copy["monster"]?.GetValue<string>() is string monster)
+                            {
+                                copy["monster"] = Qualify(monster, generator.Module);
+                            }
+
+                            members.Add(copy);
+                        }
+
+                        entry["members"] = members;
+                    }
+                    else
+                    {
+                        entry[prop.Name] = JsonNode.Parse(prop.Value.GetRawText());
+                    }
+                }
+
+                entry["at"] = new JsonArray(feature.X, feature.Y);
+                if (!entry.ContainsKey("facing"))
+                {
+                    entry["facing"] = FirstOpenFacing(canvas, view, feature.X, feature.Y);
+                }
+
+                if (template.TryGetProperty("patrol", out JsonElement patrolEl))
+                {
+                    JsonArray? route = PatrolRoute(canvas, view, (feature.X, feature.Y), patrolEl.GetInt32());
+                    if (route is not null)
+                    {
+                        entry["route"] = route;
+                    }
+                }
+
+                bodies.Add(entry);
+            }
+        }
+
+        return new JsonObject
+        {
+            ["type"] = "tactics",
+            ["id"] = id,
+            ["area"] = id,
+            ["bodies"] = bodies,
+        };
+    }
+
+    /// <summary>An emitted definition (or array of definitions) as file text: indented, with coordinate pairs kept on one line.</summary>
+    public static string FileText(JsonNode node)
+    {
+        string text = node.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
         return Regex.Replace(text, @"\[\s+(-?\d+),\s+(-?\d+)\s+\]", "[$1, $2]") + "\n";
     }
 
@@ -214,16 +354,15 @@ public static class GenEmitter
     private static JsonArray Cells(Definition generator, JsonElement emit, GenCanvas canvas)
     {
         SortedDictionary<(int Y, int X), JsonObject> cells = [];
-        if (!emit.TryGetProperty("cells", out JsonElement byFeature))
-        {
-            return new JsonArray();
-        }
-
-        Dictionary<string, JsonElement> fields = byFeature.EnumerateObject().ToDictionary(entry => entry.Name, entry => entry.Value, StringComparer.Ordinal);
+        Dictionary<string, JsonElement> fields = emit.TryGetProperty("cells", out JsonElement byFeature)
+            ? byFeature.EnumerateObject().ToDictionary(entry => entry.Name, entry => entry.Value, StringComparer.Ordinal)
+            : [];
         Dictionary<(int Y, int X, string Field), string> givenBy = [];
         foreach (GenFeature feature in canvas.Features)
         {
-            if (!fields.TryGetValue(feature.Kind, out JsonElement cellFields))
+            bool hasEmit = fields.TryGetValue(feature.Kind, out JsonElement cellFields);
+            bool hasFeature = feature.Fields is not null;
+            if (!hasEmit && !hasFeature)
             {
                 continue;
             }
@@ -234,26 +373,193 @@ public static class GenEmitter
                 cells[(feature.Y, feature.X)] = cell;
             }
 
-            foreach (JsonProperty field in cellFields.EnumerateObject())
+            // Merge emit.cells[kind] first, then layer-provided feature.Fields on top for this feature;
+            // still diagnose conflicts between two distinct features standing on the same cell.
+            Dictionary<string, JsonNode?> merged = new(StringComparer.Ordinal);
+            if (hasEmit)
             {
-                JsonNode? value = JsonNode.Parse(field.Value.GetRawText());
-                if (cell[field.Name] is JsonNode existing && !JsonNode.DeepEquals(existing, value))
+                foreach (JsonProperty field in cellFields.EnumerateObject())
                 {
-                    (string module, string file, string path) = generator.DiagnosticLocation($"$.emit.cells.{feature.Kind}.{field.Name}");
+                    merged[field.Name] = JsonNode.Parse(field.Value.GetRawText());
+                }
+            }
+
+            if (feature.Fields is JsonElement ownFields)
+            {
+                foreach (JsonProperty field in ownFields.EnumerateObject())
+                {
+                    merged[field.Name] = JsonNode.Parse(field.Value.GetRawText());
+                }
+            }
+
+            foreach ((string fieldName, JsonNode? value) in merged)
+            {
+                if (cell[fieldName] is JsonNode existing && !JsonNode.DeepEquals(existing, value))
+                {
+                    (string module, string file, string path) = generator.DiagnosticLocation($"$.emit.cells.{feature.Kind}.{fieldName}");
                     throw new RuleFailure(new ModuleDiagnostic(
                         "gen.emit",
-                        $"Features '{givenBy[(feature.Y, feature.X, field.Name)]}' and '{feature.Kind}' both stand at [{feature.X}, {feature.Y}] and give it a different \"{field.Name}\". Keep them apart (place's spacing or where) or give them the same value.",
+                        $"Features '{givenBy[(feature.Y, feature.X, fieldName)]}' and '{feature.Kind}' both stand at [{feature.X}, {feature.Y}] and give it a different \"{fieldName}\". Keep them apart (place's spacing or where) or give them the same value.",
                         module,
                         file,
                         path));
                 }
 
-                cell[field.Name] = value;
-                givenBy[(feature.Y, feature.X, field.Name)] = feature.Kind;
+                cell[fieldName] = value;
+                givenBy[(feature.Y, feature.X, fieldName)] = feature.Kind;
             }
         }
 
         return new JsonArray(cells.Values.Select(cell => (JsonNode)cell).ToArray());
+    }
+
+    private static JsonArray Doors(JsonElement emit, GenCanvas canvas)
+    {
+        bool hasDefault = emit.TryGetProperty("doors", out JsonElement defaultFields);
+        List<((int X, int Y) A, (int X, int Y) B, JsonElement? EdgeFields)> candidates = [];
+        foreach (((int X, int Y) a, (int X, int Y) b, GenEdge edge) in canvas.MarkedEdges())
+        {
+            if (edge != GenEdge.Door || !canvas.Passable(a.X, a.Y) || !canvas.Passable(b.X, b.Y))
+            {
+                continue;
+            }
+
+            JsonElement? edgeFields = canvas.EdgeFieldsBetween(a.X, a.Y, b.X, b.Y);
+            if (hasDefault || edgeFields is not null)
+            {
+                candidates.Add((a, b, edgeFields));
+            }
+        }
+
+        JsonArray doors = [];
+        HashSet<string> usedIds = new(StringComparer.Ordinal);
+        int nextOrdinal = 1;
+        foreach (((int X, int Y) a, (int X, int Y) b, JsonElement? edgeFields) in candidates)
+        {
+            JsonObject door = new();
+            if (hasDefault)
+            {
+                foreach (JsonProperty field in defaultFields.EnumerateObject())
+                {
+                    door[field.Name] = JsonNode.Parse(field.Value.GetRawText());
+                }
+            }
+
+            if (edgeFields is JsonElement specific)
+            {
+                foreach (JsonProperty field in specific.EnumerateObject())
+                {
+                    door[field.Name] = JsonNode.Parse(field.Value.GetRawText());
+                }
+            }
+
+            string baseId = door["id"]?.GetValue<string>() ?? "door";
+            string id = door.ContainsKey("id") && candidates.Count == 1 && usedIds.Add(baseId)
+                ? baseId
+                : NextUniqueId(baseId, usedIds, ref nextOrdinal);
+            door["id"] = id;
+            door["at"] = new JsonArray(a.X, a.Y);
+            door["facing"] = b.X > a.X ? "east" : "south";
+            doors.Add(door);
+        }
+
+        return doors;
+    }
+
+    private static string NextUniqueId(string prefix, HashSet<string> used, ref int ordinal)
+    {
+        while (true)
+        {
+            string candidate = $"{prefix}_{ordinal++}";
+            if (used.Add(candidate))
+            {
+                return candidate;
+            }
+        }
+    }
+
+    private static string Qualify(string reference, string module) =>
+        reference.Contains(':', StringComparison.Ordinal) ? reference : $"{module}:{reference}";
+
+    private static string FirstOpenFacing(GenCanvas canvas, string view, int x, int y) =>
+        Facings
+            .Where(direction => Opens(canvas, view, (x, y), (x + direction.Dx, y + direction.Dy)))
+            .Select(direction => direction.Name)
+            .FirstOrDefault() ?? "north";
+
+    private static JsonArray? PatrolRoute(GenCanvas canvas, string view, (int X, int Y) start, int maxSteps)
+    {
+        if (maxSteps < 2)
+        {
+            return null;
+        }
+
+        List<(int X, int Y)> leg = [start];
+        HashSet<(int X, int Y)> visited = [start];
+        (int Dx, int Dy)? preferred = null;
+        while (leg.Count < maxSteps)
+        {
+            (int cx, int cy) = leg[^1];
+            (int X, int Y)? next = null;
+            if (preferred is (int pdx, int pdy))
+            {
+                (int X, int Y) straight = (cx + pdx, cy + pdy);
+                if (!visited.Contains(straight) && CanPatrolStep(canvas, view, (cx, cy), straight))
+                {
+                    next = straight;
+                }
+            }
+
+            if (next is null)
+            {
+                foreach ((_, int dx, int dy) in Facings)
+                {
+                    (int X, int Y) candidate = (cx + dx, cy + dy);
+                    if (!visited.Contains(candidate) && CanPatrolStep(canvas, view, (cx, cy), candidate))
+                    {
+                        next = candidate;
+                        preferred = (dx, dy);
+                        break;
+                    }
+                }
+            }
+
+            if (next is null)
+            {
+                break;
+            }
+
+            leg.Add(next.Value);
+            visited.Add(next.Value);
+        }
+
+        if (leg.Count < 2)
+        {
+            return null;
+        }
+
+        JsonArray route = [];
+        foreach ((int x, int y) in leg)
+        {
+            route.Add(new JsonArray(x, y));
+        }
+
+        for (int index = leg.Count - 2; index >= 1; index--)
+        {
+            route.Add(new JsonArray(leg[index].X, leg[index].Y));
+        }
+
+        return route;
+    }
+
+    private static bool CanPatrolStep(GenCanvas canvas, string view, (int X, int Y) from, (int X, int Y) to)
+    {
+        if (!canvas.InBounds(to.X, to.Y) || !canvas.Passable(to.X, to.Y))
+        {
+            return false;
+        }
+
+        return view == "overhead" || Edge(canvas, from, to) == Side.Open;
     }
 
     private static JsonObject Entries(Definition generator, JsonElement emit, GenCanvas canvas, string view)

@@ -188,9 +188,9 @@ internal sealed partial class TacticalWorld
         ItemBinding? binding = slot is int held && actor.Member is Character holder ? ItemBinding.To(holder, held) : null;
         state.Action = new RunningAction(action.Id, 0, NowMs, durations, binding, followUp, target);
         EmitPhase(actor, action, state.Action);
-        if (target is not null)
+        if (target is not null && action.Target is TargetShape targetShape)
         {
-            _context.Emit(new ActionAimedFact(Setup.Area.QualifiedId, actor.Body.Id, actor.Id, actor.Name, action.Id, action.Name, target, PlacementOf(Body(target)!).Name, NowMs));
+            _context.Emit(new ActionAimedFact(Setup.Area.QualifiedId, actor.Body.Id, actor.Id, actor.Name, action.Id, action.Name, target, TargetLabel(actor, targetShape, target), NowMs));
         }
 
         return null;

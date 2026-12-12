@@ -56,14 +56,80 @@ public sealed class PartyStatus(CampaignRunner runner)
     }
 
     /// <summary>
-    /// The whole party is down outside a turn-based fight: the campaign's wipe policy
-    /// strands it where it fell and sends it to the wipe area, else the game ends.
-    /// Either way party.defeated is raised.
+    /// Asks <see cref="RpgHooks.PartyDefeat"/> before a wipe policy or game-over runs. When a
+    /// hook answers <c>"area/entry"</c> naming a valid area and entry, restores the party's
+    /// tracks to maximum, clears durable conditions, places it there, syncs tactics and raises
+    /// <c>party.defeated</c> with outcome <c>respawned</c>.
+    /// </summary>
+    internal bool TryRespawn(DiceRoller dice, List<PlayFact> facts)
+    {
+        CampaignContext context = new(runner, dice, facts);
+        string? restore = Rules.Domains.Ask(RpgHooks.PartyDefeat, context, new PartyDefeatQuery(State.Area.QualifiedId, State.Clock.ElapsedMs))?.Restore;
+        if (string.IsNullOrWhiteSpace(restore))
+        {
+            return false;
+        }
+
+        int slash = restore.IndexOf('/', StringComparison.Ordinal);
+        if (slash <= 0 || slash >= restore.Length - 1)
+        {
+            return false;
+        }
+
+        string areaRef = restore[..slash];
+        string entryName = restore[(slash + 1)..];
+        if (Rules.Find(DefinitionTypes.Area, areaRef, out _) is not Definition targetArea
+            || !targetArea.Json.TryGetProperty("entries", out JsonElement entries)
+            || !entries.TryGetProperty(entryName, out JsonElement entryJson))
+        {
+            return false;
+        }
+
+        Definition fallenArea = State.Area;
+        Evaluator evaluator = new(Rules, null);
+        foreach (Character character in State.Party)
+        {
+            character.Conditions.Clear();
+            character.ConditionExpiryDays.Clear();
+            character.ConditionExpirySteps.Clear();
+            Creature creature = character.ToCreature();
+            foreach (Definition track in Rules.Tracks.Values)
+            {
+                if (evaluator.KnownTrackMax(creature, track) is decimal max)
+                {
+                    decimal current = creature.Track(track.Id).Current ?? 0;
+                    if (current < max)
+                    {
+                        TrackOperations.Heal(evaluator, creature, track, max - current);
+                        character.Tracks[track.Id] = creature.Track(track.Id);
+                    }
+                }
+            }
+        }
+
+        runner.ClearPresentation();
+        GridExploration.PlaceAt(State, targetArea, entryJson);
+        runner.Actors.SnapScheduled(State.Area);
+        runner.SyncTactics(dice, facts);
+        facts.Add(new ArrivedFact(targetArea.Name, State.X, State.Y, State.Facing));
+        RaiseDefeated(fallenArea, "respawned", dice, facts);
+        return true;
+    }
+
+    /// <summary>
+    /// The whole party is down outside a turn-based fight: asks <see cref="RpgHooks.PartyDefeat"/>
+    /// first (allowing a respawn), else the campaign's wipe policy strands it where it fell and
+    /// sends it to the wipe area, else the game ends. Either way party.defeated is raised.
     /// </summary>
     internal void Defeat(DiceRoller dice, List<PlayFact> facts)
     {
         State.PendingLootTables.Clear();
         State.PendingEvents.Clear();
+        if (TryRespawn(dice, facts))
+        {
+            return;
+        }
+
         if (!State.Campaign.Json.TryGetProperty("wipe", out JsonElement wipe))
         {
             State.Ended = true;

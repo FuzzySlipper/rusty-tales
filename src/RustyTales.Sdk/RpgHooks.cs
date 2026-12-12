@@ -20,13 +20,26 @@ public static class RpgHooks
         ],
         raised => [("event", ScriptArg.Of(raised.Event)), ("kind", ScriptArg.Of(raised.Kind))]);
 
+    /// <summary>Asked before the campaign's wipe policy runs when the whole party falls; returning "area/entry" restores and respawns the party there instead.</summary>
+    public static HookPoint<PartyDefeatQuery, PartyDefeatAnswer> PartyDefeat { get; } = new(
+        "party.defeat",
+        "Asked when the whole party is defeated, before the campaign's wipe policy or game-over runs. Return \"<area>/<entry>\" (for example \"module:hub/bay\") to restore the party's tracks and respawn it there instead, or null/undefined to follow the campaign's normal wipe policy.",
+        [
+            new("area", ExprType.Text, "The area the party fell in (module:id).", "area"),
+            new("now_ms", ExprType.Number, "The game time, in milliseconds."),
+        ],
+        query => [("area", ScriptArg.Of(query.Area)), ("now_ms", ScriptArg.Of(query.NowMs))],
+        ExprType.Text,
+        answer => new PartyDefeatAnswer(answer?.Text),
+        answerMayBeNull: true);
+
     /// <summary>Raised when the whole party is defeated, in any kind of fight.</summary>
     public static EventPoint<PartyDefeatedRaised> PartyDefeated { get; } = new(
         "party.defeated",
-        "The whole party is defeated, in a turn-based or tactical fight: raised once the campaign's wipe policy has stranded it, before it is sent on to the wipe area, or, without a wipe policy, once the game has ended.",
+        "The whole party is defeated, in a turn-based or tactical fight: raised once the party was respawned by party.defeat, stranded by the campaign's wipe policy, or once the game has ended.",
         [
             new("area", ExprType.Text, "The area the party fell in (module:id).", "area"),
-            new("outcome", ExprType.Text, "stranded (the campaign's wipe policy) or ended (the game is over)."),
+            new("outcome", ExprType.Text, "respawned (a party.defeat hook restored the party), stranded (the campaign's wipe policy) or ended (the game is over)."),
             new("now_ms", ExprType.Number, "The game time, in milliseconds."),
         ],
         raised => [("area", ScriptArg.Of(raised.Area)), ("outcome", ScriptArg.Of(raised.Outcome)), ("now_ms", ScriptArg.Of(raised.NowMs))]);
@@ -75,7 +88,13 @@ public static class RpgHooks
 /// <summary>An authored campaign event (module:id) of <paramref name="Kind"/> begins.</summary>
 public sealed record CampaignEventRaised(string Event, string Kind);
 
-/// <summary>The whole party fell in <paramref name="Area"/> (module:id) at <paramref name="NowMs"/>; <paramref name="Outcome"/> is stranded or ended.</summary>
+/// <summary>The whole party fell in <paramref name="Area"/> (module:id) at <paramref name="NowMs"/>.</summary>
+public sealed record PartyDefeatQuery(string Area, long NowMs);
+
+/// <summary>Optional "<c>area/entry</c>" to restore and respawn the party there instead of wiping.</summary>
+public sealed record PartyDefeatAnswer(string? Restore);
+
+/// <summary>The whole party fell in <paramref name="Area"/> (module:id) at <paramref name="NowMs"/>; <paramref name="Outcome"/> is respawned, stranded or ended.</summary>
 public sealed record PartyDefeatedRaised(string Area, string Outcome, long NowMs);
 
 /// <summary>

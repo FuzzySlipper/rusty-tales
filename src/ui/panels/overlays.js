@@ -602,6 +602,7 @@ export function createOverlay(send, ui) {
   return {
     node,
     render,
+    renderHud: (view, container) => modules.renderHud(view, container),
     settings,
     hasModulePanel: () => modulePanelShowing,
     dispose: () => {

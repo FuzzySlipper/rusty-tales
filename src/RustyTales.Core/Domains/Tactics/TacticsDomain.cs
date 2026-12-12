@@ -139,8 +139,10 @@ public sealed class TacticsDomain : ITalesDomain
         domain.Fact("act_skipped", "act <action> all passed over an actor that lists the action but couldn't start it, with the reason act would have refused it.");
         domain.Fact("action_interrupted", "An actor's timed action was cut short in a phase (cause: action, knockback, event, order, item, or down when its member fell); it has no further effect.");
         domain.Fact("readiness", "What each actor is doing, and which of its actions it may start now or why not (the ready command).");
+        domain.HookPoint(TacticsHooks.MayMove);
         domain.HookPoint(TacticsHooks.Interrupt);
         domain.HookPoint(TacticsHooks.FollowUp);
+        domain.Hook(TacticsHooks.MayMove, "tactics.may_move.data", "Default movement rule: bodies may move unless a module script or domain hook locks movement.", (_, _) => new MayMoveAnswer(null));
         domain.Hook(TacticsHooks.Interrupt, "tactics.interrupt.data", "The action's data: cut short in a phase it lists as interruptible, by an action that lists it in interrupts.", (_, query) => new InterruptAnswer(query.ByData));
         domain.Hook(TacticsHooks.FollowUp, "tactics.follow_up.data", "The action's data: the first ready follow-up, in the order follow_ups lists them.", (_, query) => new FollowUpAnswer(query.Ready.Count > 0 ? query.Ready[0] : null));
         domain.ProjectionSlice(new ProjectionSlice("tactics", context => Project(CampaignContext.Of(context))));
@@ -232,12 +234,71 @@ public sealed class TacticsDomain : ITalesDomain
         }
 
         SlotLayout layout = SlotLayout.For(context.Definitions, setup.Area, context.Campaign.Campaign);
-        return new JsonObject
+        JsonArray partyActions = [];
+        if (setup.Party is BodyPlacement partyPlacement
+            && bodies.TryGetValue(partyPlacement.Id, out TacticalBody? partyBody)
+            && TacticalWorld.Open(context, StateOf(context.State).Now(context.Campaign.Clock)) is TacticalWorld world)
+        {
+            ReadinessFact readiness = world.Readiness(null);
+            List<ReadinessFact.Actor> partyActors = readiness.Actors.Where(a => a.Body == partyBody.Id).ToList();
+            foreach (TimedAction action in world.ActionsOf(partyBody))
+            {
+                List<string> readyActors = [];
+                string? firstReason = null;
+                foreach (ReadinessFact.Actor actor in partyActors)
+                {
+                    ReadinessFact.Option? option = actor.Options.FirstOrDefault(o => o.Action == action.Id);
+                    if (option is null)
+                    {
+                        continue;
+                    }
+
+                    if (option.Why is null)
+                    {
+                        readyActors.Add(actor.Name);
+                    }
+                    else
+                    {
+                        firstReason ??= option.Why;
+                    }
+                }
+
+                JsonObject actionJson = new()
+                {
+                    ["id"] = action.Definition.Id,
+                    ["qualified_id"] = action.Id,
+                    ["name"] = action.Name,
+                    ["command"] = $"act {action.Definition.Id} all",
+                    ["ready_actors"] = new JsonArray(readyActors.Select(name => (JsonNode)name).ToArray()),
+                    ["ready_count"] = readyActors.Count,
+                    ["total_count"] = partyActors.Count,
+                };
+                if (action.Target is TargetShape shape)
+                {
+                    actionJson["target_shape"] = shape.Shape;
+                }
+
+                if (readyActors.Count == 0 && firstReason is not null)
+                {
+                    actionJson["reason"] = firstReason;
+                }
+
+                partyActions.Add(actionJson);
+            }
+        }
+
+        JsonObject result = new()
         {
             ["area"] = areaId,
             ["slots"] = new JsonArray(layout.Slots.Select(slot => (JsonNode)new JsonObject { ["id"] = slot.Id, ["x"] = slot.X, ["y"] = slot.Y }).ToArray()),
             ["bodies"] = list,
         };
+        if (partyActions.Count > 0)
+        {
+            result["actions"] = partyActions;
+        }
+
+        return result;
     }
 
     private static IDefinition? Knockback(DomainContext context, IDefinition evt)

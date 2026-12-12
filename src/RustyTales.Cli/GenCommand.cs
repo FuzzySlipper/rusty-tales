@@ -337,6 +337,7 @@ internal static class GenCommand
     {
         GenResult result = GeneratorRunner.Run(rules, request, DeterministicRandom.Shared);
         JsonObject? area = request.Through is null ? Emit(generator, result.Canvas, onto) : null;
+        JsonObject? tactics = area is null ? null : GenEmitter.Tactics(generator, result.Canvas, area["id"]?.GetValue<string>());
         if (output.Json)
         {
             output.WriteJson(new
@@ -358,6 +359,7 @@ internal static class GenCommand
                     canvas = CanvasJson(layer.Canvas),
                 }),
                 area = area is null ? (JsonElement?)null : JsonDocument.Parse(area.ToJsonString()).RootElement,
+                tactics = tactics is null ? (JsonElement?)null : JsonDocument.Parse(tactics.ToJsonString()).RootElement,
             });
             return TalesCli.Ok;
         }
@@ -403,6 +405,16 @@ internal static class GenCommand
             }
         }
 
+        if (tactics is not null)
+        {
+            output.Line();
+            output.Line("emits tactics:");
+            foreach (string line in GenEmitter.FileText(tactics).TrimEnd().Split('\n'))
+            {
+                output.Line($"  {line}");
+            }
+        }
+
         return TalesCli.Ok;
     }
 
@@ -436,7 +448,8 @@ internal static class GenCommand
             return output.UsageError($"{relative} exists and no recipe in {RecipeDirectory}/ says a bake made it, so it may be hand-written. Pass --force to replace it, or bake to another file with --out.");
         }
 
-        string text = GenEmitter.FileText(area);
+        JsonObject? tactics = GenEmitter.Tactics(generator, result.Canvas, areaId);
+        string text = GenEmitter.FileText(tactics is null ? (JsonNode)area : new JsonArray(area, tactics));
         ModuleSet check = ModuleLoader.LoadWith(modulePath, searched, new Dictionary<string, byte[]> { [relative] = System.Text.Encoding.UTF8.GetBytes(text) }, containers, set.Rules!.Domains);
         if (check.Rules is null || !check.IsValid)
         {

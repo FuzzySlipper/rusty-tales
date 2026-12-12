@@ -517,6 +517,11 @@ public sealed partial class RuleSetBuilder
             }
         }
 
+        if (overhead && emit.TryGetProperty("doors", out _))
+        {
+            Error(generator, "generator.emit", "$.emit.doors", "\"doors\" is for first_person output; overhead areas declare doors on tilemap tiles.");
+        }
+
         foreach (string field in new[] { "entries", "cells" })
         {
             if (!emit.TryGetProperty(field, out JsonElement map))
@@ -528,6 +533,18 @@ public sealed partial class RuleSetBuilder
             {
                 string feature = field == "entries" ? entry.Value.GetString()! : entry.Name;
                 CheckFeatureName(generator, $"$.emit.{field}.{entry.Name}", feature);
+            }
+        }
+
+        if (emit.TryGetProperty("tactics", out JsonElement tactics) && tactics.TryGetProperty("bodies", out JsonElement bodies))
+        {
+            foreach (JsonProperty entry in bodies.EnumerateObject())
+            {
+                CheckFeatureName(generator, $"$.emit.tactics.bodies.{entry.Name}", entry.Name);
+                if (entry.Value.TryGetProperty("patrol", out JsonElement patrol) && patrol.GetInt32() < 2)
+                {
+                    Error(generator, "generator.emit", $"$.emit.tactics.bodies.{entry.Name}.patrol", "patrol is at least 2 cells.");
+                }
             }
         }
     }

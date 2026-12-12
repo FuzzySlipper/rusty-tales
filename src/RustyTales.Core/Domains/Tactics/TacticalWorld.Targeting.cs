@@ -1,6 +1,7 @@
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Rules;
 using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains.Tactics;
@@ -190,7 +191,66 @@ internal sealed partial class TacticalWorld
             return why;
         }
 
+        if (shape.IsAlly)
+        {
+            return EligibleAllies(actor, shape).Count == 0 ? "no ally in reach" : null;
+        }
+
         return Aimable(actor, shape).Count == 0 ? "nothing in reach" : null;
+    }
+
+    /// <summary>Members of <paramref name="actor"/>'s own body that an ally-targeted action can affect.</summary>
+    private List<Actor> EligibleAllies(Actor actor, TargetShape shape) =>
+        ActorsOf(actor.Body)
+            .Where(ally => (ally.Member is not null || ally.Fighter is not null) && (!shape.Foes || !Down(ally)))
+            .ToList();
+
+    /// <summary>Picks the default ally target: the eligible member missing the most of the first track, else the actor itself or first eligible.</summary>
+    private Actor? DefaultAlly(Actor actor, List<Actor> allies)
+    {
+        if (allies.Count == 0)
+        {
+            return null;
+        }
+
+        Definition? firstTrack = _context.Rules.Tracks.Values.FirstOrDefault();
+        if (firstTrack is null)
+        {
+            return allies.FirstOrDefault(ally => ally.Id == actor.Id) ?? allies[0];
+        }
+
+        Evaluator evaluator = new(_context.Rules, null);
+        Actor? mostMissing = null;
+        decimal maxDeficit = 0;
+        foreach (Actor ally in allies)
+        {
+            if (SelfOf(ally) is not Creature creature)
+            {
+                continue;
+            }
+
+            decimal max = evaluator.TrackMax(creature, firstTrack);
+            decimal current = creature.Track(firstTrack.Id).Current ?? max;
+            decimal deficit = max - current;
+            if (deficit > maxDeficit)
+            {
+                maxDeficit = deficit;
+                mostMissing = ally;
+            }
+        }
+
+        return mostMissing ?? allies.FirstOrDefault(ally => ally.Id == actor.Id) ?? allies[0];
+    }
+
+    /// <summary>Display name for an aimed target stored on a running action (ally member name or target body name).</summary>
+    internal string TargetLabel(Actor actor, TargetShape shape, string target)
+    {
+        if (shape.IsAlly)
+        {
+            return ActorsOf(actor.Body).FirstOrDefault(ally => ally.Id == target)?.Name ?? target;
+        }
+
+        return Body(target) is TacticalBody body ? PlacementOf(body).Name : target;
     }
 
     /// <summary>
@@ -203,6 +263,26 @@ internal sealed partial class TacticalWorld
         if (action.Target is not TargetShape shape)
         {
             return (null, at is null ? null : $"{action.Name} aims at nothing");
+        }
+
+        if (shape.IsAlly)
+        {
+            List<Actor> allies = EligibleAllies(actor, shape);
+            if (at is null)
+            {
+                return DefaultAlly(actor, allies) is Actor chosen ? (chosen.Id, null) : (null, "no ally in reach");
+            }
+
+            List<Actor> allMembers = ActorsOf(actor.Body).Where(member => member.Member is not null || member.Fighter is not null).ToList();
+            Actor? named = int.TryParse(at, out int number)
+                ? (number >= 1 && number <= allMembers.Count ? allMembers[number - 1] : null)
+                : allMembers.FirstOrDefault(member => member.Id.Equals(at, StringComparison.OrdinalIgnoreCase) || member.Name.Equals(at, StringComparison.OrdinalIgnoreCase));
+            if (named is null)
+            {
+                return (null, $"there is no ally called '{at}' in {PlacementOf(actor.Body).Name}");
+            }
+
+            return allies.Any(ally => ally.Id == named.Id) ? (named.Id, null) : (null, $"{named.Name} is down");
         }
 
         List<Reach> aimable = Aimable(actor, shape);
@@ -236,7 +316,47 @@ internal sealed partial class TacticalWorld
     private void Strike(Actor actor, TimedAction action, RunningAction running)
     {
         TargetShape shape = action.Target!;
+        if (shape.IsAlly)
+        {
+            List<Actor> allies = EligibleAllies(actor, shape);
+            Actor? targetAlly = allies.FirstOrDefault(ally => ally.Id == running.Target) ?? DefaultAlly(actor, allies);
+            if (targetAlly is null)
+            {
+                _context.Emit(new ActionMissedFact(Area.QualifiedId, actor.Body.Id, actor.Id, actor.Name, action.Id, action.Name, "no target", NowMs));
+                return;
+            }
+
+            if (targetAlly.Id != running.Target)
+            {
+                _context.Emit(new ActionAimedFact(Area.QualifiedId, actor.Body.Id, actor.Id, actor.Name, action.Id, action.Name, targetAlly.Id, targetAlly.Name, NowMs));
+            }
+
+            HitActor(actor.Body, targetAlly, action.Definition, actor, null);
+            return;
+        }
+
         List<Reach> aimable = Aimable(actor, shape);
+        if (shape.IsArea)
+        {
+            if (aimable.Count == 0)
+            {
+                _context.Emit(new ActionMissedFact(Area.QualifiedId, actor.Body.Id, actor.Id, actor.Name, action.Id, action.Name, "no target", NowMs));
+                return;
+            }
+
+            foreach (Reach reach in aimable.ToList())
+            {
+                if (Over || !_bodies.ContainsKey(reach.Body.Id))
+                {
+                    break;
+                }
+
+                HitArea(reach.Body, action.Definition, actor);
+            }
+
+            return;
+        }
+
         TacticalBody? target = aimable.FirstOrDefault(reach => reach.Body.Id == running.Target)?.Body;
         if (target is null)
         {
@@ -281,6 +401,17 @@ internal sealed partial class TacticalWorld
     public TargetsFact Targets(Actor actor, TimedAction action)
     {
         string? why = action.Target is null ? "it aims at nothing" : null;
+        if (action.Target is TargetShape allyShape && allyShape.IsAlly)
+        {
+            why ??= OutOfReach(actor, allyShape);
+            List<Actor> allies = EligibleAllies(actor, allyShape);
+            string? chosenAlly = why is null ? DefaultAlly(actor, allies)?.Id : null;
+            List<TargetsFact.Candidate> allyCandidates = allies
+                .Select(ally => new TargetsFact.Candidate(ally.Id, ally.Name, actor.Body.X, actor.Body.Y, 0, 0, 0, true, null))
+                .ToList();
+            return new TargetsFact(Area.QualifiedId, actor.Body.Id, actor.Id, actor.Name, action.Id, action.Name, why, allyCandidates, chosenAlly);
+        }
+
         List<Reach> reaches = action.Target is TargetShape shape ? Reaches(actor, shape) : [];
         why ??= OutOfReach(actor, action.Target!);
 

@@ -66,10 +66,50 @@ export function createModulePanels(send, ui) {
     lastView = view;
     return openedPanel(view);
   };
-  const openedPanel = (view) => (view?.panels ?? []).find((panel) => panel.key && opened.has(panel.id) && shows(view, panel)) ?? null;
+  const isHud = (panel) => panel?.placement === 'hud';
+  const openedPanel = (view) => (view?.panels ?? []).find((panel) => !isHud(panel) && panel.key && opened.has(panel.id) && shows(view, panel)) ?? null;
 
-  /** The first panel without a key whose source and when hold, as a shop shows while the party is at one. */
-  const automaticPanel = (view) => (view?.panels ?? []).find((panel) => !panel.key && shows(view, panel)) ?? null;
+  /** The first overlay panel without a key whose source and when hold, as a shop shows while the party is at one. */
+  const automaticPanel = (view) => (view?.panels ?? []).find((panel) => !isHud(panel) && !panel.key && shows(view, panel)) ?? null;
+
+  /** Non-blocking HUD panels docked beside play without pausing real-time play. */
+  const hudPanels = (view) => {
+    syncSession(view);
+    lastView = view;
+    if (view?.screen !== 'play') {
+      return [];
+    }
+    return (view?.panels ?? []).filter((panel) => isHud(panel) && (!panel.key || opened.has(panel.id)) && shows(view, panel));
+  };
+
+  let lastHudKey = null;
+  const renderHud = (view, container) => {
+    const active = hudPanels(view);
+    if (active.length === 0) {
+      if (lastHudKey !== '') {
+        lastHudKey = '';
+        container.hidden = true;
+        container.replaceChildren();
+      }
+      return false;
+    }
+    const key = JSON.stringify(active.map((panel) => keyOf(view, panel)));
+    if (key === lastHudKey && !container.hidden) {
+      return true;
+    }
+    lastHudKey = key;
+    container.hidden = false;
+    container.replaceChildren(...active.map((panel) => {
+      const state = heldOf(panel);
+      const root = scope(sourceOf(view, panel), state.names);
+      const draw = { panel, state, play, refresh, onInput: [] };
+      const titleText = template(panel.title, root).text;
+      return element('section', { class: 'gb-hud-module-panel', 'data-panel': panel.id },
+        titleText ? element('h3', { class: 'gb-hud-module-title' }, titleText) : '',
+        element('div', { class: 'gb-mp gb-mp-hud' }, ...controls(panel.body, root, draw, `hud:${panel.id}`)));
+    }));
+    return true;
+  };
 
   const play = (command) => send({ action: 'play', command });
 
@@ -147,6 +187,19 @@ export function createModulePanels(send, ui) {
           return;
         }
       }
+    } else if (!builtinModal) {
+      for (const hudPanel of hudPanels(view)) {
+        const body = panelBody(hudPanel.id);
+        const pressed = [...(body?.querySelectorAll('[data-key]') ?? [])]
+          .find((node) => keyMatches(node.getAttribute('data-key'), event));
+        if (pressed) {
+          event.preventDefault();
+          if (!pressed.disabled) {
+            pressed.click();
+          }
+          return;
+        }
+      }
     }
     const toggled = (view.panels ?? []).find((panel) => panel.key && keyMatches(panel.key, event) && (opened.has(panel.id) || shows(view, panel)));
     if (toggled) {
@@ -168,9 +221,14 @@ export function createModulePanels(send, ui) {
   return {
     playerPanel,
     automaticPanel,
+    hudPanels,
+    renderHud,
     content,
     changed,
-    reset,
+    reset: () => {
+      reset();
+      lastHudKey = null;
+    },
     dispose: () => window.removeEventListener('keydown', onKeyDown),
   };
 }

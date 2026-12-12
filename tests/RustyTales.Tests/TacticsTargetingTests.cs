@@ -248,7 +248,7 @@ public sealed class TacticsTargetingTests
 
     [Theory]
     [InlineData("\"target\": { \"shape\": \"line\", \"range\": 6, \"cell_ms\": 100 }", "\"target\": { \"shape\": \"line\", \"range\": 0, \"cell_ms\": 100 }", "target.range is at least 1")]
-    [InlineData("\"target\": { \"shape\": \"line\", \"range\": 6, \"cell_ms\": 100 }", "\"target\": { \"shape\": \"cone\", \"range\": 6, \"lanes\": 2 }", "lanes is for the lane shape only")]
+    [InlineData("\"target\": { \"shape\": \"line\", \"range\": 6, \"cell_ms\": 100 }", "\"target\": { \"shape\": \"cone\", \"range\": 6, \"lanes\": 2 }", "lanes is for the lane and area shapes only")]
     [InlineData("\"target\": { \"shape\": \"line\", \"range\": 6, \"cell_ms\": 100 },", "", "on_hit runs when the action's shot strikes a body, so it needs a target")]
     public void TargetsAreCheckedWhenTheyRead(string find, string replace, string expected)
     {

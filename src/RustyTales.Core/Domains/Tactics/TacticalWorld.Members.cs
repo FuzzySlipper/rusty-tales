@@ -121,10 +121,13 @@ internal sealed partial class TacticalWorld
     /// member, in the order the body lists them. A monster member the hit leaves down falls,
     /// and when the last falls the body is defeated.
     /// </summary>
-    private void Hit(TacticalBody struck, Definition source, Actor? by, long? projectile, BoardPoint from)
+    private void Hit(TacticalBody struck, Definition source, Actor? by, long? projectile, BoardPoint from) =>
+        HitActor(struck, StruckMember(struck, from), source, by, projectile);
+
+    /// <summary>Applies <paramref name="source"/>'s hit operations to one specific <paramref name="hitActor"/> of <paramref name="struck"/>, then runs <c>on_hit</c>.</summary>
+    private void HitActor(TacticalBody struck, Actor? hitActor, Definition source, Actor? by, long? projectile)
     {
         BodyPlacement placement = PlacementOf(struck);
-        Actor? hitActor = StruckMember(struck, from);
         Character? member = hitActor?.Member;
         Actor? fighter = hitActor?.Fighter is not null ? hitActor : null;
         string? memberName = member?.Name ?? (fighter is not null && placement.Members.Count > 1 ? fighter.Name : null);
@@ -149,6 +152,63 @@ internal sealed partial class TacticalWorld
         }
 
         if (source.Json.TryGetProperty("on_hit", out _))
+        {
+            string? before = _state.Struck;
+            _state.Struck = struck.Id;
+            try
+            {
+                _context.RunChain((Definition)_context.Definitions.Reference(source, "$.on_hit"));
+            }
+            finally
+            {
+                _state.Struck = before;
+            }
+        }
+    }
+
+    /// <summary>Area strike on <paramref name="struck"/>: hits every standing member of the body, then runs <c>on_hit</c> once for the body.</summary>
+    private void HitArea(TacticalBody struck, Definition source, Actor? by)
+    {
+        BodyPlacement placement = PlacementOf(struck);
+        List<Actor> standing = ActorsOf(struck).Where(actor => (actor.Member is not null || actor.Fighter is not null) && !Down(actor)).ToList();
+        if (standing.Count == 0)
+        {
+            HitActor(struck, null, source, by, null);
+            return;
+        }
+
+        foreach (Actor hitActor in standing)
+        {
+            if (Over || !_bodies.ContainsKey(struck.Id))
+            {
+                break;
+            }
+
+            Character? member = hitActor.Member;
+            Actor? fighter = hitActor.Fighter is not null ? hitActor : null;
+            string? memberName = member?.Name ?? (fighter is not null && placement.Members.Count > 1 ? fighter.Name : null);
+            _context.Emit(new BodyHitFact(Area.QualifiedId, struck.Id, placement.Name, memberName, by?.Body.Id, by?.Id, by?.Name, source.QualifiedId, null, struck.X, struck.Y, NowMs));
+            if (source.Json.TryGetProperty("hit", out _))
+            {
+                if (member is not null)
+                {
+                    if (_context.RunOperations(source, "$.hit", member, null))
+                    {
+                        Fall(hitActor, by);
+                    }
+                }
+                else if (fighter is not null)
+                {
+                    MemberPlacement named = placement.Members.First(entry => entry.Id == fighter.Id);
+                    if (_context.RunOperations(source, "$.hit", (Definition)named.Monster, fighter.Fighter!))
+                    {
+                        Fall(fighter, by);
+                    }
+                }
+            }
+        }
+
+        if (!Over && _bodies.ContainsKey(struck.Id) && source.Json.TryGetProperty("on_hit", out _))
         {
             string? before = _state.Struck;
             _state.Struck = struck.Id;

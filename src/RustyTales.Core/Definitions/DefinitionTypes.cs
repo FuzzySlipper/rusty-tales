@@ -9,7 +9,9 @@ public static partial class DefinitionTypes
     static DefinitionTypes()
     {
         // Built here, after every field initializer, because a generator's
-        // emitted cells take the same fields as an area's cells.
+        // emitted cells and doors take the same fields as an area's.
+        EmittedCell = EmittedCellKind();
+        EmittedDoor = EmittedDoorKind();
         Generator = GeneratorType();
         IReadOnlyList<DefinitionType> targetTypes =
         [

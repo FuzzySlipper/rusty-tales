@@ -19,7 +19,8 @@ export function createControls(send, ui) {
   };
   syncPad(false);
   const commands = element('div', { class: 'gb-commands' });
-  const node = element('nav', { class: 'gb-panel gb-controls', 'aria-label': 'Controls', 'data-rusty-ui-interactive': '' }, pad, commands);
+  const hudDock = element('div', { class: 'gb-hud-panels', hidden: true });
+  const node = element('nav', { class: 'gb-panel gb-controls', 'aria-label': 'Controls', 'data-rusty-ui-interactive': '' }, pad, commands, hudDock);
   let selectedAction = null;
   let selectedUnavailable = null;
   // Keep target IDs in click order.  Portion actions use that order to map
@@ -422,6 +423,7 @@ export function createControls(send, ui) {
     if (combat) {
       pad.hidden = true;
       commands.hidden = false;
+      hudDock.hidden = true;
       node.dataset.mode = 'combat';
       renderCombat(view);
       return;
@@ -482,10 +484,39 @@ export function createControls(send, ui) {
       title: `${act.label} (act ${act.id})`,
     }));
 
-    const hasContext = contextHud.length > 0 || actionButtons.length > 0 || contextualButtons.length > 0;
-    pad.hidden = hasContext;
+    const tacticalActions = (!busy && !choosing && !view.ended && Array.isArray(view.tactics?.actions))
+      ? view.tactics.actions
+      : [];
+    const tacticalButtons = tacticalActions.map((act) => {
+      const ready = Number(act.ready_count ?? 0);
+      const total = Number(act.total_count ?? 0);
+      const badge = total > 1 ? ` (${ready}/${total})` : '';
+      const tip = ready > 0
+        ? `${act.name} — ${act.command} (${(act.ready_actors ?? []).join(', ')})`
+        : `${act.name} — ${act.reason ?? 'not ready'}`;
+      return button(`${act.name}${badge}`, play(act.command), {
+        class: `gb-context-btn gb-tactics-action-btn${ready === 0 ? ' gb-action-unavailable' : ''}`,
+        disabled: ready === 0 || follower,
+        title: tip,
+        'data-command': act.command,
+      });
+    });
+    const hasTacticalClock = view.clock?.mode === 'real_time' && Boolean(view.tactics);
+    const tacticalMeta = (!busy && !choosing && !view.ended && hasTacticalClock)
+      ? [
+        button(view.clock?.paused ? '▶ Resume' : '⏸ Pause', () => send({ action: 'pause' }), {
+          class: 'gb-context-btn gb-tactics-meta-btn',
+          title: 'Pause or resume real-time clock (Space)',
+        }),
+      ]
+      : [];
+    const hasTactics = tacticalButtons.length > 0 || tacticalMeta.length > 0;
+    const hasHudDock = !hudDock.hidden && hudDock.childElementCount > 0;
+
+    const hasContext = contextHud.length > 0 || actionButtons.length > 0 || contextualButtons.length > 0 || hasTactics;
+    pad.hidden = hasContext && !hasTactics;
     commands.hidden = !hasContext;
-    node.dataset.mode = hasContext ? 'context' : 'pad';
+    node.dataset.mode = hasTactics ? 'tactics' : (hasContext || hasHudDock ? 'context' : 'pad');
 
     if (!hasContext) {
       commands.replaceChildren();
@@ -498,11 +529,14 @@ export function createControls(send, ui) {
           element('span', { class: 'gb-hud-label' }, entry.label),
           element('strong', { class: 'gb-hud-value' }, entry.value))))]
       : [];
+    const tacticsGroup = hasTactics
+      ? [element('div', { class: 'gb-context-actions gb-tactics-actions', role: 'group', 'aria-label': 'Tactical actions' }, ...tacticalButtons, ...tacticalMeta)]
+      : [];
     const buttonGroup = (actionButtons.length > 0 || contextualButtons.length > 0)
       ? [element('div', { class: 'gb-context-actions' }, ...contextualButtons, ...actionButtons)]
       : [];
 
-    commands.replaceChildren(...hudGrid, ...buttonGroup);
+    commands.replaceChildren(...hudGrid, ...tacticsGroup, ...buttonGroup);
   };
 
   const getSelection = () => {
@@ -532,5 +566,5 @@ export function createControls(send, ui) {
     return () => selectionListeners.delete(fn);
   };
 
-  return { node, render, pickTarget, getSelection, setPreviewMove, confirmMove, onSelectionChange };
+  return { node, hudDock, render, pickTarget, getSelection, setPreviewMove, confirmMove, onSelectionChange };
 }

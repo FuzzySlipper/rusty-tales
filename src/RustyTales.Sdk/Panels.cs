@@ -131,6 +131,7 @@ public static partial class Panels
             new("source", new TextKind(), true, $"The projection key it reads: a domain's slice (`tales schema domains` lists them), or \"{ScriptsSource}\" for the declaring module's script state."),
             When,
             new("key", new TextKind(), false, "A key that opens and closes it (a letter, or a name such as F3, optionally Shift+). Without one it shows whenever its source and when hold, as a shop does."),
+            new("placement", new EnumKind(["overlay", "hud"]), false, "Where the panel draws: \"overlay\" (default, a modal dialog over the view that pauses real-time play) or \"hud\" (non-blocking, docked beside play without pausing)."),
             new("body", new ListKind(Control), true, "Its controls, top to bottom."),
         ],
         """{ "type": "panel", "id": "vault_panel", "title": "Vault", "source": "vault", "body": [ { "kind": "text", "text": "{text}" }, { "kind": "list", "items": "stored", "label": "{name}", "actions": [ { "label": "Withdraw", "command": "withdraw {number}" } ], "empty": "The vault is empty." }, { "kind": "actions", "actions": [ { "label": "Leave", "command": "leave", "key": "Escape" } ] } ] }""");

@@ -1,4 +1,5 @@
 using RustyTales.Core.Domains;
+using RustyTales.Core.Generation;
 
 namespace RustyTales.Core.Campaigns;
 
@@ -11,5 +12,5 @@ public sealed partial class CampaignRunner
     internal AreaGeneration AreaGeneration => _areaGeneration ??= new(this);
 
     /// <summary>Takes up the areas the campaign has generated so far into the rules play reads.</summary>
-    internal void UseGeneratedAreas() => _rules = _rules.ModuleRules.With(_state.Generated.Select(each => each.Area).ToList());
+    internal void UseGeneratedAreas() => _rules = _rules.ModuleRules.With(GeneratedAreas.DefinitionsOf(_state.Generated));
 }

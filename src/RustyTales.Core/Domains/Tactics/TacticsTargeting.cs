@@ -17,8 +17,8 @@ namespace RustyTales.Core.Domains.Tactics;
 /// </summary>
 public static class TacticsTargeting
 {
-    /// <summary>The target shapes, facing-relative.</summary>
-    public static IReadOnlyList<string> Shapes { get; } = ["line", "lane", "cone"];
+    /// <summary>The target shapes, facing-relative (plus ally for a member of the actor's own body).</summary>
+    public static IReadOnlyList<string> Shapes { get; } = ["line", "lane", "cone", "area", "ally"];
 
     /// <summary>The data selection policies.</summary>
     public static IReadOnlyList<string> Policies { get; } = ["nearest", "farthest", "centre"];
@@ -39,11 +39,11 @@ public static class TacticsTargeting
         "target",
         new ObjectKind(
         [
-            new("shape", new EnumKind(Shapes), true, "Which cells it reaches, along the actor's facing: line (straight ahead), lane (ahead, within lanes cells to either side) or cone (ahead, as far to the side as it is ahead)."),
-            new("range", new IntegerKind(), true, "How many cells ahead it reaches (at least 1; 1 is the next cell)."),
-            new("lanes", new IntegerKind(), false, "For lane: how many cells to either side of straight ahead (default 1)."),
+            new("shape", new EnumKind(Shapes), true, "Which cells or members it reaches: line (straight ahead), lane (ahead, within lanes cells to either side), cone (ahead, as far to the side as it is ahead), area (ahead within range and lanes to either side, striking every standing member in the reached cells), or ally (a member of the actor's own body)."),
+            new("range", new IntegerKind(), false, "How many cells ahead it reaches (required and at least 1 for line, lane, cone and area; omitted for ally)."),
+            new("lanes", new IntegerKind(), false, "For lane and area: how many cells to either side of straight ahead (default 1)."),
             new("depth", new IntegerKind(), false, "How deep in its group's formation an actor may stand and still use it: the most members who can be struck that may stand straight ahead of it on its board (toward lower y; default: any). 0 needs nobody standing ahead, as for a short blade; 1 reaches past one, as a pike does. A member behind a fallen one reaches as if nobody stood there."),
-            new("hits", new EnumKind(["foes", "any"]), false, "Which bodies it aims at: foes (another faction; default) or any body but the actor's own."),
+            new("hits", new EnumKind(["foes", "any"]), false, "Which targets it aims at: for spatial shapes, foes (another faction; default) or any body but the actor's own; for ally, standing members (default) or any member including downed ones (\"any\")."),
             new("sight", new BooleanKind(), false, "Whether the actor must see the body it aims at (default true): no wall and no body that blocks sight between them."),
             new("select", new EnumKind(Policies), false, "Which reachable body it aims at when no actor is named: nearest (fewest steps, then nearest straight ahead; default), farthest, or centre (nearest straight ahead, then fewest steps). Ties go to the body ID. The tactics.select_target hook may pick another."),
             new("cell_ms", new IntegerKind(), false, "A travelling shot (a bolt, an arrow): it leaves at the effect and crosses one cell every cell_ms milliseconds, striking the first body that blocks shots in the cell it enters. Without it the shot is hitscan: it strikes at once."),
@@ -136,7 +136,13 @@ public static class TacticsTargeting
             return;
         }
 
-        foreach ((string field, int min) in new[] { ("range", 1), ("lanes", 0), ("depth", 0), ("cell_ms", 1) })
+        string shape = target.GetProperty("shape").GetString()!;
+        if (shape != "ally" && !target.TryGetProperty("range", out _))
+        {
+            report("$.target.range", $"target.range is required for the {shape} shape (at least 1).");
+        }
+
+        foreach ((string field, int min) in new[] { ("range", shape == "ally" ? 0 : 1), ("lanes", 0), ("depth", 0), ("cell_ms", 1) })
         {
             if (target.TryGetProperty(field, out JsonElement value) && value.GetInt32() < min)
             {
@@ -144,9 +150,14 @@ public static class TacticsTargeting
             }
         }
 
-        if (target.TryGetProperty("lanes", out _) && target.GetProperty("shape").GetString() != "lane")
+        if (target.TryGetProperty("lanes", out _) && shape is not ("lane" or "area"))
         {
-            report("$.target.lanes", "lanes is for the lane shape only.");
+            report("$.target.lanes", "lanes is for the lane and area shapes only.");
+        }
+
+        if (target.TryGetProperty("cell_ms", out _) && shape is "area" or "ally")
+        {
+            report("$.target.cell_ms", $"cell_ms is for line, lane and cone shots, not {shape}.");
         }
     }
 
@@ -191,9 +202,10 @@ public sealed record TargetShape(string Shape, int Range, int Lanes, int? Depth,
             return null;
         }
 
+        string shape = target.GetProperty("shape").GetString()!;
         return new TargetShape(
-            target.GetProperty("shape").GetString()!,
-            target.GetProperty("range").GetInt32(),
+            shape,
+            target.TryGetProperty("range", out JsonElement range) ? range.GetInt32() : (shape == "ally" ? 0 : 1),
             target.TryGetProperty("lanes", out JsonElement lanes) ? lanes.GetInt32() : 1,
             target.TryGetProperty("depth", out JsonElement depth) ? depth.GetInt32() : null,
             !target.TryGetProperty("hits", out JsonElement hits) || hits.GetString() == "foes",
@@ -202,10 +214,14 @@ public sealed record TargetShape(string Shape, int Range, int Lanes, int? Depth,
             target.TryGetProperty("cell_ms", out JsonElement cellMs) ? cellMs.GetInt32() : null);
     }
 
+    public bool IsAlly => Shape == "ally";
+
+    public bool IsArea => Shape == "area";
+
     /// <summary>Whether a cell <paramref name="ahead"/> cells ahead and <paramref name="side"/> to the side is inside the shape.</summary>
     public bool Reaches(int ahead, int side)
     {
-        if (ahead < 1 || ahead > Range)
+        if (IsAlly || ahead < 1 || ahead > Range)
         {
             return false;
         }
@@ -213,7 +229,7 @@ public sealed record TargetShape(string Shape, int Range, int Lanes, int? Depth,
         return Shape switch
         {
             "line" => side == 0,
-            "lane" => Math.Abs(side) <= Lanes,
+            "lane" or "area" => Math.Abs(side) <= Lanes,
             _ => Math.Abs(side) <= ahead,
         };
     }

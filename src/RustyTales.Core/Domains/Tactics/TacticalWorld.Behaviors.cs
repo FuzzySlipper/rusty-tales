@@ -57,7 +57,7 @@ internal sealed partial class TacticalWorld
         }
     }
 
-    /// <summary>The foes <paramref name="body"/> sees: bodies of another faction (not neutral) in sight and view, not hidden; nearest first, then by ID.</summary>
+    /// <summary>The foes <paramref name="body"/> sees or hears: bodies of another faction (not neutral) within sight and view (unobstructed) or within hearing radius (ignoring walls and facing); nearest first, then by ID.</summary>
     private List<BehaviorFoe> Look(TacticalBody body, TacticalBehavior behavior)
     {
         string faction = PlacementOf(body).Faction;
@@ -67,17 +67,16 @@ internal sealed partial class TacticalWorld
         {
             BodyPlacement placement = PlacementOf(other);
             int distance = Steps(body, (other.X, other.Y));
-            if (other == body || placement.Faction == faction || placement.Faction == "neutral" || distance > behavior.Sight)
+            if (other == body || placement.Faction == faction || placement.Faction == "neutral")
             {
                 continue;
             }
 
-            if (!behavior.Around && (other.X - body.X) * aheadX + (other.Y - body.Y) * aheadY < 0)
-            {
-                continue;
-            }
-
-            if (Sees(body, other).Seen)
+            bool heard = behavior.Hearing > 0 && distance <= behavior.Hearing;
+            bool seen = distance <= behavior.Sight
+                && (behavior.Around || (other.X - body.X) * aheadX + (other.Y - body.Y) * aheadY >= 0)
+                && Sees(body, other).Seen;
+            if (seen || heard)
             {
                 foes.Add(new BehaviorFoe(other.Id, placement.Name, placement.Faction, other.X, other.Y, distance));
             }

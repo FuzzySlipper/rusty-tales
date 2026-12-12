@@ -7,6 +7,7 @@ using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Domains;
+using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Expressions;
@@ -255,7 +256,7 @@ internal static partial class SessionProjection
                     && runner.Lighting.IsCellVisible(entry.Actor.X, entry.Actor.Y, lighting)
                     && mapVisibility.IsVisible(entry.Actor.X, entry.Actor.Y))
                 .ToDictionary(entry => entry.Actor.Id, entry => entry.Direction, StringComparer.Ordinal);
-            projection["actors"] = new JsonArray(runner.Actors.InArea()
+            List<JsonNode> mapActors = runner.Actors.InArea()
                 .Where(actor => !runner.Grid.IsDarkAtParty()
                     && runner.Lighting.IsCellVisible(actor.X, actor.Y, lighting)
                     && mapVisibility.IsVisible(actor.X, actor.Y))
@@ -279,7 +280,83 @@ internal static partial class SessionProjection
                         ["disposition"] = disposition,
                         ["iconPicture"] = Picture(playRules, actor.Sprite, imageUrl),
                     };
-                }).ToArray());
+                }).ToList();
+            if (TacticsArea.Find(playRules, state.Area.QualifiedId) is TacticsArea tacticsSetup
+                && state.Domains.Find(TacticsDomain.Section) is TacticsState tacticsState
+                && tacticsState.Areas.TryGetValue(state.Area.QualifiedId, out SortedDictionary<string, TacticalBody>? tacticalBodies))
+            {
+                bool hasRadar = state.Party.Any(member =>
+                    member.Conditions.Any(condition => playRules.HasTag(condition, "radar"))
+                    || member.Equipment.Any(item => playRules.HasTag(item, "radar")));
+                string partyFaction = tacticsSetup.Party?.Faction ?? "party";
+                foreach (TacticalBody body in tacticalBodies.Values)
+                {
+                    BodyPlacement? placement = tacticsSetup.Placement(body.Id);
+                    if (placement is null || placement.Party)
+                    {
+                        continue;
+                    }
+
+                    bool normallyVisible = !runner.Grid.IsDarkAtParty()
+                        && runner.Lighting.IsCellVisible(body.X, body.Y, lighting)
+                        && mapVisibility.IsVisible(body.X, body.Y);
+                    bool radarVisible = hasRadar && (mapVisibility.IsVisible(body.X, body.Y) || mapVisibility.IsExplored(body.X, body.Y));
+                    if (!normallyVisible && !radarVisible)
+                    {
+                        continue;
+                    }
+
+                    int distance = Math.Abs(body.X - state.X) + Math.Abs(body.Y - state.Y);
+                    string? bearing = distance > 0 ? Facings.Name(runner.Grid.PrimaryDirectionTo(body.X, body.Y)) : null;
+                    string disposition = string.Equals(placement.Faction, partyFaction, StringComparison.Ordinal)
+                        ? "friendly"
+                        : string.Equals(placement.Faction, "neutral", StringComparison.Ordinal)
+                            ? "neutral"
+                            : "hostile";
+                    Definition? iconAsset = null;
+                    if (placement.Body is Definition bodyDef)
+                    {
+                        if (!playRules.Icons.TryGetValue(bodyDef, out iconAsset))
+                        {
+                            playRules.Figures.TryGetValue(bodyDef, out iconAsset);
+                        }
+                    }
+
+                    if (iconAsset is null && placement.Members.Count > 0 && placement.Members[0].Monster is Definition monsterDef)
+                    {
+                        if (!playRules.Icons.TryGetValue(monsterDef, out iconAsset))
+                        {
+                            playRules.Figures.TryGetValue(monsterDef, out iconAsset);
+                        }
+                    }
+
+                    int standingCount = placement.Members.Count > 0
+                        ? body.Members.Values.Count(m => !m.Defeated)
+                        : 1;
+                    string displayName = placement.Members.Count > 1
+                        ? $"{placement.Name} ({standingCount})"
+                        : placement.Name;
+                    mapActors.Add(new JsonObject
+                    {
+                        ["id"] = body.Id,
+                        ["name"] = displayName,
+                        ["x"] = body.X,
+                        ["y"] = body.Y,
+                        ["distance"] = distance,
+                        ["adjacent"] = false,
+                        ["direction"] = null,
+                        ["bearing"] = bearing,
+                        ["talkable"] = false,
+                        ["tactical"] = true,
+                        ["radar"] = !normallyVisible && radarVisible,
+                        ["faction"] = placement.Faction,
+                        ["disposition"] = disposition,
+                        ["iconPicture"] = iconAsset is not null ? Picture(playRules, iconAsset, imageUrl) : null,
+                    });
+                }
+            }
+
+            projection["actors"] = new JsonArray(mapActors.ToArray());
             AreaSky sky = runner.Lighting.EvaluateSky(state.Area);
             projection["sky"] = sky.HasSky
                 ? new JsonObject

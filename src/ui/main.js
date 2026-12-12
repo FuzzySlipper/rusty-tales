@@ -258,6 +258,7 @@ export function mountProductUi(root, context) {
       log.render(projection);
       portraits.render(projection);
       map.render(projection);
+      overlay.renderHud(projection, controls.hudDock);
       controls.render(projection);
       combatOverlay.render(projection);
       overlay.render(projection, open);

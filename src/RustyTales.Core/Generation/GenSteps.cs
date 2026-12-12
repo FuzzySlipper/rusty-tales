@@ -151,6 +151,7 @@ public static partial class GenSteps
         int minSize = run.Integer("min_size", 0);
         List<(int X, int Y)>? largest = groups.OrderByDescending(group => group.Count).FirstOrDefault();
         string? feature = run.OptionalText("feature");
+        JsonElement? fields = run.Json.TryGetProperty("fields", out JsonElement featureFields) ? featureFields : null;
         foreach (List<(int X, int Y)> group in groups)
         {
             bool dropped = (keep == "largest" && group != largest) || group.Count < minSize;
@@ -175,7 +176,7 @@ public static partial class GenSteps
             if (feature is not null)
             {
                 (int cx, int cy) = Centre(group);
-                canvas.AddFeature(feature, cx, cy);
+                canvas.AddFeature(feature, cx, cy, fields);
             }
         }
     }
@@ -192,6 +193,7 @@ public static partial class GenSteps
         int spacing = run.Integer("spacing", 1);
         int tries = run.Integer("tries", 30);
         string? feature = run.OptionalText("feature");
+        JsonElement? fields = run.Json.TryGetProperty("fields", out JsonElement featureFields) ? featureFields : null;
         using ITalesRandomStream stream = run.Random.Stream();
         for (int room = 0; room < count; room++)
         {
@@ -225,7 +227,7 @@ public static partial class GenSteps
 
                 if (feature is not null)
                 {
-                    canvas.AddFeature(feature, left + (w / 2), top + (h / 2));
+                    canvas.AddFeature(feature, left + (w / 2), top + (h / 2), fields);
                 }
 
                 break;
@@ -267,6 +269,7 @@ public static partial class GenSteps
         GenTerrain corridor = run.Terrain("terrain");
         long loops = Fixed.From(run.Number("loops", 0));
         long doors = Fixed.From(run.Number("doors", 0));
+        JsonElement? doorFields = run.Json.TryGetProperty("door_fields", out JsonElement givenDoorFields) ? givenDoorFields : null;
         int dig = Math.Max(1, (int)decimal.Floor(run.Number("dig", 4)));
 
         Dictionary<int, List<(int X, int Y)>> regions = [];
@@ -370,7 +373,7 @@ public static partial class GenSteps
                 if (canvas.RegionAt(px, py) != canvas.RegionAt(x, y) && canvas.EdgeBetween(px, py, x, y) is null)
                 {
                     bool door = run.Random.Draw($"door.{px}.{py}.{x}.{y}", (uint)Fixed.One) < doors;
-                    canvas.MarkEdge(px, py, x, y, door ? GenEdge.Door : GenEdge.Open);
+                    canvas.MarkEdge(px, py, x, y, door ? GenEdge.Door : GenEdge.Open, door ? doorFields : null);
                 }
             }
         }
@@ -578,6 +581,7 @@ public static partial class GenSteps
         GenCanvas canvas = run.Canvas;
         GenTerrain? terrain = run.Has("terrain") ? run.Terrain("terrain") : null;
         string? feature = run.OptionalText("feature");
+        JsonElement? fields = run.Json.TryGetProperty("fields", out JsonElement featureFields) ? featureFields : null;
         foreach ((int x, int y) in Cells(run, null))
         {
             long chance = Fixed.From(run.ValueAt("chance", x, y).Number);
@@ -593,7 +597,7 @@ public static partial class GenSteps
 
             if (feature is not null)
             {
-                canvas.AddFeature(feature, x, y);
+                canvas.AddFeature(feature, x, y, fields);
             }
         }
     }
@@ -606,6 +610,7 @@ public static partial class GenSteps
         bool best = run.OptionalText("pick") == "best";
         int spacing = run.Integer("spacing", 0);
         GenTerrain? terrain = run.Has("terrain") ? run.Terrain("terrain") : null;
+        JsonElement? fields = run.Json.TryGetProperty("fields", out JsonElement featureFields) ? featureFields : null;
         for (int placement = 0; placement < count; placement++)
         {
             List<(int X, int Y, long Weight)> candidates = [];
@@ -652,7 +657,7 @@ public static partial class GenSteps
                 canvas.SetTerrain(chosen.X, chosen.Y, terrain);
             }
 
-            canvas.AddFeature(feature, chosen.X, chosen.Y);
+            canvas.AddFeature(feature, chosen.X, chosen.Y, fields);
         }
     }
 

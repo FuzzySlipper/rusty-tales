@@ -44,7 +44,8 @@ export function groupVisibleActorsByCell(actors, mapFog, cols, rows) {
     if (!actor || typeof actor.x !== 'number' || typeof actor.y !== 'number') {
       continue;
     }
-    if (fogStateAt(mapFog, actor.x, actor.y, cols, rows) !== 'v') {
+    const fogState = fogStateAt(mapFog, actor.x, actor.y, cols, rows);
+    if (fogState !== 'v' && !(actor.radar && fogState === 'e')) {
       continue;
     }
     const key = `${actor.x},${actor.y}`;

@@ -1,3 +1,4 @@
+using RustyTales.Core.Domains.Tactics;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 
@@ -5,6 +6,12 @@ namespace RustyTales.Core.Definitions;
 
 public static partial class DefinitionTypes
 {
+    /// <summary>An area cell's fields without <c>at</c>, all optional; shared by <c>emit.cells</c> and layer feature <c>fields</c>.</summary>
+    internal static ObjectKind EmittedCell { get; }
+
+    /// <summary>An area door's fields without <c>at</c> or <c>facing</c>, all optional; shared by <c>emit.doors</c> and connect <c>door_fields</c>.</summary>
+    internal static ObjectKind EmittedDoor { get; }
+
     /// <summary>A layered procedural generator whose output is an ordinary area.</summary>
     public static DefinitionType Generator { get; }
 
@@ -27,17 +34,50 @@ public static partial class DefinitionTypes
         }
         """);
 
-    private static DefinitionType GeneratorType()
+    private static ObjectKind EmittedCellKind()
     {
         ObjectKind areaCell = (ObjectKind)((ListKind)Area.Fields.Single(field => field.Name == "cells").Kind).Item;
-        ObjectKind emittedCell = new(areaCell.Fields
+        return new(areaCell.Fields
             .Where(field => field.Name != "at")
             .Select(field => field with { Required = false })
             .ToList());
+    }
+
+    private static ObjectKind EmittedDoorKind()
+    {
+        ObjectKind areaDoor = (ObjectKind)((ListKind)Area.Fields.Single(field => field.Name == "doors").Kind).Item;
+        return new(areaDoor.Fields
+            .Where(field => field.Name is not ("at" or "facing"))
+            .Select(field => field with { Required = false })
+            .ToList());
+    }
+
+    private static DefinitionType GeneratorType()
+    {
         ObjectKind emittedArea = new(Area.Fields
             .Where(field => field.Name is not ("map" or "tilemap" or "cells" or "entries" or "view"))
             .Select(field => field with { Required = false })
             .ToList());
+        ObjectKind tacticsBody = (ObjectKind)((ListKind)TacticsTypes.Tactics.Fields.Single(field => field.Name == "bodies").Kind).Item;
+        ObjectKind emittedTacticsBody = new(
+        [
+            .. tacticsBody.Fields
+                .Where(field => field.Name is not ("at" or "party" or "route"))
+                .Select(field => field.Name == "id" ? field with { Required = false } : field),
+            new("patrol", new IntegerKind(), false, "Optional out-and-back patrol loop length (at least 2 cells) walked along open edges from the feature cell."),
+        ]);
+        ObjectKind emittedTacticsParty = new(
+        [
+            new("id", new TextKind(), false, "The party body's ID in the emitted tactics (default \"party\")."),
+            new("body", new ReferenceKind("body"), true, "How the party body moves."),
+            new("name", new TextKind(), false, "Its name in facts, instead of the body's."),
+            new("control", new EnumKind(["player", "none"]), false, "Whether step, turn and dodge may name it (default player)."),
+        ]);
+        ObjectKind emittedTactics = new(
+        [
+            new("party", emittedTacticsParty, false, "The party body placed in the generated tactical area."),
+            new("bodies", new MapKind(new TextKind(), emittedTacticsBody), false, "Feature names to the tactics body placed at every feature of that kind on the canvas."),
+        ]);
 
         return new DefinitionType(
             "generator",
@@ -70,7 +110,9 @@ public static partial class DefinitionTypes
                     new("door", new TextKind(), false, "Overhead: the tileset glyph drawn where a layer left a door."),
                     new("zoom", new NumberKind(), false, "Overhead: the tilemap's zoom."),
                     new("entries", new MapKind(new TextKind(), new TextKind()), false, "Area entry names to the feature each stands on, such as { \"stairs_down\": \"entry\" }; it faces its first open side."),
-                    new("cells", new MapKind(new TextKind(), emittedCell), false, "Feature names to the area cell fields every cell holding one gets, such as { \"altar\": { \"event\": \"altar\" } }."),
+                    new("cells", new MapKind(new TextKind(), EmittedCell), false, "Feature names to the area cell fields every cell holding one gets, such as { \"altar\": { \"event\": \"altar\" } }."),
+                    new("doors", EmittedDoor, false, "First-person: default area door fields applied to every door edge the generator marks (such as locked, key, pick, force or event); edge-level door_fields override these."),
+                    new("tactics", emittedTactics, false, "Emits a companion tactics definition for the generated area, placing its party body and tactical bodies at named features."),
                 ]), true, "How the finished canvas becomes an area."),
             ],
             """

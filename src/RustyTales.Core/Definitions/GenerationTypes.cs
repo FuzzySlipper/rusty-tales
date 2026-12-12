@@ -42,6 +42,8 @@ public static class GenerationTypes
 
     private static readonly Field Where = new("where", CellBoolean, false, "The cells the layer works on; without it, every cell. Reads cell and gen.");
 
+    private static readonly Field FeatureFields = new("fields", DefinitionTypes.EmittedCell, false, "Optional area cell fields carried on every feature this layer places (merged over emit.cells for that feature kind).");
+
     private static readonly Field Scale = new("scale", new NumberKind(), false, "Cells per noise feature: larger is smoother and broader (default 8; more than 0).");
 
     public static DefinitionType Fill { get; } = new(
@@ -87,6 +89,7 @@ public static class GenerationTypes
             new("min_size", new IntegerKind(), false, "Groups smaller than this many cells are filled."),
             new("fill", new TextKind(), false, "Terrain for filled groups; needed with keep \"largest\" or min_size."),
             new("feature", new TextKind(), false, "A feature placed at the centre cell of each group kept, such as \"cave\"."),
+            FeatureFields,
             Where,
         ],
         """{ "id": "tidy", "step": "regions", "keep": "largest", "fill": "rock", "feature": "cave" }""");
@@ -102,6 +105,7 @@ public static class GenerationTypes
             new("spacing", new IntegerKind(), false, "Cells left between rooms and from the canvas edge (default 1)."),
             new("tries", new IntegerKind(), false, "Placement tries for each room before it is left out (default 30)."),
             new("feature", new TextKind(), false, "A feature placed at each room's centre, such as \"room\"; gen.count.room then counts them."),
+            FeatureFields,
             new("where", CellBoolean, false, "Every cell of a room must satisfy this; without it, rooms go only where the canvas is solid."),
         ],
         """{ "id": "rooms", "step": "rooms", "count": "1d4 + 4", "width": [3, 6], "height": [3, 5], "terrain": "floor", "feature": "room" }""");
@@ -113,6 +117,7 @@ public static class GenerationTypes
             new("terrain", new TextKind(), true, "Floor terrain for corridors (a passable terrain)."),
             new("loops", LayerNumber, false, "Chance (0 to 1) that each link beyond the tree is also dug (default 0)."),
             new("doors", LayerNumber, false, "Chance (0 to 1) that a corridor's way into a region is a door rather than an opening (default 0)."),
+            new("door_fields", DefinitionTypes.EmittedDoor, false, "Optional area door fields carried on every door edge this layer marks (such as locked, key, pick, force or event)."),
             new("dig", LayerNumber, false, "Cost of digging through a solid cell, against 1 for walking a passable one (default 4); higher reuses passages more."),
         ],
         """{ "id": "halls", "step": "connect", "terrain": "floor", "loops": 0.2, "doors": 1 }""");
@@ -141,6 +146,7 @@ public static class GenerationTypes
             new("chance", CellNumber, true, "Chance (0 to 1) for each cell; it may read the cell, for example \"cell.value.wet * 0.3\"."),
             new("terrain", new TextKind(), false, "Terrain to set where the chance hits."),
             new("feature", new TextKind(), false, "Feature to place where the chance hits."),
+            FeatureFields,
             Where,
         ],
         """{ "id": "flowers", "step": "scatter", "chance": 0.08, "terrain": "flowers", "where": "cell.is.grass" }""");
@@ -155,6 +161,7 @@ public static class GenerationTypes
             new("pick", new EnumKind(["weighted", "best"]), false, "\"weighted\" draws by weight (the default); \"best\" takes the heaviest cell, breaking ties at random."),
             new("spacing", new IntegerKind(), false, "Least distance in cells from any other feature of this kind."),
             new("terrain", new TextKind(), false, "Terrain to set where a feature is placed."),
+            FeatureFields,
             new("where", CellBoolean, false, "Narrows the candidates, passable cells holding no feature; without it, every one of them."),
         ],
         """{ "id": "exit", "step": "place", "feature": "exit", "pick": "best", "weight": "cell.distance.entry" }""");

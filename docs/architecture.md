@@ -294,8 +294,8 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Sdk/Scripts/` | The script tier over the registered surface: `ScriptSet` (loads each module's compiled `scripts/out/*.js`, runs a hook, event or timer call in a fresh engine and applies its effects after it returns), `ScriptsSection` (the `scripts` save section: each module's declared fields and pending timers), `ScriptFacts` (`script_said`, `script_failed`) and `ScriptDeclarations` (the generated `tales.d.ts` and standard library, and the pinned TypeScript version) |
 | `src/RustyTales.Kernel/Scripts/ScriptProgram.cs` | The Jint engine: preparing a module's JavaScript, the per-call engine without `Date`, `Math.random` or string compilation and with its statement and recursion budget, and values across the boundary (`ScriptValues`) |
 | `src/RustyTales.Core/Domains/ScriptsDomain.cs` | Registers the `scripts` save section, the script facts, the Events-phase clock step that runs due timers and the `scripts` projection slice (each module's script state, for panels); script commands run from `DomainRegistry.TryRun` after domain commands (`ScriptSet.TryRunCommand`) |
-| `src/RustyTales.Sdk/Panels.cs` and `src/RustyTales.Core/Domains/PanelsDomain.cs` | The module UI panel contract: the `panel` definition type and its controls (`tales schema panel-controls`), and `PanelsDomain`, which registers it, checks each panel's source and command verbs once a module set's scripts load (against domain commands, script commands and `CampaignRunner.HostVerbs`), and projects the loaded panels as the `panels` slice |
-| `src/RustyTales.Sdk/RpgHooks.cs` and `src/RustyTales.Core/Domains/RpgScriptsDomain.cs` | The RPG's hook and event points, which `RpgScriptsDomain` declares: the `campaign.event` event point `CampaignRunner` raises as an authored event begins, the `party.defeated` event point `PartyStatus.Defeat` and the tactics domain raise, and the read-only hook points `combat.guard` and `combat.rank` that `CombatBehaviorController` asks per behavior rule (answers on the trace's `Script`); the `operations` definition type; and the script operations `set_variable`, `run_operations`, `run_event` and `start_action`, which call the `DomainContext` seam |
+| `src/RustyTales.Sdk/Panels.cs` and `src/RustyTales.Core/Domains/PanelsDomain.cs` | The module UI panel contract: the `panel` definition type (modal `"overlay"` or non-blocking `"hud"` placement beside play) and its controls (`tales schema panel-controls`), and `PanelsDomain`, which registers it, checks each panel's source and command verbs once a module set's scripts load (against domain commands, script commands and `CampaignRunner.HostVerbs`), and projects the loaded panels as the `panels` slice |
+| `src/RustyTales.Sdk/RpgHooks.cs` and `src/RustyTales.Core/Domains/RpgScriptsDomain.cs` | The RPG's hook and event points, which `RpgScriptsDomain` declares: the `campaign.event` event point `CampaignRunner` raises as an authored event begins, the `party.defeat` hook point (`PartyStatus.TryRespawn`, returning `"area/entry"` to restore tracks and respawn before wipe/game-over runs), the `party.defeated` event point `PartyStatus.Defeat` and `Fights` raise, and the read-only hook points `combat.guard` and `combat.rank` that `CombatBehaviorController` asks per behavior rule (answers on the trace's `Script`); the `operations` definition type; and the script operations `set_variable`, `run_operations`, `run_event` and `start_action`, which call the `DomainContext` seam |
 | `src/RustyTales.Cli/Scripts/ScriptCompiler.cs` | The tool-boundary compile: writes `scripts/out/` (declarations, library, tsconfig), runs the pinned `tsc` through `npx`, maps its errors to module diagnostics and caches on a hash of its inputs; `ModuleSets.LoadCompiled` runs it for `module validate` and `module pack`, `CompileWorkspaceScripts` for `workspace build`/`export`/`install` |
 | `src/RustyTales.Core/Domains/` | The built-in domains and their list (`TalesDomains`): `GenerationDomain` (the ten generator steps and the `generated` section), `GridWorldDomain` (`GridWorld`, the default spatial world, grid exploration and the `position` section), `VariablesDomain` (the `variables` section), `ClockDomain` (the `clock` section), `EventsDomain` and `ChoicesDomain` (`Events/`: the chain's `events` section, menus, pay and choose), `InteractionDomain` (`Interaction/`: area objects, the parser and ask), `ScenesDomain` (`Scenes/`: check and effect), `PartyDomain` (`Party/`: the `party` section), `SpellsDomain` (`Spells/`), `CombatDomain` (`Combat/`: turn fights), `VaultDomain`, `ActorsDomain` (`Actors/`: area actors, the NPCs, and the `actors` section), `FeaturesDomain` (`Features/`: the grid's world features), `ShopDomain`, `TempleDomain`, `TrainingDomain` and `TavernDomain` (`Town/`: the town services), `CraftingDomain` (`Crafting/`: recipes), `RestDomain` (`Rest/`: rest events and resting policies), `PackDomain`, `EquipmentDomain` and `LootDomain` (`Items/`: the shared pack, moving items, loot tables), `VoxelDomain` (voxel areas), `TerrainDomain` (terrain areas), `TacticsDomain` (`Tactics/`: tactics on the grid, real-time or stepped), `ScriptsDomain` (the script tier), `PanelsDomain` (module UI panels) and `RpgScriptsDomain` (the RPG's hook and event points); `CampaignContext`, the context the campaign runner gives domains |
 | `src/RustyTales.Kernel/Persistence/StateStore.cs` and `src/RustyTales.Core/Campaigns/SaveSlots.cs` | Host-agnostic `IStateStore` seam (with atomic `FileStateStore`) and named save slots shared by the Game (`EngineStateStore`), `tales play --store` (`CliEngineStateStore`), and standalone callers |
@@ -679,7 +679,8 @@ slot count.
   version 1) hold each area's bodies: cell, facing, slots, route index,
   waiting place and the motion in progress.
 - A step or dodge starts at a command's step boundary (`Clock.ElapsedMs`) or
-  a clock step's start. It reserves slots in the next cell and commits at
+  a clock step's start, after asking the read-only `tactics.may_move` hook point
+  (so scripts or domains can lock movement while re-forming or charging). It reserves slots in the next cell and commits at
   `start + duration`, in the first clock step that ends at or after that time.
   Until then the body stands in its source cell and holds its source slots.
   A step can't start across an edge another body is crossing the other way.
@@ -764,10 +765,12 @@ Actions aim and strike (`TacticsTargeting.cs`, `TacticalWorld.Targeting.cs`
 and `TacticalWorld.Projectiles.cs`).
 
 - An action's `target` is a shape its body reaches from where it faces:
-  `line` (straight ahead), `lane` (`lanes` cells either side) or `cone`
-  (widening a cell each side per cell ahead), out to `range`. It reaches
-  foes by default (`hits: "any"` for every body). With `sight`, a body
-  behind a wall or a body that `blocks` sight is out of reach.
+  `line` (straight ahead), `lane` (`lanes` cells either side), `cone`
+  (widening a cell each side per cell ahead), `area` (ahead within `range` and
+  `lanes` either side, striking every standing member of every reachable body),
+  or `ally` (a member of the actor's own body). Spatial shapes reach foes by
+  default (`hits: "any"` for every body). With `sight`, a body behind a wall or
+  a body that `blocks` sight is out of reach.
 - `depth` limits how deep in its group's formation a member may stand and
   take it, counted by the reach cast (`DepthOf`: how many strikeable members
   stand straight ahead of it on the board; 0 without a formation). A hit on
@@ -906,7 +909,8 @@ Bodies act on their own with behaviors (`TacticsBehaviors.cs`,
   `tactics`; never the party) thinks every `think_ms` of game time, in ID
   order, on `tactics.think`:
   - it looks for foes (other factions, not neutral, within `sight`, in view
-    and seen past walls and sight-blocking bodies);
+    and seen past walls and sight-blocking bodies, or within its optional
+    `hearing` radius regardless of walls and facing);
   - it takes the transition whose guard holds with the highest score (the
     first listed on a tie);
   - it does its state's thing: a step, a turn or its action.

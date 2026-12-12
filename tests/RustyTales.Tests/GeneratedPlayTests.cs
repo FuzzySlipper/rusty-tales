@@ -161,6 +161,119 @@ public sealed class GeneratedPlayTests
         Assert.Contains(set.Diagnostics, problem => problem.JsonPath == "$.entries.gate.at" && problem.Message.StartsWith("In the area tale:field generates for it (seed 4, instance 'main')", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void Generated_floors_carry_feature_and_door_fields_and_emit_tactics()
+    {
+        using TempModules modules = new();
+        string tacticsFixtures = Path.Combine(Rules.RepositoryRoot, "tests", "RustyTales.Tests", "Fixtures", "tactics");
+        string campaign = modules.Module("gen-tactics", "campaign", requires: $"{Require("tactics-rules", "*")}, {Require("placeholder-art", "*")}");
+        modules.Write("gen-tactics/key.json", """{ "type": "item", "id": "passkey", "name": "Passkey", "kind": "gear", "cost": 0, "currency": "tactics-rules:gold", "weight": 0 }""");
+        modules.Write("gen-tactics/note.json", """{ "type": "event", "id": "beacon", "kind": "text", "text": "A relay beacon pulses softly." }""");
+        modules.Write("gen-tactics/descend.json", """{ "type": "event", "id": "descend", "kind": "teleport", "generator": "wing", "instance": "'b1'", "entry": "airlock" }""");
+        modules.Write("gen-tactics/wing.json", """
+            {
+              "type": "generator",
+              "id": "wing",
+              "size": [12, 9],
+              "terrain": { "rock": { "glyph": "#", "solid": true }, "floor": { "glyph": "." } },
+              "attempts": 10,
+              "layers": [
+                { "id": "rooms", "step": "rooms", "count": "2", "width": [3, 4], "height": [3, 4], "terrain": "floor", "feature": "room" },
+                { "id": "halls", "step": "connect", "terrain": "floor", "doors": 1, "door_fields": { "id": "bulkhead", "key": "passkey" } },
+                { "id": "airlock", "step": "place", "feature": "airlock" },
+                { "id": "beacon", "step": "place", "feature": "beacon", "fields": { "event": "beacon", "once": true } },
+                { "id": "patrol", "step": "place", "feature": "sentry", "count": "2", "spacing": 2, "weight": "cell.distance.airlock" }
+              ],
+              "require": [{ "connected": ["airlock", "beacon", "sentry"] }],
+              "emit": {
+                "view": "first_person",
+                "area": { "name": "Detention wing", "clock": { "mode": "real_time" } },
+                "entries": { "airlock": "airlock" },
+                "tactics": {
+                  "party": { "body": "tactics-rules:party" },
+                  "bodies": {
+                    "sentry": { "id": "drone", "body": "tactics-rules:skeleton", "patrol": 3 }
+                  }
+                }
+              }
+            }
+            """);
+        modules.Write("gen-tactics/hub.json", """
+            {
+              "type": "area",
+              "id": "hub",
+              "name": "Entry wing",
+              "generate": { "generator": "wing", "seed": 2, "instance": "hub" }
+            }
+            """);
+        modules.Write("gen-tactics/campaign.json", """
+            [
+              {
+                "type": "npc",
+                "id": "ada",
+                "character": {
+                  "name": "Ada",
+                  "creation": "tactics-rules:standard",
+                  "levels": [{ "class": "tactics-rules:fighter", "gain": 20 }],
+                  "experience": 0,
+                  "attributes": { "might": 12 },
+                  "tracks": { "hp": { "current": 20, "max": 20 } },
+                  "balances": { "gold": 0 },
+                  "equipment": ["tactics-rules:sword"],
+                  "pack": [],
+                  "spells": [],
+                  "conditions": []
+                }
+              },
+              {
+                "type": "campaign",
+                "id": "gen_tactics",
+                "name": "Generated Tactics",
+                "start": { "area": "hub", "entry": "airlock" },
+                "cell_slots": "tactics-rules:quad",
+                "clock": { "mode": "real_time", "step_ms": 20 },
+                "party": { "min": 1, "max": 4 },
+                "starting_party": ["ada"]
+              }
+            ]
+            """);
+
+        ModuleSet set = ModuleLoader.Load(campaign, [tacticsFixtures, FirstPartyModules]);
+        Assert.True(set.IsValid, string.Join("\n", set.Diagnostics.Select(d => $"{d.Rule} {d.JsonPath}: {d.Message}")));
+        Definition hub = set.Rules!.Find(DefinitionTypes.Area, "gen-tactics:hub", out _)!;
+        Assert.True(hub.Json.TryGetProperty("doors", out JsonElement doors) && doors.GetArrayLength() > 0);
+        Assert.Contains(hub.Json.GetProperty("cells").EnumerateArray(), cell => cell.TryGetProperty("event", out JsonElement e) && e.GetString() == "beacon");
+        Definition hubTactics = set.Rules.Find(RustyTales.Core.Domains.Tactics.TacticsTypes.Tactics, "gen-tactics:hub", out _)!;
+        Assert.Equal("gen-tactics:hub", set.Rules.Reference(hubTactics, "$.area").QualifiedId);
+
+        modules.Write("run.script", """
+            bodies
+            wait 600ms
+            bodies
+            """);
+        modules.Write("save-part1.script", """
+            bodies
+            wait 600ms
+            """);
+        modules.Write("save-part2.script", """
+            bodies
+            wait 600ms
+            bodies
+            """);
+
+        Golden.Verify("generated-tactics.txt", CliTranscript.Run(modules.Root,
+            ["gen", "run", "wing", "--module", campaign, "--modules", tacticsFixtures, "--modules", FirstPartyModules, "--seed", "2", "--instance", "hub"],
+            ["play", "--campaign", campaign, "--modules", tacticsFixtures, "--modules", FirstPartyModules, "--seed", "2", "--script", "run.script"]));
+
+        // Save/load preserves generated tactics areas and bodies identically.
+        (int c1, string o1) = CampaignTests.Run(modules, "play", "--campaign", campaign, "--modules", tacticsFixtures, "--modules", FirstPartyModules, "--seed", "2", "--script", "save-part1.script", "--save", "mid.json");
+        Assert.True(c1 == 0, o1);
+        (int c2, string o2) = CampaignTests.Run(modules, "play", "--campaign", campaign, "--modules", tacticsFixtures, "--modules", FirstPartyModules, "--load", "mid.json", "--script", "save-part2.script");
+        Assert.True(c2 == 0, o2);
+        Assert.Contains("drone_1", o2, StringComparison.Ordinal);
+        Assert.Contains("drone_2", o2, StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// A small original campaign: a picked town, a market square generated at
     /// load (seed 4) with an authored notice, and a well that leads to the

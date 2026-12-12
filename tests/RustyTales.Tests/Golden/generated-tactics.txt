@@ -1,0 +1,134 @@
+$ tales gen run wing --module gen-tactics --modules tests/RustyTales.Tests/Fixtures/tactics --modules modules --seed 2 --instance hub
+gen-tactics:wing, seed 2, instance hub: attempt 1
+
+canvas:
+  ############
+  ############
+  ############
+  ##...##....#
+  ##.........#
+  ##...##....#
+  ##...#######
+  ############
+  ############
+  terrain: # rock (solid), . floor; 2 regions
+  features: room [9, 4], room [3, 5], airlock [5, 4], beacon [8, 3], sentry [7, 3], sentry [2, 6]
+
+emits:
+  {
+    "type": "area",
+    "id": "wing",
+    "name": "Detention wing",
+    "view": "first_person",
+    "clock": {
+      "mode": "real_time"
+    },
+    "map": [
+      "+--+--+--+--+--+--+--+--+--+--+--+--+",
+      "|                                   |",
+      "+  +  +  +  +  +  +  +  +  +  +  +  +",
+      "|                                   |",
+      "+  +  +  +  +  +  +  +  +  +  +  +  +",
+      "|                                   |",
+      "+  +  +--+--+--+  +  +--+--+--+--+  +",
+      "|     |        |     |           |  |",
+      "+  +  +  +  +  +--+--+  +  +  +  +  +",
+      "|     |        D     D           |  |",
+      "+  +  +  +  +  +--+--+  +  +  +  +  +",
+      "|     |        |     |           |  |",
+      "+  +  +  +  +  +  +  +--+--+--+--+  +",
+      "|     |        |                    |",
+      "+  +  +--+--+--+  +  +  +  +  +  +  +",
+      "|                                   |",
+      "+  +  +  +  +  +  +  +  +  +  +  +  +",
+      "|                                   |",
+      "+--+--+--+--+--+--+--+--+--+--+--+--+"
+    ],
+    "cells": [
+      {
+        "at": [8, 3],
+        "event": "beacon",
+        "once": true
+      }
+    ],
+    "doors": [
+      {
+        "id": "bulkhead_1",
+        "key": "passkey",
+        "at": [4, 4],
+        "facing": "east"
+      },
+      {
+        "id": "bulkhead_2",
+        "key": "passkey",
+        "at": [6, 4],
+        "facing": "east"
+      }
+    ],
+    "entries": {
+      "airlock": {
+        "at": [5, 4],
+        "facing": "east"
+      }
+    }
+  }
+
+emits tactics:
+  {
+    "type": "tactics",
+    "id": "wing",
+    "area": "wing",
+    "bodies": [
+      {
+        "id": "party",
+        "body": "tactics-rules:party",
+        "party": true
+      },
+      {
+        "id": "drone_1",
+        "body": "tactics-rules:skeleton",
+        "at": [7, 3],
+        "facing": "east",
+        "route": [
+          [7, 3],
+          [8, 3],
+          [9, 3],
+          [8, 3]
+        ]
+      },
+      {
+        "id": "drone_2",
+        "body": "tactics-rules:skeleton",
+        "at": [2, 6],
+        "facing": "north",
+        "route": [
+          [2, 6],
+          [2, 5],
+          [2, 4],
+          [2, 5]
+        ]
+      }
+    ]
+  }
+[exit 0]
+
+$ tales play --campaign gen-tactics --modules tests/RustyTales.Tests/Fixtures/tactics --modules modules --seed 2 --script run.script
+seed 2
+  The party is in Entry wing at [5, 4], facing east.
+> bodies
+  Bodies at 0 ms:
+  drone_1 (Skeleton) at [7, 3] facing east in nw,sw: ready
+  drone_2 (Skeleton) at [2, 6] facing north in nw,sw: ready
+  party (The party) at [5, 4] facing east in nw,ne,sw,se: ready
+> wait 600ms
+  Skeleton steps from [7, 3] to [8, 3] (0-600 ms).
+  Skeleton steps from [2, 6] to [2, 5] (0-600 ms).
+  Skeleton reaches [8, 3] at 600 ms.
+  Skeleton reaches [2, 5] at 600 ms.
+> bodies
+  Bodies at 600 ms:
+  drone_1 (Skeleton) at [8, 3] facing east in nw,sw: ready
+  drone_2 (Skeleton) at [2, 5] facing north in nw,sw: ready
+  party (The party) at [5, 4] facing east in nw,ne,sw,se: ready
+[exit 0]
+

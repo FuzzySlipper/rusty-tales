@@ -327,7 +327,7 @@ public static class SaveFile
             List<Generation.GeneratedArea> generated = GenerationDomain.Remake(generatedState, _rules, seed, $"$.sections.{GenerationDomain.SectionId}.state", Error);
             try
             {
-                _rules = _rules.ModuleRules.With(generated.Select(made => made.Area).ToList());
+                _rules = _rules.ModuleRules.With(Generation.GeneratedAreas.DefinitionsOf(generated));
             }
             catch (RuleFailure failure)
             {

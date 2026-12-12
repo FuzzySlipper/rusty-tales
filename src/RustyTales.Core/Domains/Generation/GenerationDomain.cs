@@ -1,6 +1,7 @@
 using System.Text.Json;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
+using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Generation;
 using RustyTales.Core.Rules;
 using RustyTales.Kernel.Definitions;
@@ -186,7 +187,8 @@ internal sealed class GenerationDomain : ITalesDomain
                 string areaId = $"{generator.Module}:{GeneratedAreas.AreaId(generator, instance)}";
                 if (rules.Find(DefinitionTypes.Area, areaId, out string? problem) is Definition area)
                 {
-                    state.Areas.Add(new GeneratedArea(generator, instance, parameters, area));
+                    Definition? tactics = rules.Find(TacticsTypes.Tactics, areaId, out _);
+                    state.Areas.Add(new GeneratedArea(generator, instance, parameters, area, tactics));
                 }
                 else
                 {

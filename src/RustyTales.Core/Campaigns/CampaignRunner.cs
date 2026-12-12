@@ -118,7 +118,7 @@ public sealed partial class CampaignRunner
     /// <param name="rules">The module set's rules; the runner adds the areas <paramref name="state"/> generated.</param>
     public CampaignRunner(RuleSet rules, CampaignState state)
     {
-        _rules = rules.ModuleRules.With(state.Generated.Select(made => made.Area).ToList());
+        _rules = rules.ModuleRules.With(Generation.GeneratedAreas.DefinitionsOf(state.Generated));
         _state = state;
         Packs = PackRules.Of(state.Campaign, state.Domains);
         int stepMs = StepMsOf(state.Campaign);

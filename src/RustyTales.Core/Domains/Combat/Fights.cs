@@ -591,6 +591,11 @@ public sealed class Fights(CampaignRunner runner)
         {
             State.PendingLootTables.Clear();
             State.PendingEvents.Clear();
+            if (runner.PartyStatus.TryRespawn(dice, facts))
+            {
+                return null;
+            }
+
             if (State.Campaign.Json.TryGetProperty("wipe", out JsonElement wipe))
             {
                 Definition strandedArea = State.Area;

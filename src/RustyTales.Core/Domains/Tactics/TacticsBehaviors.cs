@@ -36,6 +36,7 @@ internal static class TacticsBehaviors
             new("name", new TextKind(), true, "What the behavior is called."),
             new("think_ms", new IntegerKind(), false, "How often the body thinks, in game milliseconds (default 200)."),
             new("sight", new IntegerKind(), false, "How many steps away it can see a foe (default 5)."),
+            new("hearing", new IntegerKind(), false, "How many steps away it can hear a foe regardless of walls, facing or sight (default 0: sight only)."),
             new("view", new EnumKind(["front", "around"]), false, "front (the default): it sees only what isn't behind it; around: every way."),
             new("parameters", new MapKind(new TextKind(), new NumberKind()), false, "Named numbers its guards and scores read as behavior.<name>."),
             new("start", new TextKind(), true, "The state it starts in."),
@@ -83,7 +84,7 @@ internal static class TacticsBehaviors
             report("$.start", $"start names a state; this behavior's states are {string.Join(", ", names.Order(StringComparer.Ordinal))}.");
         }
 
-        foreach ((string field, int min) in new[] { ("think_ms", 1), ("sight", 1) })
+        foreach ((string field, int min) in new[] { ("think_ms", 1), ("sight", 1), ("hearing", 0) })
         {
             if (behavior.Json.TryGetProperty(field, out JsonElement value) && value.GetInt32() < min)
             {
@@ -164,7 +165,7 @@ internal static class TacticsBehaviors
 }
 
 /// <summary>A tactical_behavior, read.</summary>
-internal sealed record TacticalBehavior(Definition Definition, int ThinkMs, int Sight, bool Around, string Start, IReadOnlyDictionary<string, BehaviorState> States, IReadOnlyDictionary<string, decimal> Parameters)
+internal sealed record TacticalBehavior(Definition Definition, int ThinkMs, int Sight, int Hearing, bool Around, string Start, IReadOnlyDictionary<string, BehaviorState> States, IReadOnlyDictionary<string, decimal> Parameters)
 {
     public static TacticalBehavior Of(IDefinitionLookup definitions, IDefinition behavior)
     {
@@ -199,6 +200,7 @@ internal sealed record TacticalBehavior(Definition Definition, int ThinkMs, int 
             (Definition)behavior,
             json.TryGetProperty("think_ms", out JsonElement think) ? think.GetInt32() : 200,
             json.TryGetProperty("sight", out JsonElement sight) ? sight.GetInt32() : 5,
+            json.TryGetProperty("hearing", out JsonElement hearing) ? hearing.GetInt32() : 0,
             json.TryGetProperty("view", out JsonElement view) && view.GetString() == "around",
             json.GetProperty("start").GetString()!,
             states,

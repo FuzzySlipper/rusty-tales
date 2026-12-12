@@ -28,23 +28,20 @@ internal static class LoadExpansion
         List<Definition> expanded = [];
         foreach (PendingArea area in pending)
         {
-            if (Expand(rules, area, diagnostics) is Definition definition)
-            {
-                expanded.Add(definition);
-            }
+            Expand(rules, area, expanded, diagnostics);
         }
 
         return expanded;
     }
 
-    private static Definition? Expand(RuleSet rules, PendingArea area, List<ModuleDiagnostic> diagnostics)
+    private static void Expand(RuleSet rules, PendingArea area, List<Definition> expanded, List<ModuleDiagnostic> diagnostics)
     {
         string id = area.Json["id"]?.GetValue<string>() ?? "";
         string at = Path(area.RootPath, "$.generate");
         if (area.Json["generate"] is not JsonObject generate)
         {
             diagnostics.Add(new ModuleDiagnostic("area.generate", "generate is { \"generator\", \"seed\", \"instance\"?, \"params\"? }.", area.Module, area.File, at));
-            return null;
+            return;
         }
 
         int before = diagnostics.Count;
@@ -120,20 +117,22 @@ internal static class LoadExpansion
 
         if (diagnostics.Count > before || generator is null)
         {
-            return null;
+            return;
         }
 
         JsonObject emitted;
+        JsonObject? emittedTactics;
         try
         {
             GenResult result = GeneratorRunner.Run(rules, new GenRequest(generator, seed, instance, parameters), DeterministicRandom.Shared);
             emitted = GenEmitter.Area(generator, result.Canvas, id);
+            emittedTactics = GenEmitter.Tactics(generator, result.Canvas, id, area.Module);
         }
         catch (Exception exception) when (exception is RuleFailure or ArgumentException or KeyNotFoundException)
         {
             string message = exception is RuleFailure failure ? failure.Diagnostic.Message : exception.Message;
             Problem(area, "$.generate", $"Generator {generator.QualifiedId} couldn't make this area (seed {seed}, instance '{instance}'): {message}");
-            return null;
+            return;
         }
 
         Merge(emitted, area.Json, ["generate"]);
@@ -146,7 +145,27 @@ internal static class LoadExpansion
             diagnostics[index] = problem with { Message = $"In the area {generator.QualifiedId} generates for it (seed {seed}, instance '{instance}'): {problem.Message}" };
         }
 
-        return definition;
+        if (definition is not null)
+        {
+            expanded.Add(definition);
+        }
+
+        if (emittedTactics is not null)
+        {
+            int readTactics = diagnostics.Count;
+            using JsonDocument tacticsDoc = JsonDocument.Parse(emittedTactics.ToJsonString());
+            Definition? tactics = DefinitionReader.Read(tacticsDoc.RootElement, area.Module, area.File, diagnostics, rules.Domains, area.RootPath);
+            for (int index = readTactics; index < diagnostics.Count; index++)
+            {
+                ModuleDiagnostic problem = diagnostics[index];
+                diagnostics[index] = problem with { Message = $"In the tactics {generator.QualifiedId} generates for it (seed {seed}, instance '{instance}'): {problem.Message}" };
+            }
+
+            if (tactics is not null)
+            {
+                expanded.Add(tactics);
+            }
+        }
 
         void Problem(PendingArea owner, string path, string message) =>
             diagnostics.Add(new ModuleDiagnostic("area.generate", message, owner.Module, owner.File, Path(owner.RootPath, path)));

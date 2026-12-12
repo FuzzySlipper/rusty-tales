@@ -10,14 +10,31 @@ namespace RustyTales.Core.Generation;
 
 /// <summary>
 /// An area a running campaign generated: the generator, instance key and
-/// parameters that made it (what a save keeps), and the area definition.
+/// parameters that made it (what a save keeps), the area definition, and any
+/// companion <c>tactics</c> definition emitted beside it.
 /// </summary>
-public sealed record GeneratedArea(Definition Generator, string Instance, IReadOnlyDictionary<string, decimal> Params, Definition Area);
+public sealed record GeneratedArea(Definition Generator, string Instance, IReadOnlyDictionary<string, decimal> Params, Definition Area, Definition? Tactics = null);
 
 /// <summary>Making a campaign's generated areas from its seed.</summary>
 public static class GeneratedAreas
 {
     public const string InstanceFormat = "lowercase letters, digits and underscores, such as \"3\" or \"east_wing\"";
+
+    /// <summary>All definitions made for <paramref name="generated"/>: each area and its optional companion tactics.</summary>
+    internal static List<Definition> DefinitionsOf(IEnumerable<GeneratedArea> generated)
+    {
+        List<Definition> definitions = [];
+        foreach (GeneratedArea each in generated)
+        {
+            definitions.Add(each.Area);
+            if (each.Tactics is not null)
+            {
+                definitions.Add(each.Tactics);
+            }
+        }
+
+        return definitions;
+    }
 
     public static bool IsValidInstance(string key) =>
         key.Length > 0 && key.All(character => character is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '_');
@@ -39,8 +56,13 @@ public static class GeneratedAreas
     {
         GenResult result = GeneratorRunner.Run(rules, new GenRequest(generator, seed, instance, parameters), DeterministicRandom.Shared);
         string areaId = AreaId(generator, instance);
+        string madeBy = $"{generator.QualifiedId}, instance '{instance}'";
         JsonObject json = GenEmitter.Area(generator, result.Canvas, areaId);
-        return new GeneratedArea(generator, instance, result.Params, Read(generator, json, $"{generator.QualifiedId}, instance '{instance}'", rules.Domains));
+        Definition area = Read(generator, json, madeBy, rules.Domains);
+        Definition? tactics = GenEmitter.Tactics(generator, result.Canvas, areaId) is JsonObject tacticsJson
+            ? Read(generator, tacticsJson, madeBy, rules.Domains)
+            : null;
+        return new GeneratedArea(generator, instance, result.Params, area, tactics);
     }
 
     /// <summary>Reads emitted (or merged) area JSON as a definition placed in <paramref name="owner"/>'s module and file.</summary>

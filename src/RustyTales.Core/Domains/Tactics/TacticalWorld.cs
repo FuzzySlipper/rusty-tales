@@ -79,6 +79,11 @@ internal sealed partial class TacticalWorld
             return $"{placement.Name} is still in a {busy.Kind} until {busy.EndMs} ms.";
         }
 
+        if (MayMoveReason(body, placement, kind, direction) is string locked)
+        {
+            return locked;
+        }
+
         int? duration = kind == "dodge" ? placement.DodgeMs : placement.StepMs;
         if (duration is not int ms)
         {
@@ -119,6 +124,11 @@ internal sealed partial class TacticalWorld
         }
 
         Facing facing = Facings.Turn(body.Facing, quarterTurns);
+        if (MayMoveReason(body, placement, "turn", facing) is string locked)
+        {
+            return locked;
+        }
+
         int ms = placement.TurnMs * Math.Abs(quarterTurns);
         BodyPose from = body.Pose;
         body.Motion = new BodyMotion("turn", body.X, body.Y, facing, body.Slots.ToList(), NowMs, NowMs + ms);
@@ -129,6 +139,15 @@ internal sealed partial class TacticalWorld
         }
 
         return null;
+    }
+
+    /// <summary>Asks <see cref="Sdk.TacticsHooks.MayMove"/> whether <paramref name="body"/> may start a move now; returns the refusal reason or null.</summary>
+    private string? MayMoveReason(TacticalBody body, BodyPlacement placement, string kind, Facing direction)
+    {
+        bool reforming = placement.Party && PartyFormation.Of(_context)?.State.Change is not null;
+        Sdk.MayMoveQuery query = new(Area.QualifiedId, body.Id, placement.Party, kind, Facings.Name(direction), reforming, NowMs);
+        string? reason = _context.Rules.Domains.Ask(Sdk.TacticsHooks.MayMove, _context, query)?.Reason;
+        return string.IsNullOrWhiteSpace(reason) ? null : reason;
     }
 
     /// <summary>
