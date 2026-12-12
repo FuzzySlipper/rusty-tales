@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  DEFAULT_DELEGATE_STOP_ON,
   PRUNED_OBSERVE_STUB,
   applyPlanAction,
+  buildDelegateTaskPrompt,
   buildStateFingerprint,
   classifyWakeAction,
   detectSemanticBoundary,
+  evaluateDelegateGuard,
+  extractLowestPartyHpPct,
   formatAreaTransitionContext,
+  formatDelegateReport,
   formatInReachSummary,
   formatJournalSummary,
   formatPinnedLiveState,
@@ -17,6 +22,7 @@ import {
   isDisallowedCheatCommand,
   normalizeMoveDirection,
   parsePlayOutput,
+  planFogSafePath,
   planStaleObservePrunes,
   runMoveStepLoop,
 } from "./pi-tales-core.ts";
@@ -344,4 +350,218 @@ test("classifyWakeAction and formatWakePrompt route chat interrupts vs idle wake
   assert.match(interruptMsg, /HUMAN CHAT INTERRUPT/);
   assert.match(interruptMsg, /tales_plan/);
   assert.match(interruptMsg, /tales_say/);
+});
+
+test("planFogSafePath routes around walls and actors while refusing unrevealed fog, blocked, and hazard tiles", () => {
+  const map = {
+    width: 7,
+    height: 5,
+    wrap: false,
+    party: { x: 1, y: 1, facing: "east" },
+    rows: [
+      "#######",
+      "#@.#.  ",
+      "#..#~.#",
+      "#.....#",
+      "#######",
+    ],
+    legend: {
+      "@": "Party at [1, 1] facing east",
+      "#": "Stone Wall (blocked)",
+      ".": "Floor",
+      "~": "Poison Swamp",
+    },
+  };
+
+  // Shortest path around wall at [3,1] and swamp at [4,2] -> goes south around [3,3],[4,3],[5,3],[5,2] to [4,1]
+  // Wait: [4,1] is '.', [5,1] is ' ' (unrevealed!). Let's check reachability to [5,2]:
+  // [1,1] -> [1,2] -> [1,3] -> [2,3] -> [3,3] -> [4,3] -> [5,3] -> [5,2] (7 steps)
+  // vs [1,1] -> [2,1] -> [2,2] -> [2,3] -> [3,3] -> [4,3] -> [5,3] -> [5,2] (7 steps)
+  const okPath = planFogSafePath(map, [], 5, 2);
+  assert.equal(okPath.ok, true);
+  assert.equal(okPath.distance, 7);
+  assert.deepEqual(okPath.targetReached, { x: 5, y: 2 });
+
+  // Unrevealed fog tile at [5, 1] MUST be refused (zero cheating!).
+  const fogFail = planFogSafePath(map, [], 5, 1);
+  assert.equal(fogFail.ok, false);
+  assert.equal(fogFail.reason, "unrevealed");
+
+  // Unrevealed fog tile at [5, 1] MUST ALSO be refused even with adjacent: true.
+  const fogAdjFail = planFogSafePath(map, [], 5, 1, { adjacent: true });
+  assert.equal(fogAdjFail.ok, false);
+  assert.equal(fogAdjFail.reason, "unrevealed");
+
+  // Blocked wall tile at [3, 1] refused unless adjacent: true.
+  const wallFail = planFogSafePath(map, [], 3, 1);
+  assert.equal(wallFail.ok, false);
+  assert.equal(wallFail.reason, "blocked");
+
+  const wallAdj = planFogSafePath(map, [], 3, 1, { adjacent: true });
+  assert.equal(wallAdj.ok, true);
+  assert.deepEqual(wallAdj.directions, ["east"]);
+  assert.deepEqual(wallAdj.targetReached, { x: 2, y: 1 });
+
+  // Hazard swamp tile at [4, 2] refused by default, allowed with allowHazards: true.
+  const hazardFail = planFogSafePath(map, [], 4, 2);
+  assert.equal(hazardFail.ok, false);
+  assert.equal(hazardFail.reason, "hazard");
+
+  const hazardOk = planFogSafePath(map, [], 4, 2, { allowHazards: true });
+  assert.equal(hazardOk.ok, true);
+  assert.deepEqual(hazardOk.targetReached, { x: 4, y: 2 });
+
+  // Actor at [3, 3] blocks the corridor unless routing through swamp (allowed) or stopping adjacent to actor.
+  const actors = [{ id: "guard", name: "Town Guard", x: 3, y: 3 }];
+  const blockedByActor = planFogSafePath(map, actors, 5, 2);
+  assert.equal(blockedByActor.ok, false);
+  assert.equal(blockedByActor.reason, "unreachable");
+
+  const occupiedFail = planFogSafePath(map, actors, 3, 3);
+  assert.equal(occupiedFail.ok, false);
+  assert.equal(occupiedFail.reason, "occupied");
+
+  const walkBesideActor = planFogSafePath(map, actors, 3, 3, { adjacent: true });
+  assert.equal(walkBesideActor.ok, true);
+  assert.equal(walkBesideActor.distance, 3);
+  assert.deepEqual(walkBesideActor.targetReached, { x: 2, y: 3 });
+
+  // Out-of-bounds target on non-wrapping map is refused.
+  const oob = planFogSafePath(map, [], 99, 1);
+  assert.equal(oob.ok, false);
+  assert.equal(oob.reason, "out_of_bounds");
+});
+
+test("planFogSafePath supports wrap-around toroidal grids", () => {
+  const wrapMap = {
+    width: 5,
+    height: 3,
+    wrap: true,
+    party: { x: 0, y: 1 },
+    rows: [
+      ".....",
+      "@###.",
+      ".....",
+    ],
+    legend: { "@": "Party", "#": "Mountain (blocked)", ".": "Plains" },
+  };
+  // Shortest path from [0, 1] to [4, 1] wraps west in 1 step!
+  const res = planFogSafePath(wrapMap, [], 4, 1);
+  assert.equal(res.ok, true);
+  assert.deepEqual(res.directions, ["west"]);
+  assert.deepEqual(res.targetReached, { x: 4, y: 1 });
+});
+
+test("runMoveStepLoop stops immediately on hazard_damage when stopOnHazard is enabled", () => {
+  const executed: string[] = [];
+  const outcome = runMoveStepLoop(
+    ["east", "east", "east"],
+    "dungeon",
+    "play",
+    (dir) => {
+      executed.push(dir);
+      if (executed.length === 1) {
+        return { ok: true, output: "Play: dungeon [2, 1] east\nStranger takes 6 damage from a floor spike trap!" };
+      }
+      return { ok: true, output: "SHOULD NOT RUN" };
+    },
+    undefined,
+    { stopOnHazard: true },
+  );
+  assert.deepEqual(executed, ["east"]);
+  assert.equal(outcome.stoppedReason, "hazard_damage");
+  assert.equal(outcome.lastParsed?.hazardDamage, true);
+});
+
+test("extractLowestPartyHpPct and evaluateDelegateGuard enforce hard escalation thresholds", () => {
+  const obsLowHp = {
+    screen: "play",
+    position: { area: "britannia-cover:britain", x: 5, y: 5 },
+    journal: {
+      party: [
+        { name: "Stranger", tracks: ["HP 40/40", "MP 10/10"] },
+        { name: "Iolo", tracks: ["HP 10/30"] },
+      ],
+    },
+  };
+  const hp = extractLowestPartyHpPct(obsLowHp);
+  assert.equal(hp?.memberName, "Iolo");
+  assert.equal(hp?.lowestPct, 33);
+
+  const stopSet = new Set<string>(DEFAULT_DELEGATE_STOP_ON);
+  const base = {
+    stepsExecuted: 3,
+    maxSteps: 15,
+    consecutiveRefusals: 0,
+    maxConsecutiveRefusals: 3,
+    stopOn: stopSet,
+    lowHpPct: 40,
+    obs: obsLowHp,
+    initialArea: "britain",
+    interrupted: false,
+    lastHazardDamage: false,
+  };
+
+  // Low HP triggers escalation.
+  const lowHpGuard = evaluateDelegateGuard(base);
+  assert.equal(lowHpGuard.triggered, true);
+  assert.equal(lowHpGuard.reason, "low_hp");
+
+  // Healthy party in NPC dialogue triggers npc_dialogue.
+  const healthyObs = {
+    screen: "play",
+    position: { area: "britannia-cover:britain", x: 5, y: 5 },
+    ask: { speaker: "Lord British", topics: ["name", "job", "health"] },
+    journal: { party: [{ name: "Stranger", tracks: ["HP 40/40"] }] },
+  };
+  const dlgGuard = evaluateDelegateGuard({ ...base, obs: healthyObs });
+  assert.equal(dlgGuard.triggered, true);
+  assert.equal(dlgGuard.reason, "npc_dialogue");
+
+  // Area transition triggers area_transition.
+  const movedAreaObs = {
+    screen: "play",
+    position: { area: "britannia-cover:britannia_overworld", x: 10, y: 10 },
+    journal: { party: [{ name: "Stranger", tracks: ["HP 40/40"] }] },
+  };
+  const areaGuard = evaluateDelegateGuard({ ...base, obs: movedAreaObs });
+  assert.equal(areaGuard.triggered, true);
+  assert.equal(areaGuard.reason, "area_transition");
+
+  // Combat triggers combat unless omitted from stopOn.
+  const combatObs = {
+    screen: "combat",
+    fight: {
+      encounter: "Orc Band",
+      members: [{ id: "side-1-member-1", name: "Stranger", side: 1, value: 38, max: 40 }],
+    },
+  };
+  assert.equal(evaluateDelegateGuard({ ...base, obs: combatObs }).reason, "combat");
+  const combatAllowed = new Set([...DEFAULT_DELEGATE_STOP_ON].filter((s) => s !== "combat"));
+  assert.equal(evaluateDelegateGuard({ ...base, stopOn: combatAllowed, obs: combatObs }).triggered, false);
+
+  // Step limit & human interrupt always enforce.
+  assert.equal(evaluateDelegateGuard({ ...base, obs: { screen: "play", position: { area: "britain" } }, stepsExecuted: 15 }).reason, "step_limit");
+  assert.equal(evaluateDelegateGuard({ ...base, obs: { screen: "play", position: { area: "britain" } }, interrupted: true }).reason, "human_interrupt");
+
+  // Prompt & report formatters stay concise and readable.
+  const prompt = buildDelegateTaskPrompt("Explore north corridor", 12, ["combat", "npc_dialogue"], 40);
+  assert.match(prompt, /Explore north corridor/);
+  assert.match(prompt, /delegate_finish/);
+
+  const report = formatDelegateReport({
+    status: "escalated",
+    reason: "npc_dialogue",
+    summary: "Met Lord British at throne.",
+    stepsExecuted: 4,
+    maxSteps: 12,
+    commands: ["north", "north", "talk british"],
+    finalScreen: "play",
+    finalArea: "britain",
+    finalPos: { x: 8, y: 3 },
+    lowestHp: { memberName: "Stranger", current: 40, max: 40, lowestPct: 100 },
+    guardTriggered: true,
+  });
+  assert.match(report, /status=escalated \| reason=npc_dialogue \| steps=4\/12 \(harness guard\)/);
+  assert.match(report, /britain \[8, 3\]/);
 });

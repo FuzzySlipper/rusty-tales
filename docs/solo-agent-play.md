@@ -104,12 +104,17 @@ TALES_PLAYTEST_COMPACT_TOKENS=36000 \
 
 It wraps `tales live` / `tales notes` directly via `execFileSync` (no shell,
 dev cheat commands blocked) and registers `tales_play` (with automatic post-action
-deltas), `tales_move_steps` (1–20 steps stopping immediately on wall, area
-transition, combat, modal prompt, or ending), `tales_observe`, `tales_journal`,
-`tales_act`, `tales_notes`, and `playtest_compact` (sharing the same compaction
-+ length-recovery engine as `scripts/pi-playtest-compact.ts`). Set
-`TALES_PLAYTEST_SEAT=<name>` to route play/observe/act through
-`tales live seat ...`.
+deltas), `tales_walk_to` (fog-safe BFS shortest path over already-revealed
+`terrainMap` tiles — refuses unrevealed fog, blocked tiles, hazards unless
+`allow_hazards: true`, and occupied tiles unless `adjacent: true`, stopping
+immediately on ambush, area transition, refusal, hazard damage, modal prompt,
+or human interrupt), `tales_move_steps` (1–20 steps stopping immediately on wall,
+area transition, combat, modal prompt, hazard damage, or ending), `tales_observe`,
+`tales_journal`, `tales_act`, `tales_notes`, `tales_plan`, `tales_say`,
+`tales_delegate` (when `TALES_DELEGATE_MODEL` is set), and `playtest_compact`
+(sharing the same compaction + length-recovery engine as
+`scripts/pi-playtest-compact.ts`). Set `TALES_PLAYTEST_SEAT=<name>` to route
+play/observe/act through `tales live seat ...`.
 
 Slice 2 (#11620) game-state-aware context management is enabled by default in
 `scripts/pi-tales-harness.ts` and can be toggled cleanly for A/B benchmarks:
@@ -145,11 +150,22 @@ node scripts/tales-pi-agent.ts --solo \
   --goal "Play So You Want to Be a Hero (in a Minor Key) to full completion." \
   --interview /tmp/interview.md
 
+# Tiered dual-model routing (#11622): cloud/large strategist + fast local delegate
+# Exposes `tales_delegate(directive, max_steps?, stop_on?, low_hp_pct?)`, which runs
+# a bounded sub-agent over `tales_walk_to`/`tales_move_steps`/`tales_play`/`tales_act`
+# with hard harness escalation guards (combat, npc_dialogue, menu, area_transition,
+# low_hp, hazard_damage, step_limit, refusal_limit, human_interrupt).
+node scripts/tales-pi-agent.ts --solo \
+  --instance solo-play \
+  --model deepseek/deepseek-flash \
+  --delegate-model lemonade-23/Inkling-2-Mini-UD-Q8_K_XL
+
 # Co-op / Sherpa companion seat (0 tokens while idle, wakes via tales live watch,
 # interrupts mid-plan walks on human chat, and leaves the seat cleanly on Ctrl-C)
 node scripts/tales-pi-agent.ts --seat sherpa --chars 2 --lead \
   --instance pair-1 \
-  --model deepseek/deepseek-flash
+  --model deepseek/deepseek-flash \
+  --delegate-model lemonade-23/Inkling-2-Mini-UD-Q8_K_XL
 ```
 
 ---

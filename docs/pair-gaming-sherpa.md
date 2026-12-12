@@ -238,18 +238,26 @@ tales live watch --seat sherpa --instance pair-1 \
 - Filtered-out wakes still return HTTP `200` to the Game and do not count
   toward `--once`.
 
-### Quickstart: embedded Pi Sherpa runner (`scripts/tales-pi-agent.ts`, #11621)
+### Quickstart: embedded Pi Sherpa runner (`scripts/tales-pi-agent.ts`, #11621 / #11622)
 
 To attach a Pi-backed Sherpa companion in one command over `tales live seat` +
 `tales live watch` (0 tokens while idle, harness-owned `tales_plan` todo list
-pinned in `[LIVE GAME STATE]`, live mid-plan human chat interrupts via Pi
-`steer` + `tales_move_steps` abort, and automatic `tales live seat leave` on
-Ctrl-C):
+pinned in `[LIVE GAME STATE]`, fog-safe `tales_walk_to` pathing, live mid-plan
+human chat interrupts via Pi `steer` + movement abort, and automatic
+`tales live seat leave` on Ctrl-C):
 
 ```bash
 node scripts/tales-pi-agent.ts --seat sherpa --chars 2 --lead \
   --instance pair-1 \
   --model deepseek/deepseek-flash
+
+# Optional tiered dual-model routing (#11622): offload bounded traversal/exploration
+# legs to a fast local delegate model while keeping the strategist on chat & decisions
+# (human chat interrupts automatically abort any in-flight delegate slice).
+node scripts/tales-pi-agent.ts --seat sherpa --chars 2 --lead \
+  --instance pair-1 \
+  --model deepseek/deepseek-flash \
+  --delegate-model lemonade-23/Inkling-2-Mini-UD-Q8_K_XL
 ```
 
 ### `--on-turn` hook interface and operational expectations

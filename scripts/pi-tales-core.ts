@@ -16,6 +16,7 @@ export interface ParsedPlayOutput {
   hasMenu: boolean;
   hasAsk: boolean;
   combatEnded: boolean;
+  hazardDamage: boolean;
   lines: string[];
 }
 
@@ -25,6 +26,7 @@ export type MoveStopReason =
   | "area_transition"
   | "combat_started"
   | "modal_prompt"
+  | "hazard_damage"
   | "human_interrupt"
   | "ended"
   | "error";
@@ -111,6 +113,7 @@ export function parsePlayOutput(rawText: string): ParsedPlayOutput {
   let areaTransition = false;
   let hasMenu = false;
   let hasAsk = false;
+  let hazardDamage = false;
 
   for (const line of lines) {
     const trimmed = line.trim();
@@ -129,6 +132,13 @@ export function parsePlayOutput(rawText: string): ParsedPlayOutput {
     if (/^The adventure ends\./i.test(trimmed)) {
       ended = true;
     }
+    if (
+      /\b(takes?\s+\d+\s+(?:hp\s+)?damage|loses?\s+\d+\s+hp|suffers?\s+\d+\s+damage|triggered?\s+a\s+trap|steps?\s+on\s+a\s+trap|falls?\s+into\s+a\s+pit|burned\s+by|scorched\s+by|poisoned\s+by)\b/i.test(
+        trimmed,
+      )
+    ) {
+      hazardDamage = true;
+    }
   }
 
   return {
@@ -143,8 +153,13 @@ export function parsePlayOutput(rawText: string): ParsedPlayOutput {
     hasMenu,
     hasAsk,
     combatEnded,
+    hazardDamage,
     lines,
   };
+}
+
+export interface MoveStepLoopOptions {
+  stopOnHazard?: boolean;
 }
 
 export function runMoveStepLoop(
@@ -153,7 +168,9 @@ export function runMoveStepLoop(
   initialScreen: string | null,
   executeStep: (direction: string) => { ok: boolean; output: string; error?: string },
   shouldInterrupt?: () => boolean,
+  options?: MoveStepLoopOptions,
 ): MoveSequenceOutcome {
+  const stopOnHazard = options?.stopOnHazard !== false;
   let prevArea = initialArea;
   let prevScreen = initialScreen;
   const steps: MoveStepRecord[] = [];
@@ -204,6 +221,11 @@ export function runMoveStepLoop(
 
     if (parsed.hasMenu || parsed.hasAsk) {
       stoppedReason = "modal_prompt";
+      break;
+    }
+
+    if (stopOnHazard && parsed.hazardDamage) {
+      stoppedReason = "hazard_damage";
       break;
     }
 
@@ -966,4 +988,587 @@ export function formatWakePrompt(
     `[TURN WAKE: ${kind}${seatTag}]: ${summary || "It is your turn to act."}\n` +
     `Check \`[LIVE GAME STATE]\` and your active \`tales_plan\`, then take the next appropriate step (or wait idle if nothing is requested).`
   );
+}
+
+// ---------------------------------------------------------------------------
+// Slice 4 (#11622): Fog-safe client pathing over player-visible terrainMap
+// ---------------------------------------------------------------------------
+
+export interface TerrainMapSnapshot {
+  width?: number;
+  height?: number;
+  wrap?: boolean;
+  party?: { x: number; y: number; facing?: string };
+  rows: string[];
+  legend?: Record<string, string>;
+}
+
+export interface VisibleActorCoord {
+  id?: string;
+  name?: string;
+  x: number;
+  y: number;
+}
+
+export interface FogSafePathOptions {
+  adjacent?: boolean;
+  allowHazards?: boolean;
+  maxSteps?: number;
+}
+
+export type FogSafePathFailureReason =
+  | "no_map"
+  | "out_of_bounds"
+  | "unrevealed"
+  | "blocked"
+  | "hazard"
+  | "occupied"
+  | "unreachable";
+
+export interface FogSafePathResult {
+  ok: boolean;
+  directions: string[];
+  start?: { x: number; y: number };
+  targetReached?: { x: number; y: number };
+  distance: number;
+  fullDistance: number;
+  truncated: boolean;
+  reason?: FogSafePathFailureReason;
+  error?: string;
+}
+
+type CellKind = "unrevealed" | "party" | "blocked" | "hazard" | "walkable";
+
+const CARDINAL_DELTAS: ReadonlyArray<{ dir: string; dx: number; dy: number }> = [
+  { dir: "north", dx: 0, dy: -1 },
+  { dir: "east", dx: 1, dy: 0 },
+  { dir: "south", dx: 0, dy: 1 },
+  { dir: "west", dx: -1, dy: 0 },
+];
+
+const HAZARD_LEGEND_RE = /\b(lava|magma|fire|flame|swamp|bog|poison|acid|trap|pit|spike|hazard|thorns)\b/i;
+const BLOCKED_LEGEND_RE = /\(blocked\)|\bimpassable\b|\bunwalkable\b/i;
+
+function classifyTerrainCell(ch: string, legend: Record<string, string>): { kind: CellKind; desc: string } {
+  if (ch === " " || ch === "") {
+    return { kind: "unrevealed", desc: "unrevealed fog" };
+  }
+  if (ch === "@") {
+    return { kind: "party", desc: legend["@"] || "party" };
+  }
+  const desc = legend[ch];
+  if (ch === "?" && !desc) {
+    return { kind: "unrevealed", desc: "unrevealed fog" };
+  }
+  if (typeof desc === "string") {
+    if (BLOCKED_LEGEND_RE.test(desc)) {
+      return { kind: "blocked", desc };
+    }
+    if (HAZARD_LEGEND_RE.test(desc)) {
+      return { kind: "hazard", desc };
+    }
+    return { kind: "walkable", desc };
+  }
+  // Fallback for '.' (default floor when no tile glyph was recorded) or unknown revealed glyph.
+  return { kind: "walkable", desc: ch };
+}
+
+function wrapCoord(v: number, size: number): number {
+  return ((v % size) + size) % size;
+}
+
+/**
+ * Computes a shortest cardinal path strictly over already-revealed walkable
+ * tiles in the player-visible `terrainMap` (zero fog/module cheating).
+ */
+export function planFogSafePath(
+  terrainMap: TerrainMapSnapshot | null | undefined,
+  actors: VisibleActorCoord[] | null | undefined,
+  rawTargetX: number,
+  rawTargetY: number,
+  options?: FogSafePathOptions,
+): FogSafePathResult {
+  const emptyFail = (reason: FogSafePathFailureReason, error: string): FogSafePathResult => ({
+    ok: false,
+    directions: [],
+    distance: 0,
+    fullDistance: 0,
+    truncated: false,
+    reason,
+    error,
+  });
+
+  if (!terrainMap || !Array.isArray(terrainMap.rows) || terrainMap.rows.length === 0) {
+    return emptyFail(
+      "no_map",
+      "No revealed 2D terrainMap is available in this area (darkness or first-person grid); use `tales_move_steps` or `tales_play`.",
+    );
+  }
+
+  const height = typeof terrainMap.height === "number" && terrainMap.height > 0
+    ? terrainMap.height
+    : terrainMap.rows.length;
+  const width = typeof terrainMap.width === "number" && terrainMap.width > 0
+    ? terrainMap.width
+    : (terrainMap.rows[0]?.length ?? 0);
+  if (width <= 0 || height <= 0) {
+    return emptyFail("no_map", "terrainMap has empty dimensions.");
+  }
+
+  const wrap = Boolean(terrainMap.wrap);
+  const legend = terrainMap.legend && typeof terrainMap.legend === "object" ? terrainMap.legend : {};
+  const adjacent = Boolean(options?.adjacent);
+  const allowHazards = Boolean(options?.allowHazards);
+  const maxSteps = Math.max(1, Math.min(200, Math.floor(options?.maxSteps ?? 64)));
+
+  if (!Number.isInteger(rawTargetX) || !Number.isInteger(rawTargetY)) {
+    return emptyFail("out_of_bounds", `Target coordinates must be integers (got [${rawTargetX}, ${rawTargetY}]).`);
+  }
+
+  let targetX = rawTargetX;
+  let targetY = rawTargetY;
+  if (wrap) {
+    targetX = wrapCoord(targetX, width);
+    targetY = wrapCoord(targetY, height);
+  } else if (targetX < 0 || targetX >= width || targetY < 0 || targetY >= height) {
+    return emptyFail(
+      "out_of_bounds",
+      `Target [${targetX}, ${targetY}] is outside map bounds (0..${width - 1}, 0..${height - 1}).`,
+    );
+  }
+
+  // Locate start coordinates from terrainMap.party or '@' glyph.
+  let startX = typeof terrainMap.party?.x === "number" ? terrainMap.party.x : -1;
+  let startY = typeof terrainMap.party?.y === "number" ? terrainMap.party.y : -1;
+  if (startX < 0 || startY < 0 || startX >= width || startY >= height) {
+    for (let y = 0; y < terrainMap.rows.length; y++) {
+      const idx = terrainMap.rows[y].indexOf("@");
+      if (idx >= 0) {
+        startX = idx;
+        startY = y;
+        break;
+      }
+    }
+  }
+  if (startX < 0 || startY < 0) {
+    return emptyFail("no_map", "Could not locate party '@' position on terrainMap.");
+  }
+
+  const cellAt = (x: number, y: number): { kind: CellKind; desc: string } => {
+    const row = terrainMap.rows[y] ?? "";
+    const ch = x < row.length ? row[x] : " ";
+    return classifyTerrainCell(ch, legend);
+  };
+
+  // Occupied actor cells (excluding the party's own square).
+  const actorAt = new Map<string, VisibleActorCoord>();
+  for (const a of actors ?? []) {
+    if (!a || !Number.isInteger(a.x) || !Number.isInteger(a.y)) continue;
+    const ax = wrap ? wrapCoord(a.x, width) : a.x;
+    const ay = wrap ? wrapCoord(a.y, height) : a.y;
+    if (ax === startX && ay === startY) continue;
+    actorAt.set(`${ax},${ay}`, a);
+  }
+
+  const targetCell = cellAt(targetX, targetY);
+  if (targetCell.kind === "unrevealed") {
+    return emptyFail(
+      "unrevealed",
+      `Target [${targetX}, ${targetY}] is unrevealed (fog of war). Explore toward it with \`tales_move_steps\` first.`,
+    );
+  }
+
+  const isTraversable = (x: number, y: number): boolean => {
+    if (x === startX && y === startY) return true;
+    const cell = cellAt(x, y);
+    if (cell.kind === "unrevealed" || cell.kind === "blocked") return false;
+    if (cell.kind === "hazard" && !allowHazards) return false;
+    if (actorAt.has(`${x},${y}`)) return false;
+    return true;
+  };
+
+  const goalKeys = new Set<string>();
+  if (!adjacent) {
+    if (targetCell.kind === "blocked") {
+      return emptyFail(
+        "blocked",
+        `Target [${targetX}, ${targetY}] is blocked (${targetCell.desc}). Pass \`adjacent: true\` to walk to an open adjacent tile instead.`,
+      );
+    }
+    if (targetCell.kind === "hazard" && !allowHazards) {
+      return emptyFail(
+        "hazard",
+        `Target [${targetX}, ${targetY}] is a hazard (${targetCell.desc}). Pass \`allow_hazards: true\` if you intentionally want to step onto it.`,
+      );
+    }
+    const occupant = actorAt.get(`${targetX},${targetY}`);
+    if (occupant) {
+      return emptyFail(
+        "occupied",
+        `Target [${targetX}, ${targetY}] is occupied by ${occupant.name || occupant.id || "an actor"}. Pass \`adjacent: true\` to walk beside them.`,
+      );
+    }
+    goalKeys.add(`${targetX},${targetY}`);
+  } else {
+    // Allow stopping on any revealed open cardinal neighbor of [targetX, targetY] (or on target if already there).
+    if (startX === targetX && startY === targetY) {
+      return {
+        ok: true,
+        directions: [],
+        start: { x: startX, y: startY },
+        targetReached: { x: startX, y: startY },
+        distance: 0,
+        fullDistance: 0,
+        truncated: false,
+      };
+    }
+    for (const { dx, dy } of CARDINAL_DELTAS) {
+      let nx = targetX + dx;
+      let ny = targetY + dy;
+      if (wrap) {
+        nx = wrapCoord(nx, width);
+        ny = wrapCoord(ny, height);
+      } else if (nx < 0 || nx >= width || ny < 0 || ny >= height) {
+        continue;
+      }
+      if (isTraversable(nx, ny)) {
+        goalKeys.add(`${nx},${ny}`);
+      }
+    }
+    if (goalKeys.size === 0) {
+      return emptyFail(
+        "unreachable",
+        `No revealed walkable tile is adjacent to [${targetX}, ${targetY}].`,
+      );
+    }
+  }
+
+  const startKey = `${startX},${startY}`;
+  if (goalKeys.has(startKey)) {
+    return {
+      ok: true,
+      directions: [],
+      start: { x: startX, y: startY },
+      targetReached: { x: startX, y: startY },
+      distance: 0,
+      fullDistance: 0,
+      truncated: false,
+    };
+  }
+
+  // BFS over revealed walkable cells.
+  const queue: Array<{ x: number; y: number }> = [{ x: startX, y: startY }];
+  const parent = new Map<string, { prevKey: string; dir: string; x: number; y: number }>();
+  const visited = new Set<string>([startKey]);
+  let foundKey: string | null = null;
+
+  for (let head = 0; head < queue.length; head++) {
+    const cur = queue[head];
+    const curKey = `${cur.x},${cur.y}`;
+
+    for (const { dir, dx, dy } of CARDINAL_DELTAS) {
+      let nx = cur.x + dx;
+      let ny = cur.y + dy;
+      if (wrap) {
+        nx = wrapCoord(nx, width);
+        ny = wrapCoord(ny, height);
+      } else if (nx < 0 || nx >= width || ny < 0 || ny >= height) {
+        continue;
+      }
+
+      const nKey = `${nx},${ny}`;
+      if (visited.has(nKey)) continue;
+      if (!isTraversable(nx, ny)) continue;
+
+      visited.add(nKey);
+      parent.set(nKey, { prevKey: curKey, dir, x: nx, y: ny });
+
+      if (goalKeys.has(nKey)) {
+        foundKey = nKey;
+        break;
+      }
+      queue.push({ x: nx, y: ny });
+    }
+    if (foundKey) break;
+  }
+
+  if (!foundKey) {
+    return emptyFail(
+      "unreachable",
+      `No revealed walkable path from [${startX}, ${startY}] to [${targetX}, ${targetY}]${adjacent ? " (adjacent)" : ""} — blocked by walls, actors, hazards, or unexplored fog.`,
+    );
+  }
+
+  const revDirs: string[] = [];
+  const revCoords: Array<{ x: number; y: number }> = [];
+  let cursor = foundKey;
+  while (cursor !== startKey) {
+    const step = parent.get(cursor)!;
+    revDirs.push(step.dir);
+    revCoords.push({ x: step.x, y: step.y });
+    cursor = step.prevKey;
+  }
+  revDirs.reverse();
+  revCoords.reverse();
+
+  const fullDistance = revDirs.length;
+  const truncated = fullDistance > maxSteps;
+  const directions = truncated ? revDirs.slice(0, maxSteps) : revDirs;
+  const targetReached = revCoords[directions.length - 1] ?? { x: startX, y: startY };
+
+  return {
+    ok: true,
+    directions,
+    start: { x: startX, y: startY },
+    targetReached,
+    distance: directions.length,
+    fullDistance,
+    truncated,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Slice 4 (#11622): Tiered dual-model delegation guards & report formatting
+// ---------------------------------------------------------------------------
+
+export type DelegateStopTrigger =
+  | "combat"
+  | "npc_dialogue"
+  | "menu"
+  | "area_transition"
+  | "low_hp"
+  | "hazard_damage"
+  | "ended"
+  | "human_interrupt"
+  | "refusal_limit"
+  | "step_limit";
+
+export const DEFAULT_DELEGATE_STOP_ON: ReadonlyArray<DelegateStopTrigger> = [
+  "combat",
+  "npc_dialogue",
+  "menu",
+  "area_transition",
+  "low_hp",
+  "hazard_damage",
+];
+
+export interface PartyHpSnapshot {
+  lowestPct: number;
+  memberName: string;
+  current: number;
+  max: number;
+}
+
+/**
+ * Extracts the lowest party member HP percentage from journal tracks or live combat members.
+ */
+export function extractLowestPartyHpPct(obs: any, journal?: any): PartyHpSnapshot | null {
+  let lowest: PartyHpSnapshot | null = null;
+  const consider = (memberName: string, current: number, max: number) => {
+    if (!Number.isFinite(current) || !Number.isFinite(max) || max <= 0) return;
+    const pct = Math.max(0, Math.min(100, Math.round((current / max) * 100)));
+    if (!lowest || pct < lowest.lowestPct) {
+      lowest = { lowestPct: pct, memberName, current, max };
+    }
+  };
+
+  // Prefer live combat values for side 1 when in combat.
+  const fightMembers = Array.isArray(obs?.fight?.members) ? obs.fight.members : [];
+  if (obs?.screen === "combat" && fightMembers.length > 0) {
+    for (const m of fightMembers) {
+      if (!m || m.side !== 1) continue;
+      if (typeof m.value === "number" && typeof m.max === "number" && m.max > 0) {
+        consider(String(m.name || m.id || "Party"), m.value, m.max);
+      }
+    }
+    if (lowest) return lowest;
+  }
+
+  const party = Array.isArray(journal?.party)
+    ? journal.party
+    : Array.isArray(obs?.journal?.party)
+      ? obs.journal.party
+      : Array.isArray(obs?.party)
+        ? obs.party
+        : [];
+  for (const m of party) {
+    if (!m) continue;
+    const tracks = Array.isArray(m.tracks) ? m.tracks : [];
+    for (const t of tracks) {
+      if (typeof t !== "string") continue;
+      const match = t.match(/\b(?:HP|Health|Vitality)\s+(-?\d+)\s*\/\s*(\d+)/i);
+      if (match) {
+        consider(String(m.name || "Party"), Number(match[1]), Number(match[2]));
+      }
+    }
+  }
+
+  return lowest;
+}
+
+export interface DelegateGuardInput {
+  stepsExecuted: number;
+  maxSteps: number;
+  consecutiveRefusals: number;
+  maxConsecutiveRefusals: number;
+  stopOn: ReadonlySet<string>;
+  lowHpPct: number;
+  obs: any;
+  journal?: any;
+  initialArea: string | null;
+  interrupted: boolean;
+  lastHazardDamage: boolean;
+}
+
+export interface DelegateGuardOutcome {
+  triggered: boolean;
+  reason?: DelegateStopTrigger;
+  detail?: string;
+}
+
+function normalizeAreaName(raw: unknown): string | null {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  const trimmed = raw.trim();
+  const colon = trimmed.indexOf(":");
+  return colon >= 0 ? trimmed.slice(colon + 1) : trimmed;
+}
+
+/**
+ * Evaluates hard harness-enforced stop/escalation rules for a bounded delegate run.
+ */
+export function evaluateDelegateGuard(input: DelegateGuardInput): DelegateGuardOutcome {
+  if (input.interrupted) {
+    return { triggered: true, reason: "human_interrupt", detail: "Human table chat interrupt received." };
+  }
+
+  const obs = input.obs ?? null;
+  const journal = input.journal ?? obs?.journal ?? null;
+  const screen = typeof obs?.screen === "string" ? obs.screen.toLowerCase() : "play";
+  const ended = Boolean(obs?.ended ?? journal?.location?.ended);
+
+  if (ended) {
+    return { triggered: true, reason: "ended", detail: "Campaign reached formal ending (ended=true)." };
+  }
+
+  if (input.stopOn.has("low_hp")) {
+    const hp = extractLowestPartyHpPct(obs, journal);
+    if (hp && hp.lowestPct <= input.lowHpPct) {
+      return {
+        triggered: true,
+        reason: "low_hp",
+        detail: `${hp.memberName} HP dropped to ${hp.current}/${hp.max} (${hp.lowestPct}% <= ${input.lowHpPct}% threshold).`,
+      };
+    }
+  }
+
+  if (input.stopOn.has("combat") && screen === "combat") {
+    const enc = obs?.fight?.encounter || "combat encounter";
+    return { triggered: true, reason: "combat", detail: `Entered ${enc}.` };
+  }
+
+  if (input.stopOn.has("npc_dialogue") && obs?.ask) {
+    const speaker = obs.ask.speaker || "NPC";
+    const topics = Array.isArray(obs.ask.topics) ? obs.ask.topics.join(", ") : "";
+    return {
+      triggered: true,
+      reason: "npc_dialogue",
+      detail: `NPC dialogue opened with ${speaker}${topics ? ` (topics: ${topics})` : ""}.`,
+    };
+  }
+
+  if (input.stopOn.has("menu") && Array.isArray(obs?.menu) && obs.menu.length > 0) {
+    const labels = obs.menu.map((m: any) => `${m.number}.${m.label}`).join(" | ");
+    return { triggered: true, reason: "menu", detail: `Decision menu opened: ${labels}` };
+  }
+
+  if (input.stopOn.has("area_transition")) {
+    const startArea = normalizeAreaName(input.initialArea);
+    const curArea = normalizeAreaName(obs?.position?.area ?? journal?.location?.area);
+    if (startArea && curArea && curArea !== startArea) {
+      return {
+        triggered: true,
+        reason: "area_transition",
+        detail: `Transitioned from ${startArea} to ${curArea}.`,
+      };
+    }
+  }
+
+  if (input.stopOn.has("hazard_damage") && input.lastHazardDamage) {
+    return {
+      triggered: true,
+      reason: "hazard_damage",
+      detail: "Party took hazard/trap damage while executing steps.",
+    };
+  }
+
+  if (input.consecutiveRefusals >= input.maxConsecutiveRefusals) {
+    return {
+      triggered: true,
+      reason: "refusal_limit",
+      detail: `Hit ${input.consecutiveRefusals} consecutive refused commands.`,
+    };
+  }
+
+  if (input.stepsExecuted >= input.maxSteps) {
+    return {
+      triggered: true,
+      reason: "step_limit",
+      detail: `Reached step budget (${input.stepsExecuted}/${input.maxSteps}).`,
+    };
+  }
+
+  return { triggered: false };
+}
+
+export interface DelegateResult {
+  status: "done" | "escalated" | "error";
+  reason: string;
+  summary: string;
+  stepsExecuted: number;
+  maxSteps: number;
+  commands: string[];
+  finalScreen?: string;
+  finalArea?: string | null;
+  finalPos?: { x: number; y: number } | null;
+  lowestHp?: PartyHpSnapshot | null;
+  guardTriggered?: boolean;
+}
+
+export function buildDelegateTaskPrompt(
+  directive: string,
+  maxSteps: number,
+  stopOn: string[],
+  lowHpPct: number,
+): string {
+  const stopList = stopOn.length > 0 ? stopOn.join(", ") : "none";
+  return `You are a fast tactical sub-agent executing ONE bounded directive for the strategist in a live Rusty Tales game.
+
+Directive:
+${directive}
+
+Execution rules:
+- Budget: at most ${maxSteps} game steps. Automatic harness escalation triggers: [${stopList}] (low_hp threshold: ${lowHpPct}%).
+- Use \`tales_walk_to(x, y, adjacent?)\` for exact navigation across revealed tiles on the \`[LIVE GAME STATE]\` map ruler, \`tales_move_steps\` to explore into fog, \`tales_play\` / \`tales_act\` for interactions or combat actions, and \`tales_journal\` if you need quest/party details.
+- Stay focused strictly on the directive. Do NOT start unrelated quests or wander aimlessly.
+- As soon as the directive is complete, call \`delegate_finish(status: "done", summary: "<concise factual result>")\` and stop.
+- If you hit a puzzle, ambiguous NPC decision, locked door you lack the key for, danger, or anything needing strategic judgment, immediately call \`delegate_finish(status: "escalate", reason: "<short_reason>", summary: "<what you found and why you are escalating>")\` and stop.`;
+}
+
+export function formatDelegateReport(report: DelegateResult): string {
+  const loc = report.finalArea
+    ? `${report.finalArea}${report.finalPos ? ` [${report.finalPos.x}, ${report.finalPos.y}]` : ""}`
+    : "unknown";
+  const hpStr = report.lowestHp
+    ? ` | lowest HP: ${report.lowestHp.memberName} ${report.lowestHp.current}/${report.lowestHp.max} (${report.lowestHp.lowestPct}%)`
+    : "";
+  const cmds = report.commands.length > 0
+    ? report.commands.slice(-12).join(" -> ")
+    : "(none)";
+  const lines = [
+    `Delegate result: status=${report.status} | reason=${report.reason} | steps=${report.stepsExecuted}/${report.maxSteps}${report.guardTriggered ? " (harness guard)" : ""}`,
+    `Location: ${loc} (screen=${report.finalScreen || "play"})${hpStr}`,
+    `Summary: ${report.summary}`,
+    `Recent actions (${report.commands.length} total): ${cmds}`,
+  ];
+  return lines.join("\n");
 }

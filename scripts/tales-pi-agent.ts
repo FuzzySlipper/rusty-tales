@@ -47,6 +47,7 @@ interface RunnerOptions {
   instance: string;
   origin: string;
   model: string;
+  delegateModel: string;
   talesBin: string;
   notesDir: string;
   notesSession: string;
@@ -83,6 +84,7 @@ Options:
   --instance <id>               Target rusty dev --instance name
   --origin <url>                Target live-debug origin URL (alternative to --instance)
   --model <provider/id>         Pi model spec (e.g. deepseek/deepseek-flash, lemonade-24/Qwen4-35B-A3B-GGUF-UD-Q8_K_XL)
+  --delegate-model <prov/id>    Optional fast local tactical delegate model for \`tales_delegate\` (tiered dual-model routing)
   --tales <path>                Path to tales CLI binary (default: built Debug binary or PATH)
   --notes-dir <dir>             Notebook root directory (default: .runtime/notebooks)
   --notes-session <id>          Notebook session slug (default: <instance>[-<seat>])
@@ -107,6 +109,7 @@ function parseCliArgs(argv: string[]): RunnerOptions | null {
   let instance = process.env.TALES_PLAYTEST_INSTANCE || "";
   let origin = process.env.TALES_PLAYTEST_ORIGIN || "";
   let model = process.env.TALES_PI_MODEL || "";
+  let delegateModel = process.env.TALES_DELEGATE_MODEL || "";
   let talesBin = defaultTalesBin();
   let notesDir = process.env.TALES_NOTES_DIR || path.join(REPO_ROOT, ".runtime", "notebooks");
   let notesSession = process.env.TALES_PLAYTEST_NOTES_SESSION || "";
@@ -147,6 +150,8 @@ function parseCliArgs(argv: string[]): RunnerOptions | null {
       origin = takeValue(arg, i++);
     } else if (arg === "--model") {
       model = takeValue(arg, i++);
+    } else if (arg === "--delegate-model") {
+      delegateModel = takeValue(arg, i++);
     } else if (arg === "--tales") {
       talesBin = takeValue(arg, i++);
     } else if (arg === "--notes-dir") {
@@ -205,6 +210,7 @@ function parseCliArgs(argv: string[]): RunnerOptions | null {
     instance: instance.trim(),
     origin: origin.trim(),
     model: model.trim(),
+    delegateModel: delegateModel.trim(),
     talesBin: talesBin.trim(),
     notesDir: notesDir.trim(),
     notesSession: notesSession.trim(),
@@ -460,17 +466,22 @@ function buildSoloPrompt(opts: RunnerOptions): string {
     ? `\nExit interview (required when done, whether cleared or stuck):\nWrite a candid Markdown exit interview using \`write\` to:\n\`${opts.interviewPath}\`\nInclude: Outcome & Final State, What Worked Smoothly, Difficulties/Friction/Bugs, and Prioritized Suggestions (P0/P1/P2-P3).\n`
     : "";
 
+  const delegateBullet = opts.delegateModel
+    ? `- \`tales_delegate(directive, max_steps?, stop_on?, low_hp_pct?)\`: Offload bounded routine navigation/exploration or routine combat slices to the fast local delegate (\`${opts.delegateModel}\`); auto-escalates back to you on combat, NPC dialogue, menus, area transitions, hazards, or low HP.\n`
+    : "";
+
   return `You are an independent blind playtester playing a live Rusty Tales campaign solo using the typed \`tales_*\` game tools (you have no shell/bash tool).
 
 Available game tools:
 - \`tales_play(command)\`: Run any player command (movement, look, map, talk, ask, choose, adventure object verbs, shops, spells, save/load, combat actions).
-- \`tales_move_steps(directions)\`: Move 1-20 steps safely in one call; stops immediately on walls, area transitions, combat, modals, or campaign end.
+- \`tales_walk_to(x, y, adjacent?, allow_hazards?)\`: Fog-safe shortest path across already-revealed tiles on the \`[LIVE GAME STATE]\` map ruler; pass \`adjacent: true\` to walk up beside an NPC, door, sign, or object. Stops immediately on ambushes, transitions, hazards, or modals.
+- \`tales_move_steps(directions)\`: Move 1-20 steps safely into fog or across first-person corridors; stops immediately on walls, area transitions, combat, modals, hazards, or campaign end.
 - \`tales_observe(sections?)\`: Read extra live JSON sections (\`packs\`, \`recipes\`, \`fight\`, \`campaignActions\`) when needed. A compact \`[LIVE GAME STATE]\` block is refreshed automatically every turn.
 - \`tales_journal(category?)\`: Compact campaign/party/HUD/quest/clue overview.
 - \`tales_act(payload)\`: Dispatch structured \`tales.command.v1\` JSON payloads.
 - \`tales_notes(op, ...)\`: Persistent session Markdown notebook (\`list|get|set|tag|search|delete\`).
 - \`tales_plan(op, ...)\`: Maintain your active goal & step checklist (pinned in \`[LIVE GAME STATE]\`).
-- \`playtest_compact(notes_updated, handoff)\`: Instant 0ms context compaction after updating \`tales_notes\`.
+${delegateBullet}- \`playtest_compact(notes_updated, handoff)\`: Instant 0ms context compaction after updating \`tales_notes\`.
 
 Strict blind-play rules:
 - Play strictly through the typed \`tales_*\` tools; never attempt dev cheat commands.
@@ -485,12 +496,15 @@ Start by calling \`tales_journal\` to inspect your starting quests, then begin p
 
 function buildSherpaSystemContext(opts: RunnerOptions): string {
   const extraGoal = opts.goal ? `\nAdditional companion guidance: ${opts.goal}\n` : "";
+  const delegateTip = opts.delegateModel
+    ? `- You also have \`tales_delegate\` backed by fast local model \`${opts.delegateModel}\`: use it for bounded dungeon/town traversal or exploration legs so you stay strategic, knowing it auto-escalates on human chat interrupts, NPC dialogue, menus, area transitions, combat, or low HP.\n`
+    : "";
   return `You are seated at a live Rusty Tales co-op party table as companion seat \`${opts.seat}\` (PartyTable companion / Sherpa mode).
 
 Your role:
 - You are a collaborative gaming companion and sherpa, NOT a silent macro runner. You may ask clarifying questions, suggest alternatives, flag risks (low HP, missing gear, dangerous areas), or disagree constructively via \`tales_say\`.
-- When the human gives a multi-step directive in table chat (e.g. "let's explore this floor" or "head back to town and buy everyone staffs"), break it down with \`tales_plan(op: "set", goal: ..., steps: [...])\` and execute step-by-step using \`tales_play\` / \`tales_move_steps\` / \`tales_act\`.
-- If the human interrupts you mid-plan with a new chat message, respect the interrupt immediately: pause or revise \`tales_plan\`, acknowledge via \`tales_say\`, and follow the updated direction.
+- When the human gives a multi-step directive in table chat (e.g. "let's explore this floor" or "head back to town and buy everyone staffs"), break it down with \`tales_plan(op: "set", goal: ..., steps: [...])\` and execute step-by-step using \`tales_walk_to\` / \`tales_play\` / \`tales_move_steps\` / \`tales_act\`.
+${delegateTip}- If the human interrupts you mid-plan with a new chat message, respect the interrupt immediately: pause or revise \`tales_plan\`, acknowledge via \`tales_say\`, and follow the updated direction.
 - Use \`tales_notes\` to remember map landmarks, shop inventories, NPC clues, and party preferences across compactions.
 - Keep your chat replies via \`tales_say\` concise, natural, and in-table. When your current turn/task is complete and you are waiting on the human, stop issuing tool calls so you idle cleanly at 0 tokens until the next push wake.
 ${extraGoal}`;
@@ -646,10 +660,12 @@ async function main(): Promise<void> {
   const interruptFile = path.join(runTmpDir, "interrupt.stamp");
   fs.writeFileSync(interruptFile, "0", "utf8");
 
+  const delegateTools = opts.delegateModel ? ["tales_delegate"] : [];
   const tools =
     opts.mode === "seat"
       ? [
           "tales_play",
+          "tales_walk_to",
           "tales_move_steps",
           "tales_observe",
           "tales_journal",
@@ -657,16 +673,19 @@ async function main(): Promise<void> {
           "tales_notes",
           "tales_plan",
           "tales_say",
+          ...delegateTools,
           "playtest_compact",
         ]
       : [
           "tales_play",
+          "tales_walk_to",
           "tales_move_steps",
           "tales_observe",
           "tales_journal",
           "tales_act",
           "tales_notes",
           "tales_plan",
+          ...delegateTools,
           "playtest_compact",
           ...(opts.interviewPath ? ["write"] : []),
         ];
@@ -696,12 +715,15 @@ async function main(): Promise<void> {
     TALES_HARNESS_SEMANTIC_COMPACT: opts.semanticCompact ? "1" : "0",
     TALES_HARNESS_PLAN_FILE: planFile,
     TALES_HARNESS_INTERRUPT_FILE: interruptFile,
+    ...(opts.delegateModel ? { TALES_DELEGATE_MODEL: opts.delegateModel } : {}),
   };
 
   const rpc = new PiRpcSession(log);
   try {
     await rpc.start(piArgs, piEnv, os.tmpdir());
-    log(`[tales-pi-agent] Pi RPC ready (mode=${opts.mode}, model=${opts.model})`);
+    log(
+      `[tales-pi-agent] Pi RPC ready (mode=${opts.mode}, model=${opts.model}${opts.delegateModel ? `, delegate=${opts.delegateModel}` : ""})`,
+    );
 
     if (opts.mode === "solo") {
       await runSoloMode(opts, rpc, log);
