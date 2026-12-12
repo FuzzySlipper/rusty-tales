@@ -305,3 +305,49 @@ test('typing into an input updates sibling button enabled state live before blur
 
   panels.dispose();
 });
+
+test('hud panels route independently between controls and beside_log docks', () => {
+  const sent = [];
+  const panels = createModulePanels((msg) => sent.push(msg), { isOpen: () => false, refresh: () => {} });
+  const controlsDock = shim.document.createElement('div');
+  const besideDock = shim.document.createElement('aside');
+  const v = playView({
+    panels: [
+      {
+        id: 'camp:side_hud',
+        module: 'camp',
+        title: 'Side HUD',
+        source: 'formation',
+        placement: 'hud',
+        body: [{ kind: 'text', text: 'In controls' }],
+      },
+      {
+        id: 'camp:telemetry',
+        module: 'camp',
+        title: 'Telemetry',
+        source: 'formation',
+        placement: 'hud',
+        dock: 'beside_log',
+        body: [{ kind: 'actions', actions: [{ label: 'Ping', command: 'ping', key: 'P' }] }],
+      },
+    ],
+  });
+
+  const shown = panels.renderHud(v, { controls: controlsDock, beside_log: besideDock });
+  assert.deepEqual(shown, { controls: true, beside_log: true });
+  assert.equal(controlsDock.hidden, false);
+  assert.equal(besideDock.hidden, false);
+  assert.equal(controlsDock.children.length, 1);
+  assert.equal(besideDock.children.length, 1);
+  assert.equal(controlsDock.children[0].getAttribute('data-panel'), 'camp:side_hud');
+  assert.equal(besideDock.children[0].getAttribute('data-panel'), 'camp:telemetry');
+
+  // Removing beside_log panels hides only that dock without disturbing controls dock.
+  const vOnlyControls = { ...v, panels: [v.panels[0]] };
+  const shown2 = panels.renderHud(vOnlyControls, { controls: controlsDock, beside_log: besideDock });
+  assert.deepEqual(shown2, { controls: true, beside_log: false });
+  assert.equal(controlsDock.hidden, false);
+  assert.equal(besideDock.hidden, true);
+
+  panels.dispose();
+});

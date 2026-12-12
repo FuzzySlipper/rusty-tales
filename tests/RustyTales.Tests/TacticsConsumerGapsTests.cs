@@ -267,6 +267,7 @@ public sealed class TacticsConsumerGapsTests
                 "title": "Squad HUD",
                 "source": "formation",
                 "placement": "hud",
+                "dock": "beside_log",
                 "body": [
                   { "kind": "text", "text": "Formation: {name}" },
                   { "kind": "actions", "actions": [ { "label": "Status", "command": "formation" } ] }
@@ -296,6 +297,11 @@ public sealed class TacticsConsumerGapsTests
         Assert.Contains(actions.OfType<JsonObject>(), a => a["id"]!.GetValue<string>() == "slash" && a["command"]!.GetValue<string>() == "act slash all");
 
         JsonArray panels = runner.Rules.Domains.Slices.Single(s => s.Key == "panels").Project(context)!.AsArray();
-        Assert.Contains(panels.OfType<JsonObject>(), p => p["id"]!.GetValue<string>() == "tactics-rules:squad_hud" && p["placement"]?.GetValue<string>() == "hud");
+        Assert.Contains(panels.OfType<JsonObject>(), p =>
+            p["id"]!.GetValue<string>() == "tactics-rules:squad_hud"
+            && p["placement"]?.GetValue<string>() == "hud"
+            && p["dock"]?.GetValue<string>() == "beside_log");
+        Assert.Contains(SkinLayout.Parts, part => part.Name == "dock_share");
+        Assert.Empty(SkinLayout.Problems(new Dictionary<string, double> { ["dock_share"] = 0.42 }));
     }
 }

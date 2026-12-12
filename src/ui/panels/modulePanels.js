@@ -82,22 +82,24 @@ export function createModulePanels(send, ui) {
     return (view?.panels ?? []).filter((panel) => isHud(panel) && (!panel.key || opened.has(panel.id)) && shows(view, panel));
   };
 
-  let lastHudKey = null;
-  const renderHud = (view, container) => {
-    const active = hudPanels(view);
+  const lastHudKeys = new Map();
+  const renderDockList = (view, slot, active, container) => {
+    if (!container) {
+      return false;
+    }
     if (active.length === 0) {
-      if (lastHudKey !== '') {
-        lastHudKey = '';
+      if (lastHudKeys.get(slot) !== '') {
+        lastHudKeys.set(slot, '');
         container.hidden = true;
         container.replaceChildren();
       }
       return false;
     }
     const key = JSON.stringify(active.map((panel) => keyOf(view, panel)));
-    if (key === lastHudKey && !container.hidden) {
+    if (key === lastHudKeys.get(slot) && !container.hidden) {
       return true;
     }
-    lastHudKey = key;
+    lastHudKeys.set(slot, key);
     container.hidden = false;
     container.replaceChildren(...active.map((panel) => {
       const state = heldOf(panel);
@@ -109,6 +111,20 @@ export function createModulePanels(send, ui) {
         element('div', { class: 'gb-mp gb-mp-hud' }, ...controls(panel.body, root, draw, `hud:${panel.id}`)));
     }));
     return true;
+  };
+
+  const renderHud = (view, containers) => {
+    const active = hudPanels(view);
+    if (containers && !('controls' in containers) && !('beside_log' in containers)) {
+      return renderDockList(view, 'controls', active, containers);
+    }
+    const targets = containers ?? {};
+    const besidePanels = active.filter((panel) => panel.dock === 'beside_log');
+    const controlsPanels = active.filter((panel) => panel.dock !== 'beside_log');
+    return {
+      controls: renderDockList(view, 'controls', controlsPanels, targets.controls),
+      beside_log: renderDockList(view, 'beside_log', besidePanels, targets.beside_log),
+    };
   };
 
   const play = (command) => send({ action: 'play', command });
@@ -227,7 +243,7 @@ export function createModulePanels(send, ui) {
     changed,
     reset: () => {
       reset();
-      lastHudKey = null;
+      lastHudKeys.clear();
     },
     dispose: () => window.removeEventListener('keydown', onKeyDown),
   };

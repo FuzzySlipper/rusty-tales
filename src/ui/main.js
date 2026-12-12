@@ -131,8 +131,15 @@ export function mountProductUi(root, context) {
   const view = element('section', { class: 'gb-panel gb-view', 'aria-label': 'View' }, viewSurface);
   const fxPreviewBadge = element('div', { class: 'gb-fx-preview-badge' });
   const fxPreviewFrame = element('section', { class: 'gb-fx-preview', 'aria-label': 'FX Preview Stage' }, fxPreviewBadge);
+  const besideLogDock = element('aside', {
+    class: 'gb-panel gb-beside-log-dock',
+    'aria-label': 'HUD',
+    'data-rusty-ui-interactive': '',
+    hidden: true,
+  });
+  const logRow = element('div', { class: 'gb-log-row', 'data-has-dock': 'false' }, log.node, besideLogDock);
   const side = element('div', { class: 'gb-side' }, portraits.node, map.node, controls.node);
-  const playPanels = [status.node, view, log.node, side, overlay.node, inventory.node];
+  const playPanels = [status.node, view, logRow, side, overlay.node, inventory.node];
 
   // Title and party screens: one sheet, its notes, and a collapsible settings drawer (made once, never moved).
   // Notes (a campaign's load errors can run to dozens) scroll inside their own box, so the sheet below stays put.
@@ -258,7 +265,8 @@ export function mountProductUi(root, context) {
       log.render(projection);
       portraits.render(projection);
       map.render(projection);
-      overlay.renderHud(projection, controls.hudDock);
+      const hudState = overlay.renderHud(projection, { controls: controls.hudDock, beside_log: besideLogDock });
+      logRow.dataset.hasDock = hudState?.beside_log ? 'true' : 'false';
       controls.render(projection);
       combatOverlay.render(projection);
       overlay.render(projection, open);

@@ -132,6 +132,7 @@ public static partial class Panels
             When,
             new("key", new TextKind(), false, "A key that opens and closes it (a letter, or a name such as F3, optionally Shift+). Without one it shows whenever its source and when hold, as a shop does."),
             new("placement", new EnumKind(["overlay", "hud"]), false, "Where the panel draws: \"overlay\" (default, a modal dialog over the view that pauses real-time play) or \"hud\" (non-blocking, docked beside play without pausing)."),
+            new("dock", new EnumKind(["controls", "beside_log"]), false, "Where a \"hud\" panel docks: \"controls\" (default, inside the bottom-right controls box) or \"beside_log\" (a dedicated panel beside a narrowed journal under the view). Ignored for \"overlay\" panels."),
             new("body", new ListKind(Control), true, "Its controls, top to bottom."),
         ],
         """{ "type": "panel", "id": "vault_panel", "title": "Vault", "source": "vault", "body": [ { "kind": "text", "text": "{text}" }, { "kind": "list", "items": "stored", "label": "{name}", "actions": [ { "label": "Withdraw", "command": "withdraw {number}" } ], "empty": "The vault is empty." }, { "kind": "actions", "actions": [ { "label": "Leave", "command": "leave", "key": "Escape" } ] } ] }""");

@@ -403,8 +403,12 @@ img.gb-picture { object-fit: contain; }
 .gb-view { grid-area: view; background: transparent; box-shadow: 0 0 0 100vmax var(--gb-inset); }
 .gb-view-surface { position: absolute; inset: 0; }
 
-/* The log: a journal page under the view, with exploration icon tools on its tab row */
-.gb-log { grid-area: log; }
+/* The log: a journal page under the view, optionally sharing its row with a beside_log HUD dock */
+.gb-log-row { grid-area: log; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gb-gap); min-width: 0; min-height: 0; }
+.gb-log-row[data-has-dock="true"] { grid-template-columns: minmax(0, 1fr) minmax(0, var(--gb-dock-share, 38%)); }
+.gb-frame[data-arrangement="tall"] .gb-log-row[data-has-dock="true"] { grid-template-columns: minmax(0, 1fr); grid-auto-rows: minmax(0, 1fr) auto; }
+.gb-beside-log-dock { padding: .38em .48em; gap: .32em; overflow-y: auto; font-size: calc(1em * var(--gb-control-scale)); }
+.gb-log { min-width: 0; min-height: 0; }
 .gb-log .gb-tab { flex: none; align-self: flex-start; margin: .22em .25em 0; padding: .15em .8em; border: 2px solid var(--gb-border); border-bottom: 0; background: var(--gb-page); color: var(--gb-page-text); font-size: .85em; font-weight: 600; letter-spacing: .04em; }
 .gb-log .gb-journal-tools { display: flex; align-items: flex-end; gap: .18em; flex: none; }
 .gb-log .gb-toolbar-slot { display: inline-flex; align-items: center; margin-bottom: .12em; font-size: .82em; }

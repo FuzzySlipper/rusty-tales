@@ -14,6 +14,7 @@ public static class SkinLayout
     public static IReadOnlyList<SkinLayoutPart> Parts { get; } =
     [
         new("log_share", "Log share", 0.15, 0.7, 0.36, "How much of the main column the text log under the view takes"),
+        new("dock_share", "HUD dock width", 0.2, 0.65, 0.38, "How much of the journal row width the beside-log HUD dock takes when active"),
         new("side_width", "Side column", 18, 50, 26, "Width of the status, portraits, map and context column, in percent of the window"),
         new("text_scale", "Text scale", 0.6, 2, 1, "How large text is, relative to the window"),
         new("control_scale", "Controls scale", 0.6, 2.5, 1, "How large the movement pad and command buttons are"),

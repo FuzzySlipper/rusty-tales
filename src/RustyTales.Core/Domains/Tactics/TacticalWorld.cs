@@ -110,12 +110,19 @@ internal sealed partial class TacticalWorld
             return $"{placement.Name} can't dodge.";
         }
 
+        AreaMap map = _context.Runner.Grid.Map(Area);
+        (int toX, int toY) = map.StepFrom(body.X, body.Y, direction);
+        if (placement.Party && !map.Wrap && !map.Contains(toX, toY)
+            && _context.Runner.Interactions.TryCrossSectorExit(Area, direction, _context.Dice, _context.FactSink))
+        {
+            return null;
+        }
+
         if (!_context.Runner.TacticalEdgeOpen(Area, body.X, body.Y, direction, placement.Party))
         {
             return $"a wall blocks {placement.Name}'s way {Facings.Name(direction)}.";
         }
 
-        (int toX, int toY) = _context.Runner.Grid.Map(Area).StepFrom(body.X, body.Y, direction);
         if (Crossing(body, toX, toY) is TacticalBody oncoming)
         {
             return $"{PlacementOf(oncoming).Name} is coming through from [{toX}, {toY}].";

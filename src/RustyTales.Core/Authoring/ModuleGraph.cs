@@ -2151,6 +2151,21 @@ public static class ModuleGraphBuilder
             }
         }
 
+        if (RustyTales.Core.Domains.Tactics.TacticsArea.Find(rules, areaDef.QualifiedId) is RustyTales.Core.Domains.Tactics.TacticsArea tacticsArea)
+        {
+            foreach (RustyTales.Core.Domains.Tactics.BodyPlacement placement in tacticsArea.Placements)
+            {
+                if (placement.OnDefeat is Definition defeatEvt)
+                {
+                    actorEventIds.Add(defeatEvt.QualifiedId);
+                    if (triggersByEvent.TryGetValue(defeatEvt.QualifiedId, out List<GraphEventTrigger>? defeatTriggers))
+                    {
+                        defeatTriggers.Add(new GraphEventTrigger("tactics_defeat", areaDef.QualifiedId, placement.At?.X, placement.At?.Y, placement.Id, null, false));
+                    }
+                }
+            }
+        }
+
         if (areaDef.Json.TryGetProperty("step_events", out JsonElement areaStepEvents))
         {
             int idx = 0;

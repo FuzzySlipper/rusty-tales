@@ -18,7 +18,9 @@ export function arrangementFor(width, height, layout) {
 /** Sets the layout's proportions as the CSS variables the stylesheet reads. */
 export function applyLayout(node, layout) {
   const log = Math.round(layout.log_share * 100);
+  const dock = Math.round((layout.dock_share ?? 0.38) * 100);
   node.style.setProperty('--gb-main-rows', `minmax(0, ${100 - log}fr) minmax(0, ${log}fr)`);
+  node.style.setProperty('--gb-dock-share', `${dock}%`);
   node.style.setProperty('--gb-side-width', String(layout.side_width));
   node.style.setProperty('--gb-text-scale', String(layout.text_scale));
   node.style.setProperty('--gb-control-scale', String(layout.control_scale));
