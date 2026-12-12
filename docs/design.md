@@ -262,10 +262,11 @@ class needs no patch to the ruleset's character creation.
   illustrations; omitted sampling or `"nearest"` preserves pixel-art edges.
   The same policy follows the asset through Engine textures and DOM pictures,
   including sheet frames. Linear cropped regions and frames use half-pixel
-  isolation. A one-pixel cropped axis cannot be isolated with the pinned
-  Engine's nondegenerate atlas rectangles, so validation directs the author
-  to nearest sampling or a wider crop. Whole images retain their ordinary
-  dimensions; this restriction applies only to that cropped-axis case.
+  isolation. A one-pixel cropped axis cannot be inset by half a pixel without
+  collapsing to a degenerate UV rectangle (which the Engine warns on) or
+  bleeding into neighboring texels, so validation directs the author to nearest
+  sampling or a wider crop. Whole images retain their ordinary dimensions; this
+  restriction applies only to that cropped-axis case.
 
 ### Rules as data
 

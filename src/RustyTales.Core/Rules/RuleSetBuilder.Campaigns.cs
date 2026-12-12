@@ -1054,7 +1054,7 @@ public sealed partial class RuleSetBuilder
             : null;
         if (axis is not null)
         {
-            Error(asset, "asset.sampling", path, $"linear sampling cannot safely filter a one-pixel cropped {kind} on its {axis} axis: the pinned Engine rejects a degenerate sprite-atlas UV rectangle (CSHARP_SPRITE_ATLAS_FRAME: DegenerateRect). Use \"nearest\" for this crop or make its {axis} dimension at least 2 pixels.");
+            Error(asset, "asset.sampling", path, $"linear sampling cannot inset a one-pixel cropped {kind} on its {axis} axis without bleeding into adjacent texels or collapsing to a degenerate UV rectangle (a CSHARP_SPRITE_ATLAS_FRAME warning in the Engine). Use \"nearest\" for this crop or make its {axis} dimension at least 2 pixels.");
         }
     }
 

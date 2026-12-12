@@ -193,7 +193,7 @@ public sealed class AssetTests
     }
 
     [Fact]
-    public void LinearOnePixelCropsGiveAnActionableEngineConstraint()
+    public void LinearOnePixelCropsGiveAnActionableSamplingDiagnostic()
     {
         using TempModules modules = new();
         string art = modules.Module("art", "assets");
@@ -202,7 +202,8 @@ public sealed class AssetTests
 
         ModuleDiagnostic diagnostic = Assert.Single(ModuleLoader.Load(art, []).Diagnostics);
         Assert.Equal(("asset.sampling", "$.frame_size"), (diagnostic.Rule, diagnostic.JsonPath));
-        Assert.Contains("CSHARP_SPRITE_ATLAS_FRAME: DegenerateRect", diagnostic.Message, StringComparison.Ordinal);
+        Assert.Contains("degenerate UV rectangle", diagnostic.Message, StringComparison.Ordinal);
+        Assert.Contains("CSHARP_SPRITE_ATLAS_FRAME warning", diagnostic.Message, StringComparison.Ordinal);
         Assert.Contains("nearest", diagnostic.Message, StringComparison.Ordinal);
 
         // The restriction belongs to the linear crop; existing nearest pixel art keeps working.
