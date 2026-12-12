@@ -124,6 +124,8 @@ Hooks (a script answers first, then the C# hooks listed, in that order):
   combat.rank(behavior: Ids["combat-behavior"], rule: number, actor: string, target: string, round: number, rank: number) => number (query): The rank of an automatic combatant's applicable behavior rule (the highest-ranked acts); without an answer, the rule's priority, else its score, else 0.
   volley.misfires(firearm: Ids["firearm"], chance: number, shots: number) => boolean: Whether a loaded firearm misfires as it fires; without another answer, its misfire chance is rolled. C# hooks: volley.misfires.dice.
 Events (C# handlers listed run first, then scripts):
+  tactics.body_moved { area: Ids["area"], body: string, party: boolean, from: BoardPoint, to: BoardPoint, facing: string, blocked: boolean, contact_body: string | null, now_ms: number }: A tactical body completed a step or dodge, or was halted by an obstacle or contact.
+  tactics.action_completed { area: Ids["area"], body: string, actor: string, action: Ids["timed_action"], outcome: string, cause: string | null, now_ms: number }: An actor's timed action completed its recovery or was cut short (interrupted).
   tactics.member_down { area: Ids["area"], body: string, member: string, party: boolean, monster: Ids["monster"], by: string, by_actor: string, now_ms: number }: A member of a tactical body is down (the combat's defeated rule holds for it after a hit): raised after it falls, before its body or the party is defeated.
   tactics.body_defeated { area: Ids["area"], body: string, faction: string, monsters: Ids["monster"][], now_ms: number }: A tactical body other than the party is defeated, its last member down: raised after it has left the area, the party has been paid its spoils and its on_defeat event has run, so handlers run last.
   campaign.event { event: Ids["event"], kind: string }: An authored campaign event begins to run, before it does what its kind says (a combat event's handlers run before the fight starts).
@@ -144,10 +146,13 @@ Records (fields above that are records, or lists of them):
   EquippedItem { id: string, name: string, tags: string[], states: ItemStateEntry[] }: One item equipped by a party member, with its tags and per-copy item_state values.
   ItemStateEntry { key: string, type: string, flag: boolean, number: number, text: string }: One per-copy item_state value carried on an equipped item.
 Operations:
+  { "op": "step_body", "body": "party", "direction": "forward", "speed_ms": 150 }: Starts a grid-legal timed step for a tactical body on the game clock, obeying walls, doors and occupancy (refusing via script_refused if blocked).
+  { "op": "interrupt_action", "actor": "Ada" }: Interrupts an actor's (or a whole body's) interruptible timed action in the current tactical area, as an order.
   { "op": "set_variable", "variable": "crypt:gate_open", "value": true }: Sets a campaign variable, as a set event does, with a variable fact; the value has the variable's value_type.
   { "op": "run_operations", "operations": "crypt:scald", "creature": "Ada" }: Runs an operations definition on a creature: a party member by name, or a member of a body in the tactical area by ID (rats.1).
   { "op": "run_event", "event": "crypt:collapse" }: Runs an event and the chain it starts; while the game waits for the player (a menu, a choice) it is queued and runs once nothing waits.
   { "op": "start_action", "actor": "Ada", "action": "rules:slash", "at": "rats" }: Starts a timed action in the tactical area as the act command would: the same readiness, costs, interrupts and hooks.
+  { "op": "defeat_party", "reason": "The commander has fallen." }: Triggers the standard party defeat pipeline (party.defeat hook, wipe policy or campaign end, and party.defeated event), even when other members remain standing.
   { "op": "volley_unload", "firearm": "volley:musket" }: Clears a firearm's loading drill: it must be loaded again from the first step.
 Roots:
   vars.<id>: Campaign variables by local ID (or module:id): read("vars.<id>").

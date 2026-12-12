@@ -400,6 +400,7 @@ internal sealed partial class TacticalWorld
         state.Action = null;
         _context.Emit(new ActionInterruptedFact(Setup.Area.QualifiedId, actor.Body.Id, actor.Id, actor.Name, action.Id, action.Name, running.PhaseName, cause, by, NowMs));
         FormationCutShort(actor, action);
+        _context.Raise(Sdk.TacticsHooks.ActionCompleted, new Sdk.ActionCompletedRaised(Setup.Area.QualifiedId, actor.Body.Id, actor.Id, action.Id, "interrupted", cause, NowMs));
     }
 
     private (Actor, ActorState)? NextTransition(long endMs)
@@ -433,6 +434,7 @@ internal sealed partial class TacticalWorld
         {
             state.Action = null;
             _context.Emit(new ActionDoneFact(Setup.Area.QualifiedId, actor.Body.Id, actor.Id, actor.Name, action.Id, action.Name, NowMs));
+            _context.Raise(Sdk.TacticsHooks.ActionCompleted, new Sdk.ActionCompletedRaised(Setup.Area.QualifiedId, actor.Body.Id, actor.Id, action.Id, "completed", null, NowMs));
             FollowUp(actor, state, action, running);
             return;
         }

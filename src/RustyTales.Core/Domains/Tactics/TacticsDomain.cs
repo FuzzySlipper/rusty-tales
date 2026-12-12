@@ -5,7 +5,9 @@ using RustyTales.Core.Definitions;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Modules;
+using RustyTales.Kernel.Scripts;
 using RustyTales.Sdk;
+using RustyTales.Sdk.Scripts;
 
 namespace RustyTales.Core.Domains.Tactics;
 
@@ -24,6 +26,28 @@ public sealed class TacticsDomain : ITalesDomain
 
     /// <summary>The continuous inputs <c>hold</c> takes for a party body, in the order they are tried.</summary>
     public static IReadOnlyList<string> HeldInputs { get; } = ["forward", "back", "strafe-left", "strafe-right", "left", "right"];
+
+    /// <summary><c>{ "op": "step_body", "body": "party", "direction": "forward", "speed_ms": 150 }</c>.</summary>
+    public static DefinitionType StepBodyOp { get; } = new(
+        "step_body",
+        "Starts a grid-legal timed step for a tactical body on the game clock, obeying walls, doors and occupancy (refusing via script_refused if blocked).",
+        [
+            new("body", new TextKind(), true, "The tactical body ID (such as \"party\")."),
+            new("direction", new EnumKind(["forward", "back", "left", "right", "north", "east", "south", "west"]), true, "Direction to step: relative to body facing (forward/back/left/right) or cardinal (north/east/south/west)."),
+            new("speed_ms", new IntegerKind(), false, "Optional step duration override in milliseconds (>= 1; defaults to the body's step_ms)."),
+            new("ignore_lock", new BooleanKind(), false, "If true, bypasses tactics.may_move movement locks (for script-driven maneuvers like a charge that lock manual player movement)."),
+        ],
+        """{ "op": "step_body", "body": "party", "direction": "forward", "speed_ms": 150 }""");
+
+    /// <summary><c>{ "op": "interrupt_action", "actor": "Ada" }</c>.</summary>
+    public static DefinitionType InterruptActionOp { get; } = new(
+        "interrupt_action",
+        "Interrupts an actor's (or a whole body's) interruptible timed action in the current tactical area, as an order.",
+        [
+            new("actor", new TextKind(), false, "Party member name or body/member ID to interrupt."),
+            new("body", new TextKind(), false, "Tactical body ID whose actors should be interrupted when actor is omitted."),
+        ],
+        """{ "op": "interrupt_action", "actor": "Ada" }""");
 
     public string Id => "tactics";
 
@@ -142,6 +166,10 @@ public sealed class TacticsDomain : ITalesDomain
         domain.HookPoint(TacticsHooks.MayMove);
         domain.HookPoint(TacticsHooks.Interrupt);
         domain.HookPoint(TacticsHooks.FollowUp);
+        domain.EventPoint(TacticsHooks.BodyMoved);
+        domain.EventPoint(TacticsHooks.ActionCompleted);
+        domain.ScriptOperation(new ScriptOperation(StepBodyOp, ApplyStepBody));
+        domain.ScriptOperation(new ScriptOperation(InterruptActionOp, ApplyInterruptAction));
         domain.Hook(TacticsHooks.MayMove, "tactics.may_move.data", "Default movement rule: bodies may move unless a module script or domain hook locks movement.", (_, _) => new MayMoveAnswer(null));
         domain.Hook(TacticsHooks.Interrupt, "tactics.interrupt.data", "The action's data: cut short in a phase it lists as interruptible, by an action that lists it in interrupts.", (_, query) => new InterruptAnswer(query.ByData));
         domain.Hook(TacticsHooks.FollowUp, "tactics.follow_up.data", "The action's data: the first ready follow-up, in the order follow_ups lists them.", (_, query) => new FollowUpAnswer(query.Ready.Count > 0 ? query.Ready[0] : null));
@@ -152,6 +180,60 @@ public sealed class TacticsDomain : ITalesDomain
         TacticsMembers.Register(domain);
         TacticsSights.Register(domain);
         TacticsScriptQueries.Register(domain);
+    }
+
+    private static void ApplyStepBody(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        if (campaign.State.Find(Section) is not TacticsState tactics
+            || TacticalWorld.Open(campaign, tactics.Now(campaign.Campaign.Clock)) is not TacticalWorld world)
+        {
+            throw new ScriptRefusedException("there is no tactical area here to step in.");
+        }
+
+        string body = json.TryGetProperty("body", out JsonElement bodyEl) && bodyEl.ValueKind == JsonValueKind.String
+            ? bodyEl.GetString()!
+            : throw new ScriptValueException("step_body needs body, as text");
+        string direction = json.TryGetProperty("direction", out JsonElement dirEl) && dirEl.ValueKind == JsonValueKind.String
+            ? dirEl.GetString()!
+            : throw new ScriptValueException("step_body needs direction, as text");
+        int? speedMs = null;
+        if (json.TryGetProperty("speed_ms", out JsonElement speedEl))
+        {
+            if (speedEl.ValueKind != JsonValueKind.Number || !speedEl.TryGetInt32(out int parsed))
+            {
+                throw new ScriptValueException("step_body speed_ms must be a whole number.");
+            }
+
+            speedMs = parsed;
+        }
+
+        bool ignoreLock = json.TryGetProperty("ignore_lock", out JsonElement ignoreEl) && ignoreEl.ValueKind == JsonValueKind.True;
+        if ((TacticsCommands.RealTimeRefusal(campaign) ?? world.StepFromScript(body, direction, speedMs, ignoreLock)) is string refused)
+        {
+            throw new ScriptRefusedException(refused);
+        }
+    }
+
+    private static void ApplyInterruptAction(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        if (campaign.State.Find(Section) is not TacticsState tactics
+            || TacticalWorld.Open(campaign, tactics.Now(campaign.Campaign.Clock)) is not TacticalWorld world)
+        {
+            throw new ScriptRefusedException("there is no tactical area here.");
+        }
+
+        string? actor = json.TryGetProperty("actor", out JsonElement actorEl) && actorEl.ValueKind == JsonValueKind.String
+            ? actorEl.GetString()
+            : null;
+        string? body = json.TryGetProperty("body", out JsonElement bodyEl) && bodyEl.ValueKind == JsonValueKind.String
+            ? bodyEl.GetString()
+            : null;
+        if (world.InterruptFromScript(actor, body) is string refused)
+        {
+            throw new ScriptRefusedException(refused);
+        }
     }
 
     private static JsonNode? Project(CampaignContext context)

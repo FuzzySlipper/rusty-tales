@@ -91,9 +91,12 @@ public sealed class CampaignContext(CampaignRunner runner, DiceRoller? dice, Lis
         }
 
         bool down = runner.TacticalOperations(owner, "$.operations", member, null, Dice, FactList);
-        if (down && Campaign.Party.All(standing => DefeatedRule.Holds(Rules, standing)))
+        bool vitalDown = down
+            && State.Find(Tactics.TacticsFormations.Section) is not null
+            && Tactics.PartyFormation.PositionOf(runner, member)?.Vital == true;
+        if (down && !Campaign.Ended && (vitalDown || Campaign.Party.All(standing => DefeatedRule.Holds(Rules, standing))))
         {
-            // The last member standing fell, as in a tactical area's Fall: the wipe policy, else the end.
+            // The last member standing (or a vital formation holder) fell: the wipe policy, else the end.
             DefeatParty();
         }
 

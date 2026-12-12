@@ -91,7 +91,7 @@ internal sealed partial class TacticalWorld
     /// at <see cref="NowMs"/>, facing <paramref name="facing"/> when it arrives. Returns
     /// why it can't, or null when it started.
     /// </summary>
-    public string? StartStep(TacticalBody body, Facing direction, string kind, Facing facing)
+    public string? StartStep(TacticalBody body, Facing direction, string kind, Facing facing, int? durationOverride = null, bool checkLock = true)
     {
         BodyPlacement placement = PlacementOf(body);
         if (body.Motion is BodyMotion busy)
@@ -99,12 +99,12 @@ internal sealed partial class TacticalWorld
             return $"{placement.Name} is still in a {busy.Kind} until {busy.EndMs} ms.";
         }
 
-        if (MayMoveReason(body, placement, kind, direction) is string locked)
+        if (checkLock && MayMoveReason(body, placement, kind, direction) is string locked)
         {
             return locked;
         }
 
-        int? duration = kind == "dodge" ? placement.DodgeMs : placement.StepMs;
+        int? duration = durationOverride ?? (kind == "dodge" ? placement.DodgeMs : placement.StepMs);
         if (duration is not int ms)
         {
             return $"{placement.Name} can't dodge.";
@@ -139,6 +139,70 @@ internal sealed partial class TacticalWorld
         body.WaitOrder = null;
         _context.Emit(new BodyMotionFact(Area.QualifiedId, body.Id, placement.Name, kind, from, body.Destination!, NowMs, ms));
         return null;
+    }
+
+    /// <summary>Starts a grid-legal timed step requested by a module script operation.</summary>
+    public string? StepFromScript(string bodyId, string directionName, int? speedMs, bool ignoreLock)
+    {
+        if (Body(bodyId) is not TacticalBody body)
+        {
+            return $"there is no body called '{bodyId}' in this area.";
+        }
+
+        Facing? resolved = directionName.ToLowerInvariant() switch
+        {
+            "forward" => body.Facing,
+            "back" => Facings.Turn(body.Facing, 2),
+            "left" => Facings.Turn(body.Facing, -1),
+            "right" => Facings.Turn(body.Facing, 1),
+            "north" => Facing.North,
+            "east" => Facing.East,
+            "south" => Facing.South,
+            "west" => Facing.West,
+            _ => null,
+        };
+        if (resolved is not Facing direction)
+        {
+            return $"'{directionName}' is not a step direction (forward, back, left, right, north, east, south, west).";
+        }
+
+        if (speedMs is int ms && ms < 1)
+        {
+            return "speed_ms must be at least 1 ms.";
+        }
+
+        return StartStep(body, direction, "step", body.Facing, durationOverride: speedMs, checkLock: !ignoreLock);
+    }
+
+    /// <summary>Interrupts an actor's or body's interruptible timed action from a module script operation.</summary>
+    public string? InterruptFromScript(string? actorId, string? bodyId)
+    {
+        if (actorId is not null)
+        {
+            foreach (TacticalBody candidate in _bodies.Values)
+            {
+                if (ActorsOf(candidate).FirstOrDefault(a => a.Id.Equals(actorId, StringComparison.OrdinalIgnoreCase)) is Actor found)
+                {
+                    Interrupt(candidate, found.Id, "order", null);
+                    return null;
+                }
+            }
+
+            return $"there is no actor called '{actorId}' in this area.";
+        }
+
+        if (bodyId is not null)
+        {
+            if (Body(bodyId) is not TacticalBody body)
+            {
+                return $"there is no body called '{bodyId}' in this area.";
+            }
+
+            Interrupt(body, null, "order", null);
+            return null;
+        }
+
+        return "interrupt_action needs actor or body.";
     }
 
     /// <summary>Starts a turn of <paramref name="quarterTurns"/> (negative is left; 2 is around). A body that turns in 0 ms faces the new way at once.</summary>
@@ -319,18 +383,28 @@ internal sealed partial class TacticalWorld
 
         BodyPose intended = new(motion.X, motion.Y, Facings.Name(motion.Facing), motion.Slots);
         Facing direction = Direction(body, motion);
+        (int fromX, int fromY) = (body.X, body.Y);
         if (placement.Party)
         {
-            (int fromX, int fromY) = (body.X, body.Y);
             if (_context.StepParty(direction))
             {
                 (body.X, body.Y, body.Slots) = (motion.X, motion.Y, motion.Slots.ToList());
                 body.Facing = Campaign.Facing;
                 _context.Emit(new BodyArrivedFact(Area.QualifiedId, body.Id, placement.Name, motion.Kind, body.Pose, NowMs));
+                SyncParty();
+                if (!Over && _bodies.ContainsKey(body.Id))
+                {
+                    RaiseBodyMoved(body, placement, fromX, fromY, blocked: false, aheadCell: _context.Runner.Grid.Map(Area).StepFrom(body.X, body.Y, direction));
+                }
+
+                return;
             }
             else if (Campaign.Area == Area && (Campaign.X, Campaign.Y) == (fromX, fromY))
             {
                 _context.Emit(new BodyCancelledFact(Area.QualifiedId, body.Id, placement.Name, motion.Kind, body.Pose, intended, "blocked", NowMs));
+                SyncParty();
+                RaiseBodyMoved(body, placement, fromX, fromY, blocked: true, aheadCell: (motion.X, motion.Y));
+                return;
             }
 
             SyncParty();
@@ -340,12 +414,17 @@ internal sealed partial class TacticalWorld
         if (!_context.Runner.TacticalEdgeOpen(Area, body.X, body.Y, direction, party: false))
         {
             _context.Emit(new BodyCancelledFact(Area.QualifiedId, body.Id, placement.Name, motion.Kind, body.Pose, intended, "blocked", NowMs));
+            RaiseBodyMoved(body, placement, fromX, fromY, blocked: true, aheadCell: (motion.X, motion.Y));
             return;
         }
 
         (body.X, body.Y, body.Facing, body.Slots) = (motion.X, motion.Y, motion.Facing, motion.Slots.ToList());
         _context.Emit(new BodyArrivedFact(Area.QualifiedId, body.Id, placement.Name, motion.Kind, body.Pose, NowMs));
         _context.PressPlates(Area);
+        if (!Over && _bodies.ContainsKey(body.Id))
+        {
+            RaiseBodyMoved(body, placement, fromX, fromY, blocked: false, aheadCell: _context.Runner.Grid.Map(Area).StepFrom(body.X, body.Y, direction));
+        }
     }
 
     private void Cancel(TacticalBody body, string reason)
@@ -357,7 +436,46 @@ internal sealed partial class TacticalWorld
 
         body.Motion = null;
         BodyPose intended = new(motion.X, motion.Y, Facings.Name(motion.Facing), motion.Slots);
-        _context.Emit(new BodyCancelledFact(Area.QualifiedId, body.Id, PlacementOf(body).Name, motion.Kind, body.Pose, intended, reason, NowMs));
+        BodyPlacement placement = PlacementOf(body);
+        _context.Emit(new BodyCancelledFact(Area.QualifiedId, body.Id, placement.Name, motion.Kind, body.Pose, intended, reason, NowMs));
+        if (motion.Kind != "turn" && reason == "blocked")
+        {
+            RaiseBodyMoved(body, placement, body.X, body.Y, blocked: true, aheadCell: (motion.X, motion.Y));
+        }
+    }
+
+    private void RaiseBodyMoved(TacticalBody body, BodyPlacement placement, int fromX, int fromY, bool blocked, (int X, int Y) aheadCell)
+    {
+        string? contact = FindContactBody(body, placement.Faction, aheadCell.X, aheadCell.Y);
+        _context.Raise(Sdk.TacticsHooks.BodyMoved, new Sdk.BodyMovedRaised(
+            Area.QualifiedId,
+            body.Id,
+            placement.Party,
+            new Sdk.BoardPoint(fromX, fromY),
+            new Sdk.BoardPoint(body.X, body.Y),
+            Facings.Name(body.Facing),
+            blocked,
+            contact,
+            NowMs));
+    }
+
+    private string? FindContactBody(TacticalBody mover, string faction, int cellX, int cellY)
+    {
+        foreach (TacticalBody other in _bodies.Values)
+        {
+            if (other == mover || other.X != cellX || other.Y != cellY)
+            {
+                continue;
+            }
+
+            string otherFaction = PlacementOf(other).Faction;
+            if (otherFaction != faction && otherFaction != "neutral")
+            {
+                return other.Id;
+            }
+        }
+
+        return null;
     }
 
     private static Facing Direction(TacticalBody body, BodyMotion motion) =>

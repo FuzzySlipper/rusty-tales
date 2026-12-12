@@ -241,7 +241,10 @@ internal sealed partial class TacticalWorld
         _context.Emit(new MemberDownFact(Area.QualifiedId, body.Id, placement.Name, actor.Id, actor.Name, NowMs));
         string monster = actor.Member is null ? placement.Members.First(entry => entry.Id == actor.Id).Monster.QualifiedId : "";
         _context.Raise(TacticsHooks.MemberDown, new MemberDownRaised(Area.QualifiedId, body.Id, actor.Id, actor.Member is not null, monster, by?.Body.Id ?? "", by?.Id ?? "", NowMs));
-        if (ActorsOf(body).All(Down) && _bodies.ContainsKey(body.Id))
+        bool vitalDown = placement.Party
+            && actor.Member is Character fallen
+            && PartyFormation.PositionOf(_context.Runner, fallen)?.Vital == true;
+        if ((vitalDown || ActorsOf(body).All(Down)) && _bodies.ContainsKey(body.Id) && !Campaign.Ended)
         {
             if (placement.Party)
             {

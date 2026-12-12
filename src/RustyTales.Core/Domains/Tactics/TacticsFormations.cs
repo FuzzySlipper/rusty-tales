@@ -40,6 +40,7 @@ public static class TacticsFormations
                 new("label", new TextKind(), false, "What it is called in facts; the formation commands accept it in place of x,y where no other position has it. No rule reads it."),
                 new("roles", new ListKind(new TextKind()), false, "Named roles it carries (such as commander), for hooks and modules; the domain only reports them."),
                 new("fixed", new BooleanKind(), false, "Whoever holds it stays: a draft can't move them out or anyone in."),
+                new("vital", new BooleanKind(), false, "If true, this position's holder falling (becoming defeated/down) immediately triggers party defeat through the standard party.defeat hook and wipe pipeline."),
             ])), true, "Its positions, at most one at each coordinate. A coordinate with no position is a gap a blow passes through."),
             new("fill", new ListKind(CellKind), false, "The positions ([x, y]) members take, in party order, when they have none yet (default: as positions lists them)."),
             new("change", new ReferenceKind("timed_action"), false, "The timed action each moving member runs to re-form, in a tactical area: the new positions hold once every mover reaches its effect phase. Without it, or outside a tactical area, the party re-forms at once."),
@@ -220,7 +221,8 @@ public sealed record FormationShape(IDefinition Definition, string Name, IReadOn
                 at[1].GetInt32(),
                 entry.TryGetProperty("label", out JsonElement label) ? label.GetString() : null,
                 roles,
-                entry.TryGetProperty("fixed", out JsonElement fixedEl) && fixedEl.GetBoolean()));
+                entry.TryGetProperty("fixed", out JsonElement fixedEl) && fixedEl.GetBoolean(),
+                entry.TryGetProperty("vital", out JsonElement vitalEl) && vitalEl.GetBoolean()));
         }
 
         List<string> fill = json.TryGetProperty("fill", out JsonElement fillEl)

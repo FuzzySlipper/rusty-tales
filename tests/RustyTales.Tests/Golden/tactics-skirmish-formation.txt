@@ -10,7 +10,7 @@ Fields:
       Optional ID ("id" or "module:id") of another definition of the same type to inherit top-level fields from. Fields set here replace the parent's; set an optional field to null to remove it.
   name (required): text
       What the formation is called.
-  positions (required): array of object { at, label?, roles?, fixed? }
+  positions (required): array of object { at, label?, roles?, fixed?, vital? }
       Its positions, at most one at each coordinate. A coordinate with no position is a gap a blow passes through.
       at (required): array of exactly 2 of whole number
           Where it stands on the board: [x, y] in local coordinates (x to the right, y toward the rear; 0, 0 is the group's cell centre). The formation commands address it as x,y.
@@ -20,6 +20,8 @@ Fields:
           Named roles it carries (such as commander), for hooks and modules; the domain only reports them.
       fixed (optional): true or false
           Whoever holds it stays: a draft can't move them out or anyone in.
+      vital (optional): true or false
+          If true, this position's holder falling (becoming defeated/down) immediately triggers party defeat through the standard party.defeat hook and wipe pipeline.
   fill (optional): array of array of exactly 2 of whole number
       The positions ([x, y]) members take, in party order, when they have none yet (default: as positions lists them).
   change (optional): reference to a timed_action ("id" or "module:id")

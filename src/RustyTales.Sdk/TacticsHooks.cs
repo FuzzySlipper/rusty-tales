@@ -56,6 +56,58 @@ public static class TacticsHooks
             ("now_ms", ScriptArg.Of(raised.NowMs)),
         ]);
 
+    /// <summary>Raised when a tactical body completes a step/dodge or is halted by an obstacle or contact.</summary>
+    public static EventPoint<BodyMovedRaised> BodyMoved { get; } = new(
+        "tactics.body_moved",
+        "A tactical body completed a step or dodge, or was halted by an obstacle or contact.",
+        [
+            new("area", ExprType.Text, "The tactical area.", "area"),
+            new("body", ExprType.Text, "The body's ID in the area's tactics."),
+            new("party", ExprType.Boolean, "True for the party body."),
+            ScriptField.RecordOf("from", FormationHooks.Point, "The cell the step started from."),
+            ScriptField.RecordOf("to", FormationHooks.Point, "The cell the body now stands in."),
+            new("facing", ExprType.Text, "The body's facing (north, east, south, west)."),
+            new("blocked", ExprType.Boolean, "True when the step was halted/cancelled instead of arriving."),
+            new("contact_body", ExprType.Text, "ID of a non-allied body occupying the cell ahead along facing (or blocking the intended cell), or null.", Nullable: true),
+            new("now_ms", ExprType.Number, "Game clock time in milliseconds."),
+        ],
+        raised =>
+        [
+            ("area", ScriptArg.Of(raised.Area)),
+            ("body", ScriptArg.Of(raised.Body)),
+            ("party", ScriptArg.Of(raised.Party)),
+            ("from", FormationHooks.Arg(raised.From)),
+            ("to", FormationHooks.Arg(raised.To)),
+            ("facing", ScriptArg.Of(raised.Facing)),
+            ("blocked", ScriptArg.Of(raised.Blocked)),
+            ("contact_body", raised.ContactBody is string contact ? ScriptArg.Of(contact) : ScriptArg.Null),
+            ("now_ms", ScriptArg.Of(raised.NowMs)),
+        ]);
+
+    /// <summary>Raised when an actor's timed action completes its recovery or is interrupted.</summary>
+    public static EventPoint<ActionCompletedRaised> ActionCompleted { get; } = new(
+        "tactics.action_completed",
+        "An actor's timed action completed its recovery or was cut short (interrupted).",
+        [
+            new("area", ExprType.Text, "The tactical area.", "area"),
+            new("body", ExprType.Text, "The body the actor belongs to."),
+            new("actor", ExprType.Text, "The actor (party member name or body/member ID)."),
+            new("action", ExprType.Text, "The timed action (module:id).", "timed_action"),
+            new("outcome", ExprType.Text, "\"completed\" or \"interrupted\"."),
+            new("cause", ExprType.Text, "Interruption cause (action, knockback, event, order, item, down), or null when completed.", Nullable: true),
+            new("now_ms", ExprType.Number, "Game clock time in milliseconds."),
+        ],
+        raised =>
+        [
+            ("area", ScriptArg.Of(raised.Area)),
+            ("body", ScriptArg.Of(raised.Body)),
+            ("actor", ScriptArg.Of(raised.Actor)),
+            ("action", ScriptArg.Of(raised.Action)),
+            ("outcome", ScriptArg.Of(raised.Outcome)),
+            ("cause", raised.Cause is string cause ? ScriptArg.Of(cause) : ScriptArg.Null),
+            ("now_ms", ScriptArg.Of(raised.NowMs)),
+        ]);
+
     /// <summary>Whether a body may start a step, dodge or turn now (movement lock while re-forming, charging or immobilized).</summary>
     /// <remarks>Read-only: asked whenever a body tries to start a step, dodge or turn.</remarks>
     public static HookPoint<MayMoveQuery, MayMoveAnswer> MayMove { get; } = new(
@@ -358,3 +410,9 @@ public sealed record MemberDownRaised(string Area, string Body, string Member, b
 
 /// <summary>Body <paramref name="Body"/> of <paramref name="Faction"/> in <paramref name="Area"/> is defeated at <paramref name="NowMs"/>, with one monster per member.</summary>
 public sealed record BodyDefeatedRaised(string Area, string Body, string Faction, IReadOnlyList<string> Monsters, long NowMs);
+
+/// <summary>Body <paramref name="Body"/> completed a step or was halted at <paramref name="NowMs"/>.</summary>
+public sealed record BodyMovedRaised(string Area, string Body, bool Party, BoardPoint From, BoardPoint To, string Facing, bool Blocked, string? ContactBody, long NowMs);
+
+/// <summary>Actor <paramref name="Actor"/>'s timed action finished or was interrupted at <paramref name="NowMs"/>.</summary>
+public sealed record ActionCompletedRaised(string Area, string Body, string Actor, string Action, string Outcome, string? Cause, long NowMs);

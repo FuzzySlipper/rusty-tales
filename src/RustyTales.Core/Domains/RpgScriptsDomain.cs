@@ -3,6 +3,7 @@ using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
+using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Scripts;
 using RustyTales.Sdk;
 using RustyTales.Sdk.Scripts;
@@ -71,6 +72,15 @@ public sealed class RpgScriptsDomain : ITalesDomain
         ],
         """{ "op": "start_action", "actor": "Ada", "action": "rules:slash", "at": "rats" }""");
 
+    /// <summary><c>{ "op": "defeat_party", "reason": "The commander has fallen." }</c>.</summary>
+    public static DefinitionType DefeatPartyOp { get; } = new(
+        "defeat_party",
+        "Triggers the standard party defeat pipeline (party.defeat hook, wipe policy or campaign end, and party.defeated event), even when other members remain standing.",
+        [
+            new("reason", new TextKind(), false, "Optional narration emitted before party defeat triggers."),
+        ],
+        """{ "op": "defeat_party", "reason": "The commander has fallen." }""");
+
     public string Id => "rpg-scripts";
 
     public string Description => "The RPG's hook and event points (authored campaign events, combat behavior guards and ranks), operations definitions, and the script operations that act on the game: set_variable, run_operations, run_event and start_action.";
@@ -89,6 +99,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(RunEventOp, (context, json) => Refused(context.RunEvent(Text(json, "event")))));
         domain.ScriptOperation(new ScriptOperation(StartActionOp, (context, json) =>
             Refused(context.StartAction(Text(json, "actor"), Text(json, "action"), json.TryGetProperty("at", out JsonElement at) && at.ValueKind == JsonValueKind.String ? at.GetString() : null))));
+        domain.ScriptOperation(new ScriptOperation(DefeatPartyOp, ApplyDefeatParty));
         RpgScriptReads.Register(domain);
     }
 
@@ -125,5 +136,21 @@ public sealed class RpgScriptsDomain : ITalesDomain
             _ => throw new ScriptValueException($"set_variable gives {id} {given.GetRawText()}, but it is {ExprTypes.Name(expected)}"),
         };
         campaign.Runner.SetVariable(variable, value, campaign.FactSink);
+    }
+
+    private static void ApplyDefeatParty(DomainContext context, JsonElement json)
+    {
+        CampaignContext campaign = CampaignContext.Of(context);
+        if (campaign.Campaign.Ended)
+        {
+            return;
+        }
+
+        if (json.TryGetProperty("reason", out JsonElement reasonEl) && reasonEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(reasonEl.GetString()))
+        {
+            campaign.Emit(new TextFact(reasonEl.GetString()!));
+        }
+
+        campaign.DefeatParty();
     }
 }
