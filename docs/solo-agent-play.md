@@ -168,6 +168,52 @@ node scripts/tales-pi-agent.ts --seat sherpa --chars 2 --lead \
   --delegate-model lemonade-23/Inkling-2-Mini-UD-Q8_K_XL
 ```
 
+### Structured trace export & deterministic eval harness (`scripts/tales-eval.ts`, #11623)
+
+Pass `--trace-out <path.jsonl>` to `scripts/tales-pi-agent.ts` to emit an opt-in
+structured trajectory JSONL (`trace_header`, per-turn `trace_step` packets with
+`pinned_state_packet`, `active_goal`, `reasoning_or_plan`, `tool_call`,
+`commands`, `accepted`, `wallBump`, `outcome_delta`, and `escalation_label`,
+plus `trace_summary`) linked **1:1 by `sessionId` and `seq`** to Core's
+`.runtime/sessions/<session-id>.jsonl`:
+
+```bash
+# Run a reproducible held-out campaign eval (boots/stops its own rusty dev instance,
+# emits trace JSONL, checks 1:1 SessionRecorder seq alignment, verifies deterministic
+# replay, and prints a wiki-matching benchmark table)
+node scripts/tales-eval.ts run \
+  --campaign qfg-cover --seed 7 \
+  --model deepseek/deepseek-flash \
+  --verify-replay
+
+# Or run a multi-campaign held-out suite JSON:
+# { "runs": [
+#     { "label": "brit-s7", "campaign": "britannia-cover", "seed": 7, "model": "deepseek/deepseek-flash" },
+#     { "label": "qfg-s7",  "campaign": "qfg-cover",       "seed": 7, "model": "deepseek/deepseek-flash" },
+#     { "label": "crypt-s3","campaign": "sample-crypt",    "seed": 3, "model": "deepseek/deepseek-flash", "autoParty": true }
+# ] }
+node scripts/tales-eval.ts run --suite my-suite.json --verify-replay
+
+# Validate trace schema + 1:1 SessionRecorder seq alignment + deterministic replay
+node scripts/tales-eval.ts validate run.trace.jsonl --verify-replay
+
+# Export clean zero-scrubbing fine-tuning datasets for either track
+node scripts/tales-eval.ts export-sft run.trace.jsonl --out delegate-sft.jsonl --track delegate
+node scripts/tales-eval.ts export-sft run.trace.jsonl --out surrogate-sft.jsonl --track surrogate
+
+# Compare harness traces and raw SessionRecorder canary logs side-by-side
+node scripts/tales-eval.ts summary run.trace.jsonl .runtime/sessions/<canary>.jsonl --extended --verify-replay
+```
+
+#### Vanilla CLI canary policy
+
+Keep periodic blind runs on **vanilla `pi` + raw `bash` / `tales live`** (or
+raw external agents such as DSH / Claude / Codex) alongside embedded-harness
+runs, and compare both in `scripts/tales-eval.ts summary`. The embedded Pi
+harness layers strictly over `tales live` / `tales notes` and must never become
+a substitute for fixing real CLI syntax, refusal phrasing, or game UX friction
+surfaced by raw-CLI canaries.
+
 ---
 
 ## 2. Player-facing CLI surface

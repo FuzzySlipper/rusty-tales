@@ -42,11 +42,13 @@ import { registerPlaytestCompact } from "./pi-playtest-compact.ts";
 import {
   DEFAULT_DELEGATE_STOP_ON,
   MAX_MOVE_STEPS,
+  TRACE_SCHEMA_VERSION,
   type DelegateResult,
   type ParsedPlayOutput,
   type PlanState,
   type SemanticBoundary,
   type StateFingerprint,
+  type TraceStepRecord,
   applyPlanAction,
   buildDelegateTaskPrompt,
   buildStateFingerprint,
@@ -58,9 +60,11 @@ import {
   formatInReachSummary,
   formatJournalSummary,
   formatPinnedLiveState,
+  formatPlanInline,
   formatPlanSummary,
   injectPinnedStateIntoMessages,
   isDisallowedCheatCommand,
+  isWallBumpText,
   normalizeMoveDirection,
   parsePlayOutput,
   planFogSafePath,
@@ -192,7 +196,34 @@ function createTalesBridge() {
     return { ok: true, output };
   }
 
-  return { play, observe, act, notes, say, instance, seat, notesSession };
+  function history(tail = 1): {
+    ok: boolean;
+    sessionId: string | null;
+    logPath: string | null;
+    branch: number | null;
+    total: number;
+    lastSeq: number;
+  } {
+    const res = execTales(["live", "history", "--tail", String(tail), ...targetFlags(), "--json"]);
+    if (!res.ok || !res.json) {
+      return { ok: false, sessionId: null, logPath: null, branch: null, total: 0, lastSeq: 0 };
+    }
+    const hist = res.json.history ?? res.json;
+    const entries = Array.isArray(hist.entries) ? hist.entries : [];
+    const lastEntry = entries[entries.length - 1];
+    const total = typeof hist.total === "number" ? hist.total : 0;
+    const lastSeq = typeof lastEntry?.seq === "number" ? lastEntry.seq : total;
+    return {
+      ok: true,
+      sessionId: typeof hist.sessionId === "string" ? hist.sessionId : null,
+      logPath: typeof hist.logPath === "string" ? hist.logPath : null,
+      branch: typeof hist.branch === "number" ? hist.branch : null,
+      total,
+      lastSeq,
+    };
+  }
+
+  return { play, observe, act, notes, say, history, instance, seat, notesSession };
 }
 
 export default function talesHarness(pi: ExtensionAPI): void {
@@ -201,6 +232,9 @@ export default function talesHarness(pi: ExtensionAPI): void {
   const pruneObserveEnabled = process.env.TALES_HARNESS_PRUNE_OBSERVE !== "0";
   const planFile = (process.env.TALES_HARNESS_PLAN_FILE || "").trim();
   const interruptFile = (process.env.TALES_HARNESS_INTERRUPT_FILE || "").trim();
+  const traceFile = (process.env.TALES_HARNESS_TRACE_FILE || "").trim();
+  const delegateDirective = (process.env.TALES_DELEGATE_DIRECTIVE || "").trim();
+  const runGoal = (process.env.TALES_HARNESS_GOAL || "").trim();
   const delegateModel = (process.env.TALES_DELEGATE_MODEL || "").trim();
   const delegateMode = process.env.TALES_HARNESS_DELEGATE_MODE === "1";
   const delegateResultFile = (process.env.TALES_DELEGATE_RESULT_FILE || "").trim();
@@ -246,6 +280,174 @@ export default function talesHarness(pi: ExtensionAPI): void {
   let delegateConsecutiveRefusals = 0;
   const delegateCommands: string[] = [];
   let delegateFinished = false;
+  let latestAssistantReasoning: string | null = null;
+  let traceSessionId: string | null = null;
+  let traceBranch: number | null = null;
+
+  function countExistingTraceSteps(): number {
+    if (!traceFile) return 0;
+    try {
+      const content = fs.readFileSync(traceFile, "utf8");
+      let count = 0;
+      for (const line of content.split("\n")) {
+        if (line.includes('"type":"trace_step"')) count += 1;
+      }
+      return count;
+    } catch {
+      return 0;
+    }
+  }
+
+  function currentActiveGoal(): string | null {
+    if (delegateMode && delegateDirective) return delegateDirective;
+    const inlinePlan = formatPlanInline(planState);
+    if (inlinePlan) return inlinePlan;
+    if (runGoal) return runGoal;
+    return null;
+  }
+
+  function currentPosSnapshot(): { screen: string | null; area: string | null; pos: { x: number; y: number } | null } {
+    const obs = lastObsForPin;
+    const p = obs?.position ?? obs?.journal?.location ?? null;
+    const rawArea = p?.area ?? lastArea ?? null;
+    const area = typeof rawArea === "string" && rawArea.includes(":") ? rawArea.slice(rawArea.indexOf(":") + 1) : rawArea;
+    const pos = typeof p?.x === "number" && typeof p?.y === "number" ? { x: p.x, y: p.y } : null;
+    return {
+      screen: typeof obs?.screen === "string" ? obs.screen : lastScreen,
+      area,
+      pos,
+    };
+  }
+
+  interface TraceBeforeSnapshot {
+    pinnedState: string | null;
+    activeGoal: string | null;
+    reasoning: string | null;
+    screenBefore: string | null;
+    areaBefore: string | null;
+    posBefore: { x: number; y: number } | null;
+    seqBefore: number | null;
+  }
+
+  function captureTraceBefore(mutatesGame: boolean): TraceBeforeSnapshot | null {
+    if (!traceFile) return null;
+    if (!cachedPinnedState && pinStateEnabled) {
+      refreshPinnedLiveState();
+    }
+    const snap = currentPosSnapshot();
+    let seqBefore: number | null = null;
+    if (mutatesGame) {
+      const h = bridge.history(1);
+      if (h.ok) {
+        traceSessionId = h.sessionId ?? traceSessionId;
+        traceBranch = h.branch ?? traceBranch;
+        seqBefore = h.lastSeq;
+      }
+    }
+    return {
+      pinnedState: cachedPinnedState,
+      activeGoal: currentActiveGoal(),
+      reasoning: latestAssistantReasoning,
+      screenBefore: snap.screen,
+      areaBefore: snap.area,
+      posBefore: snap.pos,
+      seqBefore,
+    };
+  }
+
+  function appendTraceStep(
+    before: TraceBeforeSnapshot | null,
+    input: {
+      toolName: string;
+      toolArgs: Record<string, unknown>;
+      mutatesGame: boolean;
+      commands: string[];
+      accepted: boolean;
+      refusedCount: number;
+      wallBump: boolean;
+      outcomeDelta: string;
+      escalationLabel: string | null;
+    },
+  ): void {
+    if (!traceFile || !before) return;
+    const seqs: number[] = [];
+    if (input.mutatesGame && before.seqBefore !== null) {
+      const h = bridge.history(1);
+      if (h.ok) {
+        traceSessionId = h.sessionId ?? traceSessionId;
+        traceBranch = h.branch ?? traceBranch;
+        if (h.lastSeq > before.seqBefore) {
+          for (let s = before.seqBefore + 1; s <= h.lastSeq; s++) {
+            seqs.push(s);
+          }
+        }
+      }
+    }
+
+    const after = currentPosSnapshot();
+    const stepIndex = countExistingTraceSteps() + 1;
+    const rec: TraceStepRecord = {
+      schemaVersion: TRACE_SCHEMA_VERSION,
+      type: "trace_step",
+      stepIndex,
+      ts: new Date().toISOString(),
+      role: delegateMode ? "delegate" : "strategist",
+      sessionId: traceSessionId,
+      branch: traceBranch,
+      seqStart: seqs.length > 0 ? seqs[0] : null,
+      seqEnd: seqs.length > 0 ? seqs[seqs.length - 1] : null,
+      seqs,
+      pinned_state_packet: before.pinnedState,
+      active_goal: before.activeGoal,
+      reasoning_or_plan: before.reasoning,
+      tool_call: {
+        name: input.toolName,
+        args: input.toolArgs,
+      },
+      commands: input.commands,
+      accepted: input.accepted,
+      refusedCount: input.refusedCount,
+      wallBump: input.wallBump,
+      outcome_delta: input.outcomeDelta.slice(0, 2000),
+      escalation_label: input.escalationLabel,
+      screenBefore: before.screenBefore,
+      screenAfter: after.screen,
+      areaBefore: before.areaBefore,
+      areaAfter: after.area,
+      posBefore: before.posBefore,
+      posAfter: after.pos,
+    };
+
+    try {
+      fs.mkdirSync(path.dirname(traceFile), { recursive: true });
+      fs.appendFileSync(traceFile, JSON.stringify(rec) + "\n", "utf8");
+    } catch {
+      // ignore trace write errors so gameplay never fails
+    }
+  }
+
+  if (traceFile) {
+    pi.on("message_end", (event: any) => {
+      const msg = event?.message;
+      if (!msg || msg.role !== "assistant") return;
+      const content = msg.content;
+      if (typeof content === "string") {
+        latestAssistantReasoning = content.trim().slice(0, 1000) || null;
+        return;
+      }
+      if (Array.isArray(content)) {
+        const parts: string[] = [];
+        for (const block of content) {
+          if (block?.type === "thinking" && typeof block.thinking === "string" && block.thinking.trim()) {
+            parts.push(block.thinking.trim());
+          } else if (block?.type === "text" && typeof block.text === "string" && block.text.trim()) {
+            parts.push(block.text.trim());
+          }
+        }
+        latestAssistantReasoning = parts.length > 0 ? parts.join("\n").slice(0, 1000) : null;
+      }
+    });
+  }
 
   function writeDelegateResultFile(result: DelegateResult): void {
     if (!delegateResultFile) return;
@@ -276,8 +478,8 @@ export default function talesHarness(pi: ExtensionAPI): void {
     accepted: boolean,
     commands: string[],
     lastHazardDamage: boolean,
-  ): string | null {
-    if (!delegateMode || delegateFinished) return null;
+  ): { guardNotice: string | null; escalationReason: string | null } {
+    if (!delegateMode || delegateFinished) return { guardNotice: null, escalationReason: null };
     delegateSteps += Math.max(0, stepsDelta);
     for (const c of commands) {
       if (c) delegateCommands.push(c);
@@ -321,9 +523,12 @@ export default function talesHarness(pi: ExtensionAPI): void {
         ...snapshotFinalDelegateMeta(),
       };
       writeDelegateResultFile(result);
-      return `[HARNESS GUARD TRIGGERED: ${guard.reason} — ${guard.detail || "returning control to strategist"}. Stop immediately.]`;
+      return {
+        guardNotice: `[HARNESS GUARD TRIGGERED: ${guard.reason} — ${guard.detail || "returning control to strategist"}. Stop immediately.]`,
+        escalationReason: guard.reason,
+      };
     }
-    return null;
+    return { guardNotice: null, escalationReason: null };
   }
 
   function delegateShortCircuitError() {
@@ -514,8 +719,20 @@ export default function talesHarness(pi: ExtensionAPI): void {
 
       const prevArea = lastArea;
       const prevScreen = lastScreen;
+      const traceBefore = captureTraceBefore(true);
       const res = bridge.play(command);
       if (!res.ok) {
+        appendTraceStep(traceBefore, {
+          toolName: "tales_play",
+          toolArgs: { command },
+          mutatesGame: true,
+          commands: [command],
+          accepted: false,
+          refusedCount: 1,
+          wallBump: isWallBumpText(res.error, command),
+          outcomeDelta: res.error || "tales live play failed.",
+          escalationLabel: null,
+        });
         return {
           isError: true,
           content: [{ type: "text", text: res.error || "tales live play failed." }],
@@ -528,9 +745,20 @@ export default function talesHarness(pi: ExtensionAPI): void {
       if (parsed.screen !== "other") lastScreen = parsed.screen;
 
       const delta = buildPostActionDelta(parsed, prevArea, prevScreen);
-      const guardNotice = recordDelegateStep(1, !parsed.refused, [command], parsed.hazardDamage);
+      const { guardNotice, escalationReason } = recordDelegateStep(1, !parsed.refused, [command], parsed.hazardDamage);
       if (guardNotice) delta.push(guardNotice);
       const text = delta.length > 0 ? `${res.output}\n\n${delta.join("\n")}` : res.output;
+      appendTraceStep(traceBefore, {
+        toolName: "tales_play",
+        toolArgs: { command },
+        mutatesGame: true,
+        commands: [command],
+        accepted: !parsed.refused,
+        refusedCount: parsed.refused ? 1 : 0,
+        wallBump: parsed.refused && isWallBumpText(res.output, command),
+        outcomeDelta: text,
+        escalationLabel: escalationReason ?? (parsed.ended ? "ended" : null),
+      });
       return {
         content: [{ type: "text", text }],
         details: {
@@ -597,6 +825,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
 
       const prevArea = lastArea;
       const prevScreen = lastScreen;
+      const traceBefore = captureTraceBefore(true);
       const startInterruptStamp = delegateMode && delegateStartInterruptStamp
         ? delegateStartInterruptStamp
         : readInterruptStamp();
@@ -614,6 +843,17 @@ export default function talesHarness(pi: ExtensionAPI): void {
       }
 
       if (outcome.stoppedReason === "error") {
+        appendTraceStep(traceBefore, {
+          toolName: "tales_move_steps",
+          toolArgs: { directions: dirsToRun },
+          mutatesGame: true,
+          commands: outcome.steps.map((s) => s.direction),
+          accepted: false,
+          refusedCount: 1,
+          wallBump: false,
+          outcomeDelta: outcome.errorMessage || "Movement sequence failed.",
+          escalationLabel: null,
+        });
         return {
           isError: true,
           content: [{ type: "text", text: outcome.errorMessage || "Movement sequence failed." }],
@@ -638,7 +878,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
         }
       }
 
-      const guardNotice = recordDelegateStep(
+      const { guardNotice, escalationReason } = recordDelegateStep(
         Math.max(1, outcome.attempted),
         outcome.stoppedReason !== "refused",
         outcome.steps.map((s) => s.direction),
@@ -649,8 +889,33 @@ export default function talesHarness(pi: ExtensionAPI): void {
         lines.push(guardNotice);
       }
 
+      const outText = lines.join("\n");
+      appendTraceStep(traceBefore, {
+        toolName: "tales_move_steps",
+        toolArgs: { directions: dirsToRun },
+        mutatesGame: true,
+        commands: outcome.steps.map((s) => s.direction),
+        accepted: outcome.stoppedReason !== "refused",
+        refusedCount: outcome.stoppedReason === "refused" ? 1 : 0,
+        wallBump: outcome.stoppedReason === "refused" && isWallBumpText(lastStep?.rawOutput, lastStep?.direction),
+        outcomeDelta: outText,
+        escalationLabel:
+          escalationReason ??
+          (outcome.stoppedReason === "combat_started"
+            ? "combat"
+            : outcome.stoppedReason === "area_transition"
+              ? "area_transition"
+              : outcome.stoppedReason === "hazard_damage"
+                ? "hazard_damage"
+                : outcome.stoppedReason === "human_interrupt"
+                  ? "human_interrupt"
+                  : outcome.stoppedReason === "ended"
+                    ? "ended"
+                    : null),
+      });
+
       return {
-        content: [{ type: "text", text: lines.join("\n") }],
+        content: [{ type: "text", text: outText }],
         details: {
           completed: outcome.completed,
           attempted: outcome.attempted,
@@ -716,6 +981,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
       }
 
       const maxPathSteps = delegateMode ? Math.max(1, delegateMaxSteps - delegateSteps) : 64;
+      const traceBefore = captureTraceBefore(true);
       const planned = planFogSafePath(obs.terrainMap, obs.actors, targetX, targetY, {
         adjacent,
         allowHazards,
@@ -723,8 +989,19 @@ export default function talesHarness(pi: ExtensionAPI): void {
       });
 
       if (!planned.ok) {
-        const guardNotice = recordDelegateStep(0, false, [], false);
+        const { guardNotice, escalationReason } = recordDelegateStep(0, false, [], false);
         const msg = guardNotice ? `${planned.error}\n\n${guardNotice}` : planned.error || "No fog-safe path found.";
+        appendTraceStep(traceBefore, {
+          toolName: "tales_walk_to",
+          toolArgs: { x: targetX, y: targetY, adjacent, allow_hazards: allowHazards },
+          mutatesGame: false,
+          commands: [],
+          accepted: false,
+          refusedCount: 0,
+          wallBump: false,
+          outcomeDelta: msg,
+          escalationLabel: escalationReason,
+        });
         return {
           isError: true,
           content: [{ type: "text", text: msg }],
@@ -734,13 +1011,20 @@ export default function talesHarness(pi: ExtensionAPI): void {
 
       if (planned.directions.length === 0) {
         const pos = planned.targetReached ?? { x: targetX, y: targetY };
+        const alreadyMsg = `Already ${adjacent ? "adjacent to" : "at"} [${targetX}, ${targetY}] (party at [${pos.x}, ${pos.y}], 0 steps needed).`;
+        appendTraceStep(traceBefore, {
+          toolName: "tales_walk_to",
+          toolArgs: { x: targetX, y: targetY, adjacent, allow_hazards: allowHazards },
+          mutatesGame: false,
+          commands: [],
+          accepted: true,
+          refusedCount: 0,
+          wallBump: false,
+          outcomeDelta: alreadyMsg,
+          escalationLabel: null,
+        });
         return {
-          content: [
-            {
-              type: "text",
-              text: `Already ${adjacent ? "adjacent to" : "at"} [${targetX}, ${targetY}] (party at [${pos.x}, ${pos.y}], 0 steps needed).`,
-            },
-          ],
+          content: [{ type: "text", text: alreadyMsg }],
           details: { ok: true, completed: 0, planned: 0, stoppedReason: "completed", x: pos.x, y: pos.y },
         };
       }
@@ -765,6 +1049,17 @@ export default function talesHarness(pi: ExtensionAPI): void {
       }
 
       if (outcome.stoppedReason === "error") {
+        appendTraceStep(traceBefore, {
+          toolName: "tales_walk_to",
+          toolArgs: { x: targetX, y: targetY, adjacent, allow_hazards: allowHazards },
+          mutatesGame: true,
+          commands: outcome.steps.map((s) => s.direction),
+          accepted: false,
+          refusedCount: 1,
+          wallBump: false,
+          outcomeDelta: outcome.errorMessage || "Walk sequence failed.",
+          escalationLabel: null,
+        });
         return {
           isError: true,
           content: [{ type: "text", text: outcome.errorMessage || "Walk sequence failed." }],
@@ -792,7 +1087,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
         }
       }
 
-      const guardNotice = recordDelegateStep(
+      const { guardNotice, escalationReason } = recordDelegateStep(
         Math.max(1, outcome.attempted),
         outcome.stoppedReason !== "refused",
         outcome.steps.map((s) => s.direction),
@@ -803,8 +1098,33 @@ export default function talesHarness(pi: ExtensionAPI): void {
         lines.push(guardNotice);
       }
 
+      const outText = lines.join("\n");
+      appendTraceStep(traceBefore, {
+        toolName: "tales_walk_to",
+        toolArgs: { x: targetX, y: targetY, adjacent, allow_hazards: allowHazards },
+        mutatesGame: true,
+        commands: outcome.steps.map((s) => s.direction),
+        accepted: outcome.stoppedReason !== "refused",
+        refusedCount: outcome.stoppedReason === "refused" ? 1 : 0,
+        wallBump: outcome.stoppedReason === "refused" && isWallBumpText(lastStep?.rawOutput, lastStep?.direction),
+        outcomeDelta: outText,
+        escalationLabel:
+          escalationReason ??
+          (outcome.stoppedReason === "combat_started"
+            ? "combat"
+            : outcome.stoppedReason === "area_transition"
+              ? "area_transition"
+              : outcome.stoppedReason === "hazard_damage"
+                ? "hazard_damage"
+                : outcome.stoppedReason === "human_interrupt"
+                  ? "human_interrupt"
+                  : outcome.stoppedReason === "ended"
+                    ? "ended"
+                    : null),
+      });
+
       return {
-        content: [{ type: "text", text: lines.join("\n") }],
+        content: [{ type: "text", text: outText }],
         details: {
           ok: true,
           completed: outcome.completed,
@@ -933,10 +1253,22 @@ export default function talesHarness(pi: ExtensionAPI): void {
           details: { ok: false },
         };
       }
+      const traceBefore = captureTraceBefore(true);
       const res = bridge.act(params.payload);
       if (!res.ok) {
-        const guardNotice = recordDelegateStep(1, false, [`act:${String(params.payload.action || "?")}`], false);
+        const { guardNotice, escalationReason } = recordDelegateStep(1, false, [`act:${String(params.payload.action || "?")}`], false);
         const errMsg = guardNotice ? `${res.error || "tales live act failed."}\n\n${guardNotice}` : res.error || "tales live act failed.";
+        appendTraceStep(traceBefore, {
+          toolName: "tales_act",
+          toolArgs: { payload: params.payload },
+          mutatesGame: true,
+          commands: [`act:${String(params.payload.action || "?")}`],
+          accepted: false,
+          refusedCount: 1,
+          wallBump: false,
+          outcomeDelta: errMsg,
+          escalationLabel: escalationReason,
+        });
         return {
           isError: true,
           content: [{ type: "text", text: errMsg }],
@@ -950,10 +1282,22 @@ export default function talesHarness(pi: ExtensionAPI): void {
         refreshPinnedLiveState();
       }
       const accepted = res.result?.accepted !== false;
-      const guardNotice = recordDelegateStep(1, accepted, [`act:${String(params.payload.action || "?")}`], false);
+      const { guardNotice, escalationReason } = recordDelegateStep(1, accepted, [`act:${String(params.payload.action || "?")}`], false);
       const out = JSON.stringify(res.result, null, 2);
+      const outText = guardNotice ? `${out}\n\n${guardNotice}` : out;
+      appendTraceStep(traceBefore, {
+        toolName: "tales_act",
+        toolArgs: { payload: params.payload },
+        mutatesGame: true,
+        commands: [`act:${String(params.payload.action || "?")}`],
+        accepted,
+        refusedCount: accepted ? 0 : 1,
+        wallBump: false,
+        outcomeDelta: outText,
+        escalationLabel: escalationReason,
+      });
       return {
-        content: [{ type: "text", text: guardNotice ? `${out}\n\n${guardNotice}` : out }],
+        content: [{ type: "text", text: outText }],
         details: { ok: true, screen: res.result?.screen ?? null },
       };
     },
@@ -1075,6 +1419,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
       note: Type.Optional(Type.String({ description: "Optional short status note for `update`." })),
     }),
     async execute(_toolCallId, params) {
+      const traceBefore = params.op !== "get" ? captureTraceBefore(false) : null;
       const applied = applyPlanAction(planState, params as any);
       if (applied.error) {
         return {
@@ -1088,8 +1433,22 @@ export default function talesHarness(pi: ExtensionAPI): void {
       if (pinStateEnabled && lastObsForPin) {
         cachedPinnedState = formatPinnedLiveState(lastObsForPin, lastObsForPin.journal, planState);
       }
+      const summaryText = formatPlanSummary(planState);
+      if (traceBefore) {
+        appendTraceStep(traceBefore, {
+          toolName: "tales_plan",
+          toolArgs: params as Record<string, unknown>,
+          mutatesGame: false,
+          commands: [],
+          accepted: true,
+          refusedCount: 0,
+          wallBump: false,
+          outcomeDelta: summaryText,
+          escalationLabel: null,
+        });
+      }
       return {
-        content: [{ type: "text", text: formatPlanSummary(planState) }],
+        content: [{ type: "text", text: summaryText }],
         details: { ok: true, plan: planState },
       };
     },
@@ -1113,14 +1472,37 @@ export default function talesHarness(pi: ExtensionAPI): void {
           details: { ok: false },
         };
       }
+      const traceBefore = captureTraceBefore(true);
       const res = bridge.say(msg);
       if (!res.ok) {
+        appendTraceStep(traceBefore, {
+          toolName: "tales_say",
+          toolArgs: { message: msg },
+          mutatesGame: true,
+          commands: [`say ${msg}`],
+          accepted: false,
+          refusedCount: 1,
+          wallBump: false,
+          outcomeDelta: res.error || "tales_say failed.",
+          escalationLabel: null,
+        });
         return {
           isError: true,
           content: [{ type: "text", text: res.error || "tales_say failed." }],
           details: { ok: false },
         };
       }
+      appendTraceStep(traceBefore, {
+        toolName: "tales_say",
+        toolArgs: { message: msg },
+        mutatesGame: true,
+        commands: [`say ${msg}`],
+        accepted: true,
+        refusedCount: 0,
+        wallBump: false,
+        outcomeDelta: `Said: "${msg}"`,
+        escalationLabel: null,
+      });
       return {
         content: [{ type: "text", text: `Said: "${msg}"` }],
         details: { ok: true, message: msg },
@@ -1144,6 +1526,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
         ),
       }),
       async execute(_toolCallId, params) {
+        const traceBefore = captureTraceBefore(false);
         refreshPinnedLiveState();
         const status = params.status === "done" ? "done" : "escalated";
         const reason = (params.reason || (status === "done" ? "completed" : "delegate_escalated")).trim();
@@ -1160,8 +1543,20 @@ export default function talesHarness(pi: ExtensionAPI): void {
         };
         delegateFinished = true;
         writeDelegateResultFile(result);
+        const outText = `Delegation closed (${status}: ${reason}). Stop issuing tool calls.`;
+        appendTraceStep(traceBefore, {
+          toolName: "delegate_finish",
+          toolArgs: { status: params.status, summary, reason },
+          mutatesGame: false,
+          commands: [],
+          accepted: true,
+          refusedCount: 0,
+          wallBump: false,
+          outcomeDelta: outText,
+          escalationLabel: status === "done" ? "delegate_done" : reason,
+        });
         return {
-          content: [{ type: "text", text: `Delegation closed (${status}: ${reason}). Stop issuing tool calls.` }],
+          content: [{ type: "text", text: outText }],
           details: result,
         };
       },
@@ -1216,6 +1611,7 @@ export default function talesHarness(pi: ExtensionAPI): void {
           : [...DEFAULT_DELEGATE_STOP_ON];
 
         const beforeObs = refreshPinnedLiveState() ?? bridge.observe("position,journal").observation ?? null;
+        const traceBefore = captureTraceBefore(false);
         const rawArea = beforeObs?.position?.area ?? beforeObs?.journal?.location?.area ?? lastArea ?? "";
         const initialArea = typeof rawArea === "string" && rawArea.includes(":")
           ? rawArea.slice(rawArea.indexOf(":") + 1)
@@ -1254,6 +1650,8 @@ export default function talesHarness(pi: ExtensionAPI): void {
           TALES_DELEGATE_RESULT_FILE: resultFile,
           TALES_DELEGATE_INITIAL_AREA: initialArea,
           TALES_DELEGATE_INTERRUPT_STAMP: startInterruptStamp,
+          TALES_DELEGATE_DIRECTIVE: directive,
+          ...(traceFile ? { TALES_HARNESS_TRACE_FILE: traceFile } : {}),
         };
 
         const childArgs = [
@@ -1494,6 +1892,17 @@ export default function talesHarness(pi: ExtensionAPI): void {
         // Refresh strategist's pinned [LIVE GAME STATE] after the delegate hands control back.
         refreshPinnedLiveState();
         const reportText = formatDelegateReport(result);
+        appendTraceStep(traceBefore, {
+          toolName: "tales_delegate",
+          toolArgs: { directive, max_steps: maxSteps, stop_on: stopOnList, low_hp_pct: lowHpPct },
+          mutatesGame: false,
+          commands: [],
+          accepted: result.status !== "error",
+          refusedCount: 0,
+          wallBump: false,
+          outcomeDelta: reportText,
+          escalationLabel: result.status === "done" ? "delegate_done" : result.reason,
+        });
         return {
           content: [{ type: "text", text: reportText }],
           details: result,

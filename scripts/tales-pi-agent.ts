@@ -30,6 +30,9 @@ import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 import {
+  TRACE_SCHEMA_VERSION,
+  type TraceHeaderRecord,
+  type TraceSummaryRecord,
   type WakeEvent,
   classifyWakeAction,
   formatWakePrompt,
@@ -55,6 +58,7 @@ interface RunnerOptions {
   promptFile: string;
   interviewPath: string;
   sessionFile: string;
+  traceOut: string;
   compactTokens: number;
   hardCompactTokens: number;
   pinState: boolean;
@@ -92,6 +96,7 @@ Options:
   --prompt-file <path>          Read full initial prompt from a file (solo mode)
   --interview <path>            Required exit interview Markdown path (solo mode)
   --session <path>              Persist Pi session JSONL to this path (default: --no-session)
+  --trace-out <path.jsonl>      Write structured Slice 5 training/eval trace JSONL aligned 1:1 with SessionRecorder seqs
   --compact-tokens <n>          Soft compaction threshold (default: 36000)
   --hard-compact-tokens <n>     Hard LLM compaction safety valve (default: 60000)
   --no-pin                      Disable Slice 2 pinned [LIVE GAME STATE]
@@ -117,6 +122,7 @@ function parseCliArgs(argv: string[]): RunnerOptions | null {
   let promptFile = "";
   let interviewPath = "";
   let sessionFile = "";
+  let traceOut = process.env.TALES_HARNESS_TRACE_FILE || "";
   let compactTokens = 36000;
   let hardCompactTokens = 60000;
   let pinState = true;
@@ -166,6 +172,8 @@ function parseCliArgs(argv: string[]): RunnerOptions | null {
       interviewPath = takeValue(arg, i++);
     } else if (arg === "--session") {
       sessionFile = takeValue(arg, i++);
+    } else if (arg === "--trace-out") {
+      traceOut = takeValue(arg, i++);
     } else if (arg === "--compact-tokens") {
       compactTokens = Number(takeValue(arg, i++));
     } else if (arg === "--hard-compact-tokens") {
@@ -218,6 +226,7 @@ function parseCliArgs(argv: string[]): RunnerOptions | null {
     promptFile: promptFile.trim(),
     interviewPath: interviewPath.trim(),
     sessionFile: sessionFile.trim(),
+    traceOut: traceOut.trim(),
     compactTokens: Number.isFinite(compactTokens) && compactTokens > 0 ? Math.floor(compactTokens) : 36000,
     hardCompactTokens: Number.isFinite(hardCompactTokens) && hardCompactTokens > 0 ? Math.floor(hardCompactTokens) : 60000,
     pinState,
@@ -239,6 +248,7 @@ class PiRpcSession {
   private busy = false;
   private settledWaiters: Array<() => void> = [];
   private lastAssistantText = "";
+  private compactions = 0;
   private readonly log: (msg: string) => void;
 
   constructor(log: (msg: string) => void) {
@@ -251,6 +261,10 @@ class PiRpcSession {
 
   get lastText(): string {
     return this.lastAssistantText;
+  }
+
+  get compactionCount(): number {
+    return this.compactions;
   }
 
   start(args: string[], env: Record<string, string>, cwd: string): Promise<void> {
@@ -323,8 +337,16 @@ class PiRpcSession {
 
     if (msg.type === "tool_execution_start") {
       const name = msg.toolName || "?";
+      if (name === "playtest_compact") {
+        this.compactions += 1;
+      }
       const brief = msg.args ? JSON.stringify(msg.args).slice(0, 120) : "";
       this.log(`[tool] ${name}(${brief})`);
+      return;
+    }
+
+    if (msg.type === "auto_compaction_end" && msg.aborted !== true) {
+      this.compactions += 1;
       return;
     }
 
@@ -640,6 +662,87 @@ async function runSeatMode(
   }
 }
 
+function queryLiveSessionMeta(
+  opts: RunnerOptions,
+): { sessionId: string | null; logPath: string | null; campaign: string | null; seed: string | null; ended: boolean; peakProgress: string } {
+  const target = buildTargetFlags(opts);
+  let sessionId: string | null = null;
+  let logPath: string | null = null;
+  let campaign: string | null = null;
+  let seed: string | null = null;
+  let ended = false;
+  let peakProgress = "";
+
+  const hist = runTalesSync(opts.talesBin, ["live", "history", "--tail", "1", ...target, "--json"]);
+  if (hist.ok && hist.stdout.trim()) {
+    try {
+      const parsed = JSON.parse(hist.stdout);
+      const h = parsed.history ?? parsed;
+      if (typeof h.sessionId === "string") sessionId = h.sessionId;
+      if (typeof h.logPath === "string") logPath = h.logPath;
+    } catch {
+      // ignore
+    }
+  }
+
+  if (logPath && fs.existsSync(logPath)) {
+    try {
+      const firstLine = fs.readFileSync(logPath, "utf8").split("\n")[0];
+      if (firstLine) {
+        const sess = JSON.parse(firstLine);
+        if (typeof sess.campaignId === "string") campaign = sess.campaignId;
+        if (sess.seed !== undefined && sess.seed !== null) seed = String(sess.seed);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const obs = runTalesSync(opts.talesBin, ["live", "observe", "--section", "position,journal,hud", ...target, "--json"]);
+  if (obs.ok && obs.stdout.trim()) {
+    try {
+      const parsed = JSON.parse(obs.stdout);
+      const o = parsed.observation ?? parsed;
+      const j = o?.journal;
+      ended = Boolean(o?.ended ?? j?.location?.ended);
+      if (!campaign && typeof j?.campaign === "string") campaign = j.campaign;
+      const loc = o?.position ?? j?.location;
+      const areaName = loc?.name || loc?.area || "";
+      const posStr = typeof loc?.x === "number" && typeof loc?.y === "number" ? `[${loc.x},${loc.y}]` : "";
+      const completed = Array.isArray(j?.completedQuests) ? j.completedQuests.length : 0;
+      const active = Array.isArray(j?.activeQuests) ? j.activeQuests.length : 0;
+      const hud = Array.isArray(j?.hud)
+        ? j.hud
+            .filter((h: any) => !["time_of_day", "moongate_phase", "transport_mode"].includes(String(h?.id || "").toLowerCase()))
+            .map((h: any) => `${h.label}: ${h.value}`)
+            .slice(0, 4)
+        : [];
+      const parts = [
+        ended ? "FULL CLEAR (`ended: true`)" : null,
+        areaName ? `${areaName} ${posStr}`.trim() : null,
+        completed > 0 || active > 0 ? `quests ${completed}/${completed + active}` : null,
+        ...hud,
+      ].filter(Boolean);
+      peakProgress = parts.join(", ");
+    } catch {
+      // ignore
+    }
+  }
+
+  return { sessionId, logPath, campaign, seed, ended, peakProgress };
+}
+
+function writeTraceLine(traceOut: string, record: TraceHeaderRecord | TraceSummaryRecord, overwrite = false): void {
+  if (!traceOut) return;
+  fs.mkdirSync(path.dirname(path.resolve(traceOut)), { recursive: true });
+  const line = JSON.stringify(record) + "\n";
+  if (overwrite) {
+    fs.writeFileSync(traceOut, line, "utf8");
+  } else {
+    fs.appendFileSync(traceOut, line, "utf8");
+  }
+}
+
 async function main(): Promise<void> {
   let opts: RunnerOptions | null;
   try {
@@ -715,8 +818,40 @@ async function main(): Promise<void> {
     TALES_HARNESS_SEMANTIC_COMPACT: opts.semanticCompact ? "1" : "0",
     TALES_HARNESS_PLAN_FILE: planFile,
     TALES_HARNESS_INTERRUPT_FILE: interruptFile,
+    ...(opts.goal ? { TALES_HARNESS_GOAL: opts.goal } : {}),
+    ...(opts.traceOut ? { TALES_HARNESS_TRACE_FILE: path.resolve(opts.traceOut) } : {}),
     ...(opts.delegateModel ? { TALES_DELEGATE_MODEL: opts.delegateModel } : {}),
   };
+
+  const startedAtMs = Date.now();
+  if (opts.traceOut) {
+    const startMeta = queryLiveSessionMeta(opts);
+    const harnessFlags = [
+      "pi-tales-harness",
+      opts.pinState ? "pin" : null,
+      opts.pruneObserve ? "prune" : null,
+      opts.semanticCompact ? "semantic" : null,
+    ]
+      .filter(Boolean)
+      .join("+");
+    const header: TraceHeaderRecord = {
+      schemaVersion: TRACE_SCHEMA_VERSION,
+      type: "trace_header",
+      ts: new Date(startedAtMs).toISOString(),
+      sessionId: startMeta.sessionId,
+      sessionLogPath: startMeta.logPath,
+      campaign: startMeta.campaign,
+      seed: startMeta.seed,
+      model: opts.model,
+      delegateModel: opts.delegateModel || null,
+      harness: harnessFlags,
+      mode: opts.mode,
+      seat: opts.seat || null,
+      goal: opts.goal || null,
+    };
+    writeTraceLine(opts.traceOut, header, true);
+    log(`[tales-pi-agent] tracing structured trajectory -> ${path.resolve(opts.traceOut)}`);
+  }
 
   const rpc = new PiRpcSession(log);
   try {
@@ -734,6 +869,34 @@ async function main(): Promise<void> {
     const stats = await rpc.getStats();
     if (stats) {
       log(`[tales-pi-agent] session stats: ${JSON.stringify(stats)}`);
+    }
+
+    if (opts.traceOut) {
+      const endMeta = queryLiveSessionMeta(opts);
+      const runtimeSec = Math.round((Date.now() - startedAtMs) / 1000);
+      const tok = stats?.tokens
+        ? {
+            input: Number(stats.tokens.input || 0),
+            output: Number(stats.tokens.output || 0),
+            cacheRead: Number(stats.tokens.cacheRead || 0),
+            cacheWrite: Number(stats.tokens.cacheWrite || 0),
+            total: Number(stats.tokens.total || 0),
+          }
+        : null;
+      const summary: TraceSummaryRecord = {
+        schemaVersion: TRACE_SCHEMA_VERSION,
+        type: "trace_summary",
+        ts: new Date().toISOString(),
+        sessionId: endMeta.sessionId,
+        sessionLogPath: endMeta.logPath,
+        runtimeSec,
+        ended: endMeta.ended,
+        compactions: rpc.compactionCount,
+        peakProgress: endMeta.peakProgress || (endMeta.ended ? "FULL CLEAR" : "stopped"),
+        tokens: tok,
+        costUsd: typeof stats?.cost === "number" ? stats.cost : null,
+      };
+      writeTraceLine(opts.traceOut, summary, false);
     }
   } finally {
     await rpc.stop();

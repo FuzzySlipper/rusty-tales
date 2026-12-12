@@ -1572,3 +1572,634 @@ export function formatDelegateReport(report: DelegateResult): string {
   ];
   return lines.join("\n");
 }
+
+// ---------------------------------------------------------------------------
+// Slice 5 (#11623): Structured trace schema, alignment, SFT export & evals
+// ---------------------------------------------------------------------------
+
+export const TRACE_SCHEMA_VERSION = 1;
+
+export interface TraceHeaderRecord {
+  schemaVersion: number;
+  type: "trace_header";
+  ts: string;
+  sessionId: string | null;
+  sessionLogPath: string | null;
+  campaign: string | null;
+  seed: string | null;
+  model: string;
+  delegateModel?: string | null;
+  harness: string;
+  mode: "solo" | "seat" | "delegate";
+  seat?: string | null;
+  goal?: string | null;
+}
+
+export interface TraceStepRecord {
+  schemaVersion: number;
+  type: "trace_step";
+  stepIndex: number;
+  ts: string;
+  role: "strategist" | "delegate";
+  sessionId: string | null;
+  branch: number | null;
+  seqStart: number | null;
+  seqEnd: number | null;
+  seqs: number[];
+  pinned_state_packet: string | null;
+  active_goal: string | null;
+  reasoning_or_plan: string | null;
+  tool_call: {
+    name: string;
+    args: Record<string, unknown>;
+  };
+  commands: string[];
+  accepted: boolean;
+  refusedCount: number;
+  wallBump: boolean;
+  outcome_delta: string;
+  escalation_label: string | null;
+  screenBefore: string | null;
+  screenAfter: string | null;
+  areaBefore: string | null;
+  areaAfter: string | null;
+  posBefore: { x: number; y: number } | null;
+  posAfter: { x: number; y: number } | null;
+}
+
+export interface TraceSummaryRecord {
+  schemaVersion: number;
+  type: "trace_summary";
+  ts: string;
+  sessionId: string | null;
+  sessionLogPath: string | null;
+  runtimeSec: number;
+  ended: boolean;
+  compactions: number;
+  peakProgress: string;
+  tokens?: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+    total: number;
+  } | null;
+  costUsd?: number | null;
+}
+
+export type TraceRecord = TraceHeaderRecord | TraceStepRecord | TraceSummaryRecord;
+
+export interface SessionRecorderHeader {
+  type: "session";
+  format?: number;
+  sessionId?: string;
+  campaignId?: string;
+  campaignName?: string;
+  seed?: string;
+}
+
+export interface SessionRecorderCommand {
+  type: "command";
+  seq: number;
+  branch: number;
+  ts?: string;
+  screen?: string;
+  seat?: string;
+  source?: string;
+  action?: string;
+  payload?: Record<string, unknown>;
+  script?: string[];
+  accepted?: boolean;
+  message?: string | null;
+  area?: string | null;
+  x?: number | null;
+  y?: number | null;
+  facing?: string | null;
+  elapsedSteps?: number;
+}
+
+export type SessionRecorderEntry = SessionRecorderHeader | SessionRecorderCommand;
+
+const WALL_BUMP_RE = /\b(blocks?\s+the\s+way|way\s+\w+\s+is\s+blocked|wall\s+blocks|cannot\s+move|can't\s+move|blocked\s+by|impassable)\b/i;
+
+export function isWallBumpText(text: string | null | undefined, command?: string | null): boolean {
+  if (!text) return false;
+  if (WALL_BUMP_RE.test(text)) return true;
+  const cmd = (command || "").trim().toLowerCase();
+  const isMove = Boolean(normalizeMoveDirection(cmd));
+  return isMove && /^(Can't:|Refused:)/i.test(text.trim());
+}
+
+export function validateTraceRecord(raw: unknown, lineNumber = 1): string[] {
+  const errors: string[] = [];
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return [`Line ${lineNumber}: record must be a JSON object.`];
+  }
+  const rec = raw as Record<string, unknown>;
+  if (rec.schemaVersion !== TRACE_SCHEMA_VERSION) {
+    errors.push(`Line ${lineNumber}: schemaVersion must be ${TRACE_SCHEMA_VERSION} (got ${String(rec.schemaVersion)}).`);
+  }
+  if (typeof rec.ts !== "string" || !rec.ts.trim()) {
+    errors.push(`Line ${lineNumber}: missing non-empty string 'ts'.`);
+  }
+
+  if (rec.type === "trace_header") {
+    if (typeof rec.model !== "string" || !rec.model.trim()) {
+      errors.push(`Line ${lineNumber}: trace_header requires non-empty 'model'.`);
+    }
+    if (rec.mode !== "solo" && rec.mode !== "seat" && rec.mode !== "delegate") {
+      errors.push(`Line ${lineNumber}: trace_header 'mode' must be solo|seat|delegate.`);
+    }
+    return errors;
+  }
+
+  if (rec.type === "trace_step") {
+    if (typeof rec.stepIndex !== "number" || !Number.isInteger(rec.stepIndex) || rec.stepIndex < 1) {
+      errors.push(`Line ${lineNumber}: trace_step requires positive integer 'stepIndex'.`);
+    }
+    if (rec.role !== "strategist" && rec.role !== "delegate") {
+      errors.push(`Line ${lineNumber}: trace_step 'role' must be strategist|delegate.`);
+    }
+    if (!Array.isArray(rec.seqs) || !rec.seqs.every((s) => typeof s === "number" && Number.isInteger(s) && s >= 1)) {
+      errors.push(`Line ${lineNumber}: trace_step 'seqs' must be an array of positive integers.`);
+    }
+    if (
+      !rec.tool_call ||
+      typeof rec.tool_call !== "object" ||
+      typeof (rec.tool_call as any).name !== "string" ||
+      !(rec.tool_call as any).name.trim()
+    ) {
+      errors.push(`Line ${lineNumber}: trace_step requires tool_call.name.`);
+    }
+    if (typeof rec.accepted !== "boolean") {
+      errors.push(`Line ${lineNumber}: trace_step requires boolean 'accepted'.`);
+    }
+    if (typeof rec.outcome_delta !== "string") {
+      errors.push(`Line ${lineNumber}: trace_step requires string 'outcome_delta'.`);
+    }
+    return errors;
+  }
+
+  if (rec.type === "trace_summary") {
+    if (typeof rec.runtimeSec !== "number" || !Number.isFinite(rec.runtimeSec) || rec.runtimeSec < 0) {
+      errors.push(`Line ${lineNumber}: trace_summary requires non-negative number 'runtimeSec'.`);
+    }
+    if (typeof rec.ended !== "boolean") {
+      errors.push(`Line ${lineNumber}: trace_summary requires boolean 'ended'.`);
+    }
+    return errors;
+  }
+
+  errors.push(`Line ${lineNumber}: unknown record type '${String(rec.type)}'.`);
+  return errors;
+}
+
+export interface TraceAlignmentResult {
+  ok: boolean;
+  sessionId: string | null;
+  traceSeqCount: number;
+  sessionSeqCount: number;
+  matchedSeqs: number;
+  missingInSession: number[];
+  missingInTrace: number[];
+  duplicateInTrace: number[];
+  commandMismatches: Array<{ seq: number; traceCmd: string; sessionCmd: string }>;
+}
+
+/**
+ * Verifies 1:1 `seq` alignment between harness trace steps and Core's
+ * `SessionRecorder` JSONL entries.
+ */
+export function verifyTraceSessionAlignment(
+  traceRecords: TraceRecord[],
+  sessionRecords: SessionRecorderEntry[],
+): TraceAlignmentResult {
+  const sessionHeader = sessionRecords.find((r): r is SessionRecorderHeader => r.type === "session");
+  const sessionCmds = sessionRecords.filter((r): r is SessionRecorderCommand => r.type === "command");
+  const sessionBySeq = new Map<number, SessionRecorderCommand>();
+  for (const c of sessionCmds) {
+    sessionBySeq.set(c.seq, c);
+  }
+
+  const seenTraceSeqs = new Set<number>();
+  const duplicateInTrace: number[] = [];
+  const missingInSession: number[] = [];
+  const commandMismatches: Array<{ seq: number; traceCmd: string; sessionCmd: string }> = [];
+
+  for (const rec of traceRecords) {
+    if (rec.type !== "trace_step") continue;
+    for (let i = 0; i < rec.seqs.length; i++) {
+      const seq = rec.seqs[i];
+      if (seenTraceSeqs.has(seq)) {
+        duplicateInTrace.push(seq);
+      } else {
+        seenTraceSeqs.add(seq);
+      }
+
+      const sess = sessionBySeq.get(seq);
+      if (!sess) {
+        missingInSession.push(seq);
+        continue;
+      }
+
+      const traceCmd = (rec.commands[i] || "").trim().toLowerCase();
+      const rawSessPlayCmd = typeof sess.payload?.command === "string" ? sess.payload.command.trim().toLowerCase() : null;
+      const sessAction = String(sess.action || "").trim().toLowerCase();
+
+      if (traceCmd && !traceCmd.startsWith("act:")) {
+        if (rawSessPlayCmd !== null) {
+          if (traceCmd !== rawSessPlayCmd) {
+            commandMismatches.push({ seq, traceCmd, sessionCmd: rawSessPlayCmd });
+          }
+        } else if (sessAction === "save" || sessAction === "load") {
+          if (!traceCmd.startsWith(sessAction)) {
+            commandMismatches.push({ seq, traceCmd, sessionCmd: sessAction });
+          }
+        } else if (
+          sessAction === "combat-action" ||
+          sessAction === "combat-end-turn" ||
+          sessAction === "combat-move" ||
+          sessAction === "combat-mode" ||
+          sessAction === "continue"
+        ) {
+          // Core translates combat play aliases (e.g. `attack <target>`) into structured combat actions.
+        } else {
+          const fallbackSess =
+            (Array.isArray(sess.script) && sess.script[0] ? String(sess.script[0]) : sessAction).trim().toLowerCase();
+          if (fallbackSess && traceCmd !== fallbackSess) {
+            commandMismatches.push({ seq, traceCmd, sessionCmd: fallbackSess });
+          }
+        }
+      }
+    }
+  }
+
+  const missingInTrace: number[] = [];
+  for (const c of sessionCmds) {
+    if (!seenTraceSeqs.has(c.seq)) {
+      missingInTrace.push(c.seq);
+    }
+  }
+
+  const matchedSeqs = seenTraceSeqs.size - missingInSession.length;
+  const ok =
+    missingInSession.length === 0 &&
+    missingInTrace.length === 0 &&
+    duplicateInTrace.length === 0 &&
+    commandMismatches.length === 0;
+
+  return {
+    ok,
+    sessionId: sessionHeader?.sessionId ?? null,
+    traceSeqCount: seenTraceSeqs.size,
+    sessionSeqCount: sessionCmds.length,
+    matchedSeqs,
+    missingInSession,
+    missingInTrace,
+    duplicateInTrace,
+    commandMismatches,
+  };
+}
+
+export interface SftExample {
+  track: "delegate" | "surrogate";
+  sessionId: string | null;
+  stepIndex: number;
+  seqs: number[];
+  accepted: boolean;
+  escalation_label: string | null;
+  messages: Array<{ role: "system" | "user" | "assistant"; content: string }>;
+}
+
+export interface ExportSftOptions {
+  track?: "delegate" | "surrogate";
+  includeRefused?: boolean;
+}
+
+const DELEGATE_SFT_SYSTEM =
+  "You are a fast tactical Rusty Tales play delegate. Given [LIVE GAME STATE] and the active directive, " +
+  "emit a single strict JSON tool call (`tales_play`, `tales_walk_to`, `tales_move_steps`, `tales_act`, or `delegate_finish`).";
+
+const SURROGATE_SFT_SYSTEM =
+  "You are a Rusty Tales co-op control surrogate / companion. Given [LIVE GAME STATE] and the active party goal, " +
+  "emit a single strict JSON tool call (`tales_plan`, `tales_say`, `tales_walk_to`, `tales_move_steps`, `tales_play`, or `tales_act`).";
+
+/**
+ * Converts validated trace records into clean chat-JSONL fine-tuning examples
+ * with zero bash-transcript scrubbing.
+ */
+export function exportTraceToSftExamples(
+  traceRecords: TraceRecord[],
+  options?: ExportSftOptions,
+): SftExample[] {
+  const track = options?.track ?? "delegate";
+  const includeRefused = Boolean(options?.includeRefused);
+  const allowedTools =
+    track === "delegate"
+      ? new Set(["tales_play", "tales_walk_to", "tales_move_steps", "tales_act", "delegate_finish"])
+      : new Set(["tales_plan", "tales_say", "tales_play", "tales_walk_to", "tales_move_steps", "tales_act"]);
+  const systemPrompt = track === "delegate" ? DELEGATE_SFT_SYSTEM : SURROGATE_SFT_SYSTEM;
+
+  const out: SftExample[] = [];
+  for (const rec of traceRecords) {
+    if (rec.type !== "trace_step") continue;
+    if (!allowedTools.has(rec.tool_call.name)) continue;
+    if (!includeRefused && !rec.accepted) continue;
+    if (!rec.pinned_state_packet && !rec.active_goal) continue;
+
+    const userParts: string[] = [];
+    if (rec.active_goal) {
+      userParts.push(`Active Goal:\n${rec.active_goal}`);
+    }
+    if (rec.pinned_state_packet) {
+      userParts.push(rec.pinned_state_packet);
+    }
+
+    const assistantPayload: Record<string, unknown> = {
+      tool: rec.tool_call.name,
+      args: rec.tool_call.args,
+    };
+    if (rec.escalation_label) {
+      assistantPayload.escalation = rec.escalation_label;
+    }
+
+    out.push({
+      track,
+      sessionId: rec.sessionId,
+      stepIndex: rec.stepIndex,
+      seqs: rec.seqs,
+      accepted: rec.accepted,
+      escalation_label: rec.escalation_label,
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: userParts.join("\n\n") },
+        { role: "assistant", content: JSON.stringify(assistantPayload) },
+      ],
+    });
+  }
+
+  return out;
+}
+
+export interface EvalMetricsRow {
+  label: string;
+  model: string;
+  harness: string;
+  campaign: string;
+  seed: string;
+  runtimeSec: number | null;
+  cmds: number;
+  refusals: number;
+  refusalRatePct: number;
+  legalRatePct: number;
+  refusalRecoveries: number;
+  refusalRecoveryOpportunities: number;
+  refusalRecoveryRatePct: number | null;
+  wallBumps: number;
+  wallBumpRatePct: number;
+  combats: number;
+  compactions: number;
+  escalationTP: number;
+  escalationFP: number;
+  escalationFN: number;
+  escalationPrecisionPct: number | null;
+  escalationRecallPct: number | null;
+  ended: boolean;
+  peakProgress: string;
+  tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number } | null;
+  costUsd: number | null;
+  replayOk?: boolean | null;
+}
+
+const ESCALATION_TRIGGER_LABELS = new Set([
+  "combat",
+  "npc_dialogue",
+  "menu",
+  "area_transition",
+  "low_hp",
+  "hazard_damage",
+  "human_interrupt",
+  "refusal_limit",
+  "step_limit",
+  "ended",
+]);
+
+function round1(n: number): number {
+  return Math.round(n * 10) / 10;
+}
+
+/**
+ * Computes reproducible benchmark & fine-tuning metrics from a harness trace
+ * JSONL, a Core `SessionRecorder` JSONL, or both combined.
+ */
+export function computeEvalMetrics(
+  traceRecords: TraceRecord[],
+  sessionRecords?: SessionRecorderEntry[],
+  meta?: { label?: string; model?: string; harness?: string; replayOk?: boolean | null },
+): EvalMetricsRow {
+  const header = traceRecords.find((r): r is TraceHeaderRecord => r.type === "trace_header");
+  const summary = [...traceRecords].reverse().find((r): r is TraceSummaryRecord => r.type === "trace_summary");
+  const steps = traceRecords.filter((r): r is TraceStepRecord => r.type === "trace_step");
+
+  const sessHeader = (sessionRecords ?? []).find((r): r is SessionRecorderHeader => r.type === "session");
+  const sessCmds = (sessionRecords ?? []).filter((r): r is SessionRecorderCommand => r.type === "command");
+
+  const model = meta?.model || header?.model || "unknown";
+  const delegateTag = header?.delegateModel ? ` + delegate:${header.delegateModel}` : "";
+  const harness = meta?.harness || (header?.harness ? `${header.harness}${delegateTag}` : "raw CLI (SessionRecorder)");
+  const campaign = header?.campaign || sessHeader?.campaignId || "unknown";
+  const seed = header?.seed || sessHeader?.seed || "?";
+  const label = meta?.label || header?.sessionId || sessHeader?.sessionId || `${campaign}-seed${seed}`;
+
+  // Prefer authoritative SessionRecorder counts when present; fall back to trace step commands.
+  let cmds = 0;
+  let refusals = 0;
+  let wallBumps = 0;
+  let combats = 0;
+  let refusalRecoveries = 0;
+  let refusalRecoveryOpportunities = 0;
+
+  if (sessCmds.length > 0) {
+    cmds = sessCmds.length;
+    for (let i = 0; i < sessCmds.length; i++) {
+      const c = sessCmds[i];
+      if (c.screen === "combat") combats += 1;
+      const accepted = c.accepted !== false;
+      if (!accepted) {
+        refusals += 1;
+        const cmdStr = typeof c.payload?.command === "string" ? c.payload.command : c.script?.[0] ?? "";
+        if (isWallBumpText(c.message ?? "", cmdStr)) {
+          wallBumps += 1;
+        }
+        if (i + 1 < sessCmds.length) {
+          refusalRecoveryOpportunities += 1;
+          const next = sessCmds[i + 1];
+          const nextCmd = typeof next.payload?.command === "string" ? next.payload.command : next.script?.[0] ?? "";
+          if (next.accepted !== false && nextCmd.trim().toLowerCase() !== cmdStr.trim().toLowerCase()) {
+            refusalRecoveries += 1;
+          }
+        }
+      }
+    }
+  } else {
+    for (let i = 0; i < steps.length; i++) {
+      const st = steps[i];
+      const n = Math.max(st.commands.length, st.seqs.length);
+      if (n === 0) continue;
+      cmds += n;
+      if (st.screenBefore === "combat" || st.screenAfter === "combat") combats += n;
+      refusals += st.refusedCount;
+      if (st.wallBump) wallBumps += 1;
+      if (!st.accepted && i + 1 < steps.length) {
+        refusalRecoveryOpportunities += 1;
+        const next = steps[i + 1];
+        if (next.accepted) refusalRecoveries += 1;
+      }
+    }
+  }
+
+  // Escalation precision/recall across delegate steps & `tales_delegate` results.
+  let escalationTP = 0;
+  let escalationFP = 0;
+  let escalationFN = 0;
+  for (const st of steps) {
+    if (st.role !== "delegate" && st.tool_call.name !== "tales_delegate") continue;
+    const predictedEsc = Boolean(
+      st.escalation_label &&
+        st.escalation_label !== "none" &&
+        st.escalation_label !== "delegate_done" &&
+        st.escalation_label !== "completed",
+    );
+    const actualCondition = Boolean(
+      (st.escalation_label && ESCALATION_TRIGGER_LABELS.has(st.escalation_label)) ||
+        (st.screenBefore !== "combat" && st.screenAfter === "combat") ||
+        (st.areaBefore && st.areaAfter && st.areaBefore !== st.areaAfter) ||
+        /\bAsk\s+.+\(ask\s+<topic>|\bMenu\s*\(choose\s+<n>\)/i.test(st.outcome_delta),
+    );
+    if (predictedEsc && actualCondition) escalationTP += 1;
+    else if (predictedEsc && !actualCondition) escalationFP += 1;
+    else if (!predictedEsc && actualCondition && st.tool_call.name === "delegate_finish") escalationFN += 1;
+  }
+
+  let runtimeSec: number | null = summary?.runtimeSec ?? null;
+  if (runtimeSec === null && sessCmds.length >= 2) {
+    const t0 = Date.parse(sessCmds[0].ts || "");
+    const t1 = Date.parse(sessCmds[sessCmds.length - 1].ts || "");
+    if (Number.isFinite(t0) && Number.isFinite(t1) && t1 >= t0) {
+      runtimeSec = Math.round((t1 - t0) / 1000);
+    }
+  }
+
+  const refusalRatePct = cmds > 0 ? round1((refusals / cmds) * 100) : 0;
+  const legalRatePct = cmds > 0 ? round1(((cmds - refusals) / cmds) * 100) : 100;
+  const wallBumpRatePct = cmds > 0 ? round1((wallBumps / cmds) * 100) : 0;
+  const refusalRecoveryRatePct =
+    refusalRecoveryOpportunities > 0
+      ? round1((refusalRecoveries / refusalRecoveryOpportunities) * 100)
+      : null;
+  const escalationPrecisionPct =
+    escalationTP + escalationFP > 0 ? round1((escalationTP / (escalationTP + escalationFP)) * 100) : null;
+  const escalationRecallPct =
+    escalationTP + escalationFN > 0 ? round1((escalationTP / (escalationTP + escalationFN)) * 100) : null;
+
+  const ended = Boolean(summary?.ended);
+  const lastStep = steps[steps.length - 1];
+  const lastSess = sessCmds[sessCmds.length - 1];
+  const fallbackPos = lastStep?.areaAfter
+    ? `${lastStep.areaAfter}${lastStep.posAfter ? ` [${lastStep.posAfter.x},${lastStep.posAfter.y}]` : ""}`
+    : lastSess?.area
+      ? `${lastSess.area}${typeof lastSess.x === "number" ? ` [${lastSess.x},${lastSess.y}]` : ""}`
+      : "in progress";
+  const peakProgress = summary?.peakProgress || (ended ? `FULL CLEAR (ended: true; ${fallbackPos})` : fallbackPos);
+
+  return {
+    label,
+    model,
+    harness,
+    campaign,
+    seed,
+    runtimeSec,
+    cmds,
+    refusals,
+    refusalRatePct,
+    legalRatePct,
+    refusalRecoveries,
+    refusalRecoveryOpportunities,
+    refusalRecoveryRatePct,
+    wallBumps,
+    wallBumpRatePct,
+    combats,
+    compactions: summary?.compactions ?? 0,
+    escalationTP,
+    escalationFP,
+    escalationFN,
+    escalationPrecisionPct,
+    escalationRecallPct,
+    ended,
+    peakProgress,
+    tokens: summary?.tokens ?? null,
+    costUsd: summary?.costUsd ?? null,
+    replayOk: meta?.replayOk ?? null,
+  };
+}
+
+function formatDuration(sec: number | null): string {
+  if (sec === null || !Number.isFinite(sec)) return "—";
+  const s = Math.max(0, Math.round(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return m > 0 ? `${m}m ${String(r).padStart(2, "0")}s` : `${r}s`;
+}
+
+function formatCompactCount(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return String(n);
+}
+
+/**
+ * Formats eval rows into a Markdown table matching the exact columns of
+ * `wiki/rusty-tales/agent-playtesting.md`, plus an optional fine-tune metrics table.
+ */
+export function formatBenchmarkTable(rows: EvalMetricsRow[], extended = false): string {
+  const lines: string[] = [
+    "| Model | Harness & Stack | Runtime | Cmds | Refusals | Wall Bumps | Peak Progress / Outcome | Token Usage (Uncached / Cached / Output) | Est. API Cost |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+  ];
+
+  for (const r of rows) {
+    const tok = r.tokens
+      ? `${formatCompactCount(r.tokens.input)} / ${formatCompactCount(r.tokens.cacheRead)} / ${formatCompactCount(r.tokens.output)}`
+      : "—";
+    const cost = r.costUsd !== null && r.costUsd !== undefined
+      ? `$${r.costUsd.toFixed(r.costUsd < 0.1 ? 4 : 2)}`
+      : "—";
+    const outcome = r.ended && !/FULL CLEAR/i.test(r.peakProgress)
+      ? `**FULL CLEAR** (${r.peakProgress})`
+      : r.peakProgress;
+    lines.push(
+      `| \`${r.model}\` | ${r.harness} | ${formatDuration(r.runtimeSec)} | ${r.cmds} | ${r.refusalRatePct.toFixed(1)}% (${r.refusals}) | ${r.wallBumpRatePct.toFixed(1)}% (${r.wallBumps}) | ${outcome} | ${tok} | ${cost} |`,
+    );
+  }
+
+  if (extended) {
+    lines.push("");
+    lines.push(
+      "| Run | Campaign / Seed | Legal Rate | Refusal Recovery | Combats | Compactions | Escalation P / R | Replay |",
+    );
+    lines.push("| --- | --- | --- | --- | --- | --- | --- | --- |");
+    for (const r of rows) {
+      const rec = r.refusalRecoveryRatePct !== null
+        ? `${r.refusalRecoveryRatePct.toFixed(1)}% (${r.refusalRecoveries}/${r.refusalRecoveryOpportunities})`
+        : "—";
+      const escP = r.escalationPrecisionPct !== null ? `${r.escalationPrecisionPct.toFixed(0)}%` : "—";
+      const escR = r.escalationRecallPct !== null ? `${r.escalationRecallPct.toFixed(0)}%` : "—";
+      const replay = r.replayOk === true ? "PASS" : r.replayOk === false ? "FAIL" : "—";
+      lines.push(
+        `| ${r.label} | ${r.campaign} (s${r.seed}) | ${r.legalRatePct.toFixed(1)}% | ${rec} | ${r.combats} | ${r.compactions} | ${escP} / ${escR} | ${replay} |`,
+      );
+    }
+  }
+
+  return lines.join("\n");
+}

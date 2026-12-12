@@ -3,14 +3,20 @@ import test from "node:test";
 import {
   DEFAULT_DELEGATE_STOP_ON,
   PRUNED_OBSERVE_STUB,
+  TRACE_SCHEMA_VERSION,
+  type SessionRecorderEntry,
+  type TraceRecord,
   applyPlanAction,
   buildDelegateTaskPrompt,
   buildStateFingerprint,
   classifyWakeAction,
+  computeEvalMetrics,
   detectSemanticBoundary,
   evaluateDelegateGuard,
+  exportTraceToSftExamples,
   extractLowestPartyHpPct,
   formatAreaTransitionContext,
+  formatBenchmarkTable,
   formatDelegateReport,
   formatInReachSummary,
   formatJournalSummary,
@@ -20,11 +26,14 @@ import {
   formatWakePrompt,
   injectPinnedStateIntoMessages,
   isDisallowedCheatCommand,
+  isWallBumpText,
   normalizeMoveDirection,
   parsePlayOutput,
   planFogSafePath,
   planStaleObservePrunes,
   runMoveStepLoop,
+  validateTraceRecord,
+  verifyTraceSessionAlignment,
 } from "./pi-tales-core.ts";
 
 test("normalizeMoveDirection handles full names and shorthand", () => {
@@ -564,4 +573,259 @@ test("extractLowestPartyHpPct and evaluateDelegateGuard enforce hard escalation 
   });
   assert.match(report, /status=escalated \| reason=npc_dialogue \| steps=4\/12 \(harness guard\)/);
   assert.match(report, /britain \[8, 3\]/);
+});
+
+test("validateTraceRecord and verifyTraceSessionAlignment check schema and 1:1 seq alignment", () => {
+  const trace: TraceRecord[] = [
+    {
+      schemaVersion: TRACE_SCHEMA_VERSION,
+      type: "trace_header",
+      ts: "2026-12-12T15:00:00Z",
+      sessionId: "sess-1",
+      sessionLogPath: "/tmp/sess-1.jsonl",
+      campaign: "qfg-cover",
+      seed: "7",
+      model: "deepseek/deepseek-flash",
+      delegateModel: "lemonade-23/Inkling-2-Mini-UD-Q8_K_XL",
+      harness: "pi-tales-harness+pin+prune+semantic",
+      mode: "solo",
+      seat: null,
+      goal: "Clear qfg-cover",
+    },
+    {
+      schemaVersion: TRACE_SCHEMA_VERSION,
+      type: "trace_step",
+      stepIndex: 1,
+      ts: "2026-12-12T15:00:01Z",
+      role: "delegate",
+      sessionId: "sess-1",
+      branch: 0,
+      seqStart: 1,
+      seqEnd: 2,
+      seqs: [1, 2],
+      pinned_state_packet: "[LIVE GAME STATE]\nScreen: play\n[/LIVE GAME STATE]",
+      active_goal: "Walk north to Wolfgang",
+      reasoning_or_plan: "Walking 2 tiles north to stand beside Wolfgang.",
+      tool_call: { name: "tales_walk_to", args: { x: 4, y: 1, adjacent: true } },
+      commands: ["north", "north"],
+      accepted: true,
+      refusedCount: 0,
+      wallBump: false,
+      outcome_delta: "Walk to [4, 1] (adjacent): 2/2 steps completed",
+      escalation_label: null,
+      screenBefore: "play",
+      screenAfter: "play",
+      areaBefore: "guild_hall",
+      areaAfter: "guild_hall",
+      posBefore: { x: 4, y: 4 },
+      posAfter: { x: 4, y: 2 },
+    },
+    {
+      schemaVersion: TRACE_SCHEMA_VERSION,
+      type: "trace_step",
+      stepIndex: 2,
+      ts: "2026-12-12T15:00:02Z",
+      role: "delegate",
+      sessionId: "sess-1",
+      branch: 0,
+      seqStart: 3,
+      seqEnd: 3,
+      seqs: [3],
+      pinned_state_packet: "[LIVE GAME STATE]\nScreen: play\n[/LIVE GAME STATE]",
+      active_goal: "Walk north to Wolfgang",
+      reasoning_or_plan: "Talking to Wolfgang now.",
+      tool_call: { name: "tales_play", args: { command: "talk wolfgang" } },
+      commands: ["talk wolfgang"],
+      accepted: true,
+      refusedCount: 0,
+      wallBump: false,
+      outcome_delta: "Ask Guildmaster Wolfgang (ask <topic> | bye): [job, quests]",
+      escalation_label: "npc_dialogue",
+      screenBefore: "play",
+      screenAfter: "play",
+      areaBefore: "guild_hall",
+      areaAfter: "guild_hall",
+      posBefore: { x: 4, y: 2 },
+      posAfter: { x: 4, y: 2 },
+    },
+    {
+      schemaVersion: TRACE_SCHEMA_VERSION,
+      type: "trace_summary",
+      ts: "2026-12-12T15:01:00Z",
+      sessionId: "sess-1",
+      sessionLogPath: "/tmp/sess-1.jsonl",
+      runtimeSec: 60,
+      ended: true,
+      compactions: 1,
+      peakProgress: "FULL CLEAR (200 HP)",
+      tokens: { input: 5000, output: 1200, cacheRead: 40000, cacheWrite: 0, total: 46200 },
+      costUsd: 0.025,
+    },
+  ];
+
+  for (let i = 0; i < trace.length; i++) {
+    assert.deepEqual(validateTraceRecord(trace[i], i + 1), []);
+  }
+  assert.ok(validateTraceRecord({ schemaVersion: 99, type: "bogus" }, 1).length > 0);
+
+  const session: SessionRecorderEntry[] = [
+    { type: "session", format: 1, sessionId: "sess-1", campaignId: "qfg-cover", seed: "7" },
+    { type: "command", seq: 1, branch: 0, screen: "play", payload: { command: "north" }, accepted: true },
+    { type: "command", seq: 2, branch: 0, screen: "play", payload: { command: "north" }, accepted: true },
+    { type: "command", seq: 3, branch: 0, screen: "play", payload: { command: "talk wolfgang" }, accepted: true },
+  ];
+
+  const aligned = verifyTraceSessionAlignment(trace, session);
+  assert.equal(aligned.ok, true);
+  assert.equal(aligned.matchedSeqs, 3);
+  assert.equal(aligned.missingInTrace.length, 0);
+  assert.equal(aligned.missingInSession.length, 0);
+
+  // Detect missing seq when SessionRecorder has an extra unlogged command.
+  const extraSession: SessionRecorderEntry[] = [
+    ...session,
+    { type: "command", seq: 4, branch: 0, screen: "play", payload: { command: "bye" }, accepted: true },
+  ];
+  const misaligned = verifyTraceSessionAlignment(trace, extraSession);
+  assert.equal(misaligned.ok, false);
+  assert.deepEqual(misaligned.missingInTrace, [4]);
+});
+
+test("exportTraceToSftExamples, computeEvalMetrics, and formatBenchmarkTable produce training & wiki outputs", () => {
+  const trace: TraceRecord[] = [
+    {
+      schemaVersion: TRACE_SCHEMA_VERSION,
+      type: "trace_header",
+      ts: "2026-12-12T15:00:00Z",
+      sessionId: "sess-2",
+      sessionLogPath: null,
+      campaign: "britannia-cover",
+      seed: "7",
+      model: "deepseek/deepseek-flash",
+      harness: "pi-tales-harness+pin+prune+semantic",
+      mode: "solo",
+    },
+    {
+      schemaVersion: TRACE_SCHEMA_VERSION,
+      type: "trace_step",
+      stepIndex: 1,
+      ts: "2026-12-12T15:00:01Z",
+      role: "strategist",
+      sessionId: "sess-2",
+      branch: 0,
+      seqStart: 1,
+      seqEnd: 1,
+      seqs: [1],
+      pinned_state_packet: "[LIVE GAME STATE]\nScreen: play\n[/LIVE GAME STATE]",
+      active_goal: "Head east into Britain",
+      reasoning_or_plan: "Trying east.",
+      tool_call: { name: "tales_play", args: { command: "west" } },
+      commands: ["west"],
+      accepted: false,
+      refusedCount: 1,
+      wallBump: true,
+      outcome_delta: "Can't: a wall blocks the way west.",
+      escalation_label: null,
+      screenBefore: "play",
+      screenAfter: "play",
+      areaBefore: "britain",
+      areaAfter: "britain",
+      posBefore: { x: 5, y: 5 },
+      posAfter: { x: 5, y: 5 },
+    },
+    {
+      schemaVersion: TRACE_SCHEMA_VERSION,
+      type: "trace_step",
+      stepIndex: 2,
+      ts: "2026-12-12T15:00:02Z",
+      role: "strategist",
+      sessionId: "sess-2",
+      branch: 0,
+      seqStart: 2,
+      seqEnd: 2,
+      seqs: [2],
+      pinned_state_packet: "[LIVE GAME STATE]\nScreen: play\n[/LIVE GAME STATE]",
+      active_goal: "Head east into Britain",
+      reasoning_or_plan: "Wall west; go east instead.",
+      tool_call: { name: "tales_play", args: { command: "east" } },
+      commands: ["east"],
+      accepted: true,
+      refusedCount: 0,
+      wallBump: false,
+      outcome_delta: "Play: britain [6, 5] east",
+      escalation_label: null,
+      screenBefore: "play",
+      screenAfter: "play",
+      areaBefore: "britain",
+      areaAfter: "britain",
+      posBefore: { x: 5, y: 5 },
+      posAfter: { x: 6, y: 5 },
+    },
+    {
+      schemaVersion: TRACE_SCHEMA_VERSION,
+      type: "trace_step",
+      stepIndex: 3,
+      ts: "2026-12-12T15:00:03Z",
+      role: "strategist",
+      sessionId: "sess-2",
+      branch: 0,
+      seqStart: null,
+      seqEnd: null,
+      seqs: [],
+      pinned_state_packet: "[LIVE GAME STATE]\nScreen: play\n[/LIVE GAME STATE]",
+      active_goal: "Head east into Britain",
+      reasoning_or_plan: "Updating plan.",
+      tool_call: { name: "tales_plan", args: { op: "set", goal: "Buy staffs", steps: ["Visit shop"] } },
+      commands: [],
+      accepted: true,
+      refusedCount: 0,
+      wallBump: false,
+      outcome_delta: "Goal: Buy staffs",
+      escalation_label: null,
+      screenBefore: "play",
+      screenAfter: "play",
+      areaBefore: "britain",
+      areaAfter: "britain",
+      posBefore: { x: 6, y: 5 },
+      posAfter: { x: 6, y: 5 },
+    },
+    {
+      schemaVersion: TRACE_SCHEMA_VERSION,
+      type: "trace_summary",
+      ts: "2026-12-12T15:02:05Z",
+      sessionId: "sess-2",
+      sessionLogPath: null,
+      runtimeSec: 125,
+      ended: true,
+      compactions: 0,
+      peakProgress: "FULL CLEAR (`ended: true`)",
+      tokens: { input: 12000, output: 3400, cacheRead: 250000, cacheWrite: 0, total: 265400 },
+      costUsd: 0.042,
+    },
+  ];
+
+  assert.equal(isWallBumpText("Can't: a wall blocks the way west.", "west"), true);
+  assert.equal(isWallBumpText("Can't: you don't have enough gold.", "buy 1"), false);
+
+  // Delegate track filters out refused by default and skips `tales_plan`.
+  const delSft = exportTraceToSftExamples(trace, { track: "delegate" });
+  assert.equal(delSft.length, 1);
+  assert.equal(delSft[0].stepIndex, 2);
+
+  // Surrogate track includes `tales_plan` as well.
+  const surSft = exportTraceToSftExamples(trace, { track: "surrogate" });
+  assert.equal(surSft.length, 2);
+
+  const row = computeEvalMetrics(trace, undefined, { replayOk: true });
+  assert.equal(row.cmds, 2);
+  assert.equal(row.refusals, 1);
+  assert.equal(row.wallBumps, 1);
+  assert.equal(row.legalRatePct, 50);
+  assert.equal(row.refusalRecoveryRatePct, 100);
+
+  const md = formatBenchmarkTable([row], true);
+  assert.match(md, /\| Model \| Harness & Stack \| Runtime \| Cmds \| Refusals \| Wall Bumps \| Peak Progress \/ Outcome \| Token Usage \(Uncached \/ Cached \/ Output\) \| Est\. API Cost \|/);
+  assert.match(md, /2m 05s/);
+  assert.match(md, /100\.0% \(1\/1\)/);
+  assert.match(md, /\| PASS \|/);
 });
