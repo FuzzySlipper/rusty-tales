@@ -37,12 +37,19 @@ import { registerPlaytestCompact } from "./pi-playtest-compact.ts";
 import {
   MAX_MOVE_STEPS,
   type ParsedPlayOutput,
+  type SemanticBoundary,
+  type StateFingerprint,
+  buildStateFingerprint,
+  detectSemanticBoundary,
   formatAreaTransitionContext,
   formatInReachSummary,
   formatJournalSummary,
+  formatPinnedLiveState,
+  injectPinnedStateIntoMessages,
   isDisallowedCheatCommand,
   normalizeMoveDirection,
   parsePlayOutput,
+  planStaleObservePrunes,
   runMoveStepLoop,
 } from "./pi-tales-core.ts";
 
@@ -156,26 +163,82 @@ function createTalesBridge() {
 
 export default function talesHarness(pi: ExtensionAPI): void {
   const bridge = createTalesBridge();
+  const pinStateEnabled = process.env.TALES_HARNESS_PIN_STATE !== "0";
+  const pruneObserveEnabled = process.env.TALES_HARNESS_PRUNE_OBSERVE !== "0";
+  const keepLatestObserve = Math.max(
+    0,
+    Number.isFinite(Number(process.env.TALES_HARNESS_KEEP_OBSERVES))
+      ? Math.floor(Number(process.env.TALES_HARNESS_KEEP_OBSERVES))
+      : 1,
+  );
+
   let lastArea: string | null = null;
   let lastScreen: string | null = null;
+  let lastFingerprint: StateFingerprint | null = null;
+  let pendingBoundary: SemanticBoundary | null = null;
+  let cachedPinnedState: string | null = null;
 
-  function updateTrackedState(obs: any) {
+  function recordBoundaryTransition(obs: any, journal?: any) {
+    const nextFp = buildStateFingerprint(obs, journal);
+    const detected = detectSemanticBoundary(lastFingerprint, nextFp);
+    if (detected) {
+      // Prefer combat_victory / quest_progress over plain area_transition if multiple occur in one turn.
+      if (!pendingBoundary || pendingBoundary.kind === "area_transition") {
+        pendingBoundary = detected;
+      }
+    }
+    lastFingerprint = nextFp;
+  }
+
+  function updateTrackedState(obs: any, journal?: any) {
     if (!obs || typeof obs !== "object") return;
     if (typeof obs.screen === "string") lastScreen = obs.screen;
-    const areaId = obs.position?.area;
+    const areaId = obs.position?.area ?? journal?.location?.area;
     if (typeof areaId === "string") {
       // Normalize qualified id `mod:area` -> `area` to match `Play: <area>` header.
       const colon = areaId.indexOf(":");
       lastArea = colon >= 0 ? areaId.slice(colon + 1) : areaId;
     }
+    recordBoundaryTransition(obs, journal);
+  }
+
+  function refreshPinnedLiveState(): any | null {
+    if (!pinStateEnabled) return null;
+    const sections =
+      lastScreen === "combat"
+        ? "position,journal,hud,fight"
+        : "position,journal,terrainMap,map,actors,objects,menu,ask,shop,tavern,temple,vault,training,fight";
+    const res = bridge.observe(sections);
+    if (!res.ok || !res.observation) return null;
+    updateTrackedState(res.observation, res.observation.journal);
+    cachedPinnedState = formatPinnedLiveState(res.observation, res.observation.journal);
+    return res.observation;
   }
 
   function buildPostActionDelta(parsed: ParsedPlayOutput, prevArea: string | null, prevScreen: string | null): string[] {
     const extra: string[] = [];
-    if (parsed.ended) return extra;
 
     const areaChanged =
       parsed.areaTransition || (prevArea !== null && parsed.area !== null && parsed.area !== prevArea);
+
+    // When live state pinning is enabled, refresh the single transient pinned snapshot
+    // (which already carries the ruler-aligned map, visible actors/objects, journal, and fight)
+    // and keep stored tool-result history compact.
+    if (pinStateEnabled) {
+      const obs = refreshPinnedLiveState();
+      if (parsed.ended) return extra;
+      if (obs && parsed.screen === "play") {
+        // Still surface open service details (shop stock/prices, etc.) inline when open.
+        for (const service of ["shop", "tavern", "temple", "vault", "training"] as const) {
+          if (obs[service]) {
+            extra.push(`Active ${service}: ${JSON.stringify(obs[service])}`);
+          }
+        }
+      }
+      return extra;
+    }
+
+    if (parsed.ended) return extra;
 
     if (parsed.screen === "combat") {
       if (prevScreen !== "combat" && !parsed.combatEnded) {
@@ -206,6 +269,18 @@ export default function talesHarness(pi: ExtensionAPI): void {
     }
 
     return extra;
+  }
+
+  if (pinStateEnabled) {
+    pi.on("context", (event) => {
+      if (!cachedPinnedState) {
+        refreshPinnedLiveState();
+      }
+      if (!cachedPinnedState) return;
+      return {
+        messages: injectPinnedStateIntoMessages(event.messages, cachedPinnedState),
+      };
+    });
   }
 
   pi.registerTool({
@@ -485,6 +560,9 @@ export default function talesHarness(pi: ExtensionAPI): void {
       if (typeof res.result?.screen === "string") {
         lastScreen = res.result.screen;
       }
+      if (pinStateEnabled) {
+        refreshPinnedLiveState();
+      }
       return {
         content: [{ type: "text", text: JSON.stringify(res.result, null, 2) }],
         details: { ok: true, screen: res.result?.screen ?? null },
@@ -577,6 +655,16 @@ export default function talesHarness(pi: ExtensionAPI): void {
     },
   });
 
-  // Register instant handoff compaction + length-recovery with harness-tool hints.
-  registerPlaytestCompact(pi, { useHarnessTools: true });
+  // Register instant handoff compaction + length-recovery + Slice 2 stale-observe pruning & semantic boundaries.
+  registerPlaytestCompact(pi, {
+    useHarnessTools: true,
+    collectContextEdits: pruneObserveEnabled
+      ? (event) => planStaleObservePrunes(event?.context?.contextEntries ?? [], keepLatestObserve)
+      : undefined,
+    consumeSemanticBoundary: () => {
+      const current = pendingBoundary;
+      pendingBoundary = null;
+      return current;
+    },
+  });
 }

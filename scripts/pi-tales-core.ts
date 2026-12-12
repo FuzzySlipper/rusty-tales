@@ -364,3 +364,347 @@ export function formatJournalSummary(journal: any): string {
 
   return lines.join("\n");
 }
+
+export interface StateFingerprint {
+  screen: string | null;
+  area: string | null;
+  completedQuestCount: number;
+  doneStepCount: number;
+  hudKeyValues: string;
+}
+
+export type SemanticBoundaryKind = "combat_victory" | "quest_progress" | "area_transition";
+
+export interface SemanticBoundary {
+  kind: SemanticBoundaryKind;
+  summary: string;
+}
+
+export const PRUNED_OBSERVE_STUB =
+  "[Superseded snapshot pruned — see latest observe/journal or live game state block]";
+
+const MIN_PRUNE_CHARS = 350;
+
+export function buildStateFingerprint(obs: any, journal?: any): StateFingerprint {
+  const screen = typeof obs?.screen === "string" ? obs.screen.toLowerCase() : null;
+  const rawArea = obs?.position?.area ?? journal?.location?.area ?? null;
+  let area: string | null = null;
+  if (typeof rawArea === "string" && rawArea.length > 0) {
+    const colon = rawArea.indexOf(":");
+    area = colon >= 0 ? rawArea.slice(colon + 1) : rawArea;
+  }
+
+  const j = journal ?? obs?.journal ?? null;
+  const active = Array.isArray(j?.activeQuests) ? j.activeQuests : [];
+  const completed = Array.isArray(j?.completedQuests) ? j.completedQuests : [];
+  let doneStepCount = 0;
+  for (const q of [...active, ...completed]) {
+    if (Array.isArray(q?.steps)) {
+      for (const s of q.steps) {
+        if (s?.done === true) doneStepCount += 1;
+      }
+    }
+  }
+
+  // Track milestone HUD items (excluding noisy step/time/food counters) for progress detection.
+  const hud = Array.isArray(j?.hud) ? j.hud : Array.isArray(obs?.hud) ? obs.hud : [];
+  const milestoneHud = hud
+    .filter((h: any) => {
+      const id = String(h?.id || "").toLowerCase();
+      return id !== "time_of_day" && id !== "food" && id !== "moongate_phase" && id !== "transport_mode";
+    })
+    .map((h: any) => `${h.id}=${h.value}`)
+    .sort()
+    .join("|");
+
+  return {
+    screen,
+    area,
+    completedQuestCount: completed.length,
+    doneStepCount,
+    hudKeyValues: milestoneHud,
+  };
+}
+
+export function detectSemanticBoundary(
+  prev: StateFingerprint | null,
+  next: StateFingerprint | null,
+): SemanticBoundary | null {
+  if (!prev || !next) return null;
+
+  if (prev.screen === "combat" && next.screen === "play") {
+    return { kind: "combat_victory", summary: `combat finished (now in ${next.area || "exploration"})` };
+  }
+
+  if (
+    next.completedQuestCount > prev.completedQuestCount ||
+    next.doneStepCount > prev.doneStepCount
+  ) {
+    return {
+      kind: "quest_progress",
+      summary: `quest milestone reached (completed=${next.completedQuestCount}, stepsDone=${next.doneStepCount})`,
+    };
+  }
+
+  if (prev.area && next.area && prev.area !== next.area) {
+    return { kind: "area_transition", summary: `area transition ${prev.area} -> ${next.area}` };
+  }
+
+  return null;
+}
+
+export function formatPinnedLiveState(obs: any, journal?: any): string | null {
+  if (!obs || typeof obs !== "object") return null;
+
+  const lines: string[] = ["[LIVE GAME STATE — authoritative current snapshot]"];
+  const j = journal ?? obs.journal ?? null;
+  const pos = obs.position ?? j?.location ?? null;
+  const screen = typeof obs.screen === "string" ? obs.screen : "play";
+  const ended = Boolean(obs.ended ?? j?.location?.ended);
+
+  if (pos) {
+    const areaName = pos.name || pos.area || "?";
+    const steps = j?.location?.elapsedSteps;
+    const stepStr = typeof steps === "number" ? ` · steps=${steps}` : "";
+    lines.push(
+      `Screen: ${screen}${ended ? " [ENDED]" : ""} | Location: ${areaName} [${pos.x ?? "?"}, ${pos.y ?? "?"}] facing ${pos.facing ?? "?"}${stepStr}`,
+    );
+  } else {
+    lines.push(`Screen: ${screen}${ended ? " [ENDED]" : ""}`);
+  }
+
+  if (Array.isArray(j?.party) && j.party.length > 0) {
+    const members = j.party.map((m: any) => {
+      const tracks = Array.isArray(m.tracks) ? m.tracks.join(", ") : "";
+      const conds = Array.isArray(m.conditions) && m.conditions.length > 0 ? ` [${m.conditions.join(",")}]` : "";
+      return `${m.name} (${m.class || "Lv1"}: ${tracks}${conds})`;
+    });
+    lines.push(`Party: ${members.join(" ; ")}`);
+  }
+
+  const currencies = Array.isArray(j?.currencies) ? j.currencies : [];
+  const hud = Array.isArray(j?.hud) ? j.hud : Array.isArray(obs.hud) ? obs.hud : [];
+  const hudParts = [...currencies, ...hud.map((h: any) => `${h.label}=${h.value}`)];
+  if (hudParts.length > 0) {
+    lines.push(`HUD: ${hudParts.join(" · ")}`);
+  }
+
+  if (Array.isArray(j?.activeQuests) && j.activeQuests.length > 0) {
+    const qSummaries = j.activeQuests.map((q: any) => {
+      if (Array.isArray(q.steps) && q.steps.length > 0) {
+        const pending = q.steps.filter((s: any) => !s.done).map((s: any) => s.text);
+        const doneCount = q.steps.length - pending.length;
+        return `${q.title} (${doneCount}/${q.steps.length}; next: ${pending[0] || "finish"})`;
+      }
+      return q.title;
+    });
+    lines.push(`Active Quests: ${qSummaries.join(" | ")}`);
+  }
+
+  if (screen === "combat" && obs.fight) {
+    const f = obs.fight;
+    const active = f.activeActorId || "none";
+    const trackLabel = f.track || "HP";
+    const memberList = Array.isArray(f.members) ? f.members : [];
+    const combatants = memberList
+      .map((c: any) => {
+        const hp = c.value !== null && c.value !== undefined
+          ? `${trackLabel} ${c.value}${c.max !== null && c.max !== undefined ? `/${c.max}` : ""}`
+          : "";
+        const posStr = c.position ? `[${c.position.x},${c.position.y}]` : "";
+        const state = c.defeated ? "DEFEATED" : c.escaped ? "ESCAPED" : posStr;
+        const turnMark = c.acting ? "*" : "";
+        const conds = Array.isArray(c.conditions) && c.conditions.length > 0 ? ` [${c.conditions.join(",")}]` : "";
+        return `${turnMark}${c.name}(${c.id}, side=${c.side}${state ? `, ${state}` : ""}${hp ? `, ${hp}` : ""}${conds})`;
+      })
+      .join(" ; ");
+    lines.push(
+      `Combat (${f.encounter || "Fight"}): round ${f.round ?? "?"} phase=${f.phase ?? "?"} active=${active}${f.done ? " [DONE — run continue]" : ""}`,
+    );
+    if (combatants) lines.push(`Combatants: ${combatants}`);
+    const decisionActions = Array.isArray(f.decision?.actions) ? f.decision.actions : [];
+    if (decisionActions.length > 0) {
+      const acts = decisionActions
+        .slice(0, 10)
+        .map((a: any) => {
+          const shortName = a.name || a.actionId || a.id;
+          const targets = Array.isArray(a.targets) && a.targets.length > 0
+            ? `->[${a.targets.slice(0, 4).join(",")}${a.targets.length > 4 ? ",..." : ""}]`
+            : "";
+          return `${shortName}${targets}`;
+        })
+        .join(", ");
+      lines.push(`Available Actions (${f.decision?.actorId || active}): ${acts}`);
+    }
+  } else {
+    if (obs.terrainMap && Array.isArray(obs.terrainMap.rows)) {
+      const tm = obs.terrainMap;
+      const width = typeof tm.width === "number" ? tm.width : (tm.rows[0]?.length ?? 0);
+      lines.push(`Map (${width}x${tm.height}, wrap=${Boolean(tm.wrap)}):`);
+      if (width > 0) {
+        let ruler = "   ";
+        for (let c = 0; c < width; c++) ruler += String(c % 10);
+        lines.push(ruler);
+      }
+      for (let r = 0; r < tm.rows.length; r++) {
+        lines.push(`${String(r).padStart(2, "0")}|${tm.rows[r]}|`);
+      }
+      if (tm.legend && typeof tm.legend === "object") {
+        const legendParts = Object.entries(tm.legend).map(([k, v]) => `${k}=${v}`);
+        lines.push(`Legend: ${legendParts.join(", ")}`);
+      }
+    } else if (typeof obs.map === "string" && obs.map.trim()) {
+      lines.push(`Map:\n${obs.map.trim()}`);
+    }
+
+    const actors = Array.isArray(obs.actors) ? obs.actors : [];
+    if (actors.length > 0) {
+      const parts = actors.map(
+        (a: any) =>
+          `${a.name}(${a.id} [${a.x},${a.y}] d=${a.distance}${a.adjacent ? " adj" : ""}${a.hostile ? " hostile" : a.talkable ? " talk" : ""})`,
+      );
+      lines.push(`Actors: ${parts.join(" | ")}`);
+    }
+
+    const objects = Array.isArray(obs.objects) ? obs.objects : [];
+    if (objects.length > 0) {
+      const parts = objects.map((o: any) => {
+        if (o.adjacent && Array.isArray(o.verbs) && o.verbs.length > 0) {
+          const cmds = o.verbs
+            .filter((v: any) => v.available !== false)
+            .map((v: any) => v.command)
+            .join(", ");
+          return `${o.name}(${o.id} [${o.x},${o.y}] adj; ${cmds || "look"})`;
+        }
+        return `${o.name}(${o.id} [${o.x},${o.y}] d=${o.distance}${o.adjacent ? " adj" : ""})`;
+      });
+      lines.push(`Objects: ${parts.join(" | ")}`);
+    }
+
+    if (Array.isArray(obs.menu) && obs.menu.length > 0) {
+      lines.push(`Menu: ${obs.menu.map((m: any) => `${m.number}. ${m.label}`).join(" | ")}`);
+    }
+    if (obs.ask) {
+      const topics = Array.isArray(obs.ask.topics) ? obs.ask.topics.join(", ") : "";
+      lines.push(`Ask ${obs.ask.speaker || "NPC"}: topics=[${topics}] (use ask <topic> or bye)`);
+    }
+    for (const service of ["shop", "tavern", "temple", "vault", "training"] as const) {
+      if (obs[service]) {
+        lines.push(`Active ${service} open (use \`leave\` to exit)`);
+      }
+    }
+  }
+
+  lines.push("[/LIVE GAME STATE]");
+  return lines.join("\n");
+}
+
+/**
+ * Appends a transient live-state block onto the final message of `messages`
+ * without mutating earlier prefix messages (preserving 100% KV-cache prefix hits
+ * and avoiding extra role transitions that could break strict chat templates).
+ */
+export function injectPinnedStateIntoMessages(messages: any[], pinnedText: string | null): any[] {
+  if (!pinnedText || !Array.isArray(messages) || messages.length === 0) {
+    return messages;
+  }
+
+  const lastIdx = messages.length - 1;
+  const last = messages[lastIdx];
+  if (!last || typeof last !== "object") {
+    return messages;
+  }
+
+  const next = messages.slice();
+  if (typeof last.content === "string") {
+    next[lastIdx] = { ...last, content: `${last.content}\n\n${pinnedText}` };
+  } else if (Array.isArray(last.content)) {
+    next[lastIdx] = {
+      ...last,
+      content: [...last.content, { type: "text", text: `\n\n${pinnedText}` }],
+    };
+  }
+  return next;
+}
+
+export interface StalePruneEdit {
+  type: "context_edit";
+  targetId: string;
+  replacement: {
+    content: Array<{ type: "text"; text: string }>;
+  };
+}
+
+function messageTextLength(content: unknown): number {
+  if (typeof content === "string") return content.length;
+  if (!Array.isArray(content)) return 0;
+  let total = 0;
+  for (const part of content) {
+    if (part && typeof part === "object" && typeof (part as any).text === "string") {
+      total += (part as any).text.length;
+    }
+  }
+  return total;
+}
+
+function messageAlreadyPruned(content: unknown): boolean {
+  if (typeof content === "string") return content.includes(PRUNED_OBSERVE_STUB);
+  if (!Array.isArray(content)) return false;
+  return content.some(
+    (p) => p && typeof p === "object" && typeof (p as any).text === "string" && (p as any).text.includes(PRUNED_OBSERVE_STUB),
+  );
+}
+
+/**
+ * Finds superseded `tales_observe` and `tales_journal` tool results in projected
+ * context entries and produces `context_edit` replacements that shrink stale
+ * snapshots to a 1-line stub while keeping the latest snapshot per tool intact.
+ */
+export function planStaleObservePrunes(
+  contextEntries: Array<{ sourceEntry?: any; messages?: any[] }>,
+  keepLatestPerTool = 1,
+): StalePruneEdit[] {
+  const byTool = new Map<string, Array<{ entryId: string; length: number; alreadyPruned: boolean }>>();
+  const prunableTools = new Set(["tales_observe", "tales_journal"]);
+
+  for (const projected of contextEntries ?? []) {
+    const entryId = projected?.sourceEntry?.id;
+    if (typeof entryId !== "string" || !entryId) continue;
+    const msg = projected?.messages?.[0];
+    if (!msg || msg.role !== "toolResult") continue;
+    if (msg.isError === true) continue;
+    const toolName = msg.toolName;
+    if (typeof toolName !== "string" || !prunableTools.has(toolName)) continue;
+
+    const list = byTool.get(toolName) ?? [];
+    list.push({
+      entryId,
+      length: messageTextLength(msg.content),
+      alreadyPruned: messageAlreadyPruned(msg.content),
+    });
+    byTool.set(toolName, list);
+  }
+
+  const edits: StalePruneEdit[] = [];
+  for (const [toolName, entries] of byTool.entries()) {
+    const cutoff = Math.max(0, entries.length - Math.max(0, keepLatestPerTool));
+    for (let i = 0; i < cutoff; i++) {
+      const candidate = entries[i];
+      if (candidate.alreadyPruned || candidate.length < MIN_PRUNE_CHARS) continue;
+      edits.push({
+        type: "context_edit",
+        targetId: candidate.entryId,
+        replacement: {
+          content: [
+            {
+              type: "text",
+              text: `${PRUNED_OBSERVE_STUB} (${toolName}, pruned ~${candidate.length} chars)`,
+            },
+          ],
+        },
+      });
+    }
+  }
+
+  return edits;
+}

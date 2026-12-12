@@ -1,12 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  PRUNED_OBSERVE_STUB,
+  buildStateFingerprint,
+  detectSemanticBoundary,
   formatAreaTransitionContext,
   formatInReachSummary,
   formatJournalSummary,
+  formatPinnedLiveState,
+  injectPinnedStateIntoMessages,
   isDisallowedCheatCommand,
   normalizeMoveDirection,
   parsePlayOutput,
+  planStaleObservePrunes,
   runMoveStepLoop,
 } from "./pi-tales-core.ts";
 
@@ -157,4 +163,118 @@ test("parsePlayOutput detects ended flag and formatting helpers produce concise 
   assert.match(journal, /\[ENDED\]/);
   assert.match(journal, /Hero Points: 200/);
   assert.match(journal, /\[x\] Step A/);
+});
+
+test("planStaleObservePrunes shrinks older large observe/journal results while keeping latest and errors", () => {
+  const big = "x".repeat(600);
+  const tiny = "small";
+  const entries = [
+    { sourceEntry: { id: "e1" }, messages: [{ role: "toolResult", toolName: "tales_observe", content: [{ type: "text", text: big }] }] },
+    { sourceEntry: { id: "e2" }, messages: [{ role: "toolResult", toolName: "tales_observe", isError: true, content: [{ type: "text", text: big }] }] },
+    { sourceEntry: { id: "e3" }, messages: [{ role: "toolResult", toolName: "tales_observe", content: [{ type: "text", text: tiny }] }] },
+    { sourceEntry: { id: "e4" }, messages: [{ role: "toolResult", toolName: "tales_observe", content: [{ type: "text", text: big }] }] },
+    { sourceEntry: { id: "e5" }, messages: [{ role: "toolResult", toolName: "tales_journal", content: [{ type: "text", text: big }] }] },
+    { sourceEntry: { id: "e6" }, messages: [{ role: "toolResult", toolName: "tales_journal", content: [{ type: "text", text: big }] }] },
+    { sourceEntry: { id: "e7" }, messages: [{ role: "toolResult", toolName: "tales_play", content: [{ type: "text", text: big }] }] },
+  ];
+
+  const edits = planStaleObservePrunes(entries, 1);
+  assert.deepEqual(
+    edits.map((e) => e.targetId),
+    ["e1", "e5"],
+  );
+  assert.ok(edits[0].replacement.content[0].text.includes(PRUNED_OBSERVE_STUB));
+
+  // Already-pruned entries are not emitted again.
+  const entriesAfter = [
+    { sourceEntry: { id: "e1" }, messages: [{ role: "toolResult", toolName: "tales_observe", content: edits[0].replacement.content }] },
+    entries[3],
+  ];
+  assert.equal(planStaleObservePrunes(entriesAfter, 1).length, 0);
+});
+
+test("injectPinnedStateIntoMessages leaves prefix untouched and appends transient state to last message", () => {
+  const original = [
+    { role: "user", content: "Start game" },
+    { role: "assistant", content: [{ type: "text", text: "Checking state" }] },
+    { role: "toolResult", toolName: "tales_play", content: [{ type: "text", text: "Play: britain [5, 2] north" }] },
+  ];
+  const pinned = "[LIVE GAME STATE — authoritative current snapshot]\nScreen: play\n[/LIVE GAME STATE]";
+  const out = injectPinnedStateIntoMessages(original, pinned);
+
+  assert.equal(out.length, 3);
+  assert.strictEqual(out[0], original[0]);
+  assert.strictEqual(out[1], original[1]);
+  assert.notStrictEqual(out[2], original[2]);
+  assert.equal((original[2].content as any[]).length, 1);
+  assert.equal((out[2].content as any[]).length, 2);
+  assert.match((out[2].content as any[])[1].text, /LIVE GAME STATE/);
+});
+
+test("detectSemanticBoundary catches combat victory, quest progress, and area transitions", () => {
+  const inCombat = buildStateFingerprint({ screen: "combat", position: { area: "britannia-cover:britannia_overworld" } });
+  const afterCombat = buildStateFingerprint({ screen: "play", position: { area: "britannia-cover:britannia_overworld" } });
+  assert.equal(detectSemanticBoundary(inCombat, afterCombat)?.kind, "combat_victory");
+
+  const beforeQuest = buildStateFingerprint(
+    { screen: "play", position: { area: "britannia-cover:yew" } },
+    { activeQuests: [{ steps: [{ done: true }, { done: false }] }], completedQuests: [] },
+  );
+  const afterQuest = buildStateFingerprint(
+    { screen: "play", position: { area: "britannia-cover:yew" } },
+    { activeQuests: [{ steps: [{ done: true }, { done: true }] }], completedQuests: [] },
+  );
+  assert.equal(detectSemanticBoundary(beforeQuest, afterQuest)?.kind, "quest_progress");
+
+  const inTown = buildStateFingerprint({ screen: "play", position: { area: "britannia-cover:yew" } });
+  const inWorld = buildStateFingerprint({ screen: "play", position: { area: "britannia-cover:britannia_overworld" } });
+  assert.equal(detectSemanticBoundary(inTown, inWorld)?.kind, "area_transition");
+  assert.equal(detectSemanticBoundary(inWorld, inWorld), null);
+});
+
+test("formatPinnedLiveState formats both exploration maps and live combat members/actions", () => {
+  const playPinned = formatPinnedLiveState(
+    {
+      screen: "play",
+      position: { name: "Guild Hall", x: 4, y: 4, facing: "north" },
+      terrainMap: { width: 3, height: 2, wrap: false, rows: ["###", "#@#"], legend: { "@": "Party" } },
+      objects: [{ id: "board", name: "Notice Board", x: 2, y: 1, distance: 5, adjacent: false, verbs: [] }],
+    },
+    {
+      location: { elapsedSteps: 4, ended: false },
+      party: [{ name: "Roland", class: "Fighter 1", tracks: ["health 60/60"] }],
+      currencies: ["Silver 25"],
+      hud: [{ label: "Hero Points", value: "10" }],
+      activeQuests: [{ title: "Deed 1", steps: [{ text: "Read board", done: false }] }],
+    },
+  );
+  assert.ok(playPinned);
+  assert.match(playPinned!, /LIVE GAME STATE/);
+  assert.match(playPinned!, /   012/);
+  assert.match(playPinned!, /Notice Board/);
+  assert.match(playPinned!, /next: Read board/);
+
+  const combatPinned = formatPinnedLiveState({
+    screen: "combat",
+    fight: {
+      encounter: "Orc Band",
+      round: 2,
+      phase: "active",
+      activeActorId: "side-1-member-1",
+      track: "HP",
+      members: [
+        { id: "side-1-member-1", name: "Stranger", side: 1, acting: true, value: 40, max: 42, position: { x: 1, y: 2 } },
+        { id: "side-2-member-1", name: "Orc 1", side: 2, acting: false, value: 12, max: 14, position: { x: 2, y: 2 } },
+      ],
+      decision: {
+        actorId: "side-1-member-1",
+        actions: [{ name: "Weapon Attack", targets: ["side-2-member-1"] }],
+      },
+    },
+  });
+  assert.ok(combatPinned);
+  assert.match(combatPinned!, /Combat \(Orc Band\): round 2/);
+  assert.match(combatPinned!, /\*Stranger\(side-1-member-1/);
+  assert.match(combatPinned!, /Orc 1\(side-2-member-1/);
+  assert.match(combatPinned!, /Weapon Attack->\[side-2-member-1\]/);
 });

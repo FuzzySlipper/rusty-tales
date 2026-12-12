@@ -41,6 +41,10 @@ interface PendingCompact {
 export interface PlaytestCompactOptions {
   /** When true, nudges and resume messages reference typed `tales_*` harness tools instead of raw CLI bash commands. */
   useHarnessTools?: boolean;
+  /** Optional hook returning `context_edit` prunes (e.g. superseded `tales_observe` blobs) to append on non-compacting turns. */
+  collectContextEdits?: (event: any) => any[];
+  /** Optional hook returning a semantic gameplay boundary (combat victory, quest progress, area exit) detected on this turn. */
+  consumeSemanticBoundary?: () => { kind: string; summary: string } | null;
 }
 
 function envPositiveInt(name: string, fallback: number): number {
@@ -205,6 +209,8 @@ export function registerPlaytestCompact(pi: ExtensionAPI, options: PlaytestCompa
   const softPctCfg = envPositiveInt("TALES_PLAYTEST_COMPACT_PCT", 35);
   const hardTokensOverride = optionalEnvPositiveInt("TALES_PLAYTEST_HARD_COMPACT_TOKENS");
   const hardPctCfg = envPositiveInt("TALES_PLAYTEST_HARD_COMPACT_PCT", 55);
+  const semanticMinOverride = optionalEnvPositiveInt("TALES_PLAYTEST_SEMANTIC_MIN_TOKENS");
+  const semanticEnabled = process.env.TALES_HARNESS_SEMANTIC_COMPACT !== "0";
   const prodCooldown = envPositiveInt("TALES_PLAYTEST_PROD_COOLDOWN", 6);
   const maxLengthRecoveries = envPositiveInt("TALES_PLAYTEST_MAX_LENGTH_RECOVERIES", 3);
   const compactMode = (process.env.TALES_PLAYTEST_COMPACT_MODE || "handoff").trim().toLowerCase();
@@ -360,11 +366,15 @@ export function registerPlaytestCompact(pi: ExtensionAPI, options: PlaytestCompa
     const hasPendingRequest = pendingCompact !== null;
     const isActiveToolLoop = event.toolResults.length > 0;
 
+    // Always consume any pending boundary flag so stale milestones don't carry over across unrelated turns.
+    const boundary = semanticEnabled ? (options.consumeSemanticBoundary?.() ?? null) : null;
+
     // Never trap a finished agent that stopped making tool calls and didn't request compaction.
     if (!hasPendingRequest && !isActiveToolLoop) return;
 
     const windowSize = ctx.model?.contextWindow || 128000;
     const softThreshold = Math.min(softTokensCfg, Math.floor((windowSize * softPctCfg) / 100));
+    const semanticMinTokens = semanticMinOverride ?? Math.max(8000, Math.round(softThreshold * 0.55));
     const hardThreshold =
       hardTokensOverride ??
       Math.max(Math.round(softThreshold * 1.5), Math.min(60000, Math.floor((windowSize * hardPctCfg) / 100)));
@@ -523,26 +533,46 @@ export function registerPlaytestCompact(pi: ExtensionAPI, options: PlaytestCompa
       }
     }
 
-    // Soft prod: remind the agent to persist durable notes and call playtest_compact.
-    if (
+    const pruneEdits = isActiveToolLoop ? (options.collectContextEdits?.(event) ?? []) : [];
+    if (pruneEdits.length > 0) {
+      console.error(
+        `[playtest-compact] pruned ${pruneEdits.length} stale snapshot(s) at turn=${event.turnIndex} tokens=${tokens}`,
+      );
+    }
+
+    // Soft prod: remind the agent to persist durable notes and call playtest_compact
+    // either at a clean semantic boundary (once past semanticMinTokens) or at softThreshold.
+    const boundaryProd =
+      isActiveToolLoop &&
+      boundary !== null &&
+      tokens >= semanticMinTokens &&
+      event.turnIndex - lastProdTurn >= prodCooldown;
+    const tokenProd =
       isActiveToolLoop &&
       tokens >= softThreshold &&
-      event.turnIndex - lastProdTurn >= prodCooldown
-    ) {
+      event.turnIndex - lastProdTurn >= prodCooldown;
+
+    if (boundaryProd || tokenProd) {
       lastProdTurn = event.turnIndex;
       const pctOfSoft = Math.round((tokens / Math.max(1, softThreshold)) * 100);
+      const reasonTag = boundaryProd && !tokenProd ? `semantic:${boundary!.kind}` : "soft-threshold";
       console.error(
-        `[playtest-compact] prod turn=${event.turnIndex} tokens=${tokens}/${softThreshold} (${pctOfSoft}%) hard=${hardThreshold}`,
+        `[playtest-compact] prod reason=${reasonTag} turn=${event.turnIndex} tokens=${tokens}/${softThreshold} (${pctOfSoft}%) hard=${hardThreshold}`,
       );
 
       const prodContent =
-        `[Context check: ~${tokens.toLocaleString()} tokens used (soft target ${softThreshold.toLocaleString()}, auto-compact at ${hardThreshold.toLocaleString()}). ` +
-        `To stay fast and sharp, take a quick pause now to save your current map landmarks, quest clues, NPCs, party/supplies, and next objective to ` +
-        `${notesHint}, then call the \`playtest_compact\` tool with \`notes_updated: true\` and a concise \`handoff\` summary (instant compaction).]`;
+        boundaryProd && !tokenProd
+          ? `[Milestone boundary: ${boundary!.summary} (~${tokens.toLocaleString()} tokens used). ` +
+            `This is a clean point to update your durable map/clues/plan with ${notesHint} and call ` +
+            `\`playtest_compact\` with \`notes_updated: true\` and a concise \`handoff\` summary (instant 0ms reset).]`
+          : `[Context check: ~${tokens.toLocaleString()} tokens used (soft target ${softThreshold.toLocaleString()}, auto-compact at ${hardThreshold.toLocaleString()}). ` +
+            `To stay fast and sharp, take a quick pause now to save your current map landmarks, quest clues, NPCs, party/supplies, and next objective to ` +
+            `${notesHint}, then call the \`playtest_compact\` tool with \`notes_updated: true\` and a concise \`handoff\` summary (instant compaction).]`;
 
       return {
         entries: [
           ...event.entries,
+          ...pruneEdits,
           {
             type: "custom_message",
             customType: "playtest-compact-prod",
@@ -550,6 +580,12 @@ export function registerPlaytestCompact(pi: ExtensionAPI, options: PlaytestCompa
             display: true,
           },
         ],
+      };
+    }
+
+    if (pruneEdits.length > 0) {
+      return {
+        entries: [...event.entries, ...pruneEdits],
       };
     }
   });

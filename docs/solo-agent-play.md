@@ -103,15 +103,32 @@ TALES_PLAYTEST_COMPACT_TOKENS=36000 \
 ```
 
 It wraps `tales live` / `tales notes` directly via `execFileSync` (no shell,
-dev cheat commands blocked) and registers `tales_play` (with automatic in-reach
-object/actor/service deltas, new-area maps on transitions, and combat snapshots
-on combat start), `tales_move_steps` (1–20 steps stopping immediately on wall,
-area transition, combat, modal prompt, or ending), `tales_observe`,
-`tales_journal`, `tales_act`, `tales_notes`, and `playtest_compact` (sharing
-the same compaction + length-recovery engine as `scripts/pi-playtest-compact.ts`).
-Set `TALES_PLAYTEST_SEAT=<name>` to route play/observe/act through
-`tales live seat ...`. Keep periodic vanilla `bash` + `tales live` runs as a QA
-canary so harness ergonomics never mask real CLI friction.
+dev cheat commands blocked) and registers `tales_play` (with automatic post-action
+deltas), `tales_move_steps` (1–20 steps stopping immediately on wall, area
+transition, combat, modal prompt, or ending), `tales_observe`, `tales_journal`,
+`tales_act`, `tales_notes`, and `playtest_compact` (sharing the same compaction
++ length-recovery engine as `scripts/pi-playtest-compact.ts`). Set
+`TALES_PLAYTEST_SEAT=<name>` to route play/observe/act through
+`tales live seat ...`.
+
+Slice 2 (#11620) game-state-aware context management is enabled by default in
+`scripts/pi-tales-harness.ts` and can be toggled cleanly for A/B benchmarks:
+
+- `TALES_HARNESS_PIN_STATE=1|0` (default `1`): appends one transient
+  `[LIVE GAME STATE]` snapshot (journal summary, ruler-aligned map, visible
+  actors/objects, and live combat members/actions) onto the trailing message in
+  Pi's `context` hook — preserving prefix KV-cache reuse while eliminating
+  redundant `tales_observe` calls.
+- `TALES_HARNESS_PRUNE_OBSERVE=1|0` (default `1`, `TALES_HARNESS_KEEP_OBSERVES=1`):
+  shrinks superseded `tales_observe` / `tales_journal` tool results via Pi's
+  `context_edit` hook in `turn_end`.
+- `TALES_HARNESS_SEMANTIC_COMPACT=1|0` (default `1`,
+  `TALES_PLAYTEST_SEMANTIC_MIN_TOKENS` defaults to ~55% of soft threshold):
+  fires instant 0ms `mode=handoff` compaction nudges at clean gameplay
+  milestones (`combat_victory`, `quest_progress`, `area_transition`).
+
+Keep periodic vanilla `bash` + `tales live` runs as a QA canary so harness
+ergonomics never mask real CLI friction.
 
 ---
 
