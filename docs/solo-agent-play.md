@@ -82,6 +82,37 @@ and:
    dropping the truncated attempt with `context_edit` and nudging the model to
    emit a concise next tool call.
 
+### Optional Pi typed CLI harness (`scripts/pi-tales-harness.ts`, #11619)
+
+To drive `pi` **without `bash`** (eliminating shell-quoting issues, redundant
+`observe` turns, and batched bash loop encounter refusals) while keeping the
+`tales` CLI as the canonical semantic surface, load `scripts/pi-tales-harness.ts`
+instead of `scripts/pi-playtest-compact.ts`:
+
+```bash
+TALES_NOTES_DIR=/home/agent/dev/rusty-tales/.runtime/notebooks \
+TALES_PLAYTEST_NOTES_SESSION=solo-play \
+TALES_PLAYTEST_INSTANCE=solo-play \
+TALES_PLAYTEST_TALES_BIN=/home/agent/dev/rusty-tales/src/RustyTales.Cli/bin/Debug/net10.0/tales \
+TALES_PLAYTEST_COMPACT_TOKENS=36000 \
+  pi -p --no-session --no-mcp \
+    -e /home/agent/dev/rusty-tales/scripts/pi-tales-harness.ts \
+    --tools tales_play,tales_move_steps,tales_observe,tales_journal,tales_act,tales_notes,playtest_compact,write \
+    --model lemonade-24/Qwen4-35B-A3B-GGUF-UD-Q8_K_XL \
+    "$(cat prompt.txt)"
+```
+
+It wraps `tales live` / `tales notes` directly via `execFileSync` (no shell,
+dev cheat commands blocked) and registers `tales_play` (with automatic in-reach
+object/actor/service deltas, new-area maps on transitions, and combat snapshots
+on combat start), `tales_move_steps` (1–20 steps stopping immediately on wall,
+area transition, combat, modal prompt, or ending), `tales_observe`,
+`tales_journal`, `tales_act`, `tales_notes`, and `playtest_compact` (sharing
+the same compaction + length-recovery engine as `scripts/pi-playtest-compact.ts`).
+Set `TALES_PLAYTEST_SEAT=<name>` to route play/observe/act through
+`tales live seat ...`. Keep periodic vanilla `bash` + `tales live` runs as a QA
+canary so harness ergonomics never mask real CLI friction.
+
 ---
 
 ## 2. Player-facing CLI surface

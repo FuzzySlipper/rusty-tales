@@ -38,6 +38,11 @@ interface PendingCompact {
   handoff: string;
 }
 
+export interface PlaytestCompactOptions {
+  /** When true, nudges and resume messages reference typed `tales_*` harness tools instead of raw CLI bash commands. */
+  useHarnessTools?: boolean;
+}
+
 function envPositiveInt(name: string, fallback: number): number {
   const raw = process.env[name];
   if (!raw) return fallback;
@@ -104,6 +109,7 @@ function buildHandoffCompactionSummary(
   talesBin: string,
   instance: string,
   compactionCount: number,
+  useHarnessTools: boolean,
 ): string {
   const sections: string[] = [];
 
@@ -112,7 +118,7 @@ function buildHandoffCompactionSummary(
   } else {
     const fallbackLines = ["## Setup"];
     if (instance) fallbackLines.push(`- Live instance: \`--instance ${instance}\``);
-    fallbackLines.push(`- CLI binary: \`${talesBin}\``);
+    if (!useHarnessTools) fallbackLines.push(`- CLI binary: \`${talesBin}\``);
     if (notesSession) fallbackLines.push(`- Notes session: \`--session ${notesSession}\``);
     sections.push(fallbackLines.join("\n"));
   }
@@ -121,14 +127,15 @@ function buildHandoffCompactionSummary(
 
   const sessionFlag = notesSession ? ` --session ${notesSession}` : "";
   if (notePages.length > 0) {
-    sections.push(
-      `## Saved Notebook Pages\n` +
-        `Pages available via \`${talesBin} notes get <name>${sessionFlag}\`: ${notePages.map((n) => `\`${n}\``).join(", ")}`,
-    );
+    const readHint = useHarnessTools
+      ? `Pages available via \`tales_notes\` (\`op: "get"\`, \`name: "<name>"\`): ${notePages.map((n) => `\`${n}\``).join(", ")}`
+      : `Pages available via \`${talesBin} notes get <name>${sessionFlag}\`: ${notePages.map((n) => `\`${n}\``).join(", ")}`;
+    sections.push(`## Saved Notebook Pages\n${readHint}`);
   } else {
-    sections.push(
-      `## Saved Notebook Pages\n(No pages found on disk yet; save durable state with \`${talesBin} notes set <name> "<text>"${sessionFlag}\`.)`,
-    );
+    const saveHint = useHarnessTools
+      ? `(No pages found on disk yet; save durable state with \`tales_notes\` \`op: "set"\`.)`
+      : `(No pages found on disk yet; save durable state with \`${talesBin} notes set <name> "<text>"${sessionFlag}\`.)`;
+    sections.push(`## Saved Notebook Pages\n${saveHint}`);
   }
 
   return sections.join("\n\n");
@@ -189,6 +196,11 @@ function findPreviousCompactionSummary(ctx: any): string | undefined {
 }
 
 export default function playtestCompact(pi: ExtensionAPI): void {
+  registerPlaytestCompact(pi);
+}
+
+export function registerPlaytestCompact(pi: ExtensionAPI, options: PlaytestCompactOptions = {}): void {
+  const useHarnessTools = options.useHarnessTools === true;
   const softTokensCfg = envPositiveInt("TALES_PLAYTEST_COMPACT_TOKENS", 36000);
   const softPctCfg = envPositiveInt("TALES_PLAYTEST_COMPACT_PCT", 35);
   const hardTokensOverride = optionalEnvPositiveInt("TALES_PLAYTEST_HARD_COMPACT_TOKENS");
@@ -198,7 +210,7 @@ export default function playtestCompact(pi: ExtensionAPI): void {
   const compactMode = (process.env.TALES_PLAYTEST_COMPACT_MODE || "handoff").trim().toLowerCase();
 
   const notesDir = (process.env.TALES_NOTES_DIR || path.join(process.cwd(), ".runtime", "notebooks")).trim();
-  const notesSession = (process.env.TALES_PLAYTEST_NOTES_SESSION || "").trim();
+  const notesSession = (process.env.TALES_PLAYTEST_NOTES_SESSION || process.env.TALES_NOTES_SESSION || "").trim();
   const talesBin = (process.env.TALES_PLAYTEST_TALES_BIN || "tales").trim();
   const instance = (process.env.TALES_PLAYTEST_INSTANCE || "").trim();
   const debug = process.env.TALES_PLAYTEST_COMPACT_DEBUG === "1";
@@ -210,17 +222,25 @@ export default function playtestCompact(pi: ExtensionAPI): void {
   let compactionCount = 0;
   let consecutiveLengthRecoveries = 0;
 
-  const notesHint = notesSession
-    ? `\`${talesBin} notes set <name> "<text>" --tag <tags> --session ${notesSession}\` (and \`notes list|get|search --session ${notesSession}\`)`
-    : `\`${talesBin} notes set <name> "<text>" --tag <tags>\` (and \`notes list|get|search\`)`;
+  const notesHint = useHarnessTools
+    ? "`tales_notes` (`op: \"set\" | \"get\" | \"list\" | \"search\"`)"
+    : notesSession
+      ? `\`${talesBin} notes set <name> "<text>" --tag <tags> --session ${notesSession}\` (and \`notes list|get|search --session ${notesSession}\`)`
+      : `\`${talesBin} notes set <name> "<text>" --tag <tags>\` (and \`notes list|get|search\`)`;
 
-  const observeHint = instance
-    ? `\`${talesBin} live observe --instance ${instance}\``
-    : `\`${talesBin} live observe\``;
+  const observeHint = useHarnessTools
+    ? "`tales_observe`"
+    : instance
+      ? `\`${talesBin} live observe --instance ${instance}\``
+      : `\`${talesBin} live observe\``;
 
-  const journalHint = instance
-    ? `\`${talesBin} live play journal --instance ${instance}\``
-    : `\`${talesBin} live play journal\``;
+  const journalHint = useHarnessTools
+    ? "`tales_journal`"
+    : instance
+      ? `\`${talesBin} live play journal --instance ${instance}\``
+      : `\`${talesBin} live play journal\``;
+
+  const playStepHint = useHarnessTools ? "`tales_play` / `tales_move_steps`" : "`tales live play`";
 
   pi.registerTool({
     name: "playtest_compact",
@@ -323,7 +343,7 @@ export default function playtestCompact(pi: ExtensionAPI): void {
               content:
                 "Your previous response hit the output token limit before emitting a tool call and was discarded. " +
                 "Keep your reasoning brief and emit ONE concrete next tool call now " +
-                `(e.g. ${observeHint}, a \`tales live play\` step, \`playtest_compact\`, or writing the exit interview if done).`,
+                `(e.g. ${observeHint}, a ${playStepHint} step, \`playtest_compact\`, or writing the exit interview if done).`,
               display: true,
             },
           ],
@@ -382,6 +402,7 @@ export default function playtestCompact(pi: ExtensionAPI): void {
           talesBin,
           instance,
           compactionCount,
+          useHarnessTools,
         );
 
         console.error(
