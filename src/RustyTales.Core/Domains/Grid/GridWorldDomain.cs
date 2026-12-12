@@ -260,6 +260,16 @@ public sealed class GridWorld(CampaignRunner runner) : ISpatialWorld
             return AreaTerrain.Of(runner.Rules, runner, area).GroundAt;
         }
 
+        if (kind == MeshKitDomain.Kind && area.Json.TryGetProperty("mesh_kit", out _))
+        {
+            Definition kit = runner.Rules.Reference(area, "$.mesh_kit.kit");
+            (int width, int height) = area.Json.TryGetProperty("map", out _)
+                ? (runner.Grid.PlayerMap(area).Width, runner.Grid.PlayerMap(area).Height)
+                : (0, 0);
+            AreaMeshKit meshKit = AreaMeshKit.Read(area, kit, width, height);
+            return meshKit.GroundAt;
+        }
+
         return null;
     }
 

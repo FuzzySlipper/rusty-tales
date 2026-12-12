@@ -15,6 +15,11 @@ public sealed partial class RuleSetBuilder
             CheckAreaRenderer(area);
         }
 
+        foreach (Definition kit in _rules.OfType(Domains.MeshKitDomain.KitType))
+        {
+            CheckMeshKitFiles(kit);
+        }
+
         foreach (Definition asset in _rules.OfType(DefinitionTypes.Asset))
         {
             if (Media.MediaOf(asset) == "sheet" && asset.Json.TryGetProperty("figure", out JsonElement figure))
@@ -185,6 +190,72 @@ public sealed partial class RuleSetBuilder
                 {
                     Error(asset, "asset.figure", $"$.figure.sockets.{entry.Name}.joint", $"'{file}' has no skin joint '{joint}'; its joints are {string.Join(", ", joints.Select(name => $"'{name}'"))}.");
                 }
+            }
+        }
+    }
+
+    private void CheckMeshKitFiles(Definition kit)
+    {
+        if (!_readFiles)
+        {
+            return;
+        }
+
+        ModuleSource source = _manifests[kit.Module].Source;
+        foreach (JsonProperty piece in kit.Json.GetProperty("pieces").EnumerateObject())
+        {
+            string basePath = $"$.pieces.{piece.Name}";
+            CheckKitMeshFile(kit, source, $"{basePath}.mesh", piece.Value.GetProperty("mesh").GetString()!);
+            if (piece.Value.TryGetProperty("variants", out JsonElement variants))
+            {
+                int index = 0;
+                foreach (JsonElement variant in variants.EnumerateArray())
+                {
+                    CheckKitMeshFile(kit, source, $"{basePath}.variants[{index}]", variant.GetString()!);
+                    index++;
+                }
+            }
+        }
+    }
+
+    private void CheckKitMeshFile(Definition kit, ModuleSource source, string path, string file)
+    {
+        if (file.Split('/').Any(part => part is "" or "." or "..") || file.Contains('\\', StringComparison.Ordinal) || file.Contains(':', StringComparison.Ordinal))
+        {
+            Error(kit, "mesh_kit.mesh", path, $"'{file}' must be a relative path inside the module, with forward slashes.");
+        }
+        else if (InSource(file))
+        {
+            Error(kit, "mesh_kit.mesh", path, SourceProblem(file));
+        }
+        else if (source.Excludes(file))
+        {
+            Error(kit, "mesh_kit.mesh", path, ExcludedProblem(file));
+        }
+        else if (!file.EndsWith(".glb", StringComparison.OrdinalIgnoreCase))
+        {
+            Error(kit, "mesh_kit.mesh", path, $"Mesh kit piece '{file}' must be a binary glTF (.glb) file.");
+        }
+        else if (!source.Contains(file))
+        {
+            Error(kit, "mesh_kit.mesh", path, $"There is no mesh file '{file}' in module '{kit.Module}' ({source.PathOf(file)}).");
+        }
+        else
+        {
+            byte[] bytes;
+            try
+            {
+                bytes = source.Read(file);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                Error(kit, "mesh_kit.mesh", path, $"Can't read '{file}': {exception.Message}");
+                return;
+            }
+
+            if (GlbModel.Read(bytes, out string? problem) is null)
+            {
+                Error(kit, "mesh_kit.mesh", path, $"Mesh kit piece '{file}' {problem}");
             }
         }
     }

@@ -1692,12 +1692,15 @@ regression checks for module and rules behavior.
 - **Presentation.** The Engine renderer draws areas and figures from
   asset-module art through pluggable area and figure renderers
   (`tales schema renderers`):
-  - Area renderers support classic first-person wall-set meshes (`mesh`),
+  - Area renderers support classic first-person wall-set meshes (`edge_walls`),
     2D overhead tilemaps (`tilemap`, batched multi-layer `AreaMesh.Tilemap`
     with alpha-cutout overlays, orthographic follow-camera and party leader),
-    retained directional voxel dungeons (`voxels`), and streamed heightfield
-    plus vegetation terrain (`terrain`). An event's picture, else the cell's
-    backdrop, shows over the view window, animated when it is a sheet.
+    retained directional voxel dungeons (`voxels`), streamed heightfield plus
+    vegetation terrain (`terrain`), and modular `.glb` mesh-kit ("prefab
+    tilemap") levels (`mesh_kit`, combining placed pieces from edge-wall maps
+    and/or auto-tiled 2D glyph layers into one material-grouped area mesh). An
+    event's picture, else the cell's backdrop, shows over the view window,
+    animated when it is a sheet.
   - Figure renderers support billboard sprite sheets (`billboard`),
     8-angle directional still sheets (`directional_stills`), GPU-skinned
     Bone-Local VDTM puppets (`vdtm`, with orbit color/depth atlases and

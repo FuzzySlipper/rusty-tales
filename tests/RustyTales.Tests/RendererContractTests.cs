@@ -36,13 +36,14 @@ public sealed class RendererContractTests
         Assert.Equal("edge_walls", RendererKinds.AreaKindOf(Parse("""{ "type": "area", "id": "a", "name": "A", "map": ["+"] }""")));
         Assert.Equal("tilemap", RendererKinds.AreaKindOf(Parse("""{ "type": "area", "id": "a", "name": "A", "tilemap": { "tileset": "t", "layers": [["."]] } }""")));
         Assert.Equal("voxels", RendererKinds.AreaKindOf(Parse("""{ "type": "area", "id": "a", "name": "A", "renderer": "voxels", "map": ["+"] }""")));
+        Assert.Equal("mesh_kit", RendererKinds.AreaKindOf(Parse("""{ "type": "area", "id": "a", "name": "A", "renderer": "mesh_kit", "map": ["+"] }""")));
         Assert.Equal("billboard", RendererKinds.FigureKindOf(Parse("""{ "type": "asset", "id": "s", "media": "sheet", "file": "s.png" }""")));
         Assert.Equal("vdtm", RendererKinds.FigureKindOf(Parse("""{ "type": "asset", "id": "s", "media": "sheet", "file": "s.png", "vdtm": "s.vdtm" }""")));
         Assert.Equal("rigged_glb", RendererKinds.FigureKindOf(Parse("""{ "type": "asset", "id": "m", "media": "model", "file": "m.glb", "figure": { "kind": "rigged_glb", "height": 1 } }""")));
 
         // A kind is registered once; a native domain adds kinds of its own beside the built-in ones.
         RendererRegistry registry = RendererRegistry.BuiltIn();
-        Assert.Equal(["edge_walls", "terrain", "tilemap", "voxels"], registry.AreaKinds.Order());
+        Assert.Equal(["edge_walls", "mesh_kit", "terrain", "tilemap", "voxels"], registry.AreaKinds.Order());
         Assert.Equal(["billboard", "directional_stills", "rigged_glb", "vdtm"], registry.FigureKinds.Order());
         Assert.Throws<InvalidOperationException>(() => registry.AddFigure("vdtm", services => new VdtmFigureRenderer(services)));
         Assert.Throws<InvalidOperationException>(() => registry.AddArea("voxels", services => new EdgeWallAreaRenderer(services)));

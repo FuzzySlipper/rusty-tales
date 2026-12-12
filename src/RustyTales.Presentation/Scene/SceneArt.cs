@@ -67,11 +67,18 @@ public sealed class SceneArt : IDisposable
         return art;
     }
 
-    /// <summary>The image asset's texture opened to repeat across a surface (a voxel face), or null when its module is no longer there.</summary>
-    public RenderResource? RepeatingTextureFor(ModuleSet set, Definition asset)
+    /// <summary>The image asset's texture opened to repeat across a surface (a voxel face or mesh kit), or null when its module is no longer there.</summary>
+    public RenderResource? RepeatingTextureFor(ModuleSet set, Definition asset) =>
+        RepeatingTextureFor(set, asset, TextureColorSpace.Srgb);
+
+    /// <summary>The image asset's texture opened linear to repeat across a surface (a normal, occlusion or ORM map), or null when its module is no longer there.</summary>
+    public RenderResource? LinearRepeatingTextureFor(ModuleSet set, Definition asset) =>
+        RepeatingTextureFor(set, asset, TextureColorSpace.Linear);
+
+    private RenderResource? RepeatingTextureFor(ModuleSet set, Definition asset, TextureColorSpace colorSpace)
     {
         ModuleSource source = SourceOf(set, asset);
-        string key = $"{asset.QualifiedId}@{source.CacheKey}";
+        string key = $"{asset.QualifiedId}@{source.CacheKey}@{colorSpace}";
         if (_repeating.TryGetValue(key, out RenderResource? cached))
         {
             return cached;
@@ -81,7 +88,7 @@ public sealed class SceneArt : IDisposable
         RenderResource? texture = _library.ReadModule(source.Location, bundle =>
         {
             using ContentReference reference = bundle.OpenReference(file);
-            return _engine.Graphics.OpenResourceFromContent(new RenderResourceContentRequest(reference, TextureSampling.Filter(asset), TextureWrap.Repeat)).Handle;
+            return _engine.Graphics.OpenResourceFromContent(new RenderResourceContentRequest(reference, TextureSampling.Filter(asset), TextureWrap.Repeat, colorSpace)).Handle;
         });
         if (texture is not null)
         {

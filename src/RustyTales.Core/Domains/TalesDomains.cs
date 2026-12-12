@@ -41,6 +41,7 @@ public static class TalesDomains
         new CombatDomain(),
         new VoxelDomain(),
         new TerrainDomain(),
+        new MeshKitDomain(),
         new Tactics.TacticsDomain(),
 
         // After tactics, whose plain movement verbs take the words in a tactical area.

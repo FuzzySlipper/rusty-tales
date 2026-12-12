@@ -45,6 +45,7 @@ public sealed class RendererRegistry
         // The kinds Tales' own built-in domains declare.
         registry.AddArea(VoxelDomain.Kind, services => new VoxelAreaRenderer(services));
         registry.AddArea(TerrainDomain.Kind, services => new TerrainAreaRenderer(services));
+        registry.AddArea(MeshKitDomain.Kind, services => new MeshKitAreaRenderer(services));
         registry.AddFigure(RendererKinds.Billboard, services => new BillboardFigureRenderer(services));
         registry.AddFigure(RendererKinds.Vdtm, services => new VdtmFigureRenderer(services));
         registry.AddFigure(RendererKinds.RiggedGlb, services => new RiggedGlbFigureRenderer(services));

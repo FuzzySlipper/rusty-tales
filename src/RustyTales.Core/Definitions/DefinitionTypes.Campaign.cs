@@ -561,7 +561,7 @@ public static partial class DefinitionTypes
         [
             new("name", new TextKind(), true, "Display name."),
             new("view", new EnumKind(["first_person", "overhead"]), false, "How this area is explored: \"first_person\" (3D first-person dungeon or outdoor view, the default) or \"overhead\" (2D top-down tilemap view with cardinal movement)."),
-            new("renderer", new TextKind(), false, "The area renderer kind that draws it (`tales schema renderers`): \"edge_walls\" (from its map), \"tilemap\" (from its tilemap), \"voxels\" (from its map and its \"voxels\" block), \"terrain\" (its \"terrain\" block) or a kind a native domain registers. Omit it to draw a tilemap area as a tilemap and any other from its map."),
+            new("renderer", new TextKind(), false, "The area renderer kind that draws it (`tales schema renderers`): \"edge_walls\" (from its map), \"tilemap\" (from its tilemap), \"voxels\" (from its map and its \"voxels\" block), \"terrain\" (its \"terrain\" block), \"mesh_kit\" (from its \"mesh_kit\" modular .glb kit) or a kind a native domain registers. Omit it to draw a tilemap area as a tilemap and any other from its map."),
             new("generate", new ObjectKind(
             [
                 new("generator", new ReferenceKind("generator"), true, "The generator (`tales schema generator`) that makes this area's map or tilemap, cells and entries."),
@@ -575,6 +575,7 @@ public static partial class DefinitionTypes
             new("tilemap", TilemapFieldKind, false, "Multi-layer 2D auto-tiled tilemap. Required when map is omitted; also renders the ground plane (and extruded blocks_sight boundaries) in first_person outdoor sectors."),
             new("terrain", AreaTerrainFieldKind, false, "With \"renderer\": \"terrain\": the heightfield ground under the area's map, its grounds and its vegetation (see `tales schema renderers`), in metres."),
             new("voxels", AreaVoxelsFieldKind, false, "With \"renderer\": \"voxels\": how the area is built from voxels over its map (see `tales schema renderers`), with heights in voxels and sizes in metres."),
+            new("mesh_kit", Domains.MeshKitDomain.AreaMeshKitFieldKind, false, "With \"renderer\": \"mesh_kit\": modular .glb kit assembly over the area's map and/or 2D auto-tiled layers, combined into one material-grouped area mesh (see `tales schema mesh_kit`)."),
             new("sky", AreaSkyFieldKind, false, "Optional open sky and horizon backdrop for first_person outdoor sectors (omits the closed dungeon ceiling and supports conditional day/dusk/night sky colors)."),
             new("lighting", AreaLightingFieldKind, false, "Optional dynamic ambient lighting, conditional tint, torch/light radius, and overhead line-of-sight visibility settings."),
             new("atmosphere", AreaAtmosphereFieldKind, false, "Optional environmental FX atmosphere for this area: distance fog, bloom budget, wind, weather precipitation (rain/snow/dust/spores), and looping ambient fx definitions."),
