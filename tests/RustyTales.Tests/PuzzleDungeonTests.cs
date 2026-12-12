@@ -391,9 +391,6 @@ public sealed class PuzzleDungeonTests
             upperExtras: """
             "floor_items": [
               { "at": [0, 0], "item": "puz-rules:silver_key", "count": 1 }
-            ],
-            "actors": [
-              { "id": "slime_1", "name": "Sewer Slime", "at": [2, 0], "sprite": "puz-art:mob_sprite", "movement": "still", "monster": "puz-rules:slime", "aggro_range": 4 }
             ]
             """);
 
@@ -421,13 +418,11 @@ public sealed class PuzzleDungeonTests
         CampaignRunner resumed = new(set.Rules!, reloaded);
         Assert.Single(resumed.Puzzles.FloorItemsAt(resumed.State.Area, 0, 0), s => s.Copy.Item.Id == "rock");
 
-        // Throw Throwing Dagger east at Sewer Slime at [2, 0] -> deals 4 dmg (10 -> 6 HP) and lands on [2, 0]!
+        // Throw Throwing Dagger east: it flies down the corridor and lands on the floor, where inspect finds it.
         Assert.DoesNotContain(resumed.Execute("throw 1 dagger", DeterministicRandom.Shared), f => f is RefusedFact);
-        Assert.Equal(6, resumed.VisibleHostiles().Single().LeadHp);
-        Assert.Single(resumed.Puzzles.FloorItemsAt(resumed.State.Area, 2, 0), s => s.Copy.Item.Id == "dagger");
-
-        // Inspect [2, 0] mentions both the slime and the dagger on the floor.
-        TextFact inspect = Assert.Single(resumed.Execute("inspect 2 0", DeterministicRandom.Shared).OfType<TextFact>());
+        FloorItem dagger = Assert.Single(resumed.Puzzles.FloorItemsInArea(), s => s.Copy.Item.Id == "dagger");
+        Assert.True(dagger.X > 0);
+        TextFact inspect = Assert.Single(resumed.Execute($"inspect {dagger.X} {dagger.Y}", DeterministicRandom.Shared).OfType<TextFact>());
         Assert.Contains("Throwing Dagger", inspect.Text, StringComparison.Ordinal);
     }
 
@@ -922,33 +917,23 @@ public sealed class PuzzleDungeonTests
     }
 
     [Fact]
-    public void ThrownAttacksEnforceDefeatedReadinessAndTurnBasedHostileResponse()
+    public void AThrowNeedsAThrowerWhoCanAct()
     {
-        // Turn-based mode: defeated member cannot throw; living member's throw triggers hostile turn response.
-        using TempModules turnScratch = new();
-        WriteFixture(
-            turnScratch.Root,
-            upperExtras: """
-            "actors": [
-              { "id": "slime_1", "name": "Sewer Slime", "at": [1, 0], "sprite": "puz-art:mob_sprite", "movement": "still", "monster": "puz-rules:slime", "aggro_range": 4 }
-            ]
-            """);
-        ModuleSet turnSet = ModuleLoader.Load(Path.Combine(turnScratch.Root, "puz-camp"), [turnScratch.Root]);
-        Assert.True(turnSet.IsValid, string.Join('\n', turnSet.Diagnostics.Select(d => d.ToString())));
-        CampaignRunner turnRunner = Start(turnSet);
+        using TempModules scratch = new();
+        WriteFixture(scratch.Root);
+        ModuleSet set = ModuleLoader.Load(Path.Combine(scratch.Root, "puz-camp"), [scratch.Root]);
+        Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.ToString())));
+        CampaignRunner runner = Start(set);
 
-        // Defeated member 1 (0 HP) while member 2 is alive -> throw 1 dagger is refused and item stays in pack!
-        turnRunner.State.Party[0].Tracks["hp"].Current = 0;
-        RefusedFact defeatedRefusal = Assert.Single(turnRunner.Execute("throw 1 dagger east", DeterministicRandom.Shared).OfType<RefusedFact>());
+        // Member 1 is down (0 HP) while member 2 stands: throw 1 dagger is refused and the dagger stays in the pack.
+        runner.State.Party[0].Tracks["hp"].Current = 0;
+        RefusedFact defeatedRefusal = Assert.Single(runner.Execute("throw 1 dagger east", DeterministicRandom.Shared).OfType<RefusedFact>());
         Assert.Contains("unable to act", defeatedRefusal.Reason, StringComparison.Ordinal);
-        Assert.Equal(10, turnRunner.VisibleHostiles().Single().LeadHp);
-        Assert.Contains(turnRunner.State.CarriedItems, i => i.Id == "dagger");
+        Assert.Contains(runner.State.CarriedItems, i => i.Id == "dagger");
 
-        // Restore member 1 -> throw 1 dagger strikes adjacent slime (10 -> 6 HP) AND slime retaliates for 2 dmg (58 -> 56)!
-        turnRunner.State.Party[0].Tracks["hp"].Current = 30;
-        Assert.DoesNotContain(turnRunner.Execute("throw 1 dagger east", DeterministicRandom.Shared), f => f is RefusedFact);
-        Assert.Equal(6, turnRunner.VisibleHostiles().Single().LeadHp);
-        decimal partyHpAfter = (turnRunner.State.Party[0].Tracks["hp"].Current ?? 0) + (turnRunner.State.Party[1].Tracks["hp"].Current ?? 0);
-        Assert.Equal(56, partyHpAfter);
+        // Back on its feet, member 1 throws it.
+        runner.State.Party[0].Tracks["hp"].Current = 30;
+        Assert.DoesNotContain(runner.Execute("throw 1 dagger east", DeterministicRandom.Shared), f => f is RefusedFact);
+        Assert.DoesNotContain(runner.State.CarriedItems, i => i.Id == "dagger");
     }
 }

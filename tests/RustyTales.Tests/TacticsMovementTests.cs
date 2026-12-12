@@ -240,7 +240,7 @@ public sealed class TacticsMovementTests
         Assert.Contains(set.Diagnostics, d => d.Rule == "definition.unknown-field" && d.JsonPath!.EndsWith(".max_actors_per_cell", StringComparison.Ordinal));
 
         (_, CampaignRunner runner) = Start();
-        Assert.Equal(4, runner.MaxActorsPerCell());
+        Assert.Equal(4, runner.Actors.MaxPerCell());
     }
 
     /// <summary>Plays <paramref name="script"/> (default the crawler's) on <paramref name="campaign"/>, feeding each wait in <paramref name="chunks"/>; the facts and the final save.</summary>

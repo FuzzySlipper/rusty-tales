@@ -281,7 +281,7 @@ public sealed class DomainContractTests
         Assert.Contains("vault", clash.Message, StringComparison.Ordinal);
 
         DomainRegistry clocked = TalesDomains.Build([new Imposter(sectionId: "imposter"), new BeaconDomain()]);
-        Assert.Equal(["tactics.held", "imposter.input", "tactics.think", "tactics.routes", "tactics.act", "tactics.move", "tactics.fly", "combatants.expire", "tactics.expire", "beacons.smoulder", "scripts.timers", "imposter.events"], clocked.ClockSteps.Select(step => step.Name));
+        Assert.Equal(["tactics.held", "imposter.input", "tactics.think", "tactics.routes", "tactics.act", "tactics.move", "tactics.fly", "party.expire", "tactics.expire", "beacons.smoulder", "scripts.timers", "imposter.events"], clocked.ClockSteps.Select(step => step.Name));
         Assert.Equal(GridWorldDomain.WorldId, clocked.World!.Id);
     }
 

@@ -149,7 +149,7 @@ public sealed class GridWorld(CampaignRunner runner) : ISpatialWorld
             return false;
         }
 
-        return GridSearch.CanSee(runner.SightGrid(area), start, end);
+        return GridSearch.CanSee(new AreaGrid(runner, area), start, end);
     }
 
     /// <summary>The cells a line from one cell's centre to another's crosses, up to the first one it can't see.</summary>
@@ -160,7 +160,7 @@ public sealed class GridWorld(CampaignRunner runner) : ISpatialWorld
             return new SightLine([], true);
         }
 
-        IGridTopology grid = runner.SightGrid(area);
+        IGridTopology grid = new AreaGrid(runner, area);
         List<WorldPoint> points = [];
         foreach (GridCell cell in GridSearch.LineCells(start, end))
         {
@@ -187,12 +187,12 @@ public sealed class GridWorld(CampaignRunner runner) : ISpatialWorld
             return new MoveResult(from, true, "not one step");
         }
 
-        if (!runner.SightGrid(area).CanStep(start, end))
+        if (!new AreaGrid(runner, area).CanStep(start, end))
         {
             return new MoveResult(from, true, "wall");
         }
 
-        if (runner.ActorsAt(area, end.X, end.Y).FirstOrDefault(actor => actor.Id != mover) is ActiveActor blocker)
+        if (runner.Actors.At(area, end.X, end.Y).FirstOrDefault(actor => actor.Id != mover) is ActiveActor blocker)
         {
             return new MoveResult(from, true, blocker.Id);
         }
@@ -214,7 +214,7 @@ public sealed class GridWorld(CampaignRunner runner) : ISpatialWorld
             occupants.Add(new WorldOccupant(Party, state.Position.Pose));
         }
 
-        foreach (ActiveActor actor in runner.ActorsInArea(area))
+        foreach (ActiveActor actor in runner.Actors.InArea(area))
         {
             occupants.Add(new WorldOccupant(actor.Id, new WorldPose(Point(area, actor.X, actor.Y), 0)));
         }

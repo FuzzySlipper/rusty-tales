@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Modules;
@@ -11,7 +12,7 @@ namespace RustyTales.Core.Definitions;
 /// Checks one definition file's JSON against its definition type. Expressions
 /// and references are collected for checking against the whole module set.
 /// </summary>
-public static class DefinitionReader
+public static partial class DefinitionReader
 {
     public static Definition? Read(
         JsonElement root,
@@ -107,6 +108,15 @@ public static class DefinitionReader
 
         return type;
     }
+
+    /// <summary>The fields a hostile area actor had; area actors are NPCs now, and creatures that fight are tactics bodies.</summary>
+    private static readonly string[] HostileActorFields = ["monster", "count", "combat", "aggro_range", "on_defeat"];
+
+    [GeneratedRegex(@"^\$\.actors\[\d+\]$")]
+    private static partial Regex AreaActorPath();
+
+    private static string HostileActorMessage(string field) =>
+        $"Area actors are NPCs and don't fight, so an actor has no \"{field}\". Make the creature a body of the area's tactics definition instead: a \"bodies\" entry with \"id\", \"body\" and \"at\", its monsters in \"members\" and \"on_defeat\" there (run `tales schema tactics`), with the area's clock {{ \"mode\": \"stepped\" }} to fight turn by turn, or \"real_time\".";
 
     private static readonly IReadOnlyList<Field> ItemEntryFields =
     [
@@ -360,7 +370,16 @@ public static class DefinitionReader
 
             foreach (JsonProperty property in element.EnumerateObject())
             {
-                if (!fields.Any(field => field.Name == property.Name))
+                if (fields.Any(field => field.Name == property.Name))
+                {
+                    continue;
+                }
+
+                if (type == DefinitionTypes.Area && AreaActorPath().IsMatch(path) && HostileActorFields.Contains(property.Name))
+                {
+                    Error("area.actor-hostile", $"{path}.{property.Name}", HostileActorMessage(property.Name));
+                }
+                else
                 {
                     Error("definition.unknown-field", $"{path}.{property.Name}",
                         $"'{property.Name}' is not a field of {what}. Fields: {string.Join(", ", fields.Select(field => field.Name))}.");
@@ -1120,37 +1139,9 @@ public static class DefinitionReader
 
                     bool hasEvent = actor.TryGetProperty("event", out _);
                     bool hasScene = actor.TryGetProperty("scene", out _);
-                    bool hasMonster = actor.TryGetProperty("monster", out _);
-                    if (!hasMonster && hasEvent == hasScene)
+                    if (hasEvent == hasScene)
                     {
-                        Error("area.actor", $"$.actors[{index}]", "An area actor needs exactly one of \"event\" or \"scene\" (or \"monster\" for a hostile on-map combatant).");
-                    }
-                    else if (hasMonster && hasEvent && hasScene)
-                    {
-                        Error("area.actor", $"$.actors[{index}]", "An area actor cannot set both \"event\" and \"scene\"; give at most one.");
-                    }
-
-                    if (hasMonster)
-                    {
-                        if (actor.TryGetProperty("count", out JsonElement countEl) && countEl.GetInt32() < 1)
-                        {
-                            Error("area.actor", $"$.actors[{index}].count", $"Hostile actor '{actorId}' count must be at least 1.");
-                        }
-
-                        if (actor.TryGetProperty("aggro_range", out JsonElement aggroEl) && aggroEl.GetInt32() < 0)
-                        {
-                            Error("area.actor", $"$.actors[{index}].aggro_range", $"Hostile actor '{actorId}' aggro_range must be at least 0.");
-                        }
-                    }
-                    else
-                    {
-                        foreach (string hostileField in (string[])["count", "combat", "aggro_range", "on_defeat"])
-                        {
-                            if (actor.TryGetProperty(hostileField, out _))
-                            {
-                                Error("area.actor", $"$.actors[{index}].{hostileField}", $"Actor '{actorId}' sets \"{hostileField}\", which requires \"monster\".");
-                            }
-                        }
+                        Error("area.actor", $"$.actors[{index}]", "An area actor needs exactly one of \"event\" or \"scene\": what runs when the party talks to it.");
                     }
 
                     string baseMovement = actor.TryGetProperty("movement", out JsonElement moveEl) ? moveEl.GetString()! : "still";

@@ -43,7 +43,7 @@ public sealed partial class CampaignRunner
             string startEntry = _state.Campaign.Json.GetProperty("start").GetProperty("entry").GetString()!;
             ClearPresentation();
             GridExploration.PlaceAt(_state, startArea, startArea.Json.GetProperty("entries").GetProperty(startEntry));
-            SnapScheduledActors(_state.Area);
+            Actors.SnapScheduled(_state.Area);
             if (Grid.CellFlag(_state.Area, _state.X, _state.Y, "spinner"))
             {
                 _state.Facing = (Facing)(dice.Roll(1, 4) - 1);

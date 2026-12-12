@@ -32,7 +32,7 @@ export function fogStateAt(mapFog, x, y, cols, rows) {
 
 /**
  * Filters actors strictly to currently visible ('v') cells and groups them by "x,y",
- * ordering hostile actors before friendly/neutral NPCs while preserving authored order.
+ * in authored order.
  */
 export function groupVisibleActorsByCell(actors, mapFog, cols, rows) {
   const groups = new Map();
@@ -54,12 +54,6 @@ export function groupVisibleActorsByCell(actors, mapFog, cols, rows) {
       groups.set(key, list);
     }
     list.push(actor);
-  }
-
-  for (const list of groups.values()) {
-    if (list.length > 1) {
-      list.sort((a, b) => Number(Boolean(b.hostile)) - Number(Boolean(a.hostile)));
-    }
   }
 
   return groups;
@@ -150,9 +144,6 @@ function dispositionOf(actor) {
   if (actor.disposition) {
     return actor.disposition;
   }
-  if (actor.hostile) {
-    return 'hostile';
-  }
   return actor.talkable ? 'friendly' : 'neutral';
 }
 
@@ -200,19 +191,12 @@ function renderOccupantIcon(slot, singleOccupant) {
     const cx = x + size / 2;
     const cy = y + size / 2;
     const r = inner * 0.34;
-    if (disp === 'hostile') {
-      group.append(svgElement('polygon', {
-        points: `${cx},${cy - r} ${cx + r},${cy} ${cx},${cy + r} ${cx - r},${cy}`,
-        class: 'gb-map-actor-glyph gb-map-actor-hostile',
-      }));
-    } else {
-      group.append(svgElement('circle', {
-        cx,
-        cy,
-        r,
-        class: `gb-map-actor-glyph gb-map-actor-${disp}`,
-      }));
-    }
+    group.append(svgElement('circle', {
+      cx,
+      cy,
+      r,
+      class: `gb-map-actor-glyph gb-map-actor-${disp}`,
+    }));
   }
 
   if (singleOccupant && typeof occupant.count === 'number' && occupant.count > 1) {
@@ -534,21 +518,15 @@ function buildTooltipContents(tooltip, x, y, occupants) {
 
   const list = element('ul', { class: 'gb-map-tip-list' }, ...occupants.map((occ) => {
     const disp = dispositionOf(occ);
-    const dispLabel = disp === 'hostile' ? 'Hostile' : disp === 'friendly' ? 'NPC' : 'Neutral';
+    const dispLabel = disp === 'friendly' ? 'NPC' : 'Neutral';
     const thumb = occ.iconPicture
       ? element('span', { class: `gb-map-tip-thumb gb-map-actor-${disp}` }, ...picture(occ.iconPicture, '', 20))
       : element('span', { class: `gb-map-tip-dot gb-map-actor-${disp}` });
 
     const nameNodes = [element('span', { class: 'gb-map-tip-name' }, occ.name ?? occ.id ?? 'Unknown')];
-    if (typeof occ.count === 'number' && occ.count > 1) {
-      nameNodes.push(element('span', { class: 'gb-map-tip-pack' }, `×${occ.count}`));
-    }
 
     const metaNodes = [element('span', { class: `gb-map-tip-disp gb-map-tip-disp-${disp}` }, dispLabel)];
-    if (disp === 'hostile' && typeof occ.hp === 'number' && typeof occ.maxHp === 'number') {
-      const hpText = `${occ.hp}/${occ.maxHp}${occ.track ? ` ${occ.track}` : ''}`;
-      metaNodes.push(element('span', { class: 'gb-map-tip-hp' }, hpText));
-    } else if (occ.talkable) {
+    if (occ.talkable) {
       metaNodes.push(element('span', { class: 'gb-map-tip-hint' }, occ.adjacent ? 'Adjacent · talk' : 'Talkable'));
     }
 
@@ -556,9 +534,6 @@ function buildTooltipContents(tooltip, x, y, occupants) {
       element('div', { class: 'gb-map-tip-row1' }, ...nameNodes),
       element('div', { class: 'gb-map-tip-row2' }, ...metaNodes),
     ];
-    if (disp === 'hostile' && typeof occ.hp === 'number' && typeof occ.maxHp === 'number') {
-      bodyChildren.push(bar(occ.hp, occ.maxHp));
-    }
 
     return element('li', { class: 'gb-map-tip-item' },
       thumb,
@@ -652,7 +627,7 @@ export function createMap(onPickTarget = null) {
       const floorItems = Array.isArray(view.floorItems) ? view.floorItems : [];
       const fogKey = fog?.enabled && Array.isArray(fog.rows) ? fog.rows.join('\n') : '';
       const actorsKey = actors
-        .map((a) => `${a.id}@${a.x},${a.y}:${a.hostile ? 1 : 0}:${a.count ?? 1}:${a.hp ?? ''}/${a.maxHp ?? ''}:${a.iconPicture?.url ?? ''}`)
+        .map((a) => `${a.id}@${a.x},${a.y}:${a.iconPicture?.url ?? ''}`)
         .join('|');
       const puzzleKey = [
         pits.map((p) => `${p.x},${p.y}`).join(';'),

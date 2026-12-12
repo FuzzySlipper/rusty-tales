@@ -7,6 +7,7 @@ using Rusty.Engine.Testing;
 using RustyTales.Cli;
 using RustyTales.Core.Authoring;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
@@ -388,8 +389,8 @@ public sealed class ActorsAndKeywordDialogueTests
         runner.Begin(DeterministicRandom.Shared);
 
         // Conditional herald is hidden initially -> only 3 active actors.
-        Assert.Equal(3, runner.ActorsInArea().Count);
-        Assert.DoesNotContain(runner.ActorsInArea(), a => a.Id == "herald");
+        Assert.Equal(3, runner.Actors.InArea().Count);
+        Assert.DoesNotContain(runner.Actors.InArea(), a => a.Id == "herald");
 
         // Look reports both adjacent actors at [1,0] (east) and [0,1] (south).
         LookFact look = runner.Execute("look", DeterministicRandom.Shared).OfType<LookFact>().Single();
@@ -421,7 +422,7 @@ public sealed class ActorsAndKeywordDialogueTests
         for (int i = 0; i < 12; i++)
         {
             runner.Execute(i % 2 == 0 ? "north" : "south", DeterministicRandom.Shared);
-            ActiveActor crier = Assert.Single(runner.ActorsInArea(), a => a.Id == "wanderer");
+            ActiveActor crier = Assert.Single(runner.Actors.InArea(), a => a.Id == "wanderer");
             Assert.NotEqual((0, 4), (crier.X, crier.Y)); // never blocks exit cell event
             Assert.NotEqual((state.X, state.Y), (crier.X, crier.Y)); // never overlaps party
             if ((crier.X, crier.Y) != (2, 2))
@@ -431,17 +432,17 @@ public sealed class ActorsAndKeywordDialogueTests
         }
 
         Assert.True(wanderedMoved);
-        ActiveActor beforeSave = Assert.Single(runner.ActorsInArea(), a => a.Id == "wanderer");
+        ActiveActor beforeSave = Assert.Single(runner.Actors.InArea(), a => a.Id == "wanderer");
         string saved = SaveFile.ToJson(state, set);
         List<ModuleDiagnostic> saveProblems = [];
         CampaignState reloaded = SaveFile.Read(Encoding.UTF8.GetBytes(saved), "actors.json", set, saveProblems)!;
         Assert.Empty(saveProblems);
-        ActiveActor afterSave = Assert.Single(new CampaignRunner(rules, reloaded).ActorsInArea(), a => a.Id == "wanderer");
+        ActiveActor afterSave = Assert.Single(new CampaignRunner(rules, reloaded).Actors.InArea(), a => a.Id == "wanderer");
         Assert.Equal((beforeSave.X, beforeSave.Y), (afterSave.X, afterSave.Y));
 
         // Enabling show_herald makes Royal Herald appear.
         reloaded.Variables["show_herald"] = Value.Of(true);
-        Assert.Contains(new CampaignRunner(rules, reloaded).ActorsInArea(), a => a.Id == "herald");
+        Assert.Contains(new CampaignRunner(rules, reloaded).Actors.InArea(), a => a.Id == "herald");
     }
 
     [Fact]
@@ -1011,14 +1012,14 @@ public sealed class ActorsAndKeywordDialogueTests
         for (int i = 0; i < 30; i++)
         {
             runner.Execute(i % 2 == 0 ? "south" : "north", DeterministicRandom.Shared);
-            ActiveActor gatekeeper = Assert.Single(runner.ActorsInArea(), a => a.Id == "wanderer");
+            ActiveActor gatekeeper = Assert.Single(runner.Actors.InArea(), a => a.Id == "wanderer");
             Assert.Equal((3, 1), (gatekeeper.X, gatekeeper.Y));
         }
 
         // And the party can step onto [3,0] and fire the tile on_step teleport exit cleanly.
         state.X = 3;
         state.Y = 1;
-        state.SetActorPosition(state.Area, "wanderer", 0, 1);
+        ActorsDomain.StateOf(state.Domains).SetPosition(state.Area, "wanderer", 0, 1);
         runner.Execute("north", DeterministicRandom.Shared);
         Assert.Equal("wilds", state.Area.Id);
     }

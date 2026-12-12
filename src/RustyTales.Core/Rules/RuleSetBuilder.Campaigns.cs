@@ -38,6 +38,19 @@ public sealed partial class RuleSetBuilder
         }
     }
 
+    private void CheckActors()
+    {
+        if (RustyTales.Core.Domains.ActorsDomain.IsIn(_rules.Domains))
+        {
+            return;
+        }
+
+        foreach (Definition area in _rules.OfType(DefinitionTypes.Area).Where(area => area.Json.TryGetProperty("actors", out _)))
+        {
+            Error(area, "area.actors", "$.actors", "Area actors stand, move and talk through the actors domain, and this module set leaves it out; remove them or add the domain.");
+        }
+    }
+
     private void CheckChoices()
     {
         if (RustyTales.Core.Domains.ChoicesDomain.IsIn(_rules.Domains))
@@ -1755,9 +1768,6 @@ public sealed partial class RuleSetBuilder
             case "open" when string.IsNullOrWhiteSpace(definition.Json.GetProperty("door").GetString()):
                 Error(definition, "event.open", "$.door", "An open event needs the ID of a door in the current area.");
                 break;
-            case "move_actor":
-                CheckMoveActorEvent(definition);
-                break;
             case "teleport":
                 CheckTeleport(definition);
                 break;
@@ -2057,36 +2067,6 @@ public sealed partial class RuleSetBuilder
         }
     }
 
-    private void CheckMoveActorEvent(Definition definition)
-    {
-        string actorId = definition.Json.GetProperty("actor").GetString()!;
-        if (string.IsNullOrWhiteSpace(actorId))
-        {
-            Error(definition, "event.move-actor", "$.actor", "A move_actor event needs the ID of an actor declared on the target area.");
-            return;
-        }
-
-        if (_rules.References.TryGetValue((definition, "$.area"), out Definition? area))
-        {
-            bool found = area.Json.TryGetProperty("actors", out JsonElement actors)
-                && actors.EnumerateArray().Any(a => string.Equals(a.GetProperty("id").GetString(), actorId, StringComparison.Ordinal));
-            if (!found)
-            {
-                Error(definition, "event.move-actor", "$.actor", $"Actor '{actorId}' is not declared in area '{area.QualifiedId}'.");
-            }
-
-            if (definition.Json.TryGetProperty("at", out JsonElement at))
-            {
-                int x = at[0].GetInt32();
-                int y = at[1].GetInt32();
-                if (TryAreaDimensions(area, out int width, out int height) && (x < 0 || y < 0 || x >= width || y >= height))
-                {
-                    Error(definition, "event.move-actor", "$.at", $"Destination [{x}, {y}] is outside area '{area.QualifiedId}' ({width}×{height}).");
-                }
-            }
-        }
-    }
-
     private bool TryAreaDimensions(Definition area, out int width, out int height)
     {
         if (area.Json.TryGetProperty("map", out JsonElement mapEl)
@@ -2117,7 +2097,7 @@ public sealed partial class RuleSetBuilder
         }
     }
 
-    /// <summary>A real-time or stepped area's creatures are its tactics bodies, which act on the clock; area actors move and fight only in turns.</summary>
+    /// <summary>A real-time or stepped area's creatures are its tactics bodies, which act on the clock; area actors are NPCs who move only in turns.</summary>
     private void CheckRealTimeAreaHasNoActors(Definition area)
     {
         if (!area.Json.TryGetProperty("actors", out JsonElement actors) || actors.GetArrayLength() == 0)
@@ -2135,7 +2115,7 @@ public sealed partial class RuleSetBuilder
 
         if (hasClock && clock.TryGetProperty("mode", out JsonElement mode) && mode.GetString() is AreaClock.RealTime or AreaClock.Stepped)
         {
-            Error(area, "area.real-time-actors", "$.actors", $"This area's clock is {mode.GetString()}, where creatures are tactics bodies that act on the clock; area actors move and fight only in turns. Stage these creatures as bodies of a tactics definition for this area (see `tales schema tactics`), or give the area \"clock\": {{ \"mode\": \"turn\" }}.");
+            Error(area, "area.real-time-actors", "$.actors", $"This area's clock is {mode.GetString()}, where creatures are tactics bodies that act on the clock; area actors are NPCs who move only in turns. Stage these creatures as bodies of a tactics definition for this area (see `tales schema tactics`), or give the area \"clock\": {{ \"mode\": \"turn\" }}.");
         }
     }
 

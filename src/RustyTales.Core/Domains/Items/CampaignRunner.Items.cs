@@ -31,11 +31,6 @@ public sealed partial class CampaignRunner
     /// <summary>Using a carried item.</summary>
     internal ItemUse ItemUse => _itemUse ??= new(this);
 
-    // For the on-map combat and actor partials (OnMapCombat, Actors).
-    private void RollLootTables(IReadOnlyList<Definition> tables, DiceRoller dice, List<PlayFact> facts) => Loot.RollLootTables(tables, dice, facts);
-
-    private bool TryPartyMember(int member, string command, out Character character, List<PlayFact> facts) => Equipment.TryPartyMember(member, command, out character, facts);
-
     /// <summary>
     /// Resolves a party member reference: a 1-based number (<c>1</c>),
     /// <c>party1</c>/<c>p1</c>, or an unambiguous party member name.

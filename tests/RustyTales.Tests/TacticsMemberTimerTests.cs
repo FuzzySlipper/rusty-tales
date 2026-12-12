@@ -33,7 +33,7 @@ public sealed class TacticsMemberTimerTests
 
         // The archer is dazed until 500 ms of game time.
         Definition dazed = rules.Find(DefinitionTypes.Condition, "phased-rules:dazed", out _)!;
-        ActorCombatantMember archer = Member(runner.State);
+        BodyMember archer = Member(runner.State);
         archer.State.Conditions.Add(dazed);
         archer.State.ConditionExpiryMs[dazed] = 500;
 
@@ -140,6 +140,6 @@ public sealed class TacticsMemberTimerTests
         return runner;
     }
 
-    private static ActorCombatantMember Member(CampaignState state) =>
+    private static BodyMember Member(CampaignState state) =>
         TacticsDomain.StateOf(state.Domains).Areas[state.Area.QualifiedId]["skel_archer"].Members["skel_archer"];
 }

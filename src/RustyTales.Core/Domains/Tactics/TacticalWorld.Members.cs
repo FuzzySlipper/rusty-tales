@@ -33,7 +33,7 @@ internal sealed partial class TacticalWorld
             {
                 DiceRoller dice = _context.Dice.Keyed(Campaign.Seed, $"tactics.member:{Area.QualifiedId}:{body.Id}:{member.Id}");
                 Combatant built = Combatant.FromMonster(_context.Rules, (Definition)member.Monster, member.Name, new Evaluator(_context.Rules, dice));
-                body.Members[member.Id] = new ActorCombatantMember { Name = member.Name, State = built.Creature.Durable };
+                body.Members[member.Id] = new BodyMember { Name = member.Name, State = built.Creature.Durable };
             }
 
             if (PlacementOf(body).Formation is IDefinition formation)
@@ -62,7 +62,7 @@ internal sealed partial class TacticalWorld
             return actor.Member.ToCreature();
         }
 
-        if (actor.Fighter is not ActorCombatantMember fighter)
+        if (actor.Fighter is not BodyMember fighter)
         {
             return null;
         }
@@ -93,7 +93,7 @@ internal sealed partial class TacticalWorld
         {
             down = _context.RunOperations(operations, "$.operations", member, null);
         }
-        else if (actor.Fighter is ActorCombatantMember fighter)
+        else if (actor.Fighter is BodyMember fighter)
         {
             MemberPlacement named = PlacementOf(actor.Body).Members.First(entry => entry.Id == actor.Id);
             down = _context.RunOperations(operations, "$.operations", (Definition)named.Monster, fighter);

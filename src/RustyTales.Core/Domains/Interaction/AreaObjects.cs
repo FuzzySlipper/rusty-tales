@@ -175,7 +175,7 @@ public sealed class AreaObjects(CampaignRunner runner)
             int oy = at[1].GetInt32();
             Facing? direction = null;
             bool inReach = ox == State.X && oy == State.Y;
-            if (!inReach && CampaignRunner.Distance(ox, oy, State.X, State.Y) == 1)
+            if (!inReach && AreaActors.Distance(ox, oy, State.X, State.Y) == 1)
             {
                 Facing dir = DirectionFromTo(State.X, State.Y, ox, oy);
                 if (runner.Grid.EdgeFor(map, State.X, State.Y, dir) == Edge.Open)
@@ -401,11 +401,11 @@ public sealed class AreaObjects(CampaignRunner runner)
             }
         }
 
-        IReadOnlyList<(ActiveActor Actor, Facing Direction)> adjacent = runner.AdjacentActors();
+        IReadOnlyList<(ActiveActor Actor, Facing Direction)> adjacent = runner.Actors.Adjacent();
         (ActiveActor Actor, Facing Direction)? matched = FindMatchingAdjacentActor(adjacent, npcToken);
         if (matched is null)
         {
-            ActiveActor? distant = runner.ActorsInArea().FirstOrDefault(actor => MatchesActorName(npcToken, actor.Id, actor.Name));
+            ActiveActor? distant = runner.Actors.InArea().FirstOrDefault(actor => MatchesActorName(npcToken, actor.Id, actor.Name));
             if (distant is not null)
             {
                 facts.Add(new RefusedFact($"{distant.Name} is too far away; move adjacent to talk."));
@@ -424,7 +424,7 @@ public sealed class AreaObjects(CampaignRunner runner)
         ActiveActor target = matched.Value.Actor;
         if (target.Event is null)
         {
-            facts.Add(new RefusedFact($"{target.Name} is hostile and will not parley."));
+            facts.Add(new RefusedFact($"{target.Name} has nothing to say."));
             return true;
         }
 

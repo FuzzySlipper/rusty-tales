@@ -17,13 +17,4 @@ public sealed partial class CampaignRunner
 
     /// <summary>Spell reward events.</summary>
     internal SpellRewards SpellRewards => _spellRewards ??= new(this);
-
-    // OnMapCombat (kernel track, 11560) asks this when a member casts on the map.
-    // Casting a spell on the map during an on-map fight is OnMapCombat's.
-    internal bool CastOnMap(int member, Character caster, Definition spell, string? targetToken, DiceRoller dice, List<PlayFact> facts)
-    {
-        return TryCastOnMapSpell(member, caster, spell, targetToken, dice, facts);
-    }
-
-    private string? FieldSpellProblem(Character character, Definition spell) => Spells.FieldSpellProblem(character, spell);
 }

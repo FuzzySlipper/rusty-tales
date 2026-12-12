@@ -75,7 +75,7 @@ public sealed class SoloPlayPolishTests
                         continue;
                     }
 
-                    if (runner.ActorsAt(state.Area, x, y).Count > 0)
+                    if (runner.Actors.At(state.Area, x, y).Count > 0)
                     {
                         continue;
                     }

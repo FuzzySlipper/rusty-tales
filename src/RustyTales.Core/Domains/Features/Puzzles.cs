@@ -304,37 +304,29 @@ public sealed class Puzzles(CampaignRunner runner)
             return;
         }
 
-        if (!TryResolveThrowerAndPackCopy(member, itemOrPlace, dice, facts, out Character actor, out int memberIndex, out Pack pack, out int cellIndex, out ItemCopy copy))
+        if (!TryResolveThrowerAndPackCopy(member, itemOrPlace, facts, out Character actor, out Pack pack, out int cellIndex, out ItemCopy copy))
         {
             return;
         }
 
-        Definition? defaultCombat = runner.CombatDefinitionFor(null);
-        Evaluator readinessEval = new(Rules, dice);
-        if (defaultCombat is not null)
+        if (DefeatedRule.Holds(Rules, actor))
         {
-            Combatant actorCombatant = runner.BuildPartyCombatant(actor, defaultCombat, readinessEval);
-            if (actorCombatant.Defeated)
-            {
-                facts.Add(new RefusedFact($"{actor.Name} is unable to act."));
-                return;
-            }
-
-            if (CampaignRunner.IncapacitatingConditionPersistingPastTurnStart(actor) is Definition preventing)
-            {
-                facts.Add(new RefusedFact($"{actor.Name} cannot act while {preventing.Name.ToLowerInvariant()}."));
-                return;
-            }
+            facts.Add(new RefusedFact($"{actor.Name} is unable to act."));
+            return;
         }
 
+        if (PreventingCondition(actor) is Definition preventing)
+        {
+            facts.Add(new RefusedFact($"{actor.Name} cannot act while {preventing.Name.ToLowerInvariant()}."));
+            return;
+        }
 
-        // Trace flight path before committing item removal / turn lifecycle.
+        // Trace the flight path before the item leaves the pack.
         Definition landArea = State.Area;
         AreaMap map = runner.Grid.Map(landArea);
         int cx = State.X;
         int cy = State.Y;
         bool hitWall = false;
-        ActiveActor? hitHostile = null;
         bool fellInPit = false;
         List<string> crossedIllusions = [];
 
@@ -369,14 +361,6 @@ public sealed class Puzzles(CampaignRunner runner)
             cx = nx;
             cy = ny;
 
-            IReadOnlyList<ActiveActor> occupants = runner.ActorsAt(landArea, cx, cy);
-            ActiveActor? hostile = occupants.FirstOrDefault(a => a.Monster is not null);
-            if (hostile is not null)
-            {
-                hitHostile = hostile;
-                break;
-            }
-
             if (ActivePitAt(landArea, cx, cy) is ActivePitInfo pit)
             {
                 fellInPit = true;
@@ -385,45 +369,6 @@ public sealed class Puzzles(CampaignRunner runner)
                 cy = pit.DestY;
                 break;
             }
-        }
-
-        if (hitHostile is not null && (runner.CombatDefinitionFor(hitHostile) ?? defaultCombat) is Definition hostileCombat)
-        {
-            (bool canAct, bool defeated, HashSet<Definition> appliedThisTurn) = runner.BeginPartyMemberTurn(memberIndex, hostileCombat, dice, facts);
-            HashSet<string> provoked = [];
-            if (canAct && !defeated && !State.Ended && !runner.IsAwaitingInput())
-            {
-                pack.RemoveAt(cellIndex);
-                foreach (string illusionKey in crossedIllusions)
-                {
-                    if (State.FoundIllusions.Add(illusionKey))
-                    {
-                        facts.Add(new TextFact($"The thrown {copy.DisplayName} passes straight through an illusory wall!"));
-                    }
-                }
-
-                provoked.Add(hitHostile.Id);
-                ApplyThrownItemToHostile(actor, copy, hitHostile, hostileCombat, dice, facts);
-                AddFloorItemToState(State, landArea, cx, cy, copy);
-                SyncWeightedTriggers(landArea, dice, facts);
-            }
-
-            if (!defeated && !State.Ended && !runner.IsAwaitingInput())
-            {
-                runner.FinishPartyMemberTurn(memberIndex, hostileCombat, appliedThisTurn, dice, facts);
-            }
-
-            if (!State.Ended && !runner.IsAwaitingInput())
-            {
-                runner.TickPartyRoundConditions(hostileCombat, dice, facts, skipMemberIndex: memberIndex);
-            }
-
-            if (!State.Ended && !runner.IsAwaitingInput())
-            {
-                runner.ResolveHostileActorTurns(provoked, dice, facts);
-            }
-
-            return;
         }
 
         pack.RemoveAt(cellIndex);
@@ -439,10 +384,6 @@ public sealed class Puzzles(CampaignRunner runner)
         if (fellInPit)
         {
             facts.Add(new TextFact($"{actor.Name} throws {copy.DisplayName} {Facings.Name(direction)}; it plunges down an open pit into {landArea.Name}!"));
-        }
-        else if (hitHostile is not null)
-        {
-            facts.Add(new TextFact($"{actor.Name} throws {copy.DisplayName} at {hitHostile.Name}."));
         }
         else if (hitWall)
         {
@@ -463,16 +404,13 @@ public sealed class Puzzles(CampaignRunner runner)
     private bool TryResolveThrowerAndPackCopy(
         int? member,
         string itemOrPlace,
-        DiceRoller dice,
         List<PlayFact> facts,
         out Character actor,
-        out int memberIndex,
         out Pack sourcePack,
         out int cellIndex,
         out ItemCopy copy)
     {
         actor = null!;
-        memberIndex = 0;
         sourcePack = null!;
         cellIndex = -1;
         copy = null!;
@@ -484,7 +422,6 @@ public sealed class Puzzles(CampaignRunner runner)
                 return false;
             }
 
-            memberIndex = explicitMember;
             return true;
         }
 
@@ -494,11 +431,7 @@ public sealed class Puzzles(CampaignRunner runner)
             return false;
         }
 
-        Definition? combatDef = runner.CombatDefinitionFor(null);
-        Evaluator evaluator = new(Rules, dice);
-
-        bool IsReady(Character c) =>
-            combatDef is null || (!runner.IsCharacterDefeated(c, combatDef, evaluator) && CampaignRunner.IncapacitatingConditionPersistingPastTurnStart(c) is null);
+        bool IsReady(Character c) => !DefeatedRule.Holds(Rules, c) && PreventingCondition(c) is null;
 
         if (runner.Packs.Shared)
         {
@@ -509,7 +442,6 @@ public sealed class Puzzles(CampaignRunner runner)
             }
 
             actor = ready;
-            memberIndex = State.Party.IndexOf(ready) + 1;
             return true;
         }
 
@@ -530,7 +462,6 @@ public sealed class Puzzles(CampaignRunner runner)
             if (IsReady(candidate))
             {
                 actor = candidate;
-                memberIndex = i + 1;
                 sourcePack = candPack;
                 cellIndex = candCell;
                 copy = candCopy;
@@ -549,7 +480,6 @@ public sealed class Puzzles(CampaignRunner runner)
         if (fallback is not null)
         {
             actor = fallback;
-            memberIndex = State.Party.IndexOf(fallback) + 1;
             sourcePack = fallbackPack!;
             cellIndex = fallbackCell;
             copy = fallbackCopy!;
@@ -560,46 +490,26 @@ public sealed class Puzzles(CampaignRunner runner)
         return false;
     }
 
-    private void ApplyThrownItemToHostile(Character thrower, ItemCopy copy, ActiveActor hostile, Definition combatDef, DiceRoller dice, List<PlayFact> facts)
+    /// <summary>A condition on <paramref name="character"/> that keeps it from acting, unless it ends as this turn starts.</summary>
+    private static Definition? PreventingCondition(Character character)
     {
-        ActorCombatantState cState = runner.EnsureHostileState(State.Area, hostile, dice);
-        if (cState.Members.All(m => m.Defeated))
+        foreach (Definition condition in character.Conditions)
         {
-            cState.Defeated = true;
-            return;
+            if (!condition.Json.TryGetProperty("prevents_actions", out JsonElement prevents) || !prevents.GetBoolean())
+            {
+                continue;
+            }
+
+            bool endsAtStart = condition.Json.TryGetProperty("rounds_end", out JsonElement endEl) && endEl.GetString() == "turn_start";
+            if (endsAtStart && character.ConditionRounds.TryGetValue(condition, out decimal rounds) && rounds <= 1)
+            {
+                continue;
+            }
+
+            return condition;
         }
 
-        Evaluator evaluator = new(Rules, dice);
-        Combatant throwerCombatant = runner.BuildPartyCombatant(thrower, combatDef, evaluator);
-        decimal damage = 1;
-        if (Rules.TryExpression(copy.Item, "$.parameters.damage", out CompiledExpression? dmgExpr) && dmgExpr is not null)
-        {
-            damage = Math.Max(1, evaluator.Evaluate(dmgExpr, throwerCombatant.Creature, null).Number);
-        }
-
-        List<Combatant> enemySide = cState.Members.Select(m => runner.RebuildMonsterCombatant(hostile.Monster!, m)).ToList();
-        Combatant? target = enemySide.FirstOrDefault(e => !e.Defeated);
-        if (target is null)
-        {
-            return;
-        }
-
-        Definition primaryTrack = Rules.Reference(combatDef, "$.track");
-        decimal adjusted = evaluator.AdjustDamage(target.Creature, throwerCombatant.Creature, "physical", damage);
-        TrackOperations.Damage(evaluator, target.Creature, primaryTrack, adjusted);
-        decimal afterHp = evaluator.TrackCurrent(target.Creature, primaryTrack);
-        facts.Add(new TextFact($"{thrower.Name} throws {copy.DisplayName}, striking {target.DisplayName} for {adjusted} damage ({afterHp} {primaryTrack.Name} left)!"));
-
-        for (int i = 0; i < cState.Members.Count; i++)
-        {
-            runner.SyncMemberFromCombatant(cState.Members[i], enemySide[i], combatDef, evaluator);
-        }
-
-        if (cState.Members.All(m => m.Defeated))
-        {
-            cState.Defeated = true;
-            runner.HandleHostilePackDefeated(hostile, cState, combatDef, dice, facts);
-        }
+        return null;
     }
 
     /// <summary>Returns all weighted pressure plates declared in <paramref name="area"/> (or the current area) with live depressed state.</summary>
@@ -657,7 +567,7 @@ public sealed class Puzzles(CampaignRunner runner)
             int ty = at[1].GetInt32();
             bool hasWeight = (State.Area == area && State.X == tx && State.Y == ty)
                 || FloorItemsAt(area, tx, ty).Count > 0
-                || runner.ActorsAt(area, tx, ty).Count > 0
+                || runner.Actors.At(area, tx, ty).Count > 0
                 || Tactics.TacticsTargeting.BodyStandsAt(State, Rules, area, tx, ty);
             bool guardOk = !trigger.TryGetProperty("when", out _) || runner.IsTrue(area, $"{path}.when");
             bool shouldBePressed = hasWeight && guardOk;
@@ -951,8 +861,7 @@ public sealed class Puzzles(CampaignRunner runner)
 
         if (pit.TargetArea != sourceArea)
         {
-            runner.SnapScheduledActors(State.Area);
-            runner.InitializeHostileActors(State.Area, dice);
+            runner.Actors.SnapScheduled(State.Area);
         }
 
         runner.ClearPresentation();
@@ -969,7 +878,7 @@ public sealed class Puzzles(CampaignRunner runner)
 
     private void ApplyPitFallDamage(Definition area, JsonElement pitJson, string path, DiceRoller dice, List<PlayFact> facts)
     {
-        Definition? combatDef = runner.CombatDefinitionFor(null);
+        Definition? combatDef = DefeatedRule.DefaultCombat(Rules);
         Definition? track = pitJson.TryGetProperty("track", out _)
             ? Rules.Reference(area, $"{path}.track")
             : combatDef is not null
@@ -983,32 +892,25 @@ public sealed class Puzzles(CampaignRunner runner)
         string damageType = pitJson.TryGetProperty("damage_type", out JsonElement dtEl) ? dtEl.GetString()! : "physical";
         Evaluator evaluator = new(Rules, dice);
         CompiledExpression expr = Rules.Expression(area, $"{path}.damage");
-        foreach (Character member in State.Party)
+        foreach (Character member in State.Party.Where(member => !DefeatedRule.Holds(Rules, member)))
         {
-            if (combatDef is not null && runner.IsCharacterDefeated(member, combatDef, evaluator))
-            {
-                continue;
-            }
-
-            Combatant combatant = combatDef is not null
-                ? runner.BuildPartyCombatant(member, combatDef, evaluator)
-                : Combatant.FromCharacter(Rules, member);
-            Scope scope = runner.Operations.Scope(combatant.Creature, null, area: area);
+            Creature creature = Combatant.FromCharacter(Rules, member, live: true).Creature;
+            Scope scope = runner.Operations.Scope(creature, null, area: area);
             decimal raw = Math.Max(0, evaluator.Evaluate(expr, scope).Number);
-            decimal adjusted = evaluator.AdjustDamage(combatant.Creature, null, damageType, raw);
+            decimal adjusted = evaluator.AdjustDamage(creature, null, damageType, raw);
             if (adjusted <= 0)
             {
                 continue;
             }
 
-            decimal applied = TrackOperations.Damage(evaluator, combatant.Creature, track, adjusted);
-            CampaignRunner.SyncCharacterFromCombatant(member, combatant);
+            decimal applied = TrackOperations.Damage(evaluator, creature, track, adjusted);
+            SceneOperations.Sync(member, creature);
             facts.Add(new TextFact($"{member.Name} takes {applied} {damageType} fall damage ({member.Tracks[track.Id].Current} {track.Name} left)."));
         }
 
-        if (combatDef is not null && runner.LivingPartyMemberIndices(combatDef, evaluator).Count == 0)
+        if (State.Party.Count > 0 && State.Party.All(member => DefeatedRule.Holds(Rules, member)))
         {
-            runner.HandleOnMapPartyDefeat(dice, facts);
+            runner.PartyStatus.Defeat(dice, facts);
         }
     }
 }

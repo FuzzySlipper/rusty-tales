@@ -10,8 +10,8 @@ namespace RustyTales.Core.Combat;
 /// the casts it has left and, for a monster member, whether it fell (a party
 /// member is out of the fight by <see cref="DefeatedRule"/>, read live from its
 /// tracks, and stores no flag). A party member keeps one on its
-/// <see cref="Characters.Character"/>, a hostile pack member on its
-/// <see cref="Campaigns.ActorCombatantMember"/>. On-map combat acts on it
+/// <see cref="Characters.Character"/>, a tactics body's member on its
+/// <see cref="Domains.Tactics.BodyMember"/>. The tactics domain acts on it
 /// directly; a fight's own turn state (budgets, the action timeline) is not here.
 /// </summary>
 public sealed class DurableCombatantState

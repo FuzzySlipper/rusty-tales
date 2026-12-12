@@ -19,7 +19,7 @@ public static class TalesDomains
     [
         new GenerationDomain(),
         new VaultDomain(),
-        new CombatantsDomain(),
+        new ActorsDomain(),
         new FeaturesDomain(),
         new EventsDomain(),
         new ClockDomain(),

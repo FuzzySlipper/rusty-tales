@@ -1017,7 +1017,7 @@ public sealed class OutdoorSectorsAndRestBuffsTests
         Assert.Contains(eastFacts, f => f is ArrivedFact a && a.Area == "Guard Sector" && a.X == 0 && a.Y == 1);
         Assert.Contains(eastFacts, f => f is TextFact t && t.Text.Contains("border scout intercepts you", StringComparison.Ordinal));
         Assert.True(actorRun.State.Variables["guard_acted"].Boolean);
-        ActiveActor scout = Assert.Single(actorRun.ActorsInArea());
+        ActiveActor scout = Assert.Single(actorRun.Actors.InArea());
         Assert.Equal((1, 1), (scout.X, scout.Y));
 
         // 2. Crossing north into wild_sector rolls the destination's wandering encounter on the crossing step!
@@ -1039,7 +1039,7 @@ public sealed class OutdoorSectorsAndRestBuffsTests
         Assert.DoesNotContain(southFacts, f => f is FightFact);
         Assert.Equal(0L, CombatDomain.StateOf(guardRun.State.Domains).Sequence);
         Assert.False(guardRun.State.Variables["guard_acted"].Boolean);
-        ActiveActor checkpointGuard = Assert.Single(guardRun.ActorsInArea());
+        ActiveActor checkpointGuard = Assert.Single(guardRun.Actors.InArea());
         Assert.Equal((2, 0), (checkpointGuard.X, checkpointGuard.Y));
     }
 

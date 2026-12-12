@@ -183,7 +183,7 @@ public sealed class Character
     /// </summary>
     public Dictionary<string, TrackValue> Tracks => Durable.Tracks;
 
-    /// <summary>What the character carries from fight to fight: tracks, conditions, their values and timers. On-map combat acts on it directly.</summary>
+    /// <summary>What the character carries from fight to fight: tracks, conditions, their values and timers. Tactical play acts on it directly.</summary>
     public DurableCombatantState Durable { get; } = new();
 
     /// <summary>Money carried by currency ID. A ruleset with no currencies leaves this empty.</summary>
@@ -215,7 +215,7 @@ public sealed class Character
     /// <summary>Absolute exploration step counts when step-timed durable conditions end, keyed on this character's conditions.</summary>
     public Dictionary<Definition, long> ConditionExpirySteps => Durable.ConditionExpirySteps;
 
-    /// <summary>Rounds remaining for round-timed conditions held across on-map turns, keyed on this character's conditions.</summary>
+    /// <summary>Rounds remaining for round-timed conditions held across a fight's rounds, keyed on this character's conditions.</summary>
     public Dictionary<Definition, decimal> ConditionRounds => Durable.ConditionRounds;
 
     /// <summary>Explicit numeric values bound when a condition was applied, keyed on this character's conditions.</summary>
@@ -301,7 +301,7 @@ public sealed class Character
     /// <summary>
     /// The character as a creature that acts on the character's own
     /// <see cref="Durable"/> state, so damage, conditions and timers it takes
-    /// stay with the character: on-map combat uses it.
+    /// stay with the character: tactical play uses it.
     /// </summary>
     public Creature ToLiveCreature(string label) => ToCreature(label, live: true);
 

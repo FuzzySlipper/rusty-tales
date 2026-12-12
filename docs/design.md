@@ -934,13 +934,16 @@ shop does.
   drives hemisphere ambient/tint, an overhead party torch point light, and a
   batched per-tile shadow mask mesh.
 - **Area actors (`actors`, `schedule`, `talk`, and `move_actor`).** Turn-based areas may declare named interactive
-  NPCs, patrolling guards, stalking threats, or parked vehicles under `actors` (`id`, `name`, `at`, `sprite`,
+  NPCs, patrolling guards, stalking callers, or parked vehicles under `actors` (`id`, `name`, `at`, `sprite`,
   `movement: "still" | "wander" | "patrol" | "chase"`, optional `radius`, `waypoints`, `chase_range`,
   `chase_sight`, `on_contact`, `when`, `event` or `scene`, and optional `schedule`). Active actors render on
   the map, block stepping onto their cell (or trigger their event directly when `on_contact: true`), respond
-  to `talk [direction|name]` (plus clickable `Talk` controls in the Game UI), and persist positions and patrol
-  progress in `SaveFile` (`actor_positions`, `actor_waypoints`). A real-time area lists no actors
-  (`area.real-time-actors`): its creatures are the bodies of its tactics definition. Optional `schedule` entries
+  to `talk [direction|name]` (plus clickable `Talk` controls in the Game UI), and persist where they stand,
+  patrol progress and settled stations in the actors domain's `actors` section. Area actors are NPCs and
+  never fight: a creature that fights is a body of the area's tactics definition, and an actor that sets
+  `monster`, `count`, `combat`, `aggro_range` or `on_defeat` is refused (`area.actor-hostile`), naming the
+  body to use instead. A real-time or stepped area lists no actors (`area.real-time-actors`): its creatures
+  are all tactics bodies. Optional `schedule` entries
   (`{ "when": expr, "present"?, "at"?, "movement"?, "radius"?, "waypoints"?, "chase_range"?, "chase_sight"?, "sprite"?, "event"?|"scene"?, "on_contact"? }`)
   evaluate first-match boolean expressions with zero hardcoded clock authority: scheduled actors snap cleanly
   to their active slot's `at` cell on area entry (zero off-screen simulation) and walk 1 cell per party step
@@ -1160,6 +1163,13 @@ definition whose `kind` picks its fields (`tales schema events`).
 
 ## Runtime
 
+There is one on-map combat system: tactics bodies in a tactical area, on the
+campaign's game clock, in either of two clock modes. In real time the clock
+runs on its own; stepped, it runs only after each of the party's commands, so
+the fight goes turn by turn. Turn-based exploration (the default clock mode)
+has no on-map fighting; its area actors are NPCs, and a fight there is a
+turn-based combat event.
+
 Time is separate from commands. A turn-based area (the default) passes time
 only with commands. A real-time area (`clock.mode: "real_time"`) also runs on
 the campaign's fixed-step clock: whole steps of `clock.step_ms` integer
@@ -1179,8 +1189,8 @@ between commands, and `hold` and `tick` are refused there.
 In a tactical area every body that fights has members, and a hit lands on one
 of them. The party body's members are the party. Any other body names its
 members in its placement (`members`): each is a monster, with the tracks,
-conditions and casts a hostile pack member has (the same
-`ActorCombatantMember` shape), saved with the body in the tactics section. A
+conditions and casts a party member has (a `BodyMember`), saved with the body
+in the tactics section. A
 lone monster is a body of one member; a group that moves and fights as one is
 a body of several, each its own actor with its own timeline, and a body with
 no members (a thicket, a cart) acts as itself and has nothing a hit can hurt.
@@ -1244,7 +1254,7 @@ can be), so dead and incapacitated members are passed over by the ruleset's
 own definition. Reach is a line outward: a member's depth is how many
 strikeable members stand straight ahead of it on the board, so a member
 behind a fallen one reaches as if nobody stood there (a timed action's
-`target.depth`, and on-map melee, which needs depth 0). The draft preview
+`target.depth`). The draft preview
 casts a blow from each neighbouring cell, so the planner shows what play
 will do. A product's own screening rules sit over the cast in the
 `tactics.screen` hook point, which is handed where the blow came from and
@@ -1327,7 +1337,7 @@ something it needs:
 | a module at another version, or with other content (both identities known) | warns `save.modules` |
 | a module that isn't in the save but is loaded | warns `save.modules` |
 | a module, or an added extension, that isn't loaded | refuses (`save.file`), naming each, with `--extension` for an extension |
-| a definition no longer in the modules: a pending menu, check, payment, shop, temple, training, tavern or ask, a viewed event, pending loot or a pending event, a floor item or its area, an item carried, packed, equipped or in the vault, a spell known, memorised or prepared, a milestone or level feature, a condition or a track value, casts left for a spell, an asset, a vault currency or the open vault event, an actor's or combatant's area or actor | warns `save.dropped` and goes on without it (a track left out starts at its start value) |
+| a definition no longer in the modules: a pending menu, check, payment, shop, temple, training, tavern or ask, a viewed event, pending loot or a pending event, a floor item or its area, an item carried, packed, equipped or in the vault, a spell known, memorised or prepared, a milestone or level feature, a condition or a track value, casts left for a spell, an asset, a vault currency or the open vault event, an actor's area or actor, or its cell off the map | warns `save.dropped` and goes on without it (a track left out starts at its start value) |
 | the area the party stands in, the campaign, a party member's class or race, or a value in the wrong shape | refuses (`save.file`, or a section's `save.section`), naming the definition or field |
 
 A hosted game's view is read in the save format too, but stays exact: a
@@ -1341,10 +1351,9 @@ Save migration is out of scope until a real module release needs it.
 A creature's durable combat state (its tracks, conditions with their bound
 values, timers in combat rounds, exploration steps, campaign days and clock
 milliseconds, casts left and, for a monster, defeat) has one saved form, written with each
-party character and, for hostile on-map actors, in the `combatants` state
-section by area, actor and pack member. On-map combat acts on that state
-itself, so a game saved between any two on-map actions resumes the fight with
-nothing lost. Turn state that belongs to tactical play (action timelines,
+party character and, for a tactics body's members, in the `tactics` state
+section with the body. The tactics domain acts on that state itself, so a
+game saved between any two steps resumes the fight with nothing lost. Turn state that belongs to tactical play (action timelines,
 reservations, facing, readiness) is not part of it. A clock-millisecond timer
 is authored on the operation that applies the condition: `apply_condition`'s
 `duration_ms`, for a timed action's hit, an event, an item or a spell, ends it

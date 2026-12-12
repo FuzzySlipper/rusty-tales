@@ -23,7 +23,7 @@ public static class RpgHooks
     /// <summary>Raised when the whole party is defeated, in any kind of fight.</summary>
     public static EventPoint<PartyDefeatedRaised> PartyDefeated { get; } = new(
         "party.defeated",
-        "The whole party is defeated, in a turn-based, on-map or tactical fight: raised once the campaign's wipe policy has stranded it, before it is sent on to the wipe area, or, without a wipe policy, once the game has ended.",
+        "The whole party is defeated, in a turn-based or tactical fight: raised once the campaign's wipe policy has stranded it, before it is sent on to the wipe area, or, without a wipe policy, once the game has ended.",
         [
             new("area", ExprType.Text, "The area the party fell in (module:id).", "area"),
             new("outcome", ExprType.Text, "stranded (the campaign's wipe policy) or ended (the game is over)."),

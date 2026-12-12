@@ -6,6 +6,7 @@ using Rusty.Engine;
 using Rusty.Engine.Testing;
 using RustyTales.Cli;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
@@ -338,80 +339,14 @@ public sealed class MultiActorCellTests
         ModuleSet inheritedSet = ModuleLoader.Load(Path.Combine(inherited.Root, "multi-camp"), [inherited.Root]);
         Assert.True(inheritedSet.IsValid, string.Join('\n', inheritedSet.Diagnostics.Select(d => d.ToString())));
         CampaignRunner inheritedRunner = Start(inheritedSet);
-        Assert.Equal(3, inheritedRunner.MaxActorsPerCell());
+        Assert.Equal(3, inheritedRunner.Actors.MaxPerCell());
 
         using TempModules overridden = new();
         WriteFixture(overridden.Root, campaignExtra: """ "cell_slots": "multi-rules:slots3" """, areaExtra: """ "cell_slots": "multi-rules:slots4" """);
         ModuleSet overriddenSet = ModuleLoader.Load(Path.Combine(overridden.Root, "multi-camp"), [overridden.Root]);
         Assert.True(overriddenSet.IsValid, string.Join('\n', overriddenSet.Diagnostics.Select(d => d.ToString())));
         CampaignRunner overriddenRunner = Start(overriddenSet);
-        Assert.Equal(4, overriddenRunner.MaxActorsPerCell());
-    }
-
-    [Fact]
-    public void CoLocatedHostilesReportOnLookTargetByIdOrLeadAndSurviveSaveLoad()
-    {
-        using TempModules scratch = new();
-        WriteFixture(
-            scratch.Root,
-            areaExtra: """ "cell_slots": "multi-rules:slots4" """,
-            actorsJson: """
-            [
-              { "id": "goblin_a", "name": "Goblin A", "at": [1, 0], "sprite": "multi-art:actor_sprite", "movement": "still", "monster": "multi-rules:goblin" },
-              { "id": "orc_b", "name": "Orc B", "at": [1, 0], "sprite": "multi-art:actor_sprite", "movement": "still", "monster": "multi-rules:orc" },
-              { "id": "goblin_c", "name": "Goblin C", "at": [1, 0], "sprite": "multi-art:actor_sprite", "movement": "still", "monster": "multi-rules:goblin" }
-            ]
-            """);
-
-        ModuleSet set = ModuleLoader.Load(Path.Combine(scratch.Root, "multi-camp"), [scratch.Root]);
-        Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.ToString())));
-        CampaignRunner runner = Start(set);
-
-        IReadOnlyList<ActiveActor> atCell = runner.ActorsAt(1, 0);
-        Assert.Equal(["goblin_a", "orc_b", "goblin_c"], atCell.Select(a => a.Id).ToArray());
-
-        // Look reports all 3 co-located hostiles.
-        LookFact look = Assert.Single(runner.Execute("look", DeterministicRandom.Shared).OfType<LookFact>());
-        string hostilesLine = Assert.Single(look.Sides, s => s.StartsWith("Hostiles:", StringComparison.Ordinal));
-        Assert.Contains("[goblin_a]", hostilesLine, StringComparison.Ordinal);
-        Assert.Contains("[orc_b]", hostilesLine, StringComparison.Ordinal);
-        Assert.Contains("[goblin_c]", hostilesLine, StringComparison.Ordinal);
-
-        // Walking into the co-located hostile square refuses and names the blockers.
-        RefusedFact blocked = Assert.Single(runner.Execute("east", DeterministicRandom.Shared).OfType<RefusedFact>());
-        Assert.Contains("Goblin A, Orc B, and Goblin C block the way east", blocked.Reason, StringComparison.Ordinal);
-        Assert.Equal((0, 0), (runner.State.X, runner.State.Y));
-
-        // Explicit ID targets Orc B without touching Goblin A or Goblin C.
-        runner.Execute("attack 1 orc_b", DeterministicRandom.Shared);
-        IReadOnlyList<VisibleHostile> afterOrcHit = runner.VisibleHostiles();
-        Assert.Equal(10, afterOrcHit.Single(h => h.Actor.Id == "goblin_a").LeadHp);
-        Assert.Equal(10, afterOrcHit.Single(h => h.Actor.Id == "orc_b").LeadHp);
-        Assert.Equal(10, afterOrcHit.Single(h => h.Actor.Id == "goblin_c").LeadHp);
-
-        // Omitted target hits deterministic lead target (goblin_a).
-        runner.Execute("attack 1", DeterministicRandom.Shared);
-        IReadOnlyList<VisibleHostile> afterLeadHit = runner.VisibleHostiles();
-        Assert.Equal(5, afterLeadHit.Single(h => h.Actor.Id == "goblin_a").LeadHp);
-        Assert.Equal(10, afterLeadHit.Single(h => h.Actor.Id == "orc_b").LeadHp);
-
-        // Save and reload preserves all co-located positions and individual HP.
-        string saved = SaveFile.ToJson(runner.State, set);
-        List<ModuleDiagnostic> loadErrors = [];
-        CampaignState reloaded = SaveFile.Read(Encoding.UTF8.GetBytes(saved), "multi-save.json", set, loadErrors)!;
-        Assert.Empty(loadErrors);
-        CampaignRunner resumed = new(set.Rules!, reloaded);
-        Assert.Equal(["goblin_a", "orc_b", "goblin_c"], resumed.ActorsAt(1, 0).Select(a => a.Id).ToArray());
-        IReadOnlyList<VisibleHostile> resumedHostiles = resumed.VisibleHostiles();
-        Assert.Equal(5, resumedHostiles.Single(h => h.Actor.Id == "goblin_a").LeadHp);
-        Assert.Equal(10, resumedHostiles.Single(h => h.Actor.Id == "orc_b").LeadHp);
-        Assert.Equal(10, resumedHostiles.Single(h => h.Actor.Id == "goblin_c").LeadHp);
-
-        // Defeating goblin_a leaves orc_b and goblin_c holding [1, 0].
-        resumed.Execute("attack 1 goblin_a", DeterministicRandom.Shared);
-        Assert.Equal(["orc_b", "goblin_c"], resumed.ActorsAt(1, 0).Select(a => a.Id).ToArray());
-        RefusedFact stillBlocked = Assert.Single(resumed.Execute("east", DeterministicRandom.Shared).OfType<RefusedFact>());
-        Assert.Contains("Orc B and Goblin C block the way east", stillBlocked.Reason, StringComparison.Ordinal);
+        Assert.Equal(4, overriddenRunner.Actors.MaxPerCell());
     }
 
     [Fact]
@@ -419,59 +354,47 @@ public sealed class MultiActorCellTests
     {
         string corridorActors = """
             [
-              { "id": "raider_1", "name": "Raider 1", "at": [1, 0], "sprite": "multi-art:actor_sprite", "movement": "chase", "aggro_range": 5, "monster": "multi-rules:orc" },
-              { "id": "raider_2", "name": "Raider 2", "at": [2, 0], "sprite": "multi-art:actor_sprite", "movement": "chase", "aggro_range": 5, "monster": "multi-rules:orc" },
-              { "id": "raider_3", "name": "Raider 3", "at": [3, 0], "sprite": "multi-art:actor_sprite", "movement": "chase", "aggro_range": 5, "monster": "multi-rules:orc" }
+              { "id": "raider_1", "name": "Raider 1", "at": [1, 0], "sprite": "multi-art:actor_sprite", "movement": "chase", "event": "hail" },
+              { "id": "raider_2", "name": "Raider 2", "at": [2, 0], "sprite": "multi-art:actor_sprite", "movement": "chase", "event": "hail" },
+              { "id": "raider_3", "name": "Raider 3", "at": [3, 0], "sprite": "multi-art:actor_sprite", "movement": "chase", "event": "hail" }
             ]
             """;
+        string hail = """
+              { "type": "event", "id": "hail", "kind": "text", "text": "Hold there." }
+            """;
 
-        // Capacity 2: raider_2 stacks onto [1, 0] with raider_1; raider_3 holds at [3, 0] while [1, 0] is full,
-        // then advances and stacks with raider_2 once raider_1 is defeated.
+        // Capacity 2: raider_2 stacks onto [1, 0] with raider_1; raider_3 holds at [3, 0] while [1, 0] is full.
         using (TempModules capped = new())
         {
-            WriteFixture(capped.Root, areaExtra: """ "cell_slots": "multi-rules:slots2" """, actorsJson: corridorActors);
+            WriteFixture(capped.Root, areaExtra: """ "cell_slots": "multi-rules:slots2" """, actorsJson: corridorActors, eventsJson: hail);
             ModuleSet set = ModuleLoader.Load(Path.Combine(capped.Root, "multi-camp"), [capped.Root]);
             Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.ToString())));
             CampaignRunner runner = Start(set);
 
-            Assert.DoesNotContain(runner.Execute("attack 1 raider_1", DeterministicRandom.Shared), f => f is RefusedFact);
-            Assert.DoesNotContain(runner.Execute("attack 1 raider_1", DeterministicRandom.Shared), f => f is RefusedFact);
-
-            Assert.Empty(runner.ActorsAt(0, 0));
-            Assert.Equal(["raider_1", "raider_2"], runner.ActorsAt(1, 0).Select(a => a.Id).ToArray());
-            Assert.Equal(["raider_3"], runner.ActorsAt(3, 0).Select(a => a.Id).ToArray());
-
-            // 3rd hit defeats raider_1 (15 HP / 5 dmg), freeing a slot on [1, 0] so raider_3 advances to [2, 0].
-            Assert.DoesNotContain(runner.Execute("attack 1 raider_1", DeterministicRandom.Shared), f => f is RefusedFact);
-            Assert.Equal(["raider_2"], runner.ActorsAt(1, 0).Select(a => a.Id).ToArray());
-            Assert.Equal(["raider_3"], runner.ActorsAt(2, 0).Select(a => a.Id).ToArray());
-
-            // Next turn raider_3 steps into [1, 0] alongside raider_2 (reaching cap 2 again), never entering [0, 0].
-            Assert.DoesNotContain(runner.Execute("attack 1 raider_2", DeterministicRandom.Shared), f => f is RefusedFact);
-            Assert.Empty(runner.ActorsAt(0, 0));
-            Assert.Equal(["raider_2", "raider_3"], runner.ActorsAt(1, 0).Select(a => a.Id).ToArray());
+            Assert.DoesNotContain(runner.Execute("tick 3", DeterministicRandom.Shared), f => f is RefusedFact);
+            Assert.Empty(runner.Actors.At(0, 0));
+            Assert.Equal(["raider_1", "raider_2"], runner.Actors.At(1, 0).Select(a => a.Id).ToArray());
+            Assert.Equal(["raider_3"], runner.Actors.At(3, 0).Select(a => a.Id).ToArray());
         }
 
         // Default capacity 1: raider_2 cannot stack onto [1, 0] and stays queued at [2, 0].
         using (TempModules single = new())
         {
-            WriteFixture(single.Root, actorsJson: corridorActors);
+            WriteFixture(single.Root, actorsJson: corridorActors, eventsJson: hail);
             ModuleSet set = ModuleLoader.Load(Path.Combine(single.Root, "multi-camp"), [single.Root]);
             Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.ToString())));
             CampaignRunner runner = Start(set);
 
-            Assert.DoesNotContain(runner.Execute("attack 1 raider_1", DeterministicRandom.Shared), f => f is RefusedFact);
-            Assert.DoesNotContain(runner.Execute("attack 1 raider_1", DeterministicRandom.Shared), f => f is RefusedFact);
-
-            Assert.Empty(runner.ActorsAt(0, 0));
-            Assert.Equal(["raider_1"], runner.ActorsAt(1, 0).Select(a => a.Id).ToArray());
-            Assert.Equal(["raider_2"], runner.ActorsAt(2, 0).Select(a => a.Id).ToArray());
-            Assert.Equal(["raider_3"], runner.ActorsAt(3, 0).Select(a => a.Id).ToArray());
+            Assert.DoesNotContain(runner.Execute("tick 3", DeterministicRandom.Shared), f => f is RefusedFact);
+            Assert.Empty(runner.Actors.At(0, 0));
+            Assert.Equal(["raider_1"], runner.Actors.At(1, 0).Select(a => a.Id).ToArray());
+            Assert.Equal(["raider_2"], runner.Actors.At(2, 0).Select(a => a.Id).ToArray());
+            Assert.Equal(["raider_3"], runner.Actors.At(3, 0).Select(a => a.Id).ToArray());
         }
     }
 
     [Fact]
-    public void CoLocatedFriendlyNpcsDisambiguateTalkByNameAndAllowMixedCellTalk()
+    public void CoLocatedNpcsDisambiguateTalkByName()
     {
         using TempModules scratch = new();
         WriteFixture(
@@ -482,13 +405,14 @@ public sealed class MultiActorCellTests
               { "id": "alice", "name": "Alice", "at": [1, 0], "sprite": "multi-art:actor_sprite", "movement": "still", "event": "alice_talk" },
               { "id": "bob", "name": "Bob", "at": [1, 0], "sprite": "multi-art:actor_sprite", "movement": "still", "event": "bob_talk" },
               { "id": "sage", "name": "Sage", "at": [2, 0], "sprite": "multi-art:actor_sprite", "movement": "still", "event": "sage_talk" },
-              { "id": "sentry", "name": "Sentry", "at": [2, 0], "sprite": "multi-art:actor_sprite", "movement": "still", "monster": "multi-rules:goblin" }
+              { "id": "sentry", "name": "Sentry", "at": [2, 0], "sprite": "multi-art:actor_sprite", "movement": "still", "event": "sentry_talk" }
             ]
             """,
             eventsJson: """
               { "type": "event", "id": "alice_talk", "kind": "text", "text": "Alice greets you." },
               { "type": "event", "id": "bob_talk", "kind": "text", "text": "Bob nods." },
-              { "type": "event", "id": "sage_talk", "kind": "text", "text": "The sage whispers advice." }
+              { "type": "event", "id": "sage_talk", "kind": "text", "text": "The sage whispers advice." },
+              { "type": "event", "id": "sentry_talk", "kind": "text", "text": "The sentry grunts." }
             """);
 
         ModuleSet set = ModuleLoader.Load(Path.Combine(scratch.Root, "multi-camp"), [scratch.Root]);
@@ -520,11 +444,14 @@ public sealed class MultiActorCellTests
         TextFact bobText = Assert.Single(runner.Execute("talk bob", DeterministicRandom.Shared).OfType<TextFact>());
         Assert.Equal("Bob nods.", bobText.Text);
 
-        // Move to [3, 0] facing west toward mixed cell [2, 0] (1 friendly Sage + 1 hostile Sentry).
+        // From [3, 0], facing west toward [2, 0] (the Sage and the Sentry), talk west asks for a name and talk sage reaches him.
         runner.State.X = 3;
         runner.State.Y = 0;
         runner.State.Facing = Facing.West;
-        TextFact sageText = Assert.Single(runner.Execute("talk west", DeterministicRandom.Shared).OfType<TextFact>());
+        RefusedFact ambig3 = Assert.Single(runner.Execute("talk west", DeterministicRandom.Shared).OfType<RefusedFact>());
+        Assert.Contains("Sage [sage]", ambig3.Reason, StringComparison.Ordinal);
+        Assert.Contains("Sentry [sentry]", ambig3.Reason, StringComparison.Ordinal);
+        TextFact sageText = Assert.Single(runner.Execute("talk sage", DeterministicRandom.Shared).OfType<TextFact>());
         Assert.Equal("The sage whispers advice.", sageText.Text);
     }
 
@@ -550,8 +477,8 @@ public sealed class MultiActorCellTests
         Assert.True(set.IsValid, string.Join('\n', set.Diagnostics.Select(d => d.ToString())));
         CampaignRunner runner = Start(set);
 
-        Assert.Equal(["npc_1", "npc_2"], runner.ActorsAt(2, 0).Select(a => a.Id).ToArray());
-        ActiveActor spilled = runner.ActorsInArea().Single(a => a.Id == "npc_3");
+        Assert.Equal(["npc_1", "npc_2"], runner.Actors.At(2, 0).Select(a => a.Id).ToArray());
+        ActiveActor spilled = runner.Actors.InArea().Single(a => a.Id == "npc_3");
         Assert.NotEqual((2, 0), (spilled.X, spilled.Y));
         Assert.Equal(1, Math.Abs(spilled.X - 2) + Math.Abs(spilled.Y - 0));
     }
@@ -585,15 +512,15 @@ public sealed class MultiActorCellTests
             });
         }
 
-        // SessionProjection emits all co-located visible actors and hostiles cleanly.
+        // SessionProjection emits all co-located visible actors cleanly.
         using TempModules scratch = new();
         WriteFixture(
             scratch.Root,
             areaExtra: """ "cell_slots": "multi-rules:slots4" """,
             actorsJson: """
             [
-              { "id": "goblin_a", "name": "Goblin A", "at": [1, 0], "sprite": "multi-art:actor_sprite", "movement": "still", "monster": "multi-rules:goblin" },
-              { "id": "orc_b", "name": "Orc B", "at": [1, 0], "sprite": "multi-art:actor_sprite", "movement": "still", "monster": "multi-rules:orc" },
+              { "id": "goblin_a", "name": "Goblin A", "at": [1, 0], "sprite": "multi-art:actor_sprite", "movement": "still", "event": "hi" },
+              { "id": "orc_b", "name": "Orc B", "at": [1, 0], "sprite": "multi-art:actor_sprite", "movement": "still", "event": "hi" },
               { "id": "guide", "name": "Guide", "at": [1, 0], "sprite": "multi-art:actor_sprite", "movement": "still", "event": "hi" }
             ]
             """,
@@ -629,9 +556,6 @@ public sealed class MultiActorCellTests
                 Assert.Equal(0, a["y"]!.GetValue<int>());
                 Assert.True(a["adjacent"]!.GetValue<bool>());
             });
-
-            JsonArray hostiles = Assert.IsType<JsonArray>(projection["hostiles"]);
-            Assert.Equal(["goblin_a", "orc_b"], hostiles.Select(h => h!["id"]!.GetValue<string>()).ToArray());
         });
     }
 }

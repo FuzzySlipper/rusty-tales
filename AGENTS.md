@@ -117,6 +117,10 @@ desktop Game and any future web client produce identical seeded rolls and saves.
   or a built-in domain, added here when the module needs it; a mechanism only
   one consumer has (Rifles' musket drill, Crawler's place graph) is that
   module's native domain, in its own repository.
+- There is one on-map combat system: tactics bodies on the game clock, in a
+  real-time or a stepped area (turn by turn). Area actors in turn-based
+  exploration are NPCs and never fight; a fight there is a turn-based combat
+  event. Don't add a second way for creatures on the map to fight.
 - A module references only the modules listed in its own `requires`, using
   `module:id`. Changing another module's definition takes an explicit `patch`.
   Asset references are logical IDs, never file paths.

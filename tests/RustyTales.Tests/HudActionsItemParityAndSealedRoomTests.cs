@@ -7,6 +7,7 @@ using Rusty.Engine.Testing;
 using RustyTales.Cli;
 using RustyTales.Core.Authoring;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
@@ -923,7 +924,7 @@ public sealed class HudActionsItemParityAndSealedRoomTests
         IReadOnlyList<PlayFact> disembarkFacts = runner.Execute("disembark", DeterministicRandom.Shared);
         Assert.Contains(disembarkFacts.OfType<TextFact>(), t => t.Text.Contains("anchor the frigate"));
 
-        ActiveActor parked = Assert.Single(runner.ActorsInArea());
+        ActiveActor parked = Assert.Single(runner.Actors.InArea());
         Assert.Equal("frigate", parked.Id);
         Assert.Equal((2, 1), (parked.X, parked.Y));
         Assert.DoesNotContain(runner.EvaluateHud(), h => h.Id == "at_sea");
@@ -935,12 +936,12 @@ public sealed class HudActionsItemParityAndSealedRoomTests
         CampaignState restoredState = SaveFile.Read(Encoding.UTF8.GetBytes(savedJson), "parked.json", set, saveProblems)!;
         Assert.Empty(saveProblems);
         CampaignRunner restored = new(rules, restoredState);
-        ActiveActor restoredShip = Assert.Single(restored.ActorsInArea());
+        ActiveActor restoredShip = Assert.Single(restored.Actors.InArea());
         Assert.Equal((2, 1), (restoredShip.X, restoredShip.Y));
 
         // Explicit `act harbor` invokes `move_actor` with explicit `area` + `at: [0, 0]`
         restored.Execute("act harbor", DeterministicRandom.Shared);
-        ActiveActor backInHarbor = Assert.Single(restored.ActorsInArea());
+        ActiveActor backInHarbor = Assert.Single(restored.Actors.InArea());
         Assert.Equal((0, 0), (backInHarbor.X, backInHarbor.Y));
 
         // Verify SessionProjection exposes hud, campaignActions, item.useTarget, and member.figurePicture
@@ -1036,8 +1037,33 @@ public sealed class HudActionsItemParityAndSealedRoomTests
         Assert.Contains(badSet.Diagnostics, d => d.Rule == "campaign.hud" && d.JsonPath!.EndsWith(".hud[1].id"));
         Assert.Contains(badSet.Diagnostics, d => d.Rule == "campaign.actions" && d.JsonPath!.EndsWith(".actions[0].id"));
         Assert.Contains(badSet.Diagnostics, d => d.Rule == "campaign.actions" && d.JsonPath!.EndsWith(".actions[2].id"));
-        Assert.Contains(badSet.Diagnostics, d => d.Rule == "event.move-actor" && d.JsonPath!.EndsWith(".actor"));
-        Assert.Contains(badSet.Diagnostics, d => d.Rule == "event.move-actor" && d.JsonPath!.EndsWith(".at"));
+
+        // The actors domain checks move_actor once the rest of the set holds.
+        string badMoveDir = Path.Combine(scratch.Root, "bad-move-camp");
+        Directory.CreateDirectory(badMoveDir);
+        File.WriteAllText(Path.Combine(badMoveDir, "module.json"), File.ReadAllText(Path.Combine(badCampDir, "module.json")).Replace("bad-hud-camp", "bad-move-camp", StringComparison.Ordinal));
+        File.WriteAllText(Path.Combine(badMoveDir, "campaign.json"), """
+            [
+              { "type": "event", "id": "bad_move", "kind": "move_actor", "actor": "missing", "area": "room", "at": [9, 9] },
+              {
+                "type": "area",
+                "id": "room",
+                "name": "Room",
+                "map": ["+--+", "|  |", "+--+"],
+                "entries": { "start": { "at": [0, 0], "facing": "north" } }
+              },
+              {
+                "type": "campaign",
+                "id": "bad_camp",
+                "name": "Bad Camp",
+                "start": { "area": "room", "entry": "start" },
+                "party": { "min": 1, "max": 1 }
+              }
+            ]
+            """);
+        ModuleSet badMoveSet = ModuleLoader.Load(badMoveDir, [scratch.Root]);
+        Assert.Contains(badMoveSet.Diagnostics, d => d.Rule == "event.move-actor" && d.JsonPath!.EndsWith(".actor"));
+        Assert.Contains(badMoveSet.Diagnostics, d => d.Rule == "event.move-actor" && d.JsonPath!.EndsWith(".at"));
     }
 
     [Fact]

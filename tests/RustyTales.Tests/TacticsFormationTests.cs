@@ -364,14 +364,12 @@ public sealed class TacticsFormationTests
         Character brom = runner.State.Party[1];
         Assert.Equal("Ada", StruckFrom(runner, 0, -1));
         Assert.Equal(1, runner.FormationDepth(brom));
-        Assert.False(runner.CanMemberMeleeOnMap(2));
 
         // At 3 hit points Ada is still in the fight, but the strikeable passes her over.
         ada.Tracks["hp"].Current = 3;
         Assert.False(DefeatedRule.Holds(runner.Rules, ada));
         Assert.Equal("Brom", StruckFrom(runner, 0, -1));
         Assert.Equal(0, runner.FormationDepth(brom));
-        Assert.True(runner.CanMemberMeleeOnMap(2));
 
         // At 0 she is out of the fight, and passed over as well.
         ada.Tracks["hp"].Current = 0;
@@ -396,7 +394,7 @@ public sealed class TacticsFormationTests
         RefusedFact refused = Assert.Single(runner.Execute("formation", DeterministicRandom.Shared).OfType<RefusedFact>());
         Assert.Contains("no party formation", refused.Reason, StringComparison.Ordinal);
         Assert.Null(runner.FormationRow(runner.State.Party[1]));
-        Assert.True(runner.CanMemberMeleeOnMap(2));
+        Assert.Null(runner.FormationDepth(runner.State.Party[1]));
         Assert.DoesNotContain(runner.Execute("act bash brom", DeterministicRandom.Shared), fact => fact is RefusedFact);
     }
 

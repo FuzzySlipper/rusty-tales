@@ -1,3 +1,4 @@
+using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
@@ -57,6 +58,6 @@ public sealed class TacticsSightTests
         Assert.Equal("[3, 0] (3 tiles east, 1 occupant): Skeleton Archer [skel_archer] (tactical body, dead; Skeleton Archer 1 hp 12/12, mp 0/0, down; Skeleton Archer 2 hp 12/12, mp 0/0).", cell.Text);
     }
 
-    private static SortedDictionary<string, ActorCombatantMember> TacticalBodyMembers(CampaignRunner runner) =>
+    private static SortedDictionary<string, BodyMember> TacticalBodyMembers(CampaignRunner runner) =>
         RustyTales.Core.Domains.Tactics.TacticsDomain.StateOf(runner.State.Domains).Areas[runner.State.Area.QualifiedId]["skel_archer"].Members;
 }

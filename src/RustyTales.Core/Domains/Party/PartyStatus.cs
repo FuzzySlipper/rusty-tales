@@ -55,6 +55,60 @@ public sealed class PartyStatus(CampaignRunner runner)
         return false;
     }
 
+    /// <summary>
+    /// The whole party is down outside a turn-based fight: the campaign's wipe policy
+    /// strands it where it fell and sends it to the wipe area, else the game ends.
+    /// Either way party.defeated is raised.
+    /// </summary>
+    internal void Defeat(DiceRoller dice, List<PlayFact> facts)
+    {
+        State.PendingLootTables.Clear();
+        State.PendingEvents.Clear();
+        if (!State.Campaign.Json.TryGetProperty("wipe", out JsonElement wipe))
+        {
+            State.Ended = true;
+            facts.Add(new EndedFact("The party has fallen."));
+            RaiseDefeated(State.Area, "ended", dice, facts);
+            return;
+        }
+
+        Definition strandedArea = State.Area;
+        (int sx, int sy) = (State.X, State.Y);
+        List<string> fallen = [];
+        foreach (Character character in State.Party)
+        {
+            State.Stranded.Add(new StrandedCharacter(character, strandedArea, sx, sy));
+            fallen.Add(character.Name);
+        }
+
+        State.Party.Clear();
+        facts.Add(new StrandedFact(strandedArea.Name, sx, sy, fallen));
+        RaiseDefeated(strandedArea, "stranded", dice, facts);
+        if (wipe.TryGetProperty("text", out JsonElement wipeText) && wipeText.GetString() is string narration && !string.IsNullOrWhiteSpace(narration))
+        {
+            facts.Add(new TextFact(narration));
+        }
+
+        Definition hubArea = Rules.Reference(State.Campaign, "$.wipe.area");
+        string hubEntry = wipe.GetProperty("entry").GetString()!;
+        runner.ClearPresentation();
+        GridExploration.PlaceAt(State, hubArea, hubArea.Json.GetProperty("entries").GetProperty(hubEntry));
+        runner.Actors.SnapScheduled(State.Area);
+        facts.Add(new ArrivedFact(hubArea.Name, State.X, State.Y, State.Facing));
+        if (wipe.TryGetProperty("event", out _))
+        {
+            runner.Chain.Run(Rules.Reference(State.Campaign, "$.wipe.event"), dice, facts);
+        }
+        else if (NeedsEmptyPartyWipeFallback() && FindWipeFallbackTavern(hubArea) is Definition fallback)
+        {
+            runner.Chain.Run(fallback, dice, facts);
+        }
+    }
+
+    /// <summary>Raises party.defeated: the whole party fell in <paramref name="area"/>, stranded by the wipe policy or with the game ended.</summary>
+    internal void RaiseDefeated(Definition area, string outcome, DiceRoller dice, List<PlayFact> facts) =>
+        new CampaignContext(runner, dice, facts).Raise(RpgHooks.PartyDefeated, new PartyDefeatedRaised(area.QualifiedId, outcome, State.Clock.ElapsedMs));
+
     internal bool NeedsEmptyPartyWipeFallback() =>
         PartyDomain.IsIn(Rules.Domains)
         && State.Party.Count == 0

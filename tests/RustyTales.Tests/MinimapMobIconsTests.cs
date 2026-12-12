@@ -293,9 +293,7 @@ public sealed class MinimapMobIconsTests
                     "at": [1, 0],
                     "sprite": "icon-art:mob_sprite",
                     "movement": "still",
-                    "monster": "icon-rules:goblin",
-                    "count": 2,
-                    "aggro_range": 0
+                    "event": "guide_talk"
                   },
                   {
                     "id": "orc_guard",
@@ -303,8 +301,7 @@ public sealed class MinimapMobIconsTests
                     "at": [1, 0],
                     "sprite": "icon-art:mob_sprite",
                     "movement": "still",
-                    "monster": "icon-rules:orc",
-                    "aggro_range": 0
+                    "event": "guide_talk"
                   },
                   {
                     "id": "guide",
@@ -320,8 +317,7 @@ public sealed class MinimapMobIconsTests
                     "at": [3, 0],
                     "sprite": "icon-art:mob_sprite",
                     "movement": "still",
-                    "monster": "icon-rules:orc",
-                    "aggro_range": 0
+                    "event": "guide_talk"
                   }
                 ]
               }
@@ -349,8 +345,8 @@ public sealed class MinimapMobIconsTests
             TextFact fact = Assert.Single(runner.Execute(cmd, DeterministicRandom.Shared).OfType<TextFact>());
             Assert.Contains("[1, 0]", fact.Text, StringComparison.Ordinal);
             Assert.Contains("3 occupants", fact.Text, StringComparison.Ordinal);
-            Assert.Contains("Goblin Raiders [goblin_pack] x2 (hostile, 16/16 Hit Points)", fact.Text, StringComparison.Ordinal);
-            Assert.Contains("Orc Guard [orc_guard] (hostile, 15/15 Hit Points)", fact.Text, StringComparison.Ordinal);
+            Assert.Contains("Goblin Raiders [goblin_pack] (NPC)", fact.Text, StringComparison.Ordinal);
+            Assert.Contains("Orc Guard [orc_guard] (NPC)", fact.Text, StringComparison.Ordinal);
             Assert.Contains("Scout Mira [guide] (NPC)", fact.Text, StringComparison.Ordinal);
         }
 
@@ -414,13 +410,9 @@ public sealed class MinimapMobIconsTests
             Assert.DoesNotContain(actors, a => a!["id"]!.GetValue<string>() == "far_lurker");
 
             JsonObject pack = Assert.IsType<JsonObject>(actors.Single(a => a!["id"]!.GetValue<string>() == "goblin_pack"));
-            Assert.Equal("hostile", pack["disposition"]!.GetValue<string>());
+            Assert.Equal("friendly", pack["disposition"]!.GetValue<string>());
             Assert.Equal(1, pack["distance"]!.GetValue<int>());
             Assert.Equal("east", pack["bearing"]!.GetValue<string>());
-            Assert.Equal(2, pack["count"]!.GetValue<int>());
-            Assert.Equal(16, pack["hp"]!.GetValue<decimal>());
-            Assert.Equal(16, pack["maxHp"]!.GetValue<decimal>());
-            Assert.Equal("Hit Points", pack["track"]!.GetValue<string>());
             JsonObject packPic = Assert.IsType<JsonObject>(pack["iconPicture"]);
             Assert.Equal("/assets/mob_sprite.png", packPic["url"]!.GetValue<string>());
             Assert.Equal(64, packPic["width"]!.GetValue<int>());
@@ -429,7 +421,6 @@ public sealed class MinimapMobIconsTests
             JsonObject guide = Assert.IsType<JsonObject>(actors.Single(a => a!["id"]!.GetValue<string>() == "guide"));
             Assert.Equal("friendly", guide["disposition"]!.GetValue<string>());
             Assert.True(guide["talkable"]!.GetValue<bool>());
-            Assert.False(guide["hostile"]!.GetValue<bool>());
             JsonObject guidePic = Assert.IsType<JsonObject>(guide["iconPicture"]);
             Assert.Equal("/assets/npc_sprite.png", guidePic["url"]!.GetValue<string>());
         });
@@ -537,8 +528,7 @@ public sealed class MinimapMobIconsTests
                     "at": [3, 0],
                     "sprite": "icon-art:mob_sprite",
                     "movement": "still",
-                    "monster": "icon-rules:orc",
-                    "aggro_range": 0
+                    "event": "sage_talk"
                   }
                 ]
               }

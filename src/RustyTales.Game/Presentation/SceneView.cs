@@ -1087,7 +1087,7 @@ internal sealed class SceneView : IDisposable
         }
 
         Definition area = state.Area;
-        Dictionary<string, ActiveActor> active = runner.ActorsInArea(area)
+        Dictionary<string, ActiveActor> active = runner.Actors.InArea(area)
             .ToDictionary(actor => actor.Id, StringComparer.Ordinal);
         Dictionary<(int X, int Y), int> cellTotals = [];
         if (!dark)

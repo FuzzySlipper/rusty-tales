@@ -147,6 +147,21 @@ public sealed class PartyDomain : ITalesDomain
         domain.Fact("view", "What a member perceives of the current event's view.");
         domain.Fact("experience", "Experience shared out to the party.");
         domain.Fact("level", "A member gains a level, or has the experience for one that waits on choices.");
+        domain.ClockStep(new ClockStep(ClockPhase.Effects, "party.expire", (context, tick) => Expire(CampaignContext.Of(context), tick.EndMs)));
+    }
+
+    /// <summary>Ends every party member's conditions whose clock-millisecond timer is at or before <paramref name="nowMs"/>.</summary>
+    private static void Expire(CampaignContext context, long nowMs)
+    {
+        CampaignState campaign = context.Campaign;
+        for (int index = 0; index < campaign.Party.Count; index++)
+        {
+            Character character = campaign.Party[index];
+            foreach (Definition condition in character.Durable.ExpireAt(nowMs))
+            {
+                context.Emit(new SceneConditionFact(index + 1, character.Name, condition.Name, false));
+            }
+        }
     }
 
     private static IDefinition? RunChange(DomainContext context, IDefinition evt)

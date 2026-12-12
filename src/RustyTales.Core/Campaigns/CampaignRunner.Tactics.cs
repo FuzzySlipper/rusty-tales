@@ -1,3 +1,5 @@
+using RustyTales.Core.Domains;
+using RustyTales.Core.Domains.Tactics;
 using RustyTales.Core.Characters;
 using RustyTales.Core.Combat;
 using RustyTales.Core.Definitions;
@@ -26,7 +28,7 @@ public sealed partial class CampaignRunner
     /// </summary>
     internal bool TacticalEdgeOpen(Definition area, int x, int y, Facing direction, bool party)
     {
-        AreaMap map = Map(area);
+        AreaMap map = Grid.Map(area);
         (int toX, int toY) = map.StepFrom(x, y, direction);
         if (!map.Contains(toX, toY))
         {
@@ -35,10 +37,10 @@ public sealed partial class CampaignRunner
 
         if (!party)
         {
-            return SightGrid(area).CanStep(new GridCell(x, y), new GridCell(toX, toY));
+            return new AreaGrid(this, area).CanStep(new GridCell(x, y), new GridCell(toX, toY));
         }
 
-        Edge edge = AreaMap.EffectiveEdge(EdgeFor(map, x, y, direction), direction);
+        Edge edge = AreaMap.EffectiveEdge(Grid.EdgeFor(map, x, y, direction), direction);
         return edge is not (Edge.Wall or Edge.Secret);
     }
 
@@ -49,10 +51,10 @@ public sealed partial class CampaignRunner
     /// </summary>
     internal bool StepParty(Facing direction, DiceRoller dice, List<PlayFact> facts)
     {
-        AreaMap map = Map(_state.Area);
+        AreaMap map = Grid.Map(_state.Area);
         (int toX, int toY) = map.StepFrom(_state.X, _state.Y, direction);
         Definition area = _state.Area;
-        Move(direction, dice, facts);
+        Grid.Move(direction, dice, facts);
         return _state.Area == area && _state.X == toX && _state.Y == toY;
     }
 
@@ -125,7 +127,7 @@ public sealed partial class CampaignRunner
         {
             if (kind.Key.Json.TryGetProperty("xp", out System.Text.Json.JsonElement xp) && xp.GetDecimal() * kind.Count() is decimal total && total > 0)
             {
-                Award(kind.Key, "$.xp", total, false, standing, dice, facts);
+                Advancement.Award(kind.Key, "$.xp", total, false, standing, dice, facts);
             }
         }
 
@@ -133,7 +135,7 @@ public sealed partial class CampaignRunner
             .Where(monster => monster.Json.TryGetProperty("loot_table", out _))
             .Select(monster => _rules.Reference(monster, "$.loot_table"))
             .ToList();
-        RollLootTables(tables, dice, facts);
+        Loot.RollLootTables(tables, dice, facts);
     }
 
     /// <summary>
@@ -142,7 +144,7 @@ public sealed partial class CampaignRunner
     /// A member is down when the combat definition's defeated rule holds for it (the ruleset's
     /// first combat), else when its first track is 0 or less.
     /// </summary>
-    internal bool TacticalMemberOperations(Definition owner, string path, Definition monster, ActorCombatantMember member, DiceRoller dice, List<PlayFact> facts)
+    internal bool TacticalMemberOperations(Definition owner, string path, Definition monster, BodyMember member, DiceRoller dice, List<PlayFact> facts)
     {
         if (!owner.Json.TryGetProperty(path[2..], out System.Text.Json.JsonElement operations) || member.Defeated)
         {
@@ -152,7 +154,7 @@ public sealed partial class CampaignRunner
         Creature creature = Combatant.FromMonsterState(_rules, monster, member.Name, member.State).Creature;
         ApplyCreatureOperations(owner, path, operations, creature, dice, facts);
         member.State.DropLostConditions();
-        Definition? combat = CombatDefinitionFor(null);
+        Definition? combat = DefeatedRule.DefaultCombat(_rules);
         Evaluator evaluator = new(_rules, dice);
         bool down = combat is not null
             ? Located(combat, "$.defeated", () => evaluator.Evaluate(_rules.Expression(combat, "$.defeated"), creature, null).Boolean)

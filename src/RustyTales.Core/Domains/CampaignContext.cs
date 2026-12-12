@@ -58,14 +58,14 @@ public sealed class CampaignContext(CampaignRunner runner, DiceRoller? dice, Lis
     public void PaySpoils(IReadOnlyList<Definition> monsters) => runner.PayTacticalSpoils(monsters, Dice, FactList);
 
     /// <summary>The whole party is down: the campaign's wipe policy strands it and sends it on, else the game ends.</summary>
-    public void DefeatParty() => runner.HandleOnMapPartyDefeat(Dice, FactList);
+    public void DefeatParty() => runner.PartyStatus.Defeat(Dice, FactList);
 
     /// <summary>
     /// Runs <paramref name="owner"/>'s operations at <paramref name="path"/> on a monster member
     /// (<paramref name="monster"/>, with <paramref name="member"/>'s lasting state); returns
     /// whether that leaves it down, by the combat's defeated rule (marking it so).
     /// </summary>
-    public bool RunOperations(Definition owner, string path, Definition monster, ActorCombatantMember member) =>
+    public bool RunOperations(Definition owner, string path, Definition monster, BodyMember member) =>
         runner.TacticalMemberOperations(owner, path, monster, member, Dice, FactList);
 
     /// <summary>Presses or releases <paramref name="area"/>'s weighted plates for what now stands on them.</summary>

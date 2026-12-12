@@ -268,11 +268,11 @@ public sealed class Interactions(CampaignRunner runner)
             return true;
         }
 
-        IReadOnlyList<ActiveActor> blockingActors = runner.ActorsAt(targetArea, destX, destY);
+        IReadOnlyList<ActiveActor> blockingActors = runner.Actors.At(targetArea, destX, destY);
         if (blockingActors.Count > 0)
         {
             string verb = blockingActors.Count == 1 ? "blocks" : "block";
-            facts.Add(new RefusedFact($"{CampaignRunner.ActorNames(blockingActors)} {verb} the way {sideName} into {targetArea.Name}."));
+            facts.Add(new RefusedFact($"{AreaActors.Names(blockingActors)} {verb} the way {sideName} into {targetArea.Name}."));
             return true;
         }
 
@@ -283,8 +283,7 @@ public sealed class Interactions(CampaignRunner runner)
         State.ElapsedSteps++;
         State.PendingLootTables.Clear();
         runner.ClearPresentation();
-        runner.SnapScheduledActors(targetArea);
-        runner.InitializeHostileActors(targetArea, dice);
+        runner.Actors.SnapScheduled(targetArea);
 
         if (runner.Grid.CellFlag(targetArea, destX, destY, "spinner"))
         {

@@ -3,6 +3,7 @@ using System.Text;
 using RustyTales.Cli;
 using RustyTales.Core.Authoring;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Domains;
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Modules;
 using RustyTales.Core.Rules;
@@ -284,19 +285,19 @@ public sealed class ActorSchedulesPatrolsAndContactTests
         CampaignRunner runner = StartCampaign(set, seed: 7);
 
         // 1. Day slot: Baker starts at [1, 1] with awake_sheet and baker_day
-        ActiveActor dayBaker = runner.ActorsInArea().Single(a => a.Id == "baker");
+        ActiveActor dayBaker = runner.Actors.InArea().Single(a => a.Id == "baker");
         Assert.Equal((1, 1), (dayBaker.X, dayBaker.Y));
         Assert.Equal("awake_sheet", dayBaker.Sprite.Id);
         Assert.Contains(runner.Execute("talk baker", DeterministicRandom.Shared).OfType<TextFact>(), t => t.Text.Contains("Fresh loaves"));
 
         // Park non-scheduled handcart at [5, 3]
         runner.Execute("act park", DeterministicRandom.Shared);
-        Assert.Equal((5, 3), (runner.ActorsInArea().Single(a => a.Id == "cart").X, runner.ActorsInArea().Single(a => a.Id == "cart").Y));
+        Assert.Equal((5, 3), (runner.Actors.InArea().Single(a => a.Id == "cart").X, runner.Actors.InArea().Single(a => a.Id == "cart").Y));
 
         // 2. Live transition to night while party is in town: sprite & event flip immediately,
         // and Baker walks 1 cell per party step from [1, 1] -> [5, 1] (4 steps)!
         runner.State.Variables["phase"] = Value.Of("night");
-        ActiveActor nightStart = runner.ActorsInArea().Single(a => a.Id == "baker");
+        ActiveActor nightStart = runner.Actors.InArea().Single(a => a.Id == "baker");
         Assert.Equal("asleep_sheet", nightStart.Sprite.Id);
         Assert.Equal("baker_night", nightStart.Event!.Id);
         Assert.Equal((1, 1), (nightStart.X, nightStart.Y));
@@ -305,7 +306,7 @@ public sealed class ActorSchedulesPatrolsAndContactTests
         for (int step = 1; step <= 4; step++)
         {
             runner.Execute(pacing[step - 1], DeterministicRandom.Shared);
-            ActiveActor walking = runner.ActorsInArea().Single(a => a.Id == "baker");
+            ActiveActor walking = runner.Actors.InArea().Single(a => a.Id == "baker");
             Assert.Equal((1 + step, 1), (walking.X, walking.Y));
         }
 
@@ -315,24 +316,24 @@ public sealed class ActorSchedulesPatrolsAndContactTests
         runner.State.Variables["phase"] = Value.Of("dusk");
         runner.Execute("act enter_town", DeterministicRandom.Shared);
 
-        ActiveActor duskBaker = runner.ActorsInArea().Single(a => a.Id == "baker");
+        ActiveActor duskBaker = runner.Actors.InArea().Single(a => a.Id == "baker");
         Assert.Equal((3, 2), (duskBaker.X, duskBaker.Y));
         Assert.Equal("baker_dusk", duskBaker.Event!.Id);
-        ActiveActor parkedCart = runner.ActorsInArea().Single(a => a.Id == "cart");
+        ActiveActor parkedCart = runner.Actors.InArea().Single(a => a.Id == "cart");
         Assert.Equal((5, 3), (parkedCart.X, parkedCart.Y));
 
         // 4. Bounded wander radius: over 12 steps at dusk, Baker never strays beyond Manhattan distance 1 of [3, 2]
         for (int i = 0; i < 12; i++)
         {
             runner.Execute(i % 2 == 0 ? "east" : "west", DeterministicRandom.Shared);
-            ActiveActor wandering = runner.ActorsInArea().Single(a => a.Id == "baker");
+            ActiveActor wandering = runner.Actors.InArea().Single(a => a.Id == "baker");
             Assert.True(Math.Abs(wandering.X - 3) + Math.Abs(wandering.Y - 2) <= 1,
                 $"Baker wandered to ({wandering.X},{wandering.Y}), exceeding radius 1 from (3,2).");
         }
 
         // 5. present: false hides the actor cleanly
         runner.State.Variables["phase"] = Value.Of("away");
-        Assert.DoesNotContain(runner.ActorsInArea(), a => a.Id == "baker");
+        Assert.DoesNotContain(runner.Actors.InArea(), a => a.Id == "baker");
     }
 
     [Fact]
@@ -417,7 +418,7 @@ public sealed class ActorSchedulesPatrolsAndContactTests
         CampaignRunner runner = StartCampaign(set, seed: 11);
 
         // Starts snapped at [1, 1] with omitted radius.
-        ActiveActor initial = Assert.Single(runner.ActorsInArea());
+        ActiveActor initial = Assert.Single(runner.Actors.InArea());
         Assert.Equal((1, 1), (initial.X, initial.Y));
         Assert.Null(initial.Radius);
 
@@ -427,7 +428,7 @@ public sealed class ActorSchedulesPatrolsAndContactTests
         for (int step = 1; step <= 2; step++)
         {
             runner.Execute(step % 2 == 1 ? "east" : "west", DeterministicRandom.Shared);
-            ActiveActor moving = Assert.Single(runner.ActorsInArea());
+            ActiveActor moving = Assert.Single(runner.Actors.InArea());
             Assert.Equal((1 + step, 1), (moving.X, moving.Y));
         }
 
@@ -444,21 +445,21 @@ public sealed class ActorSchedulesPatrolsAndContactTests
             string cmd = step % 2 == 1 ? "east" : "west";
             runner.Execute(cmd, DeterministicRandom.Shared);
             midRestored.Execute(cmd, DeterministicRandom.Shared);
-            ActiveActor origMoving = Assert.Single(runner.ActorsInArea());
-            ActiveActor copyMoving = Assert.Single(midRestored.ActorsInArea());
+            ActiveActor origMoving = Assert.Single(runner.Actors.InArea());
+            ActiveActor copyMoving = Assert.Single(midRestored.Actors.InArea());
             Assert.Equal((1 + step, 1), (origMoving.X, origMoving.Y));
             Assert.Equal((origMoving.X, origMoving.Y), (copyMoving.X, copyMoving.Y));
         }
 
         // After arriving at [5, 1], ordinary wandering resumes until the keeper wanders away from [5, 1].
-        ActiveActor wanderedAway = Assert.Single(runner.ActorsInArea());
+        ActiveActor wanderedAway = Assert.Single(runner.Actors.InArea());
         for (int i = 0; i < 20 && (wanderedAway.X, wanderedAway.Y) == (5, 1); i++)
         {
             string cmd = i % 2 == 0 ? "east" : "west";
             runner.Execute(cmd, DeterministicRandom.Shared);
             midRestored.Execute(cmd, DeterministicRandom.Shared);
-            wanderedAway = Assert.Single(runner.ActorsInArea());
-            ActiveActor copyWander = Assert.Single(midRestored.ActorsInArea());
+            wanderedAway = Assert.Single(runner.Actors.InArea());
+            ActiveActor copyWander = Assert.Single(midRestored.Actors.InArea());
             Assert.Equal((wanderedAway.X, wanderedAway.Y), (copyWander.X, copyWander.Y));
         }
 
@@ -468,7 +469,7 @@ public sealed class ActorSchedulesPatrolsAndContactTests
         //    off [5, 1] must persist its settled station so a freshly constructed runner continues
         //    wandering identically (same positions and RNG stream) rather than walking back to [5, 1].
         string settledSave = SaveFile.ToJson(runner.State, set);
-        Assert.Contains("\"actor_stations\"", settledSave);
+        Assert.Contains("\"station\": [", settledSave);
         List<ModuleDiagnostic> settledProblems = [];
         CampaignState settledState = SaveFile.Read(Encoding.UTF8.GetBytes(settledSave), "settled.json", set, settledProblems)!;
         Assert.Empty(settledProblems);
@@ -479,8 +480,8 @@ public sealed class ActorSchedulesPatrolsAndContactTests
             string cmd = i % 2 == 0 ? "east" : "west";
             runner.Execute(cmd, DeterministicRandom.Shared);
             settledRestored.Execute(cmd, DeterministicRandom.Shared);
-            ActiveActor origActor = Assert.Single(runner.ActorsInArea());
-            ActiveActor copyActor = Assert.Single(settledRestored.ActorsInArea());
+            ActiveActor origActor = Assert.Single(runner.Actors.InArea());
+            ActiveActor copyActor = Assert.Single(settledRestored.Actors.InArea());
             Assert.Equal((origActor.X, origActor.Y), (copyActor.X, copyActor.Y));
         }
 
@@ -602,7 +603,7 @@ public sealed class ActorSchedulesPatrolsAndContactTests
         Assert.Equal((1, 1), (runner.State.X, runner.State.Y));
         Assert.DoesNotContain(behindWall.OfType<TextFact>(), t => t.Text.Contains("Ambush"));
         Assert.Equal(0m, runner.State.Variables["hits"].Number);
-        ActiveActor sighted = Assert.Single(runner.ActorsInArea());
+        ActiveActor sighted = Assert.Single(runner.Actors.InArea());
         Assert.Equal((2, 1), (sighted.X, sighted.Y));
 
         // 2. Switch to chase_sight: false ('flanker') and re-enter at [1,0] with lurker snapped to [2,1].
@@ -616,7 +617,7 @@ public sealed class ActorSchedulesPatrolsAndContactTests
         Assert.Equal((1, 1), (runner.State.X, runner.State.Y));
         Assert.DoesNotContain(flankStep1.OfType<TextFact>(), t => t.Text.Contains("Ambush"));
         Assert.Equal(0m, runner.State.Variables["hits"].Number);
-        ActiveActor flanking = Assert.Single(runner.ActorsInArea());
+        ActiveActor flanking = Assert.Single(runner.Actors.InArea());
         Assert.Equal((2, 0), (flanking.X, flanking.Y));
 
         // 3. Party steps north to [1,0]; now [1,0] and [2,0] share an OPEN edge -> on_contact fires!
@@ -632,7 +633,7 @@ public sealed class ActorSchedulesPatrolsAndContactTests
         Assert.Equal((1, 1), (runner.State.X, runner.State.Y));
         Assert.DoesNotContain(sealedFacts.OfType<TextFact>(), t => t.Text.Contains("Ambush"));
         Assert.Equal(1m, runner.State.Variables["hits"].Number);
-        ActiveActor sealedWraith = Assert.Single(runner.ActorsInArea());
+        ActiveActor sealedWraith = Assert.Single(runner.Actors.InArea());
         Assert.Equal((2, 1), (sealedWraith.X, sealedWraith.Y));
     }
 
@@ -730,13 +731,13 @@ public sealed class ActorSchedulesPatrolsAndContactTests
         for (int i = 0; i < expectedAfter.Length; i++)
         {
             runner.Execute(i % 2 == 0 ? "east" : "west", DeterministicRandom.Shared);
-            ActiveActor sentry = Assert.Single(runner.ActorsInArea());
+            ActiveActor sentry = Assert.Single(runner.Actors.InArea());
             Assert.Equal(expectedAfter[i], (sentry.X, sentry.Y));
         }
 
         // Save mid-patrol at (5, 2) heading to waypoint (5, 3); verify SaveFile round-trip preserves exact waypoint progress!
         string saved = SaveFile.ToJson(runner.State, set);
-        Assert.Contains("\"actor_waypoints\"", saved);
+        Assert.Contains("\"waypoint\": ", saved);
         List<ModuleDiagnostic> saveProblems = [];
         CampaignState restoredState = SaveFile.Read(Encoding.UTF8.GetBytes(saved), "patrol.json", set, saveProblems)!;
         Assert.Empty(saveProblems);
@@ -747,7 +748,7 @@ public sealed class ActorSchedulesPatrolsAndContactTests
         for (int i = 0; i < resumedSteps.Length; i++)
         {
             restored.Execute(i % 2 == 0 ? "east" : "west", DeterministicRandom.Shared);
-            ActiveActor sentry = Assert.Single(restored.ActorsInArea());
+            ActiveActor sentry = Assert.Single(restored.Actors.InArea());
             Assert.Equal(resumedSteps[i], (sentry.X, sentry.Y));
         }
     }
@@ -841,14 +842,14 @@ public sealed class ActorSchedulesPatrolsAndContactTests
 
         // 1. Party steps from [1,1] to [2,1]: pillar at [3,1] blocks sight to Shadow at [6,1] -> Shadow stays put!
         runner.Execute("east", DeterministicRandom.Shared);
-        ActiveActor hiddenShadow = Assert.Single(runner.ActorsInArea());
+        ActiveActor hiddenShadow = Assert.Single(runner.Actors.InArea());
         Assert.Equal((6, 1), (hiddenShadow.X, hiddenShadow.Y));
         Assert.Equal(0m, runner.State.Variables["caught_count"].Number);
 
         // 2. Party steps south to [2,2], then east to [3,2] (within range 5 and clear LOS to [6,1]!) -> Shadow chases!
         runner.Execute("south", DeterministicRandom.Shared);
         runner.Execute("east", DeterministicRandom.Shared);
-        ActiveActor chasing = Assert.Single(runner.ActorsInArea());
+        ActiveActor chasing = Assert.Single(runner.Actors.InArea());
         Assert.True(Math.Abs(chasing.X - runner.State.X) + Math.Abs(chasing.Y - runner.State.Y) < Math.Abs(6 - runner.State.X) + Math.Abs(1 - runner.State.Y),
             $"Expected Shadow to close distance from (6,1), now at ({chasing.X},{chasing.Y}).");
 
@@ -867,7 +868,7 @@ public sealed class ActorSchedulesPatrolsAndContactTests
         Assert.True(runner.State.Variables["caught_count"].Number >= 1m);
 
         // 4. Bumping directly into the on_contact actor fires its event instead of refusing with `use talk`!
-        ActiveActor adjacentShadow = Assert.Single(runner.ActorsInArea());
+        ActiveActor adjacentShadow = Assert.Single(runner.Actors.InArea());
         decimal beforeBump = runner.State.Variables["caught_count"].Number;
         string bumpDir = adjacentShadow.X > runner.State.X ? "east"
             : adjacentShadow.X < runner.State.X ? "west"

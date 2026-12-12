@@ -144,19 +144,9 @@ public sealed class GridExploration(CampaignRunner runner)
             return;
         }
 
-        IReadOnlyList<ActiveActor> blockingActors = runner.ActorsAt(State.Area, x, y);
+        IReadOnlyList<ActiveActor> blockingActors = runner.Actors.At(State.Area, x, y);
         if (blockingActors.Count > 0)
         {
-            List<ActiveActor> hostilesBlocking = blockingActors
-                .Where(a => a.Monster is not null && !a.OnContact)
-                .ToList();
-            if (hostilesBlocking.Count > 0)
-            {
-                string verb = hostilesBlocking.Count == 1 ? "blocks" : "block";
-                facts.Add(new RefusedFact($"{CampaignRunner.ActorNames(hostilesBlocking)} {verb} the way {Facings.Name(direction)}; use `attack 1 {hostilesBlocking[0].Id}`, `shoot`, `cast`, or `quick` to fight."));
-                return;
-            }
-
             ActiveActor? contactActor = blockingActors.FirstOrDefault(a => a.OnContact && a.Event is not null);
             if (contactActor is not null)
             {
@@ -171,7 +161,7 @@ public sealed class GridExploration(CampaignRunner runner)
             }
             else
             {
-                facts.Add(new RefusedFact($"{CampaignRunner.ActorNames(blockingActors)} are standing {Facings.Name(direction)}; use `talk <name>` to speak with them."));
+                facts.Add(new RefusedFact($"{AreaActors.Names(blockingActors)} are standing {Facings.Name(direction)}; use `talk <name>` to speak with them."));
             }
 
             return;
@@ -235,7 +225,7 @@ public sealed class GridExploration(CampaignRunner runner)
             && State.Area == beforeStepArea
             && !runner.EvaluateClock(State.Area).RunsClock)
         {
-            contactEventRan = runner.StepActors(dice, facts);
+            contactEventRan = runner.Actors.Step(dice, facts);
         }
 
         steppedAway = State.Area != beforeStepArea || State.X != beforeStepX || State.Y != beforeStepY;
@@ -692,7 +682,7 @@ public sealed class GridExploration(CampaignRunner runner)
 
         AreaLighting lighting = runner.Lighting.EvaluateLighting();
         AreaMapVisibility mapVisibility = runner.Lighting.EvaluateMapVisibility(State.Area, lighting);
-        List<(ActiveActor Actor, Facing Direction)> nearbyActors = runner.AdjacentActors()
+        List<(ActiveActor Actor, Facing Direction)> nearbyActors = runner.Actors.Adjacent()
             .Where(entry => entry.Actor.Event is not null
                 && runner.Lighting.IsCellVisible(entry.Actor.X, entry.Actor.Y, lighting)
                 && mapVisibility.IsVisible(entry.Actor.X, entry.Actor.Y))
@@ -700,12 +690,6 @@ public sealed class GridExploration(CampaignRunner runner)
         if (nearbyActors.Count > 0)
         {
             sides.Add($"Nearby: {string.Join(", ", nearbyActors.Select(entry => $"{entry.Actor.Name} ({Facings.Name(entry.Direction)})"))} (use talk)");
-        }
-
-        IReadOnlyList<VisibleHostile> hostiles = runner.VisibleHostiles(State.Area, lighting, mapVisibility);
-        if (hostiles.Count > 0)
-        {
-            sides.Add($"Hostiles: {string.Join(", ", hostiles.Select(h => h.AliveCount > 1 ? $"{h.Actor.Name} [{h.Actor.Id}] x{h.AliveCount} ({Facings.Name(h.Direction)}, {h.Distance}, {h.TotalHp}/{h.TotalMaxHp} {h.TrackName})" : $"{h.Actor.Name} [{h.Actor.Id}] ({Facings.Name(h.Direction)}, {h.Distance}, {h.LeadHp}/{h.LeadMaxHp} {h.TrackName})"))} (use attack, shoot, cast, or quick)");
         }
 
         CampaignContext domains = new(runner, null, []);
@@ -794,11 +778,11 @@ public sealed class GridExploration(CampaignRunner runner)
             return;
         }
 
-        int distance = CampaignRunner.Distance(State.X, State.Y, x, y);
-        string bearing = Facings.Name(runner.PrimaryDirectionTo(x, y));
+        int distance = AreaActors.Distance(State.X, State.Y, x, y);
+        string bearing = Facings.Name(runner.Grid.PrimaryDirectionTo(x, y));
         string distLabel = distance == 1 ? $"1 tile {bearing}" : $"{distance} tiles {bearing}";
 
-        IReadOnlyList<ActiveActor> occupants = runner.ActorsAt(State.Area, x, y);
+        IReadOnlyList<ActiveActor> occupants = runner.Actors.At(State.Area, x, y);
         CampaignContext domains = new(runner, null, []);
         List<string> standing = Rules.Domains.Sights.SelectMany(sight => sight.Inspect(domains, x, y)).ToList();
         if (occupants.Count == 0 && standing.Count == 0)
@@ -829,19 +813,10 @@ public sealed class GridExploration(CampaignRunner runner)
             return;
         }
 
-        Dictionary<string, VisibleHostile> hostilesById = runner.VisibleHostiles(State.Area, lighting, mapVisibility)
-            .ToDictionary(h => h.Actor.Id, StringComparer.Ordinal);
         List<string> entries = new(occupants.Count);
         foreach (ActiveActor actor in occupants)
         {
-            if (hostilesById.TryGetValue(actor.Id, out VisibleHostile? hostile))
-            {
-                string packSuffix = hostile.AliveCount > 1 ? $" x{hostile.AliveCount}" : "";
-                decimal hp = hostile.AliveCount > 1 ? hostile.TotalHp : hostile.LeadHp;
-                decimal maxHp = hostile.AliveCount > 1 ? hostile.TotalMaxHp : hostile.LeadMaxHp;
-                entries.Add($"{actor.Name} [{actor.Id}]{packSuffix} (hostile, {hp}/{maxHp} {hostile.TrackName})");
-            }
-            else if (actor.Event is not null)
+            if (actor.Event is not null)
             {
                 entries.Add($"{actor.Name} [{actor.Id}] (NPC)");
             }
@@ -947,6 +922,19 @@ public sealed class GridExploration(CampaignRunner runner)
         }
 
         return null;
+    }
+
+    /// <summary>The cardinal facing from the party's cell most nearly toward (<paramref name="x"/>, <paramref name="y"/>).</summary>
+    public Facing PrimaryDirectionTo(int x, int y)
+    {
+        int dx = x - State.X;
+        int dy = y - State.Y;
+        if (Math.Abs(dy) >= Math.Abs(dx))
+        {
+            return dy <= 0 ? Facing.North : Facing.South;
+        }
+
+        return dx >= 0 ? Facing.East : Facing.West;
     }
 
     /// <summary>The area's map as written (or generated), before the party's discoveries; <see cref="PlayerMap"/> is the map as the party knows it.</summary>

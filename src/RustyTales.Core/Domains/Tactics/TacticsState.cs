@@ -1,8 +1,24 @@
 using System.Text.Json;
 using RustyTales.Core.Campaigns;
+using RustyTales.Core.Combat;
 using RustyTales.Sdk;
 
 namespace RustyTales.Core.Domains.Tactics;
+
+/// <summary>One member of a tactical body that isn't the party: its name and its lasting state.</summary>
+public sealed class BodyMember
+{
+    public required string Name { get; init; }
+
+    /// <summary>Its tracks, conditions, timers and casts left, which the tactics domain acts on directly.</summary>
+    public DurableCombatantState State { get; init; } = new();
+
+    public bool Defeated
+    {
+        get => State.Defeated;
+        set => State.Defeated = value;
+    }
+}
 
 /// <summary>A body's motion in progress: it still stands at its source cell, and holds <see cref="Slots"/> in the destination until it commits.</summary>
 /// <param name="Kind"><c>step</c>, <c>dodge</c> or <c>turn</c>.</param>
@@ -141,7 +157,7 @@ public sealed class TacticalBody(string id)
     public BehaviorMind? Mind { get; set; }
 
     /// <summary>The lasting state of its members (a body that isn't the party), by member ID: tracks, conditions, casts and whether each is down.</summary>
-    public SortedDictionary<string, Campaigns.ActorCombatantMember> Members { get; } = new(StringComparer.Ordinal);
+    public SortedDictionary<string, BodyMember> Members { get; } = new(StringComparer.Ordinal);
 
     /// <summary>For a body whose placement names a formation: the position each member holds, by member ID.</summary>
     public SortedDictionary<string, string> Places { get; } = new(StringComparer.Ordinal);

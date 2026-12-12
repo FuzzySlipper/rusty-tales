@@ -10,7 +10,7 @@ public sealed partial class CampaignRunner
 {
     /// <summary>
     /// Runs one of the built-in event kinds (text, perception, ask, set,
-    /// move_actor, branch, teleport, treasure, and the end) and returns the
+    /// branch, teleport, treasure, and the end) and returns the
     /// next event, or null when the chain stops here. <see cref="EventChain"/>
     /// runs the kinds a domain registers itself.
     /// </summary>
@@ -34,8 +34,6 @@ public sealed partial class CampaignRunner
             case "set":
                 SetVariable(_rules.Reference(evt, "$.variable"), Evaluate(evt, "$.value", dice), facts);
                 return Chain.Next(evt, "$.next");
-            case "move_actor":
-                return MoveActorByEvent(evt);
             case "branch":
                 int index = 0;
                 foreach (JsonElement _ in json.GetProperty("branches").EnumerateArray())
@@ -54,8 +52,7 @@ public sealed partial class CampaignRunner
                 Definition area = json.TryGetProperty("generator", out _) ? AreaGeneration.GeneratedArea(evt, dice) : _rules.Reference(evt, "$.area");
                 ClearPresentation();
                 GridExploration.PlaceAt(_state, area, area.Json.GetProperty("entries").GetProperty(json.GetProperty("entry").GetString()!));
-                SnapScheduledActors(_state.Area);
-                InitializeHostileActors(_state.Area, dice);
+                Actors.SnapScheduled(_state.Area);
                 if (Grid.CellFlag(_state.Area, _state.X, _state.Y, "spinner"))
                 {
                     _state.Facing = (Facing)(dice.Roll(1, 4) - 1);

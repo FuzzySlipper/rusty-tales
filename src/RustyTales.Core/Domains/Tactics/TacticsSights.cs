@@ -55,7 +55,7 @@ internal static class TacticsSights
             List<string> members = placement.Members
                 .Select(member =>
                 {
-                    if (body.Members?.GetValueOrDefault(member.Id) is not ActorCombatantMember state)
+                    if (body.Members?.GetValueOrDefault(member.Id) is not BodyMember state)
                     {
                         return alone ? "" : member.Name;
                     }
@@ -77,7 +77,7 @@ internal static class TacticsSights
     }
 
     /// <summary>A body other than the party's, where it stands, and its members' state (null until the clock or a command places it).</summary>
-    private sealed record Seen(string Id, int X, int Y, BodyPlacement Placement, IReadOnlyDictionary<string, ActorCombatantMember>? Members);
+    private sealed record Seen(string Id, int X, int Y, BodyPlacement Placement, IReadOnlyDictionary<string, BodyMember>? Members);
 
     /// <summary>
     /// The bodies of the party's area other than the party's own, in ID order: those placed,

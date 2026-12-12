@@ -436,63 +436,6 @@ public sealed partial class CampaignRunner
         return false;
     }
 
-    private Definition? MoveActorByEvent(Definition evt)
-    {
-        JsonElement json = evt.Json;
-        Definition targetArea = json.TryGetProperty("area", out _)
-            ? _rules.Reference(evt, "$.area")
-            : _state.Area;
-        string actorId = json.GetProperty("actor").GetString()!;
-
-        bool declared = targetArea.Json.TryGetProperty("actors", out JsonElement actorsEl)
-            && actorsEl.EnumerateArray().Any(a => string.Equals(a.GetProperty("id").GetString(), actorId, StringComparison.Ordinal));
-        if (!declared)
-        {
-            throw new RuleFailure(new ModuleDiagnostic(
-                "event.move-actor",
-                $"Actor '{actorId}' is not declared in area '{targetArea.QualifiedId}'.",
-                evt.Module,
-                evt.File,
-                "$.actor"));
-        }
-
-        int x;
-        int y;
-        if (json.TryGetProperty("at", out JsonElement atEl))
-        {
-            x = atEl[0].GetInt32();
-            y = atEl[1].GetInt32();
-        }
-        else if (targetArea == _state.Area)
-        {
-            x = _state.X;
-            y = _state.Y;
-        }
-        else
-        {
-            throw new RuleFailure(new ModuleDiagnostic(
-                "event.move-actor",
-                $"A move_actor event targeting another area ('{targetArea.QualifiedId}') must specify \"at\" coordinates when the party is in '{_state.Area.QualifiedId}'.",
-                evt.Module,
-                evt.File,
-                "$.at"));
-        }
-
-        AreaMap map = Grid.Map(targetArea);
-        if (!map.Contains(x, y))
-        {
-            throw new RuleFailure(new ModuleDiagnostic(
-                "event.move-actor",
-                $"Destination [{x}, {y}] is outside area '{targetArea.QualifiedId}' ({map.Width}×{map.Height}).",
-                evt.Module,
-                evt.File,
-                "$.at"));
-        }
-
-        _state.SetActorPosition(targetArea, actorId, x, y);
-        return Chain.Next(evt, "$.next");
-    }
-
     private Value EvaluateDeterministic(Definition owner, string path, Definition? scopeArea = null)
     {
         Evaluator evaluator = new(_rules, null);

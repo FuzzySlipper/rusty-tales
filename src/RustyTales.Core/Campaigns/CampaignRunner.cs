@@ -240,8 +240,7 @@ public sealed partial class CampaignRunner
 
     private List<PlayFact> Begin(DiceRoller dice)
     {
-        SnapScheduledActors(_state.Area);
-        InitializeHostileActors(_state.Area, dice);
+        Actors.SnapScheduled(_state.Area);
         Lighting.RecordExploredCells();
         List<PlayFact> facts = [new ArrivedFact(_state.Area.Name, _state.X, _state.Y, _state.Facing)];
         if (_state.Campaign.Json.TryGetProperty("intro", out _))
@@ -342,43 +341,7 @@ public sealed partial class CampaignRunner
             switch (verb)
             {
                 case "talk":
-                    Talk(words.Length > 1 ? string.Join(" ", words[1..]) : null, dice, facts);
-                    PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                    break;
-                case "attack" or "strike" when words.Length is >= 1 and <= 3:
-                    if (words.Length >= 2 && TryResolveMemberToken(_state.Party, words[1], out int atkMember))
-                    {
-                        AttackOnMap(atkMember, rangedOnly: false, words.Length == 3 ? words[2] : null, dice, facts);
-                    }
-                    else if (words.Length <= 2)
-                    {
-                        AttackOnMap(1, rangedOnly: false, words.Length == 2 ? words[1] : null, dice, facts);
-                    }
-                    else
-                    {
-                        facts.Add(new RefusedFact($"'{words[1]}' is not a party member. Use attack [member] [target]."));
-                    }
-
-                    PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                    break;
-                case "shoot" when words.Length is >= 1 and <= 3:
-                    if (words.Length >= 2 && TryResolveMemberToken(_state.Party, words[1], out int shootMember))
-                    {
-                        AttackOnMap(shootMember, rangedOnly: true, words.Length == 3 ? words[2] : null, dice, facts);
-                    }
-                    else if (words.Length <= 2)
-                    {
-                        AttackOnMap(1, rangedOnly: true, words.Length == 2 ? words[1] : null, dice, facts);
-                    }
-                    else
-                    {
-                        facts.Add(new RefusedFact($"'{words[1]}' is not a party member. Use shoot [member] [target]."));
-                    }
-
-                    PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
-                    break;
-                case "quick" or "fight" when words.Length is 1 or 2:
-                    QuickFightOnMap(words.Length == 2 ? words[1] : null, dice, facts);
+                    Actors.Talk(words.Length > 1 ? string.Join(" ", words[1..]) : null, dice, facts);
                     PartyStatus.EnsureEmptyPartyWipeFallback(_state.Area, dice, facts);
                     break;
                 case "journal" when words.Length == 1:
@@ -409,10 +372,10 @@ public sealed partial class CampaignRunner
                     }
                     break;
                 case "tick" when words.Length == 1:
-                    TickSimulation(1, dice, facts);
+                    Actors.Tick(1, dice, facts);
                     break;
                 case "tick" when words.Length == 2 && int.TryParse(words[1], out int tickCount) && tickCount >= 1:
-                    TickSimulation(tickCount, dice, facts);
+                    Actors.Tick(tickCount, dice, facts);
                     break;
                 case "status" when words.Length == 1:
                     facts.Add(PartyStatus.Status());

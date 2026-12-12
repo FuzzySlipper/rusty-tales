@@ -582,7 +582,7 @@ public static partial class DefinitionTypes
             new("fog_of_war", new EnumKind(["explored", "none"]), false, "Map/minimap Fog of War mode: \"explored\" (the default — tracks unseen, explored, and currently visible cells) or \"none\" (always reveal the full map). Overrides campaign.fog_of_war."),
             new("sight_radius", new IntegerKind(), false, "Optional positive sight radius in tiles (>= 1) for map Fog of War when lighting does not supply an active light_radius/torch_radius (defaults to campaign.sight_radius, else 5 in first_person or 6 in overhead)."),
             RustyTales.Core.Domains.Tactics.TacticsTypes.CellSlots("area"),
-            new("clock", AreaClockFieldKind, false, "Optional clock mode for this area (\"turn\" or \"real_time\"; overrides campaign.clock's mode). The step size is the campaign's."),
+            new("clock", AreaClockFieldKind, false, "Optional clock mode for this area (\"turn\", \"real_time\" or \"stepped\"; overrides campaign.clock's mode). The step size is the campaign's."),
             new("party_sprites", PartySpritesFieldKind, false, "Optional conditional figure sheet overrides for the party token in overhead areas (checked before campaign.party_sprites; first matching entry wins)."),
             new("wall_set", new ReferenceKind("asset", "wall_set"), false, "The image the first-person view draws the area with (a wall_set slot: wall and door regions)."),
             new("wandering", new ObjectKind(
@@ -637,15 +637,10 @@ public static partial class DefinitionTypes
                 new("chase_sight", new BooleanKind(), false, "If true, a \"chase\" actor pursues only while it has line of sight to the party."),
                 new("on_contact", new BooleanKind(), false, "If true, automatically fires the actor's event when it ends a step adjacent to the party or the party bumps into it."),
                 new("when", new ExpressionKind(ExprType.Boolean, Roots.Campaign | Roots.Area), false, "Optional guard expression; the actor is present and talkable only while true."),
-                new("event", new ReferenceKind("event"), false, "Event (or lowered scene ID) run when the party interacts with this actor (required unless monster is set; give at most one of event or scene)."),
-                new("scene", new ReferenceKind("event"), false, "Scene ID run when the party interacts with this actor (alias for event; give at most one of event or scene)."),
-                new("monster", new ReferenceKind("monster"), false, "Optional monster definition for a hostile on-map combatant fought directly on the exploration grid (non-modal combat via attack, shoot, cast, or quick)."),
-                new("count", new IntegerKind(), false, "Optional pack size (>= 1, default 1) when monster is set (multiple monsters sharing one tile)."),
-                new("combat", new ReferenceKind("combat"), false, "Optional combat definition governing defeat rules and primary track for a hostile on-map actor (defaults to the ruleset's first combat definition)."),
-                new("aggro_range", new IntegerKind(), false, "Optional Manhattan engagement range (>= 0) within line of sight for a hostile on-map actor (defaults to chase_range or 4)."),
-                new("on_defeat", new ReferenceKind("event"), false, "Optional event run when a hostile on-map actor's pack is completely defeated."),
+                new("event", new ReferenceKind("event"), false, "Event (or lowered scene ID) run when the party talks to this actor (give exactly one of event or scene)."),
+                new("scene", new ReferenceKind("event"), false, "Scene ID run when the party talks to this actor (alias for event; give exactly one of event or scene)."),
                 new("schedule", new ListKind(ActorScheduleEntryKind), false, "Optional conditional schedule slots evaluated in order (first matching when wins). Slots snap on area enter and walk 1 cell per step while the party is present."),
-            ])), false, "Interactive named NPCs standing, wandering, patrolling, chasing or following schedules in this area, talked to with `talk [direction|name]`. Turn-based areas only: a real-time area's creatures are the bodies of its tactics definition."),
+            ])), false, "Interactive named NPCs standing, wandering, patrolling, chasing or following schedules in this area, talked to with `talk [direction|name]`. They don't fight: creatures that fight are the bodies of the area's tactics definition. Turn-based areas only: a real-time or stepped area's creatures are all tactics bodies."),
             new("search", new ReferenceKind("check"), false, "The ruleset check used by the search command to discover secret doors around the party; when omitted, a check named search is used if the ruleset provides one."),
             new("doors", new ListKind(new ObjectKind(
             [

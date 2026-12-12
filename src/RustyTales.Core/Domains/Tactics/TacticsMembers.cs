@@ -9,8 +9,7 @@ namespace RustyTales.Core.Domains.Tactics;
 /// <summary>
 /// A tactical body's members. The party body's members are the campaign's party. Any other
 /// body names its members with <c>members</c>: each a monster, so it has tracks, conditions
-/// and casts (the same <see cref="Campaigns.ActorCombatantMember"/> shape a hostile pack
-/// member has), acts as its own actor, and can fall. A body with no members (a thicket, a
+/// and casts (a <see cref="BodyMember"/>), acts as its own actor, and can fall. A body with no members (a thicket, a
 /// cart) acts as itself and a hit on it has no operations to run. When every member of a
 /// body is down the body is defeated: it leaves the area for good, and its placement's
 /// <c>on_defeat</c> event runs.
@@ -57,7 +56,7 @@ internal static class TacticsMembers
 
     /// <summary>
     /// Ends the conditions of every tactical body's members, in every area, whose clock-millisecond
-    /// timer is at or before <paramref name="nowMs"/>, as <c>combatants.expire</c> does the party's.
+    /// timer is at or before <paramref name="nowMs"/>, as <c>party.expire</c> does the party's.
     /// </summary>
     private static void Expire(CampaignContext context, long nowMs)
     {
@@ -67,7 +66,7 @@ internal static class TacticsMembers
             foreach (TacticalBody body in bodies.Values)
             {
                 string bodyName = setup?.Placement(body.Id)?.Name ?? body.Id;
-                foreach ((string memberId, Campaigns.ActorCombatantMember member) in body.Members)
+                foreach ((string memberId, BodyMember member) in body.Members)
                 {
                     foreach (Definition condition in member.State.ExpireAt(nowMs))
                     {
@@ -257,7 +256,7 @@ public sealed partial class TacticsSection
         }
 
         writer.WriteStartObject("members");
-        foreach ((string id, Campaigns.ActorCombatantMember member) in body.Members)
+        foreach ((string id, BodyMember member) in body.Members)
         {
             writer.WriteStartObject(id);
             member.State.WriteTracks(writer);
@@ -300,7 +299,7 @@ public sealed partial class TacticsSection
             }
 
             Combat.DurableCombatantState state = Combat.DurableCombatantState.Read(entry.Value, memberPath, rules, context.Error, context.Dropped);
-            body.Members[named.Id] = new Campaigns.ActorCombatantMember { Name = named.Name, State = state };
+            body.Members[named.Id] = new BodyMember { Name = named.Name, State = state };
         }
     }
 

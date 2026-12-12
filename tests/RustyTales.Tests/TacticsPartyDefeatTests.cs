@@ -14,9 +14,9 @@ namespace RustyTales.Tests;
 /// <summary>A tactical hit marks a party member down by the combat's defeated rule, and a party all down is defeated as any fight's is.</summary>
 public sealed class TacticsPartyDefeatTests
 {
-    internal static CampaignRunner Start(string root, string? campaignExtra, Sdk.DomainRegistry? domains = null)
+    internal static CampaignRunner Start(string root, string? campaignExtra, Sdk.DomainRegistry? domains = null, string mode = "real_time")
     {
-        string clock = """ "clock": { "mode": "real_time" } """;
+        string clock = $$""" "clock": { "mode": "{{mode}}" } """;
         RealTimeClockTests.WriteFixture(root, campaignExtra: campaignExtra is null ? clock : clock.TrimEnd() + ", " + campaignExtra, archer: true);
         ModuleSet set = domains is null
             ? ModuleLoader.Load(Path.Combine(root, "phased-camp"), [root])
@@ -73,11 +73,13 @@ public sealed class TacticsPartyDefeatTests
         Assert.Equal("Alden", Assert.Single(after.OfType<MemberDownFact>()).Name);
     }
 
-    [Fact]
-    public void APartyAllDownEndsTheGameWithoutAWipePolicy()
+    [Theory]
+    [InlineData("real_time")]
+    [InlineData("stepped")]
+    public void APartyAllDownEndsTheGameWithoutAWipePolicy(string mode)
     {
         using TempModules scratch = new();
-        CampaignRunner runner = Start(scratch.Root, campaignExtra: null);
+        CampaignRunner runner = Start(scratch.Root, campaignExtra: null, mode: mode);
 
         List<PlayFact> facts = [.. runner.Execute("wait 20s", DeterministicRandom.Shared)];
         Assert.Equal(["Alden", "Bryn", "Cora", "Dax"], facts.OfType<MemberDownFact>().Select(fact => fact.Name).ToArray());
@@ -88,11 +90,13 @@ public sealed class TacticsPartyDefeatTests
         Assert.Empty(facts.SkipWhile(fact => fact is not EndedFact).Skip(1));
     }
 
-    [Fact]
-    public void APartyAllDownIsStrandedByTheCampaignsWipePolicy()
+    [Theory]
+    [InlineData("real_time")]
+    [InlineData("stepped")]
+    public void APartyAllDownIsStrandedByTheCampaignsWipePolicy(string mode)
     {
         using TempModules scratch = new();
-        CampaignRunner runner = Start(scratch.Root, campaignExtra: """ "wipe": { "area": "sewer", "entry": "start", "text": "The sewer keeps them." } """);
+        CampaignRunner runner = Start(scratch.Root, campaignExtra: """ "wipe": { "area": "sewer", "entry": "start", "text": "The sewer keeps them." } """, mode: mode);
 
         List<PlayFact> facts = [.. runner.Execute("wait 20s", DeterministicRandom.Shared)];
         Assert.Equal(4, facts.OfType<MemberDownFact>().Count());

@@ -603,7 +603,7 @@ public sealed class Fights(CampaignRunner runner)
 
                 State.Party.Clear();
                 facts.Add(new StrandedFact(strandedArea.Name, sx, sy, fallen));
-                runner.RaisePartyDefeated(strandedArea, "stranded", dice, facts);
+                runner.PartyStatus.RaiseDefeated(strandedArea, "stranded", dice, facts);
                 if (wipe.TryGetProperty("text", out JsonElement wipeText) && wipeText.GetString() is string narration && !string.IsNullOrWhiteSpace(narration))
                 {
                     facts.Add(new TextFact(narration));
@@ -613,8 +613,7 @@ public sealed class Fights(CampaignRunner runner)
                 string hubEntry = wipe.GetProperty("entry").GetString()!;
                 runner.ClearPresentation();
                 GridExploration.PlaceAt(State, hubArea, hubArea.Json.GetProperty("entries").GetProperty(hubEntry));
-                runner.SnapScheduledActors(State.Area);
-                runner.InitializeHostileActors(State.Area, dice);
+                runner.Actors.SnapScheduled(State.Area);
                 facts.Add(new ArrivedFact(hubArea.Name, State.X, State.Y, State.Facing));
                 if (wipe.TryGetProperty("event", out _))
                 {
@@ -638,7 +637,7 @@ public sealed class Fights(CampaignRunner runner)
             {
                 State.Ended = true;
                 facts.Add(new EndedFact("The party has fallen."));
-                runner.RaisePartyDefeated(State.Area, "ended", dice, facts);
+                runner.PartyStatus.RaiseDefeated(State.Area, "ended", dice, facts);
             }
         }
 

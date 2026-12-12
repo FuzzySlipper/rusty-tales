@@ -21,7 +21,7 @@ internal sealed partial class TacticalWorld
     /// One actor: a party member of the party body (<see cref="Member"/>), a monster member of
     /// another body (<see cref="Fighter"/>), or a body with no members acting as itself.
     /// </summary>
-    internal sealed record Actor(TacticalBody Body, string Id, string Name, Character? Member, ActorCombatantMember? Fighter = null);
+    internal sealed record Actor(TacticalBody Body, string Id, string Name, Character? Member, BodyMember? Fighter = null);
 
     /// <summary>
     /// Whether <paramref name="actor"/> is a member out of the fight: a party member when the

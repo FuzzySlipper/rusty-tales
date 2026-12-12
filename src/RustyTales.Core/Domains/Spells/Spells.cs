@@ -109,11 +109,6 @@ public sealed class Spells(CampaignRunner runner)
 
         if (!spell.Json.TryGetProperty("field", out JsonElement field))
         {
-            if (runner.CastOnMap(member, caster, spell, targetToken, dice, facts))
-            {
-                return;
-            }
-
             facts.Add(new RefusedFact($"{spell.Name} can't be cast outside combat."));
             return;
         }

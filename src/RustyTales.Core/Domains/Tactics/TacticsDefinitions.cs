@@ -51,7 +51,7 @@ public static class TacticsTypes
         "tactics",
         "Turns an area with a real-time clock into a tactical area: the bodies in it, where each starts, and which the player moves. Its party body stands where the party stands and the movement verbs (forward, back, left, right, strafe, step, turn, dodge) drive it with timed moves; a single avatar is a party of one. Other bodies stand still, walk a route, or act on their own with a behavior; a body's members (monsters) are what a hit lands on, and when all of them are down the body is defeated.",
         [
-            new("area", new ReferenceKind("area"), true, "The area, which needs a real-time clock."),
+            new("area", new ReferenceKind("area"), true, "The area, which needs a real-time or stepped clock."),
             new("bodies", new ListKind(new ObjectKind(
             [
                 new("id", new TextKind(), true, "The body's ID in the area: commands and facts name it."),

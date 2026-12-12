@@ -28,6 +28,4 @@ public sealed partial class CampaignRunner
     {
         Operations.ApplyToCreature(owner, operationsPath, operations, creature, dice, facts);
     }
-
-    private static void SyncCharacter(Character character, Creature creature) => SceneOperations.Sync(character, creature);
 }
