@@ -101,46 +101,60 @@ public sealed class ScriptsSection : StateSection<ScriptState>
                 continue;
             }
 
-            if (module.Value.TryGetProperty("state", out JsonElement fields) && fields.ValueKind == JsonValueKind.Object)
+            if (module.Value.TryGetProperty("state", out JsonElement fields))
             {
-                foreach (JsonProperty field in fields.EnumerateObject())
+                if (fields.ValueKind != JsonValueKind.Object)
                 {
-                    Value? value = field.Value.ValueKind switch
+                    context.Error($"$.{module.Name}.state", "A module's script state fields must be an object.");
+                }
+                else
+                {
+                    foreach (JsonProperty field in fields.EnumerateObject())
                     {
-                        JsonValueKind.Number => Value.Of(field.Value.GetDecimal()),
-                        JsonValueKind.True => Value.Of(true),
-                        JsonValueKind.False => Value.Of(false),
-                        JsonValueKind.String => Value.Of(field.Value.GetString()!),
-                        _ => null,
-                    };
-                    if (value is null)
-                    {
-                        context.Error($"$.{module.Name}.state.{field.Name}", "A script state field is a number, true or false, or a string.");
-                    }
-                    else
-                    {
-                        moduleState.Fields[field.Name] = value.Value;
+                        Value? value = field.Value.ValueKind switch
+                        {
+                            JsonValueKind.Number when field.Value.TryGetDecimal(out decimal number) => Value.Of(number),
+                            JsonValueKind.True => Value.Of(true),
+                            JsonValueKind.False => Value.Of(false),
+                            JsonValueKind.String => Value.Of(field.Value.GetString()!),
+                            _ => null,
+                        };
+                        if (value is null)
+                        {
+                            context.Error($"$.{module.Name}.state.{field.Name}", "A script state field is a number, true or false, or a string.");
+                        }
+                        else
+                        {
+                            moduleState.Fields[field.Name] = value.Value;
+                        }
                     }
                 }
             }
 
-            if (module.Value.TryGetProperty("timers", out JsonElement timers) && timers.ValueKind == JsonValueKind.Array)
+            if (module.Value.TryGetProperty("timers", out JsonElement timers))
             {
-                int index = 0;
-                foreach (JsonElement timer in timers.EnumerateArray())
+                if (timers.ValueKind != JsonValueKind.Array)
                 {
-                    if (timer.ValueKind == JsonValueKind.Object
-                        && timer.TryGetProperty("at_ms", out JsonElement at) && at.TryGetInt64(out long atMs)
-                        && timer.TryGetProperty("timer", out JsonElement name) && name.ValueKind == JsonValueKind.String)
+                    context.Error($"$.{module.Name}.timers", "A module's script timers must be an array.");
+                }
+                else
+                {
+                    int index = 0;
+                    foreach (JsonElement timer in timers.EnumerateArray())
                     {
-                        moduleState.Timers.Add(new ScriptTimer(atMs, name.GetString()!));
-                    }
-                    else
-                    {
-                        context.Error($"$.{module.Name}.timers[{index}]", "A script timer is { \"at_ms\": <game time>, \"timer\": \"<timer name>\" }.");
-                    }
+                        if (timer.ValueKind == JsonValueKind.Object
+                            && timer.TryGetProperty("at_ms", out JsonElement at) && at.TryGetInt64(out long atMs)
+                            && timer.TryGetProperty("timer", out JsonElement name) && name.ValueKind == JsonValueKind.String)
+                        {
+                            moduleState.Timers.Add(new ScriptTimer(atMs, name.GetString()!));
+                        }
+                        else
+                        {
+                            context.Error($"$.{module.Name}.timers[{index}]", "A script timer is { \"at_ms\": <game time>, \"timer\": \"<timer name>\" }.");
+                        }
 
-                    index++;
+                        index++;
+                    }
                 }
             }
         }

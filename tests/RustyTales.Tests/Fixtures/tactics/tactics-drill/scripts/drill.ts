@@ -8,7 +8,7 @@
 hook("tactics.select_target", (query) => {
     const fits = query.candidates.filter((candidate) =>
         candidate.faction === "raiders" && (query.at.x === 0 || candidate.side === 0 || Math.sign(candidate.side) === Math.sign(query.at.x)));
-    return fits.length > 0 ? fits[0].body : undefined;
+    return fits[0]?.body;
 });
 
 // When a shot is done, the sergeant calls a hold: for a second and a half the

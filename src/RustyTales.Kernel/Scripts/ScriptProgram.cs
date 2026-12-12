@@ -1,3 +1,4 @@
+using System.Globalization;
 using Acornima;
 using Acornima.Ast;
 using Jint;
@@ -57,19 +58,24 @@ public sealed class ScriptProgram
     }
 
     /// <summary>
-    /// A fresh engine for one call: strict, with the statement budget and
-    /// recursion limit, and without <c>Date</c> or <c>Math.random</c>, so a
-    /// script can't read the wall clock or ambient randomness. The caller
-    /// installs its host functions, then runs <see cref="Run"/>.
+    /// A fresh engine for one call: strict, with the statement budget,
+    /// recursion limit, invariant culture, UTC time zone, and without
+    /// <c>Date</c>, <c>Temporal</c>, <c>Intl</c> or <c>Math.random</c>, so a
+    /// script can't read the wall clock, host locale or ambient randomness.
+    /// The caller installs its host functions, then runs <see cref="Run"/>.
     /// </summary>
     public static Engine Open()
     {
         Engine engine = new(options => options
             .Strict()
+            .Culture(CultureInfo.InvariantCulture)
+            .LocalTimeZone(TimeZoneInfo.Utc)
             .MaxStatements(StatementBudget)
             .LimitRecursion(RecursionLimit)
             .DisableStringCompilation());
         engine.Global.RemoveOwnProperty("Date");
+        engine.Global.RemoveOwnProperty("Temporal");
+        engine.Global.RemoveOwnProperty("Intl");
         engine.Global.Get("Math").AsObject().RemoveOwnProperty("random");
         return engine;
     }
@@ -150,7 +156,7 @@ public static class ScriptValues
     /// <summary>The host value of a script value whose type isn't fixed: a number, boolean or string.</summary>
     public static Value? FromAny(JsValue value)
     {
-        if (value.IsNumber() && double.IsFinite(value.AsNumber()))
+        if (value.IsNumber() && double.IsFinite(value.AsNumber()) && Math.Abs(value.AsNumber()) <= 7.9e27)
         {
             return Value.Of(Number(value.AsNumber(), "a number"));
         }

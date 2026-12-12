@@ -148,6 +148,17 @@ public sealed class CombatBehaviorController
     /// </summary>
     public DomainState? Domains { get; set; }
 
+    /// <summary>
+    /// Optional factory building the read-only <see cref="DomainContext"/> for
+    /// <c>combat.guard</c> and <c>combat.rank</c> hooks inside a campaign, so C#
+    /// hooks can read <see cref="DomainContext.NowMs"/>, <see cref="DomainContext.Creatures"/>
+    /// and <see cref="DomainContext.Evaluate"/>.
+    /// </summary>
+    public Func<List<PlayFact>, DomainContext>? HookContext { get; set; }
+
+    /// <summary>Optional sink invoked whenever a script answering a behavior hook fails.</summary>
+    public Action<ScriptFailedFact>? OnScriptFailed { get; set; }
+
     /// <summary>Current per-actor state, copied so observation cannot mutate it.</summary>
     public IReadOnlyDictionary<string, CombatBehaviorState> States => _states.ToDictionary(entry => entry.Key, entry => entry.Value.Clone(), StringComparer.Ordinal);
 
@@ -1027,9 +1038,16 @@ public sealed class CombatBehaviorController
         }
 
         List<PlayFact> facts = [];
-        DomainContext context = new(Domains ?? DomainState.New(_rules.Domains), _rules, _rules.Domains, null, facts, _rules.Scripts);
+        DomainContext context = HookContext?.Invoke(facts)
+            ?? new DomainContext(Domains ?? DomainState.New(_rules.Domains), _rules, _rules.Domains, null, facts, _rules.Scripts);
         TAnswer? answer = context.Ask(point, query);
-        string? failure = facts.OfType<ScriptFailedFact>().FirstOrDefault()?.Describe();
+        ScriptFailedFact? failed = facts.OfType<ScriptFailedFact>().FirstOrDefault();
+        if (failed is not null)
+        {
+            OnScriptFailed?.Invoke(failed);
+        }
+
+        string? failure = failed?.Describe();
         string? note = (failure, answer) switch
         {
             (not null, null) => $"{point.Name} failed, so the rule's own {own} stands: {failure}",

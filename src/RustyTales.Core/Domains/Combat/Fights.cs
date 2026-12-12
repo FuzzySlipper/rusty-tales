@@ -179,6 +179,7 @@ public sealed class Fights(CampaignRunner runner)
         _combat = CombatRunner.Restore(Rules, pending.Combat, sides, _combatDice, pending.Continuation, pending.Encounter, Setup(pending.Event), projected);
         _combat.CollectBehaviorTraces = runner.CollectCombatBehaviorTraces;
         _combat.Domains = State.Domains;
+        _combat.HookContext = hookFacts => new CampaignContext(runner, null, hookFacts);
     }
 
     /// <summary>
@@ -347,6 +348,7 @@ public sealed class Fights(CampaignRunner runner)
         _combat = CombatRunner.Create(Rules, combat, sides, combatDice, encounter, setup, projected);
         _combat.CollectBehaviorTraces = runner.CollectCombatBehaviorTraces;
         _combat.Domains = State.Domains;
+        _combat.HookContext = hookFacts => new CampaignContext(runner, null, hookFacts);
         ApplyDefaultControllers(_combat);
         PendingCombatState pending = new()
         {

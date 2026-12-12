@@ -1,5 +1,6 @@
 using RustyTales.Core.Definitions;
 using RustyTales.Core.Rules;
+using RustyTales.Kernel.Facts;
 using RustyTales.Sdk;
 
 namespace RustyTales.Core.Combat;
@@ -23,6 +24,7 @@ public sealed partial class CombatRunner
     private bool _pendingBehaviorMovementOnly;
 
     private DomainState? _domains;
+    private Func<List<PlayFact>, DomainContext>? _hookContext;
 
     /// <summary>The running game's domain state, which module scripts answering behavior hooks read; null outside a campaign.</summary>
     public DomainState? Domains
@@ -34,6 +36,20 @@ public sealed partial class CombatRunner
             if (_behaviorController is not null)
             {
                 _behaviorController.Domains = value;
+            }
+        }
+    }
+
+    /// <summary>Optional campaign context factory passed to <see cref="CombatBehaviorController"/> for behavior hooks.</summary>
+    public Func<List<PlayFact>, DomainContext>? HookContext
+    {
+        get => _hookContext;
+        set
+        {
+            _hookContext = value;
+            if (_behaviorController is not null)
+            {
+                _behaviorController.HookContext = value;
             }
         }
     }
@@ -57,6 +73,8 @@ public sealed partial class CombatRunner
             _behaviorController = new CombatBehaviorController(_rules, _combat, _field, LegalFrom)
             {
                 Domains = _domains,
+                HookContext = _hookContext,
+                OnScriptFailed = failed => _facts.Add(new CombatScriptFailedFact(failed.Module, failed.Call, failed.Reason)),
             };
             _behaviorController.Register(Everyone);
         }

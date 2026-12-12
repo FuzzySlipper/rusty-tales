@@ -130,7 +130,7 @@ internal static class DistributionCommand
         }
 
         string path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(parsed.Positionals[0], workingDirectory));
-        ModuleSet set = ModuleSets.Load(path, parsed.All("--modules").Select(directory => Path.GetFullPath(directory, workingDirectory)).ToList(), domains);
+        ModuleSet set = ModuleSets.LoadCompiled(path, parsed.All("--modules").Select(directory => Path.GetFullPath(directory, workingDirectory)).ToList(), domains);
         if (set.Root is null || !set.IsValid)
         {
             return output.ModuleErrors(set);

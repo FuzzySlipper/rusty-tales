@@ -34,16 +34,41 @@ internal static partial class ScriptCompiler
             return (false, problems);
         }
 
-        List<(string, string)> definitions = set.Rules.Definitions.Select(definition => (definition.Type.Name, definition.QualifiedId)).ToList();
+        Dictionary<string, ModuleManifest> byId = set.LoadOrder.ToDictionary(loaded => loaded.Manifest.Id, loaded => loaded.Manifest, StringComparer.Ordinal);
         foreach (LoadedModule loaded in set.LoadOrder)
         {
             if (loaded.Manifest.Scripts is not null && loaded.Manifest.Source is DirectoryModuleSource source)
             {
+                HashSet<string> visible = VisibleModules(loaded.Manifest, byId);
+                List<(string, string)> definitions = set.Rules.Definitions
+                    .Where(definition => visible.Contains(definition.Module))
+                    .Select(definition => (definition.Type.Name, definition.QualifiedId))
+                    .ToList();
                 ran |= CompileModule(loaded.Manifest, source.Directory, ScriptDeclarations.Generate(domains, definitions, loaded.Manifest), problems);
             }
         }
 
         return (ran, problems);
+    }
+
+    private static HashSet<string> VisibleModules(ModuleManifest root, IReadOnlyDictionary<string, ModuleManifest> byId)
+    {
+        HashSet<string> visible = [root.Id];
+        Queue<ModuleManifest> pending = new();
+        pending.Enqueue(root);
+        while (pending.Count > 0)
+        {
+            ModuleManifest current = pending.Dequeue();
+            foreach (ModuleRequirement required in current.Requires)
+            {
+                if (visible.Add(required.Id) && byId.TryGetValue(required.Id, out ModuleManifest? target))
+                {
+                    pending.Enqueue(target);
+                }
+            }
+        }
+
+        return visible;
     }
 
     private static bool CompileModule(ModuleManifest manifest, string directory, string declarations, List<ModuleDiagnostic> problems)
@@ -59,12 +84,13 @@ internal static partial class ScriptCompiler
             return false;
         }
 
+        int missingBefore = problems.Count;
         foreach (string file in scripts.Files.Where(file => !File.Exists(Path.Combine(directory, file))))
         {
             problems.Add(new ModuleDiagnostic("script.missing", $"The script {file} listed in \"scripts.files\" isn't in the module.", manifest.Id, manifest.ManifestPath, "$.scripts.files"));
         }
 
-        if (problems.Count > 0)
+        if (problems.Count > missingBefore)
         {
             return true;
         }
@@ -89,6 +115,7 @@ internal static partial class ScriptCompiler
 
     private static bool Run(ModuleManifest manifest, string directory, string outDirectory, List<ModuleDiagnostic> problems)
     {
+        int before = problems.Count;
         // One npx invocation on every OS: cmd.exe resolves npx.cmd on Windows.
         string[] npx = ["npx", "--yes", "--package", ScriptDeclarations.TypeScriptPackage, "--", "tsc", "-p", "tsconfig.json", "--pretty", "false"];
         ProcessStartInfo start = OperatingSystem.IsWindows()
@@ -148,7 +175,7 @@ internal static partial class ScriptCompiler
             }
         }
 
-        if (exitCode != 0 && problems.Count == 0)
+        if (exitCode != 0 && problems.Count == before)
         {
             problems.Add(new ModuleDiagnostic("script.compiler", $"The TypeScript compiler ({ScriptDeclarations.TypeScriptPackage} through npx) failed: {(output + errors).Trim()}", manifest.Id, directory));
         }
@@ -170,10 +197,11 @@ internal static partial class ScriptCompiler
         {
             writer.WriteStartObject();
             writer.WriteStartObject("compilerOptions");
-            writer.WriteString("target", "ES5");
+            writer.WriteString("target", "ES2022");
             writer.WriteString("module", "none");
             writer.WriteBoolean("noLib", true);
             writer.WriteBoolean("strict", true);
+            writer.WriteBoolean("noUncheckedIndexedAccess", true);
             writer.WriteBoolean("noImplicitReturns", true);
             writer.WriteBoolean("noFallthroughCasesInSwitch", true);
             writer.WriteBoolean("noEmitOnError", true);

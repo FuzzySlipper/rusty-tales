@@ -19,12 +19,15 @@ public sealed class BundleExclusions
 {
     public const string FileName = ".rusty-exclude";
 
-    /// <summary>What every module leaves out: its authoring folder and Windows thumbnail caches.</summary>
+    /// <summary>What every module leaves out: its authoring folder, script compiler bookkeeping, and Windows thumbnail caches.</summary>
     public const string Standard = """
         # Left out of the module's content bundle, its packed container and its identity
-        # (the Engine's .rusty-exclude rule): what made the module but never runs, and
-        # Windows thumbnail caches.
+        # (the Engine's .rusty-exclude rule): what made the module but never runs,
+        # script compiler metadata, and Windows thumbnail caches.
         source/**
+        scripts/out/*.d.ts
+        scripts/out/tsconfig.json
+        scripts/out/checked
         **/Thumbs.db
 
         """;

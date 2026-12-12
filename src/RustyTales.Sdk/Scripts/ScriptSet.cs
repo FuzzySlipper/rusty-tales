@@ -67,6 +67,12 @@ public sealed class ScriptSet
                 {
                     problems.Add(new ModuleDiagnostic("script.not-compiled", $"{source} has no compiled {compiled}. Run `tales module validate {manifest.Source.Location}` to typecheck and compile the module's scripts (it needs Node.js); a packed module carries them already.", manifest.Id, manifest.Source.PathOf(source)));
                 }
+                else if (manifest.Source is DirectoryModuleSource
+                    && manifest.Source.Contains(source)
+                    && File.GetLastWriteTimeUtc(manifest.Source.PathOf(source)) > File.GetLastWriteTimeUtc(manifest.Source.PathOf(compiled)))
+                {
+                    problems.Add(new ModuleDiagnostic("script.stale", $"{source} is newer than its compiled {compiled}. Run `tales module validate {manifest.Source.Location}` to compile the module's scripts again.", manifest.Id, manifest.Source.PathOf(source)));
+                }
                 else
                 {
                     files.Add(new ScriptFile(compiled, Encoding.UTF8.GetString(manifest.Source.Read(compiled))));
@@ -204,6 +210,8 @@ public sealed class ScriptSet
             {
                 refusal = result.IsString() ? result.AsString() : throw new ScriptValueException($"command {verb}'s handler returns nothing, or a text refusing it, but gave {result}");
             }
+
+            return refusal is null;
         });
         if (refusal is not null)
         {
@@ -264,7 +272,17 @@ public sealed class ScriptSet
     /// <param name="readOnly">For a query hook, why the call may only read: the effect functions and roll() refuse.</param>
     private void Call(DomainContext context, ModuleScriptsLoaded module, string call, Func<Handlers, JsValue> handlerOf, Action<Engine, JsValue, JsValue> invoke, string? readOnly = null)
     {
+        Call(context, module, call, handlerOf, (engine, handler, state) =>
+        {
+            invoke(engine, handler, state);
+            return true;
+        }, readOnly);
+    }
+
+    private void Call(DomainContext context, ModuleScriptsLoaded module, string call, Func<Handlers, JsValue> handlerOf, Func<Engine, JsValue, JsValue, bool> invoke, string? readOnly = null)
+    {
         List<Action> effects = [];
+        bool commit;
         try
         {
             Engine engine = ScriptProgram.Open();
@@ -276,11 +294,16 @@ public sealed class ScriptSet
             }
 
             module.Program.Run(engine);
-            invoke(engine, handlerOf(handlers), State(engine, context, module));
+            commit = invoke(engine, handlerOf(handlers), State(engine, context, module));
         }
         catch (Exception error) when (ScriptProgram.Describe(error) is string reason)
         {
             context.Emit(new ScriptFailedFact(module.Id, call, reason));
+            return;
+        }
+
+        if (!commit)
+        {
             return;
         }
 
@@ -296,13 +319,22 @@ public sealed class ScriptSet
         Function(engine, "set", 2, args =>
         {
             string field = Text(args, 0, "set's field");
-            (string Name, Value Start)? declared = module.Declared.State.FirstOrDefault(entry => entry.Name == field);
-            if (declared is null)
+            Value? declaredStart = null;
+            foreach ((string name, Value start) in module.Declared.State)
+            {
+                if (name == field)
+                {
+                    declaredStart = start;
+                    break;
+                }
+            }
+
+            if (declaredStart is not Value startValue)
             {
                 throw new ScriptValueException($"set(\"{field}\", ...) names no state field of {module.Id}; its fields are {Names(module.Declared.State.Select(entry => entry.Name))}");
             }
 
-            Value value = ScriptValues.FromScript(Arg(args, 1), declared.Value.Start.Type, $"state field {field}");
+            Value value = ScriptValues.FromScript(Arg(args, 1), startValue.Type, $"state field {field}");
             effects.Add(() =>
             {
                 state.Fields[field] = value;
@@ -317,6 +349,11 @@ public sealed class ScriptSet
             if (ms < 1 || ms != Math.Floor(ms) || ms > int.MaxValue)
             {
                 throw new ScriptValueException($"after(ms, \"{name}\") takes a whole number of milliseconds, 1 or more, but the script gave {Arg(args, 0)}");
+            }
+
+            if (!module.Timers.Contains(name))
+            {
+                throw new ScriptValueException($"after(ms, \"{name}\") names no timer of {module.Id}; its timers are {Names(module.Timers.Order(StringComparer.Ordinal))}");
             }
 
             long at = context.NowMs + (long)ms;
@@ -396,25 +433,37 @@ public sealed class ScriptSet
         }
     }
 
+    private const int MaxOperationDepth = 32;
+
+    private const int MaxOperationNodes = 4096;
+
     /// <summary>
     /// An operation object as JSON, with every number passed through the same
     /// conversion as <c>set()</c> and hook answers (<see cref="ScriptValues.Number"/>):
     /// rounded to 6 places, and a call failure when it is not finite or out of
-    /// range. A function or symbol in it is a failure too; undefined fields are left out.
+    /// range. A function, symbol, cycle or oversized/sparse array is a failure too;
+    /// undefined fields are left out.
     /// </summary>
     private static string OperationJson(JsValue operation)
     {
+        HashSet<ObjectInstance> visiting = new(ReferenceEqualityComparer.Instance);
+        int nodes = 0;
         using MemoryStream buffer = new();
         using (Utf8JsonWriter writer = new(buffer))
         {
-            WriteJson(writer, operation, "op");
+            WriteJson(writer, operation, "op", visiting, depth: 0, ref nodes);
         }
 
         return Encoding.UTF8.GetString(buffer.ToArray());
     }
 
-    private static void WriteJson(Utf8JsonWriter writer, JsValue value, string path)
+    private static void WriteJson(Utf8JsonWriter writer, JsValue value, string path, HashSet<ObjectInstance> visiting, int depth, ref int nodes)
     {
+        if (++nodes > MaxOperationNodes)
+        {
+            throw new ScriptValueException($"{path} exceeds the operation payload limit ({MaxOperationNodes} values)");
+        }
+
         if (value.IsNull())
         {
             writer.WriteNullValue();
@@ -433,31 +482,72 @@ public sealed class ScriptSet
         }
         else if (value.IsArray())
         {
-            ArrayInstance array = value.AsArray();
-            writer.WriteStartArray();
-            for (uint index = 0; index < (uint)array.Get("length").AsNumber(); index++)
+            if (depth >= MaxOperationDepth)
             {
-                JsValue item = array.Get(index.ToString(CultureInfo.InvariantCulture));
-                WriteJson(writer, item.IsUndefined() ? JsValue.Null : item, $"{path}[{index}]");
+                throw new ScriptValueException($"{path} is nested deeper than {MaxOperationDepth} levels");
             }
 
-            writer.WriteEndArray();
+            ArrayInstance array = value.AsArray();
+            if (!visiting.Add(array))
+            {
+                throw new ScriptValueException($"{path} contains a circular reference");
+            }
+
+            try
+            {
+                double rawLength = array.Get("length").AsNumber();
+                if (!double.IsFinite(rawLength) || rawLength < 0 || rawLength > MaxOperationNodes || nodes + (long)rawLength > MaxOperationNodes)
+                {
+                    throw new ScriptValueException($"{path} array length ({rawLength}) exceeds the operation payload limit ({MaxOperationNodes} values)");
+                }
+
+                uint length = (uint)rawLength;
+                writer.WriteStartArray();
+                for (uint index = 0; index < length; index++)
+                {
+                    JsValue item = array.Get(index.ToString(CultureInfo.InvariantCulture));
+                    WriteJson(writer, item.IsUndefined() ? JsValue.Null : item, $"{path}[{index}]", visiting, depth + 1, ref nodes);
+                }
+
+                writer.WriteEndArray();
+            }
+            finally
+            {
+                visiting.Remove(array);
+            }
         }
         else if (value.IsObject() && !value.IsCallable())
         {
-            ObjectInstance obj = value.AsObject();
-            writer.WriteStartObject();
-            foreach (JsValue key in obj.GetOwnPropertyKeys(Types.String))
+            if (depth >= MaxOperationDepth)
             {
-                JsValue field = obj.Get(key);
-                if (!field.IsUndefined() && obj.GetOwnProperty(key).Enumerable)
-                {
-                    writer.WritePropertyName(key.AsString());
-                    WriteJson(writer, field, $"{path}.{key.AsString()}");
-                }
+                throw new ScriptValueException($"{path} is nested deeper than {MaxOperationDepth} levels");
             }
 
-            writer.WriteEndObject();
+            ObjectInstance obj = value.AsObject();
+            if (!visiting.Add(obj))
+            {
+                throw new ScriptValueException($"{path} contains a circular reference");
+            }
+
+            try
+            {
+                writer.WriteStartObject();
+                foreach (JsValue key in obj.GetOwnPropertyKeys(Types.String))
+                {
+                    JsValue field = obj.Get(key);
+                    if (!field.IsUndefined() && obj.GetOwnProperty(key).Enumerable)
+                    {
+                        writer.WritePropertyName(key.AsString());
+                        WriteJson(writer, field, $"{path}.{key.AsString()}", visiting, depth + 1, ref nodes);
+                    }
+                }
+
+                writer.WriteEndObject();
+            }
+            finally
+            {
+                visiting.Remove(obj);
+            }
         }
         else
         {

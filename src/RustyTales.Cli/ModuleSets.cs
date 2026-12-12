@@ -30,7 +30,7 @@ internal static class ModuleSets
         (bool ran, List<ModuleDiagnostic> problems) = Scripts.ScriptCompiler.Compile(set, domains);
         if (problems.Count > 0)
         {
-            return set.WithDiagnostics([.. set.Diagnostics.Where(diagnostic => diagnostic.Rule != "script.not-compiled"), .. problems]);
+            return set.WithDiagnostics([.. set.Diagnostics.Where(diagnostic => diagnostic.Rule is not ("script.not-compiled" or "script.stale")), .. problems]);
         }
 
         return ran ? Load(path, searchDirectories, domains, extensions) : set;
@@ -40,11 +40,13 @@ internal static class ModuleSets
     public static List<ModuleDiagnostic> CompileWorkspaceScripts(Workspace workspace, DomainRegistry domains)
     {
         List<ModuleDiagnostic> problems = [];
-        foreach (string module in workspace.Authoring?.ModuleDirectories ?? [])
+        IReadOnlyList<string> authored = workspace.Authoring?.ModuleDirectories ?? [];
+        List<string> searchDirectories = [.. workspace.ModuleDirectories, .. authored];
+        foreach (string module in authored)
         {
             if (ManifestReader.Read(module, [])?.Scripts is not null)
             {
-                ModuleSet set = LoadCompiled(module, workspace.ModuleDirectories, domains);
+                ModuleSet set = LoadCompiled(module, searchDirectories, domains);
                 problems.AddRange(set.Diagnostics.Where(diagnostic => diagnostic.Rule.StartsWith("script.", StringComparison.Ordinal)));
             }
         }

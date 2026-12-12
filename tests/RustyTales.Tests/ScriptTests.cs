@@ -1,4 +1,7 @@
+using System.Globalization;
 using System.Text;
+using System.Text.Json;
+using Jint;
 using RustyTales.Cli;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Characters;
@@ -9,6 +12,7 @@ using RustyTales.Core.Modules;
 using RustyTales.Kernel.Facts;
 using RustyTales.Kernel.Random;
 using RustyTales.Sdk.Scripts;
+using RustyTales.Kernel.Definitions;
 using RustyTales.Kernel.Expressions;
 using RustyTales.Kernel.Modules;
 using RustyTales.Kernel.Scripts;
@@ -678,6 +682,311 @@ public sealed class ScriptTests
         Assert.Contains(problems, problem => problem.Rule == "manifest.scripts.files" && problem.JsonPath == "$.scripts.files[1]");
         Assert.Contains(problems, problem => problem.Rule == "manifest.scripts.state" && problem.JsonPath == "$.scripts.state.Phase");
         Assert.Contains(problems, problem => problem.Rule == "manifest.scripts.state" && problem.JsonPath == "$.scripts.state.list");
+    }
+
+    [Fact]
+    public void Jint_strips_temporal_and_intl_and_uses_invariant_culture_and_utc()
+    {
+        CultureInfo previous = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
+            Engine engine = ScriptProgram.Open();
+
+            Assert.Equal("undefined", engine.Evaluate("typeof Date").AsString());
+            Assert.Equal("undefined", engine.Evaluate("typeof Temporal").AsString());
+            Assert.Equal("undefined", engine.Evaluate("typeof Intl").AsString());
+            Assert.Equal("undefined", engine.Evaluate("typeof Math.random").AsString());
+            Assert.Equal("1,234.5", engine.Evaluate("(1234.5).toLocaleString()").AsString());
+            Assert.Null(ScriptValues.FromAny(Jint.Native.JsNumber.Create(1e30)));
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
+    }
+
+    [Fact]
+    public void Undeclared_state_unknown_timer_and_refused_command_apply_nothing()
+    {
+        using TempModules scratch = new();
+        string tale = Probe(scratch, """
+            "use strict";
+            command("badstate", function () {
+                set("nonexistent", 123);
+                say("should not run");
+            });
+            command("badtimer", function () {
+                after(500, "no_such_timer");
+                say("should not run");
+            });
+            command("nope", function () {
+                set("volleys", 7);
+                say("should not run");
+                return "not now";
+            });
+            """);
+        scratch.Write("checks.script", "badstate\nbadtimer\nnope\n");
+
+        (int code, string output) = Tales(scratch, "play", "--campaign", tale, "--seed", "3", "--script", "checks.script", "--save", "after.json");
+
+        Assert.Equal(0, code);
+        Assert.Contains("set(\"nonexistent\", ...) names no state field of volley-tale", output, StringComparison.Ordinal);
+        Assert.Contains("after(ms, \"no_such_timer\") names no timer of volley-tale", output, StringComparison.Ordinal);
+        Assert.Contains("Can't: not now", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("should not run", output, StringComparison.Ordinal);
+
+        string saved = File.ReadAllText(Path.Combine(scratch.Root, "after.json"));
+        Assert.DoesNotContain("nonexistent", saved, StringComparison.Ordinal);
+        Assert.DoesNotContain("no_such_timer", saved, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"volleys\": 7", saved, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Operation_payload_rejects_cycles_deep_nesting_sparse_arrays_and_malformed_set_variable()
+    {
+        using TempModules scratch = new();
+        string tale = Probe(scratch, """
+            "use strict";
+            command("cycle", function () {
+                const a = { op: "volley_unload", firearm: "volley:pistol" };
+                a.self = a;
+                op(a);
+            });
+            command("sparse", function () {
+                const arr = [];
+                arr[100000000] = 1;
+                op({ op: "volley_unload", firearm: "volley:pistol", x: arr });
+            });
+            command("badvar", function () {
+                op({ op: "set_variable" });
+            });
+            command("noval", function () {
+                op({ op: "set_variable", variable: "volley-tale:missing_val" });
+            });
+            """);
+        scratch.Write(Path.Combine("modules", "volley-tale", "missing_val.json"), """{ "type": "variable", "id": "missing_val", "value_type": "number", "initial": "0" }""");
+        scratch.Write("ops.script", "cycle\nsparse\nbadvar\nnoval\n");
+
+        (int code, string output) = Tales(scratch, "play", "--campaign", tale, "--seed", "3", "--script", "ops.script");
+
+        Assert.Equal(0, code);
+        Assert.Contains("contains a circular reference", output, StringComparison.Ordinal);
+        Assert.Contains("exceeds the operation payload limit", output, StringComparison.Ordinal);
+        Assert.Contains("the operation needs variable, as text", output, StringComparison.Ordinal);
+        Assert.Contains("set_variable needs value", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Combat_behavior_hooks_surface_script_failures_and_receive_campaign_context()
+    {
+        string modules = Path.Combine(Rules.RepositoryRoot, "modules");
+        using TempModules scratch = new();
+        string tale = ScriptedGallery(scratch, "combat-hook", "");
+        File.Delete(Path.Combine(tale, "scripts", "tactics.ts"));
+        scratch.Write(Path.Combine("combat-hook", "tactical-expedition", "scripts", "out", "tactics.js"), """
+            "use strict";
+            hook("combat.guard", function () {
+                set("policy", "illegal");
+                return false;
+            });
+            """);
+
+        bool evaluated = false;
+        DomainRegistry withHook = TalesDomains.Build([new EvaluatingCombatHook(v => evaluated = v)]);
+        ModuleSet set = ModuleLoader.Load(tale, [modules], domains: withHook);
+        Assert.Empty(set.Diagnostics);
+
+        (FightFact fight, _) = Gallery(set);
+
+        Assert.True(evaluated);
+        Assert.Contains(fight.Facts.OfType<CombatScriptFailedFact>(), failed =>
+            failed.Module == "tactical-expedition"
+            && failed.Call == "hook combat.guard"
+            && failed.Reason.Contains("set() can't run here", StringComparison.Ordinal));
+    }
+
+    private sealed class EvaluatingCombatHook(Action<bool> saw) : ITalesDomain
+    {
+        public string Id => "evaluating-combat-hook";
+
+        public string Description => "Test: reads CampaignContext.Evaluate and Creatures inside combat.guard.";
+
+        public void Register(DomainRegistration domain)
+        {
+            domain.Hook(RpgHooks.CombatGuard, "combat.guard.eval", "Evaluates an expression through CampaignContext.", (context, _) =>
+            {
+                if (context.Evaluate("1 + 1").Number == 2m && context.Creatures().Count > 0 && context.NowMs >= 0)
+                {
+                    saw(true);
+                }
+
+                return null;
+            });
+        }
+    }
+
+    [Fact]
+    public void Scripts_section_reports_overflow_numbers_and_malformed_shapes_without_throwing()
+    {
+        using JsonDocument doc = JsonDocument.Parse("""
+            {
+              "a": { "state": { "huge": 1e100 }, "timers": "not-an-array" },
+              "b": { "state": [1, 2], "timers": [] }
+            }
+            """);
+        List<ModuleDiagnostic> errors = [];
+        StateReadContext context = new(new EmptyLookup(), "save.json", "scripts", errors);
+
+        _ = ScriptsSection.Instance.Read(doc.RootElement, context);
+
+        Assert.Contains(errors, e => e.JsonPath == "scripts.a.state.huge");
+        Assert.Contains(errors, e => e.JsonPath == "scripts.a.timers");
+        Assert.Contains(errors, e => e.JsonPath == "scripts.b.state");
+    }
+
+    private sealed class EmptyLookup : IDefinitionLookup
+    {
+        public IDefinition? Find(string type, string qualifiedId) => null;
+
+        public IReadOnlyList<IDefinition> OfType(string type) => [];
+
+        public IDefinition Reference(IDefinition from, string localPath) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public void Stale_compiled_script_fails_load_and_release_recompiles_it()
+    {
+        using TempModules scratch = new();
+        string tale = VolleyCopy.Into(scratch);
+        Assert.Equal(0, Tales(scratch, "module", "validate", tale).Code);
+
+        // Edit the TS source so it is strictly newer than the previously compiled JS.
+        string tsPath = Path.Combine(tale, "scripts", "drill.ts");
+        string jsPath = Path.Combine(tale, "scripts", "out", "drill.js");
+        File.SetLastWriteTimeUtc(jsPath, DateTime.UtcNow.AddSeconds(-10));
+        File.AppendAllText(tsPath, "\n// edited\n");
+
+        (int playCode, string playOut) = Tales(scratch, "play", "--campaign", tale, "--seed", "3", "--script", "none.script");
+        Assert.NotEqual(0, playCode);
+        Assert.Contains("script.stale", playOut, StringComparison.Ordinal);
+
+        // `tales module release` compiles the updated script before packing.
+        string releaseDir = Path.Combine(scratch.Root, "release-out");
+        (int relCode, string relOut) = Tales(scratch, "module", "release", tale, "--output", releaseDir);
+        Assert.True(relCode == 0, relOut);
+        Assert.True(File.Exists(Path.Combine(releaseDir, "volley-tale-0.1.0.rpak")));
+    }
+
+    [Fact]
+    public void Compiler_scopes_declarations_per_module_keeps_identity_stable_checks_multi_module_errors_and_uses_strict_es2022()
+    {
+        using TempModules scratch = new();
+        string tale = VolleyCopy.Into(scratch);
+        string modulesDir = Path.Combine(scratch.Root, "modules");
+        string volleyDir = Path.Combine(modulesDir, "volley");
+
+        // 1. Compiler bookkeeping files are excluded from the bundle, and tales.d.ts stays identical under --extension.
+        Assert.Equal(0, Tales(scratch, "module", "validate", tale).Code);
+        IReadOnlyList<string> bundledFiles = new DirectoryModuleSource(tale).ListFiles("volley-tale", []);
+        Assert.Contains("scripts/out/drill.js", bundledFiles);
+        Assert.DoesNotContain("scripts/out/tales.d.ts", bundledFiles);
+        Assert.DoesNotContain("scripts/out/tales-lib.d.ts", bundledFiles);
+        Assert.DoesNotContain("scripts/out/tsconfig.json", bundledFiles);
+        Assert.DoesNotContain("scripts/out/checked", bundledFiles);
+        string declarationsBefore = File.ReadAllText(Path.Combine(tale, "scripts", "out", "tales.d.ts"));
+
+        string extraExt = scratch.Manifest("extra-ext", """
+            { "format": 1, "id": "extra-ext", "kind": "extension", "version": "0.1.0", "title": "Extra", "requires": [{ "id": "volley", "version": "^0.1.0" }], "provenance": "Test." }
+            """);
+        scratch.Write(Path.Combine("extra-ext", "extra_gun.json"), """{ "type": "firearm", "id": "carbine", "name": "Carbine", "drill": ["load"] }""");
+        Directory.Move(extraExt, Path.Combine(modulesDir, "extra-ext"));
+
+        (int extCode, string extOut) = Tales(scratch, "module", "validate", tale, "--extension", "extra-ext");
+        Assert.True(extCode == 0, extOut);
+        string declarationsAfter = File.ReadAllText(Path.Combine(tale, "scripts", "out", "tales.d.ts"));
+        Assert.Equal(declarationsBefore, declarationsAfter);
+
+        // 2. Modern ES2022 + noUncheckedIndexedAccess: indexing without narrowing fails; Object.keys + for..of succeed.
+        string drillTs = Path.Combine(tale, "scripts", "drill.ts");
+        string originalDrill = File.ReadAllText(drillTs);
+        File.WriteAllText(drillTs, """
+            hook("volley.misfires", (shot) => {
+                const list: number[] = [1, 2];
+                const bad: number = list[0];
+                return bad > shot.chance;
+            });
+            """);
+        (int uncheckedCode, string uncheckedOut) = Tales(scratch, "module", "validate", tale);
+        Assert.Equal(TalesCli.Invalid, uncheckedCode);
+        Assert.Contains("error[script.ts2322]", uncheckedOut, StringComparison.Ordinal);
+
+        File.WriteAllText(drillTs, originalDrill + """
+
+            command("modern", () => {
+                let sum = 0;
+                for (const key of Object.keys({ a: 1, b: 2 })) {
+                    sum += key.length;
+                }
+                say(`sum=${sum}`);
+            });
+            """);
+        (int modernCode, string modernOut) = Tales(scratch, "module", "validate", tale);
+        Assert.True(modernCode == 0, modernOut);
+
+        // 3. Per-module declaration scoping + multi-module error reporting:
+        // Add a script to `volley` (the ruleset) referencing a variable that only exists in `volley-tale` (the campaign),
+        // AND break `volley-tale` at the same time: both modules' errors must be reported, and `volley` cannot see `volley-tale`'s IDs.
+        string volleyManifest = Path.Combine(volleyDir, "module.json");
+        File.WriteAllText(volleyManifest, File.ReadAllText(volleyManifest).Replace("\"requires\": [],", "\"requires\": [],\n  \"scripts\": { \"files\": [\"scripts/bad_scope.ts\"] },", StringComparison.Ordinal));
+        scratch.Write(Path.Combine("modules", "volley", "scripts", "bad_scope.ts"), """
+            on("volley.fired", () => {
+                op({ op: "set_variable", variable: "volley-tale:only_in_tale", value: true });
+            });
+            """);
+        scratch.Write(Path.Combine("modules", "volley-tale", "only_in_tale.json"), """{ "type": "variable", "id": "only_in_tale", "value_type": "boolean", "initial": "false" }""");
+        File.WriteAllText(drillTs, """
+            on("volley.fired", () => {
+                set("volleys", "not-a-number");
+            });
+            """);
+
+        (int bothCode, string bothOut) = Tales(scratch, "module", "validate", tale);
+        Assert.Equal(TalesCli.Invalid, bothCode);
+        Assert.Contains("scripts/bad_scope.ts", bothOut, StringComparison.Ordinal);
+        Assert.Contains("scripts/drill.ts", bothOut, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Workspace_build_compiles_scripts_across_authored_modules()
+    {
+        using TempModules scratch = new();
+        string tale = VolleyCopy.Into(scratch);
+        string workspace = scratch.Root;
+        // Move `volley` and `volley-tale` into a sibling authored folder outside top-level `modules`.
+        string authoredRoot = Path.Combine(workspace, "authored");
+        Directory.CreateDirectory(authoredRoot);
+        string authoredVolley = Path.Combine(authoredRoot, "volley");
+        string authoredTale = Path.Combine(authoredRoot, "volley-tale");
+        string authoredArt = Path.Combine(authoredRoot, "volley-art");
+        Directory.Move(Path.Combine(workspace, "modules", "volley"), authoredVolley);
+        Directory.Move(tale, authoredTale);
+        Directory.Move(Path.Combine(workspace, "modules", "volley-art"), authoredArt);
+        File.WriteAllText(Path.Combine(workspace, "tales.json"), """
+            {
+              "modules": ["modules"],
+              "authoring": {
+                "modules": ["authored/volley", "authored/volley-art", "authored/volley-tale"],
+                "staging": ".tales/staged",
+                "exports": "exports"
+              }
+            }
+            """);
+
+        (int code, string output) = Tales(scratch, "workspace", "build", workspace);
+
+        Assert.True(code == 0, output);
+        Assert.True(File.Exists(Path.Combine(authoredTale, "scripts", "out", "drill.js")));
     }
 
     /// <summary>A volley copy whose campaign module carries <paramref name="javascript"/> as its compiled script, with no TypeScript.</summary>

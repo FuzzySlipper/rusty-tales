@@ -295,3 +295,11 @@ public sealed record EndFact(string? Winner, int Rounds) : CombatFact
         ? $"No side won after {Rounds} round{(Rounds == 1 ? "" : "s")}."
         : $"{Winner} wins after {Rounds} round{(Rounds == 1 ? "" : "s")}.";
 }
+
+/// <summary>A module script failed while answering a combat behavior hook.</summary>
+public sealed record CombatScriptFailedFact(string Module, string Call, string Reason) : CombatFact
+{
+    public override string Kind => "script_failed";
+
+    public override string Describe() => $"Script error in {Module} ({Call}): {Reason}.";
+}

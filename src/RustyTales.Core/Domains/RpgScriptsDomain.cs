@@ -106,14 +106,18 @@ public sealed class RpgScriptsDomain : ITalesDomain
     private static void ApplySetVariable(DomainContext context, JsonElement json)
     {
         CampaignContext campaign = CampaignContext.Of(context);
-        string id = json.GetProperty("variable").GetString()!;
+        string id = Text(json, "variable");
         Definition variable = campaign.Rules.Find(DefinitionTypes.Variable, id, out _)
             ?? throw new ScriptValueException($"set_variable names \"{id}\", which isn't a loaded variable");
         ExprTypes.TryParse(variable.Json.GetProperty("value_type").GetString()!, out ExprType expected);
-        JsonElement given = json.GetProperty("value");
+        if (!json.TryGetProperty("value", out JsonElement given))
+        {
+            throw new ScriptValueException("set_variable needs value");
+        }
+
         Value value = (expected, given.ValueKind) switch
         {
-            (ExprType.Number, JsonValueKind.Number) => Value.Of(given.GetDecimal()),
+            (ExprType.Number, JsonValueKind.Number) when given.TryGetDecimal(out decimal number) => Value.Of(number),
             (ExprType.Boolean, JsonValueKind.True or JsonValueKind.False) => Value.Of(given.GetBoolean()),
             (ExprType.Text, JsonValueKind.String) => Value.Of(given.GetString()!),
             _ => throw new ScriptValueException($"set_variable gives {id} {given.GetRawText()}, but it is {ExprTypes.Name(expected)}"),
