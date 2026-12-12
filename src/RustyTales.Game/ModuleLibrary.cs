@@ -134,10 +134,9 @@ internal sealed class ModuleLibrary(Func<List<string>, List<ProductContentBundle
         ModuleSet? set = null;
         WithBundles([], all =>
         {
-            List<ModuleSource> sources = ModuleLoader.AsSaved(all, saved);
-            ModuleSource root = sources.FirstOrDefault(source => source.Location == bundle)
+            ModuleSource root = all.FirstOrDefault(source => source.Location == bundle)
                 ?? throw new InvalidOperationException($"There is no content bundle '{bundle}'.");
-            set = ModuleLoader.Load(root, sources, sources.Select(source => source.Location).ToList(), HowToAdd, extensions, Domains);
+            set = ModuleLoader.Load(root, all, all.Select(source => source.Location).ToList(), HowToAdd, extensions, Domains, saved);
         });
         return set!;
     }

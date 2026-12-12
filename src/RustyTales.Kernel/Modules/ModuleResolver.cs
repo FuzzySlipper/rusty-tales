@@ -12,17 +12,25 @@ namespace RustyTales.Kernel.Modules;
 /// it requires) are visited the same way once the root's requirements are,
 /// and load after the root.
 /// </remarks>
+/// <summary>A preferred module version and optional content identity (e.g. from a save) to pick whenever it satisfies the active constraints.</summary>
+public sealed record PreferredModule(string Id, string Version, string? Identity);
+
 public sealed class ModuleResolver(ModuleCatalog catalog, List<ModuleDiagnostic> diagnostics)
 {
     private readonly Dictionary<string, ModuleManifest> _selected = [];
     private readonly Dictionary<string, List<(ModuleManifest By, ModuleRequirement Requirement)>> _constraints = [];
     private readonly List<ModuleManifest> _added = [];
+    private Dictionary<string, PreferredModule> _preferred = new(StringComparer.Ordinal);
     private ModuleManifest _root = null!;
 
     /// <param name="extensions">IDs of extension modules to add to the set though nothing in it requires them.</param>
-    public List<LoadedModule> Resolve(ModuleManifest root, IReadOnlyList<string> extensions)
+    /// <param name="preferred">Optional preferred versions (such as from a save) picked among matching candidates without overriding incompatible constraints.</param>
+    public List<LoadedModule> Resolve(ModuleManifest root, IReadOnlyList<string> extensions, IReadOnlyList<PreferredModule>? preferred = null)
     {
         _root = root;
+        _preferred = preferred is { Count: > 0 }
+            ? preferred.GroupBy(module => module.Id, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal)
+            : new Dictionary<string, PreferredModule>(StringComparer.Ordinal);
         _selected[root.Id] = root;
         Queue<ModuleManifest> pending = new([root]);
         RequireAll(pending);
@@ -76,7 +84,7 @@ public sealed class ModuleResolver(ModuleCatalog catalog, List<ModuleDiagnostic>
             return null;
         }
 
-        ModuleManifest picked = candidates[0];
+        ModuleManifest picked = PickCandidate(candidates, out List<ModuleManifest> copies);
         if (picked.Kind != ModuleKind.Extension)
         {
             Error(picked, "extension.kind", "$.kind",
@@ -84,7 +92,6 @@ public sealed class ModuleResolver(ModuleCatalog catalog, List<ModuleDiagnostic>
             return null;
         }
 
-        List<ModuleManifest> copies = candidates.Where(candidate => candidate.Version == picked.Version).ToList();
         if (copies.Skip(1).Any(copy => !ModuleSource.SameContent(copies[0].Source, copy.Source)))
         {
             Error(picked, "resolve.ambiguous", "$.id",
@@ -142,10 +149,9 @@ public sealed class ModuleResolver(ModuleCatalog catalog, List<ModuleDiagnostic>
             return null;
         }
 
-        ModuleManifest picked = matching[0];
+        ModuleManifest picked = PickCandidate(matching, out List<ModuleManifest> copies);
         // Copies with the same content (a source directory and its installed
         // container, say) are the same module; only differing copies are ambiguous.
-        List<ModuleManifest> copies = matching.Where(candidate => candidate.Version == picked.Version).ToList();
         if (copies.Skip(1).Any(copy => !ModuleSource.SameContent(copies[0].Source, copy.Source)))
         {
             Error(module, "resolve.ambiguous", $"{at}.id",
@@ -155,6 +161,27 @@ public sealed class ModuleResolver(ModuleCatalog catalog, List<ModuleDiagnostic>
 
         _selected[picked.Id] = picked;
         return picked;
+    }
+
+    /// <summary>Picks the preferred saved version when it is among the matching candidates; otherwise picks the highest matching version.</summary>
+    private ModuleManifest PickCandidate(IReadOnlyList<ModuleManifest> matching, out List<ModuleManifest> copies)
+    {
+        if (_preferred.TryGetValue(matching[0].Id, out PreferredModule? saved))
+        {
+            List<ModuleManifest> exact = matching
+                .Where(candidate => candidate.Version.ToString() == saved.Version
+                    && (saved.Identity is null || candidate.Source.Identity == saved.Identity))
+                .ToList();
+            if (exact.Count > 0)
+            {
+                copies = exact;
+                return exact[0];
+            }
+        }
+
+        ModuleManifest highest = matching[0];
+        copies = matching.Where(candidate => candidate.Version == highest.Version).ToList();
+        return highest;
     }
 
     private List<LoadedModule> Order()

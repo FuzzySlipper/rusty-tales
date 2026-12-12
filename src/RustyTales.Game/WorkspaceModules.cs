@@ -42,6 +42,7 @@ internal sealed class WorkspaceModules
     /// </summary>
     public void Prepare(IContentService content, List<string> problems)
     {
+        HashSet<string> prepared = new(StringComparer.Ordinal);
         foreach (string root in _roots)
         {
             List<ModuleDiagnostic> found = [];
@@ -52,11 +53,26 @@ internal sealed class WorkspaceModules
                 continue;
             }
 
+            if (!prepared.Add(workspace.RootDirectory))
+            {
+                continue;
+            }
+
             string packed = PackedDirectory(workspace.RootDirectory);
             string stampPath = Path.Combine(packed, StampFile);
-            Dictionary<string, string> stamps = authoring.ModuleDirectories.ToDictionary(directory => directory, Stamp, StringComparer.Ordinal);
+            Dictionary<string, string> stamps = new(StringComparer.Ordinal);
+            bool hasDuplicateModule = false;
+            foreach (string directory in authoring.ModuleDirectories)
+            {
+                if (!stamps.TryAdd(directory, Stamp(directory)))
+                {
+                    hasDuplicateModule = true;
+                }
+            }
+
             Dictionary<string, (string Container, string Stamp)> recorded = ReadStamp(stampPath);
-            bool unchanged = stamps.Count == recorded.Count
+            bool unchanged = !hasDuplicateModule
+                && stamps.Count == recorded.Count
                 && stamps.All(entry => recorded.TryGetValue(entry.Key, out (string Container, string Stamp) was)
                     && was.Stamp == entry.Value
                     && File.Exists(Path.Combine(packed, was.Container)));
@@ -117,9 +133,14 @@ internal sealed class WorkspaceModules
         }
 
         List<ProductContentBundle> authored = [];
+        HashSet<string> opened = new(StringComparer.Ordinal);
         foreach (string root in _roots)
         {
-            EngineContainerOpener.OpenAll(content, PackedDirectory(root), authored, problems);
+            string packed = PackedDirectory(WorkspaceRoot(root));
+            if (opened.Add(packed))
+            {
+                EngineContainerOpener.OpenAll(content, packed, authored, problems);
+            }
         }
 
         HashSet<string> ids = authored.Select(ModuleId).OfType<string>().ToHashSet(StringComparer.Ordinal);
@@ -131,6 +152,9 @@ internal sealed class WorkspaceModules
 
         modules.AddRange(authored);
     }
+
+    private static string WorkspaceRoot(string root) =>
+        Workspace.Find(root, []) is Workspace workspace ? workspace.RootDirectory : root;
 
     private static string PackedDirectory(string root) => Path.Combine(root, ".tales", "game");
 

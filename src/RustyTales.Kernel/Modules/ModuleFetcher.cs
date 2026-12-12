@@ -164,6 +164,7 @@ public sealed class ModuleFetcher(Func<string, string?> identityOf)
         List<string> problems)
     {
         Queue<(ReleaseSource Source, string? Id, VersionRange? Range, string Why)> wanted = new();
+        HashSet<(string Id, ModuleVersion Version)> expanded = [];
         wanted.Enqueue((source, id, range, $"requested from {source}"));
         while (wanted.Count > 0)
         {
@@ -187,10 +188,16 @@ public sealed class ModuleFetcher(Func<string, string?> identityOf)
 
             if (here.Where(module => module.Id == wantedId).Where(module => wantedRange?.Contains(module.Version) ?? true).OrderByDescending(module => module.Version).FirstOrDefault() is { Id: not null } have)
             {
-                present.Add($"{have.Id} {have.Version}");
+                string label = $"{have.Id} {have.Version}";
+                if (!present.Contains(label))
+                {
+                    present.Add(label);
+                }
 
-                // Still make sure what it requires is here, so an interrupted fetch can be finished.
-                if (offers.FirstOrDefault(candidate => candidate.Module.Id == have.Id && candidate.Module.Version == have.Version) is Offer known)
+                // Still make sure what it requires is here, so an interrupted fetch can be finished,
+                // visiting each (id, version) at most once so cyclic indices terminate cleanly.
+                if (expanded.Add((have.Id, have.Version))
+                    && offers.FirstOrDefault(candidate => candidate.Module.Id == have.Id && candidate.Module.Version == have.Version) is Offer known)
                 {
                     foreach (ModuleRequirement requirement in known.Module.Requires)
                     {
@@ -225,6 +232,7 @@ public sealed class ModuleFetcher(Func<string, string?> identityOf)
 
             installed.Add(module);
             here.Add((module.Module.Id, module.Module.Version));
+            expanded.Add((module.Module.Id, module.Module.Version));
             foreach (ModuleRequirement requirement in module.Module.Requires)
             {
                 // A requirement without its own source is looked for where its requirer came from.
@@ -281,7 +289,7 @@ public sealed class ModuleFetcher(Func<string, string?> identityOf)
 
         if (sha256 != module.Sha256)
         {
-            File.Delete(temporary);
+            TryDelete(temporary);
             problems.Add($"{module.File} from {from} isn't the file its index lists (SHA-256 {sha256}, index says {module.Sha256}): the download is damaged or was replaced, so it wasn't installed. Try again, or ask the publisher to re-release it.");
             yield break;
         }
@@ -289,16 +297,37 @@ public sealed class ModuleFetcher(Func<string, string?> identityOf)
         string? identity = identityOf(temporary);
         if (identity != module.Identity)
         {
-            File.Delete(temporary);
+            TryDelete(temporary);
             problems.Add(identity is null
                 ? $"{module.File} from {from} isn't a usable module container, so it wasn't installed."
                 : $"{module.File} from {from} doesn't match its index (content {identity}, index says {module.Identity}), so it wasn't installed. Ask the publisher to re-release it.");
             yield break;
         }
 
-        File.Move(temporary, target, overwrite: true);
-        InstalledSources.Record(library, module, from);
+        try
+        {
+            File.Move(temporary, target, overwrite: true);
+            InstalledSources.Record(library, module, from);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            TryDelete(temporary);
+            problems.Add($"Can't install {module.Id} {module.Version} into {library}: {exception.Message}");
+            yield break;
+        }
+
         fetched.Add(new FetchedModule(module, from, target));
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+        }
     }
 
     private static string? Copy(string from, string to)

@@ -83,6 +83,60 @@ public sealed class ModuleFetcherTests
         Assert.False(ReleaseSource.TryParse("/home/alice/modules", out _));
     }
 
+    [Fact]
+    public void CyclicAndDiamondIndicesTerminateWithoutDuplicatingPresentModules()
+    {
+        using TempModules scratch = new();
+        string library = Path.Combine(scratch.Root, "library");
+        Directory.CreateDirectory(library);
+        FakeGitHub hub = new();
+        hub.Release("alice/cycle", "v1.0.0",
+            Module("mod-a", "1.0.0", ModuleKind.Campaign, [("mod-b", "^1.0.0", null)]),
+            Module("mod-b", "1.0.0", ModuleKind.Extension, [("mod-a", "^1.0.0", null)]));
+
+        Assert.True(ReleaseSource.TryParse("github:alice/cycle", out ReleaseSource? cycle));
+        // Cyclic newly-fetched modules terminate cleanly.
+        FetchResult fetched = hub.Get(cycle!, "mod-a", [], library);
+        Assert.True(fetched.Succeeded, string.Join("\n", fetched.Problems));
+        Assert.Equal(["mod-a 1.0.0", "mod-b 1.0.0"], fetched.Installed.Select(m => $"{m.Module.Id} {m.Module.Version}"));
+
+        // Cyclic already-installed modules also terminate cleanly without looping or duplicating present entries.
+        FetchResult again = hub.Get(cycle!, "mod-a", [("mod-a", new ModuleVersion(1, 0, 0)), ("mod-b", new ModuleVersion(1, 0, 0))], library);
+        Assert.True(again.Succeeded, string.Join("\n", again.Problems));
+        Assert.Empty(again.Installed);
+        Assert.Equal(["mod-a 1.0.0", "mod-b 1.0.0"], again.Present);
+
+        // Diamond dependencies do not duplicate shared present entries.
+        hub.Release("alice/diamond", "v1.0.0",
+            Module("app", "1.0.0", ModuleKind.Campaign, [("left", "^1.0.0", null), ("right", "^1.0.0", null)]),
+            Module("left", "1.0.0", ModuleKind.Extension, [("core", "^1.0.0", null)]),
+            Module("right", "1.0.0", ModuleKind.Extension, [("core", "^1.0.0", null)]),
+            Module("core", "1.0.0", ModuleKind.Ruleset, []));
+        Assert.True(ReleaseSource.TryParse("github:alice/diamond", out ReleaseSource? diamond));
+        FetchResult diamondResult = hub.Get(diamond!, "app", [("core", new ModuleVersion(1, 0, 0))], library);
+        Assert.True(diamondResult.Succeeded, string.Join("\n", diamondResult.Problems));
+        Assert.Single(diamondResult.Present, entry => entry == "core 1.0.0");
+    }
+
+    [Fact]
+    public void InstallReportsIoProblemInsteadOfThrowingWhenTargetCannotBeMoved()
+    {
+        using TempModules scratch = new();
+        string library = Path.Combine(scratch.Root, "library");
+        Directory.CreateDirectory(library);
+        // Create a directory at the exact target .rpak path so File.Move fails with IOException/UnauthorizedAccessException.
+        Directory.CreateDirectory(Path.Combine(library, "rules-0.1.0.rpak"));
+        FakeGitHub hub = new();
+        hub.Release("carol/rules", "rules-v0.1.0", Module("rules", "0.1.0", ModuleKind.Ruleset, []));
+
+        Assert.True(ReleaseSource.TryParse("github:carol/rules", out ReleaseSource? rules));
+        FetchResult result = hub.Get(rules!, null, [], library);
+
+        Assert.Empty(result.Installed);
+        Assert.Contains("Can't install rules 0.1.0", Assert.Single(result.Problems), StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(library, ".downloads", "rules-0.1.0.rpak")));
+    }
+
     private static ReleasedModule Module(string id, string version, ModuleKind kind, (string Id, string Range, string? Releases)[] requires)
     {
         Assert.True(ModuleVersion.TryParse(version, out ModuleVersion parsed));

@@ -58,10 +58,10 @@ public static class ModuleLoader
             }
 
             List<string> unreadable = [];
-            List<ModuleSource> available = AsSaved(ModuleCatalog.Sources(directories, modulePath, containers, opened, unreadable, diagnostics), saved);
+            List<ModuleSource> available = ModuleCatalog.Sources(directories, modulePath, containers, opened, unreadable, diagnostics);
             string howToAdd = "Add the directory that holds it (a module directory or an installed .rpak) with --modules <dir> or to the \"modules\" list in tales.json.";
             ModuleCatalog catalog = ModuleCatalog.Read(available, root, directories, howToAdd, unreadable);
-            return Load(root, catalog, directories, extensions ?? [], diagnostics, domains);
+            return Load(root, catalog, directories, extensions ?? [], diagnostics, domains, saved);
         }
         finally
         {
@@ -147,7 +147,7 @@ public static class ModuleLoader
     /// <param name="searched">Where the sources came from, named in messages about missing modules.</param>
     /// <param name="howToAdd">How to make a missing module available, for the same messages.</param>
     /// <param name="extensions">IDs of extension modules to add to the set from <paramref name="available"/>.</param>
-    public static ModuleSet Load(ModuleSource root, IReadOnlyList<ModuleSource> available, IReadOnlyList<string> searched, string howToAdd, IReadOnlyList<string>? extensions = null, DomainRegistry? domains = null)
+    public static ModuleSet Load(ModuleSource root, IReadOnlyList<ModuleSource> available, IReadOnlyList<string> searched, string howToAdd, IReadOnlyList<string>? extensions = null, DomainRegistry? domains = null, IReadOnlyList<SavedModule>? saved = null)
     {
         List<ModuleDiagnostic> diagnostics = [];
         ModuleManifest? manifest = ManifestReader.Read(root, diagnostics);
@@ -156,13 +156,16 @@ public static class ModuleLoader
             return new ModuleSet(null, searched, [], null, diagnostics);
         }
 
-        return Load(manifest, ModuleCatalog.Read(available, manifest, searched, howToAdd, []), searched, extensions ?? [], diagnostics, domains ?? TalesDomains.Default);
+        return Load(manifest, ModuleCatalog.Read(available, manifest, searched, howToAdd, []), searched, extensions ?? [], diagnostics, domains ?? TalesDomains.Default, saved);
     }
 
-    private static ModuleSet Load(ModuleManifest root, ModuleCatalog catalog, IReadOnlyList<string> searched, IReadOnlyList<string> extensions, List<ModuleDiagnostic> diagnostics, DomainRegistry domains)
+    private static ModuleSet Load(ModuleManifest root, ModuleCatalog catalog, IReadOnlyList<string> searched, IReadOnlyList<string> extensions, List<ModuleDiagnostic> diagnostics, DomainRegistry domains, IReadOnlyList<SavedModule>? saved = null)
     {
         ModuleResolver resolver = new(catalog, diagnostics);
-        List<LoadedModule> order = resolver.Resolve(root, extensions);
+        List<PreferredModule>? preferred = saved is { Count: > 0 }
+            ? saved.Select(module => new PreferredModule(module.Id, module.Version, module.Identity)).ToList()
+            : null;
+        List<LoadedModule> order = resolver.Resolve(root, extensions, preferred);
 
         // A module's definitions read only under its native domain, so one
         // that isn't baked in stops here, rather than as every type it adds.
