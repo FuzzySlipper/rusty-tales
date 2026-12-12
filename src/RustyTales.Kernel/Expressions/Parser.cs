@@ -228,7 +228,7 @@ public static class Parser
                 if (((token.Text is "self" or "target" && name.Text is "condition" or "rolled" or "tag")
                         || (token.Text == "item" && name.Text is "tag" or "state")
                         || (token.Text == "gen" && name.Text is "param" or "count" or "cells")
-                        || (token.Text == "cell" && name.Text is "is" or "near" or "value" or "distance"))
+                        || (token.Text == "cell" && name.Text is "is" or "near" or "value" or "distance" or "los"))
                     && Peek() is { Kind: TokenKind.Operator, Text: "." })
                 {
                     _position++;
@@ -240,7 +240,7 @@ public static class Parser
                             "condition" => "a condition ID",
                             "rolled" => "a check ID",
                             "param" => "a parameter name",
-                            "count" or "distance" => "a feature name",
+                            "count" or "distance" or "los" => "a feature name",
                             "cells" or "is" or "near" => "a terrain name",
                             "value" => "a channel name",
                             "state" => "an item state key",

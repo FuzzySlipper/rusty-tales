@@ -95,6 +95,8 @@ public static partial class DefinitionTypes
                 new("require", new ListKind(new ObjectKind(
                 [
                     new("connected", new ListKind(new TextKind()), false, "Feature names that must all be reachable from each other over passable cells, such as [\"entry\", \"exit\"]."),
+                    new("avoid_locked_doors", new BooleanKind(), false, "With connected: whether locked door edges (doors declaring locked/key/pick/force/event unless locked is false) block reachability (default false)."),
+                    new("through_doors", new BooleanKind(), false, "With connected: whether door edges may be crossed at all (default true; set false to require a path without crossing any door)."),
                     new("holds", new ExpressionKind(ExprType.Boolean, Roots.Gen), false, "A condition on the finished canvas, such as \"gen.count.room >= 4\"."),
                     new("message", new TextKind(), false, "What failing this check means, shown when attempts run out."),
                 ])), false, "Checks on the finished canvas; a failed one starts the next attempt. Each gives connected or holds."),

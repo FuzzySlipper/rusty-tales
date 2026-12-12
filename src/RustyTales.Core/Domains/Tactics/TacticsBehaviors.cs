@@ -23,11 +23,11 @@ internal static class TacticsBehaviors
     public static readonly string[] Kinds = ["patrol", "alert", "chase", "search", "retreat", "hold_range"];
 
     /// <summary>What a body knows as it thinks, read by guards and scores as behavior.&lt;name&gt;.</summary>
-    public static readonly string[] Values = ["foes_seen", "distance", "state_ms", "since_seen_ms", "at_last_seen"];
+    public static readonly string[] Values = ["foes_seen", "distance", "state_ms", "since_seen_ms", "at_last_seen", "heard", "since_heard_ms"];
 
     private const Roots Reads = Roots.Behavior | Roots.Campaign | Roots.Area;
 
-    private const string WhatItKnows = "behavior.foes_seen (how many foes it sees), behavior.distance (steps to the foe it is after, or to where it last saw one; -1: none), behavior.state_ms (how long it has been in this state), behavior.since_seen_ms (since it last saw a foe; -1: never), behavior.at_last_seen (1 when it stands where it last saw one) and its parameters";
+    private const string WhatItKnows = "behavior.foes_seen (how many foes it sees), behavior.distance (steps to the foe it is after, or to where it last saw or heard one; -1: none), behavior.state_ms (how long it has been in this state), behavior.since_seen_ms (since it last saw or heard a foe; -1: never), behavior.at_last_seen (1 when it stands where it last saw or heard one), behavior.heard (1 when a loud timed_action was heard since its last think, else 0), behavior.since_heard_ms (since it last heard a loud timed_action; -1: never) and its parameters";
 
     public static DefinitionType Type { get; } = new(
         "tactical_behavior",
@@ -36,7 +36,7 @@ internal static class TacticsBehaviors
             new("name", new TextKind(), true, "What the behavior is called."),
             new("think_ms", new IntegerKind(), false, "How often the body thinks, in game milliseconds (default 200)."),
             new("sight", new IntegerKind(), false, "How many steps away it can see a foe (default 5)."),
-            new("hearing", new IntegerKind(), false, "How many steps away it can hear a foe regardless of walls, facing or sight (default 0: sight only)."),
+            new("hearing", new IntegerKind(), false, "How many steps away it passively hears a foe regardless of walls, facing or sight (default 0: sight only). A non-allied timed_action with noise > 0 is also heard up to max(noise, hearing) steps away, setting behavior.heard and updating its last-known cell."),
             new("view", new EnumKind(["front", "around"]), false, "front (the default): it sees only what isn't behind it; around: every way."),
             new("parameters", new MapKind(new TextKind(), new NumberKind()), false, "Named numbers its guards and scores read as behavior.<name>."),
             new("start", new TextKind(), true, "The state it starts in."),
@@ -236,6 +236,12 @@ public sealed class BehaviorMind
 
     /// <summary>Whether its search reached where it last saw a foe; it then wanders until it sees one again.</summary>
     public bool Searched { get; set; }
+
+    /// <summary>Whether a loud action from a non-allied body was heard since this body's last think.</summary>
+    public bool Heard { get; set; }
+
+    /// <summary>Game-clock millisecond when a loud action from a non-allied body was last heard, or null.</summary>
+    public long? HeardMs { get; set; }
 }
 
 /// <summary>The tactics section's part for behaviors: a body's mind, saved under "mind".</summary>
@@ -268,6 +274,16 @@ public sealed partial class TacticsSection
             writer.WriteBoolean("searched", true);
         }
 
+        if (mind.Heard)
+        {
+            writer.WriteBoolean("heard", true);
+        }
+
+        if (mind.HeardMs is long heardMs)
+        {
+            writer.WriteNumber("heard_ms", heardMs);
+        }
+
         writer.WriteEndObject();
     }
 
@@ -282,14 +298,17 @@ public sealed partial class TacticsSection
         int seenX = 0;
         int seenY = 0;
         long seenMs = 0;
+        bool hasHeardMs = mind.TryGetProperty("heard_ms", out JsonElement heardEl);
+        long heardMs = 0;
         if (mind.ValueKind != JsonValueKind.Object
             || !mind.TryGetProperty("state", out JsonElement state) || state.ValueKind != JsonValueKind.String
             || !mind.TryGetProperty("since_ms", out JsonElement since) || !since.TryGetInt64(out long sinceMs) || sinceMs < 0
             || !mind.TryGetProperty("next_ms", out JsonElement next) || !next.TryGetInt64(out long nextMs) || nextMs < 0
             || (mind.TryGetProperty("target", out JsonElement target) && target.ValueKind != JsonValueKind.String)
-            || (hasSeen && (!TryCell(mind, "seen", out seenX, out seenY) || !mind.TryGetProperty("seen_ms", out JsonElement seenEl) || !seenEl.TryGetInt64(out seenMs) || seenMs < 0)))
+            || (hasSeen && (!TryCell(mind, "seen", out seenX, out seenY) || !mind.TryGetProperty("seen_ms", out JsonElement seenEl) || !seenEl.TryGetInt64(out seenMs) || seenMs < 0))
+            || (hasHeardMs && (!heardEl.TryGetInt64(out heardMs) || heardMs < 0)))
         {
-            context.Error($"{path}.mind", "A body's mind has its state, since_ms and next_ms (0 or more), and may have a target, seen [x, y] with seen_ms, and searched.");
+            context.Error($"{path}.mind", "A body's mind has its state, since_ms and next_ms (0 or more), and may have a target, seen [x, y] with seen_ms, searched, heard, and heard_ms.");
             return false;
         }
 
@@ -302,6 +321,8 @@ public sealed partial class TacticsSection
             Seen = hasSeen ? (seenX, seenY) : null,
             SeenMs = hasSeen ? seenMs : null,
             Searched = mind.TryGetProperty("searched", out JsonElement searched) && searched.ValueKind == JsonValueKind.True,
+            Heard = mind.TryGetProperty("heard", out JsonElement heard) && heard.ValueKind == JsonValueKind.True,
+            HeardMs = hasHeardMs ? heardMs : null,
         };
         return true;
     }

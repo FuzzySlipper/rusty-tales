@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using RustyTales.Cli;
 using RustyTales.Core;
 using RustyTales.Core.Campaigns;
 using RustyTales.Core.Definitions;
@@ -516,5 +517,244 @@ public sealed class GenerationTests
             string baked = File.ReadAllText(Path.Combine(directory, recipe.RootElement.GetProperty("out").GetString()!));
             Assert.Equal(baked, GenEmitter.FileText(GenEmitter.Area(generator, result.Canvas)));
         }
+    }
+
+    [Fact]
+    public void Lock_aware_reachability_and_los_sightline_predicates_work_across_seeds()
+    {
+        // Schema documents the new require options and cell.* predicates.
+        using (StringWriter genSchema = new())
+        {
+            Assert.Equal(TalesCli.Ok, TalesCli.Run(["schema", "generator"], genSchema, Rules.RepositoryRoot));
+            Assert.Contains("avoid_locked_doors (optional)", genSchema.ToString(), StringComparison.Ordinal);
+            Assert.Contains("through_doors (optional)", genSchema.ToString(), StringComparison.Ordinal);
+        }
+
+        using (StringWriter stepsSchema = new())
+        {
+            Assert.Equal(TalesCli.Ok, TalesCli.Run(["schema", "gen-steps"], stepsSchema, Rules.RepositoryRoot));
+            Assert.Contains("cell.sightline", stepsSchema.ToString(), StringComparison.Ordinal);
+            Assert.Contains("cell.los.<feature>", stepsSchema.ToString(), StringComparison.Ordinal);
+        }
+
+        // Direct canvas LOS and cardinal sightline geometry checks (walls, doors, and region walls).
+        GenTerrain rock = new("rock", '#', true, 0);
+        GenTerrain floor = new("floor", '.', false, 1);
+        GenCanvas probe = new(7, 3, [rock, floor]) { RegionWalls = true };
+        for (int x = 0; x < 7; x++)
+        {
+            probe.SetTerrain(x, 1, floor);
+            probe.SetRegion(x, 1, x < 5 ? 1 : 2);
+        }
+
+        probe.AddFeature("entry", 0, 1);
+        // Open 5-cell corridor [0..4, 1]; unmarked region boundary between [4,1] (reg 1) and [5,1] (reg 2) acts as a wall.
+        Assert.Equal(4, probe.Sightline(0, 1));
+        Assert.Equal(2, probe.Sightline(2, 1));
+        Assert.True(probe.HasLineOfSightTo("entry", 4, 1));
+        Assert.False(probe.HasLineOfSightTo("entry", 5, 1));
+
+        // Marking a door between [2,1] and [3,1] blocks sight and shortens sightline to 2.
+        probe.MarkEdge(2, 1, 3, 1, GenEdge.Door);
+        Assert.Equal(2, probe.Sightline(0, 1));
+        Assert.True(probe.HasLineOfSightTo("entry", 2, 1));
+        Assert.False(probe.HasLineOfSightTo("entry", 3, 1));
+
+        // Lock-and-key + ranged-encounter generator: 20 seeds via `tales gen sample --seeds 1..20 --check`.
+        using TempModules modules = new();
+        modules.Module("garrison-rules", "ruleset");
+        modules.Write("garrison-rules/defs.json", """
+            [
+              { "type": "currency", "id": "gold", "name": "Gold" },
+              { "type": "item", "id": "brass_key", "name": "Brass Key", "kind": "gear", "cost": 1, "currency": "gold", "weight": 0.1 }
+            ]
+            """);
+        modules.Module("garrison-art", "assets");
+        string modDir = modules.Manifest("garrison", $$"""
+            {
+              "format": 1,
+              "id": "garrison",
+              "kind": "extension",
+              "version": "0.1.0",
+              "title": "Garrison",
+              "requires": [{{TempModules.Require("garrison-rules", "*")}}, {{TempModules.Require("garrison-art", "*")}}],
+              "provenance": "Test fixture."
+            }
+            """);
+        modules.Write("garrison/garrison.json", $$"""
+            {
+              "type": "generator",
+              "id": "garrison",
+              "size": [22, 16],
+              {{Terrain}},
+              "attempts": 40,
+              "layers": [
+                { "id": "rooms", "step": "rooms", "count": 6, "width": [3, 5], "height": [3, 5], "terrain": "floor", "feature": "room" },
+                { "id": "halls", "step": "connect", "terrain": "floor", "loops": 0.2, "doors": 0.35, "door_fields": { "locked": true, "key": "garrison-rules:brass_key" } },
+                { "id": "entry", "step": "place", "feature": "entry" },
+                { "id": "exit", "step": "place", "feature": "exit", "pick": "best", "weight": "cell.distance.entry" },
+                { "id": "key", "step": "place", "feature": "key", "where": "cell.distance.entry >= 2" },
+                { "id": "ranged_foe", "step": "place", "feature": "ranged_foe", "count": 3, "spacing": 3, "where": "cell.los.entry == 0 and cell.sightline >= 2", "weight": "cell.sightline" }
+              ],
+              "require": [
+                { "connected": ["entry", "exit"] },
+                { "connected": ["entry", "key"], "avoid_locked_doors": true, "message": "key must lie on the entry side of locked doors" }
+              ],
+              "emit": {
+                "view": "first_person",
+                "entries": { "in": "entry" }
+              }
+            }
+            """);
+
+        using (StringWriter sampleOut = new())
+        {
+            int code = TalesCli.Run(["gen", "sample", "garrison", "--module", modDir, "--modules", modules.Root, "--seeds", "1..20", "--check"], sampleOut, modules.Root);
+            Assert.True(code == TalesCli.Ok, sampleOut.ToString());
+        }
+
+        // Verify every single seed 1..20 directly: key reachable without locked doors, zero foes in entry LOS, sightline >= 2.
+        ModuleSet loaded = ModuleLoader.Load(modDir, [modules.Root]);
+        Assert.Empty(loaded.Diagnostics);
+        Definition generator = loaded.Rules!.Find(DefinitionTypes.Generator, "garrison", out _)!;
+        for (ulong seed = 1; seed <= 20; seed++)
+        {
+            GenResult result = GeneratorRunner.Run(loaded.Rules, new GenRequest(generator, seed), DeterministicRandom.Shared);
+            GenCanvas canvas = result.Canvas;
+            GenFeature entry = canvas.Features.Single(f => f.Kind == "entry");
+            GenFeature key = canvas.Features.Single(f => f.Kind == "key");
+            List<GenFeature> foes = canvas.Features.Where(f => f.Kind == "ranged_foe").ToList();
+            Assert.Equal(3, foes.Count);
+            foreach (GenFeature foe in foes)
+            {
+                Assert.False(canvas.HasLineOfSightTo("entry", foe.X, foe.Y), $"Seed {seed}: ranged_foe at ({foe.X},{foe.Y}) is in LOS of entry ({entry.X},{entry.Y}).");
+                Assert.True(canvas.Sightline(foe.X, foe.Y) >= 2, $"Seed {seed}: ranged_foe sightline < 2.");
+            }
+
+            // BFS without crossing locked doors must reach key from entry.
+            HashSet<(int, int)> seen = [(entry.X, entry.Y)];
+            Queue<(int X, int Y)> queue = new([(entry.X, entry.Y)]);
+            while (queue.Count > 0)
+            {
+                (int cx, int cy) = queue.Dequeue();
+                foreach ((int nx, int ny) in canvas.Orthogonal(cx, cy))
+                {
+                    if (!canvas.Passable(nx, ny) || seen.Contains((nx, ny)))
+                    {
+                        continue;
+                    }
+
+                    GenEdge? edge = canvas.EdgeBetween(cx, cy, nx, ny);
+                    if (edge == GenEdge.Wall || (edge is null && canvas.RegionAt(cx, cy) != canvas.RegionAt(nx, ny)))
+                    {
+                        continue;
+                    }
+
+                    if (edge == GenEdge.Door && canvas.EdgeFieldsBetween(cx, cy, nx, ny) is not null)
+                    {
+                        continue;
+                    }
+
+                    seen.Add((nx, ny));
+                    queue.Enqueue((nx, ny));
+                }
+            }
+
+            Assert.Contains((key.X, key.Y), seen);
+        }
+
+        // Impossible lock check (every door locked, key behind it) fails cleanly with a clear diagnostic,
+        // and through_doors: false also rejects crossing an unlocked door.
+        modules.Write("garrison/blocked.json", $$"""
+            {
+              "type": "generator",
+              "id": "blocked",
+              "size": [12, 7],
+              {{Terrain}},
+              "attempts": 2,
+              "layers": [
+                { "id": "r1", "step": "fill", "terrain": "floor", "where": "cell.x >= 1 and cell.x <= 3 and cell.y >= 1 and cell.y <= 5" },
+                { "id": "r2", "step": "fill", "terrain": "floor", "where": "cell.x >= 8 and cell.x <= 10 and cell.y >= 1 and cell.y <= 5" },
+                { "id": "regs", "step": "regions" },
+                { "id": "conn", "step": "connect", "terrain": "floor", "doors": 1, "door_fields": { "locked": true, "key": "garrison-rules:brass_key" } },
+                { "id": "entry", "step": "place", "feature": "entry", "where": "cell.x == 2 and cell.y == 3" },
+                { "id": "key", "step": "place", "feature": "key", "where": "cell.x == 9 and cell.y == 3" }
+              ],
+              "require": [
+                { "connected": ["entry", "key"], "avoid_locked_doors": true }
+              ],
+              "emit": { "view": "first_person" }
+            }
+            """);
+        modules.Write("garrison/no_doors.json", $$"""
+            {
+              "type": "generator",
+              "id": "no_doors",
+              "size": [12, 7],
+              {{Terrain}},
+              "attempts": 2,
+              "layers": [
+                { "id": "r1", "step": "fill", "terrain": "floor", "where": "cell.x >= 1 and cell.x <= 3 and cell.y >= 1 and cell.y <= 5" },
+                { "id": "r2", "step": "fill", "terrain": "floor", "where": "cell.x >= 8 and cell.x <= 10 and cell.y >= 1 and cell.y <= 5" },
+                { "id": "regs", "step": "regions" },
+                { "id": "conn", "step": "connect", "terrain": "floor", "doors": 1 },
+                { "id": "entry", "step": "place", "feature": "entry", "where": "cell.x == 2 and cell.y == 3" },
+                { "id": "key", "step": "place", "feature": "key", "where": "cell.x == 9 and cell.y == 3" }
+              ],
+              "require": [
+                { "connected": ["entry", "key"], "through_doors": false }
+              ],
+              "emit": { "view": "first_person" }
+            }
+            """);
+        modules.Write("garrison/unlocked_ok.json", $$"""
+            {
+              "type": "generator",
+              "id": "unlocked_ok",
+              "size": [12, 7],
+              {{Terrain}},
+              "attempts": 2,
+              "layers": [
+                { "id": "r1", "step": "fill", "terrain": "floor", "where": "cell.x >= 1 and cell.x <= 3 and cell.y >= 1 and cell.y <= 5" },
+                { "id": "r2", "step": "fill", "terrain": "floor", "where": "cell.x >= 8 and cell.x <= 10 and cell.y >= 1 and cell.y <= 5" },
+                { "id": "regs", "step": "regions" },
+                { "id": "conn", "step": "connect", "terrain": "floor", "doors": 1 },
+                { "id": "entry", "step": "place", "feature": "entry", "where": "cell.x == 2 and cell.y == 3" },
+                { "id": "key", "step": "place", "feature": "key", "where": "cell.x == 9 and cell.y == 3" }
+              ],
+              "require": [
+                { "connected": ["entry", "key"], "avoid_locked_doors": true }
+              ],
+              "emit": { "view": "first_person" }
+            }
+            """);
+        ModuleSet checkedSet = ModuleLoader.Load(modDir, [modules.Root]);
+        Assert.Empty(checkedSet.Diagnostics);
+        RuleFailure blockedFail = Assert.Throws<RuleFailure>(() =>
+            GeneratorRunner.Run(checkedSet.Rules!, new GenRequest(checkedSet.Rules!.Find(DefinitionTypes.Generator, "blocked", out _)!, 1), DeterministicRandom.Shared));
+        Assert.Contains("without crossing a locked door", blockedFail.Diagnostic.Message, StringComparison.Ordinal);
+
+        RuleFailure doorFail = Assert.Throws<RuleFailure>(() =>
+            GeneratorRunner.Run(checkedSet.Rules!, new GenRequest(checkedSet.Rules!.Find(DefinitionTypes.Generator, "no_doors", out _)!, 1), DeterministicRandom.Shared));
+        Assert.Contains("without crossing a door", doorFail.Diagnostic.Message, StringComparison.Ordinal);
+
+        // Unlocked door passes avoid_locked_doors: true.
+        GenResult ok = GeneratorRunner.Run(checkedSet.Rules!, new GenRequest(checkedSet.Rules!.Find(DefinitionTypes.Generator, "unlocked_ok", out _)!, 1), DeterministicRandom.Shared);
+        Assert.NotNull(ok.Canvas);
+
+        // Validation rejects avoid_locked_doors / through_doors on a holds check.
+        modules.Write("garrison/bad_require.json", $$"""
+            {
+              "type": "generator",
+              "id": "bad_require",
+              "size": [8, 8],
+              {{Terrain}},
+              "layers": [{ "id": "open", "step": "fill", "terrain": "floor" }],
+              "require": [{ "holds": "gen.width > 0", "avoid_locked_doors": true }],
+              "emit": { "view": "first_person" }
+            }
+            """);
+        ModuleSet invalid = ModuleLoader.Load(modDir, [modules.Root]);
+        Assert.Contains(invalid.Diagnostics, d => d.Rule == "generator.require" && d.Message.Contains("apply only to a \"connected\" check", StringComparison.Ordinal));
     }
 }

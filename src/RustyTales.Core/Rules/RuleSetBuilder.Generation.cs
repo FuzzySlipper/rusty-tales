@@ -169,6 +169,11 @@ public sealed partial class RuleSetBuilder
                     Error(generator, "generator.require", at, "Each check gives exactly one of \"connected\" or \"holds\".");
                 }
 
+                if (!connected && (check.TryGetProperty("avoid_locked_doors", out _) || check.TryGetProperty("through_doors", out _)))
+                {
+                    Error(generator, "generator.require", at, "\"avoid_locked_doors\" and \"through_doors\" apply only to a \"connected\" check.");
+                }
+
                 if (connected)
                 {
                     if (kinds.GetArrayLength() == 0)

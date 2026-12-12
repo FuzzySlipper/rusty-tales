@@ -64,11 +64,15 @@ public sealed class GenCanvas : IGridTopology
         _features = [.. other._features];
         _locked = (bool[])other._locked.Clone();
         NextRegion = other.NextRegion;
+        RegionWalls = other.RegionWalls;
     }
 
     public int Width { get; }
 
     public int Height { get; }
+
+    /// <summary>Whether unmarked boundaries between passable cells of different regions act as walls (true for first-person areas).</summary>
+    public bool RegionWalls { get; set; }
 
     public IReadOnlyList<GenTerrain> Terrains { get; }
 
@@ -349,9 +353,83 @@ public sealed class GenCanvas : IGridTopology
         return new CellTraits(!terrain.Solid, 1, terrain.Solid, EdgeIsDoorAround(cell), terrain.Name);
     }
 
+    /// <summary>Whether this passable cell has unobstructed line of sight to any placed feature of <paramref name="kind"/>.</summary>
+    public bool HasLineOfSightTo(string kind, int x, int y)
+    {
+        if (!InBounds(x, y) || !Passable(x, y))
+        {
+            return false;
+        }
+
+        GridCell origin = new(x, y);
+        foreach (GenFeature feature in _features)
+        {
+            if (feature.Kind == kind && Passable(feature.X, feature.Y) && GridSearch.CanSee(this, origin, new GridCell(feature.X, feature.Y)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The longest unobstructed cardinal sightline in cells from (<paramref name="x"/>, <paramref name="y"/>); 0 for a solid cell or one boxed in on every side.</summary>
+    public int Sightline(int x, int y)
+    {
+        if (!InBounds(x, y) || !Passable(x, y))
+        {
+            return 0;
+        }
+
+        int longest = 0;
+        foreach ((int dx, int dy) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
+        {
+            int steps = 0;
+            int cx = x;
+            int cy = y;
+            while (true)
+            {
+                int nx = cx + dx;
+                int ny = cy + dy;
+                if (!InBounds(nx, ny) || !Passable(nx, ny) || BlocksSightBetween(new GridCell(cx, cy), new GridCell(nx, ny)))
+                {
+                    break;
+                }
+
+                steps++;
+                (cx, cy) = (nx, ny);
+            }
+
+            if (steps > longest)
+            {
+                longest = steps;
+            }
+        }
+
+        return longest;
+    }
+
     public bool CanStep(GridCell from, GridCell to) => Passable(from.X, from.Y) && Passable(to.X, to.Y);
 
-    public bool BlocksSightBetween(GridCell from, GridCell to) => false;
+    public bool BlocksSightBetween(GridCell from, GridCell to)
+    {
+        if (!InBounds(from.X, from.Y) || !InBounds(to.X, to.Y) || Math.Abs(from.X - to.X) + Math.Abs(from.Y - to.Y) != 1)
+        {
+            return true;
+        }
+
+        if (!Passable(from.X, from.Y) || !Passable(to.X, to.Y))
+        {
+            return true;
+        }
+
+        return EdgeBetween(from.X, from.Y, to.X, to.Y) switch
+        {
+            GenEdge.Open => false,
+            GenEdge.Wall or GenEdge.Door => true,
+            _ => RegionWalls && RegionAt(from.X, from.Y) != RegionAt(to.X, to.Y),
+        };
+    }
 
     private bool EdgeIsDoorAround(GridCell cell) =>
         Orthogonal(cell.X, cell.Y).Any(next => EdgeBetween(cell.X, cell.Y, next.X, next.Y) == GenEdge.Door);

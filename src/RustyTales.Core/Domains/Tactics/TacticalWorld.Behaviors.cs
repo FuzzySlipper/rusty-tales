@@ -54,6 +54,44 @@ internal sealed partial class TacticalWorld
 
             Decide(body, behavior, mind, foes);
             Do(body, behavior.States[mind.State], mind, foes);
+            mind.Heard = false;
+        }
+    }
+
+    /// <summary>Propagates a loud action's noise from <paramref name="source"/> to non-allied bodies with a behavior within <paramref name="radius"/> (or their passive hearing).</summary>
+    internal void EmitNoise(TacticalBody source, int radius)
+    {
+        if (radius <= 0)
+        {
+            return;
+        }
+
+        BodyPlacement sourcePlacement = PlacementOf(source);
+        if (sourcePlacement.Faction == "neutral")
+        {
+            return;
+        }
+
+        foreach (TacticalBody listener in _bodies.Values)
+        {
+            if (listener == source || PlacementOf(listener).Faction == sourcePlacement.Faction || BehaviorOf(listener) is not TacticalBehavior behavior)
+            {
+                continue;
+            }
+
+            int reach = Math.Max(radius, behavior.Hearing);
+            if (Steps(listener, (source.X, source.Y)) > reach)
+            {
+                continue;
+            }
+
+            BehaviorMind mind = listener.Mind ??= new BehaviorMind { State = behavior.Start, SinceMs = NowMs, NextMs = NowMs };
+            mind.Heard = true;
+            mind.HeardMs = NowMs;
+            if (Look(listener, behavior).Count == 0)
+            {
+                (mind.Target, mind.Seen, mind.SeenMs, mind.Searched) = (source.Id, (source.X, source.Y), NowMs, false);
+            }
         }
     }
 
@@ -106,7 +144,9 @@ internal sealed partial class TacticalWorld
                 (long)values["since_seen_ms"].Number,
                 (int)values["distance"].Number,
                 mind.Target,
-                foes);
+                foes,
+                mind.Heard,
+                (long)values["since_heard_ms"].Number);
             bool byWhen = !transition.HasWhen || _context.Runner.BehaviorValue(behavior.Definition, $"{path}.when", values, _context.Dice).Boolean;
             bool holds = _context.Rules.Domains.Ask(TacticsHooks.BehaviorGuard, _context, new BehaviorGuardQuery(at, byWhen))?.Holds ?? byWhen;
             if (!holds)
@@ -144,6 +184,8 @@ internal sealed partial class TacticalWorld
             ["state_ms"] = Value.Of(NowMs - mind.SinceMs),
             ["since_seen_ms"] = Value.Of(mind.SeenMs is long seen ? NowMs - seen : -1),
             ["at_last_seen"] = Value.Of(mind.Seen == (body.X, body.Y) ? 1 : 0),
+            ["heard"] = Value.Of(mind.Heard ? 1 : 0),
+            ["since_heard_ms"] = Value.Of(mind.HeardMs is long heard ? NowMs - heard : -1),
         };
         foreach ((string name, decimal value) in behavior.Parameters)
         {
@@ -415,7 +457,7 @@ internal sealed partial class TacticalWorld
 
             BehaviorMind mind = body.Mind ?? new BehaviorMind { State = behavior.Start, SinceMs = NowMs, NextMs = NowMs };
             string? targetName = mind.Target is string target && Body(target) is TacticalBody after ? PlacementOf(after).Name : null;
-            entries.Add(new BehaviorsFact.Entry(body.Id, PlacementOf(body).Name, behavior.Definition.QualifiedId, mind.State, mind.SinceMs, mind.Target, targetName, mind.Seen?.X, mind.Seen?.Y, mind.SeenMs, mind.Searched));
+            entries.Add(new BehaviorsFact.Entry(body.Id, PlacementOf(body).Name, behavior.Definition.QualifiedId, mind.State, mind.SinceMs, mind.Target, targetName, mind.Seen?.X, mind.Seen?.Y, mind.SeenMs, mind.Searched, mind.HeardMs));
         }
 
         return new BehaviorsFact(Area.QualifiedId, NowMs, entries);

@@ -377,6 +377,17 @@ internal sealed partial class TacticalWorld
         return Math.Max(0, (long)decimal.Round(value, MidpointRounding.AwayFromZero));
     }
 
+    private int NoiseRadius(TimedAction action, Actor actor, ItemCopy? item)
+    {
+        if (!action.Definition.Json.TryGetProperty("noise", out _))
+        {
+            return 0;
+        }
+
+        decimal value = _context.Runner.TacticalValue(action.Definition, "$.noise", SelfOf(actor), item, _context.Dice).Number;
+        return Math.Max(0, (int)decimal.Round(value, MidpointRounding.AwayFromZero));
+    }
+
     /// <summary>
     /// Whether starting <paramref name="action"/> cuts <paramref name="running"/> short: the data
     /// rule (the phase is interruptible and the action interrupts it), as the interrupt hooks
@@ -489,6 +500,15 @@ internal sealed partial class TacticalWorld
             if (!Over && _bodies.ContainsKey(actor.Body.Id) && ReferenceEquals(state.Action, entered))
             {
                 FormationEffect(actor, action);
+            }
+
+            if (!Over && _bodies.ContainsKey(actor.Body.Id) && ReferenceEquals(state.Action, entered))
+            {
+                int noise = NoiseRadius(action, actor, item);
+                if (noise > 0)
+                {
+                    EmitNoise(actor.Body, noise);
+                }
             }
         }
     }

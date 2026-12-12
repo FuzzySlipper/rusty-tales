@@ -226,6 +226,183 @@ public sealed class TacticsBehaviorTests
         Assert.Contains("tactics.behavior_guard(", scripts, StringComparison.Ordinal);
         Assert.Contains("tactics.behavior_score(", scripts, StringComparison.Ordinal);
         Assert.Contains("TacticalFoe {", scripts, StringComparison.Ordinal);
+        Assert.Contains("noise (optional)", Schema("timed_action"), StringComparison.Ordinal);
+        Assert.Contains("behavior.heard", behavior, StringComparison.Ordinal);
+        Assert.Contains("behavior.since_heard_ms", behavior, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ALoudTimedActionAlertsAPatrollingEnemyBeyondSightAndPassiveHearing()
+    {
+        using TempModules scratch = new();
+        scratch.Module("noise-rules", "ruleset");
+        scratch.Write("noise-rules/defs.json", """
+        [
+          { "type": "attribute", "id": "str", "name": "Strength", "min": 3, "max": 18, "default": 10 },
+          { "type": "currency", "id": "gold", "name": "Gold" },
+          { "type": "economy", "id": "standard", "sell_fraction": 0.5 },
+          { "type": "track", "id": "hp", "name": "HP", "from_levels": true },
+          { "type": "class", "id": "rifleman", "name": "Rifleman", "levels": [{ "xp": 0, "hp": "10" }] },
+          { "type": "character-creation", "id": "c", "name": "C", "attributes": ["str"], "attribute_roll": "10", "assignment": "in-order" },
+          { "type": "combat", "id": "skirmish", "name": "Skirmish", "round_seconds": 6, "track": "hp", "budget": [{ "id": "action", "per_turn": 1 }], "initiative": "1d6", "initiative_by": "creature", "initiative_order": "highest-first", "initiative_each": "combat", "defeated": "self.hp <= 0" },
+          { "type": "monster", "id": "guard", "name": "Guard", "tracks": { "hp": "10" }, "actions": [], "xp": 10 },
+          {
+            "type": "timed_action",
+            "id": "whisper",
+            "name": "Whisper",
+            "windup_ms": "100",
+            "effect_ms": "50",
+            "recovery_ms": "50"
+          },
+          {
+            "type": "timed_action",
+            "id": "volley",
+            "name": "Volley",
+            "windup_ms": "100",
+            "effect_ms": "50",
+            "recovery_ms": "50",
+            "noise": 9
+          },
+          {
+            "type": "body",
+            "id": "squad",
+            "name": "Squad",
+            "faction": "party",
+            "step_ms": 300,
+            "turn_ms": 100,
+            "actions": ["whisper", "volley"]
+          },
+          {
+            "type": "body",
+            "id": "sentry",
+            "name": "Sentry",
+            "faction": "foe",
+            "step_ms": 300,
+            "turn_ms": 100,
+            "actions": []
+          },
+          {
+            "type": "tactical_behavior",
+            "id": "corridor_patrol",
+            "name": "Corridor Patrol",
+            "think_ms": 200,
+            "sight": 3,
+            "hearing": 2,
+            "view": "front",
+            "start": "patrol",
+            "states": {
+              "patrol": {
+                "do": "patrol",
+                "to": [
+                  { "state": "alert", "when": "behavior.foes_seen > 0 or behavior.heard > 0" }
+                ]
+              },
+              "alert": {
+                "do": "alert",
+                "to": [
+                  { "state": "search", "when": "behavior.state_ms >= 200" }
+                ]
+              },
+              "search": {
+                "do": "search",
+                "to": [
+                  { "state": "patrol", "when": "behavior.state_ms >= 5000" }
+                ]
+              }
+            }
+          }
+        ]
+        """);
+
+        scratch.Module("noise-art", "assets");
+        string campDir = scratch.Manifest("noise-camp", $$"""
+        {
+          "format": 1,
+          "id": "noise-camp",
+          "kind": "campaign",
+          "version": "0.1.0",
+          "title": "Noise Campaign",
+          "requires": [{{TempModules.Require("noise-rules", "*")}}, {{TempModules.Require("noise-art", "*")}}],
+          "provenance": "Test fixture."
+        }
+        """);
+        scratch.Write("noise-camp/defs.json", """
+        [
+          {
+            "type": "npc",
+            "id": "ada",
+            "character": {
+              "name": "Ada",
+              "creation": "noise-rules:c",
+              "levels": [{ "class": "noise-rules:rifleman", "gain": 10 }],
+              "experience": 0,
+              "attributes": { "str": 12 },
+              "tracks": { "hp": { "current": 10, "max": 10 } },
+              "balances": {},
+              "equipment": [],
+              "conditions": []
+            }
+          },
+          {
+            "type": "area",
+            "id": "hall",
+            "name": "Garrison Hall",
+            "clock": { "mode": "real_time" },
+            "map": [
+              "+--+--+--+--+--+--+--+--+--+--+",
+              "|                             |",
+              "+--+--+--+--+--+--+--+--+--+--+"
+            ],
+            "entries": { "in": { "at": [0, 0], "facing": "east" } }
+          },
+          {
+            "type": "tactics",
+            "id": "hall",
+            "area": "hall",
+            "bodies": [
+              { "id": "party", "body": "noise-rules:squad", "party": true },
+              { "id": "patrol", "body": "noise-rules:sentry", "name": "Hall Sentry", "at": [7, 0], "facing": "east", "route": [[7, 0], [8, 0]], "behavior": "noise-rules:corridor_patrol", "members": [{ "id": "g1", "monster": "noise-rules:guard", "name": "Guard" }] }
+            ]
+          },
+          {
+            "type": "campaign",
+            "id": "main",
+            "name": "Noise Test",
+            "start": { "area": "hall", "entry": "in" },
+            "party": { "min": 1, "max": 1 },
+            "starting_party": ["ada"]
+          }
+        ]
+        """);
+
+        using StringWriter validateOut = new();
+        Assert.True(TalesCli.Run(["module", "validate", campDir, "--modules", scratch.Root], validateOut, scratch.Root) == TalesCli.Ok, validateOut.ToString());
+
+        string quietScript = Path.Combine(scratch.Root, "quiet.script");
+        File.WriteAllLines(quietScript, ["wait 600ms", "act whisper Ada", "wait 600ms", "behaviors"]);
+        string quietOut = CliTranscript.Run(scratch.Root, ["play", "--campaign", campDir, "--modules", scratch.Root, "--seed", "1", "--script", quietScript]);
+        Assert.DoesNotContain("goes from patrol to alert", quietOut, StringComparison.Ordinal);
+        Assert.Contains("Hall Sentry (patrol): patrol", quietOut, StringComparison.Ordinal);
+
+        string loudScript = Path.Combine(scratch.Root, "loud.script");
+        File.WriteAllLines(loudScript, ["wait 600ms", "act volley Ada", "wait 1600ms", "behaviors", "bodies"]);
+        string loudOut = CliTranscript.Run(scratch.Root, ["play", "--campaign", campDir, "--modules", scratch.Root, "--seed", "1", "--script", loudScript]);
+        Assert.Contains("Hall Sentry goes from patrol to alert", loudOut, StringComparison.Ordinal);
+        Assert.Contains("Hall Sentry goes from alert to search", loudOut, StringComparison.Ordinal);
+        Assert.Contains("last heard a noise at", loudOut, StringComparison.Ordinal);
+        // Sentry moves west toward the party's shot at [0, 0].
+        Assert.Contains("Hall Sentry steps from [7, 0] to [6, 0]", loudOut, StringComparison.Ordinal);
+
+        // Saving between the loud effect (t=700ms) and the sentry's next think (t=800ms) preserves heard state.
+        string split1 = Path.Combine(scratch.Root, "split1.script");
+        string split2 = Path.Combine(scratch.Root, "split2.script");
+        File.WriteAllLines(split1, ["wait 600ms", "act volley Ada", "wait 100ms"]);
+        File.WriteAllLines(split2, ["wait 1500ms", "behaviors"]);
+        CliTranscript.Run(scratch.Root, ["play", "--campaign", campDir, "--modules", scratch.Root, "--seed", "1", "--script", split1, "--save", "mid-noise.json"]);
+        Assert.Contains("\"heard\": true", File.ReadAllText(Path.Combine(scratch.Root, "mid-noise.json")), StringComparison.Ordinal);
+        string resumedOut = CliTranscript.Run(scratch.Root, ["play", "--campaign", campDir, "--modules", scratch.Root, "--load", "mid-noise.json", "--script", split2]);
+        Assert.Contains("Hall Sentry goes from patrol to alert", resumedOut, StringComparison.Ordinal);
+        Assert.Contains("Hall Sentry goes from alert to search", resumedOut, StringComparison.Ordinal);
     }
 
     private static string Schema(string topic)

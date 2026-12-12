@@ -112,7 +112,7 @@ internal static class SchemaCommand
             return Shapes(output, "steps", DefinitionReader.GeneratorSteps(domains), GenerationTypes.LayerFields, [
                 "A generator's \"layers\" run in order on its canvas. Each is { \"id\", \"step\": <name>, ...fields }.",
                 "Whole-canvas fields read gen (gen.width, gen.height, gen.param.<p>, gen.count.<feature>, gen.cells.<terrain>);",
-                "per-cell fields (where, chance, weight) also read cell (cell.x, cell.is.<terrain>, cell.value.<channel>, ...).",
+                "per-cell fields (where, chance, weight) also read cell (cell.x, cell.y, cell.terrain, cell.feature, cell.region, cell.region_size, cell.border, cell.locked, cell.sightline, cell.is.<terrain>, cell.near.<terrain>, cell.value.<channel>, cell.distance.<feature>, cell.los.<feature>).",
                 "Every layer has these fields besides its step's own:",
             ]);
         }

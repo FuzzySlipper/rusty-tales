@@ -300,7 +300,9 @@ public static class TacticsHooks
         new("now_ms", ExprType.Number, "The game time now, in milliseconds."),
         new("state_ms", ExprType.Number, "How long it has been in its state."),
         new("since_seen_ms", ExprType.Number, "How long since it last saw a foe (-1: never)."),
-        new("distance", ExprType.Number, "Steps to the foe it is after, or to where it last saw one (-1: none)."),
+        new("heard", ExprType.Boolean, "Whether it heard a loud action since it last thought."),
+        new("since_heard_ms", ExprType.Number, "How long since it last heard a loud action (-1: never)."),
+        new("distance", ExprType.Number, "Steps to the foe it is after, or to where it last saw or heard one (-1: none)."),
         new("target", ExprType.Text, "The foe it is after (empty: none)."),
         ScriptField.RecordOf("foes", Foe, "The foes it sees now, nearest first (then by ID).", list: true),
     ];
@@ -316,6 +318,8 @@ public static class TacticsHooks
         ("now_ms", ScriptArg.Of(at.NowMs)),
         ("state_ms", ScriptArg.Of(at.StateMs)),
         ("since_seen_ms", ScriptArg.Of(at.SinceSeenMs)),
+        ("heard", ScriptArg.Of(at.Heard)),
+        ("since_heard_ms", ScriptArg.Of(at.SinceHeardMs)),
         ("distance", ScriptArg.Of(at.Distance)),
         ("target", ScriptArg.Of(at.Target ?? "")),
         ("foes", ScriptArg.Records(at.Foes.Select(foe => (IReadOnlyList<(string, ScriptArg)>)
@@ -389,7 +393,7 @@ public sealed record BehaviorFoe(string Body, string Name, string Faction, int X
 /// </summary>
 /// <param name="SinceSeenMs">How long since it last saw a foe; -1 when it never has.</param>
 /// <param name="Distance">Steps to its target, or to where it last saw one; -1 when it has none.</param>
-public sealed record BehaviorMoment(string Area, string Body, string Behavior, string State, string To, int Transition, long NowMs, long StateMs, long SinceSeenMs, int Distance, string? Target, IReadOnlyList<BehaviorFoe> Foes);
+public sealed record BehaviorMoment(string Area, string Body, string Behavior, string State, string To, int Transition, long NowMs, long StateMs, long SinceSeenMs, int Distance, string? Target, IReadOnlyList<BehaviorFoe> Foes, bool Heard = false, long SinceHeardMs = -1);
 
 /// <summary>Whether the transition in <paramref name="At"/> holds; <paramref name="ByData"/> is its when.</summary>
 public sealed record BehaviorGuardQuery(BehaviorMoment At, bool ByData);

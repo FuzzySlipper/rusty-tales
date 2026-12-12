@@ -48,10 +48,12 @@ public sealed class GenScope(GenCanvas canvas, IReadOnlyDictionary<string, decim
             ("region_size", null) => Value.Of(canvas.RegionSize(x, y)),
             ("locked", null) => Value.Of(canvas.IsLocked(x, y)),
             ("border", null) => Value.Of(Math.Min(Math.Min(x, y), Math.Min(canvas.Width - 1 - x, canvas.Height - 1 - y))),
+            ("sightline", null) => Value.Of(canvas.Sightline(x, y)),
             ("is", string terrain) => Value.Of(canvas.TerrainAt(x, y) == Terrain(terrain, path)),
             ("near", string terrain) => Value.Of(canvas.Near(x, y, Terrain(terrain, path))),
             ("value", string channel) => Value.Of(Fixed.ToDecimal(canvas.ChannelAt(channel, x, y))),
             ("distance", string feature) => Value.Of(canvas.DistanceTo(feature, x, y)),
+            ("los", string feature) => Value.Of(canvas.HasLineOfSightTo(feature, x, y) ? 1 : 0),
             _ => throw new ExpressionException($"cell.{path.Name} is not something a canvas cell gives.", path.Column),
         };
     }

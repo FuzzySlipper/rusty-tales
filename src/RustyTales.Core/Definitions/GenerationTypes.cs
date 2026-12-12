@@ -157,12 +157,12 @@ public static class GenerationTypes
         [
             new("feature", new TextKind(), true, $"The feature ({DefinitionIds.FormatDescription}), such as \"entry\" or \"exit\"."),
             new("count", LayerNumber, false, "How many to place (default 1)."),
-            new("weight", CellNumber, false, "How likely each candidate cell is, for example \"cell.distance.entry\" (default 1); cells weighing 0 or less are never picked."),
+            new("weight", CellNumber, false, "How likely each candidate cell is, for example \"cell.distance.entry\" or \"cell.sightline\" (default 1); cells weighing 0 or less are never picked."),
             new("pick", new EnumKind(["weighted", "best"]), false, "\"weighted\" draws by weight (the default); \"best\" takes the heaviest cell, breaking ties at random."),
             new("spacing", new IntegerKind(), false, "Least distance in cells from any other feature of this kind."),
             new("terrain", new TextKind(), false, "Terrain to set where a feature is placed."),
             FeatureFields,
-            new("where", CellBoolean, false, "Narrows the candidates, passable cells holding no feature; without it, every one of them."),
+            new("where", CellBoolean, false, "Narrows the candidates, passable cells holding no feature (for example \"cell.los.entry == 0\"); without it, every one of them."),
         ],
         """{ "id": "exit", "step": "place", "feature": "exit", "pick": "best", "weight": "cell.distance.entry" }""");
 

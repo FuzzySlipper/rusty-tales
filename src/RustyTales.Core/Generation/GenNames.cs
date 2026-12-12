@@ -78,10 +78,10 @@ public sealed record GenNames(IReadOnlySet<string> Terrains, IReadOnlySet<string
         {
             return path.Name switch
             {
-                "x" or "y" or "region" or "region_size" or "border" => ExprType.Number,
+                "x" or "y" or "region" or "region_size" or "border" or "sightline" => ExprType.Number,
                 "terrain" or "feature" => ExprType.Text,
                 "locked" => ExprType.Boolean,
-                _ => throw new ExpressionException($"'cell.{path.Name}' is not something a canvas cell gives. Read cell.x, cell.y, cell.terrain, cell.feature, cell.region, cell.region_size, cell.border, cell.locked, cell.is.<terrain>, cell.near.<terrain>, cell.value.<channel> or cell.distance.<feature>.", path.Column),
+                _ => throw new ExpressionException($"'cell.{path.Name}' is not something a canvas cell gives. Read cell.x, cell.y, cell.terrain, cell.feature, cell.region, cell.region_size, cell.border, cell.locked, cell.sightline, cell.is.<terrain>, cell.near.<terrain>, cell.value.<channel>, cell.distance.<feature> or cell.los.<feature>.", path.Column),
             };
         }
 
@@ -99,8 +99,11 @@ public sealed record GenNames(IReadOnlySet<string> Terrains, IReadOnlySet<string
             case "distance":
                 Feature(path.Key, path.Column);
                 return ExprType.Number;
+            case "los":
+                Feature(path.Key, path.Column);
+                return ExprType.Number;
             default:
-                throw new ExpressionException($"'cell.{path.Name}.{path.Key}' is not something a canvas cell gives. Read cell.is.<terrain>, cell.near.<terrain>, cell.value.<channel> or cell.distance.<feature>.", path.Column);
+                throw new ExpressionException($"'cell.{path.Name}.{path.Key}' is not something a canvas cell gives. Read cell.is.<terrain>, cell.near.<terrain>, cell.value.<channel>, cell.distance.<feature> or cell.los.<feature>.", path.Column);
         }
     }
 

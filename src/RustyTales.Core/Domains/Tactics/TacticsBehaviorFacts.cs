@@ -31,6 +31,7 @@ public sealed record BehaviorsFact(string Area, long AtMs, IReadOnlyList<Behavio
             seen = entry.SeenX is int x ? new[] { x, entry.SeenY!.Value } : null,
             seen_ms = entry.SeenMs,
             searched = entry.Searched,
+            heard_ms = entry.HeardMs,
         }),
     });
 
@@ -46,11 +47,12 @@ public sealed record BehaviorsFact(string Area, long AtMs, IReadOnlyList<Behavio
         {
             string after = entry.TargetName is null ? "" : $", after {entry.TargetName}";
             string seen = entry.SeenX is int x ? $", last saw a foe at [{x}, {entry.SeenY}] at {entry.SeenMs} ms{(entry.Searched ? " (searched there)" : "")}" : "";
-            lines.Add($"  {entry.Name} ({entry.Body}): {entry.State} since {entry.SinceMs} ms{after}{seen}");
+            string heard = entry.HeardMs is long heardMs ? $", last heard a noise at {heardMs} ms" : "";
+            lines.Add($"  {entry.Name} ({entry.Body}): {entry.State} since {entry.SinceMs} ms{after}{seen}{heard}");
         }
 
         return string.Join("\n", lines);
     }
 
-    public sealed record Entry(string Body, string Name, string Behavior, string State, long SinceMs, string? Target, string? TargetName, int? SeenX, int? SeenY, long? SeenMs, bool Searched);
+    public sealed record Entry(string Body, string Name, string Behavior, string State, long SinceMs, string? Target, string? TargetName, int? SeenX, int? SeenY, long? SeenMs, bool Searched, long? HeardMs = null);
 }

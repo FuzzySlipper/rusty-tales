@@ -33,6 +33,7 @@ public static class TacticsActionTypes
             new("recovery_ms", Duration, false, "How long the actor recovers afterwards (default 0)."),
             new("cooldown_ms", Duration, false, "How long after it commits before this actor may start this action again (default 0)."),
             new("actor_cooldown_ms", Duration, false, "How long after it commits before this actor may start any action (default 0)."),
+            new("noise", new ExpressionKind(ExprType.Number, Reads), false, "Sound radius in steps emitted when the effect starts, alerting non-allied bodies with a tactical_behavior within noise (or their hearing) steps regardless of walls or facing (default 0: silent)."),
             new("interruptible", new ListKind(new EnumKind(["windup", "commit", "effect", "recovery"])), false, "The phases in which it can be cut short (default [\"windup\"])."),
             new("interrupts", new ListKind(new ReferenceKind("timed_action")), false, "Actions in progress this action cuts short when the same actor starts it, if they are in an interruptible phase; otherwise the actor is busy."),
             new("commit", new ListKind(new OperationKind(Reads, Operations)), false, "Operations run on the actor as the commit starts: its costs (spend a round with set_item_state, tire with alter_stat). Party members only."),
