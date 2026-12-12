@@ -1069,7 +1069,7 @@ shop does.
   events (`treasure.loot_table`) may reference a `loot-table`. On combat
   victory, encounter and defeated-monster loot tables roll automatically unless
   the `combat` event sets `defer_loot: true`, which queues those tables on the
-  campaign state (`pending_loot` in saves) until a downstream `treasure` event
+  loot domain's `loot` save section until a downstream `treasure` event
   with `from_combat: true` (for example after inspecting or disarming a trapped
   chest) claims and rolls them.
 - **Spell rewards** are data events with `kind: "spell_reward"`, optional

@@ -16,7 +16,7 @@ public sealed partial class CampaignRunner
     /// <summary>Runs operations on a member or creature, and the scope their expressions read.</summary>
     internal SceneOperations Operations => _operations ??= new(this);
 
-    // The kernel-track files (Tactics.cs, OnMapCombat.cs; 11560) reach the operations through these.
+    // The tactics partial (Tactics.cs) reaches the operations through these.
     private Scope SceneScope(Creature? creature = null, Creature? target = null, Definition? area = null) => Operations.Scope(creature, target, area);
 
     private void ApplySceneOperations(Definition owner, string operationsPath, JsonElement operations, Character character, int member, DiceRoller dice, List<PlayFact> facts, decimal? durationDays, HeldItem? item = null)
