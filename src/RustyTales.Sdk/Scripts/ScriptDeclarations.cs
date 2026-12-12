@@ -118,6 +118,14 @@ public static class ScriptDeclarations
                 .Append("): ").Append(ScriptValues.TypeName(function.Returns)).AppendLine(";");
         }
 
+        foreach (ScriptQuery query in registry.ScriptQueries)
+        {
+            text.Append("/** ").Append(query.Description).AppendLine(" */");
+            text.Append("declare function ").Append(query.Name).Append('(')
+                .Append(string.Join(", ", query.Parameters.Select(param => $"{param.Name}: {ScriptValues.TypeName(param.Type)}")))
+                .Append("): ").Append(FieldType(query.Returns, types)).AppendLine(";");
+        }
+
         return text.ToString();
     }
 
@@ -133,14 +141,15 @@ public static class ScriptDeclarations
             : field.Of is string of && field.Type == ExprType.Text
                 ? types.Contains(of) ? $"Ids[{Quote(of)}]" : "never"
                 : ScriptValues.TypeName(field.Type);
-        return field.List ? $"readonly ({type})[]" : type;
+        string full = field.List ? $"readonly ({type})[]" : type;
+        return field.Nullable ? $"{full} | null" : full;
     }
 
-    /// <summary>Every record the hook and event points' fields name, nested ones included, each once, in the order they are first named.</summary>
-    public static IReadOnlyList<ScriptRecord> Records(DomainRegistry registry) => Records(registry.HookPoints, registry.EventPoints);
+    /// <summary>Every record the hook points', event points' and query functions' fields name, nested ones included, each once, in the order they are first named.</summary>
+    public static IReadOnlyList<ScriptRecord> Records(DomainRegistry registry) => Records(registry.HookPoints, registry.EventPoints, registry.ScriptQueries);
 
     /// <inheritdoc cref="Records(DomainRegistry)"/>
-    public static IReadOnlyList<ScriptRecord> Records(IEnumerable<HookPoint> hookPoints, IEnumerable<EventPoint> eventPoints)
+    public static IReadOnlyList<ScriptRecord> Records(IEnumerable<HookPoint> hookPoints, IEnumerable<EventPoint> eventPoints, IEnumerable<ScriptQuery>? queries = null)
     {
         List<ScriptRecord> records = [];
         void Visit(IEnumerable<ScriptField> fields)
@@ -163,6 +172,11 @@ public static class ScriptDeclarations
         foreach (EventPoint point in eventPoints)
         {
             Visit(point.Fields);
+        }
+
+        if (queries is not null)
+        {
+            Visit(queries.Select(query => query.Returns));
         }
 
         return records;

@@ -39,6 +39,8 @@ public sealed class DomainRegistration
 
     public IReadOnlyList<ScriptFunction> ScriptFunctions => _scriptFunctions;
 
+    public IReadOnlyList<ScriptQuery> ScriptQueries => _scriptQueries;
+
     public IReadOnlyList<ScriptOperation> ScriptOperations => _scriptOperations;
 
 
@@ -90,6 +92,8 @@ public sealed class DomainRegistration
 
     private readonly List<ScriptFunction> _scriptFunctions = [];
 
+    private readonly List<ScriptQuery> _scriptQueries = [];
+
     private readonly List<ScriptOperation> _scriptOperations = [];
 
 
@@ -132,6 +136,9 @@ public sealed class DomainRegistration
     public void ScriptRoot(ScriptRoot root) => _scriptRoots.Add(root);
 
     public void ScriptFunction(ScriptFunction function) => _scriptFunctions.Add(function);
+
+    /// <summary>A read-only query function scripts call to inspect structured game state.</summary>
+    public void ScriptQuery(ScriptQuery query) => _scriptQueries.Add(query);
 
     public void ScriptOperation(ScriptOperation operation) => _scriptOperations.Add(operation);
 

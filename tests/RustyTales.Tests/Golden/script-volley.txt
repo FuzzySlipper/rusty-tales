@@ -134,6 +134,15 @@ Records (fields above that are records, or lists of them):
   TargetCandidate { body: string, name: string, faction: string, x: number, y: number, ahead: number, side: number, distance: number }: A body an action's target shape reaches, placed relative to the actor's body along its facing.
   FormationStep { at: BoardPoint, world: BoardPoint, label: string, member: string, strikeable: boolean, on_line: boolean, roles: string[] }: One position a blow's cast reaches in a formation board, in the order the cast reaches them.
   TacticalFoe { body: string, name: string, faction: string, x: number, y: number, distance: number }: A body of another faction that a body with a behavior sees: in its sight, in view and not hidden.
+  FormationInfo { id: string, reforming: boolean, positions: FormationSlot[] }: The party's committed formation board and whether a re-form is currently in progress.
+  FormationSlot { at: BoardPoint, label: string, roles: string[], fixed: boolean, vital: boolean, member: string | null, alive: boolean, busy: boolean, action: string | null, phase: string | null }: One position on the party's formation board and its current occupant.
+  TacticalAreaInfo { area: string, now_ms: number, party_at: BoardPoint, party_facing: string, party_moving: boolean, bodies: TacticalBodyInfo[] }: Live snapshot of the current tactical area: party position/facing and all active bodies.
+  TacticalBodyInfo { id: string, name: string, faction: string, party: boolean, at: BoardPoint, facing: string, distance: number, visible: boolean, standing: number, total: number, moving: boolean, members: TacticalMember[] }: One active body standing in the current tactical area.
+  TacticalMember { id: string, name: string, alive: boolean, busy: boolean, action: string | null, phase: string | null }: One member of a tactical body and its current vitality and action status.
+  PartyMember { name: string, alive: boolean, down: boolean, busy: boolean, action: string | null, phase: string | null, reforming: boolean, formation_at: BoardPoint | null, roles: string[], fixed: boolean, tracks: MemberTrack[], conditions: string[], items: EquippedItem[] }: One active party member's live state: vitality, active timed action, formation slot, tracks, conditions and equipped items.
+  MemberTrack { id: string, current: number, max: number }: One track of a party member: its ID, current value and maximum.
+  EquippedItem { id: string, name: string, tags: string[], states: ItemStateEntry[] }: One item equipped by a party member, with its tags and per-copy item_state values.
+  ItemStateEntry { key: string, type: string, flag: boolean, number: number, text: string }: One per-copy item_state value carried on an equipped item.
 Operations:
   { "op": "set_variable", "variable": "crypt:gate_open", "value": true }: Sets a campaign variable, as a set event does, with a variable fact; the value has the variable's value_type.
   { "op": "run_operations", "operations": "crypt:scald", "creature": "Ada" }: Runs an operations definition on a creature: a party member by name, or a member of a body in the tactical area by ID (rats.1).
@@ -141,6 +150,13 @@ Operations:
   { "op": "start_action", "actor": "Ada", "action": "rules:slash", "at": "rats" }: Starts a timed action in the tactical area as the act command would: the same readiness, costs, interrupts and hooks.
   { "op": "volley_unload", "firearm": "volley:musket" }: Clears a firearm's loading drill: it must be loaded again from the first step.
 Roots:
+  vars.<id>: Campaign variables by local ID (or module:id): read("vars.<id>").
+  area_vars.<id>: Current area variables by local ID (or module:id): read("area_vars.<id>").
+  campaign.area, campaign.steps, campaign.days, campaign.now_ms, campaign.paused, campaign.clock_mode, campaign.x, campaign.y, campaign.facing: Live campaign context: current area ID, steps, days, game clock ms, pause state, clock mode, and party cell/facing.
   volley.shots, volley.steps.<firearm>: The drill: volley.shots, and volley.steps.<module:id> for each firearm's loading steps done.
+Queries:
+  formation() => FormationInfo | null: Returns the party's formation board (positions, roles, occupants, busy/reforming state), or null when the campaign has no formation.
+  tactics() => TacticalAreaInfo | null: Returns the current tactical area's party pose and active bodies (faction, cell, distance, LOS visibility, standing counts, active actions), or null outside a tactical area.
+  party() => PartyMember[]: Returns the active party members in order, with vitality, active timed_action/phase, formation position/roles, tracks, conditions, and equipped items (tags and item_state).
 [exit 0]
 

@@ -160,7 +160,7 @@ public static class TacticsFormations
 }
 
 /// <summary>One position of a formation: where it stands on the board, and its label and roles (for display and hooks).</summary>
-public sealed record FormationPosition(int X, int Y, string? Label, IReadOnlyList<string> Roles, bool Fixed)
+public sealed record FormationPosition(int X, int Y, string? Label, IReadOnlyList<string> Roles, bool Fixed, bool Vital = false)
 {
     /// <summary>Its coordinate as the formation commands and saves write it: x,y.</summary>
     public string Key => $"{X.ToString(CultureInfo.InvariantCulture)},{Y.ToString(CultureInfo.InvariantCulture)}";

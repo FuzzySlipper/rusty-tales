@@ -89,6 +89,7 @@ public sealed class RpgScriptsDomain : ITalesDomain
         domain.ScriptOperation(new ScriptOperation(RunEventOp, (context, json) => Refused(context.RunEvent(Text(json, "event")))));
         domain.ScriptOperation(new ScriptOperation(StartActionOp, (context, json) =>
             Refused(context.StartAction(Text(json, "actor"), Text(json, "action"), json.TryGetProperty("at", out JsonElement at) && at.ValueKind == JsonValueKind.String ? at.GetString() : null))));
+        RpgScriptReads.Register(domain);
     }
 
     private static string Text(JsonElement json, string field) =>

@@ -31,6 +31,7 @@ public sealed class DomainRegistry
             .ToList();
         ScriptRoots = registrations.SelectMany(registration => registration.ScriptRoots).ToList();
         ScriptFunctions = registrations.SelectMany(registration => registration.ScriptFunctions).ToList();
+        ScriptQueries = registrations.SelectMany(registration => registration.ScriptQueries).ToList();
         ScriptOperations = registrations.SelectMany(registration => registration.ScriptOperations).ToList();
         GeneratorSteps = registrations.SelectMany(registration => registration.GeneratorSteps).ToList();
         RendererKinds = registrations.SelectMany(registration => registration.RendererKinds).ToList();
@@ -70,6 +71,8 @@ public sealed class DomainRegistry
     public IReadOnlyList<ScriptRoot> ScriptRoots { get; }
 
     public IReadOnlyList<ScriptFunction> ScriptFunctions { get; }
+
+    public IReadOnlyList<ScriptQuery> ScriptQueries { get; }
 
     public IReadOnlyList<ScriptOperation> ScriptOperations { get; }
 
@@ -116,7 +119,7 @@ public sealed class DomainRegistry
         Unique(registrations, registration => registration.Sights.Select(sight => sight.Id), "sight");
         Unique(registrations, registration => registration.GeneratorSteps.Select(step => step.Shape.Name), "generator step");
         Unique(registrations, registration => registration.ScriptRoots.Select(root => root.Name), "script root");
-        Unique(registrations, registration => registration.ScriptFunctions.Select(function => function.Name), "script function");
+        Unique(registrations, registration => registration.ScriptFunctions.Select(function => function.Name).Concat(registration.ScriptQueries.Select(query => query.Name)), "script function/query");
         Unique(registrations, registration => registration.ScriptOperations.Select(operation => operation.Shape.Name), "script operation");
         Unique(registrations, registration => registration.Gates.Select(gate => gate.Kind), "gate");
         Unique(registrations, registration => registration.Worlds.Select(world => world.Id), "spatial world");
@@ -131,7 +134,11 @@ public sealed class DomainRegistry
         }
 
         Unique(registrations, registration => registration.EventPoints.Select(point => point.Name), "event point");
-        foreach (IGrouping<string, ScriptRecord> named in ScriptDeclarations.Records(registrations.SelectMany(registration => registration.HookPoints), registrations.SelectMany(registration => registration.EventPoints)).GroupBy(record => record.Name).Where(group => group.Count() > 1))
+        foreach (IGrouping<string, ScriptRecord> named in ScriptDeclarations.Records(
+            registrations.SelectMany(registration => registration.HookPoints),
+            registrations.SelectMany(registration => registration.EventPoints),
+            registrations.SelectMany(registration => registration.ScriptQueries))
+            .GroupBy(record => record.Name).Where(group => group.Count() > 1))
         {
             throw new InvalidOperationException($"Two different script records are called '{named.Key}'; a record's name is its TypeScript interface, so share one declaration or rename one.");
         }

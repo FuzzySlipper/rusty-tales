@@ -88,7 +88,7 @@ public sealed class ScriptSet
             ModuleScriptsLoaded module = new(manifest.Id, program, declared);
             Engine engine = ScriptProgram.Open();
             Handlers handlers = Handlers.Install(engine);
-            InstallRefusing(engine);
+            InstallRefusing(engine, registry);
             try
             {
                 program.Run(engine);
@@ -431,6 +431,20 @@ public sealed class ScriptSet
                 return ScriptValues.ToScript(function.Call(values));
             });
         }
+
+        foreach (ScriptQuery query in _registry.ScriptQueries)
+        {
+            Function(engine, query.Name, query.Parameters.Count, args =>
+            {
+                List<Value> values = [];
+                for (int index = 0; index < query.Parameters.Count; index++)
+                {
+                    values.Add(ScriptValues.FromScript(Arg(args, index), query.Parameters[index].Type, $"{query.Name}'s argument {query.Parameters[index].Name}"));
+                }
+
+                return ToScript(engine, query.Call(context, values));
+            });
+        }
     }
 
     private const int MaxOperationDepth = 32;
@@ -555,10 +569,16 @@ public sealed class ScriptSet
         }
     }
 
-    /// <summary>At load, the top level may only register handlers: the effect functions refuse.</summary>
-    private static void InstallRefusing(Engine engine)
+    /// <summary>At load, the top level may only register handlers: the effect functions and live queries refuse.</summary>
+    private static void InstallRefusing(Engine engine, DomainRegistry? registry = null)
     {
-        InstallRefusing(engine, ["set", "after", "say", "op", "roll", "read"], name => $"{name}() runs only inside a hook, event or timer handler, not at a script's top level");
+        IEnumerable<string> names = ["set", "after", "say", "op", "roll", "read"];
+        if (registry is not null)
+        {
+            names = names.Concat(registry.ScriptQueries.Select(query => query.Name));
+        }
+
+        InstallRefusing(engine, names, name => $"{name}() runs only inside a hook, event or timer handler, not at a script's top level");
     }
 
     private static void InstallRefusing(Engine engine, IEnumerable<string> names, Func<string, string> reason)

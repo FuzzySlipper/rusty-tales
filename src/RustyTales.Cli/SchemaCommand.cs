@@ -875,6 +875,7 @@ internal static class SchemaCommand
                 operations = domains.ScriptOperations.Select(operation => new { name = operation.Shape.Name, description = operation.Shape.Description, example = operation.Shape.Example }),
                 roots = domains.ScriptRoots.Select(root => new { name = root.Name, description = root.Description, members = root.Members }),
                 functions = domains.ScriptFunctions.Select(function => new { name = function.Name, description = function.Description, parameters = function.Parameters.Select(ScriptValues.TypeName), returns = ScriptValues.TypeName(function.Returns) }),
+                queries = domains.ScriptQueries.Select(query => new { name = query.Name, description = query.Description, parameters = query.Parameters.Select(p => new { name = p.Name, type = ScriptValues.TypeName(p.Type) }), returns = ScriptFieldJson(query.Returns) }),
                 text,
             });
             return TalesCli.Ok;
@@ -934,16 +935,28 @@ internal static class SchemaCommand
             output.Line($"  function {function.Name}({string.Join(", ", function.Parameters.Select(ScriptValues.TypeName))}) => {ScriptValues.TypeName(function.Returns)}: {function.Description}");
         }
 
+        if (domains.ScriptQueries.Count > 0)
+        {
+            output.Line("Queries:");
+            foreach (ScriptQuery query in domains.ScriptQueries)
+            {
+                string parameters = string.Join(", ", query.Parameters.Select(p => $"{p.Name}: {ScriptValues.TypeName(p.Type)}"));
+                output.Line($"  {query.Name}({parameters}) => {ScriptTypeText(query.Returns)}: {query.Description}");
+            }
+        }
+
         return TalesCli.Ok;
     }
 
-    private static object ScriptFieldJson(ScriptField field) => new { name = field.Name, type = field.Record?.Name ?? ScriptValues.TypeName(field.Type), of = field.Of, record = field.Record is not null, list = field.List, description = field.Description };
+    private static object ScriptFieldJson(ScriptField field) => new { name = field.Name, type = field.Record?.Name ?? ScriptValues.TypeName(field.Type), of = field.Of, record = field.Record is not null, list = field.List, nullable = field.Nullable, description = field.Description };
 
-    private static string ScriptFieldText(ScriptField field)
+    private static string ScriptTypeText(ScriptField field)
     {
         string type = field.Record is ScriptRecord record ? record.Name : field.Of is string of ? $"Ids[\"{of}\"]" : ScriptValues.TypeName(field.Type);
-        return $"{field.Name}: {type}{(field.List ? "[]" : "")}";
+        return $"{type}{(field.List ? "[]" : "")}{(field.Nullable ? " | null" : "")}";
     }
+
+    private static string ScriptFieldText(ScriptField field) => $"{field.Name}: {ScriptTypeText(field)}";
 
     private static string AnswerType(HookPoint point) => ScriptValues.TypeName(point.Answer) + (point.AnswerMayBeNull ? " | null" : "");
 

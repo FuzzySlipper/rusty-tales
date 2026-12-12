@@ -15,6 +15,19 @@ public sealed record ScriptRoot(string Name, string Description, IReadOnlyList<s
 public sealed record ScriptFunction(string Name, string Description, IReadOnlyList<ExprType> Parameters, ExprType Returns, Func<IReadOnlyList<Value>, Value> Call);
 
 /// <summary>
+/// A read-only query function a domain exposes to scripts: typed arguments in,
+/// a frozen structured value (record, list of records, or scalar/null) out,
+/// reading live game state deterministically through <see cref="DomainContext"/>.
+/// Safe inside read-only hooks, events, timers, and commands.
+/// </summary>
+public sealed record ScriptQuery(
+    string Name,
+    string Description,
+    IReadOnlyList<(string Name, ExprType Type)> Parameters,
+    ScriptField Returns,
+    Func<DomainContext, IReadOnlyList<Value>, ScriptArg> Call);
+
+/// <summary>
 /// An operation a domain exposes to data and scripts: its shape (the fields an
 /// <c>{ "op": name, ... }</c> takes) and what it does.
 /// </summary>
@@ -25,11 +38,12 @@ public sealed record ScriptOperation(DefinitionType Shape, Action<DomainContext,
 /// <param name="Of">For a text naming a definition (module:id), that definition's type: scripts then see it typed as the loaded IDs of that type, so an undeclared ID is a type error.</param>
 /// <param name="List">Whether the field is a list of <paramref name="Type"/>, or of <paramref name="Record"/>s (read-only in the script).</param>
 /// <param name="Record">For a field that is a record (or, with <paramref name="List"/>, a list of records): its shape, a named TypeScript interface.</param>
-public sealed record ScriptField(string Name, ExprType Type, string Description, string? Of = null, bool List = false, ScriptRecord? Record = null)
+/// <param name="Nullable">Whether the field or return value may be null.</param>
+public sealed record ScriptField(string Name, ExprType Type, string Description, string? Of = null, bool List = false, ScriptRecord? Record = null, bool Nullable = false)
 {
     /// <summary>A field holding one <paramref name="record"/>, or with <paramref name="list"/> a list of them.</summary>
-    public static ScriptField RecordOf(string name, ScriptRecord record, string description, bool list = false) =>
-        new(name, ExprType.Text, description, List: list, Record: record);
+    public static ScriptField RecordOf(string name, ScriptRecord record, string description, bool list = false, bool nullable = false) =>
+        new(name, ExprType.Text, description, List: list, Record: record, Nullable: nullable);
 }
 
 /// <summary>
@@ -48,6 +62,8 @@ public sealed record ScriptRecord(string Name, string Description, IReadOnlyList
 public readonly record struct ScriptArg(Value? One, IReadOnlyList<Value>? Many, IReadOnlyList<(string Name, ScriptArg Value)>? RecordFields = null, IReadOnlyList<IReadOnlyList<(string Name, ScriptArg Value)>>? RecordList = null)
 {
     public static implicit operator ScriptArg(Value value) => new(value, null);
+
+    public static ScriptArg Null => default;
 
     public static ScriptArg Of(decimal number) => Value.Of(number);
 
