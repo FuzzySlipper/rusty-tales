@@ -78,22 +78,9 @@ internal static class GameCommands
                 return true;
             }
 
-            if (IsPress(input) && session.Screen == Screen.Combat)
+            if (IsPress(input) && session.Screen == Screen.Combat && !session.OverlayOpen)
             {
-                session.Continue();
-                if (session.Recorder.Active)
-                {
-                    session.Recorder.Record(
-                        session,
-                        SeatLabel(session, session.LocalMember),
-                        "key",
-                        "continue",
-                        new JsonObject { ["action"] = "continue" },
-                        [],
-                        session.LastRefusal is null,
-                        session.LastRefusal);
-                }
-
+                RunKey(session, engine, new JsonObject { ["action"] = "continue" });
                 return true;
             }
 
@@ -102,7 +89,7 @@ internal static class GameCommands
 
         if (input.ValueKind == InputValueKind.Digital && intent == InventoryIntent)
         {
-            if (IsPress(input) && session.Screen == Screen.Play)
+            if (IsPress(input) && session.Screen == Screen.Play && !session.OverlayOpen)
             {
                 session.ShowInventory(session.InventoryMember is null ? 0 : null);
                 return true;
@@ -111,10 +98,10 @@ internal static class GameCommands
             return false;
         }
 
-        // While the inventory covers the view, keys don't walk the party around unseen.
+        // While the inventory or a modal overlay covers the view, keys don't walk the party around unseen.
         if (input.ValueKind == InputValueKind.Digital && KeyCommands.TryGetValue(intent, out string? command))
         {
-            if (IsPress(input) && session.Screen == Screen.Play && session.InventoryMember is null)
+            if (IsPress(input) && session.Screen == Screen.Play && session.InventoryMember is null && !session.OverlayOpen)
             {
                 if (session.Runner is CampaignRunner runner && AutoTiler.ViewOf(runner.State.Area) == "overhead")
                 {
@@ -128,20 +115,7 @@ internal static class GameCommands
                     };
                 }
 
-                session.Execute(engine, command);
-                if (session.Recorder.Active)
-                {
-                    session.Recorder.Record(
-                        session,
-                        SeatLabel(session, session.LocalMember),
-                        "key",
-                        "play",
-                        new JsonObject { ["action"] = "play", ["command"] = command },
-                        [command],
-                        session.LastRefusal is null,
-                        session.LastRefusal);
-                }
-
+                RunKey(session, engine, new JsonObject { ["action"] = "play", ["command"] = command });
                 return true;
             }
 
@@ -166,6 +140,12 @@ internal static class GameCommands
         }
 
         return true;
+    }
+
+    private static void RunKey(GameSession session, IEngineContext engine, JsonObject payload)
+    {
+        using JsonDocument document = JsonDocument.Parse(payload.ToJsonString());
+        Run(session, engine, document.RootElement, "key");
     }
 
     /// <summary>

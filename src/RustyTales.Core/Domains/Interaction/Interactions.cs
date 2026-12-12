@@ -291,6 +291,7 @@ public sealed class Interactions(CampaignRunner runner)
         }
 
         facts.Add(new ArrivedFact(targetArea.Name, destX, destY, State.Facing));
+        runner.SyncTactics(dice, facts);
         runner.Grid.CompleteMovementStep(dice, facts);
         return true;
     }

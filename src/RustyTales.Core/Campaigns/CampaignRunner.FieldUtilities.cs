@@ -50,6 +50,7 @@ public sealed partial class CampaignRunner
             }
 
             facts.Add(new ArrivedFact(startArea.Name, _state.X, _state.Y, _state.Facing));
+            SyncTactics(dice, facts);
             if (Grid.CellFlag(_state.Area, _state.X, _state.Y, "antimagic"))
             {
                 Upkeep.DispelAntiMagicConditions(facts);

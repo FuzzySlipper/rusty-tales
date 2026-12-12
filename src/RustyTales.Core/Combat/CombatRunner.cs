@@ -802,7 +802,7 @@ public sealed partial class CombatRunner
         // A blow cast through the boards can't pass a member of the actor's own side still in the fight.
         if (Casts(action))
         {
-            candidates = candidates.Where(candidate => !BlockedByOwnSide(actor, candidate)).ToList();
+            candidates = candidates.Where(candidate => candidate.Side == actor.Side || !BlockedByOwnSide(actor, candidate)).ToList();
         }
 
         if (preview || allCandidates)

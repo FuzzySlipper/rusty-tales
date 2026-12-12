@@ -169,8 +169,12 @@ internal sealed partial class TacticalWorld
             NowMs,
             aimable.Select(reach => reach.Candidate).ToList(),
             byData);
-        string? chosen = _context.Rules.Domains.Ask(TacticsHooks.SelectTarget, _context, query)?.Body;
-        return chosen is null || aimable.Any(reach => reach.Body.Id == chosen) ? chosen : byData;
+        if (_context.Rules.Domains.Ask(TacticsHooks.SelectTarget, _context, query) is not SelectTargetAnswer answer)
+        {
+            return byData;
+        }
+
+        return answer.Body is null || aimable.Any(reach => reach.Body.Id == answer.Body) ? answer.Body : byData;
     }
 
     /// <summary>Why <paramref name="actor"/> can't aim <paramref name="action"/> at all now, or null.</summary>

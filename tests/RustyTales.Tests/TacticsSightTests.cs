@@ -33,9 +33,9 @@ public sealed class TacticsSightTests
         LookFact look = Assert.Single(runner.Execute("look", DeterministicRandom.Shared).OfType<LookFact>());
         Assert.Contains("Bodies: Skeleton Archer [skel_archer] (dead, east, 3) (use act <action> [actor] at <body>)", look.Sides);
 
-        // Before the clock places it, the archer is where its placement starts it, its state not yet mustered.
-        TextFact unplaced = Assert.Single(runner.Execute("inspect 3 0", DeterministicRandom.Shared).OfType<TextFact>());
-        Assert.Equal("[3, 0] (3 tiles east, 1 occupant): Skeleton Archer [skel_archer] (tactical body, dead).", unplaced.Text);
+        // Begin() opens the tactical area right away, so the archer is already placed and mustered before the first clock tick.
+        TextFact initial = Assert.Single(runner.Execute("inspect 3 0", DeterministicRandom.Shared).OfType<TextFact>());
+        Assert.Equal("[3, 0] (3 tiles east, 1 occupant): Skeleton Archer [skel_archer] (tactical body, dead; hp 12/12, mp 0/0).", initial.Text);
 
         runner.Execute("wait 20ms", DeterministicRandom.Shared);
         TextFact cell = Assert.Single(runner.Execute("inspect 3 0", DeterministicRandom.Shared).OfType<TextFact>());

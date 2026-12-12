@@ -865,6 +865,7 @@ public sealed class Puzzles(CampaignRunner runner)
         }
 
         runner.ClearPresentation();
+        runner.SyncTactics(dice, facts);
         runner.Lighting.RecordExploredCells();
         facts.Add(new MovedFact(State.X, State.Y, State.Facing));
         SyncWeightedTriggers(sourceArea, dice, facts);

@@ -43,10 +43,15 @@ internal sealed partial class TacticalWorld
         _context.Emit(new FormationChangeFact(formation.Shape.Id, formation.Shape.Name, "started", moves, NowMs));
         foreach (Actor actor in movers)
         {
-            if (StartAction(actor, change) is string why && formation.State.Change is FormationChange started)
+            if (StartAction(actor, change) is string why)
             {
-                formation.State.Change = null;
-                _context.Emit(new FormationChangeFact(formation.Shape.Id, formation.Shape.Name, "cancelled", started.Moves, NowMs));
+                if (formation.State.Change is FormationChange started)
+                {
+                    formation.State.Change = null;
+                    _context.Emit(new FormationChangeFact(formation.Shape.Id, formation.Shape.Name, "cancelled", started.Moves, NowMs));
+                }
+
+                CancelFormationMovers(body, change.Id, change, moves);
                 return why;
             }
         }
@@ -99,6 +104,21 @@ internal sealed partial class TacticalWorld
 
         formation.State.Change = null;
         _context.Emit(new FormationChangeFact(formation.Shape.Id, formation.Shape.Name, "cancelled", change.Moves, NowMs));
+        CancelFormationMovers(actor.Body, change.Action, action, change.Moves);
+    }
+
+    private void CancelFormationMovers(TacticalBody body, string changeActionId, TimedAction action, IReadOnlyList<FormationMove> moves)
+    {
+        foreach (Actor mover in ActorsOf(body))
+        {
+            if (moves.Any(move => move.Member == mover.Id)
+                && body.Actors.TryGetValue(mover.Id, out ActorState? state)
+                && state.Action is RunningAction running
+                && running.Action == changeActionId)
+            {
+                CutShort(mover, state, action, "order", null);
+            }
+        }
     }
 
     /// <summary>

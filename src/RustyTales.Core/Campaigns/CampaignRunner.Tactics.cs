@@ -65,6 +65,17 @@ public sealed partial class CampaignRunner
         ClearPresentation();
     }
 
+    /// <summary>Syncs tactical bodies with the party's current area (initializing the area and clearing any stale party body from prior areas).</summary>
+    internal void SyncTactics(DiceRoller dice, List<PlayFact> facts) =>
+        TacticsDomain.SyncArea(Context(dice, facts));
+
+    /// <summary>Syncs tactical bodies with the party's current area after a direct state teleport (dev console).</summary>
+    public void SyncTactics(ITalesRandom random)
+    {
+        using ITalesRandomStream stream = random.CreateScoped(_state.Seed, $"tales.play.{_state.Commands}");
+        TacticsDomain.SyncArea(Context(new DiceRoller(random, stream), []));
+    }
+
     /// <summary>
     /// The expression at <paramref name="path"/> of <paramref name="owner"/>, read with
     /// <paramref name="self"/> (the acting member's creature, or null for a body acting as

@@ -447,8 +447,9 @@ internal sealed partial class TacticalWorld
         }
 
         int? used = slot >= 0 ? slot : null;
-        state.Action = running with { Phase = phase, PhaseStartMs = NowMs };
-        EmitPhase(actor, action, state.Action);
+        RunningAction entered = running with { Phase = phase, PhaseStartMs = NowMs };
+        state.Action = entered;
+        EmitPhase(actor, action, entered);
         ItemCopy? item = used is int at && actor.Member is Character wielder ? wielder.Equipment.CopyAt(at) : null;
         if (phase == 1)
         {
@@ -472,17 +473,21 @@ internal sealed partial class TacticalWorld
                 _context.RunOperations(action.Definition, "$.effect", member, used);
             }
 
-            if (action.Definition.Json.TryGetProperty("event", out _))
+            if (!Over && _bodies.ContainsKey(actor.Body.Id) && ReferenceEquals(state.Action, entered)
+                && action.Definition.Json.TryGetProperty("event", out _))
             {
                 _context.RunChain((Definition)_context.Definitions.Reference(action.Definition, "$.event"));
             }
 
-            if (action.Target is not null && state.Action is not null)
+            if (action.Target is not null && !Over && _bodies.ContainsKey(actor.Body.Id) && ReferenceEquals(state.Action, entered))
             {
                 Strike(actor, action, running);
             }
 
-            FormationEffect(actor, action);
+            if (!Over && _bodies.ContainsKey(actor.Body.Id) && ReferenceEquals(state.Action, entered))
+            {
+                FormationEffect(actor, action);
+            }
         }
     }
 

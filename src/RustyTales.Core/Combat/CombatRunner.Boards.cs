@@ -63,11 +63,12 @@ public sealed partial class CombatRunner
 
     /// <summary>
     /// Whether <paramref name="actor"/> can't cast a blow at <paramref name="target"/>: its line
-    /// crosses a member of its own side still in the fight.
+    /// crosses a member of its own side still in the fight. Casting across the opposing boards
+    /// applies only to enemies; ally and self targets on the actor's own side are never blocked.
     /// </summary>
     private bool BlockedByOwnSide(Combatant actor, Combatant target)
     {
-        if (actor.Board is null || target.Board is null)
+        if (target.Side == actor.Side || actor.Board is null || target.Board is null)
         {
             return false;
         }

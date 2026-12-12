@@ -243,11 +243,13 @@ public sealed partial class CampaignRunner
         Actors.SnapScheduled(_state.Area);
         Lighting.RecordExploredCells();
         List<PlayFact> facts = [new ArrivedFact(_state.Area.Name, _state.X, _state.Y, _state.Facing)];
+        SyncTactics(dice, facts);
         if (_state.Campaign.Json.TryGetProperty("intro", out _))
         {
             Chain.Run(_rules.Reference(_state.Campaign, "$.intro"), dice, facts);
         }
 
+        SyncTactics(dice, facts);
         Puzzles.SyncWeightedTriggers(_state.Area, dice, facts);
         Lighting.RecordExploredCells();
         return facts;

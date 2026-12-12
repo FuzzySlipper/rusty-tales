@@ -85,6 +85,9 @@ internal sealed class GameSession(ModuleLibrary library)
 
     public List<CampaignChoice> Campaigns { get; private set; } = [];
 
+    /// <summary>The domains registered for this session (built-in plus any baked domains).</summary>
+    public DomainRegistry Domains => library.Domains;
+
     /// <summary>Fetching, updating and removing published modules in the module library.</summary>
     public ModuleInstaller Installer { get; } = new(library);
 
@@ -172,14 +175,15 @@ internal sealed class GameSession(ModuleLibrary library)
 
     /// <summary>
     /// Whether the Engine's gameplay time should hold: the player paused a
-    /// real-time area, or a menu, sheet or inventory covers it. World audio,
+    /// real-time area, a menu, sheet or inventory covers it, or the campaign
+    /// ended or is awaiting player input on a modal prompt. World audio,
     /// tweens and particles then hold with the simulation.
     /// </summary>
     public bool HoldsWorld =>
         Screen == Screen.Play
         && Runner is CampaignRunner runner
         && runner.EvaluateClock().IsRealTime
-        && (ClockPaused || OverlayOpen || InventoryMember is not null);
+        && (ClockPaused || OverlayOpen || InventoryMember is not null || runner.State.Ended || runner.IsAwaitingInput());
 
     /// <summary>
     /// One Engine update's time and hosting, after its input: runs the clock on
@@ -210,12 +214,16 @@ internal sealed class GameSession(ModuleLibrary library)
     /// </summary>
     public bool AdvanceClock(IEngineContext engine, uint admittedSteps, double stepSeconds)
     {
-        int ms = _hostSteps.Milliseconds(admittedSteps, stepSeconds);
-        if (ms == 0
+        if (Guest
             || !RunsRealTime
             || Runner is not CampaignRunner runner
-            || OverlayOpen
-            || InventoryMember is not null)
+            || HoldsWorld)
+        {
+            return false;
+        }
+
+        int ms = _hostSteps.Milliseconds(admittedSteps, stepSeconds);
+        if (ms == 0)
         {
             return false;
         }
@@ -2259,6 +2267,8 @@ internal sealed class GameSession(ModuleLibrary library)
         {
             gate.Close(state.Domains);
         }
+
+        Runner.SyncTactics(DeterministicRandom.Shared);
         return true;
     }
 

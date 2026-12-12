@@ -317,7 +317,9 @@ public sealed partial class TacticsSection
             return;
         }
 
-        List<string> positions = placement.Formation is IDefinition formation ? FormationShape.Read(context.Definitions, formation).Fill.ToList() : [];
+        HashSet<string> positions = placement.Formation is IDefinition formation
+            ? FormationShape.Read(context.Definitions, formation).Positions.Select(position => position.Key).ToHashSet(StringComparer.Ordinal)
+            : [];
         foreach (JsonProperty place in places.EnumerateObject())
         {
             string position = place.Value.GetString()!;

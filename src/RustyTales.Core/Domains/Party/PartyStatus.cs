@@ -94,6 +94,7 @@ public sealed class PartyStatus(CampaignRunner runner)
         runner.ClearPresentation();
         GridExploration.PlaceAt(State, hubArea, hubArea.Json.GetProperty("entries").GetProperty(hubEntry));
         runner.Actors.SnapScheduled(State.Area);
+        runner.SyncTactics(dice, facts);
         facts.Add(new ArrivedFact(hubArea.Name, State.X, State.Y, State.Facing));
         if (wipe.TryGetProperty("event", out _))
         {

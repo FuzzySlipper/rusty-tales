@@ -51,6 +51,30 @@ public sealed class TacticsDomain : ITalesDomain
     public static TacticsState StateOf(DomainState state) => state.Get(Section);
 
     /// <summary>
+    /// Keeps tactical areas in step with where the party stands: drops any party body left
+    /// in an area the party left, and opens the current area so its bodies, party body and
+    /// members are placed before the first clock step or command.
+    /// </summary>
+    internal static void SyncArea(CampaignContext context)
+    {
+        if (context.State.Find(Section) is not TacticsState state)
+        {
+            return;
+        }
+
+        string current = context.Campaign.Area.QualifiedId;
+        foreach ((string areaId, SortedDictionary<string, TacticalBody> bodies) in state.Areas)
+        {
+            if (areaId != current && TacticsArea.Find(context.Definitions, areaId)?.Party is BodyPlacement oldParty)
+            {
+                bodies.Remove(oldParty.Id);
+            }
+        }
+
+        TacticalWorld.Open(context, state.Now(context.Campaign.Clock));
+    }
+
+    /// <summary>
     /// When the party's actors are all free again in the party's area: the latest end of the party
     /// body's motion and its members' timed actions in progress; null when none is busy (or the
     /// area has no party body).

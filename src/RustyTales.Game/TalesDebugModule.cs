@@ -141,12 +141,13 @@ public sealed class TalesDebugModule : IDebugCommandModule
     {
         "screen", "status", "notes", "skin", "skins", "skinPicked", "volumes", "layout", "layoutPicked",
         "uiScale", "layoutParts", "modules", "stable", "workbench", "table", "tableChat", "you", "waiting", "pendingTurn", "campaigns",
-        "hosting", "seed", "extensions", "campaignName", "rulesetId", "rulesetTitle", "importPolicy",
-        "partySize", "races", "classes", "creation", "draftScores", "items", "portraits", "party",
-        "fight", "position", "map", "mapFog", "terrainMap", "clock", "menu", "ask", "actors", "sky", "interactions", "objects", "lighting", "recipes", "hud", "campaignActions", "codex", "journal",
+        "hosting", "cursorMode", "seed", "extensions", "campaignName", "rulesetId", "rulesetTitle", "importPolicy",
+        "partySize", "races", "classes", "creation", "creations", "lifepath", "features", "draftScores", "items", "portraits", "party",
+        "fight", "position", "map", "mapFog", "terrainMap", "clock", "floorItems", "pits", "plates", "menu", "ask", "actors", "sky",
+        "interactions", "objects", "lighting", "recipes", "hud", "campaignActions", "codex", "journal",
         "commands", "elapsedDays", "elapsedSteps", "training", "reclassClasses", "tavern", "vault",
-        "strandedHere", "shop", "temple", "inventory", "packs", "ended", "log", "picture", "music",
-        "viewEvent", "viewOptions", "view",
+        "strandedHere", "shop", "temple", "inventory", "packs", "ended", "log", "picture", "vignette", "music",
+        "viewEvent", "viewOptions", "view", "tactics", "panels", "formation", "scripts",
     };
 
     [DebugCommand("tales.observe", Description = "Read live SessionProjection JSON ('summary', 'all', or comma-separated section names).")]
@@ -180,6 +181,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
             {
                 ["screen"] = projection["screen"]?.DeepClone(),
             };
+        DomainRegistry domains = _session.Runner?.Rules.Domains ?? _session.Domains;
         foreach (string rawToken in tokens)
         {
             if (string.Equals(rawToken, "summary", StringComparison.OrdinalIgnoreCase))
@@ -195,6 +197,10 @@ public sealed class TalesDebugModule : IDebugCommandModule
             {
                 string canonical = KnownObserveSections.First(name => string.Equals(name, rawToken, StringComparison.OrdinalIgnoreCase));
                 filtered[canonical] = null;
+            }
+            else if (domains.Slices.FirstOrDefault(slice => string.Equals(slice.Key, rawToken, StringComparison.OrdinalIgnoreCase)) is ProjectionSlice knownSlice)
+            {
+                filtered[knownSlice.Key] = null;
             }
             else
             {
@@ -244,7 +250,7 @@ public sealed class TalesDebugModule : IDebugCommandModule
                 Copy("campaignName", "rulesetTitle", "partySize", "party", "draftScores", "races", "classes", "hosting");
                 break;
             case Screen.Play:
-                Copy("position", "ended", "hud", "terrainMap", "menu", "ask", "actors", "objects", "shop", "temple", "tavern", "vault", "training", "campaignActions", "party");
+                Copy("position", "ended", "clock", "tactics", "hud", "terrainMap", "menu", "ask", "actors", "objects", "shop", "temple", "tavern", "vault", "training", "campaignActions", "party");
                 if (projection["journal"] is JsonObject journalObj)
                 {
                     JsonArray quests = [];
