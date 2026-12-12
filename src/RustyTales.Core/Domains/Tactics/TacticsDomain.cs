@@ -36,7 +36,12 @@ public sealed class TacticsDomain : ITalesDomain
     /// </summary>
     internal static void BindItems(CampaignState state)
     {
-        foreach (TacticalBody body in StateOf(state.Domains).Areas.Values.SelectMany(area => area.Values))
+        if (state.Domains.Find(Section) is not TacticsState tactics)
+        {
+            return;
+        }
+
+        foreach (TacticalBody body in tactics.Areas.Values.SelectMany(area => area.Values))
         {
             foreach ((string actor, ActorState acting) in body.Actors)
             {

@@ -56,8 +56,7 @@ public sealed class PanelsDomain : ITalesDomain
     public static void Check(RuleSet rules, List<ModuleDiagnostic> diagnostics)
     {
         HashSet<string> sources = rules.Domains.Slices.Select(slice => slice.Key).ToHashSet(StringComparer.Ordinal);
-        HashSet<string> verbs = new(CampaignRunner.HostVerbs, StringComparer.Ordinal);
-        verbs.UnionWith(rules.Domains.Commands.Select(command => command.Verb));
+        HashSet<string> verbs = new(CampaignRunner.HostVerbsFor(rules.Domains), StringComparer.Ordinal);
         verbs.UnionWith(rules.Scripts.Modules.SelectMany(module => module.Commands));
         foreach (Definition panel in rules.OfType(Panels.Type))
         {
@@ -83,7 +82,7 @@ public sealed class PanelsDomain : ITalesDomain
                 }
                 else if (!verbs.Contains(verb))
                 {
-                    diagnostics.Add(Problem(panel, "panel.command", path, $"No command has the verb '{verb}'. A panel sends a command a domain registers (`tales schema domains`), one of a loaded module's script commands, or one of the game's own: {CampaignRunner.CommandList}."));
+                    diagnostics.Add(Problem(panel, "panel.command", path, $"No command has the verb '{verb}'. A panel sends a command a domain registers (`tales schema domains`), one of a loaded module's script commands, or one of the game's own: {CampaignRunner.CommandListFor(rules.Domains)}."));
                 }
             }
 

@@ -20,9 +20,9 @@ namespace RustyTales.Core.Campaigns;
 /// <summary>
 /// A saved campaign: the resolved module set (ID, version and content
 /// identity for each), each registered domain's state section at its version,
-/// the campaign state and the party. Loading it under a different module set,
-/// or with a section missing, unknown or at another version, is refused,
-/// naming every difference.
+/// the campaign state and the party. Loading under a different module set
+/// records <c>save.modules</c> warnings; missing, malformed or incompatible
+/// sections are refused, naming every difference.
 /// </summary>
 public static class SaveFile
 {
@@ -298,7 +298,7 @@ public static class SaveFile
             if (PartyDomain.Find(domains) is CampaignParty party)
             {
                 (int min, int max) = PartyDomain.SizeOf(state.Campaign);
-                bool allowEmpty = TavernDomain.StateOf(domains).Open is not null || party.Stranded.Count > 0;
+                bool allowEmpty = domains.Find(TavernDomain.Section)?.Open is not null || party.Stranded.Count > 0;
                 if ((!allowEmpty && party.Members.Count < min) || party.Members.Count > max)
                 {
                     Error("$.sections.party.state.members", $"{state.Campaign.Name} takes a party of {min} to {max}; the save has {party.Members.Count}.");
@@ -417,11 +417,6 @@ public static class SaveFile
                 : Fail<bool>("$.ended", "ended must be true or false.");
         }
 
-        private Definition? ResolveProperty(JsonElement parent, string name, string at, DefinitionType type)
-        {
-            return parent.TryGetProperty(name, out JsonElement value) ? Resolve(value, at, type) : Fail<Definition?>(at, $"Missing {name}: a {type.Name} ID.");
-        }
-
         private Definition? Find(JsonElement root, string name, DefinitionType type)
         {
             if (!root.TryGetProperty(name, out JsonElement value))
@@ -461,22 +456,6 @@ public static class SaveFile
             return null;
         }
 
-        private long? OptionalLong(JsonElement root, string name, long defaultValue)
-        {
-            if (!root.TryGetProperty(name, out JsonElement value))
-            {
-                return defaultValue;
-            }
-
-            if (value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out long number))
-            {
-                return number;
-            }
-
-            Error($"$.{name}", $"\"{name}\" must be a whole number.");
-            return null;
-        }
-
         private string? Text(JsonElement root, string name)
         {
             if (root.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String)
@@ -497,12 +476,6 @@ public static class SaveFile
         private void Error(string jsonPath, string message)
         {
             problems.Add(new ModuleDiagnostic("save.file", message, File: path, JsonPath: jsonPath));
-        }
-
-        /// <summary>Reports something the save names that the loaded modules no longer have, and that the load leaves out.</summary>
-        private void Gone(string jsonPath, string message)
-        {
-            warnings.Add(new ModuleDiagnostic("save.dropped", $"{message} The save goes on without it.", File: path, JsonPath: jsonPath));
         }
 
         private void Warn(string jsonPath, string message)

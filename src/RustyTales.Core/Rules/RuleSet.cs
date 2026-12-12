@@ -279,7 +279,7 @@ public sealed class RuleSet : IDefinitionLookup
     /// <summary>The selected advancement procedure, or experience when the legacy field is used.</summary>
     public string AdvancementKind => Advancement?.Json.TryGetProperty("kind", out System.Text.Json.JsonElement kind) == true
         ? kind.GetString()!
-        : Advancement?.Json.TryGetProperty("experience", out _) == true ? "experience" : "experience";
+        : "experience";
 
     /// <summary>Whether experience is divided between a character's classes, each advancing on its own table.</summary>
     public bool ExperienceSplit => AdvancementKind == "experience" && Advancement?.Json.TryGetProperty("experience", out System.Text.Json.JsonElement experience) == true && experience.GetString() == "split";

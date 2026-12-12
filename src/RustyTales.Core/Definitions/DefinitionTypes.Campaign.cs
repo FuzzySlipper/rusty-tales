@@ -120,9 +120,8 @@ public static partial class DefinitionTypes
             new("anchor", new ListKind(new IntegerKind(), 2), false, "sheet only: the pixel [x, y] in a frame that stands on the floor. Defaults to the bottom centre."),
             new("height", new NumberKind(), false, "sheet only: how tall a frame stands, in cells (a cell is 1 x 1 x 1); the width follows the frame's shape. A figure needs it."),
             new("puppet", new TextKind(), false,
-                "sheet only: path of a Catchlight .clm puppet inside this module (from puppet-studio) that animates this figure in the game's combat view. "
-                + "Each animation plays the puppet clip of the same name (or its \"clip\"); everything the clips draw stands \"height\" cells tall on its lowest point at puppet x = 0; "
-                + "the sheet's frames stay the picture, the icon and the fallback where puppets aren't drawn. Bake the sheet from the same puppet with `tales puppet export-sheet`."),
+                "sheet only: optional path of a puppet-studio Catchlight .clm artifact inside this module (validated at load; live GPU-animated 3D figures use \"vdtm\" or a model asset with \"figure\": { \"kind\": \"rigged_glb\" }). "
+                + "The sheet's frames stay the picture, the icon, and the billboard/fallback figure. Bake the sheet from the rig with `tales puppet export-sheet`."),
             new("vdtm", new TextKind(), false,
                 "sheet only: path of an Engine Bone-Local VDTM descriptor (.vdtm, from `tales puppet orbit vdtm-engine`) inside this module. "
                 + "Draws this figure live on the GPU with its 14-bone skinned `.vdtm.glb` mesh and calibrated orbit color/depth atlases (supporting dynamic 3D facing, tactical/overhead pitch, clip cross-fading and modular outfit/head swaps). "

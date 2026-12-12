@@ -147,8 +147,8 @@ public sealed class CampaignContext(CampaignRunner runner, DiceRoller? dice, Lis
         return TacticsCommands.RealTimeRefusal(this) ?? world.Start(actor, action, at);
     }
 
-    /// <summary>The tactical world of the area the party is in, at this moment of the step, or null outside one.</summary>
-    private TacticalWorld? World() => TacticalWorld.Open(this, TacticsDomain.StateOf(State).Now(Campaign.Clock));
+    /// <summary>The tactical world of the area the party is in, at this moment of the step, or null outside one or when the tactics domain isn't registered.</summary>
+    private TacticalWorld? World() => State.Find(TacticsDomain.Section) is TacticsState tactics ? TacticalWorld.Open(this, tactics.Now(Campaign.Clock)) : null;
 
     private Character? Member(string name) =>
         Campaign.Party.FirstOrDefault(member => member.Name.Equals(name, StringComparison.OrdinalIgnoreCase));

@@ -29,7 +29,7 @@ wrong way doesn't build.
 | Assembly | References | Holds |
 | --- | --- | --- |
 | `RustyTales.Kernel` | Jint (package) | Platform infrastructure with no RPG types and no `Rusty.Engine`: module manifests, kinds, versions, resolution, sources, containers, fetching and the `tales.json` workspace (`Modules/`); definition shapes (`DefinitionType`, `IDefinition`, `DefinitionIds` and the generic field kinds in `Definitions/`); the expression language (`Expressions/`); `ITalesRandom`, `DeterministicRandom` and `DiceRoller` (`Random/`); `IStateStore` (`Persistence/`); grid topology and search (`Grids/`); the generator canvas, random scopes, expression scope, noises and fixed-point arithmetic (`Generation/`); the `PlayFact` base record with `RefusedFact` and `TextFact` (`Facts/`); and the script engine over Jint (`Scripts/`). |
-| `RustyTales.Sdk` | `Kernel` | The domain contracts a built-in domain, a baked native module domain or (later) a script registers against, and the `DomainRegistry` that holds them: see [Domains](#domains). It also holds `Presentation/RendererKind`, the renderer kind (area or figure) a domain declares. They name Kernel types (`PlayFact`, `DiceRoller`, `DefinitionType`, `GenCanvas`, `ModuleDiagnostic`), so the Sdk sits above the Kernel, and a native domain compiles against the Sdk and reaches the Kernel through it. |
+| `RustyTales.Sdk` | `Kernel` | The domain contracts a built-in domain, a baked native module domain or a script registers against, and the `DomainRegistry` that holds them: see [Domains](#domains). It also holds `Presentation/RendererKind`, the renderer kind (area or figure) a domain declares. They name Kernel types (`PlayFact`, `DiceRoller`, `DefinitionType`, `GenCanvas`, `ModuleDiagnostic`), so the Sdk sits above the Kernel, and a native domain compiles against the Sdk and reaches the Kernel through it. |
 | `RustyTales.Core` | `Kernel`, `Sdk` | The RPG: definitions, rules, characters, combat, campaigns and RPG authoring, and the built-in domains (`Domains/`). Files here keep their `RustyTales.Core.*` namespaces. |
 | `RustyTales.Presentation` | `Rusty.Engine`, `Kernel`, `Sdk`, `Core` | Engine renderers the Game composes: the scene's renderer contracts and registry (`Scene/`), area meshes, sprites, pictures and vignettes, VDTM and rigged glTF figures, prefabs, socket attachments, environmental FX, the combat scene and its choreography, the paperdoll and the FX preview stage. Its reference to `Core` is temporary: the renderers read `CampaignRunner`, `CampaignState`, `CombatObservation`, `AreaMap`, `RuleSet` and definitions directly until rendering moves onto Kernel and Sdk contracts. |
 
@@ -233,7 +233,7 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Kernel/Modules/ModuleManifest.cs`, `ModuleIds.cs`, `ModuleKind.cs`, `ModuleVersion.cs` and `VersionRange.cs` | A manifest's fields, module ID rules, the module kinds, versions and `requires` ranges |
 | `src/RustyTales.Kernel/Modules/ReleaseSource.cs`, `ReleaseIndex.cs`, `ModuleFetcher.cs` and `InstalledSources.cs` | Where a module is published, the `module-index.json` a release carries, fetching a module and its missing requirements into the library (the download's SHA-256 checked against the index before it moves in, then the container's identity), and the library's `sources.json` record. A fetch hands out read and download steps (`ModuleFetch`), which the CLI does at once with .NET and the Game does over Engine `Http` across updates |
 | `src/RustyTales.Core/Modules/ModuleSet.cs` and `src/RustyTales.Kernel/Modules/ModuleDiagnostic.cs` | A loaded module set with its rules, and a diagnostic naming module, file, JSON path and rule |
-| `src/RustyTales.Kernel/Modules/PngImage.cs` and `PngRgba.cs` | Checking a PNG's header, and a pure .NET 8-bit RGB(A) PNG decoder and encoder: puppet sheets in the CLI, terrain height and ground maps in Core |
+| `src/RustyTales.Kernel/Modules/PngImage.cs`, `PngRgba.cs` and `WebmVideo.cs` | Checking an asset image is an 8-bit RGBA PNG and reading its size, pure .NET 8-bit RGB(A) PNG decoding/encoding (puppet sheets in the CLI, terrain height and ground maps in Core), and checking WebM EBML video containers admitted by Engine video |
 | `src/RustyTales.Kernel/Modules/JsonFiles.cs` and `DirectoryListing.cs` | Reading JSON files with located parse errors, and listing a module's files in a stable order |
 | `src/RustyTales.Kernel/Modules/ModuleSearchPaths.cs` and `Workspace.cs` | Search directories from `--modules` and `tales.json`, and the `tales.json` workspace manifest (its `modules` list and optional `authoring` part) |
 | `src/RustyTales.Kernel/Modules/ModuleResolver.cs` and `LoadedModule.cs` | Version selection, load order, cycles and kind rules; each resolved module with what its requirements resolved to |
@@ -241,7 +241,6 @@ UI's settings, apply over these; the UI sets the campaign's `cursor` with
 | `src/RustyTales.Kernel/Modules/BundleExclusions.cs` | A module's `.rusty-exclude`, read with the Engine's matching rule, so a directory lists and hashes only what its bundle and container keep; `Standard` is what every module and genre kit writes |
 | `src/RustyTales.Kernel/Modules/ModuleContainers.cs` | The Kernel's `IModuleContainerOpener` / `OpenedModuleContainer` seam for reading packaged `.rpak` containers without depending on `Rusty.Engine` |
 | `src/RustyTales.Kernel/Modules/ModuleCatalog.cs` | The candidate modules a load picks requirements from: module directories and installed containers in the search directories |
-| `src/RustyTales.Kernel/Modules/PngImage.cs` and `WebmVideo.cs` | Checking an asset image is a PNG the renderer admits (8-bit RGBA) and reading its size, and checking a video asset is a WebM EBML container (DocType `webm`) admitted by Engine video |
 | `src/RustyTales.Kernel/Modules/InstalledModules.cs` | Installed module containers: the module library directory, file names, opening the containers in a directory |
 | `src/RustyTales.Core/Modules/DefinitionFiles.cs`, `DefinitionComposer.cs` and `SceneLowerer.cs` | Finding and parsing a module's definition files (single object or JSON array), applying `patch` entries in load order, resolving `extends` inheritance with per-field module provenance, and lowering compact `scene` dialogue graphs into validated `event` chains with reachability/softlock checks |
 | `src/RustyTales.Core/Definitions/` | Definition types and their fields (`DefinitionTypes` and its domain partials, the `schema` source), checking one definition against its type (`DefinitionReader`), media: what an asset is and which media each slot accepts (`Media`), and the panel proportions a skin or the player may set (`SkinLayout`) |
@@ -664,7 +663,7 @@ campaign must give its `party` size; everything that reads it goes through
 ### Real-time tactics
 
 `TacticsDomain` (`Domains/Tactics/`) is the tactical domain on the logical
-grid, on the game clock in a real-time or stepped area (Den task 11542, built in slices). It assumes no party. Its
+grid, on the game clock in a real-time or stepped area. It assumes no party. Its
 definitions are `slot_layout` (named sub-cell slots and the groups a bigger
 body takes), `body` (size in slots, faction, `step_ms`, `turn_ms`, `dodge_ms`)
 and `tactics` (an area's bodies: where each starts, whether it is the party
@@ -1567,43 +1566,3 @@ pair.
 Before adding a mechanism, check the installed safe SDK and the owners above.
 A missing Engine capability is an upstream request, not another local host,
 transport, scheduler or renderer.
-
-Temples offer numbered services through `serve <service> <member>` and `leave`.
-Service expressions read the chosen character as `self` and campaign variables;
-`heal` names its track and `remove_condition` names a condition. The campaign
-runner uses existing character tracks, conditions and pooled balances in the service's declared currency;
-`Temple` (`Domains/Town/Temple.cs`, the temple domain's) owns these commands and `TrackOperations` shares
-healing with combat. Saves retain an open temple and Game projections expose
-prices for each member.
-
-An advancement may declare `training: { "cost": "self.level * 20", "currency": "gold", "days": "2" }`.
-Experience still accumulates, but levels wait for `train <member>` at a training
-event, with the same class, feature and boost choices as `level`. One payment
-buys one level; a failure to choose or pay leaves the named balance and time unchanged.
-`Trainer` (`Domains/Town/Trainer.cs`, the training domain's) uses `CharacterRules` for advancement and the
-existing character balances for fees. Campaign state stores fictional `ElapsedDays`
-and the open trainer in saves; this is game time, independent of Engine clocks.
-Rulesets without training retain their existing immediate advancement.
-
-A `resting` ruleset definition gives the period (`rounds`, `hours` or `days`)
-and per-period `restore` track/amount pairs. Rounds reference the ruleset's
-`combat` definition for its existing `round_seconds`. A rest event selects it with `resting` and a positive `periods`.
-`Resting` (`Domains/Rest/Resting.cs`, the rest domain's) advances fictional campaign days and applies shared
-track healing for every uninterrupted period. Optional `wandering.when` rolls
-once per attempted period: a hit advances that period's time, grants no recovery,
-ends rest and runs `wandering.event` (a combat event and its usual outcome chains).
-Only a completed rest restores the event's full `tracks`, prepares spells and
-chains to `next`. Rest without a policy retains immediate restoration.
-
-NPC definitions contain fixed `character` data. Create a character with the CLI,
-then `tales character npc <file> --module <path> --id <id> --out <npc.json>`
-(also `--json`). `NpcFile` reuses `CharacterFile` to validate the template once
-at module loading, supplying module stamps from its declared dependencies.
-`join` and `dismiss` events reference the NPC definition; successful events
-chain to `next`, refusals to `on_refused` (or end the chain). They enforce the
-campaign's party maximum/minimum and never remove player characters.
-`PartyMembers` (`PartyDomain`) moves the same NPC character between `Party` and
-`AbsentNpcs`; rejoining preserves wounds, balances and gear. The `party` save
-section keeps both lists and NPC identity, rejecting duplicate identities when
-it reads. The Game
-roster observes the existing party, with no separate NPC runtime or state.

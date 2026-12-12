@@ -46,7 +46,7 @@ In priority order:
 | `src/RustyTales.Game/` | The Engine `IEngineProduct`: opens module bundles, runs Core under Engine update and input, persists saves and publishes projections. |
 | `src/RustyTales.Presentation/` | The Engine renderers the Game composes: area meshes, sprites, figures, FX and the combat scene. |
 | `src/RustyTales.Cli/` | The `tales` authoring and testing CLI over Core. |
-| `src/RustyTales.Baked/`, `src/RustyTales.Baked.Game/` | The native module domains a build bakes in from the workspaces it names, and their Game renderers; empty in a normal build. |
+| `src/RustyTales.Bake/`, `src/RustyTales.Baked/`, `src/RustyTales.Baked.Game/` | The build-time native module baking tool and generated baked domain/renderer lists (empty in a normal build; currently shelved in favor of Data + TS modules and promoting shared mechanisms into Tales C#). |
 | `src/ui/` | DOM companion: the panels around the Engine view, laid out for the window's shape. |
 | `modules/` | First-party module sources, one directory per module. |
 | `tests/` | Focused checks: module fixtures, expression cases and golden play transcripts. |
@@ -77,7 +77,7 @@ loses that file there (`module.file-name`).
 }
 ```
 
-Every field but `releases` and `native` is required and unknown fields are errors. IDs are lowercase
+Every field but `releases`, `scripts` and `native` is required and unknown fields are errors. IDs are lowercase
 letters, digits and single hyphens, starting with a letter. Versions are
 `MAJOR.MINOR.PATCH`. A `requires` entry is `{ "id": "classic", "version":
 "^0.1.0" }`; ranges are an exact version, `^1.2.0` (same major; same minor
@@ -1688,47 +1688,42 @@ regression checks for module and rules behavior.
   map to declared digital intents for moving and choosing. Play commands are
   the CLI's text commands, so the play part of a Game session is a valid
   `tales play` script (the party itself is made in the Game).
-- **Presentation.** The Engine renderer draws everything from asset-module
-  art, and the art is always flat images so a campaign can bring its own
-  easily:
-  - Navigation supports both 3D first-person areas (one generated wall-set mesh
-    with a perspective camera at the party) and Ultima-style 2D overhead areas
-    (batched multi-layer `AreaMesh.Tilemap` with alpha-cutout overlays, an
-    orthographic top-down follow-camera and a visible party leader sprite). An
-    event's picture, else the cell's backdrop, shows over the view window,
-    animated when it is a sheet.
-  - Everything else is a billboard sprite: props such as chests and pillars,
-    and monsters, standing in the 3D view, and every combatant in combat. A
-    cell's `prop` names a sprite and, optionally, a campaign condition that
-    hides it (an opened chest, a defeated guard). Tactical combat uses
-    side-view sprites under an orthographic top-down camera (with either
-    perimeter/projected dungeon stone walls or a tiled battlefield floor), while
-    `first_person` and `side_view` modes frame enemy/party ranks over stage
-    backdrops.
-  - Sprites are drawn facing one way and flipped horizontally for the other.
-    A sprite sheet carries named animations (`idle`, `attack`, `hit`, etc.)
+- **Presentation.** The Engine renderer draws areas and figures from
+  asset-module art through pluggable area and figure renderers
+  (`tales schema renderers`):
+  - Area renderers support classic first-person wall-set meshes (`mesh`),
+    2D overhead tilemaps (`tilemap`, batched multi-layer `AreaMesh.Tilemap`
+    with alpha-cutout overlays, orthographic follow-camera and party leader),
+    retained directional voxel dungeons (`voxels`), and streamed heightfield
+    plus vegetation terrain (`terrain`). An event's picture, else the cell's
+    backdrop, shows over the view window, animated when it is a sheet.
+  - Figure renderers support billboard sprite sheets (`billboard`),
+    8-angle directional still sheets (`directional_stills`), GPU-skinned
+    Bone-Local VDTM puppets (`vdtm`, with orbit color/depth atlases and
+    modular outfit/head wardrobes), and rigged glTF models (`rigged_glb`,
+    with socketed equipment/attachments and phase-timed clips). A cell's
+    `prop` names a figure and, optionally, a campaign condition that hides it
+    (an opened chest, a defeated guard). Tactical combat uses side-view or 3D
+    figures under an orthographic top-down camera (with either
+    perimeter/projected dungeon stone walls or a tiled battlefield floor),
+    while `first_person` and `side_view` modes frame enemy/party ranks over
+    stage backdrops.
+  - Sprite sheets carry named animations (`idle`, `attack`, `hit`, etc.)
     and may be authored directly or exported from standalone `puppet-studio`
-    rigs. A figure sheet may also name a Catchlight `.clm` **puppet** in its
-    module (`"puppet"`, with an animation's `"clip"` when the puppet's clip is
-    named differently). Combat figures are then drawn with the puppet through
-    the Engine's trial `Puppets` service, while the sheet's frames remain the
-    picture, the icon and the fallback (the CLI, the DOM, and any host without
-    puppets). Everything its clips draw stands `height` cells tall, on the
-    lowest point they draw at puppet x = 0 (where the baked sheet's anchor
-    lands).
+    rigs; the sheet's frames also serve as pictures, icons, and fallbacks.
   - Event sounds and music play through Engine audio on its Sfx and Music
     buses, with player volumes for each.
-  - The DOM draws text, menus and panels around the view. A **skin** (an
-    assets- or campaign-module definition) restyles them: named theme colours,
-    a tiled panel picture, a frame and button faces cut into nine by a slice,
-    and title art. A campaign names its skin and the player may pick any
-    installed one. A skin may also set the panels' proportions (`layout`: log
-    share, side column width, text, control and portrait scales, and the
-    window shapes where the arrangement changes), which the player's own
-    layout overrides. Skins don't change what the panels do, and
-    can't set fonts until the Engine grants UI fonts as it grants images. Module images reach
-    it as Engine UI image URLs (portraits, icons), and pictures over the view
-    are renderer sprites.
+  - The DOM draws text, menus, built-in overlays, and declarative module
+    panels around the view. A **skin** (an assets- or campaign-module
+    definition) restyles them: named theme colours, custom UI font assets
+    (registered via Engine `UiFontRequest`), a tiled panel picture, a frame
+    and button faces cut into nine by a slice, and title art. A campaign
+    names its skin and the player may pick any installed one. A skin may also
+    set the panels' proportions (`layout`: log share, side column width,
+    text, control and portrait scales, and the window shapes where the
+    arrangement changes), which the player's own layout overrides. Module
+    images reach it as Engine UI image URLs (portraits, icons), and pictures
+    over the view are renderer sprites.
 - **Persistence.** Saves go through `ProductStateStore` in one Engine
   persistence scope, as the same JSON `tales play --save` writes. The
   player's settings (volumes, picked skin, layout) are one record in a scope
@@ -1764,65 +1759,20 @@ regression checks for module and rules behavior.
 
 ## Non-goals
 
-- A visual editor, or human-facing authoring UI.
-- Loading C# code from modules at run time. A module's native domain is baked
-  in at build time; dynamic loading waits until the Sdk contracts settle
-  (task 11545).
-- A general-purpose scripting language. Expressions plus fixed operations come
-  first; scripts make bounded decisions at the hooks and events domains
-  offer, and change state only through their declared fields and domain
-  operations.
-- Importing UA/Dungeon Craft data files or keeping compatibility with them.
-- Save migration across module versions.
-
-Temples offer numbered services through `serve <service> <member>` and `leave`.
-Service expressions read the chosen character as `self` and campaign variables;
-`heal` names its track and `remove_condition` names a condition. The campaign
-runner uses existing character tracks, conditions and pooled balances in the service's declared currency;
-`Temple` (`Domains/Town/Temple.cs`, the temple domain's) owns these commands and `TrackOperations` shares
-healing with combat. Saves retain an open temple and Game projections expose
-prices for each member.
-
-An advancement may declare `training: { "cost": "self.level * 20", "currency": "gold", "days": "2" }`.
-Experience still accumulates, but levels wait for `train <member>` at a training
-event, with the same class, feature and boost choices as `level`. One payment
-buys one level; a failure to choose or pay leaves the named balance and time unchanged.
-`Trainer` (`Domains/Town/Trainer.cs`, the training domain's) uses `CharacterRules` for advancement and the
-existing character balances for fees. Campaign state stores fictional `ElapsedDays`
-and the open trainer in saves; this is game time, independent of Engine clocks.
-Rulesets without training retain their existing immediate advancement.
-
-A `resting` ruleset definition gives the period (`rounds`, `hours` or `days`)
-and per-period `restore` track/amount pairs. Rounds reference the ruleset's
-`combat` definition for its existing `round_seconds`. A rest event selects it with `resting` and a positive `periods`.
-`Resting` (`Domains/Rest/Resting.cs`, the rest domain's) advances fictional campaign days and applies shared
-track healing for every uninterrupted period. Optional `wandering.when` rolls
-once per attempted period: a hit advances that period's time, grants no recovery,
-ends rest and runs `wandering.event` (a combat event and its usual outcome chains).
-Only a completed rest restores the event's full `tracks`, prepares spells and
-chains to `next`. Rest without a policy retains immediate restoration.
-
-NPC definitions contain fixed `character` data. Create a character with the CLI,
-then `tales character npc <file> --module <path> --id <id> --out <npc.json>`
-(also `--json`). `NpcFile` reuses `CharacterFile` to validate the template once
-at module loading, supplying module stamps from its declared dependencies.
-`join` and `dismiss` events reference the NPC definition; successful events
-chain to `next`, refusals to `on_refused` (or end the chain). They enforce the
-campaign's party maximum/minimum and never remove player characters.
-`PartyMembers` (`PartyDomain`) moves the same NPC character between `Party` and
-`AbsentNpcs`; rejoining preserves wounds, balances and gear. The `party` save
-section keeps both lists and NPC identity, rejecting duplicate identities when
-it reads. The Game
-roster observes the existing party, with no separate NPC runtime or state.
-
-Inventory events use the existing party inventory and character equipment.
-`give` adds item copies; `take` removes the full requested count or follows
-`on_refused` without taking any. `carried(predicate)` counts matching copies
-across those same stores for campaign guards, including equipped items and
-excluding NPCs outside the party. A `use <member> <item-id>` command consumes
-one carried item with a declared `use` object and applies its operations to
-that active member; the Game's grouped inventory marks such items `usable` so
-the member overlay sends `use` instead of `equip`.
+- A full interactive visual campaign editor inside the Game (authoring is
+  CLI-first via `tales`; `tales workbench` is a read/review inspection tool
+  with embedded Asset Studio viewers, not a primary editor).
+- Loading untrusted or dynamic C# code from modules at run time. Modules use
+  data and bounded TypeScript; heavy or shared mechanisms are promoted into
+  `RustyTales` C#.
+- A general-purpose unbounded scripting language. Expressions plus fixed
+  operations come first; scripts make bounded, deterministic decisions at the
+  hooks, events, commands, and timers domains offer, and change state only
+  through their declared fields and domain operations.
+- Runtime compatibility with UA/Dungeon Craft or FRUA binary formats (the CLI
+  includes one-way importers that convert them into standard Tales modules).
+- Automatic save migration across breaking module versions (incompatible
+  upgrades warn via `save.modules` and drop missing references cleanly).
 
 ## Ruleset-bound character stable and campaign import
 

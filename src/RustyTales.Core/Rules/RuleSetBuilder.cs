@@ -43,6 +43,7 @@ public sealed partial class RuleSetBuilder
         builder._rules.Domains = domains;
         builder.Index(definitions);
         builder.ResolveReferences();
+        bool referencesClean = diagnostics.Count == 0;
         builder.CompileTables();
         builder.CheckExpressions();
         builder.CompileModifiers();
@@ -62,15 +63,15 @@ public sealed partial class RuleSetBuilder
         builder.CheckVariables();
         builder.CheckRenderers();
         builder.CheckGenerators();
-        builder.RunDomainChecks();
+        builder.RunDomainChecks(referencesClean);
         builder._rules.Modules = modules;
         return builder._rules;
     }
 
-    /// <summary>Registered domains' checks across the whole set, once everything else holds.</summary>
-    private void RunDomainChecks()
+    /// <summary>Registered domains' checks across the whole set, once definitions and references are indexed cleanly.</summary>
+    private void RunDomainChecks(bool referencesClean)
     {
-        if (_diagnostics.Count > 0)
+        if (!referencesClean)
         {
             return;
         }

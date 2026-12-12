@@ -26,18 +26,80 @@ namespace RustyTales.Core.Campaigns;
 /// <exception cref="RuleFailure">A rule expression failed; it names the definition, file and path.</exception>
 public sealed partial class CampaignRunner
 {
-    /// <summary>The commands play understands, for help text and errors.</summary>
-    public const string CommandList = "forward, back, left, right, around, north, east, south, west, talk [direction|name], ask <topic>, bye, attack [member] [target], shoot [member] [target], quick [target], act <id>, journal [category], codex [category], mix [member] <recipe>, craft [member] <recipe>, recipes, search [direction], interact [direction], read [direction], press [direction], open [direction], pick [direction], force [direction], choose <n>, buy <n>, sell <n>, identify <n>, uncurse <n>, equip <member> <item-id>, unequip <member> <item-id>, move <from> <to>, discard <place>, drop [member] <item>, take [member] [item], pickup [member] [item], throw [member] <item> [direction], use <member> <item-id> [target], identify <member> [place], cast <member> <spell-id> [target], memorise <member> [spell-id ...], serve <service> <member>, train <member> [level choices], reclass <member> <class>, add <roster>, remove <member>, swap <member> <roster>, pool [member], divvy, recover [n], leave, look, map, inspect [dir|x y], tick [n], wait <duration>, pause, resume, hold <input>, release [input], view <member>, status, level <member> [--class <id>] [--feature <id>,...] [--boosts <id>,...], milestone <member> [--raise <id>,...] [--swap <from=to>,...] [--feature <id>,...], improve <member>, former <member> on|off";
+    private static readonly string[] BuiltInCommandSyntax =
+    [
+        "talk [direction|name]",
+        "act <id>",
+        "journal [category]",
+        "codex [category]",
+        "leave",
+        "tick [n]",
+        "wait <duration>",
+        "pause",
+        "resume",
+        "hold <input>",
+        "release [input]",
+        "status",
+    ];
+
+    /// <summary>The commands play understands for <paramref name="domains"/>, for help text and errors.</summary>
+    public static string CommandListFor(DomainRegistry domains)
+    {
+        List<string> entries = [];
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        foreach (ICommand command in domains.Commands)
+        {
+            foreach (string syntax in command.Syntax)
+            {
+                if (seen.Add(syntax))
+                {
+                    entries.Add(syntax);
+                }
+            }
+        }
+
+        foreach (string syntax in BuiltInCommandSyntax)
+        {
+            if (seen.Add(syntax))
+            {
+                entries.Add(syntax);
+            }
+        }
+
+        return string.Join(", ", entries);
+    }
+
+    /// <summary>The commands play understands under the default domain set, for help text and errors.</summary>
+    public static string CommandList => CommandListFor(TalesDomains.Default);
 
     /// <summary>
-    /// The verbs of the game's own commands (<see cref="CommandList"/> and the
-    /// other words it takes for them), which panels may send and a module's
+    /// The verbs of the game's own commands for <paramref name="domains"/> (its registered
+    /// domain commands plus the built-in runner commands), which panels may send and a module's
     /// script command may not take.
     /// </summary>
-    public static IReadOnlySet<string> HostVerbs { get; } = CommandList.Split(", ")
-        .Select(entry => entry.Split(' ')[0])
-        .Concat(["move", "strike", "fight", "tell", "examine", "pull"])
-        .ToHashSet(StringComparer.Ordinal);
+    public static IReadOnlySet<string> HostVerbsFor(DomainRegistry domains)
+    {
+        HashSet<string> verbs = new(StringComparer.Ordinal);
+        foreach (ICommand command in domains.Commands)
+        {
+            verbs.Add(command.Verb);
+        }
+
+        foreach (string syntax in BuiltInCommandSyntax)
+        {
+            verbs.Add(syntax.Split(' ')[0]);
+        }
+
+        if (GridWorldDomain.IsIn(domains))
+        {
+            verbs.Add("move");
+        }
+
+        return verbs;
+    }
+
+    /// <summary>The verbs of the game's own commands under the default domain set.</summary>
+    public static IReadOnlySet<string> HostVerbs => HostVerbsFor(TalesDomains.Default);
 
     private readonly CampaignState _state;
     private RuleSet _rules;
@@ -325,7 +387,7 @@ public sealed partial class CampaignRunner
         bool leavingPendingService = (verb == "leave" || verb == "bye")
             && (OpenGate() is not null
                 || _state.PendingAsk is not null);
-        if (PartyDomain.IsIn(_rules.Domains) && _state.Party.Count == 0 && TavernDomain.StateOf(_state.Domains).Open is null && !leavingPendingService && !plainLook && verb is not ("status" or "choose" or "journal" or "codex" or "inspect"))
+        if (PartyDomain.IsIn(_rules.Domains) && _state.Party.Count == 0 && _state.Domains.Find(TavernDomain.Section)?.Open is null && !leavingPendingService && !plainLook && verb is not ("status" or "choose" or "journal" or "codex" or "inspect"))
         {
             facts.Add(new RefusedFact("the active party is empty; form a party at the tavern first."));
             return facts;
@@ -370,7 +432,7 @@ public sealed partial class CampaignRunner
                     }
                     else
                     {
-                        facts.Add(new RefusedFact("there is no shop open."));
+                        facts.Add(new RefusedFact("there is nothing open to leave."));
                     }
                     break;
                 case "tick" when words.Length == 1:
@@ -396,7 +458,7 @@ public sealed partial class CampaignRunner
                         break;
                     }
 
-                    facts.Add(new RefusedFact($"'{command}' is not a command. Commands: {CommandList}."));
+                    facts.Add(new RefusedFact($"'{command}' is not a command. Commands: {CommandListFor(_rules.Domains)}."));
                     break;
             }
         }

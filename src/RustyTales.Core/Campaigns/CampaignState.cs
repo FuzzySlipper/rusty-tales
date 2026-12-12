@@ -117,8 +117,10 @@ public sealed class CampaignState
     /// <summary>Values of area-scoped variables, keyed by each area's qualified ID.</summary>
     public Dictionary<string, Dictionary<string, Value>> AreaVariables => Values.Areas;
 
-    /// <summary>The world features' state (<see cref="RustyTales.Core.Domains.FeaturesDomain"/>): what the party found, opened, dropped and explored.</summary>
-    public RustyTales.Core.Domains.FeatureState Features => RustyTales.Core.Domains.FeaturesDomain.StateOf(Domains);
+    /// <summary>The world features' state (<see cref="RustyTales.Core.Domains.FeaturesDomain"/>): what the party found, opened, dropped and explored; unsaved without that domain.</summary>
+    public RustyTales.Core.Domains.FeatureState Features => Domains.Find(RustyTales.Core.Domains.FeaturesDomain.Section) ?? _noFeatures;
+
+    private readonly RustyTales.Core.Domains.FeatureState _noFeatures = new();
 
     public HashSet<string> FoundSecrets => Features.FoundSecrets;
 

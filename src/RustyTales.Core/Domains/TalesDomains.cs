@@ -6,8 +6,8 @@ namespace RustyTales.Core.Domains;
 
 /// <summary>
 /// The domains every Tales build registers, in order. Baked native module
-/// domains (task 11541) are appended after these by the build's generated
-/// list; nothing is discovered at run time.
+/// domains are appended after these by the build's generated list; nothing
+/// is discovered at run time.
 /// </summary>
 public static class TalesDomains
 {

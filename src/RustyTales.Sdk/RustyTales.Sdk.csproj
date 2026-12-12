@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- The domain contracts: what a built-in domain, a baked native module
-       domain or (later) a script registers, over the Kernel's mechanisms.
+       domain or a script registers, over the Kernel's mechanisms.
        References only the Kernel. -->
   <PropertyGroup>
     <RootNamespace>RustyTales.Sdk</RootNamespace>

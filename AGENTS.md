@@ -78,45 +78,38 @@ desktop Game and any future web client produce identical seeded rolls and saves.
 
 ## Module rules
 
-- Data declares, script decides, native supplies mechanisms. A module
-  declares what it has in JSON and the expression language; bounded scripts
-  make small event-driven decisions; native C# supplies mechanisms that are
-  too heavy or too structural for either (procedural generation, tactical or
-  world simulation, an Engine-backed spatial world). Every tier fills the
-  same domain contracts (`RustyTales.Sdk`, over the Kernel), registered by
-  domain: definition types and their
-  checks, state sections in saves, commands, facts and projections, clock
-  phases, script surface and generator steps, and the spatial world. Nothing
-  bypasses Kernel state, saves, commands or facts. A native domain acts on
-  the game only through its `DomainContext` (run an `operations` definition
-  on a creature, run an event, evaluate an expression, start a timed action;
-  never another domain's state section), and a script through the matching
-  operations (`run_operations`, `run_event`, `start_action`).
-- Which tiers exist: data and the expression language; bounded TypeScript
-  scripts (`"scripts"` in `module.json`: hooks, events and timers a domain
-  offers, run by Jint in the Kernel, typechecked and compiled to
-  `scripts/out/` by `tales module validate` through Node; the Game loads only
-  the JavaScript; `tales schema scripts` explains it); and native module
-  domains baked into Tales at build time. A native domain lives in its module's
-  `native/` folder (`"native": { "domain": ... }` in `module.json`), compiles
-  against `RustyTales.Sdk` only (`native/game/`, its Engine renderers, against
-  the Game's renderer contracts), and registers through `ITalesDomain` like the
-  built-in domains (generation, the grid world, the party, combat, tactics and the rest;
-  [docs/architecture.md](docs/architecture.md#domains) lists them). A build
-  bakes the native modules of the workspaces `TalesWorkspaces` or
-  `TALES_WORKSPACES` names into the one Tales host and the one `tales`
-  CLI, from a generated list; nothing is discovered or loaded at run time,
-  and a normal build bakes nothing. `tales schema native` explains it.
-- Native domain code keeps to the Sdk surface and stays deterministic: the
-  `BannedApiAnalyzers` lint refuses `System.Random`, the wall clock, threads
-  and `System.IO` file access in baked code. Use the context's dice, the
-  generator layer's `Random`, definitions and save sections. It is a lint,
-  not a sandbox.
-- Where a mechanism belongs: a rule a real module needs and others could use
-  is a Core primitive (an operation, an expression function, a combat hook)
-  or a built-in domain, added here when the module needs it; a mechanism only
-  one consumer has (Rifles' musket drill, Crawler's place graph) is that
-  module's native domain, in its own repository.
+- Data declares, script decides, Tales C# supplies heavy or shared mechanisms.
+  A module declares what it has in JSON and the expression language; bounded
+  TypeScript scripts (`"scripts"` in `module.json`, compiled to `scripts/out/`
+  by `tales module validate` through Node and executed by Jint in the Kernel;
+  `tales schema scripts` explains it) carry module-specific event-driven logic,
+  hooks, timers, and custom commands. Deep, performance-sensitive, or reusable
+  mechanisms (such as unique procedural generation steps, continuous spatial
+  worlds, tactical simulation, ranked skills, or new Engine renderer kinds)
+  are **promoted into `RustyTales` C#** as Core primitives or built-in domains
+  — the same promotion relationship downstream C# products have with
+  `Rusty.Engine`.
+- Every tier fills the same domain contracts (`RustyTales.Sdk`, over the
+  Kernel), registered by domain: definition types and their checks, state
+  sections in saves, commands, facts and projections, clock phases, script
+  surface and generator steps, and the spatial world. Nothing bypasses Kernel
+  state, saves, commands or facts. A script acts on the game only through its
+  declared state fields and registered domain operations (`run_operations`,
+  `run_event`, `start_action`, etc.).
+- External native module baking (`RustyTales.Bake`, `RustyTales.Baked`,
+  `RustyTales.Baked.Game`, `"native"` in `module.json`, `tales schema native`)
+  is currently **shelved** in favor of Data + bounded TypeScript in modules
+  plus promoting shared/heavy mechanisms into Tales C#. Keep existing baked
+  fixture checks passing, but prefer TS + promoted Tales domains over new
+  external C# module domains unless a consumer proves TS can't carry it. Where
+  baked code exists, it stays on the Sdk surface and deterministic (the
+  `BannedApiAnalyzers` lint refuses `System.Random`, wall clock, threads, and
+  `System.IO` file access).
+- Where a mechanism belongs: start in module data and bounded TypeScript; when
+  a mechanism is performance-sensitive, structurally deep, or useful across
+  modules (e.g., a new generator step, spatial world, combat hook, or renderer
+  kind), promote it into `RustyTales` C# as a Core primitive or built-in
+  domain rather than maintaining parallel C# code in a consumer repo.
 - There is one on-map combat system: tactics bodies on the game clock, in a
   real-time or a stepped area (turn by turn). Area actors in turn-based
   exploration are NPCs and never fight; a fight there is a turn-based combat

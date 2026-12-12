@@ -352,7 +352,7 @@ internal static partial class SessionProjection
             }).ToArray());
             projection["codex"] = new JsonArray(runner.EvaluateCodex().Select(entry => (JsonNode)BuildCodexEntry(entry)).ToArray());
             projection["journal"] = BuildJournal(runner);
-            projection["commands"] = CampaignRunner.CommandList;
+            projection["commands"] = CampaignRunner.CommandListFor(runner.Rules.Domains);
             projection["elapsedDays"] = state.ElapsedDays;
             projection["elapsedSteps"] = state.ElapsedSteps;
             projection["training"] = runner.Trainer.Snapshot()?.Text;

@@ -133,7 +133,7 @@ public sealed class EquipmentDomain : ITalesDomain
         {
             payload = default;
             CampaignContext campaign = CampaignContext.Of(context);
-            if (ShopDomain.StateOf(context.State).Open is not null
+            if ((campaign.Rules.Domains.OpenGate(context.State) is ({ } gate, _) && gate.Verbs.Contains(Verb))
                 || words.Count is not (2 or 3)
                 || !CampaignRunner.TryResolveMemberToken(campaign.Campaign.Party, words[1], out int member))
             {

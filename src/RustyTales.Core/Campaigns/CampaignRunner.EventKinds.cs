@@ -72,10 +72,12 @@ public sealed partial class CampaignRunner
                 }
 
                 return Chain.Next(evt, "$.next");
-            default:
+            case "end":
                 _state.Ended = true;
                 facts.Add(new EndedFact(json.GetProperty("text").GetString()!));
                 return null;
+            default:
+                throw new InvalidOperationException($"Unhandled built-in event kind '{kind}' on {evt.QualifiedId}.");
         }
     }
 }

@@ -263,7 +263,7 @@ public sealed record TargetCandidate(string Body, string Name, string Faction, i
 /// reaches, nearest first; <paramref name="ByData"/> is the body the action's <c>select</c>
 /// policy picks.
 /// </summary>
-/// <param name="Rank">The actor's rank in its body (0 is the front).</param>
+/// <param name="At">The actor's position on its body's formation board.</param>
 public sealed record SelectTargetQuery(string Area, string Body, string Actor, BoardPoint At, string Action, string Facing, long NowMs, IReadOnlyList<TargetCandidate> Candidates, string? ByData);
 
 /// <summary>The body to aim at (one of the candidates), or null for none.</summary>
