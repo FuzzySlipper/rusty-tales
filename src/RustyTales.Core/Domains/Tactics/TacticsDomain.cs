@@ -237,7 +237,7 @@ public sealed class TacticsDomain : ITalesDomain
         JsonArray partyActions = [];
         if (setup.Party is BodyPlacement partyPlacement
             && bodies.TryGetValue(partyPlacement.Id, out TacticalBody? partyBody)
-            && TacticalWorld.Open(context, StateOf(context.State).Now(context.Campaign.Clock)) is TacticalWorld world)
+            && TacticalWorld.OpenReadOnly(context, StateOf(context.State).Now(context.Campaign.Clock)) is TacticalWorld world)
         {
             ReadinessFact readiness = world.Readiness(null);
             List<ReadinessFact.Actor> partyActors = readiness.Actors.Where(a => a.Body == partyBody.Id).ToList();

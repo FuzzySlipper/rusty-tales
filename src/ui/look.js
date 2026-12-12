@@ -576,9 +576,12 @@ img.gb-picture { object-fit: contain; }
 .gb-controls { flex: 0 1 auto; min-height: 0; max-height: min(44cqh, 28em); flex-direction: row; gap: .45em; padding: .45em; align-items: start; font-size: calc(1em * var(--gb-control-scale)); overflow: hidden; }
 .gb-controls[data-mode="pad"] { justify-content: center; align-items: center; }
 .gb-controls[data-mode="context"] { flex-direction: column; align-items: stretch; gap: .38em; overflow-y: auto; }
-.gb-controls[data-mode="tactics"] { flex-direction: column; align-items: stretch; gap: .38em; overflow-y: auto; }
-.gb-controls[data-mode="tactics"] .gb-pad { align-self: center; }
-.gb-hud-panels { display: flex; flex-direction: column; gap: .35em; width: 100%; }
+.gb-controls[data-mode="tactics"] { flex-direction: column; align-items: stretch; gap: .26em; overflow-y: auto; }
+.gb-controls[data-mode="tactics"] .gb-pad { align-self: center; grid-template-columns: repeat(3, 1.8em); grid-auto-rows: 1.8em; }
+.gb-controls[data-mode="tactics"] .gb-commands { flex: 0 0 auto; overflow: visible; gap: .22em; }
+.gb-controls[data-mode="tactics"] .gb-context-actions { gap: .2em; }
+.gb-controls[data-mode="tactics"] .gb-context-btn { flex: 1 1 6.5em; padding: .18em .35em; font-size: .88em; }
+.gb-hud-panels { display: flex; flex-direction: column; gap: .28em; width: 100%; flex: 0 0 auto; }
 .gb-hud-panels[hidden] { display: none; }
 .gb-hud-module-panel { border: 1px solid color-mix(in srgb, var(--gb-border) 60%, transparent); border-radius: 3px; padding: .3em .42em; background: color-mix(in srgb, var(--gb-inset) 78%, transparent); }
 .gb-hud-module-title { margin: 0 0 .22em 0; font-size: .78em; letter-spacing: .07em; text-transform: uppercase; color: var(--gb-accent); }

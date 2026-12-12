@@ -250,18 +250,35 @@ public sealed class TacticsConsumerGapsTests
         using TempModules modules = new();
         TacticsMovementTests.CopyFixtures(modules);
         modules.Write("tactics-rules/hud_panel.json", """
-            {
-              "type": "panel",
-              "id": "squad_hud",
-              "title": "Squad HUD",
-              "source": "formation",
-              "placement": "hud",
-              "body": [
-                { "kind": "text", "text": "Formation: {name}" },
-                { "kind": "actions", "actions": [ { "label": "Status", "command": "formation" } ] }
-              ]
-            }
+            [
+              {
+                "type": "timed_action",
+                "id": "guarded_slash",
+                "name": "Guarded Slash",
+                "requires": "self.hp > 0",
+                "windup_ms": 100,
+                "commit_ms": 50,
+                "effect_ms": 50,
+                "recovery_ms": 100
+              },
+              {
+                "type": "panel",
+                "id": "squad_hud",
+                "title": "Squad HUD",
+                "source": "formation",
+                "placement": "hud",
+                "body": [
+                  { "kind": "text", "text": "Formation: {name}" },
+                  { "kind": "actions", "actions": [ { "label": "Status", "command": "formation" } ] }
+                ]
+              }
+            ]
             """);
+        string partyPath = Path.Combine(modules.Root, "tactics-rules", "body_party.json");
+        if (File.Exists(partyPath))
+        {
+            File.WriteAllText(partyPath, File.ReadAllText(partyPath).Replace("\"tactics-rules:slash\"", "\"tactics-rules:slash\", \"tactics-rules:guarded_slash\""));
+        }
 
         ModuleSet set = ModuleLoader.Load(Path.Combine(modules.Root, "tactics-crawler"), [modules.Root, Path.Combine(Rules.RepositoryRoot, "modules")]);
         Assert.True(set.IsValid, TacticsMovementTests.Report(set));

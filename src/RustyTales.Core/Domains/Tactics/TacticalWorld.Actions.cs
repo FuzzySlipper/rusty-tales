@@ -352,7 +352,7 @@ internal sealed partial class TacticalWorld
         {
             try
             {
-                if (!_context.Runner.TacticalValue(action.Definition, "$.requires", SelfOf(actor), item, _context.Dice).Boolean)
+                if (!_context.Runner.TacticalValue(action.Definition, "$.requires", SelfOf(actor), item, _readOnly ? null : _context.Dice).Boolean)
                 {
                     return DefinitionJson.Text(action.Definition, "unready") ?? "not ready";
                 }

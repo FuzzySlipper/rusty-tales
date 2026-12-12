@@ -22,15 +22,29 @@ internal sealed partial class TacticalWorld
 
     private readonly SortedDictionary<string, TacticalBody> _bodies;
 
-    private TacticalWorld(CampaignContext context, TacticsArea setup, long nowMs)
+    private readonly bool _readOnly;
+
+    private readonly long _readOnlyNowMs;
+
+    private TacticalWorld(CampaignContext context, TacticsArea setup, long nowMs, bool readOnly = false)
     {
         _context = context;
         _state = TacticsDomain.StateOf(context.State);
-        _state.NowMs = nowMs;
-        _state.NowStep = context.Campaign.Clock.Step;
+        _readOnly = readOnly;
+        _readOnlyNowMs = nowMs;
         Setup = setup;
         _layout = SlotLayout.For(context.Definitions, setup.Area, context.Campaign.Campaign);
         string areaId = setup.Area.QualifiedId;
+        if (readOnly)
+        {
+            _bodies = _state.Areas.TryGetValue(areaId, out SortedDictionary<string, TacticalBody>? existing)
+                ? existing
+                : new SortedDictionary<string, TacticalBody>(StringComparer.Ordinal);
+            return;
+        }
+
+        _state.NowMs = nowMs;
+        _state.NowStep = context.Campaign.Clock.Step;
         if (!_state.Areas.TryGetValue(areaId, out SortedDictionary<string, TacticalBody>? bodies))
         {
             bodies = new SortedDictionary<string, TacticalBody>(StringComparer.Ordinal);
@@ -45,7 +59,7 @@ internal sealed partial class TacticalWorld
 
     public TacticsArea Setup { get; }
 
-    public long NowMs => _state.NowMs;
+    public long NowMs => _readOnly ? _readOnlyNowMs : _state.NowMs;
 
     private CampaignState Campaign => _context.Campaign;
 
@@ -59,6 +73,12 @@ internal sealed partial class TacticalWorld
     /// <summary>The bodies of the party's area at <paramref name="nowMs"/>, placed and with the party body where the party is; null when the area has no tactics.</summary>
     public static TacticalWorld? Open(CampaignContext context, long nowMs) =>
         TacticsArea.Find(context.Definitions, context.Campaign.Area.QualifiedId) is TacticsArea setup ? new TacticalWorld(context, setup, nowMs) : null;
+
+    /// <summary>Read-only view of already-placed tactical bodies for projection slices; never mutates state or rolls dice.</summary>
+    public static TacticalWorld? OpenReadOnly(CampaignContext context, long nowMs) =>
+        TacticsArea.Find(context.Definitions, context.Campaign.Area.QualifiedId) is TacticsArea setup
+            ? new TacticalWorld(context, setup, nowMs, readOnly: true)
+            : null;
 
     public TacticalBody? Body(string id) => _bodies.GetValueOrDefault(id);
 
