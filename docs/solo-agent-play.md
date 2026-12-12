@@ -130,6 +130,28 @@ Slice 2 (#11620) game-state-aware context management is enabled by default in
 Keep periodic vanilla `bash` + `tales live` runs as a QA canary so harness
 ergonomics never mask real CLI friction.
 
+### One-command embedded Pi runner (`scripts/tales-pi-agent.ts`, #11621)
+
+Instead of wiring `pi` flags and env vars manually, `scripts/tales-pi-agent.ts`
+drives a persistent `pi --mode rpc` session loaded with `scripts/pi-tales-harness.ts`
+(including `tales_plan` for durable multi-step goal tracking and `tales_say` for
+table chat):
+
+```bash
+# Autonomous solo run with optional exit interview and final token/cost stats
+node scripts/tales-pi-agent.ts --solo \
+  --instance solo-play \
+  --model deepseek/deepseek-flash \
+  --goal "Play So You Want to Be a Hero (in a Minor Key) to full completion." \
+  --interview /tmp/interview.md
+
+# Co-op / Sherpa companion seat (0 tokens while idle, wakes via tales live watch,
+# interrupts mid-plan walks on human chat, and leaves the seat cleanly on Ctrl-C)
+node scripts/tales-pi-agent.ts --seat sherpa --chars 2 --lead \
+  --instance pair-1 \
+  --model deepseek/deepseek-flash
+```
+
 ---
 
 ## 2. Player-facing CLI surface

@@ -31,20 +31,25 @@
  */
 
 import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 import { type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { registerPlaytestCompact } from "./pi-playtest-compact.ts";
 import {
   MAX_MOVE_STEPS,
   type ParsedPlayOutput,
+  type PlanState,
   type SemanticBoundary,
   type StateFingerprint,
+  applyPlanAction,
   buildStateFingerprint,
   detectSemanticBoundary,
   formatAreaTransitionContext,
   formatInReachSummary,
   formatJournalSummary,
   formatPinnedLiveState,
+  formatPlanSummary,
   injectPinnedStateIntoMessages,
   isDisallowedCheatCommand,
   normalizeMoveDirection,
@@ -158,13 +163,32 @@ function createTalesBridge() {
     return execTales(full, stdin);
   }
 
-  return { play, observe, act, notes, instance, seat, notesSession };
+  function say(message: string): { ok: boolean; output: string; error?: string } {
+    const args = seat
+      ? ["live", "seat", "say", seat, message, ...targetFlags(), "--json"]
+      : ["live", "play", `say ${message}`, ...targetFlags(), "--json"];
+    const res = execTales(args);
+    if (!res.ok) {
+      const errText = res.json?.message || res.stderr.trim() || res.stdout.trim() || `tales say failed (${res.exitCode})`;
+      return { ok: false, output: errText, error: errText };
+    }
+    const output = typeof res.json?.output === "string"
+      ? res.json.output
+      : res.json
+        ? JSON.stringify(res.json)
+        : res.stdout.trim();
+    return { ok: true, output };
+  }
+
+  return { play, observe, act, notes, say, instance, seat, notesSession };
 }
 
 export default function talesHarness(pi: ExtensionAPI): void {
   const bridge = createTalesBridge();
   const pinStateEnabled = process.env.TALES_HARNESS_PIN_STATE !== "0";
   const pruneObserveEnabled = process.env.TALES_HARNESS_PRUNE_OBSERVE !== "0";
+  const planFile = (process.env.TALES_HARNESS_PLAN_FILE || "").trim();
+  const interruptFile = (process.env.TALES_HARNESS_INTERRUPT_FILE || "").trim();
   const keepLatestObserve = Math.max(
     0,
     Number.isFinite(Number(process.env.TALES_HARNESS_KEEP_OBSERVES))
@@ -177,6 +201,44 @@ export default function talesHarness(pi: ExtensionAPI): void {
   let lastFingerprint: StateFingerprint | null = null;
   let pendingBoundary: SemanticBoundary | null = null;
   let cachedPinnedState: string | null = null;
+  let lastObsForPin: any = null;
+  let planState: PlanState | null = loadPlanFromDisk(planFile);
+
+  function loadPlanFromDisk(filePath: string): PlanState | null {
+    if (!filePath) return null;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
+      if (parsed && typeof parsed.goal === "string" && Array.isArray(parsed.steps)) {
+        return parsed as PlanState;
+      }
+    } catch {
+      // ignore missing/corrupt plan file
+    }
+    return null;
+  }
+
+  function savePlanToDisk(filePath: string, nextPlan: PlanState | null): void {
+    if (!filePath) return;
+    try {
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      if (nextPlan) {
+        fs.writeFileSync(filePath, JSON.stringify(nextPlan, null, 2), "utf8");
+      } else if (fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath);
+      }
+    } catch {
+      // ignore disk errors
+    }
+  }
+
+  function readInterruptStamp(): string {
+    if (!interruptFile) return "";
+    try {
+      return fs.readFileSync(interruptFile, "utf8").trim();
+    } catch {
+      return "";
+    }
+  }
 
   function recordBoundaryTransition(obs: any, journal?: any) {
     const nextFp = buildStateFingerprint(obs, journal);
@@ -210,8 +272,9 @@ export default function talesHarness(pi: ExtensionAPI): void {
         : "position,journal,terrainMap,map,actors,objects,menu,ask,shop,tavern,temple,vault,training,fight";
     const res = bridge.observe(sections);
     if (!res.ok || !res.observation) return null;
+    lastObsForPin = res.observation;
     updateTrackedState(res.observation, res.observation.journal);
-    cachedPinnedState = formatPinnedLiveState(res.observation, res.observation.journal);
+    cachedPinnedState = formatPinnedLiveState(res.observation, res.observation.journal, planState);
     return res.observation;
   }
 
@@ -393,7 +456,14 @@ export default function talesHarness(pi: ExtensionAPI): void {
 
       const prevArea = lastArea;
       const prevScreen = lastScreen;
-      const outcome = runMoveStepLoop(normalized, prevArea, prevScreen, (dir) => bridge.play(dir));
+      const startInterruptStamp = readInterruptStamp();
+      const outcome = runMoveStepLoop(
+        normalized,
+        prevArea,
+        prevScreen,
+        (dir) => bridge.play(dir),
+        interruptFile ? () => readInterruptStamp() !== startInterruptStamp : undefined,
+      );
 
       if (outcome.lastParsed) {
         if (outcome.lastParsed.area !== null) lastArea = outcome.lastParsed.area;
@@ -652,6 +722,90 @@ export default function talesHarness(pi: ExtensionAPI): void {
 
       const body = res.json ? JSON.stringify(res.json, null, 2) : res.stdout.trim();
       return { content: [{ type: "text", text: body }], details: { ok: true } };
+    },
+  });
+
+  pi.registerTool({
+    name: "tales_plan",
+    label: "Manage harness goal and todo plan",
+    description:
+      "Maintain a lightweight goal & step checklist owned by the harness (pinned inside `[LIVE GAME STATE]` " +
+      "and preserved across compactions). Use `set` for a new multi-step directive (e.g. from human table chat " +
+      "or a major quest leg), `update` to mark steps done/paused/skipped (1-based `index`), `add` to append steps, " +
+      "`get` to view, or `clear` when finished.",
+    parameters: Type.Object({
+      op: Type.Union([
+        Type.Literal("get"),
+        Type.Literal("set"),
+        Type.Literal("add"),
+        Type.Literal("update"),
+        Type.Literal("clear"),
+      ]),
+      goal: Type.Optional(Type.String({ description: "High-level goal (required for `set`)." })),
+      steps: Type.Optional(Type.Array(Type.String(), { description: "Ordered step titles for `set` or `add`." })),
+      index: Type.Optional(Type.Number({ description: "1-based step index for `update`." })),
+      status: Type.Optional(
+        Type.Union([
+          Type.Literal("pending"),
+          Type.Literal("in_progress"),
+          Type.Literal("done"),
+          Type.Literal("paused"),
+          Type.Literal("skipped"),
+        ]),
+      ),
+      note: Type.Optional(Type.String({ description: "Optional short status note for `update`." })),
+    }),
+    async execute(_toolCallId, params) {
+      const applied = applyPlanAction(planState, params as any);
+      if (applied.error) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: applied.error }],
+          details: { ok: false },
+        };
+      }
+      planState = applied.state;
+      savePlanToDisk(planFile, planState);
+      if (pinStateEnabled && lastObsForPin) {
+        cachedPinnedState = formatPinnedLiveState(lastObsForPin, lastObsForPin.journal, planState);
+      }
+      return {
+        content: [{ type: "text", text: formatPlanSummary(planState) }],
+        details: { ok: true, plan: planState },
+      };
+    },
+  });
+
+  pi.registerTool({
+    name: "tales_say",
+    label: "Send table chat message",
+    description:
+      "Send a concise message into the in-game party table chat (`tales live seat say` when seated, or `say` when solo) " +
+      "to talk with the human player, ask clarifying questions, report progress, or suggest alternatives.",
+    parameters: Type.Object({
+      message: Type.String({ description: "Chat message to post to the party table." }),
+    }),
+    async execute(_toolCallId, params) {
+      const msg = (params.message || "").trim();
+      if (!msg) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: "Provide a non-empty chat message." }],
+          details: { ok: false },
+        };
+      }
+      const res = bridge.say(msg);
+      if (!res.ok) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: res.error || "tales_say failed." }],
+          details: { ok: false },
+        };
+      }
+      return {
+        content: [{ type: "text", text: `Said: "${msg}"` }],
+        details: { ok: true, message: msg },
+      };
     },
   });
 

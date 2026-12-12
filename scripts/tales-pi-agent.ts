@@ -1,0 +1,729 @@
+#!/usr/bin/env node
+/**
+ * Embedded Pi agent runner for Rusty Tales (Slice 3 — #11621).
+ *
+ * Drives a persistent `pi --mode rpc` session loaded with `scripts/pi-tales-harness.ts`
+ * (typed CLI-backed `tales_*` tools, pinned `[LIVE GAME STATE]`, stale-observe pruning,
+ * semantic-boundary compaction, `tales_plan` todo tracker, and `tales_say` table chat)
+ * over `tales live watch` push wakes.
+ *
+ * Two modes:
+ *   1. Co-op / Sherpa companion (`--seat <name> [--chars 2] [--lead]`):
+ *      Joins a live `PartyTable` seat, idles at 0 LLM tokens between `tales live watch`
+ *      push wakes, wakes on human table chat / combat turns / menu votes, interrupts
+ *      mid-plan walks + steers Pi when the human chats mid-task, and cleanly runs
+ *      `tales live seat leave <name>` on Ctrl-C so the game never softlocks.
+ *   2. Solo blind playtest (`--solo`):
+ *      One-command autonomous run using the typed `tales_*` toolset (no `bash`) with
+ *      live progress output, optional `--interview <path>`, and final token/cost stats.
+ *
+ * Usage:
+ *   node scripts/tales-pi-agent.ts --seat sherpa --chars 2 --lead --instance coop --model deepseek/deepseek-flash
+ *   node scripts/tales-pi-agent.ts --solo --instance solo --model deepseek/deepseek-flash \
+ *     --goal "Play So You Want to Be a Hero (in a Minor Key) to full completion"
+ */
+
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import readline from "node:readline";
+import { fileURLToPath } from "node:url";
+import {
+  type WakeEvent,
+  classifyWakeAction,
+  formatWakePrompt,
+} from "./pi-tales-core.ts";
+
+const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(SCRIPT_DIR, "..");
+const HARNESS_EXT_PATH = path.join(SCRIPT_DIR, "pi-tales-harness.ts");
+
+interface RunnerOptions {
+  mode: "solo" | "seat";
+  seat: string;
+  chars: string;
+  lead: boolean;
+  instance: string;
+  origin: string;
+  model: string;
+  talesBin: string;
+  notesDir: string;
+  notesSession: string;
+  goal: string;
+  promptFile: string;
+  interviewPath: string;
+  sessionFile: string;
+  compactTokens: number;
+  hardCompactTokens: number;
+  pinState: boolean;
+  pruneObserve: boolean;
+  semanticCompact: boolean;
+  quiet: boolean;
+}
+
+function defaultTalesBin(): string {
+  if (process.env.TALES_PLAYTEST_TALES_BIN) {
+    return process.env.TALES_PLAYTEST_TALES_BIN;
+  }
+  const built = path.join(REPO_ROOT, "src", "RustyTales.Cli", "bin", "Debug", "net10.0", "tales");
+  return fs.existsSync(built) ? built : "tales";
+}
+
+function printUsage(): void {
+  console.error(`Usage:
+  node scripts/tales-pi-agent.ts --solo --instance <id> --model <provider/id> [options]
+  node scripts/tales-pi-agent.ts --seat <name> [--chars <list>] [--lead] --instance <id> --model <provider/id> [options]
+
+Options:
+  --solo                        Run an autonomous solo playthrough (exits when done)
+  --seat <name>                 Join PartyTable as a companion/sherpa seat and listen on tales live watch
+  --chars <list>                Party member indices to claim (e.g. 2 or 2,3 or none; default: none)
+  --lead                        Request party leadership on seat join (Sherpa mode)
+  --instance <id>               Target rusty dev --instance name
+  --origin <url>                Target live-debug origin URL (alternative to --instance)
+  --model <provider/id>         Pi model spec (e.g. deepseek/deepseek-flash, lemonade-24/Qwen4-35B-A3B-GGUF-UD-Q8_K_XL)
+  --tales <path>                Path to tales CLI binary (default: built Debug binary or PATH)
+  --notes-dir <dir>             Notebook root directory (default: .runtime/notebooks)
+  --notes-session <id>          Notebook session slug (default: <instance>[-<seat>])
+  --goal <text>                 Campaign goal (solo) or extra companion guidance (seat)
+  --prompt-file <path>          Read full initial prompt from a file (solo mode)
+  --interview <path>            Required exit interview Markdown path (solo mode)
+  --session <path>              Persist Pi session JSONL to this path (default: --no-session)
+  --compact-tokens <n>          Soft compaction threshold (default: 36000)
+  --hard-compact-tokens <n>     Hard LLM compaction safety valve (default: 60000)
+  --no-pin                      Disable Slice 2 pinned [LIVE GAME STATE]
+  --no-prune                    Disable Slice 2 stale observe/journal pruning
+  --no-semantic                 Disable Slice 2 semantic-boundary compaction nudges
+  --quiet                       Reduce stderr progress logs
+  -h, --help                    Show this help`);
+}
+
+function parseCliArgs(argv: string[]): RunnerOptions | null {
+  let solo = false;
+  let seat = "";
+  let chars = "none";
+  let lead = false;
+  let instance = process.env.TALES_PLAYTEST_INSTANCE || "";
+  let origin = process.env.TALES_PLAYTEST_ORIGIN || "";
+  let model = process.env.TALES_PI_MODEL || "";
+  let talesBin = defaultTalesBin();
+  let notesDir = process.env.TALES_NOTES_DIR || path.join(REPO_ROOT, ".runtime", "notebooks");
+  let notesSession = process.env.TALES_PLAYTEST_NOTES_SESSION || "";
+  let goal = "";
+  let promptFile = "";
+  let interviewPath = "";
+  let sessionFile = "";
+  let compactTokens = 36000;
+  let hardCompactTokens = 60000;
+  let pinState = true;
+  let pruneObserve = true;
+  let semanticCompact = true;
+  let quiet = false;
+
+  const takeValue = (flag: string, i: number): string => {
+    if (i + 1 >= argv.length) {
+      throw new Error(`Missing value for ${flag}`);
+    }
+    return argv[i + 1];
+  };
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "-h" || arg === "--help") {
+      printUsage();
+      return null;
+    } else if (arg === "--solo") {
+      solo = true;
+    } else if (arg === "--seat") {
+      seat = takeValue(arg, i++);
+    } else if (arg === "--chars") {
+      chars = takeValue(arg, i++);
+    } else if (arg === "--lead") {
+      lead = true;
+    } else if (arg === "--instance") {
+      instance = takeValue(arg, i++);
+    } else if (arg === "--origin") {
+      origin = takeValue(arg, i++);
+    } else if (arg === "--model") {
+      model = takeValue(arg, i++);
+    } else if (arg === "--tales") {
+      talesBin = takeValue(arg, i++);
+    } else if (arg === "--notes-dir") {
+      notesDir = takeValue(arg, i++);
+    } else if (arg === "--notes-session") {
+      notesSession = takeValue(arg, i++);
+    } else if (arg === "--goal") {
+      goal = takeValue(arg, i++);
+    } else if (arg === "--prompt-file") {
+      promptFile = takeValue(arg, i++);
+    } else if (arg === "--interview") {
+      interviewPath = takeValue(arg, i++);
+    } else if (arg === "--session") {
+      sessionFile = takeValue(arg, i++);
+    } else if (arg === "--compact-tokens") {
+      compactTokens = Number(takeValue(arg, i++));
+    } else if (arg === "--hard-compact-tokens") {
+      hardCompactTokens = Number(takeValue(arg, i++));
+    } else if (arg === "--no-pin") {
+      pinState = false;
+    } else if (arg === "--no-prune") {
+      pruneObserve = false;
+    } else if (arg === "--no-semantic") {
+      semanticCompact = false;
+    } else if (arg === "--quiet") {
+      quiet = true;
+    } else {
+      throw new Error(`Unknown argument: ${arg}`);
+    }
+  }
+
+  if (solo && seat) {
+    throw new Error("Choose either --solo or --seat <name>, not both.");
+  }
+  if (!solo && !seat) {
+    throw new Error("Specify either --solo or --seat <name>.");
+  }
+  if (!model.trim()) {
+    throw new Error("--model <provider/id> is required (or set TALES_PI_MODEL).");
+  }
+  if (!instance && !origin) {
+    throw new Error("Specify --instance <id> or --origin <url>.");
+  }
+
+  const mode: "solo" | "seat" = solo ? "solo" : "seat";
+  if (!notesSession) {
+    const base = instance || "live";
+    notesSession = seat ? `${base}-${seat}` : base;
+  }
+
+  return {
+    mode,
+    seat: seat.trim(),
+    chars: chars.trim(),
+    lead,
+    instance: instance.trim(),
+    origin: origin.trim(),
+    model: model.trim(),
+    talesBin: talesBin.trim(),
+    notesDir: notesDir.trim(),
+    notesSession: notesSession.trim(),
+    goal: goal.trim(),
+    promptFile: promptFile.trim(),
+    interviewPath: interviewPath.trim(),
+    sessionFile: sessionFile.trim(),
+    compactTokens: Number.isFinite(compactTokens) && compactTokens > 0 ? Math.floor(compactTokens) : 36000,
+    hardCompactTokens: Number.isFinite(hardCompactTokens) && hardCompactTokens > 0 ? Math.floor(hardCompactTokens) : 60000,
+    pinState,
+    pruneObserve,
+    semanticCompact,
+    quiet,
+  };
+}
+
+interface PendingRpc {
+  resolve: (data: any) => void;
+  reject: (err: Error) => void;
+}
+
+class PiRpcSession {
+  private proc: ChildProcess | null = null;
+  private reqSeq = 0;
+  private pending = new Map<string, PendingRpc>();
+  private busy = false;
+  private settledWaiters: Array<() => void> = [];
+  private lastAssistantText = "";
+  private readonly log: (msg: string) => void;
+
+  constructor(log: (msg: string) => void) {
+    this.log = log;
+  }
+
+  get isBusy(): boolean {
+    return this.busy;
+  }
+
+  get lastText(): string {
+    return this.lastAssistantText;
+  }
+
+  start(args: string[], env: Record<string, string>, cwd: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const proc = spawn("pi", ["--mode", "rpc", ...args], {
+        cwd,
+        env: { ...process.env, ...env },
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      this.proc = proc;
+
+      proc.on("error", (err) => {
+        reject(err);
+      });
+
+      proc.on("exit", (code, signal) => {
+        this.busy = false;
+        this.flushSettledWaiters();
+        for (const [, p] of this.pending) {
+          p.reject(new Error(`pi RPC exited (code=${code}, signal=${signal})`));
+        }
+        this.pending.clear();
+      });
+
+      const rlOut = readline.createInterface({ input: proc.stdout! });
+      rlOut.on("line", (line) => {
+        const trimmed = line.trim();
+        if (!trimmed) return;
+        let msg: any;
+        try {
+          msg = JSON.parse(trimmed);
+        } catch {
+          return;
+        }
+        this.handleMessage(msg);
+      });
+
+      const rlErr = readline.createInterface({ input: proc.stderr! });
+      rlErr.on("line", (line) => {
+        if (line.trim()) {
+          this.log(`[pi] ${line}`);
+        }
+      });
+
+      // Verify RPC handshake via get_state.
+      this.request({ type: "get_state" })
+        .then(() => resolve())
+        .catch(reject);
+    });
+  }
+
+  private handleMessage(msg: any): void {
+    if (msg.type === "response" && typeof msg.id === "string") {
+      const entry = this.pending.get(msg.id);
+      if (entry) {
+        this.pending.delete(msg.id);
+        if (msg.success) {
+          entry.resolve(msg.data);
+        } else {
+          entry.reject(new Error(msg.error || `RPC command '${msg.command}' failed`));
+        }
+      }
+      return;
+    }
+
+    if (msg.type === "agent_start") {
+      this.busy = true;
+      return;
+    }
+
+    if (msg.type === "tool_execution_start") {
+      const name = msg.toolName || "?";
+      const brief = msg.args ? JSON.stringify(msg.args).slice(0, 120) : "";
+      this.log(`[tool] ${name}(${brief})`);
+      return;
+    }
+
+    if (msg.type === "message_end" && msg.message?.role === "assistant") {
+      const content = msg.message.content;
+      if (typeof content === "string") {
+        this.lastAssistantText = content;
+      } else if (Array.isArray(content)) {
+        const text = content
+          .filter((p: any) => p?.type === "text" && typeof p.text === "string")
+          .map((p: any) => p.text)
+          .join("\n")
+          .trim();
+        if (text) this.lastAssistantText = text;
+      }
+      return;
+    }
+
+    if (msg.type === "agent_settled" || msg.type === "agent_end") {
+      this.busy = false;
+      this.flushSettledWaiters();
+    }
+  }
+
+  private flushSettledWaiters(): void {
+    const waiters = this.settledWaiters.splice(0, this.settledWaiters.length);
+    for (const fn of waiters) fn();
+  }
+
+  request(command: Record<string, unknown>): Promise<any> {
+    if (!this.proc || !this.proc.stdin || this.proc.killed) {
+      return Promise.reject(new Error("pi RPC process is not running"));
+    }
+    const id = `req_${++this.reqSeq}`;
+    const payload = JSON.stringify({ id, ...command }) + "\n";
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.proc!.stdin!.write(payload, "utf8");
+    });
+  }
+
+  async prompt(message: string): Promise<any> {
+    this.busy = true;
+    try {
+      const res = await this.request({ type: "prompt", message });
+      if (res?.disposition === "handled") {
+        this.busy = false;
+        this.flushSettledWaiters();
+      }
+      return res;
+    } catch (err) {
+      this.busy = false;
+      this.flushSettledWaiters();
+      throw err;
+    }
+  }
+
+  async steer(message: string): Promise<any> {
+    return this.request({ type: "steer", message });
+  }
+
+  async abort(): Promise<void> {
+    if (!this.proc || this.proc.killed) return;
+    try {
+      await this.request({ type: "abort" });
+    } catch {
+      // ignore during shutdown
+    }
+  }
+
+  async getStats(): Promise<any> {
+    if (!this.proc || this.proc.killed) return null;
+    try {
+      return await this.request({ type: "get_session_stats" });
+    } catch {
+      return null;
+    }
+  }
+
+  waitForSettled(): Promise<void> {
+    if (!this.busy) return Promise.resolve();
+    return new Promise((resolve) => {
+      this.settledWaiters.push(resolve);
+    });
+  }
+
+  async stop(): Promise<void> {
+    if (!this.proc || this.proc.killed) return;
+    await this.abort();
+    const proc = this.proc;
+    this.proc = null;
+    proc.stdin?.end();
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        try {
+          proc.kill("SIGTERM");
+        } catch {
+          // ignore
+        }
+        resolve();
+      }, 1500);
+      proc.once("exit", () => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+  }
+}
+
+function runTalesSync(talesBin: string, args: string[]): { ok: boolean; stdout: string; stderr: string } {
+  try {
+    const stdout = execFileSync(talesBin, args, {
+      encoding: "utf8",
+      timeout: 15000,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    return { ok: true, stdout, stderr: "" };
+  } catch (err: any) {
+    return {
+      ok: false,
+      stdout: typeof err?.stdout === "string" ? err.stdout : "",
+      stderr: typeof err?.stderr === "string" ? err.stderr : String(err?.message || err),
+    };
+  }
+}
+
+function buildTargetFlags(opts: RunnerOptions): string[] {
+  return opts.origin ? ["--origin", opts.origin] : ["--instance", opts.instance];
+}
+
+function buildSoloPrompt(opts: RunnerOptions): string {
+  if (opts.promptFile) {
+    return fs.readFileSync(opts.promptFile, "utf8");
+  }
+  const goal =
+    opts.goal ||
+    "Play the currently loaded campaign from start to full formal completion (ended: true). Explore, talk to NPCs, solve puzzles, manage supplies/skills/combat, and finish the adventure.";
+  const interviewSection = opts.interviewPath
+    ? `\nExit interview (required when done, whether cleared or stuck):\nWrite a candid Markdown exit interview using \`write\` to:\n\`${opts.interviewPath}\`\nInclude: Outcome & Final State, What Worked Smoothly, Difficulties/Friction/Bugs, and Prioritized Suggestions (P0/P1/P2-P3).\n`
+    : "";
+
+  return `You are an independent blind playtester playing a live Rusty Tales campaign solo using the typed \`tales_*\` game tools (you have no shell/bash tool).
+
+Available game tools:
+- \`tales_play(command)\`: Run any player command (movement, look, map, talk, ask, choose, adventure object verbs, shops, spells, save/load, combat actions).
+- \`tales_move_steps(directions)\`: Move 1-20 steps safely in one call; stops immediately on walls, area transitions, combat, modals, or campaign end.
+- \`tales_observe(sections?)\`: Read extra live JSON sections (\`packs\`, \`recipes\`, \`fight\`, \`campaignActions\`) when needed. A compact \`[LIVE GAME STATE]\` block is refreshed automatically every turn.
+- \`tales_journal(category?)\`: Compact campaign/party/HUD/quest/clue overview.
+- \`tales_act(payload)\`: Dispatch structured \`tales.command.v1\` JSON payloads.
+- \`tales_notes(op, ...)\`: Persistent session Markdown notebook (\`list|get|set|tag|search|delete\`).
+- \`tales_plan(op, ...)\`: Maintain your active goal & step checklist (pinned in \`[LIVE GAME STATE]\`).
+- \`playtest_compact(notes_updated, handoff)\`: Instant 0ms context compaction after updating \`tales_notes\`.
+
+Strict blind-play rules:
+- Play strictly through the typed \`tales_*\` tools; never attempt dev cheat commands.
+- Read outputs and refusals carefully; never retry a refused command blindly.
+- Save before risky encounters (\`tales_play("save ${opts.notesSession}-1")\`).
+
+Goal:
+${goal}
+${interviewSection}
+Start by calling \`tales_journal\` to inspect your starting quests, then begin playing.`;
+}
+
+function buildSherpaSystemContext(opts: RunnerOptions): string {
+  const extraGoal = opts.goal ? `\nAdditional companion guidance: ${opts.goal}\n` : "";
+  return `You are seated at a live Rusty Tales co-op party table as companion seat \`${opts.seat}\` (PartyTable companion / Sherpa mode).
+
+Your role:
+- You are a collaborative gaming companion and sherpa, NOT a silent macro runner. You may ask clarifying questions, suggest alternatives, flag risks (low HP, missing gear, dangerous areas), or disagree constructively via \`tales_say\`.
+- When the human gives a multi-step directive in table chat (e.g. "let's explore this floor" or "head back to town and buy everyone staffs"), break it down with \`tales_plan(op: "set", goal: ..., steps: [...])\` and execute step-by-step using \`tales_play\` / \`tales_move_steps\` / \`tales_act\`.
+- If the human interrupts you mid-plan with a new chat message, respect the interrupt immediately: pause or revise \`tales_plan\`, acknowledge via \`tales_say\`, and follow the updated direction.
+- Use \`tales_notes\` to remember map landmarks, shop inventories, NPC clues, and party preferences across compactions.
+- Keep your chat replies via \`tales_say\` concise, natural, and in-table. When your current turn/task is complete and you are waiting on the human, stop issuing tool calls so you idle cleanly at 0 tokens until the next push wake.
+${extraGoal}`;
+}
+
+async function runSoloMode(opts: RunnerOptions, rpc: PiRpcSession, log: (m: string) => void): Promise<void> {
+  const promptText = buildSoloPrompt(opts);
+  log(`[tales-pi-agent] starting solo run on ${opts.instance || opts.origin} with ${opts.model}`);
+  await rpc.prompt(promptText);
+  await rpc.waitForSettled();
+  if (rpc.lastText) {
+    console.log(rpc.lastText);
+  }
+}
+
+async function runSeatMode(
+  opts: RunnerOptions,
+  rpc: PiRpcSession,
+  interruptFile: string,
+  log: (m: string) => void,
+): Promise<void> {
+  const target = buildTargetFlags(opts);
+  const joinArgs = ["live", "seat", "join", opts.seat, "--chars", opts.chars];
+  if (opts.lead) joinArgs.push("--lead");
+  joinArgs.push(...target, "--json");
+
+  const joined = runTalesSync(opts.talesBin, joinArgs);
+  if (!joined.ok) {
+    throw new Error(`Failed to join seat '${opts.seat}': ${joined.stderr || joined.stdout}`);
+  }
+  log(`[tales-pi-agent] joined seat '${opts.seat}' (chars=${opts.chars}, lead=${opts.lead})`);
+
+  let watchProc: ChildProcess | null = null;
+  let shuttingDown = false;
+  let introduced = false;
+  let interruptSeq = 0;
+
+  const cleanupSeat = () => {
+    if (watchProc && !watchProc.killed) {
+      try {
+        watchProc.kill("SIGINT");
+      } catch {
+        // ignore
+      }
+    }
+    const left = runTalesSync(opts.talesBin, ["live", "seat", "leave", opts.seat, ...target, "--json"]);
+    if (left.ok) {
+      log(`[tales-pi-agent] left seat '${opts.seat}' cleanly (characters handed to Core auto-control)`);
+    } else {
+      log(`[tales-pi-agent] seat leave warning: ${left.stderr || left.stdout}`);
+    }
+  };
+
+  try {
+    const watchArgs = ["live", "watch", "--seat", opts.seat, ...target];
+    watchProc = spawn(opts.talesBin, watchArgs, {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+
+    const rlWatchErr = readline.createInterface({ input: watchProc.stderr! });
+    rlWatchErr.on("line", (line) => {
+      if (line.trim()) log(`[watch] ${line}`);
+    });
+
+    const rlWatch = readline.createInterface({ input: watchProc.stdout! });
+    log(`[tales-pi-agent] listening on tales live watch --seat ${opts.seat} (idle at 0 tokens until wake)`);
+
+    const wakeDone = new Promise<void>((resolve) => {
+      watchProc!.once("exit", (code, signal) => {
+        log(`[tales-pi-agent] watch exited (code=${code}, signal=${signal})`);
+        resolve();
+      });
+
+      const onSignal = (sig: string) => {
+        if (shuttingDown) return;
+        shuttingDown = true;
+        log(`[tales-pi-agent] received ${sig}, shutting down cleanly...`);
+        resolve();
+      };
+      process.once("SIGINT", () => onSignal("SIGINT"));
+      process.once("SIGTERM", () => onSignal("SIGTERM"));
+    });
+
+    rlWatch.on("line", async (line) => {
+      if (shuttingDown) return;
+      const trimmed = line.trim();
+      if (!trimmed || !trimmed.startsWith("{")) return;
+
+      let wake: WakeEvent;
+      try {
+        wake = JSON.parse(trimmed);
+      } catch {
+        return;
+      }
+
+      const action = classifyWakeAction(wake, opts.seat, rpc.isBusy);
+      log(
+        `[wake] turnId=${wake.turnId ?? "?"} kind=${wake.kind ?? "?"} seat=${wake.seat ?? "?"} actor=${wake.actor ?? "?"} -> ${action}`,
+      );
+
+      if (action === "ignore") return;
+
+      const introPrefix = !introduced ? `${buildSherpaSystemContext(opts)}\n\n` : "";
+      introduced = true;
+
+      if (action === "steer") {
+        // Bump interrupt file so any in-flight `tales_move_steps` halts on the very next step.
+        try {
+          fs.writeFileSync(interruptFile, String(++interruptSeq), "utf8");
+        } catch {
+          // ignore
+        }
+        const steerText = formatWakePrompt(wake, opts.seat, true);
+        try {
+          await rpc.steer(steerText);
+        } catch (err: any) {
+          log(`[tales-pi-agent] steer error: ${err?.message || err}`);
+        }
+        return;
+      }
+
+      const promptText = introPrefix + formatWakePrompt(wake, opts.seat, false);
+      try {
+        await rpc.prompt(promptText);
+      } catch (err: any) {
+        log(`[tales-pi-agent] prompt error: ${err?.message || err}`);
+      }
+    });
+
+    await wakeDone;
+  } finally {
+    cleanupSeat();
+  }
+}
+
+async function main(): Promise<void> {
+  let opts: RunnerOptions | null;
+  try {
+    opts = parseCliArgs(process.argv.slice(2));
+  } catch (err: any) {
+    console.error(`Error: ${err?.message || err}`);
+    printUsage();
+    process.exit(2);
+  }
+  if (!opts) return;
+
+  const log = (msg: string) => {
+    if (!opts!.quiet) console.error(msg);
+  };
+
+  const runTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "tales-pi-agent-"));
+  const planFile = path.join(opts.notesDir, opts.notesSession, ".plan.json");
+  const interruptFile = path.join(runTmpDir, "interrupt.stamp");
+  fs.writeFileSync(interruptFile, "0", "utf8");
+
+  const tools =
+    opts.mode === "seat"
+      ? [
+          "tales_play",
+          "tales_move_steps",
+          "tales_observe",
+          "tales_journal",
+          "tales_act",
+          "tales_notes",
+          "tales_plan",
+          "tales_say",
+          "playtest_compact",
+        ]
+      : [
+          "tales_play",
+          "tales_move_steps",
+          "tales_observe",
+          "tales_journal",
+          "tales_act",
+          "tales_notes",
+          "tales_plan",
+          "playtest_compact",
+          ...(opts.interviewPath ? ["write"] : []),
+        ];
+
+  const piArgs = [
+    ...(opts.sessionFile ? ["--session", opts.sessionFile] : ["--no-session"]),
+    "--no-mcp",
+    "-e",
+    HARNESS_EXT_PATH,
+    "--tools",
+    tools.join(","),
+    "--model",
+    opts.model,
+  ];
+
+  const piEnv: Record<string, string> = {
+    TALES_PLAYTEST_TALES_BIN: opts.talesBin,
+    TALES_PLAYTEST_INSTANCE: opts.instance,
+    TALES_PLAYTEST_ORIGIN: opts.origin,
+    TALES_PLAYTEST_SEAT: opts.seat,
+    TALES_NOTES_DIR: opts.notesDir,
+    TALES_PLAYTEST_NOTES_SESSION: opts.notesSession,
+    TALES_PLAYTEST_COMPACT_TOKENS: String(opts.compactTokens),
+    TALES_PLAYTEST_HARD_COMPACT_TOKENS: String(opts.hardCompactTokens),
+    TALES_HARNESS_PIN_STATE: opts.pinState ? "1" : "0",
+    TALES_HARNESS_PRUNE_OBSERVE: opts.pruneObserve ? "1" : "0",
+    TALES_HARNESS_SEMANTIC_COMPACT: opts.semanticCompact ? "1" : "0",
+    TALES_HARNESS_PLAN_FILE: planFile,
+    TALES_HARNESS_INTERRUPT_FILE: interruptFile,
+  };
+
+  const rpc = new PiRpcSession(log);
+  try {
+    await rpc.start(piArgs, piEnv, os.tmpdir());
+    log(`[tales-pi-agent] Pi RPC ready (mode=${opts.mode}, model=${opts.model})`);
+
+    if (opts.mode === "solo") {
+      await runSoloMode(opts, rpc, log);
+    } else {
+      await runSeatMode(opts, rpc, interruptFile, log);
+    }
+
+    const stats = await rpc.getStats();
+    if (stats) {
+      log(`[tales-pi-agent] session stats: ${JSON.stringify(stats)}`);
+    }
+  } finally {
+    await rpc.stop();
+    try {
+      fs.rmSync(runTmpDir, { recursive: true, force: true });
+    } catch {
+      // ignore
+    }
+  }
+}
+
+main().catch((err) => {
+  console.error(`[tales-pi-agent] fatal: ${err?.stack || err}`);
+  process.exit(1);
+});

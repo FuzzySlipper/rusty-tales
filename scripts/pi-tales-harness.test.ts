@@ -2,12 +2,17 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   PRUNED_OBSERVE_STUB,
+  applyPlanAction,
   buildStateFingerprint,
+  classifyWakeAction,
   detectSemanticBoundary,
   formatAreaTransitionContext,
   formatInReachSummary,
   formatJournalSummary,
   formatPinnedLiveState,
+  formatPlanInline,
+  formatPlanSummary,
+  formatWakePrompt,
   injectPinnedStateIntoMessages,
   isDisallowedCheatCommand,
   normalizeMoveDirection,
@@ -277,4 +282,66 @@ test("formatPinnedLiveState formats both exploration maps and live combat member
   assert.match(combatPinned!, /\*Stranger\(side-1-member-1/);
   assert.match(combatPinned!, /Orc 1\(side-2-member-1/);
   assert.match(combatPinned!, /Weapon Attack->\[side-2-member-1\]/);
+});
+
+test("applyPlanAction manages goal/steps, auto-advances on done, and pins into live state", () => {
+  const s1 = applyPlanAction(null, {
+    op: "set",
+    goal: "Buy everyone staffs in Britain",
+    steps: ["Walk to Britain", "Visit weapon shop", "Equip staffs"],
+  });
+  assert.equal(s1.error, undefined);
+  assert.equal(s1.state?.steps[0].status, "in_progress");
+  assert.equal(s1.state?.steps[1].status, "pending");
+
+  const s2 = applyPlanAction(s1.state, { op: "update", index: 1, status: "done", note: "Arrived at gate" });
+  assert.equal(s2.state?.steps[0].status, "done");
+  assert.equal(s2.state?.steps[1].status, "in_progress");
+
+  const s3 = applyPlanAction(s2.state, { op: "add", steps: ["Sell old daggers"] });
+  assert.equal(s3.state?.steps.length, 4);
+  assert.match(formatPlanSummary(s3.state), /1\. \[x\] Walk to Britain — Arrived at gate/);
+  assert.match(formatPlanInline(s3.state)!, /Active Plan: Buy everyone staffs in Britain/);
+
+  const pinned = formatPinnedLiveState({ screen: "play", position: { name: "Britain", x: 5, y: 5, facing: "north" } }, null, s3.state);
+  assert.match(pinned!, /Active Plan: Buy everyone staffs in Britain/);
+
+  const cleared = applyPlanAction(s3.state, { op: "clear" });
+  assert.equal(cleared.state, null);
+});
+
+test("runMoveStepLoop aborts cleanly on human_interrupt before next step", () => {
+  const executed: string[] = [];
+  let interrupted = false;
+  const outcome = runMoveStepLoop(
+    ["east", "east", "east", "east"],
+    "town_square",
+    "play",
+    (dir) => {
+      executed.push(dir);
+      if (executed.length === 2) interrupted = true;
+      return { ok: true, output: `Play: town_square [${executed.length}, 4] east` };
+    },
+    () => interrupted,
+  );
+  assert.deepEqual(executed, ["east", "east"]);
+  assert.equal(outcome.completed, 2);
+  assert.equal(outcome.stoppedReason, "human_interrupt");
+});
+
+test("classifyWakeAction and formatWakePrompt route chat interrupts vs idle wakes cleanly", () => {
+  // Own chat echo is ignored.
+  assert.equal(classifyWakeAction({ kind: "chat", actor: "sherpa", summary: "sherpa: On it!" }, "sherpa", false), "ignore");
+  // Human chat while idle starts a prompt; while busy steers mid-run.
+  assert.equal(classifyWakeAction({ kind: "chat", actor: "Host", summary: "Host: Go to Yew" }, "sherpa", false), "prompt");
+  assert.equal(classifyWakeAction({ kind: "chat", actor: "Host", summary: "Host: Wait stop!" }, "sherpa", true), "steer");
+  // Non-chat turns while busy are ignored; while idle start a prompt.
+  assert.equal(classifyWakeAction({ kind: "combat", seat: "sherpa", actor: "side-1-member-2" }, "sherpa", true), "ignore");
+  assert.equal(classifyWakeAction({ kind: "combat", seat: "sherpa", actor: "side-1-member-2" }, "sherpa", false), "prompt");
+  assert.equal(classifyWakeAction({ kind: "ended" }, "sherpa", false), "ignore");
+
+  const interruptMsg = formatWakePrompt({ kind: "chat", actor: "Host", summary: "Host: Hold on!" }, "sherpa", true);
+  assert.match(interruptMsg, /HUMAN CHAT INTERRUPT/);
+  assert.match(interruptMsg, /tales_plan/);
+  assert.match(interruptMsg, /tales_say/);
 });

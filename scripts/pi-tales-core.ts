@@ -25,6 +25,7 @@ export type MoveStopReason =
   | "area_transition"
   | "combat_started"
   | "modal_prompt"
+  | "human_interrupt"
   | "ended"
   | "error";
 
@@ -151,6 +152,7 @@ export function runMoveStepLoop(
   initialArea: string | null,
   initialScreen: string | null,
   executeStep: (direction: string) => { ok: boolean; output: string; error?: string },
+  shouldInterrupt?: () => boolean,
 ): MoveSequenceOutcome {
   let prevArea = initialArea;
   let prevScreen = initialScreen;
@@ -161,6 +163,11 @@ export function runMoveStepLoop(
   let errorMessage: string | undefined;
 
   for (let i = 0; i < directions.length; i++) {
+    if (shouldInterrupt?.()) {
+      stoppedReason = "human_interrupt";
+      break;
+    }
+
     const dir = directions[i];
     const res = executeStep(dir);
     if (!res.ok) {
@@ -453,7 +460,7 @@ export function detectSemanticBoundary(
   return null;
 }
 
-export function formatPinnedLiveState(obs: any, journal?: any): string | null {
+export function formatPinnedLiveState(obs: any, journal?: any, plan?: PlanState | null): string | null {
   if (!obs || typeof obs !== "object") return null;
 
   const lines: string[] = ["[LIVE GAME STATE — authoritative current snapshot]"];
@@ -461,6 +468,11 @@ export function formatPinnedLiveState(obs: any, journal?: any): string | null {
   const pos = obs.position ?? j?.location ?? null;
   const screen = typeof obs.screen === "string" ? obs.screen : "play";
   const ended = Boolean(obs.ended ?? j?.location?.ended);
+
+  const planLine = formatPlanInline(plan ?? null);
+  if (planLine) {
+    lines.push(planLine);
+  }
 
   if (pos) {
     const areaName = pos.name || pos.area || "?";
@@ -707,4 +719,251 @@ export function planStaleObservePrunes(
   }
 
   return edits;
+}
+
+export type PlanStepStatus = "pending" | "in_progress" | "done" | "paused" | "skipped";
+
+export interface PlanStep {
+  title: string;
+  status: PlanStepStatus;
+  note?: string;
+}
+
+export interface PlanState {
+  goal: string;
+  steps: PlanStep[];
+  updatedAt: string;
+}
+
+export interface PlanAction {
+  op: "get" | "set" | "add" | "update" | "clear";
+  goal?: string;
+  steps?: string[];
+  index?: number;
+  status?: PlanStepStatus;
+  note?: string;
+}
+
+export function applyPlanAction(
+  current: PlanState | null,
+  action: PlanAction,
+  nowIso: string = new Date().toISOString(),
+): { state: PlanState | null; error?: string } {
+  if (action.op === "get") {
+    return { state: current };
+  }
+
+  if (action.op === "clear") {
+    return { state: null };
+  }
+
+  if (action.op === "set") {
+    const goal = (action.goal || "").trim();
+    if (!goal) {
+      return { state: current, error: "`goal` is required for op='set'." };
+    }
+    const rawSteps = Array.isArray(action.steps) ? action.steps : [];
+    const steps: PlanStep[] = rawSteps
+      .map((s) => (s || "").trim())
+      .filter((s) => s.length > 0)
+      .map((title, idx) => ({
+        title,
+        status: idx === 0 ? "in_progress" : "pending",
+      }));
+    return { state: { goal, steps, updatedAt: nowIso } };
+  }
+
+  if (action.op === "add") {
+    const rawSteps = Array.isArray(action.steps) ? action.steps : [];
+    const added: PlanStep[] = rawSteps
+      .map((s) => (s || "").trim())
+      .filter((s) => s.length > 0)
+      .map((title) => ({ title, status: "pending" }));
+    if (added.length === 0) {
+      return { state: current, error: "Provide at least one non-empty step in `steps` for op='add'." };
+    }
+    const base: PlanState = current ?? {
+      goal: (action.goal || "Active plan").trim() || "Active plan",
+      steps: [],
+      updatedAt: nowIso,
+    };
+    return {
+      state: {
+        goal: (action.goal || base.goal).trim() || base.goal,
+        steps: [...base.steps, ...added],
+        updatedAt: nowIso,
+      },
+    };
+  }
+
+  if (action.op === "update") {
+    if (!current) {
+      return { state: current, error: "No active plan to update. Call op='set' first." };
+    }
+    const idx = typeof action.index === "number" ? Math.floor(action.index) - 1 : -1;
+    if (idx < 0 || idx >= current.steps.length) {
+      return {
+        state: current,
+        error: `Step index must be between 1 and ${current.steps.length}.`,
+      };
+    }
+    const nextSteps = current.steps.map((s, i) => {
+      if (i !== idx) return s;
+      return {
+        ...s,
+        status: action.status ?? s.status,
+        note: action.note !== undefined ? action.note.trim() || undefined : s.note,
+      };
+    });
+    // Auto-advance next pending step to in_progress when current step is marked done/skipped.
+    if ((action.status === "done" || action.status === "skipped") && !nextSteps.some((s) => s.status === "in_progress")) {
+      const nextPending = nextSteps.findIndex((s) => s.status === "pending");
+      if (nextPending >= 0) {
+        nextSteps[nextPending] = { ...nextSteps[nextPending], status: "in_progress" };
+      }
+    }
+    return {
+      state: {
+        goal: (action.goal || current.goal).trim() || current.goal,
+        steps: nextSteps,
+        updatedAt: nowIso,
+      },
+    };
+  }
+
+  return { state: current, error: `Unknown plan op '${(action as any).op}'.` };
+}
+
+function stepMarker(status: PlanStepStatus): string {
+  switch (status) {
+    case "done":
+      return "[x]";
+    case "in_progress":
+      return "[>]";
+    case "paused":
+      return "[=]";
+    case "skipped":
+      return "[-]";
+    default:
+      return "[ ]";
+  }
+}
+
+export function formatPlanSummary(plan: PlanState | null): string {
+  if (!plan) return "Active plan: none.";
+  const lines: string[] = [`Goal: ${plan.goal}`];
+  if (plan.steps.length === 0) {
+    lines.push("  (no steps listed)");
+  } else {
+    for (let i = 0; i < plan.steps.length; i++) {
+      const s = plan.steps[i];
+      const note = s.note ? ` — ${s.note}` : "";
+      lines.push(`  ${i + 1}. ${stepMarker(s.status)} ${s.title}${note}`);
+    }
+  }
+  return lines.join("\n");
+}
+
+export function formatPlanInline(plan: PlanState | null): string | null {
+  if (!plan) return null;
+  if (plan.steps.length === 0) {
+    return `Active Plan: ${plan.goal}`;
+  }
+  const compactSteps = plan.steps
+    .map((s, i) => `${i + 1}.${stepMarker(s.status)} ${s.title}`)
+    .join(" · ");
+  return `Active Plan: ${plan.goal} | ${compactSteps}`;
+}
+
+export interface WakeEvent {
+  turnId?: number;
+  instance?: string;
+  screen?: string;
+  kind?: string;
+  seat?: string | null;
+  actor?: string | null;
+  campaign?: string | null;
+  summary?: string;
+}
+
+export type WakeDispatchAction = "ignore" | "prompt" | "steer" | "follow_up";
+
+/**
+ * Decides how an embedded Pi runner should handle an incoming `tales live watch`
+ * NDJSON wake event based on the runner's seat name and busy state.
+ */
+export function classifyWakeAction(
+  wake: WakeEvent | null | undefined,
+  seatName: string | null,
+  isBusy: boolean,
+): WakeDispatchAction {
+  if (!wake || typeof wake !== "object") return "ignore";
+  const kind = (wake.kind || "").trim().toLowerCase();
+  const actor = (wake.actor || "").trim();
+
+  if (kind === "chat") {
+    // Ignore our own echo messages.
+    if (seatName && actor.toLowerCase() === seatName.trim().toLowerCase()) {
+      return "ignore";
+    }
+    return isBusy ? "steer" : "prompt";
+  }
+
+  // When already running a turn, ignore redundant play/combat/menu wakes generated
+  // by our own tool calls; once settled, any fresh wake starts the next turn.
+  if (isBusy) {
+    return "ignore";
+  }
+
+  if (kind === "ended") {
+    return "ignore";
+  }
+
+  return "prompt";
+}
+
+export function formatWakePrompt(
+  wake: WakeEvent,
+  seatName: string | null,
+  isInterrupt: boolean,
+): string {
+  const kind = (wake.kind || "turn").toLowerCase();
+  const summary = (wake.summary || "").trim();
+
+  if (kind === "chat") {
+    const sender = wake.actor || "Player";
+    if (isInterrupt) {
+      return (
+        `[HUMAN CHAT INTERRUPT from ${sender}]: ${summary}\n` +
+        `Pause your current multi-step movement/plan if this changes direction. ` +
+        `Update \`tales_plan\` to reflect the new/paused plan and reply concisely to ${sender} via \`tales_say\`.`
+      );
+    }
+    return (
+      `[TABLE CHAT from ${sender}]: ${summary}\n` +
+      `Respond to ${sender} via \`tales_say\` (you may ask clarifying questions, suggest alternatives, or confirm), ` +
+      `record multi-step goals with \`tales_plan\`, and execute any agreed game actions.`
+    );
+  }
+
+  if (kind === "combat" || wake.screen === "combat") {
+    const who = wake.actor ? ` (actor=${wake.actor})` : "";
+    return (
+      `[TURN WAKE: combat${who}]: ${summary || "Your turn in combat."}\n` +
+      `Check \`[LIVE GAME STATE]\` and take your combat turn via \`tales_play\` / \`tales_act\`.`
+    );
+  }
+
+  if (kind === "menu") {
+    return (
+      `[TURN WAKE: shared menu]: ${summary || "A menu choice is awaiting input."}\n` +
+      `Check \`[LIVE GAME STATE]\` and vote/choose via \`tales_play("choose <n>")\` (or discuss via \`tales_say\`).`
+    );
+  }
+
+  const seatTag = seatName ? ` seat=${seatName}` : "";
+  return (
+    `[TURN WAKE: ${kind}${seatTag}]: ${summary || "It is your turn to act."}\n` +
+    `Check \`[LIVE GAME STATE]\` and your active \`tales_plan\`, then take the next appropriate step (or wait idle if nothing is requested).`
+  );
 }
